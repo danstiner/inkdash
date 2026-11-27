@@ -21,6 +21,8 @@ sources, keeping it live, and carrying actions back.
 | Power | Emporia Vue, through Home Assistant |
 | Garage | ratgdo, through Home Assistant |
 | Printer | yes, through Home Assistant (entities picked in Phase 0) |
+| Vacuum | Ron, an iRobot Roomba, through Home Assistant's Roomba integration |
+| Litter box | Litter-Robot 4, through Home Assistant |
 | Smart locks | none |
 | Plant sensors | later: thirsty plants become Home exceptions |
 | Action cards | the four from the design for v0; the contract is shaped so cards become configurable later |
@@ -35,8 +37,8 @@ sources, keeping it live, and carrying actions back.
  Weather (NWS) ───┤     │                                                         │
  Nest, lights ────┼────>│  HA Core ──ws://supervisor/core/websocket──> inkdash    │── :8765 (LAN only) ──> inkdash app (e-ink)
  Ioniq 5 ─────────┤     │  integrations                                 add-on    │<── actions ──────────   holds only the
- Emporia, ratgdo ─┤     └──────────────────────────────────────────────┬──────────┘                          inkdash token
- printer ─────────┤                                                    │
+ Emporia, ratgdo,┤     └──────────────────────────────────────────────┬──────────┘                          inkdash token
+ printer, Ron ────┤                                                    │
  Ollama, Claude ──┘                             Todoist API <──────────┘  (Today view: read + complete)
 ```
 
@@ -265,9 +267,13 @@ On the Home card:
   contains "stuck". With an `error` attribute and no "stuck", it reads
   "Ron: <error>".
 - **"Ron vacuuming"**, **"Ron returning"** (state `cleaning`, `returning`) and
-  **"Ron charging"** (docked and `status` contains "charg"), regular weight.
+  **"Ron charging"**, regular weight. Charging needs the state `docked`, a
+  `status` containing "charg" and a known battery level below 100: the Roomba
+  integration says "Charging" for as long as it sits on the dock, even full.
+  The level comes from the optional `battery` sensor, else the entity's
+  `battery_level` attribute; with neither, there is no charging row.
 - Anything else (docked and full, idle, paused, unavailable) shows nothing.
-  There's no battery percentage: it would redraw every few percent.
+  The battery level is never shown: it would redraw every few percent.
 
 ### Litter box (Litter-Robot 4)
 
@@ -278,11 +284,20 @@ On the Home card:
   `sdf`; "Litter box stuck" (`otf`, `dpf`, `hpf`, `dhf`); "Litter box pinch"
   (`pd`, `spf`); "Litter box fault" (`csf`, `scf`, `br`); "Litter box off"
   (`off`, `offline`); "Add litter" when the litter level is below
-  `litter_below` (default 70). Several can show at once.
+  `litter_below` (default 70); once shown it stays until the level reaches
+  `litter_below` + 5, so a level near the threshold doesn't flap. Several can
+  show at once.
 - **Regular weight:** "Litter box busy" (`ccp`, `ec`: a clean or empty
   cycle), and the pet's weight, "Cat 10.5 lb" (`pet_name`, one decimal, the
-  sensor's unit).
+  sensor's unit), only when the weight is above 0 (the Litter-Robot reports 0
+  before any weighing).
 - Ready, cycle-complete, paused, powering up and unknown codes show nothing.
+
+Regular-weight Home rows are ordered newest first by when each last changed:
+the printer state's last change, power's threshold crossing, Ron's state
+change, the litter status change for "busy", and the last change of the
+weight row's displayed text (a re-weigh that rounds to the same text doesn't
+move it). Ties keep that order.
 
 ### Locks
 

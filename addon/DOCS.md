@@ -54,6 +54,7 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 | `printer.finishes_at` | Sensor: finish time. |
 | `printer.remaining_minutes` | Sensor: minutes remaining. |
 | `vacuum.entity` | Robot vacuum entity. Set it to enable the vacuum row. |
+| `vacuum.battery` | Sensor: battery percent. "Ron charging" shows only while this (or the vacuum's `battery_level` attribute) is known and below 100. The level itself is never shown. |
 | `litter_box.status` | Litter box status sensor. Set it to enable the litter box row. |
 | `litter_box.waste_drawer` | Sensor: waste drawer fullness, percent. |
 | `litter_box.litter_level` | Sensor: litter level, percent. |
@@ -69,7 +70,7 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 
 The display's lights card shows at most three lights; list the ones you want first. Each name shows under its bulb, and long ones are shortened (about 7 letters fit).
 
-Home Assistant notifications show on the Home card until they are cleared in Home Assistant. A print in progress shows in regular text: its finish time, or "Printing" when there is none.
+Home Assistant notifications show on the Home card until they are cleared in Home Assistant. A print in progress shows in regular text: its finish time, or "Printing" when there is none. With `vacuum` set, "Ron stuck" shows in bold, and "Ron vacuuming", "returning" or "charging" in regular text. With `litter_box` set, a full drawer, a fault or low litter shows in bold ("Empty litter box", "Add litter"), and "Litter box busy" and the pet's weight in regular text. Regular rows are ordered newest first.
 
 The list of calendars is read once when the add-on starts. After adding a calendar
 to Home Assistant, restart the add-on to pick it up.
