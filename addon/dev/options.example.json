@@ -58,7 +58,8 @@
     "finishes_at": "sensor.printer_end_time"
   },
   "vacuum": {
-    "entity": "vacuum.ron"
+    "entity": "vacuum.ron",
+    "battery": "sensor.ron_battery"
   },
   "litter_box": {
     "status": "sensor.litter_robot_4_status_code",

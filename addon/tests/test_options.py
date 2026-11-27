@@ -138,6 +138,12 @@ def test_vacuum_and_litter_box_parse():
     assert (o.litter_box.full_above, o.litter_box.litter_below, o.litter_box.pet_name) == (90, 70, "Cat")
 
 
+def test_vacuum_battery_option():
+    o = parse_options({**base(), "vacuum": {"entity": "vacuum.ron", "battery": "sensor.ron_battery"}})
+    assert o.vacuum == VacuumOpt("vacuum.ron", "sensor.ron_battery")
+    assert "sensor.ron_battery" in configured_entities(o)
+
+
 def test_vacuum_and_litter_box_empty_are_none():
     o = parse_options({**base(), "vacuum": {}, "litter_box": {}})
     assert o.vacuum is None and o.litter_box is None

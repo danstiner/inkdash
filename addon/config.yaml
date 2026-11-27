@@ -70,13 +70,14 @@ schema:
     remaining_minutes: str?
   vacuum:
     entity: str?
+    battery: str?
   litter_box:
     status: str?
     waste_drawer: str?
     litter_level: str?
     pet_weight: str?
-    full_above: float?
-    litter_below: float?
+    full_above: float(0,100)?
+    litter_below: float(0,100)?
     pet_name: str?
   plants:
     - name: str

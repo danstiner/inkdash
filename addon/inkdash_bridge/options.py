@@ -47,6 +47,7 @@ class PrinterOpt:
 @dataclass(frozen=True)
 class VacuumOpt:
     entity: str
+    battery: str | None = None
 
 
 @dataclass(frozen=True)
@@ -215,7 +216,7 @@ def parse_options(raw: dict) -> Options:
     vacuum = litter_box = None
     if (r := _section(raw, "vacuum", problems)) is not None:
         entity = r.string("entity", required=True)
-        vacuum = VacuumOpt(entity) if entity else None
+        vacuum = VacuumOpt(entity, r.string("battery")) if entity else None
     if (r := _section(raw, "litter_box", problems)) is not None:
         status = r.string("status", required=True)
         drawer, level, weight = (r.string(k) for k in ("waste_drawer", "litter_level", "pet_weight"))
@@ -288,7 +289,7 @@ def configured_entities(opts: Options) -> list[str]:
     if opts.printer:
         ids.update((opts.printer.state, opts.printer.finishes_at, opts.printer.remaining_minutes))
     if opts.vacuum:
-        ids.add(opts.vacuum.entity)
+        ids.update((opts.vacuum.entity, opts.vacuum.battery))
     if opts.litter_box:
         lb = opts.litter_box
         ids.update((lb.status, lb.waste_drawer, lb.litter_level, lb.pet_weight))
