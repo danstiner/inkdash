@@ -1,0 +1,229 @@
+import json
+from dataclasses import dataclass, fields
+from pathlib import Path
+from typing import Any
+
+
+@dataclass(frozen=True)
+class LightOpt:
+    entity: str
+    name: str
+
+
+@dataclass(frozen=True)
+class CarOpt:
+    battery: str
+    limit: str | None = None
+    charging: str | None = None
+    plugged: str | None = None
+    time_to_full: str | None = None
+    updated: str | None = None
+    charger_power: str | None = None
+
+
+@dataclass(frozen=True)
+class PowerOpt:
+    entity: str
+    exclude: tuple[str, ...] = ()
+    notify_above_kw: float = 1.5
+
+
+@dataclass(frozen=True)
+class GarageOpt:
+    door: str
+    after_minutes: int = 5
+
+
+@dataclass(frozen=True)
+class PrinterOpt:
+    state: str
+    printing_states: tuple[str, ...] = ("printing", "running")
+    finishes_at: str | None = None
+    remaining_minutes: str | None = None
+
+
+@dataclass(frozen=True)
+class SummaryOpt:
+    models: tuple[str, ...] = ()
+    timeout_s: int = 90
+    fallback: str = "rules"
+    at: tuple[str, ...] = ("05:30",)
+
+
+@dataclass(frozen=True)
+class Options:
+    dashboard_token: str
+    weather: str
+    climate: str | None
+    lights: tuple[LightOpt, ...]
+    car: CarOpt | None
+    power: PowerOpt | None
+    garage: GarageOpt | None
+    printer: PrinterOpt | None
+    summary: SummaryOpt
+    todoist_token: str | None
+    todoist_filter: str = "today | overdue"
+    calendars_exclude: tuple[str, ...] = ()
+    port: int = 8765
+
+
+class OptionsError(ValueError):
+    def __init__(self, problems: list[str]):
+        super().__init__("\n".join(problems))
+        self.problems = problems
+
+
+class _Reader:
+    """Typed access to one dict that records problems under a key path."""
+
+    def __init__(self, raw: Any, path: str, problems: list[str]):
+        self.raw, self.path, self.problems = raw, path, problems
+
+    def _key(self, key: str) -> str:
+        return f"{self.path}.{key}" if self.path else key
+
+    def _bad(self, key: str, msg: str) -> None:
+        self.problems.append(f"{self._key(key)}: {msg}")
+
+    def _get(self, key: str, kind: str, ok) -> Any:
+        v = self.raw.get(key)
+        if v is None:
+            return None
+        if not ok(v):
+            self._bad(key, f"must be {kind}")
+            return None
+        return v
+
+    def string(self, key: str, required: bool = False, default: str | None = None) -> str | None:
+        v = self._get(key, "a string", lambda x: isinstance(x, str))
+        if v is None or v == "":
+            if required and not any(p.startswith(self._key(key) + ":") for p in self.problems):
+                self._bad(key, "required")
+            return default
+        return v
+
+    def number(self, key: str, default: float) -> float:
+        v = self._get(key, "a number",
+                      lambda x: isinstance(x, (int, float)) and not isinstance(x, bool))
+        return default if v is None else float(v)
+
+    def integer(self, key: str, default: int) -> int:
+        v = self._get(key, "an integer", lambda x: isinstance(x, int) and not isinstance(x, bool))
+        return default if v is None else v
+
+    def strings(self, key: str, default: tuple[str, ...]) -> tuple[str, ...]:
+        v = self._get(key, "a list of strings",
+                      lambda x: isinstance(x, list) and all(isinstance(i, str) for i in x))
+        return default if v is None else tuple(v)
+
+
+def _section(raw: dict, key: str, problems: list[str]) -> _Reader | None:
+    """The section's reader, or None when absent, null or empty."""
+    v = raw.get(key)
+    if v is None or v == {}:
+        return None
+    if not isinstance(v, dict):
+        problems.append(f"{key}: must be an object")
+        return None
+    return _Reader(v, key, problems)
+
+
+def _simple(r: _Reader | None, cls, required: str):
+    """Build a dataclass of optional strings plus one required string."""
+    if r is None:
+        return None
+    kwargs = {}
+    for f in fields(cls):
+        kwargs[f.name] = r.string(f.name, required=f.name == required)
+    return kwargs
+
+
+def parse_options(raw: dict) -> Options:
+    problems: list[str] = []
+    top = _Reader(raw, "", problems)
+
+    token = top.string("dashboard_token", required=True)
+    weather = top.string("weather", required=True)
+    climate = top.string("climate")
+    todoist_token = top.string("todoist_token")
+    todoist_filter = top.string("todoist_filter", default="today | overdue")
+    exclude = top.strings("calendars_exclude", ())
+    port = top.integer("port", 8765)
+
+    lights: list[LightOpt] = []
+    raw_lights = raw.get("lights") or []
+    if not isinstance(raw_lights, list):
+        problems.append("lights: must be a list")
+        raw_lights = []
+    for i, item in enumerate(raw_lights):
+        if not isinstance(item, dict):
+            problems.append(f"lights[{i}]: must be an object")
+            continue
+        r = _Reader(item, f"lights[{i}]", problems)
+        entity, name = r.string("entity", required=True), r.string("name", required=True)
+        if entity and name:
+            lights.append(LightOpt(entity, name))
+
+    car = power = garage = printer = None
+    if (r := _section(raw, "car", problems)) is not None:
+        kw = _simple(r, CarOpt, "battery")
+        car = CarOpt(**kw) if kw["battery"] else None
+    if (r := _section(raw, "power", problems)) is not None:
+        entity = r.string("entity", required=True)
+        ex, thr = r.strings("exclude", ()), r.number("notify_above_kw", 1.5)
+        power = PowerOpt(entity, ex, thr) if entity else None
+    if (r := _section(raw, "garage", problems)) is not None:
+        door = r.string("door", required=True)
+        mins = r.integer("after_minutes", 5)
+        garage = GarageOpt(door, mins) if door else None
+    if (r := _section(raw, "printer", problems)) is not None:
+        state = r.string("state", required=True)
+        ps = r.strings("printing_states", PrinterOpt.__dataclass_fields__["printing_states"].default)
+        fin, rem = r.string("finishes_at"), r.string("remaining_minutes")
+        printer = PrinterOpt(state, ps, fin, rem) if state else None
+
+    summary = SummaryOpt()
+    if (r := _section(raw, "summary", problems)) is not None:
+        d = SummaryOpt()
+        summary = SummaryOpt(
+            models=r.strings("models", d.models),
+            timeout_s=r.integer("timeout_s", d.timeout_s),
+            fallback=r.string("fallback", default=d.fallback) or d.fallback,
+            at=r.strings("at", d.at),
+        )
+        if summary.fallback not in ("rules", "none"):
+            problems.append("summary.fallback: must be rules or none")
+
+    if problems:
+        raise OptionsError(problems)
+    return Options(
+        dashboard_token=token, weather=weather, climate=climate, lights=tuple(lights),
+        car=car, power=power, garage=garage, printer=printer, summary=summary,
+        todoist_token=todoist_token, todoist_filter=todoist_filter or "today | overdue",
+        calendars_exclude=exclude, port=port,
+    )
+
+
+def load_options(path: Path) -> Options:
+    try:
+        raw = json.loads(Path(path).read_text())
+    except (OSError, json.JSONDecodeError) as e:
+        raise OptionsError([f"{path}: {e}"]) from e
+    if not isinstance(raw, dict):
+        raise OptionsError([f"{path}: must contain a JSON object"])
+    return parse_options(raw)
+
+
+def configured_entities(opts: Options) -> list[str]:
+    ids: set[str | None] = {opts.weather, opts.climate}
+    ids.update(light.entity for light in opts.lights)
+    if opts.car:
+        ids.update(getattr(opts.car, f.name) for f in fields(opts.car))
+    if opts.power:
+        ids.add(opts.power.entity)
+        ids.update(opts.power.exclude)
+    if opts.garage:
+        ids.add(opts.garage.door)
+    if opts.printer:
+        ids.update((opts.printer.state, opts.printer.finishes_at, opts.printer.remaining_minutes))
+    return sorted(i for i in ids if i)
