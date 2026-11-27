@@ -14,12 +14,13 @@ Item {
 
     Txt {
         id: pct
-        boxTop: Theme.px(24.2 + 8)
-        lineBox: Theme.px(28)
+        // the digits centred on the control row's centre line (the buttons', the charge bar's)
+        boxTop: Theme.px(24.2 + 22) - Theme.serifCap * Theme.h3[0] / 2 - Theme.capTop(Theme.h3[0], Theme.h3[1], Theme.serifCap)
+        lineBox: Theme.h3[1]
         text: card.car.battery == null ? "—" : Math.round(card.car.battery) + "%"
         font.family: Theme.serif
         font.weight: Font.Bold
-        font.pixelSize: Theme.h2[0]
+        font.pixelSize: Theme.h3[0]
     }
     Rectangle {
         id: bar

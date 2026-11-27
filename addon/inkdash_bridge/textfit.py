@@ -7,7 +7,8 @@ DEFAULT_FONT = Path(__file__).parent / "fonts" / "ShipporiMinchoB1-Medium.ttf"
 
 
 class TextFit:
-    def __init__(self, font_path: Path = DEFAULT_FONT, px: float = 18, width: float = 488):
+    # The summary on the dashboard: serif 18 across columns 1-2, 501.3 design px (DESIGN.md).
+    def __init__(self, font_path: Path = DEFAULT_FONT, px: float = 18, width: float = 501.3):
         font = TTFont(font_path)
         self._cmap = font.getBestCmap()
         self._hmtx = font["hmtx"]
@@ -36,7 +37,7 @@ class TextFit:
             out.append(current)
         return out
 
-    def check(self, text: str, max_lines: int = 2, max_chars: int = 100) -> str | None:
+    def check(self, text: str, max_lines: int = 3, max_chars: int = 150) -> str | None:
         if len(text) > max_chars:
             return f"longer than {max_chars} characters"
         n = len(self.lines(text))

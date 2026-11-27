@@ -16,13 +16,14 @@ from inkdash_bridge.sources.weather import rest_of_day
 from inkdash_bridge.textfit import TextFit
 
 INSTRUCTIONS = (
-    "Write the one- or two-sentence summary shown under the clock on a home dashboard. "
+    "Write the short summary shown under the clock on a home dashboard: one to three sentences. "
     "Mention only what is unusual or worth planning around today, from the facts below. "
     "In house, warnings need someone's attention: mention them before anything else; "
     "inProgress items are routine, worth a word only when they matter today. "
-    "Calm, plain tone. At most 100 characters. "
+    "Calm, plain tone. About 25 words, at most 150 characters. "
     "Use 12-hour times in words where natural (\"at four\"). "
-    "No emoji, no greeting, no quotation marks, no list. Reply with the summary only."
+    "No emoji, no greeting, no quotation marks, no list. "
+    "Reply with the summary only: no notes, no counting, no drafts."
 )
 
 _WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]

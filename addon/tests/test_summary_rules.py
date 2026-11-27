@@ -107,11 +107,11 @@ def test_rules_thanksgiving():
 
 def test_rules_drops_parts_to_fit():
     f, _ = _facts()
-    f["allDay"] = ["An extraordinarily long all-day title that fills"]
+    title = "An extraordinarily long all-day title that runs across the first line and most of the way along the second"
+    f["allDay"] = [title]
     f["_next"] = {"hour": "4pm", "title": "Thanksgiving dinner with everybody"}
-    out = rules_summary(f, TextFit())
-    assert out == "An extraordinarily long all-day title that fills. Rain until 3pm."
-    f["allDay"] = ["An extraordinarily long all-day title that fills the whole line and then some more and more and more"[:92]]
+    assert rules_summary(f, TextFit()) == f"{title}. Rain until 3pm."
+    f["allDay"] = [(title + " and then on and on into the third line of the summary")[:142]]
     assert rules_summary(f, TextFit()) == f["allDay"][0] + "."
 
 
@@ -123,7 +123,7 @@ def test_rules_quiet_day():
 
 
 def test_instructions_one_line():
-    assert "\n" not in INSTRUCTIONS and INSTRUCTIONS.endswith("Reply with the summary only.")
+    assert "\n" not in INSTRUCTIONS and INSTRUCTIONS.endswith("Reply with the summary only: no notes, no counting, no drafts.")
 
 
 def test_instructions_explain_house_priorities():

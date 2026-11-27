@@ -82,7 +82,8 @@ Item {
             const wx = createTemporaryObject(wxC, root, { weather: sample })
             compare(wx.height, 157)                  // 2 x (49 + 5) + 49
             fuzzyCompare(wx.tempsX + wx.tempsWidth, wx.width, 0.5)
-            verify(wx.gap > Theme.px(12))            // ~40 with the sample
+            verify(wx.gap > Theme.px(12))
+            compare(wx.nowSize, Theme.h2[0])
             fuzzyCompare(wx.iconX - (wx.dayX + wx.dayWidth), wx.gap, 0.01)
         }
 
@@ -95,6 +96,7 @@ Item {
                 const wx = createTemporaryObject(wxC, root, { weather: w })
                 verify(wx.gap >= Theme.px(6), String(t))
                 verify(wx.tempsX + wx.tempsWidth <= wx.width + 0.5, String(t))
+                verify(wx.nowSize > Theme.h3[0], String(t))
             }
         }
 

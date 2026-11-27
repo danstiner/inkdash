@@ -8,17 +8,21 @@
 - Colour: black `#000`, white `#fff`, greys `#555` (secondary text), `#ccc` (bar track), `#ececec` (art ground). No other values.
 - Strokes ≥ 1.5 px; avoid thin/light weights (e-ink breaks up hairlines).
 
-## Type — two families, five sizes
+## Type — two families, six sizes
+The headline sizes step by 1.5× from the 16 px text: 16 → 24 → 36 → (54) → 81 ≈ 80. Each level reads as a clear step from the next, so a new size should land on the scale. Two sizes sit just off it on purpose: 18 for reading text (the summary, read as sentences) and 14 for the small caps labels.
+
 | Role | Family | Weight | Size / line-height | Used for |
 |---|---|---|---|---|
 | Serif H1 | Shippori Mincho B1 | 800 | 80 / 0.78 | Time |
-| Serif H2 | Shippori Mincho B1 | 700 | 28 / 1.1 | Day name, current temp, setpoint, charge % |
+| Serif H2 | Shippori Mincho B1 | 700 | 36 / 1.1 | Day name, current temp (also the gallery's clock, the system menu's title) |
+| Serif H3 | Shippori Mincho B1 | 700 | 24 / 1.1 | Setpoint, charge % |
 | Serif paragraph | Shippori Mincho B1 | 500 | 18 / 1.4 | Daily summary |
 | Serif small | Shippori Mincho B1 | 500 | 16 / 1.3 | Artwork title (same size as its sans credit) |
 | Sans label | Zen Kaku Gothic Antique | 500, UPPERCASE, +0.1em | 14 / 1.3 | Section labels (TODO, HEAT…) |
 | Sans text | Zen Kaku Gothic Antique | 400 (700 for emphasis) | 16 / 1.3 | Everything else |
 
 Rule: serif for what you *read* (masthead, summary, art title); sans for what you *scan or tap*.
+Text of different sizes side by side levels its capitals, not its line boxes: both fonts' ascent (1.16 em) sits far above Latin capitals (~0.73 em), so the space above the capitals grows with the size (`Theme.capTop`).
 Fonts: Google Fonts (`Shippori+Mincho+B1:wght@500;700;800`, `Zen+Kaku+Gothic+Antique:wght@400;500;700`). Bundle them for an offline device.
 
 ## Layout
@@ -39,17 +43,17 @@ Spacing:
 
 ## Components
 - **Header** (columns 1–2, 501.3 wide, from y 16): the time (H1) at the left. The day name (H2) sits 16 px after the widest time with as many digits, so the day and date don't move as the minutes change; its capitals level with the top of the digits; the date ("26 November", sans 16, grey) is on a second line under it. Long-press on the header opens the system menu.
-- **Weather** (column 3, 234.7 × 66.4): today's icon (30 px) and temperature (H2) on the first row, today's `H°/ L°` (grey) under them, right-aligned to the temperature. To the right, the next three days: day name (grey), icon (18 px), `H°/ L°`. The spare width is shared equally between three gaps: after today, after the day names, after the icons.
-- **Summary** (columns 1–2): top-anchored at y 116.4, at most two lines (serif 18 / 25.2), 501 px wide.
-- **Lists** (columns 1–2): the labels sit at y 190.8 (summary top + two summary lines + 24) whether the summary takes one line, two or none. The lists run down to y 441. TODAY (events) is at the left, TODO (tasks) beside it; the two lists' labels and rows share their y.
+- **Weather** (column 3, 234.7 × 66.4): today's icon and temperature (H2) on the first row: the digits' tops level with the first forecast row's capitals, the icon a little over the digits' em (30:28, ~39 px) and centred on them. On a day whose reading wouldn't fit ("100°" with wide forecast temperatures), the temperature and icon shrink just enough. Today's `H°/ L°` (grey) is on the third forecast row's line, right-aligned to the temperature. To the right, the next three days: day name (grey), icon (18 px), `H°/ L°`. The spare width is shared equally between three gaps: after today, after the day names, after the icons.
+- **Summary** (columns 1–2): top-anchored at y 116.4, at most three lines (serif 18 / 25.2), 501 px wide.
+- **Lists** (columns 1–2): the labels sit at y 216 (summary top + three summary lines + 24) whether the summary takes one line, three or none. The lists run down to y 441. TODAY (events) is at the left, TODO (tasks) beside it; the two lists' labels and rows share their y.
   - **Events:** all-day events first, starting at the left edge (no time column); then timed events (time in grey, in a column as wide as the widest time listed, then a 10 px gap). An 18 px gap separates the two kinds, only when both are listed; it counts against the rows that fit. No event is bold: marking the next one would cost a partial refresh each time an event starts. When rows run out, events that are over go first.
   - **TODO:** open tasks, a 14 px checkbox then the title. An overdue task shows its due date in grey at the right ("25 Nov"). Completed tasks hidden. Past the rows that fit, the last row reads "+N more" in grey.
 - **Art** (column 3): from y 116.4 down to 441, caption at the bottom (title 16 serif, credit 16 sans grey). The box is 234.7 × 271 (0.87).
 - **Action card** (144 wide): label, 44 px control row, one grey text line.
   - Visible buttons are 36 px circles (1.5 px outline, or solid black when on); hit area 44×44 (~11.6 mm on the tablet). Edge buttons bleed 4 px outside the card so circles align with the label.
-  - Heat: − / setpoint (H2) / +; line "Heating · RH 38%" (action, indoor humidity; the humidity is left out when unknown). The current temperature isn't shown. Section labels are titles only.
+  - Heat: − / setpoint (H3, centred on the buttons) / +; line "Heating · RH 38%" (action, indoor humidity; the humidity is left out when unknown). The current temperature isn't shown. Section labels are titles only.
   - Lights: three bulb circles, name under each; solid = on.
-  - EV (the car; labelled EV): charge % (H2) + 4 px bar; line "To 80% · 11:40 pm". The tick at the charge limit, and the "To 80%", show only while charging: the AC limit on AC, the DC limit on DC fast charging.
+  - EV (the car; labelled EV): charge % (H3, centred on the bar) + 4 px bar; line "To 80% · 11:40 pm". The tick at the charge limit, and the "To 80%", show only while charging: the AC limit on AC, the DC limit on DC fast charging.
 - **Home (exceptions only):** rows in three tiers, each with an icon.
   - Warnings, bold black, first: Home Assistant notifications (newest first, shown until cleared in Home Assistant), then garage open or unknown, plants that need water (e.g. "Garage open since 3:10"), Ron stuck or in error ("Ron stuck"), and the litter box needing attention (the drawer: "Empty litter box" or "Litter box full"; then a fault: stuck, pinch, fault, off; then "Add litter"), in that order. The app's own "Offline since …" and "Couldn't reach …" rows lead.
   - Things in progress, regular weight, grey, with a grey icon, after the warnings: the print's finish time, power above the threshold, Ron vacuuming, returning or charging (charging only while the battery is known to be below 100%), the litter box busy ("Litter box busy"), and the pet's weight ("Cat 10.5 lb", paw icon). They are ordered newest first by when each last changed; power counts from when it crossed the threshold. Any icon used on such a row needs a "-grey" variant in tools/make_icons.py.
@@ -60,6 +64,6 @@ Spacing:
   - At most three rows; past that, the third becomes "+N more".
 
 ## Behaviour notes
-- Summary is LLM-written, ≤ 2 lines (~100 chars); mention only what's unusual. The line is 501 px wide; the add-on checks the fit at 488 px, so it errs short.
+- Summary is LLM-written, ≤ 3 lines (≤ 150 chars, asked for as about 25 words); mention only what's unusual. The add-on checks the fit at the line's 501 px.
 - Artwork: a random work at boot, then the next one each day; the panel is cut 0.88 wide to 1 tall; the art box is 0.87, so the panels fit. The art column can later host timers / media controls.
-- The summary is capped at two lines and top-anchored under the header. The lists start at a fixed height below it, so they don't move when the summary is one line, two or none.
+- The summary is capped at three lines and top-anchored under the header. The lists start at a fixed height below it, so they don't move when the summary is one line, three or none.

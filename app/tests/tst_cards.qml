@@ -287,10 +287,10 @@ Item {
             const todo = find(dash, "todo"), events = find(dash, "events")
             for (const s of ["", "A slow, wet Thanksgiving.", "word ".repeat(80)]) {
                 dash.d = ({ summary: s, cards: [] })
-                compare(events.y, 448);                 // 274 + 2 x 59 + 56
+                compare(events.y, 507);                 // 274 + 3 x 59 + 56
                 compare(todo.y, events.y)
                 compare(events.y + events.height, 1033); compare(todo.y + todo.height, 1033)
-                verify(find(dash, "summary").lineCount <= 2)
+                verify(find(dash, "summary").lineCount <= 3)
             }
         }
 

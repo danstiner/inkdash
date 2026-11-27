@@ -76,16 +76,16 @@ async def test_falls_through_on_timeout(tmp_path):
 
 
 async def test_retry_with_reason(tmp_path):
-    ha = StubHA(reply("x" * 150), reply("Short."))
+    ha = StubHA(reply("x" * 160), reply("Short."))
     r = runner(tmp_path, ha)
     assert await r.write(FACTS) == ("Short.", "ai_task.a")
     assert ha.calls[1][2]["instructions"].endswith(
-        "\n\nYour previous answer was rejected: longer than 100 characters. Try again.")
-    assert [a["reason"] for a in log_lines(r)[0]["attempts"]] == ["longer than 100 characters", None]
+        "\n\nYour previous answer was rejected: longer than 150 characters. Try again.")
+    assert [a["reason"] for a in log_lines(r)[0]["attempts"]] == ["longer than 150 characters", None]
 
 
 async def test_rejected_twice_moves_on(tmp_path):
-    ha = StubHA(reply("x" * 150), reply("y" * 150), reply("Ok."))
+    ha = StubHA(reply("x" * 160), reply("y" * 160), reply("Ok."))
     assert await runner(tmp_path, ha).write(FACTS) == ("Ok.", "ai_task.b")
 
 

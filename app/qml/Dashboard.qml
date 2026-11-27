@@ -42,7 +42,7 @@ Item {
     // The summary and the art start 34 px under the weather. The lists start
     // below room for two summary lines, so they stay put however long it is.
     readonly property real summaryTop: wx.y + wx.height + Theme.headerGap          // 116.4
-    readonly property real listTop: summaryTop + 2 * Theme.para[1] + Theme.px(24)           // 190.8
+    readonly property real listTop: summaryTop + 3 * Theme.para[1] + Theme.px(24)           // 216
 
     EventList {
         objectName: "events"
@@ -74,7 +74,7 @@ Item {
         onFailed: text => dash.addFailure(text)
     }
 
-    // One or two lines of LLM-written summary, under the header; longer text elides.
+    // Up to three lines of LLM-written summary, under the header; longer text elides.
     Txt {
         id: summary
         objectName: "summary"
@@ -82,7 +82,7 @@ Item {
         width: 2 * dash.col3 + Theme.columnGutter
         boxTop: dash.summaryTop
         wrapMode: Text.Wrap
-        maximumLineCount: 2
+        maximumLineCount: 3
         elide: Text.ElideRight
         text: dash.d.summary || ""
         font.family: Theme.serif

@@ -44,9 +44,13 @@ QtObject {
     readonly property string serifTime: "Shippori Mincho B1 ExtraBold"   // its own family: tools/prepare_fonts.py
     readonly property string sans: "Zen Kaku Gothic Antique"
 
-    // Type roles: [size px, CSS line height px].
+    // Type roles: [size px, CSS line height px]. The headline sizes step by 1.5x
+    // from the 16 px text: 16, 24, 36, (54), 81 ~ 80, so each level reads as a
+    // clear step from the next (DESIGN.md). 18 (summary) and 14 (labels) sit
+    // just off the scale on purpose: reading text and small caps.
     readonly property var h1: [px(80), px(62.4)]       // time, serif 800
-    readonly property var h2: [px(28), px(30.8)]       // day, temperatures, set point, charge
+    readonly property var h2: [px(36), px(39.6)]       // day, current temperature
+    readonly property var h3: [px(24), px(26.4)]       // set point, charge
     readonly property var para: [px(18), px(25.2)]     // summary
     readonly property var caption: [px(18), px(23.4)]  // artwork title
     readonly property var label: [px(14), px(18.2)]    // section labels, sans 500 caps
@@ -59,5 +63,15 @@ QtObject {
         const ascent = Math.round(1.160 * size);
         const descent = Math.round(0.288 * size);
         return (lineBox - ascent - descent) / 2 + ascent;
+    }
+
+    // Cap heights (per em; digits are as tall). The fonts' ascent (1.16 em) sits
+    // far above Latin capitals, so the space above them grows with the size:
+    // text of different sizes levels its capitals with capTop, not its box tops.
+    readonly property real serifCap: 0.737      // Shippori Mincho B1 Bold
+    readonly property real timeCap: 0.740       // its ExtraBold, the time
+    readonly property real sansCap: 0.700       // Zen Kaku Gothic Antique
+    function capTop(size, lineBox, cap) {
+        return baselineIn(size, lineBox) - cap * size;
     }
 }

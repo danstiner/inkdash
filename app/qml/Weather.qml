@@ -22,6 +22,17 @@ Item {
     readonly property real dayWidth: Math.max(0, ...days.map(d => fm.advanceWidth(d.day)))
     readonly property real tempsWidth: Math.max(0, ...days.map(d => fm.advanceWidth(Fmt.hiLo(d.high, d.low))))
     readonly property real gap: Math.max(Theme.px(6), (width - current.width - dayWidth - Theme.px(18) - tempsWidth) / 3)
+
+    // Today's temperature is H2, and smaller only on a day whose reading ("100°",
+    // "-10°") would push the forecast past the column at the narrowest gaps.
+    // Its icon keeps to the digits: a little over their em (30:28).
+    readonly property string nowLabel: Fmt.deg(box.weather ? box.weather.temperature : null)
+    readonly property real iconPerEm: 30 / 28
+    FontMetrics { id: tm; font.family: Theme.serif; font.weight: Font.Bold; font.pixelSize: Theme.h2[0] }
+    readonly property real nowSize: {
+        const room = width - 3 * Theme.px(6) - dayWidth - Theme.px(18) - tempsWidth - Theme.px(4);
+        return Math.min(Theme.h2[0], room / (iconPerEm + tm.advanceWidth(nowLabel) / Theme.h2[0]));
+    }
     readonly property real dayX: current.width + gap
     readonly property real iconX: dayX + dayWidth + gap
     readonly property real tempsX: iconX + Theme.px(18) + gap
@@ -32,27 +43,30 @@ Item {
 
         width: nowIcon.width + Theme.px(4) + nowTemp.width
         height: Theme.h2[1]
+        // The digits' tops level with the first forecast row's capitals ("Fri"),
+        // the icon centred on the digits.
+        readonly property real digitsTop: Theme.capTop(Theme.text[0], Theme.text[1], Theme.sansCap)
         Icon {
             id: nowIcon
-            size: Theme.px(30)
-            y: (Theme.h2[1] - size) / 2
+            size: Math.round(box.nowSize * box.iconPerEm)
+            y: current.digitsTop + Theme.serifCap * box.nowSize / 2 - size / 2
             name: Fmt.weatherIcon(box.weather ? box.weather.condition : "", true)
         }
         Txt {
             id: nowTemp
             x: nowIcon.width + Theme.px(4)
-            boxTop: 0
-            text: Fmt.deg(box.weather ? box.weather.temperature : null)
+            boxTop: current.digitsTop - Theme.capTop(box.nowSize, Theme.h2[1], Theme.serifCap)
+            text: box.nowLabel
             font.family: Theme.serif
             font.weight: Font.Bold
-            font.pixelSize: Theme.h2[0]
+            font.pixelSize: box.nowSize
             lineBox: Theme.h2[1]
         }
     }
     Txt {
         visible: !!box.weather
         x: current.width - width
-        boxTop: Theme.h2[1] + Theme.px(2)
+        boxTop: 2 * box.rowPitch                   // on the third forecast row's line
         text: box.weather ? Fmt.hiLo(box.weather.high, box.weather.low) : ""
         color: Theme.grey
     }
