@@ -8,6 +8,10 @@ Item {
 
     Component { id: spyC; SignalSpy {} }
     Component { id: headC; Masthead { width: 501.33; now: new Date(2026, 10, 26, 14, 47) } }
+    Component { id: wxC; Weather { width: 234.667 } }
+    readonly property var sample: ({ condition: "rainy", temperature: 52, high: 54, low: 41, daily: [
+        {day: "Fri", condition: "rainy", high: 50, low: 39}, {day: "Sat", condition: "cloudy", high: 47, low: 36},
+        {day: "Sun", condition: "partlycloudy", high: 49, low: 38}] })
 
     TestCase {
         name: "Masthead"
@@ -36,6 +40,36 @@ Item {
             const spy = createTemporaryObject(spyC, root, { target: head, signalName: "menuRequested" })
             mousePress(head, head.width - 10, head.height / 2); wait(900); mouseRelease(head, head.width - 10, head.height / 2)
             compare(spy.count, 1)
+        }
+    }
+
+    TestCase {
+        name: "Weather"
+        when: windowShown
+
+        function test_fills_the_column() {
+            const wx = createTemporaryObject(wxC, root, { weather: sample })
+            compare(wx.height, 66.4)
+            fuzzyCompare(wx.tempsX + wx.tempsWidth, wx.width, 0.5)
+            verify(wx.gap > 12)                       // ~17 with the sample
+            fuzzyCompare(wx.iconX - (wx.dayX + wx.dayWidth), wx.gap, 0.01)
+        }
+
+        function test_hot_and_cold_still_fit() {
+            for (const t of [[100, 85, 102, 88], [-10, -15, -12, -20]]) {
+                const w = { condition: "sunny", temperature: t[0], high: t[0], low: t[1], daily: [
+                    {day: "Wed", condition: "sunny", high: t[2], low: t[3]},
+                    {day: "Thu", condition: "sunny", high: t[2], low: t[3]},
+                    {day: "Fri", condition: "sunny", high: t[2], low: t[3]}] }
+                const wx = createTemporaryObject(wxC, root, { weather: w })
+                verify(wx.gap >= 6, String(t))
+                verify(wx.tempsX + wx.tempsWidth <= wx.width + 0.5, String(t))
+            }
+        }
+
+        function test_no_weather() {
+            const wx = createTemporaryObject(wxC, root, { weather: null })
+            verify(wx)
         }
     }
 }

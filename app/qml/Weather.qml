@@ -1,14 +1,30 @@
 import QtQuick
 import "Fmt.js" as Fmt
 
-// Column 2, top: the weather now (icon and temperature over today's high and
-// low), with the next three days beside it.
+// Column 3, top: the weather now (icon and temperature over today's high and
+// low), with the next three days beside it. The block fills the column: the
+// width left over is shared equally between the three gaps (after today,
+// after the day names, after the icons).
+//
+//   ☂ 52°    Fri   ☂   50° / 39°
+//   54° / 41°  Sat   ☁   47° / 36°
+//              Sun   ☀   49° / 38°
 Item {
     id: box
     required property var weather      // {condition, temperature, high, low, daily[]} or null
 
     width: 232
-    height: 2 * (Theme.text[1] + 2) + Theme.text[1]
+    readonly property real rowPitch: Theme.text[1] + 2
+    height: 2 * rowPitch + Theme.text[1]
+
+    readonly property var days: ((box.weather && box.weather.daily) || []).slice(0, 3)
+    FontMetrics { id: fm; font.family: Theme.sans; font.pixelSize: Theme.text[0] }
+    readonly property real dayWidth: Math.max(0, ...days.map(d => fm.advanceWidth(d.day)))
+    readonly property real tempsWidth: Math.max(0, ...days.map(d => fm.advanceWidth(Fmt.hiLo(d.high, d.low))))
+    readonly property real gap: Math.max(6, (width - current.width - dayWidth - 18 - tempsWidth) / 3)
+    readonly property real dayX: current.width + gap
+    readonly property real iconX: dayX + dayWidth + gap
+    readonly property real tempsX: iconX + 18 + gap
 
     Item {
         id: current
@@ -42,22 +58,20 @@ Item {
     }
 
     Repeater {
-        model: ((box.weather && box.weather.daily) || []).slice(0, 3)
+        model: box.days
         delegate: Item {
             required property var modelData
             required property int index
-            x: current.width + 14
-            y: index * (Theme.text[1] + 2)
+            y: index * box.rowPitch
+            width: box.width
             height: Theme.text[1]
-            // The day column fits the widest name ("Wed" is 31 px), then a 6 px gap.
-            readonly property real iconX: 32 + 6
-            Txt { boxTop: 0; text: modelData.day; color: Theme.grey }
+            Txt { x: box.dayX; boxTop: 0; text: modelData.day; color: Theme.grey }
             Icon {
-                x: parent.iconX
+                x: box.iconX
                 y: (Theme.text[1] - size) / 2
                 name: Fmt.weatherIcon(modelData.condition, false)
             }
-            Txt { x: parent.iconX + 18 + 2 + 4; boxTop: 0; text: Fmt.hiLo(modelData.high, modelData.low) }
+            Txt { x: box.tempsX; boxTop: 0; text: Fmt.hiLo(modelData.high, modelData.low) }
         }
     }
 }

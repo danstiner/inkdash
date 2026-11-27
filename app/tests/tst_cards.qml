@@ -55,6 +55,15 @@ Item {
             compare(find(dash, "slot3").x + 144, 784)
         }
 
+        function test_weather_tops_column_3() {
+            const dash = createTemporaryObject(dashC, root)
+            const wx = find(dash, "weather")
+            verify(wx)
+            fuzzyCompare(wx.x, 549.33, 0.01)
+            compare(wx.y, 16)
+            fuzzyCompare(wx.width, 234.667, 0.01)
+        }
+
         function test_cards_are_144_wide() {
             for (const c of [heatC, lightsC, carC, homeC])
                 compare(createTemporaryObject(c, root).width, 144)

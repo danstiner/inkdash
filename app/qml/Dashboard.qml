@@ -56,7 +56,9 @@ Item {
     }
 
     Weather {
-        x: Theme.pad + dash.col3 + Theme.columnGutter
+        id: wx
+        objectName: "weather"
+        x: Theme.pad + 2 * (dash.col3 + Theme.columnGutter)
         y: Theme.pad
         width: dash.col3
         weather: dash.d.weather
