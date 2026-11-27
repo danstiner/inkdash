@@ -37,7 +37,7 @@ class TextFit:
             out.append(current)
         return out
 
-    def check(self, text: str, max_lines: int = 3, max_chars: int = 150) -> str | None:
+    def check(self, text: str, max_lines: int = 3, max_chars: int = 160) -> str | None:
         if len(text) > max_chars:
             return f"longer than {max_chars} characters"
         n = len(self.lines(text))

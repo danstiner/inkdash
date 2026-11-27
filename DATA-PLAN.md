@@ -487,7 +487,7 @@ dinner at four.") is written by a model, through Home Assistant's AI Task.
   about 10 times a day. After midnight, yesterday's line is hidden until the
   new one is written.
 - **Input:** the instructions carry the rules: one to three plain sentences,
-  about 25 words and at most 150 characters, only what's unusual today, calm
+  about 25 words and at most 160 characters, only what's unusual today, calm
   tone, 12-hour times in words ("at four"), no emoji, no greetings, and the
   summary alone (models otherwise count characters out loud in the reply). Then a compact JSON of today's
   facts:
@@ -499,7 +499,7 @@ dinner at four.") is written by a model, through Home Assistant's AI Task.
     bold rows, to mention first) and `inProgress` (the grey rows, worth a word
     only when they matter today).
 - **Checks before it's used:**
-  - at most 150 characters;
+  - at most 160 characters;
   - it wraps to at most three lines at the line's 501 px, measured with fontTools (pure
     Python, so nothing to compile in the add-on) and the
     `ShipporiMinchoB1-Medium.ttf` the app bundles.

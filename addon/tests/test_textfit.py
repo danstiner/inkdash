@@ -13,7 +13,7 @@ def test_check_ok():
 
 
 def test_check_too_long():
-    assert TextFit().check("x " * 80) == "longer than 150 characters"
+    assert TextFit().check("x " * 85) == "longer than 160 characters"
 
 
 def test_check_too_many_lines():

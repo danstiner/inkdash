@@ -64,6 +64,6 @@ Spacing:
   - At most three rows; past that, the third becomes "+N more".
 
 ## Behaviour notes
-- Summary is LLM-written, ≤ 3 lines (≤ 150 chars, asked for as about 25 words); mention only what's unusual. The add-on checks the fit at the line's 501 px.
+- Summary is LLM-written, ≤ 3 lines (≤ 160 chars, asked for as about 25 words); mention only what's unusual. The add-on checks the fit at the line's 501 px.
 - Artwork: a random work at boot, then the next one each day; the panel is cut 0.88 wide to 1 tall; the art box is 0.87, so the panels fit. The art column can later host timers / media controls.
 - The summary is capped at three lines and top-anchored under the header. The lists start at a fixed height below it, so they don't move when the summary is one line, three or none.

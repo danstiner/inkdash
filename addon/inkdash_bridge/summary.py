@@ -20,7 +20,7 @@ INSTRUCTIONS = (
     "Mention only what is unusual or worth planning around today, from the facts below. "
     "In house, warnings need someone's attention: mention them before anything else; "
     "inProgress items are routine, worth a word only when they matter today. "
-    "Calm, plain tone. About 25 words, at most 150 characters. "
+    "Calm, plain tone. About 25 words, at most 160 characters. "
     "Use 12-hour times in words where natural (\"at four\"). "
     "No emoji, no greeting, no quotation marks, no list. "
     "Reply with the summary only: no notes, no counting, no drafts."

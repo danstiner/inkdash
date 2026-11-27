@@ -111,7 +111,7 @@ def test_rules_drops_parts_to_fit():
     f["allDay"] = [title]
     f["_next"] = {"hour": "4pm", "title": "Thanksgiving dinner with everybody"}
     assert rules_summary(f, TextFit()) == f"{title}. Rain until 3pm."
-    f["allDay"] = [(title + " and then on and on into the third line of the summary")[:142]]
+    f["allDay"] = [(title + " and then on and on into the third line of the summary")[:150]]
     assert rules_summary(f, TextFit()) == f["allDay"][0] + "."
 
 
