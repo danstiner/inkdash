@@ -30,12 +30,13 @@ def _seed(ha: FakeHA) -> None:
 class Harness:
     """A running Bridge plus an inbox of everything it published."""
 
-    def __init__(self, ha, fake_todoist, intervals=FAST):
+    def __init__(self, ha, fake_todoist, intervals=FAST, clock=None):
         self.opts = load_options(FIXTURE / "options.json")
         self.client = HAClient(ha.url, TOKEN, backoff=(30, 60))
         self.todoist = Todoist("tok", base=fake_todoist.base) if fake_todoist else None
         self.bridge = Bridge(self.opts, self.client, self.todoist,
-                             calendar_ids=CAL_IDS, intervals=intervals)
+                             calendar_ids=CAL_IDS, intervals=intervals,
+                             **({"clock": clock} if clock else {}))
         self.published: list[dict] = []
         self.bridge.subscribe(self.published.append)
         self.task: asyncio.Task | None = None
@@ -114,9 +115,10 @@ async def test_bridge_ignores_invisible_change(ha, todo):
     async with Harness(ha, todo) as h:
         before = h.bridge.contract
         await ha.set_state("sensor.emporia_vue_power_minute_average", "7730")  # 0.43 kW
-        await h.settle()
+        # rebuild_s is an hour, so a new contract object means the change was received and rebuilt
+        await h.wait(lambda: h.bridge.contract is not before)
+        assert h.client.states["sensor.emporia_vue_power_minute_average"].state == "7730"
         assert len(h.published) == 1
-        assert h.bridge.contract is not None and before is not None
 
 
 async def test_no_rebuild_while_disconnected(ha, todo):
@@ -148,7 +150,7 @@ async def test_todoist_failure_keeps_last_tasks(ha, todo, caplog):
 
 
 async def test_calendar_refetch_on_entity_change(ha, todo):
-    async with Harness(ha, todo) as h:
+    async with Harness(ha, todo, Intervals(3600, 3600, 3600, 3600, calendar_min_gap_s=0)) as h:
         count = lambda: sum(1 for c in ha.calls if c["domain"] == "calendar")  # noqa: E731
         assert count() == 1
         ha.responses[("calendar", "get_events")] = {
@@ -160,7 +162,7 @@ async def test_calendar_refetch_on_entity_change(ha, todo):
 
 
 async def test_forecast_refetch_on_weather_change(ha, todo):
-    async with Harness(ha, todo) as h:
+    async with Harness(ha, todo, Intervals(3600, 3600, 3600, 3600, forecast_min_gap_s=0)) as h:
         count = lambda: sum(1 for c in ha.calls if c["domain"] == "weather")  # noqa: E731
         assert count() == 2
         await ha.set_state("weather.nws_home", "cloudy", {"temperature": 50})
@@ -169,12 +171,41 @@ async def test_forecast_refetch_on_weather_change(ha, todo):
         assert h.published[1]["weather"]["condition"] == "cloudy"
 
 
-async def test_calendar_failure_keeps_last_value(ha, todo):
-    async with Harness(ha, todo) as h:
+async def test_calendar_failure_keeps_last_value(ha, todo, caplog):
+    caplog.set_level(logging.INFO)
+    async with Harness(ha, todo, Intervals(3600, 3600, 3600, 3600, calendar_min_gap_s=0)) as h:
         ha.errors[("calendar", "get_events")] = {"code": "home_assistant_error", "message": "boom"}
         await ha.set_state("calendar.family", "on")
-        await h.settle()
+        await h.wait(lambda: any("calendar fetch failed" in r.getMessage() for r in caplog.records))
+        assert sum(1 for c in ha.calls if c["domain"] == "calendar") == 2
         assert h.bridge.contract["calendar"]["today"][0]["title"] == "Thanksgiving"
+        assert len(h.published) == 1
+
+
+async def test_weather_refetch_is_throttled(ha, todo):
+    async with Harness(ha, todo, Intervals(3600, 3600, 3600, 3600, forecast_min_gap_s=0.3)) as h:
+        count = lambda: sum(1 for c in ha.calls if c["domain"] == "weather")  # noqa: E731
+        assert count() == 2
+        for t in range(50, 55):
+            await ha.set_state("weather.nws_home", "rainy", {"temperature": t})
+        await h.wait(lambda: count() == 4)
+        await asyncio.sleep(0.6)
+        assert count() == 4
+
+
+async def test_refetch_at_local_midnight(ha, todo):
+    from datetime import UTC, datetime
+    now = [datetime(2026, 11, 27, 7, 59, 50, tzinfo=UTC)]  # 23:59:50 on the 26th, Los Angeles
+    async with Harness(ha, todo, Intervals(3600, 3600, 3600, 0.05), clock=lambda: now[0]) as h:
+        weather = lambda: sum(1 for c in ha.calls if c["domain"] == "weather")  # noqa: E731
+        starts = lambda: [c["service_data"]["start_date_time"] for c in ha.calls  # noqa: E731
+                          if c["domain"] == "calendar"]
+        assert starts() == ["2026-11-26T00:00:00-08:00"] and weather() == 2
+        now[0] = datetime(2026, 11, 27, 8, 0, 10, tzinfo=UTC)
+        await h.wait(lambda: len(starts()) == 2)
+        assert starts()[1] == "2026-11-27T00:00:00-08:00"
+        await h.wait(lambda: weather() == 4)
+        await h.wait(lambda: h.bridge.contract["snapshot"]["date"] == "2026-11-27")
 
 
 async def test_set_summary_publishes(ha, todo):

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -23,6 +24,10 @@ class Intervals:
     forecast_s: float = 3600
     todoist_s: float = 60
     rebuild_s: float = 60
+    # A fetch woken by an entity change waits until this long after the previous fetch
+    # of the same input; wakes inside the gap collapse into one fetch.
+    forecast_min_gap_s: float = 60
+    calendar_min_gap_s: float = 30
 
 
 class Bridge:
@@ -56,6 +61,8 @@ class Bridge:
         self._tasks: list[TodoTask] = []
         self._failing: set[str] = set()
         self._build_failing = False
+        self._day = None
+        self._day_pending: set[str] = set()
         self._calendar_dirty = asyncio.Event()
         self._forecast_dirty = asyncio.Event()
 
@@ -100,29 +107,48 @@ class Bridge:
         self._calendar_dirty.clear()
         self._forecast_dirty.clear()
         await asyncio.gather(self.refresh_calendar(), self.refresh_forecasts(), self.refresh_todoist())
+        self._day = self._local_date()
         self._ready = True
         self.rebuild()
         iv = self._intervals
         await asyncio.gather(
-            self._every(iv.calendar_s, self._calendar_dirty, self.refresh_calendar),
-            self._every(iv.forecast_s, self._forecast_dirty, self.refresh_forecasts),
-            self._every(iv.todoist_s, None, self.refresh_todoist),
-            self._every(iv.rebuild_s, None, self._rebuild_async),
+            self._every(iv.calendar_s, self._calendar_dirty, iv.calendar_min_gap_s,
+                        self.refresh_calendar, "calendar"),
+            self._every(iv.forecast_s, self._forecast_dirty, iv.forecast_min_gap_s,
+                        self.refresh_forecasts, "forecast"),
+            self._every(iv.todoist_s, None, 0, self.refresh_todoist),
+            self._every(iv.rebuild_s, None, 0, self._rebuild_async),
         )
 
-    @staticmethod
-    async def _every(interval: float, wake: asyncio.Event | None, fn) -> None:
+    def _local_date(self):
+        return self._clock().astimezone(self._tz).date()
+
+    async def _every(self, interval: float, wake: asyncio.Event | None, min_gap: float,
+                     fn, name: str | None = None) -> None:
+        last = time.monotonic()
         while True:
-            try:
-                if wake is None:
-                    await asyncio.sleep(interval)
-                else:
+            woken = False
+            if wake is None:
+                await asyncio.sleep(interval)
+            else:
+                try:
                     await asyncio.wait_for(wake.wait(), interval)
-            except TimeoutError:
-                pass
+                    woken = True
+                except TimeoutError:
+                    pass
+            if woken and name not in self._day_pending:
+                delay = last + min_gap - time.monotonic()
+                if delay > 0:
+                    await asyncio.sleep(delay)
             if wake is not None:
                 wake.clear()
-            await fn()
+            last = time.monotonic()
+            try:
+                await fn()
+            finally:
+                if name in self._day_pending:
+                    self._day_pending.discard(name)
+                    self.rebuild()
 
     def _on_change(self, ids: set[str]) -> None:
         if self._calendar_ids and ids.intersection(self._calendar_ids):
@@ -198,6 +224,16 @@ class Bridge:
     def rebuild(self) -> None:
         """Rebuild the contract and publish it if anything visible changed."""
         if not self._ready or self._tz is None or not self._ha.connected.is_set():
+            return
+        today = self._local_date()
+        if today != self._day:
+            # Midnight: the calendar window and forecasts describe yesterday. Refetch now
+            # (ignoring the min gap) and hold rebuilds until both have been tried.
+            self._day = today
+            self._day_pending = {"calendar", "forecast"}
+            self._calendar_dirty.set()
+            self._forecast_dirty.set()
+        if self._day_pending:
             return
         inputs = Inputs(self._ha.states, self._tz, self._twice_daily, self._hourly,
                         self._calendar, self._tasks, self._summary)
