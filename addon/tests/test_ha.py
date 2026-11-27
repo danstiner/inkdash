@@ -181,6 +181,28 @@ async def test_get_config_and_states(ha):
         assert EntityState.from_ha(listed[0]).state == "off"
 
 
+async def test_device_names(ha):
+    ha.entity_registry = [
+        {"entity_id": "sensor.printer_print_status", "device_id": "d1"},
+        {"entity_id": "vacuum.ron", "device_id": "d2"},
+        {"entity_id": "sensor.loose", "device_id": None},
+    ]
+    ha.device_registry = [
+        {"id": "d1", "name": "Bambu Lab P1S", "name_by_user": None},
+        {"id": "d2", "name": "Roomba j7", "name_by_user": "Ron"},
+    ]
+    async with Harness(ha, []) as h:
+        assert await h.client.device_names() == {
+            "sensor.printer_print_status": "Bambu Lab P1S", "vacuum.ron": "Ron"}
+
+
+async def test_device_names_unavailable_is_an_error(ha):
+    ha.registries_supported = False
+    async with Harness(ha, []) as h:
+        with pytest.raises(HAError):
+            await h.client.device_names()
+
+
 async def test_reconnect_resubscribes(ha):
     ha.states["light.porch"] = dict(PORCH)
     async with Harness(ha, ["light.porch"]) as h:

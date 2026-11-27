@@ -493,14 +493,15 @@ dinner at four.") is written by a model, through Home Assistant's AI Task.
   facts:
   - the date and the time now;
   - the next sunset and sunrise (Home Assistant's `sun.sun`, when present);
-  - today's all-day and timed events, with their descriptions and locations
-    (all of today's: the model compares them with now);
+  - today's all-day and timed events, with the calendars they're on and their
+    descriptions and locations (all of today's: the model compares them with now);
   - the open to-dos, with due dates;
   - the rest of the day's hourly forecast;
   - anything unusual in the house, split like the Home card: `warnings` (the
-    bold rows, to mention first) and `inProgress` (the grey rows, worth a word
-    only when they matter today). A print's finish time carries its date when
-    it isn't today.
+    bold rows, to mention first) and `active` (the grey rows, worth a word
+    only when they matter today). Each is `{device, status}`: the device's name
+    from Home Assistant's device registry (else the entity's own name; none for
+    a notification). A print's finish time carries its date when it isn't today.
 
   The facts are data, not a digest of it: every time is local, today's written
   "2:25 pm" and another day's with its date ("Friday 27 November, 2:25 pm"),

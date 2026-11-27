@@ -44,6 +44,9 @@ class FakeHA:
         self.notifications_supported = True  # False: answer persistent_notification/subscribe with unknown_command
         self.notifications: dict[str, dict[str, Any]] = {}
         self.silent_notification_subscribes = 0  # ignore the next N persistent_notification/subscribes
+        self.entity_registry: list[dict[str, Any]] = []  # config/entity_registry/list
+        self.device_registry: list[dict[str, Any]] = []  # config/device_registry/list
+        self.registries_supported = True  # False: answer the registry lists with unknown_command
         self.url = ""
         self._sockets: list[web.WebSocketResponse] = []
         self._subs: dict[web.WebSocketResponse, int] = {}
@@ -229,6 +232,10 @@ class FakeHA:
             await ok(self.config)
         elif kind == "get_states":
             await ok(self._get_states())
+        elif kind == "config/entity_registry/list" and self.registries_supported:
+            await ok(self.entity_registry)
+        elif kind == "config/device_registry/list" and self.registries_supported:
+            await ok(self.device_registry)
         else:
             await ws.send_json(
                 {

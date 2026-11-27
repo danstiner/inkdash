@@ -21,7 +21,7 @@ def test_once_facts_prints_what_the_summary_model_gets(capsys):
     assert main(["once", "--fixture", str(FIXTURE), "--facts"]) == 0
     f = json.loads(capsys.readouterr().out)
     assert f["now"] == {"date": "Thursday 26 November", "time": "2:47 pm"}
-    assert f["house"]["inProgress"][-1] == "Printing until 3:50 pm"
+    assert f["house"]["active"][-1]["status"] == "Printing until 3:50 pm"
     assert not any(k.startswith("_") for k in f)
 
 
@@ -68,6 +68,8 @@ async def test_once_live_facts():
         ha.responses[("calendar", "get_events")] = json.loads((FIXTURE / "calendar.json").read_text())
         ha.responses[("weather", "get_forecasts")] = {
             "weather.nws_home": {"forecast": json.loads((FIXTURE / "twice_daily.json").read_text())}}
+        ha.entity_registry = [{"entity_id": "sensor.printer_print_status", "device_id": "d1"}]
+        ha.device_registry = [{"id": "d1", "name": "Bambu Lab P1S", "name_by_user": None}]
         raw = json.loads((FIXTURE / "options.json").read_text())
         raw.pop("todoist_token", None)
         from inkdash_bridge.options import parse_options
@@ -82,4 +84,5 @@ async def test_once_live_facts():
             m.Bridge = orig_bridge
         assert f["now"] == {"date": "Thursday 26 November", "time": "2:47 pm"}
         assert f["sun"]["sunset"] == "4:42 pm"
-        assert f["allDayEvents"] == [{"title": "Thanksgiving"}]
+        assert f["allDayEvents"] == [{"title": "Thanksgiving", "calendar": "Family"}]
+        assert f["house"]["active"][-1] == {"device": "Bambu Lab P1S", "status": "Printing until 3:50 pm"}

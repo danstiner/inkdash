@@ -31,6 +31,7 @@ class Inputs:
     tasks: list[TodoTask]
     summary: str = ""
     notifications: list[dict] = field(default_factory=list)
+    device_names: dict[str, str] = field(default_factory=dict)   # entity id -> its device's name
 
 
 @dataclass

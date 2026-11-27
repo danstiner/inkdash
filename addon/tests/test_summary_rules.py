@@ -10,8 +10,13 @@ from pathlib import Path
 FIXTURE = Path(__file__).parent / "fixtures" / "thanksgiving"
 
 
+DEVICES = {"sensor.emporia_vue_power_minute_average": "Emporia Vue",
+           "sensor.printer_print_status": "Bambu Lab P1S"}
+
+
 def _facts():
     inputs, opts, now = load_fixture(FIXTURE)
+    inputs.device_names = dict(DEVICES)
     contract = build_contract(inputs, opts, now, Memo())
     return facts(contract, inputs, opts, now), (inputs, now)
 
@@ -24,11 +29,11 @@ def test_facts_shape():
     assert list(pub) == ["now", "sun", "allDayEvents", "events", "todos", "forecast", "house"]
     assert pub["now"] == {"date": "Thursday 26 November", "time": "2:47 pm"}
     assert pub["sun"] == {"sunset": "4:42 pm", "sunrise": "Friday 27 November, 7:24 am"}
-    assert pub["allDayEvents"] == [{"title": "Thanksgiving"}]
+    assert pub["allDayEvents"] == [{"title": "Thanksgiving", "calendar": "Family"}]
     assert pub["events"] == [
-        {"start": "10 am", "end": "2 pm", "title": "Turkey in the oven", "location": "Kitchen"},
-        {"start": "1:30 pm", "end": "2:30 pm", "title": "Pick up Grandma"},
-        {"start": "4 pm", "end": "7 pm", "title": "Thanksgiving dinner",
+        {"start": "10 am", "end": "2 pm", "title": "Turkey in the oven", "calendar": "Family", "location": "Kitchen"},
+        {"start": "1:30 pm", "end": "2:30 pm", "title": "Pick up Grandma", "calendar": "Personal"},
+        {"start": "4 pm", "end": "7 pm", "title": "Thanksgiving dinner", "calendar": "Family, Personal",
          "description": "Bring the pie. Grandma's recipe, the one in the blue folder."},
     ]
     assert pub["todos"] == [{"title": "Chill the cider", "due": "Thursday 26 November"},
@@ -38,7 +43,8 @@ def test_facts_shape():
     assert pub["forecast"][0] == {"time": "2 pm", "condition": raw[0]["condition"],
                                   "temperature": raw[0]["temperature"], "precipitationChance": raw[0]["precip"]}
     assert [h["time"] for h in pub["forecast"]][-1] == "11 pm"
-    assert pub["house"] == {"warnings": [], "inProgress": ["Using 1.8 kW", "Printing until 3:50 pm"]}
+    assert pub["house"] == {"warnings": [], "active": [{"device": "Emporia Vue", "status": "Using 1.8 kW"},
+                                                       {"device": "Bambu Lab P1S", "status": "Printing until 3:50 pm"}]}
     assert f["_next"] == {"hour": "4pm", "title": "Thanksgiving dinner"}
 
 
@@ -48,7 +54,15 @@ def test_a_time_on_another_day_carries_its_date():
     inputs.states["sensor.printer_end_time"] = end.__class__(**{**end.__dict__, "state": "2026-11-27T22:25:00+00:00"})
     contract = build_contract(inputs, opts, now, Memo())
     f = facts(contract, inputs, opts, now)
-    assert "Printing until Friday 27 November, 2:25 pm" in f["house"]["inProgress"]
+    assert {"status": "Printing until Friday 27 November, 2:25 pm"} in f["house"]["active"]
+
+
+def test_a_device_falls_back_to_the_entity_name_then_to_none():
+    inputs, opts, now = load_fixture(FIXTURE)
+    inputs.states["sensor.printer_print_status"].attributes["friendly_name"] = "Printer status"
+    contract = build_contract(inputs, opts, now, Memo())
+    active = facts(contract, inputs, opts, now)["house"]["active"]
+    assert active == [{"status": "Using 1.8 kW"}, {"device": "Printer status", "status": "Printing until 3:50 pm"}]
 
 
 def test_no_sun_entity_no_sun_fact():
@@ -155,7 +169,7 @@ def test_instructions_one_line():
 
 
 def test_instructions_explain_house_priorities():
-    assert "warnings" in INSTRUCTIONS and "inProgress" in INSTRUCTIONS
+    assert "warnings" in INSTRUCTIONS and "active" in INSTRUCTIONS and "inProgress" not in INSTRUCTIONS
 
 
 def test_house_facts_by_priority():
@@ -165,7 +179,8 @@ def test_house_facts_by_priority():
     status["rows"] = [{"icon": "alert", "text": "Lock battery low", "strong": True},
                       {"icon": "printer", "text": "Printing", "detail": "3:50", "strong": False}]
     f = facts(contract, inputs, opts, now)
-    assert f["house"] == {"warnings": ["Lock battery low"], "inProgress": ["Printing until 3:50 pm"]}
+    assert f["house"] == {"warnings": [{"status": "Lock battery low"}],
+                          "active": [{"status": "Printing until 3:50 pm"}]}
     assert f["_house_kinds"] == ["alert", "printer"]
 
 

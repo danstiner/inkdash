@@ -14,7 +14,7 @@ TZ = ZoneInfo("America/Los_Angeles")
 FACTS = {"now": {"date": "Thursday 26 November", "time": "12 pm"}, "allDayEvents": [{"title": "Thanksgiving"}], "events": [],
          "todos": [{"title": "Chill the cider"}],
          "forecast": [{"time": "12 pm", "condition": "sunny", "temperature": 50, "precipitationChance": 0}],
-         "house": {"warnings": [], "inProgress": []}, "_timed": [], "_house_kinds": [], "_next": {"hour": "4pm", "title": "Dinner"},
+         "house": {"warnings": [], "active": []}, "_timed": [], "_house_kinds": [], "_next": {"hour": "4pm", "title": "Dinner"},
          "_allDay": ["Thanksgiving"], "_forecast": [{"hour": "12:00", "condition": "sunny", "temperature": 50, "precip": 0}]}
 
 

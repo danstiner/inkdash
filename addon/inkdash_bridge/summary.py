@@ -25,7 +25,7 @@ INSTRUCTIONS = (
     "Write the short summary shown under the clock on a home dashboard: one to three sentences. "
     "Mention only what is unusual or worth planning around today, from the facts below. "
     "In house, warnings need someone's attention: mention them before anything else; "
-    "inProgress items are routine, worth a word only when they matter today. "
+    "active items are routine, worth a word only when they matter today. "
     "Calm, plain tone. About 25 words, at most 160 characters. "
     "Use 12-hour times in words where natural (\"at four\"). "
     "No emoji, no greeting, no quotation marks, no list. "
@@ -70,7 +70,8 @@ def facts(contract: dict, inputs: "Inputs", opts: "Options", now: datetime) -> d
         return _time(time.fromisoformat(hm)) if hm != "23:59" else "midnight"
 
     entries = contract["calendar"]["today"]
-    details = event_details(inputs.calendar)
+    details = event_details(inputs.calendar, {cid: inputs.states[cid].attributes.get("friendly_name")
+                                              for cid in inputs.calendar if cid in inputs.states})
     now_hm = hhmm(local)
     events, upcoming = [], None
     for e in entries:
@@ -102,6 +103,23 @@ def facts(contract: dict, inputs: "Inputs", opts: "Options", now: datetime) -> d
             return f"{r['text']} until {moment(end)}"
         return _row_text(r)
 
+    def source(r: dict) -> str | None:
+        """The entity a Home row reports on (none for a notification)."""
+        icon = r.get("icon")
+        if icon == "plant":
+            return next((p.moisture for p in opts.plants if r["text"].startswith(p.name)), None)
+        option = {"printer": (opts.printer, "state"), "bolt": (opts.power, "entity"),
+                  "garage": (opts.garage, "door"), "vacuum": (opts.vacuum, "entity"),
+                  "litter": (opts.litter_box, "status"), "paw": (opts.litter_box, "status")}.get(icon)
+        return getattr(option[0], option[1]) if option and option[0] else None
+
+    def house_row(r: dict) -> dict:
+        """The row's text with what it is about: its device's name, else the entity's own."""
+        entity = source(r)
+        state = inputs.states.get(entity) if entity else None
+        device = entity and (inputs.device_names.get(entity) or (state and state.attributes.get("friendly_name")))
+        return {**({"device": device} if device else {}), "status": row_text(r)}
+
     f.update({
         "allDayEvents": [{"title": e["title"], **details.get(e["title"], {})} for e in entries if e.get("allDay")],
         "events": events,
@@ -110,8 +128,8 @@ def facts(contract: dict, inputs: "Inputs", opts: "Options", now: datetime) -> d
         "forecast": [{"time": _time(time.fromisoformat(h["hour"])), "condition": h["condition"],
                       "temperature": h["temperature"], "precipitationChance": h["precip"]} for h in forecast],
         # The Home card's tiers: bold rows need attention, the rest are in progress.
-        "house": {"warnings": [row_text(r) for r in rows if r.get("strong")],
-                  "inProgress": [row_text(r) for r in rows if not r.get("strong")]},
+        "house": {"warnings": [house_row(r) for r in rows if r.get("strong")],
+                  "active": [house_row(r) for r in rows if not r.get("strong")]},
         "_next": upcoming,
         # For the digest and the rules fallback.
         "_allDay": [e["title"] for e in entries if e.get("allDay")],

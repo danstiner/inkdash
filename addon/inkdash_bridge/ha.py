@@ -328,3 +328,10 @@ class HAClient:
 
     async def get_states(self) -> list[dict]:
         return await self._command({"type": "get_states"}, 30)
+
+    async def device_names(self) -> dict[str, str]:
+        """Each entity's device name, the user's own name for it first; only entities on a device."""
+        entities = await self._command({"type": "config/entity_registry/list"}, 30)
+        devices = await self._command({"type": "config/device_registry/list"}, 30)
+        names = {d["id"]: d.get("name_by_user") or d.get("name") for d in devices or []}
+        return {e["entity_id"]: names[e["device_id"]] for e in entities or [] if names.get(e.get("device_id"))}
