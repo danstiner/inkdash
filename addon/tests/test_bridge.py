@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,11 @@ def _seed(ha: FakeHA) -> None:
     ha.responses[("calendar", "get_events")] = json.loads((FIXTURE / "calendar.json").read_text())
 
 
+# The fixture's "now" (14:47 in Los Angeles on the 26th). The default clock is
+# pinned to it so the fixture's calendar is "today" whatever the real date.
+FIXTURE_NOW = datetime(2026, 11, 26, 22, 47, tzinfo=UTC)
+
+
 class Harness:
     """A running Bridge plus an inbox of everything it published."""
 
@@ -37,7 +43,7 @@ class Harness:
         self.bridge = Bridge(self.opts, self.client, self.todoist,
                              calendar_ids=CAL_IDS, intervals=intervals,
                              summary=summary(self.client) if summary else None,
-                             **({"clock": clock} if clock else {}))
+                             clock=clock or (lambda: FIXTURE_NOW))
         self.published: list[dict] = []
         self.bridge.subscribe(self.published.append)
         self.task: asyncio.Task | None = None

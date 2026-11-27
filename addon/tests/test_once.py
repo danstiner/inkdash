@@ -1,4 +1,5 @@
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fakeha import TOKEN, FakeHA
@@ -38,11 +39,14 @@ async def test_once_live_waits_for_first_publish():
                              "next_cursor": None}}
         opts = load_options(FIXTURE / "options.json")
         import inkdash_bridge.__main__ as m
-        orig = m.Todoist
+        orig, orig_bridge = m.Todoist, m.Bridge
         m.Todoist = lambda token, query: orig(token, query, base=todo.base)
+        # Pin the clock to the fixture's day, or the calendar misses "today".
+        fixture_now = datetime(2026, 11, 26, 22, 47, tzinfo=UTC)
+        m.Bridge = lambda *a, **kw: orig_bridge(*a, clock=lambda: fixture_now, **kw)
         try:
             contract = await _once_live(opts, ha.url, TOKEN)
         finally:
-            m.Todoist = orig
+            m.Todoist, m.Bridge = orig, orig_bridge
         assert contract["tasks"][0]["title"] == "Chill the cider"
         assert contract["calendar"]["today"][0]["title"] == "Thanksgiving"
