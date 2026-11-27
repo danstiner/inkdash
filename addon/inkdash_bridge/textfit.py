@@ -1,0 +1,45 @@
+"""Width check matching the screen's text layout (no kerning)."""
+from pathlib import Path
+
+from fontTools.ttLib import TTFont
+
+DEFAULT_FONT = Path(__file__).parent / "fonts" / "ShipporiMinchoB1-Medium.ttf"
+
+
+class TextFit:
+    def __init__(self, font_path: Path = DEFAULT_FONT, px: float = 18, width: float = 488):
+        font = TTFont(font_path)
+        self._cmap = font.getBestCmap()
+        self._hmtx = font["hmtx"]
+        self._upem = font["head"].unitsPerEm
+        self.px = px
+        self.line_width = width
+
+    def _advance(self, ch: str) -> int:
+        glyph = self._cmap.get(ord(ch)) or self._cmap[ord("?")]
+        return self._hmtx[glyph][0]
+
+    def width(self, text: str) -> float:
+        return sum(self._advance(c) for c in text) * self.px / self._upem
+
+    def lines(self, text: str) -> list[str]:
+        out: list[str] = []
+        current = ""
+        for word in text.split(" "):
+            candidate = f"{current} {word}" if current else word
+            if current and self.width(candidate) > self.line_width:
+                out.append(current)
+                current = word
+            else:
+                current = candidate
+        if current or not out:
+            out.append(current)
+        return out
+
+    def check(self, text: str, max_lines: int = 2, max_chars: int = 100) -> str | None:
+        if len(text) > max_chars:
+            return f"longer than {max_chars} characters"
+        n = len(self.lines(text))
+        if n > max_lines:
+            return f"wraps to {n} lines at {self.line_width:g} px"
+        return None

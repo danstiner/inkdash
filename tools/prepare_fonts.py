@@ -24,6 +24,7 @@ from fontTools.ttLib.tables._g_l_y_f import Glyph, GlyphComponent
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "assets/fonts"
+BRIDGE_FONTS = ROOT / "addon/inkdash_bridge/fonts"
 CACHE = ROOT / ".cache/fonts-src"
 BASE = "https://raw.githubusercontent.com/google/fonts/main/ofl"
 
@@ -123,6 +124,11 @@ def main() -> None:
             dest = OUT / name
             font.save(dest)
             print(f"{dest.relative_to(ROOT)}  {dest.stat().st_size // 1024} KB")
+
+    # The add-on measures summary text with the Medium face; ship it in the package.
+    BRIDGE_FONTS.mkdir(parents=True, exist_ok=True)
+    for name in ("ShipporiMinchoB1-Medium.ttf", "OFL-ShipporiMinchoB1.txt"):
+        (BRIDGE_FONTS / name).write_bytes((OUT / name).read_bytes())
 
 
 if __name__ == "__main__":
