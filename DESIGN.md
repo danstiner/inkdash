@@ -1,6 +1,11 @@
 # E-ink home dashboard — design spec (board 30)
 
 Reference render: `dashboard.html` (static, 800×480, open in a browser). Sample data only.
+Where this spec and the render disagree, the spec wins. Three later changes aren't in the render:
+
+- the artwork title is 16 px;
+- the Heat card shows humidity;
+- the Home label sits at the top of its card.
 
 ## Display
 - 7.3" landscape e-ink, 800×480 px, touch. ≈128 ppi → 1 px ≈ 0.2 mm.
@@ -12,7 +17,8 @@ Reference render: `dashboard.html` (static, 800×480, open in a browser). Sample
 |---|---|---|---|---|
 | Serif H1 | Shippori Mincho B1 | 800 | 80 / 0.78 | Time |
 | Serif H2 | Shippori Mincho B1 | 700 | 28 / 1.1 | Day name, current temp, setpoint, charge % |
-| Serif paragraph | Shippori Mincho B1 | 500 | 18 / 1.4 | Daily summary, artwork title |
+| Serif paragraph | Shippori Mincho B1 | 500 | 18 / 1.4 | Daily summary |
+| Serif small | Shippori Mincho B1 | 500 | 16 / 1.3 | Artwork title (same size as its sans credit) |
 | Sans label | Zen Kaku Gothic Antique | 500, UPPERCASE, +0.1em | 14 / 1.3 | Section labels (TODAY, HEAT…) |
 | Sans text | Zen Kaku Gothic Antique | 400 (700 for emphasis) | 16 / 1.3 | Everything else |
 
@@ -24,7 +30,7 @@ Fonts: Google Fonts (`Shippori+Mincho+B1:wght@500;700;800`, `Zen+Kaku+Gothic+Ant
 - Rows: top 2fr / bottom 1fr (≈267 / 133 px), 24 px gap.
 - Top row: 3 equal columns.
   - Columns 1–2 (one block): `[time + day/date + weather]` | `[Today list]`, then the summary as one full-width line beneath.
-  - Column 3: artwork (fills height) + caption (title 18 serif, credit 16 sans grey).
+  - Column 3: artwork (fills height) + caption (title 16 serif, credit 16 sans grey).
 - Bottom row: 4 equal columns, bottom-aligned: Heat · Lights · Car · Home.
 
 ## Components
@@ -32,10 +38,13 @@ Fonts: Google Fonts (`Shippori+Mincho+B1:wght@500;700;800`, `Zen+Kaku+Gothic+Ant
 - **Today:** timed events (time in grey, 2.8em column; next big event bold), then open to-dos with checkboxes in the time column. Completed to-dos hidden.
 - **Action card:** label → 44 px control row → one grey text line.
   - Visible buttons are 36 px circles (1.5 px outline, or solid black when on); hit area 44×44 (~8.8 mm). Edge buttons bleed 4 px outside the card so circles align with the label.
-  - Heat: − / setpoint (H2) / +; line "Now 66° · Heating".
+  - Heat: − / setpoint (H2) / +; line "Now 66° · Heating". Indoor humidity ("38% RH", label style) sits right-aligned in the label row; it is hidden when unknown. On the grey line it would be 167 px of the card's 168.
   - Lights: three bulb circles, name under each; solid = on.
   - Car: charge % (H2) + 4 px bar with tick at charge limit; line "To 80% · 11:40 pm".
-- **Home (exceptions only):** active items bold black with icon (e.g. printer ETA, power draw); everything normal collapses to one grey line ("Everything locked").
+- **Home (exceptions only):** active items bold black with icon (e.g. printer ETA, power draw).
+  - Everything normal collapses to one grey line: "Everything locked", or "Garage closed" in a house without smart locks.
+  - The label sits at the top like the other cards'. Rows stack up from the bottom, so the last one lines up with their grey lines.
+  - At most three rows; past that, the third becomes "+N more".
 
 ## Behaviour notes
 - Summary is LLM-written, ≤ 2 lines at 488 px (~100 chars); mention only what's unusual.
