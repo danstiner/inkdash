@@ -142,6 +142,7 @@ private slots:
         QWebSocket *first = peer;
         first->close();
         QTRY_VERIFY_WITH_TIMEOUT(peer && peer != first && peer->state() == QAbstractSocket::ConnectedState, 3000);
+        peer->sendTextMessage(dash(1));
         QTRY_VERIFY_WITH_TIMEOUT(ds.canSend(), 2000);
     }
 
@@ -240,6 +241,7 @@ private slots:
         ds.setRefreshSeconds(1);
         waitPeer();
         QWebSocket *first = peer;
+        first->sendTextMessage(dash(1));
         int connections = 1;
         connect(server, &QWebSocketServer::newConnection, this, [&] { ++connections; });
         QTest::qWait(2300);
@@ -253,6 +255,7 @@ private slots:
         DataSource ds;
         ds.setSource(url());
         waitPeer();
+        peer->sendTextMessage(dash(1));
         QTRY_VERIFY_WITH_TIMEOUT(ds.canSend(), 2000);
         QSignalSpy spy(&ds, &DataSource::actionResult);
         const int a = ds.send({{"action", "x"}});
@@ -273,6 +276,58 @@ private slots:
         QCOMPARE(spy[1][0].toInt(), 1);
         QCOMPARE(spy[1][1].toBool(), true);
         QCOMPARE(spy[1][2].toString(), QString());
+    }
+
+    void silentSocketIsReconnected()
+    {
+        DataSource ds;
+        ds.setOfflineAfterMs(300);
+        ds.setReconnectMs(50, 200);
+        QSignalSpy conns(server, &QWebSocketServer::newConnection);
+        ds.setSource(url());
+        waitPeer();
+        peer->sendTextMessage(dash(1));
+        QTRY_VERIFY_WITH_TIMEOUT(ds.ready(), 2000);
+        // Then nothing: the client gives up on this socket and opens another.
+        QTRY_VERIFY_WITH_TIMEOUT(conns.count() >= 2, 4000);
+    }
+
+    void outstandingActionFailsWhenSocketCloses()
+    {
+        DataSource ds;
+        ds.setReconnectMs(50, 200);
+        ds.setSource(url());
+        waitPeer();
+        peer->sendTextMessage(dash(1));
+        QTRY_VERIFY_WITH_TIMEOUT(ds.canSend(), 2000);
+        QSignalSpy spy(&ds, &DataSource::actionResult);
+        const int id = ds.send({{"action", "x"}});
+        const int answered = ds.send({{"action", "y"}});
+        QTRY_COMPARE_WITH_TIMEOUT(received.size(), 2, 2000);
+        peer->sendTextMessage(QStringLiteral("{\"type\":\"result\",\"id\":%1,\"ok\":true}").arg(answered));
+        QTRY_COMPARE_WITH_TIMEOUT(spy.count(), 1, 2000);
+        peer->close();
+        QTRY_COMPARE_WITH_TIMEOUT(spy.count(), 2, 3000);
+        QCOMPARE(spy[1][0].toInt(), id);
+        QCOMPARE(spy[1][1].toBool(), false);
+        QCOMPARE(spy[1][2].toString(), QString("connection lost"));
+        QTest::qWait(300);
+        QCOMPARE(spy.count(), 2);
+    }
+
+    void cannotSendWhileOffline()
+    {
+        DataSource ds;
+        ds.setOfflineAfterMs(300);
+        ds.setSource(url());
+        waitPeer();
+        QVERIFY(!ds.online());
+        QVERIFY(!ds.canSend());
+        QCOMPARE(ds.send({{"action", "x"}}), -1);
+        peer->sendTextMessage(dash(1));
+        QTRY_VERIFY_WITH_TIMEOUT(ds.canSend(), 2000);
+        QTRY_VERIFY_WITH_TIMEOUT(!ds.online(), 3000);
+        QVERIFY(!ds.canSend());
     }
 
     void sendWhenDisconnectedReturnsMinusOne()

@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QObject>
 #include <QTimer>
+#include <QSet>
 #include <QUrl>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
@@ -29,7 +30,7 @@ class DataSource : public QObject
     // ws(s): a message arrived within offlineAfterMs.
     Q_PROPERTY(bool online READ online NOTIFY onlineChanged)
     Q_PROPERTY(QDateTime lastMessageAt READ lastMessageAt NOTIFY onlineChanged)
-    // ws(s) source and connected.
+    // ws(s) source, connected, and heard from within offlineAfterMs.
     Q_PROPERTY(bool canSend READ canSend NOTIFY onlineChanged)
     // The source is ws:// or wss://.
     Q_PROPERTY(bool live READ live NOTIFY dataChanged)
@@ -54,7 +55,7 @@ public:
 
     bool online() const;
     QDateTime lastMessageAt() const { return m_lastMessageAt; }
-    bool canSend() const { return live() && connected(); }
+    bool canSend() const { return live() && connected() && online(); }
     bool live() const;
 
     // Reloads; on a ws source, drops the connection and reconnects at once.
@@ -81,6 +82,7 @@ private:
     void touch();
     void updateRefreshTimer();
     void refreshOnline();
+    void failOutstanding();
 
     QString m_source;
     QString m_token;
@@ -104,6 +106,7 @@ private:
     int m_maxMs = 60000;
     int m_backoffMs = 1000;
     int m_nextId = 1;
+    QSet<int> m_outstanding; // sent, no result yet
     bool m_lastOnline = true;
     bool m_lastConnected = false;
 };

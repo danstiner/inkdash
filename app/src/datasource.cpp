@@ -10,6 +10,7 @@
 #include <QNetworkRequest>
 #include <QUrl>
 #include <QWebSocket>
+#include <utility>
 #include <QJsonValue>
 
 DataSource::DataSource(QObject *parent)
@@ -82,6 +83,7 @@ void DataSource::refreshOnline()
 {
     const bool now = online();
     const bool conn = connected();
+    const bool wentSilent = live() && conn && m_lastOnline && !now;
     const bool changed = now != m_lastOnline || conn != m_lastConnected;
     m_lastOnline = now;
     m_lastConnected = conn;
@@ -92,6 +94,19 @@ void DataSource::refreshOnline()
     }
     if (changed)
         emit onlineChanged();
+    if (wentSilent) {
+        // A socket that has gone silent is dead (VM reset, power loss): reconnect.
+        m_ws->abort();
+        failOutstanding();
+        scheduleReconnect();
+    }
+}
+
+void DataSource::failOutstanding()
+{
+    const QSet<int> ids = std::exchange(m_outstanding, {});
+    for (int id : ids)
+        emit actionResult(id, false, QStringLiteral("connection lost"));
 }
 
 void DataSource::closeSocket()
@@ -101,6 +116,7 @@ void DataSource::closeSocket()
     m_closingIntentionally = true;
     m_ws->abort();
     m_closingIntentionally = false;
+    failOutstanding();
 }
 
 void DataSource::connectSocket()
@@ -111,6 +127,7 @@ void DataSource::connectSocket()
         m_ws = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this);
         connect(m_ws, &QWebSocket::connected, this, [this] { refreshOnline(); });
         connect(m_ws, &QWebSocket::disconnected, this, [this] {
+            failOutstanding();
             refreshOnline();
             if (!m_closingIntentionally)
                 scheduleReconnect();
@@ -162,6 +179,7 @@ void DataSource::handleMessage(const QString &text)
     } else if (type == QLatin1String("heartbeat")) {
         // lastMessageAt only
     } else if (type == QLatin1String("result") && obj.value(QLatin1String("id")).isDouble()) {
+        m_outstanding.remove(obj.value(QLatin1String("id")).toInt());
         emit actionResult(obj.value(QLatin1String("id")).toInt(), obj.value(QLatin1String("ok")).toBool(),
                           obj.value(QLatin1String("error")).toString());
     } else {
@@ -177,6 +195,7 @@ int DataSource::send(const QVariantMap &action)
     const int id = m_nextId++;
     msg.insert(QStringLiteral("type"), QStringLiteral("action"));
     msg.insert(QStringLiteral("id"), id);
+    m_outstanding.insert(id);
     m_ws->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(msg)).toJson(QJsonDocument::Compact)));
     return id;
 }
