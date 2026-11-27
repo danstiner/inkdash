@@ -92,7 +92,7 @@ def test_printer_finishes_at():
     }
     o = opts(printer=PrinterOpt(STATE, finishes_at=FINISH))
     assert card(states, o)["rows"] == [
-        {"icon": "printer", "text": "Print done 3:50", "strong": False},
+        {"icon": "printer", "text": "Print done", "detail": "3:50", "strong": False},
     ]
 
 
@@ -100,7 +100,7 @@ def test_printer_remaining():
     states = {STATE: st(STATE, "printing"), REMAIN: st(REMAIN, "32")}
     o = opts(printer=PrinterOpt(STATE, remaining_minutes=REMAIN))
     assert card(states, o)["rows"] == [
-        {"icon": "printer", "text": "Print done 3:50", "strong": False},
+        {"icon": "printer", "text": "Print done", "detail": "3:50", "strong": False},
     ]
 
 
@@ -181,7 +181,7 @@ def test_row_order():
              printer=PrinterOpt(STATE, remaining_minutes=REMAIN),
              power=PowerOpt(HOUSE, (), 1.5))
     assert card(states, o) == {"type": "status", "label": "Home", "rows": [
-        {"icon": "printer", "text": "Print done 3:50", "strong": False},
+        {"icon": "printer", "text": "Print done", "detail": "3:50", "strong": False},
         {"icon": "bolt", "text": "Using 2.0 kW", "strong": False},
     ]}
 
@@ -314,7 +314,7 @@ def test_tiers_order_and_weight():
     n = [{"notification_id": "a", "title": "Heads up", "message": "", "created_at": "2026-11-27T10:00:00+00:00"}]
     rows = card(states, o, notifications=n)["rows"]
     assert [r["text"] for r in rows] == [
-        "Heads up", "Garage open since 2:20", "Fern needs water", "Print done 3:50", "Using 2.0 kW"]
+        "Heads up", "Garage open since 2:20", "Fern needs water", "Print done", "Using 2.0 kW"]
     assert [r["strong"] for r in rows] == [True, True, True, False, False]
 
 

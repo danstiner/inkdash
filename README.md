@@ -118,7 +118,7 @@ local `HH:MM`. Any number may be `null`, which shows as "—".
 | `cards[]` `climate` | `entity`, `mode` (heat/cool/heat_cool/off), `action`, `current`, `humidity`, `heatTo`, `coolTo` | Heat card |
 | `cards[]` `lights` | `lights: [{entity, name, on}]` | Lights card (first three) |
 | `cards[]` `car` | `battery`, `limit`, `line` | Car card: percentage, bar with a tick at the limit, and `line` verbatim ("To 80% · 11:40 pm") |
-| `cards[]` `status` | `label`, `rows: [{icon, text, strong}]` | Home card: the rows as given; with more than three, the first two and "+N more" |
+| `cards[]` `status` | `label`, `rows: [{icon, text, strong, detail?}]` | Home card: the rows as given, `detail` (e.g. a time) right-aligned in grey; with more than three, the first two and "+N more" |
 
 Anything that can serve this JSON can drive the dashboard via
 `--data http://… --refresh 60`, for example a Home Assistant automation or a

@@ -302,6 +302,24 @@ Item {
             compare(find(dash, "summary").width, 1173)   // 2 x 549 + 75
         }
 
+        function test_home_detail_right_and_more_row_left() {
+            const home = createTemporaryObject(homeC, root)
+            home.status = ({ label: "Home", rows: [
+                { icon: "printer", text: "Print done", detail: "3:50", strong: false },
+                { icon: "bolt", text: "Using 1.8 kW", strong: false },
+                { icon: "garage", text: "a", strong: true },
+                { icon: "plant", text: "b", strong: true }] })
+            const row0 = find(home, "row0")
+            const text0 = findChild(row0, "text"), detail0 = findChild(row0, "detail")
+            compare(detail0.text, "3:50")
+            compare(detail0.x + detail0.width, home.width)              // the time at the right edge
+            verify(text0.x + text0.width <= detail0.x - Theme.px(10) + 0.5)
+            verify(!findChild(find(home, "row1"), "detail").visible)    // no detail: none shown
+            const more = findChild(find(home, "row2"), "text")
+            compare(more.text, "+2 more")
+            compare(more.x, 0)                                           // text only, at the left edge
+        }
+
         function test_home_rows_hang_from_the_label() {
             const home = createTemporaryObject(homeC, root)
             home.status = ({ label: "Home", rows: [{ icon: "garage", text: "Garage open since 3:10", strong: true }] })

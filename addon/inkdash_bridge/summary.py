@@ -58,14 +58,19 @@ def facts(contract: dict, hourly: list[dict], tz: ZoneInfo, now: datetime) -> di
         "forecast": rest_of_day(hourly, tz, now),
         "openTodos": sum(1 for t in contract["tasks"] if not t["done"]),
         # The Home card's tiers: bold rows need attention, the rest are in progress.
-        "house": {"warnings": [r["text"] for r in rows if r.get("strong")],
-                  "inProgress": [r["text"] for r in rows if not r.get("strong")]},
+        "house": {"warnings": [_row_text(r) for r in rows if r.get("strong")],
+                  "inProgress": [_row_text(r) for r in rows if not r.get("strong")]},
         "_next": upcoming,
         # What the digest hashes: today's timed events whole (not only those still to come)
         # and the kinds of the house exceptions, not their text.
         "_timed": [[e["title"], e["start"]] for e in entries if not e.get("allDay")],
         "_house_kinds": [r.get("icon") for r in rows],
     }
+
+
+def _row_text(row: dict) -> str:
+    """A Home row as one phrase: its text, then its right-hand detail ("Print done 3:50")."""
+    return f"{row['text']} {row['detail']}" if row.get("detail") else row["text"]
 
 
 def public_facts(f: dict) -> dict:

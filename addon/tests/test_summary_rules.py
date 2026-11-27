@@ -78,7 +78,7 @@ def test_digest_unchanged_by_power_and_print_text():
             if r["text"].startswith("Using"):
                 r["text"] = "Using 1.9 kW"
             if r["text"].startswith("Print"):
-                r["text"] = "Print done 3:55"
+                r["detail"] = "3:55"
     base, _ = _digest_at()
     changed, _ = _digest_at(mutate_contract=tweak)
     assert changed == base
@@ -135,7 +135,7 @@ def test_house_facts_by_priority():
     contract = build_contract(inputs, opts, now, Memo())
     status = next(c for c in contract["cards"] if c["type"] == "status")
     status["rows"] = [{"icon": "alert", "text": "Lock battery low", "strong": True},
-                      {"icon": "printer", "text": "Print done 3:50", "strong": False}]
+                      {"icon": "printer", "text": "Print done", "detail": "3:50", "strong": False}]
     f = facts(contract, inputs.hourly, inputs.tz, now)
     assert f["house"] == {"warnings": ["Lock battery low"], "inProgress": ["Print done 3:50"]}
     assert f["_house_kinds"] == ["alert", "printer"]

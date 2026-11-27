@@ -1,14 +1,15 @@
 import QtQuick
 
 // The house, exceptions only: nothing but the label when all is well. The
-// add-on decides the rows (icon, text, bold when strong); this shows the first
-// two and "+N more" past three. Rows hang from just under the label, at the
+// add-on decides the rows (icon, text, bold when strong, and an optional
+// detail such as a time, right-aligned in grey like TODO's due dates); this
+// shows the first two and "+N more" past three, as text at the left edge. Rows hang from just under the label, at the
 // same places a full card uses, so the third lines up with the other cards'
 // grey lines.
 Item {
     id: card
     objectName: "status"
-    required property var status       // {label, rows: [{icon, text, strong}]}
+    required property var status       // {label, rows: [{icon, text, strong, detail?}]}
 
     width: Theme.cardWidth
     height: Theme.px(95)
@@ -47,8 +48,18 @@ Item {
                 name: modelData.icon && (modelData.icon + (modelData.strong ? "" : "-grey"))
             }
             Txt {
-                x: Theme.px(18 + 8)
-                width: card.width - x
+                id: detail
+                objectName: "detail"
+                visible: text !== ""
+                x: card.width - width
+                boxTop: 0
+                text: modelData.detail || ""
+                color: Theme.grey
+            }
+            Txt {
+                objectName: "text"
+                x: modelData.icon ? Theme.px(18 + 8) : 0
+                width: (detail.visible ? detail.x - Theme.px(10) : card.width) - x
                 boxTop: 0
                 elide: Text.ElideRight
                 text: modelData.text

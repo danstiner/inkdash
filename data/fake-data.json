@@ -122,7 +122,8 @@
         },
         {
           "icon": "printer",
-          "text": "Print done 3:50",
+          "text": "Print done",
+          "detail": "3:50",
           "strong": false
         },
         {

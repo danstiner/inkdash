@@ -52,7 +52,7 @@ def _printer(states: States, opt: PrinterOpt, now: datetime, tz: ZoneInfo) -> li
             end = now + timedelta(minutes=minutes)
     if end is None:
         return [{"icon": "printer", "text": "Printing", "strong": False}]
-    return [{"icon": "printer", "text": f"Print done {clock(round5(end))}", "strong": False}]
+    return [{"icon": "printer", "text": "Print done", "detail": clock(round5(end)), "strong": False}]
 
 
 def _tenths(kw: float) -> int:
