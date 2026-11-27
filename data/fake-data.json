@@ -117,7 +117,7 @@
       "rows": [
         {
           "icon": "alert",
-          "text": "Front door lock battery low",
+          "text": "Lock battery low",
           "strong": true
         },
         {
