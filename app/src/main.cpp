@@ -5,8 +5,11 @@
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
+#include <QtQml/QQmlExtensionPlugin>
 #include <QQuickWindow>
 #include <QTimer>
+
+Q_IMPORT_QML_PLUGIN(inkdashPlugin)
 
 int main(int argc, char *argv[])
 {

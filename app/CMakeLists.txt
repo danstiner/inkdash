@@ -6,9 +6,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # reMarkable OS 3.29 ships Qt 6.10; keep to APIs available there.
 find_package(Qt6 6.5 REQUIRED COMPONENTS Quick Network)
+if(NOT CMAKE_CROSSCOMPILING)
+    find_package(Qt6 6.5 QUIET COMPONENTS QuickTest Test)
+endif()
 qt_standard_project_setup(REQUIRES 6.5)
-
-qt_add_executable(inkdash src/main.cpp)
 
 set(QML_FILES
     qml/Main.qml
@@ -39,7 +40,8 @@ foreach(f IN LISTS QML_FILES)
 endforeach()
 set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
-qt_add_qml_module(inkdash
+qt_add_qml_module(inkdash_ui
+    STATIC
     URI inkdash
     VERSION 1.0
     # Keep the module's build dir from colliding with the 'inkdash' executable.
@@ -53,19 +55,30 @@ set(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 file(GLOB ICON_FILES CONFIGURE_DEPENDS "${REPO_ROOT}/assets/icons/*.svg")
 file(GLOB FONT_FILES CONFIGURE_DEPENDS "${REPO_ROOT}/assets/fonts/*.ttf")
 file(GLOB ART_FILES CONFIGURE_DEPENDS "${REPO_ROOT}/assets/art/*.png" "${REPO_ROOT}/assets/art/catalog.json")
-qt_add_resources(inkdash "assets"
+qt_add_resources(inkdash_ui "assets"
     PREFIX "/"
     BASE "${REPO_ROOT}/assets"
     FILES ${ICON_FILES} ${FONT_FILES} ${ART_FILES}
 )
-qt_add_resources(inkdash "data"
+qt_add_resources(inkdash_ui "data"
     PREFIX "/"
     BASE "${REPO_ROOT}"
     FILES "${REPO_ROOT}/data/fake-data.json"
 )
 
 # The generated QML type registrations include datasource.h by bare name.
-target_include_directories(inkdash PRIVATE src)
-target_link_libraries(inkdash PRIVATE Qt6::Quick Qt6::Network)
+target_include_directories(inkdash_ui PUBLIC src)
+target_link_libraries(inkdash_ui PUBLIC Qt6::Quick Qt6::Network)
+
+qt_add_executable(inkdash src/main.cpp)
+target_link_libraries(inkdash PRIVATE inkdash_uiplugin Qt6::Quick Qt6::Network)
 
 install(TARGETS inkdash RUNTIME DESTINATION bin)
+
+if(TARGET Qt6::QuickTest AND NOT CMAKE_CROSSCOMPILING)
+    enable_testing()
+    qt_add_executable(tst_qml tests/tst_qml.cpp)
+    target_link_libraries(tst_qml PRIVATE Qt6::QuickTest inkdash_uiplugin)
+    add_test(NAME qml COMMAND tst_qml -input ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+    set_tests_properties(qml PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
