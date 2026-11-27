@@ -30,6 +30,7 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 | `dashboard_token` | Required. Secret the display sends as a bearer token. |
 | `weather` | Required. Weather entity, e.g. `weather.home`. |
 | `climate` | Optional. Thermostat entity for the climate card. |
+| `climate_humidity` | Optional. Humidity sensor for the climate card, for thermostats that report it separately (Google Nest does). Without it, the card uses the thermostat's own humidity, if any. |
 | `todoist_token` | Optional. Todoist API token; leave empty to hide tasks. |
 | `todoist_filter` | Todoist filter for the task list. Default `today \| overdue`. |
 | `calendars_exclude` | Calendar entity IDs to leave out. All other calendars are shown. |

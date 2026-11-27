@@ -142,3 +142,17 @@ def test_set_rounds_half_up():
 def test_set_when_thermostat_off_raises(state):
     with pytest.raises(ValueError, match="thermostat is off"):
         set_temperature_data(ent(state, temperature=68), "heat", 69)
+
+
+def test_climate_humidity_from_sensor_overrides_attribute():
+    state = ent("heat_cool", hvac_action="idle", current_temperature=72,
+                current_humidity=30, target_temp_low=67, target_temp_high=73)
+    card = climate_card(state, "climate.hallway", humidity=48.37)
+    assert card["humidity"] == 48
+    assert (card["heatTo"], card["coolTo"]) == (67, 73)
+
+
+def test_climate_humidity_sensor_unknown_keeps_attribute():
+    state = ent("heat", hvac_action="heating", current_temperature=66,
+                current_humidity=38, temperature=68)
+    assert climate_card(state, "climate.hallway", humidity=None)["humidity"] == 38

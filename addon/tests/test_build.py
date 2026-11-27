@@ -25,3 +25,15 @@ def test_visible_drops_snapshot():
     assert contract["snapshot"] == {"date": "2026-11-26", "time": "14:47"}
     assert list(contract) == ["schema", "snapshot", "summary", "weather", "calendar", "tasks", "cards"]
     assert [c["type"] for c in contract["cards"]] == ["climate", "lights", "car", "status"]
+
+
+def test_climate_humidity_sensor_feeds_the_card():
+    from dataclasses import replace
+    from inkdash_bridge.model import EntityState
+
+    inputs, opts, now = load_fixture(FIXTURE)
+    sensor = EntityState("sensor.nest_humidity", "48.37", {}, now, now)
+    inputs.states = {**inputs.states, sensor.entity_id: sensor}
+    opts = replace(opts, climate_humidity="sensor.nest_humidity")
+    contract = build_contract(inputs, opts, now, Memo())
+    assert contract["cards"][0]["humidity"] == 48

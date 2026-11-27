@@ -120,3 +120,11 @@ def test_configured_entities_includes_plant_moisture():
                                                {"name": "Basil", "moisture": "sensor.basil"}]})
     ents = configured_entities(opts)
     assert "sensor.fern" in ents and "sensor.basil" in ents
+
+
+def test_climate_humidity_option():
+    opts = parse_options({**base(), "climate": "climate.nest",
+                          "climate_humidity": "sensor.nest_humidity"})
+    assert opts.climate_humidity == "sensor.nest_humidity"
+    assert "sensor.nest_humidity" in configured_entities(opts)
+    assert parse_options(base()).climate_humidity is None

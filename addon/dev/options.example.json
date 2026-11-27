@@ -5,10 +5,20 @@
   "todoist_token": "example-todoist-token",
   "todoist_filter": "today | overdue",
   "climate": "climate.living_room",
+  "climate_humidity": "sensor.living_room_humidity",
   "lights": [
-    {"entity": "light.living_room", "name": "Living"},
-    {"entity": "light.kitchen", "name": "Kitchen"},
-    {"entity": "light.porch", "name": "Porch"}
+    {
+      "entity": "light.living_room",
+      "name": "Living"
+    },
+    {
+      "entity": "light.kitchen",
+      "name": "Kitchen"
+    },
+    {
+      "entity": "light.porch",
+      "name": "Porch"
+    }
   ],
   "car": {
     "battery": "sensor.ioniq_5_ev_battery_level",
@@ -21,20 +31,39 @@
   },
   "power": {
     "entity": "sensor.emporia_vue_power_minute_average",
-    "exclude": ["sensor.emporia_charger_power_minute_average"],
+    "exclude": [
+      "sensor.emporia_charger_power_minute_average"
+    ],
     "notify_above_kw": 1.5
   },
-  "garage": {"door": "cover.ratgdo_door", "after_minutes": 5},
-  "plants": [{"name": "Fern", "moisture": "sensor.fern_moisture", "below": 20}],
+  "garage": {
+    "door": "cover.ratgdo_door",
+    "after_minutes": 5
+  },
+  "plants": [
+    {
+      "name": "Fern",
+      "moisture": "sensor.fern_moisture",
+      "below": 20
+    }
+  ],
   "printer": {
     "state": "sensor.printer_print_status",
-    "printing_states": ["printing", "running"],
+    "printing_states": [
+      "printing",
+      "running"
+    ],
     "finishes_at": "sensor.printer_end_time"
   },
   "summary": {
-    "models": ["ai_task.ollama_desktop", "ai_task.claude"],
+    "models": [
+      "ai_task.ollama_desktop",
+      "ai_task.claude"
+    ],
     "timeout_s": 90,
     "fallback": "rules",
-    "at": ["05:30"]
+    "at": [
+      "05:30"
+    ]
   }
 }

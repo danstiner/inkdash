@@ -73,6 +73,7 @@ class Options:
     calendars_exclude: tuple[str, ...] = ()
     port: int = 8765
     plants: tuple[PlantOpt, ...] = ()
+    climate_humidity: str | None = None
 
 
 class OptionsError(ValueError):
@@ -153,6 +154,7 @@ def parse_options(raw: dict) -> Options:
     token = top.string("dashboard_token", required=True)
     weather = top.string("weather", required=True)
     climate = top.string("climate")
+    climate_humidity = top.string("climate_humidity")
     todoist_token = top.string("todoist_token")
     todoist_filter = top.string("todoist_filter", default="today | overdue")
     exclude = top.strings("calendars_exclude", ())
@@ -226,6 +228,7 @@ def parse_options(raw: dict) -> Options:
         car=car, power=power, garage=garage, printer=printer, summary=summary,
         todoist_token=todoist_token, todoist_filter=todoist_filter or "today | overdue",
         calendars_exclude=exclude, port=port, plants=tuple(plants),
+        climate_humidity=climate_humidity,
     )
 
 
@@ -240,7 +243,7 @@ def load_options(path: Path) -> Options:
 
 
 def configured_entities(opts: Options) -> list[str]:
-    ids: set[str | None] = {opts.weather, opts.climate}
+    ids: set[str | None] = {opts.weather, opts.climate, opts.climate_humidity}
     ids.update(light.entity for light in opts.lights)
     if opts.car:
         ids.update(getattr(opts.car, f.name) for f in fields(opts.car))

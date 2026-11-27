@@ -33,7 +33,9 @@ def _mode(state: EntityState | None) -> str:
     return state.state if state.state in _MODES else "off"
 
 
-def climate_card(state: EntityState | None, entity_id: str) -> dict:
+def climate_card(state: EntityState | None, entity_id: str, humidity: float | None = None) -> dict:
+    """`humidity` (from a separate sensor, e.g. Google Nest's) wins over the
+    thermostat's own `current_humidity` attribute when it is known."""
     mode = _mode(state)
     card = {
         "type": "climate",
@@ -50,7 +52,7 @@ def climate_card(state: EntityState | None, entity_id: str) -> dict:
 
     attrs = state.attributes
     card["current"] = _whole(attrs.get("current_temperature"))
-    card["humidity"] = _whole(attrs.get("current_humidity"))
+    card["humidity"] = _whole(humidity if humidity is not None else attrs.get("current_humidity"))
     if mode == "off":
         return card
 

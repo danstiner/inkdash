@@ -7,7 +7,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .fmt import hhmm
-from .model import EntityState, States
+from .model import EntityState, States, num
 from .options import Options, load_options
 from .sources.calendar import merge_events
 from .sources.car import car_card
@@ -44,7 +44,8 @@ def build_contract(inputs: Inputs, opts: Options, now: datetime, memo: Memo) -> 
 
     cards: list[dict] = []
     if opts.climate:
-        cards.append(climate_card(states.get(opts.climate), opts.climate))
+        humidity = num(states, opts.climate_humidity)
+        cards.append(climate_card(states.get(opts.climate), opts.climate, humidity=humidity))
     if opts.lights:
         cards.append(lights_card(states, opts.lights))
     if opts.car:

@@ -34,6 +34,7 @@ schema:
   dashboard_token: password
   weather: str
   climate: str?
+  climate_humidity: str?
   todoist_token: password?
   todoist_filter: str
   calendars_exclude:
