@@ -34,6 +34,7 @@ Useful options (`--help` lists them all):
 | `--data PATH\|URL --refresh SECONDS` | load and poll dashboard JSON from a file or http(s) URL |
 | `--art PATH/catalog.json`, `--artwork ID` | use your own artwork (default: the add-on's, with an http(s) or ws(s) `--data`, else the built-in three); pin one instead of the artwork of the day |
 | `--freeze-clock` | show the data's snapshot time (for screenshots) |
+| `--grey-levels N` | dither the artwork to N greys at the screen's own pixels (default 16 on the tablet, 0 elsewhere: grey, not dithered) |
 | `--full-refresh-after N` | full black/white refresh after N partial updates (default 30, 0 disables); also at 03:00, never within 30 s of a touch |
 | `--show gallery\|menu\|touch --screenshot out.png` | render a state to PNG and exit |
 
@@ -197,7 +198,10 @@ python3 tools/make_icons.py               # icon set
   then cut into a `-panel.png` for the art box (0.88 wide to 1 tall, around the
   entry's `focus`, by default the centre of the ink) and a `-full.png` for the
   gallery. A `nativeTitle` (such as 神奈川沖浪裏) is set vertically over the
-  panel. The app shows a random work at boot, then the next one each day. The
+  panel. The app shows a random work at boot, then the next one each day. It
+  decodes each image at the screen's pixel size, then dithers it
+  (Floyd–Steinberg) to the panel's grey levels: dithering any earlier would be
+  smeared again by the rescale. The
   app also carries the works marked `builtin`, for when the add-on can't be
   reached; `prepare_art.py` renders those into `assets/art/`. To use your own
   artwork, put a catalog and its PNGs in one folder and pass
@@ -243,7 +247,7 @@ Not yet verified on hardware:
 
 - e-ink refresh and ghosting
 - the touch orientation (use **Touch test**)
-- how the artwork's greys render on the panel
+- how the artwork's greys render on the panel (dithered to 16 levels; compare `--grey-levels 0`)
 
 ## Next steps
 

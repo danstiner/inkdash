@@ -1,3 +1,4 @@
+#include "artimage.h"
 #include "artnetwork.h"
 #include "datasource.h"
 #include "inputactivity.h"
@@ -59,12 +60,16 @@ int main(int argc, char *argv[])
         QStringLiteral("overlay"));
     const QCommandLineOption shotOpt(QStringLiteral("screenshot"),
         QStringLiteral("Render once, save a PNG to <file> and exit."), QStringLiteral("file"));
+    const QCommandLineOption greyOpt(QStringLiteral("grey-levels"),
+        QStringLiteral("Dither the artwork to this many grey levels at the screen's own pixels "
+                       "(default: 16 on the epaper platform, else 0 = grey, not dithered)."),
+        QStringLiteral("n"));
     const QCommandLineOption tokenOpt(QStringLiteral("token"),
         QStringLiteral("Bearer token for an http(s) or ws(s) --data source. Safer: set $INKDASH_TOKEN "
                        "(a --token argument is visible in ps)."),
         QStringLiteral("token"));
     cli.addOptions({dataOpt, artOpt, refreshOpt, sizeOpt, rotateOpt, simulateOpt, dpiOpt, artworkOpt, freezeOpt,
-                    fullRefreshOpt, showOpt, shotOpt, tokenOpt});
+                    fullRefreshOpt, showOpt, shotOpt, greyOpt, tokenOpt});
     cli.process(app);
 
     // Bundle the fonts (DESIGN.md: Shippori Mincho B1, Zen Kaku Gothic Antique):
@@ -134,8 +139,14 @@ int main(int argc, char *argv[])
         }
     }
 
+    const bool epaper = QGuiApplication::platformName() == QLatin1String("epaper");
+    const int greyLevels = cli.isSet(greyOpt) ? cli.value(greyOpt).toInt() : (epaper ? 16 : 0);
+
+    props.insert(QStringLiteral("greyLevels"), greyLevels);
+
     QQmlApplicationEngine engine;
     engine.setNetworkAccessManagerFactory(&artNetwork);
+    engine.addImageProvider(QStringLiteral("art"), new ArtImageProvider(&artNetwork, greyLevels));
     engine.setInitialProperties(props);
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      [] { QCoreApplication::exit(-1); }, Qt::QueuedConnection);

@@ -16,6 +16,7 @@ Window {
     property string initialOverlay: ""  // --show, for screenshots and demos
     property string initialArtwork: ""  // --artwork, instead of the artwork of the day
     property int fullRefreshAfter: 30   // --full-refresh-after; 0 disables counting
+    property int greyLevels: 0          // --grey-levels: the artwork is dithered to these (0: not)
 
     width: kiosk ? Screen.width : Theme.canvasWidth
     height: kiosk ? Screen.height : Theme.canvasHeight
@@ -30,6 +31,7 @@ Window {
     readonly property real landscapeWidth: portraitScreen ? height : width
     readonly property real landscapeHeight: portraitScreen ? width : height
     Binding { target: Theme; property: "pixelScale"; value: canvas.scale }
+    Binding { target: Theme; property: "greyLevels"; value: win.greyLevels }
 
     // Physical-size preview: scale the canvas so its diagonal is
     // simulateInches on this screen (the reMarkable 2 reports ~226 dpi).

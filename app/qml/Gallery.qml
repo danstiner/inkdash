@@ -27,8 +27,8 @@ Rectangle {
         verticalAlignment: Image.AlignBottom
         sourceSize.width: Math.round(width * Theme.pixelScale)
         sourceSize.height: Math.round(height * Theme.pixelScale)
-        smooth: true
-        source: gallery.art ? gallery.base + gallery.art.id + "-full.png" + (gallery.art.rev ? "?v=" + gallery.art.rev : "") : ""
+        smooth: Theme.greyLevels < 2
+        source: Theme.artSource(gallery.art ? gallery.base + gallery.art.id + "-full.png" + (gallery.art.rev ? "?v=" + gallery.art.rev : "") : "", "fit")
     }
 
     readonly property real artLeft: img.x + (img.width - img.paintedWidth) / 2

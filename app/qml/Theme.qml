@@ -5,6 +5,13 @@ import QtQuick
 // screen (1 px ~ 0.2 mm). Main.qml scales the canvas to other screens.
 QtObject {
     property real pixelScale: 1        // screen pixels per canvas pixel (set by Main.qml)
+    property int greyLevels: 0         // the artwork is dithered to these at screen pixels (set by Main.qml)
+
+    // An artwork image through the art provider (ArtImageProvider): decoded at
+    // screen pixels, grey, dithered. mode: "crop" (cover the box) or "fit".
+    function artSource(url, mode) {
+        return url ? "image://art/" + mode + "/" + encodeURIComponent(url) : "";
+    }
 
     readonly property int canvasWidth: 800
     readonly property int canvasHeight: 480
