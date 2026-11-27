@@ -4,7 +4,7 @@ import inkdash
 
 Item {
     id: root
-    width: 800; height: 480
+    width: 800; height: 600
 
     Component {
         id: eventsC

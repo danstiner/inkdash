@@ -36,7 +36,7 @@ Item {
         anchors.baseline: day.baseline
         // "Wednesday 30 September" is too long: it may lean into half the
         // gutter, beyond that the month is shortened.
-        readonly property bool fits: x + fullDate.advanceWidth <= head.width + Theme.gutter / 2
+        readonly property bool fits: x + fullDate.advanceWidth <= head.width + Theme.columnGutter / 2
         text: Fmt.dayMonth(head.now, !fits)
         color: Theme.grey
         TextMetrics { id: fullDate; font: date.font; text: Fmt.dayMonth(head.now) }

@@ -1,7 +1,7 @@
 pragma Singleton
 import QtQuick
 
-// Design tokens from DESIGN.md. Sizes are canvas pixels on the 7.3" 800x480
+// Design tokens from DESIGN.md. Sizes are canvas pixels on the 7.3" 800x600
 // screen (1 px ~ 0.2 mm). Main.qml scales the canvas to other screens.
 QtObject {
     property real pixelScale: 1        // screen pixels per canvas pixel (set by Main.qml)
@@ -14,9 +14,13 @@ QtObject {
     }
 
     readonly property int canvasWidth: 800
-    readonly property int canvasHeight: 480
+    readonly property int canvasHeight: 600
     readonly property int pad: 16      // all round
-    readonly property int gutter: 32   // between columns, between cards, and above the cards
+    readonly property int columnGutter: 32   // between the top row's three columns
+    readonly property int cardGutter: 64     // between the cards
+    readonly property int cardsGap: 48       // between the top block and the cards
+    readonly property int headerGap: 34      // below the masthead
+    readonly property real cardWidth: (canvasWidth - 2 * pad - 3 * cardGutter) / 4   // 144
 
     // The only values on screen (artwork aside).
     readonly property color ink: "#000000"

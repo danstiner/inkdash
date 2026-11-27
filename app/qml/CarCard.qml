@@ -7,7 +7,7 @@ Item {
     objectName: "car"
     required property var car          // {battery, limit, line}; battery and limit may be null
 
-    width: 168
+    width: Theme.cardWidth
     height: 95
 
     SectionLabel { boxTop: 0; text: "EV" }

@@ -11,7 +11,7 @@ Item {
     property int confirmTimeoutMs: 15000
     signal failed(string text)
 
-    width: 168
+    width: Theme.cardWidth
     height: 95
 
     function stateOf(list) { return (list || []).slice(0, 3).map(l => !!l.on); }
@@ -121,6 +121,7 @@ Item {
             }
             Txt {
                 anchors.horizontalCenter: parent.horizontalCenter
+                objectName: "name" + light.index
                 boxTop: 44 + 6
                 text: light.modelData.name
                 color: light.lit ? Theme.ink : Theme.grey

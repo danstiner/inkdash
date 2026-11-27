@@ -10,7 +10,7 @@ Item {
     objectName: "status"
     required property var status       // {label, rows: [{icon, text, strong}]}
 
-    width: 168
+    width: Theme.cardWidth
     height: 95
 
     readonly property int maxRows: 3

@@ -1,13 +1,13 @@
 import QtQuick
 import "Fmt.js" as Fmt
 
-// The dashboard on its 800 x 480 canvas (DESIGN.md, "Layout"):
+// The dashboard on its 800 x 600 canvas (DESIGN.md, "Layout"):
 //
-//   16 px padding all round, 32 px gutters (between columns, between the
-//   cards, and between the top block and the cards)
+//   16 px padding all round, 32 px between the top columns, 64 px between the
+//   cards, 48 px between the top block and the cards
 //   top:    [time, date, events] [weather, todo]  [artwork]   three 234.7 px columns
 //           [summary, under the first two columns]  [caption]
-//   bottom: [heat] [lights] [car] [home]                  four 168 px columns,
+//   bottom: [heat] [lights] [car] [home]                  four 144 px columns,
 //                                                         bottom-aligned
 Item {
     id: dash
@@ -25,10 +25,10 @@ Item {
     width: Theme.canvasWidth
     height: Theme.canvasHeight
 
-    readonly property real col3: (width - 2 * Theme.pad - 2 * Theme.gutter) / 3     // 234.7
-    readonly property real col4: (width - 2 * Theme.pad - 3 * Theme.gutter) / 4     // 168, the cards' width
-    readonly property real cardsTop: height - Theme.pad - 95                        // 369
-    readonly property real topBottom: cardsTop - Theme.gutter                       // 337: end of summary and caption
+    readonly property real col3: (width - 2 * Theme.pad - 2 * Theme.columnGutter) / 3     // 234.7
+    readonly property real col4: Theme.cardWidth                                                       // 144, the cards' width
+    readonly property real cardsTop: height - Theme.pad - 95                        // 489
+    readonly property real topBottom: cardsTop - Theme.cardsGap                     // 441: end of summary and caption
 
     Masthead {
         id: head
@@ -56,7 +56,7 @@ Item {
     }
 
     Weather {
-        x: Theme.pad + dash.col3 + Theme.gutter
+        x: Theme.pad + dash.col3 + Theme.columnGutter
         y: Theme.pad
         width: dash.col3
         weather: dash.d.weather
@@ -64,7 +64,7 @@ Item {
 
     TodoList {
         objectName: "todo"
-        x: Theme.pad + dash.col3 + Theme.gutter
+        x: Theme.pad + dash.col3 + Theme.columnGutter
         y: dash.listTop - rowsTop
         width: dash.col3
         height: dash.listsBottom - y
@@ -77,7 +77,7 @@ Item {
     Txt {
         id: summary
         x: Theme.pad
-        width: 2 * dash.col3 + Theme.gutter
+        width: 2 * dash.col3 + Theme.columnGutter
         boxTop: dash.topBottom - Math.max(1, lineCount) * Theme.para[1]
         wrapMode: Text.Wrap
         maximumLineCount: 2
@@ -90,7 +90,7 @@ Item {
     }
 
     Artwork {
-        x: Theme.pad + 2 * (dash.col3 + Theme.gutter)
+        x: Theme.pad + 2 * (dash.col3 + Theme.columnGutter)
         y: Theme.pad
         width: dash.col3
         height: dash.topBottom - y
@@ -131,7 +131,8 @@ Item {
         model: 4
         delegate: CardSlot {
             required property int index
-            x: Theme.pad + index * (dash.col4 + Theme.gutter)
+            objectName: "slot" + index
+            x: Theme.pad + index * (dash.col4 + Theme.cardGutter)
             y: dash.cardsTop
             card: (dash.d.cards || [])[index]
             actions: dash.actions

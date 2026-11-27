@@ -47,7 +47,7 @@ Rectangle {
     }
     Txt {
         x: gallery.artLeft
-        width: clock.x - x - Theme.gutter
+        width: clock.x - x - Theme.columnGutter
         boxTop: gallery.labelTop
         elide: Text.ElideRight
         text: gallery.art ? gallery.art.title : ""
@@ -58,7 +58,7 @@ Rectangle {
     }
     Txt {
         x: gallery.artLeft
-        width: clock.x - x - Theme.gutter
+        width: clock.x - x - Theme.columnGutter
         boxTop: gallery.labelTop + Theme.caption[1] + 2
         elide: Text.ElideRight
         text: gallery.art ? [gallery.art.artist, gallery.art.date, gallery.art.medium].join(" · ") : ""

@@ -26,7 +26,7 @@ Window {
 
     readonly property var d: dataSource.data
 
-    // ---- fit the 800 x 480 canvas to the screen
+    // ---- fit the 800 x 600 canvas to the screen
     readonly property bool portraitScreen: height > width
     readonly property real landscapeWidth: portraitScreen ? height : width
     readonly property real landscapeHeight: portraitScreen ? width : height

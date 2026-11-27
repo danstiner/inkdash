@@ -5,7 +5,7 @@ import "../qml/Fmt.js" as Fmt
 
 Item {
     id: root
-    width: 800; height: 480
+    width: 800; height: 600
 
     Component { id: heatC; HeatCard { climate: ({ mode: "heat", action: "heating", current: 66, heatTo: 68, coolTo: 76 }) } }
     Component { id: dualC; HeatCard { climate: ({ mode: "heat_cool", action: "idle", current: 70, heatTo: 68, coolTo: 70 }) } }
@@ -40,6 +40,36 @@ Item {
     TestCase {
         name: "Cards"
         when: windowShown
+
+        function test_canvas_and_card_geometry() {
+            const dash = createTemporaryObject(dashC, root)
+            compare(dash.height, 600)
+            fuzzyCompare(dash.col3, 234.667, 0.01)
+            compare(dash.cardsTop, 489)
+            compare(dash.topBottom, 441)
+            for (let i = 0; i < 4; i++) {
+                const slot = find(dash, "slot" + i)
+                compare(slot.x, 16 + i * 208)
+                compare(slot.width, 144)
+            }
+            compare(find(dash, "slot3").x + 144, 784)
+        }
+
+        function test_cards_are_144_wide() {
+            for (const c of [heatC, lightsC, carC, homeC])
+                compare(createTemporaryObject(c, root).width, 144)
+        }
+
+        function test_light_names_do_not_overlap() {
+            const card = createTemporaryObject(lightsC, root, {
+                lights: [{name: "Living", on: true}, {name: "Kitchen", on: true}, {name: "Porch", on: false}] })
+            const name = i => find(card, "name" + i)
+            for (let i = 0; i < 2; i++) {
+                const a = name(i), b = name(i + 1)
+                // Text items are as wide as their ink, so the boxes are the extents.
+                verify(a.mapToItem(card, a.width, 0).x < b.mapToItem(card, 0, 0).x)
+            }
+        }
 
         function test_heat() {
             const heat = createTemporaryObject(heatC, root)

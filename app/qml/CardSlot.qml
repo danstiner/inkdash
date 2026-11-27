@@ -11,7 +11,7 @@ Item {
     signal failed(string text)
     readonly property Item item: loader.item
 
-    width: 168
+    width: Theme.cardWidth
     height: 95
 
     Component { id: heat;   HeatCard   { climate: slot.card; actions: slot.actions; onFailed: text => slot.failed(text) } }

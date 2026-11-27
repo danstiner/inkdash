@@ -15,7 +15,7 @@ Item {
     property int confirmTimeoutMs: 15000
     signal failed(string text)
 
-    width: 168
+    width: Theme.cardWidth
     height: 95
 
     function num(v) { return typeof v === "number" && !isNaN(v) ? v : null; }

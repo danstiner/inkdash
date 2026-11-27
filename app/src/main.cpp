@@ -22,7 +22,7 @@ int main(int argc, char *argv[])
     QCoreApplication::setApplicationVersion(QStringLiteral("0.1"));
 
     QCommandLineParser cli;
-    cli.setApplicationDescription(QStringLiteral("E-ink home dashboard (800x480 canvas, scaled to the screen)"));
+    cli.setApplicationDescription(QStringLiteral("E-ink home dashboard (800x600 canvas, scaled to the screen)"));
     cli.addHelpOption();
     const QCommandLineOption dataOpt(QStringLiteral("data"),
         QStringLiteral("Dashboard JSON: file path, http(s) URL or ws(s) URL. Default: built-in fake data."),
@@ -35,14 +35,14 @@ int main(int argc, char *argv[])
         QStringLiteral("Reload the data every N seconds (0 = only on demand). File and http(s) sources only; ws(s) sources are pushed."),
         QStringLiteral("seconds"), QStringLiteral("0"));
     const QCommandLineOption sizeOpt(QStringLiteral("size"),
-        QStringLiteral("Window size WxH for desktop runs (default 800x480). "
+        QStringLiteral("Window size WxH for desktop runs (default 800x600). "
                        "A portrait size shows the canvas rotated, as on the tablet."),
         QStringLiteral("WxH"));
     const QCommandLineOption rotateOpt(QStringLiteral("rotate"),
         QStringLiteral("Canvas rotation in degrees on portrait screens: 90 or 270."),
         QStringLiteral("degrees"), QStringLiteral("90"));
     const QCommandLineOption simulateOpt(QStringLiteral("simulate-inches"),
-        QStringLiteral("Draw the 800x480 canvas at the physical size of a screen with this diagonal, "
+        QStringLiteral("Draw the 800x600 canvas at the physical size of a screen with this diagonal, "
                        "e.g. 7.3 to preview the target panel on the reMarkable."),
         QStringLiteral("inches"));
     const QCommandLineOption dpiOpt(QStringLiteral("dpi"),
