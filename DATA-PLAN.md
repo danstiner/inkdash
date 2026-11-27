@@ -37,7 +37,7 @@ sources, keeping it live, and carrying actions back.
  Weather (NWS) ───┤     │                                                         │
  Nest, lights ────┼────>│  HA Core ──ws://supervisor/core/websocket──> inkdash    │── :8765 (LAN only) ──> inkdash app (e-ink)
  Ioniq 5 ─────────┤     │  integrations                                 add-on    │<── actions ──────────   holds only the
- Emporia, ratgdo,┤     └──────────────────────────────────────────────┬──────────┘                          inkdash token
+ Emporia, ratgdo ─┤     └──────────────────────────────────────────────┬──────────┘                          inkdash token
  printer, Ron ────┤                                                    │
  Ollama, Claude ──┘                             Todoist API <──────────┘  (Today view: read + complete)
 ```
