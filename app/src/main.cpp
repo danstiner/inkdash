@@ -47,6 +47,9 @@ int main(int argc, char *argv[])
         QStringLiteral("Show this artwork id instead of the artwork of the day."), QStringLiteral("id"));
     const QCommandLineOption freezeOpt(QStringLiteral("freeze-clock"),
         QStringLiteral("Show the snapshot time from the data instead of the real clock."));
+    const QCommandLineOption fullRefreshOpt(QStringLiteral("full-refresh-after"),
+        QStringLiteral("Do a full black/white refresh after this many partial updates (0 disables)."),
+        QStringLiteral("n"), QStringLiteral("30"));
     const QCommandLineOption showOpt(QStringLiteral("show"),
         QStringLiteral("Open an overlay at startup: gallery, menu or touch."),
         QStringLiteral("overlay"));
@@ -57,7 +60,7 @@ int main(int argc, char *argv[])
                        "(a --token argument is visible in ps)."),
         QStringLiteral("token"));
     cli.addOptions({dataOpt, artOpt, refreshOpt, sizeOpt, rotateOpt, simulateOpt, dpiOpt, artworkOpt, freezeOpt,
-                    showOpt, shotOpt, tokenOpt});
+                    fullRefreshOpt, showOpt, shotOpt, tokenOpt});
     cli.process(app);
 
     // Bundle the fonts (DESIGN.md: Shippori Mincho B1, Zen Kaku Gothic Antique):
@@ -83,6 +86,7 @@ int main(int argc, char *argv[])
         {QStringLiteral("canvasRotation"), cli.value(rotateOpt).toInt()},
         {QStringLiteral("kiosk"), QGuiApplication::platformName() == QLatin1String("epaper")},
         {QStringLiteral("freezeClock"), cli.isSet(freezeOpt)},
+        {QStringLiteral("fullRefreshAfter"), cli.value(fullRefreshOpt).toInt()},
         {QStringLiteral("qtVersion"), QString::fromLatin1(qVersion())},
         {QStringLiteral("initialOverlay"), cli.value(showOpt)},
         {QStringLiteral("initialArtwork"), cli.value(artworkOpt)},

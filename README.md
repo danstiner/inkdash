@@ -34,6 +34,7 @@ Useful options (`--help` lists them all):
 | `--data PATH\|URL --refresh SECONDS` | load and poll dashboard JSON from a file or http(s) URL |
 | `--art PATH/catalog.json`, `--artwork ID` | use your own artwork; pin one instead of the artwork of the day |
 | `--freeze-clock` | show the data's snapshot time (for screenshots) |
+| `--full-refresh-after N` | full black/white refresh after N partial updates (default 30, 0 disables); also at 03:00, never within 30 s of a touch |
 | `--show gallery\|menu\|touch --screenshot out.png` | render a state to PNG and exit |
 
 ## 2. Preview it on the reMarkable as a PDF

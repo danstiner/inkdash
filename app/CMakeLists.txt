@@ -33,6 +33,7 @@ set(QML_FILES
     qml/Gallery.qml
     qml/SystemMenu.qml
     qml/TouchTest.qml
+    qml/RefreshPolicy.qml
 )
 # Serve qml/Foo.qml as qrc:/qt/qml/inkdash/Foo.qml so the module stays flat.
 foreach(f IN LISTS QML_FILES)

@@ -13,6 +13,7 @@ Window {
     property string qtVersion: ""
     property string initialOverlay: ""  // --show, for screenshots and demos
     property string initialArtwork: ""  // --artwork, instead of the artwork of the day
+    property int fullRefreshAfter: 30   // --full-refresh-after; 0 disables counting
 
     width: kiosk ? Screen.width : Theme.canvasWidth
     height: kiosk ? Screen.height : Theme.canvasHeight
@@ -37,6 +38,14 @@ Window {
         return widthInches * dpi / Theme.canvasWidth;
     }
 
+    // ---- ghosting: a full refresh after N partial updates and at 03:00
+    RefreshPolicy {
+        id: policy
+        partialsBeforeFull: win.fullRefreshAfter
+        onFullRefreshDue: win.cleanScreen()
+    }
+    onFrameSwapped: if (!flash.visible) policy.frame(Date.now())
+
     // ---- clock: repaint once a minute, the cheapest e-ink update there is
     property date now: new Date()
     Timer {
@@ -45,6 +54,7 @@ Window {
         running: !win.freezeClock
         onTriggered: {
             const t = new Date();
+            policy.tick(t);
             if (t.getMinutes() !== win.now.getMinutes() || t.getHours() !== win.now.getHours())
                 win.now = t;
         }
@@ -112,6 +122,12 @@ Window {
             anchors.centerIn: parent
             scale: win.simulateInches > 0 ? win.simulatedScale
                                           : Math.min(stage.width / width, stage.height / height)
+
+            // Passive: only notes touches, never grabs them from the buttons.
+            PointHandler {
+                target: null
+                onActiveChanged: if (active) policy.touched(Date.now())
+            }
 
             Loader {
                 anchors.fill: parent
@@ -211,6 +227,7 @@ Window {
                 restart();
             } else {
                 flash.visible = false;
+                policy.reset();
             }
         }
     }
