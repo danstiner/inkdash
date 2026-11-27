@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from inkdash_bridge.model import EntityState
@@ -315,6 +316,27 @@ def test_tiers_order_and_weight():
     assert [r["text"] for r in rows] == [
         "Heads up", "Garage open since 2:20", "Fern needs water", "Print done 3:50", "Using 2.0 kW"]
     assert [r["strong"] for r in rows] == [True, True, True, False, False]
+
+
+def test_every_row_has_an_icon_the_app_can_draw():
+    # The app draws a strong row's icon in black and any other row's in grey
+    # ("<icon>-grey"); both must exist in assets/icons.
+    icons = Path(__file__).resolve().parents[2] / "assets" / "icons"
+    states = {
+        DOOR: st(DOOR, "open", since=at(60)),
+        "sensor.fern": st("sensor.fern", "10"),
+        STATE: st(STATE, "printing"),
+        REMAIN: st(REMAIN, "32"),
+        HOUSE: st(HOUSE, "2.0", unit="kW"),
+    }
+    o = opts(garage=GARAGE, plants=(PlantOpt("Fern", "sensor.fern", 20),),
+             printer=PrinterOpt(STATE, remaining_minutes=REMAIN),
+             power=PowerOpt(HOUSE, (), 1.5))
+    n = [{"notification_id": "a", "title": "Heads up", "message": "", "created_at": "2026-11-27T10:00:00+00:00"}]
+    for row in card(states, o, notifications=n)["rows"] + card({STATE: st(STATE, "printing")}, o)["rows"]:
+        assert row["icon"], row
+        name = row["icon"] + ("" if row["strong"] else "-grey")
+        assert (icons / f"{name}.svg").exists(), name
 
 
 def test_notification_text_strips_line_markers_from_message_lines():
