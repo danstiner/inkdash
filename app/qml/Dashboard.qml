@@ -3,12 +3,13 @@ import "Fmt.js" as Fmt
 
 // The dashboard on its 800 x 600 canvas (DESIGN.md, "Layout"):
 //
-//   16 px padding all round, 32 px between the top columns, 64 px between the
+//   16 px padding all round, 32 px between the columns, 64 px between the
 //   cards, 48 px between the top block and the cards
-//   top:    [time, date, events] [weather, todo]  [artwork]   three 234.7 px columns
-//           [summary, under the first two columns]  [caption]
-//   bottom: [heat] [lights] [car] [home]                  four 144 px columns,
-//                                                         bottom-aligned
+//
+//   [time, date          ] [weather]      header across columns 1-2; weather in column 3
+//   [summary (2 lines)   ] [artwork]      summary and art start together
+//   [TODAY ] [TODO       ] [artwork]      lists under the summary, art to the same bottom
+//   [heat] [lights] [car] [home]          four 144 px cards, bottom-aligned
 Item {
     id: dash
     required property var d
@@ -39,18 +40,17 @@ Item {
         onMenuRequested: dash.menuRequested()
     }
 
-    // The event rows and the task rows start at the same y, so the two lists
-    // line up row for row. They stop 18 px above the summary, or with no
-    // summary at the top block's bottom edge.
-    readonly property real listTop: head.y + head.height + 18
-    readonly property real listsBottom: summary.text !== "" ? summary.y - 18 : dash.topBottom
+    // The summary and the art start 34 px under the weather. The lists start
+    // below room for two summary lines, so they stay put however long it is.
+    readonly property real summaryTop: wx.y + wx.height + Theme.headerGap          // 116.4
+    readonly property real listTop: summaryTop + 2 * Theme.para[1] + 24           // 190.8
 
     EventList {
         objectName: "events"
         x: Theme.pad
         y: dash.listTop
         width: dash.col3
-        height: dash.listsBottom - y
+        height: dash.topBottom - y
         now: dash.now
         events: dash.d.calendar ? dash.d.calendar.today : []
     }
@@ -67,20 +67,21 @@ Item {
     TodoList {
         objectName: "todo"
         x: Theme.pad + dash.col3 + Theme.columnGutter
-        y: dash.listTop - rowsTop
+        y: dash.listTop
         width: dash.col3
-        height: dash.listsBottom - y
+        height: dash.topBottom - y
         tasks: dash.d.tasks || []
         actions: dash.actions
         onFailed: text => dash.addFailure(text)
     }
 
-    // One or two lines of LLM-written summary, sitting on the caption's last line.
+    // One or two lines of LLM-written summary, under the header; longer text elides.
     Txt {
         id: summary
+        objectName: "summary"
         x: Theme.pad
         width: 2 * dash.col3 + Theme.columnGutter
-        boxTop: dash.topBottom - Math.max(1, lineCount) * Theme.para[1]
+        boxTop: dash.summaryTop
         wrapMode: Text.Wrap
         maximumLineCount: 2
         elide: Text.ElideRight
@@ -92,8 +93,9 @@ Item {
     }
 
     Artwork {
+        objectName: "art"
         x: Theme.pad + 2 * (dash.col3 + Theme.columnGutter)
-        y: Theme.pad
+        y: dash.summaryTop
         width: dash.col3
         height: dash.topBottom - y
         art: dash.art

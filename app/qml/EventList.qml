@@ -1,20 +1,24 @@
 import QtQuick
 import "Fmt.js" as Fmt
 
-// Column 1, under the date: today's events, with no label. All-day events come
-// first, their titles at the left edge; timed events follow with their start
-// time. No event is bold: marking the next one would redraw the list every
-// time an event starts. When rows run out, events that are over go first.
+// Column 1, under the summary: a "Today" label, then today's events. All-day
+// events come first, their titles at the left edge; timed events follow with
+// their start time. An 18 px gap separates the two kinds, and only when both
+// are listed. No event is bold: marking the next one would redraw the list
+// every time an event starts. When rows run out, events that are over go first.
 Item {
     id: list
     required property var events      // [{start, end, title}] or [{title, allDay: true}]
     required property date now
 
+    readonly property real rowsTop: Theme.label[1] + 2 + 4      // as in TodoList: row i of each list shares a y
     readonly property real pitch: Theme.text[1] + 4
     // The time column is as wide as the widest time listed, then a 10 px gap.
     readonly property real timeWidth: Math.ceil(Math.max(0, ...rows.filter(r => !r.allDay).map(r => fm.advanceWidth(r.time))))
     FontMetrics { id: fm; font.family: Theme.sans; font.pixelSize: Theme.text[0] }
-    readonly property int maxRows: Math.max(0, Math.floor((height + 4) / pitch))
+    readonly property int maxRows: Math.max(0, Math.floor((height - rowsTop + 4) / pitch))
+    readonly property real groupGap: 18      // between the all-day events and the timed ones
+    readonly property int allDayCount: rows.filter(r => r.allDay).length
 
     readonly property var rows: {
         const nowMins = Fmt.minsOf(now);
@@ -24,14 +28,19 @@ Item {
         const timed = all.filter(e => !e.allDay).slice().sort((a, b) => Fmt.mins(a.start) - Fmt.mins(b.start));
         let timedRows = timed.map(e => ({ allDay: false, time: Fmt.clock(e.start), title: e.title,
                                           over: Fmt.mins(e.end || e.start) <= nowMins }));
+        // With both kinds, the gap between them costs room.
+        const fit = allDayRows.length && timedRows.length
+                  ? Math.max(0, Math.floor((height - rowsTop + 4 - groupGap) / pitch)) : maxRows;
         // Too many rows: drop the earliest timed events that are already over.
-        let excess = allDayRows.length + timedRows.length - maxRows;
+        let excess = allDayRows.length + timedRows.length - fit;
         timedRows = timedRows.filter(r => {
             if (excess > 0 && r.over) { excess--; return false; }
             return true;
         });
-        return allDayRows.concat(timedRows).slice(0, maxRows);
+        return allDayRows.concat(timedRows).slice(0, fit);
     }
+
+    SectionLabel { objectName: "label"; boxTop: 0; text: "Today" }
 
     Repeater {
         model: list.rows
@@ -40,7 +49,7 @@ Item {
             required property var modelData
             required property int index
             objectName: "row" + index
-            y: index * list.pitch
+            y: list.rowsTop + index * list.pitch + (list.allDayCount && !row.modelData.allDay ? list.groupGap : 0)
             width: list.width
             height: Theme.text[1]
 

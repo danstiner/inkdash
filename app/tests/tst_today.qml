@@ -12,7 +12,7 @@ Item {
     }
     Component {
         id: tightEventsC
-        EventList { width: 232; height: 72; now: new Date(2026, 10, 26, 14, 47) }
+        EventList { width: 232; height: 96; now: new Date(2026, 10, 26, 14, 47) }
     }
     Component {
         id: todoC
@@ -66,7 +66,35 @@ Item {
                          {start: "11:00", end: "12:00", title: "b"},
                          {start: "16:00", end: "19:00", title: "c"}]
             })
-            compare(list.rows.map(r => r.title), ["T", "b", "c"])
+            compare(list.rows.map(r => r.title), ["T", "c"])      // the gap leaves room for two rows
+        }
+
+        function test_today_label() {
+            const list = createTemporaryObject(eventsC, root, { events: [] })
+            compare(findChild(list, "label").text, "Today")
+        }
+
+        function test_gap_only_between_the_two_kinds() {
+            const both = createTemporaryObject(eventsC, root, { events: [
+                {title: "T", allDay: true}, {start: "16:00", end: "17:00", title: "a"}] })
+            const y = (l, i) => findChild(l, "row" + i).y
+            compare(y(both, 0), both.rowsTop)
+            compare(y(both, 1), both.rowsTop + both.pitch + 18)
+            const timedOnly = createTemporaryObject(eventsC, root, { events: [
+                {start: "16:00", end: "17:00", title: "a"}, {start: "18:00", end: "19:00", title: "b"}] })
+            compare(y(timedOnly, 0), timedOnly.rowsTop)           // no gap: the normal gap under the label
+            compare(y(timedOnly, 1), timedOnly.rowsTop + timedOnly.pitch)
+            const allDayOnly = createTemporaryObject(eventsC, root, { events: [
+                {title: "T", allDay: true}, {title: "U", allDay: true}] })
+            compare(y(allDayOnly, 1), allDayOnly.rowsTop + allDayOnly.pitch)
+        }
+
+        function test_gap_costs_a_row_when_tight() {
+            const list = createTemporaryObject(tightEventsC, root, { events: [
+                {title: "T", allDay: true}, {start: "16:00", end: "17:00", title: "a"},
+                {start: "18:00", end: "19:00", title: "b"}] })
+            compare(list.maxRows, 3)
+            compare(list.rows.map(r => r.title), ["T", "a"])
         }
 
         function test_allDayTitleStartsAtLeftEdge() {

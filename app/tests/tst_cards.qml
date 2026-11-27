@@ -268,13 +268,23 @@ Item {
             }
         }
 
-        function test_lists_use_the_summary_space_when_there_is_none() {
+        function test_lists_stay_put_whatever_the_summary() {
             const dash = createTemporaryObject(dashC, root)
             const todo = find(dash, "todo"), events = find(dash, "events")
-            compare(todo.y + todo.height, dash.topBottom)
-            compare(events.y + events.height, dash.topBottom)
-            dash.d = ({ summary: "A slow, wet Thanksgiving.", cards: [] })
-            verify(todo.y + todo.height < dash.topBottom - 25)
+            for (const s of ["", "A slow, wet Thanksgiving.", "word ".repeat(80)]) {
+                dash.d = ({ summary: s, cards: [] })
+                fuzzyCompare(events.y, 190.8, 0.01); compare(todo.y, events.y)
+                fuzzyCompare(events.y + events.height, 441, 0.01); fuzzyCompare(todo.y + todo.height, 441, 0.01)
+                verify(find(dash, "summary").lineCount <= 2)
+            }
+        }
+
+        function test_summary_and_art_start_together() {
+            const dash = createTemporaryObject(dashC, root)
+            fuzzyCompare(dash.summaryTop, 116.4, 0.01)
+            fuzzyCompare(find(dash, "art").y, dash.summaryTop, 0.01)
+            fuzzyCompare(find(dash, "art").y + find(dash, "art").height, 441, 0.01)
+            fuzzyCompare(find(dash, "summary").width, 501.33, 0.01)
         }
 
         function test_home_rows_hang_from_the_label() {
