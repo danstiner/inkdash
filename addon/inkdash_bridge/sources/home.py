@@ -7,7 +7,7 @@ from inkdash_bridge.fmt import clock, round5
 from inkdash_bridge.model import States, num, power_kw
 from inkdash_bridge.options import GarageOpt, Options, PowerOpt, PrinterOpt
 
-_HYSTERESIS_KW = 0.2
+_HYSTERESIS_TENTHS = 2
 _NO_DATA = ("unavailable", "unknown")
 
 
@@ -53,18 +53,23 @@ def _printer(states: States, opt: PrinterOpt, now: datetime, tz: ZoneInfo) -> li
     return [{"icon": "printer", "text": f"Print done {clock(round5(end))}", "strong": True}]
 
 
+def _tenths(kw: float) -> int:
+    return math.floor(kw * 10 + 0.5)
+
+
 def _power(states: States, opt: PowerOpt, memo: HomeMemo) -> list[dict]:
     house = power_kw(states, opt.entity)
     if house is None:
         memo.power_shown = False
         return []
     excluded = sum(power_kw(states, eid) or 0.0 for eid in opt.exclude)
-    kw = math.floor(max(0.0, house - excluded) * 10 + 0.5) / 10
-    shown = kw >= opt.notify_above_kw or (memo.power_shown and kw >= opt.notify_above_kw - _HYSTERESIS_KW)
+    kw_t = _tenths(max(0.0, house - excluded))
+    threshold_t = _tenths(opt.notify_above_kw)
+    shown = kw_t >= threshold_t or (memo.power_shown and kw_t >= threshold_t - _HYSTERESIS_TENTHS)
     memo.power_shown = shown
     if not shown:
         return []
-    return [{"icon": "bolt", "text": f"Using {kw:.1f} kW", "strong": True}]
+    return [{"icon": "bolt", "text": f"Using {kw_t / 10:.1f} kW", "strong": True}]
 
 
 def home_card(states: States, opts: Options, now: datetime, tz: ZoneInfo, memo: HomeMemo) -> dict:

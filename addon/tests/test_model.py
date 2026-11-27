@@ -48,3 +48,12 @@ def test_power_kw_units():
     assert power_kw(states, "x") is None
     assert power_kw(states, "n") is None
     assert power_kw(states, None) is None
+
+
+def test_num_non_finite_is_none():
+    states = {e: st(e, v) for e, v in [("a", "nan"), ("b", "inf"), ("c", "-inf"), ("d", "NaN")]}
+    assert [num(states, e) for e in "abcd"] == [None, None, None, None]
+
+
+def test_power_kw_nan_is_none():
+    assert power_kw({"a": st("a", "nan", unit_of_measurement="W")}, "a") is None

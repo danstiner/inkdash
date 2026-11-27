@@ -1,5 +1,6 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
+import math
 from datetime import datetime
 from typing import Any
 
@@ -35,9 +36,10 @@ def num(states: States, entity_id: str | None) -> float | None:
     if raw.strip().lower() in _NO_VALUE:
         return None
     try:
-        return float(raw)
+        value = float(raw)
     except ValueError:
         return None
+    return value if math.isfinite(value) else None
 
 
 def is_on(states: States, entity_id: str | None) -> bool | None:

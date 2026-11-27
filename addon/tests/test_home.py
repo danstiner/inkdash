@@ -195,3 +195,46 @@ def test_row_order():
 def test_no_garage_option_no_garage_rows():
     states = {DOOR: st(DOOR, "closed", since=at(60))}
     assert card(states, opts())["rows"] == []
+
+
+def test_printer_nan_remaining_falls_back_to_printing():
+    states = {STATE: st(STATE, "printing"), REMAIN: st(REMAIN, "nan")}
+    o = opts(printer=PrinterOpt(STATE, remaining_minutes=REMAIN))
+    assert card(states, o)["rows"] == [
+        {"icon": "printer", "text": "Printing", "strong": True},
+    ]
+
+
+def test_power_nan_house_hides_row():
+    memo = HomeMemo(power_shown=True)
+    states = {HOUSE: st(HOUSE, "nan", unit="kW")}
+    assert card(states, opts(power=POWER), memo)["rows"] == []
+    assert memo.power_shown is False
+
+
+def test_power_inf_exclude_counts_as_zero():
+    states = {HOUSE: st(HOUSE, "2.0", unit="kW"), CHARGER: st(CHARGER, "inf", unit="W")}
+    assert card(states, opts(power=POWER))["rows"] == [
+        {"icon": "bolt", "text": "Using 2.0 kW", "strong": True},
+    ]
+
+
+def test_hysteresis_threshold_1_1():
+    # Exactly threshold, then threshold - 0.2 (still shown), then 0.1 lower (hidden).
+    memo = HomeMemo()
+    p = PowerOpt(HOUSE, (), 1.1)
+    results = []
+    for kw in ["1.1", "0.9", "0.8"]:
+        rows = card({HOUSE: st(HOUSE, kw, unit="kW")}, opts(power=p), memo)["rows"]
+        results.append(bool(rows))
+    assert results == [True, True, False]
+
+
+def test_hysteresis_threshold_2_3():
+    memo = HomeMemo()
+    p = PowerOpt(HOUSE, (), 2.3)
+    results = []
+    for kw in ["2.3", "2.1", "2.0"]:
+        rows = card({HOUSE: st(HOUSE, kw, unit="kW")}, opts(power=p), memo)["rows"]
+        results.append(bool(rows))
+    assert results == [True, True, False]
