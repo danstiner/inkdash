@@ -24,7 +24,7 @@ def test_facts_shape():
         "events": [{"time": "4:00 pm", "title": "Thanksgiving dinner"}],
         "forecast": rest_of_day(inputs.hourly, inputs.tz, now),
         "openTodos": 2,
-        "house": {"warnings": [], "inProgress": ["Print done 3:50", "Using 1.8 kW"]},
+        "house": {"warnings": [], "inProgress": ["Printing until 3:50", "Using 1.8 kW"]},
     }
     assert f["_next"] == {"hour": "4", "title": "Thanksgiving dinner"}
 
@@ -77,7 +77,7 @@ def test_digest_unchanged_by_power_and_print_text():
         for r in status["rows"]:
             if r["text"].startswith("Using"):
                 r["text"] = "Using 1.9 kW"
-            if r["text"].startswith("Print"):
+            if r["text"].startswith("Printing"):
                 r["detail"] = "3:55"
     base, _ = _digest_at()
     changed, _ = _digest_at(mutate_contract=tweak)
@@ -135,7 +135,7 @@ def test_house_facts_by_priority():
     contract = build_contract(inputs, opts, now, Memo())
     status = next(c for c in contract["cards"] if c["type"] == "status")
     status["rows"] = [{"icon": "alert", "text": "Lock battery low", "strong": True},
-                      {"icon": "printer", "text": "Print done", "detail": "3:50", "strong": False}]
+                      {"icon": "printer", "text": "Printing", "detail": "3:50", "strong": False}]
     f = facts(contract, inputs.hourly, inputs.tz, now)
-    assert f["house"] == {"warnings": ["Lock battery low"], "inProgress": ["Print done 3:50"]}
+    assert f["house"] == {"warnings": ["Lock battery low"], "inProgress": ["Printing until 3:50"]}
     assert f["_house_kinds"] == ["alert", "printer"]

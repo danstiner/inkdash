@@ -305,7 +305,7 @@ Item {
         function test_home_detail_right_and_more_row_left() {
             const home = createTemporaryObject(homeC, root)
             home.status = ({ label: "Home", rows: [
-                { icon: "printer", text: "Print done", detail: "3:50", strong: false },
+                { icon: "printer", text: "Printing", detail: "3:50", strong: false },
                 { icon: "bolt", text: "Using 1.8 kW", strong: false },
                 { icon: "garage", text: "a", strong: true },
                 { icon: "plant", text: "b", strong: true }] })

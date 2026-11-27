@@ -69,8 +69,9 @@ def facts(contract: dict, hourly: list[dict], tz: ZoneInfo, now: datetime) -> di
 
 
 def _row_text(row: dict) -> str:
-    """A Home row as one phrase: its text, then its right-hand detail ("Print done 3:50")."""
-    return f"{row['text']} {row['detail']}" if row.get("detail") else row["text"]
+    """A Home row as one phrase. The right-hand detail is an end time ("Printing 3:50"
+    on the card), so the model reads "Printing until 3:50"."""
+    return f"{row['text']} until {row['detail']}" if row.get("detail") else row["text"]
 
 
 def public_facts(f: dict) -> dict:
