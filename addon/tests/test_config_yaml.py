@@ -59,3 +59,11 @@ def test_options_omitted_by_the_user_still_validate():
         if key in CONFIG["options"]:
             continue
         assert key.endswith("?") or isinstance(typ, (list, dict)) or str(typ).endswith("?"), key
+
+
+def test_dockerfile_runs_serve_with_the_containers_environment():
+    # The base image starts the command under s6-overlay, which hides the container's
+    # environment from it: without with-contenv, serve never sees SUPERVISOR_TOKEN.
+    cmd = [line for line in (Path(__file__).parent.parent / "Dockerfile").read_text().splitlines()
+           if line.startswith("CMD")]
+    assert cmd == ['CMD ["/usr/bin/with-contenv", "python3", "-m", "inkdash_bridge", "serve"]']
