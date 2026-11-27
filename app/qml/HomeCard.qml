@@ -12,8 +12,10 @@ Item {
     height: 95
 
     readonly property int maxRows: 3
+    property var extraRows: []         // shown ahead of status.rows (e.g. "Offline since")
+
     readonly property var rows: {
-        const all = (status && status.rows) || [];
+        const all = (extraRows || []).concat((status && status.rows) || []);
         if (all.length <= maxRows)
             return all;
         return all.slice(0, maxRows - 1).concat([{ icon: "", text: "+" + (all.length - (maxRows - 1)) + " more", strong: false }]);

@@ -17,6 +17,8 @@ Item {
     Component { id: carC; CarCard { car: ({ battery: 72, limit: 80, line: "To 80% · 11:40 pm" }) } }
     Component { id: homeC; HomeCard { status: ({ label: "Home", rows: [] }) } }
 
+    Component { id: dashC; Dashboard { d: ({ cards: [{ type: "status", label: "Home", rows: [{icon: "check", text: "Everything locked", strong: false}] }] }); now: new Date(2026, 10, 26, 14, 47); art: undefined; artBase: "" } }
+
     function find(it, name) {
         if (it.objectName === name) return it;
         for (const c of it.children) {
@@ -57,6 +59,53 @@ Item {
             heat.climate = ({ mode: "heat", action: "idle", current: 67, heatTo: 66, coolTo: 76 })
             compare(heat.target, 66)
             compare(heat.action, "Idle")
+        }
+
+        function test_heat_keeps_target_on_same_data() {
+            const heat = createTemporaryObject(heatC, root)
+            heat.step(1)
+            heat.climate = ({ mode: "heat", action: "idle", current: 67, heatTo: 68, coolTo: 76 })
+            compare(heat.target, 69)
+        }
+
+        function test_heat_resets_on_new_setpoint() {
+            const heat = createTemporaryObject(heatC, root)
+            heat.step(1)
+            heat.climate = ({ mode: "heat", action: "idle", current: 67, heatTo: 70, coolTo: 76 })
+            compare(heat.target, 70)
+        }
+
+        function test_light_keeps_toggle_on_same_data() {
+            const lights = createTemporaryObject(lightsC, root)
+            lights.toggle(1)
+            lights.lights = [{name: "A", on: true}, {name: "B", on: false}]
+            compare(lights.on, [true, true])
+        }
+
+        function test_light_resets_only_changed_light() {
+            const lights = createTemporaryObject(lightsC, root)
+            lights.toggle(0)
+            lights.toggle(1)
+            compare(lights.on, [false, true])
+            lights.lights = [{name: "A", on: true}, {name: "B", on: true}]
+            compare(lights.on, [false, true])
+            lights.lights = [{name: "A", on: false}, {name: "B", on: true}]
+            compare(lights.on, [false, true])
+            lights.toggle(0)
+            lights.lights = [{name: "A", on: false}, {name: "B", on: false}]
+            compare(lights.on, [true, false])
+        }
+
+        function test_offline_row() {
+            const dash = createTemporaryObject(dashC, root, { online: false, lastMessageAt: new Date(2026, 10, 26, 14, 47) })
+            const home = find(dash, "status")
+            verify(home)
+            compare(home.rows.map(r => r.text), ["Offline since 2:47", "Everything locked"])
+            compare(home.rows[0].icon, "offline")
+            dash.lastMessageAt = undefined
+            compare(find(dash, "status").rows[0].text, "Offline")
+            dash.online = true
+            compare(find(dash, "status").rows.map(r => r.text), ["Everything locked"])
         }
 
         function test_dualHeatCappedBelowCool() {
@@ -109,8 +158,8 @@ Item {
             compare(lights.on, [true, true])
             lights.toggle(0)
             compare(lights.on, [false, true])
-            lights.lights = [{name: "A", on: true}, {name: "B", on: false}]
-            compare(lights.on, [true, false])
+            lights.lights = [{name: "A", on: false}, {name: "B", on: false}]
+            compare(lights.on, [false, true])   // A reported changed; B kept its local toggle
         }
 
         function test_slot_picks_component() {

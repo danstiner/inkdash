@@ -53,6 +53,18 @@ Item {
             compare(today.rows.map(r => r.title), ["a", "b", "c"])
         }
 
+        function test_today_keeps_tick_on_same_tasks() {
+            const today = createTemporaryObject(todayC, root, {
+                events: [],
+                tasks: [{id: "1", title: "x", done: false}, {id: "2", title: "y", done: false}]
+            })
+            today.toggle("1")
+            today.tasks = [{id: "1", title: "x", done: false}, {id: "2", title: "y", done: false}]
+            compare(!!today.ticked["1"], true)
+            today.tasks = [{id: "2", title: "y", done: false}]
+            compare(!!today.ticked["1"], false)
+        }
+
         function test_allDayFirst() {
             const today = createTemporaryObject(todayC, root, {
                 events: [{start: "16:00", end: "19:00", title: "c"},

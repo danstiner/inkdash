@@ -17,7 +17,18 @@ Item {
     // Local tick state until a bridge writes it back (todo.update_item).
     property var ticked: ({})
     property var gone: ({})
-    onTasksChanged: { ticked = {}; gone = {}; }
+    // A push forgets only the tasks that are no longer listed.
+    onTasksChanged: {
+        const ids = {};
+        for (const t of (tasks || [])) ids[t.id] = true;
+        const keep = m => {
+            const out = {};
+            for (const id in m) if (ids[id]) out[id] = m[id];
+            return out;
+        };
+        ticked = keep(ticked);
+        gone = keep(gone);
+    }
 
     function toggle(id) {
         const t = Object.assign({}, ticked);

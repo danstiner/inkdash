@@ -1,4 +1,5 @@
 import QtQuick
+import "Fmt.js" as Fmt
 
 // The dashboard on its 800 x 480 canvas (DESIGN.md, "Layout"). Coordinates
 // follow the browser render of the design reference, dashboard.html:
@@ -14,6 +15,8 @@ Item {
     required property date now
     required property var art
     required property url artBase
+    property bool online: true
+    property var lastMessageAt                // JS Date, or undefined before the first message
     signal menuRequested()
     signal artTapped()
 
@@ -69,6 +72,14 @@ Item {
         onTapped: dash.artTapped()
     }
 
+    readonly property var offlineRows: {
+        if (online)
+            return [];
+        const known = lastMessageAt instanceof Date && !isNaN(lastMessageAt);
+        return [{ icon: "offline", strong: true,
+                  text: known ? "Offline since " + Fmt.clock(Fmt.hhmm(lastMessageAt)) : "Offline" }];
+    }
+
     Repeater {
         model: 4
         delegate: CardSlot {
@@ -76,6 +87,7 @@ Item {
             x: Theme.pad + index * (dash.col4 + Theme.gutter)
             y: dash.cardsTop
             card: (dash.d.cards || [])[index]
+            extraRows: card && card.type === "status" ? dash.offlineRows : []
         }
     }
 }

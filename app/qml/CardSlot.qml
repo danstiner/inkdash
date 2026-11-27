@@ -6,6 +6,7 @@ import QtQuick
 Item {
     id: slot
     required property var card
+    property var extraRows: []          // for the status card only
     readonly property Item item: loader.item
 
     width: 168
@@ -14,7 +15,7 @@ Item {
     Component { id: heat;   HeatCard   { climate: slot.card } }
     Component { id: lights; LightsCard { lights: slot.card.lights } }
     Component { id: car;    CarCard    { car: slot.card } }
-    Component { id: status; HomeCard   { status: slot.card } }
+    Component { id: status; HomeCard   { status: slot.card; extraRows: slot.extraRows } }
 
     Loader {
         id: loader

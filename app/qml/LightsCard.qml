@@ -13,7 +13,17 @@ Item {
     function stateOf(list) { return (list || []).slice(0, 3).map(l => !!l.on); }
     readonly property var shown: (lights || []).slice(0, 3)
     property var on: stateOf(lights)
-    onLightsChanged: on = stateOf(lights)   // new data replaces local changes
+    // A push replaces only the lights whose reported state (or entity) changed.
+    property var seen: (lights || []).slice(0, 3).map(l => ({ entity: l.entity, on: !!l.on }))
+    onLightsChanged: {
+        const fresh = (lights || []).slice(0, 3).map(l => ({ entity: l.entity, on: !!l.on }));
+        const next = fresh.map((f, i) => {
+            const old = seen[i];
+            return old && old.entity === f.entity && old.on === f.on ? !!on[i] : f.on;
+        });
+        seen = fresh;
+        on = next;
+    }
 
     function toggle(i) {
         const next = on.slice();

@@ -20,9 +20,18 @@ Item {
     readonly property bool cooling: isCooling(climate)
     readonly property var reported: reportedFor(climate)
     property var target: reported
-    // New data replaces local changes. (Read climate directly: the bindings
-    // above may not have caught up yet when this handler runs.)
-    onClimateChanged: target = reportedFor(climate)
+    // A push that reports different set points replaces local changes; one
+    // that reports the same ones leaves them alone. (Read climate directly:
+    // the bindings above may not have caught up yet when this handler runs.)
+    property string seen: reportedKey(climate)
+    function reportedKey(c) { return JSON.stringify({ mode: c.mode, heatTo: c.heatTo, coolTo: c.coolTo }); }
+    onClimateChanged: {
+        const key = reportedKey(climate);
+        if (key === seen)
+            return;
+        seen = key;
+        target = reportedFor(climate);
+    }
 
     readonly property string action: {
         if (climate.mode === "off")

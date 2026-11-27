@@ -118,6 +118,8 @@ Window {
                 active: win.dataSource.ready
                 sourceComponent: Dashboard {
                     d: win.d
+                    online: win.dataSource.online
+                    lastMessageAt: win.dataSource.lastMessageAt
                     now: win.now
                     art: win.artItems[win.artIndex]
                     artBase: win.artSource.baseUrl

@@ -67,6 +67,8 @@ UI = {
     "bolt": ('<path d="M13 2 5 13.5h6L10 22l8-11.5h-6z"/>', []),
     "check": ('<path d="M5 12.5l4.5 4.5L19 7.5"/>', ["white", "grey"]),
     "garage": ('<path d="M3 21V9l9-6 9 6v12"/><path d="M7 21v-9h10v9M7 15h10M7 18h10"/>', []),
+    "offline": ('<path d="M7 19a4.5 4.5 0 0 1-.4-9A6 6 0 0 1 17.8 8.6a5.2 5.2 0 0 1 .2 10.4z"/><path d="M3 3l18 18"/>',
+                ["white", "grey"]),
     "unlock": ('<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.8-1.2"/>', []),
 }
 
