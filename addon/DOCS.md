@@ -61,7 +61,7 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 
 The display's lights card shows at most three lights; list the ones you want first. Each name shows under its bulb, and long ones are shortened (about 7 letters fit).
 
-Home Assistant notifications show on the Home card until they are cleared in Home Assistant. A print shows its finish time; a printer that is printing without one shows nothing.
+Home Assistant notifications show on the Home card until they are cleared in Home Assistant. A print in progress shows in regular text: its finish time, or "Printing" when there is none.
 
 The list of calendars is read once when the add-on starts. After adding a calendar
 to Home Assistant, restart the add-on to pick it up.

@@ -103,16 +103,16 @@ def test_printer_remaining():
     ]
 
 
-def test_printing_without_end_time_shows_nothing():
+def test_printing_without_end_time_is_a_regular_row():
     states = {STATE: st(STATE, "printing")}
     o = opts(printer=PrinterOpt(STATE, finishes_at=FINISH, remaining_minutes=REMAIN))
-    assert card(states, o)["rows"] == []
+    assert card(states, o)["rows"] == [{"icon": "printer", "text": "Printing", "strong": False}]
 
 
-def test_printer_naive_finishes_at_shows_nothing():
+def test_printer_naive_finishes_at_is_plain_printing():
     states = {STATE: st(STATE, "printing"), FINISH: st(FINISH, "2026-11-26T23:48:30")}
     o = opts(printer=PrinterOpt(STATE, finishes_at=FINISH))
-    assert card(states, o)["rows"] == []
+    assert card(states, o)["rows"] == [{"icon": "printer", "text": "Printing", "strong": False}]
 
 
 def test_printer_idle_no_row():
@@ -190,10 +190,10 @@ def test_no_garage_option_no_garage_rows():
     assert card(states, opts())["rows"] == []
 
 
-def test_printer_nan_remaining_shows_nothing():
+def test_printer_nan_remaining_is_plain_printing():
     states = {STATE: st(STATE, "printing"), REMAIN: st(REMAIN, "nan")}
     o = opts(printer=PrinterOpt(STATE, remaining_minutes=REMAIN))
-    assert card(states, o)["rows"] == []
+    assert card(states, o)["rows"] == [{"icon": "printer", "text": "Printing", "strong": False}]
 
 
 def test_power_nan_house_hides_row():

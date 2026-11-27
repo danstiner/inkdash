@@ -53,7 +53,7 @@ Spacing:
 - **Home (exceptions only):** rows in three tiers, each with an icon.
   - Warnings, bold black, first: Home Assistant notifications (newest first, shown until cleared in Home Assistant), then garage open or unknown and plants that need water (e.g. "Garage open since 3:10"). The app's own "Offline since …" and "Couldn't reach …" rows lead.
   - Things in progress, regular weight, grey, with a grey icon, after the warnings: the print's finish time, power above the threshold. Any icon used on such a row needs a "-grey" variant in tools/make_icons.py.
-  - Nothing else shows: a printer printing without a finish time, a closed garage and power below the threshold add no row.
+  - Nothing else shows: a closed garage and power below the threshold add no row. A print always shows, regular weight: "Print done 3:50", or "Printing" without a finish time.
   - When everything is normal the card shows only its label: no "all clear" line.
   - The label sits at the top like the other cards'. Rows hang from just under it, so a full card's third row lines up with the other cards' grey lines.
   - At most three rows; past that, the third becomes "+N more".

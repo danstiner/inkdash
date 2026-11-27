@@ -253,7 +253,7 @@ On the Home card:
 - **Source:** any state sensor plus either an end-time (timestamp) sensor or a
   remaining-minutes sensor. Bambu Lab, Prusa and OctoPrint integrations all
   have both; Phase 0 picks the entities.
-- **Shown as** "Print done 3:50", regular weight (see DESIGN.md for the tiers), while the state
+- **Shown as** "Print done 3:50" (or "Printing" without an end time), regular weight (see DESIGN.md for the tiers), while the state
   is one of `printing_states` (default `printing`, `running`). The end time is
   rounded to 5 minutes, so the row doesn't redraw as the estimate wobbles.
 
