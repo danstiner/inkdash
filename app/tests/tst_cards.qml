@@ -61,7 +61,7 @@ Item {
             compare(heat.action, "Idle")
         }
 
-        function test_heat_keeps_target_on_same_data() {
+        function test_heat_keeps_target_on_same_push() {
             const heat = createTemporaryObject(heatC, root)
             heat.step(1)
             heat.climate = ({ mode: "heat", action: "idle", current: 67, heatTo: 68, coolTo: 76 })
@@ -75,7 +75,7 @@ Item {
             compare(heat.target, 70)
         }
 
-        function test_light_keeps_toggle_on_same_data() {
+        function test_light_keeps_toggle_on_same_push() {
             const lights = createTemporaryObject(lightsC, root)
             lights.toggle(1)
             lights.lights = [{name: "A", on: true}, {name: "B", on: false}]
