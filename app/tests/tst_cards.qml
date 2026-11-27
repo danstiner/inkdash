@@ -302,6 +302,19 @@ Item {
             compare(find(dash, "summary").width, 1173)   // 2 x 549 + 75
         }
 
+        function test_home_text_left_icon_right() {
+            const home = createTemporaryObject(homeC, root)
+            home.status = ({ label: "Home", rows: [{ icon: "garage", text: "Garage open since 3:10", strong: true },
+                                                   { icon: "", text: "Cat 10.5 lb", strong: false }] })
+            const row0 = find(home, "row0"), row1 = find(home, "row1")
+            const text0 = findChild(row0, "text"), icon0 = findChild(row0, "icon")
+            compare(text0.x, 0)                                        // lines up with the HOME label
+            compare(icon0.x + icon0.width, home.width)                 // icon at the right edge
+            verify(text0.x + text0.width <= icon0.x - Theme.px(8))     // text stops short of it
+            compare(findChild(row1, "text").x, 0)
+            compare(findChild(row1, "text").width, home.width)         // no icon: the full width
+        }
+
         function test_home_rows_hang_from_the_label() {
             const home = createTemporaryObject(homeC, root)
             home.status = ({ label: "Home", rows: [{ icon: "garage", text: "Garage open since 3:10", strong: true }] })
