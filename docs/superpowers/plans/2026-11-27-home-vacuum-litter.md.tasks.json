@@ -4,7 +4,7 @@
     {
       "id": 0,
       "subject": "Task 1: The `vacuum` and `litter_box` options",
-      "status": "pending",
+      "status": "completed",
       "description": "**Goal:** The add-on accepts the two new optional options, and `inventory` lists vacuums.\n\n**Files:**\n- Modify: `addon/inkdash_bridge/options.py`, `addon/config.yaml` (defaults and schema), `addon/dev/options.example.json`, `addon/DOCS.md` (options table), `addon/inkdash_bridge/__main__.py` (`INVENTORY_DOMAINS`)\n- Test: `addon/tests/test_options.py` (`test_config_yaml.py` must keep passing)\n\n**Acceptance Criteria:**\n- [ ] `VacuumOpt(entity: str)` and `LitterBoxOpt(status: str, waste_drawer: str | None = None, litter_level: str | None = None, pet_weight: str | None = None, full_above: float = 90, litter_below: float = 70, pet_name: str = \"Cat\")` frozen dataclasses; `Options.vacuum: VacuumOpt | None = None`, `Options.litter_box: LitterBoxOpt | None = None`\n- [ ] Parsed like `printer`: an empty section is `None`; a non-empty section needs its required key (`entity` / `status`), reported as a problem otherwise\n- [ ] `config.yaml`: `vacuum: {}` and `litter_box: {}` defaults; schema `vacuum: {entity: str?}`, `litter_box: {status: str?, waste_drawer: str?, litter_level: str?, pet_weight: str?, full_above: float?, litter_below: float?, pet_name: str?}`\n- [ ] `options.example.json` shows both (Ron's and the Litter-Robot 4's entity ids from the spec)\n- [ ] DOCS.md options table has a row per new key, in the table's voice\n- [ ] `INVENTORY_DOMAINS` includes `\"vacuum\"`\n- [ ] `configured_entities` includes the vacuum entity and every set litter box sensor (the bridge only watches the entities it lists)\n\n**Verify:** `addon/.venv/bin/pytest -q addon/tests -W error` → all pass\n\n```json:metadata\n{\"files\": [\"addon/inkdash_bridge/options.py\", \"addon/config.yaml\", \"addon/dev/options.example.json\", \"addon/DOCS.md\", \"addon/inkdash_bridge/__main__.py\", \"addon/tests/test_options.py\"], \"verifyCommand\": \"addon/.venv/bin/pytest -q addon/tests -W error\", \"acceptanceCriteria\": [\"VacuumOpt and LitterBoxOpt with the spec's fields and defaults on Options\", \"empty section is None; missing required key is a problem\", \"config.yaml defaults and schema\", \"example options show both\", \"DOCS rows\", \"inventory lists vacuum\", \"configured_entities lists the vacuum and litter box sensors\"], \"modelTier\": \"standard\"}\n```"
     },
     {
@@ -34,5 +34,5 @@
       ]
     }
   ],
-  "lastUpdated": "2026-11-27T21:38:58+00:00"
+  "lastUpdated": "2026-11-27T21:48:28+00:00"
 }
