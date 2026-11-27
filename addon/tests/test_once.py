@@ -82,4 +82,4 @@ async def test_once_live_facts():
             m.Bridge = orig_bridge
         assert f["now"] == {"date": "Thursday 26 November", "time": "2:47 pm"}
         assert f["sun"]["sunset"] == "4:42 pm"
-        assert f["allDay"] == [{"title": "Thanksgiving"}]
+        assert f["allDayEvents"] == [{"title": "Thanksgiving"}]

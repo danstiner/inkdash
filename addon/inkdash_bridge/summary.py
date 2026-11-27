@@ -103,7 +103,7 @@ def facts(contract: dict, inputs: "Inputs", opts: "Options", now: datetime) -> d
         return _row_text(r)
 
     f.update({
-        "allDay": [{"title": e["title"], **details.get(e["title"], {})} for e in entries if e.get("allDay")],
+        "allDayEvents": [{"title": e["title"], **details.get(e["title"], {})} for e in entries if e.get("allDay")],
         "events": events,
         "todos": [{"title": t["title"], **({"due": _day(date.fromisoformat(t["due"][:10]))} if t.get("due") else {})}
                   for t in contract["tasks"] if not t["done"]],

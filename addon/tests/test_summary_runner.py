@@ -11,7 +11,7 @@ from inkdash_bridge.summary import INSTRUCTIONS, SummaryRunner, digest, public_f
 from inkdash_bridge.textfit import TextFit
 
 TZ = ZoneInfo("America/Los_Angeles")
-FACTS = {"now": {"date": "Thursday 26 November", "time": "12 pm"}, "allDay": [{"title": "Thanksgiving"}], "events": [],
+FACTS = {"now": {"date": "Thursday 26 November", "time": "12 pm"}, "allDayEvents": [{"title": "Thanksgiving"}], "events": [],
          "todos": [{"title": "Chill the cider"}],
          "forecast": [{"time": "12 pm", "condition": "sunny", "temperature": 50, "precipitationChance": 0}],
          "house": {"warnings": [], "inProgress": []}, "_timed": [], "_house_kinds": [], "_next": {"hour": "4pm", "title": "Dinner"},
