@@ -154,11 +154,11 @@ Item {
 
         function test_setpoint_clamped_step_does_not_send() {
             const fake = createTemporaryObject(fakeC, root);
-            const card = createTemporaryObject(heatC, root, { actions: fake });
+            const card = createTemporaryObject(heatC, root, { actions: fake, debounceMs: 50 });
             card.climate = { entity: "climate.hallway", mode: "heat", action: "heating", current: 66, heatTo: 80, coolTo: 90 };
             compare(card.target, 80);
             card.step(1);
-            wait(150);
+            wait(300);
             compare(fake.sent.length, 0);
         }
 
@@ -243,6 +243,7 @@ Item {
             failedSpy.target = list; failedSpy.clear();
             fake.actionResult(fake.sent[0].id, false, "x");   // late: pending is gone
             compare(failedSpy.count, 0);
+            tryVerify(() => list.gone["b"] === undefined, 1000);   // cleaned up with the task
             compare(list.rows.filter(r => r.kind === "task").length, 1);
         }
 
