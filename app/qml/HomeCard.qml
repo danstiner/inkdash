@@ -42,17 +42,13 @@ Item {
             y: card.firstRowTop + index * card.pitch
             width: card.width
             height: Theme.text[1]
-            // Text from the left edge, under the label; the icon at the right edge.
             Icon {
-                id: icon
-                objectName: "icon"
-                x: card.width - width
                 y: (Theme.text[1] - size) / 2
                 name: modelData.icon && (modelData.icon + (modelData.strong ? "" : "-grey"))
             }
             Txt {
-                objectName: "text"
-                width: card.width - (modelData.icon ? icon.width + Theme.px(8) : 0)
+                x: Theme.px(18 + 8)
+                width: card.width - x
                 boxTop: 0
                 elide: Text.ElideRight
                 text: modelData.text

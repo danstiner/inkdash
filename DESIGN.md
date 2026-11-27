@@ -50,7 +50,7 @@ Spacing:
   - Heat: − / setpoint (H2) / +; line "Heating · RH 38%" (action, indoor humidity; the humidity is left out when unknown). The current temperature isn't shown. Section labels are titles only.
   - Lights: three bulb circles, name under each; solid = on.
   - EV (the car; labelled EV): charge % (H2) + 4 px bar; line "To 80% · 11:40 pm". The tick at the charge limit, and the "To 80%", show only while charging: the AC limit on AC, the DC limit on DC fast charging.
-- **Home (exceptions only):** rows in three tiers. Each row's text starts at the card's left edge, under the label; its icon sits at the right edge, and the text stops 8 px short of it.
+- **Home (exceptions only):** rows in three tiers, each with an icon.
   - Warnings, bold black, first: Home Assistant notifications (newest first, shown until cleared in Home Assistant), then garage open or unknown and plants that need water (e.g. "Garage open since 3:10"). The app's own "Offline since …" and "Couldn't reach …" rows lead.
   - Things in progress, regular weight, grey, with a grey icon, after the warnings: the print's finish time, power above the threshold. Any icon used on such a row needs a "-grey" variant in tools/make_icons.py.
   - Nothing else shows: a closed garage and power below the threshold add no row. A print always shows, regular weight: "Print done 3:50", or "Printing" without a finish time.
