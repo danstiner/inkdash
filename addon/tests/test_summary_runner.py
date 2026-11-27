@@ -1,0 +1,157 @@
+import asyncio
+import json
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from inkdash_bridge.ha import HAError
+from inkdash_bridge.options import SummaryOpt
+from inkdash_bridge.summary import INSTRUCTIONS, SummaryRunner, digest, public_facts
+from inkdash_bridge.textfit import TextFit
+
+TZ = ZoneInfo("America/Los_Angeles")
+FACTS = {"date": "Thursday 26 November", "allDay": ["Thanksgiving"], "events": [],
+         "forecast": [{"hour": "12:00", "condition": "sunny", "temp": 50}], "openTodos": 1,
+         "house": [], "_next": {"hour": "4", "title": "Dinner"}}
+
+
+class StubHA:
+    """call_service replies from a script: a dict, an Exception, or "hang" (honours the timeout)."""
+
+    def __init__(self, *script):
+        self.script = list(script)
+        self.calls: list[tuple] = []
+
+    async def call_service(self, domain, service, data=None, *, target=None, return_response=False, timeout=30):
+        self.calls.append((domain, service, data, return_response, timeout))
+        item = self.script.pop(0)
+        if item == "hang":
+            try:
+                async with asyncio.timeout(timeout):
+                    await asyncio.sleep(30)
+            except TimeoutError:
+                raise HAError("timeout") from None
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+def reply(text):
+    return {"data": text, "conversation_id": "c"}
+
+
+def runner(tmp_path, ha, *, models=("ai_task.a", "ai_task.b"), clock=None, **opt):
+    opts = SummaryOpt(models=models, timeout_s=opt.pop("timeout_s", 1), **opt)
+    return SummaryRunner(ha, opts, TextFit(), tmp_path / "data" / "summary-log.jsonl", tz=TZ,
+                         **({"clock": clock} if clock else {}))
+
+
+def log_lines(r):
+    return [json.loads(line) for line in r.log_path.read_text().splitlines()]
+
+
+async def test_first_model_used(tmp_path):
+    ha = StubHA(reply('  "A calm Thursday.\nEnjoy."  '))
+    r = runner(tmp_path, ha)
+    assert await r.write(FACTS) == ("A calm Thursday. Enjoy.", "ai_task.a")
+    domain, service, data, ret, timeout = ha.calls[0]
+    assert (domain, service, ret, timeout) == ("ai_task", "generate_data", True, 1)
+    assert data == {"task_name": "inkdash summary", "entity_id": "ai_task.a",
+                    "instructions": INSTRUCTIONS + "\n\nFacts:\n"
+                    + json.dumps(public_facts(FACTS), ensure_ascii=False)}
+    assert "_next" not in data["instructions"]
+    entry = log_lines(r)[0]
+    assert entry["source"] == "ai_task.a" and entry["facts"] == public_facts(FACTS)
+    assert entry["attempts"] == [{"model": "ai_task.a", "output": "A calm Thursday. Enjoy.", "reason": None}]
+
+
+async def test_falls_through_on_timeout(tmp_path):
+    ha = StubHA("hang", reply("Fine."))
+    r = runner(tmp_path, ha, timeout_s=0.1)
+    assert await r.write(FACTS) == ("Fine.", "ai_task.b")
+    assert len(ha.calls) == 2  # no retry after an exception
+    assert log_lines(r)[0]["attempts"][0]["model"] == "ai_task.a"
+    assert log_lines(r)[0]["attempts"][0]["output"] is None
+
+
+async def test_retry_with_reason(tmp_path):
+    ha = StubHA(reply("x" * 150), reply("Short."))
+    r = runner(tmp_path, ha)
+    assert await r.write(FACTS) == ("Short.", "ai_task.a")
+    assert ha.calls[1][2]["instructions"].endswith(
+        "\n\nYour previous answer was rejected: longer than 100 characters. Try again.")
+    assert [a["reason"] for a in log_lines(r)[0]["attempts"]] == ["longer than 100 characters", None]
+
+
+async def test_rejected_twice_moves_on(tmp_path):
+    ha = StubHA(reply("x" * 150), reply("y" * 150), reply("Ok."))
+    assert await runner(tmp_path, ha).write(FACTS) == ("Ok.", "ai_task.b")
+
+
+async def test_non_text_is_a_failure(tmp_path):
+    ha = StubHA(reply(None), reply("Fine."))
+    r = runner(tmp_path, ha)
+    assert await r.write(FACTS) == ("Fine.", "ai_task.a")
+    assert log_lines(r)[0]["attempts"][0]["reason"] == "not text"
+
+
+async def test_rules_when_all_fail(tmp_path):
+    ha = StubHA(HAError("boom"), "hang")
+    r = runner(tmp_path, ha, timeout_s=0.05)
+    text, source = await r.write(FACTS)
+    assert source == "rules" and text.startswith("Thanksgiving")
+
+
+async def test_none_fallback_blank(tmp_path):
+    ha = StubHA(HAError("boom"), HAError("boom"))
+    assert await runner(tmp_path, ha, fallback="none").write(FACTS) == ("", "none")
+
+
+def at(h, m=0, day=26):
+    return datetime(2026, 11, day, h, m, tzinfo=TZ).astimezone(UTC)
+
+
+async def test_due_schedule(tmp_path):
+    now = [at(5, 0)]
+    ha = StubHA(*[reply("Fine.")] * 20)
+    r = runner(tmp_path, ha, models=("ai_task.a",), clock=lambda: now[0], at=("05:30", "17:00"))
+    d0 = digest(FACTS)
+    assert not r.due(at(5, 0), d0)
+    assert r.due(at(5, 30), d0)
+    now[0] = at(5, 30)
+    await r.write(FACTS)
+    assert not r.due(at(5, 31), d0)
+    changed = {**FACTS, "house": ["Garage open"]}
+    d1 = digest(changed)
+    assert d1 != d0
+    assert not r.due(at(5, 59), d1)   # under 30 minutes
+    assert r.due(at(6, 0), d1)
+    assert r.due(at(17, 0), d0)       # the next scheduled time, digest unchanged
+    now[0] = at(17, 0)
+    await r.write(FACTS)
+    assert not r.due(at(17, 1), d0)
+    # the cap: 10 writes today, then even a changed digest is not due
+    for i in range(8):
+        now[0] = at(18, 0) + timedelta(minutes=30 * i)
+        await r.write(FACTS)
+    assert not r.due(at(23, 0), d1)
+    assert r.due(at(5, 30, day=27), d1)  # a new day starts over
+
+
+def test_due_straight_away_when_started_late(tmp_path):
+    r = runner(tmp_path, StubHA(), at=("05:30",))
+    assert r.due(at(14, 0), "d")
+
+
+async def test_log_pruned_after_30_days(tmp_path):
+    now = [at(6)]
+    r = runner(tmp_path, StubHA(reply("A."), reply("B.")), models=("ai_task.a",), clock=lambda: now[0])
+    await r.write(FACTS)
+    now[0] = at(6) + timedelta(days=29)
+    await r.write(FACTS)
+    assert len(log_lines(r)) == 2
+    now[0] = at(6) + timedelta(days=31)
+    r._ha.script.append(reply("C."))
+    await r.write(FACTS)
+    assert [e["text"] for e in log_lines(r)] == ["B.", "C."]

@@ -13,6 +13,7 @@ from .ha import HAClient
 from .model import States
 from .options import Options, configured_entities
 from .sources.calendar import today_window
+from .summary import SummaryRunner, digest, facts
 from .todoist import TodoTask, Todoist
 
 log = logging.getLogger(__name__)
@@ -40,6 +41,7 @@ class Bridge:
         calendar_ids: Sequence[str] = (),
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         intervals: Intervals = Intervals(),
+        summary: SummaryRunner | None = None,
     ) -> None:
         self._opts = opts
         self._ha = ha
@@ -55,6 +57,8 @@ class Bridge:
         self._tz: ZoneInfo | None = None
         self._ready = False
         self._summary = ""
+        self._summary_runner = summary
+        self._summary_task: asyncio.Task | None = None
         self._twice_daily: list[dict] = []
         self._hourly: list[dict] = []
         self._calendar: dict[str, dict] = {}
@@ -108,6 +112,8 @@ class Bridge:
         self._forecast_dirty.clear()
         await asyncio.gather(self.refresh_calendar(), self.refresh_forecasts(), self.refresh_todoist())
         self._day = self._local_date()
+        if self._summary_runner and self._summary_runner.tz is None:
+            self._summary_runner.tz = self._tz
         self._ready = True
         self.rebuild()
         iv = self._intervals
@@ -216,6 +222,32 @@ class Bridge:
                 self._succeeded(name)
         self.rebuild()
 
+    # -- the summary line ----------------------------------------------------
+
+    def _maybe_write_summary(self, contract: dict) -> None:
+        runner = self._summary_runner
+        if runner is None or (self._summary_task and not self._summary_task.done()):
+            return
+        try:
+            now = self._clock()
+            f = facts(contract, self._hourly, self._tz, now)
+            if not runner.due(now, digest(f)):
+                return
+        except Exception:
+            log.exception("checking whether the summary is due failed")
+            return
+        day = self._day
+        self._summary_task = asyncio.create_task(self._write_summary(runner, f, day))
+
+    async def _write_summary(self, runner: SummaryRunner, f: dict, day) -> None:
+        try:
+            text, _ = await runner.write(f)
+        except Exception:
+            log.exception("writing the summary failed")
+            return
+        if day == self._day:
+            self.set_summary(text)
+
     # -- building and publishing ---------------------------------------------
 
     async def _rebuild_async(self) -> None:
@@ -230,6 +262,7 @@ class Bridge:
             # Midnight: the calendar window and forecasts describe yesterday. Refetch now
             # (ignoring the min gap) and hold rebuilds until both have been tried.
             self._day = today
+            self._summary = ""  # yesterday's line stays blank until today's first write
             self._day_pending = {"calendar", "forecast"}
             self._calendar_dirty.set()
             self._forecast_dirty.set()
@@ -246,6 +279,7 @@ class Bridge:
             return
         self._build_failing = False
         self.contract = contract
+        self._maybe_write_summary(contract)
         if self._published is not None and visible(contract) == visible(self._published):
             return
         self._published = contract

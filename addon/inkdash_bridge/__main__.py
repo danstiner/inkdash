@@ -17,6 +17,8 @@ from .ha import HAClient, HAError, fetch_states, ws_url
 from .model import EntityState
 from .options import OptionsError, load_options
 from .server import make_app
+from .summary import SummaryRunner
+from .textfit import TextFit
 from .sources.calendar import calendar_ids
 from .todoist import Todoist
 
@@ -54,14 +56,18 @@ def _dump(contract: dict) -> str:
     return json.dumps(contract, indent=2, ensure_ascii=False)
 
 
-async def _live_bridge(opts, ha_url: str, token: str) -> tuple[Bridge, Todoist | None, HAClient]:
+async def _live_bridge(opts, ha_url: str, token: str, data_dir: Path | None = None) -> tuple[Bridge, Todoist | None, HAClient]:
     states = await fetch_states(ws_url(ha_url), token)
     for line in entity_hints(opts, states):
         log.warning("%s", line)
     ids = calendar_ids({s["entity_id"]: EntityState.from_ha(s) for s in states}, opts.calendars_exclude)
     todoist = Todoist(opts.todoist_token, opts.todoist_filter) if opts.todoist_token else None
     ha = HAClient(ha_url, token)
-    return Bridge(opts, ha, todoist, calendar_ids=ids), todoist, ha
+    summary = None
+    if data_dir is not None:
+        # The runner learns the time zone from the bridge once Home Assistant reports it.
+        summary = SummaryRunner(ha, opts.summary, TextFit(), data_dir / "summary-log.jsonl")
+    return Bridge(opts, ha, todoist, calendar_ids=ids, summary=summary), todoist, ha
 
 
 async def _once_live(opts, ha_url: str, token: str) -> dict:
@@ -122,7 +128,7 @@ async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_br
 
 
 async def _serve_live(opts, ha_url: str, token: str, port: int, data_dir: Path | None = None) -> None:
-    bridge, todoist, ha = await _live_bridge(opts, ha_url, token)
+    bridge, todoist, ha = await _live_bridge(opts, ha_url, token, data_dir)
     await _serve(opts, port, bridge, todoist, run_bridge=True,
                  actions=Actions(opts, ha, bridge, todoist))
 

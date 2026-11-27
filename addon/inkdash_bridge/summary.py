@@ -1,8 +1,14 @@
 """Building blocks for the daily summary: facts, change digest, rules, instructions."""
 import hashlib
 import json
-from datetime import datetime
+import logging
+from collections.abc import Callable
+from datetime import UTC, datetime, time, timedelta
+from pathlib import Path
 from zoneinfo import ZoneInfo
+
+from inkdash_bridge.ha import HAClient
+from inkdash_bridge.options import SummaryOpt
 
 from inkdash_bridge.fmt import clock, clock_ampm, hhmm
 from inkdash_bridge.sources.weather import rest_of_day
@@ -117,3 +123,107 @@ def rules_summary(f: dict, fit: TextFit) -> str:
         if fit.check(text) is None or not parts:
             return text
         rest[1 if rest[1] else 0] = None
+
+
+log = logging.getLogger(__name__)
+
+MIN_GAP = timedelta(minutes=30)
+MAX_WRITES_PER_DAY = 10
+LOG_KEEP = timedelta(days=30)
+_QUOTES = "\"'\u201c\u201d\u2018\u2019"
+
+
+def _clean(text: str) -> str:
+    return " ".join(text.split()).strip(_QUOTES).strip()
+
+
+class SummaryRunner:
+    """Decides when to write the summary and writes it through the AI Task chain."""
+
+    def __init__(self, ha: HAClient, opts: SummaryOpt, fit: TextFit, log_path: Path, *,
+                 tz: ZoneInfo | None = None,
+                 clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> None:
+        self._ha = ha
+        self._opts = opts
+        self._fit = fit
+        self.log_path = log_path
+        self.tz = tz  # the bridge sets it once Home Assistant's time zone is known
+        self._clock = clock
+        self._at = sorted(time.fromisoformat(t) for t in opts.at)
+        self._last_at: datetime | None = None
+        self._last_digest: str | None = None
+        self._writes: dict = {}  # local date -> number of writes
+
+    def _local(self, now: datetime) -> datetime:
+        return now.astimezone(self.tz or UTC)
+
+    def due(self, now: datetime, digest: str) -> bool:
+        local = self._local(now)
+        count = self._writes.get(local.date(), 0)
+        if count == 0:
+            return bool(self._at) and local.time() >= self._at[0]
+        last = self._local(self._last_at)
+        if any(last.time() < t <= local.time() for t in self._at if last.date() == local.date()):
+            return True
+        return (digest != self._last_digest and now - self._last_at >= MIN_GAP
+                and count < MAX_WRITES_PER_DAY)
+
+    async def write(self, facts: dict) -> tuple[str, str]:
+        public = public_facts(facts)
+        base = INSTRUCTIONS + "\n\nFacts:\n" + json.dumps(public, ensure_ascii=False)
+        attempts: list[dict] = []
+        text, source = None, ""
+        for model in self._opts.models:
+            instructions = base
+            for attempt in range(2):
+                try:
+                    response = await self._ha.call_service(
+                        "ai_task", "generate_data",
+                        {"task_name": "inkdash summary", "instructions": instructions, "entity_id": model},
+                        return_response=True, timeout=self._opts.timeout_s)
+                    data = response.get("data") if isinstance(response, dict) else None
+                except Exception as e:
+                    reason = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+                    attempts.append({"model": model, "output": None, "reason": reason})
+                    break
+                if not isinstance(data, str):
+                    output, reason = None, "not text"
+                else:
+                    output = _clean(data)
+                    reason = "empty" if not output else self._fit.check(output)
+                attempts.append({"model": model, "output": output, "reason": reason})
+                if reason is None:
+                    text, source = output, model
+                    break
+                instructions = base + f"\n\nYour previous answer was rejected: {reason}. Try again."
+            if text is not None:
+                break
+        if text is None:
+            if self._opts.fallback == "rules":
+                text, source = rules_summary(facts, self._fit), "rules"
+            else:
+                text, source = "", "none"
+        now = self._clock()
+        day = self._local(now).date()
+        self._writes[day] = self._writes.get(day, 0) + 1
+        self._last_at, self._last_digest = now, digest(facts)
+        try:
+            self._append_log(now, source, public, attempts, text)
+        except OSError:
+            log.exception("could not write the summary log")
+        return text, source
+
+    def _append_log(self, now: datetime, source: str, public: dict, attempts: list[dict], text: str) -> None:
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        cutoff = now - LOG_KEEP
+        kept = []
+        if self.log_path.exists():
+            for line in self.log_path.read_text().splitlines():
+                try:
+                    if datetime.fromisoformat(json.loads(line)["at"]) >= cutoff:
+                        kept.append(line)
+                except (ValueError, KeyError, TypeError):
+                    continue
+        kept.append(json.dumps({"at": now.isoformat(), "source": source, "facts": public,
+                                "attempts": attempts, "text": text}, ensure_ascii=False))
+        self.log_path.write_text("\n".join(kept) + "\n")

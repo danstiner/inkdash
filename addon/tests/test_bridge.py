@@ -30,12 +30,13 @@ def _seed(ha: FakeHA) -> None:
 class Harness:
     """A running Bridge plus an inbox of everything it published."""
 
-    def __init__(self, ha, fake_todoist, intervals=FAST, clock=None):
+    def __init__(self, ha, fake_todoist, intervals=FAST, clock=None, summary=None):
         self.opts = load_options(FIXTURE / "options.json")
         self.client = HAClient(ha.url, TOKEN, backoff=(30, 60))
         self.todoist = Todoist("tok", base=fake_todoist.base) if fake_todoist else None
         self.bridge = Bridge(self.opts, self.client, self.todoist,
                              calendar_ids=CAL_IDS, intervals=intervals,
+                             summary=summary(self.client) if summary else None,
                              **({"clock": clock} if clock else {}))
         self.published: list[dict] = []
         self.bridge.subscribe(self.published.append)
@@ -235,3 +236,26 @@ async def test_build_failure_keeps_last_contract(ha, todo, monkeypatch, caplog):
         h.bridge.rebuild()
         assert h.bridge.contract is before
         assert sum("bad build" in r.getMessage() or r.exc_info is not None for r in caplog.records) == 1
+
+
+async def test_summary_written_after_rebuild_then_blank_after_midnight(ha, todo, tmp_path):
+    from datetime import UTC, datetime
+    from inkdash_bridge.options import SummaryOpt
+    from inkdash_bridge.summary import SummaryRunner
+    from inkdash_bridge.textfit import TextFit
+    ha.responses[("ai_task", "generate_data")] = {"data": "A calm Thursday.", "conversation_id": "c"}
+    now = [datetime(2026, 11, 26, 18, 0, tzinfo=UTC)]  # 10:00 in Los Angeles, after 05:30
+    def runner(client):
+        return SummaryRunner(client, SummaryOpt(models=("ai_task.x",), timeout_s=2), TextFit(),
+                             tmp_path / "log.jsonl", clock=lambda: now[0])
+    async with Harness(ha, todo, Intervals(3600, 3600, 3600, 0.05), clock=lambda: now[0],
+                       summary=runner) as h:
+        await h.wait(lambda: h.bridge.contract["summary"] == "A calm Thursday.")
+        assert len([c for c in ha.calls if c["domain"] == "ai_task"]) == 1
+        now[0] = datetime(2026, 11, 27, 8, 0, 10, tzinfo=UTC)  # just past midnight, before 05:30
+        await h.wait(lambda: h.bridge.contract["snapshot"]["date"] == "2026-11-27")
+        await h.wait(lambda: h.bridge.contract["summary"] == "")
+        assert len([c for c in ha.calls if c["domain"] == "ai_task"]) == 1
+        now[0] = datetime(2026, 11, 27, 13, 31, tzinfo=UTC)  # 05:31
+        await h.wait(lambda: h.bridge.contract["summary"] == "A calm Thursday.")
+        assert len([c for c in ha.calls if c["domain"] == "ai_task"]) == 2
