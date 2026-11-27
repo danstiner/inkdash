@@ -194,16 +194,24 @@ class HAClient:
                     raise HAError((reply.get("error") or {}).get("message", "subscribe_entities failed"))
                 self.connected.set()
                 on_connected()
+                ping_task = asyncio.create_task(self._ping_loop())
                 self._notif_sub_id = self._next_id + 1
-                async with asyncio.timeout(self._handshake_timeout):
-                    reply = await self._request({"type": "persistent_notification/subscribe"})
-                if not reply.get("success"):
+                try:
+                    async with asyncio.timeout(self._handshake_timeout):
+                        reply = await self._request({"type": "persistent_notification/subscribe"})
+                except TimeoutError:
                     self._notif_sub_id = None
                     log.warning(
-                        "Home Assistant notifications unavailable: %s",
-                        (reply.get("error") or {}).get("message", "subscribe failed"),
+                        "Home Assistant did not answer the notification subscription; "
+                        "carrying on without notifications"
                     )
-                ping_task = asyncio.create_task(self._ping_loop())
+                else:
+                    if not reply.get("success"):
+                        self._notif_sub_id = None
+                        log.warning(
+                            "Home Assistant notifications unavailable: %s",
+                            (reply.get("error") or {}).get("message", "subscribe failed"),
+                        )
                 await reader
         finally:
             self.connected.clear()

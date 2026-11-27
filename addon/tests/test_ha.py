@@ -370,3 +370,21 @@ async def test_reconnect_replaces_notifications(ha):
         await ha.dismiss_notification("a")
         await ha.add_notification("b", "B", "m", "2026-11-27T10:00:00+00:00")
         await _changes_until(h, lambda: set(h.client.notifications) == {"b"})
+
+
+async def test_silent_notification_subscribe_keeps_entities_flowing(ha, caplog):
+    ha.silent_notification_subscribes = 1
+    ha.states["light.porch"] = dict(PORCH)
+    with caplog.at_level(logging.WARNING):
+        async with Harness(ha, ["light.porch"], handshake_timeout=0.2) as h:
+            await h.next_change()
+            async with asyncio.timeout(5):
+                while not any(r.levelno == logging.WARNING for r in caplog.records):
+                    await asyncio.sleep(0.01)
+            assert h.client.connected.is_set()
+            await ha.set_state("light.porch", "on")
+            await _changes_until(h, lambda: h.client.states["light.porch"].state == "on")
+            assert h.client.notifications == {}
+            assert h.client.connected.is_set()
+    assert ha.subscribe_count == 1
+    assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1

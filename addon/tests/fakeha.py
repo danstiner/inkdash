@@ -43,6 +43,7 @@ class FakeHA:
         self.silent_subscribes = 0  # ignore the next N subscribes
         self.notifications_supported = True  # False: answer persistent_notification/subscribe with unknown_command
         self.notifications: dict[str, dict[str, Any]] = {}
+        self.silent_notification_subscribes = 0  # ignore the next N persistent_notification/subscribes
         self.url = ""
         self._sockets: list[web.WebSocketResponse] = []
         self._subs: dict[web.WebSocketResponse, int] = {}
@@ -200,6 +201,8 @@ class FakeHA:
             await ws.send_json(
                 {"id": mid, "type": "event", "event": {"a": self._compressed(msg.get("entity_ids"))}}
             )
+        elif kind == "persistent_notification/subscribe" and self.silent_notification_subscribes > 0:
+            self.silent_notification_subscribes -= 1
         elif kind == "persistent_notification/subscribe" and self.notifications_supported:
             self._notif_subs[ws] = mid
             await ok()
