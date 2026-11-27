@@ -257,6 +257,33 @@ On the Home card:
   is one of `printing_states` (default `printing`, `running`). The end time is
   rounded to 5 minutes, so the row doesn't redraw as the estimate wobbles.
 
+### Vacuum (Ron, a Roomba)
+
+- **Source:** one `vacuum.<x>` entity (Home Assistant's Roomba integration).
+  Rows are labelled with its friendly name ("Ron"), else the object id.
+- **"Ron stuck"**, bold, when the state is `error` or the `status` attribute
+  contains "stuck". With an `error` attribute and no "stuck", it reads
+  "Ron: <error>".
+- **"Ron vacuuming"**, **"Ron returning"** (state `cleaning`, `returning`) and
+  **"Ron charging"** (docked and `status` contains "charg"), regular weight.
+- Anything else (docked and full, idle, paused, unavailable) shows nothing.
+  There's no battery percentage: it would redraw every few percent.
+
+### Litter box (Litter-Robot 4)
+
+- **Source:** the `status_code` sensor, plus optional sensors for the waste
+  drawer (percent), litter level (percent) and last pet weight.
+- **Bold:** "Empty litter box" (`df1`, `df2`, or the drawer at or above
+  `full_above`, default 90); "Litter box full" instead of that for `dfs`,
+  `sdf`; "Litter box stuck" (`otf`, `dpf`, `hpf`, `dhf`); "Litter box pinch"
+  (`pd`, `spf`); "Litter box fault" (`csf`, `scf`, `br`); "Litter box off"
+  (`off`, `offline`); "Add litter" when the litter level is below
+  `litter_below` (default 70). Several can show at once.
+- **Regular weight:** "Litter box busy" (`ccp`, `ec`: a clean or empty
+  cycle), and the pet's weight, "Cat 10.5 lb" (`pet_name`, one decimal, the
+  sensor's unit).
+- Ready, cycle-complete, paused, powering up and unknown codes show nothing.
+
 ### Locks
 
 None. Lock rows aren't built until there's a lock.
@@ -369,6 +396,12 @@ printer:                             # entities picked in Phase 0
   state: sensor.<printer>_print_status
   printing_states: [printing, running]
   finishes_at: sensor.<printer>_end_time      # or remaining_minutes: sensor.…
+vacuum: {entity: vacuum.ron}
+litter_box:
+  status: sensor.litter_robot_4_status_code
+  waste_drawer: sensor.litter_robot_4_waste_drawer
+  litter_level: sensor.litter_robot_4_litter_level
+  pet_weight: sensor.litter_robot_4_pet_weight
 # plants: [{name: Fern, moisture: sensor.fern_moisture, below: 20}]   # later
 summary:
   models: [ai_task.ollama_desktop, ai_task.claude]   # AI Task entities, tried in order

@@ -58,8 +58,8 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 | `litter_box.waste_drawer` | Sensor: waste drawer fullness, percent. |
 | `litter_box.litter_level` | Sensor: litter level, percent. |
 | `litter_box.pet_weight` | Sensor: last pet weight. |
-| `litter_box.full_above` | Waste drawer percent above which it is flagged full (default 90). |
-| `litter_box.litter_below` | Litter level percent below which it is flagged low (default 70). |
+| `litter_box.full_above` | Waste drawer percent at or above which "Empty litter box" shows (default 90). |
+| `litter_box.litter_below` | Litter level percent below which "Add litter" shows (default 70). |
 | `litter_box.pet_name` | Name shown for the pet (default `Cat`). |
 | `plants` | List of `name` (the label shown), `moisture` (soil moisture sensor, percent) and `below` (default 20). A plant is thirsty below `below` and stays thirsty until it reaches `below` + 5. Unavailable sensors are ignored. |
 | `summary.models` | `ai_task` entities to try, in order, for the morning summary. |
