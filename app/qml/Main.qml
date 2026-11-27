@@ -130,6 +130,7 @@ Window {
                 active: win.dataSource.ready
                 sourceComponent: Dashboard {
                     d: win.d
+                    actions: win.dataSource
                     online: win.dataSource.online
                     lastMessageAt: win.dataSource.lastMessageAt
                     now: win.now

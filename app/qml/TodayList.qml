@@ -9,6 +9,10 @@ Item {
     required property var events      // [{start, end, title}]
     required property var tasks       // [{id, title, done}]
     required property date now
+    property var actions: null        // DataSource-like: live, send(map), actionResult(id, ok, error)
+    property int leaveMs: 2500
+    property int confirmTimeoutMs: 15000
+    signal failed(string text)
 
     readonly property real rowsTop: Theme.label[1] + 2 + 4
     readonly property real pitch: Theme.text[1] + 4
@@ -28,6 +32,17 @@ Item {
         };
         ticked = keep(ticked);
         gone = keep(gone);
+        pending = keep(pending);      // a task that left the list was completed
+        if (Object.keys(pending).length === 0)
+            confirmTimer.stop();
+    }
+
+    // Sent to Todoist and still listed: task id -> action id.
+    property var pending: ({})
+    function unhide(id) {
+        const t = Object.assign({}, ticked), g = Object.assign({}, gone), p = Object.assign({}, pending);
+        delete t[id]; delete g[id]; delete p[id];
+        ticked = t; gone = g; pending = p;
     }
 
     function toggle(id) {
@@ -38,8 +53,46 @@ Item {
     }
     Timer {
         id: hideTimer
-        interval: 2500
-        onTriggered: list.gone = Object.assign({}, list.gone, list.ticked)
+        interval: list.leaveMs
+        onTriggered: {
+            const fresh = Object.keys(list.ticked).filter(id => !list.gone[id]);
+            list.gone = Object.assign({}, list.gone, list.ticked);
+            if (!(list.actions && list.actions.live))
+                return;
+            for (const id of fresh) {
+                const req = list.actions.send({ action: "todo.complete", task: id });
+                if (req < 0) {
+                    list.unhide(id);
+                    list.failed("Couldn't reach Todoist");
+                } else {
+                    list.pending = Object.assign({}, list.pending, { [id]: req });
+                    confirmTimer.restart();
+                }
+            }
+        }
+    }
+    Timer {
+        id: confirmTimer
+        interval: list.confirmTimeoutMs
+        onTriggered: {
+            for (const id of Object.keys(list.pending))
+                list.unhide(id);
+        }
+    }
+    Connections {
+        target: list.actions
+        ignoreUnknownSignals: true
+        function onActionResult(req, ok, error) {
+            if (ok)
+                return;
+            for (const id in list.pending) {
+                if (list.pending[id] === req) {
+                    list.unhide(id);
+                    list.failed("Couldn't reach Todoist");
+                    return;
+                }
+            }
+        }
     }
 
     readonly property var rows: {

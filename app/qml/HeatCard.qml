@@ -8,7 +8,11 @@ import "Fmt.js" as Fmt
 Item {
     id: card
     objectName: "climate"
-    required property var climate      // {mode, action, current, humidity, heatTo, coolTo}
+    required property var climate      // {entity, mode, action, current, humidity, heatTo, coolTo}
+    property var actions: null         // DataSource-like: live, send(map), actionResult(id, ok, error)
+    property int debounceMs: 1500
+    property int confirmTimeoutMs: 15000
+    signal failed(string text)
 
     width: 168
     height: 95
@@ -26,6 +30,10 @@ Item {
     property string seen: reportedKey(climate)
     function reportedKey(c) { return JSON.stringify({ mode: c.mode, heatTo: c.heatTo, coolTo: c.coolTo }); }
     onClimateChanged: {
+        if (pending && reportedFor(climate) === pending.value) {
+            pending = null;
+            confirmTimer.stop();
+        }
         const key = reportedKey(climate);
         if (key === seen)
             return;
@@ -55,6 +63,51 @@ Item {
             t = Math.min(ceiling, Math.max(45, t));
         }
         target = t;
+        if (actions && actions.live)
+            debounce.restart();
+    }
+
+    // The value sent and not yet seen in the data: {id, value}, or null.
+    property var pending: null
+    function revert() {
+        pending = null;
+        confirmTimer.stop();
+        target = reported;
+    }
+    function fail() {
+        revert();
+        failed("Couldn't reach the thermostat");
+    }
+    Timer {
+        id: debounce
+        interval: card.debounceMs
+        onTriggered: {
+            if (!(card.actions && card.actions.live) || card.target === null)
+                return;
+            const value = card.target;
+            const id = card.actions.send({ action: "climate.set", entity: card.climate.entity,
+                                           target: card.cooling ? "cool" : "heat", value: value });
+            if (id < 0) {
+                card.fail();
+                return;
+            }
+            card.pending = { id: id, value: value };
+            confirmTimer.restart();
+        }
+    }
+    Timer {
+        id: confirmTimer
+        interval: card.confirmTimeoutMs
+        onTriggered: if (card.pending) card.revert()
+    }
+    Connections {
+        target: card.actions
+        ignoreUnknownSignals: true
+        function onActionResult(id, ok, error) {
+            if (!card.pending || card.pending.id !== id || ok)
+                return;
+            card.fail();
+        }
     }
 
     SectionLabel { boxTop: 0; text: card.cooling ? "Cool" : "Heat" }

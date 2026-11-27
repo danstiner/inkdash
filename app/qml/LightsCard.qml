@@ -7,6 +7,10 @@ Item {
     objectName: "lights"
     required property var lights       // [{entity, name, on}]
 
+    property var actions: null         // DataSource-like: live, send(map), actionResult(id, ok, error)
+    property int confirmTimeoutMs: 15000
+    signal failed(string text)
+
     width: 168
     height: 95
 
@@ -16,6 +20,7 @@ Item {
     // A push replaces only the lights whose reported state (or entity) changed.
     property var seen: (lights || []).slice(0, 3).map(l => ({ entity: l.entity, on: !!l.on }))
     onLightsChanged: {
+        clearConfirmed();
         const fresh = (lights || []).slice(0, 3).map(l => ({ entity: l.entity, on: !!l.on }));
         const next = fresh.map((f, i) => {
             const old = seen[i];
@@ -25,10 +30,72 @@ Item {
         on = next;
     }
 
-    function toggle(i) {
+    // Sent and not yet seen in the data, by light index: {id, entity, want}.
+    property var pending: ({})
+    function setPending(i, p) {
+        const m = Object.assign({}, pending);
+        if (p) m[i] = p; else delete m[i];
+        pending = m;
+        if (Object.keys(m).length === 0)
+            confirmTimer.stop();
+        else if (p)
+            confirmTimer.restart();
+    }
+    function setOn(i, v) {
         const next = on.slice();
-        next[i] = !next[i];
+        next[i] = v;
         on = next;
+    }
+    function clearConfirmed() {
+        for (const k in pending) {
+            const l = (lights || [])[k];
+            if (!l || l.entity !== pending[k].entity || !!l.on === pending[k].want)
+                setPending(k, null);
+        }
+    }
+    function revert(i) {
+        const l = (lights || [])[i];
+        setPending(i, null);
+        setOn(i, l ? !!l.on : false);
+    }
+
+    function toggle(i) {
+        const want = !on[i];
+        setOn(i, want);
+        if (!(actions && actions.live))
+            return;
+        const l = lights[i];
+        const id = actions.send({ action: "light.set", entity: l.entity, on: want });
+        if (id < 0) {
+            revert(i);
+            failed("Couldn't reach " + l.name);
+            return;
+        }
+        setPending(i, { id: id, entity: l.entity, want: want });
+    }
+    Timer {
+        id: confirmTimer
+        interval: card.confirmTimeoutMs
+        onTriggered: {
+            for (const k in card.pending)
+                card.revert(k);
+        }
+    }
+    Connections {
+        target: card.actions
+        ignoreUnknownSignals: true
+        function onActionResult(id, ok, error) {
+            if (ok)
+                return;
+            for (const k in card.pending) {
+                if (card.pending[k].id === id) {
+                    const name = card.lights[k].name;
+                    card.revert(k);
+                    card.failed("Couldn't reach " + name);
+                    return;
+                }
+            }
+        }
     }
 
     SectionLabel { boxTop: 0; text: "Lights" }

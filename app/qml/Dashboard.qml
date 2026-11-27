@@ -17,6 +17,8 @@ Item {
     required property url artBase
     property bool online: true
     property var lastMessageAt                // JS Date, or undefined before the first message
+    property var actions: null                // DataSource-like; see HeatCard
+    property int failureMs: 60000
     signal menuRequested()
     signal artTapped()
 
@@ -44,6 +46,8 @@ Item {
         now: dash.now
         events: dash.d.calendar ? dash.d.calendar.today : []
         tasks: dash.d.tasks || []
+        actions: dash.actions
+        onFailed: text => dash.addFailure(text)
     }
 
     // One or two lines of LLM-written summary, sitting on the caption's last line.
@@ -80,6 +84,26 @@ Item {
                   text: known ? "Offline since " + Fmt.clock(Fmt.hhmm(lastMessageAt)) : "Offline" }];
     }
 
+    // "Couldn't reach …" rows for failureMs; the same text shares one row.
+    property var failures: []                 // [{text, until}]
+    function addFailure(text) {
+        const until = Date.now() + failureMs;
+        const rest = failures.filter(f => f.text !== text);
+        failures = rest.concat([{ text: text, until: until }]);
+        pruneTimer.restart();
+    }
+    Timer {
+        id: pruneTimer
+        interval: Math.max(1, dash.failures.length ? Math.min(...dash.failures.map(f => f.until)) - Date.now() : 1)
+        onTriggered: {
+            const now = Date.now();
+            dash.failures = dash.failures.filter(f => f.until > now);
+            if (dash.failures.length)
+                restart();
+        }
+    }
+    readonly property var failureRows: failures.map(f => ({ icon: "alert", text: f.text, strong: true }))
+
     Repeater {
         model: 4
         delegate: CardSlot {
@@ -87,7 +111,9 @@ Item {
             x: Theme.pad + index * (dash.col4 + Theme.gutter)
             y: dash.cardsTop
             card: (dash.d.cards || [])[index]
-            extraRows: card && card.type === "status" ? dash.offlineRows : []
+            actions: dash.actions
+            onFailed: text => dash.addFailure(text)
+            extraRows: card && card.type === "status" ? dash.offlineRows.concat(dash.failureRows) : []
         }
     }
 }

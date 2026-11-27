@@ -69,6 +69,7 @@ UI = {
     "garage": ('<path d="M3 21V9l9-6 9 6v12"/><path d="M7 21v-9h10v9M7 15h10M7 18h10"/>', []),
     "offline": ('<path d="M7 19a4.5 4.5 0 0 1-.4-9A6 6 0 0 1 17.8 8.6a5.2 5.2 0 0 1 .2 10.4z"/><path d="M3 3l18 18"/>',
                 ["white", "grey"]),
+    "alert": ('<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/>', ["white", "grey"]),
     "unlock": ('<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.8-1.2"/>', []),
 }
 

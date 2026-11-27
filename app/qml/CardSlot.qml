@@ -7,13 +7,15 @@ Item {
     id: slot
     required property var card
     property var extraRows: []          // for the status card only
+    property var actions: null          // forwarded to the heat and lights cards
+    signal failed(string text)
     readonly property Item item: loader.item
 
     width: 168
     height: 95
 
-    Component { id: heat;   HeatCard   { climate: slot.card } }
-    Component { id: lights; LightsCard { lights: slot.card.lights } }
+    Component { id: heat;   HeatCard   { climate: slot.card; actions: slot.actions; onFailed: text => slot.failed(text) } }
+    Component { id: lights; LightsCard { lights: slot.card.lights; actions: slot.actions; onFailed: text => slot.failed(text) } }
     Component { id: car;    CarCard    { car: slot.card } }
     Component { id: status; HomeCard   { status: slot.card; extraRows: slot.extraRows } }
 

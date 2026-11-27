@@ -1,0 +1,223 @@
+import QtQuick
+import QtTest
+import inkdash
+
+Item {
+    id: root
+    width: 800; height: 480
+
+    Component {
+        id: fakeC
+        QtObject {
+            property bool live: true
+            property var sent: []
+            property int nextId: 1
+            property bool refuse: false
+            signal actionResult(int id, bool ok, string error)
+            function send(a) {
+                if (refuse) return -1;
+                const id = nextId++;
+                sent = sent.concat([{ id: id, a: a }]);
+                return id;
+            }
+        }
+    }
+    Component {
+        id: heatC
+        HeatCard {
+            debounceMs: 50; confirmTimeoutMs: 300
+            climate: ({ entity: "climate.hallway", mode: "heat", action: "heating", current: 66, heatTo: 68, coolTo: 76 })
+        }
+    }
+    Component {
+        id: lightsC
+        LightsCard {
+            confirmTimeoutMs: 300
+            lights: [{ entity: "light.porch", name: "Porch", on: false }, { entity: "light.den", name: "Den", on: true }]
+        }
+    }
+    Component {
+        id: todayC
+        TodayList {
+            width: 232; height: 247; now: new Date(2026, 10, 26, 14, 47)
+            leaveMs: 50; confirmTimeoutMs: 300; events: []
+            tasks: [{ id: "a", title: "x", done: false }, { id: "b", title: "y", done: false }]
+        }
+    }
+    Component {
+        id: dashC
+        Dashboard {
+            failureMs: 200
+            d: ({ cards: [{ type: "climate", entity: "climate.hallway", mode: "heat", action: "idle", current: 66, heatTo: 68, coolTo: 76 },
+                          { type: "status", label: "Home", rows: [] }] })
+            now: new Date(2026, 10, 26, 14, 47); art: undefined; artBase: ""
+        }
+    }
+    SignalSpy { id: failedSpy; signalName: "failed" }
+
+    function find(it, name) {
+        if (it.objectName === name) return it;
+        for (const c of it.children) {
+            const f = find(c, name);
+            if (f) return f;
+        }
+        return null;
+    }
+    function texts(r) {
+        const out = [];
+        (function walk(it) {
+            if (it.text !== undefined && it.visible && it.text !== "") out.push(it.text);
+            for (const c of it.children) walk(c);
+        })(r);
+        return out;
+    }
+
+    TestCase {
+        name: "Actions"
+        when: windowShown
+
+        function test_setpoint_debounced_single_send() {
+            const fake = createTemporaryObject(fakeC, root);
+            const card = createTemporaryObject(heatC, root, { actions: fake });
+            card.step(1); card.step(1); card.step(1);
+            compare(fake.sent.length, 0);
+            tryVerify(() => fake.sent.length === 1, 1000);
+            wait(120);
+            compare(fake.sent.length, 1);
+            compare(fake.sent[0].a, { action: "climate.set", entity: "climate.hallway", target: "heat", value: 71 });
+            compare(card.target, 71);
+        }
+
+        function test_setpoint_confirmed_clears_pending() {
+            const fake = createTemporaryObject(fakeC, root);
+            const card = createTemporaryObject(heatC, root, { actions: fake });
+            card.step(1);
+            tryVerify(() => fake.sent.length === 1, 1000);
+            card.climate = { entity: "climate.hallway", mode: "heat", action: "heating", current: 66, heatTo: 69, coolTo: 76 };
+            wait(450);                      // past confirmTimeoutMs
+            compare(card.target, 69);
+            card.step(1);                   // still local after confirm; timeout must not revert it
+            compare(card.target, 70);
+        }
+
+        function test_setpoint_failure_reverts_and_reports() {
+            const fake = createTemporaryObject(fakeC, root);
+            const card = createTemporaryObject(heatC, root, { actions: fake });
+            failedSpy.target = card; failedSpy.clear();
+            card.step(1); card.step(1);
+            tryVerify(() => fake.sent.length === 1, 1000);
+            fake.actionResult(99, false, "x");          // someone else's id
+            compare(card.target, 70);
+            fake.actionResult(fake.sent[0].id, false, "boom");
+            compare(card.target, 68);
+            compare(failedSpy.count, 1);
+            compare(failedSpy.signalArguments[0][0], "Couldn't reach the thermostat");
+        }
+
+        function test_setpoint_timeout_reverts() {
+            const fake = createTemporaryObject(fakeC, root);
+            const card = createTemporaryObject(heatC, root, { actions: fake });
+            failedSpy.target = card; failedSpy.clear();
+            card.step(1);
+            tryVerify(() => fake.sent.length === 1, 1000);
+            compare(card.target, 69);
+            tryCompare(card, "target", 68, 1000);
+            compare(failedSpy.count, 0);
+        }
+
+        function test_setpoint_send_refused_fails_at_once() {
+            const fake = createTemporaryObject(fakeC, root, { refuse: true });
+            const card = createTemporaryObject(heatC, root, { actions: fake });
+            failedSpy.target = card; failedSpy.clear();
+            card.step(1);
+            tryCompare(failedSpy, "count", 1, 1000);
+            compare(card.target, 68);
+        }
+
+        function test_light_send_and_revert() {
+            const fake = createTemporaryObject(fakeC, root);
+            const card = createTemporaryObject(lightsC, root, { actions: fake });
+            failedSpy.target = card; failedSpy.clear();
+            card.toggle(0);
+            compare(fake.sent.length, 1);
+            compare(fake.sent[0].a, { action: "light.set", entity: "light.porch", on: true });
+            compare(card.on[0], true);
+            fake.actionResult(fake.sent[0].id, false, "no");
+            compare(card.on[0], false);
+            compare(failedSpy.signalArguments[0][0], "Couldn't reach Porch");
+
+            // confirmed by data: stays
+            card.toggle(1);
+            card.lights = [{ entity: "light.porch", name: "Porch", on: false }, { entity: "light.den", name: "Den", on: false }];
+            wait(450);
+            compare(card.on[1], false);
+            card.toggle(1);                 // now on locally, never confirmed: silent revert
+            compare(card.on[1], true);
+            tryVerify(() => card.on[1] === false, 1000);
+            compare(failedSpy.count, 1);
+        }
+
+        function test_todo_sent_after_leave_and_not_if_unticked() {
+            const fake = createTemporaryObject(fakeC, root);
+            const list = createTemporaryObject(todayC, root, { actions: fake });
+            list.toggle("a");
+            list.toggle("a");
+            list.toggle("b");
+            tryVerify(() => fake.sent.length === 1, 1000);
+            compare(fake.sent[0].a, { action: "todo.complete", task: "b" });
+            // leaving the list confirms: no revert after the timeout
+            list.tasks = [{ id: "a", title: "x", done: false }];
+            wait(450);
+            compare(list.gone["b"], undefined);   // cleaned up with the task
+            compare(list.rows.filter(r => r.kind === "task").length, 1);
+        }
+
+        function test_todo_failure_unhides() {
+            const fake = createTemporaryObject(fakeC, root);
+            const list = createTemporaryObject(todayC, root, { actions: fake });
+            failedSpy.target = list; failedSpy.clear();
+            list.toggle("a");
+            tryVerify(() => fake.sent.length === 1, 1000);
+            compare(list.rows.filter(r => r.kind === "task").length, 1);
+            fake.actionResult(fake.sent[0].id, false, "no");
+            compare(list.rows.filter(r => r.kind === "task").length, 2);
+            compare(!!list.ticked["a"], false);
+            compare(failedSpy.signalArguments[0][0], "Couldn't reach Todoist");
+        }
+
+        function test_todo_timeout_unhides() {
+            const fake = createTemporaryObject(fakeC, root);
+            const list = createTemporaryObject(todayC, root, { actions: fake });
+            failedSpy.target = list; failedSpy.clear();
+            list.toggle("a");
+            tryVerify(() => fake.sent.length === 1, 1000);
+            tryVerify(() => list.rows.filter(r => r.kind === "task").length === 2, 1000);
+            compare(!!list.ticked["a"], false);
+            compare(failedSpy.count, 0);
+        }
+
+        function test_failure_row_expires() {
+            const dash = createTemporaryObject(dashC, root);
+            const heat = find(dash, "climate");
+            const home = find(dash, "status");
+            verify(heat && home);
+            heat.failed("Couldn't reach the thermostat");
+            heat.failed("Couldn't reach the thermostat");
+            compare(texts(home).filter(t => t === "Couldn't reach the thermostat").length, 1);
+            tryVerify(() => texts(home).indexOf("Couldn't reach the thermostat") < 0, 1500);
+        }
+
+        function test_local_only_when_not_live() {
+            const fake = createTemporaryObject(fakeC, root, { live: false });
+            const card = createTemporaryObject(heatC, root, { actions: fake });
+            const lights = createTemporaryObject(lightsC, root, { actions: fake });
+            const list = createTemporaryObject(todayC, root, { actions: fake });
+            card.step(1); lights.toggle(0); list.toggle("a");
+            wait(450);
+            compare(fake.sent.length, 0);
+            compare(card.target, 69);
+            compare(lights.on[0], true);
+            compare(!!list.ticked["a"], true);
+        }
+    }
+}
