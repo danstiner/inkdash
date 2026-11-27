@@ -1,7 +1,7 @@
 import QtQuick
 
 // Column 3: the artwork of the day on a light ground, filling the height the
-// caption leaves (title in serif, credit in grey sans beneath). An optional
+// caption leaves (title in serif, credit in grey sans beneath, both 16 px). An optional
 // native-language title is set vertically in the top-right corner. Tap for
 // the full-screen gallery.
 Item {
@@ -11,7 +11,7 @@ Item {
     signal tapped()
 
     readonly property real creditTop: height - Theme.text[1]
-    readonly property real titleTop: creditTop - 2 - title.lineCount * Theme.caption[1]
+    readonly property real titleTop: creditTop - 2 - title.lineCount * Theme.text[1]
 
     Rectangle {
         id: box
@@ -55,8 +55,8 @@ Item {
         text: fig.art ? fig.art.title : ""
         font.family: Theme.serif
         font.weight: Font.Medium
-        font.pixelSize: Theme.caption[0]
-        lineBox: Theme.caption[1]
+        font.pixelSize: Theme.text[0]       // same size as the credit beneath
+        lineBox: Theme.text[1]
     }
     Txt {
         width: parent.width

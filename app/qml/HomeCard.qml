@@ -1,8 +1,9 @@
 import QtQuick
 
 // The house, exceptions only. The add-on decides the rows (icon, text, bold
-// when strong); this shows the first two and "+N more" past three. Rows stack
-// up from the bottom so the card lines up with its neighbours.
+// when strong); this shows the first two and "+N more" past three. The label
+// sits at the top like the other cards'; rows stack up from the bottom so the
+// last one lines up with their grey lines.
 Item {
     id: card
     objectName: "status"
@@ -25,7 +26,8 @@ Item {
     readonly property real lastRowTop: 74.2
 
     SectionLabel {
-        boxTop: card.lastRowTop - (card.rows.length - 1) * card.pitch - 5 - Theme.label[1]
+        objectName: "label"
+        boxTop: 0
         text: (card.status && card.status.label) || "Home"
     }
 

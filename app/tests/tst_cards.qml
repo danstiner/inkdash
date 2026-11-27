@@ -218,5 +218,18 @@ Item {
             compare(Fmt.deg(undefined), "—")
             compare(Fmt.deg(66.4), "66°")
         }
+
+        function test_home_label_aligned_with_other_cards() {
+            const home = createTemporaryObject(homeC, root)
+            const label = findChild(home, "label")
+            verify(label)
+            for (const n of [1, 2, 3, 5]) {
+                const rows = []
+                for (let i = 0; i < n; i++)
+                    rows.push({ icon: "check", text: "row " + i, strong: false })
+                home.status = ({ label: "Home", rows: rows })
+                compare(label.boxTop, 0, n + " rows")
+            }
+        }
     }
 }

@@ -28,12 +28,12 @@ Item {
         text: Fmt.dayName(head.now)
         font.family: Theme.serif
         font.weight: Font.Bold
-        font.pixelSize: Theme.h2[0]
-        lineBox: Theme.h2[1]
+        font.pixelSize: Theme.text[0]       // same size as the date beside it
+        lineBox: Theme.text[1]
     }
     Txt {
         id: date
-        x: day.width + 10
+        x: day.width + 6
         anchors.baseline: day.baseline
         // "Wednesday 30 September" is too long: it may lean into half the
         // gutter, beyond that the month is shortened.
@@ -50,7 +50,7 @@ Item {
     }
 
     // ---- weather
-    readonly property real weatherTop: day.boxTop + Theme.h2[1] + 18
+    readonly property real weatherTop: day.boxTop + day.lineBox + 18
 
     Item {
         id: current
