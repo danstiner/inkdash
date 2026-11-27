@@ -59,7 +59,7 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 | `summary.fallback` | `rules` (built-in summary) or `none`. |
 | `summary.at` | Times of day (`HH:MM`) to generate the summary. Default `05:30`. |
 
-The display's lights card shows at most three lights; list the ones you want first.
+The display's lights card shows at most three lights; list the ones you want first. Each name shows under its bulb, and long ones are shortened (about 7 letters fit).
 
 The list of calendars is read once when the add-on starts. After adding a calendar
 to Home Assistant, restart the add-on to pick it up.

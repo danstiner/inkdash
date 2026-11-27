@@ -100,6 +100,40 @@ Item {
 
     SectionLabel { boxTop: 0; text: "Lights" }
 
+    // Names are centred under their bulbs, which are close together, so a
+    // long name is elided to the room its neighbours leave (at least 6 px
+    // apart). At each boundary the names share the room fairly: both keep
+    // their width if they fit; otherwise a short one keeps its own half and
+    // the other gets the rest, else each gets half. Outer sides are free.
+    readonly property real step: shown.length < 2 ? 0 : (width + 8 - 44) / (shown.length - 1)
+    property var nameWidths: []            // natural widths, measured once per change of lights
+    TextMetrics {
+        id: nameProbe
+        font.family: Theme.sans
+        font.pixelSize: 16
+    }
+    function measureNames() {
+        nameWidths = shown.map(l => { nameProbe.text = l.name; return nameProbe.advanceWidth; });
+    }
+    onShownChanged: measureNames()
+    Component.onCompleted: measureNames()
+    // Half of name i's width that the boundary with name j leaves it.
+    function halfAt(i, j) {
+        const L = step - 6, wi = nameWidths[i] / 2, wj = nameWidths[j] / 2;
+        if (wi + wj <= L) return wi;
+        if (wi < L / 2) return wi;
+        if (wj < L / 2) return L - wj;
+        return L / 2;
+    }
+    function nameWidth(i) {
+        const w = nameWidths[i];
+        if (w === undefined) return 0;
+        let half = w / 2;
+        if (i > 0) half = Math.min(half, halfAt(i, i - 1));
+        if (i < shown.length - 1) half = Math.min(half, halfAt(i, i + 1));
+        return Math.max(0, 2 * half);
+    }
+
     Repeater {
         model: card.shown
         delegate: Item {
@@ -124,6 +158,8 @@ Item {
                 objectName: "name" + light.index
                 boxTop: 44 + 6
                 text: light.modelData.name
+                width: card.nameWidth(light.index)
+                elide: Text.ElideRight
                 color: light.lit ? Theme.ink : Theme.grey
             }
         }

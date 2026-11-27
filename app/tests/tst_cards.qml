@@ -69,15 +69,29 @@ Item {
                 compare(createTemporaryObject(c, root).width, 144)
         }
 
+        function namesOf(names) {
+            const card = createTemporaryObject(lightsC, root, { lights: names.map(n => ({name: n, on: true})) })
+            return [0, 1, 2].map(i => find(card, "name" + i)).map(t => ({
+                left: t.mapToItem(card, 0, 0).x, right: t.mapToItem(card, t.width, 0).x, t: t }))
+        }
+
+        function test_short_light_names_stay_whole() {
+            for (const n of namesOf(["Living", "Kitchen", "Porch"]))
+                verify(!n.t.truncated, n.t.text)
+        }
+
         function test_light_names_do_not_overlap() {
-            const card = createTemporaryObject(lightsC, root, {
-                lights: [{name: "Living", on: true}, {name: "Kitchen", on: true}, {name: "Porch", on: false}] })
-            const name = i => find(card, "name" + i)
-            for (let i = 0; i < 2; i++) {
-                const a = name(i), b = name(i + 1)
-                // Text items are as wide as their ink, so the boxes are the extents.
-                verify(a.mapToItem(card, a.width, 0).x < b.mapToItem(card, 0, 0).x)
+            for (const names of [["Living", "Kitchen", "Porch"], ["Bedroom", "Kitchen", "Bathroom"],
+                                 ["Living room", "Kitchen island", "Front porch"]]) {
+                const n = namesOf(names)
+                for (let i = 0; i < 2; i++)
+                    verify(n[i + 1].left - n[i].right >= 6 - 0.01, names[i] + " / " + names[i + 1])
             }
+        }
+
+        function test_long_light_names_are_elided() {
+            const n = namesOf(["Living room", "Kitchen island", "Front porch"])
+            for (const x of n) verify(x.t.truncated, x.t.text)
         }
 
         function test_heat() {
