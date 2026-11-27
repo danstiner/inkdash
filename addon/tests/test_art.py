@@ -49,6 +49,12 @@ def test_catalog_crop_and_focus_are_fractions():
             assert all(0 <= v <= 1 for v in item["focus"]), item["id"]
 
 
+def test_catalog_zoom_only_zooms_out():
+    for item in CATALOG:
+        if "zoom" in item:
+            assert 0 < item["zoom"] < 1, item["id"]
+
+
 def test_catalog_licenses_are_open():
     for item in CATALOG:
         assert "CC0" in item["credit"] or "public domain" in item["credit"].lower(), item["id"]
@@ -70,6 +76,13 @@ def test_rev_follows_the_render_inputs():
     assert artrender.rev(item) != artrender.rev({**item, "focus": [0.4, 0.5]})
     assert artrender.rev(item) != artrender.rev({**item, "crop": [0, 0, 1, 0.9]})
     assert artrender.rev(item) != artrender.rev({**item, "image": "https://x/b.jpg"})
+    assert artrender.rev(item) != artrender.rev({**item, "zoom": 0.66})
+
+
+def test_rev_unchanged_without_zoom():
+    # Works that don't zoom keep their rev, so their cached renders stay valid.
+    item = {"image": "https://x/a.jpg", "crop": [0, 0, 1, 1], "focus": [0.5, 0.5]}
+    assert artrender.rev(item) == artrender.rev({**item, "zoom": 1})
 
 
 # ---- rendering
@@ -98,6 +111,27 @@ def test_default_focus_is_the_ink():
     with Image.open(io.BytesIO(jpeg(1200, 300))) as src:
         panel = artrender.renditions(src, {"image": "x", "focus": [1, 0.5]})["panel"]
     assert panel.getpixel((10, 300)) > 200
+
+
+def test_cut_around_zooms_out_onto_white_paper():
+    img = Image.new("L", (1000, 500), 0)                 # all ink
+    cut = artrender.cut_around(img, (0.5, 0.5), 0.88, zoom=0.5)
+    assert cut.size == (880, 1000)                       # (440 x 500) / 0.5
+    assert cut.getpixel((440, 10)) == 255                # paper above the image
+    assert cut.getpixel((440, 990)) == 255               # and below
+    assert cut.getpixel((440, 500)) == 0                 # the image, centred
+    assert cut.getpixel((5, 500)) == 0                   # still 880 of its 1000 px wide
+
+
+def test_zoom_shows_more_of_a_wide_work():
+    with Image.open(io.BytesIO(jpeg(1200, 300))) as src:
+        plain = artrender.renditions(src, {"image": "x"})["panel"]
+    with Image.open(io.BytesIO(jpeg(1200, 300))) as src:
+        zoomed = artrender.renditions(src, {"image": "x", "zoom": 0.5})["panel"]
+    assert zoomed.size == plain.size == (600, 682)
+    assert zoomed.getpixel((300, 5)) > 250               # paper at the top
+    ink = lambda im: sum(1 for v in im.tobytes() if v < 128)
+    assert ink(zoomed) < ink(plain)                       # the dark quarter is smaller in a wider view
 
 
 def test_cut_around_keeps_the_aspect_inside_the_image():

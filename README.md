@@ -194,7 +194,8 @@ python3 tools/make_icons.py               # icon set
   converted to greyscale with its tones stretched so aged paper reads as white,
   then cut into a `-panel.png` for the art box (0.88 wide to 1 tall, around the
   entry's `focus`, by default the centre of the ink) and a `-full.png` for the
-  gallery. A `nativeTitle` (such as 神奈川沖浪裏) is set vertically over the
+  gallery. A wide work that loses too much in that shape can set `zoom` below 1:
+  the panel then shows 1 / `zoom` more, on white paper. A `nativeTitle` (such as 神奈川沖浪裏) is set vertically over the
   panel. The app shows a random work at boot, then the next one each day. It
   decodes each image at the screen's pixel size, then dithers it
   (Floyd–Steinberg) to the panel's grey levels: dithering any earlier would be

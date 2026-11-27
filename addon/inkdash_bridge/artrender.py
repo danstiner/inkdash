@@ -10,7 +10,9 @@ source image this makes:
 Both are large enough for the reMarkable 2, which draws the 800x480 canvas
 2.34x larger. Item fields used: crop [left, top, right, bottom] as fractions of
 the source; focus [x, y] as fractions of the cropped image (default: the
-centre of the ink).
+centre of the ink); zoom (default 1), below 1 to show more of a work than the
+panel's shape allows: the cut grows by 1 / zoom and the paper around the
+image is filled white (the works are prints and drawings on paper).
 """
 
 import hashlib
@@ -53,20 +55,28 @@ def ink_focus(img: Image.Image) -> tuple[float, float]:
     return (sx / total + 0.5) / 64, (sy / total + 0.5) / 64
 
 
-def cut_around(img: Image.Image, focus, aspect: float) -> Image.Image:
-    """The largest width/height = aspect region, as centred on focus as fits."""
+def cut_around(img: Image.Image, focus, aspect: float, zoom: float = 1.0) -> Image.Image:
+    """The largest width/height = aspect region, as centred on focus as fits.
+
+    zoom < 1 enlarges the region by 1 / zoom; where it then overhangs the
+    image, the image is centred and the overhang is white paper."""
     w, h = img.size
     cw, ch = (w, round(w / aspect)) if w / h <= aspect else (round(h * aspect), h)
+    cw, ch = round(cw / zoom), round(ch / zoom)
     fx, fy = focus
-    left = min(max(round(fx * w - cw / 2), 0), w - cw)
-    top = min(max(round(fy * h - ch / 2), 0), h - ch)
-    return img.crop((left, top, left + cw, top + ch))
+    left = (w - cw) // 2 if cw >= w else min(max(round(fx * w - cw / 2), 0), w - cw)
+    top = (h - ch) // 2 if ch >= h else min(max(round(fy * h - ch / 2), 0), h - ch)
+    if 0 <= left and left + cw <= w and 0 <= top and top + ch <= h:
+        return img.crop((left, top, left + cw, top + ch))
+    out = Image.new(img.mode, (cw, ch), 255)
+    out.paste(img, (-left, -top))
+    return out
 
 
 def renditions(src: Image.Image, item: dict) -> dict[str, Image.Image]:
     img = tone(crop_frac(src, item.get("crop", [0, 0, 1, 1])))
     focus = item.get("focus") or ink_focus(img)
-    panel = cut_around(img, focus, PANEL_ASPECT).resize(
+    panel = cut_around(img, focus, PANEL_ASPECT, item.get("zoom", 1)).resize(
         (PANEL_WIDTH, round(PANEL_WIDTH / PANEL_ASPECT)), Image.Resampling.LANCZOS)
     return {"panel": panel, "full": ImageOps.contain(img, FULL, Image.Resampling.LANCZOS)}
 
@@ -82,6 +92,10 @@ def png_bytes(img: Image.Image) -> bytes:
 
 
 def rev(item: dict) -> str:
-    """Changes whenever the renditions would: the source, the crop, the focus, the renderer."""
+    """Changes whenever the renditions would: the source, the crop, the focus,
+    the zoom, the renderer. A work without zoom keeps the rev it had before
+    zoom existed, so its cached renders stay valid."""
     key = [RENDER_VERSION, item.get("image"), item.get("crop"), item.get("focus")]
+    if item.get("zoom", 1) != 1:
+        key.append(item["zoom"])
     return hashlib.sha1(json.dumps(key).encode()).hexdigest()[:10]
