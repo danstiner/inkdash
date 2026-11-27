@@ -1,19 +1,10 @@
 # E-ink home dashboard — design spec (board 30)
 
-Reference render: `dashboard.html` (static, 800×480, open in a browser). Sample data only.
-Where this spec and the render disagree, the spec wins. Later changes aren't in the render:
-
-- 16 px padding and 32 px gutters (the render uses 28 and 24);
-- the top row: events under the date, weather and TODO in column 2 (the render has the weather under the date and one Today list);
-- the artwork title is 16 px;
-- the Heat card's line reads "Idle · RH 48%";
-- the Home card shows only exceptions, top-aligned under its label, with no all-clear line;
-- all-day events start at the left edge;
-- the car's limit tick shows only while charging;
-- the car card's label reads EV.
+`dashboard.html` is the old 800 × 480 reference (board 30) and no longer the layout. It stays for the type, colour and component styling. Where it and this spec disagree, the spec wins.
 
 ## Display
-- 7.3" landscape e-ink, 800×480 px, touch. ≈128 ppi → 1 px ≈ 0.2 mm.
+- 10.3" reMarkable 2 (the test device), 1872 × 1404 px landscape, 226 ppi, touch. The Seeed reTerminal E1003 has the same panel.
+- Canvas 800 × 600, scaled 2.34× to fill the screen: 1 canvas px = 2.34 device px ≈ 0.26 mm. All sizes below are canvas px.
 - Colour: black `#000`, white `#fff`, greys `#555` (secondary text), `#ccc` (bar track), `#ececec` (art ground). No other values.
 - Strokes ≥ 1.5 px; avoid thin/light weights (e-ink breaks up hairlines).
 
@@ -31,22 +22,32 @@ Rule: serif for what you *read* (masthead, summary, art title); sans for what yo
 Fonts: Google Fonts (`Shippori+Mincho+B1:wght@500;700;800`, `Zen+Kaku+Gothic+Antique:wght@400;500;700`). Bundle them for an offline device.
 
 ## Layout
-- Padding 16 px all round; gutter 32 px everywhere: between the columns, between the bottom cards, and between the top block and the cards.
-- Rows: the cards (95 px tall) sit on the bottom padding; the top block fills the height above them, less one gutter (y 16–337).
-- Top row: 3 equal columns.
-  - Column 1: time, day/date, then today's events (no label: they're implicitly today's).
-  - Column 2: weather at the top, then TODO. The first task row and the first event row share a y, so the two lists line up row for row.
-  - Under columns 1–2: the summary, one line across both.
-  - Column 3: artwork (fills height) + caption (title 16 serif, credit 16 sans grey).
-- Bottom row: 4 equal columns, bottom-aligned: Heat · Lights · EV · Home.
+Spacing:
+
+| Where | px |
+|---|---|
+| Padding, all round | 16 |
+| Between the three top columns (each 234.7 wide) | 32 |
+| Between the four cards (each 144 wide, the column width) | 64 |
+| Top block to cards (top block bottom 441, cards top 489) | 48 |
+| Under the header (summary and art start at y 116.4) | 34 |
+
+- Top block: 3 equal columns, from y 16 to 441.
+  - Columns 1–2: header, summary, then the TODAY and TODO lists.
+  - Column 3: weather, then artwork and caption.
+- Bottom row: 4 cards, bottom-aligned: Heat · Lights · EV · Home.
 
 ## Components
-- **Weather:** icon (30 px) + current temp (H2) over `H°/ L°` (grey); 3-day list `Day  icon  H°/ L°`.
-- **Events:** all-day events first, starting at the left edge (no time column); then timed events (time in grey, in a column as wide as the widest time listed, then a 10 px gap). No event is bold: marking the next one would cost a partial refresh each time an event starts. When rows run out, events that are over go first.
-- **TODO:** open tasks, a 14 px checkbox then the title. An overdue task shows its due date in grey at the right ("25 Nov"). Completed tasks hidden. Past the rows that fit, the last row reads "+N more" in grey.
-- **Action card:** label → 44 px control row → one grey text line.
-  - Visible buttons are 36 px circles (1.5 px outline, or solid black when on); hit area 44×44 (~8.8 mm). Edge buttons bleed 4 px outside the card so circles align with the label.
-  - Heat: − / setpoint (H2) / +; line "Heating · RH 38%" (action, indoor humidity; the humidity is left out when unknown). The current temperature isn't shown: with it, the line would be 191 px on the 168 px card. Section labels are titles only.
+- **Header** (columns 1–2, 501.3 wide, from y 16): the time (H1) at the left. The day name (H2) sits 16 px right of the digits, its capitals level with the top of the digits; the date ("26 November", sans 16, grey) is on a second line under it. Long-press on the header opens the system menu.
+- **Weather** (column 3, 234.7 × 66.4): today's icon (30 px) and temperature (H2) on the first row, today's `H°/ L°` (grey) under them, right-aligned to the temperature. To the right, the next three days: day name (grey), icon (18 px), `H°/ L°`. The spare width is shared equally between three gaps: after today, after the day names, after the icons.
+- **Summary** (columns 1–2): top-anchored at y 116.4, at most two lines (serif 18 / 25.2), 501 px wide.
+- **Lists** (columns 1–2): the labels sit at y 190.8 (summary top + two summary lines + 24) whether the summary takes one line, two or none. The lists run down to y 441. TODAY (events) is at the left, TODO (tasks) beside it; the two lists' labels and rows share their y.
+  - **Events:** all-day events first, starting at the left edge (no time column); then timed events (time in grey, in a column as wide as the widest time listed, then a 10 px gap). An 18 px gap separates the two kinds, only when both are listed; it counts against the rows that fit. No event is bold: marking the next one would cost a partial refresh each time an event starts. When rows run out, events that are over go first.
+  - **TODO:** open tasks, a 14 px checkbox then the title. An overdue task shows its due date in grey at the right ("25 Nov"). Completed tasks hidden. Past the rows that fit, the last row reads "+N more" in grey.
+- **Art** (column 3): from y 116.4 down to 441, caption at the bottom (title 16 serif, credit 16 sans grey). The box is 234.7 × 271 (0.87).
+- **Action card** (144 wide): label, 44 px control row, one grey text line.
+  - Visible buttons are 36 px circles (1.5 px outline, or solid black when on); hit area 44×44 (~11.6 mm on the tablet). Edge buttons bleed 4 px outside the card so circles align with the label.
+  - Heat: − / setpoint (H2) / +; line "Heating · RH 38%" (action, indoor humidity; the humidity is left out when unknown). The current temperature isn't shown. Section labels are titles only.
   - Lights: three bulb circles, name under each; solid = on.
   - EV (the car; labelled EV): charge % (H2) + 4 px bar; line "To 80% · 11:40 pm". The tick at the charge limit, and the "To 80%", show only while charging: the AC limit on AC, the DC limit on DC fast charging.
 - **Home (exceptions only):** active items bold black with icon (e.g. "Garage open since 3:10", printer ETA, power draw).
@@ -56,5 +57,5 @@ Fonts: Google Fonts (`Shippori+Mincho+B1:wght@500;700;800`, `Zen+Kaku+Gothic+Ant
 
 ## Behaviour notes
 - Summary is LLM-written, ≤ 2 lines (~100 chars); mention only what's unusual. The line is 501 px wide; the add-on checks the fit at 488 px, so it errs short.
-- Artwork: a random work at boot, then the next one each day; the panel is cut 0.88 wide to 1 tall, the art box's shape. The art column can later host timers / media controls.
-- The summary is capped at two lines and sits on the top block's bottom edge; the events and TODO lists stop 18 px above it. With no summary, the lists run down to the top block's bottom edge.
+- Artwork: a random work at boot, then the next one each day; the panel is cut 0.88 wide to 1 tall; the art box is 0.87, so the panels fit. The art column can later host timers / media controls.
+- The summary is capped at two lines and top-anchored under the header. The lists start at a fixed height below it, so they don't move when the summary is one line, two or none.

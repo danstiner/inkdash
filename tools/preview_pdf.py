@@ -3,11 +3,11 @@
 
 Runs the desktop build of inkdash off-screen at the tablet's resolution
 (1872 x 1404, landscape) and puts each screenshot on its own page at the
-tablet's 226 dpi, so the pages are pixel-for-pixel what the app would draw:
+tablet's 226 dpi, with the 16 grey levels the tablet draws, so the pages are
+pixel-for-pixel what the app would draw:
 
-  1. the dashboard at the physical size of the 7.3" target screen
-  2. the gallery view, same size
-  3. the dashboard scaled to fill the reMarkable's screen
+  1. the dashboard, filling the screen
+  2. the gallery view, filling the screen
 
 Copy out/inkdash-preview.pdf to the tablet and view it in landscape.
 
@@ -27,9 +27,8 @@ ROOT = Path(__file__).resolve().parent.parent
 WIDTH, HEIGHT, DPI = 1872, 1404, 226     # reMarkable 2 panel, landscape
 
 PAGES = [
-    ("7in3", ["--simulate-inches", "7.3"]),
-    ("7in3-gallery", ["--simulate-inches", "7.3", "--show", "gallery"]),
-    ("fill", []),
+    ("dashboard", ["--grey-levels", "16"]),
+    ("gallery", ["--grey-levels", "16", "--show", "gallery"]),
 ]
 
 

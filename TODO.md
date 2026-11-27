@@ -103,3 +103,5 @@ The reviews deferred these as fine to leave for now.
 - [ ] **Check the dithered artwork on the tablet** (16 levels by default). If the display stack dithers on its own, or the panel shows fewer greys in partial updates, change `--grey-levels`. The 7.3" panel will need its own value.
 - [ ] **Art from a web service.** One central service hands out fresh works daily, instead of each add-on's fixed catalog. It would also show how many displays are out there.
 - [ ] **Wikimedia rate limits the art download.** On a fresh cache the add-on got HTTP 429 from upload.wikimedia.org for about 100 minutes before the last three of its six Wikimedia works came through (the other 94 are from the Met and Cleveland, which never refused). It recovers on its own, five minutes between tries. Options: ask for Wikimedia's standard thumbnail sizes instead of the originals, or find those six works at a museum.
+- [ ] **7.3" layout.** The 800 × 600 layout needs its height, so the 7.3" panel (800 × 480) needs a layout of its own.
+- [ ] **E1003.** It can't run the Qt app. The dashboard would be rendered elsewhere and sent to it as an image, with touch sent back.

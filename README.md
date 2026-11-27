@@ -1,20 +1,17 @@
 # inkdash
 
-A calm home dashboard for a 7.3" e-ink touch screen (800 × 480, landscape).
+A calm home dashboard for the reMarkable 2's 10.3" e-ink touch screen (1872 × 1404,
+landscape). The 7.3" panel comes later, with a layout of its own.
 At the top are the time, date and weather, today's events and to-dos, and the
 artwork of the day; a one- or two-line summary of the day sits underneath.
 Along the bottom, four touch cards: the thermostat set point, lights, the car's
 charge and the house (exceptions only).
 
-The design lives in [`DESIGN.md`](DESIGN.md), with a static reference render in
-[`dashboard.html`](dashboard.html) (open it in a browser). The Qt Quick app in
-`app/` implements it. Its layout follows the browser render of the reference
-to within a pixel.
-
-A reMarkable 2 serves as the prototyping device. It runs the same app, either
-filling its screen or showing the 7.3" screen at its real physical size. All
-data comes from a Home Assistant add-on on the network, or from a fake file
-(`data/fake-data.json`) when you run it on a desktop.
+The design lives in [`DESIGN.md`](DESIGN.md), and the Qt Quick app in `app/`
+implements it. The app lays out an 800 × 600 canvas and scales it 2.34× to fill
+the tablet's screen. [`dashboard.html`](dashboard.html) is the older 800 × 480
+reference render. All data comes from a Home Assistant add-on on the network,
+or from a fake file (`data/fake-data.json`) when you run it on a desktop.
 
 ## 1. Run it on a desktop
 
@@ -22,15 +19,15 @@ data comes from a Home Assistant add-on on the network, or from a fake file
 brew install qt qtwebsockets        # Qt 6.5+; the tablet runs Qt 6.10
 cmake -S app -B build-desktop -DCMAKE_PREFIX_PATH="$(brew --prefix)"
 cmake --build build-desktop
-./build-desktop/inkdash             # 800x480 window
+./build-desktop/inkdash             # 800x600 window
 ```
 
 Useful options (`--help` lists them all):
 
 | Option | Effect |
 |--------|--------|
-| `--size WxH` | window size; the 800 × 480 canvas scales to fit, and a portrait size turns it on its side, as on the tablet |
-| `--simulate-inches 7.3 [--dpi 226]` | draw the canvas at the physical size of a 7.3" screen |
+| `--size WxH` | window size; the 800 × 600 canvas scales to fit, and a portrait size turns it on its side, as on the tablet |
+| `--simulate-inches N [--dpi 226]` | draw the canvas at the physical size of an N" screen |
 | `--data PATH\|URL --refresh SECONDS` | load and poll dashboard JSON from a file or http(s) URL |
 | `--art PATH/catalog.json`, `--artwork ID` | use your own artwork (default: the add-on's, with an http(s) or ws(s) `--data`, else the built-in three); pin one instead of the artwork of the day |
 | `--freeze-clock` | show the data's snapshot time (for screenshots) |
@@ -48,9 +45,10 @@ python3 -m venv .venv && .venv/bin/pip install pillow
 This renders the desktop build off-screen at the tablet's resolution, so every
 page is exactly what the app draws:
 
-1. the dashboard at the size of the 7.3" screen
-2. the gallery view at the same size
-3. the dashboard filling the reMarkable's screen
+1. the dashboard, filling the screen
+2. the gallery view, filling the screen
+
+Both are dithered to 16 grey levels, as the tablet draws them.
 
 Copy the PDF to the tablet with the reMarkable app and view it in landscape.
 
@@ -72,7 +70,6 @@ Connect the tablet over USB. The root password is shown under
 **Settings › Help › Copyrights and licenses**.
 
 ```sh
-scripts/deploy.sh --run --simulate-inches 7.3   # the 7.3" screen at real size
 scripts/deploy.sh --run                         # fill the tablet's screen
 ```
 
@@ -85,7 +82,7 @@ when inkdash exits, whether from Ctrl-C, the menu or a crash.
 
 ### Touch
 
-Visible buttons are 36 px circles in 44 px hit areas (about 8.8 mm at 7.3").
+Visible buttons are 36 px circles in 44 px hit areas (about 11.6 mm on the tablet).
 They invert while pressed, which is the quickest feedback e-ink can give.
 
 - **Heat:** – / + change the set point, and "Heating" / "Idle" follows. When
@@ -154,7 +151,7 @@ to the VM over Wi-Fi.
    |----------|-----|
    | `INKDASH_DATA` | the add-on's `ws://` URL; without it, inkdash runs on its built-in fake data |
    | `INKDASH_TOKEN` | the dashboard token; passed to inkdash in its environment, never printed |
-   | `INKDASH_ARGS` | extra inkdash options, split on spaces with no quoting, e.g. `--simulate-inches 7.3` |
+   | `INKDASH_ARGS` | extra inkdash options, split on spaces with no quoting, e.g. `--grey-levels 4` |
 
 3. **Start at boot (optional).** `scripts/deploy.sh --enable-boot` installs
    `inkdash.service`, enables it and disables `xochitl.service`, so inkdash
@@ -222,7 +219,7 @@ python3 tools/make_icons.py               # icon set
 ## Layout of the repo
 
 ```
-DESIGN.md, dashboard.html   the design spec and its reference render
+DESIGN.md, dashboard.html   the design spec and the old 800 × 480 reference render
 app/                        Qt Quick app (C++ entry point + QML views)
 data/                       fake dashboard snapshot
 assets/                     fonts, icons, artwork (+ catalog)
@@ -234,7 +231,7 @@ docker/, scripts/, device/  cross-compile, deploy, on-device launcher
 
 Verified on the desktop:
 
-- At 800 × 480, the app matches the reference render of `dashboard.html`.
+- The 800 × 600 layout fills the tablet's screen, with the screenshot baseline in `app/tests/baseline/`.
 - An edge-case data set renders correctly: long dates, overflowing lists, cool
   mode and several Home alerts.
 
