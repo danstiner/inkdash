@@ -66,7 +66,8 @@ Item {
     Txt {
         visible: !!box.weather
         x: current.width - width
-        boxTop: 2 * box.rowPitch                   // on the third forecast row's line
+        // its capitals 8 px under the temperature's digits
+        boxTop: current.digitsTop + Theme.serifCap * box.nowSize + Theme.px(8) - Theme.capTop(Theme.text[0], Theme.text[1], Theme.sansCap)
         text: box.weather ? Fmt.hiLo(box.weather.high, box.weather.low) : ""
         color: Theme.grey
     }
