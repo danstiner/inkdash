@@ -164,7 +164,7 @@ async def test_failing_write_still_advances_state(tmp_path, monkeypatch, caplog)
     r = runner(tmp_path, StubHA(HAError("boom"), HAError("boom")), clock=lambda: now[0])
     d = digest(FACTS)
     assert r.due(at(6), d)
-    assert await r.write(FACTS) == ("", "none")
+    assert await r.write(FACTS) == ("", "error")
     assert "writing the summary failed" in caplog.text
     assert not r.due(at(6, 1), d)
 
@@ -191,3 +191,11 @@ async def test_quote_stripping_keeps_apostrophes(tmp_path):
                         ('"Mismatched\u201d', '"Mismatched\u201d')]:
         r = runner(tmp_path, StubHA(reply(given)), models=("ai_task.a",))
         assert (await r.write(FACTS))[0] == want
+
+
+async def test_payload_failure_skips_models_and_uses_rules(tmp_path, monkeypatch):
+    import inkdash_bridge.summary as summary
+    monkeypatch.setattr(summary, "public_facts", lambda f: 1 / 0)
+    ha = StubHA()
+    text, source = await runner(tmp_path, ha).write(FACTS)
+    assert source == "rules" and text.startswith("Thanksgiving") and ha.calls == []

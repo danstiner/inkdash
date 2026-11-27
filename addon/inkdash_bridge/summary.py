@@ -177,13 +177,18 @@ class SummaryRunner:
         started = self._clock()
         attempts: list[dict] = []
         public: dict = {}
-        text, source = "", "none"
         try:
-            public = public_facts(facts)
-            text, source = await self._chain(facts, public, attempts)
+            try:
+                public = public_facts(facts)
+                text, source = await self._chain(public, attempts)
+            except Exception:
+                log.exception("building or sending the summary request failed; using the fallback")
+                text, source = None, ""
+            if text is None:
+                text, source = self._fallback(facts)
         except Exception:
             log.exception("writing the summary failed")
-            text, source = "", "none"
+            text, source = "", "error"
         finally:
             # A write was attempted: advance the state even on failure, so a failing write
             # is not retried on every rebuild.
@@ -200,7 +205,12 @@ class SummaryRunner:
             log.exception("could not write the summary log")
         return text, source
 
-    async def _chain(self, facts: dict, public: dict, attempts: list[dict]) -> tuple[str, str]:
+    def _fallback(self, facts: dict) -> tuple[str, str]:
+        if self._opts.fallback == "rules":
+            return rules_summary(facts, self._fit), "rules"
+        return "", "none"
+
+    async def _chain(self, public: dict, attempts: list[dict]) -> tuple[str, str] | tuple[None, str]:
         base = INSTRUCTIONS + "\n\nFacts:\n" + json.dumps(public, ensure_ascii=False)
         for model in self._opts.models:
             instructions = base
@@ -224,9 +234,7 @@ class SummaryRunner:
                 if reason is None:
                     return output, model
                 instructions = base + f"\n\nYour previous answer was rejected: {reason}. Try again."
-        if self._opts.fallback == "rules":
-            return rules_summary(facts, self._fit), "rules"
-        return "", "none"
+        return None, ""
 
     def _append_log(self, now: datetime, source: str, public: dict, attempts: list[dict], text: str) -> None:
         self.log_path.parent.mkdir(parents=True, exist_ok=True)

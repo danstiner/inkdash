@@ -241,11 +241,11 @@ class Bridge:
 
     async def _write_summary(self, runner: SummaryRunner, f: dict, day) -> None:
         try:
-            text, _ = await runner.write(f)
+            text, source = await runner.write(f)
         except Exception:
             log.exception("writing the summary failed")
             return
-        if day == self._day:
+        if day == self._day and source != "error":  # on error keep what is on screen
             self.set_summary(text)
 
     # -- building and publishing ---------------------------------------------

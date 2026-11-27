@@ -259,3 +259,26 @@ async def test_summary_written_after_rebuild_then_blank_after_midnight(ha, todo,
         now[0] = datetime(2026, 11, 27, 13, 31, tzinfo=UTC)  # 05:31
         await h.wait(lambda: h.bridge.contract["summary"] == "A calm Thursday.")
         assert len([c for c in ha.calls if c["domain"] == "ai_task"]) == 2
+
+
+async def test_failed_write_keeps_summary_on_screen(ha, todo, tmp_path, monkeypatch):
+    from datetime import UTC, datetime
+    from inkdash_bridge import summary as summary_mod
+    from inkdash_bridge.options import SummaryOpt
+    from inkdash_bridge.summary import SummaryRunner
+    from inkdash_bridge.textfit import TextFit
+    ha.responses[("ai_task", "generate_data")] = {"data": "A calm Thursday.", "conversation_id": "c"}
+    now = [datetime(2026, 11, 26, 18, 0, tzinfo=UTC)]
+
+    def runner(client):
+        return SummaryRunner(client, SummaryOpt(models=("ai_task.x",), timeout_s=2, at=("05:30", "11:00")),
+                             TextFit(), tmp_path / "log.jsonl", clock=lambda: now[0])
+    async with Harness(ha, todo, Intervals(3600, 3600, 3600, 0.05), clock=lambda: now[0],
+                       summary=runner) as h:
+        await h.wait(lambda: h.bridge.contract["summary"] == "A calm Thursday.")
+        monkeypatch.setattr(summary_mod, "rules_summary", lambda *a: 1 / 0)
+        ha.errors[("ai_task", "generate_data")] = {"code": "x", "message": "down"}
+        now[0] = datetime(2026, 11, 26, 19, 5, tzinfo=UTC)  # 11:05, past the 11:00 time
+        await h.wait(lambda: sum(1 for c in ha.calls if c["domain"] == "ai_task") == 2)
+        await h.settle()
+        assert h.bridge.contract["summary"] == "A calm Thursday."
