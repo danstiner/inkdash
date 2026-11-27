@@ -2,11 +2,18 @@
 Description=inkdash dashboard
 Conflicts=xochitl.service
 After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
 
 [Service]
+Environment=INKDASH_UNDER_SYSTEMD=1
 ExecStart=/home/root/inkdash/inkdash.sh
 Restart=on-failure
 RestartSec=5
+SuccessExitStatus=130 143
+# Brings the reMarkable UI back whenever inkdash stops for good, including
+# after the start limit above trips.
+ExecStopPost=/bin/systemctl --no-block start xochitl.service
 
 [Install]
 WantedBy=multi-user.target

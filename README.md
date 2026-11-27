@@ -136,7 +136,8 @@ to the VM over Wi-Fi.
 2. **Write the device config.** The first `scripts/deploy.sh` creates
    `/home/root/.config/inkdash/inkdash.conf` from
    [`device/inkdash.conf.example`](device/inkdash.conf.example). Later deploys
-   never overwrite it, so edit it on the tablet:
+   never overwrite it, so edit it on the tablet. The copied file has
+   placeholders, and inkdash refuses to start until both are replaced:
 
    ```sh
    INKDASH_DATA=ws://homeassistant.local:8765/live
@@ -151,16 +152,28 @@ to the VM over Wi-Fi.
    | `INKDASH_ARGS` | extra inkdash options, split on spaces with no quoting, e.g. `--simulate-inches 7.3` |
 
 3. **Start at boot (optional).** `scripts/deploy.sh --enable-boot` installs
-   `inkdash.service` and enables it. On the reMarkable 2 this replaces the
-   reMarkable UI at boot. To undo it, run `systemctl disable inkdash.service`
-   on the tablet. Without `--enable-boot`, the service is installed but not
-   enabled.
+   `inkdash.service`, enables it and disables `xochitl.service`, so inkdash
+   starts instead of the reMarkable UI. To undo it, run
+   `systemctl disable inkdash.service && systemctl enable xochitl.service` on
+   the tablet. Without `--enable-boot`, the service is installed but not
+   enabled, and a deploy only starts it if it is already enabled.
 4. **Keep it awake.** While inkdash runs, it asks systemd to inhibit sleep and
    idle (`systemd-inhibit`), if the tablet has it. Nothing changes once inkdash
    exits.
 
 Set `INKDASH_DRY_RUN=1` to print the command inkdash would run on the tablet,
 without stopping the reMarkable UI.
+
+To get the reMarkable UI back over SSH:
+
+```sh
+systemctl stop inkdash.service; systemctl start xochitl.service
+```
+
+A reMarkable OS update replaces the root partition, so
+`/etc/systemd/system/inkdash.service` and the boot setting can disappear. Run
+`scripts/deploy.sh --enable-boot` again afterwards. The config lives under
+`/home/root/.config/inkdash/`, so it survives.
 
 ## Assets
 

@@ -16,6 +16,15 @@ if [ -f "$CONF" ]; then
 fi
 export INKDASH_TOKEN
 
+# The example config ships with placeholders; refuse to run until they are replaced.
+placeholder=
+case "${INKDASH_TOKEN:-}" in PASTE_DASHBOARD_TOKEN_HERE) placeholder=1 ;; esac
+case "${INKDASH_DATA:-}" in *HA_VM_ADDRESS*) placeholder=1 ;; esac
+if [ -n "$placeholder" ]; then
+  echo "inkdash: edit $CONF first" >&2
+  exit 1
+fi
+
 cd "$(dirname "$0")"
 
 # Order: --data, then INKDASH_ARGS (split on spaces on purpose), then our arguments.
@@ -38,9 +47,12 @@ if [ "${INKDASH_DRY_RUN:-}" = 1 ]; then
   exit 0
 fi
 
-trap 'systemctl start xochitl' EXIT
 trap 'exit 130' INT TERM
-systemctl stop xochitl
+# Under the boot unit, systemd stops xochitl and restarts it (ExecStopPost).
+if [ "${INKDASH_UNDER_SYSTEMD:-}" != 1 ]; then
+  trap 'systemctl start xochitl' EXIT
+  systemctl stop xochitl
+fi
 
 # From https://developer.remarkable.com/documentation/qt_epaper
 export QT_QUICK_BACKEND=epaper

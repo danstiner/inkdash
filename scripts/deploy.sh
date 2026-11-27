@@ -25,9 +25,9 @@ usage() {
 usage: scripts/deploy.sh [--enable-boot] [--run [inkdash options]]
 
   --run           run inkdash on the tablet after copying (Ctrl-C quits)
-  --enable-boot   start inkdash at every boot. On the reMarkable 2 this
-                  replaces the reMarkable UI at boot. To undo it, run
-                  "systemctl disable inkdash.service" on the tablet.
+  --enable-boot   start inkdash at every boot, instead of the reMarkable UI
+                  (xochitl). To undo it, run on the tablet:
+                  systemctl disable inkdash.service && systemctl enable xochitl.service
 USAGE
 }
 
@@ -58,6 +58,8 @@ if [[ ! -f "$ROOT/build-rm2/inkdash" ]]; then
 fi
 
 ssh "$HOST" "mkdir -p $DEST $CONF_DIR"
+# A running inkdash holds its binary open; stop it so scp can replace it.
+ssh "$HOST" 'systemctl stop inkdash.service 2>/dev/null || true'
 # -O: classic scp protocol; the tablet's SSH server has no SFTP subsystem.
 scp -O "$ROOT/build-rm2/inkdash" "$ROOT/device/inkdash.sh" \
   "$ROOT/device/inkdash.conf.example" "$ROOT/device/inkdash.service" "$HOST:$DEST/"
@@ -67,10 +69,20 @@ ssh "$HOST" "chmod +x $DEST/inkdash $DEST/inkdash.sh && \
   systemctl daemon-reload"
 echo "==> deployed to $HOST:$DEST (config: $CONF_DIR/inkdash.conf)"
 
+if ssh "$HOST" "grep -q PASTE_DASHBOARD_TOKEN_HERE $CONF_DIR/inkdash.conf"; then
+  echo "warning: $CONF_DIR/inkdash.conf on the tablet still has placeholders;" >&2
+  echo "         edit it (URL and token) or inkdash will refuse to start" >&2
+fi
+
 if (( ENABLE_BOOT )); then
   echo "==> enabling inkdash at boot; this replaces the reMarkable UI at boot."
-  echo "    To undo: ssh $HOST systemctl disable inkdash.service"
-  ssh "$HOST" "systemctl enable inkdash.service"
+  echo "    To undo: ssh $HOST 'systemctl disable inkdash.service && systemctl enable xochitl.service'"
+  ssh "$HOST" "systemctl enable inkdash.service && systemctl disable xochitl.service"
+fi
+
+if (( ! RUN )) && ssh "$HOST" "systemctl is-enabled --quiet inkdash.service"; then
+  echo "==> starting inkdash.service (enabled); the reMarkable UI stops until it exits"
+  ssh "$HOST" "systemctl start inkdash.service"
 fi
 
 if (( RUN )); then
