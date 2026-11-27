@@ -23,6 +23,8 @@ options:
   power: {}
   garage: {}
   printer: {}
+  vacuum: {}
+  litter_box: {}
   plants: []
   summary:
     models: []
@@ -66,6 +68,16 @@ schema:
       - str?
     finishes_at: str?
     remaining_minutes: str?
+  vacuum:
+    entity: str?
+  litter_box:
+    status: str?
+    waste_drawer: str?
+    litter_level: str?
+    pet_weight: str?
+    full_above: float?
+    litter_below: float?
+    pet_name: str?
   plants:
     - name: str
       moisture: str

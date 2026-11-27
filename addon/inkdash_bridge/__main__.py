@@ -35,7 +35,7 @@ log = logging.getLogger(__name__)
 
 INVENTORY_DOMAINS = [
     "calendar", "weather", "climate", "light", "sensor",
-    "binary_sensor", "number", "cover", "ai_task",
+    "binary_sensor", "number", "cover", "ai_task", "vacuum",
 ]
 
 

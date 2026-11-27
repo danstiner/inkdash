@@ -53,6 +53,14 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 | `printer.printing_states` | States that mean printing (default `printing`, `running`). |
 | `printer.finishes_at` | Sensor: finish time. |
 | `printer.remaining_minutes` | Sensor: minutes remaining. |
+| `vacuum.entity` | Robot vacuum entity. Set it to enable the vacuum row. |
+| `litter_box.status` | Litter box status sensor. Set it to enable the litter box row. |
+| `litter_box.waste_drawer` | Sensor: waste drawer fullness, percent. |
+| `litter_box.litter_level` | Sensor: litter level, percent. |
+| `litter_box.pet_weight` | Sensor: last pet weight. |
+| `litter_box.full_above` | Waste drawer percent above which it is flagged full (default 90). |
+| `litter_box.litter_below` | Litter level percent below which it is flagged low (default 70). |
+| `litter_box.pet_name` | Name shown for the pet (default `Cat`). |
 | `plants` | List of `name` (the label shown), `moisture` (soil moisture sensor, percent) and `below` (default 20). A plant is thirsty below `below` and stays thirsty until it reaches `below` + 5. Unavailable sensors are ignored. |
 | `summary.models` | `ai_task` entities to try, in order, for the morning summary. |
 | `summary.timeout_s` | Seconds to wait for each model. Default 90. |
@@ -87,7 +95,7 @@ with the same token as the dashboard data.
 Turn on the add-on's Watchdog (Info tab) so Home Assistant restarts it if it stops
 responding.
 
-A device section (`car`, `power`, `garage`, `printer`) with none of its keys set is
+A device section (`car`, `power`, `garage`, `printer`, `vacuum`, `litter_box`) with none of its keys set is
 treated as not configured.
 
 ## Finding entity IDs: the `inventory` command
