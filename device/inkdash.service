@@ -11,8 +11,9 @@ ExecStart=/home/root/inkdash/inkdash.sh
 Restart=on-failure
 RestartSec=5
 SuccessExitStatus=130 143
-# Brings the reMarkable UI back whenever inkdash stops for good, including
-# after the start limit above trips.
+# Brings the reMarkable UI back whenever inkdash stops, for any reason,
+# including its first crash. Starting xochitl.service stops this unit (Conflicts=),
+# so Restart= above does not bring inkdash back automatically in practice.
 ExecStopPost=/bin/systemctl --no-block start xochitl.service
 
 [Install]

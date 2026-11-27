@@ -97,7 +97,11 @@ They invert while pressed, which is the quickest feedback e-ink can give.
   black/white flash that clears ghosting), Touch test, Rotate 180° and Exit to
   reMarkable.
 
-Changes stay local for now. See *Next steps*.
+With a `ws://` data source (the add-on's `/live`), taps go back to Home Assistant
+as actions: the thermostat's set points, a light's on/off, and completing a task.
+A tap shows at once and settles when the add-on confirms it; if the add-on can't
+be reached or doesn't answer, the control reverts and a "Couldn't reach …" row
+appears. With a file or http(s) source, changes stay local.
 
 ## Data
 
@@ -110,7 +114,7 @@ local `HH:MM`. Any number may be `null`, which shows as "—".
 | `snapshot` | `{date, time}` | the moment the data describes (used by `--freeze-clock`) |
 | `summary` | string, ≤ ~100 characters | the serif line under the masthead (LLM-written: only what's unusual today) |
 | `weather` | `null`, or `condition`, `temperature`, `high`, `low`, `daily[3] {day, condition, high, low}` | the masthead's weather block (omitted when `null`); conditions use Home Assistant names (`rainy`, `partlycloudy`, …) |
-| `calendar.today` | `[{start, end, title}]` | timed rows; the next one to start is bold; finished events drop off first when space runs out |
+| `calendar.today` | `[{start, end, title}]`, or `{title, allDay: true}` for an all-day event | timed rows (all-day events are untimed rows); the next one to start is bold; finished events drop off first when space runs out |
 | `tasks` | `[{id, title, done}]` | open to-dos with checkboxes; done ones are hidden |
 | `cards` | up to four typed cards | the bottom row, left to right; an unknown type leaves its column empty |
 | `cards[]` `climate` | `entity`, `mode` (heat/cool/heat_cool/off), `action`, `current`, `humidity`, `heatTo`, `coolTo` | Heat card |
@@ -241,8 +245,8 @@ Not yet verified on hardware:
 
 - Pick the 7.3" panel. Its controller and host board decide the Qt platform
   plugin (`linuxfb`, `eglfs`) and the refresh strategy.
-- Taps going back to Home Assistant: changes stay local for now. The add-on
-  serves the data; see [`DATA-PLAN.md`](DATA-PLAN.md).
+- Taps going back to Home Assistant work over the add-on's `/live` socket; with
+  a file or http(s) source, changes stay local. See [`DATA-PLAN.md`](DATA-PLAN.md).
 - Kiosk mode: sleep overnight and wake for the day.
 - The art column can later host timers or media controls (DESIGN.md).
 

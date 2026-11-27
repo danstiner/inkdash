@@ -14,6 +14,12 @@ Serves the data for an e-ink dashboard from Home Assistant as one JSON document,
    header `Authorization: Bearer <dashboard_token>`. The container port is fixed at
    8765; to change the host port, use the Network section of the add-on.
 
+The display itself uses the live socket, `ws://<home-assistant-host>:8765/live`, with
+the same `Authorization: Bearer <dashboard_token>` header. The add-on pushes a new
+dashboard whenever something visible changes, and a heartbeat every 60 seconds. The
+display sends taps back over it (thermostat set points, lights, completing a task).
+`/dashboard.json` stays available for checking the data by hand.
+
 At startup the add-on logs one warning for every configured entity ID that does not
 exist in Home Assistant, listing up to 15 entities of the same domain.
 
@@ -49,6 +55,18 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 | `summary.timeout_s` | Seconds to wait for each model. Default 90. |
 | `summary.fallback` | `rules` (built-in summary) or `none`. |
 | `summary.at` | Times of day (`HH:MM`) to generate the summary. Default `05:30`. |
+
+The display's lights card shows at most three lights; list the ones you want first.
+
+The list of calendars is read once when the add-on starts. After adding a calendar
+to Home Assistant, restart the add-on to pick it up.
+
+The add-on keeps a 30-day log of the summaries it wrote in `/data/summary-log.jsonl`.
+It contains calendar event titles and house facts, so it stays inside the add-on's
+private `/data` folder; it is not served anywhere.
+
+Turn on the add-on's Watchdog (Info tab) so Home Assistant restarts it if it stops
+responding.
 
 A device section (`car`, `power`, `garage`, `printer`) with none of its keys set is
 treated as not configured.
