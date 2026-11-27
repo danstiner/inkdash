@@ -70,7 +70,7 @@ private `/data` folder; it is not served anywhere.
 
 ## Artwork
 
-The add-on also serves the display's artwork: 100 CC0 and public-domain
+The add-on also serves the display's artwork: 99 CC0 and public-domain
 works (prints, drawings, naturalist studies) listed in
 `inkdash_bridge/art/catalog.json`. Each is downloaded once from its museum the
 first time it's needed, rendered greyscale, and kept in `/data/art` (about 1 MB

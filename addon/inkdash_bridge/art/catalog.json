@@ -187,27 +187,6 @@
       ]
     },
     {
-      "id": "hoffmann-blue-roller",
-      "title": "Dead Blue Roller",
-      "artist": "Hans Hoffmann",
-      "shortArtist": "Hoffmann",
-      "date": "1583",
-      "medium": "Watercolor and gouache",
-      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
-      "source": "https://clevelandart.org/art/1946.217",
-      "image": "https://openaccess-cdn.clevelandart.org/1946.217/1946.217_print.jpg",
-      "crop": [
-        0.05,
-        0.02,
-        0.95,
-        0.98
-      ],
-      "focus": [
-        0.5,
-        0.45
-      ]
-    },
-    {
       "id": "lobster-study",
       "title": "Study of a Lobster",
       "artist": "Anonymous",
