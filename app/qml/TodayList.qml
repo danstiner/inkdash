@@ -33,19 +33,23 @@ Item {
 
     readonly property var rows: {
         const nowMins = Fmt.minsOf(now);
-        const events = (list.events || []).slice().sort((a, b) => Fmt.mins(a.start) - Fmt.mins(b.start));
-        const next = events.findIndex(e => Fmt.mins(e.start) > nowMins);
-        let evRows = events.map((e, i) => ({ kind: "event", time: Fmt.clock(e.start), title: e.title,
-                                             bold: i === next, over: Fmt.mins(e.end || e.start) <= nowMins }));
+        const all = list.events || [];
+        // All-day events: untimed, never bold, never dropped.
+        const allDayRows = all.filter(e => e.allDay)
+                              .map(e => ({ kind: "event", time: "", title: e.title, bold: false, over: false }));
+        const timed = all.filter(e => !e.allDay).slice().sort((a, b) => Fmt.mins(a.start) - Fmt.mins(b.start));
+        const next = timed.findIndex(e => Fmt.mins(e.start) > nowMins);
+        let evRows = timed.map((e, i) => ({ kind: "event", time: Fmt.clock(e.start), title: e.title,
+                                            bold: i === next, over: Fmt.mins(e.end || e.start) <= nowMins }));
         const taskRows = (list.tasks || []).filter(t => !t.done && !gone[t.id])
                                            .map(t => ({ kind: "task", id: t.id, title: t.title }));
-        // Too many rows: drop the earliest events that are already over.
-        let excess = evRows.length + taskRows.length - maxRows;
+        // Too many rows: drop the earliest timed events that are already over.
+        let excess = allDayRows.length + evRows.length + taskRows.length - maxRows;
         evRows = evRows.filter(r => {
             if (excess > 0 && r.over) { excess--; return false; }
             return true;
         });
-        return evRows.concat(taskRows).slice(0, maxRows);
+        return allDayRows.concat(evRows, taskRows).slice(0, maxRows);
     }
 
     SectionLabel { boxTop: 0; text: "Today" }
