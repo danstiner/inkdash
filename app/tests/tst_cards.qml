@@ -184,6 +184,7 @@ Item {
         function test_car_line_verbatim() {
             const car = createTemporaryObject(carC, root)
             verify(texts(car).indexOf("To 80% · 11:40 pm") >= 0)
+            compare(texts(car)[0], "EV")
         }
 
         function test_car_null_battery() {

@@ -10,7 +10,7 @@ Item {
     width: 168
     height: 95
 
-    SectionLabel { boxTop: 0; text: "Car" }
+    SectionLabel { boxTop: 0; text: "EV" }
 
     Txt {
         id: pct

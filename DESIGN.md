@@ -9,7 +9,8 @@ Where this spec and the render disagree, the spec wins. Later changes aren't in 
 - the Heat card's line reads "Idle · RH 48%";
 - the Home card shows only exceptions, top-aligned under its label, with no all-clear line;
 - all-day events start at the left edge;
-- the car's limit tick shows only while charging.
+- the car's limit tick shows only while charging;
+- the car card's label reads EV.
 
 ## Display
 - 7.3" landscape e-ink, 800×480 px, touch. ≈128 ppi → 1 px ≈ 0.2 mm.
@@ -37,7 +38,7 @@ Fonts: Google Fonts (`Shippori+Mincho+B1:wght@500;700;800`, `Zen+Kaku+Gothic+Ant
   - Column 2: weather at the top, then TODO. The first task row and the first event row share a y, so the two lists line up row for row.
   - Under columns 1–2: the summary, one line across both.
   - Column 3: artwork (fills height) + caption (title 16 serif, credit 16 sans grey).
-- Bottom row: 4 equal columns, bottom-aligned: Heat · Lights · Car · Home.
+- Bottom row: 4 equal columns, bottom-aligned: Heat · Lights · EV · Home.
 
 ## Components
 - **Weather:** icon (30 px) + current temp (H2) over `H°/ L°` (grey); 3-day list `Day  icon  H°/ L°`.
@@ -47,7 +48,7 @@ Fonts: Google Fonts (`Shippori+Mincho+B1:wght@500;700;800`, `Zen+Kaku+Gothic+Ant
   - Visible buttons are 36 px circles (1.5 px outline, or solid black when on); hit area 44×44 (~8.8 mm). Edge buttons bleed 4 px outside the card so circles align with the label.
   - Heat: − / setpoint (H2) / +; line "Heating · RH 38%" (action, indoor humidity; the humidity is left out when unknown). The current temperature isn't shown: with it, the line would be 191 px on the 168 px card. Section labels are titles only.
   - Lights: three bulb circles, name under each; solid = on.
-  - Car: charge % (H2) + 4 px bar; line "To 80% · 11:40 pm". The tick at the charge limit, and the "To 80%", show only while charging: the AC limit on AC, the DC limit on DC fast charging.
+  - EV (the car; labelled EV): charge % (H2) + 4 px bar; line "To 80% · 11:40 pm". The tick at the charge limit, and the "To 80%", show only while charging: the AC limit on AC, the DC limit on DC fast charging.
 - **Home (exceptions only):** active items bold black with icon (e.g. "Garage open since 3:10", printer ETA, power draw).
   - When everything is normal the card shows only its label: no "all clear" line. A closed garage shows nothing.
   - The label sits at the top like the other cards'. Rows hang from just under it, so a full card's third row lines up with the other cards' grey lines.
