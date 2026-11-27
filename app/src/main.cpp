@@ -21,7 +21,7 @@ int main(int argc, char *argv[])
     cli.setApplicationDescription(QStringLiteral("E-ink home dashboard (800x480 canvas, scaled to the screen)"));
     cli.addHelpOption();
     const QCommandLineOption dataOpt(QStringLiteral("data"),
-        QStringLiteral("Dashboard JSON: file path or http(s) URL. Default: built-in fake data."),
+        QStringLiteral("Dashboard JSON: file path, http(s) URL or ws(s) URL. Default: built-in fake data."),
         QStringLiteral("source"), QStringLiteral(":/data/fake-data.json"));
     const QCommandLineOption artOpt(QStringLiteral("art"),
         QStringLiteral("Artwork catalog JSON; images are read from the same folder. Default: built-in."),
@@ -53,7 +53,7 @@ int main(int argc, char *argv[])
     const QCommandLineOption shotOpt(QStringLiteral("screenshot"),
         QStringLiteral("Render once, save a PNG to <file> and exit."), QStringLiteral("file"));
     const QCommandLineOption tokenOpt(QStringLiteral("token"),
-        QStringLiteral("Bearer token for an http(s) --data source. Safer: set $INKDASH_TOKEN "
+        QStringLiteral("Bearer token for an http(s) or ws(s) --data source. Safer: set $INKDASH_TOKEN "
                        "(a --token argument is visible in ps)."),
         QStringLiteral("token"));
     cli.addOptions({dataOpt, artOpt, refreshOpt, sizeOpt, rotateOpt, simulateOpt, dpiOpt, artworkOpt, freezeOpt,

@@ -19,7 +19,7 @@ can fill it in.
 ## 1. Run it on a desktop
 
 ```sh
-brew install qt                     # Qt 6.5+; the tablet runs Qt 6.10
+brew install qt qtwebsockets        # Qt 6.5+; the tablet runs Qt 6.10
 cmake -S app -B build-desktop -DCMAKE_PREFIX_PATH="$(brew --prefix)"
 cmake --build build-desktop
 ./build-desktop/inkdash             # 800x480 window

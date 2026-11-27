@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # reMarkable OS 3.29 ships Qt 6.10; keep to APIs available there.
-find_package(Qt6 6.5 REQUIRED COMPONENTS Quick Network)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Quick Network WebSockets)
 if(NOT CMAKE_CROSSCOMPILING)
     find_package(Qt6 6.5 QUIET COMPONENTS QuickTest Test)
 endif()
@@ -69,10 +69,10 @@ qt_add_resources(inkdash_ui "data"
 
 # The generated QML type registrations include datasource.h by bare name.
 target_include_directories(inkdash_ui PUBLIC src)
-target_link_libraries(inkdash_ui PUBLIC Qt6::Quick Qt6::Network)
+target_link_libraries(inkdash_ui PUBLIC Qt6::Quick Qt6::Network Qt6::WebSockets)
 
 qt_add_executable(inkdash src/main.cpp)
-target_link_libraries(inkdash PRIVATE inkdash_uiplugin Qt6::Quick Qt6::Network)
+target_link_libraries(inkdash PRIVATE inkdash_uiplugin Qt6::Quick Qt6::Network Qt6::WebSockets)
 
 install(TARGETS inkdash RUNTIME DESTINATION bin)
 
@@ -82,4 +82,12 @@ if(TARGET Qt6::QuickTest AND NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(tst_qml PRIVATE Qt6::QuickTest inkdash_uiplugin)
     add_test(NAME qml COMMAND tst_qml -input ${CMAKE_CURRENT_SOURCE_DIR}/tests)
     set_tests_properties(qml PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+
+if(TARGET Qt6::Test AND NOT CMAKE_CROSSCOMPILING)
+    enable_testing()
+    qt_add_executable(tst_datasource tests/tst_datasource.cpp)
+    target_link_libraries(tst_datasource PRIVATE Qt6::Test Qt6::WebSockets inkdash_ui inkdash_uiplugin)
+    add_test(NAME datasource COMMAND tst_datasource)
+    set_tests_properties(datasource PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
