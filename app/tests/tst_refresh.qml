@@ -7,21 +7,6 @@ Item {
     width: 200; height: 100
 
     Component { id: policyC; RefreshPolicy {} }
-    Component {
-        id: hostC
-        Item {
-            id: host
-            width: 200; height: 100
-            property int clicks: 0
-            property int touches: 0
-            CircleButton { onClicked: host.clicks++ }
-            PointHandler {
-                target: null
-                onActiveChanged: if (active) host.touches++
-            }
-        }
-    }
-
     SignalSpy { id: spy; signalName: "fullRefreshDue" }
 
     TestCase {
@@ -115,13 +100,6 @@ Item {
             verify(!p.due);
             p.frame(4000);
             compare(p.partials, 1);
-        }
-
-        // A passive PointHandler beside a button must not swallow its clicks.
-        function test_pointHandlerLeavesClicks() {
-            const h = createTemporaryObject(hostC, root);
-            mouseClick(h, 22, 22);
-            compare(h.clicks, 1);
         }
     }
 }

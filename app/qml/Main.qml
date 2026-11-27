@@ -5,6 +5,7 @@ Window {
     id: win
     required property DataSource dataSource
     required property DataSource artSource
+    required property InputActivity inputActivity
     property bool kiosk: false          // true on the tablet (epaper platform)
     property bool freezeClock: false
     property int canvasRotation: 90     // used when the screen is portrait
@@ -44,6 +45,7 @@ Window {
         partialsBeforeFull: win.fullRefreshAfter
         onFullRefreshDue: win.cleanScreen()
     }
+    Connections { target: win.inputActivity; function onInput() { policy.touched(Date.now()) } }
     onFrameSwapped: if (!flash.visible) policy.frame(Date.now())
 
     // ---- clock: repaint once a minute, the cheapest e-ink update there is
@@ -122,12 +124,6 @@ Window {
             anchors.centerIn: parent
             scale: win.simulateInches > 0 ? win.simulatedScale
                                           : Math.min(stage.width / width, stage.height / height)
-
-            // Passive: only notes touches, never grabs them from the buttons.
-            PointHandler {
-                target: null
-                onActiveChanged: if (active) policy.touched(Date.now())
-            }
 
             Loader {
                 anchors.fill: parent

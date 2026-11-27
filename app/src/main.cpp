@@ -1,4 +1,5 @@
 #include "datasource.h"
+#include "inputactivity.h"
 
 #include <QCommandLineParser>
 #include <QDirIterator>
@@ -73,6 +74,9 @@ int main(int argc, char *argv[])
     }
     QGuiApplication::setFont(QFont(QStringLiteral("Zen Kaku Gothic Antique"), 16));
 
+    InputActivity inputActivity;
+    app.installEventFilter(&inputActivity);
+
     DataSource source;
     source.setToken(cli.isSet(tokenOpt) ? cli.value(tokenOpt) : qEnvironmentVariable("INKDASH_TOKEN"));
     source.setSource(cli.value(dataOpt));
@@ -82,6 +86,7 @@ int main(int argc, char *argv[])
 
     QVariantMap props{
         {QStringLiteral("dataSource"), QVariant::fromValue(&source)},
+        {QStringLiteral("inputActivity"), QVariant::fromValue(&inputActivity)},
         {QStringLiteral("artSource"), QVariant::fromValue(&art)},
         {QStringLiteral("canvasRotation"), cli.value(rotateOpt).toInt()},
         {QStringLiteral("kiosk"), QGuiApplication::platformName() == QLatin1String("epaper")},

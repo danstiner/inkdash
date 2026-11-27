@@ -49,7 +49,7 @@ qt_add_qml_module(inkdash_ui
     # Keep the module's build dir from colliding with the 'inkdash' executable.
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/qml/inkdash"
     QML_FILES ${QML_FILES}
-    SOURCES src/datasource.h src/datasource.cpp
+    SOURCES src/datasource.h src/datasource.cpp src/inputactivity.h src/inputactivity.cpp
 )
 
 # Icons, fonts, artwork and the fake data snapshot, compiled in.
@@ -91,4 +91,11 @@ if(TARGET Qt6::Test AND NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(tst_datasource PRIVATE Qt6::Test Qt6::WebSockets inkdash_ui inkdash_uiplugin)
     add_test(NAME datasource COMMAND tst_datasource)
     set_tests_properties(datasource PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+
+if(TARGET Qt6::Test AND NOT CMAKE_CROSSCOMPILING)
+    qt_add_executable(tst_inputactivity tests/tst_inputactivity.cpp)
+    target_link_libraries(tst_inputactivity PRIVATE Qt6::Test inkdash_ui inkdash_uiplugin)
+    add_test(NAME inputactivity COMMAND tst_inputactivity)
+    set_tests_properties(inputactivity PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
