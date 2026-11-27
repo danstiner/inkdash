@@ -19,8 +19,11 @@ Item {
 
     readonly property var days: ((box.weather && box.weather.daily) || []).slice(0, 3)
     FontMetrics { id: fm; font.family: Theme.sans; font.pixelSize: Theme.text[0] }
-    readonly property real dayWidth: Math.max(0, ...days.map(d => fm.advanceWidth(d.day)))
-    readonly property real tempsWidth: Math.max(0, ...days.map(d => fm.advanceWidth(Fmt.hiLo(d.high, d.low))))
+    // advanceWidth() is a method, which a binding can't watch: each width names
+    // its metrics' font so it is measured again once the font is set. Without
+    // that, a weather present from the start is measured in the default font.
+    readonly property real dayWidth: { fm.font; return Math.max(0, ...days.map(d => fm.advanceWidth(d.day))); }
+    readonly property real tempsWidth: { fm.font; return Math.max(0, ...days.map(d => fm.advanceWidth(Fmt.hiLo(d.high, d.low)))); }
     readonly property real gap: Math.max(Theme.px(6), (width - current.width - dayWidth - Theme.px(18) - tempsWidth) / 3)
 
     // Today's temperature is H2, and smaller only on a day whose reading ("100°",
@@ -30,6 +33,7 @@ Item {
     readonly property real iconPerEm: 30 / 28
     FontMetrics { id: tm; font.family: Theme.serif; font.weight: Font.Bold; font.pixelSize: Theme.h2[0] }
     readonly property real nowSize: {
+        tm.font;
         const room = width - 3 * Theme.px(6) - dayWidth - Theme.px(18) - tempsWidth - Theme.px(4);
         return Math.min(Theme.h2[0], room / (iconPerEm + tm.advanceWidth(nowLabel) / Theme.h2[0]));
     }
@@ -86,7 +90,7 @@ Item {
                 y: (Theme.text[1] - size) / 2
                 name: Fmt.weatherIcon(modelData.condition, false)
             }
-            Txt { x: box.tempsX; boxTop: 0; text: Fmt.hiLo(modelData.high, modelData.low) }
+            Txt { objectName: "temps"; x: box.tempsX; boxTop: 0; text: Fmt.hiLo(modelData.high, modelData.low) }
         }
     }
 }

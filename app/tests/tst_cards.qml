@@ -282,6 +282,24 @@ Item {
             }
         }
 
+        function test_forecast_stays_in_its_column() {
+            // with the data from the start, as the app has it: the widths are measured
+            // while the weather is built, before its font metrics have their font
+            const dash = createTemporaryObject(dashC, root, { d: ({ cards: [], weather: {
+                condition: "rainy", temperature: 52, high: 54, low: 41, daily: [
+                    { day: "Fri", condition: "rainy", high: 50, low: 39 },
+                    { day: "Sat", condition: "cloudy", high: 47, low: 36 },
+                    { day: "Sun", condition: "partlycloudy", high: 49, low: 38 }] } }) })
+            const wx = find(dash, "weather")
+            const temps = []
+            for (const row of wx.children) for (const c of row.children) if (c.objectName === "temps") temps.push(c)
+            compare(temps.length, 3)
+            for (const t of temps) {
+                verify(t.x + t.implicitWidth <= wx.width + 0.5, t.text + " ends at " + (t.x + t.implicitWidth) + " of " + wx.width)
+                verify(t.implicitWidth <= wx.tempsWidth + 0.5, t.text + " is wider than measured: " + t.implicitWidth + " > " + wx.tempsWidth)
+            }
+        }
+
         function test_lists_stay_put_whatever_the_summary() {
             const dash = createTemporaryObject(dashC, root)
             const todo = find(dash, "todo"), events = find(dash, "events")
