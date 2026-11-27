@@ -82,26 +82,28 @@ class _FixtureBridge:
 
 async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_bridge: bool = False) -> None:
     stop = asyncio.Event()
-    loop = asyncio.get_running_loop()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(sig, stop.set)
-    runner = web.AppRunner(make_app(bridge, opts), access_log=None)
-    run = asyncio.create_task(bridge.run()) if run_bridge else None
+    run = None
+    stopper = asyncio.create_task(stop.wait())
+    runner = None
     try:
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(sig, stop.set)
+        runner = web.AppRunner(make_app(bridge, opts), access_log=None)
+        run = asyncio.create_task(bridge.run()) if run_bridge else None
         await runner.setup()
         await web.TCPSite(runner, "0.0.0.0", port).start()
         print(f"inkdash: serving on 0.0.0.0:{port}", flush=True)
-        waiters = {asyncio.create_task(stop.wait())}
-        if run:
-            waiters.add(run)
-        done, _ = await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
+        done, _ = await asyncio.wait({stopper, *([run] if run else [])}, return_when=asyncio.FIRST_COMPLETED)
         if run in done:
             run.result()  # the bridge stopped on its own: raises why
     finally:
+        stopper.cancel()
         if run:
             run.cancel()
             await asyncio.gather(run, return_exceptions=True)
-        await runner.cleanup()
+        if runner:
+            await runner.cleanup()
         if todoist:
             await todoist.aclose()
 
