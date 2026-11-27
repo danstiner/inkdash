@@ -112,3 +112,44 @@ def test_rest_of_day_starts_at_current_hour():
         {"hour": "15:00", "condition": "rainy", "temperature": 56, "precip": 60},
         {"hour": "23:00", "condition": "cloudy", "temperature": 44, "precip": 10},
     ]
+
+
+def test_night_only_day_takes_condition_from_night():
+    forecast = [night("2026-11-26T18:00:00-08:00", "cloudy", 42)]
+    assert pair_twice_daily(forecast, TZ) == {
+        date(2026, 11, 26): {"high": None, "low": 42, "condition": "cloudy"},
+    }
+
+
+def test_empty_forecast():
+    assert pair_twice_daily([], TZ) == {}
+    piece = weather_piece(st("rainy", temperature=52.4), [], [], TZ, NOW, {})
+    assert piece == {
+        "condition": "rainy", "temperature": 52, "high": 52, "low": None,
+        "daily": [
+            {"day": "Fri", "condition": None, "high": None, "low": None},
+            {"day": "Sat", "condition": None, "high": None, "low": None},
+            {"day": "Sun", "condition": None, "high": None, "low": None},
+        ],
+    }
+
+
+def test_period_with_none_temperature():
+    forecast = [
+        day("2026-11-26T06:00:00-08:00", "rainy", None),
+        night("2026-11-27T00:00:00-08:00", "cloudy", None),
+    ]
+    assert pair_twice_daily(forecast, TZ) == {
+        date(2026, 11, 26): {"high": None, "low": None, "condition": "rainy"},
+    }
+
+
+def test_fewer_than_three_future_dates_fills_none():
+    # Forecast ends after Friday's night; Saturday and Sunday have no periods.
+    partial = TWICE_DAILY[:6]
+    piece = weather_piece(st("rainy", temperature=52.4), partial, HOURLY, TZ, NOW, {})
+    assert piece["daily"] == [
+        {"day": "Fri", "condition": "rainy", "high": 50, "low": 39},
+        {"day": "Sat", "condition": None, "high": None, "low": None},
+        {"day": "Sun", "condition": None, "high": None, "low": None},
+    ]
