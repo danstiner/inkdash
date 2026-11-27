@@ -91,13 +91,15 @@ Item {
             x: current.width + 14
             y: head.weatherTop + index * (Theme.text[1] + 2)
             height: Theme.text[1]
+            // The day column fits the widest name ("Wed" is 31 px), then a 6 px gap.
+            readonly property real iconX: 32 + 6
             Txt { boxTop: 0; text: modelData.day; color: Theme.grey }
             Icon {
-                x: 28.8 + 2
+                x: parent.iconX
                 y: (Theme.text[1] - size) / 2
                 name: Fmt.weatherIcon(modelData.condition, false)
             }
-            Txt { x: 28.8 + 2 + 18 + 2 + 4; boxTop: 0; text: Fmt.hiLo(modelData.high, modelData.low) }
+            Txt { x: parent.iconX + 18 + 2 + 4; boxTop: 0; text: Fmt.hiLo(modelData.high, modelData.low) }
         }
     }
 }
