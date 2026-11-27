@@ -50,8 +50,11 @@ Spacing:
   - Heat: − / setpoint (H2) / +; line "Heating · RH 38%" (action, indoor humidity; the humidity is left out when unknown). The current temperature isn't shown. Section labels are titles only.
   - Lights: three bulb circles, name under each; solid = on.
   - EV (the car; labelled EV): charge % (H2) + 4 px bar; line "To 80% · 11:40 pm". The tick at the charge limit, and the "To 80%", show only while charging: the AC limit on AC, the DC limit on DC fast charging.
-- **Home (exceptions only):** active items bold black with icon (e.g. "Garage open since 3:10", printer ETA, power draw).
-  - When everything is normal the card shows only its label: no "all clear" line. A closed garage shows nothing.
+- **Home (exceptions only):** rows in three tiers, each with an icon.
+  - Warnings, bold black, first: Home Assistant notifications (newest first, shown until cleared in Home Assistant), then garage open or unknown and plants that need water (e.g. "Garage open since 3:10"). The app's own "Offline since …" and "Couldn't reach …" rows lead.
+  - Things in progress, regular weight, after the warnings: the print's finish time, power above the threshold.
+  - Nothing else shows: a printer printing without a finish time, a closed garage and power below the threshold add no row.
+  - When everything is normal the card shows only its label: no "all clear" line.
   - The label sits at the top like the other cards'. Rows hang from just under it, so a full card's third row lines up with the other cards' grey lines.
   - At most three rows; past that, the third becomes "+N more".
 

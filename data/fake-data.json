@@ -116,14 +116,19 @@
       "label": "Home",
       "rows": [
         {
+          "icon": "alert",
+          "text": "Front door lock battery low",
+          "strong": true
+        },
+        {
           "icon": "printer",
           "text": "Print done 3:50",
-          "strong": true
+          "strong": false
         },
         {
           "icon": "bolt",
           "text": "Using 1.8 kW",
-          "strong": true
+          "strong": false
         }
       ]
     }
