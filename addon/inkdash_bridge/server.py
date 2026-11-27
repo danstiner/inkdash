@@ -1,7 +1,10 @@
 """Serves the contract as /dashboard.json behind a bearer token."""
 
+import asyncio
+import contextlib
 import hmac
 import json
+import logging
 import time
 from collections import deque
 from collections.abc import Callable
@@ -14,6 +17,8 @@ MAX_FAILURES = 5
 WINDOW_S = 60.0
 LOCKOUT_S = 60.0
 
+log = logging.getLogger(__name__)
+
 
 def _json(status: int, body: dict) -> web.Response:
     return web.Response(status=status, text=json.dumps(body, ensure_ascii=False),
@@ -21,7 +26,28 @@ def _json(status: int, body: dict) -> web.Response:
                         headers={"Cache-Control": "no-store"})
 
 
-def make_app(bridge, opts: Options, *, clock: Callable[[], float] = time.monotonic) -> web.Application:
+class _Outbox:
+    """Messages waiting for one client; a newer dashboard replaces a waiting one."""
+
+    def __init__(self) -> None:
+        self._items: list[dict] = []
+        self._ready = asyncio.Event()
+
+    def put(self, msg: dict) -> None:
+        if msg.get("type") == "dashboard":
+            self._items = [m for m in self._items if m.get("type") != "dashboard"]
+        self._items.append(msg)
+        self._ready.set()
+
+    async def get(self) -> dict:
+        while not self._items:
+            self._ready.clear()
+            await self._ready.wait()
+        return self._items.pop(0)
+
+
+def make_app(bridge, opts: Options, *, actions=None, heartbeat_s: float = 60,
+             clock: Callable[[], float] = time.monotonic) -> web.Application:
     expected = opts.dashboard_token.encode()
     failures: dict[str | None, deque[float]] = {}
     locked_until: dict[str | None, float] = {}
@@ -51,6 +77,68 @@ def make_app(bridge, opts: Options, *, clock: Callable[[], float] = time.monoton
             return _json(503, {"error": "starting"})
         return _json(200, contract)
 
+    sockets: set[web.WebSocketResponse] = set()
+
+    async def run_action(msg: dict, outbox: _Outbox) -> None:
+        try:
+            result = await actions.handle(msg)
+        except Exception:
+            log.exception("action failed")
+            result = {"type": "result", "id": msg.get("id"), "ok": False,
+                      "error": "internal error"}
+        outbox.put(result)
+
+    async def heartbeat(outbox: _Outbox) -> None:
+        while True:
+            await asyncio.sleep(heartbeat_s)
+            outbox.put({"type": "heartbeat"})
+
+    async def sender(ws: web.WebSocketResponse, outbox: _Outbox) -> None:
+        while True:
+            await ws.send_json(await outbox.get(), dumps=lambda o: json.dumps(o, ensure_ascii=False))
+
+    async def live(request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        sockets.add(ws)
+        outbox = _Outbox()
+        unsubscribe = bridge.subscribe(lambda contract: outbox.put({"type": "dashboard", "data": contract}))
+        tasks = [asyncio.create_task(sender(ws, outbox)), asyncio.create_task(heartbeat(outbox))]
+        try:
+            if bridge.contract is not None:
+                outbox.put({"type": "dashboard", "data": bridge.contract})
+            async for frame in ws:
+                if frame.type != web.WSMsgType.TEXT:
+                    log.info("live: ignoring %s frame", frame.type.name.lower())
+                    continue
+                try:
+                    msg = json.loads(frame.data)
+                except ValueError:
+                    log.info("live: ignoring invalid JSON")
+                    continue
+                if not isinstance(msg, dict) or msg.get("type") != "action":
+                    log.info("live: ignoring unsupported message")
+                    continue
+                if actions is None:
+                    outbox.put({"type": "result", "id": msg.get("id"), "ok": False,
+                                "error": "actions not enabled"})
+                else:
+                    tasks.append(asyncio.create_task(run_action(msg, outbox)))
+        finally:
+            unsubscribe()
+            sockets.discard(ws)
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        return ws
+
+    async def close_sockets(_app: web.Application) -> None:
+        for ws in list(sockets):
+            with contextlib.suppress(Exception):
+                await ws.close()
+
     app = web.Application(middlewares=[auth])
     app.router.add_get("/dashboard.json", dashboard)
+    app.router.add_get("/live", live)
+    app.on_shutdown.append(close_sockets)
     return app
