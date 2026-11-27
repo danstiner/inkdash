@@ -24,7 +24,7 @@ def test_facts_shape():
         "events": [{"time": "4:00 pm", "title": "Thanksgiving dinner"}],
         "forecast": rest_of_day(inputs.hourly, inputs.tz, now),
         "openTodos": 2,
-        "house": {"warnings": [], "inProgress": ["Printing until 3:50", "Using 1.8 kW"]},
+        "house": {"warnings": [], "inProgress": ["Using 1.8 kW", "Printing until 3:50"]},
     }
     assert f["_next"] == {"hour": "4", "title": "Thanksgiving dinner"}
 

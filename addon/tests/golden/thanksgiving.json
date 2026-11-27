@@ -113,14 +113,14 @@
       "label": "Home",
       "rows": [
         {
-          "icon": "printer",
-          "text": "Printing",
-          "detail": "3:50",
+          "icon": "bolt",
+          "text": "Using 1.8 kW",
           "strong": false
         },
         {
-          "icon": "bolt",
-          "text": "Using 1.8 kW",
+          "icon": "printer",
+          "text": "Printing",
+          "detail": "3:50",
           "strong": false
         }
       ]
