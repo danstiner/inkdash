@@ -9,6 +9,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from .actions import Actions
 from .bridge import Bridge
 from .build import Memo, build_contract, load_fixture
 from .hints import entity_hints
@@ -53,17 +54,18 @@ def _dump(contract: dict) -> str:
     return json.dumps(contract, indent=2, ensure_ascii=False)
 
 
-async def _live_bridge(opts, ha_url: str, token: str) -> tuple[Bridge, Todoist | None]:
+async def _live_bridge(opts, ha_url: str, token: str) -> tuple[Bridge, Todoist | None, HAClient]:
     states = await fetch_states(ws_url(ha_url), token)
     for line in entity_hints(opts, states):
         log.warning("%s", line)
     ids = calendar_ids({s["entity_id"]: EntityState.from_ha(s) for s in states}, opts.calendars_exclude)
     todoist = Todoist(opts.todoist_token, opts.todoist_filter) if opts.todoist_token else None
-    return Bridge(opts, HAClient(ha_url, token), todoist, calendar_ids=ids), todoist
+    ha = HAClient(ha_url, token)
+    return Bridge(opts, ha, todoist, calendar_ids=ids), todoist, ha
 
 
 async def _once_live(opts, ha_url: str, token: str) -> dict:
-    bridge, todoist = await _live_bridge(opts, ha_url, token)
+    bridge, todoist, _ = await _live_bridge(opts, ha_url, token)
     first: asyncio.Future = asyncio.get_running_loop().create_future()
     bridge.subscribe(lambda c: first.done() or first.set_result(c))
     run = asyncio.create_task(bridge.run())
@@ -90,7 +92,8 @@ class _FixtureBridge:
         return lambda: None
 
 
-async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_bridge: bool = False) -> None:
+async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_bridge: bool = False,
+                 actions: Actions | None = None) -> None:
     stop = asyncio.Event()
     run = None
     stopper = asyncio.create_task(stop.wait())
@@ -99,7 +102,7 @@ async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_br
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(sig, stop.set)
-        runner = web.AppRunner(make_app(bridge, opts), access_log=None)
+        runner = web.AppRunner(make_app(bridge, opts, actions=actions), access_log=None)
         run = asyncio.create_task(bridge.run()) if run_bridge else None
         await runner.setup()
         await web.TCPSite(runner, "0.0.0.0", port).start()
@@ -119,8 +122,9 @@ async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_br
 
 
 async def _serve_live(opts, ha_url: str, token: str, port: int, data_dir: Path | None = None) -> None:
-    bridge, todoist = await _live_bridge(opts, ha_url, token)
-    await _serve(opts, port, bridge, todoist, run_bridge=True)
+    bridge, todoist, ha = await _live_bridge(opts, ha_url, token)
+    await _serve(opts, port, bridge, todoist, run_bridge=True,
+                 actions=Actions(opts, ha, bridge, todoist))
 
 
 def main(argv: list[str] | None = None) -> int:
