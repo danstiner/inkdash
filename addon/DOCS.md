@@ -73,8 +73,8 @@ private `/data` folder; it is not served anywhere.
 The add-on also serves the display's artwork: 100 CC0 and public-domain
 works (prints, drawings, naturalist studies) listed in
 `inkdash_bridge/art/catalog.json`. Each is downloaded once from its museum the
-first time it's needed, rendered greyscale, and kept in `/data/art` (about 1.3 MB
-per work, about 130 MB in all); the source scan is not kept. After the add-on starts, it works through
+first time it's needed, rendered greyscale, and kept in `/data/art` (about 1 MB
+per work, about 105 MB in all); the source scan is not kept. After the add-on starts, it works through
 the list one download at a time and waits five minutes when a site asks it to slow
 down. The add-on needs internet access for this; a work that can't be downloaded
 is skipped and tried again on the next start.
