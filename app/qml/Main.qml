@@ -1,0 +1,215 @@
+import QtQuick
+import "Fmt.js" as Fmt
+
+Window {
+    id: win
+    required property DataSource dataSource
+    required property DataSource artSource
+    property bool kiosk: false          // true on the tablet (epaper platform)
+    property bool freezeClock: false
+    property int canvasRotation: 90     // used when the screen is portrait
+    property real simulateInches: 0     // >0: draw the canvas at this physical diagonal
+    property real dpiOverride: 0        // --dpi, for panels that report a wrong density
+    property string qtVersion: ""
+    property string initialOverlay: ""  // --show, for screenshots and demos
+    property string initialArtwork: ""  // --artwork, instead of the artwork of the day
+
+    width: kiosk ? Screen.width : Theme.canvasWidth
+    height: kiosk ? Screen.height : Theme.canvasHeight
+    visible: true
+    color: Theme.paper
+    title: "inkdash"
+
+    readonly property var d: dataSource.data
+
+    // ---- fit the 800 x 480 canvas to the screen
+    readonly property bool portraitScreen: height > width
+    readonly property real landscapeWidth: portraitScreen ? height : width
+    readonly property real landscapeHeight: portraitScreen ? width : height
+    Binding { target: Theme; property: "pixelScale"; value: canvas.scale }
+
+    // Physical-size preview: scale the canvas so its diagonal is
+    // simulateInches on this screen (the reMarkable 2 reports ~226 dpi).
+    readonly property real dpi: dpiOverride > 0 ? dpiOverride : Screen.pixelDensity * 25.4
+    readonly property real simulatedScale: {
+        const aspect = Theme.canvasWidth / Theme.canvasHeight;
+        const widthInches = simulateInches * aspect / Math.sqrt(1 + aspect * aspect);
+        return widthInches * dpi / Theme.canvasWidth;
+    }
+
+    // ---- clock: repaint once a minute, the cheapest e-ink update there is
+    property date now: new Date()
+    Timer {
+        interval: 1000
+        repeat: true
+        running: !win.freezeClock
+        onTriggered: {
+            const t = new Date();
+            if (t.getMinutes() !== win.now.getMinutes() || t.getHours() !== win.now.getHours())
+                win.now = t;
+        }
+    }
+    function snapshotTime() { return new Date(d.snapshot.date + "T" + d.snapshot.time); }
+
+    // ---- artwork: one per day, browsable in the gallery
+    readonly property var artItems: artSource.ready ? artSource.data.items : []
+    property int artIndex: 0
+
+    function resetState() {
+        if (dataSource.ready && freezeClock && d.snapshot)
+            now = snapshotTime();
+        if (artItems.length) {
+            const pinned = artItems.findIndex(a => a.id === initialArtwork);
+            artIndex = pinned >= 0 ? pinned : Fmt.dayOfYear(now) % artItems.length;
+        }
+    }
+    Connections { target: win.dataSource; function onDataChanged() { win.resetState(); } }
+    Connections { target: win.artSource; function onDataChanged() { win.resetState(); } }
+    Component.onCompleted: {
+        resetState();
+        overlay.state = initialOverlay;
+    }
+
+    function handleMenu(name) {
+        overlay.state = "";
+        if (name === "refresh") {
+            dataSource.reload();
+            artSource.reload();
+            cleanScreen();
+        } else if (name === "clean") {
+            cleanScreen();
+        } else if (name === "touch") {
+            overlay.state = "touch";
+        } else if (name === "rotate") {
+            canvasRotation = (canvasRotation + 180) % 360;
+        } else if (name === "exit") {
+            Qt.quit();
+        }
+    }
+
+    // Black, then white, then the UI again: clears e-ink ghosting.
+    function cleanScreen() {
+        flash.color = Theme.ink;
+        flash.visible = true;
+        flashTimer.phase = 0;
+        flashTimer.restart();
+    }
+
+    // The stage is the screen seen in landscape. On the reMarkable the panel
+    // is 1404 x 1872 portrait, so the stage is turned on its side; Qt Quick
+    // maps touch through the same transform.
+    Item {
+        id: stage
+        width: win.landscapeWidth
+        height: win.landscapeHeight
+        anchors.centerIn: parent
+        rotation: win.portraitScreen ? win.canvasRotation : 0
+
+        Item {
+            id: canvas
+            width: Theme.canvasWidth
+            height: Theme.canvasHeight
+            anchors.centerIn: parent
+            scale: win.simulateInches > 0 ? win.simulatedScale
+                                          : Math.min(stage.width / width, stage.height / height)
+
+            Loader {
+                anchors.fill: parent
+                active: win.dataSource.ready
+                sourceComponent: Dashboard {
+                    d: win.d
+                    now: win.now
+                    art: win.artItems[win.artIndex]
+                    artBase: win.artSource.baseUrl
+                    onMenuRequested: overlay.state = "menu"
+                    onArtTapped: overlay.state = "gallery"
+                }
+            }
+            Txt {
+                visible: !win.dataSource.ready
+                anchors.centerIn: parent
+                text: win.dataSource.error || "Loading…"
+                font.family: Theme.serif
+                font.pixelSize: Theme.para[0]
+            }
+
+            Item {
+                id: overlay
+                anchors.fill: parent
+                state: ""
+                states: [State { name: "gallery" }, State { name: "menu" }, State { name: "touch" }]
+
+                Loader {
+                    anchors.fill: parent
+                    active: overlay.state === "gallery" && win.artItems.length > 0
+                    sourceComponent: Gallery {
+                        items: win.artItems
+                        base: win.artSource.baseUrl
+                        index: win.artIndex
+                        now: win.now
+                        onClosed: overlay.state = ""
+                        onBrowse: delta => win.artIndex = (win.artIndex + delta + win.artItems.length) % win.artItems.length
+                    }
+                }
+                Loader {
+                    anchors.fill: parent
+                    active: overlay.state === "menu"
+                    sourceComponent: SystemMenu {
+                        info: "Qt %1 · %2 · %3 x %4 · %5 dpi%6".arg(win.qtVersion).arg(Qt.platform.pluginName)
+                              .arg(Screen.width).arg(Screen.height).arg(Math.round(win.dpi))
+                              .arg(win.simulateInches > 0 ? " · " + win.simulateInches + "″ preview" : "")
+                        onAction: name => win.handleMenu(name)
+                        onClosed: overlay.state = ""
+                    }
+                }
+                Loader {
+                    anchors.fill: parent
+                    active: overlay.state === "touch"
+                    sourceComponent: TouchTest { onDone: overlay.state = "" }
+                }
+            }
+
+            Rectangle {
+                id: flash
+                anchors.fill: parent
+                visible: false
+                MouseArea { anchors.fill: parent }
+            }
+        }
+
+        // Outline of the simulated screen, so its edges are visible.
+        Rectangle {
+            visible: win.simulateInches > 0
+            anchors.centerIn: parent
+            width: canvas.width * canvas.scale + 8
+            height: canvas.height * canvas.scale + 8
+            color: "transparent"
+            border.width: 2
+            border.color: Theme.ink
+        }
+        Txt {
+            visible: win.simulateInches > 0
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: (stage.height + canvas.height * canvas.scale) / 2 + 24
+            text: "%1″ screen at actual size".arg(win.simulateInches)
+            font.family: Theme.serif
+            font.weight: Font.Medium
+            font.pixelSize: 28
+            color: Theme.grey
+        }
+    }
+
+    Timer {
+        id: flashTimer
+        property int phase: 0
+        interval: 400
+        onTriggered: {
+            if (phase++ === 0) {
+                flash.color = Theme.paper;
+                restart();
+            } else {
+                flash.visible = false;
+            }
+        }
+    }
+}

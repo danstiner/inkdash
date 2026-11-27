@@ -1,0 +1,110 @@
+#include "datasource.h"
+
+#include <QCommandLineParser>
+#include <QDirIterator>
+#include <QFontDatabase>
+#include <QGuiApplication>
+#include <QQmlApplicationEngine>
+#include <QQuickWindow>
+#include <QTimer>
+
+int main(int argc, char *argv[])
+{
+    QGuiApplication app(argc, argv);
+    QCoreApplication::setApplicationName(QStringLiteral("inkdash"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.1"));
+
+    QCommandLineParser cli;
+    cli.setApplicationDescription(QStringLiteral("E-ink home dashboard (800x480 canvas, scaled to the screen)"));
+    cli.addHelpOption();
+    const QCommandLineOption dataOpt(QStringLiteral("data"),
+        QStringLiteral("Dashboard JSON: file path or http(s) URL. Default: built-in fake data."),
+        QStringLiteral("source"), QStringLiteral(":/data/fake-data.json"));
+    const QCommandLineOption artOpt(QStringLiteral("art"),
+        QStringLiteral("Artwork catalog JSON; images are read from the same folder. Default: built-in."),
+        QStringLiteral("catalog"), QStringLiteral(":/art/catalog.json"));
+    const QCommandLineOption refreshOpt(QStringLiteral("refresh"),
+        QStringLiteral("Reload the data every N seconds (0 = only on demand)."),
+        QStringLiteral("seconds"), QStringLiteral("0"));
+    const QCommandLineOption sizeOpt(QStringLiteral("size"),
+        QStringLiteral("Window size WxH for desktop runs (default 800x480). "
+                       "A portrait size shows the canvas rotated, as on the tablet."),
+        QStringLiteral("WxH"));
+    const QCommandLineOption rotateOpt(QStringLiteral("rotate"),
+        QStringLiteral("Canvas rotation in degrees on portrait screens: 90 or 270."),
+        QStringLiteral("degrees"), QStringLiteral("90"));
+    const QCommandLineOption simulateOpt(QStringLiteral("simulate-inches"),
+        QStringLiteral("Draw the 800x480 canvas at the physical size of a screen with this diagonal, "
+                       "e.g. 7.3 to preview the target panel on the reMarkable."),
+        QStringLiteral("inches"));
+    const QCommandLineOption dpiOpt(QStringLiteral("dpi"),
+        QStringLiteral("Screen density for --simulate-inches when the platform reports a wrong one."),
+        QStringLiteral("dpi"));
+    const QCommandLineOption artworkOpt(QStringLiteral("artwork"),
+        QStringLiteral("Show this artwork id instead of the artwork of the day."), QStringLiteral("id"));
+    const QCommandLineOption freezeOpt(QStringLiteral("freeze-clock"),
+        QStringLiteral("Show the snapshot time from the data instead of the real clock."));
+    const QCommandLineOption showOpt(QStringLiteral("show"),
+        QStringLiteral("Open an overlay at startup: gallery, menu or touch."),
+        QStringLiteral("overlay"));
+    const QCommandLineOption shotOpt(QStringLiteral("screenshot"),
+        QStringLiteral("Render once, save a PNG to <file> and exit."), QStringLiteral("file"));
+    cli.addOptions({dataOpt, artOpt, refreshOpt, sizeOpt, rotateOpt, simulateOpt, dpiOpt, artworkOpt, freezeOpt,
+                    showOpt, shotOpt});
+    cli.process(app);
+
+    // Bundle the fonts (DESIGN.md: Shippori Mincho B1, Zen Kaku Gothic Antique):
+    // an e-ink device's own font set is minimal.
+    QDirIterator fonts(QStringLiteral(":/fonts"), {QStringLiteral("*.ttf")});
+    while (fonts.hasNext()) {
+        const QString path = fonts.next();
+        if (QFontDatabase::addApplicationFont(path) < 0)
+            qWarning("inkdash: could not load font %s", qPrintable(path));
+    }
+    QGuiApplication::setFont(QFont(QStringLiteral("Zen Kaku Gothic Antique"), 16));
+
+    DataSource source;
+    source.setSource(cli.value(dataOpt));
+    source.setRefreshSeconds(cli.value(refreshOpt).toInt());
+    DataSource art;
+    art.setSource(cli.value(artOpt));
+
+    QVariantMap props{
+        {QStringLiteral("dataSource"), QVariant::fromValue(&source)},
+        {QStringLiteral("artSource"), QVariant::fromValue(&art)},
+        {QStringLiteral("canvasRotation"), cli.value(rotateOpt).toInt()},
+        {QStringLiteral("kiosk"), QGuiApplication::platformName() == QLatin1String("epaper")},
+        {QStringLiteral("freezeClock"), cli.isSet(freezeOpt)},
+        {QStringLiteral("qtVersion"), QString::fromLatin1(qVersion())},
+        {QStringLiteral("initialOverlay"), cli.value(showOpt)},
+        {QStringLiteral("initialArtwork"), cli.value(artworkOpt)},
+        {QStringLiteral("simulateInches"), cli.value(simulateOpt).toDouble()},
+        {QStringLiteral("dpiOverride"), cli.value(dpiOpt).toDouble()},
+    };
+    if (cli.isSet(sizeOpt)) {
+        const QStringList wh = cli.value(sizeOpt).split(QLatin1Char('x'));
+        if (wh.size() == 2) {
+            props.insert(QStringLiteral("width"), wh[0].toInt());
+            props.insert(QStringLiteral("height"), wh[1].toInt());
+        }
+    }
+
+    QQmlApplicationEngine engine;
+    engine.setInitialProperties(props);
+    QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
+                     [] { QCoreApplication::exit(-1); }, Qt::QueuedConnection);
+    engine.loadFromModule("inkdash", "Main");
+
+    if (cli.isSet(shotOpt)) {
+        const QString path = cli.value(shotOpt);
+        QTimer::singleShot(1500, &app, [&engine, path] {
+            auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+            const QImage image = window ? window->grabWindow() : QImage();
+            const bool ok = !image.isNull() && image.save(path);
+            qInfo("inkdash: screenshot %s %s", qPrintable(path), ok ? "saved" : "FAILED");
+            QCoreApplication::exit(ok ? 0 : 1);
+        });
+    }
+
+    return app.exec();
+}

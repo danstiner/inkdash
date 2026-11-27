@@ -1,0 +1,31 @@
+.pragma library
+// Formatting helpers. Data times are local 24h "HH:MM"; the screen shows
+// 12-hour times without am/pm where the context is obvious ("2:47", "4:00").
+
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July",
+                "August", "September", "October", "November", "December"];
+// Home Assistant weather conditions with an icon in assets/icons.
+const CONDITIONS = ["sunny", "clear-night", "partlycloudy", "cloudy", "rainy", "pouring",
+                    "lightning", "lightning-rainy", "snowy", "snowy-rainy", "hail", "fog",
+                    "windy", "windy-variant", "exceptional"];
+
+function pad2(n) { return (n < 10 ? "0" : "") + n; }
+function mins(t) { if (!t) return 0; const p = String(t).split(":"); return Number(p[0]) * 60 + Number(p[1]); }
+function minsOf(date) { return date.getHours() * 60 + date.getMinutes(); }
+function hhmm(date) { return pad2(date.getHours()) + ":" + pad2(date.getMinutes()); }
+function clock(t) { const m = mins(t); return ((Math.floor(m / 60) % 12) || 12) + ":" + pad2(m % 60); }  // "16:05" -> "4:05"
+function clockAmPm(t) { return clock(t) + (mins(t) < 720 ? " am" : " pm"); }                          // "23:40" -> "11:40 pm"
+function dayName(date) { return DAYS[date.getDay()]; }
+function dayMonth(date, short) {                                         // "26 November", "26 Nov"
+    const m = MONTHS[date.getMonth()];
+    return date.getDate() + " " + (short ? m.slice(0, 3) : m);
+}
+function dayOfYear(date) { return Math.floor((date - new Date(date.getFullYear(), 0, 1)) / 86400000); }
+function deg(n) { return Math.round(Number(n)) + "°"; }
+function hiLo(high, low) { return deg(high) + "/ " + deg(low); }
+function capitalize(s) { s = String(s || ""); return s.charAt(0).toUpperCase() + s.slice(1); }
+function weatherIcon(condition, hero) {
+    const c = CONDITIONS.indexOf(condition) >= 0 ? condition : "cloudy";
+    return "weather-" + c + (hero ? "-hero" : "");
+}

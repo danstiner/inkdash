@@ -1,0 +1,44 @@
+pragma Singleton
+import QtQuick
+
+// Design tokens from DESIGN.md. Sizes are canvas pixels on the 7.3" 800x480
+// screen (1 px ~ 0.2 mm). Main.qml scales the canvas to other screens.
+QtObject {
+    property real pixelScale: 1        // screen pixels per canvas pixel (set by Main.qml)
+
+    readonly property int canvasWidth: 800
+    readonly property int canvasHeight: 480
+    readonly property int pad: 28      // all round
+    readonly property int gutter: 24   // between every column
+
+    // The only values on screen (artwork aside).
+    readonly property color ink: "#000000"
+    readonly property color grey: "#555555"     // secondary text
+    readonly property color track: "#cccccc"    // bar track
+    readonly property color ground: "#ececec"   // behind the artwork
+    readonly property color paper: "#ffffff"
+    readonly property real stroke: 1.5          // thinnest line e-ink holds together
+
+    // Serif for what you read (masthead, summary, art title); sans for what
+    // you scan or tap.
+    readonly property string serif: "Shippori Mincho B1"
+    readonly property string serifTime: "Shippori Mincho B1 ExtraBold"   // its own family: tools/prepare_fonts.py
+    readonly property string sans: "Zen Kaku Gothic Antique"
+
+    // Type roles: [size px, CSS line height px].
+    readonly property var h1: [80, 62.4]       // time, serif 800
+    readonly property var h2: [28, 30.8]       // day, temperatures, set point, charge
+    readonly property var para: [18, 25.2]     // summary
+    readonly property var caption: [18, 23.4]  // artwork title
+    readonly property var label: [14, 18.2]    // section labels, sans 500 caps
+    readonly property var text: [16, 20.8]     // everything else
+
+    // Where CSS puts the baseline inside a line box of height `lineBox`: the
+    // font's ascent plus half the leading. Both families share the same
+    // vertical metrics (hhea ascender 1160, descender 288, per 1000 em).
+    function baselineIn(size, lineBox) {
+        const ascent = Math.round(1.160 * size);
+        const descent = Math.round(0.288 * size);
+        return (lineBox - ascent - descent) / 2 + ascent;
+    }
+}

@@ -1,0 +1,36 @@
+import QtQuick
+
+// A 36 px circle in a 44 x 44 hit area (~8.8 mm at 7.3"): outlined, or solid
+// black when `on`. It inverts while pressed, which is the fastest feedback
+// an e-ink panel can give.
+Item {
+    id: btn
+    property string iconName
+    property int iconSize: 18
+    property bool on: false
+    signal clicked()
+
+    width: 44
+    height: 44
+    readonly property bool solid: on !== area.pressed
+
+    Rectangle {
+        anchors.centerIn: parent
+        width: 36
+        height: 36
+        radius: 18
+        color: btn.solid ? Theme.ink : Theme.paper
+        border.width: Theme.stroke
+        border.color: Theme.ink
+    }
+    Icon {
+        anchors.centerIn: parent
+        size: btn.iconSize
+        name: btn.iconName + (btn.solid ? "-white" : "")
+    }
+    MouseArea {
+        id: area
+        anchors.fill: parent
+        onClicked: btn.clicked()
+    }
+}

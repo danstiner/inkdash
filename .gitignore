@@ -1,0 +1,15 @@
+# Downloads and tools
+.cache/
+.venv/
+# Build outputs
+build-*/
+out/
+.DS_Store
+addon/.venv/
+# Secrets and local data for add-on development
+addon/dev/options.json
+addon/dev/data/
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/

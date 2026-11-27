@@ -1,0 +1,66 @@
+{
+  "_comment": "Artworks available to the dashboard. tools/prepare_art.py turns each entry into <id>-panel.png (the dashboard's square art box) and <id>-full.png (gallery view). crop is [left, top, right, bottom] as fractions of the source image; focus is the [x, y] point (fractions of the cropped image) the square panel is centred on. shortArtist is used in the dashboard caption. nativeTitle, if set, is set vertically over the top-right corner of the panel.",
+  "items": [
+    {
+      "id": "great-wave",
+      "title": "Under the Wave off Kanagawa",
+      "nativeTitle": "神奈川沖浪裏",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/45434",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP130155.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "focus": [0.43, 0.5]
+    },
+    {
+      "id": "three-trees",
+      "title": "The Three Trees",
+      "artist": "Rembrandt van Rijn",
+      "shortArtist": "Rembrandt",
+      "date": "1643",
+      "medium": "Etching, drypoint and engraving",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/354633",
+      "image": "https://images.metmuseum.org/CRDImages/dp/original/DP814596.jpg",
+      "crop": [
+        0.03,
+        0.03,
+        0.97,
+        0.955
+      ],
+      "focus": [
+        0.6,
+        0.5
+      ]
+    },
+    {
+      "id": "rhinoceros",
+      "title": "The Rhinoceros",
+      "artist": "Albrecht Dürer",
+      "shortArtist": "Dürer",
+      "date": "1515",
+      "medium": "Woodcut",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/356497",
+      "image": "https://images.metmuseum.org/CRDImages/dp/original/DT241450.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "focus": [
+        0.62,
+        0.5
+      ]
+    }
+  ]
+}

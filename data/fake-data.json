@@ -1,0 +1,61 @@
+{
+  "_comment": "Fake dashboard snapshot matching the design reference (DESIGN.md, dashboard.html). Shapes loosely mirror Home Assistant entities so a bridge can fill them in later. Times are local 24h HH:MM; the app formats them. snapshot is the moment the data describes, used by --freeze-clock for screenshots. summary is written by an LLM: at most ~100 characters, only what is unusual today.",
+  "snapshot": {
+    "date": "2026-11-26",
+    "time": "14:47"
+  },
+  "summary": "A slow, wet Thanksgiving. Showers ease by mid-afternoon; dinner at four.",
+  "weather": {
+    "condition": "rainy",
+    "temperature": 52,
+    "high": 54,
+    "low": 41,
+    "daily": [
+      { "day": "Fri", "condition": "rainy", "high": 50, "low": 39 },
+      { "day": "Sat", "condition": "cloudy", "high": 47, "low": 36 },
+      { "day": "Sun", "condition": "partlycloudy", "high": 49, "low": 38 }
+    ]
+  },
+  "calendar": {
+    "today": [
+      { "start": "10:00", "end": "14:00", "title": "Turkey in the oven" },
+      { "start": "13:30", "end": "14:30", "title": "Pick up Grandma" },
+      { "start": "16:00", "end": "19:00", "title": "Thanksgiving dinner" }
+    ]
+  },
+  "tasks": [
+    { "id": "todo.home/1", "title": "Brine the turkey", "done": true },
+    { "id": "todo.home/2", "title": "Chill the cider", "done": false },
+    { "id": "todo.home/3", "title": "Set the table for eight", "done": false }
+  ],
+  "climate": {
+    "entity": "climate.hallway",
+    "mode": "heat",
+    "action": "heating",
+    "current": 66,
+    "humidity": 38,
+    "heatTo": 68,
+    "coolTo": 76
+  },
+  "lights": [
+    { "entity": "light.living_room", "name": "Living", "on": true },
+    { "entity": "light.kitchen", "name": "Kitchen", "on": true },
+    { "entity": "light.porch", "name": "Porch", "on": false }
+  ],
+  "car": {
+    "battery": 72,
+    "limit": 80,
+    "plugged": true,
+    "charging": true,
+    "readyAt": "23:40"
+  },
+  "home": {
+    "printer": { "state": "printing", "finishesAt": "15:50" },
+    "power": { "value": 1.8, "unit": "kW", "notifyAbove": 1.5 },
+    "garage": "closed",
+    "locks": [
+      { "name": "Front door", "state": "locked" },
+      { "name": "Back door", "state": "locked" }
+    ]
+  }
+}

@@ -1,0 +1,201 @@
+# inkdash
+
+A calm home dashboard for a 7.3" e-ink touch screen (800 × 480, landscape).
+At the top are the time, date and weather, today's events and to-dos, and the
+artwork of the day; a one- or two-line summary of the day sits underneath.
+Along the bottom, four touch cards: the thermostat set point, lights, the car's
+charge and the house (exceptions only).
+
+The design lives in [`DESIGN.md`](DESIGN.md), with a static reference render in
+[`dashboard.html`](dashboard.html) (open it in a browser). The Qt Quick app in
+`app/` implements it. Its layout follows the browser render of the reference
+to within a pixel.
+
+A reMarkable 2 serves as the prototyping device. It runs the same app, either
+filling its screen or showing the 7.3" screen at its real physical size. All
+data is fake for now (`data/fake-data.json`), shaped so a Home Assistant bridge
+can fill it in.
+
+## 1. Run it on a desktop
+
+```sh
+brew install qt                     # Qt 6.5+; the tablet runs Qt 6.10
+cmake -S app -B build-desktop -DCMAKE_PREFIX_PATH="$(brew --prefix)"
+cmake --build build-desktop
+./build-desktop/inkdash             # 800x480 window
+```
+
+Useful options (`--help` lists them all):
+
+| Option | Effect |
+|--------|--------|
+| `--size WxH` | window size; the 800 × 480 canvas scales to fit, and a portrait size turns it on its side, as on the tablet |
+| `--simulate-inches 7.3 [--dpi 226]` | draw the canvas at the physical size of a 7.3" screen |
+| `--data PATH\|URL --refresh SECONDS` | load and poll dashboard JSON from a file or http(s) URL |
+| `--art PATH/catalog.json`, `--artwork ID` | use your own artwork; pin one instead of the artwork of the day |
+| `--freeze-clock` | show the data's snapshot time (for screenshots) |
+| `--show gallery\|menu\|touch --screenshot out.png` | render a state to PNG and exit |
+
+## 2. Preview it on the reMarkable as a PDF
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install pillow
+.venv/bin/python tools/preview_pdf.py        # -> out/inkdash-preview.pdf
+```
+
+This renders the desktop build off-screen at the tablet's resolution, so every
+page is exactly what the app draws:
+
+1. the dashboard at the size of the 7.3" screen
+2. the gallery view at the same size
+3. the dashboard filling the reMarkable's screen
+
+Copy the PDF to the tablet with the reMarkable app and view it in landscape.
+
+## 3. Build for the reMarkable 2
+
+```sh
+scripts/build-rm2.sh                # -> build-rm2/inkdash (ARMv7)
+```
+
+This runs in Docker. On first use it downloads the official reMarkable SDK and
+builds a toolchain image from `docker/rm2-sdk.Dockerfile`, then it
+cross-compiles. The default SDK is 3.29.1.0, which ships Qt 6.10.3. Match it to
+your tablet's software version; other versions are listed at
+<https://developer.remarkable.com/links>.
+
+## 4. Deploy and run on the tablet
+
+Connect the tablet over USB. The root password is shown under
+**Settings › Help › Copyrights and licenses**.
+
+```sh
+scripts/deploy.sh --run --simulate-inches 7.3   # the 7.3" screen at real size
+scripts/deploy.sh --run                         # fill the tablet's screen
+```
+
+`device/inkdash.sh` stops the reMarkable UI (`xochitl`) and starts inkdash with
+the settings from reMarkable's
+[Qt ePaper guide](https://developer.remarkable.com/documentation/qt_epaper):
+`QT_QUICK_BACKEND=epaper`, `-platform epaper` and
+`QT_QPA_EVDEV_TOUCHSCREEN_PARAMETERS=rotate=180:invertx`. The UI comes back
+when inkdash exits, whether from Ctrl-C, the menu or a crash.
+
+### Touch
+
+Visible buttons are 36 px circles in 44 px hit areas (about 8.8 mm at 7.3").
+They invert while pressed, which is the quickest feedback e-ink can give.
+
+- **Heat:** – / + change the set point, and "Heating" / "Idle" follows. When
+  the system is cooling, the card becomes **Cool** and adjusts that set point.
+- **Lights:** tap a bulb to switch it. Solid means on.
+- **To-dos:** tap one to tick it. It leaves the list a moment later.
+- **Artwork:** tap it to open the gallery. In the gallery, tap the left or
+  right third to browse, or the middle to return.
+- **System menu:** long-press the time. It has Refresh data, Clean screen (a
+  black/white flash that clears ghosting), Touch test, Rotate 180° and Exit to
+  reMarkable.
+
+Changes stay local for now. See *Next steps*.
+
+## Data
+
+`data/fake-data.json` is the whole contract. Times are local `HH:MM`, and the
+app formats them.
+
+| Key | Shape | Shown as |
+|-----|-------|----------|
+| `summary` | string, ≤ ~100 characters | the serif line under the masthead (LLM-written: only what's unusual today) |
+| `weather` | `condition`, `temperature`, `high`, `low`, `daily[3] {day, condition, high, low}` | conditions use Home Assistant names (`rainy`, `partlycloudy`, …) |
+| `calendar.today` | `[{start, end, title}]` | timed rows; the next one to start is bold; finished events drop off first when space runs out |
+| `tasks` | `[{id, title, done}]` | open to-dos with checkboxes; done ones are hidden |
+| `climate` | `mode` (heat/cool/heat_cool/off), `action`, `current`, `heatTo`, `coolTo` | Heat card |
+| `lights` | `[{entity, name, on}]` | Lights card (first three) |
+| `car` | `battery`, `limit`, `plugged`, `charging`, `readyAt` | Car card: "To 80% · 11:40 pm" |
+| `home` | `printer {state, finishesAt}`, `power {value, unit, notifyAbove}`, `garage`, `locks[]` | Home card: only what needs attention, otherwise "Everything locked" |
+
+Anything that can serve this JSON can drive the dashboard via
+`--data http://… --refresh 60`, for example a Home Assistant automation or a
+small bridge service.
+
+## Assets
+
+The tools below regenerate everything under `assets/`. Their outputs are
+checked in, so you only need them to make changes.
+
+```sh
+.venv/bin/pip install pillow fonttools
+.venv/bin/python tools/prepare_art.py     # artwork renditions
+.venv/bin/python tools/prepare_fonts.py   # font subsets
+python3 tools/make_icons.py               # icon set
+```
+
+- **Artwork:** `assets/art/catalog.json` lists the works. `prepare_art.py`
+  downloads each one, converts it to greyscale and stretches the tones so aged
+  paper reads as white. It then writes a square `-panel.png`, cut around the
+  entry's `focus` point, and a `-full.png` for the gallery. A `nativeTitle`
+  (such as 神奈川沖浪裏) is set vertically over the panel. Add `--levels 16
+  --dither` to pre-dither to the panel's 16 greys. To use your own artwork, put
+  a catalog and its PNGs in one folder and pass `--art /that/folder/catalog.json`.
+- **Fonts:** Shippori Mincho B1 (500, 700, 800) and Zen Kaku Gothic Antique
+  (400, 500, 700). These are Japanese families of 2–15 MB per file.
+  `prepare_fonts.py` keeps only Latin text plus the CJK characters used in the
+  catalog, which brings each file down to 30–140 KB. It also makes two fixes:
+  - it gives ExtraBold its own family name, because macOS otherwise confuses it
+    with Bold;
+  - it makes Shippori's ellipsis sit on the baseline.
+
+  Re-run it after adding a non-Latin title.
+- **Icons:** 24 px outline SVGs with 2-unit strokes, named after Home Assistant
+  weather conditions where relevant, plus `-white`/`-grey` variants for icons
+  drawn on black or next to grey text.
+
+## Layout of the repo
+
+```
+DESIGN.md, dashboard.html   the design spec and its reference render
+app/                        Qt Quick app (C++ entry point + QML views)
+data/                       fake dashboard snapshot
+assets/                     fonts, icons, artwork (+ catalog)
+tools/                      asset preparation, PDF preview
+docker/, scripts/, device/  cross-compile, deploy, on-device launcher
+```
+
+## Status
+
+Verified on the desktop:
+
+- At 800 × 480, the app matches the reference render of `dashboard.html`.
+- An edge-case data set renders correctly: long dates, overflowing lists, cool
+  mode and several Home alerts.
+
+Verified for the reMarkable 2:
+
+- The cross-compiled ARM binary runs under emulation against the tablet's own
+  Qt 6.10.3 libraries, and renders with the right fonts and no QML errors.
+
+Not yet verified on hardware:
+
+- e-ink refresh and ghosting
+- the touch orientation (use **Touch test**)
+- how the artwork's greys render on the panel
+
+## Next steps
+
+- Pick the 7.3" panel. Its controller and host board decide the Qt platform
+  plugin (`linuxfb`, `eglfs`) and the refresh strategy.
+- Real data: a Home Assistant add-on that serves just the dashboard's data on
+  its own port, behind its own token, including the LLM-written summary and
+  taps going back. See [`DATA-PLAN.md`](DATA-PLAN.md).
+- Kiosk mode: start at boot, and sleep overnight.
+- The art column can later host timers or media controls (DESIGN.md).
+
+## Credits
+
+- [Shippori Mincho B1](https://github.com/fontdasu/ShipporiMincho) and
+  [Zen Kaku Gothic Antique](https://github.com/googlefonts/zen-kakugothic),
+  SIL Open Font License (subsetted)
+- Icons drawn for the design, partly adapted from [Lucide](https://lucide.dev), ISC
+- Artwork from [The Met Open Access](https://www.metmuseum.org/about-the-met/policies-and-documents/open-access), CC0:
+  Hokusai, *Under the Wave off Kanagawa*; Rembrandt, *The Three Trees*;
+  Dürer, *The Rhinoceros*

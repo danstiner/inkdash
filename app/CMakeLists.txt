@@ -1,0 +1,71 @@
+cmake_minimum_required(VERSION 3.16)
+project(inkdash VERSION 0.1 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# reMarkable OS 3.29 ships Qt 6.10; keep to APIs available there.
+find_package(Qt6 6.5 REQUIRED COMPONENTS Quick Network)
+qt_standard_project_setup(REQUIRES 6.5)
+
+qt_add_executable(inkdash src/main.cpp)
+
+set(QML_FILES
+    qml/Main.qml
+    qml/Dashboard.qml
+    qml/Theme.qml
+    qml/Fmt.js
+    qml/Txt.qml
+    qml/SectionLabel.qml
+    qml/Icon.qml
+    qml/CircleButton.qml
+    qml/TextButton.qml
+    qml/Sheet.qml
+    qml/Masthead.qml
+    qml/TodayList.qml
+    qml/Artwork.qml
+    qml/HeatCard.qml
+    qml/LightsCard.qml
+    qml/CarCard.qml
+    qml/HomeCard.qml
+    qml/Gallery.qml
+    qml/SystemMenu.qml
+    qml/TouchTest.qml
+)
+# Serve qml/Foo.qml as qrc:/qt/qml/inkdash/Foo.qml so the module stays flat.
+foreach(f IN LISTS QML_FILES)
+    get_filename_component(alias "${f}" NAME)
+    set_source_files_properties("${f}" PROPERTIES QT_RESOURCE_ALIAS "${alias}")
+endforeach()
+set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+
+qt_add_qml_module(inkdash
+    URI inkdash
+    VERSION 1.0
+    # Keep the module's build dir from colliding with the 'inkdash' executable.
+    OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/qml/inkdash"
+    QML_FILES ${QML_FILES}
+    SOURCES src/datasource.h src/datasource.cpp
+)
+
+# Icons, fonts, artwork and the fake data snapshot, compiled in.
+set(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
+file(GLOB ICON_FILES CONFIGURE_DEPENDS "${REPO_ROOT}/assets/icons/*.svg")
+file(GLOB FONT_FILES CONFIGURE_DEPENDS "${REPO_ROOT}/assets/fonts/*.ttf")
+file(GLOB ART_FILES CONFIGURE_DEPENDS "${REPO_ROOT}/assets/art/*.png" "${REPO_ROOT}/assets/art/catalog.json")
+qt_add_resources(inkdash "assets"
+    PREFIX "/"
+    BASE "${REPO_ROOT}/assets"
+    FILES ${ICON_FILES} ${FONT_FILES} ${ART_FILES}
+)
+qt_add_resources(inkdash "data"
+    PREFIX "/"
+    BASE "${REPO_ROOT}"
+    FILES "${REPO_ROOT}/data/fake-data.json"
+)
+
+# The generated QML type registrations include datasource.h by bare name.
+target_include_directories(inkdash PRIVATE src)
+target_link_libraries(inkdash PRIVATE Qt6::Quick Qt6::Network)
+
+install(TARGETS inkdash RUNTIME DESTINATION bin)
