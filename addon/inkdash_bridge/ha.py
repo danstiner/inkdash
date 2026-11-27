@@ -141,6 +141,8 @@ class HAClient:
                     log.warning("Home Assistant connection failed: %s", e)
                 except (aiohttp.ClientError, OSError, asyncio.TimeoutError) as e:
                     log.warning("Home Assistant connection failed: %s", e)
+                except Exception:
+                    log.exception("Home Assistant connection failed unexpectedly")
                 else:
                     log.warning("Home Assistant connection closed")
                 await asyncio.sleep(delay)

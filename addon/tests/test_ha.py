@@ -284,3 +284,26 @@ async def test_rejected_subscribe_is_retried_not_connected(ha):
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_unexpected_error_in_connection_is_logged_and_retried(ha, caplog):
+    client = HAClient(ha.url, TOKEN, backoff=(0.01, 0.02))
+    real = client._connection
+    calls = []
+
+    async def flaky(session, ids, on_connected):
+        calls.append(1)
+        if len(calls) == 1:
+            raise ValueError("unexpected")
+        await real(session, ids, on_connected)
+
+    client._connection = flaky
+    task = asyncio.create_task(client.run([], lambda ids: None))
+    try:
+        async with asyncio.timeout(5):
+            await client.connected.wait()
+        assert len(calls) == 2
+        assert any(r.exc_info and r.exc_info[0] is ValueError for r in caplog.records)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)

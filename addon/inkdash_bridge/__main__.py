@@ -7,6 +7,7 @@ import signal
 import sys
 from pathlib import Path
 
+import aiohttp
 from aiohttp import web
 
 from .actions import Actions
@@ -56,8 +57,28 @@ def _dump(contract: dict) -> str:
     return json.dumps(contract, indent=2, ensure_ascii=False)
 
 
+STARTUP_BACKOFF = (1.0, 60.0)
+
+
+async def _fetch_states_retrying(ha_url: str, token: str) -> list[dict]:
+    """Home Assistant may still be starting: retry with the client's backoff, unless the token is bad."""
+    delay = STARTUP_BACKOFF[0]
+    while True:
+        try:
+            return await fetch_states(ws_url(ha_url), token)
+        except HAError as e:
+            if str(e) == "auth_invalid":
+                raise
+            failure: object = e
+        except (OSError, TimeoutError, aiohttp.ClientError) as e:
+            failure = e or type(e).__name__
+        log.warning("Home Assistant is not ready (%s); retrying in %gs", failure, delay)
+        await asyncio.sleep(delay)
+        delay = min(delay * 2, STARTUP_BACKOFF[1])
+
+
 async def _live_bridge(opts, ha_url: str, token: str, data_dir: Path | None = None) -> tuple[Bridge, Todoist | None, HAClient]:
-    states = await fetch_states(ws_url(ha_url), token)
+    states = await _fetch_states_retrying(ha_url, token)
     for line in entity_hints(opts, states):
         log.warning("%s", line)
     ids = calendar_ids({s["entity_id"]: EntityState.from_ha(s) for s in states}, opts.calendars_exclude)

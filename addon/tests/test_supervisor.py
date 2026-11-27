@@ -78,3 +78,31 @@ def test_configure_logging_shows_info_and_quiets_aiohttp():
     finally:
         root.handlers[:] = saved[0]
         root.setLevel(saved[1])
+
+
+async def test_live_bridge_retries_startup_fetch(monkeypatch, caplog):
+    import pytest
+    from inkdash_bridge.ha import HAError
+    from inkdash_bridge.options import parse_options
+
+    calls = []
+
+    async def flaky(url, token, **kw):
+        calls.append(1)
+        if len(calls) < 3:
+            raise OSError("not up yet")
+        return []
+
+    monkeypatch.setattr(m, "fetch_states", flaky)
+    monkeypatch.setattr(m, "STARTUP_BACKOFF", (0.01, 0.02))
+    with caplog.at_level(logging.WARNING):
+        await _live_bridge(parse_options(OPTIONS | {"weather": "weather.x"}), "http://h", "t")
+    assert len(calls) == 3
+    assert len([r for r in caplog.records if "not up yet" in r.getMessage()]) == 2
+
+    async def bad_token(url, token, **kw):
+        raise HAError("auth_invalid")
+
+    monkeypatch.setattr(m, "fetch_states", bad_token)
+    with pytest.raises(HAError):
+        await _live_bridge(parse_options(OPTIONS | {"weather": "weather.x"}), "http://h", "t")
