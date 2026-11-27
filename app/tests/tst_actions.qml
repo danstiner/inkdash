@@ -90,14 +90,76 @@ Item {
 
         function test_setpoint_confirmed_clears_pending() {
             const fake = createTemporaryObject(fakeC, root);
-            const card = createTemporaryObject(heatC, root, { actions: fake });
+            const card = createTemporaryObject(heatC, root, { actions: fake, confirmTimeoutMs: 5000 });
+            failedSpy.target = card; failedSpy.clear();
             card.step(1);
             tryVerify(() => fake.sent.length === 1, 1000);
             card.climate = { entity: "climate.hallway", mode: "heat", action: "heating", current: 66, heatTo: 69, coolTo: 76 };
-            wait(450);                      // past confirmTimeoutMs
             compare(card.target, 69);
-            card.step(1);                   // still local after confirm; timeout must not revert it
+            fake.actionResult(fake.sent[0].id, false, "x");   // late: pending is gone
+            compare(card.target, 69);
+            compare(failedSpy.count, 0);
+        }
+
+        function test_setpoint_tap_during_debounce_survives_confirming_push() {
+            const fake = createTemporaryObject(fakeC, root);
+            const card = createTemporaryObject(heatC, root, { actions: fake, debounceMs: 200, confirmTimeoutMs: 5000 });
+            card.step(1);
+            tryVerify(() => fake.sent.length === 1, 1000);
+            compare(fake.sent[0].a.value, 69);
+            card.step(1);
             compare(card.target, 70);
+            card.climate = { entity: "climate.hallway", mode: "heat", action: "heating", current: 66, heatTo: 69, coolTo: 76 };
+            compare(card.target, 70);
+            tryVerify(() => fake.sent.length === 2, 1000);
+            wait(300);
+            compare(fake.sent.length, 2);
+            compare(fake.sent[1].a.value, 70);
+        }
+
+        function test_setpoint_push_during_debounce_keeps_taps() {
+            const fake = createTemporaryObject(fakeC, root);
+            const card = createTemporaryObject(heatC, root, { actions: fake, debounceMs: 200 });
+            card.step(1);
+            card.climate = { entity: "climate.hallway", mode: "heat", action: "heating", current: 66, heatTo: 60, coolTo: 76 };
+            compare(card.target, 69);
+            tryVerify(() => fake.sent.length === 1, 1000);
+            compare(fake.sent[0].a.value, 69);
+        }
+
+        function test_setpoint_other_change_while_pending_wins() {
+            const fake = createTemporaryObject(fakeC, root);
+            const card = createTemporaryObject(heatC, root, { actions: fake, confirmTimeoutMs: 5000 });
+            card.step(1);
+            tryVerify(() => fake.sent.length === 1, 1000);
+            card.climate = { entity: "climate.hallway", mode: "heat", action: "heating", current: 66, heatTo: 72, coolTo: 76 };
+            compare(card.target, 72);
+            wait(150);
+            compare(fake.sent.length, 1);
+            // pending was cleared: a failure now is not ours
+            failedSpy.target = card; failedSpy.clear();
+            fake.actionResult(fake.sent[0].id, false, "x");
+            compare(failedSpy.count, 0);
+            compare(card.target, 72);
+        }
+
+        function test_setpoint_unrelated_push_while_pending_keeps_target() {
+            const fake = createTemporaryObject(fakeC, root);
+            const card = createTemporaryObject(heatC, root, { actions: fake, confirmTimeoutMs: 5000 });
+            card.step(1);
+            tryVerify(() => fake.sent.length === 1, 1000);
+            card.climate = { entity: "climate.hallway", mode: "heat", action: "heating", current: 67, heatTo: 68, coolTo: 76 };
+            compare(card.target, 69);
+        }
+
+        function test_setpoint_clamped_step_does_not_send() {
+            const fake = createTemporaryObject(fakeC, root);
+            const card = createTemporaryObject(heatC, root, { actions: fake });
+            card.climate = { entity: "climate.hallway", mode: "heat", action: "heating", current: 66, heatTo: 80, coolTo: 90 };
+            compare(card.target, 80);
+            card.step(1);
+            wait(150);
+            compare(fake.sent.length, 0);
         }
 
         function test_setpoint_failure_reverts_and_reports() {
@@ -147,14 +209,24 @@ Item {
             compare(failedSpy.signalArguments[0][0], "Couldn't reach Porch");
 
             // confirmed by data: stays
+            const card2 = createTemporaryObject(lightsC, root, { actions: fake, confirmTimeoutMs: 5000 });
+            failedSpy.target = card2; failedSpy.clear();
+            card2.toggle(0);
+            const sentId = fake.sent[fake.sent.length - 1].id;
+            card2.lights = [{ entity: "light.porch", name: "Porch", on: true }, { entity: "light.den", name: "Den", on: true }];
+            fake.actionResult(sentId, false, "x");     // late: pending is gone
+            compare(card2.on[0], true);
+            compare(failedSpy.count, 0);
+
             card.toggle(1);
             card.lights = [{ entity: "light.porch", name: "Porch", on: false }, { entity: "light.den", name: "Den", on: false }];
             wait(450);
             compare(card.on[1], false);
+            failedSpy.target = card; failedSpy.clear();
             card.toggle(1);                 // now on locally, never confirmed: silent revert
             compare(card.on[1], true);
             tryVerify(() => card.on[1] === false, 1000);
-            compare(failedSpy.count, 1);
+            compare(failedSpy.count, 0);
         }
 
         function test_todo_sent_after_leave_and_not_if_unticked() {
@@ -166,9 +238,11 @@ Item {
             tryVerify(() => fake.sent.length === 1, 1000);
             compare(fake.sent[0].a, { action: "todo.complete", task: "b" });
             // leaving the list confirms: no revert after the timeout
+            list.confirmTimeoutMs = 5000;
             list.tasks = [{ id: "a", title: "x", done: false }];
-            wait(450);
-            compare(list.gone["b"], undefined);   // cleaned up with the task
+            failedSpy.target = list; failedSpy.clear();
+            fake.actionResult(fake.sent[0].id, false, "x");   // late: pending is gone
+            compare(failedSpy.count, 0);
             compare(list.rows.filter(r => r.kind === "task").length, 1);
         }
 

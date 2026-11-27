@@ -30,15 +30,25 @@ Item {
     property string seen: reportedKey(climate)
     function reportedKey(c) { return JSON.stringify({ mode: c.mode, heatTo: c.heatTo, coolTo: c.coolTo }); }
     onClimateChanged: {
-        if (pending && reportedFor(climate) === pending.value) {
-            pending = null;
-            confirmTimer.stop();
-        }
         const key = reportedKey(climate);
-        if (key === seen)
-            return;
+        const changed = key !== seen;
         seen = key;
-        target = reportedFor(climate);
+        if (debounce.running)
+            return;                     // mid-adjustment: taps win over any push
+        const rep = reportedFor(climate);
+        if (pending) {
+            if (rep === pending.value) {
+                pending = null;         // confirmed; keep target
+                confirmTimer.stop();
+            } else if (changed) {
+                pending = null;         // someone else changed it; theirs wins
+                confirmTimer.stop();
+                target = rep;
+            }
+            return;
+        }
+        if (changed)
+            target = rep;
     }
 
     readonly property string action: {
@@ -62,6 +72,8 @@ Item {
             const ceiling = climate.mode === "heat_cool" && num(climate.coolTo) !== null ? climate.coolTo - 2 : 80;
             t = Math.min(ceiling, Math.max(45, t));
         }
+        if (t === target)
+            return;
         target = t;
         if (actions && actions.live)
             debounce.restart();
