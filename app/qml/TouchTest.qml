@@ -42,15 +42,15 @@ Rectangle {
             x: modelData.x
             y: modelData.y
             Rectangle {
-                x: -18; y: -18; width: 36; height: 36; radius: 18
+                x: -Theme.px(18); y: -Theme.px(18); width: Theme.px(36); height: Theme.px(36); radius: width / 2
                 color: marker.modelData.pressed ? Theme.ink : "transparent"
                 border.width: Theme.stroke
                 border.color: Theme.ink
             }
-            Rectangle { x: -1; y: -30; width: 2; height: 60; color: Theme.ink }
-            Rectangle { x: -30; y: -1; width: 60; height: 2; color: Theme.ink }
+            Rectangle { x: -Theme.px(1); y: -Theme.px(30); width: Theme.px(2); height: Theme.px(60); color: Theme.ink }
+            Rectangle { x: -Theme.px(30); y: -Theme.px(1); width: Theme.px(60); height: Theme.px(2); color: Theme.ink }
             Txt {
-                x: 24; y: -40
+                x: Theme.px(24); y: -Theme.px(40)
                 text: Math.round(marker.modelData.x) + ", " + Math.round(marker.modelData.y)
                 font.weight: Font.Bold
             }

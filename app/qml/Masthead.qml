@@ -16,7 +16,7 @@ Item {
     // they move only at 1:00 and 10:00, never as the minutes change.
     property real widest4: 0
     property real widest5: 0
-    readonly property real dayX: Math.max(time.text.length > 4 ? widest5 : widest4, time.width) + 16
+    readonly property real dayX: Math.max(time.text.length > 4 ? widest5 : widest4, time.width) + Theme.px(16)
     TextMetrics {
         id: probe
         font: time.font
@@ -44,13 +44,13 @@ Item {
         font.weight: Font.ExtraBold
         font.pixelSize: Theme.h1[0]
         lineBox: Theme.h1[1]
-        font.letterSpacing: -1
+        font.letterSpacing: -Theme.px(1)
     }
     Txt {
         id: day
         objectName: "day"
         x: head.dayX
-        boxTop: -2                       // its capitals level with the top of the digits
+        boxTop: -Theme.px(2)                       // its capitals level with the top of the digits
         text: Fmt.dayName(head.now)
         font.family: Theme.serif
         font.weight: Font.Bold

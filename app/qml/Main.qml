@@ -18,8 +18,11 @@ Window {
     property int fullRefreshAfter: 30   // --full-refresh-after; 0 disables counting
     property int greyLevels: 0          // --grey-levels: the artwork is dithered to these (0: not)
 
-    width: kiosk ? Screen.width : Theme.canvasWidth
-    height: kiosk ? Screen.height : Theme.canvasHeight
+    property bool fullSize: false       // --screenshot: render the canvas at its full 1872 x 1404
+    // On a desktop the window opens at half the canvas (1872 x 1404 is bigger
+    // than most screens); --size or resizing changes it, and the canvas scales.
+    width: kiosk ? Screen.width : Theme.canvasWidth / (fullSize ? 1 : 2)
+    height: kiosk ? Screen.height : Theme.canvasHeight / (fullSize ? 1 : 2)
     visible: true
     color: Theme.paper
     title: "inkdash"

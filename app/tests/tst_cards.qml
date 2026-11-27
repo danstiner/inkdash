@@ -5,7 +5,7 @@ import "../qml/Fmt.js" as Fmt
 
 Item {
     id: root
-    width: 800; height: 600
+    width: 1872; height: 1404
 
     Component { id: heatC; HeatCard { climate: ({ mode: "heat", action: "heating", current: 66, heatTo: 68, coolTo: 76 }) } }
     Component { id: dualC; HeatCard { climate: ({ mode: "heat_cool", action: "idle", current: 70, heatTo: 68, coolTo: 70 }) } }
@@ -43,30 +43,30 @@ Item {
 
         function test_canvas_and_card_geometry() {
             const dash = createTemporaryObject(dashC, root)
-            compare(dash.height, 600)
-            fuzzyCompare(dash.col3, 234.667, 0.01)
-            compare(dash.cardsTop, 489)
-            compare(dash.topBottom, 441)
+            compare(dash.height, 1404)
+            compare(dash.col3, 549)                 // floor((1872 - 2 x 37 - 2 x 75) / 3)
+            compare(dash.cardsTop, 1145)            // 1404 - 37 - 222
+            compare(dash.topBottom, 1033)           // 1145 - 112
             for (let i = 0; i < 4; i++) {
                 const slot = find(dash, "slot" + i)
-                compare(slot.x, 16 + i * 208)
-                compare(slot.width, 144)
+                compare(slot.x, 37 + i * 487)           // 337 + 150
+                compare(slot.width, 337)
             }
-            compare(find(dash, "slot3").x + 144, 784)
+            compare(find(dash, "slot3").x + 337, 1835)   // 1872 - 37
         }
 
         function test_weather_tops_column_3() {
             const dash = createTemporaryObject(dashC, root)
             const wx = find(dash, "weather")
             verify(wx)
-            fuzzyCompare(wx.x, 549.33, 0.01)
-            compare(wx.y, 16)
-            fuzzyCompare(wx.width, 234.667, 0.01)
+            compare(wx.x, 1285)                     // 37 + 2 x (549 + 75)
+            compare(wx.y, 37)
+            compare(wx.width, 549)
         }
 
-        function test_cards_are_144_wide() {
+        function test_cards_are_337_wide() {
             for (const c of [heatC, lightsC, carC, homeC])
-                compare(createTemporaryObject(c, root).width, 144)
+                compare(createTemporaryObject(c, root).width, 337)
         }
 
         function namesOf(names) {
@@ -85,7 +85,7 @@ Item {
                                  ["Living room", "Kitchen island", "Front porch"]]) {
                 const n = namesOf(names)
                 for (let i = 0; i < 2; i++)
-                    verify(n[i + 1].left - n[i].right >= 6 - 0.01, names[i] + " / " + names[i + 1])
+                    verify(n[i + 1].left - n[i].right >= Theme.px(6) - 0.01, names[i] + " / " + names[i + 1])
             }
         }
 
@@ -287,18 +287,19 @@ Item {
             const todo = find(dash, "todo"), events = find(dash, "events")
             for (const s of ["", "A slow, wet Thanksgiving.", "word ".repeat(80)]) {
                 dash.d = ({ summary: s, cards: [] })
-                fuzzyCompare(events.y, 190.8, 0.01); compare(todo.y, events.y)
-                fuzzyCompare(events.y + events.height, 441, 0.01); fuzzyCompare(todo.y + todo.height, 441, 0.01)
+                compare(events.y, 448);                 // 274 + 2 x 59 + 56
+                compare(todo.y, events.y)
+                compare(events.y + events.height, 1033); compare(todo.y + todo.height, 1033)
                 verify(find(dash, "summary").lineCount <= 2)
             }
         }
 
         function test_summary_and_art_start_together() {
             const dash = createTemporaryObject(dashC, root)
-            fuzzyCompare(dash.summaryTop, 116.4, 0.01)
+            compare(dash.summaryTop, 274)            // 37 + 157 + 80
             fuzzyCompare(find(dash, "art").y, dash.summaryTop, 0.01)
-            fuzzyCompare(find(dash, "art").y + find(dash, "art").height, 441, 0.01)
-            fuzzyCompare(find(dash, "summary").width, 501.33, 0.01)
+            compare(find(dash, "art").y + find(dash, "art").height, 1033)
+            compare(find(dash, "summary").width, 1173)   // 2 x 549 + 75
         }
 
         function test_home_rows_hang_from_the_label() {

@@ -19,7 +19,6 @@ set(QML_FILES
     qml/Txt.qml
     qml/SectionLabel.qml
     qml/Icon.qml
-    qml/ScreenImage.qml
     qml/CircleButton.qml
     qml/TextButton.qml
     qml/Sheet.qml

@@ -12,7 +12,7 @@ Item {
     signal failed(string text)
 
     width: Theme.cardWidth
-    height: 95
+    height: Theme.px(95)
 
     function stateOf(list) { return (list || []).slice(0, 3).map(l => !!l.on); }
     readonly property var shown: (lights || []).slice(0, 3)
@@ -105,12 +105,12 @@ Item {
     // apart). At each boundary the names share the room fairly: both keep
     // their width if they fit; otherwise a short one keeps its own half and
     // the other gets the rest, else each gets half. Outer sides are free.
-    readonly property real step: shown.length < 2 ? 0 : (width + 8 - 44) / (shown.length - 1)
+    readonly property real step: shown.length < 2 ? 0 : (width + Theme.px(8) - Theme.px(44)) / (shown.length - 1)
     property var nameWidths: []            // natural widths, measured once per change of lights
     TextMetrics {
         id: nameProbe
         font.family: Theme.sans
-        font.pixelSize: 16
+        font.pixelSize: Theme.text[0]
     }
     function measureNames() {
         nameWidths = shown.map(l => { nameProbe.text = l.name; return nameProbe.advanceWidth; });
@@ -119,7 +119,7 @@ Item {
     Component.onCompleted: measureNames()
     // Half of name i's width that the boundary with name j leaves it.
     function halfAt(i, j) {
-        const L = step - 6, wi = nameWidths[i] / 2, wj = nameWidths[j] / 2;
+        const L = step - Theme.px(6), wi = nameWidths[i] / 2, wj = nameWidths[j] / 2;
         if (wi + wj <= L) return wi;
         if (wi < L / 2) return wi;
         if (wj < L / 2) return L - wj;
@@ -143,10 +143,10 @@ Item {
             readonly property bool lit: !!card.on[index]
             // Spread across the card; the edge buttons bleed 4 px so their
             // circles line up with the label.
-            x: card.shown.length < 2 ? -4
-               : -4 + index * (card.width + 8 - 44) / (card.shown.length - 1)
-            y: 24.2
-            width: 44
+            x: card.shown.length < 2 ? -Theme.px(4)
+               : -Theme.px(4) + index * card.step
+            y: Theme.px(24.2)
+            width: Theme.px(44)
 
             CircleButton {
                 iconName: "bulb"
@@ -156,7 +156,7 @@ Item {
             Txt {
                 anchors.horizontalCenter: parent.horizontalCenter
                 objectName: "name" + light.index
-                boxTop: 44 + 6
+                boxTop: Theme.px(44 + 6)
                 text: light.modelData.name
                 width: card.nameWidth(light.index)
                 elide: Text.ElideRight

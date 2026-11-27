@@ -6,6 +6,6 @@ Txt {
     lineBox: Theme.label[1]
     font.weight: Font.Medium
     font.capitalization: Font.AllUppercase
-    font.letterSpacing: 1.4
+    font.letterSpacing: Theme.px(1.4)
     color: Theme.grey
 }

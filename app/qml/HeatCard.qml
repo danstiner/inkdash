@@ -16,7 +16,7 @@ Item {
     signal failed(string text)
 
     width: Theme.cardWidth
-    height: 95
+    height: Theme.px(95)
 
     function num(v) { return typeof v === "number" && !isNaN(v) ? v : null; }
     function isCooling(c) { return c.mode === "cool" || (c.mode === "heat_cool" && c.action === "cooling"); }
@@ -147,33 +147,33 @@ Item {
     SectionLabel { boxTop: 0; text: card.cooling ? "Cool" : "Heat" }
 
     CircleButton {
-        x: -4
-        y: 24.2
+        x: -Theme.px(4)
+        y: Theme.px(24.2)
         iconName: "minus"
-        iconSize: 16
+        iconSize: Theme.px(16)
         onClicked: card.step(-1)
     }
     Txt {
         x: (card.width - width) / 2
-        boxTop: 24.2 + 8
-        lineBox: 28
+        boxTop: Theme.px(24.2 + 8)
+        lineBox: Theme.px(28)
         text: Fmt.deg(card.target)
         font.family: Theme.serif
         font.weight: Font.Bold
         font.pixelSize: Theme.h2[0]
     }
     CircleButton {
-        x: card.width - 40
-        y: 24.2
+        x: card.width - Theme.px(40)
+        y: Theme.px(24.2)
         iconName: "plus"
-        iconSize: 16
+        iconSize: Theme.px(16)
         onClicked: card.step(1)
     }
 
     Txt {
         objectName: "line"
         width: card.width
-        boxTop: 74.2
+        boxTop: Theme.px(74.2)
         elide: Text.ElideRight
         text: card.action
               + (card.climate.humidity != null ? " · RH " + Math.round(card.climate.humidity) + "%" : "")

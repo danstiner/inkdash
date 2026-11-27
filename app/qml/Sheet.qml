@@ -5,8 +5,8 @@ import QtQuick
 Item {
     id: sheet
     default property alias content: body.data
-    property int cardWidth: 360
-    property int padding: 24
+    property int cardWidth: Theme.px(360)
+    property int padding: Theme.px(24)
     signal closed()
 
     MouseArea {
@@ -14,8 +14,8 @@ Item {
         onClicked: sheet.closed()
     }
     Rectangle {
-        x: card.x + 6
-        y: card.y + 6
+        x: card.x + Theme.px(6)
+        y: card.y + Theme.px(6)
         width: card.width
         height: card.height
         radius: card.radius
@@ -26,7 +26,7 @@ Item {
         anchors.centerIn: parent
         width: sheet.cardWidth
         height: body.childrenRect.height + 2 * sheet.padding
-        radius: 12
+        radius: Theme.px(12)
         color: Theme.paper
         border.width: Theme.stroke
         border.color: Theme.ink

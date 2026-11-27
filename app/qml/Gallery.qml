@@ -15,23 +15,25 @@ Rectangle {
 
     color: Theme.paper
     readonly property var art: items.length ? items[index] : undefined
-    readonly property real labelHeight: Theme.caption[1] + 2 + Theme.text[1]
+    readonly property real labelHeight: Theme.caption[1] + Theme.px(2) + Theme.text[1]
 
-    ScreenImage {
+    Image {
         id: img
         x: Theme.pad
         y: Theme.pad
         width: parent.width - 2 * Theme.pad
-        height: parent.height - 2 * Theme.pad - 14 - gallery.labelHeight
+        height: parent.height - 2 * Theme.pad - Theme.px(14) - gallery.labelHeight
         fillMode: Image.PreserveAspectFit
         verticalAlignment: Image.AlignBottom
+        sourceSize.width: Math.round(width * Theme.pixelScale)
+        sourceSize.height: Math.round(height * Theme.pixelScale)
         smooth: Theme.greyLevels < 2
         source: Theme.artSource(gallery.art ? gallery.base + gallery.art.id + "-full.png" + (gallery.art.rev ? "?v=" + gallery.art.rev : "") : "", "fit")
     }
 
     readonly property real artLeft: img.x + (img.width - img.paintedWidth) / 2
     readonly property real artRight: artLeft + img.paintedWidth
-    readonly property real labelTop: img.y + img.height + 14
+    readonly property real labelTop: img.y + img.height + Theme.px(14)
 
     Txt {
         id: clock
@@ -57,7 +59,7 @@ Rectangle {
     Txt {
         x: gallery.artLeft
         width: clock.x - x - Theme.columnGutter
-        boxTop: gallery.labelTop + Theme.caption[1] + 2
+        boxTop: gallery.labelTop + Theme.caption[1] + Theme.px(2)
         elide: Text.ElideRight
         text: gallery.art ? [gallery.art.artist, gallery.art.date, gallery.art.medium].join(" · ") : ""
         color: Theme.grey

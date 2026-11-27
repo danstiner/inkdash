@@ -14,33 +14,33 @@ Item {
     required property var weather      // {condition, temperature, high, low, daily[]} or null
 
     width: 232
-    readonly property real rowPitch: Theme.text[1] + 2
+    readonly property real rowPitch: Theme.text[1] + Theme.px(2)
     height: 2 * rowPitch + Theme.text[1]
 
     readonly property var days: ((box.weather && box.weather.daily) || []).slice(0, 3)
     FontMetrics { id: fm; font.family: Theme.sans; font.pixelSize: Theme.text[0] }
     readonly property real dayWidth: Math.max(0, ...days.map(d => fm.advanceWidth(d.day)))
     readonly property real tempsWidth: Math.max(0, ...days.map(d => fm.advanceWidth(Fmt.hiLo(d.high, d.low))))
-    readonly property real gap: Math.max(6, (width - current.width - dayWidth - 18 - tempsWidth) / 3)
+    readonly property real gap: Math.max(Theme.px(6), (width - current.width - dayWidth - Theme.px(18) - tempsWidth) / 3)
     readonly property real dayX: current.width + gap
     readonly property real iconX: dayX + dayWidth + gap
-    readonly property real tempsX: iconX + 18 + gap
+    readonly property real tempsX: iconX + Theme.px(18) + gap
 
     Item {
         id: current
         visible: !!box.weather
 
-        width: nowIcon.width + 4 + nowTemp.width
+        width: nowIcon.width + Theme.px(4) + nowTemp.width
         height: Theme.h2[1]
         Icon {
             id: nowIcon
-            size: 30
+            size: Theme.px(30)
             y: (Theme.h2[1] - size) / 2
             name: Fmt.weatherIcon(box.weather ? box.weather.condition : "", true)
         }
         Txt {
             id: nowTemp
-            x: nowIcon.width + 4
+            x: nowIcon.width + Theme.px(4)
             boxTop: 0
             text: Fmt.deg(box.weather ? box.weather.temperature : null)
             font.family: Theme.serif
@@ -52,7 +52,7 @@ Item {
     Txt {
         visible: !!box.weather
         x: current.width - width
-        boxTop: Theme.h2[1] + 2
+        boxTop: Theme.h2[1] + Theme.px(2)
         text: box.weather ? Fmt.hiLo(box.weather.high, box.weather.low) : ""
         color: Theme.grey
     }

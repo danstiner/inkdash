@@ -8,8 +8,8 @@ Along the bottom, four touch cards: the thermostat set point, lights, the car's
 charge and the house (exceptions only).
 
 The design lives in [`DESIGN.md`](DESIGN.md), and the Qt Quick app in `app/`
-implements it. The app lays out an 800 × 600 canvas and scales it 2.34× to fill
-the tablet's screen. [`dashboard.html`](dashboard.html) is the older 800 × 480
+implements it. The app lays out the tablet's own 1872 × 1404 pixels and draws
+them 1:1; DESIGN.md's sizes are on an 800 × 600 grid, × 2.34. [`dashboard.html`](dashboard.html) is the older 800 × 480
 reference render. All data comes from a Home Assistant add-on on the network,
 or from a fake file (`data/fake-data.json`) when you run it on a desktop.
 
@@ -19,14 +19,14 @@ or from a fake file (`data/fake-data.json`) when you run it on a desktop.
 brew install qt qtwebsockets        # Qt 6.5+; the tablet runs Qt 6.10
 cmake -S app -B build-desktop -DCMAKE_PREFIX_PATH="$(brew --prefix)"
 cmake --build build-desktop
-./build-desktop/inkdash             # 800x600 window
+./build-desktop/inkdash             # 936x702 window: half the canvas
 ```
 
 Useful options (`--help` lists them all):
 
 | Option | Effect |
 |--------|--------|
-| `--size WxH` | window size; the 800 × 600 canvas scales to fit, and a portrait size turns it on its side, as on the tablet |
+| `--size WxH` | window size (default 936 × 702; 1872 × 1404 with `--screenshot`); the 1872 × 1404 canvas scales to fit, and a portrait size turns it on its side, as on the tablet |
 | `--simulate-inches N [--dpi 226]` | draw the canvas at the physical size of an N" screen |
 | `--data PATH\|URL --refresh SECONDS` | load and poll dashboard JSON from a file or http(s) URL |
 | `--art PATH/catalog.json`, `--artwork ID` | use your own artwork (default: the add-on's, with an http(s) or ws(s) `--data`, else the built-in three); pin one instead of the artwork of the day |
@@ -231,7 +231,7 @@ docker/, scripts/, device/  cross-compile, deploy, on-device launcher
 
 Verified on the desktop:
 
-- The 800 × 600 layout fills the tablet's screen, with the screenshot baseline in `app/tests/baseline/`.
+- The layout fills the tablet's screen 1:1, with the screenshot baseline (1872 × 1404) in `app/tests/baseline/`.
 - An edge-case data set renders correctly: long dates, overflowing lists, cool
   mode and several Home alerts.
 

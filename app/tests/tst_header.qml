@@ -4,11 +4,11 @@ import inkdash
 
 Item {
     id: root
-    width: 800; height: 600
+    width: 1872; height: 1404
 
     Component { id: spyC; SignalSpy {} }
-    Component { id: headC; Masthead { width: 501.33; now: new Date(2026, 10, 26, 14, 47) } }
-    Component { id: wxC; Weather { width: 234.667 } }
+    Component { id: headC; Masthead { width: Theme.px(501.33); now: new Date(2026, 10, 26, 14, 47) } }
+    Component { id: wxC; Weather { width: 549 } }
     readonly property var sample: ({ condition: "rainy", temperature: 52, high: 54, low: 41, daily: [
         {day: "Fri", condition: "rainy", high: 50, low: 39}, {day: "Sat", condition: "cloudy", high: 47, low: 36},
         {day: "Sun", condition: "partlycloudy", high: 49, low: 38}] })
@@ -21,7 +21,7 @@ Item {
             const head = createTemporaryObject(headC, root)
             const time = findChild(head, "time"), day = findChild(head, "day"), date = findChild(head, "date")
             compare(head.height, Theme.h1[1])
-            verify(day.x >= time.width + 16)
+            verify(day.x >= time.width + Theme.px(16))
             compare(day.text, "Thursday")
             compare(date.x, day.x)
             compare(date.text, "26 November")
@@ -31,7 +31,7 @@ Item {
         function dayXAt(h, m) {
             const head = createTemporaryObject(headC, root, { now: new Date(2026, 10, 26, h, m) })
             const time = findChild(head, "time"), day = findChild(head, "day")
-            verify(day.x >= time.width + 16, time.text)
+            verify(day.x >= time.width + Theme.px(16), time.text)
             return day.x
         }
 
@@ -50,7 +50,7 @@ Item {
             for (let h = 0; h < 24; h++)
                 for (let m = 0; m < 60; m += 13) {
                     const head = createTemporaryObject(headC, root, { now: new Date(2026, 10, 26, h, m) })
-                    verify(findChild(head, "day").x >= findChild(head, "time").width + 16, h + ":" + m)
+                    verify(findChild(head, "day").x >= findChild(head, "time").width + Theme.px(16), h + ":" + m)
                     head.destroy()
                 }
         }
@@ -80,9 +80,9 @@ Item {
 
         function test_fills_the_column() {
             const wx = createTemporaryObject(wxC, root, { weather: sample })
-            compare(wx.height, 66.4)
+            compare(wx.height, 157)                  // 2 x (49 + 5) + 49
             fuzzyCompare(wx.tempsX + wx.tempsWidth, wx.width, 0.5)
-            verify(wx.gap > 12)                       // ~17 with the sample
+            verify(wx.gap > Theme.px(12))            // ~40 with the sample
             fuzzyCompare(wx.iconX - (wx.dayX + wx.dayWidth), wx.gap, 0.01)
         }
 
@@ -93,7 +93,7 @@ Item {
                     {day: "Thu", condition: "sunny", high: t[2], low: t[3]},
                     {day: "Fri", condition: "sunny", high: t[2], low: t[3]}] }
                 const wx = createTemporaryObject(wxC, root, { weather: w })
-                verify(wx.gap >= 6, String(t))
+                verify(wx.gap >= Theme.px(6), String(t))
                 verify(wx.tempsX + wx.tempsWidth <= wx.width + 0.5, String(t))
             }
         }

@@ -11,7 +11,7 @@ Item {
     required property var status       // {label, rows: [{icon, text, strong}]}
 
     width: Theme.cardWidth
-    height: 95
+    height: Theme.px(95)
 
     readonly property int maxRows: 3
     property var extraRows: []         // shown ahead of status.rows (e.g. "Offline since")
@@ -23,8 +23,8 @@ Item {
         return all.slice(0, maxRows - 1).concat([{ icon: "", text: "+" + (all.length - (maxRows - 1)) + " more", strong: false }]);
     }
 
-    readonly property real pitch: Theme.text[1] + 5
-    readonly property real lastRowTop: 74.2
+    readonly property real pitch: Theme.text[1] + Theme.px(5)
+    readonly property real lastRowTop: Theme.px(74.2)
     readonly property real firstRowTop: lastRowTop - (maxRows - 1) * pitch
 
     SectionLabel {
@@ -47,7 +47,7 @@ Item {
                 name: modelData.icon && (modelData.icon + (modelData.strong ? "" : "-grey"))
             }
             Txt {
-                x: 18 + 8
+                x: Theme.px(18 + 8)
                 width: card.width - x
                 boxTop: 0
                 elide: Text.ElideRight

@@ -9,7 +9,7 @@ Sheet {
 
     Column {
         width: parent.width
-        spacing: 8
+        spacing: Theme.px(8)
         Txt {
             text: "inkdash"
             font.family: Theme.serif
@@ -24,7 +24,7 @@ Sheet {
             font.pixelSize: Theme.label[0]
             lineBox: Theme.label[1]
             color: Theme.grey
-            bottomPadding: 8
+            bottomPadding: Theme.px(8)
         }
         TextButton { width: parent.width; text: "Refresh data"; onClicked: menu.action("refresh") }
         TextButton { width: parent.width; text: "Clean screen"; onClicked: menu.action("clean") }

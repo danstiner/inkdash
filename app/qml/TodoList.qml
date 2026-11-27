@@ -13,9 +13,9 @@ Item {
     property int confirmTimeoutMs: 15000
     signal failed(string text)
 
-    readonly property real rowsTop: Theme.label[1] + 2 + 4
-    readonly property real pitch: Theme.text[1] + 4
-    readonly property int maxRows: Math.max(0, Math.floor((height - rowsTop + 4) / pitch))
+    readonly property real rowsTop: Theme.label[1] + Theme.px(2 + 4)
+    readonly property real pitch: Theme.text[1] + Theme.px(4)
+    readonly property int maxRows: Math.max(0, Math.floor((height - rowsTop + Theme.px(4)) / pitch))
 
     // Local tick state until a bridge writes it back (todo.update_item).
     property var ticked: ({})
@@ -124,13 +124,13 @@ Item {
             Rectangle {
                 visible: row.isTask
                 y: (Theme.text[1] - height) / 2
-                width: 14
-                height: 14
-                radius: 2
+                width: Theme.px(14)
+                height: Theme.px(14)
+                radius: Theme.px(2)
                 color: row.isTicked ? Theme.ink : Theme.paper
                 border.width: Theme.stroke
                 border.color: Theme.ink
-                Icon { anchors.centerIn: parent; size: 12; name: "check-white"; visible: row.isTicked }
+                Icon { anchors.centerIn: parent; size: Theme.px(12); name: "check-white"; visible: row.isTicked }
             }
             Txt {
                 id: due
@@ -143,8 +143,8 @@ Item {
             }
             Txt {
                 objectName: "title"
-                x: 14 + 10
-                width: (due.visible ? due.x - 10 : row.width) - x
+                x: Theme.px(14 + 10)
+                width: (due.visible ? due.x - Theme.px(10) : row.width) - x
                 boxTop: 0
                 elide: Text.ElideRight
                 text: row.modelData.title
@@ -152,7 +152,7 @@ Item {
             }
             MouseArea {
                 enabled: row.isTask
-                y: -2
+                y: -Theme.px(2)
                 width: row.width
                 height: list.pitch
                 onClicked: list.toggle(row.modelData.id)

@@ -13,6 +13,6 @@ Text {
     lineHeight: lineBox
     color: Theme.ink
     font.family: Theme.sans
-    font.pixelSize: 16
+    font.pixelSize: Theme.text[0]
     textFormat: Text.PlainText
 }

@@ -1,10 +1,15 @@
 pragma Singleton
 import QtQuick
 
-// Design tokens from DESIGN.md. Sizes are pixels of the 800 x 600 canvas,
-// scaled to the reMarkable 2's 1872 x 1404 (1 px ~ 0.26 mm) by Main.qml.
+// Design tokens from DESIGN.md. The canvas is the reMarkable 2's own
+// 1872 x 1404 pixels, drawn 1:1. DESIGN.md gives sizes in design pixels (an
+// 800 x 600 grid); px() turns one into whole screen pixels (x 2.34).
+//
+// Drawing 1:1 matters on the tablet: its e-paper renderer resamples images at
+// their item size before any scale, so a scaled-up canvas made icons and art
+// blocky. Main.qml still scales the canvas to other windows (desktop previews).
 QtObject {
-    property real pixelScale: 1        // screen pixels per canvas pixel (set by Main.qml)
+    property real pixelScale: 1        // screen pixels per canvas pixel: 1 on the tablet (set by Main.qml)
     property int greyLevels: 0         // the artwork is dithered to these at screen pixels (set by Main.qml)
 
     // An artwork image through the art provider (ArtImageProvider): decoded at
@@ -13,14 +18,17 @@ QtObject {
         return url ? "image://art/" + mode + "/" + encodeURIComponent(url) : "";
     }
 
-    readonly property int canvasWidth: 800
-    readonly property int canvasHeight: 600
-    readonly property int pad: 16      // all round
-    readonly property int columnGutter: 32   // between the top row's three columns
-    readonly property int cardGutter: 64     // between the cards
-    readonly property int cardsGap: 48       // between the top block and the cards
-    readonly property int headerGap: 34      // below the weather (82.4 + 34 = 116.4)
-    readonly property real cardWidth: (canvasWidth - 2 * pad - 3 * cardGutter) / 4   // 144
+    readonly property real dp: 1872 / 800          // screen pixels per design pixel
+    function px(v) { return Math.round(v * dp); }
+
+    readonly property int canvasWidth: 1872
+    readonly property int canvasHeight: 1404
+    readonly property int pad: px(16)      // all round
+    readonly property int columnGutter: px(32)   // between the top row's three columns
+    readonly property int cardGutter: px(64)     // between the cards
+    readonly property int cardsGap: px(48)       // between the top block and the cards
+    readonly property int headerGap: px(34)      // below the weather (82.4 + 34 = 116.4)
+    readonly property real cardWidth: Math.floor((canvasWidth - 2 * pad - 3 * cardGutter) / 4)   // 337
 
     // The only values on screen (artwork aside).
     readonly property color ink: "#000000"
@@ -28,7 +36,7 @@ QtObject {
     readonly property color track: "#cccccc"    // bar track
     readonly property color ground: "#ececec"   // behind the artwork
     readonly property color paper: "#ffffff"
-    readonly property real stroke: 1.5          // thinnest line e-ink holds together
+    readonly property real stroke: px(1.5)          // thinnest line e-ink holds together
 
     // Serif for what you read (masthead, summary, art title); sans for what
     // you scan or tap.
@@ -37,12 +45,12 @@ QtObject {
     readonly property string sans: "Zen Kaku Gothic Antique"
 
     // Type roles: [size px, CSS line height px].
-    readonly property var h1: [80, 62.4]       // time, serif 800
-    readonly property var h2: [28, 30.8]       // day, temperatures, set point, charge
-    readonly property var para: [18, 25.2]     // summary
-    readonly property var caption: [18, 23.4]  // artwork title
-    readonly property var label: [14, 18.2]    // section labels, sans 500 caps
-    readonly property var text: [16, 20.8]     // everything else
+    readonly property var h1: [px(80), px(62.4)]       // time, serif 800
+    readonly property var h2: [px(28), px(30.8)]       // day, temperatures, set point, charge
+    readonly property var para: [px(18), px(25.2)]     // summary
+    readonly property var caption: [px(18), px(23.4)]  // artwork title
+    readonly property var label: [px(14), px(18.2)]    // section labels, sans 500 caps
+    readonly property var text: [px(16), px(20.8)]     // everything else
 
     // Where CSS puts the baseline inside a line box of height `lineBox`: the
     // font's ascent plus half the leading. Both families share the same

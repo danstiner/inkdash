@@ -4,7 +4,7 @@
 
 ## Display
 - 10.3" reMarkable 2 (the test device), 1872 × 1404 px landscape, 226 ppi, touch. The Seeed reTerminal E1003 has the same panel.
-- Canvas 800 × 600, scaled 2.34× to fill the screen: 1 canvas px = 2.34 device px ≈ 0.26 mm. All sizes below are canvas px.
+- The app lays out the screen's own 1872 × 1404 pixels and draws them 1:1. Sizes below are design px, an 800 × 600 grid: 1 design px = 2.34 screen px ≈ 0.26 mm, and the app rounds each size to whole screen pixels (`Theme.px()`). The tablet's e-paper renderer resamples images at their item size, so a canvas scaled up to the screen made icons and artwork blocky.
 - Colour: black `#000`, white `#fff`, greys `#555` (secondary text), `#ccc` (bar track), `#ececec` (art ground). No other values.
 - Strokes ≥ 1.5 px; avoid thin/light weights (e-ink breaks up hairlines).
 

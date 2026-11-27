@@ -11,13 +11,13 @@ Item {
     required property var events      // [{start, end, title}] or [{title, allDay: true}]
     required property date now
 
-    readonly property real rowsTop: Theme.label[1] + 2 + 4      // as in TodoList: the labels and first rows share a y (the 18 px gap shifts the timed rows)
-    readonly property real pitch: Theme.text[1] + 4
+    readonly property real rowsTop: Theme.label[1] + Theme.px(2 + 4)      // as in TodoList: the labels and first rows share a y (the 18 px gap shifts the timed rows)
+    readonly property real pitch: Theme.text[1] + Theme.px(4)
     // The time column is as wide as the widest time listed, then a 10 px gap.
     readonly property real timeWidth: Math.ceil(Math.max(0, ...rows.filter(r => !r.allDay).map(r => fm.advanceWidth(r.time))))
     FontMetrics { id: fm; font.family: Theme.sans; font.pixelSize: Theme.text[0] }
-    readonly property int maxRows: Math.max(0, Math.floor((height - rowsTop + 4) / pitch))
-    readonly property real groupGap: 18      // between the all-day events and the timed ones
+    readonly property int maxRows: Math.max(0, Math.floor((height - rowsTop + Theme.px(4)) / pitch))
+    readonly property real groupGap: Theme.px(18)      // between the all-day events and the timed ones
     readonly property int allDayCount: rows.filter(r => r.allDay).length
 
     readonly property var rows: {
@@ -30,7 +30,7 @@ Item {
                                           over: Fmt.mins(e.end || e.start) <= nowMins }));
         // With both kinds, the gap between them costs room.
         const fit = allDayRows.length && timedRows.length
-                  ? Math.max(0, Math.floor((height - rowsTop + 4 - groupGap) / pitch)) : maxRows;
+                  ? Math.max(0, Math.floor((height - rowsTop + Theme.px(4) - groupGap) / pitch)) : maxRows;
         // Too many rows: drop the earliest timed events that are already over.
         let excess = allDayRows.length + timedRows.length - fit;
         timedRows = timedRows.filter(r => {
@@ -61,7 +61,7 @@ Item {
             }
             Txt {
                 objectName: "title"
-                x: row.modelData.allDay ? 0 : list.timeWidth + 10
+                x: row.modelData.allDay ? 0 : list.timeWidth + Theme.px(10)
                 width: row.width - x
                 boxTop: 0
                 elide: Text.ElideRight

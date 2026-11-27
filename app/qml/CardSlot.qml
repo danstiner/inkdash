@@ -12,7 +12,7 @@ Item {
     readonly property Item item: loader.item
 
     width: Theme.cardWidth
-    height: 95
+    height: Theme.px(95)
 
     Component { id: heat;   HeatCard   { climate: slot.card; actions: slot.actions; onFailed: text => slot.failed(text) } }
     Component { id: lights; LightsCard { lights: slot.card.lights; actions: slot.actions; onFailed: text => slot.failed(text) } }

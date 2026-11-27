@@ -26,8 +26,8 @@ Item {
     width: Theme.canvasWidth
     height: Theme.canvasHeight
 
-    readonly property real col3: (width - 2 * Theme.pad - 2 * Theme.columnGutter) / 3       // 234.7
-    readonly property real cardsTop: height - Theme.pad - 95                                // 489
+    readonly property real col3: Math.floor((width - 2 * Theme.pad - 2 * Theme.columnGutter) / 3)       // 234.7
+    readonly property real cardsTop: height - Theme.pad - Theme.px(95)                                // 489
     readonly property real topBottom: cardsTop - Theme.cardsGap                             // 441: the lists and the caption end here
 
     Masthead {
@@ -42,7 +42,7 @@ Item {
     // The summary and the art start 34 px under the weather. The lists start
     // below room for two summary lines, so they stay put however long it is.
     readonly property real summaryTop: wx.y + wx.height + Theme.headerGap          // 116.4
-    readonly property real listTop: summaryTop + 2 * Theme.para[1] + 24           // 190.8
+    readonly property real listTop: summaryTop + 2 * Theme.para[1] + Theme.px(24)           // 190.8
 
     EventList {
         objectName: "events"

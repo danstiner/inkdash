@@ -6,19 +6,19 @@ import QtQuick
 Item {
     id: btn
     property string iconName
-    property int iconSize: 18
+    property int iconSize: Theme.px(18)
     property bool on: false
     signal clicked()
 
-    width: 44
-    height: 44
+    width: Theme.px(44)
+    height: Theme.px(44)
     readonly property bool solid: on !== area.pressed
 
     Rectangle {
         anchors.centerIn: parent
-        width: 36
-        height: 36
-        radius: 18
+        width: Theme.px(36)
+        height: Theme.px(36)
+        radius: width / 2
         color: btn.solid ? Theme.ink : Theme.paper
         border.width: Theme.stroke
         border.color: Theme.ink

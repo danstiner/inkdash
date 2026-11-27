@@ -7,8 +7,8 @@ Rectangle {
     property string text
     signal clicked()
 
-    implicitWidth: label.implicitWidth + 48
-    implicitHeight: 44
+    implicitWidth: label.implicitWidth + Theme.px(48)
+    implicitHeight: Theme.px(44)
     radius: height / 2
     border.width: Theme.stroke
     border.color: Theme.ink

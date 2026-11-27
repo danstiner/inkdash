@@ -4,7 +4,7 @@ import inkdash
 
 Item {
     id: root
-    width: 800; height: 600
+    width: 1872; height: 1404
 
     Component {
         id: fakeC

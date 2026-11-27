@@ -4,23 +4,23 @@ import inkdash
 
 Item {
     id: root
-    width: 800; height: 600
+    width: 1872; height: 1404
 
     Component {
         id: eventsC
-        EventList { width: 232; height: 150; now: new Date(2026, 10, 26, 14, 47) }
+        EventList { width: Theme.px(232); height: Theme.px(150); now: new Date(2026, 10, 26, 14, 47) }
     }
     Component {
         id: tightEventsC
-        EventList { width: 232; height: 96; now: new Date(2026, 10, 26, 14, 47) }
+        EventList { width: Theme.px(232); height: Theme.px(96); now: new Date(2026, 10, 26, 14, 47) }
     }
     Component {
         id: todoC
-        TodoList { width: 232; height: 200 }
+        TodoList { width: Theme.px(232); height: Theme.px(200) }
     }
     Component {
         id: tightTodoC
-        TodoList { width: 232; height: 100 }
+        TodoList { width: Theme.px(232); height: Theme.px(100) }
     }
 
     TestCase {
@@ -79,7 +79,7 @@ Item {
                 {title: "T", allDay: true}, {start: "16:00", end: "17:00", title: "a"}] })
             const y = (l, i) => findChild(l, "row" + i).y
             compare(y(both, 0), both.rowsTop)
-            compare(y(both, 1), both.rowsTop + both.pitch + 18)
+            compare(y(both, 1), both.rowsTop + both.pitch + Theme.px(18))
             const timedOnly = createTemporaryObject(eventsC, root, { events: [
                 {start: "16:00", end: "17:00", title: "a"}, {start: "18:00", end: "19:00", title: "b"}] })
             compare(y(timedOnly, 0), timedOnly.rowsTop)           // no gap: the normal gap under the label
@@ -117,9 +117,9 @@ Item {
                 events: [{start: "16:00", end: "17:00", title: "a"}, {start: "10:00", end: "11:00", title: "b"}]
             })
             const x = l => findChild(findChild(l, "row0"), "title").x
-            verify(x(short) < 44.8 + 10)
-            compare(x(short), short.timeWidth + 10)
-            verify(short.timeWidth > 30)
+            verify(x(short) < Theme.px(44.8) + Theme.px(10))
+            compare(x(short), short.timeWidth + Theme.px(10))
+            verify(short.timeWidth > Theme.px(30))
             verify(long.timeWidth >= short.timeWidth - 1)
         }
     }

@@ -11,20 +11,22 @@ Item {
     signal tapped()
 
     readonly property real creditTop: height - Theme.text[1]
-    readonly property real titleTop: creditTop - 2 - title.lineCount * Theme.text[1]
+    readonly property real titleTop: creditTop - Theme.px(2) - title.lineCount * Theme.text[1]
 
     Rectangle {
         id: box
         width: parent.width
-        height: fig.titleTop - 10
+        height: fig.titleTop - Theme.px(10)
         color: Theme.ground
         clip: true
 
-        // Decoded and drawn at the screen's pixel size (ScreenImage): one good
-        // downscale instead of resampling fine line work on every frame.
-        ScreenImage {
+        Image {
             anchors.fill: parent
             fillMode: Image.PreserveAspectCrop
+            // Decode straight to the size on screen: one good downscale
+            // instead of resampling fine line work on every frame.
+            sourceSize.width: Math.round(width * Theme.pixelScale)
+            sourceSize.height: Math.round(height * Theme.pixelScale)
             // Dithered pixels must land on screen pixels as they are.
             smooth: Theme.greyLevels < 2
             source: Theme.artSource(fig.art ? fig.base + fig.art.id + "-panel.png" + (fig.art.rev ? "?v=" + fig.art.rev : "") : "", "crop")
@@ -32,15 +34,15 @@ Item {
 
         Txt {
             visible: text !== ""
-            x: parent.width - 12 - width
-            boxTop: 10.5                        // 12 in the reference; horizontal lines sit lower than vertical text
-            width: 14
-            lineBox: 18                         // 14 px characters + 4 px tracking
+            x: parent.width - Theme.px(12) - width
+            boxTop: Theme.px(10.5)                        // 12 in the reference; horizontal lines sit lower than vertical text
+            width: Theme.px(14)
+            lineBox: Theme.px(18)                         // 14 px characters + 4 px tracking
             horizontalAlignment: Text.AlignHCenter
             text: fig.art && fig.art.nativeTitle ? fig.art.nativeTitle.split("").join("\n") : ""
             font.family: Theme.serif
             font.weight: Font.Bold
-            font.pixelSize: 14
+            font.pixelSize: Theme.px(14)
         }
     }
 

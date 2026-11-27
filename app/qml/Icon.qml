@@ -1,13 +1,14 @@
 import QtQuick
 
-// Monochrome SVG icon from assets/icons, drawn at the screen's pixel size
-// (ScreenImage) so it stays sharp when the canvas is scaled up.
-ScreenImage {
+// Monochrome SVG icon from assets/icons, rasterised at its size on the screen.
+Image {
     property string name
-    property int size: 18
+    property int size: Theme.px(18)
     width: size
     height: size
     source: name ? "qrc:/icons/" + name + ".svg" : ""
+    sourceSize.width: Math.ceil(size * Theme.pixelScale)
+    sourceSize.height: Math.ceil(size * Theme.pixelScale)
     fillMode: Image.PreserveAspectFit
     smooth: true
 }

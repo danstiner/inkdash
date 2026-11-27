@@ -21,7 +21,7 @@ int main(int argc, char *argv[])
     QCoreApplication::setApplicationVersion(QStringLiteral("0.1"));
 
     QCommandLineParser cli;
-    cli.setApplicationDescription(QStringLiteral("E-ink home dashboard (800x600 canvas, scaled to the screen)"));
+    cli.setApplicationDescription(QStringLiteral("E-ink home dashboard (1872x1404 canvas: the reMarkable 2's pixels, scaled to other screens)"));
     cli.addHelpOption();
     const QCommandLineOption dataOpt(QStringLiteral("data"),
         QStringLiteral("Dashboard JSON: file path, http(s) URL or ws(s) URL. Default: built-in fake data."),
@@ -34,14 +34,14 @@ int main(int argc, char *argv[])
         QStringLiteral("Reload the data every N seconds (0 = only on demand). File and http(s) sources only; ws(s) sources are pushed."),
         QStringLiteral("seconds"), QStringLiteral("0"));
     const QCommandLineOption sizeOpt(QStringLiteral("size"),
-        QStringLiteral("Window size WxH for desktop runs (default 800x600). "
+        QStringLiteral("Window size WxH for desktop runs (default 936x702, half the canvas; 1872x1404 with --screenshot). "
                        "A portrait size shows the canvas rotated, as on the tablet."),
         QStringLiteral("WxH"));
     const QCommandLineOption rotateOpt(QStringLiteral("rotate"),
         QStringLiteral("Canvas rotation in degrees on portrait screens: 90 or 270."),
         QStringLiteral("degrees"), QStringLiteral("90"));
     const QCommandLineOption simulateOpt(QStringLiteral("simulate-inches"),
-        QStringLiteral("Draw the 800x600 canvas at the physical size of a screen with this diagonal."),
+        QStringLiteral("Draw the 1872x1404 canvas at the physical size of a screen with this diagonal."),
         QStringLiteral("inches"));
     const QCommandLineOption dpiOpt(QStringLiteral("dpi"),
         QStringLiteral("Screen density for --simulate-inches when the platform reports a wrong one."),
@@ -120,6 +120,7 @@ int main(int argc, char *argv[])
         {QStringLiteral("initialArtwork"), cli.value(artworkOpt)},
         {QStringLiteral("simulateInches"), cli.value(simulateOpt).toDouble()},
         {QStringLiteral("dpiOverride"), cli.value(dpiOpt).toDouble()},
+        {QStringLiteral("fullSize"), cli.isSet(shotOpt)},
     };
     if (cli.isSet(sizeOpt)) {
         const QStringList wh = cli.value(sizeOpt).split(QLatin1Char('x'));
