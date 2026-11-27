@@ -1,0 +1,185 @@
+"""A fake Home Assistant WebSocket server for tests.
+
+Usage:
+
+    async with FakeHA() as ha:
+        ha.states["light.porch"] = {"state": "off", "attributes": {"friendly_name": "Porch"}}
+        client = HAClient(ha.url, ha.token)
+        ...
+        await ha.set_state("light.porch", "on")
+        await ha.drop()
+
+Attributes tests may read or set: states, calls, responses, errors,
+subscribe_count, pings, config.
+"""
+
+import time
+from datetime import datetime, timezone
+from typing import Any
+
+from aiohttp import WSMsgType, web
+from aiohttp.test_utils import TestServer
+
+TOKEN = "test-token"
+
+
+def _iso(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, tz=timezone.utc).isoformat()
+
+
+class FakeHA:
+    def __init__(self, token: str = TOKEN) -> None:
+        self.token = token
+        # entity_id -> {"state": str, "attributes": dict, "last_changed": float, "last_updated": float (optional)}
+        self.states: dict[str, dict[str, Any]] = {}
+        self.calls: list[dict[str, Any]] = []  # every call_service message received
+        self.responses: dict[tuple[str, str], Any] = {}  # (domain, service) -> response
+        self.errors: dict[tuple[str, str], dict[str, str]] = {}  # (domain, service) -> {"code", "message"}
+        self.config: dict[str, Any] = {"time_zone": "America/Los_Angeles"}
+        self.subscribe_count = 0
+        self.pings = 0
+        self.url = ""
+        self._sockets: list[web.WebSocketResponse] = []
+        self._subs: dict[web.WebSocketResponse, int] = {}
+        self._server: TestServer | None = None
+
+    async def __aenter__(self) -> "FakeHA":
+        await self.start()
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self.stop()
+
+    async def start(self) -> None:
+        app = web.Application()
+        app.router.add_get("/api/websocket", self._handle)
+        self._server = TestServer(app, host="127.0.0.1", port=0)
+        await self._server.start_server()
+        self.url = f"ws://127.0.0.1:{self._server.port}/api/websocket"
+
+    async def stop(self) -> None:
+        await self.drop()
+        if self._server is not None:
+            await self._server.close()
+            self._server = None
+
+    # -- test helpers ------------------------------------------------------
+
+    async def set_state(self, entity_id: str, state: str, attrs: dict | None = None) -> None:
+        """Update a state and push a "c" event to every subscriber."""
+        now = time.time()
+        old = self.states.get(entity_id)
+        changed = old is None or old["state"] != state
+        entry = {
+            "state": state,
+            "attributes": {**(old["attributes"] if old else {}), **(attrs or {})},
+            "last_changed": now if changed else old["last_changed"],
+            "last_updated": now,
+        }
+        self.states[entity_id] = entry
+        plus: dict[str, Any] = {"s": state, "lu": now, "a": dict(attrs or {})}
+        if changed:
+            plus["lc"] = now
+        await self._broadcast({"c": {entity_id: {"+": plus}}})
+
+    async def remove_state(self, entity_id: str) -> None:
+        self.states.pop(entity_id, None)
+        await self._broadcast({"r": [entity_id]})
+
+    async def drop(self) -> None:
+        """Close every open socket (simulates HA restarting)."""
+        for ws in list(self._sockets):
+            await ws.close()
+
+    # -- internals ---------------------------------------------------------
+
+    async def _broadcast(self, event: dict) -> None:
+        for ws, sub_id in list(self._subs.items()):
+            await ws.send_json({"id": sub_id, "type": "event", "event": event})
+
+    def _compressed(self, entity_ids: list[str] | None) -> dict[str, Any]:
+        out = {}
+        for eid, s in self.states.items():
+            if entity_ids is not None and eid not in entity_ids:
+                continue
+            d: dict[str, Any] = {"s": s["state"], "a": s["attributes"], "lc": s["last_changed"]}
+            lu = s.get("last_updated", s["last_changed"])
+            if lu != s["last_changed"]:
+                d["lu"] = lu
+            out[eid] = d
+        return out
+
+    def _get_states(self) -> list[dict]:
+        return [
+            {
+                "entity_id": eid,
+                "state": s["state"],
+                "attributes": s["attributes"],
+                "last_changed": _iso(s["last_changed"]),
+                "last_updated": _iso(s.get("last_updated", s["last_changed"])),
+            }
+            for eid, s in self.states.items()
+        ]
+
+    async def _handle(self, request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        self._sockets.append(ws)
+        try:
+            await ws.send_json({"type": "auth_required", "ha_version": "2025.1.0"})
+            msg = await ws.receive_json()
+            if msg.get("type") != "auth" or msg.get("access_token") != self.token:
+                await ws.send_json({"type": "auth_invalid", "message": "Invalid access token"})
+                return ws
+            await ws.send_json({"type": "auth_ok", "ha_version": "2025.1.0"})
+            async for raw in ws:
+                if raw.type != WSMsgType.TEXT:
+                    break
+                await self._command(ws, raw.json())
+        finally:
+            self._subs.pop(ws, None)
+            if ws in self._sockets:
+                self._sockets.remove(ws)
+        return ws
+
+    async def _command(self, ws: web.WebSocketResponse, msg: dict) -> None:
+        mid, kind = msg["id"], msg["type"]
+
+        async def ok(result: Any = None) -> None:
+            await ws.send_json({"id": mid, "type": "result", "success": True, "result": result})
+
+        if kind == "ping":
+            self.pings += 1
+            await ws.send_json({"id": mid, "type": "pong"})
+        elif kind == "subscribe_entities":
+            self.subscribe_count += 1
+            self._subs[ws] = mid
+            await ok()
+            await ws.send_json(
+                {"id": mid, "type": "event", "event": {"a": self._compressed(msg.get("entity_ids"))}}
+            )
+        elif kind == "call_service":
+            self.calls.append(msg)
+            key = (msg["domain"], msg["service"])
+            if key in self.errors:
+                await ws.send_json(
+                    {"id": mid, "type": "result", "success": False, "error": self.errors[key]}
+                )
+            else:
+                result: dict[str, Any] = {"context": {"id": "ctx"}}
+                if msg.get("return_response"):
+                    result["response"] = self.responses.get(key, {})
+                await ok(result)
+        elif kind == "get_config":
+            await ok(self.config)
+        elif kind == "get_states":
+            await ok(self._get_states())
+        else:
+            await ws.send_json(
+                {
+                    "id": mid,
+                    "type": "result",
+                    "success": False,
+                    "error": {"code": "unknown_command", "message": f"Unknown command {kind}"},
+                }
+            )

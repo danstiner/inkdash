@@ -1,0 +1,247 @@
+import asyncio
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+from fakeha import TOKEN, FakeHA
+
+from inkdash_bridge.ha import HAClient, HAError, apply_compressed, ws_url
+from inkdash_bridge.model import EntityState
+
+ROOT = Path(__file__).resolve().parent.parent
+
+PORCH = {"state": "off", "attributes": {"friendly_name": "Porch"}, "last_changed": 1_700_000_000.0}
+
+
+def utc(epoch: float) -> datetime:
+    return datetime.fromtimestamp(epoch, tz=timezone.utc)
+
+
+@pytest.fixture
+async def ha():
+    async with FakeHA() as fake:
+        yield fake
+
+
+class Harness:
+    """Runs HAClient.run() in a task and records on_change calls."""
+
+    def __init__(self, fake: FakeHA, entity_ids: list[str], **kwargs) -> None:
+        kwargs.setdefault("backoff", (0.05, 0.2))
+        self.client = HAClient(fake.url, TOKEN, **kwargs)
+        self.entity_ids = entity_ids
+        self.changes: list[set[str]] = []
+        self._seen = asyncio.Event()
+        self.task: asyncio.Task | None = None
+
+    def on_change(self, ids: set[str]) -> None:
+        self.changes.append(ids)
+        self._seen.set()
+
+    async def next_change(self) -> set[str]:
+        async with asyncio.timeout(5):
+            await self._seen.wait()
+        self._seen.clear()
+        return self.changes[-1]
+
+    async def __aenter__(self) -> "Harness":
+        self.task = asyncio.create_task(self.client.run(self.entity_ids, self.on_change))
+        async with asyncio.timeout(5):
+            await self.client.connected.wait()
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        assert self.task is not None
+        self.task.cancel()
+        await asyncio.gather(self.task, return_exceptions=True)
+
+
+def test_ws_url():
+    assert ws_url("http://h:8123") == "ws://h:8123/api/websocket"
+    assert ws_url("https://h/") == "wss://h/api/websocket"
+    assert ws_url("ws://h:1/api/websocket") == "ws://h:1/api/websocket"
+
+
+async def test_auth_and_initial_states(ha):
+    ha.states["light.porch"] = dict(PORCH)
+    async with Harness(ha, ["light.porch"]) as h:
+        assert h.client.states["light.porch"].state == "off"
+        assert h.client.states["light.porch"].attributes["friendly_name"] == "Porch"
+        assert h.client.states["light.porch"].last_changed == utc(1_700_000_000.0)
+        assert h.changes == [{"light.porch"}]
+    assert ha.subscribe_count == 1
+
+
+async def test_bad_token_raises(ha):
+    client = HAClient(ha.url, "wrong", backoff=(0.01, 0.01))
+    with pytest.raises(HAError, match="auth_invalid"):
+        async with asyncio.timeout(5):
+            await client.run(["light.porch"], lambda ids: None)
+    assert ha.subscribe_count == 0
+
+
+async def test_change_event_updates_state_and_calls_back(ha):
+    ha.states["light.porch"] = dict(PORCH)
+    async with Harness(ha, ["light.porch"]) as h:
+        await h.next_change()  # initial "a"
+        await ha.set_state("light.porch", "on", {"brightness": 200})
+        assert await h.next_change() == {"light.porch"}
+        st = h.client.states["light.porch"]
+        assert st.state == "on"
+        assert st.attributes == {"friendly_name": "Porch", "brightness": 200}
+        await ha.remove_state("light.porch")
+        assert await h.next_change() == {"light.porch"}
+        assert "light.porch" not in h.client.states
+
+
+def test_apply_compressed():
+    states: dict[str, EntityState] = {}
+    changed = apply_compressed(
+        states,
+        {
+            "a": {
+                "light.a": {"s": "off", "a": {"x": 1, "y": 2}, "lc": 100.0},
+                "light.b": {"s": "on", "a": {}, "lc": 100.0, "lu": 150.0},
+            }
+        },
+    )
+    assert changed == {"light.a", "light.b"}
+    assert states["light.a"].last_changed == utc(100.0)
+    assert states["light.a"].last_updated == utc(100.0)  # lu absent -> lc
+    assert states["light.b"].last_updated == utc(150.0)
+
+    changed = apply_compressed(
+        states, {"c": {"light.a": {"+": {"s": "on", "lc": 200.0, "lu": 200.0, "a": {"z": 3}}, "-": {"a": ["x"]}}}}
+    )
+    assert changed == {"light.a"}
+    a = states["light.a"]
+    assert a.state == "on"
+    assert dict(a.attributes) == {"y": 2, "z": 3}
+    assert a.last_changed == utc(200.0)
+    assert a.last_updated == utc(200.0)
+
+    # "+" without lc keeps last_changed; lu updates last_updated
+    apply_compressed(states, {"c": {"light.a": {"+": {"lu": 300.0, "a": {"y": 9}}}}})
+    assert states["light.a"].last_changed == utc(200.0)
+    assert states["light.a"].last_updated == utc(300.0)
+    assert states["light.a"].attributes["y"] == 9
+    # ... and without lu keeps the old last_updated
+    apply_compressed(states, {"c": {"light.a": {"+": {"s": "off"}}}})
+    assert states["light.a"].last_updated == utc(300.0)
+
+    # "c" for an entity we don't know is ignored
+    assert apply_compressed(states, {"c": {"light.zzz": {"+": {"s": "on"}}}}) == set()
+    assert "light.zzz" not in states
+
+    changed = apply_compressed(states, {"r": ["light.b", "light.nope"]})
+    assert changed == {"light.b"}
+    assert set(states) == {"light.a"}
+
+
+async def test_call_service_with_response(ha):
+    ha.responses[("calendar", "get_events")] = {"calendar.family": {"events": [{"summary": "Dentist"}]}}
+    async with Harness(ha, []) as h:
+        result = await h.client.call_service(
+            "calendar",
+            "get_events",
+            {"duration": {"days": 1}},
+            target={"entity_id": "calendar.family"},
+            return_response=True,
+        )
+    assert result == {"calendar.family": {"events": [{"summary": "Dentist"}]}}
+    call = ha.calls[0]
+    assert call["target"] == {"entity_id": "calendar.family"}
+    assert call["service_data"] == {"duration": {"days": 1}}
+    assert call["return_response"] is True
+
+
+async def test_call_service_without_response_returns_none(ha):
+    async with Harness(ha, []) as h:
+        assert await h.client.call_service("light", "turn_on", target={"entity_id": "light.porch"}) is None
+    assert ha.calls[0]["return_response"] is False
+
+
+async def test_call_service_error(ha):
+    ha.errors[("ai_task", "generate_data")] = {"code": "home_assistant_error", "message": "model exploded"}
+    async with Harness(ha, []) as h:
+        with pytest.raises(HAError, match="model exploded"):
+            await h.client.call_service("ai_task", "generate_data", {}, return_response=True)
+
+
+async def test_get_config_and_states(ha):
+    ha.states["light.porch"] = dict(PORCH)
+    async with Harness(ha, []) as h:
+        assert (await h.client.get_config())["time_zone"] == "America/Los_Angeles"
+        listed = await h.client.get_states()
+        assert listed[0]["entity_id"] == "light.porch"
+        assert EntityState.from_ha(listed[0]).state == "off"
+
+
+async def test_reconnect_resubscribes(ha):
+    ha.states["light.porch"] = dict(PORCH)
+    async with Harness(ha, ["light.porch"]) as h:
+        await h.next_change()
+        await ha.drop()
+        async with asyncio.timeout(5):
+            while h.client.connected.is_set():
+                await asyncio.sleep(0)
+        assert h.client.states["light.porch"].state == "off"  # kept in the gap
+        assert await h.next_change() == {"light.porch"}  # new initial event
+        assert h.client.connected.is_set()
+        assert ha.subscribe_count == 2
+        assert h.client.states["light.porch"].state == "off"
+        await ha.set_state("light.porch", "on")
+        await h.next_change()
+        assert h.client.states["light.porch"].state == "on"
+
+
+async def test_command_waits_for_reconnect(ha):
+    async with Harness(ha, []) as h:
+        await ha.drop()
+        async with asyncio.timeout(5):
+            while h.client.connected.is_set():
+                await asyncio.sleep(0)
+        assert (await h.client.get_config(), ha.subscribe_count)[0]["time_zone"]
+        assert ha.subscribe_count == 2
+
+
+async def test_ping(ha):
+    async with Harness(ha, [], ping_interval=0.05):
+        async with asyncio.timeout(5):
+            while ha.pings < 2:
+                await asyncio.sleep(0.01)
+
+
+async def test_inventory_output(ha):
+    ha.states["light.porch"] = dict(PORCH)
+    ha.states["light.attic"] = {"state": "on", "attributes": {}, "last_changed": 1.0}
+    ha.states["sensor.t"] = {"state": "21.5", "attributes": {"friendly_name": "Temp"}, "last_changed": 1.0}
+    ha.states["switch.ignored"] = {"state": "on", "attributes": {}, "last_changed": 1.0}
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", "inkdash_bridge", "inventory", "--ha-url", ha.url,
+        env={**os.environ, "HA_TOKEN": TOKEN}, cwd=ROOT,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    out, err = await asyncio.wait_for(proc.communicate(), 20)
+    assert proc.returncode == 0, err
+    lines = out.decode().splitlines()
+    assert 'light.porch  off  "Porch"' in lines
+    assert 'light.attic  on  ""' in lines
+    assert lines.index("light") < lines.index('light.attic  on  ""') < lines.index('light.porch  off  "Porch"')
+    assert lines.index("light") < lines.index("sensor")
+    assert 'sensor.t  21.5  "Temp"' in lines
+    assert "switch.ignored" not in out.decode()
+    assert TOKEN not in out.decode() + err.decode()
+
+
+async def test_inventory_requires_token(ha):
+    env = {k: v for k, v in os.environ.items() if k != "HA_TOKEN"}
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", "inkdash_bridge", "inventory", "--ha-url", ha.url,
+        env=env, cwd=ROOT, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    _, err = await asyncio.wait_for(proc.communicate(), 20)
+    assert proc.returncode != 0
+    assert b"HA_TOKEN" in err
