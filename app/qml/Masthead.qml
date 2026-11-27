@@ -11,6 +11,30 @@ Item {
     width: 232
     height: Theme.h1[1]
 
+    // The digits are proportional, so the day and date sit after the widest
+    // time with as many characters ("1:00".."9:59", or "10:00".."12:59"):
+    // they move only at 1:00 and 10:00, never as the minutes change.
+    property real widest4: 0
+    property real widest5: 0
+    readonly property real dayX: Math.max(time.text.length > 4 ? widest5 : widest4, time.width) + 16
+    TextMetrics {
+        id: probe
+        font: time.font
+    }
+    function widest(hours) {
+        let w = 0;
+        for (const h of hours)
+            for (let m = 0; m < 60; m++) {
+                probe.text = h + ":" + (m < 10 ? "0" : "") + m;
+                w = Math.max(w, probe.advanceWidth);
+            }
+        return w;
+    }
+    Component.onCompleted: {
+        widest4 = widest([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        widest5 = widest([10, 11, 12]);
+    }
+
     Txt {
         id: time
         objectName: "time"
@@ -25,7 +49,7 @@ Item {
     Txt {
         id: day
         objectName: "day"
-        x: time.width + 16
+        x: head.dayX
         boxTop: -2                       // its capitals level with the top of the digits
         text: Fmt.dayName(head.now)
         font.family: Theme.serif

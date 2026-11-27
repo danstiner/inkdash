@@ -21,11 +21,38 @@ Item {
             const head = createTemporaryObject(headC, root)
             const time = findChild(head, "time"), day = findChild(head, "day"), date = findChild(head, "date")
             compare(head.height, Theme.h1[1])
-            compare(day.x, time.width + 16)
+            verify(day.x >= time.width + 16)
             compare(day.text, "Thursday")
             compare(date.x, day.x)
             compare(date.text, "26 November")
             verify(date.y > day.y)
+        }
+
+        function dayXAt(h, m) {
+            const head = createTemporaryObject(headC, root, { now: new Date(2026, 10, 26, h, m) })
+            const time = findChild(head, "time"), day = findChild(head, "day")
+            verify(day.x >= time.width + 16, time.text)
+            return day.x
+        }
+
+        function test_day_does_not_move_as_minutes_change() {
+            const x = dayXAt(2, 11)
+            compare(dayXAt(2, 47), x)
+            compare(dayXAt(9, 8), x)
+            compare(dayXAt(13, 0), x)               // 1:00 pm
+            const x5 = dayXAt(10, 0)
+            compare(dayXAt(12, 47), x5)
+            compare(dayXAt(22, 31), x5)
+            verify(x5 > x)
+        }
+
+        function test_day_clears_every_time() {
+            for (let h = 0; h < 24; h++)
+                for (let m = 0; m < 60; m += 13) {
+                    const head = createTemporaryObject(headC, root, { now: new Date(2026, 10, 26, h, m) })
+                    verify(findChild(head, "day").x >= findChild(head, "time").width + 16, h + ":" + m)
+                    head.destroy()
+                }
         }
 
         function test_long_date_keeps_the_month() {
@@ -33,6 +60,10 @@ Item {
             const date = findChild(head, "date")
             compare(date.text, "30 September")
             verify(date.x + date.width <= head.width)
+            const wide = createTemporaryObject(headC, root, { now: new Date(2026, 10, 25, 10, 8) })
+            const wday = findChild(wide, "day")
+            compare(wday.text, "Wednesday")
+            verify(wday.x + wday.width <= wide.width)
         }
 
         function test_long_press_opens_the_menu() {

@@ -38,7 +38,7 @@ Spacing:
 - Bottom row: 4 cards, bottom-aligned: Heat · Lights · EV · Home.
 
 ## Components
-- **Header** (columns 1–2, 501.3 wide, from y 16): the time (H1) at the left. The day name (H2) sits 16 px right of the digits, its capitals level with the top of the digits; the date ("26 November", sans 16, grey) is on a second line under it. Long-press on the header opens the system menu.
+- **Header** (columns 1–2, 501.3 wide, from y 16): the time (H1) at the left. The day name (H2) sits 16 px after the widest time with as many digits, so the day and date don't move as the minutes change; its capitals level with the top of the digits; the date ("26 November", sans 16, grey) is on a second line under it. Long-press on the header opens the system menu.
 - **Weather** (column 3, 234.7 × 66.4): today's icon (30 px) and temperature (H2) on the first row, today's `H°/ L°` (grey) under them, right-aligned to the temperature. To the right, the next three days: day name (grey), icon (18 px), `H°/ L°`. The spare width is shared equally between three gaps: after today, after the day names, after the icons.
 - **Summary** (columns 1–2): top-anchored at y 116.4, at most two lines (serif 18 / 25.2), 501 px wide.
 - **Lists** (columns 1–2): the labels sit at y 190.8 (summary top + two summary lines + 24) whether the summary takes one line, two or none. The lists run down to y 441. TODAY (events) is at the left, TODO (tasks) beside it; the two lists' labels and rows share their y.
