@@ -65,7 +65,7 @@ def facts(contract: dict, hourly: list[dict], tz: ZoneInfo, now: datetime) -> di
         # What the digest hashes: today's timed events whole (not only those still to come)
         # and the kinds of the house exceptions, not their text.
         "_timed": [[e["title"], e["start"]] for e in entries if not e.get("allDay")],
-        "_house_kinds": [r.get("icon") for r in rows if r["text"] != LITTER_BUSY],
+        "_house_kinds": [r.get("icon") or "" for r in rows if r["text"] != LITTER_BUSY],
     }
 
 

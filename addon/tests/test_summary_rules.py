@@ -161,3 +161,12 @@ def test_digest_ignores_grey_order_and_litter_cycles():
 def test_digest_changes_for_a_bold_litter_row():
     a = _row("printer", "Printing")
     assert _house_digest(a) != _house_digest(a, _row("litter", "Empty litter box", True))
+
+
+def test_digest_survives_a_row_without_an_icon():
+    def add_bare_row(contract):
+        status = next(c for c in contract["cards"] if c["type"] == "status")
+        status["rows"].append({"text": "Something new", "strong": True})
+    base, _ = _digest_at()
+    changed, _ = _digest_at(mutate_contract=add_bare_row)
+    assert changed != base
