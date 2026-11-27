@@ -1,5 +1,5 @@
 {
-  "_comment": "Fake dashboard snapshot matching the design reference (DESIGN.md, dashboard.html), an instance of contract schema 1. Times are local 24h HH:MM; the app formats them, except the add-on's ready-made card text (the car's line, the status rows). cards holds up to four typed cards drawn left to right. Any number may be null. snapshot is the moment the data describes, used by --freeze-clock for screenshots. summary is written by an LLM: at most ~100 characters, only what is unusual today.",
+  "_comment": "Fake dashboard snapshot matching the design reference (DESIGN.md, dashboard.html), an instance of contract schema 1. Times are local 24h HH:MM; the app formats them, except the add-on's ready-made card text (the car's line, the status rows). cards holds up to four typed cards drawn left to right. Any number may be null. snapshot is the moment the data describes, used by --freeze-clock for screenshots. A task's due is an ISO date or null; overdue is due before today. summary is written by an LLM: at most ~100 characters, only what is unusual today.",
   "schema": 1,
   "snapshot": {
     "date": "2026-11-26",
@@ -55,17 +55,23 @@
     {
       "id": "todo.home/1",
       "title": "Brine the turkey",
-      "done": true
+      "done": true,
+      "due": "2026-11-26",
+      "overdue": false
     },
     {
       "id": "todo.home/2",
       "title": "Chill the cider",
-      "done": false
+      "done": false,
+      "due": "2026-11-25",
+      "overdue": true
     },
     {
       "id": "todo.home/3",
       "title": "Set the table for eight",
-      "done": false
+      "done": false,
+      "due": "2026-11-26",
+      "overdue": false
     }
   ],
   "cards": [

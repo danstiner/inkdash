@@ -7,97 +7,136 @@ Item {
     width: 800; height: 480
 
     Component {
-        id: todayC
-        TodayList { width: 232; height: 247; now: new Date(2026, 10, 26, 14, 47) }
+        id: eventsC
+        EventList { width: 232; height: 150; now: new Date(2026, 10, 26, 14, 47) }
     }
     Component {
-        id: tightC
-        TodayList { width: 232; height: 100; now: new Date(2026, 10, 26, 14, 47) }
+        id: tightEventsC
+        EventList { width: 232; height: 72; now: new Date(2026, 10, 26, 14, 47) }
+    }
+    Component {
+        id: todoC
+        TodoList { width: 232; height: 200 }
+    }
+    Component {
+        id: tightTodoC
+        TodoList { width: 232; height: 100 }
     }
 
     TestCase {
-        name: "TodayList"
+        name: "EventList"
         when: windowShown
 
         function test_rows() {
-            const today = createTemporaryObject(todayC, root, {
+            const list = createTemporaryObject(eventsC, root, {
                 events: [{start: "13:30", end: "14:30", title: "b"},
                          {start: "10:00", end: "11:00", title: "a"},
-                         {start: "16:00", end: "19:00", title: "c"}],
-                tasks: [{id: "1", title: "x", done: false}, {id: "2", title: "y", done: true}]
+                         {start: "16:00", end: "19:00", title: "c"}]
             })
-            compare(today.rows.map(r => [r.title, !!r.bold]),
-                    [["a", false], ["b", false], ["c", true], ["x", false]])
+            compare(list.rows.map(r => [r.title, !!r.bold]), [["a", false], ["b", false], ["c", true]])
         }
 
         function test_tightDropsFinishedFirst() {
-            const tight = createTemporaryObject(tightC, root, {
-                events: [{start: "10:00", end: "11:00", title: "a"}, {start: "16:00", end: "19:00", title: "c"}],
-                tasks: [{id: "1", title: "x", done: false}, {id: "3", title: "z", done: false}]
+            const list = createTemporaryObject(tightEventsC, root, {
+                events: [{start: "10:00", end: "11:00", title: "a"},
+                         {start: "13:30", end: "14:30", title: "b"},
+                         {start: "16:00", end: "19:00", title: "c"},
+                         {start: "18:00", end: "19:00", title: "d"}]
             })
-            compare(tight.maxRows, 3)
-            compare(tight.rows.map(r => r.title), ["c", "x", "z"])
-        }
-
-        function test_tickedTaskLingersThenDrops() {
-            const today = createTemporaryObject(todayC, root, {
-                events: [{start: "13:30", end: "14:30", title: "b"},
-                         {start: "10:00", end: "11:00", title: "a"},
-                         {start: "16:00", end: "19:00", title: "c"}],
-                tasks: [{id: "1", title: "x", done: false}, {id: "2", title: "y", done: true}]
-            })
-            today.toggle("1")
-            compare(!!today.ticked["1"], true)
-            compare(today.rows.length, 4)
-            tryVerify(() => today.rows.length === 3, 5000)
-            compare(today.rows.map(r => r.title), ["a", "b", "c"])
-        }
-
-        function test_today_keeps_tick_on_same_tasks() {
-            const today = createTemporaryObject(todayC, root, {
-                events: [],
-                tasks: [{id: "1", title: "x", done: false}, {id: "2", title: "y", done: false}]
-            })
-            today.toggle("1")
-            today.tasks = [{id: "1", title: "x", done: false}, {id: "2", title: "y", done: false}]
-            compare(!!today.ticked["1"], true)
-            today.tasks = [{id: "2", title: "y", done: false}]
-            compare(!!today.ticked["1"], false)
+            compare(list.maxRows, 3)
+            compare(list.rows.map(r => r.title), ["b", "c", "d"])
         }
 
         function test_allDayFirst() {
-            const today = createTemporaryObject(todayC, root, {
+            const list = createTemporaryObject(eventsC, root, {
                 events: [{start: "16:00", end: "19:00", title: "c"},
                          {title: "Thanksgiving", allDay: true},
-                         {start: "10:00", end: "11:00", title: "a"}],
-                tasks: []
+                         {start: "10:00", end: "11:00", title: "a"}]
             })
-            compare(today.rows.map(r => [r.title, r.time, !!r.bold]),
+            compare(list.rows.map(r => [r.title, r.time, !!r.bold]),
                     [["Thanksgiving", "", false], ["a", "10:00", false], ["c", "4:00", true]])
         }
 
         function test_allDayKeptWhenTight() {
-            const tight = createTemporaryObject(tightC, root, {
+            const list = createTemporaryObject(tightEventsC, root, {
                 events: [{title: "T", allDay: true},
                          {start: "10:00", end: "11:00", title: "a"},
-                         {start: "16:00", end: "19:00", title: "c"}],
-                tasks: [{id: "1", title: "x", done: false}]
+                         {start: "11:00", end: "12:00", title: "b"},
+                         {start: "16:00", end: "19:00", title: "c"}]
             })
-            compare(tight.maxRows, 3)
-            compare(tight.rows.map(r => r.title), ["T", "c", "x"])
+            compare(list.rows.map(r => r.title), ["T", "b", "c"])
         }
 
         function test_allDayTitleStartsAtLeftEdge() {
-            const today = createTemporaryObject(todayC, root, {
+            const list = createTemporaryObject(eventsC, root, {
                 events: [{title: "Thanksgiving", allDay: true},
-                         {start: "10:00", end: "11:00", title: "a"}],
-                tasks: []
+                         {start: "10:00", end: "11:00", title: "a"}]
             })
-            const allDay = findChild(findChild(today, "row0"), "title")
-            const timed = findChild(findChild(today, "row1"), "title")
+            const allDay = findChild(findChild(list, "row0"), "title")
+            const timed = findChild(findChild(list, "row1"), "title")
             compare(allDay.x, 0)
-            compare(allDay.width, today.width)
+            compare(allDay.width, list.width)
             verify(timed.x > 40)           // timed rows keep the time column
+        }
+    }
+
+    TestCase {
+        name: "TodoList"
+        when: windowShown
+
+        function test_openTasksOnly() {
+            const list = createTemporaryObject(todoC, root, {
+                tasks: [{id: "1", title: "x", done: false}, {id: "2", title: "y", done: true}]
+            })
+            compare(list.rows.map(r => r.title), ["x"])
+        }
+
+        function test_overdueShowsItsDueDate() {
+            const list = createTemporaryObject(todoC, root, {
+                tasks: [{id: "1", title: "Late", done: false, due: "2026-11-12", overdue: true},
+                        {id: "2", title: "Today", done: false, due: "2026-11-26", overdue: false},
+                        {id: "3", title: "Whenever", done: false, due: null, overdue: false}]
+            })
+            const due = i => findChild(findChild(list, "row" + i), "due")
+            compare(due(0).text, "12 Nov")
+            verify(due(0).visible)
+            verify(!due(1).visible)
+            verify(!due(2).visible)
+            const title = findChild(findChild(list, "row0"), "title")
+            verify(title.x + title.width <= due(0).x)       // the title stops short of the date
+        }
+
+        function test_moreRowWhenTight() {
+            const tasks = []
+            for (let i = 0; i < 6; i++)
+                tasks.push({id: String(i), title: "t" + i, done: false})
+            const list = createTemporaryObject(tightTodoC, root, { tasks: tasks })
+            compare(list.maxRows, 3)
+            compare(list.rows.map(r => r.title), ["t0", "t1", "+4 more"])
+            list.tasks = tasks.slice(0, 3)
+            compare(list.rows.map(r => r.title), ["t0", "t1", "t2"])
+        }
+
+        function test_tickedTaskLingersThenDrops() {
+            const list = createTemporaryObject(todoC, root, {
+                tasks: [{id: "1", title: "x", done: false}, {id: "2", title: "y", done: false}]
+            })
+            list.toggle("1")
+            compare(!!list.ticked["1"], true)
+            compare(list.rows.length, 2)
+            tryVerify(() => list.rows.length === 1, 5000)
+            compare(list.rows.map(r => r.title), ["y"])
+        }
+
+        function test_keeps_tick_on_same_tasks() {
+            const list = createTemporaryObject(todoC, root, {
+                tasks: [{id: "1", title: "x", done: false}, {id: "2", title: "y", done: false}]
+            })
+            list.toggle("1")
+            list.tasks = [{id: "1", title: "x", done: false}, {id: "2", title: "y", done: false}]
+            compare(!!list.ticked["1"], true)
+            list.tasks = [{id: "2", title: "y", done: false}]
+            compare(!!list.ticked["1"], false)
         }
     }
 }

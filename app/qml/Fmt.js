@@ -21,6 +21,10 @@ function dayMonth(date, short) {                                         // "26 
     const m = MONTHS[date.getMonth()];
     return date.getDate() + " " + (short ? m.slice(0, 3) : m);
 }
+function shortDate(iso) {                                                // "2026-11-12" -> "12 Nov"
+    const p = String(iso).split("-").map(Number);
+    return dayMonth(new Date(p[0], p[1] - 1, p[2]), true);
+}
 function dayOfYear(date) { return Math.floor((date - new Date(date.getFullYear(), 0, 1)) / 86400000); }
 function deg(n) { return n == null ? "—" : Math.round(Number(n)) + "°"; }
 function hiLo(high, low) { return deg(high) + "/ " + deg(low); }

@@ -38,9 +38,9 @@ Item {
     }
     Component {
         id: todayC
-        TodayList {
-            width: 232; height: 247; now: new Date(2026, 10, 26, 14, 47)
-            leaveMs: 50; confirmTimeoutMs: 300; events: []
+        TodoList {
+            width: 232; height: 247
+            leaveMs: 50; confirmTimeoutMs: 300
             tasks: [{ id: "a", title: "x", done: false }, { id: "b", title: "y", done: false }]
         }
     }

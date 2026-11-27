@@ -23,7 +23,9 @@ set(QML_FILES
     qml/TextButton.qml
     qml/Sheet.qml
     qml/Masthead.qml
-    qml/TodayList.qml
+    qml/Weather.qml
+    qml/EventList.qml
+    qml/TodoList.qml
     qml/Artwork.qml
     qml/CardSlot.qml
     qml/HeatCard.qml

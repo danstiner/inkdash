@@ -5,7 +5,7 @@ import "Fmt.js" as Fmt
 //
 //   16 px padding all round, 32 px gutters (between columns, between the
 //   cards, and between the top block and the cards)
-//   top:    [time, date, weather] [today]  [artwork]      three 234.7 px columns
+//   top:    [time, date, events] [weather, todo]  [artwork]   three 234.7 px columns
 //           [summary, under the first two columns]  [caption]
 //   bottom: [heat] [lights] [car] [home]                  four 168 px columns,
 //                                                         bottom-aligned
@@ -31,21 +31,41 @@ Item {
     readonly property real topBottom: cardsTop - Theme.gutter                       // 337: end of summary and caption
 
     Masthead {
+        id: head
         x: Theme.pad
         y: Theme.pad
         width: dash.col3
         now: dash.now
-        weather: dash.d.weather
         onMenuRequested: dash.menuRequested()
     }
 
-    TodayList {
-        x: Theme.pad + dash.col3 + Theme.gutter
-        y: Theme.pad
+    // The event rows and the task rows start at the same y, so the two lists
+    // line up row for row.
+    readonly property real listTop: head.y + head.height + 18
+
+    EventList {
+        objectName: "events"
+        x: Theme.pad
+        y: dash.listTop
         width: dash.col3
         height: summary.y - 18 - y
         now: dash.now
         events: dash.d.calendar ? dash.d.calendar.today : []
+    }
+
+    Weather {
+        x: Theme.pad + dash.col3 + Theme.gutter
+        y: Theme.pad
+        width: dash.col3
+        weather: dash.d.weather
+    }
+
+    TodoList {
+        objectName: "todo"
+        x: Theme.pad + dash.col3 + Theme.gutter
+        y: dash.listTop - rowsTop
+        width: dash.col3
+        height: summary.y - 18 - y
         tasks: dash.d.tasks || []
         actions: dash.actions
         onFailed: text => dash.addFailure(text)

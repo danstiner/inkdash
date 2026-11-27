@@ -59,7 +59,7 @@ def build_contract(inputs: Inputs, opts: Options, now: datetime, memo: Memo) -> 
         "weather": weather_piece(states.get(opts.weather), inputs.twice_daily, inputs.hourly,
                                  tz, now, memo.weather),
         "calendar": {"today": merge_events(inputs.calendar, tz, local.date())},
-        "tasks": tasks_piece(inputs.tasks),
+        "tasks": tasks_piece(inputs.tasks, local.date()),
         "cards": cards,
     }
 

@@ -115,7 +115,7 @@ local `HH:MM`. Any number may be `null`, which shows as "—".
 | `summary` | string, ≤ ~100 characters | the serif line under the masthead (LLM-written: only what's unusual today) |
 | `weather` | `null`, or `condition`, `temperature`, `high`, `low`, `daily[3] {day, condition, high, low}` | the masthead's weather block (omitted when `null`); conditions use Home Assistant names (`rainy`, `partlycloudy`, …) |
 | `calendar.today` | `[{start, end, title}]`, or `{title, allDay: true}` for an all-day event | timed rows (all-day events are untimed rows); the next one to start is bold; finished events drop off first when space runs out |
-| `tasks` | `[{id, title, done}]` | open to-dos with checkboxes; done ones are hidden |
+| `tasks` | `[{id, title, done, due, overdue}]` | open to-dos with checkboxes; done ones are hidden. `due` is an ISO date or `null`; an overdue task shows its due date |
 | `cards` | up to four typed cards | the bottom row, left to right; an unknown type leaves its column empty |
 | `cards[]` `climate` | `entity`, `mode` (heat/cool/heat_cool/off), `action`, `current`, `humidity`, `heatTo`, `coolTo` | Heat card |
 | `cards[]` `lights` | `lights: [{entity, name, on}]` | Lights card (first three) |

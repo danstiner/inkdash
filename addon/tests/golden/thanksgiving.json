@@ -58,12 +58,16 @@
     {
       "id": "6Xg2",
       "title": "Chill the cider",
-      "done": false
+      "done": false,
+      "due": "2026-11-26",
+      "overdue": false
     },
     {
       "id": "6Xg3",
       "title": "Set the table for eight",
-      "done": false
+      "done": false,
+      "due": "2026-11-26",
+      "overdue": false
     }
   ],
   "cards": [

@@ -32,8 +32,11 @@ def order_today(tasks: list[TodoTask], today: date) -> list[TodoTask]:
     return overdue + rest
 
 
-def tasks_piece(tasks: list[TodoTask]) -> list[dict]:
-    return [{"id": t.id, "title": t.title, "done": False} for t in tasks]
+def tasks_piece(tasks: list[TodoTask], today: date) -> list[dict]:
+    """The contract's tasks; `due` is an ISO date or None, `overdue` is due < today."""
+    return [{"id": t.id, "title": t.title, "done": False,
+             "due": t.due.isoformat() if t.due else None,
+             "overdue": t.due is not None and t.due < today} for t in tasks]
 
 
 def _parse(raw: dict) -> TodoTask:

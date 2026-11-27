@@ -4,6 +4,7 @@ Reference render: `dashboard.html` (static, 800×480, open in a browser). Sample
 Where this spec and the render disagree, the spec wins. Later changes aren't in the render:
 
 - 16 px padding and 32 px gutters (the render uses 28 and 24);
+- the top row: events under the date, weather and TODO in column 2 (the render has the weather under the date and one Today list);
 - the artwork title is 16 px;
 - the Heat card's line reads "Idle · RH 48%";
 - the Home card shows only exceptions, top-aligned under its label, with no all-clear line;
@@ -22,7 +23,7 @@ Where this spec and the render disagree, the spec wins. Later changes aren't in 
 | Serif H2 | Shippori Mincho B1 | 700 | 28 / 1.1 | Day name, current temp, setpoint, charge % |
 | Serif paragraph | Shippori Mincho B1 | 500 | 18 / 1.4 | Daily summary |
 | Serif small | Shippori Mincho B1 | 500 | 16 / 1.3 | Artwork title (same size as its sans credit) |
-| Sans label | Zen Kaku Gothic Antique | 500, UPPERCASE, +0.1em | 14 / 1.3 | Section labels (TODAY, HEAT…) |
+| Sans label | Zen Kaku Gothic Antique | 500, UPPERCASE, +0.1em | 14 / 1.3 | Section labels (TODO, HEAT…) |
 | Sans text | Zen Kaku Gothic Antique | 400 (700 for emphasis) | 16 / 1.3 | Everything else |
 
 Rule: serif for what you *read* (masthead, summary, art title); sans for what you *scan or tap*.
@@ -32,13 +33,16 @@ Fonts: Google Fonts (`Shippori+Mincho+B1:wght@500;700;800`, `Zen+Kaku+Gothic+Ant
 - Padding 16 px all round; gutter 32 px everywhere: between the columns, between the bottom cards, and between the top block and the cards.
 - Rows: the cards (95 px tall) sit on the bottom padding; the top block fills the height above them, less one gutter (y 16–337).
 - Top row: 3 equal columns.
-  - Columns 1–2 (one block): `[time + day/date + weather]` | `[Today list]`, then the summary as one full-width line beneath.
+  - Column 1: time, day/date, then today's events (no label: they're implicitly today's).
+  - Column 2: weather at the top, then TODO. The first task row and the first event row share a y, so the two lists line up row for row.
+  - Under columns 1–2: the summary, one line across both.
   - Column 3: artwork (fills height) + caption (title 16 serif, credit 16 sans grey).
 - Bottom row: 4 equal columns, bottom-aligned: Heat · Lights · Car · Home.
 
 ## Components
 - **Weather:** icon (30 px) + current temp (H2) over `H°/ L°` (grey); 3-day list `Day  icon  H°/ L°`.
-- **Today:** all-day events first, starting at the left edge (no time column); then timed events (time in grey, 2.8em column; next big event bold); then open to-dos with checkboxes in the time column. Completed to-dos hidden.
+- **Events:** all-day events first, starting at the left edge (no time column); then timed events (time in grey, 2.8em column; next big event bold). When rows run out, events that are over go first.
+- **TODO:** open tasks, a 14 px checkbox then the title. An overdue task shows its due date in grey at the right ("25 Nov"). Completed tasks hidden. Past the rows that fit, the last row reads "+N more" in grey.
 - **Action card:** label → 44 px control row → one grey text line.
   - Visible buttons are 36 px circles (1.5 px outline, or solid black when on); hit area 44×44 (~8.8 mm). Edge buttons bleed 4 px outside the card so circles align with the label.
   - Heat: − / setpoint (H2) / +; line "Heating · RH 38%" (action, indoor humidity; the humidity is left out when unknown). The current temperature isn't shown: with it, the line would be 191 px on the 168 px card. Section labels are titles only.
@@ -52,4 +56,4 @@ Fonts: Google Fonts (`Shippori+Mincho+B1:wght@500;700;800`, `Zen+Kaku+Gothic+Ant
 ## Behaviour notes
 - Summary is LLM-written, ≤ 2 lines (~100 chars); mention only what's unusual. The line is 501 px wide; the add-on checks the fit at 488 px, so it errs short.
 - Artwork rotates daily; the art column can later host timers / media controls.
-- The summary is capped at two lines and sits on the top block's bottom edge; the Today list above it gives up rows when it needs the room.
+- The summary is capped at two lines and sits on the top block's bottom edge; the events and TODO lists above it give up rows when it needs the room.

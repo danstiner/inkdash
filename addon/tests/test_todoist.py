@@ -129,5 +129,12 @@ async def test_missing_orders_default_zero():
 
 
 def test_tasks_piece():
-    t = TodoTask("1", "Milk", None, 0, 0)
-    assert tasks_piece([t]) == [{"id": "1", "title": "Milk", "done": False}]
+    today = date(2026, 11, 27)
+    tasks = [TodoTask("1", "Milk", None, 0, 0),
+             TodoTask("2", "Bread", date(2026, 11, 27), 0, 0),
+             TodoTask("3", "Eggs", date(2026, 11, 12), 0, 0)]
+    assert tasks_piece(tasks, today) == [
+        {"id": "1", "title": "Milk", "done": False, "due": None, "overdue": False},
+        {"id": "2", "title": "Bread", "done": False, "due": "2026-11-27", "overdue": False},
+        {"id": "3", "title": "Eggs", "done": False, "due": "2026-11-12", "overdue": True},
+    ]

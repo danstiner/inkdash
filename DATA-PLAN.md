@@ -138,6 +138,8 @@ The add-on connects to `ws://supervisor/core/websocket` and authenticates with
   - Results are sorted the way the Today view sorts them: overdue first, then
     by its manual order (`day_order`). Check the order against the Todoist app
     in Phase 0.
+- **Overdue:** each task carries its `due` date (ISO, or `null`) and `overdue`
+  (due before today). The app shows an overdue task's due date beside it.
 - **Ticking off a task** closes it in Todoist, which also advances recurring
   tasks the way Todoist does.
 - **Refresh:** every 60 s, and right after a completion.
