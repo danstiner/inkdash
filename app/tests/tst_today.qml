@@ -86,5 +86,18 @@ Item {
             compare(tight.maxRows, 3)
             compare(tight.rows.map(r => r.title), ["T", "c", "x"])
         }
+
+        function test_allDayTitleStartsAtLeftEdge() {
+            const today = createTemporaryObject(todayC, root, {
+                events: [{title: "Thanksgiving", allDay: true},
+                         {start: "10:00", end: "11:00", title: "a"}],
+                tasks: []
+            })
+            const allDay = findChild(findChild(today, "row0"), "title")
+            const timed = findChild(findChild(today, "row1"), "title")
+            compare(allDay.x, 0)
+            compare(allDay.width, today.width)
+            verify(timed.x > 40)           // timed rows keep the time column
+        }
     }
 }

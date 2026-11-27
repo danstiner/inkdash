@@ -35,7 +35,7 @@ Fonts: Google Fonts (`Shippori+Mincho+B1:wght@500;700;800`, `Zen+Kaku+Gothic+Ant
 
 ## Components
 - **Weather:** icon (30 px) + current temp (H2) over `H°/ L°` (grey); 3-day list `Day  icon  H°/ L°`.
-- **Today:** timed events (time in grey, 2.8em column; next big event bold), then open to-dos with checkboxes in the time column. Completed to-dos hidden.
+- **Today:** all-day events first, starting at the left edge (no time column); then timed events (time in grey, 2.8em column; next big event bold); then open to-dos with checkboxes in the time column. Completed to-dos hidden.
 - **Action card:** label → 44 px control row → one grey text line.
   - Visible buttons are 36 px circles (1.5 px outline, or solid black when on); hit area 44×44 (~8.8 mm). Edge buttons bleed 4 px outside the card so circles align with the label.
   - Heat: − / setpoint (H2) / +; line "Now 66° · 38% · Heating" (current temperature, indoor humidity, action). The humidity is left out when unknown. At 167 px of the card's 168 the line just fits. Section labels are titles only.

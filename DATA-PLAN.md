@@ -121,8 +121,8 @@ The add-on connects to `ws://supervisor/core/websocket` and authenticates with
   Assistant's time zone (`get_config`). Every 5 minutes, and whenever a
   calendar entity changes.
 - **All-day events** (holidays, birthdays, "Mom visiting") become **untimed
-  rows** at the top of Today, with an empty time column. They also go to the
-  summary.
+  rows** at the top of Today, starting at the left edge without the time
+  column. They also go to the summary.
   - In the contract they appear as `{"title": "Thanksgiving", "allDay": true}`.
   - They count as lasting all day, so they are never treated as finished
     while the day lasts. When rows run short, finished timed events still drop

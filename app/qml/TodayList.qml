@@ -98,9 +98,11 @@ Item {
     readonly property var rows: {
         const nowMins = Fmt.minsOf(now);
         const all = list.events || [];
-        // All-day events: untimed, never bold, never dropped.
+        // All-day events: untimed (the title starts at the left edge), never
+        // bold, never dropped.
         const allDayRows = all.filter(e => e.allDay)
-                              .map(e => ({ kind: "event", time: "", title: e.title, bold: false, over: false }));
+                              .map(e => ({ kind: "event", allDay: true, time: "", title: e.title,
+                                           bold: false, over: false }));
         const timed = all.filter(e => !e.allDay).slice().sort((a, b) => Fmt.mins(a.start) - Fmt.mins(b.start));
         const next = timed.findIndex(e => Fmt.mins(e.start) > nowMins);
         let evRows = timed.map((e, i) => ({ kind: "event", time: Fmt.clock(e.start), title: e.title,
@@ -124,6 +126,7 @@ Item {
             id: row
             required property var modelData
             required property int index
+            objectName: "row" + index
             y: list.rowsTop + index * list.pitch
             width: list.width
             height: Theme.text[1]
@@ -148,7 +151,8 @@ Item {
                 Icon { anchors.centerIn: parent; size: 12; name: "check-white"; visible: row.isTicked }
             }
             Txt {
-                x: 44.8 + 10
+                objectName: "title"
+                x: row.modelData.allDay ? 0 : 44.8 + 10
                 width: row.width - x
                 boxTop: 0
                 elide: Text.ElideRight
