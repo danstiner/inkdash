@@ -21,7 +21,7 @@ sources, keeping it live, and carrying actions back.
 | Power | Emporia Vue, through Home Assistant |
 | Garage | ratgdo, through Home Assistant |
 | Printer | yes, through Home Assistant (entities picked in Phase 0) |
-| Smart locks | none; the Home card's grey line reads "Garage closed" |
+| Smart locks | none |
 | Plant sensors | later: thirsty plants become Home exceptions |
 | Action cards | the four from the design for v0; the contract is shaped so cards become configurable later |
 | Weather | NWS |
@@ -242,9 +242,8 @@ On the Home card:
 - It appears only once the door has been open for `after_minutes` (default 5),
   so driving out doesn't flash the screen twice. Opening and closing count as
   open until the door reports closed.
-- **The grey line** says the house is secure. With no smart locks, it reads
-  **"Garage closed"**. "Everything locked", the spec's example, needs locks
-  to be true.
+- **A closed garage shows nothing.** The Home card lists only exceptions, and
+  shows just its label when all is well.
 - Closing the door from the screen isn't in v0. Later it could be a tap on the
   row with a confirmation, for closing only, never opening.
 
@@ -284,8 +283,7 @@ cards as an ordered, typed list, and the add-on does the deciding:
   {"type": "lights", "lights": [{"entity": "light.kitchen", "name": "Kitchen", "on": true}, …]},
   {"type": "car", "battery": 72, "limit": 80, "line": "To 80% · 11:40 pm"},
   {"type": "status", "label": "Home", "rows": [
-    {"icon": "bolt", "text": "Using 1.8 kW", "strong": true},
-    {"icon": "check", "text": "Garage closed", "strong": false}]}
+    {"icon": "bolt", "text": "Using 1.8 kW", "strong": true}]}
 ]
 ```
 

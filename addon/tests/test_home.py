@@ -53,11 +53,9 @@ def test_garage_grace_period_shows_neither():
     assert card(states, opts(garage=GARAGE))["rows"] == []
 
 
-def test_garage_closed_calm():
+def test_garage_closed_shows_nothing():
     states = {DOOR: st(DOOR, "closed", since=at(60))}
-    assert card(states, opts(garage=GARAGE))["rows"] == [
-        {"icon": "check", "text": "Garage closed", "strong": False},
-    ]
+    assert card(states, opts(garage=GARAGE))["rows"] == []
 
 
 def test_garage_unavailable():
@@ -188,7 +186,6 @@ def test_row_order():
     assert card(states, o) == {"type": "status", "label": "Home", "rows": [
         {"icon": "printer", "text": "Print done 3:50", "strong": True},
         {"icon": "bolt", "text": "Using 2.0 kW", "strong": True},
-        {"icon": "check", "text": "Garage closed", "strong": False},
     ]}
 
 

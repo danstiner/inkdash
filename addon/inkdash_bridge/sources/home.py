@@ -18,21 +18,19 @@ class HomeMemo:
     thirsty: set[str] = field(default_factory=set)
 
 
-def _garage(states: States, opt: GarageOpt, now: datetime, tz: ZoneInfo) -> tuple[list[dict], bool]:
-    """Returns (exception rows, whether the grey 'Garage closed' line applies)."""
+def _garage(states: States, opt: GarageOpt, now: datetime, tz: ZoneInfo) -> list[dict]:
+    """The garage only shows when it needs attention: open, or its state unknown."""
     if opt.door not in states:
-        return [{"icon": "garage", "text": "Garage status unknown", "strong": True}], False
+        return [{"icon": "garage", "text": "Garage status unknown", "strong": True}]
     entity = states[opt.door]
     held = now - entity.last_changed
     grace = timedelta(minutes=opt.after_minutes)
-    if entity.state == "closed":
-        return [], True
-    if held < grace:
-        return [], False
+    if entity.state == "closed" or held < grace:
+        return []
     if entity.state in _NO_DATA:
-        return [{"icon": "garage", "text": "Garage status unknown", "strong": True}], False
+        return [{"icon": "garage", "text": "Garage status unknown", "strong": True}]
     since = entity.last_changed.astimezone(tz)
-    return [{"icon": "garage", "text": f"Garage open since {clock(since)}", "strong": True}], False
+    return [{"icon": "garage", "text": f"Garage open since {clock(since)}", "strong": True}]
 
 
 def _printer(states: States, opt: PrinterOpt, now: datetime, tz: ZoneInfo) -> list[dict]:
@@ -102,16 +100,12 @@ def _plants(states: States, plants: tuple[PlantOpt, ...], memo: HomeMemo) -> lis
 
 def home_card(states: States, opts: Options, now: datetime, tz: ZoneInfo, memo: HomeMemo) -> dict:
     rows: list[dict] = []
-    closed_line = False
     if opts.garage is not None:
-        garage_rows, closed_line = _garage(states, opts.garage, now, tz)
-        rows += garage_rows
+        rows += _garage(states, opts.garage, now, tz)
     if opts.printer is not None:
         rows += _printer(states, opts.printer, now, tz)
     if opts.power is not None:
         rows += _power(states, opts.power, memo)
     if opts.plants:
         rows += _plants(states, opts.plants, memo)
-    if closed_line:
-        rows.append({"icon": "check", "text": "Garage closed", "strong": False})
     return {"type": "status", "label": "Home", "rows": rows}

@@ -118,11 +118,6 @@
           "icon": "bolt",
           "text": "Using 1.8 kW",
           "strong": true
-        },
-        {
-          "icon": "check",
-          "text": "Everything locked",
-          "strong": false
         }
       ]
     }

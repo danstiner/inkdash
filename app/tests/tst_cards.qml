@@ -227,5 +227,16 @@ Item {
                 compare(label.boxTop, 0, n + " rows")
             }
         }
+
+        function test_home_rows_hang_from_the_label() {
+            const home = createTemporaryObject(homeC, root)
+            home.status = ({ label: "Home", rows: [{ icon: "garage", text: "Garage open since 3:10", strong: true }] })
+            compare(find(home, "row0").y, home.firstRowTop)
+            home.status = ({ label: "Home", rows: [{ icon: "garage", text: "a", strong: true },
+                                                   { icon: "printer", text: "b", strong: true },
+                                                   { icon: "bolt", text: "c", strong: true }] })
+            compare(find(home, "row0").y, home.firstRowTop)
+            compare(find(home, "row2").y, home.lastRowTop)
+        }
     }
 }
