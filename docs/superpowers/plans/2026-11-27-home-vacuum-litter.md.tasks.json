@@ -16,7 +16,7 @@
     {
       "id": 2,
       "subject": "Task 3: Ron and litter box rows, grey rows newest first",
-      "status": "pending",
+      "status": "completed",
       "description": "**Goal:** `home_card` adds Ron's and the litter box's rows per the spec's tables and orders grey rows newest first.\n\n**Files:**\n- Modify: `addon/inkdash_bridge/sources/home.py`\n- Test: `addon/tests/test_home.py`\n\n**Acceptance Criteria:**\n- [ ] `_vacuum(states, opt: VacuumOpt) -> list[dict]` and `_litter_box(states, opt: LitterBoxOpt) -> list[dict]` implement the spec's tables exactly (wording, tier, codes, thresholds, one drawer row)\n- [ ] Unavailable/unknown/non-numeric values produce no row and no error\n- [ ] Grey rows sort newest first by \"since\" as the Global Constraints define it; `HomeMemo.power_since: datetime | None` is set when power starts showing and cleared when it stops; ties keep the fixed order\n- [ ] Bold warnings keep their fixed order after notifications: garage, plants, Ron, litter box (drawer, faults/off, \"Add litter\")\n- [ ] The existing icon guard test covers Ron and litter box rows (strong and grey) and passes with Task 2's icons\n- [ ] No \"since\" or other new key reaches the contract\n\n**Verify:** `addon/.venv/bin/pytest -q addon/tests -W error` → all pass (golden unchanged: the fixture has no vacuum or litter box)\n\n```json:metadata\n{\"files\": [\"addon/inkdash_bridge/sources/home.py\", \"addon/tests/test_home.py\"], \"verifyCommand\": \"addon/.venv/bin/pytest -q addon/tests -W error\", \"acceptanceCriteria\": [\"_vacuum and _litter_box implement the spec tables exactly\", \"unavailable/unknown/non-numeric give no row\", \"grey rows newest first by since; power since = threshold crossing; ties keep fixed order\", \"bold warnings fixed order after notifications\", \"icon guard covers the new rows\", \"no new keys in the contract\"], \"modelTier\": \"standard\"}\n```",
       "blockedBy": [
         0,
@@ -34,5 +34,5 @@
       ]
     }
   ],
-  "lastUpdated": "2026-11-27T21:54:20+00:00"
+  "lastUpdated": "2026-11-27T21:57:14+00:00"
 }
