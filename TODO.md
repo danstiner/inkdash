@@ -105,3 +105,5 @@ The reviews deferred these as fine to leave for now.
 - [ ] **Wikimedia rate limits the art download.** On a fresh cache the add-on got HTTP 429 from upload.wikimedia.org for about 100 minutes before the last three of its six Wikimedia works came through (the other 94 are from the Met and Cleveland, which never refused). It recovers on its own, five minutes between tries. Options: ask for Wikimedia's standard thumbnail sizes instead of the originals, or find those six works at a museum.
 - [ ] **7.3" layout.** The 800 × 600 layout needs its height, so the 7.3" panel (800 × 480) needs a layout of its own.
 - [ ] **E1003.** It can't run the Qt app. The dashboard would be rendered elsewhere and sent to it as an image, with touch sent back.
+- [ ] **Two car lines overflow the card.** "No data from the car" and "Charged · plugged in" (from the add-on) are about 146-148 px wide on the 144 px card and spill 2-4 px into the gutter. Shorten the wording in the add-on.
+- [ ] **Add-on art comments are out of date.** `addon/inkdash_bridge/artrender.py` still describes the 800 × 480 canvas and a 234.7 × 267.4 art box. Update them next time the add-on changes.

@@ -1,6 +1,6 @@
 import QtQuick
 
-// A 36 px circle in a 44 x 44 hit area (~8.8 mm at 7.3"): outlined, or solid
+// A 36 px circle in a 44 x 44 hit area (about 11.6 mm on the tablet): outlined, or solid
 // black when `on`. It inverts while pressed, which is the fastest feedback
 // an e-ink panel can give.
 Item {

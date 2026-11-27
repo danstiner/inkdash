@@ -11,7 +11,7 @@ Item {
     required property var events      // [{start, end, title}] or [{title, allDay: true}]
     required property date now
 
-    readonly property real rowsTop: Theme.label[1] + 2 + 4      // as in TodoList: row i of each list shares a y
+    readonly property real rowsTop: Theme.label[1] + 2 + 4      // as in TodoList: the labels and first rows share a y (the 18 px gap shifts the timed rows)
     readonly property real pitch: Theme.text[1] + 4
     // The time column is as wide as the widest time listed, then a 10 px gap.
     readonly property real timeWidth: Math.ceil(Math.max(0, ...rows.filter(r => !r.allDay).map(r => fm.advanceWidth(r.time))))

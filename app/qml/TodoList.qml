@@ -1,7 +1,7 @@
 import QtQuick
 import "Fmt.js" as Fmt
 
-// Column 2, under the weather: TODO, the open tasks with checkboxes. An
+// Column 2, under the summary: TODO, the open tasks with checkboxes. An
 // overdue task shows its due date in grey at the right. Tap a task to tick
 // it; it leaves the list a moment later. Past the rows that fit, the last row
 // reads "+N more".

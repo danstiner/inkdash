@@ -2,8 +2,8 @@
 # Runs on the reMarkable 2: swap the reMarkable UI (xochitl) for inkdash, and
 # bring the UI back when inkdash exits (menu > Exit, Ctrl-C, or a crash).
 #
-#   ./inkdash.sh                       the 800x480 dashboard, filling the screen
-#   ./inkdash.sh --simulate-inches 7.3 the 7.3" target screen at its real size
+#   ./inkdash.sh                       the dashboard, filling the screen
+#   ./inkdash.sh --simulate-inches 7.3 the 800x600 canvas at the size of a 7.3" screen
 #
 # Settings come from $INKDASH_CONF (default /home/root/.config/inkdash/inkdash.conf)
 # when that file exists; see inkdash.conf.example. INKDASH_DRY_RUN=1 prints the

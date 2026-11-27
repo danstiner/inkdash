@@ -26,10 +26,9 @@ Item {
     width: Theme.canvasWidth
     height: Theme.canvasHeight
 
-    readonly property real col3: (width - 2 * Theme.pad - 2 * Theme.columnGutter) / 3     // 234.7
-    readonly property real col4: Theme.cardWidth                                                       // 144, the cards' width
-    readonly property real cardsTop: height - Theme.pad - 95                        // 489
-    readonly property real topBottom: cardsTop - Theme.cardsGap                     // 441: end of summary and caption
+    readonly property real col3: (width - 2 * Theme.pad - 2 * Theme.columnGutter) / 3       // 234.7
+    readonly property real cardsTop: height - Theme.pad - 95                                // 489
+    readonly property real topBottom: cardsTop - Theme.cardsGap                             // 441: the lists and the caption end here
 
     Masthead {
         id: head
@@ -136,7 +135,7 @@ Item {
         delegate: CardSlot {
             required property int index
             objectName: "slot" + index
-            x: Theme.pad + index * (dash.col4 + Theme.cardGutter)
+            x: Theme.pad + index * (Theme.cardWidth + Theme.cardGutter)
             y: dash.cardsTop
             card: (dash.d.cards || [])[index]
             actions: dash.actions

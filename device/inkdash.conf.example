@@ -1,7 +1,7 @@
 # Copied to /home/root/.config/inkdash/inkdash.conf on the tablet by
 # scripts/deploy.sh, unless that file already exists. It is read by inkdash.sh
 # as shell. Replace both placeholders; inkdash.sh refuses to start until you do.
-# INKDASH_ARGS is split on spaces (no quoting), for example "--simulate-inches 7.3".
+# INKDASH_ARGS is split on spaces (no quoting), for example "--simulate-inches 10.3".
 INKDASH_DATA="ws://HA_VM_ADDRESS:8765/live"
 INKDASH_TOKEN="PASTE_DASHBOARD_TOKEN_HERE"
 INKDASH_ARGS=""

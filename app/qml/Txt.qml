@@ -2,7 +2,7 @@ import QtQuick
 
 // Text laid out the way the browser lays out the design reference: `boxTop`
 // is the top of the first line box and lines sit `lineBox` px apart, so
-// positions can be read straight off dashboard.html. Leave boxTop unset to
+// positions follow the design's 800 x 600 layout (DESIGN.md). Leave boxTop unset to
 // place the item with anchors instead.
 Text {
     property real boxTop: NaN

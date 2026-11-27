@@ -41,8 +41,7 @@ int main(int argc, char *argv[])
         QStringLiteral("Canvas rotation in degrees on portrait screens: 90 or 270."),
         QStringLiteral("degrees"), QStringLiteral("90"));
     const QCommandLineOption simulateOpt(QStringLiteral("simulate-inches"),
-        QStringLiteral("Draw the 800x600 canvas at the physical size of a screen with this diagonal, "
-                       "e.g. 7.3 to preview the target panel on the reMarkable."),
+        QStringLiteral("Draw the 800x600 canvas at the physical size of a screen with this diagonal."),
         QStringLiteral("inches"));
     const QCommandLineOption dpiOpt(QStringLiteral("dpi"),
         QStringLiteral("Screen density for --simulate-inches when the platform reports a wrong one."),

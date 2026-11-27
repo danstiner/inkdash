@@ -1,8 +1,8 @@
 pragma Singleton
 import QtQuick
 
-// Design tokens from DESIGN.md. Sizes are canvas pixels on the 7.3" 800x600
-// screen (1 px ~ 0.2 mm). Main.qml scales the canvas to other screens.
+// Design tokens from DESIGN.md. Sizes are pixels of the 800 x 600 canvas,
+// scaled to the reMarkable 2's 1872 x 1404 (1 px ~ 0.26 mm) by Main.qml.
 QtObject {
     property real pixelScale: 1        // screen pixels per canvas pixel (set by Main.qml)
     property int greyLevels: 0         // the artwork is dithered to these at screen pixels (set by Main.qml)
@@ -19,7 +19,7 @@ QtObject {
     readonly property int columnGutter: 32   // between the top row's three columns
     readonly property int cardGutter: 64     // between the cards
     readonly property int cardsGap: 48       // between the top block and the cards
-    readonly property int headerGap: 34      // below the masthead
+    readonly property int headerGap: 34      // below the weather (82.4 + 34 = 116.4)
     readonly property real cardWidth: (canvasWidth - 2 * pad - 3 * cardGutter) / 4   // 144
 
     // The only values on screen (artwork aside).

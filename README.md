@@ -3,7 +3,7 @@
 A calm home dashboard for the reMarkable 2's 10.3" e-ink touch screen (1872 × 1404,
 landscape). The 7.3" panel comes later, with a layout of its own.
 At the top are the time, date and weather, today's events and to-dos, and the
-artwork of the day; a one- or two-line summary of the day sits underneath.
+artwork of the day; a one- or two-line summary of the day sits under the header, above the lists.
 Along the bottom, four touch cards: the thermostat set point, lights, the car's
 charge and the house (exceptions only).
 
