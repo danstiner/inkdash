@@ -5,8 +5,11 @@ Serves the data for an e-ink dashboard from Home Assistant as one JSON document,
 
 ## Installing as a local add-on
 
-1. Copy the `addon/` directory to `/addons/inkdash/` on your Home Assistant host
-   (the `addons` share, for example with the Samba or SSH add-on).
+1. Run `scripts/addon-bundle.sh`, then copy `out/inkdash-addon/` to
+   `/addons/inkdash/` on your Home Assistant host (the `addons` share, with the Samba
+   or SSH add-on). With the SSH add-on, `scripts/addon-bundle.sh root@<host>` copies it
+   for you. Don't copy all of `addon/`: `addon/dev/` holds your development options,
+   tokens included.
 2. In Home Assistant, open Settings, Add-ons, Add-on store, the menu (three dots),
    and choose Check for updates. The add-on appears under Local add-ons.
 3. Install it, fill in the Configuration tab, and start it.
