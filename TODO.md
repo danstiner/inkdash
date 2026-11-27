@@ -45,6 +45,7 @@ None of this has run against the real Home Assistant, Supervisor or tablet yet.
   - README also says taps all go to Home Assistant, but to-dos go to Todoist.
   - `addon/DOCS.md` says the Watchdog restarts a hung add-on. It only restarts on crash or exit, unless a `watchdog:` health URL is added to `config.yaml`.
 - [ ] **Boot unit restarts.** `ExecStopPost` starts the reMarkable UI, and that cancels `Restart=on-failure`. The UI comes back after the first crash, and the `StartLimit*` lines are mostly inert. `systemctl restart inkdash` may also race. Decide on the device.
+- [ ] **Stopping the reMarkable UI while it starts reboots the tablet.** `systemctl stop inkdash` starts xochitl (`ExecStopPost`); stopping xochitl again a second or two later, before it has finished starting (e.g. running `inkdash.sh` right after), made it crash, and its `OnFailure=` handler rebooted the tablet (2026-11-27). Seen once. `inkdash.sh` could wait until xochitl is fully up before stopping it; meanwhile, `systemctl mask --runtime xochitl` before stopping the service avoids the race.
 
 ## Smaller follow-ups
 

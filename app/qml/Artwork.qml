@@ -20,13 +20,11 @@ Item {
         color: Theme.ground
         clip: true
 
-        Image {
+        // Decoded and drawn at the screen's pixel size (ScreenImage): one good
+        // downscale instead of resampling fine line work on every frame.
+        ScreenImage {
             anchors.fill: parent
             fillMode: Image.PreserveAspectCrop
-            // Decode straight to the screen's pixel size: one good downscale
-            // instead of resampling fine line work on every frame.
-            sourceSize.width: Math.round(width * Theme.pixelScale)
-            sourceSize.height: Math.round(height * Theme.pixelScale)
             // Dithered pixels must land on screen pixels as they are.
             smooth: Theme.greyLevels < 2
             source: Theme.artSource(fig.art ? fig.base + fig.art.id + "-panel.png" + (fig.art.rev ? "?v=" + fig.art.rev : "") : "", "crop")

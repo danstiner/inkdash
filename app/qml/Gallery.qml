@@ -17,7 +17,7 @@ Rectangle {
     readonly property var art: items.length ? items[index] : undefined
     readonly property real labelHeight: Theme.caption[1] + 2 + Theme.text[1]
 
-    Image {
+    ScreenImage {
         id: img
         x: Theme.pad
         y: Theme.pad
@@ -25,8 +25,6 @@ Rectangle {
         height: parent.height - 2 * Theme.pad - 14 - gallery.labelHeight
         fillMode: Image.PreserveAspectFit
         verticalAlignment: Image.AlignBottom
-        sourceSize.width: Math.round(width * Theme.pixelScale)
-        sourceSize.height: Math.round(height * Theme.pixelScale)
         smooth: Theme.greyLevels < 2
         source: Theme.artSource(gallery.art ? gallery.base + gallery.art.id + "-full.png" + (gallery.art.rev ? "?v=" + gallery.art.rev : "") : "", "fit")
     }
