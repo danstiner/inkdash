@@ -130,11 +130,16 @@ log = logging.getLogger(__name__)
 MIN_GAP = timedelta(minutes=30)
 MAX_WRITES_PER_DAY = 10
 LOG_KEEP = timedelta(days=30)
-_QUOTES = "\"'\u201c\u201d\u2018\u2019"
+
+
+_PAIRS = {'"': '"', "'": "'", "\u201c": "\u201d", "\u2018": "\u2019"}
 
 
 def _clean(text: str) -> str:
-    return " ".join(text.split()).strip(_QUOTES).strip()
+    text = " ".join(text.split())
+    if len(text) >= 2 and _PAIRS.get(text[0]) == text[-1]:
+        text = text[1:-1].strip()
+    return text
 
 
 class SummaryRunner:
@@ -169,13 +174,37 @@ class SummaryRunner:
                 and count < MAX_WRITES_PER_DAY)
 
     async def write(self, facts: dict) -> tuple[str, str]:
-        public = public_facts(facts)
-        base = INSTRUCTIONS + "\n\nFacts:\n" + json.dumps(public, ensure_ascii=False)
+        started = self._clock()
         attempts: list[dict] = []
-        text, source = None, ""
+        public: dict = {}
+        text, source = "", "none"
+        try:
+            public = public_facts(facts)
+            text, source = await self._chain(facts, public, attempts)
+        except Exception:
+            log.exception("writing the summary failed")
+            text, source = "", "none"
+        finally:
+            # A write was attempted: advance the state even on failure, so a failing write
+            # is not retried on every rebuild.
+            day = self._local(started).date()
+            self._writes[day] = self._writes.get(day, 0) + 1
+            self._last_at = started
+            try:
+                self._last_digest = digest(facts)
+            except Exception:
+                self._last_digest = None
+        try:
+            self._append_log(started, source, public, attempts, text)
+        except (OSError, TypeError, ValueError):
+            log.exception("could not write the summary log")
+        return text, source
+
+    async def _chain(self, facts: dict, public: dict, attempts: list[dict]) -> tuple[str, str]:
+        base = INSTRUCTIONS + "\n\nFacts:\n" + json.dumps(public, ensure_ascii=False)
         for model in self._opts.models:
             instructions = base
-            for attempt in range(2):
+            for _ in range(2):
                 try:
                     response = await self._ha.call_service(
                         "ai_task", "generate_data",
@@ -193,25 +222,11 @@ class SummaryRunner:
                     reason = "empty" if not output else self._fit.check(output)
                 attempts.append({"model": model, "output": output, "reason": reason})
                 if reason is None:
-                    text, source = output, model
-                    break
+                    return output, model
                 instructions = base + f"\n\nYour previous answer was rejected: {reason}. Try again."
-            if text is not None:
-                break
-        if text is None:
-            if self._opts.fallback == "rules":
-                text, source = rules_summary(facts, self._fit), "rules"
-            else:
-                text, source = "", "none"
-        now = self._clock()
-        day = self._local(now).date()
-        self._writes[day] = self._writes.get(day, 0) + 1
-        self._last_at, self._last_digest = now, digest(facts)
-        try:
-            self._append_log(now, source, public, attempts, text)
-        except OSError:
-            log.exception("could not write the summary log")
-        return text, source
+        if self._opts.fallback == "rules":
+            return rules_summary(facts, self._fit), "rules"
+        return "", "none"
 
     def _append_log(self, now: datetime, source: str, public: dict, attempts: list[dict], text: str) -> None:
         self.log_path.parent.mkdir(parents=True, exist_ok=True)

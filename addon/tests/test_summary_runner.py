@@ -155,3 +155,39 @@ async def test_log_pruned_after_30_days(tmp_path):
     r._ha.script.append(reply("C."))
     await r.write(FACTS)
     assert [e["text"] for e in log_lines(r)] == ["B.", "C."]
+
+
+async def test_failing_write_still_advances_state(tmp_path, monkeypatch, caplog):
+    import inkdash_bridge.summary as summary
+    monkeypatch.setattr(summary, "rules_summary", lambda *a: 1 / 0)
+    now = [at(6)]
+    r = runner(tmp_path, StubHA(HAError("boom"), HAError("boom")), clock=lambda: now[0])
+    d = digest(FACTS)
+    assert r.due(at(6), d)
+    assert await r.write(FACTS) == ("", "none")
+    assert "writing the summary failed" in caplog.text
+    assert not r.due(at(6, 1), d)
+
+
+async def test_write_spanning_midnight_counts_against_start_day(tmp_path):
+    now = [at(23, 59)]
+
+    class Slow(StubHA):
+        async def call_service(self, *a, **k):
+            now[0] = at(0, 1, day=27)  # the write finishes after midnight
+            return reply("Fine.")
+
+    r = runner(tmp_path, Slow(), models=("ai_task.a",), clock=lambda: now[0])
+    await r.write(FACTS)
+    assert r._writes == {at(12).astimezone(TZ).date(): 1}
+    assert r.due(at(5, 30, day=27), "d")  # the new day has had no write
+
+
+async def test_quote_stripping_keeps_apostrophes(tmp_path):
+    for given, want in [("Dinner at the Joneses'", "Dinner at the Joneses'"),
+                        ("'Tis the season", "'Tis the season"),
+                        ("\u201cA quiet day.\u201d", "A quiet day."),
+                        ("'A quiet day.'", "A quiet day."),
+                        ('"Mismatched\u201d', '"Mismatched\u201d')]:
+        r = runner(tmp_path, StubHA(reply(given)), models=("ai_task.a",))
+        assert (await r.write(FACTS))[0] == want
