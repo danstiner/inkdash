@@ -34,7 +34,7 @@ Item {
         id: head
         x: Theme.pad
         y: Theme.pad
-        width: dash.col3
+        width: 2 * dash.col3 + Theme.columnGutter
         now: dash.now
         onMenuRequested: dash.menuRequested()
     }

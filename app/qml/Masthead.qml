@@ -1,18 +1,19 @@
 import QtQuick
 import "Fmt.js" as Fmt
 
-// Column 1, top: the time, then the day and date. Long-press the time for the
-// system menu.
+// Columns 1-2, top: the time, with the day and the date stacked beside it.
+// Long-press anywhere on it for the system menu.
 Item {
     id: head
     required property date now
     signal menuRequested()
 
     width: 232
-    height: Theme.h1[1] + 10 + Theme.h2[1]
+    height: Theme.h1[1]
 
     Txt {
         id: time
+        objectName: "time"
         boxTop: 0
         text: Fmt.clock(Fmt.hhmm(head.now))
         font.family: Theme.serifTime
@@ -23,7 +24,9 @@ Item {
     }
     Txt {
         id: day
-        boxTop: Theme.h1[1] + 10
+        objectName: "day"
+        x: time.width + 16
+        boxTop: -2                       // its capitals level with the top of the digits
         text: Fmt.dayName(head.now)
         font.family: Theme.serif
         font.weight: Font.Bold
@@ -32,18 +35,15 @@ Item {
     }
     Txt {
         id: date
-        x: day.width + 10
-        anchors.baseline: day.baseline
-        // "Wednesday 30 September" is too long: it may lean into half the
-        // gutter, beyond that the month is shortened.
-        readonly property bool fits: x + fullDate.advanceWidth <= head.width + Theme.columnGutter / 2
-        text: Fmt.dayMonth(head.now, !fits)
+        objectName: "date"
+        x: day.x
+        boxTop: day.boxTop + Theme.h2[1]
+        text: Fmt.dayMonth(head.now)
         color: Theme.grey
-        TextMetrics { id: fullDate; font: date.font; text: Fmt.dayMonth(head.now) }
     }
     MouseArea {
         width: parent.width
-        height: day.y + day.height
+        height: parent.height
         pressAndHoldInterval: 800
         onPressAndHold: head.menuRequested()
     }
