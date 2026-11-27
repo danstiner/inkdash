@@ -17,6 +17,13 @@ def test_once_fixture_prints_golden(capsys):
     assert json.loads(capsys.readouterr().out) == json.loads(GOLDEN.read_text())
 
 
+def test_once_facts_prints_what_the_summary_model_gets(capsys):
+    assert main(["once", "--fixture", str(FIXTURE), "--facts"]) == 0
+    f = json.loads(capsys.readouterr().out)
+    assert f["now"] == "2:47 pm" and f["house"]["inProgress"][-1] == "Printing until 3:50 pm"
+    assert not any(k.startswith("_") for k in f)
+
+
 def test_once_options_override(tmp_path, capsys):
     raw = json.loads((FIXTURE / "options.json").read_text())
     raw["lights"] = []
@@ -50,3 +57,28 @@ async def test_once_live_waits_for_first_publish():
             m.Todoist, m.Bridge = orig, orig_bridge
         assert contract["tasks"][0]["title"] == "Chill the cider"
         assert contract["calendar"]["today"][0]["title"] == "Thanksgiving"
+
+
+async def test_once_live_facts():
+    async with FakeHA() as ha:
+        for s in json.loads((FIXTURE / "states.json").read_text()):
+            ha.states[s["entity_id"]] = {"state": s["state"], "attributes": s["attributes"],
+                                         "last_changed": 1_700_000_000.0}
+        ha.responses[("calendar", "get_events")] = json.loads((FIXTURE / "calendar.json").read_text())
+        ha.responses[("weather", "get_forecasts")] = {
+            "weather.nws_home": {"forecast": json.loads((FIXTURE / "twice_daily.json").read_text())}}
+        raw = json.loads((FIXTURE / "options.json").read_text())
+        raw.pop("todoist_token", None)
+        from inkdash_bridge.options import parse_options
+        opts = parse_options(raw)
+        import inkdash_bridge.__main__ as m
+        orig_bridge = m.Bridge
+        fixture_now = datetime(2026, 11, 26, 22, 47, tzinfo=UTC)
+        m.Bridge = lambda *a, **kw: orig_bridge(*a, clock=lambda: fixture_now, **kw)
+        try:
+            f = await _once_live(opts, ha.url, TOKEN, facts=True)
+        finally:
+            m.Bridge = orig_bridge
+        assert f["now"] == "2:47 pm" and f["date"] == "Thursday 26 November"
+        assert f["sun"]["sunset"] == "4:42 pm"
+        assert f["allDay"] == [{"title": "Thanksgiving"}]

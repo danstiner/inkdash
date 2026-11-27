@@ -19,7 +19,7 @@ from .ha import HAClient, HAError, fetch_states, ws_url
 from .model import EntityState
 from .options import OptionsError, load_options
 from .server import make_app
-from .summary import SummaryRunner
+from .summary import SummaryRunner, facts, public_facts
 from .textfit import TextFit
 from .sources.calendar import calendar_ids
 from .todoist import Todoist
@@ -92,7 +92,8 @@ async def _live_bridge(opts, ha_url: str, token: str, data_dir: Path | None = No
     return Bridge(opts, ha, todoist, calendar_ids=ids, summary=summary), todoist, ha
 
 
-async def _once_live(opts, ha_url: str, token: str) -> dict:
+async def _once_live(opts, ha_url: str, token: str, facts: bool = False) -> dict:
+    """The first contract from live data, or with `facts` the summary model's facts."""
     bridge, todoist, _ = await _live_bridge(opts, ha_url, token)
     first: asyncio.Future = asyncio.get_running_loop().create_future()
     bridge.subscribe(lambda c: first.done() or first.set_result(c))
@@ -102,7 +103,7 @@ async def _once_live(opts, ha_url: str, token: str) -> dict:
             done, _ = await asyncio.wait({run, first}, return_when=asyncio.FIRST_COMPLETED)
             if first not in done:
                 run.result()  # the bridge stopped first: raises why
-            return first.result()
+            return bridge.summary_facts() if facts else first.result()
     finally:
         run.cancel()
         await asyncio.gather(run, return_exceptions=True)
@@ -175,6 +176,7 @@ def main(argv: list[str] | None = None) -> int:
     inv.add_argument("--ha-url", required=True, help="e.g. http://homeassistant.local:8123")
     once = sub.add_parser("once", help="print the contract once and exit")
     once.add_argument("--options", type=Path, help="options JSON (default: the fixture's options.json, or addon/dev/options.json with --ha-url)")
+    once.add_argument("--facts", action="store_true", help="print the facts the summary model would get, not the contract")
     source = once.add_mutually_exclusive_group(required=True)
     source.add_argument("--ha-url", help="read live from Home Assistant; token from HA_TOKEN")
     source.add_argument("--fixture", type=Path, help="build from a fixture directory, no network")
@@ -207,6 +209,8 @@ def main(argv: list[str] | None = None) -> int:
                 if args.options:
                     opts = load_options(args.options)
                 contract = build_contract(inputs, opts, now, Memo())
+                if args.facts:
+                    contract = public_facts(facts(contract, inputs, opts, now))
             else:
                 token = os.environ.get("HA_TOKEN")
                 if not token:
@@ -214,7 +218,7 @@ def main(argv: list[str] | None = None) -> int:
                           file=sys.stderr)
                     return 2
                 options_path = args.options or DEV_OPTIONS
-                contract = asyncio.run(_once_live(load_options(options_path), args.ha_url, token))
+                contract = asyncio.run(_once_live(load_options(options_path), args.ha_url, token, facts=args.facts))
         except OptionsError as e:
             print(f"error: {e}", file=sys.stderr)
             return 2

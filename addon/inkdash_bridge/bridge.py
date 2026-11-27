@@ -13,7 +13,7 @@ from .ha import HAClient
 from .model import States
 from .options import Options, configured_entities
 from .sources.calendar import today_window
-from .summary import SummaryRunner, digest, facts
+from .summary import SummaryRunner, digest, facts, public_facts
 from .todoist import TodoTask, Todoist
 
 log = logging.getLogger(__name__)
@@ -52,6 +52,7 @@ class Bridge:
         self._intervals = intervals
         self.contract: dict | None = None
         self._published: dict | None = None
+        self._inputs: Inputs | None = None    # what the last contract was built from
         self._subscribers: list[Callable[[dict], None]] = []
         self._memo = Memo()
         self._tz: ZoneInfo | None = None
@@ -69,6 +70,10 @@ class Bridge:
         self._day_pending: set[str] = set()
         self._calendar_dirty = asyncio.Event()
         self._forecast_dirty = asyncio.Event()
+
+    def summary_facts(self) -> dict:
+        """What the summary model would be given now, from the last contract."""
+        return public_facts(facts(self.contract, self._inputs, self._opts, self._clock()))
 
     def subscribe(self, callback: Callable[[dict], None]) -> Callable[[], None]:
         self._subscribers.append(callback)
@@ -272,6 +277,7 @@ class Bridge:
         inputs = Inputs(self._ha.states, self._tz, self._twice_daily, self._hourly,
                         self._calendar, self._tasks, self._summary,
                         notifications=list(self._ha.notifications.values()))
+        self._inputs = inputs
         try:
             contract = build_contract(inputs, self._opts, self._clock(), self._memo)
         except Exception:
