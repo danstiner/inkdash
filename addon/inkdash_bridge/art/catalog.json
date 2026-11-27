@@ -540,6 +540,1230 @@
         0.5,
         0.45
       ]
+    },
+    {
+      "id": "curtis-mountain-lake-lily",
+      "title": "The Mountain Lake Lily",
+      "artist": "Samuel Curtis",
+      "shortArtist": "Curtis",
+      "date": "1827",
+      "medium": "Engraving, hand-colored",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1955.146",
+      "image": "https://openaccess-cdn.clevelandart.org/1955.146/1955.146_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "holsteyn-tulip",
+      "title": "Study of a Tulip",
+      "artist": "Pieter Holsteyn II",
+      "shortArtist": "Holsteyn",
+      "date": "c. 1645",
+      "medium": "Brush and watercolor",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/2020.133",
+      "image": "https://openaccess-cdn.clevelandart.org/2020.133/2020.133_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "blery-plant-study",
+      "title": "Plant Study",
+      "artist": "Eugène Bléry",
+      "shortArtist": "Bléry",
+      "date": "1848",
+      "medium": "Lithograph",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/2009.493",
+      "image": "https://openaccess-cdn.clevelandart.org/2009.493/2009.493_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "jacquemart-greenhouse",
+      "title": "Plants of the Greenhouse",
+      "artist": "Jules Jacquemart",
+      "shortArtist": "Jacquemart",
+      "date": "1872",
+      "medium": "Etching",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/2003.409",
+      "image": "https://openaccess-cdn.clevelandart.org/2003.409/2003.409_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "blery-plants-7",
+      "title": "Groups of Various Plants, No. 7",
+      "artist": "Eugène Bléry",
+      "shortArtist": "Bléry",
+      "date": "1848",
+      "medium": "Lithograph",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1989.82",
+      "image": "https://openaccess-cdn.clevelandart.org/1989.82/1989.82_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "chinzan-loquat",
+      "title": "Loquat Tree of Japan",
+      "artist": "Tsubaki Chinzan",
+      "shortArtist": "Chinzan",
+      "date": "c. 1845–54",
+      "medium": "Ink and color on paper",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1985.292",
+      "image": "https://openaccess-cdn.clevelandart.org/1985.292/1985.292_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "baurenfeind-mushrooms",
+      "title": "Mushrooms",
+      "artist": "Georg Wilhelm Baurenfeind",
+      "shortArtist": "Baurenfeind",
+      "date": "1751",
+      "medium": "Brush and wash",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1975.257",
+      "image": "https://openaccess-cdn.clevelandart.org/1975.257/1975.257_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "redoute-rosa-candolleana",
+      "title": "Rosa Candolleana Elegans",
+      "artist": "Henri Joseph Redouté",
+      "shortArtist": "Redouté",
+      "date": "1817–24",
+      "medium": "Stipple engraving, hand-colored",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1965.295",
+      "image": "https://openaccess-cdn.clevelandart.org/1965.295/1965.295_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "redoute-rosa-longifolia",
+      "title": "Rosa Longifolia",
+      "artist": "Henri Joseph Redouté",
+      "shortArtist": "Redouté",
+      "date": "1817–24",
+      "medium": "Stipple engraving, hand-colored",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1965.294",
+      "image": "https://openaccess-cdn.clevelandart.org/1965.294/1965.294_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "redoute-rosa-gallica",
+      "title": "Rosa Gallica Purpurea Velutina Parva",
+      "artist": "Pierre-Joseph Redouté",
+      "shortArtist": "Redouté",
+      "date": "1817–24",
+      "medium": "Stipple engraving",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1965.293",
+      "image": "https://openaccess-cdn.clevelandart.org/1965.293/1965.293_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "redoute-dog-rose",
+      "title": "Dog Rose",
+      "artist": "Pierre-Joseph Redouté",
+      "shortArtist": "Redouté",
+      "date": "1817–24",
+      "medium": "Watercolor",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1959.17",
+      "image": "https://openaccess-cdn.clevelandart.org/1959.17/1959.17_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "sayer-tulips",
+      "title": "Tulips",
+      "artist": "Robert Sayer, after de la Cour",
+      "shortArtist": "Sayer",
+      "date": "c. 1770",
+      "medium": "Etching, hand-colored",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1955.478",
+      "image": "https://openaccess-cdn.clevelandart.org/1955.478/1955.478_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "lawrance-dark-china-rose",
+      "title": "Dark China Rose",
+      "artist": "Mary Lawrance",
+      "shortArtist": "Lawrance",
+      "date": "1799",
+      "medium": "Etching, hand-colored",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1955.464",
+      "image": "https://openaccess-cdn.clevelandart.org/1955.464/1955.464_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "edwards-china-aster",
+      "title": "Large Double China Aster",
+      "artist": "John Edwards",
+      "shortArtist": "Edwards",
+      "date": "1798",
+      "medium": "Etching, hand-colored",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1955.460",
+      "image": "https://openaccess-cdn.clevelandart.org/1955.460/1955.460_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "brookshaw-black-prince-grape",
+      "title": "Black Prince Grape",
+      "artist": "George Brookshaw",
+      "shortArtist": "Brookshaw",
+      "date": "1809",
+      "medium": "Aquatint",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1955.311",
+      "image": "https://openaccess-cdn.clevelandart.org/1955.311/1955.311_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "curtis-orange-lily",
+      "title": "Umbel-Flowering Orange-Lily",
+      "artist": "Thomas Curtis",
+      "shortArtist": "Curtis",
+      "date": "1807",
+      "medium": "Engraving, hand-colored",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1955.144",
+      "image": "https://openaccess-cdn.clevelandart.org/1955.144/1955.144_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "edwards-cabbage-rose",
+      "title": "Cabbage Province Rose",
+      "artist": "John Edwards",
+      "shortArtist": "Edwards",
+      "date": "1801",
+      "medium": "Etching, hand-colored",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1953.342",
+      "image": "https://openaccess-cdn.clevelandart.org/1953.342/1953.342_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "cavenezia-floral-design",
+      "title": "Floral Design with Dog and Insects",
+      "artist": "Giacomo Cavenezia",
+      "shortArtist": "Cavenezia",
+      "date": "1774",
+      "medium": "Pen and ink, wash",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1952.290",
+      "image": "https://openaccess-cdn.clevelandart.org/1952.290/1952.290_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "thornton-white-lily",
+      "title": "The White Lily",
+      "artist": "Robert John Thornton",
+      "shortArtist": "Thornton",
+      "date": "1800",
+      "medium": "Aquatint and engraving",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1952.212",
+      "image": "https://openaccess-cdn.clevelandart.org/1952.212/1952.212_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "plenck-dog-rose",
+      "title": "Dog Rose",
+      "artist": "Joseph Jacob Plenck",
+      "shortArtist": "Plenck",
+      "date": "1788–1812",
+      "medium": "Engraving, hand-colored",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1949.510",
+      "image": "https://openaccess-cdn.clevelandart.org/1949.510/1949.510_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "ehret-peaches-and-plums",
+      "title": "Peaches and Plums",
+      "artist": "Georg Dionysius Ehret",
+      "shortArtist": "Ehret",
+      "date": "1742",
+      "medium": "Watercolor",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1962.187",
+      "image": "https://openaccess-cdn.clevelandart.org/1962.187/1962.187_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "brookshaw-pears",
+      "title": "Pears",
+      "artist": "George Brookshaw",
+      "shortArtist": "Brookshaw",
+      "date": "1807",
+      "medium": "Aquatint",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1955.313",
+      "image": "https://openaccess-cdn.clevelandart.org/1955.313/1955.313_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "brookshaw-plums",
+      "title": "Plums",
+      "artist": "George Brookshaw",
+      "shortArtist": "Brookshaw",
+      "date": "1806",
+      "medium": "Aquatint",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1955.310",
+      "image": "https://openaccess-cdn.clevelandart.org/1955.310/1955.310_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "loudon-belladonna-lily",
+      "title": "Belladonna Lily",
+      "artist": "Jane Loudon",
+      "shortArtist": "Loudon",
+      "date": "1822–58",
+      "medium": "Lithograph",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1955.148",
+      "image": "https://openaccess-cdn.clevelandart.org/1955.148/1955.148_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "chinzan-banana-and-chrysanthemum",
+      "title": "Banana Plant and Chrysanthemum",
+      "artist": "Tsubaki Chinzan",
+      "shortArtist": "Chinzan",
+      "date": "c. 1845–54",
+      "medium": "Ink and color on paper",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1985.291",
+      "image": "https://openaccess-cdn.clevelandart.org/1985.291/1985.291_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "everdingen-lions-council",
+      "title": "The Lion’s Council",
+      "artist": "Allart van Everdingen",
+      "shortArtist": "Everdingen",
+      "date": "1650–75",
+      "medium": "Etching",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1982.179.7",
+      "image": "https://openaccess-cdn.clevelandart.org/1982.179.7/1982.179.7_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "gericault-arab-horse",
+      "title": "Arab Horse",
+      "artist": "Théodore Géricault",
+      "shortArtist": "Géricault",
+      "date": "1822",
+      "medium": "Lithograph",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1961.307",
+      "image": "https://openaccess-cdn.clevelandart.org/1961.307/1961.307_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "delacroix-atlas-lion",
+      "title": "Lion of the Atlas Mountains",
+      "artist": "Eugène Delacroix",
+      "shortArtist": "Delacroix",
+      "date": "1829",
+      "medium": "Lithograph",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1938.1",
+      "image": "https://openaccess-cdn.clevelandart.org/1938.1/1938.1_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "de-gheyn-great-lion",
+      "title": "The Great Lion",
+      "artist": "Jacob de Gheyn II",
+      "shortArtist": "de Gheyn",
+      "date": "1590",
+      "medium": "Engraving",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/2025.200",
+      "image": "https://openaccess-cdn.clevelandart.org/2025.200/2025.200_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "delacroix-horse-study",
+      "title": "Study of a Horse",
+      "artist": "Eugène Delacroix",
+      "shortArtist": "Delacroix",
+      "date": "c. 1825–30",
+      "medium": "Pen and ink",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/2020.128",
+      "image": "https://openaccess-cdn.clevelandart.org/2020.128/2020.128_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "camels-study",
+      "title": "Study of Camels",
+      "artist": "Anonymous",
+      "shortArtist": "Anonymous",
+      "date": "1848",
+      "medium": "Graphite",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/2019.248",
+      "image": "https://openaccess-cdn.clevelandart.org/2019.248/2019.248_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "saftleven-horse",
+      "title": "Horse Standing on a Mound",
+      "artist": "Cornelis Saftleven",
+      "shortArtist": "Saftleven",
+      "date": "1655",
+      "medium": "Brush and wash",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/2019.12",
+      "image": "https://openaccess-cdn.clevelandart.org/2019.12/2019.12_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "ram-singh-elephant",
+      "title": "Rao Ram Singh I’s Elephant Gone Amok",
+      "artist": "Anonymous",
+      "shortArtist": "Anonymous",
+      "date": "c. 1700",
+      "medium": "Gum tempera, ink and gold",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/2018.177",
+      "image": "https://openaccess-cdn.clevelandart.org/2018.177/2018.177_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "bracquemond-hare",
+      "title": "The Hare",
+      "artist": "Félix Bracquemond",
+      "shortArtist": "Bracquemond",
+      "date": "1865",
+      "medium": "Soft-ground etching",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/2016.142",
+      "image": "https://openaccess-cdn.clevelandart.org/2016.142/2016.142_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "huet-sheep-goats-dogs",
+      "title": "Sheep, Goats and Dogs",
+      "artist": "Jean-Baptiste Marie Huet",
+      "shortArtist": "Huet",
+      "date": "c. 1780",
+      "medium": "Black chalk",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/2015.49",
+      "image": "https://openaccess-cdn.clevelandart.org/2015.49/2015.49_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "hoytema-herons",
+      "title": "Two Silver Herons",
+      "artist": "Theo van Hoytema",
+      "shortArtist": "van Hoytema",
+      "date": "1898",
+      "medium": "Lithograph",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/2011.200",
+      "image": "https://openaccess-cdn.clevelandart.org/2011.200/2011.200_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "boissieu-goat",
+      "title": "Study of a Goat",
+      "artist": "Jean-Jacques de Boissieu",
+      "shortArtist": "de Boissieu",
+      "date": "1700s",
+      "medium": "Ink and wash",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/2010.248",
+      "image": "https://openaccess-cdn.clevelandart.org/2010.248/2010.248_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "gericault-horse-and-lion",
+      "title": "Horse Devoured by a Lion",
+      "artist": "Théodore Géricault",
+      "shortArtist": "Géricault",
+      "date": "1823",
+      "medium": "Lithograph",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/2009.533",
+      "image": "https://openaccess-cdn.clevelandart.org/2009.533/2009.533_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "giles-swans",
+      "title": "Swans and Cygnets",
+      "artist": "William Giles",
+      "shortArtist": "Giles",
+      "date": "1911",
+      "medium": "Color woodcut",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/2002.79",
+      "image": "https://openaccess-cdn.clevelandart.org/2002.79/2002.79_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "bracquemond-rooster",
+      "title": "Rooster",
+      "artist": "Félix Bracquemond",
+      "shortArtist": "Bracquemond",
+      "date": "c. 1860",
+      "medium": "Etching",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1996.307",
+      "image": "https://openaccess-cdn.clevelandart.org/1996.307/1996.307_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "stubbs-horse-and-lion",
+      "title": "A Horse Attacked by a Lion",
+      "artist": "George Stubbs",
+      "shortArtist": "Stubbs",
+      "date": "1788",
+      "medium": "Etching and engraving",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1989.81",
+      "image": "https://openaccess-cdn.clevelandart.org/1989.81/1989.81_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "edwards-waxwing",
+      "title": "Bohemian Waxwing",
+      "artist": "George Edwards",
+      "shortArtist": "Edwards",
+      "date": "c. 1714–73",
+      "medium": "Watercolor",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1989.230",
+      "image": "https://openaccess-cdn.clevelandart.org/1989.230/1989.230_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "edwards-lovebird",
+      "title": "Rosy-Faced Lovebird",
+      "artist": "George Edwards",
+      "shortArtist": "Edwards",
+      "date": "c. 1714–73",
+      "medium": "Watercolor",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1989.229",
+      "image": "https://openaccess-cdn.clevelandart.org/1989.229/1989.229_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "hokusai-birds-and-spider",
+      "title": "Sketch Page with Birds and Spider",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1780s–1849",
+      "medium": "Red ink on paper",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1985.298",
+      "image": "https://openaccess-cdn.clevelandart.org/1985.298/1985.298_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "wagenbauer-boar-wildcat-lynx",
+      "title": "Wild Boar, Wildcat and Lynx",
+      "artist": "Maximilian Josef Wagenbauer",
+      "shortArtist": "Wagenbauer",
+      "date": "1807",
+      "medium": "Lithograph",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1983.234",
+      "image": "https://openaccess-cdn.clevelandart.org/1983.234/1983.234_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "everdingen-reynard-bear",
+      "title": "Reynard Promises Honey to the Bear",
+      "artist": "Allart van Everdingen",
+      "shortArtist": "Everdingen",
+      "date": "1650–75",
+      "medium": "Etching",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1982.179.9",
+      "image": "https://openaccess-cdn.clevelandart.org/1982.179.9/1982.179.9_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "bloemaert-goats",
+      "title": "A Barnyard with Goats",
+      "artist": "Abraham Bloemaert",
+      "shortArtist": "Bloemaert",
+      "date": "c. 1610–15",
+      "medium": "Pen and ink, wash",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1980.49",
+      "image": "https://openaccess-cdn.clevelandart.org/1980.49/1980.49_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "bonheur-stag",
+      "title": "Stag Lying Down",
+      "artist": "Rosa Bonheur",
+      "shortArtist": "Bonheur",
+      "date": "c. 1875–85",
+      "medium": "Watercolor and gouache",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1977.3",
+      "image": "https://openaccess-cdn.clevelandart.org/1977.3/1977.3_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "delacroix-young-tiger",
+      "title": "Young Tiger Playing with Its Mother",
+      "artist": "Eugène Delacroix",
+      "shortArtist": "Delacroix",
+      "date": "1831",
+      "medium": "Lithograph",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1961.141",
+      "image": "https://openaccess-cdn.clevelandart.org/1961.141/1961.141_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "delacroix-tiger-sleeping",
+      "title": "Tiger Sleeping at the Entrance to His Lair",
+      "artist": "Eugène Delacroix",
+      "shortArtist": "Delacroix",
+      "date": "c. 1828–30",
+      "medium": "Etching",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1961.136",
+      "image": "https://openaccess-cdn.clevelandart.org/1961.136/1961.136_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "dujardin-sheep-and-flies",
+      "title": "The Sheep and the Flies",
+      "artist": "Karel Dujardin",
+      "shortArtist": "Dujardin",
+      "date": "1655",
+      "medium": "Etching",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1954.948",
+      "image": "https://openaccess-cdn.clevelandart.org/1954.948/1954.948_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "meryon-cow-and-ass",
+      "title": "Cow and Ass",
+      "artist": "Charles Meryon",
+      "shortArtist": "Meryon",
+      "date": "1849",
+      "medium": "Etching",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1954.866",
+      "image": "https://openaccess-cdn.clevelandart.org/1954.866/1954.866_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "verschuur-sheep-heads",
+      "title": "Sheep Heads",
+      "artist": "Wouter Verschuur",
+      "shortArtist": "Verschuur",
+      "date": "1800s",
+      "medium": "Chalk and wash",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1954.706",
+      "image": "https://openaccess-cdn.clevelandart.org/1954.706/1954.706_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "rackham-squirrel-and-crow",
+      "title": "A Squirrel and a Crow",
+      "artist": "Arthur Rackham",
+      "shortArtist": "Rackham",
+      "date": "1913",
+      "medium": "Ink and graphite",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1954.653",
+      "image": "https://openaccess-cdn.clevelandart.org/1954.653/1954.653_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "mauve-sheep",
+      "title": "Studies of Sheep",
+      "artist": "Anton Mauve",
+      "shortArtist": "Mauve",
+      "date": "c. 1850–88",
+      "medium": "Chalk",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1954.402",
+      "image": "https://openaccess-cdn.clevelandart.org/1954.402/1954.402_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "dutilleux-marsh",
+      "title": "Two Boatmen in a Marsh",
+      "artist": "Henri-Joseph-Constant Dutilleux",
+      "shortArtist": "Dutilleux",
+      "date": "c. 1857",
+      "medium": "Cliché-verre",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1997.179",
+      "image": "https://openaccess-cdn.clevelandart.org/1997.179/1997.179_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "gainsborough-wooded-landscape",
+      "title": "Wooded Landscape with Herdsman and Cows",
+      "artist": "Thomas Gainsborough",
+      "shortArtist": "Gainsborough",
+      "date": "c. 1780–85",
+      "medium": "Etching and aquatint",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1993.252",
+      "image": "https://openaccess-cdn.clevelandart.org/1993.252/1993.252_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "courbet-large-trees",
+      "title": "Landscape with Large Trees",
+      "artist": "Gustave Courbet",
+      "shortArtist": "Courbet",
+      "date": "c. 1870",
+      "medium": "Black chalk",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1976.18",
+      "image": "https://openaccess-cdn.clevelandart.org/1976.18/1976.18_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "hirschvogel-spruce",
+      "title": "River Landscape with Bare Spruce Trees",
+      "artist": "Augustin Hirschvogel",
+      "shortArtist": "Hirschvogel",
+      "date": "1549",
+      "medium": "Etching",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1951.491",
+      "image": "https://openaccess-cdn.clevelandart.org/1951.491/1951.491_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "roghman-two-deer",
+      "title": "Two Deer, in the Wood of the Hague",
+      "artist": "Roelant Roghman",
+      "shortArtist": "Roghman",
+      "date": "1640–52",
+      "medium": "Etching",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1943.610.6",
+      "image": "https://openaccess-cdn.clevelandart.org/1943.610.6/1943.610.6_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "bazicaluva-tree",
+      "title": "Tree in a Landscape",
+      "artist": "Ercole Bazicaluva",
+      "shortArtist": "Bazicaluva",
+      "date": "mid-1600s",
+      "medium": "Pen and ink",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1939.663",
+      "image": "https://openaccess-cdn.clevelandart.org/1939.663/1939.663_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "daubigny-storks",
+      "title": "The Marsh with Storks",
+      "artist": "Charles-François Daubigny",
+      "shortArtist": "Daubigny",
+      "date": "c. 1851",
+      "medium": "Etching",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1920.674",
+      "image": "https://openaccess-cdn.clevelandart.org/1920.674/1920.674_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "coignet-tree",
+      "title": "Tree Study",
+      "artist": "Jules Coignet",
+      "shortArtist": "Coignet",
+      "date": "1800s",
+      "medium": "Graphite",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/2009.459",
+      "image": "https://openaccess-cdn.clevelandart.org/2009.459/2009.459_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "corot-willows",
+      "title": "Willows and Poplars",
+      "artist": "Camille Corot",
+      "shortArtist": "Corot",
+      "date": "1871",
+      "medium": "Lithograph",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/2002.14",
+      "image": "https://openaccess-cdn.clevelandart.org/2002.14/2002.14_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "dillis-old-willow",
+      "title": "The Old Willow at a Brook",
+      "artist": "Georg von Dillis",
+      "shortArtist": "Dillis",
+      "date": "1794",
+      "medium": "Etching",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1993.134",
+      "image": "https://openaccess-cdn.clevelandart.org/1993.134/1993.134_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "corot-group-of-trees",
+      "title": "Group of Trees",
+      "artist": "Camille Corot",
+      "shortArtist": "Corot",
+      "date": "1858",
+      "medium": "Cliché-verre",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1991.85",
+      "image": "https://openaccess-cdn.clevelandart.org/1991.85/1991.85_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "fraser-trees",
+      "title": "Trees and Undergrowth",
+      "artist": "Garden William Fraser",
+      "shortArtist": "Fraser",
+      "date": "1885",
+      "medium": "Watercolor",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1978.52",
+      "image": "https://openaccess-cdn.clevelandart.org/1978.52/1978.52_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "palmer-willow",
+      "title": "The Willow",
+      "artist": "Samuel Palmer",
+      "shortArtist": "Palmer",
+      "date": "1850",
+      "medium": "Etching",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1966.180",
+      "image": "https://openaccess-cdn.clevelandart.org/1966.180/1966.180_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "swanevelt-large-tree",
+      "title": "The Large Tree and the Cascade",
+      "artist": "Herman van Swanevelt",
+      "shortArtist": "Swanevelt",
+      "date": "c. 1652–54",
+      "medium": "Etching and engraving",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1987.92.2",
+      "image": "https://openaccess-cdn.clevelandart.org/1987.92.2/1987.92.2_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "hooke-louse",
+      "title": "A Louse",
+      "artist": "Robert Hooke",
+      "shortArtist": "Hooke",
+      "date": "1665",
+      "medium": "Engraving, from Micrographia",
+      "credit": "Public domain, via Wikimedia Commons",
+      "source": "https://commons.wikimedia.org/wiki/File:Louse_diagram,_Micrographia,_Robert_Hooke,_1667.jpg",
+      "image": "https://upload.wikimedia.org/wikipedia/commons/1/10/Louse_diagram%2C_Micrographia%2C_Robert_Hooke%2C_1667.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ]
+    },
+    {
+      "id": "durer-stag-beetle",
+      "title": "Stag Beetle",
+      "artist": "Albrecht Dürer",
+      "shortArtist": "Dürer",
+      "date": "1505",
+      "medium": "Watercolor and gouache",
+      "credit": "J. Paul Getty Museum; public domain, via Wikimedia Commons",
+      "source": "https://commons.wikimedia.org/wiki/File:Albrecht_D%C3%BCrer_-_Hirschk%C3%A4fer_(1505).jpg",
+      "image": "https://upload.wikimedia.org/wikipedia/commons/f/f0/Albrecht_D%C3%BCrer_-_Hirschk%C3%A4fer_%281505%29.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "leonardo-star-of-bethlehem",
+      "title": "Star of Bethlehem and Other Plants",
+      "artist": "Leonardo da Vinci",
+      "shortArtist": "Leonardo",
+      "date": "c. 1505–10",
+      "medium": "Red chalk and pen and ink",
+      "credit": "Royal Collection; public domain, via Wikimedia Commons",
+      "source": "https://commons.wikimedia.org/wiki/File:Leonardo_da_vinci,_Star_of_Bethlehem_and_other_plants.jpg",
+      "image": "https://upload.wikimedia.org/wikipedia/commons/1/10/Leonardo_da_vinci%2C_Star_of_Bethlehem_and_other_plants.jpg",
+      "crop": [
+        0.01,
+        0.01,
+        0.99,
+        0.99
+      ]
     }
   ]
 }
