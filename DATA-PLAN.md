@@ -156,9 +156,10 @@ The add-on connects to `ws://supervisor/core/websocket` and authenticates with
   Pub/Sub subscription, done once in Home Assistant.
 - **Fields:**
   - the state (`hvac_mode`: heat, cool, heat_cool or off),
-  - `hvac_action`, `current_temperature` and `current_humidity` (shown as
-    "38% RH" on the right of the card's label row; on the grey line, "Now 66° ·
-    38% · Heating" would be 167 px of the card's 168),
+  - `hvac_action`, `current_temperature` and `current_humidity`, or a separate
+    humidity sensor (`climate_humidity`, needed for Google Nest). The humidity
+    goes in the grey line, "Now 66° · 38% · Heating", which just fits: 167 px of
+    the card's 168.
   - the set point: `temperature`, or `target_temp_low` / `target_temp_high` in
     `heat_cool` mode.
 
@@ -481,8 +482,7 @@ dinner at four.") is written by a model, through Home Assistant's AI Task.
 4. **Cards from `cards[]`**, drawn by type. The Home and Car cards show the
    rows and line they're given instead of building them.
 5. **Untimed rows** for all-day events at the top of Today.
-6. **Humidity on the Heat card:** "38% RH" in label style, right-aligned in the
-   label row.
+6. **Humidity on the Heat card:** in the grey line, "Now 66° · 38% · Heating".
 7. **Prompt updates, with ghosting under control:**
    - With partial refreshes under 100 ms, pushed data can apply right away,
      batched over about a second so a burst becomes one refresh.
