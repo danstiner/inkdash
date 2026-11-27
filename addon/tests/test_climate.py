@@ -101,9 +101,37 @@ def test_set_heat_cool_heat_clamped_below_high():
     assert set_temperature_data(s, "heat", 79) == {"target_temp_low": 74, "target_temp_high": 76}
 
 
-def test_set_heat_cool_missing_other_set_point_uses_plain_limit():
+def test_set_heat_cool_heat_missing_high_raises():
     s = ent("heat_cool", target_temp_low=68)
-    assert set_temperature_data(s, "heat", 85) == {"target_temp_low": 80, "target_temp_high": None}
+    with pytest.raises(ValueError, match="no cool set point"):
+        set_temperature_data(s, "heat", 69)
+
+
+def test_set_heat_cool_cool_missing_low_raises():
+    s = ent("heat_cool", target_temp_high=76)
+    with pytest.raises(ValueError, match="no heat set point"):
+        set_temperature_data(s, "cool", 69)
+
+
+def test_set_heat_cool_nonnumeric_other_set_point_raises():
+    s = ent("heat_cool", target_temp_low="n/a", target_temp_high=76)
+    with pytest.raises(ValueError, match="no heat set point"):
+        set_temperature_data(s, "cool", 69)
+
+
+def test_set_nan_value_raises():
+    with pytest.raises(ValueError, match="finite number"):
+        set_temperature_data(ent("heat", temperature=68), "heat", float("nan"))
+
+
+def test_climate_tolerates_odd_attributes():
+    s = ent("heat", hvac_action="heating", current_temperature="n/a",
+            current_humidity=float("nan"), temperature=None)
+    assert climate_card(s, "climate.hallway") == {
+        "type": "climate", "entity": "climate.hallway", "mode": "heat",
+        "action": "heating", "current": None, "humidity": None,
+        "heatTo": None, "coolTo": None,
+    }
 
 
 def test_set_rounds_half_up():

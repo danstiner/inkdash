@@ -1,16 +1,29 @@
+import math
 from typing import Literal
 
 from inkdash_bridge.fmt import whole
 from inkdash_bridge.model import EntityState
 
 _MODES = ("heat", "cool", "heat_cool", "off")
-_NO_VALUE = {"unavailable", "unknown", ""}
 _HEAT_LIMITS = (45, 80)
 _COOL_LIMITS = (60, 90)
 _MIN_GAP = 2
 
 
-def _clamp(v: float, lo: float, hi: float) -> float:
+def _num(x) -> float | None:
+    """A finite number from an arbitrary attribute value, else None."""
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def _whole(x) -> int | None:
+    return whole(_num(x))
+
+
+def _clamp(v: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, v))
 
 
@@ -36,19 +49,19 @@ def climate_card(state: EntityState | None, entity_id: str) -> dict:
         return card
 
     attrs = state.attributes
-    card["current"] = whole(attrs.get("current_temperature"))
-    card["humidity"] = whole(attrs.get("current_humidity"))
+    card["current"] = _whole(attrs.get("current_temperature"))
+    card["humidity"] = _whole(attrs.get("current_humidity"))
     if mode == "off":
         return card
 
     card["action"] = attrs.get("hvac_action") or "idle"
     if mode == "heat":
-        card["heatTo"] = whole(attrs.get("temperature"))
+        card["heatTo"] = _whole(attrs.get("temperature"))
     elif mode == "cool":
-        card["coolTo"] = whole(attrs.get("temperature"))
+        card["coolTo"] = _whole(attrs.get("temperature"))
     else:
-        card["heatTo"] = whole(attrs.get("target_temp_low"))
-        card["coolTo"] = whole(attrs.get("target_temp_high"))
+        card["heatTo"] = _whole(attrs.get("target_temp_low"))
+        card["coolTo"] = _whole(attrs.get("target_temp_high"))
     return card
 
 
@@ -58,19 +71,25 @@ def set_temperature_data(state: EntityState, target: Literal["heat", "cool"],
     if mode == "off":
         raise ValueError("thermostat is off")
 
-    v = whole(value)
+    v = _num(value)
+    if v is None:
+        raise ValueError("set point must be a finite number")
+    v = whole(v)
+
     attrs = state.attributes
     if mode == "heat":
         return {"temperature": _clamp(v, *_HEAT_LIMITS)}
     if mode == "cool":
         return {"temperature": _clamp(v, *_COOL_LIMITS)}
 
-    low = whole(attrs.get("target_temp_low"))
-    high = whole(attrs.get("target_temp_high"))
+    low = _whole(attrs.get("target_temp_low"))
+    high = _whole(attrs.get("target_temp_high"))
     if target == "heat":
-        hi_limit = min(_HEAT_LIMITS[1], high - _MIN_GAP) if high is not None else _HEAT_LIMITS[1]
-        low = _clamp(v, _HEAT_LIMITS[0], hi_limit)
+        if high is None:
+            raise ValueError("thermostat reports no cool set point")
+        low = _clamp(v, _HEAT_LIMITS[0], min(_HEAT_LIMITS[1], high - _MIN_GAP))
     else:
-        lo_limit = max(_COOL_LIMITS[0], low + _MIN_GAP) if low is not None else _COOL_LIMITS[0]
-        high = _clamp(v, lo_limit, _COOL_LIMITS[1])
+        if low is None:
+            raise ValueError("thermostat reports no heat set point")
+        high = _clamp(v, max(_COOL_LIMITS[0], low + _MIN_GAP), _COOL_LIMITS[1])
     return {"target_temp_low": low, "target_temp_high": high}
