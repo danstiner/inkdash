@@ -1,7 +1,7 @@
 import math
 import re
 from dataclasses import dataclass, field
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -180,7 +180,12 @@ _LITTER_FAULTS = (
 )
 
 
-def _litter_box(states: States, opt: LitterBoxOpt, memo: HomeMemo) -> list[dict]:
+def pet_name(opt: LitterBoxOpt, device_names: Mapping[str, str]) -> str:
+    """The option, else the weight sensor's device's name (a Whisker pet profile's), else "Cat"."""
+    return opt.pet_name or (opt.pet_weight and device_names.get(opt.pet_weight)) or "Cat"
+
+
+def _litter_box(states: States, opt: LitterBoxOpt, memo: HomeMemo, device_names: Mapping[str, str]) -> list[dict]:
     """Grey rows carry a private "since" (when their sensor last changed) that home_card removes."""
     def row(icon, text, strong=True, since=None):
         out = {"icon": icon, "text": text, "strong": strong}
@@ -209,7 +214,7 @@ def _litter_box(states: States, opt: LitterBoxOpt, memo: HomeMemo) -> list[dict]
         rows.append(row("litter", LITTER_BUSY, False, states[opt.status].last_changed))
     if weight is not None and weight > 0:  # the Litter-Robot reports 0 before any weighing
         unit = states[opt.pet_weight].attributes.get("unit_of_measurement")
-        text = f"{opt.pet_name} {weight:.1f}" + (f" {unit}" if unit else "")
+        text = f"{pet_name(opt, device_names)} {weight:.1f}" + (f" {unit}" if unit else "")
         if text != memo.weight_text or memo.weight_since is None:
             memo.weight_text, memo.weight_since = text, states[opt.pet_weight].last_changed
         rows.append(row("paw", text, False, memo.weight_since))
@@ -255,7 +260,7 @@ def notification_rows(notifications: Iterable[dict]) -> list[dict]:
 
 
 def home_card(states: States, opts: Options, now: datetime, tz: ZoneInfo, memo: HomeMemo,
-              notifications: Iterable[dict] = ()) -> dict:
+              notifications: Iterable[dict] = (), device_names: Mapping[str, str] | None = None) -> dict:
     """Warnings (bold) first: notifications, garage, plants, Ron, litter box.
     Things in progress after, newest first by when they last changed (ties: printer, power, Ron, litter box)."""
     rows = notification_rows(notifications)
@@ -272,7 +277,7 @@ def home_card(states: States, opts: Options, now: datetime, tz: ZoneInfo, memo: 
     if opts.vacuum is not None:
         candidates += _vacuum(states, opts.vacuum)
     if opts.litter_box is not None:
-        candidates += _litter_box(states, opts.litter_box, memo)
+        candidates += _litter_box(states, opts.litter_box, memo, device_names or {})
     bold = [r for r in candidates if r["strong"]]
     grey = sorted((r for r in candidates if not r["strong"]), key=lambda r: -r["since"].timestamp())  # stable
     rows += [{k: v for k, v in r.items() if k != "since"} for r in bold + grey]

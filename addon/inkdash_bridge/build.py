@@ -52,7 +52,7 @@ def build_contract(inputs: Inputs, opts: Options, now: datetime, memo: Memo) -> 
         cards.append(lights_card(states, opts.lights))
     if opts.car:
         cards.append(car_card(states, opts.car, tz))
-    cards.append(home_card(states, opts, now, tz, memo.home, inputs.notifications))
+    cards.append(home_card(states, opts, now, tz, memo.home, inputs.notifications, inputs.device_names))
 
     return {
         "schema": 1,

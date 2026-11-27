@@ -79,6 +79,7 @@ schema:
     full_above: float(0,100)?
     litter_below: float(0,100)?
     pet_name: str?
+    pet_visits: str?
   plants:
     - name: str
       moisture: str

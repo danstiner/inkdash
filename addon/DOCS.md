@@ -58,10 +58,11 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 | `litter_box.status` | Litter box status sensor. Set it to enable the litter box row. |
 | `litter_box.waste_drawer` | Sensor: waste drawer fullness, percent. |
 | `litter_box.litter_level` | Sensor: litter level, percent. |
-| `litter_box.pet_weight` | Sensor: last pet weight. |
+| `litter_box.pet_weight` | Sensor: last pet weight. With a pet profile in the Whisker app, use the pet's own (`sensor.barry_weight`): its device carries the pet's name. |
+| `litter_box.pet_visits` | Sensor: the pet's visits today (`sensor.barry_visits_today`), for the summary. |
 | `litter_box.full_above` | Waste drawer percent at or above which "Empty litter box" shows (default 90). |
 | `litter_box.litter_below` | Litter level percent below which "Add litter" shows (default 70). |
-| `litter_box.pet_name` | Name shown for the pet (default `Cat`). |
+| `litter_box.pet_name` | Name shown for the pet. Default: the pet weight sensor's device name (a pet profile's name), else `Cat`. |
 | `plants` | List of `name` (the label shown), `moisture` (soil moisture sensor, percent) and `below` (default 20). A plant is thirsty below `below` and stays thirsty until it reaches `below` + 5. Unavailable sensors are ignored. |
 | `summary.models` | `ai_task` entities to try, in order, for the morning summary. |
 | `summary.timeout_s` | Seconds to wait for each model. Default 90. |

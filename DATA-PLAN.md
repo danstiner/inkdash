@@ -288,9 +288,12 @@ On the Home card:
   `litter_below` + 5, so a level near the threshold doesn't flap. Several can
   show at once.
 - **Regular weight:** "Litter box busy" (`ccp`, `ec`: a clean or empty
-  cycle), and the pet's weight, "Cat 10.5 lb" (`pet_name`, one decimal, the
-  sensor's unit), only when the weight is above 0 (the Litter-Robot reports 0
-  before any weighing).
+  cycle), and the pet's weight, "Barry 10.5 lb" (one decimal, the sensor's
+  unit), only when the weight is above 0 (the Litter-Robot reports 0 before any
+  weighing). The name is `pet_name`, else the weight sensor's device's name (a
+  Whisker pet profile makes a device per pet: `sensor.barry_weight`), else
+  "Cat". The pet's visits today (`pet_visits`) go only to the summary: on the
+  card they would redraw after every visit.
 - Ready, cycle-complete, paused, powering up and unknown codes show nothing.
 
 Regular-weight Home rows are ordered newest first by when each last changed:
@@ -496,6 +499,7 @@ dinner at four.") is written by a model, through Home Assistant's AI Task.
   - today's all-day and timed events, with the calendars they're on and their
     descriptions and locations (all of today's: the model compares them with now);
   - the open to-dos, with due dates;
+  - the litter box's pet: its name, last weight and visits today;
   - the rest of the day's hourly forecast;
   - anything unusual in the house, split like the Home card: `warnings` (the
     bold rows, to mention first) and `active` (the grey rows, worth a word

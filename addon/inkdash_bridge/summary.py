@@ -13,7 +13,8 @@ from inkdash_bridge.options import SummaryOpt
 
 from inkdash_bridge.fmt import hhmm
 from inkdash_bridge.sources.calendar import event_details
-from inkdash_bridge.sources.home import LITTER_BUSY, printer_end, printing
+from inkdash_bridge.model import num
+from inkdash_bridge.sources.home import LITTER_BUSY, pet_name, printer_end, printing
 from inkdash_bridge.sources.weather import rest_of_day
 from inkdash_bridge.textfit import TextFit
 
@@ -130,6 +131,7 @@ def facts(contract: dict, inputs: "Inputs", opts: "Options", now: datetime) -> d
         # The Home card's tiers: bold rows need attention, the rest are in progress.
         "house": {"warnings": [house_row(r) for r in rows if r.get("strong")],
                   "active": [house_row(r) for r in rows if not r.get("strong")]},
+        **({"pets": [pet]} if (pet := _pet(inputs, opts)) else {}),
         "_next": upcoming,
         # For the digest and the rules fallback.
         "_allDay": [e["title"] for e in entries if e.get("allDay")],
@@ -140,6 +142,22 @@ def facts(contract: dict, inputs: "Inputs", opts: "Options", now: datetime) -> d
         "_house_kinds": [r.get("icon") or "" for r in rows if r["text"] != LITTER_BUSY],
     })
     return f
+
+
+def _pet(inputs: "Inputs", opts: "Options") -> dict | None:
+    """The litter box's pet: name, last weight and visits today, as far as known."""
+    lb = opts.litter_box
+    if lb is None:
+        return None
+    pet: dict = {}
+    weight = num(inputs.states, lb.pet_weight)
+    if weight is not None and weight > 0:
+        unit = inputs.states[lb.pet_weight].attributes.get("unit_of_measurement")
+        pet["weight"] = f"{weight:.1f}" + (f" {unit}" if unit else "")
+    visits = num(inputs.states, lb.pet_visits)
+    if visits is not None:
+        pet["visitsToday"] = int(visits)
+    return {"name": pet_name(lb, inputs.device_names), **pet} if pet else None
 
 
 def _row_text(row: dict) -> str:

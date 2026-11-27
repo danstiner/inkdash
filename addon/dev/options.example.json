@@ -68,7 +68,7 @@
     "pet_weight": "sensor.litter_robot_4_pet_weight",
     "full_above": 90,
     "litter_below": 70,
-    "pet_name": "Cat"
+    "pet_visits": "sensor.barry_visits_today"
   },
   "summary": {
     "models": [

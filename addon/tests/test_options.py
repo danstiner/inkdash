@@ -135,7 +135,14 @@ def test_vacuum_and_litter_box_parse():
                        "litter_box": {"status": "sensor.lr_status", "waste_drawer": "sensor.lr_drawer"}})
     assert o.vacuum == VacuumOpt("vacuum.ron")
     assert o.litter_box == LitterBoxOpt("sensor.lr_status", waste_drawer="sensor.lr_drawer")
-    assert (o.litter_box.full_above, o.litter_box.litter_below, o.litter_box.pet_name) == (90, 70, "Cat")
+    assert (o.litter_box.full_above, o.litter_box.litter_below, o.litter_box.pet_name) == (90, 70, None)
+
+
+def test_litter_box_pet_sensors():
+    o = parse_options({**base(), "litter_box": {"status": "sensor.lr_status", "pet_weight": "sensor.barry_weight",
+                                                "pet_visits": "sensor.barry_visits_today"}})
+    assert o.litter_box.pet_visits == "sensor.barry_visits_today"
+    assert "sensor.barry_visits_today" in configured_entities(o)
 
 
 def test_vacuum_battery_option():

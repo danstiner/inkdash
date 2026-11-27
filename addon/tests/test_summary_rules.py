@@ -65,6 +65,24 @@ def test_a_device_falls_back_to_the_entity_name_then_to_none():
     assert active == [{"status": "Using 1.8 kW"}, {"device": "Printer status", "status": "Printing until 3:50 pm"}]
 
 
+def test_pets_weight_and_visits_today():
+    from dataclasses import replace
+    from inkdash_bridge.model import EntityState
+    from inkdash_bridge.options import LitterBoxOpt
+    inputs, opts, now = load_fixture(FIXTURE)
+    opts = replace(opts, litter_box=LitterBoxOpt("sensor.lr_status", pet_weight="sensor.barry_weight",
+                                                 pet_visits="sensor.barry_visits_today"))
+    for eid, value, attrs in (("sensor.lr_status", "rdy", {}), ("sensor.barry_weight", "10.46", {"unit_of_measurement": "lb"}),
+                              ("sensor.barry_visits_today", "4", {})):
+        inputs.states[eid] = EntityState(eid, value, attrs, now, now)
+    inputs.device_names = {"sensor.barry_weight": "Barry"}
+    f = facts(build_contract(inputs, opts, now, Memo()), inputs, opts, now)
+    assert f["pets"] == [{"name": "Barry", "weight": "10.5 lb", "visitsToday": 4}]
+    inputs.states["sensor.barry_visits_today"] = EntityState("sensor.barry_visits_today", "unavailable", {}, now, now)
+    f = facts(build_contract(inputs, opts, now, Memo()), inputs, opts, now)
+    assert f["pets"] == [{"name": "Barry", "weight": "10.5 lb"}]
+
+
 def test_no_sun_entity_no_sun_fact():
     inputs, opts, now = load_fixture(FIXTURE)
     del inputs.states["sun.sun"]

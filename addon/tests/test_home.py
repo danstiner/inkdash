@@ -35,8 +35,8 @@ def opts(garage=None, printer=None, power=None, plants=(), vacuum=None, litter_b
     )
 
 
-def card(states, o=None, memo=None, notifications=()):
-    return home_card(states, o or opts(), NOW, TZ, memo or HomeMemo(), notifications)
+def card(states, o=None, memo=None, notifications=(), devices=None):
+    return home_card(states, o or opts(), NOW, TZ, memo or HomeMemo(), notifications, devices or {})
 
 
 GARAGE = GarageOpt(DOOR, 5)
@@ -570,3 +570,13 @@ def test_bold_rows_keep_their_order_across_sources():
         "Leak", "Garage open since 3:10", "Fern needs water", "Ron stuck",
         "Empty litter box", "Litter box stuck", "Add litter"]
     assert all(set(r) <= {"icon", "text", "strong", "detail"} for r in card(s, o)["rows"])
+
+
+def test_pet_name_from_its_device_unless_set():
+    W = "sensor.barry_weight"
+    s = {"sensor.lr_status": st("sensor.lr_status", "rdy"), W: st(W, "10.5", unit="lb")}
+    def text(lb, devices):
+        return [r["text"] for r in card(s, opts(litter_box=lb), devices=devices)["rows"]]
+    assert text(LitterBoxOpt("sensor.lr_status", pet_weight=W), {W: "Barry"}) == ["Barry 10.5 lb"]
+    assert text(LitterBoxOpt("sensor.lr_status", pet_weight=W), {}) == ["Cat 10.5 lb"]
+    assert text(LitterBoxOpt("sensor.lr_status", pet_weight=W, pet_name="Mr B"), {W: "Barry"}) == ["Mr B 10.5 lb"]

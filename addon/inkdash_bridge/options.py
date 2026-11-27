@@ -58,7 +58,8 @@ class LitterBoxOpt:
     pet_weight: str | None = None
     full_above: float = 90
     litter_below: float = 70
-    pet_name: str = "Cat"
+    pet_name: str | None = None        # else the pet weight sensor's device's name (a Whisker pet profile), else "Cat"
+    pet_visits: str | None = None      # visits today, for the summary
 
 
 @dataclass(frozen=True)
@@ -224,8 +225,9 @@ def parse_options(raw: dict) -> Options:
         d = LitterBoxOpt("")
         full, low = r.number("full_above", d.full_above), r.number("litter_below", d.litter_below)
         pet = r.string("pet_name", default=d.pet_name)
+        visits = r.string("pet_visits")
         if status:
-            litter_box = LitterBoxOpt(status, drawer, level, weight, full, low, pet)
+            litter_box = LitterBoxOpt(status, drawer, level, weight, full, low, pet, visits)
 
     plants: list[PlantOpt] = []
     raw_plants = raw.get("plants")
@@ -294,6 +296,6 @@ def configured_entities(opts: Options) -> list[str]:
         ids.update((opts.vacuum.entity, opts.vacuum.battery))
     if opts.litter_box:
         lb = opts.litter_box
-        ids.update((lb.status, lb.waste_drawer, lb.litter_level, lb.pet_weight))
+        ids.update((lb.status, lb.waste_drawer, lb.litter_level, lb.pet_weight, lb.pet_visits))
     ids.update(plant.moisture for plant in opts.plants)
     return sorted(i for i in ids if i)
