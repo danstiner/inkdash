@@ -5,3 +5,5 @@
 INKDASH_DATA="ws://HA_VM_ADDRESS:8765/live"
 INKDASH_TOKEN="PASTE_DASHBOARD_TOKEN_HERE"
 INKDASH_ARGS=""
+# The tablet's clock runs on UTC; set the house's time zone for the dashboard.
+# export TZ=America/Los_Angeles
