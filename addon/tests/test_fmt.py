@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from inkdash_bridge.fmt import clock, clock_ampm, hhmm, round5
+from inkdash_bridge.fmt import clock, clock_ampm, hhmm, round5, whole
 
 
 def t(h, m, s=0):
@@ -28,3 +28,10 @@ def test_round5():
     assert round5(t(23, 58)).tzinfo is timezone.utc
     r = round5(t(23, 58))
     assert (r.day, r.hour, r.minute) == (27, 0, 0)
+
+
+def test_whole_rounds_half_up():
+    assert whole(52.5) == 53
+    assert whole(52.4) == 52
+    assert whole(51.5) == 52
+    assert whole(None) is None

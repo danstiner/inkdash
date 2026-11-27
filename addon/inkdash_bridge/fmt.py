@@ -1,3 +1,4 @@
+import math
 from datetime import datetime, timedelta
 
 
@@ -22,3 +23,8 @@ def round5(dt: datetime) -> datetime:
     base = dt.replace(minute=dt.minute - dt.minute % 5, second=0, microsecond=0)
     rest = (dt - base).total_seconds()
     return base + timedelta(minutes=5) if rest >= 150 else base
+
+
+def whole(x: float | None) -> int | None:
+    """Nearest integer, halves up (not banker's rounding); None passes through."""
+    return None if x is None else math.floor(x + 0.5)
