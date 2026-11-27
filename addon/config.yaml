@@ -16,8 +16,6 @@ ports_description:
 options:
   dashboard_token: ""
   weather: ""
-  climate: null
-  todoist_token: null
   todoist_filter: "today | overdue"
   calendars_exclude: []
   lights: []

@@ -37,3 +37,25 @@ def test_config_yaml_options_parse():
     assert opts.garage is None and opts.printer is None
     assert opts.lights == () and opts.todoist_token is None
     assert opts.summary.at == ("05:30",)
+
+
+def _walk(v):
+    yield v
+    if isinstance(v, dict):
+        for x in v.values():
+            yield from _walk(x)
+    elif isinstance(v, list):
+        for x in v:
+            yield from _walk(x)
+
+
+def test_no_option_default_is_null():
+    # Supervisor rejects a null default as a missing option, whatever the schema's "?".
+    assert not [v for v in _walk(CONFIG["options"]) if v is None]
+
+
+def test_options_omitted_by_the_user_still_validate():
+    for key, typ in CONFIG["schema"].items():
+        if key in CONFIG["options"]:
+            continue
+        assert key.endswith("?") or isinstance(typ, (list, dict)) or str(typ).endswith("?"), key
