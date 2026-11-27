@@ -374,12 +374,16 @@ def test_ron_rows():
         return card(s, opts(vacuum=VacuumOpt("vacuum.ron")))["rows"]
     assert row("cleaning", status="Running") == [{"icon": "vacuum", "text": "Ron vacuuming", "strong": False}]
     assert row("returning") == [{"icon": "vacuum", "text": "Ron returning", "strong": False}]
-    assert row("docked", status="Charging") == [{"icon": "vacuum", "text": "Ron charging", "strong": False}]
     assert row("docked", status="Docked") == []
+    # no battery known: no charging row (it could be a full battery on the dock)
+    assert row("docked", status="Charging") == []
     assert row("idle") == row("paused") == row("unavailable") == []
     assert row("error", status="Stuck") == [{"icon": "vacuum", "text": "Ron stuck", "strong": True}]
     assert row("error", error="Left wheel off floor") == [{"icon": "vacuum", "text": "Ron: Left wheel off floor", "strong": True}]
     assert row("error") == [{"icon": "vacuum", "text": "Ron stuck", "strong": True}]
+    # the Roomba's real shape: state error, an error attribute, and status Stuck
+    assert row("error", status="Stuck", error="Stuck: Left wheel") == [
+        {"icon": "vacuum", "text": "Ron stuck", "strong": True}]
     assert row("idle", status="Stuck") == [{"icon": "vacuum", "text": "Ron stuck", "strong": True}]
     # the name falls back to the object id
     s = {"vacuum.ron": st("vacuum.ron", "cleaning")}
@@ -482,3 +486,78 @@ def test_power_since_is_the_threshold_crossing():
     s[HOUSE] = st(HOUSE, "0.5", unit="kW")
     assert [r["text"] for r in card(s, o, memo)["rows"]] == ["Ron vacuuming"]
     assert memo.power_since is None
+
+
+def test_ron_charging_needs_a_level_below_full():
+    def rows(level=None, battery=None, attr=None):
+        s = {"vacuum.ron": st("vacuum.ron", "docked", attrs={
+            "friendly_name": "Ron", "status": "Charging", **({"battery_level": attr} if attr is not None else {})})}
+        if level is not None:
+            s["sensor.ron_battery"] = st("sensor.ron_battery", level)
+        return [r["text"] for r in card(s, opts(vacuum=VacuumOpt("vacuum.ron", battery)))["rows"]]
+    assert rows("92", "sensor.ron_battery") == ["Ron charging"]
+    assert rows("100", "sensor.ron_battery") == []
+    assert rows(None, "sensor.ron_battery") == []
+    assert rows("unknown", "sensor.ron_battery") == []
+    assert rows() == []
+    assert rows(attr=92) == ["Ron charging"]
+    assert rows(attr=100) == []
+    # the sensor wins over the attribute
+    assert rows("100", "sensor.ron_battery", attr=50) == []
+
+
+def test_zero_weight_shows_no_row():
+    LB = LitterBoxOpt("sensor.lr_status", pet_weight="sensor.lr_weight")
+    s = {"sensor.lr_status": st("sensor.lr_status", "rdy"), "sensor.lr_weight": st("sensor.lr_weight", "0", unit="lb")}
+    assert card(s, opts(litter_box=LB))["rows"] == []
+
+
+def test_weight_since_follows_the_displayed_text():
+    LB = LitterBoxOpt("sensor.lr_status", pet_weight="sensor.lr_weight")
+    memo = HomeMemo()
+
+    def rows(weight, changed):
+        s = {"sensor.lr_status": st("sensor.lr_status", "rdy"),
+             "sensor.lr_weight": st("sensor.lr_weight", weight, unit="lb", since=changed),
+             "vacuum.ron": st("vacuum.ron", "cleaning", since=at(20), attrs={"friendly_name": "Ron"})}
+        return [r["text"] for r in card(s, opts(vacuum=VacuumOpt("vacuum.ron"), litter_box=LB), memo)["rows"]]
+    assert rows("10.46", at(60)) == ["Ron vacuuming", "Cat 10.5 lb"]
+    assert memo.weight_since == at(60)
+    # a re-weigh with the same text keeps its place
+    assert rows("10.52", at(5)) == ["Ron vacuuming", "Cat 10.5 lb"]
+    assert memo.weight_since == at(60)
+    # a different text is new
+    assert rows("10.8", at(2)) == ["Cat 10.8 lb", "Ron vacuuming"]
+    assert memo.weight_since == at(2)
+
+
+def test_add_litter_has_hysteresis():
+    LB = LitterBoxOpt("sensor.lr_status", litter_level="sensor.lr_litter")
+    memo = HomeMemo()
+
+    def rows(level):
+        s = {"sensor.lr_status": st("sensor.lr_status", "rdy"), "sensor.lr_litter": st("sensor.lr_litter", level)}
+        return [r["text"] for r in card(s, opts(litter_box=LB), memo)["rows"]]
+    assert rows("69") == ["Add litter"]
+    assert rows("72") == ["Add litter"]
+    assert rows("75") == []
+    assert rows("72") == []
+
+
+def test_bold_rows_keep_their_order_across_sources():
+    LB = LitterBoxOpt("sensor.lr_status", "sensor.lr_drawer", "sensor.lr_litter")
+    s = {
+        DOOR: st(DOOR, "open", since=at(10)),
+        "sensor.moist": st("sensor.moist", "10"),
+        "vacuum.ron": st("vacuum.ron", "error", attrs={"friendly_name": "Ron", "status": "Stuck"}),
+        "sensor.lr_status": st("sensor.lr_status", "otf"),
+        "sensor.lr_drawer": st("sensor.lr_drawer", "95"),
+        "sensor.lr_litter": st("sensor.lr_litter", "20"),
+    }
+    o = opts(garage=GARAGE, plants=(PlantOpt("Fern", "sensor.moist", 30),),
+             vacuum=VacuumOpt("vacuum.ron"), litter_box=LB)
+    notes = [{"title": "Leak", "message": "", "created_at": "2026-11-26T10:00:00+00:00"}]
+    assert [r["text"] for r in card(s, o, notifications=notes)["rows"]] == [
+        "Leak", "Garage open since 3:10", "Fern needs water", "Ron stuck",
+        "Empty litter box", "Litter box stuck", "Add litter"]
+    assert all(set(r) <= {"icon", "text", "strong", "detail"} for r in card(s, o)["rows"])
