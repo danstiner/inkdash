@@ -96,10 +96,10 @@
       "source": "https://clevelandart.org/art/1923.743",
       "image": "https://openaccess-cdn.clevelandart.org/1923.743/1923.743_print.jpg",
       "crop": [
-        0.04,
-        0.07,
-        0.96,
-        0.93
+        0.028,
+        0.06,
+        0.982,
+        0.946
       ],
       "focus": [
         0.5,
@@ -201,7 +201,8 @@
         0.05,
         1.0,
         0.75
-      ]
+      ],
+      "zoom": 0.8
     },
     {
       "id": "okyo-tiger",
@@ -1110,11 +1111,12 @@
       "source": "https://clevelandart.org/art/2015.49",
       "image": "https://openaccess-cdn.clevelandart.org/2015.49/2015.49_print.jpg",
       "crop": [
-        0.02,
-        0.02,
-        0.98,
-        0.98
-      ]
+        0.06,
+        0.102,
+        0.941,
+        0.887
+      ],
+      "zoom": 0.66
     },
     {
       "id": "hoytema-herons",
@@ -1318,7 +1320,8 @@
         0.02,
         0.98,
         0.98
-      ]
+      ],
+      "zoom": 0.66
     },
     {
       "id": "bonheur-stag",
