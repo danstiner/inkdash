@@ -25,6 +25,7 @@ options:
   power: {}
   garage: {}
   printer: {}
+  plants: []
   summary:
     models: []
     timeout_s: 90
@@ -64,6 +65,10 @@ schema:
       - str?
     finishes_at: str?
     remaining_minutes: str?
+  plants:
+    - name: str
+      moisture: str
+      below: float?
   summary:
     models:
       - str

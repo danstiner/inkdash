@@ -2,7 +2,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from inkdash_bridge.model import EntityState
-from inkdash_bridge.options import GarageOpt, Options, PowerOpt, PrinterOpt, parse_options
+from inkdash_bridge.options import GarageOpt, Options, PlantOpt, PowerOpt, PrinterOpt, parse_options
 from inkdash_bridge.sources.home import HomeMemo, home_card
 
 TZ = ZoneInfo("America/Los_Angeles")
@@ -21,12 +21,12 @@ def st(entity, state, since=NOW, unit=None):
     return EntityState(entity, state, attrs, since, since)
 
 
-def opts(garage=None, printer=None, power=None):
+def opts(garage=None, printer=None, power=None, plants=()):
     return Options(
         dashboard_token="t", weather="weather.home", climate=None, lights=(),
         car=None, power=power, garage=garage, printer=printer,
         summary=parse_options({"dashboard_token": "t", "weather": "w"}).summary,
-        todoist_token=None,
+        todoist_token=None, plants=plants,
     )
 
 
@@ -238,3 +238,56 @@ def test_hysteresis_threshold_2_3():
         rows = card({HOUSE: st(HOUSE, kw, unit="kW")}, opts(power=p), memo)["rows"]
         results.append(bool(rows))
     assert results == [True, True, False]
+
+
+FERN = "sensor.fern_moisture"
+BASIL = "sensor.basil_moisture"
+MINT = "sensor.mint_moisture"
+SAGE = "sensor.sage_moisture"
+
+
+def moisture(entity, value):
+    return st(entity, str(value), unit="%")
+
+
+def test_one_plant():
+    states = {FERN: moisture(FERN, 15)}
+    assert card(states, opts(plants=(PlantOpt("Fern", FERN),)))["rows"] == [
+        {"icon": "plant", "text": "Fern needs water", "strong": True},
+    ]
+
+
+def test_two_plants():
+    states = {FERN: moisture(FERN, 10), BASIL: moisture(BASIL, 12)}
+    plants = (PlantOpt("Fern", FERN), PlantOpt("Basil", BASIL))
+    assert card(states, opts(plants=plants))["rows"] == [
+        {"icon": "plant", "text": "Fern and Basil need water", "strong": True},
+    ]
+
+
+def test_three_plants():
+    states = {FERN: moisture(FERN, 10), BASIL: moisture(BASIL, 12), MINT: moisture(MINT, 5)}
+    plants = (PlantOpt("Fern", FERN), PlantOpt("Basil", BASIL), PlantOpt("Mint", MINT))
+    assert card(states, opts(plants=plants))["rows"] == [
+        {"icon": "plant", "text": "3 plants need water", "strong": True},
+    ]
+
+
+def test_plant_hysteresis():
+    # Thirsty below 20, stays thirsty until 25 (below + 5), then clears.
+    memo = HomeMemo()
+    plants = (PlantOpt("Fern", FERN, 20),)
+    results = []
+    for value in [15, 24, 25, 22]:
+        rows = card({FERN: moisture(FERN, value)}, opts(plants=plants), memo)["rows"]
+        results.append(bool(rows))
+    assert results == [True, True, False, False]
+    assert memo.thirsty == set()
+
+
+def test_plant_unavailable_ignored():
+    memo = HomeMemo(thirsty={"Fern"})
+    plants = (PlantOpt("Fern", FERN, 20),)
+    states = {FERN: moisture(FERN, "unavailable")}
+    assert card(states, opts(plants=plants), memo)["rows"] == []
+    assert memo.thirsty == set()

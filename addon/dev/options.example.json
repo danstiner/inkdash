@@ -25,6 +25,7 @@
     "notify_above_kw": 1.5
   },
   "garage": {"door": "cover.ratgdo_door", "after_minutes": 5},
+  "plants": [{"name": "Fern", "moisture": "sensor.fern_moisture", "below": 20}],
   "printer": {
     "state": "sensor.printer_print_status",
     "printing_states": ["printing", "running"],

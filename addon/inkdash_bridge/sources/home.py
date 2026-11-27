@@ -1,19 +1,21 @@
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from inkdash_bridge.fmt import clock, round5
 from inkdash_bridge.model import States, num, power_kw
-from inkdash_bridge.options import GarageOpt, Options, PowerOpt, PrinterOpt
+from inkdash_bridge.options import GarageOpt, Options, PlantOpt, PowerOpt, PrinterOpt
 
 _HYSTERESIS_TENTHS = 2
 _NO_DATA = ("unavailable", "unknown")
+_PLANT_RECOVER_POINTS = 5
 
 
 @dataclass
 class HomeMemo:
     power_shown: bool = False
+    thirsty: set[str] = field(default_factory=set)
 
 
 def _garage(states: States, opt: GarageOpt, now: datetime, tz: ZoneInfo) -> tuple[list[dict], bool]:
@@ -72,6 +74,32 @@ def _power(states: States, opt: PowerOpt, memo: HomeMemo) -> list[dict]:
     return [{"icon": "bolt", "text": f"Using {kw_t / 10:.1f} kW", "strong": True}]
 
 
+def _plants(states: States, plants: tuple[PlantOpt, ...], memo: HomeMemo) -> list[dict]:
+    """One row naming the thirsty plants, in option order."""
+    names: list[str] = []
+    for plant in plants:
+        value = num(states, plant.moisture)
+        if value is None:
+            memo.thirsty.discard(plant.name)
+            continue
+        if plant.name in memo.thirsty:
+            if value >= plant.below + _PLANT_RECOVER_POINTS:
+                memo.thirsty.discard(plant.name)
+        elif value < plant.below:
+            memo.thirsty.add(plant.name)
+        if plant.name in memo.thirsty:
+            names.append(plant.name)
+    if not names:
+        return []
+    if len(names) == 1:
+        text = f"{names[0]} needs water"
+    elif len(names) == 2:
+        text = f"{names[0]} and {names[1]} need water"
+    else:
+        text = f"{len(names)} plants need water"
+    return [{"icon": "plant", "text": text, "strong": True}]
+
+
 def home_card(states: States, opts: Options, now: datetime, tz: ZoneInfo, memo: HomeMemo) -> dict:
     rows: list[dict] = []
     closed_line = False
@@ -82,6 +110,8 @@ def home_card(states: States, opts: Options, now: datetime, tz: ZoneInfo, memo: 
         rows += _printer(states, opts.printer, now, tz)
     if opts.power is not None:
         rows += _power(states, opts.power, memo)
+    if opts.plants:
+        rows += _plants(states, opts.plants, memo)
     if closed_line:
         rows.append({"icon": "check", "text": "Garage closed", "strong": False})
     return {"type": "status", "label": "Home", "rows": rows}

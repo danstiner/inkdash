@@ -44,6 +44,7 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 | `printer.printing_states` | States that mean printing (default `printing`, `running`). |
 | `printer.finishes_at` | Sensor: finish time. |
 | `printer.remaining_minutes` | Sensor: minutes remaining. |
+| `plants` | List of `name` (the label shown), `moisture` (soil moisture sensor, percent) and `below` (default 20). A plant is thirsty below `below` and stays thirsty until it reaches `below` + 5. Unavailable sensors are ignored. |
 | `summary.models` | `ai_task` entities to try, in order, for the morning summary. |
 | `summary.timeout_s` | Seconds to wait for each model. Default 90. |
 | `summary.fallback` | `rules` (built-in summary) or `none`. |

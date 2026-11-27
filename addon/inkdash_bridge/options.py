@@ -43,6 +43,13 @@ class PrinterOpt:
 
 
 @dataclass(frozen=True)
+class PlantOpt:
+    name: str
+    moisture: str
+    below: float = 20
+
+
+@dataclass(frozen=True)
 class SummaryOpt:
     models: tuple[str, ...] = ()
     timeout_s: int = 90
@@ -65,6 +72,7 @@ class Options:
     todoist_filter: str = "today | overdue"
     calendars_exclude: tuple[str, ...] = ()
     port: int = 8765
+    plants: tuple[PlantOpt, ...] = ()
 
 
 class OptionsError(ValueError):
@@ -182,6 +190,21 @@ def parse_options(raw: dict) -> Options:
         fin, rem = r.string("finishes_at"), r.string("remaining_minutes")
         printer = PrinterOpt(state, ps, fin, rem) if state else None
 
+    plants: list[PlantOpt] = []
+    raw_plants = raw.get("plants") or []
+    if not isinstance(raw_plants, list):
+        problems.append("plants: must be a list")
+        raw_plants = []
+    for i, item in enumerate(raw_plants):
+        if not isinstance(item, dict):
+            problems.append(f"plants[{i}]: must be an object")
+            continue
+        r = _Reader(item, f"plants[{i}]", problems)
+        name, moisture = r.string("name", required=True), r.string("moisture", required=True)
+        below = r.number("below", 20)
+        if name and moisture:
+            plants.append(PlantOpt(name, moisture, below))
+
     summary = SummaryOpt()
     if (r := _section(raw, "summary", problems)) is not None:
         d = SummaryOpt()
@@ -200,7 +223,7 @@ def parse_options(raw: dict) -> Options:
         dashboard_token=token, weather=weather, climate=climate, lights=tuple(lights),
         car=car, power=power, garage=garage, printer=printer, summary=summary,
         todoist_token=todoist_token, todoist_filter=todoist_filter or "today | overdue",
-        calendars_exclude=exclude, port=port,
+        calendars_exclude=exclude, port=port, plants=tuple(plants),
     )
 
 
@@ -226,4 +249,5 @@ def configured_entities(opts: Options) -> list[str]:
         ids.add(opts.garage.door)
     if opts.printer:
         ids.update((opts.printer.state, opts.printer.finishes_at, opts.printer.remaining_minutes))
+    ids.update(plant.moisture for plant in opts.plants)
     return sorted(i for i in ids if i)
