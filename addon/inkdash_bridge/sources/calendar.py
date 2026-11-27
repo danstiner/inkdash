@@ -68,3 +68,20 @@ def merge_events(response: dict[str, dict], tz: ZoneInfo, day: date) -> list[dic
     ordered_all_day = sorted(all_day.values(), key=lambda e: e["title"])
     ordered_timed = sorted(timed.values(), key=lambda e: (e["start"], e["title"]))
     return ordered_all_day + ordered_timed
+
+
+def _plain(text: object, limit: int = 300) -> str:
+    words = " ".join(str(text or "").split())
+    return words if len(words) <= limit else words[: limit - 1].rstrip() + "…"
+
+
+def event_details(response: dict[str, dict]) -> dict[str, dict]:
+    """Each event title's description and location (the first given), as plain one-line text."""
+    out: dict[str, dict] = {}
+    for calendar in response.values():
+        for event in calendar.get("events", []):
+            d = out.setdefault(_title(event), {})
+            for key in ("description", "location"):
+                if key not in d and (text := _plain(event.get(key))):
+                    d[key] = text
+    return out

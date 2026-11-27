@@ -3,17 +3,23 @@ import hashlib
 import json
 import logging
 from collections.abc import Callable
-from datetime import UTC, datetime, time, timedelta
+from typing import TYPE_CHECKING
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from inkdash_bridge.ha import HAClient
 from inkdash_bridge.options import SummaryOpt
 
-from inkdash_bridge.fmt import clock, clock_ampm, hhmm
-from inkdash_bridge.sources.home import LITTER_BUSY
+from inkdash_bridge.fmt import hhmm
+from inkdash_bridge.sources.calendar import event_details
+from inkdash_bridge.sources.home import LITTER_BUSY, printer_end, printing
 from inkdash_bridge.sources.weather import rest_of_day
 from inkdash_bridge.textfit import TextFit
+
+if TYPE_CHECKING:
+    from inkdash_bridge.build import Inputs
+    from inkdash_bridge.options import Options
 
 INSTRUCTIONS = (
     "Write the short summary shown under the clock on a home dashboard: one to three sentences. "
@@ -39,36 +45,83 @@ def _hour12(hour: int, minute: int = 0) -> str:
     return (f"{h}:{minute:02d}" if minute else str(h)) + ("pm" if hour >= 12 else "am")
 
 
-def facts(contract: dict, hourly: list[dict], tz: ZoneInfo, now: datetime) -> dict:
+def _time(t: time) -> str:
+    """"2 pm", "2:25 pm": the one way the facts write a time of day."""
+    return f"{t.hour % 12 or 12}{f':{t.minute:02d}' if t.minute else ''} {'pm' if t.hour >= 12 else 'am'}"
+
+
+def _day(d: date) -> str:
+    return f"{_WEEKDAYS[d.weekday()]} {d.day} {_MONTHS[d.month - 1]}"
+
+
+def facts(contract: dict, inputs: "Inputs", opts: "Options", now: datetime) -> dict:
+    """Today's data for the model, as data: every time local, today's as "2:25 pm" and
+    another day's with its date ("Friday 27 November, 2:25 pm"), so it can compare
+    anything with "now" itself."""
+    tz = inputs.tz
     local = now.astimezone(tz)
+    today = local.date()
+
+    def moment(dt: datetime) -> str:
+        dt = dt.astimezone(tz)
+        return _time(dt.time()) if dt.date() == today else f"{_day(dt.date())}, {_time(dt.time())}"
+
+    def clock_text(hm: str) -> str:
+        return _time(time.fromisoformat(hm)) if hm != "23:59" else "midnight"
+
     entries = contract["calendar"]["today"]
+    details = event_details(inputs.calendar)
     now_hm = hhmm(local)
     events, upcoming = [], None
     for e in entries:
         if e.get("allDay"):
             continue
-        start = datetime.strptime(e["start"], "%H:%M")
-        if e["end"] > now_hm:
-            events.append({"time": clock_ampm(start), "title": e["title"]})
+        events.append({"start": clock_text(e["start"]), "end": clock_text(e["end"]), "title": e["title"],
+                       **details.get(e["title"], {})})
         if upcoming is None and e["start"] > now_hm:
+            start = time.fromisoformat(e["start"])
             upcoming = {"hour": _hour12(start.hour, start.minute), "title": e["title"]}
+
+    f: dict = {"date": _day(today), "now": _time(local.time())}
+    sun = inputs.states.get("sun.sun")
+    times = {}
+    for key, attr in (("sunset", "next_setting"), ("sunrise", "next_rising")):
+        try:
+            times[key] = moment(datetime.fromisoformat(sun.attributes[attr]))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            pass
+    if times:
+        f["sun"] = times
+    forecast = rest_of_day(inputs.hourly, tz, now)
     status = next((c for c in contract["cards"] if c["type"] == "status"), None)
     rows = status["rows"] if status else []
-    return {
-        "date": f"{_WEEKDAYS[local.weekday()]} {local.day} {_MONTHS[local.month - 1]}",
-        "allDay": [e["title"] for e in entries if e.get("allDay")],
+    end = printer_end(inputs.states, opts.printer, now, tz) if opts.printer and printing(inputs.states, opts.printer) else None
+
+    def row_text(r: dict) -> str:
+        if r.get("icon") == "printer" and end is not None:
+            return f"{r['text']} until {moment(end)}"
+        return _row_text(r)
+
+    f.update({
+        "allDay": [{"title": e["title"], **details.get(e["title"], {})} for e in entries if e.get("allDay")],
         "events": events,
-        "forecast": rest_of_day(hourly, tz, now),
-        "openTodos": sum(1 for t in contract["tasks"] if not t["done"]),
+        "todos": [{"title": t["title"], **({"due": _day(date.fromisoformat(t["due"][:10]))} if t.get("due") else {})}
+                  for t in contract["tasks"] if not t["done"]],
+        "forecast": [{"time": _time(time.fromisoformat(h["hour"])), "condition": h["condition"],
+                      "temperature": h["temperature"], "precipitationChance": h["precip"]} for h in forecast],
         # The Home card's tiers: bold rows need attention, the rest are in progress.
-        "house": {"warnings": [_row_text(r) for r in rows if r.get("strong")],
-                  "inProgress": [_row_text(r) for r in rows if not r.get("strong")]},
+        "house": {"warnings": [row_text(r) for r in rows if r.get("strong")],
+                  "inProgress": [row_text(r) for r in rows if not r.get("strong")]},
         "_next": upcoming,
+        # For the digest and the rules fallback.
+        "_allDay": [e["title"] for e in entries if e.get("allDay")],
+        "_forecast": forecast,
         # What the digest hashes: today's timed events whole (not only those still to come)
         # and the kinds of the house exceptions, not their text.
         "_timed": [[e["title"], e["start"]] for e in entries if not e.get("allDay")],
         "_house_kinds": [r.get("icon") or "" for r in rows if r["text"] != LITTER_BUSY],
-    }
+    })
+    return f
 
 
 def _row_text(row: dict) -> str:
@@ -94,9 +147,9 @@ def digest(f: dict) -> str:
     """Hashes only material facts, so the summary is rewritten for real changes and not
     for the clock moving, an event ending, or a power reading or print ETA shifting."""
     material = {
-        "allDay": f["allDay"],
+        "allDay": f["_allDay"],
         "timed": f.get("_timed", []),
-        "conditions": _conditions(f["forecast"]),
+        "conditions": _conditions(f["_forecast"]),
         "house": sorted(f.get("_house_kinds", [])),
     }
     return hashlib.sha1(json.dumps(material, sort_keys=True).encode()).hexdigest()
@@ -124,8 +177,8 @@ def _hour_label(hhmm_text: str) -> str:
 
 
 def rules_summary(f: dict, fit: TextFit) -> str:
-    first = f["allDay"][0] if f["allDay"] else None
-    weather = _weather_part(f["forecast"])
+    first = f["_allDay"][0] if f["_allDay"] else None
+    weather = _weather_part(f["_forecast"])
     nxt = f.get("_next")
     event = f"{nxt['title']} at {nxt['hour']}" if nxt else None
 

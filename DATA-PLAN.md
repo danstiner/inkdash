@@ -491,13 +491,21 @@ dinner at four.") is written by a model, through Home Assistant's AI Task.
   tone, 12-hour times in words ("at four"), no emoji, no greetings, and the
   summary alone (models otherwise count characters out loud in the reply). Then a compact JSON of today's
   facts:
-  - the date and the all-day events,
-  - the rest of the day's hourly forecast,
-  - today's events,
-  - how many to-dos are open,
+  - the date and the time now;
+  - the next sunset and sunrise (Home Assistant's `sun.sun`, when present);
+  - today's all-day and timed events, with their descriptions and locations
+    (all of today's: the model compares them with now);
+  - the open to-dos, with due dates;
+  - the rest of the day's hourly forecast;
   - anything unusual in the house, split like the Home card: `warnings` (the
     bold rows, to mention first) and `inProgress` (the grey rows, worth a word
-    only when they matter today).
+    only when they matter today). A print's finish time carries its date when
+    it isn't today.
+
+  The facts are data, not a digest of it: every time is local, today's written
+  "2:25 pm" and another day's with its date ("Friday 27 November, 2:25 pm"),
+  weekdays spelled out, so the model neither converts formats nor works out
+  days of the week.
 - **Checks before it's used:**
   - at most 160 characters;
   - it wraps to at most three lines at the line's 501 px, measured with fontTools (pure

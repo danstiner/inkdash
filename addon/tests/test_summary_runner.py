@@ -11,9 +11,11 @@ from inkdash_bridge.summary import INSTRUCTIONS, SummaryRunner, digest, public_f
 from inkdash_bridge.textfit import TextFit
 
 TZ = ZoneInfo("America/Los_Angeles")
-FACTS = {"date": "Thursday 26 November", "allDay": ["Thanksgiving"], "events": [],
-         "forecast": [{"hour": "12:00", "condition": "sunny", "temp": 50}], "openTodos": 1,
-         "house": {"warnings": [], "inProgress": []}, "_timed": [], "_house_kinds": [], "_next": {"hour": "4", "title": "Dinner"}}
+FACTS = {"date": "Thursday 26 November", "now": "12 pm", "allDay": [{"title": "Thanksgiving"}], "events": [],
+         "todos": [{"title": "Chill the cider"}],
+         "forecast": [{"time": "12 pm", "condition": "sunny", "temperature": 50, "precipitationChance": 0}],
+         "house": {"warnings": [], "inProgress": []}, "_timed": [], "_house_kinds": [], "_next": {"hour": "4pm", "title": "Dinner"},
+         "_allDay": ["Thanksgiving"], "_forecast": [{"hour": "12:00", "condition": "sunny", "temperature": 50, "precip": 0}]}
 
 
 class StubHA:

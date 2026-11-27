@@ -43,9 +43,12 @@ def _garage(states: States, opt: GarageOpt, now: datetime, tz: ZoneInfo) -> list
     return [{"icon": "garage", "text": f"Garage open since {clock(since)}", "strong": True}]
 
 
-def _printer(states: States, opt: PrinterOpt, now: datetime, tz: ZoneInfo) -> list[dict]:
-    if opt.state not in states or states[opt.state].state not in opt.printing_states:
-        return []
+def printing(states: States, opt: PrinterOpt) -> bool:
+    return opt.state in states and states[opt.state].state in opt.printing_states
+
+
+def printer_end(states: States, opt: PrinterOpt, now: datetime, tz: ZoneInfo) -> datetime | None:
+    """When the print finishes (local, to 5 minutes), or None when unknown."""
     end = None
     if opt.finishes_at in states:
         try:
@@ -58,9 +61,16 @@ def _printer(states: States, opt: PrinterOpt, now: datetime, tz: ZoneInfo) -> li
         minutes = num(states, opt.remaining_minutes)
         if minutes is not None:
             end = now + timedelta(minutes=minutes)
+    return round5(end.astimezone(tz)) if end is not None else None
+
+
+def _printer(states: States, opt: PrinterOpt, now: datetime, tz: ZoneInfo) -> list[dict]:
+    if not printing(states, opt):
+        return []
+    end = printer_end(states, opt, now, tz)
     if end is None:
         return [{"icon": "printer", "text": "Printing", "strong": False}]
-    return [{"icon": "printer", "text": "Printing", "detail": clock(round5(end)), "strong": False}]
+    return [{"icon": "printer", "text": "Printing", "detail": clock(end), "strong": False}]
 
 
 def _tenths(kw: float) -> int:

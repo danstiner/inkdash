@@ -13,27 +13,56 @@ FIXTURE = Path(__file__).parent / "fixtures" / "thanksgiving"
 def _facts():
     inputs, opts, now = load_fixture(FIXTURE)
     contract = build_contract(inputs, opts, now, Memo())
-    return facts(contract, inputs.hourly, inputs.tz, now), (inputs, now)
+    return facts(contract, inputs, opts, now), (inputs, now)
 
 
 def test_facts_shape():
+    """Data, not a digest of it: every time in one format ("2:47 pm" today, dated on
+    other days), so the model can compare anything with "now"."""
     f, (inputs, now) = _facts()
-    assert public_facts(f) == {
-        "date": "Thursday 26 November",
-        "allDay": ["Thanksgiving"],
-        "events": [{"time": "4:00 pm", "title": "Thanksgiving dinner"}],
-        "forecast": rest_of_day(inputs.hourly, inputs.tz, now),
-        "openTodos": 2,
-        "house": {"warnings": [], "inProgress": ["Using 1.8 kW", "Printing until 3:50"]},
-    }
+    pub = public_facts(f)
+    assert list(pub) == ["date", "now", "sun", "allDay", "events", "todos", "forecast", "house"]
+    assert pub["date"] == "Thursday 26 November"
+    assert pub["now"] == "2:47 pm"
+    assert pub["sun"] == {"sunset": "4:42 pm", "sunrise": "Friday 27 November, 7:24 am"}
+    assert pub["allDay"] == [{"title": "Thanksgiving"}]
+    assert pub["events"] == [
+        {"start": "10 am", "end": "2 pm", "title": "Turkey in the oven", "location": "Kitchen"},
+        {"start": "1:30 pm", "end": "2:30 pm", "title": "Pick up Grandma"},
+        {"start": "4 pm", "end": "7 pm", "title": "Thanksgiving dinner",
+         "description": "Bring the pie. Grandma's recipe, the one in the blue folder."},
+    ]
+    assert pub["todos"] == [{"title": "Chill the cider", "due": "Thursday 26 November"},
+                            {"title": "Set the table for eight", "due": "Thursday 26 November"}]
+    raw = rest_of_day(inputs.hourly, inputs.tz, now)
+    assert len(pub["forecast"]) == len(raw)
+    assert pub["forecast"][0] == {"time": "2 pm", "condition": raw[0]["condition"],
+                                  "temperature": raw[0]["temperature"], "precipitationChance": raw[0]["precip"]}
+    assert [h["time"] for h in pub["forecast"]][-1] == "11 pm"
+    assert pub["house"] == {"warnings": [], "inProgress": ["Using 1.8 kW", "Printing until 3:50 pm"]}
     assert f["_next"] == {"hour": "4pm", "title": "Thanksgiving dinner"}
 
+
+def test_a_time_on_another_day_carries_its_date():
+    inputs, opts, now = load_fixture(FIXTURE)
+    end = inputs.states["sensor.printer_end_time"]
+    inputs.states["sensor.printer_end_time"] = end.__class__(**{**end.__dict__, "state": "2026-11-27T22:25:00+00:00"})
+    contract = build_contract(inputs, opts, now, Memo())
+    f = facts(contract, inputs, opts, now)
+    assert "Printing until Friday 27 November, 2:25 pm" in f["house"]["inProgress"]
+
+
+def test_no_sun_entity_no_sun_fact():
+    inputs, opts, now = load_fixture(FIXTURE)
+    del inputs.states["sun.sun"]
+    contract = build_contract(inputs, opts, now, Memo())
+    assert "sun" not in facts(contract, inputs, opts, now)
 
 def test_digest_ignores_temperature_and_todo_count():
     f, _ = _facts()
     g = copy.deepcopy(f)
-    g["openTodos"] = 9
-    for h in g["forecast"]:
+    g["todos"] = g["todos"] + [{"title": "One more"}]
+    for h in g["_forecast"]:
         h["temperature"] += 7
         h["precip"] = 1
     g["_next"] = None
@@ -44,9 +73,9 @@ def test_digest_changes_with_material_facts():
     f, _ = _facts()
     for mutate in (
         lambda g: g["_timed"].append(["Pie", "18:00"]),
-        lambda g: g["allDay"].append("Parade"),
+        lambda g: g["_allDay"].append("Parade"),
         lambda g: g["_house_kinds"].append("garage"),
-        lambda g: g["forecast"][-1].update(condition="sunny"),
+        lambda g: g["_forecast"][-1].update(condition="sunny"),
     ):
         g = copy.deepcopy(f)
         mutate(g)
@@ -58,16 +87,16 @@ def _digest_at(delta=timedelta(), mutate_contract=None):
     contract = build_contract(inputs, opts, now, Memo())
     if mutate_contract:
         mutate_contract(contract)
-    return digest(facts(contract, inputs.hourly, inputs.tz, now + delta)), contract
+    return digest(facts(contract, inputs, opts, now + delta)), contract
 
 
 def test_digest_unchanged_across_hour_boundary_and_event_end():
     inputs, opts, now = load_fixture(FIXTURE)
     contract = build_contract(inputs, opts, now, Memo())
-    early = facts(contract, inputs.hourly, inputs.tz, now + timedelta(hours=2))
-    late = facts(contract, inputs.hourly, inputs.tz, now + timedelta(hours=7))
-    assert early["forecast"][0]["hour"] != late["forecast"][0]["hour"]   # the window moved
-    assert early["events"] != late["events"]                              # an event ended
+    early = facts(contract, inputs, opts, now + timedelta(hours=2))
+    late = facts(contract, inputs, opts, now + timedelta(hours=7))
+    assert early["forecast"][0]["time"] != late["forecast"][0]["time"]   # the window moved
+    assert early["now"] != late["now"]                                    # and an event ended by "now"
     assert digest(early) == digest(late)
 
 
@@ -96,7 +125,7 @@ def test_digest_changes_when_event_added():
 def test_digest_unchanged_when_a_condition_run_continues():
     f, _ = _facts()
     g = copy.deepcopy(f)
-    g["forecast"] = [{**h, "hour": f"{(i + 1) % 24:02d}:00"} for i, h in enumerate(g["forecast"])]
+    g["_forecast"] = [{**h, "hour": f"{(i + 1) % 24:02d}:00"} for i, h in enumerate(g["_forecast"])]
     assert digest(g) == digest(f)
 
 
@@ -108,17 +137,17 @@ def test_rules_thanksgiving():
 def test_rules_drops_parts_to_fit():
     f, _ = _facts()
     title = "An extraordinarily long all-day title that runs across the first line and most of the way along the second"
-    f["allDay"] = [title]
+    f["_allDay"] = [title]
     f["_next"] = {"hour": "4pm", "title": "Thanksgiving dinner with everybody"}
     assert rules_summary(f, TextFit()) == f"{title}. Rain until 3pm."
-    f["allDay"] = [(title + " and then on and on into the third line of the summary")[:150]]
-    assert rules_summary(f, TextFit()) == f["allDay"][0] + "."
+    f["_allDay"] = [(title + " and then on and on into the third line of the summary")[:150]]
+    assert rules_summary(f, TextFit()) == f["_allDay"][0] + "."
 
 
 def test_rules_quiet_day():
     f, _ = _facts()
-    f.update(allDay=[], events=[], _next=None,
-             forecast=[{"hour": "15:00", "condition": "cloudy", "temperature": 50, "precip": 0}])
+    f.update(_allDay=[], events=[], _next=None,
+             _forecast=[{"hour": "15:00", "condition": "cloudy", "temperature": 50, "precip": 0}])
     assert rules_summary(f, TextFit()) == "A quiet Thursday."
 
 
@@ -136,8 +165,8 @@ def test_house_facts_by_priority():
     status = next(c for c in contract["cards"] if c["type"] == "status")
     status["rows"] = [{"icon": "alert", "text": "Lock battery low", "strong": True},
                       {"icon": "printer", "text": "Printing", "detail": "3:50", "strong": False}]
-    f = facts(contract, inputs.hourly, inputs.tz, now)
-    assert f["house"] == {"warnings": ["Lock battery low"], "inProgress": ["Printing until 3:50"]}
+    f = facts(contract, inputs, opts, now)
+    assert f["house"] == {"warnings": ["Lock battery low"], "inProgress": ["Printing until 3:50 pm"]}
     assert f["_house_kinds"] == ["alert", "printer"]
 
 
@@ -174,14 +203,14 @@ def test_digest_survives_a_row_without_an_icon():
 
 def test_rules_times_say_am_or_pm():
     f, _ = _facts()
-    f["allDay"] = []
-    f["forecast"] = [{**h, "condition": "rainy" if h["hour"] < "19:00" else "cloudy"} for h in f["forecast"]]
+    f["_allDay"] = []
+    f["_forecast"] = [{**h, "condition": "rainy" if h["hour"] < "19:00" else "cloudy"} for h in f["_forecast"]]
     f["_next"] = None
     assert rules_summary(f, TextFit()).startswith("Rain until 7pm")
 
 
 def test_rules_title_ending_in_punctuation_gets_no_extra_period():
     f, _ = _facts()
-    f["allDay"] = ["Binksy!"]
+    f["_allDay"] = ["Binksy!"]
     f["_next"] = None
     assert rules_summary(f, TextFit()).startswith("Binksy! Rain")

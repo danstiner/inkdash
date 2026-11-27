@@ -86,7 +86,8 @@ class Bridge:
     # -- running -------------------------------------------------------------
 
     async def run(self) -> None:
-        entities = sorted({*configured_entities(self._opts), self._opts.weather, *self._calendar_ids})
+        # sun.sun: sunrise and sunset for the summary's facts
+        entities = sorted({*configured_entities(self._opts), self._opts.weather, "sun.sun", *self._calendar_ids})
         ha_task = asyncio.create_task(self._ha.run(entities, self._on_change))
         main_task = asyncio.create_task(self._main())
         try:
@@ -224,13 +225,13 @@ class Bridge:
 
     # -- the summary line ----------------------------------------------------
 
-    def _maybe_write_summary(self, contract: dict) -> None:
+    def _maybe_write_summary(self, contract: dict, inputs: Inputs) -> None:
         runner = self._summary_runner
         if runner is None or (self._summary_task and not self._summary_task.done()):
             return
         try:
             now = self._clock()
-            f = facts(contract, self._hourly, self._tz, now)
+            f = facts(contract, inputs, self._opts, now)
             if not runner.due(now, digest(f)):
                 return
         except Exception:
@@ -280,7 +281,7 @@ class Bridge:
             return
         self._build_failing = False
         self.contract = contract
-        self._maybe_write_summary(contract)
+        self._maybe_write_summary(contract, inputs)
         if self._published is not None and visible(contract) == visible(self._published):
             return
         self._published = contract
