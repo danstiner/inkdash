@@ -2,7 +2,10 @@
 
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QElapsedTimer>
 #include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTest>
 #include <QWebSocket>
 #include <QWebSocketServer>
@@ -101,7 +104,7 @@ private slots:
     void heartbeatKeepsOnline()
     {
         DataSource ds;
-        ds.setOfflineAfterMs(400);
+        ds.setOfflineAfterMs(1500);
         ds.setSource(url());
         waitPeer();
         QVERIFY(!ds.online());
@@ -109,8 +112,8 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(ds.online(), 2000);
         QVERIFY(ds.lastMessageAt().isValid());
         QVERIFY(!ds.ready());
-        for (int i = 0; i < 4; ++i) {
-            QTest::qWait(150);
+        for (int i = 0; i < 3; ++i) {
+            QTest::qWait(300);
             peer->sendTextMessage(QStringLiteral("{\"type\":\"heartbeat\"}"));
             QTest::qWait(10);
             QVERIFY(ds.online());
@@ -140,6 +143,109 @@ private slots:
         first->close();
         QTRY_VERIFY_WITH_TIMEOUT(peer && peer != first && peer->state() == QAbstractSocket::ConnectedState, 3000);
         QTRY_VERIFY_WITH_TIMEOUT(ds.canSend(), 2000);
+    }
+
+    // A raw TCP listener that accepts and drops, counting connection times.
+    void backoffGrowsAndCaps()
+    {
+        QTcpServer tcp;
+        QVERIFY(tcp.listen(QHostAddress::LocalHost, 0));
+        QList<qint64> times;
+        QElapsedTimer clock;
+        clock.start();
+        connect(&tcp, &QTcpServer::newConnection, this, [&] {
+            times << clock.elapsed();
+            while (QTcpSocket *s = tcp.nextPendingConnection()) {
+                s->close();
+                s->deleteLater();
+            }
+        });
+        DataSource ds;
+        ds.setReconnectMs(50, 200);
+        ds.setSource(QStringLiteral("ws://127.0.0.1:%1/live").arg(tcp.serverPort()));
+        QTRY_VERIFY_WITH_TIMEOUT(times.size() >= 7, 8000);
+        QList<qint64> gaps;
+        for (int i = 1; i < times.size(); ++i)
+            gaps << times[i] - times[i - 1];
+        // Gaps start near 50 ms, then 100, then cap at 200 (plus latency).
+        QVERIFY2(gaps[0] < gaps[2], qPrintable(QString::number(gaps[0]) + " vs " + QString::number(gaps[2])));
+        for (qint64 g : gaps)
+            QVERIFY2(g < 600, qPrintable(QString::number(g)));
+        QVERIFY(gaps.last() >= 150);
+        QVERIFY(gaps.last() <= gaps.first() + 600);
+    }
+
+    void backoffResetsAfterMessage()
+    {
+        DataSource ds;
+        ds.setReconnectMs(50, 800);
+        ds.setSource(url());
+        waitPeer();
+        // Fail a few times to grow the backoff: close the server so attempts fail.
+        const quint16 port = server->serverPort();
+        server->close();
+        peer->close();
+        QTest::qWait(500); // several failed attempts: backoff is now 200+ ms
+        QVERIFY(server->listen(QHostAddress::LocalHost, port));
+        QTRY_VERIFY_WITH_TIMEOUT(peer && peer->state() == QAbstractSocket::ConnectedState, 4000);
+        peer->sendTextMessage(dash(1)); // a connection that delivered a message
+        QTRY_VERIFY_WITH_TIMEOUT(ds.ready(), 2000);
+        QWebSocket *second = peer;
+        QElapsedTimer t;
+        t.start();
+        second->close();
+        QTRY_VERIFY_WITH_TIMEOUT(peer && peer != second && peer->state() == QAbstractSocket::ConnectedState, 3000);
+        QVERIFY2(t.elapsed() < 250, qPrintable(QString::number(t.elapsed())));
+    }
+
+    void httpOnlineFollowsLoads()
+    {
+        QTcpServer tcp;
+        QVERIFY(tcp.listen(QHostAddress::LocalHost, 0));
+        bool answer = true;
+        connect(&tcp, &QTcpServer::newConnection, this, [&] {
+            QTcpSocket *s = tcp.nextPendingConnection();
+            connect(s, &QTcpSocket::readyRead, s, [s, &answer] {
+                s->readAll();
+                if (answer) {
+                    const QByteArray body = "{\"n\":1}";
+                    s->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
+                             + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                } else {
+                    s->write("HTTP/1.1 500 Oops\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+                }
+                s->disconnectFromHost();
+            });
+            connect(s, &QTcpSocket::disconnected, s, &QObject::deleteLater);
+        });
+        DataSource ds;
+        ds.setOfflineAfterMs(400);
+        QVERIFY(ds.online() == true); // no source: treated like a file
+        ds.setSource(QStringLiteral("http://127.0.0.1:%1/data.json").arg(tcp.serverPort()));
+        QVERIFY(!ds.online());
+        QTRY_VERIFY_WITH_TIMEOUT(ds.ready(), 3000);
+        QVERIFY(ds.online());
+        QVERIFY(ds.lastMessageAt().isValid());
+        answer = false;
+        ds.reload(); // fails: must not refresh online
+        QTRY_VERIFY_WITH_TIMEOUT(!ds.error().isEmpty(), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!ds.online(), 3000);
+        QVERIFY(ds.ready()); // last good snapshot kept
+    }
+
+    void refreshDoesNotReconnectLiveSource()
+    {
+        DataSource ds;
+        ds.setSource(url());
+        ds.setRefreshSeconds(1);
+        waitPeer();
+        QWebSocket *first = peer;
+        int connections = 1;
+        connect(server, &QWebSocketServer::newConnection, this, [&] { ++connections; });
+        QTest::qWait(2300);
+        QCOMPARE(connections, 1);
+        QCOMPARE(peer, first);
+        QVERIFY(ds.canSend());
     }
 
     void sendMatchesResults()

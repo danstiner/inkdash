@@ -38,6 +38,7 @@ public:
     explicit DataSource(QObject *parent = nullptr);
 
     void setSource(const QString &source);
+    // Ignored for ws(s) sources, which are pushed to.
     void setRefreshSeconds(int seconds);
     // Sent as `Authorization: Bearer <token>` on http(s) and ws(s) requests when non-empty.
     void setToken(const QString &token);
@@ -78,6 +79,7 @@ private:
     void scheduleReconnect();
     void handleMessage(const QString &text);
     void touch();
+    void updateRefreshTimer();
     void refreshOnline();
 
     QString m_source;
@@ -95,6 +97,7 @@ private:
     QTimer m_onlineCheck;
     QVariantMap m_pending;
     QDateTime m_lastMessageAt;
+    int m_refreshSeconds = 0;
     int m_batchMs = 1000;
     int m_offlineAfterMs = 300000;
     int m_minMs = 1000;

@@ -43,6 +43,7 @@ void DataSource::setSource(const QString &source)
     m_source = source;
     m_lastMessageAt = QDateTime();
     m_backoffMs = m_minMs;
+    updateRefreshTimer();
     if (live())
         emit dataChanged(); // `live` changed
     refreshOnline();
@@ -198,8 +199,15 @@ QUrl DataSource::baseUrl() const
 
 void DataSource::setRefreshSeconds(int seconds)
 {
-    if (seconds > 0)
-        m_timer.start(seconds * 1000);
+    m_refreshSeconds = seconds;
+    updateRefreshTimer();
+}
+
+// A live source is pushed to; a periodic reload would only drop the socket.
+void DataSource::updateRefreshTimer()
+{
+    if (m_refreshSeconds > 0 && !live())
+        m_timer.start(m_refreshSeconds * 1000);
     else
         m_timer.stop();
 }

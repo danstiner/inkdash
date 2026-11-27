@@ -27,7 +27,7 @@ int main(int argc, char *argv[])
         QStringLiteral("Artwork catalog JSON; images are read from the same folder. Default: built-in."),
         QStringLiteral("catalog"), QStringLiteral(":/art/catalog.json"));
     const QCommandLineOption refreshOpt(QStringLiteral("refresh"),
-        QStringLiteral("Reload the data every N seconds (0 = only on demand)."),
+        QStringLiteral("Reload the data every N seconds (0 = only on demand). File and http(s) sources only; ws(s) sources are pushed."),
         QStringLiteral("seconds"), QStringLiteral("0"));
     const QCommandLineOption sizeOpt(QStringLiteral("size"),
         QStringLiteral("Window size WxH for desktop runs (default 800x480). "
