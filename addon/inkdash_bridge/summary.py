@@ -33,8 +33,9 @@ _WET = {"rainy": "Rain", "pouring": "Rain", "lightning-rainy": "Storms",
 
 
 def _hour12(hour: int, minute: int = 0) -> str:
+    """"7pm", "4:30pm": the fallback summary's times."""
     h = hour % 12 or 12
-    return f"{h}:{minute:02d}" if minute else str(h)
+    return (f"{h}:{minute:02d}" if minute else str(h)) + ("pm" if hour >= 12 else "am")
 
 
 def facts(contract: dict, hourly: list[dict], tz: ZoneInfo, now: datetime) -> dict:
@@ -130,10 +131,12 @@ def rules_summary(f: dict, fit: TextFit) -> str:
     rest = [weather, event]
     while True:
         parts = [p for p in rest if p]
+        # A title that ends in its own punctuation ("Binksy!") takes no extra full stop.
+        lead = first if first and first[-1] in ".!?" else f"{first}."
         if first and parts:
-            text = f"{first}. {'; '.join(parts)}."
+            text = f"{lead} {'; '.join(parts)}."
         elif first:
-            text = f"{first}."
+            text = lead
         elif parts:
             text = f"{'; '.join(parts)}."
         else:

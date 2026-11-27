@@ -26,7 +26,7 @@ def test_facts_shape():
         "openTodos": 2,
         "house": {"warnings": [], "inProgress": ["Using 1.8 kW", "Printing until 3:50"]},
     }
-    assert f["_next"] == {"hour": "4", "title": "Thanksgiving dinner"}
+    assert f["_next"] == {"hour": "4pm", "title": "Thanksgiving dinner"}
 
 
 def test_digest_ignores_temperature_and_todo_count():
@@ -102,15 +102,15 @@ def test_digest_unchanged_when_a_condition_run_continues():
 
 def test_rules_thanksgiving():
     f, _ = _facts()
-    assert rules_summary(f, TextFit()) == "Thanksgiving. Rain until 3; Thanksgiving dinner at 4."
+    assert rules_summary(f, TextFit()) == "Thanksgiving. Rain until 3pm; Thanksgiving dinner at 4pm."
 
 
 def test_rules_drops_parts_to_fit():
     f, _ = _facts()
     f["allDay"] = ["An extraordinarily long all-day title that fills"]
-    f["_next"] = {"hour": "4", "title": "Thanksgiving dinner with everybody"}
+    f["_next"] = {"hour": "4pm", "title": "Thanksgiving dinner with everybody"}
     out = rules_summary(f, TextFit())
-    assert out == "An extraordinarily long all-day title that fills. Rain until 3."
+    assert out == "An extraordinarily long all-day title that fills. Rain until 3pm."
     f["allDay"] = ["An extraordinarily long all-day title that fills the whole line and then some more and more and more"[:92]]
     assert rules_summary(f, TextFit()) == f["allDay"][0] + "."
 
@@ -170,3 +170,18 @@ def test_digest_survives_a_row_without_an_icon():
     base, _ = _digest_at()
     changed, _ = _digest_at(mutate_contract=add_bare_row)
     assert changed != base
+
+
+def test_rules_times_say_am_or_pm():
+    f, _ = _facts()
+    f["allDay"] = []
+    f["forecast"] = [{**h, "condition": "rainy" if h["hour"] < "19:00" else "cloudy"} for h in f["forecast"]]
+    f["_next"] = None
+    assert rules_summary(f, TextFit()).startswith("Rain until 7pm")
+
+
+def test_rules_title_ending_in_punctuation_gets_no_extra_period():
+    f, _ = _facts()
+    f["allDay"] = ["Binksy!"]
+    f["_next"] = None
+    assert rules_summary(f, TextFit()).startswith("Binksy! Rain")
