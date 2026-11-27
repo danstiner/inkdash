@@ -25,6 +25,12 @@ function shortDate(iso) {                                                // "202
     const p = String(iso).split("-").map(Number);
     return dayMonth(new Date(p[0], p[1] - 1, p[2]), true);
 }
+// A Date whose local fields (getHours, getDate…) read the wall clock of the
+// zone `offsetSeconds` east of UTC at the moment `ms`, whatever the device's
+// own zone. The dashboard formats times from local fields throughout.
+function inZone(ms, offsetSeconds) {
+    return new Date(ms + (offsetSeconds + new Date(ms).getTimezoneOffset() * 60) * 1000);
+}
 function dayOfYear(date) { return Math.floor((date - new Date(date.getFullYear(), 0, 1)) / 86400000); }
 function deg(n) { return n == null ? "—" : Math.round(Number(n)) + "°"; }
 function hiLo(high, low) { return deg(high) + "/ " + deg(low); }

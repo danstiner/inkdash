@@ -23,7 +23,7 @@ def test_visible_drops_snapshot():
     contract = build_contract(inputs, opts, now, Memo())
     assert "snapshot" not in visible(contract)
     assert contract["snapshot"] == {"date": "2026-11-26", "time": "14:47"}
-    assert list(contract) == ["schema", "snapshot", "summary", "weather", "calendar", "tasks", "cards"]
+    assert list(contract) == ["schema", "snapshot", "timeZone", "summary", "weather", "calendar", "tasks", "cards"]
     assert [c["type"] for c in contract["cards"]] == ["climate", "lights", "car", "status"]
 
 
@@ -37,3 +37,9 @@ def test_climate_humidity_sensor_feeds_the_card():
     opts = replace(opts, climate_humidity="sensor.nest_humidity")
     contract = build_contract(inputs, opts, now, Memo())
     assert contract["cards"][0]["humidity"] == 48
+
+
+def test_contract_carries_home_assistants_time_zone():
+    inputs, opts, now = load_fixture(FIXTURE)
+    contract = build_contract(inputs, opts, now, Memo())
+    assert contract["timeZone"] == "America/Los_Angeles"

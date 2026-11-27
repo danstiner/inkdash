@@ -55,13 +55,18 @@ Window {
     onFrameSwapped: if (!flash.visible) policy.frame(Date.now())
 
     // ---- clock: repaint once a minute, the cheapest e-ink update there is
-    property date now: new Date()
+    // The house's time: Home Assistant's zone from the add-on, whatever zone the
+    // device runs in (the tablet runs on UTC). Without one, the device's own.
+    readonly property string timeZone: (dataSource.ready && d.timeZone) || ""
+    function houseTime(ms) { return Fmt.inZone(ms, TimeZones.offsetSeconds(timeZone, ms)); }
+    property date now: houseTime(Date.now())
+    onTimeZoneChanged: if (!freezeClock) now = houseTime(Date.now())
     Timer {
         interval: 1000
         repeat: true
         running: !win.freezeClock
         onTriggered: {
-            const t = new Date();
+            const t = win.houseTime(Date.now());
             policy.tick(t);
             if (t.getMinutes() !== win.now.getMinutes() || t.getHours() !== win.now.getHours())
                 win.now = t;
@@ -152,7 +157,8 @@ Window {
                     d: win.d
                     actions: win.dataSource
                     online: win.dataSource.online
-                    lastMessageAt: win.dataSource.lastMessageAt
+                    lastMessageAt: win.dataSource.lastMessageAt instanceof Date ? win.houseTime(win.dataSource.lastMessageAt.getTime())
+                                                                                 : win.dataSource.lastMessageAt
                     now: win.now
                     art: win.artItems[win.artIndex]
                     artBase: win.art.baseUrl

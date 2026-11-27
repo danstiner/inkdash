@@ -98,7 +98,6 @@ The reviews deferred these as fine to leave for now.
 
 ## Not built yet
 
-- [ ] **Take the time zone from Home Assistant.** The tablet runs on UTC, so its clock showed 9:29 at 1:29 pm; for now `device/inkdash.conf.example` sets `TZ`. The add-on knows Home Assistant's zone and could send it in the contract, so no display needs its own setting.
 - [ ] **Home card: Ron and the Litter-Robot.** Designed with the user on 2026-11-27 (vacuum.ron: stuck/error bold, cleaning/returning/charging regular, else nothing; Litter-Robot 4: drawer nearly full/full and faults bold, cycling and pet weight regular; open: low-litter threshold, what "last seen" means). Next change after this branch.
 - [ ] **Every piece of text does something when tapped.** The user's goal: e.g. the weather opens a full-screen forecast; other blocks to follow.
 - [ ] **`repository.yaml`**, so add-on updates come through the add-on store. This needs the repo hosted.

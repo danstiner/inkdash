@@ -110,6 +110,7 @@ local `HH:MM`. Any number may be `null`, which shows as "—".
 |-----|-------|----------|
 | `schema` | `1` | |
 | `snapshot` | `{date, time}` | the moment the data describes (used by `--freeze-clock`) |
+| `timeZone` | IANA name, e.g. `America/Los_Angeles` | Home Assistant's zone: the clock and dates show the house's time whatever zone the device runs in (optional; without it, the device's own) |
 | `summary` | string, ≤ ~100 characters | the serif line under the masthead (LLM-written: only what's unusual today) |
 | `weather` | `null`, or `condition`, `temperature`, `high`, `low`, `daily[3] {day, condition, high, low}` | the masthead's weather block (omitted when `null`); conditions use Home Assistant names (`rainy`, `partlycloudy`, …) |
 | `calendar.today` | `[{start, end, title}]`, or `{title, allDay: true}` for an all-day event | timed rows (all-day events are untimed rows); finished events drop off first when space runs out |

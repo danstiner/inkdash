@@ -53,6 +53,7 @@ qt_add_qml_module(inkdash_ui
     QML_FILES ${QML_FILES}
     SOURCES src/datasource.h src/datasource.cpp src/inputactivity.h src/inputactivity.cpp
             src/artnetwork.h src/artnetwork.cpp src/artimage.h src/artimage.cpp src/fonts.h src/fonts.cpp
+            src/timezones.h src/timezones.cpp
 )
 
 # Icons, fonts, artwork and the fake data snapshot, compiled in.

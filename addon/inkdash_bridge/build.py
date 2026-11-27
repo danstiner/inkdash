@@ -56,6 +56,8 @@ def build_contract(inputs: Inputs, opts: Options, now: datetime, memo: Memo) -> 
     return {
         "schema": 1,
         "snapshot": {"date": local.date().isoformat(), "time": hhmm(local)},
+        # Home Assistant's zone: displays show the house's time whatever their own zone.
+        "timeZone": getattr(tz, "key", None) or str(tz),
         "summary": inputs.summary,
         "weather": weather_piece(states.get(opts.weather), inputs.twice_daily, inputs.hourly,
                                  tz, now, memo.weather),
