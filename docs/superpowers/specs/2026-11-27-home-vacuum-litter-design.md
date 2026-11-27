@@ -90,3 +90,17 @@ the others.
 
 Icon drawings (in the set's 24×24, 2-unit-stroke style), test names, the
 user's dev `options.json` update (by a script that doesn't print it).
+
+## Changed after review (2026-11-27)
+
+- **Ron's battery:** an optional `vacuum.battery` sensor (else the entity's
+  `battery_level`). "Ron charging" shows only when docked, status contains
+  "charg" and the level is known and below 100: the Roomba says "Charging"
+  while docked even when full. The level is never shown.
+- **Summary digest:** hashes the house kinds sorted, and leaves out "Litter box
+  busy" (a clean cycle after every visit). The `house` facts are unchanged.
+- **Weight:** the row shows only when the weight is above 0.
+- **Weight order:** the memo keeps the weight row's text and when that text
+  last changed; a re-weigh with the same text keeps its place.
+- **"Add litter":** hysteresis like plants: shown below `litter_below`, kept
+  until the level reaches `litter_below` + 5.

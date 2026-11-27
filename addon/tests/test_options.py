@@ -3,8 +3,8 @@ import json
 import pytest
 
 from inkdash_bridge.options import (
-    CarOpt, Options, OptionsError, PlantOpt, SummaryOpt, configured_entities, load_options,
-    parse_options,
+    CarOpt, LitterBoxOpt, Options, OptionsError, PlantOpt, SummaryOpt, VacuumOpt, configured_entities,
+    load_options, parse_options,
 )
 
 
@@ -128,3 +128,33 @@ def test_climate_humidity_option():
     assert opts.climate_humidity == "sensor.nest_humidity"
     assert "sensor.nest_humidity" in configured_entities(opts)
     assert parse_options(base()).climate_humidity is None
+
+
+def test_vacuum_and_litter_box_parse():
+    o = parse_options({**base(), "vacuum": {"entity": "vacuum.ron"},
+                       "litter_box": {"status": "sensor.lr_status", "waste_drawer": "sensor.lr_drawer"}})
+    assert o.vacuum == VacuumOpt("vacuum.ron")
+    assert o.litter_box == LitterBoxOpt("sensor.lr_status", waste_drawer="sensor.lr_drawer")
+    assert (o.litter_box.full_above, o.litter_box.litter_below, o.litter_box.pet_name) == (90, 70, "Cat")
+
+
+def test_vacuum_battery_option():
+    o = parse_options({**base(), "vacuum": {"entity": "vacuum.ron", "battery": "sensor.ron_battery"}})
+    assert o.vacuum == VacuumOpt("vacuum.ron", "sensor.ron_battery")
+    assert "sensor.ron_battery" in configured_entities(o)
+
+
+def test_vacuum_and_litter_box_empty_are_none():
+    o = parse_options({**base(), "vacuum": {}, "litter_box": {}})
+    assert o.vacuum is None and o.litter_box is None
+
+
+def test_litter_box_needs_status():
+    with pytest.raises(OptionsError, match="litter_box"):
+        parse_options({**base(), "litter_box": {"waste_drawer": "sensor.x"}})
+
+
+def test_configured_entities_include_vacuum_and_litter_box():
+    o = parse_options({**base(), "vacuum": {"entity": "vacuum.ron"},
+                       "litter_box": {"status": "sensor.lr_status", "pet_weight": "sensor.lr_weight"}})
+    assert {"vacuum.ron", "sensor.lr_status", "sensor.lr_weight"} <= set(configured_entities(o))

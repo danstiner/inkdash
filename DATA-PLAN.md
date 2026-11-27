@@ -21,6 +21,8 @@ sources, keeping it live, and carrying actions back.
 | Power | Emporia Vue, through Home Assistant |
 | Garage | ratgdo, through Home Assistant |
 | Printer | yes, through Home Assistant (entities picked in Phase 0) |
+| Vacuum | Ron, an iRobot Roomba, through Home Assistant's Roomba integration |
+| Litter box | Litter-Robot 4, through Home Assistant |
 | Smart locks | none |
 | Plant sensors | later: thirsty plants become Home exceptions |
 | Action cards | the four from the design for v0; the contract is shaped so cards become configurable later |
@@ -36,7 +38,7 @@ sources, keeping it live, and carrying actions back.
  Nest, lights ────┼────>│  HA Core ──ws://supervisor/core/websocket──> inkdash    │── :8765 (LAN only) ──> inkdash app (e-ink)
  Ioniq 5 ─────────┤     │  integrations                                 add-on    │<── actions ──────────   holds only the
  Emporia, ratgdo ─┤     └──────────────────────────────────────────────┬──────────┘                          inkdash token
- printer ─────────┤                                                    │
+ printer, Ron ────┤                                                    │
  Ollama, Claude ──┘                             Todoist API <──────────┘  (Today view: read + complete)
 ```
 
@@ -257,6 +259,46 @@ On the Home card:
   is one of `printing_states` (default `printing`, `running`). The end time is
   rounded to 5 minutes, so the row doesn't redraw as the estimate wobbles.
 
+### Vacuum (Ron, a Roomba)
+
+- **Source:** one `vacuum.<x>` entity (Home Assistant's Roomba integration).
+  Rows are labelled with its friendly name ("Ron"), else the object id.
+- **"Ron stuck"**, bold, when the state is `error` or the `status` attribute
+  contains "stuck". With an `error` attribute and no "stuck", it reads
+  "Ron: <error>".
+- **"Ron vacuuming"**, **"Ron returning"** (state `cleaning`, `returning`) and
+  **"Ron charging"**, regular weight. Charging needs the state `docked`, a
+  `status` containing "charg" and a known battery level below 100: the Roomba
+  integration says "Charging" for as long as it sits on the dock, even full.
+  The level comes from the optional `battery` sensor, else the entity's
+  `battery_level` attribute; with neither, there is no charging row.
+- Anything else (docked and full, idle, paused, unavailable) shows nothing.
+  The battery level is never shown: it would redraw every few percent.
+
+### Litter box (Litter-Robot 4)
+
+- **Source:** the `status_code` sensor, plus optional sensors for the waste
+  drawer (percent), litter level (percent) and last pet weight.
+- **Bold:** "Empty litter box" (`df1`, `df2`, or the drawer at or above
+  `full_above`, default 90); "Litter box full" instead of that for `dfs`,
+  `sdf`; "Litter box stuck" (`otf`, `dpf`, `hpf`, `dhf`); "Litter box pinch"
+  (`pd`, `spf`); "Litter box fault" (`csf`, `scf`, `br`); "Litter box off"
+  (`off`, `offline`); "Add litter" when the litter level is below
+  `litter_below` (default 70); once shown it stays until the level reaches
+  `litter_below` + 5, so a level near the threshold doesn't flap. Several can
+  show at once.
+- **Regular weight:** "Litter box busy" (`ccp`, `ec`: a clean or empty
+  cycle), and the pet's weight, "Cat 10.5 lb" (`pet_name`, one decimal, the
+  sensor's unit), only when the weight is above 0 (the Litter-Robot reports 0
+  before any weighing).
+- Ready, cycle-complete, paused, powering up and unknown codes show nothing.
+
+Regular-weight Home rows are ordered newest first by when each last changed:
+the printer state's last change, power's threshold crossing, Ron's state
+change, the litter status change for "busy", and the last change of the
+weight row's displayed text (a re-weigh that rounds to the same text doesn't
+move it). Ties keep that order.
+
 ### Locks
 
 None. Lock rows aren't built until there's a lock.
@@ -369,6 +411,12 @@ printer:                             # entities picked in Phase 0
   state: sensor.<printer>_print_status
   printing_states: [printing, running]
   finishes_at: sensor.<printer>_end_time      # or remaining_minutes: sensor.…
+vacuum: {entity: vacuum.ron}
+litter_box:
+  status: sensor.litter_robot_4_status_code
+  waste_drawer: sensor.litter_robot_4_waste_drawer
+  litter_level: sensor.litter_robot_4_litter_level
+  pet_weight: sensor.litter_robot_4_pet_weight
 # plants: [{name: Fern, moisture: sensor.fern_moisture, below: 20}]   # later
 summary:
   models: [ai_task.ollama_desktop, ai_task.claude]   # AI Task entities, tried in order

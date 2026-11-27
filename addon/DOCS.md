@@ -53,6 +53,15 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 | `printer.printing_states` | States that mean printing (default `printing`, `running`). |
 | `printer.finishes_at` | Sensor: finish time. |
 | `printer.remaining_minutes` | Sensor: minutes remaining. |
+| `vacuum.entity` | Robot vacuum entity. Set it to enable the vacuum row. |
+| `vacuum.battery` | Sensor: battery percent. "Ron charging" shows only while this (or the vacuum's `battery_level` attribute) is known and below 100. The level itself is never shown. |
+| `litter_box.status` | Litter box status sensor. Set it to enable the litter box row. |
+| `litter_box.waste_drawer` | Sensor: waste drawer fullness, percent. |
+| `litter_box.litter_level` | Sensor: litter level, percent. |
+| `litter_box.pet_weight` | Sensor: last pet weight. |
+| `litter_box.full_above` | Waste drawer percent at or above which "Empty litter box" shows (default 90). |
+| `litter_box.litter_below` | Litter level percent below which "Add litter" shows (default 70). |
+| `litter_box.pet_name` | Name shown for the pet (default `Cat`). |
 | `plants` | List of `name` (the label shown), `moisture` (soil moisture sensor, percent) and `below` (default 20). A plant is thirsty below `below` and stays thirsty until it reaches `below` + 5. Unavailable sensors are ignored. |
 | `summary.models` | `ai_task` entities to try, in order, for the morning summary. |
 | `summary.timeout_s` | Seconds to wait for each model. Default 90. |
@@ -61,7 +70,7 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 
 The display's lights card shows at most three lights; list the ones you want first. Each name shows under its bulb, and long ones are shortened (about 7 letters fit).
 
-Home Assistant notifications show on the Home card until they are cleared in Home Assistant. A print in progress shows in regular text: its finish time, or "Printing" when there is none.
+Home Assistant notifications show on the Home card until they are cleared in Home Assistant. A print in progress shows in regular text: its finish time, or "Printing" when there is none. With `vacuum` set, "Ron stuck" shows in bold, and "Ron vacuuming", "returning" or "charging" in regular text. With `litter_box` set, a full drawer, a fault or low litter shows in bold ("Empty litter box", "Add litter"), and "Litter box busy" and the pet's weight in regular text. Regular rows are ordered newest first.
 
 The list of calendars is read once when the add-on starts. After adding a calendar
 to Home Assistant, restart the add-on to pick it up.
@@ -87,7 +96,7 @@ with the same token as the dashboard data.
 Turn on the add-on's Watchdog (Info tab) so Home Assistant restarts it if it stops
 responding.
 
-A device section (`car`, `power`, `garage`, `printer`) with none of its keys set is
+A device section (`car`, `power`, `garage`, `printer`, `vacuum`, `litter_box`) with none of its keys set is
 treated as not configured.
 
 ## Finding entity IDs: the `inventory` command

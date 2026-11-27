@@ -24,7 +24,7 @@ def test_facts_shape():
         "events": [{"time": "4:00 pm", "title": "Thanksgiving dinner"}],
         "forecast": rest_of_day(inputs.hourly, inputs.tz, now),
         "openTodos": 2,
-        "house": {"warnings": [], "inProgress": ["Printing until 3:50", "Using 1.8 kW"]},
+        "house": {"warnings": [], "inProgress": ["Using 1.8 kW", "Printing until 3:50"]},
     }
     assert f["_next"] == {"hour": "4", "title": "Thanksgiving dinner"}
 
@@ -139,3 +139,34 @@ def test_house_facts_by_priority():
     f = facts(contract, inputs.hourly, inputs.tz, now)
     assert f["house"] == {"warnings": ["Lock battery low"], "inProgress": ["Printing until 3:50"]}
     assert f["_house_kinds"] == ["alert", "printer"]
+
+
+def _house_digest(*rows):
+    def put(contract):
+        status = next(c for c in contract["cards"] if c["type"] == "status")
+        status["rows"] = list(rows)
+    return _digest_at(mutate_contract=put)[0]
+
+
+def _row(icon, text, strong=False):
+    return {"icon": icon, "text": text, "strong": strong}
+
+
+def test_digest_ignores_grey_order_and_litter_cycles():
+    a, b = _row("printer", "Printing"), _row("bolt", "Using 2.0 kW")
+    assert _house_digest(a, b) == _house_digest(b, a)
+    assert _house_digest(a) == _house_digest(a, _row("litter", "Litter box busy"))
+
+
+def test_digest_changes_for_a_bold_litter_row():
+    a = _row("printer", "Printing")
+    assert _house_digest(a) != _house_digest(a, _row("litter", "Empty litter box", True))
+
+
+def test_digest_survives_a_row_without_an_icon():
+    def add_bare_row(contract):
+        status = next(c for c in contract["cards"] if c["type"] == "status")
+        status["rows"].append({"text": "Something new", "strong": True})
+    base, _ = _digest_at()
+    changed, _ = _digest_at(mutate_contract=add_bare_row)
+    assert changed != base

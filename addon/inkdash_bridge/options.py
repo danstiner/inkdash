@@ -45,6 +45,23 @@ class PrinterOpt:
 
 
 @dataclass(frozen=True)
+class VacuumOpt:
+    entity: str
+    battery: str | None = None
+
+
+@dataclass(frozen=True)
+class LitterBoxOpt:
+    status: str
+    waste_drawer: str | None = None
+    litter_level: str | None = None
+    pet_weight: str | None = None
+    full_above: float = 90
+    litter_below: float = 70
+    pet_name: str = "Cat"
+
+
+@dataclass(frozen=True)
 class PlantOpt:
     name: str
     moisture: str
@@ -76,6 +93,8 @@ class Options:
     port: int = 8765
     plants: tuple[PlantOpt, ...] = ()
     climate_humidity: str | None = None
+    vacuum: VacuumOpt | None = None
+    litter_box: LitterBoxOpt | None = None
 
 
 class OptionsError(ValueError):
@@ -194,6 +213,19 @@ def parse_options(raw: dict) -> Options:
         fin, rem = r.string("finishes_at"), r.string("remaining_minutes")
         printer = PrinterOpt(state, ps, fin, rem) if state else None
 
+    vacuum = litter_box = None
+    if (r := _section(raw, "vacuum", problems)) is not None:
+        entity = r.string("entity", required=True)
+        vacuum = VacuumOpt(entity, r.string("battery")) if entity else None
+    if (r := _section(raw, "litter_box", problems)) is not None:
+        status = r.string("status", required=True)
+        drawer, level, weight = (r.string(k) for k in ("waste_drawer", "litter_level", "pet_weight"))
+        d = LitterBoxOpt("")
+        full, low = r.number("full_above", d.full_above), r.number("litter_below", d.litter_below)
+        pet = r.string("pet_name", default=d.pet_name)
+        if status:
+            litter_box = LitterBoxOpt(status, drawer, level, weight, full, low, pet)
+
     plants: list[PlantOpt] = []
     raw_plants = raw.get("plants")
     if raw_plants is None:
@@ -230,7 +262,7 @@ def parse_options(raw: dict) -> Options:
         car=car, power=power, garage=garage, printer=printer, summary=summary,
         todoist_token=todoist_token, todoist_filter=todoist_filter or "today | overdue",
         calendars_exclude=exclude, port=port, plants=tuple(plants),
-        climate_humidity=climate_humidity,
+        climate_humidity=climate_humidity, vacuum=vacuum, litter_box=litter_box,
     )
 
 
@@ -256,5 +288,10 @@ def configured_entities(opts: Options) -> list[str]:
         ids.add(opts.garage.door)
     if opts.printer:
         ids.update((opts.printer.state, opts.printer.finishes_at, opts.printer.remaining_minutes))
+    if opts.vacuum:
+        ids.update((opts.vacuum.entity, opts.vacuum.battery))
+    if opts.litter_box:
+        lb = opts.litter_box
+        ids.update((lb.status, lb.waste_drawer, lb.litter_level, lb.pet_weight))
     ids.update(plant.moisture for plant in opts.plants)
     return sorted(i for i in ids if i)

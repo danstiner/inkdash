@@ -1,21 +1,23 @@
+import re
 from dataclasses import fields
 
 from .options import Options
 
 MAX_CANDIDATES = 15
+_ENTITY_ID = re.compile(r"[a-z_]+\.[a-z0-9_]+")  # not a pet name like "Mr. Whiskers"
 
 
 def _labelled(opts: Options) -> list[tuple[str, str]]:
     """(option path, entity id) for every configured entity."""
     out: list[tuple[str, str | None]] = [("weather", opts.weather), ("climate", opts.climate)]
     out += [(f"lights[{i}]", light.entity) for i, light in enumerate(opts.lights)]
-    for name in ("car", "power", "garage", "printer"):
+    for name in ("car", "power", "garage", "printer", "vacuum", "litter_box"):
         section = getattr(opts, name)
         if section is None:
             continue
         for f in fields(section):
             v = getattr(section, f.name)
-            if isinstance(v, str) and "." in v:
+            if isinstance(v, str) and _ENTITY_ID.fullmatch(v):
                 out.append((f"{name}.{f.name}", v))
             elif f.name == "exclude":
                 out += [(f"{name}.exclude", e) for e in v]

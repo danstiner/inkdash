@@ -118,7 +118,7 @@ def test_configured_entities_include_vacuum_and_litter_box():
 - [ ] **Step 4: Commit** — `Icons: vacuum, litter box and paw, black and grey`
 
 ```json:metadata
-{"files": ["tools/make_icons.py", "assets/icons/vacuum.svg", "assets/icons/vacuum-grey.svg", "assets/icons/litter.svg", "assets/icons/litter-grey.svg", "assets/icons/paw.svg", "assets/icons/paw-grey.svg"], "verifyCommand": "python3 tools/make_icons.py && git status --short assets/icons", "acceptanceCriteria": ["vacuum, litter, paw in the UI table with grey variants", "the tool writes the six SVGs and changes nothing else", "24x24, 2-unit round strokes, outline style", "they read clearly at 18 px beside the printer and bolt icons"], "modelTier": "mechanical"}
+{"files": ["tools/make_icons.py", "assets/icons/vacuum.svg", "assets/icons/vacuum-grey.svg", "assets/icons/litter.svg", "assets/icons/litter-grey.svg", "assets/icons/paw.svg", "assets/icons/paw-grey.svg"], "verifyCommand": "python3 tools/make_icons.py && git status --short assets/icons", "acceptanceCriteria": ["vacuum, litter, paw in the UI table with grey variants", "the tool writes the six SVGs and changes nothing else", "24x24, 2-unit round strokes, outline style", "they read clearly at 18 px beside the printer and bolt icons"], "modelTier": "standard"}
 ```
 
 ---

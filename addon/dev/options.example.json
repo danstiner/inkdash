@@ -57,6 +57,19 @@
     ],
     "finishes_at": "sensor.printer_end_time"
   },
+  "vacuum": {
+    "entity": "vacuum.ron",
+    "battery": "sensor.ron_battery"
+  },
+  "litter_box": {
+    "status": "sensor.litter_robot_4_status_code",
+    "waste_drawer": "sensor.litter_robot_4_waste_drawer",
+    "litter_level": "sensor.litter_robot_4_litter_level",
+    "pet_weight": "sensor.litter_robot_4_pet_weight",
+    "full_above": 90,
+    "litter_below": 70,
+    "pet_name": "Cat"
+  },
   "summary": {
     "models": [
       "ai_task.ollama_desktop",
