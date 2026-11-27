@@ -6,6 +6,8 @@ from inkdash_bridge.model import States, is_on, num, power_kw
 from inkdash_bridge.options import CarOpt
 
 _CHARGING_KW = 0.5
+# Home Level 2 tops out near 19 kW; above this the car is on a DC fast charger.
+_DC_KW = 20.0
 
 
 def _data_time(states: States, opt: CarOpt) -> datetime | None:
@@ -30,18 +32,33 @@ def _ready(states: States, opt: CarOpt, tz: ZoneInfo) -> datetime | None:
     return round5((start + timedelta(minutes=minutes)).astimezone(tz))
 
 
-def _charging(states: States, opt: CarOpt) -> bool:
-    kw = power_kw(states, opt.charger_power)
-    if kw is not None:
-        return kw > _CHARGING_KW
-    return is_on(states, opt.charging) is True
+def _charging(states: States, opt: CarOpt) -> str | None:
+    """"ac", "dc" or None.
+
+    DC: the car reports charging at more than 20 kW (a fast charger anywhere).
+    AC: the home charger is drawing power. Only without a home-charger reading
+    does the car's own charging flag count as AC; next to an idle home charger
+    it is usually just stale (the car reports every 30 minutes or so).
+    """
+    car_on = is_on(states, opt.charging) is True
+    car_kw = power_kw(states, opt.charging_power)
+    if car_on and car_kw is not None and car_kw > _DC_KW:
+        return "dc"
+    home_kw = power_kw(states, opt.charger_power)
+    if home_kw is not None:
+        return "ac" if home_kw > _CHARGING_KW else None
+    return "ac" if car_on else None
 
 
 def car_card(states: States, opt: CarOpt, tz: ZoneInfo) -> dict:
     battery = whole(num(states, opt.battery))
-    limit = whole(num(states, opt.limit))
-    charging = _charging(states, opt)
+    ac_limit = whole(num(states, opt.limit))
+    mode = _charging(states, opt)
+    charging = mode is not None
     plugged = is_on(states, opt.plugged) is True
+    # The limit (and its tick on the screen) only shows while charging: the
+    # AC limit on AC, the DC limit on DC.
+    limit = {"ac": ac_limit, "dc": whole(num(states, opt.dc_limit))}.get(mode)
 
     if battery is None:
         line = "No data from the car"
@@ -52,7 +69,7 @@ def car_card(states: States, opt: CarOpt, tz: ZoneInfo) -> dict:
             line += f" · {clock_ampm(ready)}"
     elif charging:
         line = "Charging"
-    elif plugged and limit is not None and battery >= limit:
+    elif plugged and ac_limit is not None and battery >= ac_limit:
         line = "Charged · plugged in"
     elif plugged:
         line = "Plugged in"

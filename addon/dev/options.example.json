@@ -27,7 +27,9 @@
     "plugged": "binary_sensor.ioniq_5_ev_battery_plug",
     "time_to_full": "sensor.ioniq_5_estimated_charge_duration",
     "updated": "sensor.ioniq_5_last_updated_at",
-    "charger_power": "sensor.emporia_charger_power_minute_average"
+    "charger_power": "sensor.emporia_charger_power_minute_average",
+    "dc_limit": "number.ioniq_5_dc_charging_limit",
+    "charging_power": "sensor.ioniq_5_ev_charging_power"
   },
   "power": {
     "entity": "sensor.emporia_vue_power_minute_average",

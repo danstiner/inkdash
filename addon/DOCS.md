@@ -36,12 +36,14 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 | `calendars_exclude` | Calendar entity IDs to leave out. All other calendars are shown. |
 | `lights` | List of `entity` (a light entity) and `name` (the label shown). |
 | `car.battery` | Battery level sensor. Set it to enable the car card. |
-| `car.limit` | Charge limit number entity. |
+| `car.limit` | AC charge limit number entity (shown while charging at home or on AC). |
+| `car.dc_limit` | DC charge limit number entity (shown while DC fast charging). |
 | `car.charging` | Binary sensor: charging. |
 | `car.plugged` | Binary sensor: plugged in. |
 | `car.time_to_full` | Sensor: estimated time to full. |
 | `car.updated` | Sensor: when the car last reported. |
-| `car.charger_power` | Sensor: charger power draw. |
+| `car.charger_power` | Sensor: the home charger's power draw. Above 0.5 kW the car counts as charging (AC). |
+| `car.charging_power` | Sensor: the car's own charging power. Above 20 kW with the car charging counts as DC fast charging. |
 | `power.entity` | Whole-home power sensor. Set it to enable the power card. |
 | `power.exclude` | Power sensors to subtract (for example the car charger). |
 | `power.notify_above_kw` | Show a notice above this many kW (default 1.5). |

@@ -184,7 +184,7 @@ with the car's name):
 | Card field | Entity | Notes |
 |---|---|---|
 | `battery` | sensor `ev_battery_percentage` | % |
-| `limit` | number `ev_charge_limits_ac` | Home charging is AC. 50–100 in steps of 10. |
+| `limit` | number `ev_charge_limits_ac`, or `ev_charge_limits_dc` while DC fast charging | Only while charging; `null` otherwise. AC is the home charger drawing power; DC is the car reporting more than 20 kW (`charging_power`). 50–100 in steps of 10. |
 | charging | the Emporia charger's power sensor, over 0.5 kW; otherwise binary_sensor `ev_battery_is_charging` | The charger reports every minute; the car's flag can be 30 minutes old. |
 | plugged in | binary_sensor `ev_battery_is_plugged_in` | |
 | time to full | sensor `ev_estimated_current_charge_duration` | minutes |

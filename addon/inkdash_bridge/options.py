@@ -19,6 +19,8 @@ class CarOpt:
     time_to_full: str | None = None
     updated: str | None = None
     charger_power: str | None = None
+    dc_limit: str | None = None
+    charging_power: str | None = None
 
 
 @dataclass(frozen=True)

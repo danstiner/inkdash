@@ -50,6 +50,8 @@ schema:
     time_to_full: str?
     updated: str?
     charger_power: str?
+    dc_limit: str?
+    charging_power: str?
   power:
     entity: str?
     exclude:

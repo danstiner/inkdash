@@ -40,7 +40,7 @@ Fonts: Google Fonts (`Shippori+Mincho+B1:wght@500;700;800`, `Zen+Kaku+Gothic+Ant
   - Visible buttons are 36 px circles (1.5 px outline, or solid black when on); hit area 44×44 (~8.8 mm). Edge buttons bleed 4 px outside the card so circles align with the label.
   - Heat: − / setpoint (H2) / +; line "Now 66° · 38% · Heating" (current temperature, indoor humidity, action). The humidity is left out when unknown. At 167 px of the card's 168 the line just fits. Section labels are titles only.
   - Lights: three bulb circles, name under each; solid = on.
-  - Car: charge % (H2) + 4 px bar with tick at charge limit; line "To 80% · 11:40 pm".
+  - Car: charge % (H2) + 4 px bar; line "To 80% · 11:40 pm". The tick at the charge limit, and the "To 80%", show only while charging: the AC limit on AC, the DC limit on DC fast charging.
 - **Home (exceptions only):** active items bold black with icon (e.g. "Garage open since 3:10", printer ETA, power draw).
   - When everything is normal the card shows only its label: no "all clear" line. A closed garage shows nothing.
   - The label sits at the top like the other cards'. Rows hang from just under it, so a full card's third row lines up with the other cards' grey lines.
