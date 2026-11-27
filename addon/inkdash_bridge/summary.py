@@ -56,6 +56,10 @@ def facts(contract: dict, hourly: list[dict], tz: ZoneInfo, now: datetime) -> di
         "openTodos": sum(1 for t in contract["tasks"] if not t["done"]),
         "house": [r["text"] for r in (status["rows"] if status else []) if r.get("strong")],
         "_next": upcoming,
+        # What the digest hashes: today's timed events whole (not only those still to come)
+        # and the kinds of the house exceptions, not their text.
+        "_timed": [[e["title"], e["start"]] for e in entries if not e.get("allDay")],
+        "_house_kinds": [r.get("icon") for r in (status["rows"] if status else []) if r.get("strong")],
     }
 
 
@@ -63,20 +67,23 @@ def public_facts(f: dict) -> dict:
     return {k: v for k, v in f.items() if not k.startswith("_")}
 
 
-def _condition_runs(forecast: list[dict]) -> list[list[str]]:
-    runs: list[list[str]] = []
+def _conditions(forecast: list[dict]) -> list[str]:
+    """Distinct consecutive conditions for the rest of today, without hours."""
+    out: list[str] = []
     for h in forecast:
-        if not runs or runs[-1][0] != h["condition"]:
-            runs.append([h["condition"], h["hour"]])
-    return runs
+        if not out or out[-1] != h["condition"]:
+            out.append(h["condition"])
+    return out
 
 
 def digest(f: dict) -> str:
+    """Hashes only material facts, so the summary is rewritten for real changes and not
+    for the clock moving, an event ending, or a power reading or print ETA shifting."""
     material = {
         "allDay": f["allDay"],
-        "events": f["events"],
-        "conditions": _condition_runs(f["forecast"]),
-        "house": f["house"],
+        "timed": f.get("_timed", []),
+        "conditions": _conditions(f["forecast"]),
+        "house": f.get("_house_kinds", []),
     }
     return hashlib.sha1(json.dumps(material, sort_keys=True).encode()).hexdigest()
 

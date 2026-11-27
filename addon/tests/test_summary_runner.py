@@ -13,7 +13,7 @@ from inkdash_bridge.textfit import TextFit
 TZ = ZoneInfo("America/Los_Angeles")
 FACTS = {"date": "Thursday 26 November", "allDay": ["Thanksgiving"], "events": [],
          "forecast": [{"hour": "12:00", "condition": "sunny", "temp": 50}], "openTodos": 1,
-         "house": [], "_next": {"hour": "4", "title": "Dinner"}}
+         "house": [], "_timed": [], "_house_kinds": [], "_next": {"hour": "4", "title": "Dinner"}}
 
 
 class StubHA:
@@ -122,7 +122,7 @@ async def test_due_schedule(tmp_path):
     now[0] = at(5, 30)
     await r.write(FACTS)
     assert not r.due(at(5, 31), d0)
-    changed = {**FACTS, "house": ["Garage open"]}
+    changed = {**FACTS, "_house_kinds": ["garage"]}
     d1 = digest(changed)
     assert d1 != d0
     assert not r.due(at(5, 59), d1)   # under 30 minutes

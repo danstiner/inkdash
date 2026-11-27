@@ -40,17 +40,64 @@ def test_digest_ignores_temperature_and_todo_count():
     assert digest(g) == digest(f)
 
 
-def test_digest_changes_with_event():
+def test_digest_changes_with_material_facts():
     f, _ = _facts()
     for mutate in (
-        lambda g: g["events"].append({"time": "6:00 pm", "title": "Pie"}),
+        lambda g: g["_timed"].append(["Pie", "18:00"]),
         lambda g: g["allDay"].append("Parade"),
-        lambda g: g["house"].append("Door open"),
+        lambda g: g["_house_kinds"].append("garage"),
         lambda g: g["forecast"][-1].update(condition="sunny"),
     ):
         g = copy.deepcopy(f)
         mutate(g)
         assert digest(g) != digest(f)
+
+
+def _digest_at(delta=timedelta(), mutate_contract=None):
+    inputs, opts, now = load_fixture(FIXTURE)
+    contract = build_contract(inputs, opts, now, Memo())
+    if mutate_contract:
+        mutate_contract(contract)
+    return digest(facts(contract, inputs.hourly, inputs.tz, now + delta)), contract
+
+
+def test_digest_unchanged_across_hour_boundary_and_event_end():
+    inputs, opts, now = load_fixture(FIXTURE)
+    contract = build_contract(inputs, opts, now, Memo())
+    early = facts(contract, inputs.hourly, inputs.tz, now + timedelta(hours=2))
+    late = facts(contract, inputs.hourly, inputs.tz, now + timedelta(hours=7))
+    assert early["forecast"][0]["hour"] != late["forecast"][0]["hour"]   # the window moved
+    assert early["events"] != late["events"]                              # an event ended
+    assert digest(early) == digest(late)
+
+
+def test_digest_unchanged_by_power_and_print_text():
+    def tweak(contract):
+        status = next(c for c in contract["cards"] if c["type"] == "status")
+        for r in status["rows"]:
+            if r["text"].startswith("Using"):
+                r["text"] = "Using 1.9 kW"
+            if r["text"].startswith("Print"):
+                r["text"] = "Print done 3:55"
+    base, _ = _digest_at()
+    changed, _ = _digest_at(mutate_contract=tweak)
+    assert changed == base
+
+
+def test_digest_changes_when_event_added():
+    base, _ = _digest_at()
+
+    def add(contract):
+        contract["calendar"]["today"].append({"start": "18:00", "end": "19:00", "title": "Pie"})
+    changed, _ = _digest_at(mutate_contract=add)
+    assert changed != base
+
+
+def test_digest_unchanged_when_a_condition_run_continues():
+    f, _ = _facts()
+    g = copy.deepcopy(f)
+    g["forecast"] = [{**h, "hour": f"{(i + 1) % 24:02d}:00"} for i, h in enumerate(g["forecast"])]
+    assert digest(g) == digest(f)
 
 
 def test_rules_thanksgiving():
