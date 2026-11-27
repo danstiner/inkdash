@@ -38,6 +38,9 @@ class FakeHA:
         self.config: dict[str, Any] = {"time_zone": "America/Los_Angeles"}
         self.subscribe_count = 0
         self.pings = 0
+        self.subscribe_error: dict[str, str] | None = None  # answer subscribe_entities with this error
+        self.drop_subscribes = 0  # close the socket on the next N subscribes without answering
+        self.silent_subscribes = 0  # ignore the next N subscribes
         self.url = ""
         self._sockets: list[web.WebSocketResponse] = []
         self._subs: dict[web.WebSocketResponse, int] = {}
@@ -153,6 +156,18 @@ class FakeHA:
             await ws.send_json({"id": mid, "type": "pong"})
         elif kind == "subscribe_entities":
             self.subscribe_count += 1
+            if self.drop_subscribes > 0:
+                self.drop_subscribes -= 1
+                await ws.close()
+                return
+            if self.silent_subscribes > 0:
+                self.silent_subscribes -= 1
+                return
+            if self.subscribe_error is not None:
+                await ws.send_json(
+                    {"id": mid, "type": "result", "success": False, "error": self.subscribe_error}
+                )
+                return
             self._subs[ws] = mid
             await ok()
             await ws.send_json(

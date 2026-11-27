@@ -67,6 +67,7 @@ def test_ws_url():
 async def test_auth_and_initial_states(ha):
     ha.states["light.porch"] = dict(PORCH)
     async with Harness(ha, ["light.porch"]) as h:
+        await h.next_change()
         assert h.client.states["light.porch"].state == "off"
         assert h.client.states["light.porch"].attributes["friendly_name"] == "Porch"
         assert h.client.states["light.porch"].last_changed == utc(1_700_000_000.0)
@@ -245,3 +246,41 @@ async def test_inventory_requires_token(ha):
     _, err = await asyncio.wait_for(proc.communicate(), 20)
     assert proc.returncode != 0
     assert b"HA_TOKEN" in err
+
+
+async def _connected_within(h: Harness, seconds: float = 5) -> None:
+    async with asyncio.timeout(seconds):
+        await h.client.connected.wait()
+
+
+async def test_drop_before_subscribe_result_reconnects(ha):
+    ha.states["light.porch"] = dict(PORCH)
+    ha.drop_subscribes = 1
+    async with Harness(ha, ["light.porch"]) as h:
+        await h.next_change()
+        assert ha.subscribe_count == 2
+        assert h.client.states["light.porch"].state == "off"
+
+
+async def test_unanswered_subscribe_times_out_and_reconnects(ha):
+    ha.silent_subscribes = 1
+    async with Harness(ha, [], handshake_timeout=0.1) as h:
+        assert ha.subscribe_count == 2
+        assert h.client.connected.is_set()
+
+
+async def test_rejected_subscribe_is_retried_not_connected(ha):
+    ha.subscribe_error = {"code": "not_ready", "message": "starting up"}
+    client = HAClient(ha.url, TOKEN, backoff=(0.02, 0.05))
+    task = asyncio.create_task(client.run([], lambda ids: None))
+    try:
+        async with asyncio.timeout(5):
+            while ha.subscribe_count < 3:
+                await asyncio.sleep(0.01)
+        assert not client.connected.is_set()
+        ha.subscribe_error = None
+        async with asyncio.timeout(5):
+            await client.connected.wait()
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)

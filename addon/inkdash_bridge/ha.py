@@ -106,11 +106,13 @@ class HAClient:
         *,
         ping_interval: float = 30,
         backoff: tuple[float, float] = (1, 60),
+        handshake_timeout: float = 30,
     ) -> None:
         self._url = ws_url(url)
         self._token = token
         self._ping_interval = ping_interval
         self._backoff = backoff
+        self._handshake_timeout = handshake_timeout
         self.states: dict[str, EntityState] = {}
         self.connected = asyncio.Event()
         self._ws: aiohttp.ClientWebSocketResponse | None = None
@@ -151,12 +153,16 @@ class HAClient:
         reader: asyncio.Task | None = None
         try:
             async with session.ws_connect(self._url, max_msg_size=MAX_MSG_SIZE) as ws:
-                await _authenticate(ws, self._token)
+                async with asyncio.timeout(self._handshake_timeout):
+                    await _authenticate(ws, self._token)
                 self._ws = ws
                 self._next_id = 0
                 reader = asyncio.create_task(self._read(ws))
                 self._sub_id = self._next_id + 1
-                await self._request({"type": "subscribe_entities", "entity_ids": ids})
+                async with asyncio.timeout(self._handshake_timeout):
+                    reply = await self._request({"type": "subscribe_entities", "entity_ids": ids})
+                if not reply.get("success"):
+                    raise HAError((reply.get("error") or {}).get("message", "subscribe_entities failed"))
                 self.connected.set()
                 on_connected()
                 ping_task = asyncio.create_task(self._ping_loop())
@@ -177,19 +183,26 @@ class HAClient:
             self._pending.clear()
 
     async def _read(self, ws: aiohttp.ClientWebSocketResponse) -> None:
-        async for msg in ws:
-            if msg.type != aiohttp.WSMsgType.TEXT:
-                break
-            data = msg.json()
-            kind = data.get("type")
-            if kind in ("result", "pong"):
-                fut = self._pending.pop(data.get("id"), None)
-                if fut is not None and not fut.done():
-                    fut.set_result(data)
-            elif kind == "event" and data.get("id") == self._sub_id:
-                changed = apply_compressed(self.states, data["event"])
-                if changed:
-                    self._on_change(changed)
+        try:
+            async for msg in ws:
+                if msg.type != aiohttp.WSMsgType.TEXT:
+                    break
+                data = msg.json()
+                kind = data.get("type")
+                if kind in ("result", "pong"):
+                    fut = self._pending.pop(data.get("id"), None)
+                    if fut is not None and not fut.done():
+                        fut.set_result(data)
+                elif kind == "event" and data.get("id") == self._sub_id:
+                    changed = apply_compressed(self.states, data["event"])
+                    if changed:
+                        self._on_change(changed)
+        finally:
+            # Whatever ended the reader, nobody is left to answer these.
+            for fut in self._pending.values():
+                if not fut.done():
+                    fut.set_exception(HAError("connection lost"))
+            self._pending.clear()
 
     async def _ping_loop(self) -> None:
         while True:
