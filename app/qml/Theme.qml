@@ -8,8 +8,8 @@ QtObject {
 
     readonly property int canvasWidth: 800
     readonly property int canvasHeight: 480
-    readonly property int pad: 28      // all round
-    readonly property int gutter: 24   // between every column
+    readonly property int pad: 16      // all round
+    readonly property int gutter: 32   // between columns, between cards, and above the cards
 
     // The only values on screen (artwork aside).
     readonly property color ink: "#000000"

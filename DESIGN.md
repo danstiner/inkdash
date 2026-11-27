@@ -1,11 +1,14 @@
 # E-ink home dashboard — design spec (board 30)
 
 Reference render: `dashboard.html` (static, 800×480, open in a browser). Sample data only.
-Where this spec and the render disagree, the spec wins. Three later changes aren't in the render:
+Where this spec and the render disagree, the spec wins. Later changes aren't in the render:
 
+- 16 px padding and 32 px gutters (the render uses 28 and 24);
 - the artwork title is 16 px;
-- the Heat card shows humidity;
-- the Home card shows only exceptions, top-aligned under its label, with no all-clear line.
+- the Heat card's line reads "Idle · RH 48%";
+- the Home card shows only exceptions, top-aligned under its label, with no all-clear line;
+- all-day events start at the left edge;
+- the car's limit tick shows only while charging.
 
 ## Display
 - 7.3" landscape e-ink, 800×480 px, touch. ≈128 ppi → 1 px ≈ 0.2 mm.
@@ -26,8 +29,8 @@ Rule: serif for what you *read* (masthead, summary, art title); sans for what yo
 Fonts: Google Fonts (`Shippori+Mincho+B1:wght@500;700;800`, `Zen+Kaku+Gothic+Antique:wght@400;500;700`). Bundle them for an offline device.
 
 ## Layout
-- Padding 28 px all round; gutter 24 px everywhere.
-- Rows: top 2fr / bottom 1fr (≈267 / 133 px), 24 px gap.
+- Padding 16 px all round; gutter 32 px everywhere: between the columns, between the bottom cards, and between the top block and the cards.
+- Rows: the cards (95 px tall) sit on the bottom padding; the top block fills the height above them, less one gutter (y 16–337).
 - Top row: 3 equal columns.
   - Columns 1–2 (one block): `[time + day/date + weather]` | `[Today list]`, then the summary as one full-width line beneath.
   - Column 3: artwork (fills height) + caption (title 16 serif, credit 16 sans grey).
@@ -47,6 +50,6 @@ Fonts: Google Fonts (`Shippori+Mincho+B1:wght@500;700;800`, `Zen+Kaku+Gothic+Ant
   - At most three rows; past that, the third becomes "+N more".
 
 ## Behaviour notes
-- Summary is LLM-written, ≤ 2 lines at 488 px (~100 chars); mention only what's unusual.
+- Summary is LLM-written, ≤ 2 lines (~100 chars); mention only what's unusual. The line is 501 px wide; the add-on checks the fit at 488 px, so it errs short.
 - Artwork rotates daily; the art column can later host timers / media controls.
-- Top block has ~3 px of vertical slack: a 3rd summary line will overflow.
+- The summary is capped at two lines and sits on the top block's bottom edge; the Today list above it gives up rows when it needs the room.

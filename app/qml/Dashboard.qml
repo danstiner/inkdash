@@ -1,11 +1,11 @@
 import QtQuick
 import "Fmt.js" as Fmt
 
-// The dashboard on its 800 x 480 canvas (DESIGN.md, "Layout"). Coordinates
-// follow the browser render of the design reference, dashboard.html:
+// The dashboard on its 800 x 480 canvas (DESIGN.md, "Layout"):
 //
-//   28 px padding, 24 px gutters
-//   top:    [time, date, weather] [today]  [artwork]      three 232 px columns
+//   16 px padding all round, 32 px gutters (between columns, between the
+//   cards, and between the top block and the cards)
+//   top:    [time, date, weather] [today]  [artwork]      three 234.7 px columns
 //           [summary, under the first two columns]  [caption]
 //   bottom: [heat] [lights] [car] [home]                  four 168 px columns,
 //                                                         bottom-aligned
@@ -25,14 +25,15 @@ Item {
     width: Theme.canvasWidth
     height: Theme.canvasHeight
 
-    readonly property real col3: (width - 2 * Theme.pad - 2 * Theme.gutter) / 3     // 232
-    readonly property real col4: (width - 2 * Theme.pad - 3 * Theme.gutter) / 4     // 168
-    readonly property real cardsTop: height - Theme.pad - 95                        // 357
-    readonly property real topBottom: cardsTop - 13.6                               // end of summary and caption
+    readonly property real col3: (width - 2 * Theme.pad - 2 * Theme.gutter) / 3     // 234.7
+    readonly property real col4: (width - 2 * Theme.pad - 3 * Theme.gutter) / 4     // 168, the cards' width
+    readonly property real cardsTop: height - Theme.pad - 95                        // 369
+    readonly property real topBottom: cardsTop - Theme.gutter                       // 337: end of summary and caption
 
     Masthead {
         x: Theme.pad
         y: Theme.pad
+        width: dash.col3
         now: dash.now
         weather: dash.d.weather
         onMenuRequested: dash.menuRequested()
