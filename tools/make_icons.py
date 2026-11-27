@@ -65,6 +65,11 @@ UI = {
              ["white"]),
     "printer": ('<path d="M4 3h16v18H4zM4 8h16"/><path d="M10 8v3l2 2 2-2V8"/><path d="M8 18h8"/>', ["grey"]),
     "bolt": ('<path d="M13 2 5 13.5h6L10 22l8-11.5h-6z"/>', ["grey"]),
+    "vacuum": ('<circle cx="12" cy="12" r="9"/><path d="M7.9 9.1A5 5 0 0 1 16.1 9.1"/><path d="M12 15.5h.01"/>', ["grey"]),
+    "litter": ('<path d="M3 20v-7a9 9 0 0 1 18 0v7z"/><path d="M9 20v-3.5a3 3 0 0 1 6 0V20"/>', ["grey"]),
+    "paw": ('<circle cx="11" cy="4" r="2"/><circle cx="18" cy="8" r="2"/><circle cx="20" cy="16" r="2"/>'
+            '<path d="M9 10a5 5 0 0 1 5 5v3.5a3.5 3.5 0 0 1-6.84 1.045Q6.52 17.48 4.46 16.84A3.5 3.5 0 0 1 5.5 10Z"/>',
+            ["grey"]),
     "check": ('<path d="M5 12.5l4.5 4.5L19 7.5"/>', ["white", "grey"]),
     "garage": ('<path d="M3 21V9l9-6 9 6v12"/><path d="M7 21v-9h10v9M7 15h10M7 18h10"/>', []),
     "offline": ('<path d="M7 19a4.5 4.5 0 0 1-.4-9A6 6 0 0 1 17.8 8.6a5.2 5.2 0 0 1 .2 10.4z"/><path d="M3 3l18 18"/>',
