@@ -82,7 +82,7 @@ def facts(contract: dict, inputs: "Inputs", opts: "Options", now: datetime) -> d
             start = time.fromisoformat(e["start"])
             upcoming = {"hour": _hour12(start.hour, start.minute), "title": e["title"]}
 
-    f: dict = {"date": _day(today), "now": _time(local.time())}
+    f: dict = {"now": {"date": _day(today), "time": _time(local.time())}}
     sun = inputs.states.get("sun.sun")
     times = {}
     for key, attr in (("sunset", "next_setting"), ("sunrise", "next_rising")):
@@ -194,7 +194,7 @@ def rules_summary(f: dict, fit: TextFit) -> str:
         elif parts:
             text = f"{'; '.join(parts)}."
         else:
-            return f"A quiet {f['date'].split()[0]}."
+            return f"A quiet {f['now']['date'].split()[0]}."
         text = text[0].upper() + text[1:]
         if fit.check(text) is None or not parts:
             return text

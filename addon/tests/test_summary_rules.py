@@ -21,9 +21,8 @@ def test_facts_shape():
     other days), so the model can compare anything with "now"."""
     f, (inputs, now) = _facts()
     pub = public_facts(f)
-    assert list(pub) == ["date", "now", "sun", "allDay", "events", "todos", "forecast", "house"]
-    assert pub["date"] == "Thursday 26 November"
-    assert pub["now"] == "2:47 pm"
+    assert list(pub) == ["now", "sun", "allDay", "events", "todos", "forecast", "house"]
+    assert pub["now"] == {"date": "Thursday 26 November", "time": "2:47 pm"}
     assert pub["sun"] == {"sunset": "4:42 pm", "sunrise": "Friday 27 November, 7:24 am"}
     assert pub["allDay"] == [{"title": "Thanksgiving"}]
     assert pub["events"] == [

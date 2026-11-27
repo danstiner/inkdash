@@ -20,7 +20,8 @@ def test_once_fixture_prints_golden(capsys):
 def test_once_facts_prints_what_the_summary_model_gets(capsys):
     assert main(["once", "--fixture", str(FIXTURE), "--facts"]) == 0
     f = json.loads(capsys.readouterr().out)
-    assert f["now"] == "2:47 pm" and f["house"]["inProgress"][-1] == "Printing until 3:50 pm"
+    assert f["now"] == {"date": "Thursday 26 November", "time": "2:47 pm"}
+    assert f["house"]["inProgress"][-1] == "Printing until 3:50 pm"
     assert not any(k.startswith("_") for k in f)
 
 
@@ -79,6 +80,6 @@ async def test_once_live_facts():
             f = await _once_live(opts, ha.url, TOKEN, facts=True)
         finally:
             m.Bridge = orig_bridge
-        assert f["now"] == "2:47 pm" and f["date"] == "Thursday 26 November"
+        assert f["now"] == {"date": "Thursday 26 November", "time": "2:47 pm"}
         assert f["sun"]["sunset"] == "4:42 pm"
         assert f["allDay"] == [{"title": "Thanksgiving"}]
