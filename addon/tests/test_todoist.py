@@ -1,6 +1,6 @@
 """Todoist client tests against an aiohttp server standing in for Todoist."""
 
-from datetime import date
+from datetime import date, datetime
 
 import aiohttp
 import pytest
@@ -138,3 +138,28 @@ def test_tasks_piece():
         {"id": "2", "title": "Bread", "done": False, "due": "2026-11-27", "overdue": False},
         {"id": "3", "title": "Eggs", "done": False, "due": "2026-11-12", "overdue": True},
     ]
+
+
+async def test_tasks_carry_project_labels_priority_and_more():
+    async with FakeTodoist() as fake:
+        fake.projects = [{"id": "p1", "name": "Home"}, {"id": "p2", "name": "Errands"}]
+        fake.pages = {None: {"results": [
+            {**_task("1", "Chill the cider", "2026-11-26T15:30:00"), "project_id": "p1", "labels": ["party"],
+             "priority": 4, "description": "  The cold\n one ", "deadline": {"date": "2026-11-27"}},
+            {**_task("2", "Water plants"), "project_id": "p2", "priority": 1,
+             "due": {"date": "2026-11-26", "string": "every day", "is_recurring": True}},
+        ], "next_cursor": None}}
+        todoist = Todoist("tok", base=fake.base)
+        try:
+            first = await todoist.fetch(date(2026, 11, 26))
+            again = await todoist.fetch(date(2026, 11, 26))
+        finally:
+            await todoist.aclose()
+    cider, water = first
+    assert (cider.project, cider.labels, cider.priority) == ("Home", ("party",), 4)
+    assert cider.description == "The cold one"
+    assert cider.due_at == datetime(2026, 11, 26, 15, 30) and cider.deadline == date(2026, 11, 27)
+    assert cider.repeats is None
+    assert (water.project, water.repeats, water.due_at) == ("Errands", "every day", None)
+    assert [r[1] for r in fake.requests].count("/projects") == 1        # names cached across fetches
+    assert again == first

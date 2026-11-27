@@ -2,7 +2,7 @@
 
 import asyncio
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 
 import aiohttp
 
@@ -16,6 +16,14 @@ class TodoTask:
     due: date | None
     day_order: int
     child_order: int
+    # Context for the summary; the dashboard itself shows only the title and due date.
+    project: str | None = None
+    labels: tuple[str, ...] = ()
+    priority: int = 1                  # Todoist's: 4 is "p1", the most urgent; 1 is none
+    description: str = ""
+    due_at: datetime | None = None     # a due time: naive is the user's local time, aware is fixed
+    repeats: str | None = None         # the recurrence as written ("every day")
+    deadline: date | None = None
 
 
 class TodoistError(Exception):
@@ -39,14 +47,23 @@ def tasks_piece(tasks: list[TodoTask], today: date) -> list[dict]:
              "overdue": t.due is not None and t.due < today} for t in tasks]
 
 
-def _parse(raw: dict) -> TodoTask:
-    due = raw.get("due")
+def _parse(raw: dict, projects: dict[str, str] | None = None) -> TodoTask:
+    due = raw.get("due") or {}
+    when = due.get("date") or ""
+    deadline = (raw.get("deadline") or {}).get("date")
     return TodoTask(
         id=str(raw["id"]),
         title=raw.get("content", ""),
-        due=date.fromisoformat(due["date"][:10]) if due and due.get("date") else None,
+        due=date.fromisoformat(when[:10]) if when else None,
         day_order=int(raw.get("day_order") or 0),
         child_order=int(raw.get("child_order") or 0),
+        project=(projects or {}).get(str(raw.get("project_id"))) or None,
+        labels=tuple(raw.get("labels") or ()),
+        priority=int(raw.get("priority") or 1),
+        description=" ".join(str(raw.get("description") or "").split()),
+        due_at=datetime.fromisoformat(when) if "T" in when else None,
+        repeats=due.get("string") if due.get("is_recurring") else None,
+        deadline=date.fromisoformat(deadline[:10]) if deadline else None,
     )
 
 
@@ -64,6 +81,7 @@ class Todoist:
         self._base = base.rstrip("/")
         self._session = session
         self._owns_session = session is None
+        self._projects: dict[str, str] = {}   # project id -> name, fetched when a task names a new one
 
     async def aclose(self) -> None:
         if self._owns_session and self._session is not None:
@@ -92,17 +110,34 @@ class Todoist:
             raise TodoistError(None, f"Todoist: {type(e).__name__}") from None
 
     async def fetch(self, today: date) -> list[TodoTask]:
-        tasks: list[TodoTask] = []
+        raw: list[dict] = []
         cursor: str | None = None
         while True:
             params = {"query": self._query, "limit": "200"}
             if cursor:
                 params["cursor"] = cursor
             data = await self._request("GET", "/tasks/filter", params, (200,))
-            tasks.extend(_parse(r) for r in data.get("results", []))
+            raw.extend(data.get("results", []))
             cursor = data.get("next_cursor")
             if not cursor:
-                return tasks
+                break
+        named = {str(r["project_id"]) for r in raw if r.get("project_id")}
+        if named - self._projects.keys():
+            # Ids the list doesn't name (another user's shared project) are remembered as
+            # unnamed, so each fetch doesn't ask again.
+            self._projects = {**dict.fromkeys(named, ""), **await self._project_names()}
+        return [_parse(r, self._projects) for r in raw]
+
+    async def _project_names(self) -> dict[str, str]:
+        names: dict[str, str] = {}
+        cursor: str | None = None
+        while True:
+            params = {"limit": "200", **({"cursor": cursor} if cursor else {})}
+            data = await self._request("GET", "/projects", params, (200,))
+            names.update({str(p["id"]): p.get("name", "") for p in data.get("results", [])})
+            cursor = data.get("next_cursor")
+            if not cursor:
+                return names
 
     async def close(self, task_id: str) -> None:
         await self._request("POST", f"/tasks/{task_id}/close", None, (204,))

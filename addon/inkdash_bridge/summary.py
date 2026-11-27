@@ -104,6 +104,28 @@ def facts(contract: dict, inputs: "Inputs", opts: "Options", now: datetime) -> d
             return f"{r['text']} until {moment(end)}"
         return _row_text(r)
 
+    details_by_id = {t.id: t for t in inputs.tasks}
+
+    def todo(t: dict) -> dict:
+        """An open to-do with what Todoist says about it, the empty parts left out."""
+        task = details_by_id.get(t["id"])
+        out: dict = {"title": t["title"]}
+        if task and task.project:
+            out["project"] = task.project
+        if task and task.due_at:
+            at = task.due_at if task.due_at.tzinfo else task.due_at.replace(tzinfo=tz)
+            out["due"] = moment(at)
+        elif t.get("due"):
+            out["due"] = _day(date.fromisoformat(t["due"][:10]))
+        if task:
+            extra = {"repeats": task.repeats,
+                     "deadline": task.deadline and _day(task.deadline),
+                     "priority": {4: "p1", 3: "p2", 2: "p3"}.get(task.priority),
+                     "labels": list(task.labels),
+                     "description": task.description[:300]}
+            out.update({k: v for k, v in extra.items() if v})
+        return out
+
     def source(r: dict) -> str | None:
         """The entity a Home row reports on (none for a notification)."""
         icon = r.get("icon")
@@ -124,8 +146,7 @@ def facts(contract: dict, inputs: "Inputs", opts: "Options", now: datetime) -> d
     f.update({
         "allDayEvents": [{"title": e["title"], **details.get(e["title"], {})} for e in entries if e.get("allDay")],
         "events": events,
-        "todos": [{"title": t["title"], **({"due": _day(date.fromisoformat(t["due"][:10]))} if t.get("due") else {})}
-                  for t in contract["tasks"] if not t["done"]],
+        "todos": [todo(t) for t in contract["tasks"] if not t["done"]],
         "forecast": [{"time": _time(time.fromisoformat(h["hour"])), "condition": h["condition"],
                       "temperature": h["temperature"], "precipitationChance": h["precip"]} for h in forecast],
         # The Home card's tiers: bold rows need attention, the rest are in progress.

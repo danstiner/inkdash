@@ -18,6 +18,7 @@ class FakeTodoist:
     def __init__(self):
         self.requests = []  # (method, path, query dict, headers)
         self.pages = {None: {"results": [], "next_cursor": None}}
+        self.projects = []  # GET /projects, one page
         self.status = 200
         self.server = None
 
@@ -27,11 +28,14 @@ class FakeTodoist:
             return web.Response(status=self.status, text="nope")
         if request.method == "POST":
             return web.Response(status=204)
+        if request.path == "/projects":
+            return web.json_response({"results": self.projects, "next_cursor": None})
         return web.json_response(self.pages[request.query.get("cursor")])
 
     async def __aenter__(self):
         app = web.Application()
         app.router.add_get("/tasks/filter", self._handle)
+        app.router.add_get("/projects", self._handle)
         app.router.add_post("/tasks/{id}/close", self._handle)
         self.server = TestServer(app, host="127.0.0.1", port=0)
         await self.server.start_server()

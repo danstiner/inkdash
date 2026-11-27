@@ -498,7 +498,10 @@ dinner at four.") is written by a model, through Home Assistant's AI Task.
   - the next sunset and sunrise (Home Assistant's `sun.sun`, when present);
   - today's all-day and timed events, with the calendars they're on and their
     descriptions and locations (all of today's: the model compares them with now);
-  - the open to-dos, with due dates;
+  - the open to-dos, each with what Todoist knows that's set: project, due date
+    (or time), recurrence ("every day"), deadline, priority (`p1`–`p3`),
+    labels and description. Project names come from Todoist's project list,
+    fetched when a task names a project not yet seen;
   - the litter box's pet: its name, last weight and visits today;
   - the rest of the day's hourly forecast;
   - anything unusual in the house, split like the Home card: `warnings` (the

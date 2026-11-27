@@ -1,5 +1,5 @@
 import copy
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 
 from inkdash_bridge.build import Memo, build_contract, load_fixture
 from inkdash_bridge.sources.weather import rest_of_day
@@ -81,6 +81,22 @@ def test_pets_weight_and_visits_today():
     inputs.states["sensor.barry_visits_today"] = EntityState("sensor.barry_visits_today", "unavailable", {}, now, now)
     f = facts(build_contract(inputs, opts, now, Memo()), inputs, opts, now)
     assert f["pets"] == [{"name": "Barry", "weight": "10.5 lb"}]
+
+
+def test_todos_carry_their_context():
+    from dataclasses import replace
+    inputs, opts, now = load_fixture(FIXTURE)
+    cider, table = inputs.tasks
+    inputs.tasks = [replace(cider, project="Home", labels=("party",), priority=4, description="The cold one",
+                            due_at=datetime(2026, 11, 26, 15, 30), deadline=date(2026, 11, 27)),
+                    replace(table, project="Home", repeats="every Thursday")]
+    f = facts(build_contract(inputs, opts, now, Memo()), inputs, opts, now)
+    assert f["todos"] == [
+        {"title": "Chill the cider", "project": "Home", "due": "3:30 pm", "deadline": "Friday 27 November",
+         "priority": "p1", "labels": ["party"], "description": "The cold one"},
+        {"title": "Set the table for eight", "project": "Home", "due": "Thursday 26 November",
+         "repeats": "every Thursday"},
+    ]
 
 
 def test_no_sun_entity_no_sun_fact():
