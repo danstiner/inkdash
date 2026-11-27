@@ -16,6 +16,7 @@ from .options import Options
 MAX_FAILURES = 5
 WINDOW_S = 60.0
 LOCKOUT_S = 60.0
+MAX_ACTIONS_IN_FLIGHT = 8
 
 log = logging.getLogger(__name__)
 
@@ -94,8 +95,16 @@ def make_app(bridge, opts: Options, *, actions=None, heartbeat_s: float = 60,
             outbox.put({"type": "heartbeat"})
 
     async def sender(ws: web.WebSocketResponse, outbox: _Outbox) -> None:
-        while True:
-            await ws.send_json(await outbox.get(), dumps=lambda o: json.dumps(o, ensure_ascii=False))
+        try:
+            while True:
+                await ws.send_json(await outbox.get(),
+                                   dumps=lambda o: json.dumps(o, ensure_ascii=False))
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log.warning("live: send failed (%s), closing", type(e).__name__)
+            with contextlib.suppress(Exception):
+                await ws.close()
 
     async def live(request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse()
@@ -104,6 +113,7 @@ def make_app(bridge, opts: Options, *, actions=None, heartbeat_s: float = 60,
         outbox = _Outbox()
         unsubscribe = bridge.subscribe(lambda contract: outbox.put({"type": "dashboard", "data": contract}))
         tasks = [asyncio.create_task(sender(ws, outbox)), asyncio.create_task(heartbeat(outbox))]
+        in_flight: set[asyncio.Task] = set()
         try:
             if bridge.contract is not None:
                 outbox.put({"type": "dashboard", "data": bridge.contract})
@@ -122,14 +132,20 @@ def make_app(bridge, opts: Options, *, actions=None, heartbeat_s: float = 60,
                 if actions is None:
                     outbox.put({"type": "result", "id": msg.get("id"), "ok": False,
                                 "error": "actions not enabled"})
+                elif len(in_flight) >= MAX_ACTIONS_IN_FLIGHT:
+                    outbox.put({"type": "result", "id": msg.get("id"), "ok": False,
+                                "error": "busy"})
                 else:
-                    tasks.append(asyncio.create_task(run_action(msg, outbox)))
+                    task = asyncio.create_task(run_action(msg, outbox))
+                    in_flight.add(task)
+                    task.add_done_callback(in_flight.discard)
         finally:
             unsubscribe()
             sockets.discard(ws)
-            for t in tasks:
+            everything = [*tasks, *in_flight]
+            for t in everything:
                 t.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            await asyncio.gather(*everything, return_exceptions=True)
         return ws
 
     async def close_sockets(_app: web.Application) -> None:

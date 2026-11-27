@@ -216,8 +216,57 @@ async def test_slow_reader_gets_latest_not_every_dashboard():
 
 async def test_shutdown_closes_open_sockets():
     client = await _start(StubBridge({"v": 1}))
-    ws = await client.ws_connect("/live", headers=GOOD)
-    await _recv(ws)
-    await asyncio.wait_for(client.close(), T)
-    assert ws.closed or (await asyncio.wait_for(ws.receive(), T)).type in (
-        aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSING)
+    try:
+        ws = await client.ws_connect("/live", headers=GOOD)
+        await _recv(ws)
+        pending = asyncio.ensure_future(ws.receive())
+        await asyncio.sleep(0)
+        # Stop the server side while the client is still connected and reading.
+        await asyncio.wait_for(client.server.close(), T)
+        msg = await asyncio.wait_for(pending, T)
+        assert msg.type == aiohttp.WSMsgType.CLOSE
+    finally:
+        await client.close()
+
+
+class BadActions:
+    async def handle(self, msg):
+        return {"type": "result", "id": msg.get("id"), "bad": object()}
+
+
+async def test_send_failure_closes_and_logs(caplog):
+    bridge = StubBridge(None)
+    client = await _start(bridge, actions=BadActions())
+    try:
+        ws = await client.ws_connect("/live", headers=GOOD)
+        await _wait(lambda: len(bridge.callbacks) == 1)
+        with caplog.at_level(logging.WARNING):
+            await ws.send_json({"type": "action", "id": 1})
+            msg = await asyncio.wait_for(ws.receive(), T)
+            assert msg.type == aiohttp.WSMsgType.CLOSE
+            await _wait(lambda: not bridge.callbacks)
+        assert any("send failed" in r.getMessage() for r in caplog.records)
+    finally:
+        await client.close()
+
+
+async def test_action_cap_and_pruning():
+    actions = Actions()
+    actions.gate = asyncio.Event()
+    client = await _start(StubBridge(None), actions=actions)
+    try:
+        ws = await client.ws_connect("/live", headers=GOOD)
+        for i in range(9):
+            await ws.send_json({"type": "action", "id": i, "action": "slow"})
+        assert await _recv(ws) == {"type": "result", "id": 8, "ok": False, "error": "busy"}
+        actions.gate.set()
+        done = {(await _recv(ws))["id"] for _ in range(8)}
+        assert done == set(range(8))
+        # Finished tasks are pruned: another full batch is accepted.
+        actions.gate.clear()
+        for i in range(10, 18):
+            await ws.send_json({"type": "action", "id": i, "action": "slow"})
+        actions.gate.set()
+        assert {(await _recv(ws))["id"] for _ in range(8)} == set(range(10, 18))
+    finally:
+        await client.close()
