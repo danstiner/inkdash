@@ -70,7 +70,13 @@ def _printer(states: States, opt: PrinterOpt, now: datetime, tz: ZoneInfo) -> li
     end = printer_end(states, opt, now, tz)
     if end is None:
         return [{"icon": "printer", "text": "Printing", "strong": False}]
-    return [{"icon": "printer", "text": "Printing", "detail": clock(end), "strong": False}]
+    # A finish on another day shows only the day ("Sat"): "2:25" alone reads as today,
+    # and a day with a time ("Sat 10:40") squeezes "Printing" out of the card.
+    if end.date() != now.astimezone(tz).date():
+        detail = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")[end.weekday()]
+    else:
+        detail = clock(end)
+    return [{"icon": "printer", "text": "Printing", "detail": detail, "strong": False}]
 
 
 def _tenths(kw: float) -> int:

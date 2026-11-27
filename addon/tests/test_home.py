@@ -100,6 +100,15 @@ def test_printer_finishes_at():
     ]
 
 
+def test_printer_finishing_another_day_shows_the_day():
+    # NOW is Thursday 26 November, 3:20 pm; 22:25 UTC tomorrow is Friday 2:25 pm
+    states = {STATE: st(STATE, "printing"), FINISH: st(FINISH, "2026-11-27T22:25:00+00:00")}
+    o = opts(printer=PrinterOpt(STATE, finishes_at=FINISH))
+    assert card(states, o)["rows"] == [
+        {"icon": "printer", "text": "Printing", "detail": "Fri", "strong": False},
+    ]
+
+
 def test_printer_remaining():
     states = {STATE: st(STATE, "printing"), REMAIN: st(REMAIN, "32")}
     o = opts(printer=PrinterOpt(STATE, remaining_minutes=REMAIN))
