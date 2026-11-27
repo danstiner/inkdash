@@ -1,0 +1,58 @@
+{
+  "dashboard_token": "example-dashboard-token",
+  "weather": "weather.nws_home",
+  "calendars_exclude": [],
+  "todoist_token": "example-todoist-token",
+  "todoist_filter": "today | overdue",
+  "climate": "climate.hallway",
+  "lights": [
+    {
+      "entity": "light.living_room",
+      "name": "Living"
+    },
+    {
+      "entity": "light.kitchen",
+      "name": "Kitchen"
+    },
+    {
+      "entity": "light.porch",
+      "name": "Porch"
+    }
+  ],
+  "car": {
+    "battery": "sensor.ioniq_5_ev_battery_level",
+    "limit": "number.ioniq_5_ac_charging_limit",
+    "charging": "binary_sensor.ioniq_5_ev_battery_charge",
+    "plugged": "binary_sensor.ioniq_5_ev_battery_plug",
+    "time_to_full": "sensor.ioniq_5_estimated_charge_duration",
+    "updated": "sensor.ioniq_5_last_updated_at",
+    "charger_power": "sensor.emporia_charger_power_minute_average"
+  },
+  "power": {
+    "entity": "sensor.emporia_vue_power_minute_average",
+    "exclude": [
+      "sensor.emporia_charger_power_minute_average"
+    ],
+    "notify_above_kw": 1.5
+  },
+  "garage": {
+    "door": "cover.ratgdo_door",
+    "after_minutes": 5
+  },
+  "printer": {
+    "state": "sensor.printer_print_status",
+    "printing_states": [
+      "printing",
+      "running"
+    ],
+    "finishes_at": "sensor.printer_end_time"
+  },
+  "summary": {
+    "models": [],
+    "timeout_s": 90,
+    "fallback": "rules",
+    "at": [
+      "05:30"
+    ]
+  }
+}

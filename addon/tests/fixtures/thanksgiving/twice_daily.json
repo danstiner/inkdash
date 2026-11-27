@@ -1,0 +1,50 @@
+[
+  {
+    "datetime": "2026-11-26T06:00:00-08:00",
+    "is_daytime": true,
+    "condition": "rainy",
+    "temperature": 54
+  },
+  {
+    "datetime": "2026-11-26T18:00:00-08:00",
+    "is_daytime": false,
+    "condition": "rainy",
+    "temperature": 41
+  },
+  {
+    "datetime": "2026-11-27T06:00:00-08:00",
+    "is_daytime": true,
+    "condition": "rainy",
+    "temperature": 50
+  },
+  {
+    "datetime": "2026-11-27T18:00:00-08:00",
+    "is_daytime": false,
+    "condition": "rainy",
+    "temperature": 39
+  },
+  {
+    "datetime": "2026-11-28T06:00:00-08:00",
+    "is_daytime": true,
+    "condition": "cloudy",
+    "temperature": 47
+  },
+  {
+    "datetime": "2026-11-28T18:00:00-08:00",
+    "is_daytime": false,
+    "condition": "cloudy",
+    "temperature": 36
+  },
+  {
+    "datetime": "2026-11-29T06:00:00-08:00",
+    "is_daytime": true,
+    "condition": "partlycloudy",
+    "temperature": 49
+  },
+  {
+    "datetime": "2026-11-29T18:00:00-08:00",
+    "is_daytime": false,
+    "condition": "partlycloudy",
+    "temperature": 38
+  }
+]

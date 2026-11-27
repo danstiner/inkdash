@@ -1,0 +1,128 @@
+{
+  "schema": 1,
+  "snapshot": {
+    "date": "2026-11-26",
+    "time": "14:47"
+  },
+  "summary": "",
+  "weather": {
+    "condition": "rainy",
+    "temperature": 52,
+    "high": 54,
+    "low": 41,
+    "daily": [
+      {
+        "day": "Fri",
+        "condition": "rainy",
+        "high": 50,
+        "low": 39
+      },
+      {
+        "day": "Sat",
+        "condition": "cloudy",
+        "high": 47,
+        "low": 36
+      },
+      {
+        "day": "Sun",
+        "condition": "partlycloudy",
+        "high": 49,
+        "low": 38
+      }
+    ]
+  },
+  "calendar": {
+    "today": [
+      {
+        "title": "Thanksgiving",
+        "allDay": true
+      },
+      {
+        "start": "10:00",
+        "end": "14:00",
+        "title": "Turkey in the oven"
+      },
+      {
+        "start": "13:30",
+        "end": "14:30",
+        "title": "Pick up Grandma"
+      },
+      {
+        "start": "16:00",
+        "end": "19:00",
+        "title": "Thanksgiving dinner"
+      }
+    ]
+  },
+  "tasks": [
+    {
+      "id": "6Xg2",
+      "title": "Chill the cider",
+      "done": false
+    },
+    {
+      "id": "6Xg3",
+      "title": "Set the table for eight",
+      "done": false
+    }
+  ],
+  "cards": [
+    {
+      "type": "climate",
+      "entity": "climate.hallway",
+      "mode": "heat",
+      "action": "heating",
+      "current": 66,
+      "humidity": 38,
+      "heatTo": 68,
+      "coolTo": null
+    },
+    {
+      "type": "lights",
+      "lights": [
+        {
+          "entity": "light.living_room",
+          "name": "Living",
+          "on": true
+        },
+        {
+          "entity": "light.kitchen",
+          "name": "Kitchen",
+          "on": true
+        },
+        {
+          "entity": "light.porch",
+          "name": "Porch",
+          "on": false
+        }
+      ]
+    },
+    {
+      "type": "car",
+      "battery": 72,
+      "limit": 80,
+      "line": "To 80% · 11:40 pm"
+    },
+    {
+      "type": "status",
+      "label": "Home",
+      "rows": [
+        {
+          "icon": "printer",
+          "text": "Print done 3:50",
+          "strong": true
+        },
+        {
+          "icon": "bolt",
+          "text": "Using 1.8 kW",
+          "strong": true
+        },
+        {
+          "icon": "check",
+          "text": "Garage closed",
+          "strong": false
+        }
+      ]
+    }
+  ]
+}

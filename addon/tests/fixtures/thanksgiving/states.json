@@ -1,0 +1,146 @@
+[
+  {
+    "entity_id": "weather.nws_home",
+    "state": "rainy",
+    "attributes": {
+      "temperature": 52,
+      "friendly_name": "NWS Home"
+    },
+    "last_changed": "2026-11-26T08:00:00+00:00",
+    "last_updated": "2026-11-26T08:00:00+00:00"
+  },
+  {
+    "entity_id": "calendar.family",
+    "state": "off",
+    "attributes": {},
+    "last_changed": "2026-11-26T08:00:00+00:00",
+    "last_updated": "2026-11-26T08:00:00+00:00"
+  },
+  {
+    "entity_id": "calendar.personal",
+    "state": "off",
+    "attributes": {},
+    "last_changed": "2026-11-26T08:00:00+00:00",
+    "last_updated": "2026-11-26T08:00:00+00:00"
+  },
+  {
+    "entity_id": "climate.hallway",
+    "state": "heat",
+    "attributes": {
+      "current_temperature": 66,
+      "current_humidity": 38,
+      "temperature": 68,
+      "hvac_action": "heating"
+    },
+    "last_changed": "2026-11-26T08:00:00+00:00",
+    "last_updated": "2026-11-26T08:00:00+00:00"
+  },
+  {
+    "entity_id": "light.living_room",
+    "state": "on",
+    "attributes": {},
+    "last_changed": "2026-11-26T08:00:00+00:00",
+    "last_updated": "2026-11-26T08:00:00+00:00"
+  },
+  {
+    "entity_id": "light.kitchen",
+    "state": "on",
+    "attributes": {},
+    "last_changed": "2026-11-26T08:00:00+00:00",
+    "last_updated": "2026-11-26T08:00:00+00:00"
+  },
+  {
+    "entity_id": "light.porch",
+    "state": "off",
+    "attributes": {},
+    "last_changed": "2026-11-26T08:00:00+00:00",
+    "last_updated": "2026-11-26T08:00:00+00:00"
+  },
+  {
+    "entity_id": "sensor.ioniq_5_ev_battery_level",
+    "state": "72",
+    "attributes": {
+      "unit_of_measurement": "%"
+    },
+    "last_changed": "2026-11-26T08:00:00+00:00",
+    "last_updated": "2026-11-26T08:00:00+00:00"
+  },
+  {
+    "entity_id": "number.ioniq_5_ac_charging_limit",
+    "state": "80",
+    "attributes": {
+      "unit_of_measurement": "%"
+    },
+    "last_changed": "2026-11-26T08:00:00+00:00",
+    "last_updated": "2026-11-26T08:00:00+00:00"
+  },
+  {
+    "entity_id": "binary_sensor.ioniq_5_ev_battery_charge",
+    "state": "on",
+    "attributes": {},
+    "last_changed": "2026-11-26T08:00:00+00:00",
+    "last_updated": "2026-11-26T08:00:00+00:00"
+  },
+  {
+    "entity_id": "binary_sensor.ioniq_5_ev_battery_plug",
+    "state": "on",
+    "attributes": {},
+    "last_changed": "2026-11-26T08:00:00+00:00",
+    "last_updated": "2026-11-26T08:00:00+00:00"
+  },
+  {
+    "entity_id": "sensor.ioniq_5_estimated_charge_duration",
+    "state": "559",
+    "attributes": {
+      "unit_of_measurement": "min"
+    },
+    "last_changed": "2026-11-26T08:00:00+00:00",
+    "last_updated": "2026-11-26T08:00:00+00:00"
+  },
+  {
+    "entity_id": "sensor.ioniq_5_last_updated_at",
+    "state": "2026-11-26T22:21:00+00:00",
+    "attributes": {},
+    "last_changed": "2026-11-26T08:00:00+00:00",
+    "last_updated": "2026-11-26T08:00:00+00:00"
+  },
+  {
+    "entity_id": "sensor.emporia_charger_power_minute_average",
+    "state": "7300",
+    "attributes": {
+      "unit_of_measurement": "W"
+    },
+    "last_changed": "2026-11-26T08:00:00+00:00",
+    "last_updated": "2026-11-26T08:00:00+00:00"
+  },
+  {
+    "entity_id": "sensor.emporia_vue_power_minute_average",
+    "state": "9100",
+    "attributes": {
+      "unit_of_measurement": "W"
+    },
+    "last_changed": "2026-11-26T08:00:00+00:00",
+    "last_updated": "2026-11-26T08:00:00+00:00"
+  },
+  {
+    "entity_id": "cover.ratgdo_door",
+    "state": "closed",
+    "attributes": {},
+    "last_changed": "2026-11-26T08:00:00+00:00",
+    "last_updated": "2026-11-26T08:00:00+00:00"
+  },
+  {
+    "entity_id": "sensor.printer_print_status",
+    "state": "printing",
+    "attributes": {},
+    "last_changed": "2026-11-26T08:00:00+00:00",
+    "last_updated": "2026-11-26T08:00:00+00:00"
+  },
+  {
+    "entity_id": "sensor.printer_end_time",
+    "state": "2026-11-26T23:48:00+00:00",
+    "attributes": {},
+    "last_changed": "2026-11-26T08:00:00+00:00",
+    "last_updated": "2026-11-26T08:00:00+00:00"
+  }
+]

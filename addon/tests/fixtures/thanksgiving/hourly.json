@@ -1,0 +1,98 @@
+[
+  {
+    "datetime": "2026-11-26T08:00:00-08:00",
+    "condition": "rainy",
+    "temperature": 52,
+    "precipitation_probability": 80
+  },
+  {
+    "datetime": "2026-11-26T09:00:00-08:00",
+    "condition": "rainy",
+    "temperature": 52,
+    "precipitation_probability": 80
+  },
+  {
+    "datetime": "2026-11-26T10:00:00-08:00",
+    "condition": "rainy",
+    "temperature": 52,
+    "precipitation_probability": 80
+  },
+  {
+    "datetime": "2026-11-26T11:00:00-08:00",
+    "condition": "rainy",
+    "temperature": 52,
+    "precipitation_probability": 80
+  },
+  {
+    "datetime": "2026-11-26T12:00:00-08:00",
+    "condition": "rainy",
+    "temperature": 52,
+    "precipitation_probability": 80
+  },
+  {
+    "datetime": "2026-11-26T13:00:00-08:00",
+    "condition": "rainy",
+    "temperature": 52,
+    "precipitation_probability": 80
+  },
+  {
+    "datetime": "2026-11-26T14:00:00-08:00",
+    "condition": "rainy",
+    "temperature": 52,
+    "precipitation_probability": 80
+  },
+  {
+    "datetime": "2026-11-26T15:00:00-08:00",
+    "condition": "cloudy",
+    "temperature": 50,
+    "precipitation_probability": 20
+  },
+  {
+    "datetime": "2026-11-26T16:00:00-08:00",
+    "condition": "cloudy",
+    "temperature": 50,
+    "precipitation_probability": 20
+  },
+  {
+    "datetime": "2026-11-26T17:00:00-08:00",
+    "condition": "cloudy",
+    "temperature": 50,
+    "precipitation_probability": 20
+  },
+  {
+    "datetime": "2026-11-26T18:00:00-08:00",
+    "condition": "cloudy",
+    "temperature": 50,
+    "precipitation_probability": 20
+  },
+  {
+    "datetime": "2026-11-26T19:00:00-08:00",
+    "condition": "cloudy",
+    "temperature": 50,
+    "precipitation_probability": 20
+  },
+  {
+    "datetime": "2026-11-26T20:00:00-08:00",
+    "condition": "cloudy",
+    "temperature": 50,
+    "precipitation_probability": 20
+  },
+  {
+    "datetime": "2026-11-26T21:00:00-08:00",
+    "condition": "cloudy",
+    "temperature": 50,
+    "precipitation_probability": 20
+  },
+  {
+    "datetime": "2026-11-26T22:00:00-08:00",
+    "condition": "cloudy",
+    "temperature": 50,
+    "precipitation_probability": 20
+  },
+  {
+    "datetime": "2026-11-26T23:00:00-08:00",
+    "condition": "cloudy",
+    "temperature": 50,
+    "precipitation_probability": 20
+  }
+]

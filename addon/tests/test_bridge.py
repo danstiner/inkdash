@@ -1,0 +1,206 @@
+"""Bridge runtime tests against FakeHA and a fake Todoist."""
+
+import asyncio
+import json
+import logging
+from pathlib import Path
+
+import pytest
+from faketodoist import FakeTodoist, _task
+from fakeha import TOKEN, FakeHA
+
+from inkdash_bridge.bridge import Bridge, Intervals
+from inkdash_bridge.ha import HAClient
+from inkdash_bridge.options import load_options
+from inkdash_bridge.todoist import Todoist
+
+FIXTURE = Path(__file__).parent / "fixtures" / "thanksgiving"
+FAST = Intervals(calendar_s=3600, forecast_s=3600, todoist_s=3600, rebuild_s=3600)
+CAL_IDS = ["calendar.family", "calendar.personal"]
+
+
+def _seed(ha: FakeHA) -> None:
+    for s in json.loads((FIXTURE / "states.json").read_text()):
+        ha.states[s["entity_id"]] = {"state": s["state"], "attributes": s["attributes"],
+                                     "last_changed": 1_700_000_000.0}
+    ha.responses[("weather", "get_forecasts")] = None  # replaced per call below
+    ha.responses[("calendar", "get_events")] = json.loads((FIXTURE / "calendar.json").read_text())
+
+
+class Harness:
+    """A running Bridge plus an inbox of everything it published."""
+
+    def __init__(self, ha, fake_todoist, intervals=FAST):
+        self.opts = load_options(FIXTURE / "options.json")
+        self.client = HAClient(ha.url, TOKEN, backoff=(30, 60))
+        self.todoist = Todoist("tok", base=fake_todoist.base) if fake_todoist else None
+        self.bridge = Bridge(self.opts, self.client, self.todoist,
+                             calendar_ids=CAL_IDS, intervals=intervals)
+        self.published: list[dict] = []
+        self.bridge.subscribe(self.published.append)
+        self.task: asyncio.Task | None = None
+
+    async def __aenter__(self):
+        self.task = asyncio.create_task(self.bridge.run())
+        await self.wait(lambda: self.published)
+        return self
+
+    async def __aexit__(self, *exc):
+        self.task.cancel()
+        await asyncio.gather(self.task, return_exceptions=True)
+        if self.todoist:
+            await self.todoist.aclose()
+
+    async def wait(self, predicate, timeout=5):
+        async with asyncio.timeout(timeout):
+            while not predicate():
+                await asyncio.sleep(0.01)
+
+    async def settle(self):
+        """Let queued events and rebuilds run."""
+        await asyncio.sleep(0.15)
+
+
+@pytest.fixture
+async def ha():
+    async with FakeHA() as fake:
+        _seed(fake)
+        # forecasts come back per type via the real response shape
+        fake.responses[("weather", "get_forecasts")] = {
+            "weather.nws_home": {"forecast": json.loads((FIXTURE / "twice_daily.json").read_text())}}
+        yield fake
+
+
+@pytest.fixture
+async def todo():
+    async with FakeTodoist() as fake:
+        fake.pages = {None: {"results": [_task("a", "Chill the cider"), _task("b", "Set the table")],
+                             "next_cursor": None}}
+        yield fake
+
+
+async def test_first_publish_is_complete(ha, todo):
+    async with Harness(ha, todo) as h:
+        c = h.published[0]
+        assert [t["title"] for t in c["tasks"]] == ["Chill the cider", "Set the table"]
+        assert c["calendar"]["today"][0] == {"title": "Thanksgiving", "allDay": True}
+        assert c["weather"]["condition"] == "rainy"
+        assert len(h.published) == 1
+
+
+async def test_subscribes_and_reads_config(ha, todo):
+    async with Harness(ha, todo) as h:
+        assert ha.subscribe_count == 1
+        kinds = [(c["domain"], c["service"]) for c in ha.calls]
+        assert ("calendar", "get_events") in kinds
+        types = sorted(c["service_data"]["type"] for c in ha.calls if c["domain"] == "weather")
+        assert types == ["hourly", "twice_daily"]
+        cal = next(c for c in ha.calls if c["domain"] == "calendar")
+        assert cal["target"] == {"entity_id": CAL_IDS}
+
+
+async def test_bridge_publishes_on_light_change(ha, todo):
+    async with Harness(ha, todo) as h:
+        await ha.set_state("light.porch", "on")
+        await h.wait(lambda: len(h.published) == 2)
+        await h.settle()
+        assert len(h.published) == 2
+        lights = next(c for c in h.published[1]["cards"] if c["type"] == "lights")
+        assert lights["lights"][2]["on"] is True
+
+
+async def test_bridge_ignores_invisible_change(ha, todo):
+    ha.states["sensor.emporia_vue_power_minute_average"]["state"] = "7710"  # 0.41 kW net
+    async with Harness(ha, todo) as h:
+        before = h.bridge.contract
+        await ha.set_state("sensor.emporia_vue_power_minute_average", "7730")  # 0.43 kW
+        await h.settle()
+        assert len(h.published) == 1
+        assert h.bridge.contract is not None and before is not None
+
+
+async def test_no_rebuild_while_disconnected(ha, todo):
+    async with Harness(ha, todo) as h:
+        await ha.drop()
+        await h.wait(lambda: not h.client.connected.is_set())
+        before = h.bridge.contract
+        h.bridge.rebuild()
+        assert h.bridge.contract is before
+        assert len(h.published) == 1
+
+
+async def test_todoist_failure_keeps_last_tasks(ha, todo, caplog):
+    caplog.set_level(logging.INFO)
+    async with Harness(ha, todo) as h:
+        todo.status = 500
+        await h.bridge.refresh_todoist()
+        await h.bridge.refresh_todoist()
+        assert [t["title"] for t in h.bridge.contract["tasks"]] == ["Chill the cider", "Set the table"]
+        failures = [r for r in caplog.records if r.levelno >= logging.WARNING and "odoist" in r.getMessage()]
+        assert len(failures) == 1
+        todo.status = 200
+        todo.pages = {None: {"results": [_task("c", "New")], "next_cursor": None}}
+        await h.bridge.refresh_todoist()
+        assert [t["title"] for t in h.bridge.contract["tasks"]] == ["New"]
+        assert any("recovered" in r.getMessage() for r in caplog.records)
+        assert len(h.published) == 2
+        assert "tok" not in caplog.text.replace("Todoist", "")
+
+
+async def test_calendar_refetch_on_entity_change(ha, todo):
+    async with Harness(ha, todo) as h:
+        count = lambda: sum(1 for c in ha.calls if c["domain"] == "calendar")  # noqa: E731
+        assert count() == 1
+        ha.responses[("calendar", "get_events")] = {
+            "calendar.family": {"events": [{"start": "2026-11-26", "end": "2026-11-27", "summary": "Parade"}]}}
+        await ha.set_state("calendar.family", "on")
+        await h.wait(lambda: count() == 2)
+        await h.wait(lambda: len(h.published) == 2)
+        assert h.published[1]["calendar"]["today"] == [{"title": "Parade", "allDay": True}]
+
+
+async def test_forecast_refetch_on_weather_change(ha, todo):
+    async with Harness(ha, todo) as h:
+        count = lambda: sum(1 for c in ha.calls if c["domain"] == "weather")  # noqa: E731
+        assert count() == 2
+        await ha.set_state("weather.nws_home", "cloudy", {"temperature": 50})
+        await h.wait(lambda: count() == 4)
+        await h.wait(lambda: len(h.published) == 2)
+        assert h.published[1]["weather"]["condition"] == "cloudy"
+
+
+async def test_calendar_failure_keeps_last_value(ha, todo):
+    async with Harness(ha, todo) as h:
+        ha.errors[("calendar", "get_events")] = {"code": "home_assistant_error", "message": "boom"}
+        await ha.set_state("calendar.family", "on")
+        await h.settle()
+        assert h.bridge.contract["calendar"]["today"][0]["title"] == "Thanksgiving"
+
+
+async def test_set_summary_publishes(ha, todo):
+    async with Harness(ha, todo) as h:
+        h.bridge.set_summary("A wet day.")
+        await h.wait(lambda: len(h.published) == 2)
+        assert h.published[1]["summary"] == "A wet day."
+
+
+async def test_periodic_rebuild_without_visible_change(ha, todo):
+    async with Harness(ha, todo, Intervals(3600, 3600, 3600, 0.05)) as h:
+        first = h.bridge.contract
+        await h.wait(lambda: h.bridge.contract is not first)
+        assert len(h.published) == 1
+
+
+async def test_build_failure_keeps_last_contract(ha, todo, monkeypatch, caplog):
+    import inkdash_bridge.bridge as mod
+    async with Harness(ha, todo) as h:
+        before = h.bridge.contract
+
+        def boom(*a, **k):
+            raise RuntimeError("bad build")
+
+        monkeypatch.setattr(mod, "build_contract", boom)
+        h.bridge.rebuild()
+        h.bridge.rebuild()
+        assert h.bridge.contract is before
+        assert sum("bad build" in r.getMessage() or r.exc_info is not None for r in caplog.records) == 1

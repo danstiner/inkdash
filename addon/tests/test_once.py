@@ -1,0 +1,48 @@
+import json
+from pathlib import Path
+
+from fakeha import TOKEN, FakeHA
+from faketodoist import FakeTodoist
+
+from inkdash_bridge.__main__ import _once_live, main
+from inkdash_bridge.options import load_options
+
+FIXTURE = Path(__file__).parent / "fixtures" / "thanksgiving"
+GOLDEN = Path(__file__).parent / "golden" / "thanksgiving.json"
+
+
+def test_once_fixture_prints_golden(capsys):
+    assert main(["once", "--fixture", str(FIXTURE)]) == 0
+    assert json.loads(capsys.readouterr().out) == json.loads(GOLDEN.read_text())
+
+
+def test_once_options_override(tmp_path, capsys):
+    raw = json.loads((FIXTURE / "options.json").read_text())
+    raw["lights"] = []
+    path = tmp_path / "o.json"
+    path.write_text(json.dumps(raw))
+    assert main(["once", "--fixture", str(FIXTURE), "--options", str(path)]) == 0
+    cards = json.loads(capsys.readouterr().out)["cards"]
+    assert [c["type"] for c in cards] == ["climate", "car", "status"]
+
+
+async def test_once_live_waits_for_first_publish():
+    async with FakeHA() as ha, FakeTodoist() as todo:
+        for s in json.loads((FIXTURE / "states.json").read_text()):
+            ha.states[s["entity_id"]] = {"state": s["state"], "attributes": s["attributes"],
+                                         "last_changed": 1_700_000_000.0}
+        ha.responses[("calendar", "get_events")] = json.loads((FIXTURE / "calendar.json").read_text())
+        ha.responses[("weather", "get_forecasts")] = {
+            "weather.nws_home": {"forecast": json.loads((FIXTURE / "twice_daily.json").read_text())}}
+        todo.pages = {None: {"results": [{"id": "1", "content": "Chill the cider", "due": None}],
+                             "next_cursor": None}}
+        opts = load_options(FIXTURE / "options.json")
+        import inkdash_bridge.__main__ as m
+        orig = m.Todoist
+        m.Todoist = lambda token, query: orig(token, query, base=todo.base)
+        try:
+            contract = await _once_live(opts, ha.url, TOKEN)
+        finally:
+            m.Todoist = orig
+        assert contract["tasks"][0]["title"] == "Chill the cider"
+        assert contract["calendar"]["today"][0]["title"] == "Thanksgiving"
