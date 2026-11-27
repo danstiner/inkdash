@@ -100,7 +100,8 @@ def _plants(states: States, plants: tuple[PlantOpt, ...], memo: HomeMemo) -> lis
     return [{"icon": "plant", "text": text, "strong": True}]
 
 
-_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+_LINE_MARKER = re.compile(r"^(#{1,6}\s+|[-*+]\s+)")
 _MARKUP = re.compile(r"\*\*|__|`")
 
 
@@ -110,6 +111,7 @@ def notification_text(n: dict) -> str:
     raw = title
     if not raw:
         raw = next((ln.strip() for ln in (n.get("message") or "").splitlines() if ln.strip()), "")
+        raw = _LINE_MARKER.sub("", raw)
     return " ".join(_MARKUP.sub("", _LINK.sub(r"\1", raw)).split())
 
 

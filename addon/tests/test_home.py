@@ -317,6 +317,16 @@ def test_tiers_order_and_weight():
     assert [r["strong"] for r in rows] == [True, True, True, False, False]
 
 
+def test_notification_text_strips_line_markers_from_message_lines():
+    def msg(m):
+        return notification_text({"title": None, "message": m})
+    assert msg("## Backup failed") == "Backup failed"
+    assert msg("- Front door battery low") == "Front door battery low"
+    assert msg("![camera](/img/a.png) Motion") == "camera Motion"
+    assert msg("Issue #5") == "Issue #5"
+    assert msg("sensor.x is -1") == "sensor.x is -1"
+
+
 def test_notification_text_keeps_plain_punctuation():
     for t in ("sensor.living_room_temp is unavailable", "Battery > 80%", "Issue #5"):
         assert notification_text({"title": t, "message": ""}) == t
