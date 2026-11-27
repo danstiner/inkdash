@@ -42,6 +42,11 @@ void DataSource::setRefreshSeconds(int seconds)
         m_timer.stop();
 }
 
+void DataSource::setToken(const QString &token)
+{
+    m_token = token;
+}
+
 void DataSource::reload()
 {
     const QUrl url(m_source);
@@ -50,6 +55,8 @@ void DataSource::reload()
             m_nam = new QNetworkAccessManager(this);
         QNetworkRequest request(url);
         request.setTransferTimeout(15000);
+        if (!m_token.isEmpty())
+            request.setRawHeader("Authorization", "Bearer " + m_token.toUtf8());
         QNetworkReply *reply = m_nam->get(request);
         connect(reply, &QNetworkReply::finished, this, [this, reply] {
             reply->deleteLater();

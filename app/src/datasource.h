@@ -30,6 +30,8 @@ public:
 
     void setSource(const QString &source);
     void setRefreshSeconds(int seconds);
+    // Sent as `Authorization: Bearer <token>` on http(s) requests when non-empty.
+    void setToken(const QString &token);
 
     QVariantMap data() const { return m_data; }
     bool ready() const { return !m_data.isEmpty(); }
@@ -48,6 +50,7 @@ private:
     void setError(const QString &error);
 
     QString m_source;
+    QString m_token;
     QVariantMap m_data;
     QString m_error;
     QDateTime m_loadedAt;

@@ -52,8 +52,11 @@ int main(int argc, char *argv[])
         QStringLiteral("overlay"));
     const QCommandLineOption shotOpt(QStringLiteral("screenshot"),
         QStringLiteral("Render once, save a PNG to <file> and exit."), QStringLiteral("file"));
+    const QCommandLineOption tokenOpt(QStringLiteral("token"),
+        QStringLiteral("Bearer token for an http(s) --data source. Default: $INKDASH_TOKEN."),
+        QStringLiteral("token"), qEnvironmentVariable("INKDASH_TOKEN"));
     cli.addOptions({dataOpt, artOpt, refreshOpt, sizeOpt, rotateOpt, simulateOpt, dpiOpt, artworkOpt, freezeOpt,
-                    showOpt, shotOpt});
+                    showOpt, shotOpt, tokenOpt});
     cli.process(app);
 
     // Bundle the fonts (DESIGN.md: Shippori Mincho B1, Zen Kaku Gothic Antique):
@@ -67,6 +70,7 @@ int main(int argc, char *argv[])
     QGuiApplication::setFont(QFont(QStringLiteral("Zen Kaku Gothic Antique"), 16));
 
     DataSource source;
+    source.setToken(cli.value(tokenOpt));
     source.setSource(cli.value(dataOpt));
     source.setRefreshSeconds(cli.value(refreshOpt).toInt());
     DataSource art;

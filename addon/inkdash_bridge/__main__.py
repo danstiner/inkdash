@@ -2,14 +2,18 @@ import argparse
 import asyncio
 import json
 import os
+import signal
 import sys
 from pathlib import Path
+
+from aiohttp import web
 
 from .bridge import Bridge
 from .build import Memo, build_contract, load_fixture
 from .ha import HAClient, HAError, fetch_states, ws_url
 from .model import EntityState
 from .options import OptionsError, load_options
+from .server import make_app
 from .sources.calendar import calendar_ids
 from .todoist import Todoist
 
@@ -41,11 +45,15 @@ def _dump(contract: dict) -> str:
     return json.dumps(contract, indent=2, ensure_ascii=False)
 
 
-async def _once_live(opts, ha_url: str, token: str) -> dict:
+async def _live_bridge(opts, ha_url: str, token: str) -> tuple[Bridge, Todoist | None]:
     states = await fetch_states(ws_url(ha_url), token)
     ids = calendar_ids({s["entity_id"]: EntityState.from_ha(s) for s in states}, opts.calendars_exclude)
     todoist = Todoist(opts.todoist_token, opts.todoist_filter) if opts.todoist_token else None
-    bridge = Bridge(opts, HAClient(ha_url, token), todoist, calendar_ids=ids)
+    return Bridge(opts, HAClient(ha_url, token), todoist, calendar_ids=ids), todoist
+
+
+async def _once_live(opts, ha_url: str, token: str) -> dict:
+    bridge, todoist = await _live_bridge(opts, ha_url, token)
     first: asyncio.Future = asyncio.get_running_loop().create_future()
     bridge.subscribe(lambda c: first.done() or first.set_result(c))
     run = asyncio.create_task(bridge.run())
@@ -62,6 +70,47 @@ async def _once_live(opts, ha_url: str, token: str) -> dict:
             await todoist.aclose()
 
 
+class _FixtureBridge:
+    """Stands in for a Bridge with one fixed contract, for serve --fixture."""
+
+    def __init__(self, contract: dict):
+        self.contract = contract
+
+    def subscribe(self, callback):
+        return lambda: None
+
+
+async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_bridge: bool = False) -> None:
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, stop.set)
+    runner = web.AppRunner(make_app(bridge, opts), access_log=None)
+    run = asyncio.create_task(bridge.run()) if run_bridge else None
+    try:
+        await runner.setup()
+        await web.TCPSite(runner, "0.0.0.0", port).start()
+        print(f"inkdash: serving on 0.0.0.0:{port}", flush=True)
+        waiters = {asyncio.create_task(stop.wait())}
+        if run:
+            waiters.add(run)
+        done, _ = await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
+        if run in done:
+            run.result()  # the bridge stopped on its own: raises why
+    finally:
+        if run:
+            run.cancel()
+            await asyncio.gather(run, return_exceptions=True)
+        await runner.cleanup()
+        if todoist:
+            await todoist.aclose()
+
+
+async def _serve_live(opts, ha_url: str, token: str, port: int) -> None:
+    bridge, todoist = await _live_bridge(opts, ha_url, token)
+    await _serve(opts, port, bridge, todoist, run_bridge=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="inkdash_bridge")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -72,6 +121,12 @@ def main(argv: list[str] | None = None) -> int:
     source = once.add_mutually_exclusive_group(required=True)
     source.add_argument("--ha-url", help="read live from Home Assistant; token from HA_TOKEN")
     source.add_argument("--fixture", type=Path, help="build from a fixture directory, no network")
+    serve = sub.add_parser("serve", help="serve /dashboard.json behind the dashboard token")
+    serve.add_argument("--options", type=Path, help="options JSON (as for once)")
+    serve_source = serve.add_mutually_exclusive_group(required=True)
+    serve_source.add_argument("--ha-url", help="read live from Home Assistant; token from HA_TOKEN")
+    serve_source.add_argument("--fixture", type=Path, help="serve one contract built from a fixture directory")
+    serve.add_argument("--port", type=int, help="listen port (default: the options' port, 8765)")
     args = parser.parse_args(argv)
 
     if args.command == "inventory":
@@ -107,6 +162,28 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: {e or type(e).__name__}", file=sys.stderr)
             return 1
         print(_dump(contract))
+    elif args.command == "serve":
+        try:
+            if args.fixture:
+                inputs, opts, now = load_fixture(args.fixture)
+                if args.options:
+                    opts = load_options(args.options)
+                bridge = _FixtureBridge(build_contract(inputs, opts, now, Memo()))
+                asyncio.run(_serve(opts, args.port or opts.port, bridge))
+            else:
+                token = os.environ.get("HA_TOKEN")
+                if not token:
+                    print("error: set the HA_TOKEN environment variable to a long-lived access token",
+                          file=sys.stderr)
+                    return 2
+                opts = load_options(args.options or DEV_OPTIONS)
+                asyncio.run(_serve_live(opts, args.ha_url, token, args.port or opts.port))
+        except OptionsError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        except (HAError, OSError, TimeoutError) as e:
+            print(f"error: {e or type(e).__name__}", file=sys.stderr)
+            return 1
     return 0
 
 
