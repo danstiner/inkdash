@@ -1,0 +1,102 @@
+# TODO
+
+Follow-ups from the real-data work: the Home Assistant add-on, live data, and
+taps going back. The spec is [`DATA-PLAN.md`](DATA-PLAN.md); the plan is
+[`docs/superpowers/plans/2026-11-26-inkdash-real-data.md`](docs/superpowers/plans/2026-11-26-inkdash-real-data.md).
+
+## Verify on the real house and the tablet
+
+None of this has run against the real Home Assistant, Supervisor or tablet yet.
+
+- [ ] **Real house from the laptop.** Run `serve --options addon/dev/options.json --ha-url http://<ha>:8123` (with `HA_TOKEN` set), then point the app at `http://localhost:8765/dashboard.json`. Fix the entity IDs in `addon/dev/options.json` until every card is right.
+- [ ] **Add-on in the VM.**
+  1. Copy `addon/` to `/addons/inkdash` and install it from *Local add-ons*.
+  2. Paste the options and start it.
+  3. Reboot the VM and check that it comes back.
+  4. Then delete the laptop's HA token.
+
+  This is the first real test of `config.yaml`, the Dockerfile, Supervisor mode and the logs.
+- [ ] **Live updates.**
+  - A light switched in Home Assistant shows on the dashboard within about 2 s.
+  - Nothing redraws between clock minutes when nothing changed.
+  - A full refresh happens about every half hour.
+- [ ] **Taps.**
+  - The set point, lights and to-dos work from the screen.
+  - Stopping the add-on mid-tap reverts the change and shows "Couldn't reach …".
+- [ ] **Summary.** Collect a week of `/data/summary-log.jsonl`, compare Ollama with Claude, and set the order of `summary.models`.
+- [ ] **Tablet.**
+  - Keep-awake works (`systemd-inhibit` exists on the device).
+  - `deploy.sh --enable-boot` and the handover to and from the reMarkable UI work, including after a crash.
+  - Qt WebSockets is on the device's root filesystem.
+  - The device's time zone matches Home Assistant's.
+- [ ] **Tune `--full-refresh-after`** on the real panel. 30 partial updates is a guess.
+
+## Known issues
+
+- [ ] **Heat card side unlock** (`app/qml/HeatCard.qml`).
+  - **Problem:** when an earlier set-point change fails or times out during a re-tap's 1.5 s debounce, `revert()`/`fail()` unlock the side. If the system then switches between heating and cooling inside that window, the send pairs the new side with the old side's value. The add-on clamps it, but it is still the wrong set point.
+  - **Fix:** in `revert()`, when the debounce is running, only clear `pending`, and keep the lock and `target`.
+- [ ] **Startup retry gives up too early** (`_fetch_states_retrying`, `addon/inkdash_bridge/__main__.py`).
+  - **Problem:** it gives up on aiohttp's `WSMessageTypeError`, which happens when Home Assistant closes the socket mid-login (for example while it restarts).
+  - **Fix:** catch `Exception` except `auth_invalid`, as `HAClient.run` does.
+- [ ] **Retry log line shows "()"** for exceptions with no text. Use `str(e) or type(e).__name__`.
+- [ ] **Docs wording.**
+  - README says "Couldn't reach …" appears when the add-on doesn't answer, but an unconfirmed change reverts silently after 15 s.
+  - README also says taps all go to Home Assistant, but to-dos go to Todoist.
+  - `addon/DOCS.md` says the Watchdog restarts a hung add-on. It only restarts on crash or exit, unless a `watchdog:` health URL is added to `config.yaml`.
+- [ ] **Boot unit restarts.** `ExecStopPost` starts the reMarkable UI, and that cancels `Restart=on-failure`. The UI comes back after the first crash, and the `StartLimit*` lines are mostly inert. `systemctl restart inkdash` may also race. Decide on the device.
+
+## Smaller follow-ups
+
+The reviews deferred these as fine to leave for now.
+
+### Add-on
+
+- [ ] **Lockout key.** The lockout is keyed by `request.remote`. Check that HA OS's Docker networking doesn't give every client the same address.
+- [ ] **Lockout memory.** The lockout maps grow with distinct addresses; prune expired entries.
+- [ ] **Summary log writes.** Rewriting the log isn't atomic; write to a temp file and `replace` it.
+- [ ] **Shutdown.** The background summary write and the Todoist refresh aren't cancelled at shutdown.
+- [ ] **Entity hints.**
+  - They skip `plants` and `summary.models`, so a typo in an `ai_task.*` ID silently falls back to the rules sentence.
+  - The spec also wants a hint when an option is empty.
+- [ ] **HA client.**
+  - The initial `"a"` event after a reconnect doesn't purge entities that vanished.
+  - `auth_invalid` is matched by string.
+- [ ] **Todoist.** There's no page cap on the cursor loop, and the task ID isn't URL-quoted.
+- [ ] **Extreme readings.** Huge finite values (such as 1e308) can overflow `timedelta` or the tenths rounding (car, printer). A negative time-to-full isn't handled.
+- [ ] **Climate.**
+  - `auto`, `dry` and `fan_only` modes null out `current` and `humidity`.
+  - The heat_cool clamps can cross at extreme set points.
+- [ ] **Plants.**
+  - Duplicate names share one memo slot.
+  - Removed plants leave stale names in the memo.
+  - The exact `below` boundary is untested.
+  - The Home card can now have up to five rows, of which three are shown.
+- [ ] **Units.** The set-point limits assume °F.
+
+### App
+
+- [ ] **DataSource.**
+  - It emits `dataChanged` for identical data.
+  - Switching from a WebSocket source to a file source leaves `live` stale.
+  - The error isn't cleared after a reconnect.
+  - There's no destructor that closes the socket before the members are destroyed.
+- [ ] **Confirm timers.**
+  - The lights and to-dos share one confirm timer per card, so a later tap extends the earlier ones' timeouts.
+  - A quick double toggle of one light isn't handled.
+- [ ] **Failure rows** live in `Dashboard` and are lost if it reloads.
+- [ ] **Missing forecast day.** A day missing from `weather.daily` shows the "cloudy" icon; a blank would be clearer.
+- [ ] **Test warnings.** `tst_cards` (icons) and `tst_datasource` print QWARNs that were there before this work. Suppress the expected ones with `QTest::ignoreMessage`.
+- [ ] **Suspended device.** A device that is asleep at 03:00 misses that full refresh.
+
+### Device
+
+- [ ] **`INKDASH_ARGS`.** Globs in it expand.
+- [ ] **`deploy.sh` flags.** Flags given after `--run` are taken by `deploy.sh` itself.
+- [ ] **Unit ordering.** `device/inkdash.service` has `After=network-online.target` without `Wants=`.
+
+## Not built yet
+
+- [ ] **`repository.yaml`**, so add-on updates come through the add-on store. This needs the repo hosted.
+- [ ] **Configurable cards:** a `cards:` option, new card types, maybe an Ingress setup page.
+- [ ] **The panel.** Pick the 7.3" panel and its controller and host board.
