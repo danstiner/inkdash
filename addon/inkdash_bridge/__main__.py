@@ -133,6 +133,12 @@ async def _serve_live(opts, ha_url: str, token: str, port: int, data_dir: Path |
                  actions=Actions(opts, ha, bridge, todoist))
 
 
+def configure_logging() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    for name in ("aiohttp.access", "aiohttp.server"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="inkdash_bridge")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -152,6 +158,7 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--data-dir", type=Path, help="where the bridge keeps its files (default: /data in the add-on, else addon/dev/data)")
     serve.add_argument("--port", type=int, help="listen port (default: the options' port, 8765)")
     args = parser.parse_args(argv)
+    configure_logging()
 
     if args.command == "inventory":
         token = os.environ.get("HA_TOKEN")

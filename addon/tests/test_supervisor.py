@@ -61,3 +61,20 @@ async def test_live_bridge_logs_hints(caplog):
             await _live_bridge(parse_options(OPTIONS), ha.url, TOKEN)
     assert any("weather: weather.nope not found" in r.message and r.levelno == logging.WARNING
                for r in caplog.records)
+
+
+def test_configure_logging_shows_info_and_quiets_aiohttp():
+    import logging
+
+    root = logging.getLogger()
+    saved = (root.handlers[:], root.level)
+    root.handlers.clear()   # basicConfig does nothing when a handler (pytest's) exists
+    try:
+        m.configure_logging()
+        assert root.level == logging.INFO
+        assert root.handlers and "%(levelname)s" in root.handlers[0].formatter._fmt
+        for name in ("aiohttp.access", "aiohttp.server"):
+            assert logging.getLogger(name).level == logging.WARNING
+    finally:
+        root.handlers[:] = saved[0]
+        root.setLevel(saved[1])
