@@ -1,8 +1,8 @@
 import QtQuick
 import "Fmt.js" as Fmt
 
-// Thermostat: − / set point / +, then "Now 66° · 38% · Heating" (indoor
-// humidity left out when unknown). Shows the cool set
+// Thermostat: − / set point / +, then "Heating · RH 38%" (the humidity left
+// out when unknown). Shows the cool set
 // point instead when the system is cooling. Changes are local until a bridge
 // sends them on (climate.set_temperature). Any number may be null when its
 // source is unavailable; it then shows "—".
@@ -170,15 +170,13 @@ Item {
         onClicked: card.step(1)
     }
 
-    // "Now 66° · 38% · Heating" just fits: 167 of the card's 168 px.
     Txt {
         objectName: "line"
         width: card.width
         boxTop: 74.2
         elide: Text.ElideRight
-        text: "Now " + Fmt.deg(card.climate.current)
-              + (card.climate.humidity != null ? " · " + Math.round(card.climate.humidity) + "%" : "")
-              + " · " + card.action
+        text: card.action
+              + (card.climate.humidity != null ? " · RH " + Math.round(card.climate.humidity) + "%" : "")
         color: Theme.grey
     }
 }

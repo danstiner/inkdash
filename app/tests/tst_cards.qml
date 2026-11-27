@@ -119,13 +119,13 @@ Item {
 
         function test_humidity_in_the_grey_line() {
             const heat = createTemporaryObject(rhC, root)
-            compare(find(heat, "line").text, "Now 66° · 38% · Heating")
+            compare(find(heat, "line").text, "Heating · RH 38%")
             compare(find(heat, "rh"), null)        // the label row is just the title
         }
 
         function test_humidity_left_out_when_unknown() {
             const heat = createTemporaryObject(heatC, root)
-            compare(find(heat, "line").text, "Now 66° · Heating")
+            compare(find(heat, "line").text, "Heating")
         }
 
         function test_null_setpoint() {
@@ -133,8 +133,8 @@ Item {
             const card = createTemporaryObject(nullC, root)
             const t = texts(card)
             verify(t.indexOf("—") >= 0)
-            verify(t.indexOf("Now — · Off") >= 0)
-            compare(find(card, "line").text, "Now — · Off")
+            verify(t.indexOf("Off") >= 0)
+            compare(find(card, "line").text, "Off")
             card.step(1)
             compare(card.target, null)
         }
