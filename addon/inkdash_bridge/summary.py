@@ -11,6 +11,7 @@ from inkdash_bridge.ha import HAClient
 from inkdash_bridge.options import SummaryOpt
 
 from inkdash_bridge.fmt import clock, clock_ampm, hhmm
+from inkdash_bridge.sources.home import LITTER_BUSY
 from inkdash_bridge.sources.weather import rest_of_day
 from inkdash_bridge.textfit import TextFit
 
@@ -64,7 +65,7 @@ def facts(contract: dict, hourly: list[dict], tz: ZoneInfo, now: datetime) -> di
         # What the digest hashes: today's timed events whole (not only those still to come)
         # and the kinds of the house exceptions, not their text.
         "_timed": [[e["title"], e["start"]] for e in entries if not e.get("allDay")],
-        "_house_kinds": [r.get("icon") for r in rows],
+        "_house_kinds": [r.get("icon") for r in rows if r["text"] != LITTER_BUSY],
     }
 
 
@@ -94,7 +95,7 @@ def digest(f: dict) -> str:
         "allDay": f["allDay"],
         "timed": f.get("_timed", []),
         "conditions": _conditions(f["forecast"]),
-        "house": f.get("_house_kinds", []),
+        "house": sorted(f.get("_house_kinds", [])),
     }
     return hashlib.sha1(json.dumps(material, sort_keys=True).encode()).hexdigest()
 
