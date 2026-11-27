@@ -158,6 +158,7 @@ async def test_todo_complete_closes_and_refreshes(ha):
     r = await actions.handle({"action": "todo.complete", "id": 9, "task": "a1"})
     assert r == {"type": "result", "id": 9, "ok": True}
     assert td.closed == ["a1"]
+    await asyncio.gather(*actions._refreshes)
     assert bridge.refreshes == 1
 
 
@@ -218,6 +219,36 @@ async def test_timeout(ha):
     actions, _, _ = make(ha, todoist=Slow(), timeout=0.05)
     r = await actions.handle({"action": "todo.complete", "id": 2, "task": "a1"})
     assert r == {"type": "result", "id": 2, "ok": False, "error": "timed out"}
+
+
+async def test_slow_refresh_does_not_delay_or_fail_reply(ha):
+    class SlowBridge(StubBridge):
+        async def refresh_todoist(self):
+            self.started = True
+            await asyncio.sleep(0.3)
+            self.refreshes += 1
+
+    bridge = SlowBridge()
+    actions, _, td = make(ha, bridge=bridge, timeout=0.05)
+    r = await asyncio.wait_for(actions.handle({"action": "todo.complete", "id": 2, "task": "a1"}), 0.2)
+    assert r == {"type": "result", "id": 2, "ok": True}
+    assert td.closed == ["a1"]
+    await asyncio.wait_for(asyncio.gather(*actions._refreshes), 2)
+    assert bridge.refreshes == 1
+
+
+async def test_refresh_failure_logged_not_reported(ha, caplog):
+    class BadBridge(StubBridge):
+        async def refresh_todoist(self):
+            raise RuntimeError("fetch down")
+
+    actions, _, _ = make(ha, bridge=BadBridge())
+    with caplog.at_level(logging.WARNING):
+        r = await actions.handle({"action": "todo.complete", "task": "a1"})
+        await asyncio.gather(*actions._refreshes, return_exceptions=True)
+        await asyncio.sleep(0)
+    assert r["ok"] is True
+    assert any("refresh" in rec.getMessage() and rec.levelno == logging.WARNING for rec in caplog.records)
 
 
 async def test_internal_error_logged(ha, caplog):

@@ -30,6 +30,7 @@ class Actions:
         self._bridge = bridge
         self._todoist = todoist
         self._timeout = timeout
+        self._refreshes: set[asyncio.Task] = set()
 
     async def handle(self, msg: dict) -> dict:
         action = msg.get("action")
@@ -100,4 +101,12 @@ class Actions:
         if self._todoist is None:
             raise _Refused("Todoist not configured")
         await self._todoist.close(task)
-        await self._bridge.refresh_todoist()
+        # The close is done; don't hold the reply (or risk a false "timed out") on the re-fetch.
+        refresh = asyncio.create_task(self._bridge.refresh_todoist())
+        self._refreshes.add(refresh)
+        refresh.add_done_callback(self._refresh_done)
+
+    def _refresh_done(self, task: asyncio.Task) -> None:
+        self._refreshes.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            log.warning("Todoist refresh after close failed: %r", task.exception())
