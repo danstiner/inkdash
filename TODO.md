@@ -98,6 +98,7 @@ The reviews deferred these as fine to leave for now.
 
 ## Not built yet
 
+- [ ] **Every piece of text does something when tapped.** The user's goal: e.g. the weather opens a full-screen forecast; other blocks to follow.
 - [ ] **`repository.yaml`**, so add-on updates come through the add-on store. This needs the repo hosted.
 - [ ] **Configurable cards:** a `cards:` option, new card types, maybe an Ingress setup page.
 - [ ] **The panel.** Pick the 7.3" panel and its controller and host board.
