@@ -100,19 +100,22 @@ Changes stay local for now. See *Next steps*.
 
 ## Data
 
-`data/fake-data.json` is the whole contract. Times are local `HH:MM`, and the
-app formats them.
+`data/fake-data.json` is an instance of the contract, schema 1. Times are
+local `HH:MM`. Any number may be `null`, which shows as "—".
 
 | Key | Shape | Shown as |
 |-----|-------|----------|
+| `schema` | `1` | |
+| `snapshot` | `{date, time}` | the moment the data describes (used by `--freeze-clock`) |
 | `summary` | string, ≤ ~100 characters | the serif line under the masthead (LLM-written: only what's unusual today) |
-| `weather` | `condition`, `temperature`, `high`, `low`, `daily[3] {day, condition, high, low}` | conditions use Home Assistant names (`rainy`, `partlycloudy`, …) |
+| `weather` | `null`, or `condition`, `temperature`, `high`, `low`, `daily[3] {day, condition, high, low}` | the masthead's weather block (omitted when `null`); conditions use Home Assistant names (`rainy`, `partlycloudy`, …) |
 | `calendar.today` | `[{start, end, title}]` | timed rows; the next one to start is bold; finished events drop off first when space runs out |
 | `tasks` | `[{id, title, done}]` | open to-dos with checkboxes; done ones are hidden |
-| `climate` | `mode` (heat/cool/heat_cool/off), `action`, `current`, `heatTo`, `coolTo` | Heat card |
-| `lights` | `[{entity, name, on}]` | Lights card (first three) |
-| `car` | `battery`, `limit`, `plugged`, `charging`, `readyAt` | Car card: "To 80% · 11:40 pm" |
-| `home` | `printer {state, finishesAt}`, `power {value, unit, notifyAbove}`, `garage`, `locks[]` | Home card: only what needs attention, otherwise "Everything locked" |
+| `cards` | up to four typed cards | the bottom row, left to right; an unknown type leaves its column empty |
+| `cards[]` `climate` | `entity`, `mode` (heat/cool/heat_cool/off), `action`, `current`, `humidity`, `heatTo`, `coolTo` | Heat card |
+| `cards[]` `lights` | `lights: [{entity, name, on}]` | Lights card (first three) |
+| `cards[]` `car` | `battery`, `limit`, `line` | Car card: percentage, bar with a tick at the limit, and `line` verbatim ("To 80% · 11:40 pm") |
+| `cards[]` `status` | `label`, `rows: [{icon, text, strong}]` | Home card: the rows as given; with more than three, the first two and "+N more" |
 
 Anything that can serve this JSON can drive the dashboard via
 `--data http://… --refresh 60`, for example a Home Assistant automation or a

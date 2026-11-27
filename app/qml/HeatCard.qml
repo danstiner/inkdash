@@ -6,6 +6,7 @@ import "Fmt.js" as Fmt
 // sends them on (climate.set_temperature).
 Item {
     id: card
+    objectName: "climate"
     required property var climate      // {mode, action, current, heatTo, coolTo}
 
     width: 168

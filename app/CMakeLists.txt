@@ -25,6 +25,7 @@ set(QML_FILES
     qml/Masthead.qml
     qml/TodayList.qml
     qml/Artwork.qml
+    qml/CardSlot.qml
     qml/HeatCard.qml
     qml/LightsCard.qml
     qml/CarCard.qml

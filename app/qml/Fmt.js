@@ -22,7 +22,7 @@ function dayMonth(date, short) {                                         // "26 
     return date.getDate() + " " + (short ? m.slice(0, 3) : m);
 }
 function dayOfYear(date) { return Math.floor((date - new Date(date.getFullYear(), 0, 1)) / 86400000); }
-function deg(n) { return Math.round(Number(n)) + "°"; }
+function deg(n) { return n == null ? "—" : Math.round(Number(n)) + "°"; }
 function hiLo(high, low) { return deg(high) + "/ " + deg(low); }
 function capitalize(s) { s = String(s || ""); return s.charAt(0).toUpperCase() + s.slice(1); }
 function weatherIcon(condition, hero) {

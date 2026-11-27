@@ -1,32 +1,26 @@
 import QtQuick
 import QtTest
 import inkdash
+import "../qml/Fmt.js" as Fmt
 
 Item {
+    id: root
     width: 800; height: 480
 
-    HeatCard {
-        id: heat
-        climate: ({ mode: "heat", action: "heating", current: 66, heatTo: 68, coolTo: 76 })
-    }
-    HeatCard {
-        id: dual
-        climate: ({ mode: "heat_cool", action: "idle", current: 70, heatTo: 68, coolTo: 70 })
-    }
-    LightsCard {
-        id: lights
-        lights: [{name: "A", on: true}, {name: "B", on: false}]
-    }
-    HomeCard {
-        id: calm
-        home: ({ power: {value: 0.4, unit: "kW", notifyAbove: 1.5}, garage: "closed",
-                 locks: [{name: "Front door", state: "locked"}] })
-    }
-    HomeCard {
-        id: busy
-        home: ({ printer: {state: "printing", finishesAt: "15:50"},
-                 power: {value: 2, unit: "kW", notifyAbove: 1.5}, garage: "open",
-                 locks: [{name: "Back door", state: "unlocked"}] })
+    Component { id: heatC; HeatCard { climate: ({ mode: "heat", action: "heating", current: 66, heatTo: 68, coolTo: 76 }) } }
+    Component { id: dualC; HeatCard { climate: ({ mode: "heat_cool", action: "idle", current: 70, heatTo: 68, coolTo: 70 }) } }
+    Component { id: lightsC; LightsCard { lights: [{name: "A", on: true}, {name: "B", on: false}] } }
+    Component { id: slotC; CardSlot { card: ({ type: "car", battery: 72, limit: 80, line: "To 80% · 11:40 pm" }) } }
+    Component { id: carC; CarCard { car: ({ battery: 72, limit: 80, line: "To 80% · 11:40 pm" }) } }
+    Component { id: homeC; HomeCard { status: ({ label: "Home", rows: [] }) } }
+
+    function texts(root) {
+        const out = [];
+        (function walk(it) {
+            if (it.text !== undefined && it.visible && it.text !== "") out.push(it.text);
+            for (const c of it.children) walk(c);
+        })(root);
+        return out;
     }
 
     TestCase {
@@ -34,6 +28,7 @@ Item {
         when: windowShown
 
         function test_heat() {
+            const heat = createTemporaryObject(heatC, root)
             heat.step(1)
             compare(heat.target, 69)
             compare(heat.action, "Heating")
@@ -45,12 +40,15 @@ Item {
         }
 
         function test_heatResetsOnData() {
+            const heat = createTemporaryObject(heatC, root)
+            heat.step(3)
             heat.climate = ({ mode: "heat", action: "idle", current: 67, heatTo: 66, coolTo: 76 })
             compare(heat.target, 66)
             compare(heat.action, "Idle")
         }
 
         function test_dualHeatCappedBelowCool() {
+            const dual = createTemporaryObject(dualC, root)
             dual.step(1)
             compare(dual.target, 68)
             dual.step(-1)
@@ -59,6 +57,7 @@ Item {
         }
 
         function test_lights() {
+            const lights = createTemporaryObject(lightsC, root)
             lights.toggle(1)
             compare(lights.on, [true, true])
             lights.toggle(0)
@@ -67,12 +66,61 @@ Item {
             compare(lights.on, [true, false])
         }
 
-        function test_homeCalm() {
-            compare(calm.rows.map(r => r.text), ["Everything locked"])
+        function test_slot_picks_component() {
+            const slot = createTemporaryObject(slotC, root)
+            compare(slot.item.objectName, "car")
+            slot.card = ({ type: "media" })
+            compare(slot.item, null)
+            slot.card = undefined
+            compare(slot.item, null)
+            const types = { climate: "climate", lights: "lights", status: "status" }
+            for (const t in types) {
+                slot.card = ({ type: t, lights: [], rows: [], mode: "heat", action: "idle", current: 66, heatTo: 68, coolTo: 76 })
+                compare(slot.item.objectName, types[t])
+            }
         }
 
-        function test_homeBusy() {
-            compare(busy.rows.map(r => r.text), ["Garage open", "Back door unlocked", "+2 more"])
+        function test_slot_keeps_item_when_type_same() {
+            const slot = createTemporaryObject(slotC, root)
+            const first = slot.item
+            verify(first !== null)
+            slot.card = ({ type: "car", battery: 50, limit: 80, line: "Charging" })
+            verify(slot.item === first)
+            compare(first.car.battery, 50)
+        }
+
+        function test_car_line_verbatim() {
+            const car = createTemporaryObject(carC, root)
+            verify(texts(car).indexOf("To 80% · 11:40 pm") >= 0)
+        }
+
+        function test_car_null_battery() {
+            const car = createTemporaryObject(carC, root)
+            car.car = ({ battery: null, limit: null, line: "No data from the car" })
+            const t = texts(car)
+            verify(t.indexOf("—") >= 0)
+            verify(t.indexOf("No data from the car") >= 0)
+        }
+
+        function test_home_rows() {
+            const home = createTemporaryObject(homeC, root)
+            const rows = [{icon: "printer", text: "Print done 3:50", strong: true},
+                          {icon: "bolt", text: "Using 1.8 kW", strong: true},
+                          {icon: "garage", text: "Garage open since 3:10", strong: true},
+                          {icon: "check", text: "Everything locked", strong: false}]
+            home.status = ({ label: "Home", rows: rows })
+            compare(home.rows.map(r => r.text), ["Print done 3:50", "Using 1.8 kW", "+2 more"])
+            home.status = ({ label: "Home", rows: rows.slice(0, 3) })
+            compare(home.rows.map(r => r.text), ["Print done 3:50", "Using 1.8 kW", "Garage open since 3:10"])
+            compare(texts(home).slice(0, 1), ["Home"])
+            home.status = ({ rows: [] })
+            compare(texts(home), ["Home"])
+        }
+
+        function test_deg_null() {
+            compare(Fmt.deg(null), "—")
+            compare(Fmt.deg(undefined), "—")
+            compare(Fmt.deg(66.4), "66°")
         }
     }
 }

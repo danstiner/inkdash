@@ -54,6 +54,7 @@ Item {
 
     Item {
         id: current
+        visible: !!head.weather
         y: head.weatherTop
         width: nowIcon.width + 4 + nowTemp.width
         height: Theme.h2[1]
@@ -61,13 +62,13 @@ Item {
             id: nowIcon
             size: 30
             y: (Theme.h2[1] - size) / 2
-            name: Fmt.weatherIcon(head.weather.condition, true)
+            name: Fmt.weatherIcon(head.weather ? head.weather.condition : "", true)
         }
         Txt {
             id: nowTemp
             x: nowIcon.width + 4
             boxTop: 0
-            text: Fmt.deg(head.weather.temperature)
+            text: Fmt.deg(head.weather ? head.weather.temperature : null)
             font.family: Theme.serif
             font.weight: Font.Bold
             font.pixelSize: Theme.h2[0]
@@ -75,14 +76,15 @@ Item {
         }
     }
     Txt {
+        visible: !!head.weather
         x: current.width - width
         boxTop: head.weatherTop + Theme.h2[1] + 2
-        text: Fmt.hiLo(head.weather.high, head.weather.low)
+        text: head.weather ? Fmt.hiLo(head.weather.high, head.weather.low) : ""
         color: Theme.grey
     }
 
     Repeater {
-        model: (head.weather.daily || []).slice(0, 3)
+        model: ((head.weather && head.weather.daily) || []).slice(0, 3)
         delegate: Item {
             required property var modelData
             required property int index

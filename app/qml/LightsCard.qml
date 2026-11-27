@@ -4,6 +4,7 @@ import QtQuick
 // switch; local until a bridge sends it on (light.toggle).
 Item {
     id: card
+    objectName: "lights"
     required property var lights       // [{entity, name, on}]
 
     width: 168

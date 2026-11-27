@@ -1,41 +1,22 @@
 import QtQuick
-import "Fmt.js" as Fmt
 
-// The house, exceptions only: anything that needs attention is a bold line
-// with an icon (garage open, a door unlocked, a print running, high power
-// draw). When the doors are all shut, that collapses to one grey line. Rows
-// stack up from the bottom so the card lines up with its neighbours.
+// The house, exceptions only. The add-on decides the rows (icon, text, bold
+// when strong); this shows the first two and "+N more" past three. Rows stack
+// up from the bottom so the card lines up with its neighbours.
 Item {
     id: card
-    required property var home         // {printer, power, garage, locks}
+    objectName: "status"
+    required property var status       // {label, rows: [{icon, text, strong}]}
 
     width: 168
     height: 95
 
     readonly property int maxRows: 3
     readonly property var rows: {
-        const h = home || {};
-        const alerts = [];
-        if (h.garage === "open" || h.garage === "opening")
-            alerts.push({ icon: "garage", text: "Garage " + h.garage });
-        for (const lock of (h.locks || []))
-            if (lock.state !== "locked")
-                alerts.push({ icon: "unlock", text: lock.name + " " + (lock.state || "unlocked") });
-        const secure = alerts.length === 0;
-        if (h.printer && h.printer.state === "printing")
-            alerts.push({ icon: "printer", text: h.printer.finishesAt ? "Print done " + Fmt.clock(h.printer.finishesAt)
-                                                                      : "Printing" });
-        if (h.power && h.power.value >= (h.power.notifyAbove || 0))
-            alerts.push({ icon: "bolt", text: "Using " + h.power.value + " " + (h.power.unit || "kW") });
-
-        const rows = alerts.map(a => Object.assign({ strong: true }, a));
-        if (secure)
-            rows.push({ icon: "check", text: "Everything locked", strong: false });
-        if (rows.length > maxRows) {
-            const more = rows.length - (maxRows - 1);
-            rows.splice(maxRows - 1, rows.length, { icon: "", text: "+" + more + " more", strong: false });
-        }
-        return rows;
+        const all = (status && status.rows) || [];
+        if (all.length <= maxRows)
+            return all;
+        return all.slice(0, maxRows - 1).concat([{ icon: "", text: "+" + (all.length - (maxRows - 1)) + " more", strong: false }]);
     }
 
     readonly property real pitch: Theme.text[1] + 5
@@ -43,7 +24,7 @@ Item {
 
     SectionLabel {
         boxTop: card.lastRowTop - (card.rows.length - 1) * card.pitch - 5 - Theme.label[1]
-        text: "Home"
+        text: (card.status && card.status.label) || "Home"
     }
 
     Repeater {

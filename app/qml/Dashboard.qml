@@ -69,24 +69,13 @@ Item {
         onTapped: dash.artTapped()
     }
 
-    HeatCard {
-        x: Theme.pad
-        y: dash.cardsTop
-        climate: dash.d.climate
-    }
-    LightsCard {
-        x: Theme.pad + dash.col4 + Theme.gutter
-        y: dash.cardsTop
-        lights: dash.d.lights || []
-    }
-    CarCard {
-        x: Theme.pad + 2 * (dash.col4 + Theme.gutter)
-        y: dash.cardsTop
-        car: dash.d.car
-    }
-    HomeCard {
-        x: Theme.pad + 3 * (dash.col4 + Theme.gutter)
-        y: dash.cardsTop
-        home: dash.d.home
+    Repeater {
+        model: 4
+        delegate: CardSlot {
+            required property int index
+            x: Theme.pad + index * (dash.col4 + Theme.gutter)
+            y: dash.cardsTop
+            card: (dash.d.cards || [])[index]
+        }
     }
 }

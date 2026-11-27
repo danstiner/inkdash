@@ -1,0 +1,31 @@
+import QtQuick
+
+// One column of the bottom row. The card's `type` picks the component; an
+// unknown type or a missing card leaves the column empty. While the type stays
+// the same the item is kept, and with it any local state.
+Item {
+    id: slot
+    required property var card
+    readonly property Item item: loader.item
+
+    width: 168
+    height: 95
+
+    Component { id: heat;   HeatCard   { climate: slot.card } }
+    Component { id: lights; LightsCard { lights: slot.card.lights } }
+    Component { id: car;    CarCard    { car: slot.card } }
+    Component { id: status; HomeCard   { status: slot.card } }
+
+    Loader {
+        id: loader
+        sourceComponent: {
+            switch (slot.card ? slot.card.type : "") {
+            case "climate": return heat;
+            case "lights":  return lights;
+            case "car":     return car;
+            case "status":  return status;
+            default:        return null;
+            }
+        }
+    }
+}
