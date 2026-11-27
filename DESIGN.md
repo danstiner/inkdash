@@ -52,7 +52,7 @@ Spacing:
   - EV (the car; labelled EV): charge % (H2) + 4 px bar; line "To 80% · 11:40 pm". The tick at the charge limit, and the "To 80%", show only while charging: the AC limit on AC, the DC limit on DC fast charging.
 - **Home (exceptions only):** rows in three tiers, each with an icon.
   - Warnings, bold black, first: Home Assistant notifications (newest first, shown until cleared in Home Assistant), then garage open or unknown and plants that need water (e.g. "Garage open since 3:10"). The app's own "Offline since …" and "Couldn't reach …" rows lead.
-  - Things in progress, regular weight, after the warnings: the print's finish time, power above the threshold.
+  - Things in progress, regular weight, grey, with a grey icon, after the warnings: the print's finish time, power above the threshold. Any icon used on such a row needs a "-grey" variant in tools/make_icons.py.
   - Nothing else shows: a printer printing without a finish time, a closed garage and power below the threshold add no row.
   - When everything is normal the card shows only its label: no "all clear" line.
   - The label sits at the top like the other cards'. Rows hang from just under it, so a full card's third row lines up with the other cards' grey lines.
