@@ -1701,24 +1701,6 @@
       ]
     },
     {
-      "id": "hooke-louse",
-      "title": "A Louse",
-      "artist": "Robert Hooke",
-      "shortArtist": "Hooke",
-      "date": "1665",
-      "medium": "Engraving, from Micrographia",
-      "credit": "Public domain, via Wikimedia Commons",
-      "source": "https://commons.wikimedia.org/wiki/File:Louse_diagram,_Micrographia,_Robert_Hooke,_1667.jpg",
-      "image": "https://upload.wikimedia.org/wikipedia/commons/1/10/Louse_diagram%2C_Micrographia%2C_Robert_Hooke%2C_1667.jpg",
-      "crop": [
-        0,
-        0,
-        1,
-        1
-      ],
-      "zoom": 0.66
-    },
-    {
       "id": "durer-stag-beetle",
       "title": "Stag Beetle",
       "artist": "Albrecht Dürer",
