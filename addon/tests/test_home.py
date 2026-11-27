@@ -315,3 +315,9 @@ def test_tiers_order_and_weight():
     assert [r["text"] for r in rows] == [
         "Heads up", "Garage open since 2:20", "Fern needs water", "Print done 3:50", "Using 2.0 kW"]
     assert [r["strong"] for r in rows] == [True, True, True, False, False]
+
+
+def test_notification_text_keeps_plain_punctuation():
+    for t in ("sensor.living_room_temp is unavailable", "Battery > 80%", "Issue #5"):
+        assert notification_text({"title": t, "message": ""}) == t
+    assert notification_text({"title": "**bold** and __this__ and `code`", "message": ""}) == "bold and this and code"

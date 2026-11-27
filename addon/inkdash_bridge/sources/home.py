@@ -101,7 +101,7 @@ def _plants(states: States, plants: tuple[PlantOpt, ...], memo: HomeMemo) -> lis
 
 
 _LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
-_MARKUP = re.compile(r"[*_`#>]+")
+_MARKUP = re.compile(r"\*\*|__|`")
 
 
 def notification_text(n: dict) -> str:
