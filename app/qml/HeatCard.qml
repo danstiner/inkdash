@@ -3,21 +3,23 @@ import "Fmt.js" as Fmt
 
 // Thermostat: − / set point / +, then "Now 66° · Heating". Shows the cool set
 // point instead when the system is cooling. Changes are local until a bridge
-// sends them on (climate.set_temperature).
+// sends them on (climate.set_temperature). Any number may be null when its
+// source is unavailable; it then shows "—".
 Item {
     id: card
     objectName: "climate"
-    required property var climate      // {mode, action, current, heatTo, coolTo}
+    required property var climate      // {mode, action, current, humidity, heatTo, coolTo}
 
     width: 168
     height: 95
 
+    function num(v) { return typeof v === "number" && !isNaN(v) ? v : null; }
     function isCooling(c) { return c.mode === "cool" || (c.mode === "heat_cool" && c.action === "cooling"); }
-    function reportedFor(c) { return isCooling(c) ? c.coolTo : c.heatTo; }
+    function reportedFor(c) { return num(isCooling(c) ? c.coolTo : c.heatTo); }
 
     readonly property bool cooling: isCooling(climate)
-    readonly property int reported: reportedFor(climate)
-    property int target: reported
+    readonly property var reported: reportedFor(climate)
+    property var target: reported
     // New data replaces local changes. (Read climate directly: the bindings
     // above may not have caught up yet when this handler runs.)
     onClimateChanged: target = reportedFor(climate)
@@ -33,15 +35,27 @@ Item {
     }
 
     function step(delta) {
+        if (target === null)
+            return;
         let t = target + delta;
-        if (cooling)
-            t = Math.max(climate.mode === "heat_cool" ? climate.heatTo + 2 : 60, Math.min(90, t));
-        else
-            t = Math.min(climate.mode === "heat_cool" ? climate.coolTo - 2 : 80, Math.max(45, t));
+        if (cooling) {
+            const floor = climate.mode === "heat_cool" && num(climate.heatTo) !== null ? climate.heatTo + 2 : 60;
+            t = Math.max(floor, Math.min(90, t));
+        } else {
+            const ceiling = climate.mode === "heat_cool" && num(climate.coolTo) !== null ? climate.coolTo - 2 : 80;
+            t = Math.min(ceiling, Math.max(45, t));
+        }
         target = t;
     }
 
     SectionLabel { boxTop: 0; text: card.cooling ? "Cool" : "Heat" }
+    SectionLabel {
+        objectName: "rh"
+        boxTop: 0
+        anchors.right: parent.right
+        visible: card.climate.humidity != null
+        text: visible ? Math.round(card.climate.humidity) + "% RH" : ""
+    }
 
     CircleButton {
         x: -4

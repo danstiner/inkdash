@@ -9,10 +9,22 @@ Item {
 
     Component { id: heatC; HeatCard { climate: ({ mode: "heat", action: "heating", current: 66, heatTo: 68, coolTo: 76 }) } }
     Component { id: dualC; HeatCard { climate: ({ mode: "heat_cool", action: "idle", current: 70, heatTo: 68, coolTo: 70 }) } }
+    Component { id: rhC; HeatCard { climate: ({ mode: "heat", action: "heating", current: 66, heatTo: 68, coolTo: 76, humidity: 38 }) } }
+    Component { id: nullC; HeatCard { climate: ({ mode: "off", action: "off", current: null, humidity: null, heatTo: null, coolTo: null }) } }
+    Component { id: otherNullC; HeatCard { climate: ({ mode: "heat_cool", action: "idle", current: 70, heatTo: 68, coolTo: null }) } }
     Component { id: lightsC; LightsCard { lights: [{name: "A", on: true}, {name: "B", on: false}] } }
     Component { id: slotC; CardSlot { card: ({ type: "car", battery: 72, limit: 80, line: "To 80% · 11:40 pm" }) } }
     Component { id: carC; CarCard { car: ({ battery: 72, limit: 80, line: "To 80% · 11:40 pm" }) } }
     Component { id: homeC; HomeCard { status: ({ label: "Home", rows: [] }) } }
+
+    function find(it, name) {
+        if (it.objectName === name) return it;
+        for (const c of it.children) {
+            const f = find(c, name);
+            if (f) return f;
+        }
+        return null;
+    }
 
     function texts(root) {
         const out = [];
@@ -54,6 +66,41 @@ Item {
             dual.step(-1)
             compare(dual.target, 67)
             compare(dual.action, "Idle")
+        }
+
+        function test_rh_shown() {
+            const heat = createTemporaryObject(rhC, root)
+            const rh = find(heat, "rh")
+            verify(rh !== null)
+            verify(rh.visible)
+            compare(rh.text, "38% RH")
+            verify(Math.abs(rh.x + rh.width - 168) < 0.5)
+            compare(rh.boxTop, 0)
+        }
+
+        function test_rh_hidden_without_humidity() {
+            const heat = createTemporaryObject(heatC, root)
+            compare(find(heat, "rh").visible, false)
+        }
+
+        function test_null_setpoint() {
+            failOnWarning(/.*/)
+            const card = createTemporaryObject(nullC, root)
+            const t = texts(card)
+            verify(t.indexOf("—") >= 0)
+            verify(t.indexOf("Now — · Off") >= 0)
+            compare(find(card, "rh").visible, false)
+            card.step(1)
+            compare(card.target, null)
+        }
+
+        function test_heat_cool_other_null() {
+            failOnWarning(/.*/)
+            const card = createTemporaryObject(otherNullC, root)
+            card.step(1)
+            compare(card.target, 69)
+            for (let i = 0; i < 20; i++) card.step(1)
+            compare(card.target, 80)
         }
 
         function test_lights() {
