@@ -1,0 +1,63 @@
+import json
+import logging
+
+import inkdash_bridge.__main__ as m
+from inkdash_bridge.__main__ import _live_bridge, main
+from fakeha import TOKEN, FakeHA
+
+OPTIONS = {"dashboard_token": "t", "weather": "weather.nope", "port": 8765}
+
+
+def _capture(monkeypatch):
+    seen = {}
+
+    async def fake_serve_live(opts, ha_url, token, port, data_dir=None):
+        seen.update(opts=opts, ha_url=ha_url, token=token, port=port, data_dir=data_dir)
+
+    monkeypatch.setattr(m, "_serve_live", fake_serve_live)
+    return seen
+
+
+def test_supervisor_mode_missing_options(monkeypatch):
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "sup")
+    monkeypatch.delenv("HA_TOKEN", raising=False)
+    monkeypatch.setattr(m, "SUPERVISOR_OPTIONS", m.Path("/nonexistent"))
+    assert main(["serve"]) == 2  # options file missing: clear error, not a crash
+
+
+def test_supervisor_mode_uses_data(monkeypatch, tmp_path):
+    seen = _capture(monkeypatch)
+    opts = tmp_path / "options.json"
+    opts.write_text(json.dumps(OPTIONS))
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "sup")
+    monkeypatch.setattr(m, "SUPERVISOR_OPTIONS", opts)
+    assert main(["serve"]) == 0
+    assert seen["ha_url"] == "ws://supervisor/core/websocket"
+    assert seen["token"] == "sup"
+    assert str(seen["data_dir"]) == "/data"
+    assert seen["port"] == 8765
+
+
+def test_no_supervisor_no_source_is_an_error(monkeypatch, capsys):
+    monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+    assert main(["serve"]) == 2
+    assert "--ha-url" in capsys.readouterr().err
+
+
+def test_data_dir_option(monkeypatch, tmp_path):
+    seen = _capture(monkeypatch)
+    monkeypatch.setenv("HA_TOKEN", "t")
+    opts = tmp_path / "options.json"
+    opts.write_text(json.dumps(OPTIONS))
+    assert main(["serve", "--ha-url", "http://h", "--options", str(opts), "--data-dir", "/x"]) == 0
+    assert str(seen["data_dir"]) == "/x"
+
+
+async def test_live_bridge_logs_hints(caplog):
+    async with FakeHA() as ha:
+        ha.states["weather.other"] = {"state": "sunny", "attributes": {}, "last_changed": 1.0}
+        from inkdash_bridge.options import parse_options
+        with caplog.at_level(logging.WARNING):
+            await _live_bridge(parse_options(OPTIONS), ha.url, TOKEN)
+    assert any("weather: weather.nope not found" in r.message and r.levelno == logging.WARNING
+               for r in caplog.records)

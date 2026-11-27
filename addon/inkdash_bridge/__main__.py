@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import json
+import logging
 import os
 import signal
 import sys
@@ -10,6 +11,7 @@ from aiohttp import web
 
 from .bridge import Bridge
 from .build import Memo, build_contract, load_fixture
+from .hints import entity_hints
 from .ha import HAClient, HAError, fetch_states, ws_url
 from .model import EntityState
 from .options import OptionsError, load_options
@@ -19,6 +21,12 @@ from .todoist import Todoist
 
 ONCE_TIMEOUT_S = 60
 DEV_OPTIONS = Path(__file__).resolve().parent.parent / "dev" / "options.json"
+DEV_DATA = Path(__file__).resolve().parent.parent / "dev" / "data"
+SUPERVISOR_URL = "ws://supervisor/core/websocket"
+SUPERVISOR_OPTIONS = Path("/data/options.json")
+SUPERVISOR_DATA = Path("/data")
+
+log = logging.getLogger(__name__)
 
 INVENTORY_DOMAINS = [
     "calendar", "weather", "climate", "light", "sensor",
@@ -47,6 +55,8 @@ def _dump(contract: dict) -> str:
 
 async def _live_bridge(opts, ha_url: str, token: str) -> tuple[Bridge, Todoist | None]:
     states = await fetch_states(ws_url(ha_url), token)
+    for line in entity_hints(opts, states):
+        log.warning("%s", line)
     ids = calendar_ids({s["entity_id"]: EntityState.from_ha(s) for s in states}, opts.calendars_exclude)
     todoist = Todoist(opts.todoist_token, opts.todoist_filter) if opts.todoist_token else None
     return Bridge(opts, HAClient(ha_url, token), todoist, calendar_ids=ids), todoist
@@ -108,7 +118,7 @@ async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_br
             await todoist.aclose()
 
 
-async def _serve_live(opts, ha_url: str, token: str, port: int) -> None:
+async def _serve_live(opts, ha_url: str, token: str, port: int, data_dir: Path | None = None) -> None:
     bridge, todoist = await _live_bridge(opts, ha_url, token)
     await _serve(opts, port, bridge, todoist, run_bridge=True)
 
@@ -125,9 +135,11 @@ def main(argv: list[str] | None = None) -> int:
     source.add_argument("--fixture", type=Path, help="build from a fixture directory, no network")
     serve = sub.add_parser("serve", help="serve /dashboard.json behind the dashboard token")
     serve.add_argument("--options", type=Path, help="options JSON (as for once)")
-    serve_source = serve.add_mutually_exclusive_group(required=True)
-    serve_source.add_argument("--ha-url", help="read live from Home Assistant; token from HA_TOKEN")
+    serve_source = serve.add_mutually_exclusive_group()
+    serve_source.add_argument("--ha-url", help="read live from Home Assistant; token from HA_TOKEN "
+                              "(omit inside the add-on: SUPERVISOR_TOKEN is used)")
     serve_source.add_argument("--fixture", type=Path, help="serve one contract built from a fixture directory")
+    serve.add_argument("--data-dir", type=Path, help="where the bridge keeps its files (default: /data in the add-on, else addon/dev/data)")
     serve.add_argument("--port", type=int, help="listen port (default: the options' port, 8765)")
     args = parser.parse_args(argv)
 
@@ -173,13 +185,24 @@ def main(argv: list[str] | None = None) -> int:
                 bridge = _FixtureBridge(build_contract(inputs, opts, now, Memo()))
                 asyncio.run(_serve(opts, args.port or opts.port, bridge))
             else:
-                token = os.environ.get("HA_TOKEN")
-                if not token:
-                    print("error: set the HA_TOKEN environment variable to a long-lived access token",
+                supervisor_token = os.environ.get("SUPERVISOR_TOKEN")
+                if args.ha_url:
+                    token = os.environ.get("HA_TOKEN")
+                    if not token:
+                        print("error: set the HA_TOKEN environment variable to a long-lived access token",
+                              file=sys.stderr)
+                        return 2
+                    ha_url, options_path, data_dir = args.ha_url, DEV_OPTIONS, DEV_DATA
+                elif supervisor_token:
+                    token, ha_url = supervisor_token, SUPERVISOR_URL
+                    options_path, data_dir = SUPERVISOR_OPTIONS, SUPERVISOR_DATA
+                else:
+                    print("error: give --ha-url or --fixture (inside the add-on SUPERVISOR_TOKEN is set)",
                           file=sys.stderr)
                     return 2
-                opts = load_options(args.options or DEV_OPTIONS)
-                asyncio.run(_serve_live(opts, args.ha_url, token, args.port or opts.port))
+                opts = load_options(args.options or options_path)
+                asyncio.run(_serve_live(opts, ha_url, token, args.port or opts.port,
+                                        args.data_dir or data_dir))
         except OptionsError as e:
             print(f"error: {e}", file=sys.stderr)
             return 2

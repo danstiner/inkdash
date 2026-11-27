@@ -21,7 +21,7 @@ class HAError(Exception):
 
 def ws_url(ha_url: str) -> str:
     url = ha_url.rstrip("/")
-    if url.endswith("/api/websocket"):
+    if url.endswith("/websocket"):  # /api/websocket, or the Supervisor proxy
         return url
     if url.startswith("https://"):
         url = "wss://" + url[len("https://"):]

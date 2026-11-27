@@ -1,0 +1,63 @@
+# inkdash
+
+Serves the data for an e-ink dashboard from Home Assistant as one JSON document,
+`/dashboard.json`, behind a bearer token.
+
+## Installing as a local add-on
+
+1. Copy the `addon/` directory to `/addons/inkdash/` on your Home Assistant host
+   (the `addons` share, for example with the Samba or SSH add-on).
+2. In Home Assistant, open Settings, Add-ons, Add-on store, the menu (three dots),
+   and choose Check for updates. The add-on appears under Local add-ons.
+3. Install it, fill in the Configuration tab, and start it.
+4. The dashboard reads `http://<home-assistant-host>:8765/dashboard.json` with the
+   header `Authorization: Bearer <dashboard_token>`. The container port is fixed at
+   8765; to change the host port, use the Network section of the add-on.
+
+At startup the add-on logs one warning for every configured entity ID that does not
+exist in Home Assistant, listing up to 15 entities of the same domain.
+
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `dashboard_token` | Required. Secret the display sends as a bearer token. |
+| `weather` | Required. Weather entity, e.g. `weather.home`. |
+| `climate` | Optional. Thermostat entity for the climate card. |
+| `todoist_token` | Optional. Todoist API token; leave empty to hide tasks. |
+| `todoist_filter` | Todoist filter for the task list. Default `today \| overdue`. |
+| `calendars_exclude` | Calendar entity IDs to leave out. All other calendars are shown. |
+| `lights` | List of `entity` (a light entity) and `name` (the label shown). |
+| `car.battery` | Battery level sensor. Set it to enable the car card. |
+| `car.limit` | Charge limit number entity. |
+| `car.charging` | Binary sensor: charging. |
+| `car.plugged` | Binary sensor: plugged in. |
+| `car.time_to_full` | Sensor: estimated time to full. |
+| `car.updated` | Sensor: when the car last reported. |
+| `car.charger_power` | Sensor: charger power draw. |
+| `power.entity` | Whole-home power sensor. Set it to enable the power card. |
+| `power.exclude` | Power sensors to subtract (for example the car charger). |
+| `power.notify_above_kw` | Show a notice above this many kW (default 1.5). |
+| `garage.door` | Garage door cover entity. Set it to enable the garage notice. |
+| `garage.after_minutes` | Minutes open before the notice appears (1 to 120, default 5). |
+| `printer.state` | 3D printer status sensor. Set it to enable the printer card. |
+| `printer.printing_states` | States that mean printing (default `printing`, `running`). |
+| `printer.finishes_at` | Sensor: finish time. |
+| `printer.remaining_minutes` | Sensor: minutes remaining. |
+| `summary.models` | `ai_task` entities to try, in order, for the morning summary. |
+| `summary.timeout_s` | Seconds to wait for each model. Default 90. |
+| `summary.fallback` | `rules` (built-in summary) or `none`. |
+| `summary.at` | Times of day (`HH:MM`) to generate the summary. Default `05:30`. |
+
+A device section (`car`, `power`, `garage`, `printer`) with none of its keys set is
+treated as not configured.
+
+## Finding entity IDs: the `inventory` command
+
+`inventory` lists candidate entities by domain, with state and friendly name. Run it
+on a computer with the bridge installed, using a long-lived access token from your
+Home Assistant profile page:
+
+```
+HA_TOKEN=<token> python3 -m inkdash_bridge inventory --ha-url http://homeassistant.local:8123
+```
