@@ -1,5 +1,7 @@
 import math
+import re
 from dataclasses import dataclass, field
+from collections.abc import Iterable
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -49,8 +51,8 @@ def _printer(states: States, opt: PrinterOpt, now: datetime, tz: ZoneInfo) -> li
         if minutes is not None:
             end = now + timedelta(minutes=minutes)
     if end is None:
-        return [{"icon": "printer", "text": "Printing", "strong": True}]
-    return [{"icon": "printer", "text": f"Print done {clock(round5(end))}", "strong": True}]
+        return []
+    return [{"icon": "printer", "text": f"Print done {clock(round5(end))}", "strong": False}]
 
 
 def _tenths(kw: float) -> int:
@@ -69,7 +71,7 @@ def _power(states: States, opt: PowerOpt, memo: HomeMemo) -> list[dict]:
     memo.power_shown = shown
     if not shown:
         return []
-    return [{"icon": "bolt", "text": f"Using {kw_t / 10:.1f} kW", "strong": True}]
+    return [{"icon": "bolt", "text": f"Using {kw_t / 10:.1f} kW", "strong": False}]
 
 
 def _plants(states: States, plants: tuple[PlantOpt, ...], memo: HomeMemo) -> list[dict]:
@@ -98,14 +100,50 @@ def _plants(states: States, plants: tuple[PlantOpt, ...], memo: HomeMemo) -> lis
     return [{"icon": "plant", "text": text, "strong": True}]
 
 
-def home_card(states: States, opts: Options, now: datetime, tz: ZoneInfo, memo: HomeMemo) -> dict:
-    rows: list[dict] = []
+_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_MARKUP = re.compile(r"[*_`#>]+")
+
+
+def notification_text(n: dict) -> str:
+    """One plain line: the title, else the message's first non-empty line, markdown removed."""
+    title = (n.get("title") or "").strip()
+    raw = title
+    if not raw:
+        raw = next((ln.strip() for ln in (n.get("message") or "").splitlines() if ln.strip()), "")
+    return " ".join(_MARKUP.sub("", _LINK.sub(r"\1", raw)).split())
+
+
+def _created(n: dict):
+    raw = n.get("created_at") or ""
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return (1, 0.0, raw)
+    if parsed.tzinfo is None:
+        return (1, 0.0, raw)
+    return (0, parsed.timestamp(), "")
+
+
+def notification_rows(notifications: Iterable[dict]) -> list[dict]:
+    """Newest first; every notification is a warning."""
+    rows = []
+    for n in sorted(notifications, key=_created, reverse=True):
+        text = notification_text(n)
+        if text:
+            rows.append({"icon": "alert", "text": text, "strong": True})
+    return rows
+
+
+def home_card(states: States, opts: Options, now: datetime, tz: ZoneInfo, memo: HomeMemo,
+              notifications: Iterable[dict] = ()) -> dict:
+    """Warnings (bold) first: notifications, garage, plants. Things in progress after: printer, power."""
+    rows = notification_rows(notifications)
     if opts.garage is not None:
         rows += _garage(states, opts.garage, now, tz)
+    if opts.plants:
+        rows += _plants(states, opts.plants, memo)
     if opts.printer is not None:
         rows += _printer(states, opts.printer, now, tz)
     if opts.power is not None:
         rows += _power(states, opts.power, memo)
-    if opts.plants:
-        rows += _plants(states, opts.plants, memo)
     return {"type": "status", "label": "Home", "rows": rows}

@@ -30,6 +30,7 @@ class Inputs:
     calendar: dict[str, dict]
     tasks: list[TodoTask]
     summary: str = ""
+    notifications: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -50,7 +51,7 @@ def build_contract(inputs: Inputs, opts: Options, now: datetime, memo: Memo) -> 
         cards.append(lights_card(states, opts.lights))
     if opts.car:
         cards.append(car_card(states, opts.car, tz))
-    cards.append(home_card(states, opts, now, tz, memo.home))
+    cards.append(home_card(states, opts, now, tz, memo.home, inputs.notifications))
 
     return {
         "schema": 1,

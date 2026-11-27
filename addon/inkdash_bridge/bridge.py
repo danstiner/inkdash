@@ -269,7 +269,8 @@ class Bridge:
         if self._day_pending:
             return
         inputs = Inputs(self._ha.states, self._tz, self._twice_daily, self._hourly,
-                        self._calendar, self._tasks, self._summary)
+                        self._calendar, self._tasks, self._summary,
+                        notifications=list(self._ha.notifications.values()))
         try:
             contract = build_contract(inputs, self._opts, self._clock(), self._memo)
         except Exception:

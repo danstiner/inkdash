@@ -124,3 +124,13 @@ def test_rules_quiet_day():
 
 def test_instructions_one_line():
     assert "\n" not in INSTRUCTIONS and INSTRUCTIONS.endswith("Reply with the summary only.")
+
+
+def test_house_facts_include_non_strong_rows():
+    inputs, opts, now = load_fixture(FIXTURE)
+    contract = build_contract(inputs, opts, now, Memo())
+    status = next(c for c in contract["cards"] if c["type"] == "status")
+    status["rows"] = [{"icon": "printer", "text": "Print done 3:50", "strong": False}]
+    f = facts(contract, inputs.hourly, inputs.tz, now)
+    assert f["house"] == ["Print done 3:50"]
+    assert f["_house_kinds"] == ["printer"]

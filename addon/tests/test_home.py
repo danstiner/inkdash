@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 
 from inkdash_bridge.model import EntityState
 from inkdash_bridge.options import GarageOpt, Options, PlantOpt, PowerOpt, PrinterOpt, parse_options
-from inkdash_bridge.sources.home import HomeMemo, home_card
+from inkdash_bridge.sources.home import HomeMemo, home_card, notification_rows, notification_text
 
 TZ = ZoneInfo("America/Los_Angeles")
 NOW = datetime(2026, 11, 26, 15, 20, tzinfo=TZ)
@@ -30,8 +30,8 @@ def opts(garage=None, printer=None, power=None, plants=()):
     )
 
 
-def card(states, o=None, memo=None):
-    return home_card(states, o or opts(), NOW, TZ, memo or HomeMemo())
+def card(states, o=None, memo=None, notifications=()):
+    return home_card(states, o or opts(), NOW, TZ, memo or HomeMemo(), notifications)
 
 
 GARAGE = GarageOpt(DOOR, 5)
@@ -91,7 +91,7 @@ def test_printer_finishes_at():
     }
     o = opts(printer=PrinterOpt(STATE, finishes_at=FINISH))
     assert card(states, o)["rows"] == [
-        {"icon": "printer", "text": "Print done 3:50", "strong": True},
+        {"icon": "printer", "text": "Print done 3:50", "strong": False},
     ]
 
 
@@ -99,24 +99,20 @@ def test_printer_remaining():
     states = {STATE: st(STATE, "printing"), REMAIN: st(REMAIN, "32")}
     o = opts(printer=PrinterOpt(STATE, remaining_minutes=REMAIN))
     assert card(states, o)["rows"] == [
-        {"icon": "printer", "text": "Print done 3:50", "strong": True},
+        {"icon": "printer", "text": "Print done 3:50", "strong": False},
     ]
 
 
-def test_printer_printing_without_end_time():
+def test_printing_without_end_time_shows_nothing():
     states = {STATE: st(STATE, "printing")}
     o = opts(printer=PrinterOpt(STATE, finishes_at=FINISH, remaining_minutes=REMAIN))
-    assert card(states, o)["rows"] == [
-        {"icon": "printer", "text": "Printing", "strong": True},
-    ]
+    assert card(states, o)["rows"] == []
 
 
-def test_printer_naive_finishes_at_is_missing():
+def test_printer_naive_finishes_at_shows_nothing():
     states = {STATE: st(STATE, "printing"), FINISH: st(FINISH, "2026-11-26T23:48:30")}
     o = opts(printer=PrinterOpt(STATE, finishes_at=FINISH))
-    assert card(states, o)["rows"] == [
-        {"icon": "printer", "text": "Printing", "strong": True},
-    ]
+    assert card(states, o)["rows"] == []
 
 
 def test_printer_idle_no_row():
@@ -132,7 +128,7 @@ POWER = PowerOpt(HOUSE, exclude=(CHARGER,), notify_above_kw=1.5)
 def test_power_excludes_charger():
     states = {HOUSE: st(HOUSE, "9.1", unit="kW"), CHARGER: st(CHARGER, "7300", unit="W")}
     assert card(states, opts(power=POWER))["rows"] == [
-        {"icon": "bolt", "text": "Using 1.8 kW", "strong": True},
+        {"icon": "bolt", "text": "Using 1.8 kW", "strong": False},
     ]
 
 
@@ -150,7 +146,7 @@ def test_power_hysteresis():
 def test_power_watts():
     states = {HOUSE: st(HOUSE, "1800", unit="W")}
     assert card(states, opts(power=PowerOpt(HOUSE, (), 1.5)))["rows"] == [
-        {"icon": "bolt", "text": "Using 1.8 kW", "strong": True},
+        {"icon": "bolt", "text": "Using 1.8 kW", "strong": False},
     ]
 
 
@@ -164,7 +160,7 @@ def test_power_unknown_hides_row():
 def test_power_unavailable_exclude_counts_as_zero():
     states = {HOUSE: st(HOUSE, "2.0", unit="kW"), CHARGER: st(CHARGER, "unavailable", unit="W")}
     assert card(states, opts(power=POWER))["rows"] == [
-        {"icon": "bolt", "text": "Using 2.0 kW", "strong": True},
+        {"icon": "bolt", "text": "Using 2.0 kW", "strong": False},
     ]
 
 
@@ -184,8 +180,8 @@ def test_row_order():
              printer=PrinterOpt(STATE, remaining_minutes=REMAIN),
              power=PowerOpt(HOUSE, (), 1.5))
     assert card(states, o) == {"type": "status", "label": "Home", "rows": [
-        {"icon": "printer", "text": "Print done 3:50", "strong": True},
-        {"icon": "bolt", "text": "Using 2.0 kW", "strong": True},
+        {"icon": "printer", "text": "Print done 3:50", "strong": False},
+        {"icon": "bolt", "text": "Using 2.0 kW", "strong": False},
     ]}
 
 
@@ -194,12 +190,10 @@ def test_no_garage_option_no_garage_rows():
     assert card(states, opts())["rows"] == []
 
 
-def test_printer_nan_remaining_falls_back_to_printing():
+def test_printer_nan_remaining_shows_nothing():
     states = {STATE: st(STATE, "printing"), REMAIN: st(REMAIN, "nan")}
     o = opts(printer=PrinterOpt(STATE, remaining_minutes=REMAIN))
-    assert card(states, o)["rows"] == [
-        {"icon": "printer", "text": "Printing", "strong": True},
-    ]
+    assert card(states, o)["rows"] == []
 
 
 def test_power_nan_house_hides_row():
@@ -212,7 +206,7 @@ def test_power_nan_house_hides_row():
 def test_power_inf_exclude_counts_as_zero():
     states = {HOUSE: st(HOUSE, "2.0", unit="kW"), CHARGER: st(CHARGER, "inf", unit="W")}
     assert card(states, opts(power=POWER))["rows"] == [
-        {"icon": "bolt", "text": "Using 2.0 kW", "strong": True},
+        {"icon": "bolt", "text": "Using 2.0 kW", "strong": False},
     ]
 
 
@@ -288,3 +282,36 @@ def test_plant_unavailable_ignored():
     states = {FERN: moisture(FERN, "unavailable")}
     assert card(states, opts(plants=plants), memo)["rows"] == []
     assert memo.thirsty == set()
+
+
+def test_notification_text():
+    assert notification_text({"title": "  Garage left open ", "message": "x"}) == "Garage left open"
+    assert notification_text({"title": None, "message": "\n**Login attempt failed**\nfrom 10.0.0.5"}) == "Login attempt failed"
+    assert notification_text({"title": "", "message": "See [the logs](/config/logs) now"}) == "See the logs now"
+    assert notification_text({"title": "`sensor.x` is __unavailable__", "message": ""}) == "sensor.x is unavailable"
+
+
+def test_notifications_newest_first():
+    ns = [{"notification_id": str(i), "title": f"N{i}", "message": "",
+           "created_at": f"2026-11-27T1{i}:00:00+00:00"} for i in range(5)]
+    rows = notification_rows(ns)
+    assert [r["text"] for r in rows] == ["N4", "N3", "N2", "N1", "N0"]
+    assert all(r["icon"] == "alert" and r["strong"] for r in rows)
+
+
+def test_tiers_order_and_weight():
+    states = {
+        DOOR: st(DOOR, "open", since=at(60)),
+        "sensor.fern": st("sensor.fern", "10"),
+        STATE: st(STATE, "printing"),
+        REMAIN: st(REMAIN, "32"),
+        HOUSE: st(HOUSE, "2.0", unit="kW"),
+    }
+    o = opts(garage=GARAGE, plants=(PlantOpt("Fern", "sensor.fern", 20),),
+             printer=PrinterOpt(STATE, remaining_minutes=REMAIN),
+             power=PowerOpt(HOUSE, (), 1.5))
+    n = [{"notification_id": "a", "title": "Heads up", "message": "", "created_at": "2026-11-27T10:00:00+00:00"}]
+    rows = card(states, o, notifications=n)["rows"]
+    assert [r["text"] for r in rows] == [
+        "Heads up", "Garage open since 2:20", "Fern needs water", "Print done 3:50", "Using 2.0 kW"]
+    assert [r["strong"] for r in rows] == [True, True, True, False, False]

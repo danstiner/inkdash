@@ -54,12 +54,12 @@ def facts(contract: dict, hourly: list[dict], tz: ZoneInfo, now: datetime) -> di
         "events": events,
         "forecast": rest_of_day(hourly, tz, now),
         "openTodos": sum(1 for t in contract["tasks"] if not t["done"]),
-        "house": [r["text"] for r in (status["rows"] if status else []) if r.get("strong")],
+        "house": [r["text"] for r in (status["rows"] if status else [])],
         "_next": upcoming,
         # What the digest hashes: today's timed events whole (not only those still to come)
         # and the kinds of the house exceptions, not their text.
         "_timed": [[e["title"], e["start"]] for e in entries if not e.get("allDay")],
-        "_house_kinds": [r.get("icon") for r in (status["rows"] if status else []) if r.get("strong")],
+        "_house_kinds": [r.get("icon") for r in (status["rows"] if status else [])],
     }
 
 
