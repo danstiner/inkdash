@@ -1,0 +1,545 @@
+{
+  "_comment": "Artworks the add-on serves at /art/. Each is downloaded once from `image`, rendered greyscale (inkdash_bridge/artrender.py) and cached. crop is [left, top, right, bottom] as fractions of the source; focus is the [x, y] point (fractions of the cropped image) the dashboard's panel is centred on, by default the centre of the ink. shortArtist is used in the dashboard caption; nativeTitle, if set, is set vertically over the panel's top-right corner. builtin marks the works tools/prepare_art.py also builds into the app, for when the add-on can't be reached. Only CC0 or public-domain works.",
+  "items": [
+    {
+      "id": "great-wave",
+      "title": "Under the Wave off Kanagawa",
+      "nativeTitle": "神奈川沖浪裏",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/45434",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP130155.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "focus": [
+        0.43,
+        0.5
+      ],
+      "builtin": true
+    },
+    {
+      "id": "three-trees",
+      "title": "The Three Trees",
+      "artist": "Rembrandt van Rijn",
+      "shortArtist": "Rembrandt",
+      "date": "1643",
+      "medium": "Etching, drypoint and engraving",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/354633",
+      "image": "https://images.metmuseum.org/CRDImages/dp/original/MM2814.jpg",
+      "crop": [
+        0.03,
+        0.04,
+        0.975,
+        0.955
+      ],
+      "focus": [
+        0.5,
+        0.5
+      ],
+      "builtin": true
+    },
+    {
+      "id": "rhinoceros",
+      "title": "The Rhinoceros",
+      "artist": "Albrecht Dürer",
+      "shortArtist": "Dürer",
+      "date": "1515",
+      "medium": "Woodcut",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/356497",
+      "image": "https://images.metmuseum.org/CRDImages/dp/original/DT241450.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "focus": [
+        0.62,
+        0.5
+      ],
+      "builtin": true
+    },
+    {
+      "id": "bracquemond-lobster",
+      "title": "Lobster",
+      "artist": "Félix Bracquemond",
+      "shortArtist": "Bracquemond",
+      "date": "1866",
+      "medium": "Etching",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1922.407",
+      "image": "https://openaccess-cdn.clevelandart.org/1922.407/1922.407_print.jpg",
+      "crop": [
+        0.02,
+        0.03,
+        0.98,
+        0.97
+      ]
+    },
+    {
+      "id": "de-bruyn-goats-and-hare",
+      "title": "Goats and Hare",
+      "artist": "Nicolaes de Bruyn",
+      "shortArtist": "de Bruyn",
+      "date": "1594",
+      "medium": "Engraving",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1923.743",
+      "image": "https://openaccess-cdn.clevelandart.org/1923.743/1923.743_print.jpg",
+      "crop": [
+        0.04,
+        0.07,
+        0.96,
+        0.93
+      ],
+      "focus": [
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "id": "durer-melencolia",
+      "title": "Melencolia I",
+      "artist": "Albrecht Dürer",
+      "shortArtist": "Dürer",
+      "date": "1514",
+      "medium": "Engraving",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1926.211",
+      "image": "https://openaccess-cdn.clevelandart.org/1926.211/1926.211_print.jpg",
+      "crop": [
+        0.03,
+        0.02,
+        0.97,
+        0.98
+      ],
+      "focus": [
+        0.5,
+        0.45
+      ]
+    },
+    {
+      "id": "schongauer-elephant",
+      "title": "An Elephant with Howdah",
+      "artist": "Martin Schongauer",
+      "shortArtist": "Schongauer",
+      "date": "c. 1485",
+      "medium": "Engraving",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1927.199",
+      "image": "https://openaccess-cdn.clevelandart.org/1927.199/1927.199_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.96
+      ],
+      "focus": [
+        0.48,
+        0.5
+      ]
+    },
+    {
+      "id": "hearne-oak",
+      "title": "Landscape with an Oak Tree",
+      "artist": "Thomas Hearne",
+      "shortArtist": "Hearne",
+      "date": "1803",
+      "medium": "Lithograph",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1940.1124",
+      "image": "https://openaccess-cdn.clevelandart.org/1940.1124/1940.1124_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "hollar-leopard",
+      "title": "Leopard with Plants and Insects",
+      "artist": "Wenceslaus Hollar",
+      "shortArtist": "Hollar",
+      "date": "1662",
+      "medium": "Etching",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1942.499",
+      "image": "https://openaccess-cdn.clevelandart.org/1942.499/1942.499_print.jpg",
+      "crop": [
+        0.01,
+        0.01,
+        0.99,
+        0.99
+      ],
+      "focus": [
+        0.5,
+        0.6
+      ]
+    },
+    {
+      "id": "hoffmann-blue-roller",
+      "title": "Dead Blue Roller",
+      "artist": "Hans Hoffmann",
+      "shortArtist": "Hoffmann",
+      "date": "1583",
+      "medium": "Watercolor and gouache",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1946.217",
+      "image": "https://openaccess-cdn.clevelandart.org/1946.217/1946.217_print.jpg",
+      "crop": [
+        0.05,
+        0.02,
+        0.95,
+        0.98
+      ],
+      "focus": [
+        0.5,
+        0.45
+      ]
+    },
+    {
+      "id": "lobster-study",
+      "title": "Study of a Lobster",
+      "artist": "Anonymous",
+      "shortArtist": "Anonymous",
+      "date": "1600s",
+      "medium": "Brush and ink wash",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1956.607.a",
+      "image": "https://openaccess-cdn.clevelandart.org/1956.607.a/1956.607.a_print.jpg",
+      "crop": [
+        0.0,
+        0.05,
+        1.0,
+        0.75
+      ]
+    },
+    {
+      "id": "okyo-tiger",
+      "title": "Tiger in Wind",
+      "artist": "Maruyama Ōkyo",
+      "shortArtist": "Ōkyo",
+      "date": "1800s",
+      "medium": "Ink on paper",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1971.232",
+      "image": "https://openaccess-cdn.clevelandart.org/1971.232/1971.232_print.jpg",
+      "crop": [
+        0.0,
+        0.45,
+        0.8,
+        0.95
+      ]
+    },
+    {
+      "id": "potter-cow",
+      "title": "Cow Lying Down near a Tree",
+      "artist": "Paulus Potter",
+      "shortArtist": "Potter",
+      "date": "1640–54",
+      "medium": "Etching",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1974.9",
+      "image": "https://openaccess-cdn.clevelandart.org/1974.9/1974.9_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ],
+      "focus": [
+        0.6,
+        0.5
+      ]
+    },
+    {
+      "id": "stubbs-leopard",
+      "title": "A Sleeping Leopard",
+      "artist": "George Stubbs",
+      "shortArtist": "Stubbs",
+      "date": "1791",
+      "medium": "Soft-ground etching",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1980.90",
+      "image": "https://openaccess-cdn.clevelandart.org/1980.90/1980.90_print.jpg",
+      "crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.92
+      ],
+      "focus": [
+        0.45,
+        0.55
+      ]
+    },
+    {
+      "id": "okyo-magpie",
+      "title": "Azure-Winged Magpie",
+      "artist": "Maruyama Ōkyo",
+      "shortArtist": "Ōkyo",
+      "date": "1850",
+      "medium": "Woodblock-printed book",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1985.376.g",
+      "image": "https://openaccess-cdn.clevelandart.org/1985.376.g/1985.376.g_print.jpg",
+      "crop": [
+        0.2,
+        0.3,
+        0.85,
+        0.85
+      ]
+    },
+    {
+      "id": "hollar-mitra",
+      "title": "Mitra papalis",
+      "artist": "Wenceslaus Hollar",
+      "shortArtist": "Hollar",
+      "date": "c. 1640s",
+      "medium": "Etching and engraving",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1991.219",
+      "image": "https://openaccess-cdn.clevelandart.org/1991.219/1991.219_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "hollar-hippopus",
+      "title": "Hippopus maculatus",
+      "artist": "Wenceslaus Hollar",
+      "shortArtist": "Hollar",
+      "date": "c. 1640s",
+      "medium": "Etching and engraving",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1991.220",
+      "image": "https://openaccess-cdn.clevelandart.org/1991.220/1991.220_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ],
+      "focus": [
+        0.72,
+        0.5
+      ]
+    },
+    {
+      "id": "bradbury-fern",
+      "title": "Polypodium Phegopteris",
+      "artist": "Henry Bradbury",
+      "shortArtist": "Bradbury",
+      "date": "1855–56",
+      "medium": "Nature printing",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1993.45",
+      "image": "https://openaccess-cdn.clevelandart.org/1993.45/1993.45_print.jpg",
+      "crop": [
+        0.05,
+        0.02,
+        0.95,
+        0.88
+      ]
+    },
+    {
+      "id": "friedrich-spider-web",
+      "title": "The Woman with the Spider Web",
+      "artist": "Caspar David Friedrich",
+      "shortArtist": "Friedrich",
+      "date": "1803",
+      "medium": "Woodcut",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1995.68",
+      "image": "https://openaccess-cdn.clevelandart.org/1995.68/1995.68_print.jpg",
+      "crop": [
+        0.02,
+        0.01,
+        0.98,
+        0.99
+      ],
+      "focus": [
+        0.5,
+        0.55
+      ]
+    },
+    {
+      "id": "hollar-moths",
+      "title": "A Moth, Three Butterflies and Two Beetles",
+      "artist": "Wenceslaus Hollar",
+      "shortArtist": "Hollar",
+      "date": "1646",
+      "medium": "Etching",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/2006.120",
+      "image": "https://openaccess-cdn.clevelandart.org/2006.120/2006.120_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ]
+    },
+    {
+      "id": "hoefnagel-archetypa-2-5",
+      "title": "Archetypes and Studies II, 5",
+      "artist": "Jacob Hoefnagel after Joris Hoefnagel",
+      "shortArtist": "Hoefnagel",
+      "date": "1592",
+      "medium": "Engraving",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/2006.121",
+      "image": "https://openaccess-cdn.clevelandart.org/2006.121/2006.121_print.jpg",
+      "crop": [
+        0.01,
+        0.01,
+        0.99,
+        0.99
+      ]
+    },
+    {
+      "id": "hoefnagel-archetypa-4-2",
+      "title": "Archetypes and Studies IV, 2",
+      "artist": "Jacob Hoefnagel after Joris Hoefnagel",
+      "shortArtist": "Hoefnagel",
+      "date": "1592",
+      "medium": "Engraving",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/2006.122",
+      "image": "https://openaccess-cdn.clevelandart.org/2006.122/2006.122_print.jpg",
+      "crop": [
+        0.01,
+        0.01,
+        0.99,
+        0.99
+      ]
+    },
+    {
+      "id": "bruegel-rabbit-hunt",
+      "title": "The Rabbit Hunt",
+      "artist": "Pieter Bruegel the Elder",
+      "shortArtist": "Bruegel",
+      "date": "1560",
+      "medium": "Etching",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/2009.80",
+      "image": "https://openaccess-cdn.clevelandart.org/2009.80/2009.80_print.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ],
+      "focus": [
+        0.62,
+        0.5
+      ]
+    },
+    {
+      "id": "merian-convolvulus",
+      "title": "Convolvulus and Hawk Moth",
+      "artist": "Maria Sibylla Merian",
+      "shortArtist": "Merian",
+      "date": "c. 1670–90",
+      "medium": "Watercolor on vellum",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/2019.9",
+      "image": "https://openaccess-cdn.clevelandart.org/2019.9/2019.9_print.jpg",
+      "crop": [
+        0.02,
+        0.03,
+        0.98,
+        0.97
+      ]
+    },
+    {
+      "id": "bronckhorst-insects",
+      "title": "Studies of Insects",
+      "artist": "Johannes Bronckhorst",
+      "shortArtist": "Bronckhorst",
+      "date": "c. 1665–1727",
+      "medium": "Watercolor",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/2022.9",
+      "image": "https://openaccess-cdn.clevelandart.org/2022.9/2022.9_print.jpg",
+      "crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.96
+      ]
+    },
+    {
+      "id": "durer-hare",
+      "title": "Young Hare",
+      "artist": "Albrecht Dürer",
+      "shortArtist": "Dürer",
+      "date": "1502",
+      "medium": "Watercolor and gouache",
+      "credit": "Albertina, Vienna; public domain, via Wikimedia Commons",
+      "source": "https://commons.wikimedia.org/wiki/File:Albrecht_D%C3%BCrer_-_Hare,_1502_-_Google_Art_Project.jpg",
+      "image": "https://upload.wikimedia.org/wikipedia/commons/4/44/Albrecht_D%C3%BCrer_-_Hare%2C_1502_-_Google_Art_Project.jpg",
+      "crop": [
+        0.02,
+        0.02,
+        0.98,
+        0.98
+      ],
+      "focus": [
+        0.5,
+        0.45
+      ]
+    },
+    {
+      "id": "hooke-flea",
+      "title": "A Flea",
+      "artist": "Robert Hooke",
+      "shortArtist": "Hooke",
+      "date": "1665",
+      "medium": "Engraving, from Micrographia",
+      "credit": "Public domain, via Wikimedia Commons",
+      "source": "https://commons.wikimedia.org/wiki/File:HookeFlea01.jpg",
+      "image": "https://upload.wikimedia.org/wikipedia/commons/f/f0/HookeFlea01.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ]
+    },
+    {
+      "id": "haeckel-phaeodaria",
+      "title": "Phaeodaria",
+      "artist": "Ernst Haeckel",
+      "shortArtist": "Haeckel",
+      "date": "1904",
+      "medium": "Lithograph, from Kunstformen der Natur",
+      "credit": "Public domain, via Wikimedia Commons",
+      "source": "https://commons.wikimedia.org/wiki/File:Haeckel_Phaeodaria_1.jpg",
+      "image": "https://upload.wikimedia.org/wikipedia/commons/0/0e/Haeckel_Phaeodaria_1.jpg",
+      "crop": [
+        0.03,
+        0.02,
+        0.97,
+        0.98
+      ],
+      "focus": [
+        0.5,
+        0.45
+      ]
+    }
+  ]
+}

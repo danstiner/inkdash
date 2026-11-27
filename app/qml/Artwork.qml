@@ -28,7 +28,7 @@ Item {
             sourceSize.width: Math.round(width * Theme.pixelScale)
             sourceSize.height: Math.round(height * Theme.pixelScale)
             smooth: true
-            source: fig.art ? fig.base + fig.art.id + "-panel.png" : ""
+            source: fig.art ? fig.base + fig.art.id + "-panel.png" + (fig.art.rev ? "?v=" + fig.art.rev : "") : ""
         }
 
         Txt {

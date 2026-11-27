@@ -11,6 +11,7 @@ import aiohttp
 from aiohttp import web
 
 from .actions import Actions
+from .art import ArtStore, http_fetcher, load_catalog
 from .bridge import Bridge
 from .build import Memo, build_contract, load_fixture
 from .hints import entity_hints
@@ -120,16 +121,20 @@ class _FixtureBridge:
 
 
 async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_bridge: bool = False,
-                 actions: Actions | None = None) -> None:
+                 actions: Actions | None = None, data_dir: Path | None = None) -> None:
     stop = asyncio.Event()
     run = None
     stopper = asyncio.create_task(stop.wait())
     runner = None
+    # The artwork: downloaded once from the museums, rendered and cached under data_dir/art.
+    art_session = aiohttp.ClientSession()
+    art = ArtStore(load_catalog(), (data_dir or DEV_DATA) / "art", http_fetcher(art_session))
+    warm = asyncio.create_task(art.warm())
     try:
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(sig, stop.set)
-        runner = web.AppRunner(make_app(bridge, opts, actions=actions), access_log=None)
+        runner = web.AppRunner(make_app(bridge, opts, actions=actions, art=art), access_log=None)
         run = asyncio.create_task(bridge.run()) if run_bridge else None
         await runner.setup()
         await web.TCPSite(runner, "0.0.0.0", port).start()
@@ -138,6 +143,9 @@ async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_br
         if run in done:
             run.result()  # the bridge stopped on its own: raises why
     finally:
+        warm.cancel()
+        await asyncio.gather(warm, return_exceptions=True)
+        await art_session.close()
         stopper.cancel()
         if run:
             run.cancel()
@@ -151,7 +159,7 @@ async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_br
 async def _serve_live(opts, ha_url: str, token: str, port: int, data_dir: Path | None = None) -> None:
     bridge, todoist, ha = await _live_bridge(opts, ha_url, token, data_dir)
     await _serve(opts, port, bridge, todoist, run_bridge=True,
-                 actions=Actions(opts, ha, bridge, todoist))
+                 actions=Actions(opts, ha, bridge, todoist), data_dir=data_dir)
 
 
 def configure_logging() -> None:

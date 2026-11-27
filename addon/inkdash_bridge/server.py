@@ -1,4 +1,5 @@
-"""Serves the contract as /dashboard.json behind a bearer token."""
+"""Serves the contract as /dashboard.json (and /live), and the artwork under /art/,
+all behind a bearer token."""
 
 import asyncio
 import contextlib
@@ -11,6 +12,7 @@ from collections.abc import Callable
 
 from aiohttp import web
 
+from .art import ArtStore, FetchError, public_catalog
 from .options import Options
 
 MAX_FAILURES = 5
@@ -47,8 +49,8 @@ class _Outbox:
         return self._items.pop(0)
 
 
-def make_app(bridge, opts: Options, *, actions=None, heartbeat_s: float = 60,
-             clock: Callable[[], float] = time.monotonic) -> web.Application:
+def make_app(bridge, opts: Options, *, actions=None, art: ArtStore | None = None,
+             heartbeat_s: float = 60, clock: Callable[[], float] = time.monotonic) -> web.Application:
     expected = opts.dashboard_token.encode()
     failures: dict[str | None, deque[float]] = {}
     locked_until: dict[str | None, float] = {}
@@ -148,6 +150,23 @@ def make_app(bridge, opts: Options, *, actions=None, heartbeat_s: float = 60,
             await asyncio.gather(*everything, return_exceptions=True)
         return ws
 
+    async def art_catalog(request: web.Request) -> web.Response:
+        return _json(200, public_catalog(art.items))
+
+    async def art_image(request: web.Request) -> web.StreamResponse:
+        try:
+            path = await art.get(request.match_info["id"], request.match_info["kind"])
+        except FetchError as e:
+            log.warning("art: %s", e)
+            resp = _json(503, {"error": "artwork not available yet"})
+            resp.headers["Retry-After"] = "60"
+            return resp
+        if path is None:
+            return _json(404, {"error": "no such artwork"})
+        # A rendition never changes under its URL: the app asks for ?v=<rev>.
+        return web.FileResponse(path, headers={"Content-Type": "image/png",
+                                               "Cache-Control": "public, max-age=31536000, immutable"})
+
     async def close_sockets(_app: web.Application) -> None:
         for ws in list(sockets):
             with contextlib.suppress(Exception):
@@ -156,5 +175,8 @@ def make_app(bridge, opts: Options, *, actions=None, heartbeat_s: float = 60,
     app = web.Application(middlewares=[auth])
     app.router.add_get("/dashboard.json", dashboard)
     app.router.add_get("/live", live)
+    if art is not None:
+        app.router.add_get("/art/catalog.json", art_catalog)
+        app.router.add_get(r"/art/{id:[a-z0-9-]+}-{kind:panel|full}.png", art_image)
     app.on_shutdown.append(close_sockets)
     return app

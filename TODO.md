@@ -100,3 +100,5 @@ The reviews deferred these as fine to leave for now.
 - [ ] **`repository.yaml`**, so add-on updates come through the add-on store. This needs the repo hosted.
 - [ ] **Configurable cards:** a `cards:` option, new card types, maybe an Ingress setup page.
 - [ ] **The panel.** Pick the 7.3" panel and its controller and host board.
+- [ ] **Dither the artwork in the app,** after scaling to the screen's pixels, to the panel's grey levels (16 on the reMarkable). Today the art is 8-bit grey and the display stack rounds it, so smooth tones (watercolours, Rembrandt's skies) band.
+- [ ] **Art from a web service.** One central service hands out fresh works daily, instead of each add-on's fixed catalog. It would also show how many displays are out there.

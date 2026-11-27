@@ -32,7 +32,7 @@ Useful options (`--help` lists them all):
 | `--size WxH` | window size; the 800 × 480 canvas scales to fit, and a portrait size turns it on its side, as on the tablet |
 | `--simulate-inches 7.3 [--dpi 226]` | draw the canvas at the physical size of a 7.3" screen |
 | `--data PATH\|URL --refresh SECONDS` | load and poll dashboard JSON from a file or http(s) URL |
-| `--art PATH/catalog.json`, `--artwork ID` | use your own artwork; pin one instead of the artwork of the day |
+| `--art PATH/catalog.json`, `--artwork ID` | use your own artwork (default: the add-on's, with an http(s) or ws(s) `--data`, else the built-in three); pin one instead of the artwork of the day |
 | `--freeze-clock` | show the data's snapshot time (for screenshots) |
 | `--full-refresh-after N` | full black/white refresh after N partial updates (default 30, 0 disables); also at 03:00, never within 30 s of a touch |
 | `--show gallery\|menu\|touch --screenshot out.png` | render a state to PNG and exit |
@@ -114,7 +114,7 @@ local `HH:MM`. Any number may be `null`, which shows as "—".
 | `snapshot` | `{date, time}` | the moment the data describes (used by `--freeze-clock`) |
 | `summary` | string, ≤ ~100 characters | the serif line under the masthead (LLM-written: only what's unusual today) |
 | `weather` | `null`, or `condition`, `temperature`, `high`, `low`, `daily[3] {day, condition, high, low}` | the masthead's weather block (omitted when `null`); conditions use Home Assistant names (`rainy`, `partlycloudy`, …) |
-| `calendar.today` | `[{start, end, title}]`, or `{title, allDay: true}` for an all-day event | timed rows (all-day events are untimed rows); the next one to start is bold; finished events drop off first when space runs out |
+| `calendar.today` | `[{start, end, title}]`, or `{title, allDay: true}` for an all-day event | timed rows (all-day events are untimed rows); finished events drop off first when space runs out |
 | `tasks` | `[{id, title, done, due, overdue}]` | open to-dos with checkboxes; done ones are hidden. `due` is an ISO date or `null`; an overdue task shows its due date |
 | `cards` | up to four typed cards | the bottom row, left to right; an unknown type leaves its column empty |
 | `cards[]` `climate` | `entity`, `mode` (heat/cool/heat_cool/off), `action`, `current`, `humidity`, `heatTo`, `coolTo` | Heat card |
@@ -191,13 +191,17 @@ checked in, so you only need them to make changes.
 python3 tools/make_icons.py               # icon set
 ```
 
-- **Artwork:** `assets/art/catalog.json` lists the works. `prepare_art.py`
-  downloads each one, converts it to greyscale and stretches the tones so aged
-  paper reads as white. It then writes a square `-panel.png`, cut around the
-  entry's `focus` point, and a `-full.png` for the gallery. A `nativeTitle`
-  (such as 神奈川沖浪裏) is set vertically over the panel. Add `--levels 16
-  --dither` to pre-dither to the panel's 16 greys. To use your own artwork, put
-  a catalog and its PNGs in one folder and pass `--art /that/folder/catalog.json`.
+- **Artwork:** the add-on serves it (`addon/inkdash_bridge/art/catalog.json`,
+  CC0 and public-domain works; see [`addon/DOCS.md`](addon/DOCS.md)). Each work is
+  converted to greyscale with its tones stretched so aged paper reads as white,
+  then cut into a `-panel.png` for the art box (0.88 wide to 1 tall, around the
+  entry's `focus`, by default the centre of the ink) and a `-full.png` for the
+  gallery. A `nativeTitle` (such as 神奈川沖浪裏) is set vertically over the
+  panel. The app shows a random work at boot, then the next one each day. The
+  app also carries the works marked `builtin`, for when the add-on can't be
+  reached; `prepare_art.py` renders those into `assets/art/`. To use your own
+  artwork, put a catalog and its PNGs in one folder and pass
+  `--art /that/folder/catalog.json`.
 - **Fonts:** Shippori Mincho B1 (500, 700, 800) and Zen Kaku Gothic Antique
   (400, 500, 700). These are Japanese families of 2–15 MB per file.
   `prepare_fonts.py` keeps only Latin text plus the CJK characters used in the
@@ -256,6 +260,8 @@ Not yet verified on hardware:
   [Zen Kaku Gothic Antique](https://github.com/googlefonts/zen-kakugothic),
   SIL Open Font License (subsetted)
 - Icons drawn for the design, partly adapted from [Lucide](https://lucide.dev), ISC
-- Artwork from [The Met Open Access](https://www.metmuseum.org/about-the-met/policies-and-documents/open-access), CC0:
-  Hokusai, *Under the Wave off Kanagawa*; Rembrandt, *The Three Trees*;
-  Dürer, *The Rhinoceros*
+- Artwork: CC0 and public-domain works from [The Met Open Access](https://www.metmuseum.org/about-the-met/policies-and-documents/open-access),
+  [The Cleveland Museum of Art Open Access](https://www.clevelandart.org/open-access)
+  and Wikimedia Commons; each work's credit and source are in the catalog. Built
+  in: Hokusai, *Under the Wave off Kanagawa*; Rembrandt, *The Three Trees*;
+  Dürer, *The Rhinoceros* (all The Met, CC0)

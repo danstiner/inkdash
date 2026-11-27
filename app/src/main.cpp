@@ -1,3 +1,4 @@
+#include "artnetwork.h"
 #include "datasource.h"
 #include "inputactivity.h"
 
@@ -8,6 +9,7 @@
 #include <QQmlApplicationEngine>
 #include <QtQml/QQmlExtensionPlugin>
 #include <QQuickWindow>
+#include <QStandardPaths>
 #include <QTimer>
 
 Q_IMPORT_QML_PLUGIN(inkdashPlugin)
@@ -25,7 +27,8 @@ int main(int argc, char *argv[])
         QStringLiteral("Dashboard JSON: file path, http(s) URL or ws(s) URL. Default: built-in fake data."),
         QStringLiteral("source"), QStringLiteral(":/data/fake-data.json"));
     const QCommandLineOption artOpt(QStringLiteral("art"),
-        QStringLiteral("Artwork catalog JSON; images are read from the same folder. Default: built-in."),
+        QStringLiteral("Artwork catalog JSON; images are read from the same folder. Default: the add-on's "
+                       "/art/catalog.json when --data is an http(s) or ws(s) URL, else built-in."),
         QStringLiteral("catalog"), QStringLiteral(":/art/catalog.json"));
     const QCommandLineOption refreshOpt(QStringLiteral("refresh"),
         QStringLiteral("Reload the data every N seconds (0 = only on demand). File and http(s) sources only; ws(s) sources are pushed."),
@@ -77,17 +80,42 @@ int main(int argc, char *argv[])
     InputActivity inputActivity;
     app.installEventFilter(&inputActivity);
 
+    const QString token = cli.isSet(tokenOpt) ? cli.value(tokenOpt) : qEnvironmentVariable("INKDASH_TOKEN");
     DataSource source;
-    source.setToken(cli.isSet(tokenOpt) ? cli.value(tokenOpt) : qEnvironmentVariable("INKDASH_TOKEN"));
+    source.setToken(token);
     source.setSource(cli.value(dataOpt));
     source.setRefreshSeconds(cli.value(refreshOpt).toInt());
+
+    // The artwork comes from the add-on when the data does; the built-in set
+    // stands in until (or unless) the add-on's catalog loads.
+    const QUrl dataUrl(cli.value(dataOpt));
+    const QString scheme = dataUrl.scheme();
+    const bool fromAddon = scheme == QLatin1String("http") || scheme == QLatin1String("https")
+                           || scheme == QLatin1String("ws") || scheme == QLatin1String("wss");
+    QUrl addonOrigin;
+    if (fromAddon) {
+        addonOrigin.setScheme(scheme == QLatin1String("https") || scheme == QLatin1String("wss")
+                                  ? QStringLiteral("https") : QStringLiteral("http"));
+        addonOrigin.setHost(dataUrl.host());
+        addonOrigin.setPort(dataUrl.port());
+    }
     DataSource art;
-    art.setSource(cli.value(artOpt));
+    art.setToken(token);
+    if (cli.isSet(artOpt) || !fromAddon)
+        art.setSource(cli.value(artOpt));
+    else
+        art.setSource(addonOrigin.resolved(QUrl(QStringLiteral("/art/catalog.json"))).toString());
+    DataSource builtinArt;
+    builtinArt.setSource(QStringLiteral(":/art/catalog.json"));
+    ArtNetworkFactory artNetwork(addonOrigin, token,
+                                 QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+                                     + QStringLiteral("/art"));
 
     QVariantMap props{
         {QStringLiteral("dataSource"), QVariant::fromValue(&source)},
         {QStringLiteral("inputActivity"), QVariant::fromValue(&inputActivity)},
         {QStringLiteral("artSource"), QVariant::fromValue(&art)},
+        {QStringLiteral("builtinArt"), QVariant::fromValue(&builtinArt)},
         {QStringLiteral("canvasRotation"), cli.value(rotateOpt).toInt()},
         {QStringLiteral("kiosk"), QGuiApplication::platformName() == QLatin1String("epaper")},
         {QStringLiteral("freezeClock"), cli.isSet(freezeOpt)},
@@ -107,6 +135,7 @@ int main(int argc, char *argv[])
     }
 
     QQmlApplicationEngine engine;
+    engine.setNetworkAccessManagerFactory(&artNetwork);
     engine.setInitialProperties(props);
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      [] { QCoreApplication::exit(-1); }, Qt::QueuedConnection);

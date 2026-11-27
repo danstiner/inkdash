@@ -56,5 +56,5 @@ Fonts: Google Fonts (`Shippori+Mincho+B1:wght@500;700;800`, `Zen+Kaku+Gothic+Ant
 
 ## Behaviour notes
 - Summary is LLM-written, ≤ 2 lines (~100 chars); mention only what's unusual. The line is 501 px wide; the add-on checks the fit at 488 px, so it errs short.
-- Artwork rotates daily; the art column can later host timers / media controls.
+- Artwork: a random work at boot, then the next one each day; the panel is cut 0.88 wide to 1 tall, the art box's shape. The art column can later host timers / media controls.
 - The summary is capped at two lines and sits on the top block's bottom edge; the events and TODO lists stop 18 px above it. With no summary, the lists run down to the top block's bottom edge.

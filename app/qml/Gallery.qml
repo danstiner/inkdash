@@ -28,7 +28,7 @@ Rectangle {
         sourceSize.width: Math.round(width * Theme.pixelScale)
         sourceSize.height: Math.round(height * Theme.pixelScale)
         smooth: true
-        source: gallery.art ? gallery.base + gallery.art.id + "-full.png" : ""
+        source: gallery.art ? gallery.base + gallery.art.id + "-full.png" + (gallery.art.rev ? "?v=" + gallery.art.rev : "") : ""
     }
 
     readonly property real artLeft: img.x + (img.width - img.paintedWidth) / 2

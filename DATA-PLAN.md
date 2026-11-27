@@ -269,7 +269,8 @@ None. Lock rows aren't built until there's a lock.
 - A plant counts as thirsty below `below` and stops counting 5 points above
   it, so a reading near the line doesn't flicker.
 
-The artwork stays local (`assets/art`).
+The artwork comes from the add-on too: `GET /art/catalog.json` and `GET /art/<id>-panel.png` / `-full.png`,
+behind the same token. See the Artwork section of [`addon/DOCS.md`](addon/DOCS.md).
 
 ## The contract, shaped for configurable cards
 

@@ -4,7 +4,8 @@ import "Fmt.js" as Fmt
 Window {
     id: win
     required property DataSource dataSource
-    required property DataSource artSource
+    required property DataSource artSource     // the add-on's catalog, or --art
+    required property DataSource builtinArt    // stands in until artSource loads
     required property InputActivity inputActivity
     property bool kiosk: false          // true on the tablet (epaper platform)
     property bool freezeClock: false
@@ -64,19 +65,33 @@ Window {
     function snapshotTime() { return new Date(d.snapshot.date + "T" + d.snapshot.time); }
 
     // ---- artwork: one per day, browsable in the gallery
-    readonly property var artItems: artSource.ready ? artSource.data.items : []
+    readonly property DataSource art: artSource.ready ? artSource : builtinArt
+    readonly property var artItems: art.ready ? art.data.items : []
     property int artIndex: 0
+    // A different starting point on each boot, then one step a day. Screenshots
+    // (--freeze-clock) always start at the same place.
+    readonly property int artSeed: freezeClock ? 0 : Math.floor(Math.random() * 1000000)
 
     function resetState() {
         if (dataSource.ready && freezeClock && d.snapshot)
             now = snapshotTime();
         if (artItems.length) {
             const pinned = artItems.findIndex(a => a.id === initialArtwork);
-            artIndex = pinned >= 0 ? pinned : Fmt.dayOfYear(now) % artItems.length;
+            artIndex = pinned >= 0 ? pinned : (Fmt.dayOfYear(now) + artSeed) % artItems.length;
         }
     }
     Connections { target: win.dataSource; function onDataChanged() { win.resetState(); } }
     Connections { target: win.artSource; function onDataChanged() { win.resetState(); } }
+    Connections { target: win.builtinArt; function onDataChanged() { win.resetState(); } }
+    // The add-on was unreachable when the catalog was first asked for: ask again
+    // when the data reconnects.
+    Connections {
+        target: win.dataSource
+        function onOnlineChanged() {
+            if (win.dataSource.online && !win.artSource.ready)
+                win.artSource.reload();
+        }
+    }
     Component.onCompleted: {
         resetState();
         overlay.state = initialOverlay;
@@ -135,7 +150,7 @@ Window {
                     lastMessageAt: win.dataSource.lastMessageAt
                     now: win.now
                     art: win.artItems[win.artIndex]
-                    artBase: win.artSource.baseUrl
+                    artBase: win.art.baseUrl
                     onMenuRequested: overlay.state = "menu"
                     onArtTapped: overlay.state = "gallery"
                 }
@@ -159,7 +174,7 @@ Window {
                     active: overlay.state === "gallery" && win.artItems.length > 0
                     sourceComponent: Gallery {
                         items: win.artItems
-                        base: win.artSource.baseUrl
+                        base: win.art.baseUrl
                         index: win.artIndex
                         now: win.now
                         onClosed: overlay.state = ""
