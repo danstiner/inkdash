@@ -199,3 +199,11 @@ async def test_payload_failure_skips_models_and_uses_rules(tmp_path, monkeypatch
     ha = StubHA()
     text, source = await runner(tmp_path, ha).write(FACTS)
     assert source == "rules" and text.startswith("Thanksgiving") and ha.calls == []
+
+
+async def test_configured_instructions_replace_the_built_in_prompt(tmp_path):
+    ha = StubHA(reply("Fine."))
+    r = runner(tmp_path, ha, instructions="Be brief.")
+    assert await r.write(FACTS) == ("Fine.", "ai_task.a")
+    assert ha.calls[0][2]["instructions"].startswith("Be brief.\n\nFacts:\n")
+    assert INSTRUCTIONS not in ha.calls[0][2]["instructions"]

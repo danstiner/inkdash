@@ -158,3 +158,10 @@ def test_configured_entities_include_vacuum_and_litter_box():
     o = parse_options({**base(), "vacuum": {"entity": "vacuum.ron"},
                        "litter_box": {"status": "sensor.lr_status", "pet_weight": "sensor.lr_weight"}})
     assert {"vacuum.ron", "sensor.lr_status", "sensor.lr_weight"} <= set(configured_entities(o))
+
+
+def test_summary_instructions_override_the_built_in_prompt():
+    o = parse_options({**base(), "summary": {"models": ["ai_task.a"], "instructions": "Be brief."}})
+    assert o.summary.instructions == "Be brief."
+    assert parse_options({**base(), "summary": {"models": ["ai_task.a"], "instructions": ""}}).summary.instructions is None
+    assert parse_options({**base(), "summary": {"models": ["ai_task.a"]}}).summary.instructions is None

@@ -67,6 +67,7 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 | `summary.timeout_s` | Seconds to wait for each model. Default 90. |
 | `summary.fallback` | `rules` (built-in summary) or `none`. |
 | `summary.at` | Times of day (`HH:MM`) to generate the summary. Default `05:30`. |
+| `summary.instructions` | The prompt the model gets before today's facts, replacing the built-in one (in `summary.py`). Leave it empty to use the built-in prompt, which follows the add-on's updates. The fit checks (three lines, 150 characters) apply either way. |
 
 The display's lights card shows at most three lights; list the ones you want first. Each name shows under its bulb, and long ones are shortened (about 7 letters fit).
 

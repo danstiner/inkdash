@@ -74,6 +74,7 @@ class SummaryOpt:
     timeout_s: int = 90
     fallback: str = "rules"
     at: tuple[str, ...] = ("05:30",)
+    instructions: str | None = None    # replaces summary.INSTRUCTIONS when set
 
 
 @dataclass(frozen=True)
@@ -251,6 +252,7 @@ def parse_options(raw: dict) -> Options:
             timeout_s=r.integer("timeout_s", d.timeout_s),
             fallback=r.string("fallback", default=d.fallback) or d.fallback,
             at=r.strings("at", d.at),
+            instructions=r.string("instructions"),
         )
         if summary.fallback not in ("rules", "none"):
             problems.append("summary.fallback: must be rules or none")

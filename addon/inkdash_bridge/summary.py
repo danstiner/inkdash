@@ -234,7 +234,7 @@ class SummaryRunner:
         return "", "none"
 
     async def _chain(self, public: dict, attempts: list[dict]) -> tuple[str, str] | tuple[None, str]:
-        base = INSTRUCTIONS + "\n\nFacts:\n" + json.dumps(public, ensure_ascii=False)
+        base = (self._opts.instructions or INSTRUCTIONS) + "\n\nFacts:\n" + json.dumps(public, ensure_ascii=False)
         for model in self._opts.models:
             instructions = base
             for _ in range(2):
