@@ -13,7 +13,7 @@ from inkdash_bridge.textfit import TextFit
 TZ = ZoneInfo("America/Los_Angeles")
 FACTS = {"date": "Thursday 26 November", "allDay": ["Thanksgiving"], "events": [],
          "forecast": [{"hour": "12:00", "condition": "sunny", "temp": 50}], "openTodos": 1,
-         "house": [], "_timed": [], "_house_kinds": [], "_next": {"hour": "4", "title": "Dinner"}}
+         "house": {"warnings": [], "inProgress": []}, "_timed": [], "_house_kinds": [], "_next": {"hour": "4", "title": "Dinner"}}
 
 
 class StubHA:

@@ -446,7 +446,9 @@ dinner at four.") is written by a model, through Home Assistant's AI Task.
   - the rest of the day's hourly forecast,
   - today's events,
   - how many to-dos are open,
-  - anything unusual in the house.
+  - anything unusual in the house, split like the Home card: `warnings` (the
+    bold rows, to mention first) and `inProgress` (the grey rows, worth a word
+    only when they matter today).
 - **Checks before it's used:**
   - at most 100 characters;
   - it wraps to at most two lines at 488 px, measured with fontTools (pure

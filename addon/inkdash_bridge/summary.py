@@ -17,6 +17,8 @@ from inkdash_bridge.textfit import TextFit
 INSTRUCTIONS = (
     "Write the one- or two-sentence summary shown under the clock on a home dashboard. "
     "Mention only what is unusual or worth planning around today, from the facts below. "
+    "In house, warnings need someone's attention: mention them before anything else; "
+    "inProgress items are routine, worth a word only when they matter today. "
     "Calm, plain tone. At most 100 characters. "
     "Use 12-hour times in words where natural (\"at four\"). "
     "No emoji, no greeting, no quotation marks, no list. Reply with the summary only."
@@ -48,18 +50,21 @@ def facts(contract: dict, hourly: list[dict], tz: ZoneInfo, now: datetime) -> di
         if upcoming is None and e["start"] > now_hm:
             upcoming = {"hour": _hour12(start.hour, start.minute), "title": e["title"]}
     status = next((c for c in contract["cards"] if c["type"] == "status"), None)
+    rows = status["rows"] if status else []
     return {
         "date": f"{_WEEKDAYS[local.weekday()]} {local.day} {_MONTHS[local.month - 1]}",
         "allDay": [e["title"] for e in entries if e.get("allDay")],
         "events": events,
         "forecast": rest_of_day(hourly, tz, now),
         "openTodos": sum(1 for t in contract["tasks"] if not t["done"]),
-        "house": [r["text"] for r in (status["rows"] if status else [])],
+        # The Home card's tiers: bold rows need attention, the rest are in progress.
+        "house": {"warnings": [r["text"] for r in rows if r.get("strong")],
+                  "inProgress": [r["text"] for r in rows if not r.get("strong")]},
         "_next": upcoming,
         # What the digest hashes: today's timed events whole (not only those still to come)
         # and the kinds of the house exceptions, not their text.
         "_timed": [[e["title"], e["start"]] for e in entries if not e.get("allDay")],
-        "_house_kinds": [r.get("icon") for r in (status["rows"] if status else [])],
+        "_house_kinds": [r.get("icon") for r in rows],
     }
 
 

@@ -24,7 +24,7 @@ def test_facts_shape():
         "events": [{"time": "4:00 pm", "title": "Thanksgiving dinner"}],
         "forecast": rest_of_day(inputs.hourly, inputs.tz, now),
         "openTodos": 2,
-        "house": ["Print done 3:50", "Using 1.8 kW"],
+        "house": {"warnings": [], "inProgress": ["Print done 3:50", "Using 1.8 kW"]},
     }
     assert f["_next"] == {"hour": "4", "title": "Thanksgiving dinner"}
 
@@ -126,11 +126,16 @@ def test_instructions_one_line():
     assert "\n" not in INSTRUCTIONS and INSTRUCTIONS.endswith("Reply with the summary only.")
 
 
-def test_house_facts_include_non_strong_rows():
+def test_instructions_explain_house_priorities():
+    assert "warnings" in INSTRUCTIONS and "inProgress" in INSTRUCTIONS
+
+
+def test_house_facts_by_priority():
     inputs, opts, now = load_fixture(FIXTURE)
     contract = build_contract(inputs, opts, now, Memo())
     status = next(c for c in contract["cards"] if c["type"] == "status")
-    status["rows"] = [{"icon": "printer", "text": "Print done 3:50", "strong": False}]
+    status["rows"] = [{"icon": "alert", "text": "Lock battery low", "strong": True},
+                      {"icon": "printer", "text": "Print done 3:50", "strong": False}]
     f = facts(contract, inputs.hourly, inputs.tz, now)
-    assert f["house"] == ["Print done 3:50"]
-    assert f["_house_kinds"] == ["printer"]
+    assert f["house"] == {"warnings": ["Lock battery low"], "inProgress": ["Print done 3:50"]}
+    assert f["_house_kinds"] == ["alert", "printer"]
