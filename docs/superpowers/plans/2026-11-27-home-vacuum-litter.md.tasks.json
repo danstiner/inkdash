@@ -26,7 +26,7 @@
     {
       "id": 3,
       "subject": "Task 4: Docs and the dev options",
-      "status": "pending",
+      "status": "completed",
       "description": "**Goal:** DESIGN.md and DATA-PLAN.md describe Ron, the litter box and the order; the user's local dev options enable both.\n\n**Files:**\n- Modify: `DESIGN.md` (Home component), `DATA-PLAN.md` (the Home card's sources), `addon/dev/options.json` (git-ignored; by script)\n\n**Acceptance Criteria:**\n- [ ] DESIGN.md's Home section lists Ron's and the litter box's rows in their tiers and states grey rows are newest first\n- [ ] DATA-PLAN.md has short sections for the vacuum and the litter box (entities, rules, wording) like the printer's\n- [ ] `addon/dev/options.json` gains `\"vacuum\": {\"entity\": \"vacuum.ron\"}` and `\"litter_box\": {\"status\": \"sensor.litter_robot_4_status_code\", \"waste_drawer\": \"sensor.litter_robot_4_waste_drawer\", \"litter_level\": \"sensor.litter_robot_4_litter_level\", \"pet_weight\": \"sensor.litter_robot_4_pet_weight\"}`, edited by a script that never prints the file; `parse_options` accepts it\n- [ ] TODO.md's \"Home card: Ron and the Litter-Robot\" item is removed\n\n**Verify:** `addon/.venv/bin/python -c \"import json; from inkdash_bridge.options import parse_options; o = parse_options(json.load(open('addon/dev/options.json'))); print(o.vacuum, o.litter_box.status)\"` (run from the repo root with `PYTHONPATH=addon`) → prints the two without error, and no token appears in the output; `addon/.venv/bin/pytest -q addon/tests -W error` → all pass\n\n```json:metadata\n{\"files\": [\"DESIGN.md\", \"DATA-PLAN.md\", \"TODO.md\", \"addon/dev/options.json\"], \"verifyCommand\": \"addon/.venv/bin/pytest -q addon/tests -W error\", \"acceptanceCriteria\": [\"DESIGN.md Home section lists Ron and litter rows and the newest-first order\", \"DATA-PLAN.md sections for vacuum and litter box\", \"dev options.json gains both sections via a non-printing script and parses\", \"TODO item removed\"], \"modelTier\": \"standard\"}\n```",
       "blockedBy": [
         0,
@@ -34,5 +34,5 @@
       ]
     }
   ],
-  "lastUpdated": "2026-11-27T21:57:14+00:00"
+  "lastUpdated": "2026-11-27T21:58:42+00:00"
 }
