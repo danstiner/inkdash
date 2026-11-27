@@ -152,6 +152,55 @@ Item {
             compare(card.target, 69);
         }
 
+        function test_heatcool_side_change_rederives_target() {
+            const fake = createTemporaryObject(fakeC, root);
+            const card = createTemporaryObject(heatC, root, { actions: fake });
+            card.climate = { entity: "climate.hallway", mode: "heat_cool", action: "idle", current: 70, heatTo: 68, coolTo: 76 };
+            compare(card.target, 68);
+            card.climate = { entity: "climate.hallway", mode: "heat_cool", action: "cooling", current: 77, heatTo: 68, coolTo: 75 };
+            compare(card.target, 75);
+            verify(texts(card).indexOf("Cool") >= 0);
+            card.climate = { entity: "climate.hallway", mode: "heat_cool", action: "idle", current: 74, heatTo: 68, coolTo: 75 };
+            compare(card.target, 68);
+            verify(texts(card).indexOf("Heat") >= 0);
+            card.step(1);
+            tryVerify(() => fake.sent.length === 1, 1000);
+            compare(fake.sent[0].a.target, "heat");
+            compare(fake.sent[0].a.value, 69);
+        }
+
+        function test_heatcool_side_locked_while_editing() {
+            const fake = createTemporaryObject(fakeC, root);
+            const card = createTemporaryObject(heatC, root, { actions: fake, debounceMs: 200, confirmTimeoutMs: 5000 });
+            card.climate = { entity: "climate.hallway", mode: "heat_cool", action: "idle", current: 70, heatTo: 68, coolTo: 76 };
+            card.step(1);
+            compare(card.target, 69);
+            card.climate = { entity: "climate.hallway", mode: "heat_cool", action: "cooling", current: 77, heatTo: 68, coolTo: 76 };
+            compare(card.target, 69);
+            verify(texts(card).indexOf("Heat") >= 0);
+            verify(texts(card).indexOf("Cool") < 0);
+            card.step(1);
+            compare(card.target, 70);
+            tryVerify(() => fake.sent.length === 1, 1000);
+            compare(fake.sent[0].a.target, "heat");
+            compare(fake.sent[0].a.value, 70);
+            // confirmed: the lock is released and the card follows the system's side
+            card.climate = { entity: "climate.hallway", mode: "heat_cool", action: "cooling", current: 77, heatTo: 70, coolTo: 76 };
+            compare(card.target, 76);
+            verify(texts(card).indexOf("Cool") >= 0);
+        }
+
+        function test_heatcool_caps_keep_two_degrees_and_limits() {
+            const card = createTemporaryObject(heatC, root, {});
+            card.climate = { entity: "climate.hallway", mode: "heat_cool", action: "idle", current: 70, heatTo: 79, coolTo: 90 };
+            card.step(5);
+            compare(card.target, 80);
+            card.climate = { entity: "climate.hallway", mode: "heat_cool", action: "cooling", current: 70, heatTo: 50, coolTo: 62 };
+            compare(card.target, 62);
+            card.step(-5);
+            compare(card.target, 60);
+        }
+
         function test_setpoint_clamped_step_does_not_send() {
             const fake = createTemporaryObject(fakeC, root);
             const card = createTemporaryObject(heatC, root, { actions: fake, debounceMs: 50 });

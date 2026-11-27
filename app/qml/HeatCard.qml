@@ -19,36 +19,54 @@ Item {
 
     function num(v) { return typeof v === "number" && !isNaN(v) ? v : null; }
     function isCooling(c) { return c.mode === "cool" || (c.mode === "heat_cool" && c.action === "cooling"); }
-    function reportedFor(c) { return num(isCooling(c) ? c.coolTo : c.heatTo); }
+    function sideOf(c) { return isCooling(c) ? "cool" : "heat"; }
+    function reportedOn(c, side) { return num(side === "cool" ? c.coolTo : c.heatTo); }
 
-    readonly property bool cooling: isCooling(climate)
-    readonly property var reported: reportedFor(climate)
+    // The side being edited: locked from the first tap until the change is
+    // confirmed, fails or times out, so a flip of the system's action in
+    // between can't move the taps to the other set point.
+    property string editingSide: ""
+    readonly property string side: editingSide !== "" ? editingSide : sideOf(climate)
+    readonly property bool cooling: side === "cool"
+    readonly property var reported: reportedOn(climate, side)
     property var target: reported
-    // A push that reports different set points replaces local changes; one
-    // that reports the same ones leaves them alone. (Read climate directly:
-    // the bindings above may not have caught up yet when this handler runs.)
-    property string seen: reportedKey(climate)
-    function reportedKey(c) { return JSON.stringify({ mode: c.mode, heatTo: c.heatTo, coolTo: c.coolTo }); }
+    // A push that reports different set points (or flips the side with no edit
+    // pending) replaces local changes; one that reports the same ones leaves
+    // them alone. (Read climate directly: the bindings above may not have
+    // caught up yet when this handler runs.)
+    property string seenPoints: pointsKey(climate)
+    property string seenSide: sideOf(climate)
+    function pointsKey(c) { return JSON.stringify({ mode: c.mode, heatTo: c.heatTo, coolTo: c.coolTo }); }
+    function unlock() {
+        editingSide = "";
+        target = reportedOn(climate, sideOf(climate));
+    }
     onClimateChanged: {
-        const key = reportedKey(climate);
-        const changed = key !== seen;
-        seen = key;
+        const points = pointsKey(climate);
+        const pointsChanged = points !== seenPoints;
+        const sideChanged = sideOf(climate) !== seenSide;
+        seenPoints = points;
+        seenSide = sideOf(climate);
         if (debounce.running)
             return;                     // mid-adjustment: taps win over any push
-        const rep = reportedFor(climate);
         if (pending) {
+            const rep = reportedOn(climate, editingSide);
             if (rep === pending.value) {
-                pending = null;         // confirmed; keep target
+                pending = null;         // confirmed
                 confirmTimer.stop();
-            } else if (changed) {
+                const locked = editingSide;
+                editingSide = "";
+                if (sideOf(climate) !== locked)
+                    target = reportedOn(climate, sideOf(climate));
+            } else if (pointsChanged) {
                 pending = null;         // someone else changed it; theirs wins
                 confirmTimer.stop();
-                target = rep;
+                unlock();
             }
             return;
         }
-        if (changed)
-            target = rep;
+        if (pointsChanged || sideChanged)
+            target = reportedOn(climate, sideOf(climate));
     }
 
     readonly property string action: {
@@ -65,18 +83,21 @@ Item {
         if (target === null)
             return;
         let t = target + delta;
-        if (cooling) {
-            const floor = climate.mode === "heat_cool" && num(climate.heatTo) !== null ? climate.heatTo + 2 : 60;
+        const s = side;
+        if (s === "cool") {
+            const floor = climate.mode === "heat_cool" && num(climate.heatTo) !== null ? Math.max(60, climate.heatTo + 2) : 60;
             t = Math.max(floor, Math.min(90, t));
         } else {
-            const ceiling = climate.mode === "heat_cool" && num(climate.coolTo) !== null ? climate.coolTo - 2 : 80;
+            const ceiling = climate.mode === "heat_cool" && num(climate.coolTo) !== null ? Math.min(80, climate.coolTo - 2) : 80;
             t = Math.min(ceiling, Math.max(45, t));
         }
         if (t === target)
             return;
         target = t;
-        if (actions && actions.live)
+        if (actions && actions.live) {
+            editingSide = s;
             debounce.restart();
+        }
     }
 
     // The value sent and not yet seen in the data: {id, value}, or null.
@@ -84,7 +105,7 @@ Item {
     function revert() {
         pending = null;
         confirmTimer.stop();
-        target = reported;
+        unlock();
     }
     function fail() {
         revert();
@@ -98,7 +119,7 @@ Item {
                 return;
             const value = card.target;
             const id = card.actions.send({ action: "climate.set", entity: card.climate.entity,
-                                           target: card.cooling ? "cool" : "heat", value: value });
+                                           target: card.side, value: value });
             if (id < 0) {
                 card.fail();
                 return;
