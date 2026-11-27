@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import sys
 from datetime import datetime, timezone
@@ -6,8 +7,6 @@ from pathlib import Path
 
 import pytest
 from fakeha import TOKEN, FakeHA
-
-import logging
 
 from inkdash_bridge.ha import NOTIFICATIONS, HAClient, HAError, apply_compressed, apply_notifications, ws_url
 from inkdash_bridge.model import EntityState
@@ -358,6 +357,8 @@ async def test_old_home_assistant_without_notifications(ha, caplog):
             async with asyncio.timeout(5):
                 while not any(r.levelno == logging.WARNING for r in caplog.records):
                     await asyncio.sleep(0.01)
+            assert h.client.connected.is_set()
+            assert ha.subscribe_count == 1
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1
 
@@ -388,3 +389,14 @@ async def test_silent_notification_subscribe_keeps_entities_flowing(ha, caplog):
             assert h.client.connected.is_set()
     assert ha.subscribe_count == 1
     assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
+
+
+async def test_failed_resubscribe_clears_stale_notifications(ha):
+    await ha.add_notification("a", "A", "m", "2026-11-27T10:00:00+00:00")
+    async with Harness(ha, []) as h:
+        await _changes_until(h, lambda: set(h.client.notifications) == {"a"})
+        ha.notifications_supported = False
+        await ha.drop()
+        ha.notifications.pop("a")  # dismissed while the client is away: no event reaches it
+        await _changes_until(h, lambda: h.client.notifications == {})
+        assert h.changes[-1] == {NOTIFICATIONS}

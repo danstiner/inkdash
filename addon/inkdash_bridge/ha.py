@@ -201,6 +201,7 @@ class HAClient:
                         reply = await self._request({"type": "persistent_notification/subscribe"})
                 except TimeoutError:
                     self._notif_sub_id = None
+                    self._forget_notifications()
                     log.warning(
                         "Home Assistant did not answer the notification subscription; "
                         "carrying on without notifications"
@@ -208,6 +209,7 @@ class HAClient:
                 else:
                     if not reply.get("success"):
                         self._notif_sub_id = None
+                        self._forget_notifications()
                         log.warning(
                             "Home Assistant notifications unavailable: %s",
                             (reply.get("error") or {}).get("message", "subscribe failed"),
@@ -228,6 +230,12 @@ class HAClient:
                 if not fut.done():
                     fut.set_exception(HAError("connection lost"))
             self._pending.clear()
+
+    def _forget_notifications(self) -> None:
+        """No notification feed on this connection: drop what an earlier one left."""
+        if self.notifications:
+            self.notifications.clear()
+            self._on_change({NOTIFICATIONS})
 
     async def _read(self, ws: aiohttp.ClientWebSocketResponse) -> None:
         try:

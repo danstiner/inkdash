@@ -96,6 +96,19 @@ async def test_first_publish_is_complete(ha, todo):
         assert len(h.published) == 1
 
 
+def _home_rows(c):
+    return next(x for x in c["cards"] if x["type"] == "status")["rows"]
+
+
+async def test_bridge_shows_and_clears_notifications(ha, todo):
+    await ha.add_notification("n1", "Lock battery low", "", "2026-11-26T20:00:00+00:00")
+    async with Harness(ha, todo) as h:
+        await h.wait(lambda: _home_rows(h.published[-1])[:1] == [
+            {"icon": "alert", "text": "Lock battery low", "strong": True}])
+        await ha.dismiss_notification("n1")
+        await h.wait(lambda: all(r["icon"] != "alert" for r in _home_rows(h.published[-1])))
+
+
 async def test_subscribes_and_reads_config(ha, todo):
     async with Harness(ha, todo) as h:
         assert ha.subscribe_count == 1
