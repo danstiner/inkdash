@@ -13,8 +13,8 @@ to within a pixel.
 
 A reMarkable 2 serves as the prototyping device. It runs the same app, either
 filling its screen or showing the 7.3" screen at its real physical size. All
-data is fake for now (`data/fake-data.json`), shaped so a Home Assistant bridge
-can fill it in.
+data comes from a Home Assistant add-on on the network, or from a fake file
+(`data/fake-data.json`) when you run it on a desktop.
 
 ## 1. Run it on a desktop
 
@@ -122,6 +122,46 @@ Anything that can serve this JSON can drive the dashboard via
 `--data http://… --refresh 60`, for example a Home Assistant automation or a
 small bridge service.
 
+## Live data
+
+The tablet reads its data from the Home Assistant add-on in
+[`addon/DOCS.md`](addon/DOCS.md), which builds the dashboard JSON from the
+house and serves it over a websocket behind a token. The laptop builds and
+copies inkdash, the Home Assistant VM serves the data, and the tablet connects
+to the VM over Wi-Fi.
+
+1. **Run the add-on.** Install and configure it as [`addon/DOCS.md`](addon/DOCS.md)
+   describes. Note the dashboard token and the add-on's `ws://` address
+   (port 8765, path `/live`).
+2. **Write the device config.** The first `scripts/deploy.sh` creates
+   `/home/root/.config/inkdash/inkdash.conf` from
+   [`device/inkdash.conf.example`](device/inkdash.conf.example). Later deploys
+   never overwrite it, so edit it on the tablet:
+
+   ```sh
+   INKDASH_DATA=ws://homeassistant.local:8765/live
+   INKDASH_TOKEN=paste-the-dashboard-token
+   INKDASH_ARGS=
+   ```
+
+   | Variable | Use |
+   |----------|-----|
+   | `INKDASH_DATA` | the add-on's `ws://` URL; without it, inkdash runs on its built-in fake data |
+   | `INKDASH_TOKEN` | the dashboard token; passed to inkdash in its environment, never printed |
+   | `INKDASH_ARGS` | extra inkdash options, split on spaces with no quoting, e.g. `--simulate-inches 7.3` |
+
+3. **Start at boot (optional).** `scripts/deploy.sh --enable-boot` installs
+   `inkdash.service` and enables it. On the reMarkable 2 this replaces the
+   reMarkable UI at boot. To undo it, run `systemctl disable inkdash.service`
+   on the tablet. Without `--enable-boot`, the service is installed but not
+   enabled.
+4. **Keep it awake.** While inkdash runs, it asks systemd to inhibit sleep and
+   idle (`systemd-inhibit`), if the tablet has it. Nothing changes once inkdash
+   exits.
+
+Set `INKDASH_DRY_RUN=1` to print the command inkdash would run on the tablet,
+without stopping the reMarkable UI.
+
 ## Assets
 
 The tools below regenerate everything under `assets/`. Their outputs are
@@ -188,10 +228,9 @@ Not yet verified on hardware:
 
 - Pick the 7.3" panel. Its controller and host board decide the Qt platform
   plugin (`linuxfb`, `eglfs`) and the refresh strategy.
-- Real data: a Home Assistant add-on that serves just the dashboard's data on
-  its own port, behind its own token, including the LLM-written summary and
-  taps going back. See [`DATA-PLAN.md`](DATA-PLAN.md).
-- Kiosk mode: start at boot, and sleep overnight.
+- Taps going back to Home Assistant: changes stay local for now. The add-on
+  serves the data; see [`DATA-PLAN.md`](DATA-PLAN.md).
+- Kiosk mode: sleep overnight and wake for the day.
 - The art column can later host timers or media controls (DESIGN.md).
 
 ## Credits

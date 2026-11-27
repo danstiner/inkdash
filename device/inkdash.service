@@ -1,0 +1,12 @@
+[Unit]
+Description=inkdash dashboard
+Conflicts=xochitl.service
+After=network-online.target
+
+[Service]
+ExecStart=/home/root/inkdash/inkdash.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
