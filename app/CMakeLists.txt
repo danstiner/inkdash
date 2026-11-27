@@ -52,7 +52,7 @@ qt_add_qml_module(inkdash_ui
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/qml/inkdash"
     QML_FILES ${QML_FILES}
     SOURCES src/datasource.h src/datasource.cpp src/inputactivity.h src/inputactivity.cpp
-            src/artnetwork.h src/artnetwork.cpp src/artimage.h src/artimage.cpp
+            src/artnetwork.h src/artnetwork.cpp src/artimage.h src/artimage.cpp src/fonts.h src/fonts.cpp
 )
 
 # Icons, fonts, artwork and the fake data snapshot, compiled in.
@@ -84,6 +84,7 @@ if(TARGET Qt6::QuickTest AND NOT CMAKE_CROSSCOMPILING)
     enable_testing()
     qt_add_executable(tst_qml tests/tst_qml.cpp)
     target_link_libraries(tst_qml PRIVATE Qt6::QuickTest inkdash_uiplugin)
+    target_include_directories(tst_qml PRIVATE src)
     add_test(NAME qml COMMAND tst_qml -input ${CMAKE_CURRENT_SOURCE_DIR}/tests)
     set_tests_properties(qml PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

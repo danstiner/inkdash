@@ -1,11 +1,10 @@
 #include "artimage.h"
 #include "artnetwork.h"
 #include "datasource.h"
+#include "fonts.h"
 #include "inputactivity.h"
 
 #include <QCommandLineParser>
-#include <QDirIterator>
-#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QtQml/QQmlExtensionPlugin>
@@ -72,15 +71,7 @@ int main(int argc, char *argv[])
                     fullRefreshOpt, showOpt, shotOpt, greyOpt, tokenOpt});
     cli.process(app);
 
-    // Bundle the fonts (DESIGN.md: Shippori Mincho B1, Zen Kaku Gothic Antique):
-    // an e-ink device's own font set is minimal.
-    QDirIterator fonts(QStringLiteral(":/fonts"), {QStringLiteral("*.ttf")});
-    while (fonts.hasNext()) {
-        const QString path = fonts.next();
-        if (QFontDatabase::addApplicationFont(path) < 0)
-            qWarning("inkdash: could not load font %s", qPrintable(path));
-    }
-    QGuiApplication::setFont(QFont(QStringLiteral("Zen Kaku Gothic Antique"), 16));
+    registerBundledFonts();
 
     InputActivity inputActivity;
     app.installEventFilter(&inputActivity);
