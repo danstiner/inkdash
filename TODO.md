@@ -8,14 +8,10 @@ taps going back. The spec is [`DATA-PLAN.md`](DATA-PLAN.md); the plan is
 
 None of this has run against the real Home Assistant, Supervisor or tablet yet.
 
-- [ ] **Real house from the laptop.** Run `serve --options addon/dev/options.json --ha-url http://<ha>:8123` (with `HA_TOKEN` set), then point the app at `http://localhost:8765/dashboard.json`. Fix the entity IDs in `addon/dev/options.json` until every card is right.
-- [ ] **Add-on in the VM.**
-  1. Copy `addon/` to `/addons/inkdash` and install it from *Local add-ons*.
-  2. Paste the options and start it.
-  3. Reboot the VM and check that it comes back.
-  4. Then delete the laptop's HA token.
-
-  This is the first real test of `config.yaml`, the Dockerfile, Supervisor mode and the logs.
+- [x] **Real house from the laptop.** Done (2026-11-27).
+- [ ] **Add-on in the VM.** Installed and running as the local app `local_inkdash` on Home Assistant OS (amd64 VM, 192.168.86.31), with the options from `addon/dev/options.json`; the tablet reads `ws://192.168.86.31:8765/live` (2026-11-27). Left:
+  1. Reboot the VM and check that it comes back.
+  2. Then delete the laptop's HA token.
 - [ ] **Live updates.**
   - A light switched in Home Assistant shows on the dashboard within about 2 s.
   - Nothing redraws between clock minutes when nothing changed.
