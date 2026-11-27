@@ -229,6 +229,15 @@ Item {
             }
         }
 
+        function test_lists_use_the_summary_space_when_there_is_none() {
+            const dash = createTemporaryObject(dashC, root)
+            const todo = find(dash, "todo"), events = find(dash, "events")
+            compare(todo.y + todo.height, dash.topBottom)
+            compare(events.y + events.height, dash.topBottom)
+            dash.d = ({ summary: "A slow, wet Thanksgiving.", cards: [] })
+            verify(todo.y + todo.height < dash.topBottom - 25)
+        }
+
         function test_home_rows_hang_from_the_label() {
             const home = createTemporaryObject(homeC, root)
             home.status = ({ label: "Home", rows: [{ icon: "garage", text: "Garage open since 3:10", strong: true }] })

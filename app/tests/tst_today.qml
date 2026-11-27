@@ -33,7 +33,9 @@ Item {
                          {start: "10:00", end: "11:00", title: "a"},
                          {start: "16:00", end: "19:00", title: "c"}]
             })
-            compare(list.rows.map(r => [r.title, !!r.bold]), [["a", false], ["b", false], ["c", true]])
+            compare(list.rows.map(r => r.title), ["a", "b", "c"])
+            for (let i = 0; i < 3; i++)
+                compare(findChild(findChild(list, "row" + i), "title").font.weight, Font.Normal)   // nothing bold
         }
 
         function test_tightDropsFinishedFirst() {
@@ -53,8 +55,8 @@ Item {
                          {title: "Thanksgiving", allDay: true},
                          {start: "10:00", end: "11:00", title: "a"}]
             })
-            compare(list.rows.map(r => [r.title, r.time, !!r.bold]),
-                    [["Thanksgiving", "", false], ["a", "10:00", false], ["c", "4:00", true]])
+            compare(list.rows.map(r => [r.title, r.time]),
+                    [["Thanksgiving", ""], ["a", "10:00"], ["c", "4:00"]])
         }
 
         function test_allDayKeptWhenTight() {
@@ -77,6 +79,20 @@ Item {
             compare(allDay.x, 0)
             compare(allDay.width, list.width)
             verify(timed.x > 40)           // timed rows keep the time column
+        }
+
+        function test_timeColumnFitsWidestTime() {
+            const short = createTemporaryObject(eventsC, root, {
+                events: [{start: "12:00", end: "13:00", title: "Lunch"}]
+            })
+            const long = createTemporaryObject(eventsC, root, {
+                events: [{start: "16:00", end: "17:00", title: "a"}, {start: "10:00", end: "11:00", title: "b"}]
+            })
+            const x = l => findChild(findChild(l, "row0"), "title").x
+            verify(x(short) < 44.8 + 10)
+            compare(x(short), short.timeWidth + 10)
+            verify(short.timeWidth > 30)
+            verify(long.timeWidth >= short.timeWidth - 1)
         }
     }
 

@@ -40,15 +40,17 @@ Item {
     }
 
     // The event rows and the task rows start at the same y, so the two lists
-    // line up row for row.
+    // line up row for row. They stop 18 px above the summary, or with no
+    // summary at the top block's bottom edge.
     readonly property real listTop: head.y + head.height + 18
+    readonly property real listsBottom: summary.text !== "" ? summary.y - 18 : dash.topBottom
 
     EventList {
         objectName: "events"
         x: Theme.pad
         y: dash.listTop
         width: dash.col3
-        height: summary.y - 18 - y
+        height: dash.listsBottom - y
         now: dash.now
         events: dash.d.calendar ? dash.d.calendar.today : []
     }
@@ -65,7 +67,7 @@ Item {
         x: Theme.pad + dash.col3 + Theme.gutter
         y: dash.listTop - rowsTop
         width: dash.col3
-        height: summary.y - 18 - y
+        height: dash.listsBottom - y
         tasks: dash.d.tasks || []
         actions: dash.actions
         onFailed: text => dash.addFailure(text)

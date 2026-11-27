@@ -42,7 +42,7 @@ Fonts: Google Fonts (`Shippori+Mincho+B1:wght@500;700;800`, `Zen+Kaku+Gothic+Ant
 
 ## Components
 - **Weather:** icon (30 px) + current temp (H2) over `H°/ L°` (grey); 3-day list `Day  icon  H°/ L°`.
-- **Events:** all-day events first, starting at the left edge (no time column); then timed events (time in grey, 2.8em column; next big event bold). When rows run out, events that are over go first.
+- **Events:** all-day events first, starting at the left edge (no time column); then timed events (time in grey, in a column as wide as the widest time listed, then a 10 px gap). No event is bold: marking the next one would cost a partial refresh each time an event starts. When rows run out, events that are over go first.
 - **TODO:** open tasks, a 14 px checkbox then the title. An overdue task shows its due date in grey at the right ("25 Nov"). Completed tasks hidden. Past the rows that fit, the last row reads "+N more" in grey.
 - **Action card:** label → 44 px control row → one grey text line.
   - Visible buttons are 36 px circles (1.5 px outline, or solid black when on); hit area 44×44 (~8.8 mm). Edge buttons bleed 4 px outside the card so circles align with the label.
@@ -57,4 +57,4 @@ Fonts: Google Fonts (`Shippori+Mincho+B1:wght@500;700;800`, `Zen+Kaku+Gothic+Ant
 ## Behaviour notes
 - Summary is LLM-written, ≤ 2 lines (~100 chars); mention only what's unusual. The line is 501 px wide; the add-on checks the fit at 488 px, so it errs short.
 - Artwork rotates daily; the art column can later host timers / media controls.
-- The summary is capped at two lines and sits on the top block's bottom edge; the events and TODO lists above it give up rows when it needs the room.
+- The summary is capped at two lines and sits on the top block's bottom edge; the events and TODO lists stop 18 px above it. With no summary, the lists run down to the top block's bottom edge.
