@@ -3,7 +3,8 @@ import json
 import pytest
 
 from inkdash_bridge.options import (
-    CarOpt, Options, OptionsError, SummaryOpt, configured_entities, load_options, parse_options,
+    CarOpt, Options, OptionsError, PlantOpt, SummaryOpt, configured_entities, load_options,
+    parse_options,
 )
 
 
@@ -63,3 +64,59 @@ def test_configured_entities(example_options_path):
     assert "weather.nws_home" in ents and "light.porch" in ents
     assert ents == sorted(ents)
     assert "ai_task.claude" not in ents
+
+
+def problems_of(raw):
+    with pytest.raises(OptionsError) as e:
+        parse_options({**base(), **raw})
+    return e.value.problems
+
+
+def test_plants_parse_with_default_below():
+    opts = parse_options({**base(), "plants": [{"name": "Fern", "moisture": "sensor.fern"}]})
+    assert opts.plants == (PlantOpt("Fern", "sensor.fern", 20),)
+
+
+def test_plants_parse_explicit_below():
+    opts = parse_options({**base(), "plants": [{"name": "Fern", "moisture": "sensor.f", "below": 12.5}]})
+    assert opts.plants == (PlantOpt("Fern", "sensor.f", 12.5),)
+
+
+def test_plants_absent_or_null_is_empty():
+    assert parse_options(base()).plants == ()
+    assert parse_options({**base(), "plants": None}).plants == ()
+
+
+def test_plant_missing_name_and_moisture():
+    assert problems_of({"plants": [{"moisture": "sensor.f"}]}) == ["plants[0].name: required"]
+    assert problems_of({"plants": [{"name": "Fern"}]}) == ["plants[0].moisture: required"]
+
+
+def test_plant_bad_below():
+    assert problems_of({"plants": [{"name": "F", "moisture": "s.f", "below": "low"}]}) == [
+        "plants[0].below: must be a number",
+    ]
+    assert problems_of({"plants": [{"name": "F", "moisture": "s.f", "below": True}]}) == [
+        "plants[0].below: must be a number",
+    ]
+
+
+def test_plants_not_a_list():
+    assert problems_of({"plants": {"name": "F"}}) == ["plants: must be a list"]
+    assert problems_of({"plants": "Fern"}) == ["plants: must be a list"]
+
+
+@pytest.mark.parametrize("value", [False, 0, ""])
+def test_plants_falsy_non_list_is_a_problem(value):
+    assert problems_of({"plants": value}) == ["plants: must be a list"]
+
+
+def test_plant_item_not_an_object():
+    assert problems_of({"plants": ["Fern"]}) == ["plants[0]: must be an object"]
+
+
+def test_configured_entities_includes_plant_moisture():
+    opts = parse_options({**base(), "plants": [{"name": "Fern", "moisture": "sensor.fern"},
+                                               {"name": "Basil", "moisture": "sensor.basil"}]})
+    ents = configured_entities(opts)
+    assert "sensor.fern" in ents and "sensor.basil" in ents

@@ -191,7 +191,9 @@ def parse_options(raw: dict) -> Options:
         printer = PrinterOpt(state, ps, fin, rem) if state else None
 
     plants: list[PlantOpt] = []
-    raw_plants = raw.get("plants") or []
+    raw_plants = raw.get("plants")
+    if raw_plants is None:
+        raw_plants = []
     if not isinstance(raw_plants, list):
         problems.append("plants: must be a list")
         raw_plants = []
