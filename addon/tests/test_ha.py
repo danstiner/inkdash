@@ -7,7 +7,9 @@ from pathlib import Path
 import pytest
 from fakeha import TOKEN, FakeHA
 
-from inkdash_bridge.ha import HAClient, HAError, apply_compressed, ws_url
+import logging
+
+from inkdash_bridge.ha import NOTIFICATIONS, HAClient, HAError, apply_compressed, apply_notifications, ws_url
 from inkdash_bridge.model import EntityState
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -307,3 +309,64 @@ async def test_unexpected_error_in_connection_is_logged_and_retried(ha, caplog):
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+def test_apply_notifications():
+    store = {}
+    n = lambda i, t: {"notification_id": i, "title": t, "message": "m", "created_at": "2026-11-27T10:00:00+00:00"}
+    assert apply_notifications(store, {"type": "current", "notifications": {"a": n("a", "A"), "b": n("b", "B")}})
+    assert set(store) == {"a", "b"}
+    assert apply_notifications(store, {"type": "updated", "notifications": {"a": n("a", "A2")}})
+    assert store["a"]["title"] == "A2"
+    assert apply_notifications(store, {"type": "removed", "notifications": {"b": n("b", "B")}})
+    assert set(store) == {"a"}
+    assert not apply_notifications(store, {"type": "removed", "notifications": {"zz": n("zz", "Z")}})
+    assert apply_notifications(store, {"type": "current", "notifications": {}})
+    assert store == {}
+
+
+async def _changes_until(h: Harness, predicate) -> None:
+    async with asyncio.timeout(5):
+        while not predicate():
+            await h.next_change()
+
+
+async def test_notifications_arrive_and_leave(ha):
+    await ha.add_notification("a", "A", "first", "2026-11-27T10:00:00+00:00")
+    async with Harness(ha, []) as h:
+        await _changes_until(h, lambda: "a" in h.client.notifications)
+        assert h.client.notifications["a"]["title"] == "A"
+        await ha.add_notification("b", None, "second", "2026-11-27T11:00:00+00:00")
+        await _changes_until(h, lambda: set(h.client.notifications) == {"a", "b"})
+        assert h.changes[-1] == {NOTIFICATIONS}
+        await ha.dismiss_notification("a")
+        await _changes_until(h, lambda: set(h.client.notifications) == {"b"})
+        assert h.changes[-1] == {NOTIFICATIONS}
+
+
+async def test_old_home_assistant_without_notifications(ha, caplog):
+    ha.notifications_supported = False
+    ha.states["light.porch"] = dict(PORCH)
+    with caplog.at_level(logging.WARNING):
+        async with Harness(ha, ["light.porch"]) as h:
+            await h.next_change()
+            assert h.client.states["light.porch"].state == "off"
+            assert h.client.notifications == {}
+            await ha.set_state("light.porch", "on")
+            await _changes_until(h, lambda: h.client.states["light.porch"].state == "on")
+            assert h.changes[-1] == {"light.porch"}
+            async with asyncio.timeout(5):
+                while not any(r.levelno == logging.WARNING for r in caplog.records):
+                    await asyncio.sleep(0.01)
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+
+
+async def test_reconnect_replaces_notifications(ha):
+    await ha.add_notification("a", "A", "m", "2026-11-27T10:00:00+00:00")
+    async with Harness(ha, []) as h:
+        await _changes_until(h, lambda: set(h.client.notifications) == {"a"})
+        await ha.drop()
+        await ha.dismiss_notification("a")
+        await ha.add_notification("b", "B", "m", "2026-11-27T10:00:00+00:00")
+        await _changes_until(h, lambda: set(h.client.notifications) == {"b"})

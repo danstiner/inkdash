@@ -10,7 +10,7 @@ Usage:
         await ha.drop()
 
 Attributes tests may read or set: states, calls, responses, errors,
-subscribe_count, pings, config.
+subscribe_count, pings, config, notifications_supported, notifications.
 """
 
 import time
@@ -41,9 +41,12 @@ class FakeHA:
         self.subscribe_error: dict[str, str] | None = None  # answer subscribe_entities with this error
         self.drop_subscribes = 0  # close the socket on the next N subscribes without answering
         self.silent_subscribes = 0  # ignore the next N subscribes
+        self.notifications_supported = True  # False: answer persistent_notification/subscribe with unknown_command
+        self.notifications: dict[str, dict[str, Any]] = {}
         self.url = ""
         self._sockets: list[web.WebSocketResponse] = []
         self._subs: dict[web.WebSocketResponse, int] = {}
+        self._notif_subs: dict[web.WebSocketResponse, int] = {}
         self._server: TestServer | None = None
 
     async def __aenter__(self) -> "FakeHA":
@@ -89,6 +92,25 @@ class FakeHA:
         self.states.pop(entity_id, None)
         await self._broadcast({"r": [entity_id]})
 
+    async def add_notification(
+        self, notification_id: str, title: str | None, message: str, created_at: str
+    ) -> None:
+        """Add (or replace) a persistent notification and push it to subscribers."""
+        n = {
+            "notification_id": notification_id,
+            "title": title,
+            "message": message,
+            "created_at": created_at,
+        }
+        kind = "updated" if notification_id in self.notifications else "added"
+        self.notifications[notification_id] = n
+        await self._broadcast_notifications({"type": kind, "notifications": {notification_id: n}})
+
+    async def dismiss_notification(self, notification_id: str) -> None:
+        n = self.notifications.pop(notification_id, None)
+        if n is not None:
+            await self._broadcast_notifications({"type": "removed", "notifications": {notification_id: n}})
+
     async def drop(self) -> None:
         """Close every open socket (simulates HA restarting)."""
         for ws in list(self._sockets):
@@ -98,6 +120,10 @@ class FakeHA:
 
     async def _broadcast(self, event: dict) -> None:
         for ws, sub_id in list(self._subs.items()):
+            await ws.send_json({"id": sub_id, "type": "event", "event": event})
+
+    async def _broadcast_notifications(self, event: dict) -> None:
+        for ws, sub_id in list(self._notif_subs.items()):
             await ws.send_json({"id": sub_id, "type": "event", "event": event})
 
     def _compressed(self, entity_ids: list[str] | None) -> dict[str, Any]:
@@ -141,6 +167,7 @@ class FakeHA:
                 await self._command(ws, raw.json())
         finally:
             self._subs.pop(ws, None)
+            self._notif_subs.pop(ws, None)
             if ws in self._sockets:
                 self._sockets.remove(ws)
         return ws
@@ -172,6 +199,16 @@ class FakeHA:
             await ok()
             await ws.send_json(
                 {"id": mid, "type": "event", "event": {"a": self._compressed(msg.get("entity_ids"))}}
+            )
+        elif kind == "persistent_notification/subscribe" and self.notifications_supported:
+            self._notif_subs[ws] = mid
+            await ok()
+            await ws.send_json(
+                {
+                    "id": mid,
+                    "type": "event",
+                    "event": {"type": "current", "notifications": dict(self.notifications)},
+                }
             )
         elif kind == "call_service":
             self.calls.append(msg)

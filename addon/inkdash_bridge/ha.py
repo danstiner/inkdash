@@ -12,6 +12,8 @@ from .model import EntityState
 
 log = logging.getLogger(__name__)
 
+NOTIFICATIONS = "persistent_notification"  # change-callback key for notification changes
+
 MAX_MSG_SIZE = 16 * 1024 * 1024  # get_states on a big install exceeds aiohttp's 4 MB default
 
 
@@ -73,6 +75,29 @@ def apply_compressed(states: dict[str, EntityState], event: dict) -> set[str]:
     return changed
 
 
+def apply_notifications(store: dict[str, dict], event: dict) -> bool:
+    """Apply a persistent_notification/subscribe event to `store`; return whether it changed."""
+    incoming = event.get("notifications") or {}
+    kind = event.get("type")
+    if kind == "current":
+        if store == incoming:
+            return False
+        store.clear()
+        store.update(incoming)
+        return True
+    changed = False
+    if kind in ("added", "updated"):
+        for nid, n in incoming.items():
+            if store.get(nid) != n:
+                store[nid] = n
+                changed = True
+    elif kind == "removed":
+        for nid in incoming:
+            if store.pop(nid, None) is not None:
+                changed = True
+    return changed
+
+
 async def _authenticate(ws: aiohttp.ClientWebSocketResponse, token: str) -> None:
     first = await ws.receive_json()
     if first.get("type") != "auth_required":
@@ -118,7 +143,9 @@ class HAClient:
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._next_id = 0
         self._pending: dict[int, asyncio.Future] = {}
+        self.notifications: dict[str, dict] = {}
         self._sub_id: int | None = None
+        self._notif_sub_id: int | None = None
         self._on_change: Callable[[set[str]], None] = lambda ids: None
 
     async def run(self, entity_ids: Iterable[str], on_change: Callable[[set[str]], None]) -> None:
@@ -167,12 +194,22 @@ class HAClient:
                     raise HAError((reply.get("error") or {}).get("message", "subscribe_entities failed"))
                 self.connected.set()
                 on_connected()
+                self._notif_sub_id = self._next_id + 1
+                async with asyncio.timeout(self._handshake_timeout):
+                    reply = await self._request({"type": "persistent_notification/subscribe"})
+                if not reply.get("success"):
+                    self._notif_sub_id = None
+                    log.warning(
+                        "Home Assistant notifications unavailable: %s",
+                        (reply.get("error") or {}).get("message", "subscribe failed"),
+                    )
                 ping_task = asyncio.create_task(self._ping_loop())
                 await reader
         finally:
             self.connected.clear()
             self._ws = None
             self._sub_id = None
+            self._notif_sub_id = None
             for task in (ping_task, reader):
                 if task is not None:
                     task.cancel()
@@ -199,6 +236,9 @@ class HAClient:
                     changed = apply_compressed(self.states, data["event"])
                     if changed:
                         self._on_change(changed)
+                elif kind == "event" and data.get("id") == self._notif_sub_id:
+                    if apply_notifications(self.notifications, data["event"]):
+                        self._on_change({NOTIFICATIONS})
         finally:
             # Whatever ended the reader, nobody is left to answer these.
             for fut in self._pending.values():
