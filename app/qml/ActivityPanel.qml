@@ -38,7 +38,8 @@ Item {
     property var black: ({})               // finished row key -> [top, bottom] of its black, as last drawn
     property var pending: ({})
     property var mstate: ({})              // entity -> "playing" | "paused" until the add-on says so
-    property var skipIds: ({})             // action id -> player name, for a failed previous/next
+    property var skipIds: ({})             // action id -> player name, for a failed previous/next or volume tap
+    property var heroFailed: ({})          // hero cover URL -> true once it won't load: the rows show instead
 
     function mkey(entity) { return "media|" + entity; }
 
@@ -47,12 +48,15 @@ Item {
         const list = (activity && activity.media) || [];
         return list.map(m => {
             const c = m.cover;
-            const path = c ? "media/" + c.key + "-row.png?v=" + c.rev : "";
+            const res = kind => {
+                const path = c ? "media/" + c.key + "-" + kind + ".png?v=" + c.rev : "";
+                return !c ? "" : String(actions && actions.resolve ? actions.resolve(path) : path);
+            };
             return {
                 entity: m.entity, player: m.player, title: m.title || "", artist: m.artist || "",
                 playing: (mstate[m.entity] || m.state) === "playing",
-                canPrevious: !!m.canPrevious, canNext: !!m.canNext,
-                cover: !c ? "" : String(actions && actions.resolve ? actions.resolve(path) : path)
+                canPrevious: !!m.canPrevious, canNext: !!m.canNext, canVolume: !!m.canVolume,
+                cover: res("row"), coverHero: res("hero")
             };
         });
     }
@@ -212,8 +216,14 @@ Item {
     readonly property real timerHeight: Theme.px(92)
     readonly property real mediaHeight: Theme.px(108)
 
-    // [{kind: timer|media|more, item, n, y, h, extTop, extBottom}]
+    // The lone player's hero: no timers, one player, its cover loads.
+    readonly property bool heroCase: shownTimers.length === 0 && shownMedia.length === 1
+        && shownMedia[0].coverHero !== "" && !heroFailed[shownMedia[0].coverHero]
+
+    // [{kind: hero|timer|media|more, item, n, y, h, extTop, extBottom}]
     readonly property var layout: {
+        if (heroCase)
+            return [{ kind: "hero", item: shownMedia[0], y: 0, h: height, extTop: 0, extBottom: 0 }];
         const cands = shownTimers.map(t => ({ kind: "timer", item: t, h: timerHeight }))
             .concat(shownMedia.map(m => ({ kind: "media", item: m, h: mediaHeight })));
         const out = [];
@@ -238,6 +248,8 @@ Item {
         return out;
     }
 
+    property bool heroShown: false
+
     // Black that shrank or moved leaves a ghost on e-ink: ask for a full refresh.
     onLayoutChanged: {
         const now = {};
@@ -251,6 +263,9 @@ Item {
             if (!n || n[0] > o[0] + 0.5 || n[1] < o[1] - 0.5) ghost = true;
         }
         black = now;
+        const hero = layout.length > 0 && layout[0].kind === "hero";
+        if (heroShown && !hero) ghost = true;               // the hero's cover leaves a ghost
+        heroShown = hero;
         if (ghost && policy) policy.refreshSoon();
     }
 
@@ -277,7 +292,24 @@ Item {
                 active: slot.modelData.kind !== "more"
                 width: parent.width
                 height: parent.height
-                sourceComponent: slot.modelData.kind === "media" ? mediaC : timerC
+                sourceComponent: slot.modelData.kind === "hero" ? heroC
+                    : slot.modelData.kind === "media" ? mediaC : timerC
+            }
+            Component {
+                id: heroC
+                MediaHero {
+                    objectName: "mediaHero"
+                    width: slot.width
+                    height: slot.height
+                    m: slot.modelData.item
+                    onAction: name => panel.actMedia(slot.modelData.item, name)
+                    // May fire while being created, so it is connected here, not afterwards.
+                    // Marked a moment later: the layout is still being built when it does.
+                    onCoverFailed: {
+                        const url = slot.modelData.item.coverHero;
+                        Qt.callLater(() => panel.heroFailed = Object.assign({}, panel.heroFailed, { [url]: true }));
+                    }
+                }
             }
             Component {
                 id: mediaC

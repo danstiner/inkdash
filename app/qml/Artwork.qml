@@ -15,8 +15,10 @@ Item {
 
     Rectangle {
         id: box
+        objectName: "artBox"
         width: parent.width
-        height: fig.titleTop - Theme.px(10)
+        // The title's capitals start 10 px below the image (not its line box).
+        height: fig.titleTop + Theme.capTop(Theme.text[0], Theme.text[1], Theme.serifCap) - Theme.px(10)
         color: Theme.ground
         clip: true
 
@@ -48,6 +50,7 @@ Item {
 
     Txt {
         id: title
+        objectName: "artTitle"
         width: parent.width
         boxTop: fig.titleTop
         wrapMode: Text.Wrap

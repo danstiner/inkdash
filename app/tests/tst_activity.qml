@@ -52,6 +52,14 @@ Item {
         }
     }
     Component { id: policyC; RefreshPolicy {} }
+    Component {
+        id: artC
+        Artwork {
+            width: Theme.px(234.7); height: Theme.px(324.6)
+            base: "http://stub/"
+            art: ({ id: "a", title: "Wheat Field with Cypresses", artist: "Vincent van Gogh", date: "1889" })
+        }
+    }
     Component { id: timerRowC; TimerRow { width: Theme.px(234.7) } }
     Component { id: mediaRowC; MediaRow { width: Theme.px(234.7) } }
     // The hero at the panel's size, 549 x 760 screen px. It counts coverFailed itself:
@@ -496,12 +504,139 @@ Item {
 
         function test_cover_address() {
             const fake = createTemporaryObject(fakeC, root)
-            ignoreWarning(/Invalid image provider/)          // the test binary has no art provider
             const p = mk(fake, [], [player("a", "A", { cover: { key: "spotify_dan", rev: "abc" } }), player("b", "B", { cover: null })])
             const r = rows(p, "mediaRow")
             compare(p.shownMedia[0].cover, "http://stub/media/spotify_dan-row.png?v=abc")
             compare(find(r[0], "cover").source.toString(), Theme.artSource("http://stub/media/spotify_dan-row.png?v=abc", "crop"))
             compare(p.shownMedia[1].cover, "")
+        }
+
+        function hp(n) { return player("a", "A", { cover: { key: n || "spotify_dan", rev: "r1" }, canVolume: true }); }
+
+        function test_lone_player_with_cover_is_the_hero() {
+            const p = mk(null, [], [hp()])
+            compare(p.layout.length, 1)
+            compare(p.layout[0].kind, "hero")
+            compare(p.layout[0].y, 0)
+            compare(p.layout[0].h, p.height)
+            compare(count(p, "mediaHero"), 1)
+            compare(count(p, "mediaRow"), 0)
+            compare(find(p, "mediaHero").height, p.height)
+        }
+
+        function test_two_players_or_a_timer_are_rows() {
+            const two = mk(null, [], [hp(), player("b", "B", { cover: { key: "k2", rev: "r" } })])
+            compare(count(two, "mediaHero"), 0)
+            compare(count(two, "mediaRow"), 2)
+            const t = mk(null, [active("A", 5)], [hp()])
+            compare(count(t, "mediaHero"), 0)
+            compare(count(t, "timerRow"), 1)
+            compare(count(t, "mediaRow"), 1)
+        }
+
+        function test_no_cover_is_a_row() {
+            const p = mk(null, [], [player("a", "A")])
+            compare(count(p, "mediaHero"), 0)
+            compare(count(p, "mediaRow"), 1)
+        }
+
+        function test_hero_cover_address() {
+            const p = mk(createTemporaryObject(fakeC, root), [], [hp()])
+            compare(p.shownMedia[0].coverHero, "http://stub/media/spotify_dan-hero.png?v=r1")
+            compare(find(p, "heroCover").source.toString(), Theme.artSource("http://stub/media/spotify_dan-hero.png?v=r1", "crop"))
+            compare(p.shownMedia[0].canVolume, true)
+            compare(mk(null, [], [player("a", "A")]).shownMedia[0].canVolume, false)
+        }
+
+        function test_hero_cover_error_falls_back_to_the_row() {
+            ignoreWarning(/Failed to get image from provider/)     // the hero cover, twice
+            ignoreWarning(/Failed to get image from provider/)
+            const p = mk(null, [], [hp("fails")])
+            tryVerify(() => p.layout[0].kind === "media")
+            compare(count(p, "mediaHero"), 0)
+            compare(count(p, "mediaRow"), 1)
+            // a new cover gets a new try
+            p.activity = { media: [hp("fine")] }
+            compare(p.layout[0].kind, "hero")
+            compare(count(p, "mediaHero"), 1)
+            // and the failed one stays failed
+            p.activity = { media: [hp("fails")] }
+            compare(p.layout[0].kind, "media")
+            // a different failing cover is tried and falls back too
+            p.activity = { media: [hp("also-fails")] }
+            tryVerify(() => p.layout[0].kind === "media")
+            compare(count(p, "mediaRow"), 1)
+        }
+
+        function test_timer_turns_the_hero_into_a_row_and_back() {
+            const p = mk(null, [], [hp()])
+            compare(count(p, "mediaHero"), 1)
+            p.activity = { timers: [active("A", 5)], media: [hp()] }
+            compare(count(p, "mediaHero"), 0)
+            const r = [].concat(rows(p, "timerRow"), rows(p, "mediaRow"))
+            compare(r.length, 2)
+            verify(rows(p, "timerRow")[0].mapToItem(p, 0, 0).y < rows(p, "mediaRow")[0].mapToItem(p, 0, 0).y)
+            p.activity = { timers: [], media: [hp()] }
+            compare(count(p, "mediaHero"), 1)
+            compare(count(p, "mediaRow"), 0)
+        }
+
+        function test_refresh_when_the_hero_goes() {
+            const policy = createTemporaryObject(policyC, root)
+            const p = mk(null, [], [hp()], { policy: policy })
+            dueSpy.target = policy; dueSpy.clear()
+            p.activity = { media: [hp(), player("b", "B")] }          // to rows
+            dueSpy.wait(2600)
+            compare(dueSpy.count, 1)
+            p.activity = { media: [hp()] }                             // rows to hero: nothing
+            dueSpy.clear(); wait(2600)
+            compare(dueSpy.count, 0)
+            p.activity = { media: [] }                                 // hero to nothing
+            dueSpy.wait(2600)
+            compare(dueSpy.count, 1)
+        }
+
+        function test_volume_taps_send_each_time_and_report_failure() {
+            const fake = createTemporaryObject(fakeC, root)
+            const p = mk(fake, [], [hp()])
+            tapOn(find(p, "volumeUpButton"))
+            tapOn(find(p, "volumeUpButton"))
+            tapOn(find(p, "volumeDownButton"))
+            compare(fake.sent.length, 3)
+            compare(fake.sent[0].a, { action: "media.volume_up", entity: "media_player.a" })
+            compare(fake.sent[1].a, { action: "media.volume_up", entity: "media_player.a" })
+            compare(fake.sent[2].a, { action: "media.volume_down", entity: "media_player.a" })
+            verify(p.shownMedia[0].playing)
+            failedSpy.target = p; failedSpy.clear()
+            fake.actionResult(fake.sent[2].id, false, "x")
+            compare(failedSpy.count, 1)
+            compare(failedSpy.signalArguments[0][0], "Couldn't reach A")
+            fake.actionResult(fake.sent[0].id, true, "")
+            compare(failedSpy.count, 1)
+            fake.refuse = true
+            tapOn(find(p, "volumeUpButton"))
+            compare(failedSpy.count, 2)
+        }
+
+        function test_hero_play_pause_and_skips_work_in_the_panel() {
+            const fake = createTemporaryObject(fakeC, root)
+            const p = mk(fake, [], [hp()])
+            tapOn(find(p, "playPauseButton"))
+            compare(fake.sent[0].a.action, "media.play_pause")
+            verify(!p.shownMedia[0].playing)
+            compare(find(p, "playPauseButton").iconName, "play")
+            tapOn(find(p, "nextButton"))
+            compare(fake.sent[1].a.action, "media.next")
+        }
+
+        // The artwork's caption: the title's capitals start 10 px under the image.
+        function test_artwork_caption_gap() {
+            const a = createTemporaryObject(artC, root)
+            const box = find(a, "artBox"), title = find(a, "artTitle")
+            const cap = Theme.capTop(Theme.text[0], Theme.text[1], Theme.serifCap)
+            compare(box.height, a.titleTop + cap - Theme.px(10))
+            const capY = title.mapToItem(a, 0, title.baselineOffset).y - Theme.serifCap * title.font.pixelSize
+            verify(Math.abs(capY - (box.y + box.height + Theme.px(10))) < 1.5)
         }
 
         function test_refresh_soon_after_the_inverted_block_clears() {
@@ -801,7 +936,6 @@ Item {
         }
 
         function test_player_text_elides_before_the_cover() {
-            ignoreWarning(/Invalid image provider/);         // the test binary has no art provider
             const r = mediaRow({ player: "Living room Sonos Arc Ultra in the corner by the window",
                                  title: "So What (Live at the Plugged Nickel, 1965)",
                                  artist: "Miles Davis Quintet featuring John Coltrane",
@@ -848,7 +982,7 @@ Item {
         }
 
         function test_cover_load_error_hides_it() {
-            ignoreWarning(/Invalid image provider|Cannot open/);
+            ignoreWarning(/Failed to get image from provider/);
             const r = mediaRow({ cover: "file:///nonexistent.png" });
             const cover = find(r, "cover");
             tryCompare(cover, "status", Image.Error);
@@ -1076,7 +1210,7 @@ Item {
         }
 
         function test_hero_cover_error_signals() {
-            ignoreWarning(/Invalid image provider|Cannot open/);     // the test binary has no art provider
+            ignoreWarning(/Failed to get image from provider/);
             const h = hero({ coverHero: "file:///nonexistent-hero.png" });
             const cover = find(h, "heroCover");
             compare(cover.source.toString(), Theme.artSource("file:///nonexistent-hero.png", "crop"));
