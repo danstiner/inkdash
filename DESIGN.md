@@ -82,5 +82,5 @@ While a voice timer runs or media plays, the artwork box (y 114.4 to 457) shows 
 
 ## Behaviour notes
 - Summary is LLM-written, ≤ 3 lines (≤ 160 chars, asked for as about 25 words); mention only what's unusual. The add-on checks the fit at the line's 501 px.
-- Artwork: a random work at boot, then the next one each day; the panel is cut 0.88 wide to 1 tall; the caption's title has its capitals 12 px below the image (not 12 px to the line box); the art box is about 0.80, and the panels are rendered at 0.80 to match. The art column shows timers and media while they are active (Activity panel).
+- Artwork: a random work at boot, then the next one each day; the panel is cut 0.80 wide to 1 tall; the caption's title has its capitals 12 px below the image (not 12 px to the line box); the art box is about 0.80; panels are rendered at 0.80. The art column shows timers and media while they are active (Activity panel).
 - The summary is capped at three lines and top-anchored under the header. The lists start at a fixed height below it, so they don't move when the summary is one line, three or none.
