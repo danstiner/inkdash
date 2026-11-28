@@ -184,6 +184,14 @@ Item {
             compare(find(p, "timerNumber").text, "1")        // the last minute reads 1 min
         }
 
+        function test_finished_reads_zero_and_last_seconds_read_one() {
+            let p = mk(null, [timer("a", "finished", "Pasta", root.t0 - 60000)])
+            compare(find(p, "timerNumber").text, "0")
+            compare(find(p, "timerUnit").text, "min")
+            p = mk(null, [timer("a", "active", "Pasta", root.t0 + 5000)])
+            compare(find(p, "timerNumber").text, "1")
+        }
+
         function test_paused_shows_remaining_and_play() {
             const p = mk(null, [timer("a", "paused", "Tea", null, 290)])
             compare(find(p, "timerNumber").text, "5")

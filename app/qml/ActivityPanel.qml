@@ -75,7 +75,7 @@ Item {
             return {
                 key: k, entity: t.entity, id: t.id, name: Fmt.capitalize(t.name), status: status,
                 removing: !!removing[k],
-                minutes: left === null ? null : Fmt.minutesLeft(left)
+                minutes: left === null ? null : (status === "finished" ? 0 : Fmt.minutesLeft(left))
             };
         });
     }
