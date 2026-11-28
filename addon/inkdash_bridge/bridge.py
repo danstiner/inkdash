@@ -46,6 +46,7 @@ class Bridge:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         intervals: Intervals = Intervals(),
         summary: SummaryRunner | None = None,
+        covers=None,
     ) -> None:
         self._opts = opts
         self._ha = ha
@@ -54,6 +55,7 @@ class Bridge:
         self._calendar_ids = list(calendar_ids)
         self._timer_lists = tuple(timer_lists)
         self._media_players = tuple(media_players)
+        self._covers = covers
         self._activity_task: asyncio.Task | None = None
         self._clock = clock
         self._intervals = intervals
@@ -296,6 +298,19 @@ class Bridge:
     async def _rebuild_async(self) -> None:
         self.rebuild()
 
+    def _feed_covers(self, contract: dict) -> None:
+        """Tell the cover store which pictures the players showing now have."""
+        if self._covers is None:
+            return
+        pictures = {}
+        for item in ((contract.get("activity") or {}).get("media") or []):
+            cover = item.get("cover")
+            state = self._ha.states.get(item.get("entity"))
+            picture = state.attributes.get("entity_picture") if state is not None else None
+            if cover and isinstance(picture, str) and picture:
+                pictures[cover["key"]] = picture
+        self._covers.set_current(pictures)
+
     def rebuild(self) -> None:
         """Rebuild the contract and publish it if anything visible changed."""
         if not self._ready or self._tz is None or not self._ha.connected.is_set():
@@ -327,6 +342,7 @@ class Bridge:
         self._build_failing = False
         self._schedule_activity(self._memo.activity_next)
         self.contract = contract
+        self._feed_covers(contract)
         self._maybe_write_summary(contract, inputs)
         if self._published is not None and visible(contract) == visible(self._published):
             return

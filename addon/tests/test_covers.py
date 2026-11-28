@@ -1,0 +1,157 @@
+"""The media covers: download, render, cache and the /media/ routes."""
+
+import asyncio
+import io
+
+from aiohttp.test_utils import TestClient, TestServer
+from PIL import Image
+
+from inkdash_bridge.art import FetchError
+from inkdash_bridge.covers import CoverStore, picture_rev
+from inkdash_bridge.server import make_app
+
+from test_server import GOOD, OPTS, StubBridge
+
+
+def jpeg(w=400, h=300) -> bytes:
+    img = Image.new("RGB", (w, h), (200, 30, 30))
+    img.paste((0, 0, 255), (0, 0, w // 4, h))
+    out = io.BytesIO()
+    img.save(out, format="JPEG")
+    return out.getvalue()
+
+
+class Fetcher:
+    def __init__(self, data=None, error=None):
+        self.data, self.error, self.calls = data or jpeg(), error, []
+
+    async def __call__(self, url, headers):
+        self.calls.append((url, headers))
+        await asyncio.sleep(0)
+        if self.error:
+            raise self.error
+        return self.data
+
+
+def store(tmp_path, fetch, base="http://ha:8123"):
+    return CoverStore(tmp_path / "covers", base, "tok", fetch)
+
+
+async def test_renders_both_sizes_greyscale_square(tmp_path):
+    fetch = Fetcher()
+    s = store(tmp_path, fetch)
+    s.set_current({"living_room": "/api/media_player_proxy/media_player.living_room?token=abc"})
+    rev = picture_rev("/api/media_player_proxy/media_player.living_room?token=abc")
+    for kind, size in (("full", 374), ("strip", 94)):
+        path = await s.get("living_room", kind)
+        assert path.name == f"living_room-{rev}-{kind}.png"
+        with Image.open(path) as img:
+            assert img.mode == "L" and img.size == (size, size)
+    assert len(fetch.calls) == 1                       # one download for both sizes
+
+
+async def test_relative_picture_is_joined_with_the_bearer_token(tmp_path):
+    fetch = Fetcher()
+    s = store(tmp_path, fetch, base="http://supervisor/core/")
+    s.set_current({"a": "/api/p/a?token=abc"})
+    await s.get("a", "full")
+    assert fetch.calls == [("http://supervisor/core/api/p/a?token=abc", {"Authorization": "Bearer tok"})]
+
+
+async def test_absolute_picture_used_as_given_and_token_stays_home(tmp_path):
+    fetch = Fetcher()
+    s = store(tmp_path, fetch)
+    s.set_current({"a": "https://cdn.example/a.jpg", "b": "http://ha:8123/api/b"})
+    await s.get("a", "full")
+    await s.get("b", "full")
+    assert fetch.calls[0] == ("https://cdn.example/a.jpg", {})
+    assert fetch.calls[1] == ("http://ha:8123/api/b", {"Authorization": "Bearer tok"})
+
+
+async def test_unknown_key_or_kind_is_none(tmp_path):
+    s = store(tmp_path, Fetcher())
+    s.set_current({"a": "/p"})
+    assert await s.get("zz", "full") is None
+    assert await s.get("a", "huge") is None
+
+
+async def test_concurrent_gets_download_once(tmp_path):
+    fetch = Fetcher()
+    s = store(tmp_path, fetch)
+    s.set_current({"a": "/p"})
+    await asyncio.gather(s.get("a", "full"), s.get("a", "strip"), s.get("a", "full"))
+    assert len(fetch.calls) == 1
+
+
+async def test_failures_raise_fetch_error_and_cache_nothing(tmp_path):
+    s = store(tmp_path, Fetcher(error=FetchError(404, "HTTP 404")))
+    s.set_current({"a": "/p"})
+    try:
+        await s.get("a", "full")
+        raise AssertionError("expected FetchError")
+    except FetchError as e:
+        assert e.status == 404
+    bad = store(tmp_path, Fetcher(data=b"not an image"))
+    bad.set_current({"a": "/p"})
+    try:
+        await bad.get("a", "full")
+        raise AssertionError("expected FetchError")
+    except FetchError:
+        pass
+    assert not list((tmp_path / "covers").glob("*.png"))
+
+
+async def test_set_current_deletes_stale_keys_and_revs(tmp_path):
+    s = store(tmp_path, Fetcher())
+    s.set_current({"a": "/p1", "b": "/q"})
+    for key in ("a", "b"):
+        await s.get(key, "full")
+        await s.get(key, "strip")
+    s.set_current({"a": "/p2"})                         # b gone, a has a new picture
+    assert list((tmp_path / "covers").glob("*.png")) == []
+    await s.get("a", "full")
+    s.set_current({"a": "/p2"})                         # unchanged: kept
+    assert len(list((tmp_path / "covers").glob("*.png"))) == 2
+
+
+async def _client(s):
+    client = TestClient(TestServer(make_app(StubBridge({}), OPTS, covers=s)))
+    await client.start_server()
+    return client
+
+
+async def test_media_route(tmp_path):
+    s = store(tmp_path, Fetcher())
+    s.set_current({"living_room": "/p"})
+    client = await _client(s)
+    try:
+        assert (await client.get("/media/living_room-full.png")).status == 401
+        r = await client.get("/media/living_room-strip.png", headers=GOOD)
+        assert r.status == 200 and r.headers["Content-Type"] == "image/png"
+        assert "immutable" in r.headers["Cache-Control"]
+        with Image.open(io.BytesIO(await r.read())) as img:
+            assert img.size == (94, 94)
+        assert (await client.get("/media/nope-full.png", headers=GOOD)).status == 404
+    finally:
+        await client.close()
+
+
+async def test_media_route_503_when_the_download_fails(tmp_path, caplog):
+    s = store(tmp_path, Fetcher(error=FetchError(500, "HTTP 500")))
+    s.set_current({"a": "/p?token=secret"})
+    client = await _client(s)
+    try:
+        r = await client.get("/media/a-full.png", headers=GOOD)
+        assert r.status == 503 and r.headers["Retry-After"] == "60"
+        assert "secret" not in caplog.text and "a" in caplog.text
+    finally:
+        await client.close()
+
+
+async def test_no_media_route_without_a_store():
+    client = TestClient(TestServer(make_app(StubBridge({}), OPTS)))
+    await client.start_server()
+    try:
+        assert (await client.get("/media/a-full.png", headers=GOOD)).status == 404
+    finally:
+        await client.close()

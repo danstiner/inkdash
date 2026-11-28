@@ -38,7 +38,7 @@ class Harness:
     """A running Bridge plus an inbox of everything it published."""
 
     def __init__(self, ha, fake_todoist, intervals=FAST, clock=None, summary=None,
-                 timer_lists=(), media_players=(), media_exclude=()):
+                 timer_lists=(), media_players=(), media_exclude=(), covers=None):
         self.opts = dataclasses.replace(load_options(FIXTURE / "options.json"), media_exclude=tuple(media_exclude))
         self.client = HAClient(ha.url, TOKEN, backoff=(30, 60))
         self.todoist = Todoist("tok", base=fake_todoist.base) if fake_todoist else None
@@ -46,7 +46,7 @@ class Harness:
                              calendar_ids=CAL_IDS, intervals=intervals,
                              timer_lists=timer_lists, media_players=media_players,
                              summary=summary(self.client) if summary else None,
-                             clock=clock or (lambda: FIXTURE_NOW))
+                             covers=covers, clock=clock or (lambda: FIXTURE_NOW))
         self.published: list[dict] = []
         self.bridge.subscribe(self.published.append)
         self.task: asyncio.Task | None = None
@@ -344,3 +344,21 @@ async def test_paused_player_drops_off_after_15_minutes_without_other_events(ha,
         await h.wait(lambda: "activity" in h.bridge.contract)
         now[0] = FIXTURE_NOW + timedelta(minutes=16)
         await h.wait(lambda: "activity" not in h.bridge.contract)
+
+
+async def test_bridge_hands_the_cover_store_the_pictures_of_the_players(ha, todo):
+    class Spy:
+        def __init__(self):
+            self.calls = []
+
+        def set_current(self, pictures):
+            self.calls.append(dict(pictures))
+
+    spy = Spy()
+    await ha.set_state("media_player.living_room", "playing",
+                       {"media_title": "Song", "entity_picture": "/api/x?token=t"})
+    await ha.set_state("media_player.kitchen", "playing", {"media_title": "No picture"})
+    async with Harness(ha, todo, media_players=["media_player.living_room", "media_player.kitchen"],
+                       covers=spy) as h:
+        await h.wait(lambda: "activity" in h.bridge.contract)
+        assert spy.calls[-1] == {"living_room": "/api/x?token=t"}

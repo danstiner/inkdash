@@ -13,6 +13,7 @@ from collections.abc import Callable
 from aiohttp import web
 
 from .art import ArtStore, FetchError, public_catalog
+from .covers import CoverStore
 from .options import Options
 
 MAX_FAILURES = 5
@@ -50,6 +51,7 @@ class _Outbox:
 
 
 def make_app(bridge, opts: Options, *, actions=None, art: ArtStore | None = None,
+             covers: CoverStore | None = None,
              heartbeat_s: float = 60, clock: Callable[[], float] = time.monotonic) -> web.Application:
     expected = opts.dashboard_token.encode()
     failures: dict[str | None, deque[float]] = {}
@@ -168,6 +170,20 @@ def make_app(bridge, opts: Options, *, actions=None, art: ArtStore | None = None
         return web.FileResponse(path, headers={"Content-Type": "image/png",
                                                "Cache-Control": "public, max-age=31536000, immutable"})
 
+    async def media_image(request: web.Request) -> web.StreamResponse:
+        key = request.match_info["key"]
+        try:
+            path = await covers.get(key, request.match_info["kind"])
+        except FetchError as e:
+            log.warning("media: cover %s: %s", key, e)
+            resp = _json(503, {"error": "cover not available yet"})
+            resp.headers["Retry-After"] = "60"
+            return resp
+        if path is None:
+            return _json(404, {"error": "no such cover"})
+        return web.FileResponse(path, headers={"Content-Type": "image/png",
+                                               "Cache-Control": "public, max-age=31536000, immutable"})
+
     async def close_sockets(_app: web.Application) -> None:
         for ws in list(sockets):
             with contextlib.suppress(Exception):
@@ -179,5 +195,7 @@ def make_app(bridge, opts: Options, *, actions=None, art: ArtStore | None = None
     if art is not None:
         app.router.add_get("/art/catalog.json", art_catalog)
         app.router.add_get(r"/art/{id:[a-z0-9-]+}-{kind:panel|full}.png", art_image)
+    if covers is not None:
+        app.router.add_get(r"/media/{key:[a-z0-9_]+}-{kind:full|strip}.png", media_image)
     app.on_shutdown.append(close_sockets)
     return app

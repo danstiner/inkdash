@@ -309,7 +309,7 @@ async def test_timer_action_calls_service(ha, action, service, extra):
     assert r == {"type": "result", "id": 5, "ok": True}
     call = ha.calls[-1]
     assert (call["domain"], call["service"]) == ("timer_list", service)
-    assert call["data"] == {"timer_id": "01J", **extra}
+    assert call["service_data"] == {"timer_id": "01J", **extra}
     assert call["target"] == {"entity_id": TIMER}
 
 

@@ -13,6 +13,7 @@ from aiohttp import web
 from .actions import Actions
 from .art import ArtStore, http_fetcher, load_catalog
 from .bridge import Bridge
+from .covers import CoverStore
 from .build import Memo, build_contract, load_fixture
 from .hints import entity_hints
 from .ha import HAClient, HAError, fetch_states, ws_url
@@ -28,6 +29,7 @@ ONCE_TIMEOUT_S = 60
 DEV_OPTIONS = Path(__file__).resolve().parent.parent / "dev" / "options.json"
 DEV_DATA = Path(__file__).resolve().parent.parent / "dev" / "data"
 SUPERVISOR_URL = "ws://supervisor/core/websocket"
+SUPERVISOR_HTTP_URL = "http://supervisor/core"
 SUPERVISOR_OPTIONS = Path("/data/options.json")
 SUPERVISOR_DATA = Path("/data")
 
@@ -78,7 +80,8 @@ async def _fetch_states_retrying(ha_url: str, token: str) -> list[dict]:
         delay = min(delay * 2, STARTUP_BACKOFF[1])
 
 
-async def _live_bridge(opts, ha_url: str, token: str, data_dir: Path | None = None) -> tuple[Bridge, Todoist | None, HAClient]:
+async def _live_bridge(opts, ha_url: str, token: str, data_dir: Path | None = None,
+                       covers: CoverStore | None = None) -> tuple[Bridge, Todoist | None, HAClient]:
     states = await _fetch_states_retrying(ha_url, token)
     for line in entity_hints(opts, states):
         log.warning("%s", line)
@@ -93,7 +96,7 @@ async def _live_bridge(opts, ha_url: str, token: str, data_dir: Path | None = No
         # The runner learns the time zone from the bridge once Home Assistant reports it.
         summary = SummaryRunner(ha, opts.summary, TextFit(), data_dir / "summary-log.jsonl")
     return Bridge(opts, ha, todoist, calendar_ids=ids, timer_lists=timer_lists,
-                  media_players=players, summary=summary), todoist, ha
+                  media_players=players, summary=summary, covers=covers), todoist, ha
 
 
 async def _once_live(opts, ha_url: str, token: str, facts: bool = False) -> dict:
@@ -126,7 +129,8 @@ class _FixtureBridge:
 
 
 async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_bridge: bool = False,
-                 actions: Actions | None = None, data_dir: Path | None = None) -> None:
+                 actions: Actions | None = None, data_dir: Path | None = None,
+                 covers: CoverStore | None = None) -> None:
     stop = asyncio.Event()
     run = None
     stopper = asyncio.create_task(stop.wait())
@@ -140,7 +144,7 @@ async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_br
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(sig, stop.set)
-        runner = web.AppRunner(make_app(bridge, opts, actions=actions, art=art), access_log=None)
+        runner = web.AppRunner(make_app(bridge, opts, actions=actions, art=art, covers=covers), access_log=None)
         run = asyncio.create_task(bridge.run()) if run_bridge else None
         await runner.setup()
         await web.TCPSite(runner, "0.0.0.0", port).start()
@@ -150,6 +154,8 @@ async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_br
             run.result()  # the bridge stopped on its own: raises why
     finally:
         await art.aclose()
+        if covers:
+            await covers.aclose()
         await art_session.close()
         stopper.cancel()
         if run:
@@ -162,9 +168,12 @@ async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_br
 
 
 async def _serve_live(opts, ha_url: str, token: str, port: int, data_dir: Path | None = None) -> None:
-    bridge, todoist, ha = await _live_bridge(opts, ha_url, token, data_dir)
+    # Cover pictures come over HTTP: the websocket URL's base, or the Supervisor's proxy.
+    covers = CoverStore((data_dir or DEV_DATA) / "covers",
+                        SUPERVISOR_HTTP_URL if ha_url == SUPERVISOR_URL else ha_url, token)
+    bridge, todoist, ha = await _live_bridge(opts, ha_url, token, data_dir, covers)
     await _serve(opts, port, bridge, todoist, run_bridge=True,
-                 actions=Actions(opts, ha, bridge, todoist), data_dir=data_dir)
+                 actions=Actions(opts, ha, bridge, todoist), data_dir=data_dir, covers=covers)
 
 
 def configure_logging() -> None:
