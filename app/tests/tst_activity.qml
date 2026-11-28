@@ -9,6 +9,10 @@ Item {
 
     // 14:47:30 on a Thursday in Los Angeles, as the house clock shows it.
     readonly property double t0: Date.UTC(2026, 10, 26, 22, 47, 30)
+    // Column 3 on the dashboard, as Dashboard lays it out: from the summary's line box top
+    // (the weather's bottom + headerGap) to the cards' gap. 801 screen px (≈ 342.3).
+    readonly property real panelHeight: (Theme.canvasHeight - Theme.pad - Theme.px(95) - Theme.cardsGap)
+        - (Theme.pad + 3 * Theme.text[1] + 2 * Theme.px(2) + Theme.headerGap)
     function la(ms) { return Fmt.inZone(ms, TimeZones.offsetSeconds("America/Los_Angeles", ms)); }
     function iso(ms, off) { return new Date(ms).toISOString().replace(".000Z", "Z"); }
     function timer(id, status, name, finishMs, remaining) {
@@ -36,7 +40,7 @@ Item {
     Component {
         id: panelC
         ActivityPanel {
-            width: Theme.px(234.7); height: Theme.px(324.6)
+            width: Theme.px(234.7); height: root.panelHeight
             houseTime: ms => root.la(ms)
             now: root.la(root.t0)
             confirmTimeoutMs: 300
@@ -55,23 +59,24 @@ Item {
     Component {
         id: artC
         Artwork {
-            width: Theme.px(234.7); height: Theme.px(324.6)
+            width: Theme.px(234.7); height: root.panelHeight
             base: "http://stub/"
             art: ({ id: "a", title: "Wheat Field with Cypresses", artist: "Vincent van Gogh", date: "1889" })
         }
     }
     Component { id: timerRowC; TimerRow { width: Theme.px(234.7) } }
     Component { id: mediaRowC; MediaRow { width: Theme.px(234.7) } }
-    // The hero at the panel's size, 549 x 760 screen px. It counts coverFailed itself:
+    // The hero at the panel's size, 549 x 801 screen px. It counts coverFailed itself:
     // a cover without a provider fails while the hero is still being created.
     Component {
         id: heroC
         MediaHero {
-            width: Theme.px(234.7); height: Theme.px(324.6)
+            width: Theme.px(234.7); height: root.panelHeight
             property int coverFailures: 0
             onCoverFailed: coverFailures++
         }
     }
+    Component { id: boxC; Rectangle { color: "white" } }
     SignalSpy { id: actionSpy; signalName: "action" }
     SignalSpy { id: failedSpy; signalName: "failed" }
     SignalSpy { id: dueSpy; signalName: "fullRefreshDue" }
@@ -154,8 +159,12 @@ Item {
             compare(count(p, "moreLine"), 0)
         }
 
+        // These overflow cases are at a 324.6 panel: column 3's 342.3 on the dashboard fits a
+        // timer and two players, and three timers with "+1 more".
+        readonly property real shortPanel: Theme.px(324.6)
+
         function test_timer_and_two_players_overflow() {
-            const p = mk(null, [active("A", 5)], [player("a", "T"), player("b", "U")])
+            const p = mk(null, [active("A", 5)], [player("a", "T"), player("b", "U")], { height: shortPanel })
             compare(count(p, "timerRow"), 1)
             compare(count(p, "mediaRow"), 1)
             compare(find(p, "moreLine").text, "+1 more")
@@ -166,7 +175,7 @@ Item {
         }
 
         function test_four_timers_show_two_and_more() {
-            const p = mk(null, [active("A", 5), active("B", 9), active("C", 12), active("D", 15)])
+            const p = mk(null, [active("A", 5), active("B", 9), active("C", 12), active("D", 15)], [], { height: shortPanel })
             compare(count(p, "timerRow"), 2)
             compare(find(p, "moreLine").text, "+2 more")
         }
@@ -187,7 +196,7 @@ Item {
             compare(r[1].extTop, Theme.px(8))
             compare(r[1].extBottom, 0)
             // the "+k more" line follows the last row shown
-            p = mk(null, [active("A", 5), timer("f", "finished", "Rice", root.t0 - 60000), active("C", 9), active("D", 12)])
+            p = mk(null, [active("A", 5), timer("f", "finished", "Rice", root.t0 - 60000), active("C", 9), active("D", 12)], [], { height: shortPanel })
             r = rows(p, "timerRow")
             compare(r.length, 2)
             compare(r[1].extTop, Theme.px(8))
@@ -1055,7 +1064,6 @@ Item {
         name: "Hero"
         when: windowShown
 
-        readonly property real inset: Theme.px(4)
         readonly property var buttonNames: ["volumeDownButton", "previousButton", "playPauseButton", "nextButton", "volumeUpButton"]
 
         function tapOn(item) { mouseClick(item, item.width / 2, item.height / 2); }
@@ -1077,79 +1085,120 @@ Item {
             return null;
         }
 
+        // The dashboard's own column 3 is the panel the fixtures use.
+        function test_fixture_is_the_dashboards_panel() {
+            const dash = createTemporaryObject(dashC, root);
+            verify(dash);
+            compare(find(dash, "activity").height, root.panelHeight);
+            compare(root.panelHeight, 801);
+            fuzzyCompare(root.panelHeight / Theme.dp, 342.3, 0.05);
+        }
+
         function test_hero_geometry() {
             const h = hero();
             compare(h.width, 549);
-            compare(h.height, 760);
+            compare(h.height, 801);
             const label = find(h, "heroLabel"), cover = find(h, "heroCover"), title = find(h, "heroTitle"),
                   artist = find(h, "heroArtist"), play = find(h, "playPauseButton");
             verify(label && cover && title && artist && play);
 
-            // the player's name, as a row's
+            // the player's name at the column's left edge, its capitals level with the summary's
+            // first line (the panel's top is the summary's line box top)
             compare(label.text, "Spotify");
-            compare(label.x, inset);
+            compare(label.x, 0);
             compare(label.font.capitalization, Font.AllUppercase);
-            const labelBase = inset + Theme.baselineIn(Theme.label[0], Theme.label[1]);
-            fuzzyCompare(baselineOf(h, label), labelBase, 0.01);
+            fuzzyCompare(capTopOf(h, label, Theme.sansCap), Theme.capTop(Theme.para[0], Theme.para[1], Theme.serifCap), 0.01);
+            const labelBase = baselineOf(h, label);
 
-            // the cover: 209 px square at the inset, 10 px under the label's baseline
-            compare(cover.x, inset);
-            compare(cover.width, Theme.px(209));
-            compare(cover.height, Theme.px(209));
-            fuzzyCompare(cover.y, labelBase + Theme.px(10), 0.51);
+            // the cover: 232 px square at x = 0, 12 px under the label's baseline
+            compare(cover.x, 0);
+            compare(cover.width, Theme.px(232));
+            compare(cover.height, Theme.px(232));
+            fuzzyCompare(cover.y, labelBase + Theme.px(12), 0.51);
             compare(cover.y, Math.round(cover.y));
             compare(cover.fillMode, Image.PreserveAspectCrop);
             compare(cover.source.toString(), "");            // no cover given
             compare(h.coverFailures, 0);
 
-            // the title's capitals 10 px under the cover, the artist's line directly under the title's
+            // the title's capitals 12 px under the cover, the artist's line directly under the title's
             compare(title.text, "Kind of Blue");
-            compare(title.x, inset);
+            compare(title.x, 0);
             compare(title.font.family, Theme.serif);
             compare(title.font.weight, Font.Medium);
             compare(title.font.pixelSize, Theme.text[0]);
-            fuzzyCompare(capTopOf(h, title, Theme.serifCap), cover.y + cover.height + Theme.px(10), 0.51);
+            fuzzyCompare(capTopOf(h, title, Theme.serifCap), cover.y + cover.height + Theme.px(12), 0.51);
             const titleBox = baselineOf(h, title) - Theme.baselineIn(Theme.text[0], Theme.text[1]);
             fuzzyCompare(titleBox, Math.round(titleBox), 0.01);          // its line box on a whole pixel
             compare(artist.text, "Miles Davis");
-            compare(artist.x, inset);
+            compare(artist.x, 0);
             compare(artist.font.family, Theme.sans);
             compare(artist.font.pixelSize, Theme.text[0]);
             verify(Qt.colorEqual(artist.color, Theme.grey));
             fuzzyCompare(baselineOf(h, artist), baselineOf(h, title) + Theme.text[1], 0.01);
 
-            // the play circle: 8 px under the artist's baseline, its bottom on the panel's (324.6)
+            // the play circle: 12 px under the artist's baseline, ending ≈ 11.5 into the cards' gutter
             const circle = circleOf(play);
             verify(circle);
             compare(circle.height, Theme.px(36));
             const top = circle.mapToItem(h, 0, 0).y;
-            fuzzyCompare(top, baselineOf(h, artist) + Theme.px(8), 0.51);
+            fuzzyCompare(top, baselineOf(h, artist) + Theme.px(12), 0.51);
             compare(top, Math.round(top));
-            verify(Math.abs(top + circle.height - 324.6 * Theme.dp) <= 1, "circle bottom " + (top + circle.height));
-            compare(top + circle.height, h.height);
-            // the tap area hangs at most 4 px below the panel
-            verify(play.y + play.height - h.height <= Theme.px(4), "tap bottom " + (play.y + play.height));
+            fuzzyCompare((top + circle.height - h.height) / Theme.dp, 11.5, 0.1);
+            // the tap area ends ≈ 15.4 below the panel, within half the cards' gutter (16)
+            const tapBelow = play.y + play.height - h.height;
+            verify(tapBelow <= Theme.cardsGap / 2, "tap bottom " + (play.y + play.height));
+            fuzzyCompare(tapBelow / Theme.dp, 15.4, 0.1);
+        }
+
+        // On the dashboard: the label sits level with the summary's first line, whatever the
+        // summary says, under the weather, and nothing between it and the dashboard clips it.
+        function test_hero_label_level_with_the_summary_on_the_dashboard() {
+            const media = [{ entity: "media_player.spotify", player: "Spotify Dan", title: "Kind of Blue", artist: "Miles Davis",
+                             state: "playing", cover: { key: "spotify_dan", rev: "r1" }, canPrevious: true, canNext: true, canVolume: true }];
+            const dash = createTemporaryObject(dashC, root, { d: { cards: [], summary: "A slow, wet Thanksgiving.",
+                                                                   activity: { timers: [], media: media } } });
+            verify(dash);
+            const panel = find(dash, "activity"), summary = find(dash, "summary"), weather = find(dash, "weather");
+            const h = find(panel, "mediaHero");
+            verify(h && h.visible && panel.visible);
+            const label = find(h, "heroLabel");
+            function capsOf(it, cap) { return it.mapToItem(dash, 0, it.baselineOffset).y - cap * it.font.pixelSize; }
+            for (const text of ["A slow, wet Thanksgiving.",
+                                "A slow, wet Thanksgiving. Showers ease by mid-afternoon; dinner at four, then pie and a walk if it stays dry.",
+                                ""]) {
+                dash.d = { cards: [], summary: text, activity: { timers: [], media: media } };
+                verify(find(panel, "mediaHero") === h, text);
+                const summaryCaps = text === "" ? panel.y + Theme.capTop(Theme.para[0], Theme.para[1], Theme.serifCap)
+                                                : capsOf(summary, Theme.serifCap);
+                fuzzyCompare(capsOf(label, Theme.sansCap), summaryCaps, 0.01);
+            }
+            // under the weather, and drawn: nothing on the way up clips
+            verify(label.mapToItem(dash, 0, 0).y >= weather.y + weather.height, "label top " + label.mapToItem(dash, 0, 0).y);
+            for (let it = label; it && it !== dash; it = it.parent)
+                verify(!it.clip, "clipped by " + it);
+            verify(label.visible && label.width > 0);
         }
 
         function test_hero_buttons_and_slots() {
             const h = hero();
-            const slot = (h.width - 2 * inset) / 5;
+            const cover = find(h, "heroCover");
+            const slot = cover.width / 5;                    // the cover's width, from x = 0: centred under it
             const icons = ["volume-down", "skip-back", "pause", "skip-forward", "volume-up"];
             const b = buttonNames.map(n => find(h, n));
             for (let i = 0; i < 5; i++) {
                 verify(b[i], buttonNames[i]);
                 verify(b[i].visible, buttonNames[i]);
                 // both edges on the screen pixel nearest the slot's
-                fuzzyCompare(b[i].x, inset + i * slot, 0.51, buttonNames[i]);
-                fuzzyCompare(b[i].x + b[i].width, inset + (i + 1) * slot, 0.51, buttonNames[i]);
+                fuzzyCompare(b[i].x, i * slot, 0.51, buttonNames[i]);
+                fuzzyCompare(b[i].x + b[i].width, (i + 1) * slot, 0.51, buttonNames[i]);
                 compare(b[i].x, Math.round(b[i].x), buttonNames[i]);
                 compare(b[i].height, Theme.px(44), buttonNames[i]);
                 compare(b[i].y, b[0].y, buttonNames[i]);
                 compare(b[i].iconName, icons[i]);
                 if (i > 0) compare(b[i].x, b[i - 1].x + b[i - 1].width);   // the slots tile
             }
-            compare(b[0].x, inset);
-            compare(b[4].x + b[4].width, h.width - inset);
+            compare(b[0].x, cover.x);
+            compare(b[4].x + b[4].width, cover.x + cover.width);
 
             // play/pause: the action cards' circle button in the middle slot
             const play = b[2], circle = circleOf(play);
@@ -1162,7 +1211,7 @@ Item {
             verify(!play.on);
             const cx = circle.mapToItem(h, circle.width / 2, 0).x;
             fuzzyCompare(cx, play.x + play.width / 2, 0.51);
-            fuzzyCompare(cx, h.width / 2, 1);
+            fuzzyCompare(cx, cover.x + cover.width / 2, 0.51);
 
             // the others: bare 24 px icons centred in their slots, level with the circle
             const cy = circle.mapToItem(h, 0, circle.height / 2).y;
@@ -1243,11 +1292,24 @@ Item {
                              artist: "Miles Davis Quintet featuring John Coltrane" });
             for (const n of ["heroLabel", "heroTitle", "heroArtist"]) {
                 const it = find(h, n);
-                compare(it.x, inset, n);
-                compare(it.x + it.width, h.width - inset, n);    // elided at the right inset
+                compare(it.x, 0, n);
+                compare(it.x + it.width, h.width, n);            // elided at the column's right edge
                 verify(it.truncated, n);
                 compare(it.lineCount, 1, n);
-                verify(it.contentWidth <= h.width - 2 * inset, n);
+            }
+            // the ink stops at the column's edge (the label's advance also counts the letter
+            // spacing after its ellipsis, so it is measured on the drawn pixels, in a wider box)
+            const box = createTemporaryObject(boxC, root, { width: h.width + 40, height: h.height });
+            const wide = createTemporaryObject(heroC, box, { m: h.m });
+            const img = grabImage(box);
+            for (const n of ["heroLabel", "heroTitle", "heroArtist"]) {
+                const it = find(wide, n);
+                let right = -1;
+                for (let y = Math.max(0, Math.floor(it.y)); y < it.y + it.height; y++)
+                    for (let x = img.width - 1; x > right; x--)
+                        if (img.red(x, y) < 160) { right = x; break; }
+                verify(right > wide.width * 0.8, n + " ink ends at " + right);
+                verify(right < wide.width, n + " ink ends at " + right);
             }
             // the long text moves nothing
             const short_ = hero();

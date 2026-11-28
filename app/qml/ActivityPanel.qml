@@ -4,8 +4,9 @@ import "Fmt.js" as Fmt
 // Column 3 while something is active: voice timers, then playing media, as
 // fixed-height rows (TimerRow, MediaRow) in the add-on's order. A row shows only
 // whole; what doesn't fit is counted in a last "+k more". A lone player with a
-// cover and no timers is the hero instead (MediaHero, the whole panel); if its
-// cover fails to load, the player's row shows.
+// cover and no timers is the hero instead (MediaHero, in the panel's place; its
+// controls reach into the cards' gutter, so nothing here clips); if its cover
+// fails to load, the player's row shows.
 //
 // Taps settle when the add-on confirms (light.set pattern): pause/resume flips
 // the icon and countdown at once, and play/pause the player's icon; a dismissed
