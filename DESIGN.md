@@ -39,7 +39,7 @@ Spacing:
 - Top block: 3 equal columns, from y 16 to 441.
   - Columns 1–2: header, summary, then the TODAY and TODO lists.
   - Column 3: weather, then artwork and caption.
-- Column 3 swaps the weather-to-cards artwork for the activity panel while a timer or media is active (below).
+- Column 3 swaps its artwork box for the activity panel while a timer or media is active (below).
 - Bottom row: 4 cards, bottom-aligned: Heat · Lights · EV · Home.
 
 ## Components
@@ -67,11 +67,12 @@ Spacing:
 ## Activity panel (column 3)
 While a voice timer runs or media plays, the artwork box (y 116.4 to 441) shows them instead. With nothing active the artwork is back. While it is hidden the gallery isn't reachable. Taps outside the controls do nothing.
 - **Timers** (active, paused, finished; never cancelled), each with its name (else its length, "10-minute timer"):
-  - Running: the minutes left in H2 ("12 min", rounded up, so the last minute reads "1 min"), "done 6:42" in grey, and two 44 px buttons, "+1 min" and "Cancel".
+  - Running: the minutes left in H1 digits with "min" in H2 (H2 digits when "NNN min" would not fit the column; "12 min", rounded up, so the last minute reads "1 min"), "done 6:42" in grey, and two 44 px buttons, "+1 min" and "Cancel".
   - Paused: the frozen minutes and "paused".
   - Finished: inverted, white on black, with the name and "done 6:42". Tapping it dismisses it in Home Assistant. It also goes when it is dismissed in Home Assistant, or 24 hours after it finished. An outline style (heavy border, no fill) is in the code (`finishedStyle`) for comparison; inverted is the look.
+- **Pending taps:** dismissing or cancelling a timer doesn't remove it at once (nothing moves under the finger). It keeps its slot, inert, until the add-on stops listing it; a running timer shows "Cancelling…" in grey meanwhile. A failure or 15 s of silence restores it. Names show with a capital first letter.
 - **Media players**, each with the player's name, title (serif), artist (grey), the cover in greyscale (a music icon without one), and play/pause, plus previous and next where the player has them.
-- **Layouts:** nothing active, the artwork. One player, no timer: the full panel (name label, large cover, title, artist, previous / play-pause / next). Two or more players: stacked strips (small cover, title, player name, play/pause), most recent first. Timers: the soonest running one is large with its buttons, the others are one line each (name, minutes). Timers and players: timers on top, strips below.
+- **Layouts:** nothing active, the artwork. One player, no timer: the full panel (name label, large cover, title, artist, previous / play-pause / next). Two or more players: stacked strips (small cover, title, player name, play/pause), most recent first. Timers: the soonest running or paused one is large with its buttons, the others are one line each (name, minutes). Timers and players: timers on top, strips below.
 - **When it doesn't all fit,** in this order: finished timers (one is a full block; two or more are inverted lines, at most two, then "+N more done"), then running and paused timers (every one a one-line row, without buttons, while a finished timer shows), then player strips. What is left is one last grey line, "+N more".
 - **Countdown:** it moves only on the clock's minute tick. Nothing counts in seconds, and the add-on doesn't push for it.
 - **Refresh:** when the last inverted block goes, the app does a full refresh about 2 s later so the black doesn't ghost.

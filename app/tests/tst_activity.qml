@@ -133,6 +133,11 @@ Item {
             tapOn(blk)
             compare(fake.sent.length, 1)
             compare(fake.sent[0].a, { action: "timer.dismiss", entity: "timer_list.k", timer: "a" })
+            verify(find(p, "finished0"))                 // keeps its slot until the add-on confirms
+            verify(p.active)
+            tapOn(find(p, "finished0"))                  // inert meanwhile
+            compare(fake.sent.length, 1)
+            p.activity = { timers: [] }                  // confirmed
             verify(!find(p, "finished0"))
             verify(!p.active)
         }
@@ -143,9 +148,10 @@ Item {
                 activity: { timers: [timer("a", "finished", "Pasta", root.t0 - 60000)] } })
             failedSpy.target = p; failedSpy.clear()
             tapOn(find(p, "finished0"))
-            verify(!find(p, "finished0"))
             fake.actionResult(fake.sent[0].id, false, "nope")
             verify(find(p, "finished0"))
+            tapOn(find(p, "finished0"))                  // live again after the failure
+            compare(fake.sent.length, 2)
             compare(failedSpy.count, 1)
             compare(failedSpy.signalArguments[0][0], "Couldn't reach Pasta")
         }
@@ -156,8 +162,10 @@ Item {
                 activity: { timers: [timer("a", "finished", "Pasta", root.t0 - 60000)] } })
             failedSpy.target = p; failedSpy.clear()
             tapOn(find(p, "finished0"))
-            tryVerify(() => find(p, "finished0") !== null, 1000)
-            compare(failedSpy.count, 1)
+            tryVerify(() => failedSpy.count === 1, 1000)
+            verify(find(p, "finished0"))
+            tapOn(find(p, "finished0"))
+            compare(fake.sent.length, 2)
         }
 
         function test_refused_send_restores_at_once() {
@@ -184,7 +192,109 @@ Item {
             compare(p.shownTimers[0].doneText, "done 6:43")
             tapOn(find(p, "cancel"))
             compare(fake.sent[1].a, { action: "timer.cancel", entity: "timer_list.k", timer: "a" })
+            verify(p.active)                              // still there, "Cancelling…", until confirmed
+            p.activity = { timers: [] }
             verify(!p.active)
+        }
+
+        function two(fake) {
+            return createTemporaryObject(panelC, root, { actions: fake,
+                activity: { timers: [timer("a", "active", "Pasta", root.t0 + 5 * 60000),
+                                     timer("b", "active", "Rice", root.t0 + 9 * 60000)] } })
+        }
+
+        function test_double_tap_on_cancel_cancels_one_timer() {
+            const fake = createTemporaryObject(fakeC, root)
+            const p = two(fake)
+            const at = find(p, "cancel").mapToItem(p, 20, 10)
+            mouseClick(p, at.x, at.y)
+            mouseClick(p, at.x, at.y)                     // the same spot again
+            mouseClick(p, at.x, at.y)
+            compare(fake.sent.length, 1)
+            compare(fake.sent[0].a.timer, "a")
+        }
+
+        function test_pending_cancel_is_inert_and_says_cancelling() {
+            const fake = createTemporaryObject(fakeC, root)
+            const p = two(fake)
+            tapOn(find(p, "cancel"))
+            compare(count(p, "cancel"), 0)
+            compare(count(p, "add"), 0)
+            verify(texts(p).indexOf("Cancelling…") >= 0, texts(p).join("|"))
+            verify(texts(p).indexOf("Rice") >= 0)
+            compare(count(p, "row"), 1)                   // Rice has not moved up
+            compare(count(p, "large"), 1)
+        }
+
+        function test_confirmed_cancel_moves_the_next_timer_up() {
+            const fake = createTemporaryObject(fakeC, root)
+            const p = two(fake)
+            tapOn(find(p, "cancel"))
+            p.activity = { timers: [timer("b", "active", "Rice", root.t0 + 9 * 60000)] }
+            compare(count(p, "row"), 0)
+            compare(count(p, "large"), 1)
+            compare(count(p, "cancel"), 1)
+            tapOn(find(p, "cancel"))
+            compare(fake.sent.length, 2)
+            compare(fake.sent[1].a.timer, "b")
+        }
+
+        function test_failed_cancel_restores_the_buttons() {
+            const fake = createTemporaryObject(fakeC, root)
+            const p = two(fake)
+            failedSpy.target = p; failedSpy.clear()
+            tapOn(find(p, "cancel"))
+            fake.actionResult(fake.sent[0].id, false, "nope")
+            compare(count(p, "cancel"), 1)
+            compare(failedSpy.count, 1)
+            compare(texts(p).indexOf("Cancelling…"), -1)
+        }
+
+        function test_second_finished_line_is_not_dismissed_by_a_double_tap() {
+            const fake = createTemporaryObject(fakeC, root)
+            const p = createTemporaryObject(panelC, root, { actions: fake,
+                activity: { timers: [timer("a", "finished", "Pasta", root.t0 - 60000),
+                                     timer("b", "finished", "Rice", root.t0 - 120000)] } })
+            const at = find(p, "line").mapToItem(p, 20, 10)
+            mouseClick(p, at.x, at.y)
+            mouseClick(p, at.x, at.y)
+            compare(fake.sent.length, 1)
+        }
+
+        function test_null_finish_time_shows_just_the_name() {
+            const p = createTemporaryObject(panelC, root, {
+                activity: { timers: [timer("a", "active", "Pasta", null),
+                                     timer("b", "finished", "Rice", null)] } })
+            const all = texts(p).join("|")
+            verify(all.indexOf("NaN") < 0, all)
+            verify(texts(p).indexOf("Pasta") >= 0, all)
+            verify(texts(p).indexOf("Rice") >= 0, all)
+        }
+
+        function test_countdown_is_real_time_across_a_dst_change() {
+            // 01:45 PDT, a half hour before 01:15 PST: the clocks go back in between.
+            const t = Date.UTC(2026, 10, 1, 8, 45, 0)
+            const p = createTemporaryObject(panelC, root, {
+                now: root.la(t),
+                activity: { timers: [timer("a", "active", "Pasta", t + 30 * 60000)] } })
+            compare(p.shownTimers[0].minutes, 30)
+        }
+
+        function test_names_are_capitalised() {
+            const p = createTemporaryObject(panelC, root, {
+                activity: { timers: [timer("a", "active", "pasta", root.t0 + 5 * 60000)] } })
+            compare(p.shownTimers[0].name, "Pasta")
+        }
+
+        function test_long_name_keeps_the_done_time_on_finished_lines() {
+            const p = createTemporaryObject(panelC, root, {
+                activity: { timers: [timer("a", "finished", "A really quite extraordinarily long timer name indeed", root.t0 - 60000),
+                                     timer("b", "finished", "Rice", root.t0 - 120000)] } })
+            const line = find(p, "line")
+            const done = find(line, "lineDone")
+            verify(done && done.visible)
+            verify(done.x + done.width <= line.width + 0.5)
+            verify(done.x > line.width / 2, "right-aligned: " + done.x)
         }
 
         function test_tap_ignored_when_actions_are_not_live() {
@@ -404,6 +514,7 @@ Item {
             dueSpy.target = policy; dueSpy.clear()
             tapOn(find(p, "finished0"))
             compare(dueSpy.count, 0)
+            p.activity = { timers: [] }                  // the add-on confirms
             dueSpy.wait(2600)
             compare(dueSpy.count, 1)
         }

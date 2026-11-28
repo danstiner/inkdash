@@ -6,9 +6,11 @@ import "Fmt.js" as Fmt
 // large with its buttons unless a finished one shows; the rest are one-line
 // rows; what doesn't fit is counted in a last "+N more".
 //
-// Taps show at once and settle when the add-on confirms (light.set pattern):
-// a dismissed or cancelled timer is hidden, play/pause flips its icon, "+1 min" moves the finish time;
-// failure or no confirmation within confirmTimeoutMs puts it back.
+// Taps settle when the add-on confirms (light.set pattern): play/pause flips
+// its icon and "+1 min" moves the finish time at once; a dismissed or cancelled
+// timer keeps its slot, inert, until the add-on stops listing it (nothing
+// reflows under the finger, as in TodoList). Failure or no confirmation within
+// confirmTimeoutMs puts it back.
 Item {
     id: panel
     property var activity: null            // dashboard data's `activity`, or null
@@ -25,9 +27,9 @@ Item {
     function key(t) { return t.entity + "|" + t.id; }
     function sig(t) { return t.finishesAt + "/" + t.remaining; }
 
-    // Local, not yet confirmed: hidden timers, extra seconds added, and the
+    // Local, not yet confirmed: timers being removed (inert, still in their slot), extra seconds added, and the
     // sent action per timer ({id, name}).
-    property var hidden: ({})
+    property var removing: ({})
     property var added: ({})
     property var seen: ({})
     property var pending: ({})
@@ -53,18 +55,31 @@ Item {
         });
     }
 
+    // `now` reads the house's clock from its local fields; countdowns need the
+    // real instant, which differs by the house's offset (an hour off across a DST change).
+    readonly property real realNow: {
+        const shifted = now.getTime();
+        let ms = shifted;
+        for (let i = 0; i < 3; i++) ms = shifted - (houseTime(ms).getTime() - ms);
+        return ms;
+    }
+
     readonly property var shownTimers: {
         const list = (activity && activity.timers) || [];
-        const nowMs = now.getTime();
-        return list.filter(t => !hidden[key(t)]).map(t => {
+        const nowMs = realNow;
+        return list.map(t => {
             const extra = (added[key(t)] || 0) * 1000;
             const paused = t.status === "paused";
-            const finish = paused ? null : houseTime(Date.parse(t.finishesAt) + extra);
+            const endMs = t.finishesAt ? Date.parse(t.finishesAt) : NaN;
+            const hasEnd = !paused && !isNaN(endMs);
+            const finish = hasEnd ? houseTime(endMs + extra) : null;
             let left = 0;
             if (paused) left = (t.remaining || 0) * 1000 + extra;
-            else if (t.status !== "finished") left = finish.getTime() - nowMs;
+            else if (hasEnd && t.status !== "finished") left = endMs + extra - nowMs;
             return {
-                key: key(t), entity: t.entity, id: t.id, name: t.name, status: t.status,
+                key: key(t), entity: t.entity, id: t.id, name: Fmt.capitalize(t.name), status: t.status,
+                removing: !!removing[key(t)],
+                hasTime: paused || (hasEnd && t.status !== "finished"),
                 minutes: Fmt.minutesLeft(left),
                 doneText: finish ? Fmt.doneAt(finish) : ""
             };
@@ -75,7 +90,7 @@ Item {
     onActivityChanged: {
         const byKey = {};
         ((activity && activity.timers) || []).forEach(t => byKey[key(t)] = t);
-        const h = Object.assign({}, hidden), a = Object.assign({}, added),
+        const h = Object.assign({}, removing), a = Object.assign({}, added),
               s = Object.assign({}, seen), p = Object.assign({}, pending);
         for (const k in h)
             if (!byKey[k]) { delete h[k]; delete p[k]; }
@@ -86,7 +101,7 @@ Item {
         const ms = Object.assign({}, mstate);
         for (const e in ms)
             if (!byMedia[e] || byMedia[e].state === ms[e]) { delete ms[e]; delete p[mkey(e)]; }
-        hidden = h; added = a; seen = s; pending = p; mstate = ms;
+        removing = h; added = a; seen = s; pending = p; mstate = ms;
         if (Object.keys(p).length === 0) confirmTimer.stop();
     }
 
@@ -99,12 +114,12 @@ Item {
         return list.find(t => key(t) === k);
     }
     function revert(k) {
-        const h = Object.assign({}, hidden), a = Object.assign({}, added),
+        const h = Object.assign({}, removing), a = Object.assign({}, added),
               s = Object.assign({}, seen), p = Object.assign({}, pending);
         const ms = Object.assign({}, mstate);
         delete h[k]; delete a[k]; delete s[k]; delete p[k];
         if (k.startsWith("media|")) delete ms[k.slice(6)];
-        hidden = h; added = a; seen = s; pending = p; mstate = ms;
+        removing = h; added = a; seen = s; pending = p; mstate = ms;
     }
     function rawMedia(entity) {
         return ((activity && activity.media) || []).find(m => m.entity === entity);
@@ -127,12 +142,12 @@ Item {
     }
     function act(t, action) {
         const k = t.key, raw = rawTimer(k);
-        if (!raw || !(actions && actions.live)) return;      // nothing can reach Home Assistant: ignore
+        if (!raw || t.removing || !(actions && actions.live)) return;   // gone, pending, or nothing can reach Home Assistant: ignore
         if (action === "timer.add") {
             added = Object.assign({}, added, { [k]: (added[k] || 0) + 60 });
             seen = Object.assign({}, seen, { [k]: sig(raw) });
         } else {
-            hidden = Object.assign({}, hidden, { [k]: true });
+            removing = Object.assign({}, removing, { [k]: true });
         }
         const id = actions.send({ action: action, entity: t.entity, timer: t.id });
         if (id < 0) {

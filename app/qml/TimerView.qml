@@ -9,7 +9,7 @@ import QtQuick
 // frame on white ("outline"); a tap anywhere on one dismisses it.
 Item {
     id: v
-    required property var t              // {name, status, minutes, doneText}
+    required property var t              // {name, status, removing, hasTime, minutes, doneText}
     property string mode: "row"
     property string finishedStyle: "inverted"
     property real inset: Theme.pad          // block: ink to edge
@@ -19,7 +19,7 @@ Item {
     readonly property bool inverted: finishedStyle !== "outline"
     readonly property color fg: finished && inverted ? Theme.paper : Theme.ink
     readonly property bool paused: t.status === "paused"
-    readonly property string minutesText: t.minutes + " min"
+    readonly property string minutesText: t.hasTime ? t.minutes + " min" : ""
 
     Rectangle {
         objectName: v.mode === "block" ? "finished0" : (v.mode === "line" ? "line" : "")
@@ -32,6 +32,7 @@ Item {
 
         MouseArea {
             anchors.fill: parent
+            enabled: !v.t.removing              // pending: the block stays as it is, taps ignored
             onClicked: v.action("timer.dismiss")
         }
         Txt {
@@ -54,12 +55,22 @@ Item {
             color: v.fg
         }
         Txt {
+            id: lineDone
+            objectName: "lineDone"
+            visible: v.mode === "line" && v.t.doneText !== ""
+            anchors.right: parent.right
+            anchors.rightMargin: Theme.pad
+            anchors.verticalCenter: parent.verticalCenter
+            text: v.t.doneText
+            color: v.fg
+        }
+        Txt {
             visible: v.mode === "line"
             x: Theme.pad
             anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - 2 * Theme.pad
+            width: parent.width - 2 * Theme.pad - (lineDone.visible ? lineDone.width + Theme.px(12) : 0)
             elide: Text.ElideRight
-            text: v.t.name + " · " + v.t.doneText
+            text: v.t.name
             color: v.fg
             font.weight: Font.Medium
         }
@@ -113,6 +124,7 @@ Item {
         readonly property bool bigFits: numH1.advanceWidth + Theme.px(8) + unitH2.advanceWidth <= width
         Txt {
             id: bigNum
+            visible: v.t.hasTime
             boxTop: Theme.label[1] + Theme.px(8)
             text: String(v.t.minutes)
             font.family: Theme.serifTime
@@ -120,6 +132,7 @@ Item {
             lineBox: Theme.h1[1]
         }
         Txt {
+            visible: v.t.hasTime
             x: bigNum.width + Theme.px(8)
             y: bigNum.y + bigNum.baselineOffset - baselineOffset
             text: "min"
@@ -131,10 +144,12 @@ Item {
         Txt {
             id: sub
             boxTop: Theme.label[1] + Theme.px(8) + Theme.h1[1] + Theme.px(9)
-            text: v.paused ? "paused" : v.t.doneText
+            visible: v.t.removing || v.t.doneText !== "" || v.paused
+            text: v.t.removing ? "Cancelling…" : (v.paused ? "paused" : v.t.doneText)
             color: Theme.grey
         }
         Row {
+            visible: !v.t.removing
             y: parent.height - Theme.px(44)
             spacing: Theme.px(8)
             TextButton {
