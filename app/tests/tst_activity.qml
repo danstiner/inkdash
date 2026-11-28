@@ -54,6 +54,16 @@ Item {
     Component { id: policyC; RefreshPolicy {} }
     Component { id: timerRowC; TimerRow { width: Theme.px(234.7) } }
     Component { id: mediaRowC; MediaRow { width: Theme.px(234.7) } }
+    // The hero at the panel's size, 549 x 760 screen px. It counts coverFailed itself:
+    // a cover without a provider fails while the hero is still being created.
+    Component {
+        id: heroC
+        MediaHero {
+            width: Theme.px(234.7); height: Theme.px(324.6)
+            property int coverFailures: 0
+            onCoverFailed: coverFailures++
+        }
+    }
     SignalSpy { id: actionSpy; signalName: "action" }
     SignalSpy { id: failedSpy; signalName: "failed" }
     SignalSpy { id: dueSpy; signalName: "fullRefreshDue" }
@@ -844,6 +854,242 @@ Item {
             tryCompare(cover, "status", Image.Error);
             verify(!cover.visible);
             compare(find(r, "mediaTitle").x + find(r, "mediaTitle").width, cover.x - Theme.px(8));   // nothing moves
+        }
+    }
+
+    // The hero player on its own (MediaHero), at the panel's size.
+    TestCase {
+        name: "Hero"
+        when: windowShown
+
+        readonly property real inset: Theme.px(4)
+        readonly property var buttonNames: ["volumeDownButton", "previousButton", "playPauseButton", "nextButton", "volumeUpButton"]
+
+        function tapOn(item) { mouseClick(item, item.width / 2, item.height / 2); }
+        function hero(over) {
+            const m = Object.assign({ entity: "media_player.spotify", player: "Spotify", title: "Kind of Blue", artist: "Miles Davis",
+                                      playing: true, canPrevious: true, canNext: true, canVolume: true, coverHero: "" }, over || {});
+            const h = createTemporaryObject(heroC, root, { m: m });
+            verify(h);
+            actionSpy.target = h; actionSpy.clear();
+            return h;
+        }
+        function actions() { return actionSpy.signalArguments.map(a => a[0]); }
+        function baselineOf(h, it) { return it.mapToItem(h, 0, it.baselineOffset).y; }
+        function capTopOf(h, it, cap) { return baselineOf(h, it) - cap * it.font.pixelSize; }
+        // A CircleButton's drawn circle; null for a bare icon button.
+        function circleOf(btn) {
+            for (const c of btn.children)
+                if (c.radius !== undefined && c.border !== undefined) return c;
+            return null;
+        }
+
+        function test_hero_geometry() {
+            const h = hero();
+            compare(h.width, 549);
+            compare(h.height, 760);
+            const label = find(h, "heroLabel"), cover = find(h, "heroCover"), title = find(h, "heroTitle"),
+                  artist = find(h, "heroArtist"), play = find(h, "playPauseButton");
+            verify(label && cover && title && artist && play);
+
+            // the player's name, as a row's
+            compare(label.text, "Spotify");
+            compare(label.x, inset);
+            compare(label.font.capitalization, Font.AllUppercase);
+            const labelBase = inset + Theme.baselineIn(Theme.label[0], Theme.label[1]);
+            fuzzyCompare(baselineOf(h, label), labelBase, 0.01);
+
+            // the cover: 209 px square at the inset, 10 px under the label's baseline
+            compare(cover.x, inset);
+            compare(cover.width, Theme.px(209));
+            compare(cover.height, Theme.px(209));
+            fuzzyCompare(cover.y, labelBase + Theme.px(10), 0.51);
+            compare(cover.y, Math.round(cover.y));
+            compare(cover.fillMode, Image.PreserveAspectCrop);
+            compare(cover.source.toString(), "");            // no cover given
+            compare(h.coverFailures, 0);
+
+            // the title's capitals 10 px under the cover, the artist's line directly under the title's
+            compare(title.text, "Kind of Blue");
+            compare(title.x, inset);
+            compare(title.font.family, Theme.serif);
+            compare(title.font.weight, Font.Medium);
+            compare(title.font.pixelSize, Theme.text[0]);
+            fuzzyCompare(capTopOf(h, title, Theme.serifCap), cover.y + cover.height + Theme.px(10), 0.51);
+            const titleBox = baselineOf(h, title) - Theme.baselineIn(Theme.text[0], Theme.text[1]);
+            fuzzyCompare(titleBox, Math.round(titleBox), 0.01);          // its line box on a whole pixel
+            compare(artist.text, "Miles Davis");
+            compare(artist.x, inset);
+            compare(artist.font.family, Theme.sans);
+            compare(artist.font.pixelSize, Theme.text[0]);
+            verify(Qt.colorEqual(artist.color, Theme.grey));
+            fuzzyCompare(baselineOf(h, artist), baselineOf(h, title) + Theme.text[1], 0.01);
+
+            // the play circle: 8 px under the artist's baseline, its bottom on the panel's (324.6)
+            const circle = circleOf(play);
+            verify(circle);
+            compare(circle.height, Theme.px(36));
+            const top = circle.mapToItem(h, 0, 0).y;
+            fuzzyCompare(top, baselineOf(h, artist) + Theme.px(8), 0.51);
+            compare(top, Math.round(top));
+            verify(Math.abs(top + circle.height - 324.6 * Theme.dp) <= 1, "circle bottom " + (top + circle.height));
+            compare(top + circle.height, h.height);
+            // the tap area hangs at most 4 px below the panel
+            verify(play.y + play.height - h.height <= Theme.px(4), "tap bottom " + (play.y + play.height));
+        }
+
+        function test_hero_buttons_and_slots() {
+            const h = hero();
+            const slot = (h.width - 2 * inset) / 5;
+            const icons = ["volume-down", "skip-back", "pause", "skip-forward", "volume-up"];
+            const b = buttonNames.map(n => find(h, n));
+            for (let i = 0; i < 5; i++) {
+                verify(b[i], buttonNames[i]);
+                verify(b[i].visible, buttonNames[i]);
+                // both edges on the screen pixel nearest the slot's
+                fuzzyCompare(b[i].x, inset + i * slot, 0.51, buttonNames[i]);
+                fuzzyCompare(b[i].x + b[i].width, inset + (i + 1) * slot, 0.51, buttonNames[i]);
+                compare(b[i].x, Math.round(b[i].x), buttonNames[i]);
+                compare(b[i].height, Theme.px(44), buttonNames[i]);
+                compare(b[i].y, b[0].y, buttonNames[i]);
+                compare(b[i].iconName, icons[i]);
+                if (i > 0) compare(b[i].x, b[i - 1].x + b[i - 1].width);   // the slots tile
+            }
+            compare(b[0].x, inset);
+            compare(b[4].x + b[4].width, h.width - inset);
+
+            // play/pause: the action cards' circle button in the middle slot
+            const play = b[2], circle = circleOf(play);
+            verify(circle);
+            compare(circle.width, Theme.px(36));
+            compare(circle.height, Theme.px(36));
+            compare(circle.radius, Theme.px(36) / 2);
+            compare(circle.border.width, Theme.stroke);
+            compare(play.iconSize, Theme.px(18));
+            verify(!play.on);
+            const cx = circle.mapToItem(h, circle.width / 2, 0).x;
+            fuzzyCompare(cx, play.x + play.width / 2, 0.51);
+            fuzzyCompare(cx, h.width / 2, 1);
+
+            // the others: bare 24 px icons centred in their slots, level with the circle
+            const cy = circle.mapToItem(h, 0, circle.height / 2).y;
+            for (const i of [0, 1, 3, 4]) {
+                verify(!circleOf(b[i]), buttonNames[i]);
+                const icon = find(b[i], "icon");
+                verify(icon, buttonNames[i]);
+                compare(icon.size, Theme.px(24), buttonNames[i]);
+                compare(icon.width, Theme.px(24), buttonNames[i]);
+                const p = icon.mapToItem(h, icon.width / 2, icon.height / 2);
+                fuzzyCompare(p.x, b[i].x + b[i].width / 2, 0.51, buttonNames[i]);
+                fuzzyCompare(p.y, cy, 0.51, buttonNames[i]);
+            }
+
+            h.m = Object.assign({}, h.m, { playing: false });
+            compare(play.iconName, "play");
+            h.m = Object.assign({}, h.m, { playing: true });
+            compare(play.iconName, "pause");
+        }
+
+        function test_hero_without_volume_or_skips() {
+            const h = hero();
+            const b = buttonNames.map(n => find(h, n));
+            const xs = b.map(it => it.x), ys = b.map(it => it.y);
+            const titleY = find(h, "heroTitle").y, coverY = find(h, "heroCover").y;
+
+            h.m = Object.assign({}, h.m, { canVolume: false, canPrevious: false, canNext: false });
+            verify(!b[0].visible);
+            verify(!b[1].visible);
+            verify(b[2].visible);
+            verify(!b[3].visible);
+            verify(!b[4].visible);
+            compare(b.map(it => it.x), xs);                  // the slots stay empty: nothing moves
+            compare(b.map(it => it.y), ys);
+            compare(find(h, "heroTitle").y, titleY);
+            compare(find(h, "heroCover").y, coverY);
+
+            for (const it of b) mouseClick(h, it.x + it.width / 2, it.y + it.height / 2);
+            compare(actions(), ["media.play_pause"]);        // empty slots take no taps
+
+            // each on its own
+            h.m = Object.assign({}, h.m, { canVolume: true });
+            verify(b[0].visible && b[4].visible);
+            verify(!b[1].visible && !b[3].visible);
+            h.m = Object.assign({}, h.m, { canVolume: false, canPrevious: true });
+            verify(b[1].visible);
+            verify(!b[0].visible && !b[3].visible && !b[4].visible);
+            h.m = Object.assign({}, h.m, { canPrevious: false, canNext: true });
+            verify(b[3].visible);
+            verify(!b[0].visible && !b[1].visible && !b[4].visible);
+            compare(b[2].x, xs[2]);
+
+            // created without them
+            const bare = hero({ canVolume: false, canPrevious: false, canNext: false });
+            compare(find(bare, "playPauseButton").x, xs[2]);
+            compare(find(bare, "playPauseButton").y, ys[2]);
+            verify(!find(bare, "volumeDownButton").visible);
+            verify(!find(bare, "volumeUpButton").visible);
+        }
+
+        function test_hero_taps() {
+            const h = hero();
+            for (const n of buttonNames) tapOn(find(h, n));
+            compare(actions(), ["media.volume_down", "media.previous", "media.play_pause", "media.next", "media.volume_up"]);
+
+            // the label, cover and text do nothing
+            const cover = find(h, "heroCover"), title = find(h, "heroTitle");
+            mouseClick(h, Theme.px(20), Theme.px(10));
+            mouseClick(h, cover.x + cover.width / 2, cover.y + cover.height / 2);
+            mouseClick(h, h.width - Theme.px(6), cover.y + cover.height / 2);
+            mouseClick(h, Theme.px(20), title.y + title.height / 2);
+            compare(actionSpy.count, 5);
+        }
+
+        function test_hero_elides_long_text() {
+            const h = hero({ player: "Living room Sonos Arc Ultra in the corner by the window",
+                             title: "So What (Live at the Plugged Nickel, 1965)",
+                             artist: "Miles Davis Quintet featuring John Coltrane" });
+            for (const n of ["heroLabel", "heroTitle", "heroArtist"]) {
+                const it = find(h, n);
+                compare(it.x, inset, n);
+                compare(it.x + it.width, h.width - inset, n);    // elided at the right inset
+                verify(it.truncated, n);
+                compare(it.lineCount, 1, n);
+                verify(it.contentWidth <= h.width - 2 * inset, n);
+            }
+            // the long text moves nothing
+            const short_ = hero();
+            for (const n of ["heroCover", "heroTitle", "heroArtist", "playPauseButton"])
+                compare(find(h, n).y, find(short_, n).y, n);
+
+            // short text isn't elided
+            verify(!find(short_, "heroTitle").truncated);
+            verify(!find(short_, "heroArtist").truncated);
+            verify(!find(short_, "heroLabel").truncated);
+        }
+
+        function test_hero_without_title_or_artist() {
+            const h = hero({ title: "", artist: "" });
+            compare(texts(h), ["Spotify"]);
+            const full = hero();
+            compare(find(h, "playPauseButton").y, find(full, "playPauseButton").y);   // nothing moves
+            compare(find(h, "heroCover").y, find(full, "heroCover").y);
+        }
+
+        function test_hero_cover_error_signals() {
+            ignoreWarning(/Invalid image provider|Cannot open/);     // the test binary has no art provider
+            const h = hero({ coverHero: "file:///nonexistent-hero.png" });
+            const cover = find(h, "heroCover");
+            compare(cover.source.toString(), Theme.artSource("file:///nonexistent-hero.png", "crop"));
+            tryCompare(cover, "status", Image.Error);
+            tryCompare(h, "coverFailures", 1);
+            verify(!cover.visible);
+            const y = find(h, "playPauseButton").y;
+
+            // a change that isn't the cover doesn't report it again
+            h.m = Object.assign({}, h.m, { playing: false, title: "Blue in Green" });
+            wait(50);
+            compare(h.coverFailures, 1);
+            compare(find(h, "playPauseButton").y, y);
         }
     }
 }

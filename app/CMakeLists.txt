@@ -31,6 +31,7 @@ set(QML_FILES
     qml/IconButton.qml
     qml/TimerRow.qml
     qml/MediaRow.qml
+    qml/MediaHero.qml
     qml/CardSlot.qml
     qml/HeatCard.qml
     qml/LightsCard.qml
