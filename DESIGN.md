@@ -65,17 +65,19 @@ Spacing:
   - At most three rows; past that, the third becomes "+N more".
 
 ## Activity panel (column 3)
-While a voice timer runs or media plays, the artwork box (y 116.4 to 441) shows them instead. With nothing active the artwork is back. While it is hidden the gallery isn't reachable. Taps outside the controls do nothing.
-- **Timers** (active, paused, finished; never cancelled), each with its name (else its length, "10-minute timer"):
-  - Running: the minutes left in H1 digits with "min" in H2 (H2 digits when "NNN min" would not fit the column; "12 min", rounded up, so the last minute reads "1 min"), "done 6:42" in grey, and two 44 px buttons, "+1 min" and "Cancel".
-  - Paused: the frozen minutes and "paused".
-  - Finished: inverted, white on black, with the name and "done 6:42". Tapping it dismisses it in Home Assistant. It also goes when it is dismissed in Home Assistant, or 24 hours after it finished. An outline style (heavy border, no fill) is in the code (`finishedStyle`) for comparison; inverted is the look.
-- **Pending taps:** dismissing or cancelling a timer doesn't remove it at once (nothing moves under the finger). It keeps its slot, inert, until the add-on stops listing it; a running timer shows "Cancelling…" in grey meanwhile. A failure or 15 s of silence restores it. Names show with a capital first letter.
-- **Media players**, each with the player's name, title (serif), artist (grey), the cover in greyscale (a music icon without one), and play/pause, plus previous and next where the player has them.
-- **Layouts:** nothing active, the artwork. One player, no timer: the full panel (name label, large cover, title, artist, previous / play-pause / next). Two or more players: stacked strips (small cover, title, player name, play/pause), most recent first. Timers: the soonest running or paused one is large with its buttons, the others are one line each (name, minutes). Timers and players: timers on top, strips below.
-- **When it doesn't all fit,** in this order: finished timers (one is a full block; two or more are inverted lines, at most two, then "+N more done"), then running and paused timers (every one a one-line row, without buttons, while a finished timer shows), then player strips. What is left is one last grey line, "+N more".
+While a voice timer runs or media plays, the artwork box (y 116.4 to 441) shows them instead. With nothing active the artwork is back. While it is hidden the gallery isn't reachable. Taps outside the controls do nothing. The panel (234.7 x 324.6 design px) is a stack of rows, one per timer and per player, in one format: no strips, no full-panel player. Rows have a 4 px inset left and right. Sizes below are design px.
+- **Order:** timers by completion time, earliest first (finished by when they finished; running by when they will finish; paused as if resumed now), so a timer that finishes keeps its place. Then players, most recent first.
+- **Timer row** (92 tall, never cancelled ones):
+  - Title in the section-label style (sans caps 14, grey): the base name in capitals plus " TIMER", "PASTA TIMER". A trailing "timer" in the name is dropped, so "Pasta timer" isn't doubled. An unnamed timer's base name is its length, from the add-on ("10 MIN", "2 HR"). A long name is elided, keeping " TIMER".
+  - Countdown, minutes rounded up (the last minute reads "1 min"; finished "0 min"; paused shows the frozen time). Up to 90 min: the number in H1 and "min" in H2 beside it. Over 90 min: one 36 px line, "1 hr 31 min", "2 hr"; from 10 hours only the hours, "11 hr".
+  - Two bare 24 px icons in 54 x 44 tap areas at the right edge: pause (play while paused), then x, centred on the digits' baseline. Pause pauses, play resumes, x cancels. A tap elsewhere on a running or paused row also pauses or resumes it.
+  - Finished: the row inverted (black, white text), "0 min", no pause slot. The black reaches half the gap (8 px) to a neighbouring row or the "+k more" line, not past the panel's edge. A tap anywhere on it, x included, dismisses it in Home Assistant. It also goes when dismissed in Home Assistant, or 24 hours after it finished.
+  - No "done 3:27" line, no "paused" line, no "+1 min".
+- **Player row** (108 tall): the player's name as the title (one line); the song (serif 16) and the artist (sans 16, grey), one line each, elided before the cover; below them previous, play/pause and next as bare icons in 54 x 44 areas on a 54 px step, previous and next only when the player has them (their slots stay empty). The cover is 67 px square at the right, greyscale, and sits level with the song's capitals and the icons' bottom. No cover: nothing there, and nothing else moves. There is no music-icon placeholder.
+- **Pending taps:** a tap shows at once and nothing moves under the finger. A cancelled or dismissed timer keeps its row, inert, until the add-on stops listing it, so a second tap can't land on the row below. A failure or 15 s of silence restores it.
+- **When it doesn't all fit:** rows are 16 px apart from the panel's top and shown only whole, in the order above. What is left is counted in one grey line, "+k more" (sans 16), 12 px under the last row; room for it is kept only when needed. Two timers and a player fit, and three timers; a timer and two players don't (the second player becomes "+1 more").
 - **Countdown:** it moves only on the clock's minute tick. Nothing counts in seconds, and the add-on doesn't push for it.
-- **Refresh:** when the last inverted block goes, the app does a full refresh about 2 s later so the black doesn't ghost.
+- **Refresh:** when the last inverted row goes, the app does a full refresh about 2 s later so the black doesn't ghost.
 
 ## Behaviour notes
 - Summary is LLM-written, ≤ 3 lines (≤ 160 chars, asked for as about 25 words); mention only what's unusual. The add-on checks the fit at the line's 501 px.

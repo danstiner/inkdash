@@ -142,7 +142,7 @@
         "id": "01JPASTA",
         "name": "Pasta",
         "status": "finished",
-        "finishesAt": "2026-11-26T18:42:00-08:00",
+        "finishesAt": "2026-11-26T14:42:00-08:00",
         "remaining": null
       },
       {
@@ -151,6 +151,14 @@
         "name": "Laundry",
         "status": "active",
         "finishesAt": "2026-11-26T15:27:00-08:00",
+        "remaining": null
+      },
+      {
+        "entity": "timer_list.kitchen_satellite",
+        "id": "01JROAST",
+        "name": "2 hr",
+        "status": "active",
+        "finishesAt": "2026-11-26T17:00:00-08:00",
         "remaining": null
       }
     ],
