@@ -306,6 +306,29 @@ move it). Ties keep that order.
 
 None. Lock rows aren't built until there's a lock.
 
+### Activity: timers and media
+
+Shown in place of the artwork while something is active (DESIGN.md has the look). It is the contract's `activity` key, absent when nothing is active.
+
+- **Timers:** voice timers through Home Assistant's `timer_list` entities. At startup the add-on finds every `timer_list.*` and subscribes to each with `timer_list/item/subscribe`: a snapshot, then change events. A failed subscription is logged once and leaves that list empty. A list added later needs an add-on restart. Phone timers and `timer.*` helpers are not followed.
+  - Counts: active and paused timers; a finished timer for 24 hours after `ended_at`, unless removed sooner. Never cancelled.
+  - Name: the timer's `name`, else its length ("10-minute timer", "45-second timer").
+  - Order: finished first (latest first), then by when each would finish, soonest first (paused: now plus what remains).
+  - `finishesAt` is ISO with the house's offset; `remaining` (seconds) only when paused. The tablet works the countdown out itself on its minute tick, so nothing is pushed for it.
+- **Media:** every `media_player.*` not in `media_exclude`, from the state feed. A player counts while `playing`, and while `paused` for 15 minutes after its state changed (`last_changed`). Most recent first. Name: the device's name, else `friendly_name`. `canPrevious` / `canNext` come from `supported_features` (bits 16 and 32).
+- **15-minute and 24-hour rules:** neither moment is a state change, so after each build the add-on schedules one rebuild for the soonest of them. When a player passes its 15 minutes, or a finished timer its 24 hours, `activity` changes and is pushed.
+- **Covers:** `entity_picture` is fetched from Home Assistant (its token goes only to Home Assistant's own origin), rendered greyscale, square and centre-cropped, at 374 px (full panel) and 94 px (strip), and served at `/media/<key>-<kind>.png?v=<rev>` (`kind` is `full` or `strip`; `key` the player's object id; `rev` the first 10 hex of the picture URL's sha1) behind the dashboard token. The contract carries `cover: {key, rev}`, or null when there is none. Only covers of players shown are kept.
+- **Actions:** the entity must be a discovered timer list or a watched player.
+
+  | Tap | Message | Carried out as |
+  |---|---|---|
+  | Finished timer | `timer.dismiss` `{entity, timer}` | `timer_list.remove_timer` |
+  | Cancel | `timer.cancel` `{entity, timer}` | `timer_list.cancel_timer` |
+  | +1 min | `timer.add` `{entity, timer}` | `timer_list.add_time`, 60 s |
+  | Play/pause, next, previous | `media.play_pause` / `media.next` / `media.previous` `{entity}` | `media_player.media_play_pause` / `media_next_track` / `media_previous_track` |
+
+  The timer's id travels as `timer`: the app uses `id` for its own request id.
+
 ### Plants (later)
 
 - **Source:** a moisture sensor per plant, with a threshold.
@@ -315,7 +338,7 @@ None. Lock rows aren't built until there's a lock.
   it, so a reading near the line doesn't flicker.
 
 The artwork comes from the add-on too: `GET /art/catalog.json` and `GET /art/<id>-panel.png` / `-full.png`,
-behind the same token. See the Artwork section of [`addon/DOCS.md`](addon/DOCS.md).
+behind the same token, and cover pictures at `GET /media/<key>-<kind>.png`. See the Artwork section of [`addon/DOCS.md`](addon/DOCS.md).
 
 ## The contract, shaped for configurable cards
 
@@ -456,6 +479,8 @@ ghosting, so fewer is better even when they're fast.
 | Heat or cool – / + | `climate.set` with the new set point, once taps stop for about 1.5 s | `climate.set_temperature`, with `temperature`, or `target_temp_low` / `target_temp_high` in `heat_cool` mode |
 | Light | `light.set` with the desired on/off state | `light.turn_on` / `light.turn_off`. Sending the desired state rather than a toggle means a retry can't flip it twice. |
 | Tick a to-do | `todo.complete` with the Todoist task id, sent when the 2.5 s "leaving" delay ends, so un-ticking within that window sends nothing | Close the task through Todoist's API |
+
+The activity panel's taps are listed under Activity: timers and media.
 
 The screen updates the moment it's tapped, which it already does. It then
 keeps that local value until one of three things happens:

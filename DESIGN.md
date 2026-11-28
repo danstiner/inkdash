@@ -39,6 +39,7 @@ Spacing:
 - Top block: 3 equal columns, from y 16 to 441.
   - Columns 1–2: header, summary, then the TODAY and TODO lists.
   - Column 3: weather, then artwork and caption.
+- Column 3 swaps the weather-to-cards artwork for the activity panel while a timer or media is active (below).
 - Bottom row: 4 cards, bottom-aligned: Heat · Lights · EV · Home.
 
 ## Components
@@ -63,7 +64,19 @@ Spacing:
   - The label sits at the top like the other cards'. Rows hang from just under it, so a full card's third row lines up with the other cards' grey lines.
   - At most three rows; past that, the third becomes "+N more".
 
+## Activity panel (column 3)
+While a voice timer runs or media plays, the artwork box (y 116.4 to 441) shows them instead. With nothing active the artwork is back. While it is hidden the gallery isn't reachable. Taps outside the controls do nothing.
+- **Timers** (active, paused, finished; never cancelled), each with its name (else its length, "10-minute timer"):
+  - Running: the minutes left in H2 ("12 min", rounded up, so the last minute reads "1 min"), "done 6:42" in grey, and two 44 px buttons, "+1 min" and "Cancel".
+  - Paused: the frozen minutes and "paused".
+  - Finished: inverted, white on black, with the name and "done 6:42". Tapping it dismisses it in Home Assistant. It also goes when it is dismissed in Home Assistant, or 24 hours after it finished. An outline style (heavy border, no fill) is in the code (`finishedStyle`) for comparison; inverted is the look.
+- **Media players**, each with the player's name, title (serif), artist (grey), the cover in greyscale (a music icon without one), and play/pause, plus previous and next where the player has them.
+- **Layouts:** nothing active, the artwork. One player, no timer: the full panel (name label, large cover, title, artist, previous / play-pause / next). Two or more players: stacked strips (small cover, title, player name, play/pause), most recent first. Timers: the soonest running one is large with its buttons, the others are one line each (name, minutes). Timers and players: timers on top, strips below.
+- **When it doesn't all fit,** in this order: finished timers (one is a full block; two or more are inverted lines, at most two, then "+N more done"), then running and paused timers (every one a one-line row, without buttons, while a finished timer shows), then player strips. What is left is one last grey line, "+N more".
+- **Countdown:** it moves only on the clock's minute tick. Nothing counts in seconds, and the add-on doesn't push for it.
+- **Refresh:** when the last inverted block goes, the app does a full refresh about 2 s later so the black doesn't ghost.
+
 ## Behaviour notes
 - Summary is LLM-written, ≤ 3 lines (≤ 160 chars, asked for as about 25 words); mention only what's unusual. The add-on checks the fit at the line's 501 px.
-- Artwork: a random work at boot, then the next one each day; the panel is cut 0.88 wide to 1 tall; the art box is 0.87, so the panels fit. The art column can later host timers / media controls.
+- Artwork: a random work at boot, then the next one each day; the panel is cut 0.88 wide to 1 tall; the art box is 0.87, so the panels fit. The art column shows timers and media while they are active (Activity panel).
 - The summary is capped at three lines and top-anchored under the header. The lists start at a fixed height below it, so they don't move when the summary is one line, three or none.

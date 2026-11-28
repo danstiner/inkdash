@@ -39,7 +39,7 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 | `todoist_token` | Optional. Todoist API token; leave empty to hide tasks. |
 | `todoist_filter` | Todoist filter for the task list. Default `today \| overdue`. |
 | `calendars_exclude` | Calendar entity IDs to leave out. All other calendars are shown. |
-| `media_exclude` | Media player entity IDs to leave out of the activity panel (a TV that reports playing whenever an app is open). |
+| `media_exclude` | Media player entity IDs to leave out of the activity panel (a TV that reports playing whenever an app is open). Players are read at startup. |
 | `lights` | List of `entity` (a light entity) and `name` (the label shown). |
 | `car.battery` | Battery level sensor. Set it to enable the car card. |
 | `car.limit` | AC charge limit number entity (shown while charging at home or on AC). |
@@ -79,6 +79,16 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 The display's lights card shows at most three lights; list the ones you want first. Each name shows under its bulb, and long ones are shortened (about 7 letters fit).
 
 Home Assistant notifications show on the Home card until they are cleared in Home Assistant. A print in progress shows in regular text: its finish time, or "Printing" when there is none. With `vacuum` set, "Ron stuck" shows in bold, and "Ron vacuuming", "returning" or "charging" in regular text. With `litter_box` set, a full drawer, a fault or low litter shows in bold ("Empty litter box", "Add litter"), and "Litter box busy" and the pet's weight in regular text. Regular rows are ordered newest first.
+
+## Timers and media
+
+While a timer runs or media plays, the display shows it in place of the artwork.
+
+- **Timers** come from voice devices. The device must be an ESPHome voice device with timers enabled: in Home Assistant 2026.12 only ESPHome devices get a timer list. Timers set on a phone aren't shown. Tapping a finished timer dismisses it in Home Assistant; "+1 min" and "Cancel" work on a running one. A finished timer drops off after 24 hours.
+- **Media** is every media player that is playing, or paused for less than 15 minutes. List a player in `media_exclude` to leave it out.
+- The timer lists and media players are read once when the add-on starts. After adding a voice device or a player, restart the add-on.
+
+The add-on fetches each cover from Home Assistant and serves it, greyscale, at `/media/<player>-full.png` and `-strip.png` with the same token as the dashboard data. It keeps only the covers of the players shown.
 
 The list of calendars is read once when the add-on starts. After adding a calendar
 to Home Assistant, restart the add-on to pick it up.
