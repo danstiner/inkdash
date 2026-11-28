@@ -136,7 +136,7 @@ def test_media_fields():
     assert living == {"entity": "media_player.living_room", "player": "Living Room Sonos",
                       "title": "So What", "artist": "Miles Davis", "state": "playing",
                       "cover": {"key": "living_room", "rev": hashlib.sha1(pic.encode()).hexdigest()[:10]},
-                      "canPrevious": False, "canNext": True}
+                      "canPrevious": False, "canNext": True, "canVolume": False}
     assert kitchen["player"] == "kitchen" and kitchen["cover"] is None
     assert kitchen["canPrevious"] and kitchen["canNext"] and kitchen["title"] is None
     assert den["player"] == "Den" and not den["canNext"]
@@ -167,3 +167,13 @@ def test_timers_ordered_by_completion_time():
     }}
     piece, _ = activity_piece({}, lists, [], NOW, TZ, {})
     assert [t["name"] for t in piece["timers"]] == ["A", "B", "D", "C"]
+
+
+@pytest.mark.parametrize("features,expected", [
+    (4, True), (1024, True), (4 | 1024, True), (16 | 32, False), (None, False),
+])
+def test_can_volume_from_supported_features(features, expected):
+    extra = {} if features is None else {"supported_features": features}
+    states = states_of(player("media_player.a", "playing", **extra))
+    piece, _ = activity_piece(states, {}, ["media_player.a"], NOW, TZ, {})
+    assert piece["media"][0]["canVolume"] is expected

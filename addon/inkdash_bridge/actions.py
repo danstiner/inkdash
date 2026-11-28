@@ -12,7 +12,8 @@ from .todoist import Todoist, TodoistError
 log = logging.getLogger(__name__)
 
 ACTIONS = ("climate.set", "light.set", "todo.complete", "timer.dismiss", "timer.cancel",
-           "timer.pause", "timer.resume", "media.play_pause", "media.next", "media.previous")
+           "timer.pause", "timer.resume", "media.play_pause", "media.next", "media.previous",
+           "media.volume_down", "media.volume_up")
 
 # action -> (service, extra service data)
 _TIMER_SERVICES = {
@@ -25,6 +26,8 @@ _MEDIA_SERVICES = {
     "media.play_pause": "media_play_pause",
     "media.next": "media_next_track",
     "media.previous": "media_previous_track",
+    "media.volume_down": "volume_down",
+    "media.volume_up": "volume_up",
 }
 
 

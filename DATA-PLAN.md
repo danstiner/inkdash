@@ -315,9 +315,9 @@ Shown in place of the artwork while something is active (DESIGN.md has the look)
   - Name: the timer's `name`, else its length in words ("45 sec", "10 min", "90 min", "1 hr 31 min", "2 hr").
   - Order: by completion time: finished timers first, oldest-finished first, then the rest by when each would finish, soonest first (paused: now plus what remains).
   - `finishesAt` is ISO with the house's offset; `remaining` (seconds) only when paused. The tablet works the countdown out itself on its minute tick, so nothing is pushed for it.
-- **Media:** every `media_player.*` not in `media_exclude`, from the state feed. A player counts while `playing`, and while `paused` for 15 minutes after its state changed (`last_changed`). Most recent first. Name: the device's name, else `friendly_name`. `canPrevious` / `canNext` come from `supported_features` (bits 16 and 32).
+- **Media:** every `media_player.*` not in `media_exclude`, from the state feed. A player counts while `playing`, and while `paused` for 15 minutes after its state changed (`last_changed`). Most recent first. Name: the device's name, else `friendly_name`. `canPrevious` / `canNext` come from `supported_features` (bits 16 and 32), `canVolume` from bit 4 (VOLUME_SET) or 1024 (VOLUME_STEP).
 - **15-minute and 24-hour rules:** neither moment is a state change, so after each build the add-on schedules one rebuild for the soonest of them. When a player passes its 15 minutes, or a finished timer its 24 hours, `activity` changes and is pushed.
-- **Covers:** `entity_picture` is fetched from Home Assistant (its token goes only to Home Assistant's own origin), rendered greyscale, square and centre-cropped, at 157 px (`row`), and served at `/media/<key>-row.png?v=<rev>` (`key` the player's object id; `rev` the first 10 hex of the picture URL's sha1) behind the dashboard token. The contract carries `cover: {key, rev}`, or null when there is none. Only covers of players shown are kept.
+- **Covers:** `entity_picture` is fetched from Home Assistant (its token goes only to Home Assistant's own origin), rendered greyscale, square and centre-cropped, at 157 px (`row`) and 489 px (`hero`), and served at `/media/<key>-<kind>.png?v=<rev>` (`key` the player's object id; `rev` the first 10 hex of the picture URL's sha1) behind the dashboard token. The contract carries `cover: {key, rev}`, or null when there is none. Only covers of players shown are kept.
 - **Actions:** the entity must be a discovered timer list or a watched player.
 
   | Tap | Message | Carried out as |
@@ -327,6 +327,7 @@ Shown in place of the artwork while something is active (DESIGN.md has the look)
   | Pause | `timer.pause` `{entity, timer}` | `timer_list.pause_timer` |
   | Resume | `timer.resume` `{entity, timer}` | `timer_list.unpause_timer` |
   | Play/pause, next, previous | `media.play_pause` / `media.next` / `media.previous` `{entity}` | `media_player.media_play_pause` / `media_next_track` / `media_previous_track` |
+  | Volume down, up | `media.volume_down` / `media.volume_up` `{entity}` | `media_player.volume_down` / `volume_up` |
 
   The timer's id travels as `timer`: the app uses `id` for its own request id.
 
@@ -339,7 +340,7 @@ Shown in place of the artwork while something is active (DESIGN.md has the look)
   it, so a reading near the line doesn't flicker.
 
 The artwork comes from the add-on too: `GET /art/catalog.json` and `GET /art/<id>-panel.png` / `-full.png`,
-behind the same token, and cover pictures at `GET /media/<key>-row.png`. See the Artwork section of [`addon/DOCS.md`](addon/DOCS.md).
+behind the same token, and cover pictures at `GET /media/<key>-row.png` and `-hero.png`. See the Artwork section of [`addon/DOCS.md`](addon/DOCS.md).
 
 ## The contract, shaped for configurable cards
 

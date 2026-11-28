@@ -324,6 +324,8 @@ async def test_timer_add_is_no_longer_an_action(ha):
     ("media.play_pause", "media_play_pause"),
     ("media.next", "media_next_track"),
     ("media.previous", "media_previous_track"),
+    ("media.volume_down", "volume_down"),
+    ("media.volume_up", "volume_up"),
 ])
 async def test_media_action_calls_service(ha, action, service):
     actions, _, _ = make(ha)
@@ -337,6 +339,12 @@ async def test_media_action_calls_service(ha, action, service):
 async def test_timer_action_on_an_unknown_list_is_refused(ha):
     actions, _, _ = make(ha)
     r = await actions.handle({"action": "timer.dismiss", "id": 1, "entity": "timer_list.other", "timer": "t"})
+    assert r["error"] == "not allowed" and ha.calls == []
+
+
+async def test_volume_action_rejects_unwatched_player(ha):
+    actions, _, _ = make(ha)
+    r = await actions.handle({"action": "media.volume_up", "id": 1, "entity": "media_player.excluded"})
     assert r["error"] == "not allowed" and ha.calls == []
 
 

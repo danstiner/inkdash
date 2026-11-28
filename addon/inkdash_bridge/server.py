@@ -196,6 +196,6 @@ def make_app(bridge, opts: Options, *, actions=None, art: ArtStore | None = None
         app.router.add_get("/art/catalog.json", art_catalog)
         app.router.add_get(r"/art/{id:[a-z0-9-]+}-{kind:panel|full}.png", art_image)
     if covers is not None:
-        app.router.add_get(r"/media/{key:[a-z0-9_]+}-{kind:row}.png", media_image)
+        app.router.add_get(r"/media/{key:[a-z0-9_]+}-{kind:row|hero}.png", media_image)
     app.on_shutdown.append(close_sockets)
     return app

@@ -40,16 +40,16 @@ def store(tmp_path, fetch, base="http://ha:8123"):
     return CoverStore(tmp_path / "covers", base, "tok", fetch)
 
 
-def test_cover_rendered_once_at_157():
-    assert SIZES == {"row": 157}
+def test_cover_sizes():
+    assert SIZES == {"row": 157, "hero": 489}
 
 
-async def test_renders_row_size_greyscale_square(tmp_path):
+async def test_covers_rendered_at_row_and_hero_sizes(tmp_path):
     fetch = Fetcher()
     s = store(tmp_path, fetch)
     s.set_current({"living_room": "/api/media_player_proxy/media_player.living_room?token=abc"})
     rev = picture_rev("/api/media_player_proxy/media_player.living_room?token=abc")
-    for kind, size in (("row", 157),):
+    for kind, size in (("row", 157), ("hero", 489)):
         path = await s.get("living_room", kind)
         assert path.name == f"living_room-{rev}-{kind}.png"
         with Image.open(path) as img:
@@ -117,7 +117,7 @@ async def test_set_current_deletes_stale_keys_and_revs(tmp_path):
     assert list((tmp_path / "covers").glob("*.png")) == []
     await s.get("a", "row")
     s.set_current({"a": "/p2"})                         # unchanged: kept
-    assert len(list((tmp_path / "covers").glob("*.png"))) == 1
+    assert len(list((tmp_path / "covers").glob("*.png"))) == len(SIZES)
 
 
 async def _client(s):
@@ -126,7 +126,7 @@ async def _client(s):
     return client
 
 
-async def test_media_route(tmp_path):
+async def test_media_route_serves_row_and_hero(tmp_path):
     s = store(tmp_path, Fetcher())
     s.set_current({"living_room": "/p"})
     client = await _client(s)
@@ -137,6 +137,10 @@ async def test_media_route(tmp_path):
         assert "immutable" in r.headers["Cache-Control"]
         with Image.open(io.BytesIO(await r.read())) as img:
             assert img.size == (157, 157)
+        r = await client.get("/media/living_room-hero.png", headers=GOOD)
+        assert r.status == 200
+        with Image.open(io.BytesIO(await r.read())) as img:
+            assert img.size == (489, 489)
         assert (await client.get("/media/nope-row.png", headers=GOOD)).status == 404
         for old in ("full", "strip"):
             assert (await client.get(f"/media/living_room-{old}.png", headers=GOOD)).status == 404

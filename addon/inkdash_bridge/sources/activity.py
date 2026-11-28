@@ -10,6 +10,7 @@ PAUSED_FOR = timedelta(minutes=15)
 FINISHED_FOR = timedelta(hours=24)
 _PREVIOUS_TRACK = 16
 _NEXT_TRACK = 32
+_VOLUME = 4 | 1024      # VOLUME_SET or VOLUME_STEP
 _REV_LENGTH = 10
 
 
@@ -145,6 +146,7 @@ def _media(states: States, media_players: Sequence[str], now: datetime,
             "cover": cover,
             "canPrevious": bool(features & _PREVIOUS_TRACK),
             "canNext": bool(features & _NEXT_TRACK),
+            "canVolume": bool(features & _VOLUME),
         }))
     counted.sort(key=lambda pair: pair[0], reverse=True)
     return [i for _, i in counted], next_change
