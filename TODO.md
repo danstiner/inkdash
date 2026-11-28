@@ -94,6 +94,7 @@ The reviews deferred these as fine to leave for now.
 
 ## Not built yet
 
+- [ ] **Show when the EV's doors are unlocked** (user, 2026-11-27). Likely a bold Home card row ("EV unlocked"), like the garage, from the car integration's lock entity (e.g. `lock.ioniq_5_door_lock`); maybe with a grace period so walking away doesn't flash it.
 - [ ] **Smaller pushes, for the tablet's battery.** Every change sends the whole dashboard over the WebSocket, and radio time costs power. Options: permessage-deflate (if Qt's WebSocket client supports it), or sending only what changed (a diff against the last push). Not needed for the activity panel's v1 (user, 2026-11-27).
 - [ ] **Every piece of text does something when tapped.** The user's goal: e.g. the weather opens a full-screen forecast; other blocks to follow.
 - [ ] **`repository.yaml`**, so add-on updates come through the add-on store. This needs the repo hosted.
