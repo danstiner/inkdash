@@ -291,16 +291,17 @@ renders (2026-11-28; `assets/2026-11-28-activity-hero-v2.png` and
 - **Hero, edge to edge** (no 4 px inset): label, title and artist at x = 0.
   - **Label** ("SPOTIFY · <device>", see below): its capitals level with the
     summary's first-line capitals.
-  - **Cover:** **230** square (538 screen px), left edge at x = 0, its top
+  - **Cover:** **232** square (543 screen px), left edge at x = 0, its top
     **12** below the label's baseline. (A full-width cover doesn't fit with this
-    spacing; the user chose 230 over growing it into the gutter.)
+    spacing; 232 is the largest whole size whose controls' tap areas stay within
+    half the cards gutter, and divides more evenly than 232.5.)
   - **Caption:** the title's capitals **12** below the cover; the artist line
     under the title. Both elide at the column's right edge.
   - **Controls:** the play circle's top **12** below the artist's baseline;
-    the five slots split the **cover's width** (230 / 5), from x = 0, so the
-    controls are centred under the cover. The circle ends ≈ 9.5 into the cards
-    gutter and its tap area ≈ 13.5 (tap areas may reach half the gutter, 16).
-- **Add-on:** the hero cover is rendered at **538** px (was 489).
+    the five slots split the **cover's width** (232 / 5 = 46.4), from x = 0, so the
+    controls are centred under the cover. The circle ends ≈ 11.5 into the cards
+    gutter and its tap area ≈ 15.4 (tap areas may reach half the gutter, 16).
+- **Add-on:** the hero cover is rendered at **543** px (was 489).
 - **Spotify's title** names the device it plays on: for a player of the
   `spotify` integration with a `source`, the player name is "Spotify ·
   <source>" ("SPOTIFY · KITCHEN SPEAKER"); without one, the device name as
