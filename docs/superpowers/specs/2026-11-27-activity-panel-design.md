@@ -90,7 +90,125 @@ When nothing is going on, the day's artwork is back, exactly as today.
 
 ## The design
 
-### What the panel shows
+### Redesign: rows (supersedes the panel's look below)
+
+Agreed with the user after the first build, from rendered spikes (Sets A to
+AC, 2026-11-27/28; the last ones are Set O for the rows, Set AB for the
+countdown). It replaces the look and the taps of "What the panel shows" and
+"Layout" below; the data, the add-on and the e-ink rules below still hold,
+except where this section says otherwise.
+
+The panel (column 3, 234.7 × 324.6 design px) is a stack of rows, one per
+timer and per player, in one format. No collapsed, strip or full-panel forms.
+
+```
+ PASTA TIMER                 ███  finished: the row inverted in place
+ 0 min                       ███  (and half the gap above and below)
+                          ×  ███
+ LAUNDRY TIMER
+ 40 min                           ≤ 90 min: big number + "min"
+              ⏸        ×          pause (play while paused) and ×
+ ROAST TIMER
+ 1 hr 31 min                      > 90 min: one small line
+              ⏸        ×
+ KITCHEN SPEAKER
+ Kind of Blue             ┌────┐  song (serif), artist (grey)
+ Miles Davis              │art │  cover right, 67 px
+ ⏮       ⏸       ⏭      └────┘
+```
+
+All sizes are design px (× 2.34 for screen px). Rows have a 4 px inset on
+the left and right.
+
+**Timer row** (92 px tall):
+
+- **Title**, the section-label style (sans caps 14, grey; white when
+  inverted): the base name in capitals plus " TIMER" — "PASTA TIMER". The
+  base name is the timer's name with a trailing "timer" removed (any case), so
+  "Pasta timer" isn't doubled. An unnamed timer's base name is its length,
+  from the add-on: "10 MIN", "1 HR 30 MIN", "2 HR", "30 SEC". A long base name
+  is elided to fit and keeps the ending: "BREAD DOUGH PROO… TIMER".
+- **The countdown**, from the minutes left, rounded up (the last minute reads
+  "1 min"; a finished timer "0 min"); a paused timer shows its frozen
+  remaining time the same way:
+  - **90 minutes or less:** the number in H1 (the clock's face,
+    Shippori Mincho B1 ExtraBold, 80 px, letter-spacing −1), then "min" in H2
+    (serif Bold, 36 px) about 10 px after it, the capitals of "min" level with
+    the digits' tops.
+  - **More than 90 minutes:** one line at 36 px, its tops at that same level,
+    from the left inset: the numbers in the clock's face at 36 px, "hr" and
+    "min" in the "min" style, word spaces between: "1 hr 31 min"; "2 hr" when
+    the minutes are 0. From 10 hours (600 minutes) only the hours, rounded up:
+    "11 hr". (The small line tells a timer hours away from one minutes away at
+    a glance; h:mm was rejected because it reads as a clock time.)
+- No "done 3:27" line and no "paused" line (the play icon says paused).
+- **Two bare icons** (no circles), 24 px, each centred in a 54 × 44 px tap
+  area; the two areas are flush with the row's right edge (the first starts at
+  width − 108), and both icons are centred on one line, placed so the pause
+  glyph's bottom sits on the big digits' baseline (the same place on every
+  timer row, whichever countdown form it shows): pause (play while paused),
+  then ×.
+- **Taps:** pause → pause the timer; play → resume it; × → cancel it. A tap
+  anywhere else on a running or paused row also pauses or resumes it.
+- **Finished:** the row inverted (black fill, white text and ×), "0 min", the
+  pause slot empty. The black also covers half the gap to a neighbouring row
+  or the "+k more" line (8 px), but not past the panel's top or bottom. A tap
+  anywhere on it, × included, dismisses it.
+- **Pending** (as in the first build): a tap shows at once; a cancelled or
+  dismissed timer keeps its row until the add-on confirms, so a second tap
+  can't land on the row below.
+- "+1 min" is gone (nowhere on the dashboard).
+
+**Player row** (108 px tall):
+
+- **Title:** the player's name (as before), section-label style, one line,
+  elided.
+- **The song title** (serif Medium 16) and **the artist** (sans 16, grey),
+  one line each, elided 8 px before the cover (or the right inset when there's
+  no cover).
+- **⏮ ⏯ ⏭** as bare 24 px icons, each centred in a 54 × 44 tap area, the
+  first area starting 9 px left of the inset so its glyph lines up with the
+  text, on a 54 px step (the Lights card's rhythm), below the artist with room
+  for the full 44 px areas. ⏯ shows play while the player is paused.
+  Previous and next only when the player supports them; their slots stay
+  empty otherwise.
+- **The cover:** 67 px square (157 screen px), right-aligned at the inset,
+  its top level with the song title's capitals and its bottom level with the
+  icons' glyphs, clear of the third tap area. No cover: nothing there (no
+  placeholder), and nothing else moves.
+
+**Icons** (all bare 24-unit icons; `tools/make_icons.py`):
+
+- × : two diagonals from (4.625, 4.625) to (19.375, 19.375), 3.25-unit round
+  stroke, so it is 18 units tall ink to ink, the pause glyph's height; plus a
+  `-white` variant.
+- pause: two filled bars, 3-unit rects with rounded corners (rx 1) at x 6
+  and 15, y 4 to 20, drawn with the 2-unit stroke: 5 units of ink each, an
+  ink gap of 4 units, centred.
+- play, skip-back, skip-forward: the existing solid ones.
+
+**Stack and overflow:** rows 16 px apart from the panel's top. A row is shown
+only whole; when rows are left over, a last "+k more" line (sans 16, grey) 12
+px under the last row counts them, as on the Home card, and room for it is kept
+only when it's needed. Two timers and a player fit (324 px), and three timers
+(308); a timer and two players don't (the second player becomes "+1 more").
+
+**Order:** timers by completion time, earliest first — finished ones by when
+they finished, then running ones by when they'll finish and paused ones as if
+resumed now — so a timer that finishes stays where it was. Then players, most
+recent first. Timers above players.
+
+**Add-on changes:**
+
+- the unnamed timer's name: its length in the countdown's words, "10 min",
+  "1 hr 30 min", "2 hr", "30 sec";
+- the order above;
+- actions `timer.pause` and `timer.resume` {entity, timer} →
+  `timer_list.pause_timer` / `timer_list.unpause_timer`; `timer.add` goes;
+- covers rendered at one size, 157 px square (`media/<key>-row.png`),
+  instead of full and strip.
+
+### What the panel shows (first build; see the redesign above)
 
 The panel shows the artwork when there's nothing active. Otherwise:
 
