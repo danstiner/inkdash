@@ -200,32 +200,68 @@ async def test_store_drops_other_revs_of_the_same_work(tmp_path):
         "a-one-r1-full.png", "a-one-r1-panel.png", "a-one-two-old-panel.png"]
 
 
-async def test_warm_renders_all_and_skips_failures(tmp_path):
-    fetch = Fetcher(fail={"https://x/a.jpg": 404})
-    naps = []
-
-    async def sleep(s):
-        naps.append(s)
-
-    store = ArtStore(ITEMS, tmp_path, fetch, sleep=sleep)
-    await store.warm(pause_s=1)
-    assert not store.cached(ITEMS[0])
-    assert store.cached(ITEMS[1])
-    await store.warm(pause_s=1)                       # a second pass retries only what's missing
-    assert fetch.calls == ["https://x/a.jpg", "https://x/b.jpg", "https://x/a.jpg"]
+THREE = ITEMS + [{"id": "c-three", "title": "C", "image": "https://x/c.jpg", "rev": "r3"}]
 
 
-async def test_warm_backs_off_when_rate_limited(tmp_path):
-    fetch = Fetcher(fail={"https://x/a.jpg": [429, None]})
-    naps = []
+async def test_prefetch_fetches_the_next_work_then_the_previous(tmp_path):
+    fetch = Fetcher()
+    store = ArtStore(THREE, tmp_path, fetch, sleep=lambda s: asyncio.sleep(0))
+    store.prefetch_around("b-two")
+    await store.drained()
+    assert fetch.calls == ["https://x/c.jpg", "https://x/a.jpg"]          # tomorrow's first
+    assert all(store.cached(i) for i in (THREE[0], THREE[2])) and not store.cached(THREE[1])
 
-    async def sleep(s):
-        naps.append(s)
 
-    store = ArtStore(ITEMS, tmp_path, fetch, sleep=sleep)
-    await store.warm(pause_s=1, backoff_s=300)
-    assert store.cached(ITEMS[0]) and store.cached(ITEMS[1])
-    assert naps[0] == 300
+async def test_prefetch_wraps_and_skips_what_is_cached(tmp_path):
+    fetch = Fetcher()
+    store = ArtStore(THREE, tmp_path, fetch, sleep=lambda s: asyncio.sleep(0))
+    await store.get("a-one", "panel")
+    store.prefetch_around("c-three")                                      # next is a-one: cached
+    await store.drained()
+    assert fetch.calls == ["https://x/a.jpg", "https://x/b.jpg"]
+
+
+async def test_rate_limited_prefetch_stops_quietly(tmp_path):
+    fetch = Fetcher(fail={"https://x/c.jpg": 429})
+    store = ArtStore(THREE, tmp_path, fetch, sleep=lambda s: asyncio.sleep(0))
+    store.prefetch_around("b-two")
+    await store.drained()
+    assert fetch.calls == ["https://x/c.jpg"]                             # gave up on a-one too
+    assert not store.cached(THREE[2]) and not store.cached(THREE[0])
+
+
+async def test_a_failing_neighbour_does_not_stop_the_other(tmp_path):
+    fetch = Fetcher(fail={"https://x/c.jpg": 404})
+    store = ArtStore(THREE, tmp_path, fetch, sleep=lambda s: asyncio.sleep(0))
+    store.prefetch_around("b-two")
+    await store.drained()
+    assert fetch.calls == ["https://x/c.jpg", "https://x/a.jpg"] and store.cached(THREE[0])
+
+
+async def test_cache_stays_under_its_limit_dropping_the_least_recently_used(tmp_path):
+    import os
+    one = ArtStore(THREE, tmp_path / "probe", Fetcher())
+    await one.get("a-one", "panel")
+    work = sum(f.stat().st_size for f in (tmp_path / "probe").iterdir())    # one work's two files
+    store = ArtStore(THREE, tmp_path / "cache", Fetcher(), limit_bytes=int(work * 2.5))
+    await store.get("a-one", "panel")
+    await store.get("b-two", "panel")
+    for f in (tmp_path / "cache").iterdir():                               # both used an hour ago
+        os.utime(f, (f.stat().st_atime - 3600, f.stat().st_mtime - 3600))
+    await store.get("a-one", "full")                                       # a-one used again now
+    await store.get("c-three", "panel")                                    # over the limit: b-two goes
+    assert store.cached(THREE[0]) and store.cached(THREE[2]) and not store.cached(THREE[1])
+
+
+async def test_a_work_larger_than_the_limit_is_still_kept(tmp_path):
+    store = ArtStore(THREE, tmp_path, Fetcher(), limit_bytes=1)
+    assert await store.get("a-one", "panel") is not None and store.cached(THREE[0])
+    await store.get("b-two", "panel")
+    assert store.cached(THREE[1]) and not store.cached(THREE[0])
+
+
+async def test_store_has_no_warm_up(tmp_path):
+    assert not hasattr(ArtStore(THREE, tmp_path, Fetcher()), "warm")
 
 
 # ---- the routes
@@ -268,6 +304,18 @@ async def test_art_image_route(tmp_path):
         assert (await client.get("/art/a-one-full.png", headers=GOOD)).status == 200
         assert (await client.get("/art/nope-panel.png", headers=GOOD)).status == 404
         assert (await client.get("/art/a-one-thumb.png", headers=GOOD)).status == 404
+    finally:
+        await client.close()
+
+
+async def test_serving_a_work_prefetches_its_neighbours(tmp_path):
+    fetch = Fetcher()
+    store = ArtStore(THREE, tmp_path, fetch, sleep=lambda s: asyncio.sleep(0))
+    client = await _client(store)
+    try:
+        assert (await client.get("/art/b-two-panel.png", headers=GOOD)).status == 200
+        await store.drained()
+        assert fetch.calls == ["https://x/b.jpg", "https://x/c.jpg", "https://x/a.jpg"]
     finally:
         await client.close()
 

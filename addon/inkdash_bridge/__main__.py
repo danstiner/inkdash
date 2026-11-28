@@ -127,10 +127,10 @@ async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_br
     run = None
     stopper = asyncio.create_task(stop.wait())
     runner = None
-    # The artwork: downloaded once from the museums, rendered and cached under data_dir/art.
+    # The artwork: downloaded from the museums as the display asks for it (and its
+    # neighbours ahead of time), rendered and cached under data_dir/art.
     art_session = aiohttp.ClientSession()
     art = ArtStore(load_catalog(), (data_dir or DEV_DATA) / "art", http_fetcher(art_session))
-    warm = asyncio.create_task(art.warm())
     try:
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -144,8 +144,7 @@ async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_br
         if run in done:
             run.result()  # the bridge stopped on its own: raises why
     finally:
-        warm.cancel()
-        await asyncio.gather(warm, return_exceptions=True)
+        await art.aclose()
         await art_session.close()
         stopper.cancel()
         if run:

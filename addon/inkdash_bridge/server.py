@@ -163,6 +163,7 @@ def make_app(bridge, opts: Options, *, actions=None, art: ArtStore | None = None
             return resp
         if path is None:
             return _json(404, {"error": "no such artwork"})
+        art.prefetch_around(request.match_info["id"])
         # A rendition never changes under its URL: the app asks for ?v=<rev>.
         return web.FileResponse(path, headers={"Content-Type": "image/png",
                                                "Cache-Control": "public, max-age=31536000, immutable"})

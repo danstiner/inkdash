@@ -21,6 +21,9 @@ from . import artrender
 
 CATALOG = Path(__file__).parent / "art" / "catalog.json"
 KINDS = ("panel", "full")
+# About 1 MB a work (a 600 x 682 panel, ~280 KB, and a 1696 x 1000 gallery image,
+# ~790 KB): some 45 works, over a month of the daily art plus browsing.
+CACHE_LIMIT_BYTES = 50 * 1024 * 1024
 # What the app needs for the caption and the gallery; image, crop and focus stay here.
 PUBLIC = ("id", "title", "nativeTitle", "artist", "shortArtist", "date", "medium", "credit", "source")
 
@@ -45,13 +48,17 @@ def public_catalog(items: list[dict]) -> dict:
 class ArtStore:
     def __init__(self, items: list[dict], cache_dir: Path,
                  fetch: Callable[[str], Awaitable[bytes]],
-                 sleep: Callable[[float], Awaitable[None]] = asyncio.sleep):
+                 sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+                 limit_bytes: int = CACHE_LIMIT_BYTES):
         self.items = items
         self._by_id = {item["id"]: item for item in items}
         self._cache = Path(cache_dir)
         self._fetch = fetch
         self._sleep = sleep
         self._locks: dict[str, asyncio.Lock] = {}
+        self._limit = limit_bytes
+        self._wanted: list[str] = []                     # neighbours waiting to be prefetched
+        self._worker: asyncio.Task | None = None
 
     def path(self, item: dict, kind: str) -> Path:
         return self._cache / f"{item['id']}-{item['rev']}-{kind}.png"
@@ -70,7 +77,29 @@ class ArtStore:
             if not self.cached(item):
                 data = await self._fetch(item["image"])
                 await asyncio.to_thread(self._write, item, data)
+                await asyncio.to_thread(self._trim, item["id"])
+            else:
+                for k in KINDS:                            # last used now, for the cache limit
+                    self.path(item, k).touch()
         return self.path(item, kind)
+
+    def _trim(self, keep: str) -> None:
+        """Delete the least recently used works until the cache is under its limit, never
+        the work `keep` (just rendered, about to be served)."""
+        works: dict[str, list[Path]] = {}
+        for f in self._cache.glob("*.png"):
+            works.setdefault(f.name.rsplit("-", 2)[0], []).append(f)
+        size = {w: sum(f.stat().st_size for f in fs) for w, fs in works.items()}
+        used = {w: max(f.stat().st_mtime for f in fs) for w, fs in works.items()}
+        total = sum(size.values())
+        for w in sorted(works, key=used.__getitem__):
+            if total <= self._limit:
+                break
+            if w == keep:
+                continue
+            for f in works[w]:
+                f.unlink(missing_ok=True)
+            total -= size[w]
 
     def _write(self, item: dict, data: bytes) -> None:
         self._cache.mkdir(parents=True, exist_ok=True)
@@ -87,25 +116,49 @@ class ArtStore:
             if art_id == item["id"] and art_rev != item["rev"]:
                 old.unlink(missing_ok=True)
 
-    async def warm(self, pause_s: float = 2.0, backoff_s: float = 300.0) -> None:
-        """Render everything not yet cached, one download at a time. A 429 (rate
-        limited) waits backoff_s and retries; other failures are logged and skipped."""
-        for item in self.items:
-            if self.cached(item):
-                continue
-            while True:
-                try:
-                    await self.get(item["id"], "panel")
-                except FetchError as e:
-                    if e.status == 429:
-                        log.info("art: rate limited by %s, waiting %.0f s", item["image"].split("/")[2], backoff_s)
-                        await self._sleep(backoff_s)
-                        continue
-                    log.warning("art: %s: %s", item["id"], e)
-                except Exception as e:                     # a bad image must not stop the rest
-                    log.warning("art: %s: %s: %s", item["id"], type(e).__name__, e)
-                break
-            await self._sleep(pause_s)
+    # ---- prefetching: the works the display may want next, nothing more
+    # The display shows one work a day, stepping through the catalog, and its gallery
+    # steps one either way. So when a work is served, its neighbours are fetched in the
+    # background, the next (tomorrow's) first, one download at a time. Fetching every
+    # work at once is what got the add-on rate limited.
+
+    def prefetch_around(self, art_id: str) -> None:
+        if art_id not in self._by_id or len(self.items) < 2:
+            return
+        k = next(i for i, item in enumerate(self.items) if item["id"] == art_id)
+        for item in (self.items[(k + 1) % len(self.items)], self.items[k - 1]):
+            if item["id"] != art_id and item["id"] not in self._wanted and not self.cached(item):
+                self._wanted.append(item["id"])
+        if self._wanted and (self._worker is None or self._worker.done()):
+            self._worker = asyncio.create_task(self._prefetch())
+
+    async def _prefetch(self, pause_s: float = 2.0) -> None:
+        while self._wanted:
+            art_id = self._wanted.pop(0)
+            try:
+                await self.get(art_id, "panel")
+            except FetchError as e:
+                if e.status == 429:
+                    # Rate limited: stop. The display's next request asks again.
+                    log.info("art: rate limited while prefetching %s; stopping for now", art_id)
+                    self._wanted.clear()
+                    return
+                log.warning("art: prefetching %s: %s", art_id, e)
+            except Exception as e:                         # a bad image must not stop the rest
+                log.warning("art: prefetching %s: %s: %s", art_id, type(e).__name__, e)
+            if self._wanted:
+                await self._sleep(pause_s)
+
+    async def drained(self) -> None:
+        """Wait for any prefetching to finish."""
+        if self._worker is not None:
+            await asyncio.gather(self._worker, return_exceptions=True)
+
+    async def aclose(self) -> None:
+        self._wanted.clear()
+        if self._worker is not None:
+            self._worker.cancel()
+            await asyncio.gather(self._worker, return_exceptions=True)
 
 
 def http_fetcher(session) -> Callable[[str], Awaitable[bytes]]:
