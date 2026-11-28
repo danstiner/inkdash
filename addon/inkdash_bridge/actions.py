@@ -12,13 +12,14 @@ from .todoist import Todoist, TodoistError
 log = logging.getLogger(__name__)
 
 ACTIONS = ("climate.set", "light.set", "todo.complete", "timer.dismiss", "timer.cancel",
-           "timer.add", "media.play_pause", "media.next", "media.previous")
+           "timer.pause", "timer.resume", "media.play_pause", "media.next", "media.previous")
 
 # action -> (service, extra service data)
 _TIMER_SERVICES = {
     "timer.dismiss": ("remove_timer", {}),
     "timer.cancel": ("cancel_timer", {}),
-    "timer.add": ("add_time", {"duration": 60}),
+    "timer.pause": ("pause_timer", {}),
+    "timer.resume": ("unpause_timer", {}),
 }
 _MEDIA_SERVICES = {
     "media.play_pause": "media_play_pause",

@@ -84,10 +84,10 @@ Home Assistant notifications show on the Home card until they are cleared in Hom
 
 While a timer runs or media plays, the display shows it in place of the artwork.
 
-- **Timers** come from voice devices. The device must be an ESPHome voice device with timers enabled: in Home Assistant 2026.12 only ESPHome devices get a timer list. Timers set on a phone aren't shown. Tapping a finished timer dismisses it in Home Assistant; "+1 min" and "Cancel" work on a running one. A finished timer drops off after 24 hours.
+- **Timers** come from voice devices. The device must be an ESPHome voice device with timers enabled: in Home Assistant 2026.12 only ESPHome devices get a timer list. Timers set on a phone aren't shown. A timer without a name is shown by its length ("10 min", "1 hr 31 min"). Timers are listed by when they finish, those already finished first. Tapping a finished timer dismisses it in Home Assistant; a running timer can be paused, resumed or cancelled. A finished timer drops off after 24 hours.
 - **Media** is every media player that is playing, or paused for less than 15 minutes. List a player in `media_exclude` to leave it out.
 
-The add-on fetches each cover from Home Assistant and serves it, greyscale, at `/media/<player>-full.png` and `-strip.png` with the same token as the dashboard data. It keeps only the covers of the players shown.
+The add-on fetches each cover from Home Assistant and serves it, greyscale, at `/media/<player>-row.png`, 157 px square, with the same token as the dashboard data. It keeps only the covers of the players shown.
 
 The lists of calendars, timer lists (voice devices) and media players are read once
 when the add-on starts. After adding a calendar, a voice device or a player to Home

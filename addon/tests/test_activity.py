@@ -1,3 +1,4 @@
+import pytest
 import hashlib
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -39,12 +40,12 @@ def test_running_and_paused_timers_soonest_first():
     assert [t["id"] for t in piece["timers"]] == ["b", "a"]
     assert piece["timers"][1] == {"entity": "timer_list.k", "id": "a", "name": "Pasta", "status": "active",
                                   "finishesAt": "2026-11-27T18:42:00-08:00", "remaining": None}
-    assert piece["timers"][0]["remaining"] == 300 and piece["timers"][0]["name"] == "10-minute timer"
+    assert piece["timers"][0]["remaining"] == 300 and piece["timers"][0]["name"] == "10 min"
     assert piece["timers"][0]["finishesAt"] is None
     assert piece["media"] == [] and nxt is None
 
 
-def test_finished_first_and_dropped_after_24_hours():
+def test_finished_oldest_first_and_dropped_after_24_hours():
     lists = {"timer_list.k": {
         "new": timer("new", "finished", "New", finishes=at(-120), ended=at(-120)),
         "newer": timer("newer", "finished", "Newer", finishes=at(-5), ended=at(-5)),
@@ -52,9 +53,9 @@ def test_finished_first_and_dropped_after_24_hours():
         "run": timer("run", "active", finishes=at(+1)),
     }}
     piece, nxt = activity_piece({}, lists, [], NOW, TZ, {})
-    assert [t["id"] for t in piece["timers"]] == ["newer", "new", "run"]
-    assert piece["timers"][0]["status"] == "finished"
-    assert piece["timers"][0]["finishesAt"] == "2026-11-27T18:25:00-08:00"
+    assert [t["id"] for t in piece["timers"]] == ["new", "newer", "run"]
+    assert piece["timers"][1]["status"] == "finished"
+    assert piece["timers"][1]["finishesAt"] == "2026-11-27T18:25:00-08:00"
     assert nxt == NOW + timedelta(hours=24, minutes=-120)
 
 
@@ -86,7 +87,7 @@ def test_unnamed_short_timer_is_named_in_seconds():
                               "b": timer("b", "active", finishes=at(2), created="0:05:00"),
                               "c": timer("c", "active", finishes=at(3), created=90)}}
     piece, _ = activity_piece({}, lists, [], NOW, TZ, {})
-    assert [t["name"] for t in piece["timers"]] == ["45-second timer", "5-minute timer", "2-minute timer"]
+    assert [t["name"] for t in piece["timers"]] == ["45 sec", "5 min", "2 min"]
 
 
 def test_paused_remaining_as_clock_string():
@@ -146,3 +147,22 @@ def test_next_change_is_the_soonest_of_both():
     lists = {"timer_list.k": {"x": timer("x", "finished", ended=at(-24 * 60 + 2))}}
     _, nxt = activity_piece(states, lists, ["media_player.b"], NOW, TZ, {})
     assert nxt == NOW + timedelta(minutes=2)
+
+
+@pytest.mark.parametrize("seconds,words", [(30, "30 sec"), (600, "10 min"), (5400, "90 min"),
+                                           (5460, "1 hr 31 min"), (7200, "2 hr")])
+def test_unnamed_timer_is_named_by_its_length(seconds, words):
+    lists = {"timer_list.k": {"a": timer("a", "active", finishes=at(5), created=seconds)}}
+    piece, _ = activity_piece({}, lists, [], NOW, TZ, {})
+    assert piece["timers"][0]["name"] == words
+
+
+def test_timers_ordered_by_completion_time():
+    lists = {"timer_list.k": {
+        "c": timer("c", "active", "C", finishes=at(30)),
+        "d": timer("d", "paused", "D", remaining=300),
+        "b": timer("b", "finished", "B", finishes=at(-2), ended=at(-2)),
+        "a": timer("a", "finished", "A", finishes=at(-10), ended=at(-10)),
+    }}
+    piece, _ = activity_piece({}, lists, [], NOW, TZ, {})
+    assert [t["name"] for t in piece["timers"]] == ["A", "B", "D", "C"]

@@ -51,15 +51,21 @@ def _timer_name(timer: Mapping) -> str:
     if name is not None:
         return name
     length = _seconds(timer.get("created_duration"))
-    if length is None:
-        return "Timer"
-    if length < 60:
-        return f"{round(length)}-second timer"
-    return f"{round(length / 60)}-minute timer"
+    return "Timer" if length is None else _length_words(length)
+
+
+def _length_words(seconds: float) -> str:
+    if seconds < 60:
+        return f"{round(seconds)} sec"
+    minutes = round(seconds / 60)
+    if minutes <= 90:
+        return f"{minutes} min"
+    hours, rest = divmod(minutes, 60)
+    return f"{hours} hr" if rest == 0 else f"{hours} hr {rest} min"
 
 
 def _timers(timer_lists: Mapping[str, Mapping[str, dict]], now: datetime, tz: ZoneInfo):
-    """Timers that count, sorted: finished first, then by when they'd finish."""
+    """Timers that count, sorted by when they finish: those already finished (oldest first), then the rest."""
     finished: list[tuple[datetime, dict]] = []
     running: list[tuple[datetime, dict]] = []
     next_change = None
@@ -99,7 +105,7 @@ def _timers(timer_lists: Mapping[str, Mapping[str, dict]], now: datetime, tz: Zo
                 continue
             item["finishesAt"] = ends.astimezone(tz).isoformat() if ends else None
             running.append((ends or now, item))
-    finished.sort(key=lambda pair: pair[0], reverse=True)
+    finished.sort(key=lambda pair: pair[0])
     running.sort(key=lambda pair: pair[0])
     return [i for _, i in finished] + [i for _, i in running], next_change
 

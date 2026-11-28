@@ -10,7 +10,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from PIL import Image
 
 from inkdash_bridge.art import FetchError
-from inkdash_bridge.covers import CoverStore, picture_rev
+from inkdash_bridge.covers import SIZES, CoverStore, picture_rev
 from inkdash_bridge.server import make_app
 
 from test_server import GOOD, OPTS, StubBridge
@@ -40,24 +40,28 @@ def store(tmp_path, fetch, base="http://ha:8123"):
     return CoverStore(tmp_path / "covers", base, "tok", fetch)
 
 
-async def test_renders_both_sizes_greyscale_square(tmp_path):
+def test_cover_rendered_once_at_157():
+    assert SIZES == {"row": 157}
+
+
+async def test_renders_row_size_greyscale_square(tmp_path):
     fetch = Fetcher()
     s = store(tmp_path, fetch)
     s.set_current({"living_room": "/api/media_player_proxy/media_player.living_room?token=abc"})
     rev = picture_rev("/api/media_player_proxy/media_player.living_room?token=abc")
-    for kind, size in (("full", 374), ("strip", 94)):
+    for kind, size in (("row", 157),):
         path = await s.get("living_room", kind)
         assert path.name == f"living_room-{rev}-{kind}.png"
         with Image.open(path) as img:
             assert img.mode == "L" and img.size == (size, size)
-    assert len(fetch.calls) == 1                       # one download for both sizes
+    assert len(fetch.calls) == 1                       # one download
 
 
 async def test_relative_picture_is_joined_with_the_bearer_token(tmp_path):
     fetch = Fetcher()
     s = store(tmp_path, fetch, base="http://supervisor/core/")
     s.set_current({"a": "/api/p/a?token=abc"})
-    await s.get("a", "full")
+    await s.get("a", "row")
     assert fetch.calls == [("http://supervisor/core/api/p/a?token=abc", {"Authorization": "Bearer tok"})]
 
 
@@ -65,8 +69,8 @@ async def test_absolute_picture_used_as_given_and_token_stays_home(tmp_path):
     fetch = Fetcher()
     s = store(tmp_path, fetch)
     s.set_current({"a": "https://cdn.example/a.jpg", "b": "http://ha:8123/api/b"})
-    await s.get("a", "full")
-    await s.get("b", "full")
+    await s.get("a", "row")
+    await s.get("b", "row")
     assert fetch.calls[0] == ("https://cdn.example/a.jpg", {})
     assert fetch.calls[1] == ("http://ha:8123/api/b", {"Authorization": "Bearer tok"})
 
@@ -74,7 +78,7 @@ async def test_absolute_picture_used_as_given_and_token_stays_home(tmp_path):
 async def test_unknown_key_or_kind_is_none(tmp_path):
     s = store(tmp_path, Fetcher())
     s.set_current({"a": "/p"})
-    assert await s.get("zz", "full") is None
+    assert await s.get("zz", "row") is None
     assert await s.get("a", "huge") is None
 
 
@@ -82,7 +86,7 @@ async def test_concurrent_gets_download_once(tmp_path):
     fetch = Fetcher()
     s = store(tmp_path, fetch)
     s.set_current({"a": "/p"})
-    await asyncio.gather(s.get("a", "full"), s.get("a", "strip"), s.get("a", "full"))
+    await asyncio.gather(s.get("a", "row"), s.get("a", "row"), s.get("a", "row"))
     assert len(fetch.calls) == 1
 
 
@@ -90,14 +94,14 @@ async def test_failures_raise_fetch_error_and_cache_nothing(tmp_path):
     s = store(tmp_path, Fetcher(error=FetchError(404, "HTTP 404")))
     s.set_current({"a": "/p"})
     try:
-        await s.get("a", "full")
+        await s.get("a", "row")
         raise AssertionError("expected FetchError")
     except FetchError as e:
         assert e.status == 404
     bad = store(tmp_path, Fetcher(data=b"not an image"))
     bad.set_current({"a": "/p"})
     try:
-        await bad.get("a", "full")
+        await bad.get("a", "row")
         raise AssertionError("expected FetchError")
     except FetchError:
         pass
@@ -108,13 +112,12 @@ async def test_set_current_deletes_stale_keys_and_revs(tmp_path):
     s = store(tmp_path, Fetcher())
     s.set_current({"a": "/p1", "b": "/q"})
     for key in ("a", "b"):
-        await s.get(key, "full")
-        await s.get(key, "strip")
+        await s.get(key, "row")
     s.set_current({"a": "/p2"})                         # b gone, a has a new picture
     assert list((tmp_path / "covers").glob("*.png")) == []
-    await s.get("a", "full")
+    await s.get("a", "row")
     s.set_current({"a": "/p2"})                         # unchanged: kept
-    assert len(list((tmp_path / "covers").glob("*.png"))) == 2
+    assert len(list((tmp_path / "covers").glob("*.png"))) == 1
 
 
 async def _client(s):
@@ -128,13 +131,15 @@ async def test_media_route(tmp_path):
     s.set_current({"living_room": "/p"})
     client = await _client(s)
     try:
-        assert (await client.get("/media/living_room-full.png")).status == 401
-        r = await client.get("/media/living_room-strip.png", headers=GOOD)
+        assert (await client.get("/media/living_room-row.png")).status == 401
+        r = await client.get("/media/living_room-row.png", headers=GOOD)
         assert r.status == 200 and r.headers["Content-Type"] == "image/png"
         assert "immutable" in r.headers["Cache-Control"]
         with Image.open(io.BytesIO(await r.read())) as img:
-            assert img.size == (94, 94)
-        assert (await client.get("/media/nope-full.png", headers=GOOD)).status == 404
+            assert img.size == (157, 157)
+        assert (await client.get("/media/nope-row.png", headers=GOOD)).status == 404
+        for old in ("full", "strip"):
+            assert (await client.get(f"/media/living_room-{old}.png", headers=GOOD)).status == 404
     finally:
         await client.close()
 
@@ -144,7 +149,7 @@ async def test_media_route_503_when_the_download_fails(tmp_path, caplog):
     s.set_current({"a": "/p?token=secret"})
     client = await _client(s)
     try:
-        r = await client.get("/media/a-full.png", headers=GOOD)
+        r = await client.get("/media/a-row.png", headers=GOOD)
         assert r.status == 503 and r.headers["Retry-After"] == "60"
         assert "cover a" in caplog.text and "HTTP 500" in caplog.text
         assert "secret" not in caplog.text
@@ -156,7 +161,7 @@ async def test_no_media_route_without_a_store():
     client = TestClient(TestServer(make_app(StubBridge({}), OPTS)))
     await client.start_server()
     try:
-        assert (await client.get("/media/a-full.png", headers=GOOD)).status == 404
+        assert (await client.get("/media/a-row.png", headers=GOOD)).status == 404
     finally:
         await client.close()
 
@@ -168,17 +173,17 @@ async def test_transparent_picture_renders_on_white(tmp_path):
     img.save(out, format="PNG")
     s = store(tmp_path, Fetcher(data=out.getvalue()))
     s.set_current({"a": "/p"})
-    with Image.open(await s.get("a", "strip")) as r:
-        assert r.getpixel((90, 47)) == 255
-        assert r.getpixel((2, 47)) == 0
+    with Image.open(await s.get("a", "row")) as r:
+        assert r.getpixel((150, 78)) == 255
+        assert r.getpixel((2, 78)) == 0
 
 
 async def test_urls_are_joined_by_parsing_not_by_substring(tmp_path):
     fetch = Fetcher()
     s = store(tmp_path, fetch, base="http://supervisor/core")
     s.set_current({"a": "/api/proxy?url=https://x/y.jpg", "b": "//cdn.example/b.jpg"})
-    await s.get("a", "full")
-    await s.get("b", "full")
+    await s.get("a", "row")
+    await s.get("b", "row")
     assert fetch.calls[0][0] == "http://supervisor/core/api/proxy?url=https://x/y.jpg"
     assert fetch.calls[0][1] == {"Authorization": "Bearer tok"}
     assert fetch.calls[1] == ("http://cdn.example/b.jpg", {})
@@ -200,10 +205,10 @@ async def test_default_download_sends_bearer_and_hides_the_query(tmp_path, caplo
     s = CoverStore(tmp_path / "covers", str(server.make_url("")), "tok")
     s.set_current({"ok": "/api/ok?token=secret", "bad": "/api/bad?token=secret"})
     try:
-        assert (await s.get("ok", "full")).exists()
+        assert (await s.get("ok", "row")).exists()
         assert seen[0] == ("Bearer tok", "token=secret")
         try:
-            await s.get("bad", "full")
+            await s.get("bad", "row")
             raise AssertionError("expected FetchError")
         except FetchError as e:
             assert e.status == 403
@@ -211,7 +216,7 @@ async def test_default_download_sends_bearer_and_hides_the_query(tmp_path, caplo
         client = await _client(s)
         try:
             with caplog.at_level(logging.INFO):
-                r = await client.get("/media/bad-full.png", headers=GOOD)
+                r = await client.get("/media/bad-row.png", headers=GOOD)
             assert r.status == 503
             assert "cover bad" in caplog.text and "403" in caplog.text
             assert "secret" not in caplog.text and "token=" not in caplog.text
@@ -227,4 +232,4 @@ async def test_corrupt_image_is_a_fetch_error(tmp_path):
     s = store(tmp_path, Fetcher(data=img[: len(img) // 2]))
     s.set_current({"a": "/p"})
     with pytest.raises(FetchError):
-        await s.get("a", "full")
+        await s.get("a", "row")

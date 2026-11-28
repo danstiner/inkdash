@@ -19,8 +19,8 @@ from PIL import Image, ImageOps
 from .art import FetchError
 from .artrender import png_bytes
 
-# Theme.px(160) and Theme.px(40) in the app.
-SIZES = {"full": 374, "strip": 94}
+# Theme.px(67) in the app.
+SIZES = {"row": 157}
 REV_LENGTH = 10
 
 log = logging.getLogger(__name__)

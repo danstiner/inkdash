@@ -301,7 +301,8 @@ PLAYER = "media_player.den"
 @pytest.mark.parametrize("action,service,extra", [
     ("timer.dismiss", "remove_timer", {}),
     ("timer.cancel", "cancel_timer", {}),
-    ("timer.add", "add_time", {"duration": 60}),
+    ("timer.pause", "pause_timer", {}),
+    ("timer.resume", "unpause_timer", {}),
 ])
 async def test_timer_action_calls_service(ha, action, service, extra):
     actions, _, _ = make(ha)
@@ -311,6 +312,12 @@ async def test_timer_action_calls_service(ha, action, service, extra):
     assert (call["domain"], call["service"]) == ("timer_list", service)
     assert call["service_data"] == {"timer_id": "01J", **extra}
     assert call["target"] == {"entity_id": TIMER}
+
+
+async def test_timer_add_is_no_longer_an_action(ha):
+    actions, _, _ = make(ha)
+    r = await actions.handle({"action": "timer.add", "id": 5, "entity": TIMER, "timer": "01J"})
+    assert r == {"type": "result", "id": 5, "ok": False, "error": "unknown action"}
 
 
 @pytest.mark.parametrize("action,service", [
