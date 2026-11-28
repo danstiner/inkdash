@@ -99,7 +99,8 @@ countdown). It replaces the look and the taps of "What the panel shows" and
 except where this section says otherwise.
 
 The panel (column 3, 234.7 × 324.6 design px) is a stack of rows, one per
-timer and per player, in one format. No collapsed, strip or full-panel forms.
+timer and per player, in one format. No collapsed or strip forms; the one
+larger form is the hero player (below), for a lone player.
 
 ```
  PASTA TIMER                 ███  finished: the row inverted in place
