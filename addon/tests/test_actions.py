@@ -27,6 +27,8 @@ class StubBridge:
     def __init__(self, tasks=("a1", "b2")):
         self.contract = {"tasks": [{"id": t, "title": t, "done": False} for t in tasks]}
         self.refreshes = 0
+        self.timer_list_ids = ("timer_list.kitchen",)
+        self.media_player_ids = ("media_player.den",)
 
     async def refresh_todoist(self):
         self.refreshes += 1
@@ -290,3 +292,58 @@ async def test_live_end_to_end(ha):
         assert ha.calls[-1]["service"] == "turn_on"
     finally:
         await client.close()
+
+
+TIMER = "timer_list.kitchen"
+PLAYER = "media_player.den"
+
+
+@pytest.mark.parametrize("action,service,extra", [
+    ("timer.dismiss", "remove_timer", {}),
+    ("timer.cancel", "cancel_timer", {}),
+    ("timer.add", "add_time", {"duration": 60}),
+])
+async def test_timer_action_calls_service(ha, action, service, extra):
+    actions, _, _ = make(ha)
+    r = await actions.handle({"action": action, "id": 5, "entity": TIMER, "timer": "01J"})
+    assert r == {"type": "result", "id": 5, "ok": True}
+    call = ha.calls[-1]
+    assert (call["domain"], call["service"]) == ("timer_list", service)
+    assert call["data"] == {"timer_id": "01J", **extra}
+    assert call["target"] == {"entity_id": TIMER}
+
+
+@pytest.mark.parametrize("action,service", [
+    ("media.play_pause", "media_play_pause"),
+    ("media.next", "media_next_track"),
+    ("media.previous", "media_previous_track"),
+])
+async def test_media_action_calls_service(ha, action, service):
+    actions, _, _ = make(ha)
+    r = await actions.handle({"action": action, "id": 4, "entity": PLAYER})
+    assert r == {"type": "result", "id": 4, "ok": True}
+    call = ha.calls[-1]
+    assert (call["domain"], call["service"]) == ("media_player", service)
+    assert call["target"] == {"entity_id": PLAYER}
+
+
+async def test_timer_action_on_an_unknown_list_is_refused(ha):
+    actions, _, _ = make(ha)
+    r = await actions.handle({"action": "timer.dismiss", "id": 1, "entity": "timer_list.other", "timer": "t"})
+    assert r["error"] == "not allowed" and ha.calls == []
+
+
+async def test_media_action_on_an_excluded_player_is_refused(ha):
+    actions, _, _ = make(ha)
+    r = await actions.handle({"action": "media.next", "id": 1, "entity": "media_player.excluded"})
+    assert r["error"] == "not allowed" and ha.calls == []
+
+
+@pytest.mark.parametrize("timer", [None, 7, ""])
+async def test_timer_action_without_an_id_is_a_bad_request(ha, timer):
+    actions, _, _ = make(ha)
+    msg = {"action": "timer.cancel", "id": 1, "entity": TIMER}
+    if timer is not None:
+        msg["timer"] = timer
+    r = await actions.handle(msg)
+    assert r["error"] == "bad request" and ha.calls == []

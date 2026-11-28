@@ -11,7 +11,20 @@ from .todoist import Todoist, TodoistError
 
 log = logging.getLogger(__name__)
 
-ACTIONS = ("climate.set", "light.set", "todo.complete")
+ACTIONS = ("climate.set", "light.set", "todo.complete", "timer.dismiss", "timer.cancel",
+           "timer.add", "media.play_pause", "media.next", "media.previous")
+
+# action -> (service, extra service data)
+_TIMER_SERVICES = {
+    "timer.dismiss": ("remove_timer", {}),
+    "timer.cancel": ("cancel_timer", {}),
+    "timer.add": ("add_time", {"duration": 60}),
+}
+_MEDIA_SERVICES = {
+    "media.play_pause": "media_play_pause",
+    "media.next": "media_next_track",
+    "media.previous": "media_previous_track",
+}
 
 
 class _Refused(Exception):
@@ -64,6 +77,10 @@ class Actions:
             await self._light(msg)
         elif action == "todo.complete":
             await self._todo(msg)
+        elif action in _TIMER_SERVICES:
+            await self._timer(action, msg)
+        elif action in _MEDIA_SERVICES:
+            await self._media(action, msg)
         else:
             raise _Refused("unknown action")
 
@@ -89,6 +106,26 @@ class Actions:
         if entity not in {light.entity for light in self._opts.lights}:
             raise _Refused("not allowed")
         await self._ha.call_service("light", "turn_on" if on else "turn_off",
+                                    target={"entity_id": entity})
+
+    async def _timer(self, action: str, msg: dict) -> None:
+        # The timer's id travels as "timer": "id" is the request id the app stamps on every message.
+        entity, timer = msg.get("entity"), msg.get("timer")
+        if not isinstance(entity, str) or not isinstance(timer, str) or not timer:
+            raise _Refused("bad request")
+        if entity not in self._bridge.timer_list_ids:
+            raise _Refused("not allowed")
+        service, extra = _TIMER_SERVICES[action]
+        await self._ha.call_service("timer_list", service, {"timer_id": timer, **extra},
+                                    target={"entity_id": entity})
+
+    async def _media(self, action: str, msg: dict) -> None:
+        entity = msg.get("entity")
+        if not isinstance(entity, str):
+            raise _Refused("bad request")
+        if entity not in self._bridge.media_player_ids:
+            raise _Refused("not allowed")
+        await self._ha.call_service("media_player", _MEDIA_SERVICES[action],
                                     target={"entity_id": entity})
 
     async def _todo(self, msg: dict) -> None:
