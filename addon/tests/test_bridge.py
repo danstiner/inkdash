@@ -377,3 +377,32 @@ async def test_a_failing_cover_store_does_not_stop_publishing(ha, todo, caplog):
             await h.wait(lambda: any("activity" in c for c in h.published))
     assert len([r for r in caplog.records if r.levelno >= 40]) == 1
     assert "token=t" not in caplog.text
+
+
+def _get_events_calls(ha):
+    return [c for c in ha.calls if (c["domain"], c["service"]) == ("calendar", "get_events")]
+
+
+async def test_todoist_calendar_is_not_fetched(ha, todo):
+    ha.entity_registry = [
+        {"entity_id": "calendar.family", "device_id": None, "platform": "google"},
+        {"entity_id": "calendar.personal", "device_id": None, "platform": "todoist"},
+    ]
+    async with Harness(ha, todo) as h:
+        calls = _get_events_calls(ha)
+        assert [c["target"]["entity_id"] for c in calls] == [["calendar.family"]]
+        assert h.bridge.contract["calendar"]["today"][0]["title"] == "Thanksgiving"
+
+
+async def test_registry_failure_fetches_all_calendars(ha, todo):
+    ha.registries_supported = False
+    async with Harness(ha, todo) as h:
+        assert [c["target"]["entity_id"] for c in _get_events_calls(ha)] == [CAL_IDS]
+
+
+async def test_all_todoist_calendars_means_no_fetch(ha, todo):
+    ha.entity_registry = [{"entity_id": c, "device_id": None, "platform": "todoist"} for c in CAL_IDS]
+    async with Harness(ha, todo) as h:
+        await h.bridge.refresh_calendar()
+        assert _get_events_calls(ha) == []
+        assert h.bridge.contract["calendar"]["today"] == []

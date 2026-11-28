@@ -118,7 +118,8 @@ The add-on connects to `ws://supervisor/core/websocket` and authenticates with
   Google Calendar integration creates one `calendar.*` entity for each. The
   add-on reads **all of them** and drops duplicates (same title and start).
   The `calendars_exclude` option lists any that shouldn't appear, such as
-  work.
+  work. Calendars from Home Assistant's Todoist integration (one per
+  project) are always skipped, since those tasks are already in the to-do list.
 - **Fetching:** `calendar.get_events` for today, 00:00 to 24:00 in Home
   Assistant's time zone (`get_config`). Every 5 minutes, and whenever a
   calendar entity changes.

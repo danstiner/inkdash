@@ -38,7 +38,7 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 | `climate_humidity` | Optional. Humidity sensor for the climate card, for thermostats that report it separately (Google Nest does). Without it, the card uses the thermostat's own humidity, if any. |
 | `todoist_token` | Optional. Todoist API token; leave empty to hide tasks. |
 | `todoist_filter` | Todoist filter for the task list. Default `today \| overdue`. |
-| `calendars_exclude` | Calendar entity IDs to leave out. All other calendars are shown. |
+| `calendars_exclude` | Calendar entity IDs to leave out. All other calendars are shown, except Todoist's (those tasks are in the to-do list). |
 | `media_exclude` | Media player entity IDs to leave out of the activity panel (a TV that reports playing whenever an app is open). Players are read at startup. |
 | `lights` | List of `entity` (a light entity) and `name` (the label shown). |
 | `car.battery` | Battery level sensor. Set it to enable the car card. |

@@ -108,6 +108,11 @@ class Bridge:
         self._summary = text
         self.rebuild()
 
+    @property
+    def _active_calendar_ids(self) -> list[str]:
+        # Todoist's integration makes a calendar per project; those tasks already show in TODO
+        return [c for c in self._calendar_ids if self._platforms.get(c) != "todoist"]
+
     # -- running -------------------------------------------------------------
 
     async def run(self) -> None:
@@ -137,7 +142,7 @@ class Bridge:
         try:
             self._device_names, self._platforms = await self._ha.device_registry()   # context for the summary's facts and player names
         except Exception as e:
-            log.warning("Home Assistant's device names unavailable (%s); the summary goes without them, and Spotify players lose their device naming", e)
+            log.warning("Home Assistant's device names unavailable (%s); the summary goes without them, Spotify players lose their device naming, and Todoist calendars may show in TODAY as well as TODO", e)
         # The initial state dump (delivered before get_config's reply) marks everything dirty;
         # the fetches below cover it.
         self._calendar_dirty.clear()
@@ -189,7 +194,7 @@ class Bridge:
                     self.rebuild()
 
     def _on_change(self, ids: set[str]) -> None:
-        if self._calendar_ids and ids.intersection(self._calendar_ids):
+        if ids.intersection(self._active_calendar_ids):
             self._calendar_dirty.set()
         if self._opts.weather in ids:
             self._forecast_dirty.set()
@@ -220,13 +225,14 @@ class Bridge:
         self.rebuild()
 
     async def refresh_calendar(self) -> None:
-        if not self._calendar_ids or self._tz is None:
+        calendar_ids = self._active_calendar_ids
+        if not calendar_ids or self._tz is None:
             return
         start, end = today_window(self._tz, self._clock())
         try:
             response = await self._ha.call_service(
                 "calendar", "get_events", {"start_date_time": start, "end_date_time": end},
-                target={"entity_id": self._calendar_ids}, return_response=True)
+                target={"entity_id": calendar_ids}, return_response=True)
             if not isinstance(response, dict):
                 raise ValueError("no calendar response")
             self._calendar = response
