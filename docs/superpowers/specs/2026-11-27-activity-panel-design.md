@@ -118,9 +118,9 @@ The first running timer is the large one; further timers are one line each
 - a finished timer: anywhere on it dismisses it (`timer_list.remove_timer`);
 - a running timer: "+1 min" (`add_time`, 1 minute) and "Cancel"
   (`cancel_timer`);
-- anywhere else on the panel (a cover, a title, empty space) opens the
-  gallery, as tapping the artwork does today, so the gallery stays reachable
-  while music plays. *(My call.)*
+- anywhere else on the panel (a cover, a title, empty space) does nothing.
+  While the artwork is hidden, the gallery isn't reachable; the user is fine
+  with that.
 
 **When it doesn't all fit** *(my call)*, in this order of importance:
 
@@ -255,6 +255,8 @@ Sketches (not to scale):
   WebSocket client supports it, or sending only what changed.
 - `timer.*` helpers, and phone timers once the mobile app has a timer list.
 - Starting a timer from the dashboard.
+- Tapping a cover opens a screen for that media player (user: "eventually",
+  not now).
 
 ## Left to the builder
 
