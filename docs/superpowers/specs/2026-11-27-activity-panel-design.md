@@ -274,30 +274,33 @@ dashboard's reference screenshot changes accordingly.
 player carries `canVolume` (bool) in the contract; actions
 `media.volume_down` and `media.volume_up` {entity}.
 
-#### Hero revision: edge to edge, gutters 40 (supersedes the hero's geometry above)
+#### Hero revision: gutters 32, label level with the summary (supersedes the hero's geometry above)
 
-Agreed with the user after seeing the hero on the tablet (2026-11-28; renders
-`assets/2026-11-28-activity-hero-v2.png` and `…-artwork-gutter40.png`).
+Agreed with the user after seeing the hero on the tablet and many full-dashboard
+renders (2026-11-28; `assets/2026-11-28-activity-hero-v2.png` and
+`assets/2026-11-28-artwork-v2.png`). Design px.
 
 - **Gutters:** the gap under the weather (`Theme.headerGap`, was 34) and the
-  gap above the cards (`Theme.cardsGap`, was 48) are both **40**. The column-3
-  panel becomes ≈ 234.7 × 326.6.
-- **Edge to edge:** the hero has no 4 px inset. The cover is **234.7** square
-  (549 screen px) at x = 0; label, title and artist start at x = 0; the five
-  button slots split the full column width (234.7 / 5).
-- **Cover at the column's top**, where the artwork image starts (the panel's
-  top, `summaryTop`). The label floats above it in the gap under the weather:
-  its baseline **12** px above the cover.
-- **Caption:** the title's capitals **12** px below the cover; the artist line
-  under the title as before.
-- **Controls:** the play circle's top **12** px below the artist's baseline;
-  its bottom lands about 1 px into the cards gutter (tap areas ≈ 5 px), which
-  is fine (tap areas may reach up to half the gutter).
-- **Artwork:** its caption's capitals **12** px below the image (was 10). With a
-  one-line caption the art box is ≈ 234.6 × 276.7 (0.85); the add-on renders
-  the art panels at **0.85** (was 0.88) and bumps its render version, so cached
-  works are re-rendered once.
-- **Add-on:** the hero cover is rendered at **549** px (was 489).
+  gap above the cards (`Theme.cardsGap`, was 48) are both **32**, the same as
+  the gap between the columns. The summary paragraph stays at the column top
+  (no summary title). Column 3 becomes ≈ 234.7 × 342.3.
+- **Artwork:** the image from the column top (as now), its caption's title
+  capitals **12** below the image (was 10). With a one-line caption the box is
+  ≈ 234.6 × 292 (0.80); the add-on renders the art panels at **0.80** (was
+  0.88) and bumps its render version, so cached works are re-rendered once.
+- **Hero, edge to edge** (no 4 px inset): label, title and artist at x = 0.
+  - **Label** ("SPOTIFY · <device>", see below): its capitals level with the
+    summary's first-line capitals.
+  - **Cover:** **230** square (538 screen px), left edge at x = 0, its top
+    **12** below the label's baseline. (A full-width cover doesn't fit with this
+    spacing; the user chose 230 over growing it into the gutter.)
+  - **Caption:** the title's capitals **12** below the cover; the artist line
+    under the title. Both elide at the column's right edge.
+  - **Controls:** the play circle's top **12** below the artist's baseline;
+    the five slots split the **cover's width** (230 / 5), from x = 0, so the
+    controls are centred under the cover. The circle ends ≈ 9.5 into the cards
+    gutter and its tap area ≈ 13.5 (tap areas may reach half the gutter, 16).
+- **Add-on:** the hero cover is rendered at **538** px (was 489).
 - **Spotify's title** names the device it plays on: for a player of the
   `spotify` integration with a `source`, the player name is "Spotify ·
   <source>" ("SPOTIFY · KITCHEN SPEAKER"); without one, the device name as
