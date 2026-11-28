@@ -24,6 +24,7 @@ Item {
             property int nextId: 1
             property bool refuse: false
             signal actionResult(int id, bool ok, string error)
+            function resolve(path) { return "http://stub/" + path; }
             function send(a) {
                 if (refuse) return -1;
                 const id = nextId++;
@@ -242,6 +243,113 @@ Item {
             const shown = count(p, "large") + count(p, "row")
             verify(shown < 12)
             verify(texts(p).indexOf("+" + (12 - shown) + " more") >= 0, texts(p).join("|"))
+        }
+
+        function player(n, title, extra) {
+            return Object.assign({ entity: "media_player." + n, player: n.toUpperCase(), title: title, artist: "Artist " + n,
+                state: "playing", cover: { key: "k" + n, rev: "3" }, canPrevious: true, canNext: true }, extra || {})
+        }
+
+        function test_one_player_is_the_full_panel() {
+            const p = createTemporaryObject(panelC, root, { activity: { timers: [], media: [player("a", "Kind of Blue")] } })
+            verify(p.active)
+            verify(find(p, "player").visible)
+            compare(count(p, "strip"), 0)
+            const t = texts(p)
+            verify(t.indexOf("A") >= 0 && t.indexOf("Kind of Blue") >= 0 && t.indexOf("Artist a") >= 0, t.join("|"))
+            compare(p.layout[0].kind, "player")
+        }
+
+        function test_skip_buttons_follow_capabilities() {
+            const p = createTemporaryObject(panelC, root, { activity: { media: [player("a", "T", { canPrevious: false })] } })
+            compare(count(p, "previous"), 0)
+            compare(count(p, "next"), 1)
+            compare(count(p, "playpause"), 1)
+            p.activity = { media: [player("a", "T", { canNext: false })] }
+            compare(count(p, "previous"), 1)
+            compare(count(p, "next"), 0)
+        }
+
+        function test_two_players_are_strips_newest_first() {
+            const p = createTemporaryObject(panelC, root, { activity: { media: [player("b", "Second"), player("a", "First")] } })
+            compare(count(p, "strip"), 2)
+            compare(count(p, "player"), 0)
+            const t = texts(p)
+            verify(t.indexOf("Second") < t.indexOf("First"), t.join("|"))
+        }
+
+        function test_strips_under_a_timer_and_more_line() {
+            const p = createTemporaryObject(panelC, root, { height: 700, activity: {
+                timers: [timer("r", "active", "Laundry", root.t0 + 40 * 60000)],
+                media: [player("a", "A"), player("b", "B"), player("c", "C")] } })
+            compare(count(p, "large"), 1)
+            const strips = count(p, "strip")
+            verify(strips >= 1 && strips < 3, "strips " + strips)
+            verify(texts(p).indexOf("+" + (3 - strips) + " more") >= 0, texts(p).join("|"))
+            const l = p.layout
+            verify(l[1].y > l[0].y)
+        }
+
+        function test_one_player_with_a_timer_is_a_strip() {
+            const p = createTemporaryObject(panelC, root, { activity: {
+                timers: [timer("r", "active", "Laundry", root.t0 + 40 * 60000)], media: [player("a", "A")] } })
+            compare(count(p, "strip"), 1)
+            compare(count(p, "player"), 0)
+        }
+
+        function test_missing_cover_shows_the_music_icon() {
+            const p = createTemporaryObject(panelC, root, { activity: { media: [player("a", "A", { cover: null }), player("b", "B")] } })
+            // "b" has a cover address that cannot load: the icon shows for it too
+            compare(count(p, "music"), 2)
+        }
+
+        function test_play_pause_is_optimistic_and_reverts() {
+            const fake = createTemporaryObject(fakeC, root)
+            const p = createTemporaryObject(panelC, root, { actions: fake, activity: { media: [player("a", "A")] } })
+            verify(p.shownMedia[0].playing)
+            tapOn(find(p, "playpause"))
+            compare(fake.sent[0].a.action, "media.play_pause")
+            compare(fake.sent[0].a.entity, "media_player.a")
+            verify(!p.shownMedia[0].playing)
+            failedSpy.target = p; failedSpy.clear()
+            fake.actionResult(fake.sent[0].id, false, "x")
+            verify(p.shownMedia[0].playing)
+            compare(failedSpy.count, 1)
+            compare(failedSpy.signalArguments[0][0], "Couldn't reach A")
+            // unconfirmed: reverts after the timeout
+            tapOn(find(p, "playpause"))
+            verify(!p.shownMedia[0].playing)
+            failedSpy.clear(); failedSpy.wait(1000)
+            verify(p.shownMedia[0].playing)
+            // confirmed by the add-on: stays
+            tapOn(find(p, "playpause"))
+            p.activity = { media: [player("a", "A", { state: "paused" })] }
+            verify(!p.shownMedia[0].playing)
+            wait(450)
+            verify(!p.shownMedia[0].playing)
+        }
+
+        function test_skip_sends_and_reports_failure() {
+            const fake = createTemporaryObject(fakeC, root)
+            const p = createTemporaryObject(panelC, root, { actions: fake, activity: { media: [player("a", "A")] } })
+            tapOn(find(p, "next"))
+            compare(fake.sent[0].a.action, "media.next")
+            tapOn(find(p, "previous"))
+            compare(fake.sent[1].a.action, "media.previous")
+            failedSpy.target = p; failedSpy.clear()
+            fake.actionResult(fake.sent[1].id, false, "x")
+            compare(failedSpy.count, 1)
+            verify(p.shownMedia[0].playing)
+            fake.live = false
+            tapOn(find(p, "playpause"))
+            compare(fake.sent.length, 2)
+        }
+
+        function test_cover_address_resolves_against_the_data_source() {
+            const fake = createTemporaryObject(fakeC, root)
+            const p = createTemporaryObject(panelC, root, { actions: fake, activity: { media: [player("a", "A")] } })
+            compare(p.shownMedia[0].coverFull, "http://stub/media/ka-full.png?v=3")
+            compare(p.shownMedia[0].coverStrip, "http://stub/media/ka-strip.png?v=3")
         }
 
         function test_refresh_soon_after_the_inverted_block_clears() {

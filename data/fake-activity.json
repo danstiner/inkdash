@@ -153,6 +153,28 @@
         "finishesAt": "2026-11-26T15:27:00-08:00",
         "remaining": null
       }
+    ],
+    "media": [
+      {
+        "entity": "media_player.kitchen",
+        "player": "Kitchen speaker",
+        "title": "Kind of Blue",
+        "artist": "Miles Davis",
+        "state": "playing",
+        "cover": { "key": "cover-a", "rev": "1" },
+        "canPrevious": true,
+        "canNext": true
+      },
+      {
+        "entity": "media_player.office",
+        "player": "Office",
+        "title": "Morning news",
+        "artist": "Radio 4",
+        "state": "paused",
+        "cover": null,
+        "canPrevious": false,
+        "canNext": false
+      }
     ]
   }
 }

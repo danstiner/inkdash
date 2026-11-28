@@ -29,6 +29,7 @@ set(QML_FILES
     qml/Artwork.qml
     qml/ActivityPanel.qml
     qml/TimerView.qml
+    qml/MediaView.qml
     qml/CardSlot.qml
     qml/HeatCard.qml
     qml/LightsCard.qml

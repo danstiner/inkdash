@@ -216,6 +216,11 @@ QUrl DataSource::baseUrl() const
     return url.resolved(QUrl(QStringLiteral(".")));
 }
 
+QUrl DataSource::resolve(const QString &path) const
+{
+    return baseUrl().resolved(QUrl(path));
+}
+
 void DataSource::setRefreshSeconds(int seconds)
 {
     m_refreshSeconds = seconds;
