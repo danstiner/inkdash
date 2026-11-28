@@ -1,4 +1,5 @@
 import hashlib
+import math
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -55,9 +56,9 @@ def _timer_name(timer: Mapping) -> str:
 
 
 def _length_words(seconds: float) -> str:
-    if seconds < 60:
-        return f"{round(seconds)} sec"
-    minutes = round(seconds / 60)
+    if math.ceil(seconds) < 60:      # rounded up, as the app's countdown is
+        return f"{math.ceil(seconds)} sec"
+    minutes = math.ceil(seconds / 60)
     if minutes <= 90:
         return f"{minutes} min"
     hours, rest = divmod(minutes, 60)

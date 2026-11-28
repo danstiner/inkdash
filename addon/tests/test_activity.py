@@ -150,7 +150,8 @@ def test_next_change_is_the_soonest_of_both():
 
 
 @pytest.mark.parametrize("seconds,words", [(30, "30 sec"), (600, "10 min"), (5400, "90 min"),
-                                           (5460, "1 hr 31 min"), (7200, "2 hr")])
+                                           (5460, "1 hr 31 min"), (7200, "2 hr"), (150, "3 min"),
+                                           (59.6, "1 min"), (44.2, "45 sec")])
 def test_unnamed_timer_is_named_by_its_length(seconds, words):
     lists = {"timer_list.k": {"a": timer("a", "active", finishes=at(5), created=seconds)}}
     piece, _ = activity_piece({}, lists, [], NOW, TZ, {})

@@ -52,7 +52,7 @@ public:
     QString error() const { return m_error; }
     QDateTime loadedAt() const { return m_loadedAt; }
     QUrl baseUrl() const;
-    // A path relative to the data's address: media/<key>-full.png on the add-on, next to the sample file offline.
+    // A path relative to the data's address: media/<key>-row.png on the add-on, next to the sample file offline.
     Q_INVOKABLE QUrl resolve(const QString &path) const;
 
     bool online() const;

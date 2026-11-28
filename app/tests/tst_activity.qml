@@ -40,6 +40,7 @@ Item {
             houseTime: ms => root.la(ms)
             now: root.la(root.t0)
             confirmTimeoutMs: 300
+            clock: () => root.t0
         }
     }
     Component {
@@ -92,8 +93,8 @@ Item {
                 state: "playing", cover: null, canPrevious: true, canNext: true }, extra || {})
         }
         function mk(fake, timers, media, props) {
-            return createTemporaryObject(panelC, root, Object.assign({ actions: fake,
-                activity: { timers: timers, media: media || [] } }, props || {}))
+            return createTemporaryObject(panelC, root, Object.assign({}, props || {}, { actions: fake,
+                activity: { timers: timers, media: media || [] } }))
         }
         // The rows with this objectName, top to bottom.
         function rows(p, name) {
@@ -192,6 +193,79 @@ Item {
             compare(find(p, "timerNumber").text, "1")
         }
 
+        function test_timer_pushed_mid_minute_counts_from_its_arrival() {
+            const p = mk(null, [])
+            p.clock = () => root.t0 + 30000                // the tick was 30 s ago
+            p.activity = { timers: [timer("a", "active", "Pasta", root.t0 + 30000 + 10 * 60000)] }
+            compare(find(p, "timerNumber").text, "10")
+            p.now = root.la(root.t0 + 60000)               // the next tick counts normally
+            compare(find(p, "timerNumber").text, "10")     // 9.5 min left
+            p.now = root.la(root.t0 + 120000)
+            compare(find(p, "timerNumber").text, "9")
+        }
+
+        function test_resume_then_confirm_keeps_the_number() {
+            const fake = createTemporaryObject(fakeC, root)
+            const p = mk(fake, [timer("a", "paused", "Tea", null, 300)])
+            p.clock = () => root.t0 + 30000
+            tapOn(find(p, "pauseButton"))
+            compare(find(p, "timerNumber").text, "5")
+            p.clock = () => root.t0 + 31000
+            p.activity = { timers: [timer("a", "active", "Tea", root.t0 + 31000 + 300000)] }
+            compare(find(p, "timerNumber").text, "5")
+            compare(find(p, "pauseButton").iconName, "pause")
+            p.now = root.la(root.t0 + 120000)
+            compare(find(p, "timerNumber").text, "4")      // 3.85 min left
+        }
+
+        function test_failure_names_the_timer_in_a_sentence() {
+            const fake = createTemporaryObject(fakeC, root)
+            const p = mk(fake, [timer("a", "active", "10 min", root.t0 + 600000),
+                                timer("b", "active", "Pasta timer", root.t0 + 700000)])
+            failedSpy.target = p; failedSpy.clear()
+            tapOn(find(rows(p, "timerRow")[0], "pauseButton"))
+            fake.actionResult(fake.sent[0].id, false, "x")
+            tapOn(find(rows(p, "timerRow")[1], "pauseButton"))
+            fake.actionResult(fake.sent[1].id, false, "x")
+            compare(failedSpy.signalArguments[0][0], "Couldn't reach 10 min timer")
+            compare(failedSpy.signalArguments[1][0], "Couldn't reach Pasta timer")
+        }
+
+        function test_a_timer_that_finishes_meanwhile_shows_finished() {
+            const fake = createTemporaryObject(fakeC, root)
+            const p = mk(fake, [timer("a", "active", "Pasta", root.t0 + 600000)])
+            tapOn(find(p, "pauseButton"))                  // pending pause...
+            p.activity = { timers: [timer("a", "finished", "Pasta", root.t0 - 1000)] }   // ...it finished first
+            verify(find(p, "finishedFill").visible)
+            compare(find(p, "timerNumber").text, "0")
+            tapOn(find(p, "timerRow"))
+            compare(fake.sent[1].a.action, "timer.dismiss")
+        }
+
+        function test_refresh_when_black_moves_or_shrinks() {
+            const policy = createTemporaryObject(policyC, root)
+            const fake = createTemporaryObject(fakeC, root)
+            const f = (id, ago) => timer(id, "finished", id, root.t0 - ago)
+            const p = mk(fake, [f("a", 3000), f("b", 2000)], [], { policy: policy })
+            dueSpy.target = policy; dueSpy.clear()
+            p.activity = { timers: [f("b", 2000)] }        // one of two finished goes: the other moves up
+            dueSpy.wait(2600)
+            compare(dueSpy.count, 1)
+            p.activity = { timers: [active("x", 5), f("b", 2000)] }   // black moves down (grows from nothing above)
+            dueSpy.clear()
+            p.activity = { timers: [f("b", 2000)] }        // the row above goes: it moves up
+            dueSpy.wait(2600)
+            compare(dueSpy.count, 1)
+        }
+
+        function test_pausing_without_a_finish_time_stays_blank() {
+            const fake = createTemporaryObject(fakeC, root)
+            const p = mk(fake, [timer("a", "active", "Pasta", null)])
+            tapOn(find(p, "pauseButton"))
+            compare(find(p, "pauseButton").iconName, "play")
+            compare(p.shownTimers[0].minutes, null)
+        }
+
         function test_paused_shows_remaining_and_play() {
             const p = mk(null, [timer("a", "paused", "Tea", null, 290)])
             compare(find(p, "timerNumber").text, "5")
@@ -208,7 +282,9 @@ Item {
         function test_countdown_is_real_time_across_a_dst_change() {
             // 01:45 PDT, a half hour before 01:15 PST: the clocks go back in between.
             const t = Date.UTC(2026, 10, 1, 8, 45, 0)
-            const p = mk(null, [timer("a", "active", "Pasta", t + 30 * 60000)], [], { now: root.la(t) })
+            const p = mk(null, [], [], { now: root.la(t) })
+            p.clock = () => t
+            p.activity = { timers: [timer("a", "active", "Pasta", t + 30 * 60000)] }
             compare(find(p, "timerNumber").text, "30")
         }
 
@@ -248,13 +324,13 @@ Item {
             compare(find(p, "pauseButton").iconName, "pause")
             compare(find(p, "timerNumber").text, "10")
             compare(failedSpy.count, 1)
-            compare(failedSpy.signalArguments[0][0], "Couldn't reach Pasta")
+            compare(failedSpy.signalArguments[0][0], "Couldn't reach Pasta timer")
             tapOn(find(p, "pauseButton"))                              // live again
             compare(fake.sent.length, 2)
             compare(find(p, "pauseButton").iconName, "play")
             failedSpy.clear(); failedSpy.wait(1000)
             compare(find(p, "pauseButton").iconName, "pause")
-            compare(failedSpy.signalArguments[0][0], "Couldn't reach Pasta")
+            compare(failedSpy.signalArguments[0][0], "Couldn't reach Pasta timer")
         }
 
         function test_resume_from_paused() {
@@ -332,7 +408,7 @@ Item {
             tapOn(find(p, "timerRow"))                   // live again after the failure
             compare(fake.sent.length, 2)
             compare(failedSpy.count, 1)
-            compare(failedSpy.signalArguments[0][0], "Couldn't reach Pasta")
+            compare(failedSpy.signalArguments[0][0], "Couldn't reach Pasta timer")
             tryVerify(() => failedSpy.count === 2, 1000) // unconfirmed
             tapOn(find(p, "timerRow"))
             compare(fake.sent.length, 3)

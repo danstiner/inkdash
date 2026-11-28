@@ -18,16 +18,24 @@ Item {
     property var actions: null             // DataSource-like; see LightsCard
     property var policy: null              // RefreshPolicy: refreshSoon() after the black goes
     property int confirmTimeoutMs: 15000
+    property var clock: () => Date.now()   // the real instant; `now` only moves on the minute
     signal failed(string text)
 
     readonly property bool active: shownTimers.length > 0 || shownMedia.length > 0
 
     function key(t) { return t.entity + "|" + t.id; }
+    // "Pasta timer", "10 min timer": the name in a sentence, "timer" not doubled.
+    function label(name) {
+        const base = String(name || "").replace(/\s*timer\s*$/i, "").trim();
+        return base === "" ? "Timer" : Fmt.capitalize(base) + " timer";
+    }
 
     // Local, not yet confirmed: timers being removed (inert, still in their slot), the status a tap
     // moved a timer to, and the sent action per timer or player ({id, name}).
     property var removing: ({})
-    property var tstate: ({})              // timer key -> {status, ms} (paused: time left) or {status, end} (running: finish)
+    property var tstate: ({})              // timer key -> {status, from, ms} (paused: time left) or {status, from, end, at} (running: finish)
+    property var seen: ({})                // timer key -> {fin, at}: when this finish time first arrived (the tick may be older)
+    property var black: ({})               // finished row key -> [top, bottom] of its black, as last drawn
     property var pending: ({})
     property var mstate: ({})              // entity -> "playing" | "paused" until the add-on says so
     property var skipIds: ({})             // action id -> player name, for a failed previous/next
@@ -69,11 +77,15 @@ Item {
             let left = null;                                   // ms; null: no finish time to count to
             if (status === "finished") left = 0;
             else if (local && local.ms !== undefined) left = local.ms;
-            else if (local && local.end !== undefined) left = local.end - nowMs;
+            else if (local && local.end !== undefined) left = local.end - Math.max(nowMs, local.at);
             else if (status === "paused") left = (t.remaining || 0) * 1000;
-            else if (!isNaN(endMs)) left = endMs - nowMs;
+            else if (!isNaN(endMs)) {
+                // Counted from the tick, or from when this finish time arrived if that was later.
+                const s = seen[k];
+                left = endMs - (s && s.fin === t.finishesAt ? Math.max(nowMs, s.at) : nowMs);
+            }
             return {
-                key: k, entity: t.entity, id: t.id, name: Fmt.capitalize(t.name), status: status,
+                key: k, entity: t.entity, id: t.id, name: Fmt.capitalize(t.name), label: label(t.name), status: status,
                 removing: !!removing[k],
                 minutes: left === null ? null : (status === "finished" ? 0 : Fmt.minutesLeft(left))
             };
@@ -85,10 +97,16 @@ Item {
         const byKey = {};
         ((activity && activity.timers) || []).forEach(t => byKey[key(t)] = t);
         const h = Object.assign({}, removing), ts = Object.assign({}, tstate), p = Object.assign({}, pending);
+        const sn = {};
+        for (const k in byKey) {
+            const fin = byKey[k].finishesAt;
+            sn[k] = seen[k] && seen[k].fin === fin ? seen[k] : { fin: fin, at: clock() };
+        }
+        seen = sn;
         for (const k in h)
             if (!byKey[k]) { delete h[k]; delete p[k]; }
-        for (const k in ts)
-            if (!byKey[k] || byKey[k].status === ts[k].status) { delete ts[k]; delete p[k]; }
+        for (const k in ts)          // settled, or the add-on moved on from where the tap started (e.g. it finished)
+            if (!byKey[k] || byKey[k].status !== ts[k].from) { delete ts[k]; delete p[k]; }
         const byMedia = {};
         ((activity && activity.media) || []).forEach(m => byMedia[m.entity] = m);
         const ms = Object.assign({}, mstate);
@@ -97,10 +115,6 @@ Item {
         removing = h; tstate = ts; pending = p; mstate = ms;
         if (Object.keys(p).length === 0) confirmTimer.stop();
     }
-
-    // The black went away: clear it from the panel with a full refresh.
-    readonly property bool hasFinished: shownTimers.some(t => t.status === "finished")
-    onHasFinishedChanged: if (!hasFinished && policy) policy.refreshSoon()
 
     function rawTimer(k) {
         const list = (activity && activity.timers) || [];
@@ -136,22 +150,24 @@ Item {
     function act(t, action) {
         const k = t.key, raw = rawTimer(k);
         if (!raw || t.removing || pending[k] || !(actions && actions.live)) return;   // gone, pending, or nothing can reach Home Assistant: ignore
+        const at = clock();
         if (action === "timer.pause") {
             const end = Date.parse(raw.finishesAt);
-            tstate = Object.assign({}, tstate, { [k]: { status: "paused",
-                ms: isNaN(end) ? 0 : Math.max(0, end - realNow) } });
+            tstate = Object.assign({}, tstate, { [k]: { status: "paused", from: raw.status,
+                ms: isNaN(end) ? null : Math.max(0, end - at) } });       // no finish time: stays blank
         }
         else if (action === "timer.resume")
-            tstate = Object.assign({}, tstate, { [k]: { status: "active", end: realNow + (raw.remaining || 0) * 1000 } });
+            tstate = Object.assign({}, tstate, { [k]: { status: "active", from: raw.status,
+                end: at + (raw.remaining || 0) * 1000, at: at } });
         else
             removing = Object.assign({}, removing, { [k]: true });
         const id = actions.send({ action: action, entity: t.entity, timer: t.id });
         if (id < 0) {
             revert(k);
-            failed("Couldn't reach " + t.name);
+            failed("Couldn't reach " + t.label);
             return;
         }
-        pending = Object.assign({}, pending, { [k]: { id: id, name: t.name } });
+        pending = Object.assign({}, pending, { [k]: { id: id, name: t.label } });
         confirmTimer.restart();
     }
     Timer {
@@ -220,6 +236,22 @@ Item {
         if (left > 0)
             out.push({ kind: "more", n: left, y: y + moreGap, h: moreHeight, extTop: 0, extBottom: 0 });
         return out;
+    }
+
+    // Black that shrank or moved leaves a ghost on e-ink: ask for a full refresh.
+    onLayoutChanged: {
+        const now = {};
+        let ghost = false;
+        layout.forEach(r => {
+            if (r.kind === "timer" && r.item.status === "finished")
+                now[r.item.key] = [r.y - r.extTop, r.y + r.h + r.extBottom];
+        });
+        for (const k in black) {
+            const o = black[k], n = now[k];
+            if (!n || n[0] > o[0] + 0.5 || n[1] < o[1] - 0.5) ghost = true;
+        }
+        black = now;
+        if (ghost && policy) policy.refreshSoon();
     }
 
     Repeater {
