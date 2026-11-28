@@ -5,8 +5,8 @@ import QtQuick
 // artist (grey), and five buttons across the column: volume down, previous,
 // play/pause (the action cards' circle), next, volume up. Only the buttons
 // take taps. Buttons the player doesn't support leave their slots empty and
-// nothing else moves. The panel gives the height: the play circle's bottom
-// lands on a 324.6 px panel's.
+// nothing else moves. The panel gives the height: when it is 324.6 design px tall,
+// the play circle's bottom lands on its bottom.
 Item {
     id: hero
     required property var m          // {entity, player, title, artist, playing, canPrevious, canNext, canVolume, coverHero}
@@ -40,7 +40,24 @@ Item {
         elide: Text.ElideRight
         maximumLineCount: 1
     }
+    // A new cover loads in heroCover while the previous one stays up in heroPrevious, so a
+    // track change goes cover to cover, not cover to blank to cover.
+    property string lastReady: ""
     Image {
+        objectName: "heroPrevious"
+        visible: hero.lastReady !== "" && heroCover.status !== Image.Ready
+        x: hero.inset
+        y: hero.coverTop
+        width: hero.coverSize
+        height: hero.coverSize
+        fillMode: Image.PreserveAspectCrop
+        sourceSize.width: Math.round(width * Theme.pixelScale)
+        sourceSize.height: Math.round(height * Theme.pixelScale)
+        smooth: Theme.greyLevels < 2
+        source: hero.lastReady
+    }
+    Image {
+        id: heroCover
         objectName: "heroCover"
         visible: status === Image.Ready
         x: hero.inset
@@ -52,7 +69,10 @@ Item {
         sourceSize.height: Math.round(height * Theme.pixelScale)
         smooth: Theme.greyLevels < 2
         source: Theme.artSource(hero.m.coverHero, "crop")
-        onStatusChanged: if (status === Image.Error) hero.coverFailed()
+        onStatusChanged: {
+            if (status === Image.Ready) hero.lastReady = source;
+            else if (status === Image.Error) hero.coverFailed();
+        }
     }
     Txt {
         objectName: "heroTitle"

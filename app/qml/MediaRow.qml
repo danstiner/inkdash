@@ -8,6 +8,7 @@ Item {
     id: row
     required property var m          // {entity, player, title, artist, playing, canPrevious, canNext, cover}
     signal action(string name)       // media.previous | media.play_pause | media.next
+    signal coverLoaded()             // the cover is on screen
 
     height: Theme.px(108)
 
@@ -43,6 +44,7 @@ Item {
         sourceSize.height: Math.round(height * Theme.pixelScale)
         smooth: Theme.greyLevels < 2
         source: Theme.artSource(row.m.cover, "crop")
+        onStatusChanged: if (status === Image.Ready) row.coverLoaded()
     }
     Txt {
         objectName: "mediaTitle"

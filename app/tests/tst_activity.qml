@@ -549,23 +549,72 @@ Item {
         }
 
         function test_hero_cover_error_falls_back_to_the_row() {
-            ignoreWarning(/Failed to get image from provider/)     // the hero cover, twice
+            ignoreWarning(/Failed to get image from provider/)     // the hero cover, then its one retry
             ignoreWarning(/Failed to get image from provider/)
             const p = mk(null, [], [hp("fails")])
-            tryVerify(() => p.layout[0].kind === "media")
+            tryVerify(() => p.heroRetried["media/fails-hero.png?v=r1"] === true && p.heroFailed["media/fails-hero.png?v=r1"] === true)
+            compare(p.layout[0].kind, "media")
             compare(count(p, "mediaHero"), 0)
             compare(count(p, "mediaRow"), 1)
             // a new cover gets a new try
             p.activity = { media: [hp("fine")] }
             compare(p.layout[0].kind, "hero")
             compare(count(p, "mediaHero"), 1)
-            // and the failed one stays failed
+        }
+
+        // The row's cover loading clears a failed hero once; a second failure sticks (no loop).
+        function test_hero_failure_is_retried_once_after_the_row_loads() {
+            ignoreWarning(/Failed to get image from provider/)
+            ignoreWarning(/Failed to get image from provider/)
+            const p = mk(null, [], [hp("fails")])
+            const url = "media/fails-hero.png?v=r1"
+            tryVerify(() => p.heroRetried[url] === true)             // cleared by the row's load, hero tried again
+            tryVerify(() => p.heroFailed[url] === true && p.layout[0].kind === "media")   // and failed again
+            wait(200)
+            compare(p.layout[0].kind, "media")
+            compare(count(p, "mediaHero"), 0)
+            // the same cover on the next push stays failed
             p.activity = { media: [hp("fails")] }
             compare(p.layout[0].kind, "media")
-            // a different failing cover is tried and falls back too
-            p.activity = { media: [hp("also-fails")] }
-            tryVerify(() => p.layout[0].kind === "media")
+            wait(100)
+            verify(p.heroFailed[url])
+            // gone from the listing: forgotten
+            p.activity = { media: [] }
+            compare(Object.keys(p.heroFailed).length, 0)
+            compare(Object.keys(p.heroRetried).length, 0)
+        }
+
+        function test_a_push_keeps_the_hero_and_a_new_cover_swaps_in_place() {
+            const p = mk(null, [], [hp()])
+            const h = find(p, "mediaHero")
+            const cover = find(h, "heroCover")
+            tryCompare(cover, "status", Image.Ready)
+            compare(find(h, "heroPrevious").visible, false)
+            p.activity = { media: [Object.assign(hp(), { title: "Blue in Green" })] }       // same cover
+            verify(find(p, "mediaHero") === h)
+            compare(find(h, "heroTitle").text, "Blue in Green")
+            p.activity = { media: [hp("another")] }                                         // new cover
+            verify(find(p, "mediaHero") === h)
+            // never blank: the new cover, or the old one up until it is ready
+            verify(find(h, "heroCover").visible || find(h, "heroPrevious").visible)
+            tryCompare(find(h, "heroCover"), "visible", true)
+            compare(find(h, "heroPrevious").visible, false)
+        }
+
+        function test_a_track_without_a_cover_is_a_row_and_back() {
+            const policy = createTemporaryObject(policyC, root)
+            const p = mk(null, [], [hp()], { policy: policy })
+            dueSpy.target = policy; dueSpy.clear()
+            p.activity = { media: [player("a", "A")] }
+            compare(p.layout[0].kind, "media")
+            compare(count(p, "mediaHero"), 0)
             compare(count(p, "mediaRow"), 1)
+            dueSpy.wait(2600)
+            compare(dueSpy.count, 1)
+            p.activity = { media: [hp()] }
+            compare(p.layout[0].kind, "hero")
+            compare(count(p, "mediaHero"), 1)
+            compare(count(p, "mediaRow"), 0)
         }
 
         function test_timer_turns_the_hero_into_a_row_and_back() {

@@ -3,7 +3,9 @@ import "Fmt.js" as Fmt
 
 // Column 3 while something is active: voice timers, then playing media, as
 // fixed-height rows (TimerRow, MediaRow) in the add-on's order. A row shows only
-// whole; what doesn't fit is counted in a last "+k more".
+// whole; what doesn't fit is counted in a last "+k more". A lone player with a
+// cover and no timers is the hero instead (MediaHero, the whole panel); if its
+// cover fails to load, the player's row shows.
 //
 // Taps settle when the add-on confirms (light.set pattern): pause/resume flips
 // the icon and countdown at once, and play/pause the player's icon; a dismissed
@@ -40,23 +42,27 @@ Item {
     property var mstate: ({})              // entity -> "playing" | "paused" until the add-on says so
     property var skipIds: ({})             // action id -> player name, for a failed previous/next or volume tap
     property var heroFailed: ({})          // hero cover URL -> true once it won't load: the rows show instead
+    property var heroRetried: ({})         // hero cover URL -> true once a row load has cleared its failure (once only)
+    property bool _heroShown: false        // internal: the last layout was the hero
 
     function mkey(entity) { return "media|" + entity; }
 
-    // Players as MediaRow draws them (the add-on orders them, newest first).
+    function coverUrl(m, kind) {
+        const c = m.cover;
+        if (!c) return "";
+        const path = "media/" + c.key + "-" + kind + ".png?v=" + c.rev;
+        return String(actions && actions.resolve ? actions.resolve(path) : path);
+    }
+
+    // Players as MediaRow (and MediaHero, via coverHero) draw them (the add-on orders them, newest first).
     readonly property var shownMedia: {
         const list = (activity && activity.media) || [];
         return list.map(m => {
-            const c = m.cover;
-            const res = kind => {
-                const path = c ? "media/" + c.key + "-" + kind + ".png?v=" + c.rev : "";
-                return !c ? "" : String(actions && actions.resolve ? actions.resolve(path) : path);
-            };
             return {
                 entity: m.entity, player: m.player, title: m.title || "", artist: m.artist || "",
                 playing: (mstate[m.entity] || m.state) === "playing",
                 canPrevious: !!m.canPrevious, canNext: !!m.canNext, canVolume: !!m.canVolume,
-                cover: res("row"), coverHero: res("hero")
+                cover: coverUrl(m, "row"), coverHero: coverUrl(m, "hero")
             };
         });
     }
@@ -118,6 +124,13 @@ Item {
             if (!byMedia[e] || byMedia[e].state === ms[e]) { delete ms[e]; delete p[mkey(e)]; }
         removing = h; tstate = ts; pending = p; mstate = ms;
         if (Object.keys(p).length === 0) confirmTimer.stop();
+        // Hero failures only matter for covers still listed.
+        const urls = {};
+        ((activity && activity.media) || []).forEach(m => urls[coverUrl(m, "hero")] = true);
+        const hf = {}, hr = {};
+        for (const u in heroFailed) if (urls[u]) hf[u] = true;
+        for (const u in heroRetried) if (urls[u]) hr[u] = true;
+        heroFailed = hf; heroRetried = hr;
     }
 
     function rawTimer(k) {
@@ -248,7 +261,26 @@ Item {
         return out;
     }
 
-    property bool heroShown: false
+    // Cover loads report while the layout is being built; their effects run a moment later
+    // (and not at all once the panel is gone).
+    property var _later: []
+    function later(what, url) { _later = _later.concat([[what, url]]); laterTimer.restart(); }
+    Timer {
+        id: laterTimer
+        interval: 0
+        onTriggered: { const fns = panel._later; panel._later = []; fns.forEach(f => f[0] === "fail" ? panel.heroFail(f[1]) : panel.heroRetry(f[1])); }
+    }
+
+    function heroFail(url) { heroFailed = Object.assign({}, heroFailed, { [url]: true }); }
+
+    // The row's cover loaded, so the add-on is reachable: a failed hero cover for it gets one more try.
+    function heroRetry(url) {
+        if (!heroFailed[url] || heroRetried[url]) return;
+        const hf = Object.assign({}, heroFailed);
+        delete hf[url];
+        heroRetried = Object.assign({}, heroRetried, { [url]: true });
+        heroFailed = hf;
+    }
 
     // Black that shrank or moved leaves a ghost on e-ink: ask for a full refresh.
     onLayoutChanged: {
@@ -264,9 +296,28 @@ Item {
         }
         black = now;
         const hero = layout.length > 0 && layout[0].kind === "hero";
-        if (heroShown && !hero) ghost = true;               // the hero's cover leaves a ghost
-        heroShown = hero;
+        if (_heroShown && !hero) ghost = true;               // the hero's cover leaves a ghost
+        _heroShown = hero;
         if (ghost && policy) policy.refreshSoon();
+    }
+
+    // The hero is one instance, bound to the player, so a push (a new track, a new cover)
+    // doesn't recreate it and blank the cover.
+    Loader {
+        active: panel.heroCase
+        width: panel.width
+        height: panel.height
+        sourceComponent: MediaHero {
+            objectName: "mediaHero"
+            m: panel.shownMedia[0] || ({})
+            onAction: name => panel.actMedia(panel.shownMedia[0], name)
+            // May fire while being created, so it is connected here, not afterwards.
+            // Marked a moment later: the layout is still being built when it does.
+            onCoverFailed: {
+                const url = panel.shownMedia[0].coverHero;
+                panel.later("fail", url);
+            }
+        }
     }
 
     Repeater {
@@ -289,27 +340,10 @@ Item {
                 }
             }
             Loader {
-                active: slot.modelData.kind !== "more"
+                active: slot.modelData.kind !== "more" && slot.modelData.kind !== "hero"
                 width: parent.width
                 height: parent.height
-                sourceComponent: slot.modelData.kind === "hero" ? heroC
-                    : slot.modelData.kind === "media" ? mediaC : timerC
-            }
-            Component {
-                id: heroC
-                MediaHero {
-                    objectName: "mediaHero"
-                    width: slot.width
-                    height: slot.height
-                    m: slot.modelData.item
-                    onAction: name => panel.actMedia(slot.modelData.item, name)
-                    // May fire while being created, so it is connected here, not afterwards.
-                    // Marked a moment later: the layout is still being built when it does.
-                    onCoverFailed: {
-                        const url = slot.modelData.item.coverHero;
-                        Qt.callLater(() => panel.heroFailed = Object.assign({}, panel.heroFailed, { [url]: true }));
-                    }
-                }
+                sourceComponent: slot.modelData.kind === "media" ? mediaC : timerC
             }
             Component {
                 id: mediaC
@@ -318,6 +352,8 @@ Item {
                     width: slot.width
                     m: slot.modelData.item
                     onAction: name => panel.actMedia(slot.modelData.item, name)
+                    // A moment later: the row may be created while the layout is being built.
+                    onCoverLoaded: { const url = slot.modelData.item.coverHero; panel.later("retry", url); }
                 }
             }
             Component {

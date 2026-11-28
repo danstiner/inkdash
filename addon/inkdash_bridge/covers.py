@@ -19,7 +19,7 @@ from PIL import Image, ImageOps
 from .art import FetchError
 from .artrender import png_bytes
 
-# Theme.px(67) in the app.
+# Theme.px(67) in the app for the row; the hero is Theme.px(209).
 SIZES = {"row": 157, "hero": 489}
 REV_LENGTH = 10
 
