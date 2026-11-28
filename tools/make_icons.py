@@ -79,8 +79,9 @@ UI = {
               '<path d="M12 10c0-2.5-2-4.5-5.5-4.5 0 2.5 2 4.5 5.5 4.5z"/><path d="M7 14h10l-1.5 7h-7z"/>',
               ["white", "grey"]),
     "play": ('<path d="M7 4l12 8-12 8z" fill="#000000"/>', ["white", "grey"]),
-    "pause": ('<rect x="6" y="4" width="4" height="16" rx="1" fill="#000000"/>'
-              '<rect x="14" y="4" width="4" height="16" rx="1" fill="#000000"/>', ["white", "grey"]),
+    "pause": ('<rect x="6" y="4" width="3" height="16" rx="1" fill="#000000"/>'
+              '<rect x="15" y="4" width="3" height="16" rx="1" fill="#000000"/>', ["white", "grey"]),
+    "x": ('<path d="M4.625 4.625 19.375 19.375M19.375 4.625 4.625 19.375" stroke-width="3.25"/>', ["white"]),
     "skip-back": ('<path d="M19 5 9 12l10 7z" fill="#000000"/><path d="M5 5v14"/>', ["white", "grey"]),
     "skip-forward": ('<path d="M5 5l10 7-10 7z" fill="#000000"/><path d="M19 5v14"/>', ["white", "grey"]),
     "music": ('<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
