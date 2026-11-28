@@ -112,8 +112,16 @@ def _timers(timer_lists: Mapping[str, Mapping[str, dict]], now: datetime, tz: Zo
     return [i for _, i in finished] + [i for _, i in running], next_change
 
 
+def _player_name(eid: str, attrs: Mapping, device_names: Mapping[str, str], platform: str | None) -> str | None:
+    """Spotify players are named by the device they play on; the rest by their own device."""
+    source = _text(attrs.get("source"))
+    if platform == "spotify" and source:
+        return f"Spotify \u00b7 {source}"
+    return device_names.get(eid) or _text(attrs.get("friendly_name"))
+
+
 def _media(states: States, media_players: Sequence[str], now: datetime,
-           device_names: Mapping[str, str]):
+           device_names: Mapping[str, str], platforms: Mapping[str, str]):
     """Players playing, or paused for less than PAUSED_FOR, most recent change first."""
     counted: list[tuple[datetime, dict]] = []
     next_change = None
@@ -139,7 +147,7 @@ def _media(states: States, media_players: Sequence[str], now: datetime,
         features = features if isinstance(features, int) else 0
         counted.append((entity.last_changed, {
             "entity": eid,
-            "player": device_names.get(eid) or _text(attrs.get("friendly_name")) or object_id,
+            "player": _player_name(eid, attrs, device_names, platforms.get(eid)) or object_id,
             "title": _text(attrs.get("media_title")),
             "artist": _text(attrs.get("media_artist")),
             "state": entity.state,
@@ -159,10 +167,11 @@ def activity_piece(
     now: datetime,
     tz: ZoneInfo,
     device_names: Mapping[str, str],
+    platforms: Mapping[str, str] | None = None,
 ) -> tuple[dict | None, datetime | None]:
     """The contract's `activity`, or None when nothing counts, and when it next changes alone."""
     timers, timer_next = _timers(timer_lists, now, tz)
-    media, media_next = _media(states, media_players, now, device_names)
+    media, media_next = _media(states, media_players, now, device_names, platforms or {})
     if not timers and not media:
         return None, None
     changes = [c for c in (timer_next, media_next) if c is not None]

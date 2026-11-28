@@ -194,7 +194,7 @@ python3 tools/make_icons.py               # icon set
 - **Artwork:** the add-on serves it (`addon/inkdash_bridge/art/catalog.json`,
   CC0 and public-domain works; see [`addon/DOCS.md`](addon/DOCS.md)). Each work is
   converted to greyscale with its tones stretched so aged paper reads as white,
-  then cut into a `-panel.png` for the art box (0.88 wide to 1 tall, around the
+  then cut into a `-panel.png` for the art box (0.80 wide to 1 tall, around the
   entry's `focus`, by default the centre of the ink) and a `-full.png` for the
   gallery. A wide work that loses too much in that shape can set `zoom` below 1:
   the panel then shows 1 / `zoom` more, on white paper. A `nativeTitle` (such as 神奈川沖浪裏) is set vertically over the

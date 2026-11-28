@@ -142,6 +142,30 @@ def test_media_fields():
     assert den["player"] == "Den" and not den["canNext"]
 
 
+def _named(entity, platforms, **attrs):
+    states = states_of(player(entity, "playing", **attrs))
+    piece, _ = activity_piece(states, {}, [entity], NOW, TZ, {entity: "Kitchen Echo"}, platforms)
+    return piece["media"][0]["player"]
+
+
+def test_spotify_player_is_named_by_its_device():
+    eid = "media_player.spotify"
+    assert _named(eid, {eid: "spotify"}, source="Kitchen speaker") == "Spotify \u00b7 Kitchen speaker"
+
+
+def test_spotify_without_a_source_keeps_the_device_name():
+    eid = "media_player.spotify"
+    assert _named(eid, {eid: "spotify"}) == "Kitchen Echo"
+    assert _named(eid, {eid: "spotify"}, source="") == "Kitchen Echo"
+    assert _named(eid, {eid: "spotify"}, source=3) == "Kitchen Echo"
+
+
+def test_other_platform_with_a_source_keeps_the_device_name():
+    eid = "media_player.tv"
+    assert _named(eid, {eid: "cast"}, source="HDMI 1") == "Kitchen Echo"
+    assert _named(eid, {}, source="HDMI 1") == "Kitchen Echo"
+
+
 def test_next_change_is_the_soonest_of_both():
     states = states_of(player("media_player.b", "paused", NOW - timedelta(minutes=10)))
     lists = {"timer_list.k": {"x": timer("x", "finished", ended=at(-24 * 60 + 2))}}

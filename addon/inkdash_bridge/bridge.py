@@ -73,6 +73,7 @@ class Bridge:
         self._hourly: list[dict] = []
         self._calendar: dict[str, dict] = {}
         self._device_names: dict[str, str] = {}
+        self._platforms: dict[str, str] = {}
         self._tasks: list[TodoTask] = []
         self._failing: set[str] = set()
         self._build_failing = False
@@ -134,7 +135,7 @@ class Bridge:
                 log.warning("Home Assistant config unavailable: %s", e)
                 await asyncio.sleep(1)
         try:
-            self._device_names = await self._ha.device_names()   # context for the summary's facts
+            self._device_names, self._platforms = await self._ha.device_registry()   # context for the summary's facts and player names
         except Exception as e:
             log.warning("Home Assistant's device names unavailable (%s); the summary goes without them", e)
         # The initial state dump (delivered before get_config's reply) marks everything dirty;
@@ -330,7 +331,7 @@ class Bridge:
         inputs = Inputs(self._ha.states, self._tz, self._twice_daily, self._hourly,
                         self._calendar, self._tasks, self._summary,
                         notifications=list(self._ha.notifications.values()),
-                        device_names=self._device_names,
+                        device_names=self._device_names, platforms=self._platforms,
                         timer_lists=self._ha.timer_lists, media_players=list(self._media_players))
         self._inputs = inputs
         try:

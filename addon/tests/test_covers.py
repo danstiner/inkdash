@@ -41,7 +41,7 @@ def store(tmp_path, fetch, base="http://ha:8123"):
 
 
 def test_cover_sizes():
-    assert SIZES == {"row": 157, "hero": 489}
+    assert SIZES == {"row": 157, "hero": 543}
 
 
 async def test_covers_rendered_at_row_and_hero_sizes(tmp_path):
@@ -49,7 +49,7 @@ async def test_covers_rendered_at_row_and_hero_sizes(tmp_path):
     s = store(tmp_path, fetch)
     s.set_current({"living_room": "/api/media_player_proxy/media_player.living_room?token=abc"})
     rev = picture_rev("/api/media_player_proxy/media_player.living_room?token=abc")
-    for kind, size in (("row", 157), ("hero", 489)):
+    for kind, size in (("row", 157), ("hero", 543)):
         path = await s.get("living_room", kind)
         assert path.name == f"living_room-{rev}-{kind}.png"
         with Image.open(path) as img:
@@ -140,7 +140,7 @@ async def test_media_route_serves_row_and_hero(tmp_path):
         r = await client.get("/media/living_room-hero.png", headers=GOOD)
         assert r.status == 200
         with Image.open(io.BytesIO(await r.read())) as img:
-            assert img.size == (489, 489)
+            assert img.size == (543, 543)
         assert (await client.get("/media/nope-row.png", headers=GOOD)).status == 404
         for old in ("full", "strip"):
             assert (await client.get(f"/media/living_room-{old}.png", headers=GOOD)).status == 404

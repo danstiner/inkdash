@@ -90,7 +90,7 @@ def test_rev_unchanged_without_zoom():
 def test_renditions_sizes_and_greyscale():
     with Image.open(io.BytesIO(jpeg())) as src:
         out = artrender.renditions(src, {"image": "x"})
-    assert out["panel"].size == (600, 682)
+    assert out["panel"].size == (600, 750)
     assert out["panel"].mode == "L"
     assert out["full"].size[0] <= 1760 and out["full"].size[1] <= 1000
     assert out["full"].size == (1333, 1000)
@@ -115,12 +115,12 @@ def test_default_focus_is_the_ink():
 
 def test_cut_around_zooms_out_onto_white_paper():
     img = Image.new("L", (1000, 500), 0)                 # all ink
-    cut = artrender.cut_around(img, (0.5, 0.5), 0.88, zoom=0.5)
-    assert cut.size == (880, 1000)                       # (440 x 500) / 0.5
-    assert cut.getpixel((440, 10)) == 255                # paper above the image
-    assert cut.getpixel((440, 990)) == 255               # and below
-    assert cut.getpixel((440, 500)) == 0                 # the image, centred
-    assert cut.getpixel((5, 500)) == 0                   # still 880 of its 1000 px wide
+    cut = artrender.cut_around(img, (0.5, 0.5), 0.80, zoom=0.5)
+    assert cut.size == (800, 1000)                       # (400 x 500) / 0.5
+    assert cut.getpixel((400, 10)) == 255                # paper above the image
+    assert cut.getpixel((400, 990)) == 255               # and below
+    assert cut.getpixel((400, 500)) == 0                 # the image, centred
+    assert cut.getpixel((5, 500)) == 0                   # still 800 of its 1000 px wide
 
 
 def test_zoom_shows_more_of_a_wide_work():
@@ -128,7 +128,7 @@ def test_zoom_shows_more_of_a_wide_work():
         plain = artrender.renditions(src, {"image": "x"})["panel"]
     with Image.open(io.BytesIO(jpeg(1200, 300))) as src:
         zoomed = artrender.renditions(src, {"image": "x", "zoom": 0.5})["panel"]
-    assert zoomed.size == plain.size == (600, 682)
+    assert zoomed.size == plain.size == (600, 750)
     assert zoomed.getpixel((300, 5)) > 250               # paper at the top
     ink = lambda im: sum(1 for v in im.tobytes() if v < 128)
     assert ink(zoomed) < ink(plain)                       # the dark quarter is smaller in a wider view
@@ -136,10 +136,10 @@ def test_zoom_shows_more_of_a_wide_work():
 
 def test_cut_around_keeps_the_aspect_inside_the_image():
     img = Image.new("L", (1000, 500))
-    cut = artrender.cut_around(img, (0.0, 0.5), 0.88)
-    assert cut.size == (440, 500)
-    tall = artrender.cut_around(Image.new("L", (400, 1000)), (0.5, 1.0), 0.88)
-    assert tall.size == (400, 455)
+    cut = artrender.cut_around(img, (0.0, 0.5), 0.80)
+    assert cut.size == (400, 500)
+    tall = artrender.cut_around(Image.new("L", (400, 1000)), (0.5, 1.0), 0.80)
+    assert tall.size == (400, 500)
 
 
 # ---- the store
@@ -173,7 +173,7 @@ async def test_store_renders_once_for_both_kinds(tmp_path):
     full = await store.get("a-one", "full")
     assert panel.name == "a-one-r1-panel.png" and full.name == "a-one-r1-full.png"
     with Image.open(panel) as img:
-        assert img.size == (600, 682)
+        assert img.size == (600, 750)
     assert fetch.calls == ["https://x/a.jpg"]
 
 
@@ -309,7 +309,7 @@ async def test_art_image_route(tmp_path):
         assert r.headers["Content-Type"] == "image/png"
         assert "immutable" in r.headers["Cache-Control"]
         with Image.open(io.BytesIO(await r.read())) as img:
-            assert img.size == (600, 682)
+            assert img.size == (600, 750)
         assert (await client.get("/art/a-one-full.png", headers=GOOD)).status == 200
         assert (await client.get("/art/nope-panel.png", headers=GOOD)).status == 404
         assert (await client.get("/art/a-one-thumb.png", headers=GOOD)).status == 404

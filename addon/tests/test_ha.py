@@ -206,6 +206,18 @@ async def test_device_names(ha):
             "sensor.printer_print_status": "Bambu Lab P1S", "vacuum.ron": "Ron"}
 
 
+async def test_registry_gives_names_and_platforms_from_one_read(ha):
+    ha.entity_registry = [
+        {"entity_id": "media_player.spotify_dan", "device_id": None, "platform": "spotify"},
+        {"entity_id": "vacuum.ron", "device_id": "d2", "platform": "roomba"},
+    ]
+    ha.device_registry = [{"id": "d2", "name": "Roomba j7", "name_by_user": "Ron"}]
+    async with Harness(ha, []) as h:
+        names, platforms = await h.client.device_registry()
+        assert names == {"vacuum.ron": "Ron"}
+        assert platforms == {"media_player.spotify_dan": "spotify", "vacuum.ron": "roomba"}
+
+
 async def test_device_names_unavailable_is_an_error(ha):
     ha.registries_supported = False
     async with Harness(ha, []) as h:

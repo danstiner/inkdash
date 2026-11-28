@@ -36,6 +36,7 @@ class Inputs:
     summary: str = ""
     notifications: list[dict] = field(default_factory=list)
     device_names: dict[str, str] = field(default_factory=dict)   # entity id -> its device's name
+    platforms: dict[str, str] = field(default_factory=dict)      # entity id -> its integration
     timer_lists: dict[str, dict[str, dict]] = field(default_factory=dict)   # entity id -> timer id -> timer
     media_players: list[str] = field(default_factory=list)
 
@@ -64,7 +65,8 @@ def build_contract(inputs: Inputs, opts: Options, now: datetime, memo: Memo) -> 
 
     try:
         activity, memo.activity_next = activity_piece(
-            states, inputs.timer_lists, inputs.media_players, now, tz, inputs.device_names)
+            states, inputs.timer_lists, inputs.media_players, now, tz, inputs.device_names,
+            inputs.platforms)
         memo.activity_failing = False
     except Exception:
         # Timers and players must never take the dashboard down.

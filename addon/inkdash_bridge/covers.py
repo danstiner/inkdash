@@ -20,7 +20,7 @@ from .art import FetchError
 from .artrender import png_bytes
 
 # Theme.px(67) in the app for the row; the hero is Theme.px(209).
-SIZES = {"row": 157, "hero": 489}
+SIZES = {"row": 157, "hero": 543}
 REV_LENGTH = 10
 
 log = logging.getLogger(__name__)
