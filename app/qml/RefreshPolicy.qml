@@ -31,6 +31,14 @@ QtObject {
             _due = true;
     }
 
+    // A full refresh about 2 s from now, whatever the idle rule says: the
+    // black of a dismissed timer block would ghost otherwise.
+    function refreshSoon() { _soon.restart(); }
+    property Timer _soon: Timer {
+        interval: 2000
+        onTriggered: policy.fullRefreshDue()
+    }
+
     function touched(ms) { _lastTouch = ms; }
 
     function tick(date) {

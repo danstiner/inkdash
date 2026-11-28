@@ -160,6 +160,8 @@ Window {
                     lastMessageAt: win.dataSource.lastMessageAt instanceof Date ? win.houseTime(win.dataSource.lastMessageAt.getTime())
                                                                                  : win.dataSource.lastMessageAt
                     now: win.now
+                    houseTime: win.houseTime
+                    policy: policy
                     art: win.artItems[win.artIndex]
                     artBase: win.art.baseUrl
                     onMenuRequested: overlay.state = "menu"

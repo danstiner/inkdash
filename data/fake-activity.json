@@ -1,0 +1,158 @@
+{
+  "_comment": "Fake dashboard snapshot matching the design reference (DESIGN.md, dashboard.html), an instance of contract schema 1. Times are local 24h HH:MM; the app formats them, except the add-on's ready-made card text (the car's line, the status rows). cards holds up to four typed cards drawn left to right. Any number may be null. snapshot is the moment the data describes, used by --freeze-clock for screenshots. A task's due is an ISO date or null; overdue is due before today. summary is written by an LLM: at most ~100 characters, only what is unusual today.",
+  "schema": 1,
+  "snapshot": {
+    "date": "2026-11-26",
+    "time": "14:47"
+  },
+  "summary": "A slow, wet Thanksgiving. Showers ease by mid-afternoon; dinner at four.",
+  "weather": {
+    "condition": "rainy",
+    "temperature": 52,
+    "high": 54,
+    "low": 41,
+    "daily": [
+      {
+        "day": "Fri",
+        "condition": "rainy",
+        "high": 50,
+        "low": 39
+      },
+      {
+        "day": "Sat",
+        "condition": "cloudy",
+        "high": 47,
+        "low": 36
+      },
+      {
+        "day": "Sun",
+        "condition": "partlycloudy",
+        "high": 49,
+        "low": 38
+      }
+    ]
+  },
+  "calendar": {
+    "today": [
+      {
+        "start": "10:00",
+        "end": "14:00",
+        "title": "Turkey in the oven"
+      },
+      {
+        "start": "13:30",
+        "end": "14:30",
+        "title": "Pick up Grandma"
+      },
+      {
+        "start": "16:00",
+        "end": "19:00",
+        "title": "Thanksgiving dinner"
+      }
+    ]
+  },
+  "tasks": [
+    {
+      "id": "todo.home/1",
+      "title": "Brine the turkey",
+      "done": true,
+      "due": "2026-11-26",
+      "overdue": false
+    },
+    {
+      "id": "todo.home/2",
+      "title": "Chill the cider",
+      "done": false,
+      "due": "2026-11-25",
+      "overdue": true
+    },
+    {
+      "id": "todo.home/3",
+      "title": "Set the table for eight",
+      "done": false,
+      "due": "2026-11-26",
+      "overdue": false
+    }
+  ],
+  "cards": [
+    {
+      "type": "climate",
+      "entity": "climate.hallway",
+      "mode": "heat",
+      "action": "heating",
+      "current": 66,
+      "humidity": 38,
+      "heatTo": 68,
+      "coolTo": 76
+    },
+    {
+      "type": "lights",
+      "lights": [
+        {
+          "entity": "light.living_room",
+          "name": "Living",
+          "on": true
+        },
+        {
+          "entity": "light.kitchen",
+          "name": "Kitchen",
+          "on": true
+        },
+        {
+          "entity": "light.porch",
+          "name": "Porch",
+          "on": false
+        }
+      ]
+    },
+    {
+      "type": "car",
+      "battery": 72,
+      "limit": 80,
+      "line": "To 80% · 11:40 pm"
+    },
+    {
+      "type": "status",
+      "label": "Home",
+      "rows": [
+        {
+          "icon": "alert",
+          "text": "Lock battery low",
+          "strong": true
+        },
+        {
+          "icon": "printer",
+          "text": "Printing",
+          "detail": "3:50",
+          "strong": false
+        },
+        {
+          "icon": "bolt",
+          "text": "Using 1.8 kW",
+          "strong": false
+        }
+      ]
+    }
+  ],
+  "timeZone": "America/Los_Angeles",
+  "activity": {
+    "timers": [
+      {
+        "entity": "timer_list.kitchen_satellite",
+        "id": "01JPASTA",
+        "name": "Pasta",
+        "status": "finished",
+        "finishesAt": "2026-11-26T18:42:00-08:00",
+        "remaining": null
+      },
+      {
+        "entity": "timer_list.kitchen_satellite",
+        "id": "01JLAUND",
+        "name": "Laundry",
+        "status": "active",
+        "finishesAt": "2026-11-26T15:27:00-08:00",
+        "remaining": null
+      }
+    ]
+  }
+}

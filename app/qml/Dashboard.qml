@@ -20,6 +20,8 @@ Item {
     property var lastMessageAt                // JS Date, or undefined before the first message
     property var actions: null                // DataSource-like; see HeatCard
     property int failureMs: 60000
+    property var houseTime: ms => new Date(ms)  // ms -> Date whose local fields read the house's clock
+    property var policy: null                   // RefreshPolicy, for refreshSoon()
     signal menuRequested()
     signal artTapped()
 
@@ -97,9 +99,27 @@ Item {
         y: dash.summaryTop
         width: dash.col3
         height: dash.topBottom - y
+        visible: !activity.active
         art: dash.art
         base: dash.artBase
         onTapped: dash.artTapped()
+    }
+
+    // Timers (and media) take the artwork's place while there are any.
+    ActivityPanel {
+        id: activity
+        objectName: "activity"
+        x: Theme.pad + 2 * (dash.col3 + Theme.columnGutter)
+        y: dash.summaryTop
+        width: dash.col3
+        height: dash.topBottom - y
+        visible: active
+        activity: dash.d.activity || null
+        now: dash.now
+        houseTime: dash.houseTime
+        actions: dash.actions
+        policy: dash.policy
+        onFailed: text => dash.addFailure(text)
     }
 
     readonly property var offlineRows: {

@@ -27,6 +27,8 @@ set(QML_FILES
     qml/EventList.qml
     qml/TodoList.qml
     qml/Artwork.qml
+    qml/ActivityPanel.qml
+    qml/TimerView.qml
     qml/CardSlot.qml
     qml/HeatCard.qml
     qml/LightsCard.qml

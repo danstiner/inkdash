@@ -39,3 +39,6 @@ function weatherIcon(condition, hero) {
     const c = CONDITIONS.indexOf(condition) >= 0 ? condition : "cloudy";
     return "weather-" + c + (hero ? "-hero" : "");
 }
+// Whole minutes left, rounded up, so the last minute reads "1 min" until it ends.
+function minutesLeft(ms) { return Math.max(1, Math.ceil(ms / 60000)); }
+function doneAt(date) { return "done " + clock(hhmm(date)); }              // "done 6:42"
