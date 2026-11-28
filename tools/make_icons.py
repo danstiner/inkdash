@@ -84,8 +84,6 @@ UI = {
     "x": ('<path d="M4.625 4.625 19.375 19.375M19.375 4.625 4.625 19.375" stroke-width="3.25"/>', ["white"]),
     "skip-back": ('<path d="M19 5 9 12l10 7z" fill="#000000"/><path d="M5 5v14"/>', ["white", "grey"]),
     "skip-forward": ('<path d="M5 5l10 7-10 7z" fill="#000000"/><path d="M19 5v14"/>', ["white", "grey"]),
-    "music": ('<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
-              ["grey", "white"]),
     "unlock": ('<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.8-1.2"/>', []),
 }
 

@@ -28,8 +28,6 @@ set(QML_FILES
     qml/TodoList.qml
     qml/Artwork.qml
     qml/ActivityPanel.qml
-    qml/TimerView.qml
-    qml/MediaView.qml
     qml/IconButton.qml
     qml/TimerRow.qml
     qml/MediaRow.qml

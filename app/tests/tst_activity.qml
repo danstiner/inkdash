@@ -36,7 +36,7 @@ Item {
     Component {
         id: panelC
         ActivityPanel {
-            width: 549; height: 760
+            width: Theme.px(234.7); height: Theme.px(324.6)
             houseTime: ms => root.la(ms)
             now: root.la(root.t0)
             confirmTimeoutMs: 300
@@ -87,6 +87,25 @@ Item {
         when: windowShown
 
         function tapOn(item) { mouseClick(item, item.width / 2, item.height / 2); }
+        function player(n, title, extra) {
+            return Object.assign({ entity: "media_player." + n, player: n.toUpperCase(), title: title, artist: "Artist " + n,
+                state: "playing", cover: null, canPrevious: true, canNext: true }, extra || {})
+        }
+        function mk(fake, timers, media, props) {
+            return createTemporaryObject(panelC, root, Object.assign({ actions: fake,
+                activity: { timers: timers, media: media || [] } }, props || {}))
+        }
+        // The rows with this objectName, top to bottom.
+        function rows(p, name) {
+            const out = [];
+            (function walk(it) {
+                if (it.objectName === name) out.push(it);
+                for (const c of it.children) walk(c);
+            })(p);
+            return out.sort((a, b) => a.mapToItem(p, 0, 0).y - b.mapToItem(p, 0, 0).y);
+        }
+        function active(name, min, extra) { return timer(name, "active", name, root.t0 + min * 60000, undefined); }
+        function titles(p) { return rows(p, "timerRow").map(r => find(r, "timerTitle").text); }
 
         function test_no_activity_shows_the_artwork() {
             const dash = createTemporaryObject(dashC, root)
@@ -99,366 +118,261 @@ Item {
             verify(find(dash, "art").visible)
         }
 
+        function test_two_timers_and_a_player_fit() {
+            const p = mk(null, [active("A", 5), active("B", 9)], [player("a", "T")])
+            compare(count(p, "timerRow"), 2)
+            compare(count(p, "mediaRow"), 1)
+            compare(count(p, "moreLine"), 0)
+            const r = rows(p, "timerRow"), m = rows(p, "mediaRow")[0]
+            compare(r[0].mapToItem(p, 0, 0).y, 0)
+            compare(r[1].mapToItem(p, 0, 0).y, Theme.px(92) + Theme.px(16))
+            compare(m.mapToItem(p, 0, 0).y, 2 * Theme.px(92) + 2 * Theme.px(16))
+        }
+
+        function test_three_timers_fit() {
+            const p = mk(null, [active("A", 5), active("B", 9), active("C", 12)])
+            compare(count(p, "timerRow"), 3)
+            compare(count(p, "moreLine"), 0)
+        }
+
+        function test_timer_and_two_players_overflow() {
+            const p = mk(null, [active("A", 5)], [player("a", "T"), player("b", "U")])
+            compare(count(p, "timerRow"), 1)
+            compare(count(p, "mediaRow"), 1)
+            compare(find(p, "moreLine").text, "+1 more")
+            const more = find(p, "moreLine").mapToItem(p, 0, 0).y
+            const last = rows(p, "mediaRow")[0].mapToItem(p, 0, 0).y + Theme.px(108)
+            compare(more, last + Theme.px(12))
+            verify(more + find(p, "moreLine").height <= p.height)
+        }
+
+        function test_four_timers_show_two_and_more() {
+            const p = mk(null, [active("A", 5), active("B", 9), active("C", 12), active("D", 15)])
+            compare(count(p, "timerRow"), 2)
+            compare(find(p, "moreLine").text, "+2 more")
+        }
+
+        function test_order_is_the_add_ons() {
+            const p = mk(null, [timer("b", "finished", "Rice", root.t0 - 60000), active("Pasta", 5)])
+            compare(titles(p), ["RICE TIMER", "PASTA TIMER"])
+        }
+
+        function test_finished_row_extends_half_the_gap() {
+            let p = mk(null, [timer("f", "finished", "Rice", root.t0 - 60000), active("A", 5)])
+            let r = rows(p, "timerRow")
+            compare(r[0].extTop, 0)
+            compare(r[0].extBottom, Theme.px(8))
+            compare(r[1].extTop, 0)
+            p = mk(null, [active("A", 5), timer("f", "finished", "Rice", root.t0 - 60000)])
+            r = rows(p, "timerRow")
+            compare(r[1].extTop, Theme.px(8))
+            compare(r[1].extBottom, 0)
+            // the "+k more" line follows the last row shown
+            p = mk(null, [active("A", 5), timer("f", "finished", "Rice", root.t0 - 60000), active("C", 9), active("D", 12)])
+            r = rows(p, "timerRow")
+            compare(r.length, 2)
+            compare(r[1].extTop, Theme.px(8))
+            compare(r[1].extBottom, Theme.px(8))
+        }
+
         function test_running_timer_counts_down_on_the_minute() {
-            const p = createTemporaryObject(panelC, root, {
-                activity: { timers: [timer("a", "active", "Pasta", root.t0 + 11 * 60000 + 30000)] } })
-            verify(texts(p).indexOf("12") >= 0 || texts(p).join("|").indexOf("12") >= 0, texts(p).join("|"))
-            compare(p.shownTimers[0].minutes, 12)
+            const p = mk(null, [timer("a", "active", "Pasta", root.t0 + 11 * 60000 + 30000)])
+            compare(find(p, "timerNumber").text, "12")
             p.now = root.la(root.t0 + 60000)
-            compare(p.shownTimers[0].minutes, 11)
+            compare(find(p, "timerNumber").text, "11")
             p.now = root.la(root.t0 + 11 * 60000 + 29000)
-            compare(p.shownTimers[0].minutes, 1)        // the last minute reads 1 min
+            compare(find(p, "timerNumber").text, "1")        // the last minute reads 1 min
         }
 
-        function test_finish_time_in_house_time() {
-            // 18:42 in Los Angeles, UTC-8, is 02:42 UTC the next day.
-            const p = createTemporaryObject(panelC, root, {
-                activity: { timers: [{ entity: "timer_list.k", id: "a", name: "Pasta", status: "active",
-                                       finishesAt: "2026-11-27T02:42:00Z", remaining: null }] } })
-            compare(p.shownTimers[0].doneText, "done 6:42")
-            verify(texts(p).indexOf("done 6:42") >= 0, texts(p).join("|"))
+        function test_paused_shows_remaining_and_play() {
+            const p = mk(null, [timer("a", "paused", "Tea", null, 290)])
+            compare(find(p, "timerNumber").text, "5")
+            compare(find(p, "pauseButton").iconName, "play")
         }
 
-        function test_paused_shows_remaining() {
-            const p = createTemporaryObject(panelC, root, {
-                activity: { timers: [timer("a", "paused", "Tea", null, 290)] } })
-            compare(p.shownTimers[0].minutes, 5)
-            verify(texts(p).indexOf("paused") >= 0, texts(p).join("|"))
-        }
-
-        function test_finished_is_inverted_and_tap_dismisses() {
-            const fake = createTemporaryObject(fakeC, root)
-            const p = createTemporaryObject(panelC, root, { actions: fake,
-                activity: { timers: [timer("a", "finished", "Pasta", root.t0 - 60000)] } })
-            const blk = find(p, "finished0")
-            verify(blk && blk.visible)
-            compare(blk.fill, "#000000")
-            tapOn(blk)
-            compare(fake.sent.length, 1)
-            compare(fake.sent[0].a, { action: "timer.dismiss", entity: "timer_list.k", timer: "a" })
-            verify(find(p, "finished0"))                 // keeps its slot until the add-on confirms
-            verify(p.active)
-            tapOn(find(p, "finished0"))                  // inert meanwhile
-            compare(fake.sent.length, 1)
-            p.activity = { timers: [] }                  // confirmed
-            verify(!find(p, "finished0"))
-            verify(!p.active)
-        }
-
-        function test_dismiss_failure_restores_it() {
-            const fake = createTemporaryObject(fakeC, root)
-            const p = createTemporaryObject(panelC, root, { actions: fake,
-                activity: { timers: [timer("a", "finished", "Pasta", root.t0 - 60000)] } })
-            failedSpy.target = p; failedSpy.clear()
-            tapOn(find(p, "finished0"))
-            fake.actionResult(fake.sent[0].id, false, "nope")
-            verify(find(p, "finished0"))
-            tapOn(find(p, "finished0"))                  // live again after the failure
-            compare(fake.sent.length, 2)
-            compare(failedSpy.count, 1)
-            compare(failedSpy.signalArguments[0][0], "Couldn't reach Pasta")
-        }
-
-        function test_dismiss_restored_when_unconfirmed() {
-            const fake = createTemporaryObject(fakeC, root)
-            const p = createTemporaryObject(panelC, root, { actions: fake,
-                activity: { timers: [timer("a", "finished", "Pasta", root.t0 - 60000)] } })
-            failedSpy.target = p; failedSpy.clear()
-            tapOn(find(p, "finished0"))
-            tryVerify(() => failedSpy.count === 1, 1000)
-            verify(find(p, "finished0"))
-            tapOn(find(p, "finished0"))
-            compare(fake.sent.length, 2)
-        }
-
-        function test_refused_send_restores_at_once() {
-            const fake = createTemporaryObject(fakeC, root, { refuse: true })
-            const p = createTemporaryObject(panelC, root, { actions: fake,
-                activity: { timers: [timer("a", "finished", "Pasta", root.t0 - 60000)] } })
-            failedSpy.target = p; failedSpy.clear()
-            tapOn(find(p, "finished0"))
-            verify(find(p, "finished0"))
-            compare(failedSpy.count, 1)
-        }
-
-        function test_add_minute_and_cancel() {
-            const fake = createTemporaryObject(fakeC, root)
-            const p = createTemporaryObject(panelC, root, { actions: fake,
-                activity: { timers: [{ entity: "timer_list.k", id: "a", name: "Pasta", status: "active",
-                                       finishesAt: "2026-11-27T02:42:00Z", remaining: null }] } })
-            tapOn(find(p, "add"))
-            compare(fake.sent[0].a, { action: "timer.add", entity: "timer_list.k", timer: "a" })
-            compare(p.shownTimers[0].doneText, "done 6:43")
-            // the add-on confirms with the new finish time
-            p.activity = { timers: [{ entity: "timer_list.k", id: "a", name: "Pasta", status: "active",
-                                      finishesAt: "2026-11-27T02:43:00Z", remaining: null }] }
-            compare(p.shownTimers[0].doneText, "done 6:43")
-            tapOn(find(p, "cancel"))
-            compare(fake.sent[1].a, { action: "timer.cancel", entity: "timer_list.k", timer: "a" })
-            verify(p.active)                              // still there, "Cancelling…", until confirmed
-            p.activity = { timers: [] }
-            verify(!p.active)
-        }
-
-        function two(fake) {
-            return createTemporaryObject(panelC, root, { actions: fake,
-                activity: { timers: [timer("a", "active", "Pasta", root.t0 + 5 * 60000),
-                                     timer("b", "active", "Rice", root.t0 + 9 * 60000)] } })
-        }
-
-        function test_double_tap_on_cancel_cancels_one_timer() {
-            const fake = createTemporaryObject(fakeC, root)
-            const p = two(fake)
-            const at = find(p, "cancel").mapToItem(p, 20, 10)
-            mouseClick(p, at.x, at.y)
-            mouseClick(p, at.x, at.y)                     // the same spot again
-            mouseClick(p, at.x, at.y)
-            compare(fake.sent.length, 1)
-            compare(fake.sent[0].a.timer, "a")
-        }
-
-        function test_pending_cancel_is_inert_and_says_cancelling() {
-            const fake = createTemporaryObject(fakeC, root)
-            const p = two(fake)
-            tapOn(find(p, "cancel"))
-            compare(count(p, "cancel"), 0)
-            compare(count(p, "add"), 0)
-            verify(texts(p).indexOf("Cancelling…") >= 0, texts(p).join("|"))
-            verify(texts(p).indexOf("Rice") >= 0)
-            compare(count(p, "row"), 1)                   // Rice has not moved up
-            compare(count(p, "large"), 1)
-        }
-
-        function test_confirmed_cancel_moves_the_next_timer_up() {
-            const fake = createTemporaryObject(fakeC, root)
-            const p = two(fake)
-            tapOn(find(p, "cancel"))
-            p.activity = { timers: [timer("b", "active", "Rice", root.t0 + 9 * 60000)] }
-            compare(count(p, "row"), 0)
-            compare(count(p, "large"), 1)
-            compare(count(p, "cancel"), 1)
-            tapOn(find(p, "cancel"))
-            compare(fake.sent.length, 2)
-            compare(fake.sent[1].a.timer, "b")
-        }
-
-        function test_failed_cancel_restores_the_buttons() {
-            const fake = createTemporaryObject(fakeC, root)
-            const p = two(fake)
-            failedSpy.target = p; failedSpy.clear()
-            tapOn(find(p, "cancel"))
-            fake.actionResult(fake.sent[0].id, false, "nope")
-            compare(count(p, "cancel"), 1)
-            compare(failedSpy.count, 1)
-            compare(texts(p).indexOf("Cancelling…"), -1)
-        }
-
-        function test_second_finished_line_is_not_dismissed_by_a_double_tap() {
-            const fake = createTemporaryObject(fakeC, root)
-            const p = createTemporaryObject(panelC, root, { actions: fake,
-                activity: { timers: [timer("a", "finished", "Pasta", root.t0 - 60000),
-                                     timer("b", "finished", "Rice", root.t0 - 120000)] } })
-            const at = find(p, "line").mapToItem(p, 20, 10)
-            mouseClick(p, at.x, at.y)
-            mouseClick(p, at.x, at.y)
-            compare(fake.sent.length, 1)
-        }
-
-        function test_null_finish_time_shows_just_the_name() {
-            const p = createTemporaryObject(panelC, root, {
-                activity: { timers: [timer("a", "active", "Pasta", null),
-                                     timer("b", "finished", "Rice", null)] } })
+        function test_null_finish_time_shows_no_nan() {
+            const p = mk(null, [timer("a", "active", "Pasta", null), timer("b", "finished", "Rice", null)])
             const all = texts(p).join("|")
-            verify(all.indexOf("NaN") < 0, all)
-            verify(texts(p).indexOf("Pasta") >= 0, all)
-            verify(texts(p).indexOf("Rice") >= 0, all)
+            verify(all.indexOf("NaN") < 0 && all.indexOf("undefined") < 0, all)
+            compare(titles(p), ["PASTA TIMER", "RICE TIMER"])
         }
 
         function test_countdown_is_real_time_across_a_dst_change() {
             // 01:45 PDT, a half hour before 01:15 PST: the clocks go back in between.
             const t = Date.UTC(2026, 10, 1, 8, 45, 0)
-            const p = createTemporaryObject(panelC, root, {
-                now: root.la(t),
-                activity: { timers: [timer("a", "active", "Pasta", t + 30 * 60000)] } })
-            compare(p.shownTimers[0].minutes, 30)
+            const p = mk(null, [timer("a", "active", "Pasta", t + 30 * 60000)], [], { now: root.la(t) })
+            compare(find(p, "timerNumber").text, "30")
         }
 
-        function test_names_are_capitalised() {
-            const p = createTemporaryObject(panelC, root, {
-                activity: { timers: [timer("a", "active", "pasta", root.t0 + 5 * 60000)] } })
-            compare(p.shownTimers[0].name, "Pasta")
+        function test_pause_is_optimistic_and_settles() {
+            const fake = createTemporaryObject(fakeC, root)
+            const p = mk(fake, [timer("a", "active", "Pasta", root.t0 + 11 * 60000 + 30000)])
+            compare(find(p, "pauseButton").iconName, "pause")
+            tapOn(find(p, "pauseButton"))
+            compare(fake.sent.length, 1)
+            compare(fake.sent[0].a, { action: "timer.pause", entity: "timer_list.k", timer: "a" })
+            compare(find(p, "pauseButton").iconName, "play")          // at once
+            p.now = root.la(root.t0 + 3 * 60000)
+            compare(find(p, "timerNumber").text, "12")                // frozen
+            p.activity = { timers: [timer("a", "paused", "Pasta", null, 690)] }       // the add-on confirms
+            compare(Object.keys(p.pending).length, 0)
+            compare(find(p, "pauseButton").iconName, "play")
+            wait(450)                                                  // no revert after the timeout
+            compare(find(p, "pauseButton").iconName, "play")
         }
 
-        function test_long_name_keeps_the_done_time_on_finished_lines() {
-            const p = createTemporaryObject(panelC, root, {
-                activity: { timers: [timer("a", "finished", "A really quite extraordinarily long timer name indeed", root.t0 - 60000),
-                                     timer("b", "finished", "Rice", root.t0 - 120000)] } })
-            const line = find(p, "line")
-            const done = find(line, "lineDone")
-            verify(done && done.visible)
-            verify(done.x + done.width <= line.width + 0.5)
-            verify(done.x > line.width / 2, "right-aligned: " + done.x)
+        function test_second_pause_tap_while_pending_is_ignored() {
+            const fake = createTemporaryObject(fakeC, root)
+            const p = mk(fake, [timer("a", "active", "Pasta", root.t0 + 600000)])
+            tapOn(find(p, "pauseButton"))
+            tapOn(find(p, "pauseButton"))
+            const at = find(p, "timerRow").mapToItem(p, Theme.px(20), Theme.px(60))
+            mouseClick(p, at.x, at.y)                                  // elsewhere on the row, too
+            compare(fake.sent.length, 1)
+        }
+
+        function test_pause_reverts_on_failure_and_timeout() {
+            const fake = createTemporaryObject(fakeC, root)
+            const p = mk(fake, [timer("a", "active", "Pasta", root.t0 + 600000)])
+            failedSpy.target = p; failedSpy.clear()
+            tapOn(find(p, "pauseButton"))
+            fake.actionResult(fake.sent[0].id, false, "nope")
+            compare(find(p, "pauseButton").iconName, "pause")
+            compare(find(p, "timerNumber").text, "10")
+            compare(failedSpy.count, 1)
+            compare(failedSpy.signalArguments[0][0], "Couldn't reach Pasta")
+            tapOn(find(p, "pauseButton"))                              // live again
+            compare(fake.sent.length, 2)
+            compare(find(p, "pauseButton").iconName, "play")
+            failedSpy.clear(); failedSpy.wait(1000)
+            compare(find(p, "pauseButton").iconName, "pause")
+            compare(failedSpy.signalArguments[0][0], "Couldn't reach Pasta")
+        }
+
+        function test_resume_from_paused() {
+            const fake = createTemporaryObject(fakeC, root)
+            const p = mk(fake, [timer("a", "paused", "Tea", null, 290)])
+            tapOn(find(p, "pauseButton"))
+            compare(fake.sent[0].a, { action: "timer.resume", entity: "timer_list.k", timer: "a" })
+            compare(find(p, "pauseButton").iconName, "pause")
+            compare(find(p, "timerNumber").text, "5")
+            p.now = root.la(root.t0 + 60000)
+            compare(find(p, "timerNumber").text, "4")                  // counts from the minutes it had
+        }
+
+        function test_refused_send_restores_at_once() {
+            const fake = createTemporaryObject(fakeC, root, { refuse: true })
+            const p = mk(fake, [timer("a", "active", "Pasta", root.t0 + 600000)])
+            failedSpy.target = p; failedSpy.clear()
+            tapOn(find(p, "pauseButton"))
+            compare(find(p, "pauseButton").iconName, "pause")
+            compare(failedSpy.count, 1)
+            tapOn(find(p, "cancelButton"))
+            verify(find(p, "timerRow"))
+            compare(failedSpy.count, 2)
+            tapOn(find(p, "timerRow"))
+            compare(failedSpy.count, 3)
+        }
+
+        function test_cancel_keeps_the_row_until_confirmed() {
+            const fake = createTemporaryObject(fakeC, root)
+            const p = mk(fake, [active("A", 5), active("B", 9)])
+            const y0 = rows(p, "timerRow")[1].mapToItem(p, 0, 0).y
+            tapOn(find(rows(p, "timerRow")[0], "cancelButton"))
+            tapOn(find(rows(p, "timerRow")[0], "cancelButton"))
+            tapOn(rows(p, "timerRow")[0])                              // inert
+            compare(fake.sent.length, 1)
+            compare(fake.sent[0].a, { action: "timer.cancel", entity: "timer_list.k", timer: "A" })
+            compare(count(p, "timerRow"), 2)
+            compare(rows(p, "timerRow")[1].mapToItem(p, 0, 0).y, y0)  // B has not moved up
+            p.activity = { timers: [active("B", 9)] }
+            compare(count(p, "timerRow"), 1)
+            compare(rows(p, "timerRow")[0].mapToItem(p, 0, 0).y, 0)
+        }
+
+        function test_failed_cancel_restores_the_buttons() {
+            const fake = createTemporaryObject(fakeC, root)
+            const p = mk(fake, [active("A", 5)])
+            failedSpy.target = p; failedSpy.clear()
+            tapOn(find(p, "cancelButton"))
+            fake.actionResult(fake.sent[0].id, false, "nope")
+            compare(failedSpy.count, 1)
+            tapOn(find(p, "cancelButton"))
+            compare(fake.sent.length, 2)
+        }
+
+        function test_finished_tap_dismisses() {
+            const fake = createTemporaryObject(fakeC, root)
+            const p = mk(fake, [timer("a", "finished", "Pasta", root.t0 - 60000)])
+            tapOn(find(p, "timerRow"))
+            compare(fake.sent.length, 1)
+            compare(fake.sent[0].a, { action: "timer.dismiss", entity: "timer_list.k", timer: "a" })
+            verify(find(p, "timerRow"))                  // keeps its slot until the add-on confirms
+            tapOn(find(p, "timerRow"))                   // inert meanwhile
+            compare(fake.sent.length, 1)
+            p.activity = { timers: [] }                  // confirmed
+            verify(!find(p, "timerRow"))
+            verify(!p.active)
+        }
+
+        function test_dismiss_failure_and_timeout_restore_it() {
+            const fake = createTemporaryObject(fakeC, root)
+            const p = mk(fake, [timer("a", "finished", "Pasta", root.t0 - 60000)])
+            failedSpy.target = p; failedSpy.clear()
+            tapOn(find(p, "timerRow"))
+            fake.actionResult(fake.sent[0].id, false, "nope")
+            tapOn(find(p, "timerRow"))                   // live again after the failure
+            compare(fake.sent.length, 2)
+            compare(failedSpy.count, 1)
+            compare(failedSpy.signalArguments[0][0], "Couldn't reach Pasta")
+            tryVerify(() => failedSpy.count === 2, 1000) // unconfirmed
+            tapOn(find(p, "timerRow"))
+            compare(fake.sent.length, 3)
         }
 
         function test_tap_ignored_when_actions_are_not_live() {
             const fake = createTemporaryObject(fakeC, root, { live: false })
-            const p = createTemporaryObject(panelC, root, { actions: fake,
-                activity: { timers: [timer("a", "finished", "Pasta", root.t0 - 60000)] } })
-            tapOn(find(p, "finished0"))
-            verify(find(p, "finished0"))
+            const p = mk(fake, [timer("a", "finished", "Pasta", root.t0 - 60000)], [player("a", "T")])
+            tapOn(find(p, "timerRow"))
+            tapOn(find(p, "playPauseButton"))
+            verify(find(p, "timerRow"))
             compare(fake.sent.length, 0)
-        }
-
-        function test_long_countdown_drops_to_h2() {
-            const p = createTemporaryObject(panelC, root, {
-                activity: { timers: [timer("a", "active", "Roast", root.t0 + 240 * 60000)] } })
-            compare(p.shownTimers[0].minutes, 240)
-            verify(find(p, "large"))
-        }
-
-        function test_taps_elsewhere_do_nothing() {
-            const fake = createTemporaryObject(fakeC, root)
-            const p = createTemporaryObject(panelC, root, { actions: fake,
-                activity: { timers: [timer("a", "active", "Pasta", root.t0 + 600000)] } })
-            mouseClick(p, p.width / 2, p.height - 10)
-            mouseClick(p, 20, 20)
-            compare(fake.sent.length, 0)
-        }
-
-        function test_overflow_rules() {
-            const run = [timer("r1", "active", "Laundry", root.t0 + 40 * 60000), timer("r2", "active", "Tea", root.t0 + 50 * 60000)]
-            const p = createTemporaryObject(panelC, root, {
-                activity: { timers: [timer("f", "finished", "Pasta", root.t0 - 60000)].concat(run) } })
-            compare(count(p, "finished0"), 1)
-            compare(count(p, "row"), 2)
-            compare(count(p, "add"), 0)
-            compare(count(p, "cancel"), 0)
-            p.activity = { timers: [timer("f1", "finished", "A", root.t0 - 1), timer("f2", "finished", "B", root.t0 - 2),
-                                    timer("f3", "finished", "C", root.t0 - 3)] }
-            compare(count(p, "line"), 2)
-            compare(count(p, "finished0"), 0)
-            verify(texts(p).indexOf("+1 more done") >= 0, texts(p).join("|"))
-        }
-
-        function test_soonest_running_is_large_with_buttons() {
-            const p = createTemporaryObject(panelC, root, {
-                activity: { timers: [timer("r1", "active", "Laundry", root.t0 + 40 * 60000), timer("r2", "active", "Tea", root.t0 + 50 * 60000)] } })
-            compare(count(p, "large"), 1)
-            compare(count(p, "row"), 1)
-            compare(count(p, "add"), 1)
-            compare(count(p, "cancel"), 1)
-        }
-
-        function test_what_does_not_fit_is_counted() {
-            const ts = []
-            for (let i = 0; i < 12; i++) ts.push(timer("r" + i, "active", "T" + i, root.t0 + (10 + i) * 60000))
-            const p = createTemporaryObject(panelC, root, { activity: { timers: ts } })
-            const shown = count(p, "large") + count(p, "row")
-            verify(shown < 12)
-            verify(texts(p).indexOf("+" + (12 - shown) + " more") >= 0, texts(p).join("|"))
-        }
-
-        function player(n, title, extra) {
-            return Object.assign({ entity: "media_player." + n, player: n.toUpperCase(), title: title, artist: "Artist " + n,
-                state: "playing", cover: { key: "k" + n, rev: "3" }, canPrevious: true, canNext: true }, extra || {})
-        }
-
-        function test_one_player_is_the_full_panel() {
-            const p = createTemporaryObject(panelC, root, { activity: { timers: [], media: [player("a", "Kind of Blue")] } })
-            verify(p.active)
-            verify(find(p, "player").visible)
-            compare(count(p, "strip"), 0)
-            const t = texts(p)
-            verify(t.indexOf("A") >= 0 && t.indexOf("Kind of Blue") >= 0 && t.indexOf("Artist a") >= 0, t.join("|"))
-            compare(p.layout[0].kind, "player")
-        }
-
-        function test_skip_buttons_follow_capabilities() {
-            const p = createTemporaryObject(panelC, root, { activity: { media: [player("a", "T", { canPrevious: false })] } })
-            compare(count(p, "previous"), 0)
-            compare(count(p, "next"), 1)
-            compare(count(p, "playpause"), 1)
-            p.activity = { media: [player("a", "T", { canNext: false })] }
-            compare(count(p, "previous"), 1)
-            compare(count(p, "next"), 0)
-        }
-
-        function test_two_players_are_strips_newest_first() {
-            const p = createTemporaryObject(panelC, root, { activity: { media: [player("b", "Second"), player("a", "First")] } })
-            compare(count(p, "strip"), 2)
-            compare(count(p, "player"), 0)
-            const t = texts(p)
-            verify(t.indexOf("Second") < t.indexOf("First"), t.join("|"))
-        }
-
-        function test_strips_under_a_timer_and_more_line() {
-            const p = createTemporaryObject(panelC, root, { height: 700, activity: {
-                timers: [timer("r", "active", "Laundry", root.t0 + 40 * 60000)],
-                media: [player("a", "A"), player("b", "B"), player("c", "C")] } })
-            compare(count(p, "large"), 1)
-            const strips = count(p, "strip")
-            verify(strips >= 1 && strips < 3, "strips " + strips)
-            verify(texts(p).indexOf("+" + (3 - strips) + " more") >= 0, texts(p).join("|"))
-            const l = p.layout
-            verify(l[1].y > l[0].y)
-        }
-
-        function test_one_player_with_a_timer_is_a_strip() {
-            const p = createTemporaryObject(panelC, root, { activity: {
-                timers: [timer("r", "active", "Laundry", root.t0 + 40 * 60000)], media: [player("a", "A")] } })
-            compare(count(p, "strip"), 1)
-            compare(count(p, "player"), 0)
-        }
-
-        function test_missing_cover_shows_the_music_icon() {
-            const p = createTemporaryObject(panelC, root, { activity: { media: [player("a", "A", { cover: null }), player("b", "B")] } })
-            // "b" has a cover address that cannot load: the icon shows for it too
-            compare(count(p, "music"), 2)
         }
 
         function test_play_pause_is_optimistic_and_reverts() {
             const fake = createTemporaryObject(fakeC, root)
-            const p = createTemporaryObject(panelC, root, { actions: fake, activity: { media: [player("a", "A")] } })
+            const p = mk(fake, [], [player("a", "A")])
             verify(p.shownMedia[0].playing)
-            tapOn(find(p, "playpause"))
-            compare(fake.sent[0].a.action, "media.play_pause")
-            compare(fake.sent[0].a.entity, "media_player.a")
+            compare(find(p, "playPauseButton").iconName, "pause")
+            tapOn(find(p, "playPauseButton"))
+            compare(fake.sent[0].a, { action: "media.play_pause", entity: "media_player.a" })
             verify(!p.shownMedia[0].playing)
+            compare(find(p, "playPauseButton").iconName, "play")
             failedSpy.target = p; failedSpy.clear()
             fake.actionResult(fake.sent[0].id, false, "x")
             verify(p.shownMedia[0].playing)
             compare(failedSpy.count, 1)
             compare(failedSpy.signalArguments[0][0], "Couldn't reach A")
             // unconfirmed: reverts after the timeout
-            tapOn(find(p, "playpause"))
+            tapOn(find(p, "playPauseButton"))
             verify(!p.shownMedia[0].playing)
             failedSpy.clear(); failedSpy.wait(1000)
             verify(p.shownMedia[0].playing)
             // confirmed by the add-on: stays
-            tapOn(find(p, "playpause"))
+            tapOn(find(p, "playPauseButton"))
             p.activity = { media: [player("a", "A", { state: "paused" })] }
             verify(!p.shownMedia[0].playing)
             wait(450)
             verify(!p.shownMedia[0].playing)
         }
 
-        function test_strip_play_pause_is_optimistic_and_reverts() {
+        function test_second_player_play_pause() {
             const fake = createTemporaryObject(fakeC, root)
-            const p = createTemporaryObject(panelC, root, { actions: fake,
-                activity: { media: [player("a", "First"), player("b", "Second", { state: "paused" })] } })
-            compare(count(p, "playpause"), 2)
-            compare(count(p, "previous"), 0)
-            const btns = []
-            ;(function walk(it) {
-                if (it.objectName === "playpause") btns.push(it)
-                for (const c of it.children) walk(c)
-            })(p)
-            btns.sort((x, y) => x.mapToItem(p, 0, 0).y - y.mapToItem(p, 0, 0).y)
-            tapOn(btns[1])
+            const p = mk(fake, [], [player("a", "First"), player("b", "Second", { state: "paused" })])
+            tapOn(find(rows(p, "mediaRow")[1], "playPauseButton"))
             compare(fake.sent.length, 1)
-            compare(fake.sent[0].a.action, "media.play_pause")
             compare(fake.sent[0].a.entity, "media_player.b")
-            verify(p.shownMedia[1].playing)             // paused -> playing at once
+            verify(p.shownMedia[1].playing)
             verify(p.shownMedia[0].playing)
             failedSpy.target = p; failedSpy.clear()
             fake.actionResult(fake.sent[0].id, false, "x")
@@ -466,56 +380,42 @@ Item {
             compare(failedSpy.signalArguments[0][0], "Couldn't reach B")
         }
 
-        function test_artist_follows_the_title_lines() {
-            const p = createTemporaryObject(panelC, root, { activity: { media: [player("a", "Short")] } })
-            function ys() {
-                let title = null, artist = null
-                ;(function walk(it) {
-                    if (it.text === "Short" || (it.text || "").startsWith("A very long")) title = it
-                    if (it.text === "Artist a") artist = it
-                    for (const c of it.children) walk(c)
-                })(find(p, "player"))
-                return { title: title, artist: artist }
-            }
-            let r = ys()
-            const one = r.artist.y - r.title.y
-            p.activity = { media: [player("a", "A very long title that has to wrap onto a second line at least, surely")] }
-            r = ys()
-            const two = r.artist.y - r.title.y
-            verify(two > one + Theme.h3[1] * 0.9, one + " vs " + two)
-            verify(one < Theme.h3[1] + Theme.px(8), "one-line gap " + one)
-        }
-
         function test_skip_sends_and_reports_failure() {
             const fake = createTemporaryObject(fakeC, root)
-            const p = createTemporaryObject(panelC, root, { actions: fake, activity: { media: [player("a", "A")] } })
-            tapOn(find(p, "next"))
-            compare(fake.sent[0].a.action, "media.next")
-            tapOn(find(p, "previous"))
+            const p = mk(fake, [], [player("a", "A")])
+            tapOn(find(p, "nextButton"))
+            compare(fake.sent[0].a, { action: "media.next", entity: "media_player.a" })
+            tapOn(find(p, "previousButton"))
             compare(fake.sent[1].a.action, "media.previous")
             failedSpy.target = p; failedSpy.clear()
             fake.actionResult(fake.sent[1].id, false, "x")
             compare(failedSpy.count, 1)
             verify(p.shownMedia[0].playing)
+            fake.refuse = true
+            tapOn(find(p, "nextButton"))
+            compare(failedSpy.count, 2)
+            fake.refuse = false
             fake.live = false
-            tapOn(find(p, "playpause"))
+            tapOn(find(p, "playPauseButton"))
             compare(fake.sent.length, 2)
         }
 
-        function test_cover_address_resolves_against_the_data_source() {
+        function test_cover_address() {
             const fake = createTemporaryObject(fakeC, root)
-            const p = createTemporaryObject(panelC, root, { actions: fake, activity: { media: [player("a", "A")] } })
-            compare(p.shownMedia[0].coverFull, "http://stub/media/ka-full.png?v=3")
-            compare(p.shownMedia[0].coverStrip, "http://stub/media/ka-strip.png?v=3")
+            ignoreWarning(/Invalid image provider/)          // the test binary has no art provider
+            const p = mk(fake, [], [player("a", "A", { cover: { key: "spotify_dan", rev: "abc" } }), player("b", "B", { cover: null })])
+            const r = rows(p, "mediaRow")
+            compare(p.shownMedia[0].cover, "http://stub/media/spotify_dan-row.png?v=abc")
+            compare(find(r[0], "cover").source.toString(), Theme.artSource("http://stub/media/spotify_dan-row.png?v=abc", "crop"))
+            compare(p.shownMedia[1].cover, "")
         }
 
         function test_refresh_soon_after_the_inverted_block_clears() {
             const policy = createTemporaryObject(policyC, root)
             const fake = createTemporaryObject(fakeC, root)
-            const p = createTemporaryObject(panelC, root, { actions: fake, policy: policy,
-                activity: { timers: [timer("a", "finished", "Pasta", root.t0 - 60000)] } })
+            const p = mk(fake, [timer("a", "finished", "Pasta", root.t0 - 60000)], [], { policy: policy })
             dueSpy.target = policy; dueSpy.clear()
-            tapOn(find(p, "finished0"))
+            tapOn(find(p, "timerRow"))
             compare(dueSpy.count, 0)
             p.activity = { timers: [] }                  // the add-on confirms
             dueSpy.wait(2600)

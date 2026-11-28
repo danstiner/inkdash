@@ -1,16 +1,15 @@
 import QtQuick
 import "Fmt.js" as Fmt
 
-// Column 3 while something is active: voice timers and playing media.
-// Finished timers come first as inverted blocks; the soonest running timer is
-// large with its buttons unless a finished one shows; the rest are one-line
-// rows; what doesn't fit is counted in a last "+N more".
+// Column 3 while something is active: voice timers, then playing media, as
+// fixed-height rows (TimerRow, MediaRow) in the add-on's order. A row shows only
+// whole; what doesn't fit is counted in a last "+k more".
 //
-// Taps settle when the add-on confirms (light.set pattern): play/pause flips
-// its icon and "+1 min" moves the finish time at once; a dismissed or cancelled
-// timer keeps its slot, inert, until the add-on stops listing it (nothing
-// reflows under the finger, as in TodoList). Failure or no confirmation within
-// confirmTimeoutMs puts it back.
+// Taps settle when the add-on confirms (light.set pattern): pause/resume flips
+// the icon and countdown at once, and play/pause the player's icon; a dismissed
+// or cancelled timer keeps its slot, inert, until the add-on stops listing it
+// (nothing reflows under the finger, as in TodoList). Failure or no confirmation
+// within confirmTimeoutMs puts it back.
 Item {
     id: panel
     property var activity: null            // dashboard data's `activity`, or null
@@ -18,39 +17,34 @@ Item {
     property var houseTime: ms => new Date(ms)
     property var actions: null             // DataSource-like; see LightsCard
     property var policy: null              // RefreshPolicy: refreshSoon() after the black goes
-    property string finishedStyle: "inverted"     // "inverted" | "outline"
     property int confirmTimeoutMs: 15000
     signal failed(string text)
 
     readonly property bool active: shownTimers.length > 0 || shownMedia.length > 0
 
     function key(t) { return t.entity + "|" + t.id; }
-    function sig(t) { return t.finishesAt + "/" + t.remaining; }
 
-    // Local, not yet confirmed: timers being removed (inert, still in their slot), extra seconds added, and the
-    // sent action per timer ({id, name}).
+    // Local, not yet confirmed: timers being removed (inert, still in their slot), the status a tap
+    // moved a timer to, and the sent action per timer or player ({id, name}).
     property var removing: ({})
-    property var added: ({})
-    property var seen: ({})
+    property var tstate: ({})              // timer key -> {status, ms} (paused: time left) or {status, end} (running: finish)
     property var pending: ({})
     property var mstate: ({})              // entity -> "playing" | "paused" until the add-on says so
     property var skipIds: ({})             // action id -> player name, for a failed previous/next
 
     function mkey(entity) { return "media|" + entity; }
 
-    // Players as the views draw them, newest first (the add-on orders them).
+    // Players as MediaRow draws them (the add-on orders them, newest first).
     readonly property var shownMedia: {
         const list = (activity && activity.media) || [];
         return list.map(m => {
             const c = m.cover;
-            const url = kind => c ? (actions && actions.resolve
-                ? actions.resolve("media/" + c.key + "-" + kind + ".png?v=" + c.rev)
-                : "media/" + c.key + "-" + kind + ".png?v=" + c.rev) : "";
+            const path = c ? "media/" + c.key + "-row.png?v=" + c.rev : "";
             return {
                 entity: m.entity, player: m.player, title: m.title || "", artist: m.artist || "",
                 playing: (mstate[m.entity] || m.state) === "playing",
                 canPrevious: !!m.canPrevious, canNext: !!m.canNext,
-                coverFull: String(url("full")), coverStrip: String(url("strip"))
+                cover: !c ? "" : String(actions && actions.resolve ? actions.resolve(path) : path)
             };
         });
     }
@@ -64,24 +58,24 @@ Item {
         return ms;
     }
 
+    // Timers as TimerRow draws them, in the add-on's order (by completion time).
     readonly property var shownTimers: {
         const list = (activity && activity.timers) || [];
         const nowMs = realNow;
         return list.map(t => {
-            const extra = (added[key(t)] || 0) * 1000;
-            const paused = t.status === "paused";
+            const k = key(t), local = tstate[k];
+            const status = local ? local.status : t.status;
             const endMs = t.finishesAt ? Date.parse(t.finishesAt) : NaN;
-            const hasEnd = !paused && !isNaN(endMs);
-            const finish = hasEnd ? houseTime(endMs + extra) : null;
-            let left = 0;
-            if (paused) left = (t.remaining || 0) * 1000 + extra;
-            else if (hasEnd && t.status !== "finished") left = endMs + extra - nowMs;
+            let left = null;                                   // ms; null: no finish time to count to
+            if (status === "finished") left = 0;
+            else if (local && local.ms !== undefined) left = local.ms;
+            else if (local && local.end !== undefined) left = local.end - nowMs;
+            else if (status === "paused") left = (t.remaining || 0) * 1000;
+            else if (!isNaN(endMs)) left = endMs - nowMs;
             return {
-                key: key(t), entity: t.entity, id: t.id, name: Fmt.capitalize(t.name), status: t.status,
-                removing: !!removing[key(t)],
-                hasTime: paused || (hasEnd && t.status !== "finished"),
-                minutes: Fmt.minutesLeft(left),
-                doneText: finish ? Fmt.doneAt(finish) : ""
+                key: k, entity: t.entity, id: t.id, name: Fmt.capitalize(t.name), status: status,
+                removing: !!removing[k],
+                minutes: left === null ? null : Fmt.minutesLeft(left)
             };
         });
     }
@@ -90,18 +84,17 @@ Item {
     onActivityChanged: {
         const byKey = {};
         ((activity && activity.timers) || []).forEach(t => byKey[key(t)] = t);
-        const h = Object.assign({}, removing), a = Object.assign({}, added),
-              s = Object.assign({}, seen), p = Object.assign({}, pending);
+        const h = Object.assign({}, removing), ts = Object.assign({}, tstate), p = Object.assign({}, pending);
         for (const k in h)
             if (!byKey[k]) { delete h[k]; delete p[k]; }
-        for (const k in a)
-            if (!byKey[k] || sig(byKey[k]) !== s[k]) { delete a[k]; delete s[k]; delete p[k]; }
+        for (const k in ts)
+            if (!byKey[k] || byKey[k].status === ts[k].status) { delete ts[k]; delete p[k]; }
         const byMedia = {};
         ((activity && activity.media) || []).forEach(m => byMedia[m.entity] = m);
         const ms = Object.assign({}, mstate);
         for (const e in ms)
             if (!byMedia[e] || byMedia[e].state === ms[e]) { delete ms[e]; delete p[mkey(e)]; }
-        removing = h; added = a; seen = s; pending = p; mstate = ms;
+        removing = h; tstate = ts; pending = p; mstate = ms;
         if (Object.keys(p).length === 0) confirmTimer.stop();
     }
 
@@ -114,12 +107,11 @@ Item {
         return list.find(t => key(t) === k);
     }
     function revert(k) {
-        const h = Object.assign({}, removing), a = Object.assign({}, added),
-              s = Object.assign({}, seen), p = Object.assign({}, pending);
+        const h = Object.assign({}, removing), ts = Object.assign({}, tstate), p = Object.assign({}, pending);
         const ms = Object.assign({}, mstate);
-        delete h[k]; delete a[k]; delete s[k]; delete p[k];
+        delete h[k]; delete ts[k]; delete p[k];
         if (k.startsWith("media|")) delete ms[k.slice(6)];
-        removing = h; added = a; seen = s; pending = p; mstate = ms;
+        removing = h; tstate = ts; pending = p; mstate = ms;
     }
     function rawMedia(entity) {
         return ((activity && activity.media) || []).find(m => m.entity === entity);
@@ -129,6 +121,7 @@ Item {
         if (!raw || !(actions && actions.live)) return;
         if (action === "media.play_pause") {
             const k = mkey(m.entity);
+            if (pending[k]) return;                            // one at a time until the add-on confirms
             mstate = Object.assign({}, mstate, { [m.entity]: m.playing ? "paused" : "playing" });
             const id = actions.send({ action: action, entity: m.entity });
             if (id < 0) { revert(k); failed("Couldn't reach " + m.player); return; }
@@ -142,13 +135,16 @@ Item {
     }
     function act(t, action) {
         const k = t.key, raw = rawTimer(k);
-        if (!raw || t.removing || !(actions && actions.live)) return;   // gone, pending, or nothing can reach Home Assistant: ignore
-        if (action === "timer.add") {
-            added = Object.assign({}, added, { [k]: (added[k] || 0) + 60 });
-            seen = Object.assign({}, seen, { [k]: sig(raw) });
-        } else {
-            removing = Object.assign({}, removing, { [k]: true });
+        if (!raw || t.removing || pending[k] || !(actions && actions.live)) return;   // gone, pending, or nothing can reach Home Assistant: ignore
+        if (action === "timer.pause") {
+            const end = Date.parse(raw.finishesAt);
+            tstate = Object.assign({}, tstate, { [k]: { status: "paused",
+                ms: isNaN(end) ? 0 : Math.max(0, end - realNow) } });
         }
+        else if (action === "timer.resume")
+            tstate = Object.assign({}, tstate, { [k]: { status: "active", end: realNow + (raw.remaining || 0) * 1000 } });
+        else
+            removing = Object.assign({}, removing, { [k]: true });
         const id = actions.send({ action: action, entity: t.entity, timer: t.id });
         if (id < 0) {
             revert(k);
@@ -194,60 +190,35 @@ Item {
     }
 
     // ---- what fits
-    readonly property real gap: Theme.px(12)
-    // The finished block: the ink (top of the name's capitals to the baseline
-    // of "done") sits this far from every edge, 4 px clear of the outline.
-    readonly property real blockInset: Theme.pad + Theme.px(4)
-    readonly property var heights: ({
-        block: 2 * blockInset + Theme.h3[1] + Theme.px(4) + Theme.baselineIn(Theme.text[0], Theme.text[1])
-                - Theme.capTop(Theme.h3[0], Theme.h3[1], Theme.sansCap),
-        line: Theme.px(44),
-        large: Theme.label[1] + Theme.px(8) + Theme.h1[1] + Theme.text[1] + Theme.px(20) + Theme.px(44),
-        row: Theme.text[1] + Theme.px(8),
-        more: Theme.text[1],
-        player: Theme.label[1] + Theme.px(6) + Theme.px(160) + Theme.px(8) + 2 * Theme.h3[1] + Theme.px(2)
-                + Theme.text[1] + Theme.px(4) + Theme.px(44),
-        strip: Theme.px(44)
-    })
+    readonly property real gap: Theme.px(16)
+    readonly property real moreGap: Theme.px(12)
+    readonly property real moreHeight: Theme.text[1]
+    readonly property real timerHeight: Theme.px(92)
+    readonly property real mediaHeight: Theme.px(108)
 
-    // [{kind: block|line|large|row|more|moredone, t, n, y, h}]
+    // [{kind: timer|media|more, item, n, y, h, extTop, extBottom}]
     readonly property var layout: {
-        const fin = shownTimers.filter(t => t.status === "finished");
-        const run = shownTimers.filter(t => t.status !== "finished");
-        const cands = [];
-        if (fin.length === 1)
-            cands.push({ kind: "block", t: fin[0] });
-        else
-            fin.slice(0, 2).forEach(t => cands.push({ kind: "line", t: t }));
-        if (fin.length > 2)
-            cands.push({ kind: "moredone", n: fin.length - 2 });
-        run.forEach((t, i) => cands.push({ kind: i === 0 && fin.length === 0 ? "large" : "row", t: t }));
-        if (shownMedia.length === 1 && shownTimers.length === 0)
-            cands.push({ kind: "player", m: shownMedia[0] });
-        else
-            shownMedia.forEach(m => cands.push({ kind: "strip", m: m }));
-
+        const cands = shownTimers.map(t => ({ kind: "timer", item: t, h: timerHeight }))
+            .concat(shownMedia.map(m => ({ kind: "media", item: m, h: mediaHeight })));
         const out = [];
-        let y = 0, left = 0;
-        for (let i = 0; i < cands.length; i++) {
-            const c = cands[i];
-            const last = i === cands.length - 1;
-            const reserve = last ? 0 : gap + heights.more;
-            let kind = c.kind;
-            let h = heights[kind === "moredone" ? "more" : kind];
-            const top = out.length ? y + gap : y;
-            if (top + h + reserve > height && (kind === "large" || kind === "player")) {    // too tall: a line instead
-                kind = kind === "large" ? "row" : "strip"; h = heights[kind];
-            }
-            if (top + h + reserve > height) {
-                left = cands.slice(i).filter(x => x.t ? x.t.status !== "finished" : x.kind === "strip").length;
-                break;
-            }
-            out.push({ kind: kind, t: c.t, m: c.m, n: c.n, y: top, h: h });
-            y = top + h;
+        let y = 0, n = 0;
+        for (n = 0; n < cands.length; n++) {
+            const c = cands[n];
+            const top = out.length ? y + gap : 0;
+            const reserve = n === cands.length - 1 ? 0 : moreGap + moreHeight;
+            if (top + c.h + reserve > height) break;
+            out.push({ kind: c.kind, item: c.item, y: top, h: c.h, extTop: 0, extBottom: 0 });
+            y = top + c.h;
         }
+        const left = cands.length - n;
+        // A finished row's black reaches half the gap towards a neighbour (a row or the "+k more" line).
+        out.forEach((r, i) => {
+            if (r.kind !== "timer" || r.item.status !== "finished") return;
+            r.extTop = i > 0 ? Theme.px(8) : 0;
+            r.extBottom = (i < out.length - 1 || left > 0) ? Theme.px(8) : 0;
+        });
         if (left > 0)
-            out.push({ kind: "more", n: left, y: y + gap, h: heights.more });
+            out.push({ kind: "more", n: left, y: y + moreGap, h: moreHeight, extTop: 0, extBottom: 0 });
         return out;
     }
 
@@ -256,39 +227,44 @@ Item {
         delegate: Item {
             id: slot
             required property var modelData
-            readonly property bool isText: modelData.kind === "more" || modelData.kind === "moredone"
             y: modelData.y
             width: panel.width
             height: modelData.h
 
-            Txt {
-                visible: slot.isText
-                width: parent.width
-                text: slot.modelData.n ? "+" + slot.modelData.n + (slot.modelData.kind === "more" ? " more" : " more done") : ""
-                color: Theme.grey
+            Loader {
+                active: slot.modelData.kind === "more"
+                sourceComponent: Txt {
+                    objectName: "moreLine"
+                    x: Theme.px(4)
+                    width: slot.width - Theme.px(8)
+                    text: "+" + slot.modelData.n + " more"
+                    color: Theme.grey
+                }
             }
             Loader {
-                active: !slot.isText
+                active: slot.modelData.kind !== "more"
                 width: parent.width
                 height: parent.height
-                sourceComponent: slot.modelData.m ? mediaC : timerC
+                sourceComponent: slot.modelData.kind === "media" ? mediaC : timerC
             }
             Component {
                 id: mediaC
-                MediaView {
-                    m: slot.modelData.m
-                    mode: slot.modelData.kind
-                    onAction: name => panel.actMedia(slot.modelData.m, name)
+                MediaRow {
+                    objectName: "mediaRow"
+                    width: slot.width
+                    m: slot.modelData.item
+                    onAction: name => panel.actMedia(slot.modelData.item, name)
                 }
             }
             Component {
                 id: timerC
-                TimerView {
-                    t: slot.modelData.t
-                    mode: slot.modelData.kind
-                    finishedStyle: panel.finishedStyle
-                    inset: panel.blockInset
-                    onAction: name => panel.act(slot.modelData.t, name)
+                TimerRow {
+                    objectName: "timerRow"
+                    width: slot.width
+                    t: slot.modelData.item
+                    extTop: slot.modelData.extTop
+                    extBottom: slot.modelData.extBottom
+                    onAction: name => panel.act(slot.modelData.item, name)
                 }
             }
         }
