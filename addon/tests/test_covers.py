@@ -2,7 +2,9 @@
 
 import asyncio
 import io
+import logging
 
+from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from PIL import Image
 
@@ -143,7 +145,8 @@ async def test_media_route_503_when_the_download_fails(tmp_path, caplog):
     try:
         r = await client.get("/media/a-full.png", headers=GOOD)
         assert r.status == 503 and r.headers["Retry-After"] == "60"
-        assert "secret" not in caplog.text and "a" in caplog.text
+        assert "cover a" in caplog.text and "HTTP 500" in caplog.text
+        assert "secret" not in caplog.text
     finally:
         await client.close()
 
@@ -155,3 +158,74 @@ async def test_no_media_route_without_a_store():
         assert (await client.get("/media/a-full.png", headers=GOOD)).status == 404
     finally:
         await client.close()
+
+
+async def test_transparent_picture_renders_on_white(tmp_path):
+    img = Image.new("RGBA", (50, 50), (0, 0, 0, 0))
+    img.paste((0, 0, 0, 255), (0, 0, 10, 50))
+    out = io.BytesIO()
+    img.save(out, format="PNG")
+    s = store(tmp_path, Fetcher(data=out.getvalue()))
+    s.set_current({"a": "/p"})
+    with Image.open(await s.get("a", "strip")) as r:
+        assert r.getpixel((90, 47)) == 255
+        assert r.getpixel((2, 47)) == 0
+
+
+async def test_urls_are_joined_by_parsing_not_by_substring(tmp_path):
+    fetch = Fetcher()
+    s = store(tmp_path, fetch, base="http://supervisor/core")
+    s.set_current({"a": "/api/proxy?url=https://x/y.jpg", "b": "//cdn.example/b.jpg"})
+    await s.get("a", "full")
+    await s.get("b", "full")
+    assert fetch.calls[0][0] == "http://supervisor/core/api/proxy?url=https://x/y.jpg"
+    assert fetch.calls[0][1] == {"Authorization": "Bearer tok"}
+    assert fetch.calls[1] == ("http://cdn.example/b.jpg", {})
+
+
+async def test_default_download_sends_bearer_and_hides_the_query(tmp_path, caplog):
+    seen = []
+
+    async def pic(request):
+        seen.append((request.headers.get("Authorization"), request.query_string))
+        if request.path == "/api/bad":
+            return web.Response(status=403)
+        return web.Response(body=jpeg(), content_type="image/jpeg")
+
+    app = web.Application()
+    app.router.add_get("/{tail:.*}", pic)
+    server = TestServer(app)
+    await server.start_server()
+    s = CoverStore(tmp_path / "covers", str(server.make_url("")), "tok")
+    s.set_current({"ok": "/api/ok?token=secret", "bad": "/api/bad?token=secret"})
+    try:
+        assert (await s.get("ok", "full")).exists()
+        assert seen[0] == ("Bearer tok", "token=secret")
+        try:
+            await s.get("bad", "full")
+            raise AssertionError("expected FetchError")
+        except FetchError as e:
+            assert e.status == 403
+            assert "secret" not in str(e) and "token" not in str(e)
+        client = await _client(s)
+        try:
+            with caplog.at_level(logging.INFO):
+                r = await client.get("/media/bad-full.png", headers=GOOD)
+            assert r.status == 503
+            assert "cover bad" in caplog.text and "403" in caplog.text
+            assert "secret" not in caplog.text and "token=" not in caplog.text
+        finally:
+            await client.close()
+    finally:
+        await s.aclose()
+        await server.close()
+
+
+async def test_corrupt_image_is_a_fetch_error(tmp_path):
+    img = jpeg()
+    s = store(tmp_path, Fetcher(data=img[: len(img) // 2]))
+    s.set_current({"a": "/p"})
+    try:
+        await s.get("a", "full")
+    except FetchError:
+        pass

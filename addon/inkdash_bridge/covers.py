@@ -37,6 +37,13 @@ def _origin(url: str) -> tuple[str, str]:
     return parts.scheme, parts.netloc
 
 
+def _flatten(img: Image.Image) -> Image.Image:
+    """Greyscale, with any transparency shown on white (logos are often transparent PNGs)."""
+    rgba = img.convert("RGBA")
+    page = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+    return Image.alpha_composite(page, rgba).convert("L")
+
+
 class CoverStore:
     def __init__(self, cache_dir: Path, base_url: str, token: str, fetch: Fetch | None = None):
         self._cache = Path(cache_dir)
@@ -64,8 +71,11 @@ class CoverStore:
                 f.unlink(missing_ok=True)
 
     def _url(self, picture: str) -> str:
-        if "://" in picture:
+        parts = urlsplit(picture)
+        if parts.scheme and parts.netloc:
             return picture
+        if picture.startswith("//") and parts.netloc:      # protocol-relative
+            return f"{urlsplit(self._base).scheme}:{picture}"
         return self._base + (picture if picture.startswith("/") else "/" + picture)
 
     async def get(self, key: str, kind: str) -> Path | None:
@@ -106,8 +116,8 @@ class CoverStore:
         try:
             with Image.open(io.BytesIO(data)) as src:
                 src.load()
-                grey = ImageOps.exif_transpose(src).convert("L")
-        except (OSError, ValueError, Image.DecompressionBombError) as e:
+                grey = _flatten(ImageOps.exif_transpose(src))
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as e:
             raise FetchError(None, "not a usable image") from e
         self._cache.mkdir(parents=True, exist_ok=True)
         for kind, size in SIZES.items():
