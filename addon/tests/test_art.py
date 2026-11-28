@@ -260,6 +260,15 @@ async def test_a_work_larger_than_the_limit_is_still_kept(tmp_path):
     assert store.cached(THREE[1]) and not store.cached(THREE[0])
 
 
+async def test_trim_at_startup_brings_an_old_cache_under_the_limit(tmp_path):
+    big = ArtStore(THREE, tmp_path, Fetcher())
+    for i in THREE:
+        await big.get(i["id"], "panel")
+    store = ArtStore(THREE, tmp_path, Fetcher(), limit_bytes=1)
+    store.trim()
+    assert list(tmp_path.glob("*.png")) == []
+
+
 async def test_store_has_no_warm_up(tmp_path):
     assert not hasattr(ArtStore(THREE, tmp_path, Fetcher()), "warm")
 

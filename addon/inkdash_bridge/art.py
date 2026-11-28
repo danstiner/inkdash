@@ -77,15 +77,15 @@ class ArtStore:
             if not self.cached(item):
                 data = await self._fetch(item["image"])
                 await asyncio.to_thread(self._write, item, data)
-                await asyncio.to_thread(self._trim, item["id"])
+                await asyncio.to_thread(self.trim, item["id"])
             else:
                 for k in KINDS:                            # last used now, for the cache limit
                     self.path(item, k).touch()
         return self.path(item, kind)
 
-    def _trim(self, keep: str) -> None:
+    def trim(self, keep: str | None = None) -> None:
         """Delete the least recently used works until the cache is under its limit, never
-        the work `keep` (just rendered, about to be served)."""
+        the work `keep` (just rendered, about to be served). Also run at startup."""
         works: dict[str, list[Path]] = {}
         for f in self._cache.glob("*.png"):
             works.setdefault(f.name.rsplit("-", 2)[0], []).append(f)

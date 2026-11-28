@@ -131,6 +131,7 @@ async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_br
     # neighbours ahead of time), rendered and cached under data_dir/art.
     art_session = aiohttp.ClientSession()
     art = ArtStore(load_catalog(), (data_dir or DEV_DATA) / "art", http_fetcher(art_session))
+    await asyncio.to_thread(art.trim)          # a cache from before a lower limit
     try:
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
