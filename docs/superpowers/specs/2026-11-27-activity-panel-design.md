@@ -298,6 +298,10 @@ Agreed with the user after seeing the hero on the tablet (2026-11-28; renders
   the art panels at **0.85** (was 0.88) and bumps its render version, so cached
   works are re-rendered once.
 - **Add-on:** the hero cover is rendered at **549** px (was 489).
+- **Spotify's title** names the device it plays on: for a player of the
+  `spotify` integration with a `source`, the player name is "Spotify ·
+  <source>" ("SPOTIFY · KITCHEN SPEAKER"); without one, the device name as
+  before. Other players' `source` (a TV's input) is never used.
 
 ### What the panel shows (first build; see the redesign above)
 
