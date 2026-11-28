@@ -274,6 +274,31 @@ dashboard's reference screenshot changes accordingly.
 player carries `canVolume` (bool) in the contract; actions
 `media.volume_down` and `media.volume_up` {entity}.
 
+#### Hero revision: edge to edge, gutters 40 (supersedes the hero's geometry above)
+
+Agreed with the user after seeing the hero on the tablet (2026-11-28; renders
+`assets/2026-11-28-activity-hero-v2.png` and `…-artwork-gutter40.png`).
+
+- **Gutters:** the gap under the weather (`Theme.headerGap`, was 34) and the
+  gap above the cards (`Theme.cardsGap`, was 48) are both **40**. The column-3
+  panel becomes ≈ 234.7 × 326.6.
+- **Edge to edge:** the hero has no 4 px inset. The cover is **234.7** square
+  (549 screen px) at x = 0; label, title and artist start at x = 0; the five
+  button slots split the full column width (234.7 / 5).
+- **Cover at the column's top**, where the artwork image starts (the panel's
+  top, `summaryTop`). The label floats above it in the gap under the weather:
+  its baseline **12** px above the cover.
+- **Caption:** the title's capitals **12** px below the cover; the artist line
+  under the title as before.
+- **Controls:** the play circle's top **12** px below the artist's baseline;
+  its bottom lands about 1 px into the cards gutter (tap areas ≈ 5 px), which
+  is fine (tap areas may reach up to half the gutter).
+- **Artwork:** its caption's capitals **12** px below the image (was 10). With a
+  one-line caption the art box is ≈ 234.6 × 276.7 (0.85); the add-on renders
+  the art panels at **0.85** (was 0.88) and bumps its render version, so cached
+  works are re-rendered once.
+- **Add-on:** the hero cover is rendered at **549** px (was 489).
+
 ### What the panel shows (first build; see the redesign above)
 
 The panel shows the artwork when there's nothing active. Otherwise:
