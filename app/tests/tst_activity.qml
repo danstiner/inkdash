@@ -159,25 +159,34 @@ Item {
             compare(count(p, "moreLine"), 0)
         }
 
-        // These overflow cases are at a 324.6 panel: column 3's 342.3 on the dashboard fits a
-        // timer and two players, and three timers with "+1 more".
-        readonly property real shortPanel: Theme.px(324.6)
-
-        function test_timer_and_two_players_overflow() {
-            const p = mk(null, [active("A", 5)], [player("a", "T"), player("b", "U")], { height: shortPanel })
+        function test_timer_and_two_players_fit() {
+            const p = mk(null, [active("A", 5)], [player("a", "T"), player("b", "U")])
             compare(count(p, "timerRow"), 1)
-            compare(count(p, "mediaRow"), 1)
+            compare(count(p, "mediaRow"), 2)
+            compare(count(p, "moreLine"), 0)
+            const last = rows(p, "mediaRow")[1]
+            compare(last.mapToItem(p, 0, 0).y, Theme.px(92) + Theme.px(108) + 2 * Theme.px(16))
+            verify(last.mapToItem(p, 0, 0).y + Theme.px(108) <= p.height)
+        }
+
+        function test_three_players_overflow() {
+            const p = mk(null, [], [player("a", "T"), player("b", "U"), player("c", "V")])
+            compare(count(p, "mediaRow"), 2)
             compare(find(p, "moreLine").text, "+1 more")
             const more = find(p, "moreLine").mapToItem(p, 0, 0).y
-            const last = rows(p, "mediaRow")[0].mapToItem(p, 0, 0).y + Theme.px(108)
+            const last = rows(p, "mediaRow")[1].mapToItem(p, 0, 0).y + Theme.px(108)
             compare(more, last + Theme.px(12))
             verify(more + find(p, "moreLine").height <= p.height)
         }
 
-        function test_four_timers_show_two_and_more() {
-            const p = mk(null, [active("A", 5), active("B", 9), active("C", 12), active("D", 15)], [], { height: shortPanel })
-            compare(count(p, "timerRow"), 2)
-            compare(find(p, "moreLine").text, "+2 more")
+        function test_four_timers_show_three_and_more() {
+            const p = mk(null, [active("A", 5), active("B", 9), active("C", 12), active("D", 15)])
+            compare(count(p, "timerRow"), 3)
+            compare(find(p, "moreLine").text, "+1 more")
+            const more = find(p, "moreLine")
+            const y = more.mapToItem(p, 0, 0).y
+            compare(y, 3 * Theme.px(92) + 2 * Theme.px(16) + Theme.px(12))
+            verify(y + more.height <= p.height)
         }
 
         function test_order_is_the_add_ons() {
@@ -196,11 +205,11 @@ Item {
             compare(r[1].extTop, Theme.px(8))
             compare(r[1].extBottom, 0)
             // the "+k more" line follows the last row shown
-            p = mk(null, [active("A", 5), timer("f", "finished", "Rice", root.t0 - 60000), active("C", 9), active("D", 12)], [], { height: shortPanel })
+            p = mk(null, [active("A", 5), active("B", 7), timer("f", "finished", "Rice", root.t0 - 60000), active("D", 12)])
             r = rows(p, "timerRow")
-            compare(r.length, 2)
-            compare(r[1].extTop, Theme.px(8))
-            compare(r[1].extBottom, Theme.px(8))
+            compare(r.length, 3)
+            compare(r[2].extTop, Theme.px(8))
+            compare(r[2].extBottom, Theme.px(8))
         }
 
         function test_running_timer_counts_down_on_the_minute() {

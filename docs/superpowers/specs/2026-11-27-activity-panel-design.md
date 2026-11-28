@@ -191,8 +191,10 @@ the left and right.
 **Stack and overflow:** rows 16 px apart from the panel's top. A row is shown
 only whole; when rows are left over, a last "+k more" line (sans 16, grey) 12
 px under the last row counts them, as on the Home card, and room for it is kept
-only when it's needed. Two timers and a player fit (324 px), and three timers
-(308); a timer and two players don't (the second player becomes "+1 more").
+only when it's needed. In the 342.3 px panel, two timers and a player fit (324
+px), three timers (308) and a timer and two players (340); three players don't
+(the third becomes "+1 more"), and four timers show three, then "+1 more"
+(340.8).
 
 **Order:** timers by completion time, earliest first — finished ones by when
 they finished, then running ones by when they'll finish and paused ones as if
