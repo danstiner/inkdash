@@ -85,6 +85,11 @@ UI = {
     "skip-back": ('<path d="M19 5 9 12l10 7z" fill="#000000"/><path d="M5 5v14"/>', ["white", "grey"]),
     "skip-forward": ('<path d="M5 5l10 7-10 7z" fill="#000000"/><path d="M19 5v14"/>', ["white", "grey"]),
     "unlock": ('<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.8-1.2"/>', []),
+    "volume-down": ('<path d="M10 6 6 9.5H2.5v5H6l4 3.5z" fill="#000000" stroke-width="3.25"/>'
+                    '<path d="M14 9.5a3.5 3.5 0 0 1 0 5" stroke-width="3.25"/>', []),
+    "volume-up": ('<path d="M10 6 6 9.5H2.5v5H6l4 3.5z" fill="#000000" stroke-width="3.25"/>'
+                  '<path d="M14 9.5a3.5 3.5 0 0 1 0 5" stroke-width="3.25"/>'
+                  '<path d="M20 5.5a9 9 0 0 1 0 13" stroke-width="3.25"/>', []),
 }
 
 
