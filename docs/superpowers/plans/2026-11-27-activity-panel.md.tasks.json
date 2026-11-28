@@ -68,7 +68,7 @@
     {
       "id": 8,
       "subject": "Task 9: The activity panel in the app: media",
-      "status": "pending",
+      "status": "completed",
       "description": "**Goal:** The panel shows media: one player as a full panel, several as strips, and strips under timers, with covers and controls.\n\n**Files:**\n- Create: `app/qml/MediaView.qml` (full and strip forms)\n- Modify: `app/qml/ActivityPanel.qml`, `app/src/datasource.h`, `app/src/datasource.cpp` (`Q_INVOKABLE QUrl resolve(const QString &path) const` = `baseUrl().resolved(QUrl(path))`), `app/CMakeLists.txt`, `data/fake-activity.json` (add players)\n- Test: `app/tests/tst_activity.qml`\n\n**Acceptance Criteria:**\n- [ ] One player, no timers: full panel: the player name as a caps label, the cover at `Theme.px(160)` square, title (serif), artist (grey), and ⏮ ⏯ ⏭ (⏮/⏭ only when `canPrevious`/`canNext`)\n- [ ] Two or more players, or any timers: strips (cover `Theme.px(40)`, title, player name in grey, ⏯), most recent first, below the timers; the panel's last \"+N more\" counts strips that didn't fit\n- [ ] Covers load from `dataSource.resolve(\"/media/<key>-<kind>.png?v=<rev>\")` through `Theme.artSource(…, \"crop\")`; `cover: null` or a failed load shows the `music` icon (Review Focus 4)\n- [ ] Taps: ⏯ → `media.play_pause` (the icon flips at once; reverts with \"Couldn't reach <player>\" on failure); ⏮/⏭ → `media.previous`/`media.next`; the cover and text do nothing\n- [ ] Baseline `identical`\n\n**Verify:** `cmake --build build-desktop && ctest --test-dir build-desktop` → 100% passed; baseline `identical`\n\n```json:metadata\n{\"files\": [\"app/qml/MediaView.qml\", \"app/qml/ActivityPanel.qml\", \"app/src/datasource.h\", \"app/src/datasource.cpp\", \"app/CMakeLists.txt\", \"data/fake-activity.json\", \"app/tests/tst_activity.qml\"], \"verifyCommand\": \"cmake --build build-desktop && ctest --test-dir build-desktop\", \"acceptanceCriteria\": [\"full panel for one player with name label, 160 cover, title, artist, controls by capability\", \"strips for several players and under timers, newest first, +N more\", \"covers via resolve and artSource; music icon when null or failed\", \"play/pause optimistic with revert; skip buttons; other taps nothing\", \"baseline identical\"], \"modelTier\": \"standard\"}\n```",
       "blockedBy": [
         7,
@@ -79,7 +79,7 @@
     {
       "id": 9,
       "subject": "Task 10: Docs",
-      "status": "pending",
+      "status": "completed",
       "description": "**Goal:** DESIGN.md, DATA-PLAN.md, the add-on's DOCS.md and TODO.md describe the activity panel as built.\n\n**Files:**\n- Modify: `DESIGN.md` (a section for the activity panel in column 3), `DATA-PLAN.md` (sources: timer lists, media players, covers, actions), `addon/DOCS.md` (timer lists need an ESPHome voice device with timers; a new device needs an add-on restart; `/media/`), `TODO.md` (later: media player screen on cover tap, phone timers, `timer.*` helpers)\n\n**Acceptance Criteria:**\n- [ ] DESIGN.md states what the panel shows, the layouts and overflow order, the finished style the user picked, and the countdown rule (minute tick only)\n- [ ] DATA-PLAN.md describes the sources, the 15-minute and 24-hour rules, covers and actions\n- [ ] DOCS.md: how voice timers reach the dashboard (ESPHome voice device with timers enabled; restart after adding one), `media_exclude`, `/media/`\n- [ ] TODO.md lists the later items from the spec\n\n**Verify:** `addon/.venv/bin/pytest -q addon/tests -W error` → all pass (some tests read docs)\n\n```json:metadata\n{\"files\": [\"DESIGN.md\", \"DATA-PLAN.md\", \"addon/DOCS.md\", \"TODO.md\"], \"verifyCommand\": \"addon/.venv/bin/pytest -q addon/tests -W error\", \"acceptanceCriteria\": [\"DESIGN.md activity section with layouts, overflow, finished style, minute-tick rule\", \"DATA-PLAN sources, 15-min and 24-h rules, covers, actions\", \"DOCS voice timers prerequisites, media_exclude, /media/\", \"TODO later items\"], \"modelTier\": \"standard\"}\n```",
       "blockedBy": [
         0,
@@ -94,5 +94,5 @@
       ]
     }
   ],
-  "lastUpdated": "2026-11-28T02:12:47+00:00"
+  "lastUpdated": "2026-11-28T02:23:45+00:00"
 }
