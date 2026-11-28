@@ -92,6 +92,7 @@ class Options:
     todoist_token: str | None
     todoist_filter: str = "today | overdue"
     calendars_exclude: tuple[str, ...] = ()
+    media_exclude: tuple[str, ...] = ()
     port: int = 8765
     plants: tuple[PlantOpt, ...] = ()
     climate_humidity: str | None = None
@@ -181,6 +182,7 @@ def parse_options(raw: dict) -> Options:
     todoist_token = top.string("todoist_token")
     todoist_filter = top.string("todoist_filter", default="today | overdue")
     exclude = top.strings("calendars_exclude", ())
+    media_exclude = top.strings("media_exclude", ())
     port = top.integer("port", 8765)
 
     lights: list[LightOpt] = []
@@ -265,7 +267,7 @@ def parse_options(raw: dict) -> Options:
         dashboard_token=token, weather=weather, climate=climate, lights=tuple(lights),
         car=car, power=power, garage=garage, printer=printer, summary=summary,
         todoist_token=todoist_token, todoist_filter=todoist_filter or "today | overdue",
-        calendars_exclude=exclude, port=port, plants=tuple(plants),
+        calendars_exclude=exclude, media_exclude=media_exclude, port=port, plants=tuple(plants),
         climate_humidity=climate_humidity, vacuum=vacuum, litter_box=litter_box,
     )
 

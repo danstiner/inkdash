@@ -39,6 +39,7 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 | `todoist_token` | Optional. Todoist API token; leave empty to hide tasks. |
 | `todoist_filter` | Todoist filter for the task list. Default `today \| overdue`. |
 | `calendars_exclude` | Calendar entity IDs to leave out. All other calendars are shown. |
+| `media_exclude` | Media player entity IDs to leave out of the activity panel (a TV that reports playing whenever an app is open). |
 | `lights` | List of `entity` (a light entity) and `name` (the label shown). |
 | `car.battery` | Battery level sensor. Set it to enable the car card. |
 | `car.limit` | AC charge limit number entity (shown while charging at home or on AC). |

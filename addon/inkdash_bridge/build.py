@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from .fmt import hhmm
 from .model import EntityState, States, num
 from .options import Options, load_options
+from .sources.activity import activity_piece
 from .sources.calendar import merge_events
 from .sources.car import car_card
 from .sources.climate import climate_card
@@ -32,12 +33,15 @@ class Inputs:
     summary: str = ""
     notifications: list[dict] = field(default_factory=list)
     device_names: dict[str, str] = field(default_factory=dict)   # entity id -> its device's name
+    timer_lists: dict[str, dict[str, dict]] = field(default_factory=dict)   # entity id -> timer id -> timer
+    media_players: list[str] = field(default_factory=list)
 
 
 @dataclass
 class Memo:
     weather: dict[date, int] = field(default_factory=dict)
     home: HomeMemo = field(default_factory=HomeMemo)
+    activity_next: datetime | None = None
 
 
 def build_contract(inputs: Inputs, opts: Options, now: datetime, memo: Memo) -> dict:
@@ -54,7 +58,10 @@ def build_contract(inputs: Inputs, opts: Options, now: datetime, memo: Memo) -> 
         cards.append(car_card(states, opts.car, tz))
     cards.append(home_card(states, opts, now, tz, memo.home, inputs.notifications, inputs.device_names))
 
-    return {
+    activity, memo.activity_next = activity_piece(
+        states, inputs.timer_lists, inputs.media_players, now, tz, inputs.device_names)
+
+    contract = {
         "schema": 1,
         "snapshot": {"date": local.date().isoformat(), "time": hhmm(local)},
         # Home Assistant's zone: displays show the house's time whatever their own zone.
@@ -66,6 +73,9 @@ def build_contract(inputs: Inputs, opts: Options, now: datetime, memo: Memo) -> 
         "tasks": tasks_piece(inputs.tasks, local.date()),
         "cards": cards,
     }
+    if activity:
+        contract["activity"] = activity
+    return contract
 
 
 def visible(contract: dict) -> dict:

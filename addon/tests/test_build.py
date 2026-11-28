@@ -1,5 +1,6 @@
 import json
 import os
+from datetime import timedelta
 from pathlib import Path
 
 from inkdash_bridge.build import Memo, build_contract, load_fixture, visible
@@ -43,3 +44,31 @@ def test_contract_carries_home_assistants_time_zone():
     inputs, opts, now = load_fixture(FIXTURE)
     contract = build_contract(inputs, opts, now, Memo())
     assert contract["timeZone"] == "America/Los_Angeles"
+
+
+def _timer_lists(now):
+    return {"timer_list.k": {"a": {
+        "timer_id": "a", "name": "Pasta", "status": "active", "created_duration": 600,
+        "total_duration": 600, "created_at": now.isoformat(),
+        "finishes_at": (now + timedelta(minutes=12)).isoformat(),
+        "paused_remaining": None, "ended_at": None, "remaining": None}}}
+
+
+def test_activity_in_the_contract_only_when_active():
+    inputs, opts, now = load_fixture(FIXTURE)
+    assert "activity" not in build_contract(inputs, opts, now, Memo())
+    inputs.timer_lists = _timer_lists(now)
+    contract = build_contract(inputs, opts, now, Memo())
+    assert contract["activity"]["timers"][0]["name"] == "Pasta"
+    assert list(contract)[-2:] == ["cards", "activity"]
+
+
+def test_memo_keeps_the_next_activity_change():
+    inputs, opts, now = load_fixture(FIXTURE)
+    memo = Memo()
+    assert memo.activity_next is None
+    lists = _timer_lists(now)
+    lists["timer_list.k"]["a"].update(status="finished", ended_at=now.isoformat())
+    inputs.timer_lists = lists
+    build_contract(inputs, opts, now, memo)
+    assert memo.activity_next == now + timedelta(hours=24)

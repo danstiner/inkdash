@@ -172,3 +172,8 @@ def test_summary_instructions_override_the_built_in_prompt():
     assert o.summary.instructions == "Be brief."
     assert parse_options({**base(), "summary": {"models": ["ai_task.a"], "instructions": ""}}).summary.instructions is None
     assert parse_options({**base(), "summary": {"models": ["ai_task.a"]}}).summary.instructions is None
+
+
+def test_media_exclude_parses():
+    assert parse_options({**base(), "media_exclude": ["media_player.tv"]}).media_exclude == ("media_player.tv",)
+    assert parse_options(base()).media_exclude == ()

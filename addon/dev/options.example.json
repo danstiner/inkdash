@@ -2,6 +2,7 @@
   "dashboard_token": "example-dashboard-token",
   "weather": "weather.nws_home",
   "calendars_exclude": [],
+  "media_exclude": [],
   "todoist_token": "example-todoist-token",
   "todoist_filter": "today | overdue",
   "climate": "climate.living_room",

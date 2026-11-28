@@ -18,6 +18,7 @@ options:
   weather: ""
   todoist_filter: "today | overdue"
   calendars_exclude: []
+  media_exclude: []
   lights: []
   car: {}
   power: {}
@@ -40,6 +41,8 @@ schema:
   todoist_token: password?
   todoist_filter: str
   calendars_exclude:
+    - str
+  media_exclude:
     - str
   lights:
     - entity: str
