@@ -51,6 +51,9 @@ Item {
         }
     }
     Component { id: policyC; RefreshPolicy {} }
+    Component { id: timerRowC; TimerRow { width: Theme.px(234.7) } }
+    Component { id: mediaRowC; MediaRow { width: Theme.px(234.7) } }
+    SignalSpy { id: actionSpy; signalName: "action" }
     SignalSpy { id: failedSpy; signalName: "failed" }
     SignalSpy { id: dueSpy; signalName: "fullRefreshDue" }
 
@@ -517,6 +520,346 @@ Item {
             p.activity = { timers: [] }                  // the add-on confirms
             dueSpy.wait(2600)
             compare(dueSpy.count, 1)
+        }
+    }
+
+    // The rows on their own (TimerRow, MediaRow), as the panel stacks them.
+    TestCase {
+        name: "Rows"
+        when: windowShown
+
+        readonly property real inset: Theme.px(4)
+
+        function tapOn(item) { mouseClick(item, item.width / 2, item.height / 2); }
+        function timerRow(over, props) {
+            const t = Object.assign({ key: "timer_list.k|a", name: "Pasta", status: "active", minutes: 40, removing: false }, over || {});
+            const r = createTemporaryObject(timerRowC, root, Object.assign({ t: t }, props || {}));
+            verify(r);
+            actionSpy.target = r; actionSpy.clear();
+            return r;
+        }
+        function mediaRow(over) {
+            const m = Object.assign({ entity: "media_player.a", player: "Kitchen speaker", title: "Kind of Blue", artist: "Miles Davis",
+                                      playing: true, canPrevious: true, canNext: true, cover: "" }, over || {});
+            const r = createTemporaryObject(mediaRowC, root, { m: m });
+            verify(r);
+            actionSpy.target = r; actionSpy.clear();
+            return r;
+        }
+        function actions() { return actionSpy.signalArguments.map(a => a[0]); }
+        // The row's y of an item's baseline, and of the tops of its capitals or digits.
+        function baselineOf(r, it) { return it.mapToItem(r, 0, it.baselineOffset).y; }
+        function capTopOf(r, it, cap) { return baselineOf(r, it) - cap * it.font.pixelSize; }
+
+        function test_countdown_words() {
+            compare(Fmt.countdown(40), { big: "40" });
+            compare(Fmt.countdown(90), { big: "90" });
+            compare(Fmt.countdown(1), { big: "1" });
+            compare(Fmt.countdown(0), { big: "0" });
+            compare(Fmt.countdown(91).parts, ["1", "hr", "31", "min"]);
+            compare(Fmt.countdown(91).big, undefined);
+            compare(Fmt.countdown(120).parts, ["2", "hr"]);
+            compare(Fmt.countdown(599).parts, ["9", "hr", "59", "min"]);
+            compare(Fmt.countdown(600).parts, ["10", "hr"]);
+            compare(Fmt.countdown(601).parts, ["11", "hr"]);
+            compare(Fmt.countdown(645).parts, ["11", "hr"]);
+            compare(Fmt.countdown(null), {});
+            compare(Fmt.countdown(undefined), {});
+        }
+
+        function test_title_base() {
+            compare(Fmt.timerTitleBase("Pasta"), "PASTA");
+            compare(Fmt.timerTitleBase("Pasta timer"), "PASTA");
+            compare(Fmt.timerTitleBase("Pasta Timer "), "PASTA");
+            compare(Fmt.timerTitleBase("Timer"), "");
+            compare(Fmt.timerTitleBase("timer"), "");
+            compare(Fmt.timerTitleBase("10 min"), "10 MIN");
+            compare(Fmt.timerTitleBase("Timer for eggs"), "TIMER FOR EGGS");
+            compare(Fmt.timerTitleBase(undefined), "");
+        }
+
+        function test_timer_title() {
+            compare(find(timerRow({ name: "Pasta" }), "timerTitle").text, "PASTA TIMER");
+            compare(find(timerRow({ name: "Pasta timer" }), "timerTitle").text, "PASTA TIMER");
+            compare(find(timerRow({ name: "Timer" }), "timerTitle").text, "TIMER");
+            compare(find(timerRow({ name: "timer" }), "timerTitle").text, "TIMER");
+            compare(find(timerRow({ name: "10 min" }), "timerTitle").text, "10 MIN TIMER");
+
+            const r = timerRow({ name: "Bread dough proofing for the long weekend" });
+            const title = find(r, "timerTitle");
+            verify(title.text.endsWith(" TIMER"), title.text);
+            verify(title.text.startsWith("BREAD DOUGH"), title.text);
+            verify(title.text.indexOf("…") >= 0, title.text);
+            compare(title.x, inset);
+            verify(title.x + title.width <= r.width - inset, title.text + " is " + title.width + " wide");
+            compare(title.color, Theme.grey);
+        }
+
+        function test_big_and_small_forms_keep_the_icons_still() {
+            const r = timerRow({ minutes: 91 });
+            const pause = find(r, "pauseButton"), cancel = find(r, "cancelButton");
+            const hours = find(r, "timerHours"), num = find(r, "timerNumber"), unit = find(r, "timerUnit");
+            verify(hours.visible);
+            verify(!num.visible);
+            verify(!unit.visible);
+            compare(texts(r), ["PASTA TIMER", "1", "hr", "31", "min"]);
+            const py = pause.y, cy = cancel.y;
+            compare(r.height, Theme.px(92));
+
+            r.t = Object.assign({}, r.t, { minutes: 90 });      // the minute tick over the boundary
+            verify(!hours.visible);
+            verify(num.visible);
+            verify(unit.visible);
+            compare(texts(r), ["PASTA TIMER", "90", "min"]);
+            compare(pause.y, py);
+            compare(cancel.y, cy);
+            compare(cancel.y, pause.y);
+            compare(r.height, Theme.px(92));
+        }
+
+        function test_hours_forms() {
+            compare(texts(timerRow({ minutes: 120 })), ["PASTA TIMER", "2", "hr"]);
+            compare(texts(timerRow({ minutes: 599 })), ["PASTA TIMER", "9", "hr", "59", "min"]);
+            compare(texts(timerRow({ minutes: 645 })), ["PASTA TIMER", "11", "hr"]);
+        }
+
+        function test_timer_geometry() {
+            const r = timerRow({ minutes: 40 });
+            const title = find(r, "timerTitle"), num = find(r, "timerNumber"), unit = find(r, "timerUnit");
+            const pause = find(r, "pauseButton"), cancel = find(r, "cancelButton");
+            compare(num.x, inset);
+            compare(num.font.pixelSize, Theme.h1[0]);
+            compare(unit.font.pixelSize, Theme.h2[0]);
+            // the number's line box starts where the title's ends
+            const base = inset + Theme.label[1] + Theme.baselineIn(Theme.h1[0], Theme.h1[1]);
+            fuzzyCompare(baselineOf(r, num), base, 0.01);
+            // "min" about 10 px after the number, its capitals level with the digits' tops
+            compare(unit.x, num.x + num.width + Theme.px(10));
+            fuzzyCompare(capTopOf(r, unit, Theme.serifCap), capTopOf(r, num, Theme.timeCap), 0.01);
+
+            // two 54 x 44 tap areas flush right, 24 px icons, the pause glyph's bottom on the baseline
+            for (const b of [pause, cancel]) {
+                compare(b.width, Theme.px(54));
+                compare(b.height, Theme.px(44));
+                compare(find(b, "icon").width, Theme.px(24));
+                compare(find(b, "icon").height, Theme.px(24));
+            }
+            compare(pause.x, r.width - Theme.px(108));
+            compare(cancel.x + cancel.width, r.width);
+            compare(pause.y, Math.round(base - Theme.px(31)));
+            compare(pause.iconName, "pause");
+            compare(cancel.iconName, "x");
+
+            // the small line: from the inset, its digit tops where the big digits' are
+            const top = capTopOf(r, num, Theme.timeCap);
+            r.t = Object.assign({}, r.t, { minutes: 91 });
+            const hours = find(r, "timerHours");
+            compare(hours.x, inset);
+            const parts = hours.children.filter(c => c.text !== undefined);
+            compare(parts.length, 4);
+            for (const p of parts)
+                compare(p.font.pixelSize, Theme.h2[0]);
+            fuzzyCompare(capTopOf(r, parts[0], Theme.timeCap), top, 0.01);
+            fuzzyCompare(baselineOf(r, parts[1]), baselineOf(r, parts[0]), 0.01);
+            verify(hours.x + hours.width <= r.width - inset, "hours line is " + hours.width + " wide");
+        }
+
+        function test_null_minutes_shows_title_and_icons() {
+            const r = timerRow({ minutes: null });
+            compare(texts(r), ["PASTA TIMER"]);
+            verify(texts(r).join("|").indexOf("NaN") < 0);
+            verify(texts(r).join("|").indexOf("undefined") < 0);
+            verify(find(r, "pauseButton").visible);
+            verify(find(r, "cancelButton").visible);
+            compare(r.height, Theme.px(92));
+            tapOn(find(r, "cancelButton"));
+            compare(actions(), ["timer.cancel"]);
+        }
+
+        function test_running_taps() {
+            const r = timerRow();
+            compare(find(r, "pauseButton").iconName, "pause");
+            verify(!find(r, "finishedFill").visible);
+            tapOn(find(r, "pauseButton"));
+            compare(actions(), ["timer.pause"]);
+            tapOn(find(r, "cancelButton"));
+            compare(actions(), ["timer.pause", "timer.cancel"]);
+            mouseClick(r, Theme.px(20), Theme.px(60));       // on the number
+            compare(actions(), ["timer.pause", "timer.cancel", "timer.pause"]);
+            mouseClick(r, Theme.px(20), Theme.px(8));        // on the title
+            compare(actionSpy.count, 4);
+            compare(actions()[3], "timer.pause");
+        }
+
+        function test_paused_shows_play_and_taps_resume() {
+            const r = timerRow({ status: "paused", minutes: 12 });
+            compare(find(r, "pauseButton").iconName, "play");
+            compare(texts(r), ["PASTA TIMER", "12", "min"]);     // no "paused" line
+            tapOn(find(r, "pauseButton"));
+            compare(actions(), ["timer.resume"]);
+            mouseClick(r, Theme.px(20), Theme.px(60));
+            compare(actions(), ["timer.resume", "timer.resume"]);
+            tapOn(find(r, "cancelButton"));
+            compare(actions(), ["timer.resume", "timer.resume", "timer.cancel"]);
+        }
+
+        function test_finished_row() {
+            const r = timerRow({ status: "finished", minutes: 0 }, { extTop: Theme.px(8), extBottom: Theme.px(8) });
+            const fill = find(r, "finishedFill");
+            verify(fill.visible);
+            compare(fill.color, Theme.ink);
+            compare(fill.x, 0);
+            compare(fill.width, r.width);
+            compare(fill.y, -Theme.px(8));
+            compare(fill.height, r.height + 2 * Theme.px(8));
+            compare(r.height, Theme.px(92));
+            compare(texts(r), ["PASTA TIMER", "0", "min"]);
+            compare(find(r, "timerTitle").color, Theme.paper);
+            compare(find(r, "timerNumber").color, Theme.paper);
+            compare(find(r, "timerUnit").color, Theme.paper);
+            verify(!find(r, "pauseButton").visible);
+            compare(find(r, "cancelButton").iconName, "x-white");
+
+            mouseClick(r, Theme.px(20), Theme.px(60));
+            compare(actions(), ["timer.dismiss"]);
+            tapOn(find(r, "cancelButton"));
+            compare(actions(), ["timer.dismiss", "timer.dismiss"]);
+            const pause = find(r, "pauseButton");                // the empty slot
+            mouseClick(r, pause.x + pause.width / 2, pause.y + pause.height / 2);
+            compare(actions(), ["timer.dismiss", "timer.dismiss", "timer.dismiss"]);
+            mouseClick(r, r.width / 2, -Theme.px(4));            // the black half-gap above
+            compare(actionSpy.count, 4);
+            compare(actions()[3], "timer.dismiss");
+        }
+
+        function test_finished_fill_without_neighbours() {
+            const r = timerRow({ status: "finished", minutes: 0 });
+            const fill = find(r, "finishedFill");
+            compare(fill.y, 0);
+            compare(fill.height, r.height);
+            r.extBottom = Theme.px(8);
+            compare(fill.y, 0);
+            compare(fill.height, r.height + Theme.px(8));
+        }
+
+        function test_removing_ignores_taps() {
+            for (const status of ["active", "paused", "finished"]) {
+                const r = timerRow({ status: status, removing: true }, { extTop: Theme.px(8) });
+                tapOn(find(r, "cancelButton"));
+                const pause = find(r, "pauseButton");
+                mouseClick(r, pause.x + pause.width / 2, pause.y + pause.height / 2);
+                mouseClick(r, Theme.px(20), Theme.px(60));
+                mouseClick(r, r.width / 2, -Theme.px(4));
+                compare(actionSpy.count, 0, status);
+            }
+        }
+
+        function test_player_row() {
+            const r = mediaRow();
+            compare(r.height, Theme.px(108));
+            compare(texts(r), ["Kitchen speaker", "Kind of Blue", "Miles Davis"]);
+            const title = find(r, "mediaTitle"), artist = find(r, "mediaArtist"), cover = find(r, "cover");
+            const prev = find(r, "previousButton"), play = find(r, "playPauseButton"), next = find(r, "nextButton");
+            compare(title.font.family, Theme.serif);
+            compare(title.font.weight, Font.Medium);
+            compare(artist.color, Theme.grey);
+            compare(play.iconName, "pause");
+            verify(prev.visible && play.visible && next.visible);
+            verify(!cover.visible);                          // no cover: nothing there
+
+            // three 54 x 44 areas on a 54 px step from 9 px left of the inset, 41.6 px under the title's line top
+            const titleTop = inset + Theme.label[1];
+            fuzzyCompare(baselineOf(r, title), titleTop + Theme.baselineIn(Theme.text[0], Theme.text[1]), 0.01);
+            fuzzyCompare(baselineOf(r, artist), titleTop + Theme.text[1] + Theme.baselineIn(Theme.text[0], Theme.text[1]), 0.01);
+            [prev, play, next].forEach((b, i) => {
+                compare(b.x, inset - Theme.px(9) + i * Theme.px(54));
+                compare(b.y, titleTop + Theme.px(41.6));
+                compare(b.width, Theme.px(54));
+                compare(b.height, Theme.px(44));
+                compare(find(b, "icon").width, Theme.px(24));
+            });
+            verify(play.y + play.height <= r.height);
+            compare(prev.iconName, "skip-back");
+            compare(next.iconName, "skip-forward");
+
+            // the cover's place: 67 px square at the right inset, its top at the title's capitals
+            compare(cover.width, Theme.px(67));
+            compare(cover.height, Theme.px(67));
+            compare(cover.x + cover.width, r.width - inset);
+            fuzzyCompare(cover.y, capTopOf(r, title, Theme.serifCap), 0.51);
+            verify(next.x + next.width < cover.x);
+
+            // without a cover the text runs to the right inset
+            compare(title.x, inset);
+            compare(title.width, r.width - 2 * inset);
+            compare(artist.width, title.width);
+            const px = play.x;
+
+            r.m = Object.assign({}, r.m, { canPrevious: false, playing: false });
+            verify(!prev.visible);
+            verify(next.visible);
+            compare(play.x, px);                             // the slot stays empty
+            compare(play.iconName, "play");
+            r.m = Object.assign({}, r.m, { canPrevious: true, canNext: false });
+            verify(prev.visible);
+            verify(!next.visible);
+            compare(play.x, px);
+        }
+
+        function test_player_text_elides_before_the_cover() {
+            ignoreWarning(/Invalid image provider/);         // the test binary has no art provider
+            const r = mediaRow({ player: "Living room Sonos Arc Ultra in the corner by the window",
+                                 title: "So What (Live at the Plugged Nickel, 1965)",
+                                 artist: "Miles Davis Quintet featuring John Coltrane",
+                                 cover: "http://stub/media/ka-row.png?v=3" });
+            const title = find(r, "mediaTitle"), artist = find(r, "mediaArtist"), cover = find(r, "cover"), name = find(r, "mediaPlayer");
+            compare(cover.source.toString(), Theme.artSource("http://stub/media/ka-row.png?v=3", "crop"));
+            compare(title.x + title.width, cover.x - Theme.px(8));
+            compare(artist.x + artist.width, cover.x - Theme.px(8));
+            verify(title.truncated);
+            verify(artist.truncated);
+            compare(title.lineCount, 1);
+            compare(artist.lineCount, 1);
+            compare(name.x + name.width, r.width - inset);   // the name is above the cover: the full width
+            verify(name.truncated);
+            compare(name.lineCount, 1);
+            compare(r.height, Theme.px(108));
+        }
+
+        function test_player_taps() {
+            const r = mediaRow();
+            tapOn(find(r, "previousButton"));
+            tapOn(find(r, "playPauseButton"));
+            tapOn(find(r, "nextButton"));
+            compare(actions(), ["media.previous", "media.play_pause", "media.next"]);
+            mouseClick(r, r.width - Theme.px(20), Theme.px(30));     // the text and cover do nothing
+            mouseClick(r, Theme.px(20), Theme.px(30));
+            compare(actionSpy.count, 3);
+
+            r.m = Object.assign({}, r.m, { canPrevious: false, canNext: false });
+            const prev = find(r, "previousButton"), next = find(r, "nextButton");
+            mouseClick(r, prev.x + prev.width / 2, prev.y + prev.height / 2);   // empty slots take no taps
+            mouseClick(r, next.x + next.width / 2, next.y + next.height / 2);
+            compare(actionSpy.count, 3);
+        }
+
+        function test_player_without_title_or_artist() {
+            const r = mediaRow({ title: "", artist: "" });
+            compare(r.height, Theme.px(108));
+            compare(texts(r), ["Kitchen speaker"]);
+            verify(find(r, "playPauseButton").visible);
+            const y = find(r, "playPauseButton").y;
+            r.m = Object.assign({}, r.m, { title: "Kind of Blue", artist: "Miles Davis" });
+            compare(find(r, "playPauseButton").y, y);        // nothing moves
+        }
+
+        function test_cover_load_error_hides_it() {
+            ignoreWarning(/Invalid image provider|Cannot open/);
+            const r = mediaRow({ cover: "file:///nonexistent.png" });
+            const cover = find(r, "cover");
+            tryCompare(cover, "status", Image.Error);
+            verify(!cover.visible);
+            compare(find(r, "mediaTitle").x + find(r, "mediaTitle").width, cover.x - Theme.px(8));   // nothing moves
         }
     }
 }

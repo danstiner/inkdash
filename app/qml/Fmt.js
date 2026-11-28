@@ -42,3 +42,16 @@ function weatherIcon(condition, hero) {
 // Whole minutes left, rounded up, so the last minute reads "1 min" until it ends.
 function minutesLeft(ms) { return Math.max(1, Math.ceil(ms / 60000)); }
 function doneAt(date) { return "done " + clock(hhmm(date)); }              // "done 6:42"
+// A timer's countdown from its whole minutes left: {big: "40"} (drawn with
+// "min") up to 90 minutes; past that {parts: ["1", "hr", "31", "min"]}, without
+// the minutes when they are 0, and from 10 hours whole hours rounded up
+// (["11", "hr"]). {} when the time isn't known.
+function countdown(minutes) {
+    if (!Number.isFinite(minutes)) return {};
+    if (minutes <= 90) return { big: String(minutes) };
+    if (minutes >= 600) return { parts: [String(Math.ceil(minutes / 60)), "hr"] };
+    const m = minutes % 60;
+    return { parts: [String(Math.floor(minutes / 60)), "hr"].concat(m ? [String(m), "min"] : []) };
+}
+// "Pasta timer" -> "PASTA": the row's title adds " TIMER" itself.
+function timerTitleBase(name) { return String(name || "").replace(/\s*timer\s*$/i, "").trim().toUpperCase(); }
