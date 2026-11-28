@@ -78,14 +78,14 @@ def _timers(timer_lists: Mapping[str, Mapping[str, dict]], now: datetime, tz: Zo
                 "remaining": None,
             }
             if status == "finished":
-                ended = _moment(timer.get("ended_at"))
+                ended = _moment(timer.get("ended_at")) or ends
                 when = ended or now
                 if ended is not None:
                     if now - ended >= FINISHED_FOR:
                         continue
                     drop = ended + FINISHED_FOR
                     next_change = drop if next_change is None else min(next_change, drop)
-                shown = ended or ends
+                shown = ended
                 item["finishesAt"] = shown.astimezone(tz).isoformat() if shown else None
                 finished.append((when, item))
                 continue

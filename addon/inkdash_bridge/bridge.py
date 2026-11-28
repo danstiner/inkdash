@@ -76,6 +76,7 @@ class Bridge:
         self._tasks: list[TodoTask] = []
         self._failing: set[str] = set()
         self._build_failing = False
+        self._covers_failing = False
         self._day = None
         self._day_pending: set[str] = set()
         self._calendar_dirty = asyncio.Event()
@@ -342,7 +343,14 @@ class Bridge:
         self._build_failing = False
         self._schedule_activity(self._memo.activity_next)
         self.contract = contract
-        self._feed_covers(contract)
+        try:
+            self._feed_covers(contract)
+        except Exception:
+            if not self._covers_failing:
+                self._covers_failing = True
+                log.exception("telling the cover store about the players failed")
+        else:
+            self._covers_failing = False
         self._maybe_write_summary(contract, inputs)
         if self._published is not None and visible(contract) == visible(self._published):
             return

@@ -4,6 +4,7 @@ import asyncio
 import io
 import logging
 
+import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from PIL import Image
@@ -225,7 +226,5 @@ async def test_corrupt_image_is_a_fetch_error(tmp_path):
     img = jpeg()
     s = store(tmp_path, Fetcher(data=img[: len(img) // 2]))
     s.set_current({"a": "/p"})
-    try:
+    with pytest.raises(FetchError):
         await s.get("a", "full")
-    except FetchError:
-        pass

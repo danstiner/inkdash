@@ -1,6 +1,7 @@
 """Assemble the dashboard contract (schema 1) from fetched inputs. Pure: no I/O except load_fixture."""
 
 import json
+import logging
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
@@ -17,6 +18,8 @@ from .sources.home import HomeMemo, home_card
 from .sources.lights import lights_card
 from .sources.weather import weather_piece
 from .todoist import TodoTask, _parse, order_today, tasks_piece
+
+log = logging.getLogger(__name__)
 
 FIXTURE_NOW = "2026-11-26T14:47:00"
 FIXTURE_TZ = "America/Los_Angeles"
@@ -42,6 +45,7 @@ class Memo:
     weather: dict[date, int] = field(default_factory=dict)
     home: HomeMemo = field(default_factory=HomeMemo)
     activity_next: datetime | None = None
+    activity_failing: bool = False
 
 
 def build_contract(inputs: Inputs, opts: Options, now: datetime, memo: Memo) -> dict:
@@ -58,8 +62,16 @@ def build_contract(inputs: Inputs, opts: Options, now: datetime, memo: Memo) -> 
         cards.append(car_card(states, opts.car, tz))
     cards.append(home_card(states, opts, now, tz, memo.home, inputs.notifications, inputs.device_names))
 
-    activity, memo.activity_next = activity_piece(
-        states, inputs.timer_lists, inputs.media_players, now, tz, inputs.device_names)
+    try:
+        activity, memo.activity_next = activity_piece(
+            states, inputs.timer_lists, inputs.media_players, now, tz, inputs.device_names)
+        memo.activity_failing = False
+    except Exception:
+        # Timers and players must never take the dashboard down.
+        if not memo.activity_failing:
+            log.exception("building the activity panel failed; showing the dashboard without it")
+        memo.activity_failing = True
+        activity, memo.activity_next = None, None
 
     contract = {
         "schema": 1,

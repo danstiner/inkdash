@@ -533,3 +533,50 @@ async def test_failed_resubscribe_clears_stale_timers(ha):
         await ha.drop()
         await _changes_until(h, lambda: h.client.timer_lists[KITCHEN] == {})
         assert h.changes[-1] == {TIMER_LISTS}
+
+
+def test_apply_timer_list_skips_bad_items_and_never_raises():
+    store: dict = {}
+    snapshot = {"type": "timers", "timers": [timer("a"), {"name": "no id"}, "junk", None, timer("b")]}
+    assert apply_timer_list(store, snapshot)
+    assert set(store) == {"a", "b"}
+    assert not apply_timer_list(store, {"type": "change", "event_type": "created"})
+    assert not apply_timer_list(store, {"type": "change", "event_type": "created", "timer": None})
+    assert not apply_timer_list(store, {"type": "change", "event_type": "created", "timer": {"name": "x"}})
+    assert not apply_timer_list(store, {"type": "change", "event_type": "removed", "timer": "junk"})
+    assert not apply_timer_list(store, {"type": "timers", "timers": "junk"})
+    assert set(store) == {"a", "b"}
+
+
+async def test_malformed_timer_messages_keep_the_connection(ha, caplog):
+    ha.timer_lists[KITCHEN] = [timer("a"), {"name": "no id"}]
+    ha.states["light.porch"] = dict(PORCH)
+    with caplog.at_level(logging.WARNING):
+        async with Harness(ha, ["light.porch"], [KITCHEN]) as h:
+            await _changes_until(h, lambda: "a" in h.client.timer_lists[KITCHEN])
+            assert set(h.client.timer_lists[KITCHEN]) == {"a"}
+            await ha.timer_push(KITCHEN, {"type": "change", "event_type": "created"})
+            await ha.timer_change(KITCHEN, "created", timer("b"))
+            await _changes_until(h, lambda: set(h.client.timer_lists[KITCHEN]) == {"a", "b"})
+            await ha.set_state("light.porch", "on")
+            await _changes_until(h, lambda: h.client.states["light.porch"].state == "on")
+            assert h.client.connected.is_set()
+    assert TOKEN not in caplog.text
+
+
+async def test_timer_changes_after_a_reconnect_reach_the_right_list(ha):
+    other = "timer_list.office"
+    ha.timer_lists[KITCHEN] = [timer("a")]
+    ha.timer_lists[other] = [timer("x")]
+    async with Harness(ha, [], [KITCHEN, other]) as h:
+        await _changes_until(h, lambda: set(h.client.timer_lists[KITCHEN]) == {"a"}
+                             and set(h.client.timer_lists[other]) == {"x"})
+        await ha.drop()
+        ha.timer_lists[KITCHEN] = [timer("a")]
+        ha.timer_lists[other] = [timer("x"), timer("z")]
+        await _changes_until(h, lambda: set(h.client.timer_lists[other]) == {"x", "z"})
+        await ha.timer_change(other, "created", timer("y"))
+        await _changes_until(h, lambda: set(h.client.timer_lists[other]) == {"x", "y", "z"})
+        await ha.timer_change(KITCHEN, "created", timer("b"))
+        await _changes_until(h, lambda: set(h.client.timer_lists[KITCHEN]) == {"a", "b"})
+        assert set(h.client.timer_lists[other]) == {"x", "y", "z"}

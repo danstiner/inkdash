@@ -121,7 +121,10 @@ class FakeHA:
 
     async def timer_change(self, entity_id: str, event_type: str, timer: dict[str, Any]) -> None:
         """Push a timer change to every socket subscribed to that list."""
-        event = {"type": "change", "event_type": event_type, "timer": timer}
+        await self.timer_push(entity_id, {"type": "change", "event_type": event_type, "timer": timer})
+
+    async def timer_push(self, entity_id: str, event: dict[str, Any]) -> None:
+        """Push a raw timer_list event (possibly malformed) to every socket subscribed to that list."""
         for ws, subs in list(self._timer_subs.items()):
             for sub_id, eid in list(subs.items()):
                 if eid == entity_id:

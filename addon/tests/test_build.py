@@ -72,3 +72,21 @@ def test_memo_keeps_the_next_activity_change():
     inputs.timer_lists = lists
     build_contract(inputs, opts, now, memo)
     assert memo.activity_next == now + timedelta(hours=24)
+
+
+def test_a_failing_activity_piece_leaves_the_dashboard_alone(monkeypatch, caplog):
+    from inkdash_bridge import build
+
+    def boom(*a, **k):
+        raise RuntimeError("bad timer")
+
+    monkeypatch.setattr(build, "activity_piece", boom)
+    inputs, opts, now = load_fixture(FIXTURE)
+    inputs.timer_lists = _timer_lists(now)
+    memo = Memo()
+    with caplog.at_level("ERROR"):
+        contract = build_contract(inputs, opts, now, memo)
+        build_contract(inputs, opts, now, memo)
+    assert "activity" not in contract and "cards" in contract
+    assert memo.activity_next is None
+    assert len([r for r in caplog.records if r.levelno >= 40]) == 1

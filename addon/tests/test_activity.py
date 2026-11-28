@@ -63,11 +63,22 @@ def test_finished_exactly_24_hours_ago_is_dropped():
     assert activity_piece({}, lists, [], NOW, TZ, {}) == (None, None)
 
 
-def test_finished_without_ended_at_is_kept_with_no_change_due():
+def test_finished_without_ended_at_uses_its_finish_time():
     lists = {"timer_list.k": {"x": timer("x", "finished", finishes=at(-3))}}
     piece, nxt = activity_piece({}, lists, [], NOW, TZ, {})
     assert piece["timers"][0]["finishesAt"] == "2026-11-27T18:27:00-08:00"
-    assert nxt is None
+    assert nxt == NOW + timedelta(minutes=-3, hours=24)
+
+
+def test_finished_without_ended_at_drops_after_a_day_from_its_finish_time():
+    lists = {"timer_list.k": {"x": timer("x", "finished", finishes=at(-24 * 60 - 1))}}
+    assert activity_piece({}, lists, [], NOW, TZ, {}) == (None, None)
+
+
+def test_finished_with_neither_time_is_kept():
+    lists = {"timer_list.k": {"x": timer("x", "finished")}}
+    piece, nxt = activity_piece({}, lists, [], NOW, TZ, {})
+    assert piece["timers"][0]["finishesAt"] is None and nxt is None
 
 
 def test_unnamed_short_timer_is_named_in_seconds():

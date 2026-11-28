@@ -362,3 +362,18 @@ async def test_bridge_hands_the_cover_store_the_pictures_of_the_players(ha, todo
                        covers=spy) as h:
         await h.wait(lambda: "activity" in h.bridge.contract)
         assert spy.calls[-1] == {"living_room": "/api/x?token=t"}
+
+
+async def test_a_failing_cover_store_does_not_stop_publishing(ha, todo, caplog):
+    class Broken:
+        def set_current(self, pictures):
+            raise OSError("disk gone")
+
+    await ha.set_state("media_player.living_room", "playing",
+                       {"media_title": "Song", "entity_picture": "/api/x?token=t"})
+    with caplog.at_level(logging.ERROR):
+        async with Harness(ha, todo, media_players=["media_player.living_room"], covers=Broken()) as h:
+            await h.wait(lambda: "activity" in h.bridge.contract)
+            await h.wait(lambda: any("activity" in c for c in h.published))
+    assert len([r for r in caplog.records if r.levelno >= 40]) == 1
+    assert "token=t" not in caplog.text

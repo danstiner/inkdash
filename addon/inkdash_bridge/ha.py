@@ -128,14 +128,19 @@ def apply_timer_list(store: dict[str, dict], event: dict) -> bool:
     """Apply a timer_list/item/subscribe event to `store` (timer id -> timer); return whether it changed."""
     kind = event.get("type")
     if kind == "timers":
-        incoming = {t["timer_id"]: t for t in event.get("timers") or []}
+        timers = event.get("timers")
+        if not isinstance(timers, list):
+            return False
+        incoming = {t["timer_id"]: t for t in timers if isinstance(t, dict) and t.get("timer_id") is not None}
         if store == incoming:
             return False
         store.clear()
         store.update(incoming)
         return True
     if kind == "change":
-        t = event["timer"]
+        t = event.get("timer")
+        if not isinstance(t, dict) or t.get("timer_id") is None:
+            return False
         tid = t["timer_id"]
         if event.get("event_type") == "removed":
             return store.pop(tid, None) is not None
@@ -312,7 +317,13 @@ class HAClient:
                         self._on_change({NOTIFICATIONS})
                 elif kind == "event" and data.get("id") in self._timer_subs:
                     store = self.timer_lists.setdefault(self._timer_subs[data["id"]], {})
-                    if apply_timer_list(store, data["event"]):
+                    try:
+                        changed = apply_timer_list(store, data["event"])
+                    except Exception:
+                        log.warning("ignoring a malformed timer_list message (%s)",
+                                    (data.get("event") or {}).get("type") if isinstance(data.get("event"), dict) else None)
+                        changed = False
+                    if changed:
                         self._on_change({TIMER_LISTS})
         finally:
             # Whatever ended the reader, nobody is left to answer these.
