@@ -30,6 +30,7 @@ set(QML_FILES
     qml/ActivityPanel.qml
     qml/TimerView.qml
     qml/MediaView.qml
+    qml/IconButton.qml
     qml/TimerRow.qml
     qml/MediaRow.qml
     qml/CardSlot.qml

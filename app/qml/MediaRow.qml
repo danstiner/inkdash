@@ -20,25 +20,6 @@ Item {
     readonly property real iconsTop: titleTop + Theme.px(41.6)
     function iconLeft(slot) { return inset - Theme.px(9) + slot * Theme.px(54); }
 
-    // A bare 24 px icon centred in its 54 x 44 tap area.
-    component IconButton: Item {
-        id: btn
-        property string iconName
-        signal clicked()
-        width: Theme.px(54)
-        height: Theme.px(44)
-        Icon {
-            objectName: "icon"
-            anchors.centerIn: parent
-            size: Theme.px(24)
-            name: btn.iconName
-        }
-        MouseArea {
-            anchors.fill: parent
-            onClicked: btn.clicked()
-        }
-    }
-
     SectionLabel {
         objectName: "mediaPlayer"
         x: row.inset
