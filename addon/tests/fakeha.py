@@ -44,6 +44,9 @@ class FakeHA:
         self.notifications_supported = True  # False: answer persistent_notification/subscribe with unknown_command
         self.notifications: dict[str, dict[str, Any]] = {}
         self.silent_notification_subscribes = 0  # ignore the next N persistent_notification/subscribes
+        self.timer_lists: dict[str, list[dict[str, Any]]] = {}  # entity id -> snapshot served on subscribe
+        self.timer_lists_supported = True  # False: answer timer_list/item/subscribe with unknown_command
+        self.silent_timer_subscribes = 0  # ignore the next N timer_list/item/subscribes
         self.entity_registry: list[dict[str, Any]] = []  # config/entity_registry/list
         self.device_registry: list[dict[str, Any]] = []  # config/device_registry/list
         self.registries_supported = True  # False: answer the registry lists with unknown_command
@@ -51,6 +54,7 @@ class FakeHA:
         self._sockets: list[web.WebSocketResponse] = []
         self._subs: dict[web.WebSocketResponse, int] = {}
         self._notif_subs: dict[web.WebSocketResponse, int] = {}
+        self._timer_subs: dict[web.WebSocketResponse, dict[int, str]] = {}  # socket -> sub id -> entity id
         self._server: TestServer | None = None
 
     async def __aenter__(self) -> "FakeHA":
@@ -115,6 +119,14 @@ class FakeHA:
         if n is not None:
             await self._broadcast_notifications({"type": "removed", "notifications": {notification_id: n}})
 
+    async def timer_change(self, entity_id: str, event_type: str, timer: dict[str, Any]) -> None:
+        """Push a timer change to every socket subscribed to that list."""
+        event = {"type": "change", "event_type": event_type, "timer": timer}
+        for ws, subs in list(self._timer_subs.items()):
+            for sub_id, eid in list(subs.items()):
+                if eid == entity_id:
+                    await ws.send_json({"id": sub_id, "type": "event", "event": event})
+
     async def drop(self) -> None:
         """Close every open socket (simulates HA restarting)."""
         for ws in list(self._sockets):
@@ -172,6 +184,7 @@ class FakeHA:
         finally:
             self._subs.pop(ws, None)
             self._notif_subs.pop(ws, None)
+            self._timer_subs.pop(ws, None)
             if ws in self._sockets:
                 self._sockets.remove(ws)
         return ws
@@ -214,6 +227,29 @@ class FakeHA:
                     "id": mid,
                     "type": "event",
                     "event": {"type": "current", "notifications": dict(self.notifications)},
+                }
+            )
+        elif kind == "timer_list/item/subscribe" and self.silent_timer_subscribes > 0:
+            self.silent_timer_subscribes -= 1
+        elif kind == "timer_list/item/subscribe" and self.timer_lists_supported:
+            eid = msg.get("entity_id")
+            if eid not in self.timer_lists:
+                await ws.send_json(
+                    {
+                        "id": mid,
+                        "type": "result",
+                        "success": False,
+                        "error": {"code": "not_found", "message": f"Entity {eid} not found"},
+                    }
+                )
+                return
+            self._timer_subs.setdefault(ws, {})[mid] = eid
+            await ok()
+            await ws.send_json(
+                {
+                    "id": mid,
+                    "type": "event",
+                    "event": {"type": "timers", "timers": list(self.timer_lists[eid])},
                 }
             )
         elif kind == "call_service":

@@ -8,7 +8,16 @@ from pathlib import Path
 import pytest
 from fakeha import TOKEN, FakeHA
 
-from inkdash_bridge.ha import NOTIFICATIONS, HAClient, HAError, apply_compressed, apply_notifications, ws_url
+from inkdash_bridge.ha import (
+    NOTIFICATIONS,
+    TIMER_LISTS,
+    HAClient,
+    HAError,
+    apply_compressed,
+    apply_notifications,
+    apply_timer_list,
+    ws_url,
+)
 from inkdash_bridge.model import EntityState
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -29,7 +38,8 @@ async def ha():
 class Harness:
     """Runs HAClient.run() in a task and records on_change calls."""
 
-    def __init__(self, fake: FakeHA, entity_ids: list[str], **kwargs) -> None:
+    def __init__(self, fake: FakeHA, entity_ids: list[str], timer_lists: list[str] = (), **kwargs) -> None:
+        self.timer_lists = list(timer_lists)
         kwargs.setdefault("backoff", (0.05, 0.2))
         self.client = HAClient(fake.url, TOKEN, **kwargs)
         self.entity_ids = entity_ids
@@ -48,7 +58,7 @@ class Harness:
         return self.changes[-1]
 
     async def __aenter__(self) -> "Harness":
-        self.task = asyncio.create_task(self.client.run(self.entity_ids, self.on_change))
+        self.task = asyncio.create_task(self.client.run(self.entity_ids, self.on_change, self.timer_lists))
         async with asyncio.timeout(5):
             await self.client.connected.wait()
         return self
@@ -422,3 +432,104 @@ async def test_failed_resubscribe_clears_stale_notifications(ha):
         ha.notifications.pop("a")  # dismissed while the client is away: no event reaches it
         await _changes_until(h, lambda: h.client.notifications == {})
         assert h.changes[-1] == {NOTIFICATIONS}
+
+
+KITCHEN = "timer_list.kitchen"
+
+
+def timer(tid: str, status: str = "active", name: str | None = "Pasta") -> dict:
+    return {
+        "timer_id": tid,
+        "name": name,
+        "status": status,
+        "created_duration": 600,
+        "total_duration": 600,
+        "created_at": "2026-11-27T10:00:00+00:00",
+        "finishes_at": "2026-11-27T10:10:00+00:00",
+        "paused_remaining": None,
+        "ended_at": None,
+        "remaining": 600,
+    }
+
+
+def test_apply_timer_list():
+    store: dict[str, dict] = {}
+    assert apply_timer_list(store, {"type": "timers", "timers": [timer("a"), timer("b")]})
+    assert set(store) == {"a", "b"}
+    assert not apply_timer_list(store, {"type": "timers", "timers": [timer("a"), timer("b")]})
+    assert apply_timer_list(store, {"type": "timers", "timers": [timer("a")]})
+    assert set(store) == {"a"}
+    assert apply_timer_list(store, {"type": "change", "event_type": "created", "timer": timer("c")})
+    assert not apply_timer_list(store, {"type": "change", "event_type": "created", "timer": timer("c")})
+    assert apply_timer_list(store, {"type": "change", "event_type": "finished", "timer": timer("c", "finished")})
+    assert store["c"]["status"] == "finished"
+    assert apply_timer_list(store, {"type": "change", "event_type": "removed", "timer": timer("c")})
+    assert set(store) == {"a"}
+    assert not apply_timer_list(store, {"type": "change", "event_type": "removed", "timer": timer("zz")})
+    assert not apply_timer_list(store, {"type": "other"})
+
+
+async def test_timer_list_snapshot_and_changes(ha):
+    ha.timer_lists[KITCHEN] = [timer("a")]
+    async with Harness(ha, [], [KITCHEN]) as h:
+        await _changes_until(h, lambda: "a" in h.client.timer_lists[KITCHEN])
+        assert h.changes[-1] == {TIMER_LISTS}
+        assert h.client.timer_lists[KITCHEN]["a"] == timer("a")
+        await ha.timer_change(KITCHEN, "created", timer("b"))
+        await _changes_until(h, lambda: set(h.client.timer_lists[KITCHEN]) == {"a", "b"})
+        assert h.changes[-1] == {TIMER_LISTS}
+        await ha.timer_change(KITCHEN, "finished", timer("a", "finished"))
+        await _changes_until(h, lambda: h.client.timer_lists[KITCHEN]["a"]["status"] == "finished")
+        assert h.changes[-1] == {TIMER_LISTS}
+        await ha.timer_change(KITCHEN, "removed", timer("a", "finished"))
+        await _changes_until(h, lambda: set(h.client.timer_lists[KITCHEN]) == {"b"})
+        assert h.changes[-1] == {TIMER_LISTS}
+
+
+async def test_timer_list_unavailable_is_empty_and_harmless(ha, caplog):
+    ha.states["light.porch"] = dict(PORCH)
+    with caplog.at_level(logging.WARNING):
+        async with Harness(ha, ["light.porch"], ["timer_list.missing"]) as h:
+            await _changes_until(h, lambda: "light.porch" in h.client.states)
+            assert h.client.timer_lists["timer_list.missing"] == {}
+            await ha.set_state("light.porch", "on")
+            await _changes_until(h, lambda: h.client.states["light.porch"].state == "on")
+            assert h.client.connected.is_set()
+            async with asyncio.timeout(5):
+                while not any(r.levelno == logging.WARNING for r in caplog.records):
+                    await asyncio.sleep(0.01)
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert TOKEN not in warnings[0].getMessage()
+
+
+async def test_timer_list_silent_subscribe_keeps_connection(ha, caplog):
+    ha.timer_lists[KITCHEN] = [timer("a")]
+    ha.silent_timer_subscribes = 1
+    with caplog.at_level(logging.WARNING):
+        async with Harness(ha, [], [KITCHEN], handshake_timeout=0.2) as h:
+            async with asyncio.timeout(5):
+                while not any(r.levelno == logging.WARNING for r in caplog.records):
+                    await asyncio.sleep(0.01)
+            assert h.client.timer_lists[KITCHEN] == {}
+            assert h.client.connected.is_set()
+    assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
+
+
+async def test_timer_lists_resubscribe_on_reconnect(ha):
+    ha.timer_lists[KITCHEN] = [timer("a")]
+    async with Harness(ha, [], [KITCHEN]) as h:
+        await _changes_until(h, lambda: set(h.client.timer_lists[KITCHEN]) == {"a"})
+        await ha.drop()
+        ha.timer_lists[KITCHEN] = [timer("b")]
+        await _changes_until(h, lambda: set(h.client.timer_lists[KITCHEN]) == {"b"})
+
+
+async def test_failed_resubscribe_clears_stale_timers(ha):
+    ha.timer_lists[KITCHEN] = [timer("a")]
+    async with Harness(ha, [], [KITCHEN]) as h:
+        await _changes_until(h, lambda: set(h.client.timer_lists[KITCHEN]) == {"a"})
+        ha.timer_lists_supported = False
+        await ha.drop()
+        await _changes_until(h, lambda: h.client.timer_lists[KITCHEN] == {})
+        assert h.changes[-1] == {TIMER_LISTS}

@@ -13,6 +13,7 @@ from .model import EntityState
 log = logging.getLogger(__name__)
 
 NOTIFICATIONS = "persistent_notification"  # change-callback key for notification changes
+TIMER_LISTS = "timer_list"  # change-callback key for timer list changes
 
 MAX_MSG_SIZE = 16 * 1024 * 1024  # get_states on a big install exceeds aiohttp's 4 MB default
 
@@ -123,6 +124,27 @@ async def fetch_states(url: str, token: str, *, timeout: float = 30) -> list[dic
                 return reply["result"]
 
 
+def apply_timer_list(store: dict[str, dict], event: dict) -> bool:
+    """Apply a timer_list/item/subscribe event to `store` (timer id -> timer); return whether it changed."""
+    kind = event.get("type")
+    if kind == "timers":
+        incoming = {t["timer_id"]: t for t in event.get("timers") or []}
+        if store == incoming:
+            return False
+        store.clear()
+        store.update(incoming)
+        return True
+    if kind == "change":
+        t = event["timer"]
+        tid = t["timer_id"]
+        if event.get("event_type") == "removed":
+            return store.pop(tid, None) is not None
+        if store.get(tid) != t:
+            store[tid] = t
+            return True
+    return False
+
+
 class HAClient:
     def __init__(
         self,
@@ -146,11 +168,19 @@ class HAClient:
         self.notifications: dict[str, dict] = {}
         self._sub_id: int | None = None
         self._notif_sub_id: int | None = None
+        self.timer_lists: dict[str, dict[str, dict]] = {}
+        self._timer_subs: dict[int, str] = {}
         self._on_change: Callable[[set[str]], None] = lambda ids: None
 
-    async def run(self, entity_ids: Iterable[str], on_change: Callable[[set[str]], None]) -> None:
+    async def run(
+        self,
+        entity_ids: Iterable[str],
+        on_change: Callable[[set[str]], None],
+        timer_lists: Iterable[str] = (),
+    ) -> None:
         """Connect and stay connected until cancelled. Raises HAError on a bad token."""
         ids = list(entity_ids)
+        self.timer_lists = {eid: {} for eid in timer_lists}
         self._on_change = on_change
         delay = self._backoff[0]
 
@@ -214,12 +244,15 @@ class HAClient:
                             "Home Assistant notifications unavailable: %s",
                             (reply.get("error") or {}).get("message", "subscribe failed"),
                         )
+                for eid in list(self.timer_lists):
+                    await self._subscribe_timer_list(eid)
                 await reader
         finally:
             self.connected.clear()
             self._ws = None
             self._sub_id = None
             self._notif_sub_id = None
+            self._timer_subs.clear()
             for task in (ping_task, reader):
                 if task is not None:
                     task.cancel()
@@ -230,6 +263,28 @@ class HAClient:
                 if not fut.done():
                     fut.set_exception(HAError("connection lost"))
             self._pending.clear()
+
+    async def _subscribe_timer_list(self, eid: str) -> None:
+        sub_id = self._next_id + 1
+        self._timer_subs[sub_id] = eid
+        try:
+            async with asyncio.timeout(self._handshake_timeout):
+                reply = await self._request({"type": "timer_list/item/subscribe", "entity_id": eid})
+        except TimeoutError:
+            problem = "no answer"
+        else:
+            if reply.get("success"):
+                return
+            problem = (reply.get("error") or {}).get("message", "subscribe failed")
+        self._timer_subs.pop(sub_id, None)
+        self._forget_timer_list(eid)
+        log.warning("Home Assistant timer list %s unavailable: %s", eid, problem)
+
+    def _forget_timer_list(self, eid: str) -> None:
+        """No feed for this list on this connection: drop what an earlier one left."""
+        if self.timer_lists.get(eid):
+            self.timer_lists[eid].clear()
+            self._on_change({TIMER_LISTS})
 
     def _forget_notifications(self) -> None:
         """No notification feed on this connection: drop what an earlier one left."""
@@ -255,6 +310,10 @@ class HAClient:
                 elif kind == "event" and data.get("id") == self._notif_sub_id:
                     if apply_notifications(self.notifications, data["event"]):
                         self._on_change({NOTIFICATIONS})
+                elif kind == "event" and data.get("id") in self._timer_subs:
+                    store = self.timer_lists.setdefault(self._timer_subs[data["id"]], {})
+                    if apply_timer_list(store, data["event"]):
+                        self._on_change({TIMER_LISTS})
         finally:
             # Whatever ended the reader, nobody is left to answer these.
             for fut in self._pending.values():
