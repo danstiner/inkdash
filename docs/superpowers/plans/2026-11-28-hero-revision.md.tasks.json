@@ -4,21 +4,21 @@
     {
       "id": 1,
       "subject": "Task 1: Add-on \u2014 hero cover 543, art at 0.80, Spotify device",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [],
       "description": "**Goal:** The add-on renders hero covers at 543 px and art panels at 0.80 (render version bumped), and names Spotify players by the device they play on.\n\n**Files:**\n- Modify: `addon/inkdash_bridge/covers.py`, `addon/inkdash_bridge/artrender.py`, `addon/inkdash_bridge/sources/activity.py`, `addon/inkdash_bridge/ha.py` (entity platforms from the entity registry, alongside `device_names`), `addon/inkdash_bridge/build.py` / `bridge.py` / `__main__.py` only as needed to pass the platforms in\n- Test: `addon/tests/test_covers.py`, `addon/tests/test_artrender.py` (or wherever PANEL_ASPECT is tested), `addon/tests/test_activity.py`, `addon/tests/test_ha.py`\n- Docs: `addon/DOCS.md`, `DATA-PLAN.md`, `README.md` where they state 489, 0.88 or the player name rule\n\n**Acceptance Criteria:**\n- [ ] `SIZES == {\"row\": 157, \"hero\": 543}`; a hero file is 543 \u00d7 543.\n- [ ] `PANEL_ASPECT == 0.80`; `RENDER_VERSION` one higher; a rendered panel is `PANEL_WIDTH` \u00d7 `round(PANEL_WIDTH / 0.80)`.\n- [ ] Spotify entity with `source: \"Kitchen speaker\"` \u2192 `player == \"Spotify \u00b7 Kitchen speaker\"`; Spotify without `source` \u2192 device name; non-Spotify with `source: \"HDMI 1\"` \u2192 device name.\n- [ ] The platforms are read once with the device names (same registry call), and a failed read leaves the old naming.\n\n**Verify:** `addon/.venv/bin/pytest -q addon/tests -W error` \u2192 all pass\n\n```json:metadata\n{\"files\": [\"addon/inkdash_bridge/covers.py\", \"addon/inkdash_bridge/artrender.py\", \"addon/inkdash_bridge/sources/activity.py\", \"addon/inkdash_bridge/ha.py\", \"addon/tests/\", \"addon/DOCS.md\", \"DATA-PLAN.md\", \"README.md\"], \"verifyCommand\": \"addon/.venv/bin/pytest -q addon/tests -W error\", \"acceptanceCriteria\": [\"hero cover 543\", \"PANEL_ASPECT 0.80 and RENDER_VERSION bumped\", \"Spotify player named by source, fallbacks\", \"platforms read with device names\"], \"modelTier\": \"standard\"}\n```"
     },
     {
       "id": 2,
       "subject": "Task 2: App \u2014 32 px gutters and the artwork's 12 px caption ",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [],
       "description": "**Goal:** `Theme.headerGap` and `Theme.cardsGap` are 32, the artwork's caption capitals sit 12 px below the image, docs and the reference screenshot match.\n\n**Files:**\n- Modify: `app/qml/Theme.qml`, `app/qml/Artwork.qml`, `app/qml/Dashboard.qml` (comments), `DESIGN.md` (spacing table, art box size, artwork line, activity panel size)\n- Regenerate: `app/tests/baseline/dashboard.png`\n- Test: the test files that pin the old gaps or the artwork gap (`app/tests/tst_activity.qml` has `test_artwork_caption_gap`; search the tests for 34, 48, 116.4, 441)\n\n**Acceptance Criteria:**\n- [ ] `headerGap` and `cardsGap` are `px(32)`; `summaryTop` \u2248 115 and `topBottom` \u2248 457 design px.\n- [ ] Artwork title capitals 12 px below the image with one- and two-line captions; nothing overlaps.\n- [ ] DESIGN.md states the new numbers (32/32, art box \u2248 234.6 \u00d7 292 (0.80), panels rendered at 0.80); comments updated.\n- [ ] The baseline is regenerated after checking the diff by eye (changes: everything between the header and the cards shifts; the cards themselves don't move).\n\n**Verify:** `cmake --build build-desktop && ctest --test-dir build-desktop` \u2192 all pass; baseline check \u2192 `identical` after regenerating\n\n```json:metadata\n{\"files\": [\"app/qml/Theme.qml\", \"app/qml/Artwork.qml\", \"app/qml/Dashboard.qml\", \"DESIGN.md\", \"app/tests/baseline/dashboard.png\", \"app/tests/\"], \"verifyCommand\": \"cmake --build build-desktop && ctest --test-dir build-desktop\", \"acceptanceCriteria\": [\"gaps 32/32\", \"artwork caption gap 12, one and two lines\", \"DESIGN.md and comments updated\", \"baseline regenerated\"], \"modelTier\": \"standard\"}\n```"
     },
     {
       "id": 3,
       "subject": "Task 3: App \u2014 the hero edge to edge, label level with the su",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         2
       ],
@@ -27,7 +27,7 @@
     {
       "id": 4,
       "subject": "Task 4: Deploy (controller)",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         1,
         2,
@@ -36,5 +36,5 @@
       "description": "**Goal:** The add-on (re-rendering the art at 0.85) and the tablet run this build; the user checks it on the reMarkable.\n\n**Files:** none.\n\n**Acceptance Criteria:**\n- [ ] Add-on rebuilt and serving; the first art request re-renders at 0.80 (log shows no errors).\n- [ ] Tablet runs the new build; a screen capture from the device shows the new layout.\n\n**Verify:** add-on logs clean; device screen capture.\n\n```json:metadata\n{\"files\": [], \"verifyCommand\": \"ssh root@192.168.86.31 'ha apps logs local_inkdash' | tail -20\", \"acceptanceCriteria\": [\"add-on rebuilt, art re-rendered\", \"tablet runs the new build; screen capture shows it\"], \"modelTier\": \"standard\", \"controllerOnly\": true}\n```"
     }
   ],
-  "lastUpdated": "2026-11-28T10:45:04"
+  "lastUpdated": "2026-11-28T11:13:48"
 }
