@@ -678,14 +678,24 @@ Item {
             compare(fake.sent[1].a.action, "media.next")
         }
 
-        // The artwork's caption: the title's capitals start 10 px under the image.
-        function test_artwork_caption_gap() {
-            const a = createTemporaryObject(artC, root)
-            const box = find(a, "artBox"), title = find(a, "artTitle")
+        // The artwork's caption: the title's capitals start 12 px under the image.
+        function checkCaptionGap(title, lines) {
+            const a = createTemporaryObject(artC, root, { art: { id: "a", title: title, artist: "Vincent van Gogh", date: "1889" } })
+            const box = find(a, "artBox"), t = find(a, "artTitle")
+            compare(t.lineCount, lines)
             const cap = Theme.capTop(Theme.text[0], Theme.text[1], Theme.serifCap)
-            compare(box.height, a.titleTop + cap - Theme.px(10))
-            const capY = title.mapToItem(a, 0, title.baselineOffset).y - Theme.serifCap * title.font.pixelSize
-            verify(Math.abs(capY - (box.y + box.height + Theme.px(10))) < 1.5)
+            compare(box.height, a.titleTop + cap - Theme.px(12))
+            const capY = t.mapToItem(a, 0, t.baselineOffset).y - Theme.serifCap * t.font.pixelSize
+            verify(Math.abs(capY - (box.y + box.height + Theme.px(12))) < 1.5)
+            verify(t.y >= box.y + box.height - 0.5)
+        }
+
+        function test_artwork_caption_gap() {
+            checkCaptionGap("Wheat Field", 1)
+        }
+
+        function test_artwork_caption_gap_two_lines() {
+            checkCaptionGap("Wheat Field with Cypresses and a Very Long Subtitle Here", 2)
         }
 
         function test_refresh_soon_after_the_inverted_block_clears() {

@@ -30,7 +30,7 @@ Item {
 
     readonly property real col3: Math.floor((width - 2 * Theme.pad - 2 * Theme.columnGutter) / 3)       // 234.7
     readonly property real cardsTop: height - Theme.pad - Theme.px(95)                                // 489
-    readonly property real topBottom: cardsTop - Theme.cardsGap                             // 441: the lists and the caption end here
+    readonly property real topBottom: cardsTop - Theme.cardsGap                             // 457: the lists and the caption end here
 
     Masthead {
         id: head
@@ -41,10 +41,10 @@ Item {
         onMenuRequested: dash.menuRequested()
     }
 
-    // The summary and the art start 34 px under the weather. The lists start
+    // The summary and the art start 32 px under the weather. The lists start
     // below room for two summary lines, so they stay put however long it is.
-    readonly property real summaryTop: wx.y + wx.height + Theme.headerGap          // 116.4
-    readonly property real listTop: summaryTop + 3 * Theme.para[1] + Theme.px(24)           // 216
+    readonly property real summaryTop: wx.y + wx.height + Theme.headerGap          // 114.4
+    readonly property real listTop: summaryTop + 3 * Theme.para[1] + Theme.px(24)           // 214
 
     EventList {
         objectName: "events"

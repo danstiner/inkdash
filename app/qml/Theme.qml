@@ -26,8 +26,8 @@ QtObject {
     readonly property int pad: px(16)      // all round
     readonly property int columnGutter: px(32)   // between the top row's three columns
     readonly property int cardGutter: px(64)     // between the cards
-    readonly property int cardsGap: px(48)       // between the top block and the cards
-    readonly property int headerGap: px(34)      // below the weather (82.4 + 34 = 116.4)
+    readonly property int cardsGap: px(32)       // between the top block and the cards
+    readonly property int headerGap: px(32)      // below the weather (82.4 + 32 = 114.4)
     readonly property real cardWidth: Math.floor((canvasWidth - 2 * pad - 3 * cardGutter) / 4)   // 337
 
     // The only values on screen (artwork aside).

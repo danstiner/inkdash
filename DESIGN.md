@@ -33,10 +33,10 @@ Spacing:
 | Padding, all round | 16 |
 | Between the three top columns (each 234.7 wide) | 32 |
 | Between the four cards (each 144 wide, the column width) | 64 |
-| Top block to cards (top block bottom 441, cards top 489) | 48 |
-| Under the header (summary and art start at y 116.4) | 34 |
+| Top block to cards (top block bottom 457, cards top 489) | 32 |
+| Under the header (summary and art start at y 114.4) | 32 |
 
-- Top block: 3 equal columns, from y 16 to 441.
+- Top block: 3 equal columns, from y 16 to 457.
   - Columns 1–2: header, summary, then the TODAY and TODO lists.
   - Column 3: weather, then artwork and caption.
 - Column 3 swaps its artwork box for the activity panel while a timer or media is active (below).
@@ -45,11 +45,11 @@ Spacing:
 ## Components
 - **Header** (columns 1–2, 501.3 wide, from y 16): the time (H1) at the left. The day name (H2) sits 16 px after the widest time with as many digits, so the day and date don't move as the minutes change; its capitals level with the top of the digits; the date ("26 November", sans 16, grey) is on a second line under it. Long-press on the header opens the system menu.
 - **Weather** (column 3, 234.7 × 66.4): today's icon and temperature (H2) on the first row: the digits' tops level with the first forecast row's capitals, the icon a little over the digits' em (30:28, ~39 px) and centred on them. On a day whose reading wouldn't fit ("100°" or "-10°" with wide forecast temperatures), the temperature and icon shrink just enough (to about 30 px). Today's `H°/ L°` (grey) sits under it, its capitals 8 px below the digits, right-aligned to the temperature. To the right, the next three days: day name (grey), icon (18 px), `H°/ L°`. The spare width is shared equally between three gaps: after today, after the day names, after the icons.
-- **Summary** (columns 1–2): top-anchored at y 116.4, at most three lines (serif 18 / 25.2), 501 px wide.
-- **Lists** (columns 1–2): the labels sit at y 216 (summary top + three summary lines + 24) whether the summary takes one line, three or none. The lists run down to y 441. TODAY (events) is at the left, TODO (tasks) beside it; the two lists' labels and rows share their y.
+- **Summary** (columns 1–2): top-anchored at y 114.4, at most three lines (serif 18 / 25.2), 501 px wide.
+- **Lists** (columns 1–2): the labels sit at y 214 (summary top + three summary lines + 24) whether the summary takes one line, three or none. The lists run down to y 457. TODAY (events) is at the left, TODO (tasks) beside it; the two lists' labels and rows share their y.
   - **Events:** all-day events first, starting at the left edge (no time column); then timed events (time in grey, in a column as wide as the widest time listed, then a 10 px gap). An 18 px gap separates the two kinds, only when both are listed; it counts against the rows that fit. No event is bold: marking the next one would cost a partial refresh each time an event starts. When rows run out, events that are over go first.
   - **TODO:** open tasks, a 14 px checkbox then the title. An overdue task shows its due date in grey at the right ("25 Nov"). Completed tasks hidden. Past the rows that fit, the last row reads "+N more" in grey.
-- **Art** (column 3): from y 116.4 down to 441, caption at the bottom (title 16 serif, credit 16 sans grey). The box is 234.6 × 276.2 (0.85) with a one-line caption.
+- **Art** (column 3): from y 114.4 down to 457, caption at the bottom (title 16 serif, credit 16 sans grey). The box is 234.6 × 292 (0.80) with a one-line caption; the title's capitals sit 12 px below the image.
 - **Action card** (144 wide): label, 44 px control row, one grey text line.
   - Visible buttons are 36 px circles (1.5 px outline, or solid black when on); hit area 44×44 (~11.6 mm on the tablet). Edge buttons bleed 4 px outside the card so circles align with the label.
   - Heat: − / setpoint (H3, centred on the buttons) / +; line "Heating · RH 38%" (action, indoor humidity; the humidity is left out when unknown). The current temperature isn't shown. Section labels are titles only.
@@ -65,7 +65,7 @@ Spacing:
   - At most three rows; past that, the third becomes "+N more".
 
 ## Activity panel (column 3)
-While a voice timer runs or media plays, the artwork box (y 116.4 to 441) shows them instead. With nothing active the artwork is back. While it is hidden the gallery isn't reachable. Taps on a row's controls act as labelled; a timer row also takes a tap anywhere else (pause/resume, or dismiss when finished), and a player row's other areas do nothing. The panel (234.7 x 324.6 design px) is a stack of rows, one per timer and per player, in one format: no strips; the one larger form is the hero player below. Rows have a 4 px inset left and right. Sizes below are design px.
+While a voice timer runs or media plays, the artwork box (y 114.4 to 457) shows them instead. With nothing active the artwork is back. While it is hidden the gallery isn't reachable. Taps on a row's controls act as labelled; a timer row also takes a tap anywhere else (pause/resume, or dismiss when finished), and a player row's other areas do nothing. The panel (234.7 x 342.3 design px) is a stack of rows, one per timer and per player, in one format: no strips; the one larger form is the hero player below. Rows have a 4 px inset left and right. Sizes below are design px.
 - **Order:** timers by completion time, earliest first (finished by when they finished; running by when they will finish; paused as if resumed now), so a timer that finishes keeps its place. Then players, most recent first.
 - **Timer row** (92 tall, never cancelled ones):
   - Title in the section-label style (sans caps 14, grey): the base name in capitals plus " TIMER", "PASTA TIMER". A trailing "timer" in the name is dropped, so "Pasta timer" isn't doubled. An unnamed timer's base name is its length, from the add-on ("10 MIN", "2 HR"). A long name is elided, keeping " TIMER".
@@ -82,5 +82,5 @@ While a voice timer runs or media plays, the artwork box (y 116.4 to 441) shows 
 
 ## Behaviour notes
 - Summary is LLM-written, ≤ 3 lines (≤ 160 chars, asked for as about 25 words); mention only what's unusual. The add-on checks the fit at the line's 501 px.
-- Artwork: a random work at boot, then the next one each day; the panel is cut 0.88 wide to 1 tall; the caption's title has its capitals 10 px below the image (not 10 px to the line box); the art box is about 0.85, so the 0.88 panels lose about 3.4% of their width to side cropping. The art column shows timers and media while they are active (Activity panel).
+- Artwork: a random work at boot, then the next one each day; the panel is cut 0.88 wide to 1 tall; the caption's title has its capitals 12 px below the image (not 12 px to the line box); the art box is about 0.80, and the panels are rendered at 0.80 to match. The art column shows timers and media while they are active (Activity panel).
 - The summary is capped at three lines and top-anchored under the header. The lists start at a fixed height below it, so they don't move when the summary is one line, three or none.

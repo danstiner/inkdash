@@ -46,7 +46,7 @@ Item {
             compare(dash.height, 1404)
             compare(dash.col3, 549)                 // floor((1872 - 2 x 37 - 2 x 75) / 3)
             compare(dash.cardsTop, 1145)            // 1404 - 37 - 222
-            compare(dash.topBottom, 1033)           // 1145 - 112
+            compare(dash.topBottom, 1070)           // 1145 - 75
             for (let i = 0; i < 4; i++) {
                 const slot = find(dash, "slot" + i)
                 compare(slot.x, 37 + i * 487)           // 337 + 150
@@ -305,18 +305,18 @@ Item {
             const todo = find(dash, "todo"), events = find(dash, "events")
             for (const s of ["", "A slow, wet Thanksgiving.", "word ".repeat(80)]) {
                 dash.d = ({ summary: s, cards: [] })
-                compare(events.y, 507);                 // 274 + 3 x 59 + 56
+                compare(events.y, 502);                 // 269 + 3 x 59 + 56
                 compare(todo.y, events.y)
-                compare(events.y + events.height, 1033); compare(todo.y + todo.height, 1033)
+                compare(events.y + events.height, 1070); compare(todo.y + todo.height, 1070)
                 verify(find(dash, "summary").lineCount <= 3)
             }
         }
 
         function test_summary_and_art_start_together() {
             const dash = createTemporaryObject(dashC, root)
-            compare(dash.summaryTop, 274)            // 37 + 157 + 80
+            compare(dash.summaryTop, 269)            // 37 + 157 + 75
             fuzzyCompare(find(dash, "art").y, dash.summaryTop, 0.01)
-            compare(find(dash, "art").y + find(dash, "art").height, 1033)
+            compare(find(dash, "art").y + find(dash, "art").height, 1070)
             compare(find(dash, "summary").width, 1173)   // 2 x 549 + 75
         }
 

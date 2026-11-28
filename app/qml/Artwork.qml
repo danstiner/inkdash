@@ -17,8 +17,8 @@ Item {
         id: box
         objectName: "artBox"
         width: parent.width
-        // The title's capitals start 10 px below the image (not its line box).
-        height: fig.titleTop + Theme.capTop(Theme.text[0], Theme.text[1], Theme.serifCap) - Theme.px(10)
+        // The title's capitals start 12 px below the image (not its line box).
+        height: fig.titleTop + Theme.capTop(Theme.text[0], Theme.text[1], Theme.serifCap) - Theme.px(12)
         color: Theme.ground
         clip: true
 
