@@ -96,7 +96,7 @@ a work: a 600 × 682 panel and a 1696 × 1000 gallery image; the source scan is 
 kept). When it serves a work, the add-on also fetches the works either side of it
 in the catalog, one download at a time, so tomorrow's work and the gallery's next
 step are ready. It never fetches the whole list at once, which got it rate limited.
-The cache holds at most 50 MB (some 45 works); past that, the works used least
+The cache holds at most 10 MB (some 9 works); past that, the works used least
 recently are deleted. The add-on needs internet access for this; a work that
 can't be downloaded is tried again the next time it's asked for.
 

@@ -22,8 +22,8 @@ from . import artrender
 CATALOG = Path(__file__).parent / "art" / "catalog.json"
 KINDS = ("panel", "full")
 # About 1 MB a work (a 600 x 682 panel, ~280 KB, and a 1696 x 1000 gallery image,
-# ~790 KB): some 45 works, over a month of the daily art plus browsing.
-CACHE_LIMIT_BYTES = 50 * 1024 * 1024
+# ~790 KB): some 9 works, today's and its neighbours with room for browsing.
+CACHE_LIMIT_BYTES = 10 * 1024 * 1024
 # What the app needs for the caption and the gallery; image, crop and focus stay here.
 PUBLIC = ("id", "title", "nativeTitle", "artist", "shortArtist", "date", "medium", "credit", "source")
 
