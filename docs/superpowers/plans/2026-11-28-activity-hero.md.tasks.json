@@ -4,21 +4,21 @@
     {
       "id": 1,
       "subject": "Task 1: Add-on \u2014 hero covers, volume support and actions",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [],
       "description": "**Goal:** The add-on renders covers at 157 and 489 px, reports `canVolume` per player, and accepts `media.volume_down` / `media.volume_up`.\n\n**Files:**\n- Modify: `addon/inkdash_bridge/covers.py` (`SIZES`), `addon/inkdash_bridge/server.py` (route kinds), `addon/inkdash_bridge/sources/activity.py` (`canVolume`), `addon/inkdash_bridge/actions.py` (`ACTIONS`, media services)\n- Test: `addon/tests/test_covers.py`, `addon/tests/test_server.py`, `addon/tests/test_activity.py`, `addon/tests/test_actions.py`\n- Docs: `addon/DOCS.md` (Timers and media), `DATA-PLAN.md` (Activity: covers, `canVolume`, actions), `README.md` (`activity` contract row)\n\n**Acceptance Criteria:**\n- [ ] `SIZES == {\"row\": 157, \"hero\": 489}`; both files written greyscale square; `/media/<key>-hero.png` and `-row.png` serve 200, other kinds 404.\n- [ ] `canVolume` is true for `supported_features` with bit 4 or bit 1024, false otherwise (and when the attribute is missing).\n- [ ] `media.volume_down` \u2192 `media_player.volume_down`, `media.volume_up` \u2192 `media_player.volume_up`, target the entity; only watched players accepted (as the other media actions).\n- [ ] Docs list the hero cover, `canVolume` and the two actions.\n\n**Verify:** `addon/.venv/bin/pytest -q addon/tests -W error` \u2192 all pass\n\n```json:metadata\n{\"files\": [\"addon/inkdash_bridge/covers.py\", \"addon/inkdash_bridge/server.py\", \"addon/inkdash_bridge/sources/activity.py\", \"addon/inkdash_bridge/actions.py\", \"addon/tests/\", \"addon/DOCS.md\", \"DATA-PLAN.md\", \"README.md\"], \"verifyCommand\": \"addon/.venv/bin/pytest -q addon/tests -W error\", \"acceptanceCriteria\": [\"row 157 and hero 489 covers rendered and served\", \"canVolume from features 4 or 1024\", \"volume_down/up actions\", \"docs updated\"], \"modelTier\": \"standard\"}\n```"
     },
     {
       "id": 2,
       "subject": "Task 2: Icons \u2014 volume down and up",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [],
       "description": "**Goal:** `tools/make_icons.py` draws `volume-down` and `volume-up` as in Global Constraints, and `assets/icons/` is regenerated.\n\n**Files:**\n- Modify: `tools/make_icons.py` (`UI`)\n- Regenerate: `assets/icons/`\n\n**Acceptance Criteria:**\n- [ ] `assets/icons/volume-down.svg` and `volume-up.svg` contain exactly the spec's paths, the speaker body filled, each path with `stroke-width=\"3.25\"`, round caps and joins (from the root).\n- [ ] App builds; all app tests pass.\n\n**Verify:** `python3 tools/make_icons.py && cmake --build build-desktop && ctest --test-dir build-desktop` \u2192 all pass\n\n```json:metadata\n{\"files\": [\"tools/make_icons.py\", \"assets/icons/\"], \"verifyCommand\": \"python3 tools/make_icons.py && cmake --build build-desktop && ctest --test-dir build-desktop\", \"acceptanceCriteria\": [\"volume-down/up SVGs with spec paths and 3.25 strokes\", \"app builds and tests pass\"], \"modelTier\": \"mechanical\"}\n```"
     },
     {
       "id": 3,
       "subject": "Task 3: App \u2014 the hero component",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         2
       ],
@@ -27,7 +27,7 @@
     {
       "id": 4,
       "subject": "Task 4: App \u2014 the panel shows the hero; the artwork's captio",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         1,
         3
@@ -37,7 +37,7 @@
     {
       "id": 5,
       "subject": "Task 5: Deploy (controller, not a subagent)",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         1,
         2,
@@ -47,5 +47,5 @@
       "description": "**Goal:** The user's Home Assistant add-on and reMarkable run the hero build, and the user sees the hero with Spotify playing.\n\n**Files:** none.\n\n**Acceptance Criteria:**\n- [ ] `ha apps rebuild local_inkdash` succeeds and the add-on logs show it serving, no tracebacks.\n- [ ] The tablet runs the new build (xochitl masked at runtime around the swap, then unmasked).\n- [ ] The user confirms the hero on the tablet with Spotify playing.\n\n**Verify:** `ssh root@192.168.86.31 'ha apps logs local_inkdash' | tail -20` clean; the user's confirmation.\n\n```json:metadata\n{\"files\": [], \"verifyCommand\": \"ssh root@192.168.86.31 'ha apps logs local_inkdash' | tail -20\", \"acceptanceCriteria\": [\"add-on rebuilt and serving\", \"tablet runs the new build\", \"user sees the hero\"], \"modelTier\": \"standard\", \"controllerOnly\": true}\n```"
     }
   ],
-  "lastUpdated": "2026-11-28T01:45:55"
+  "lastUpdated": "2026-11-28T02:21:45"
 }
