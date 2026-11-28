@@ -98,7 +98,7 @@ countdown). It replaces the look and the taps of "What the panel shows" and
 "Layout" below; the data, the add-on and the e-ink rules below still hold,
 except where this section says otherwise.
 
-The panel (column 3, 234.7 × 324.6 design px) is a stack of rows, one per
+The panel (column 3, 234.7 × 324.6 design px, ≈ 342.3 since the hero revision) is a stack of rows, one per
 timer and per player, in one format. No collapsed or strip forms; the one
 larger form is the hero player (below), for a lone player.
 

@@ -5,8 +5,8 @@ import QtQuick
 // beside it, a 232 px cover at x = 0, the song (serif) and artist (grey), and
 // five buttons in slots splitting the cover's width, centred under it: volume
 // down, previous, play/pause (the action cards' circle), next, volume up. Only
-// the buttons take taps. Buttons the player doesn't support leave their slots empty and nothing
-// else moves. Nothing follows the panel's height: in the dashboard's column 3
+// the buttons take taps. Buttons the player doesn't support leave their slots
+// empty and nothing else moves. Nothing follows the panel's height: in the dashboard's column 3
 // (342.3 design px) the circle ends about 11.5 px into the cards' gutter, and its
 // tap area about 15.4 (within half the gutter).
 Item {

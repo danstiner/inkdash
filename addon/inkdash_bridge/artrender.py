@@ -23,7 +23,7 @@ from PIL import Image, ImageOps
 
 Image.MAX_IMAGE_PIXELS = 150_000_000      # museum scans run large; still refuse absurd ones
 
-# The art box with a one-line caption is 234.6 x 276.2 px (DESIGN.md, Layout).
+# The art box with a one-line caption is 234.6 x 292 px (DESIGN.md, Layout).
 PANEL_ASPECT = 0.80                       # width / height
 PANEL_WIDTH = 600
 FULL = (1760, 1000)

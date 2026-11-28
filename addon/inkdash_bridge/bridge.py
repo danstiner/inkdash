@@ -137,7 +137,7 @@ class Bridge:
         try:
             self._device_names, self._platforms = await self._ha.device_registry()   # context for the summary's facts and player names
         except Exception as e:
-            log.warning("Home Assistant's device names unavailable (%s); the summary goes without them", e)
+            log.warning("Home Assistant's device names unavailable (%s); the summary goes without them, and Spotify players lose their device naming", e)
         # The initial state dump (delivered before get_config's reply) marks everything dirty;
         # the fetches below cover it.
         self._calendar_dirty.clear()

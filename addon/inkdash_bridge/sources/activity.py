@@ -1,9 +1,9 @@
-import hashlib
 import math
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from inkdash_bridge.covers import picture_rev
 from inkdash_bridge.model import States
 
 PAUSED_FOR = timedelta(minutes=15)
@@ -11,7 +11,6 @@ FINISHED_FOR = timedelta(hours=24)
 _PREVIOUS_TRACK = 16
 _NEXT_TRACK = 32
 _VOLUME = 4 | 1024      # VOLUME_SET or VOLUME_STEP
-_REV_LENGTH = 10
 
 
 def _seconds(value) -> float | None:
@@ -141,7 +140,7 @@ def _media(states: States, media_players: Sequence[str], now: datetime,
         picture = _text(attrs.get("entity_picture"))
         cover = None
         if picture is not None:
-            rev = hashlib.sha1(picture.encode()).hexdigest()[:_REV_LENGTH]
+            rev = picture_rev(picture)
             cover = {"key": object_id, "rev": rev}
         features = attrs.get("supported_features")
         features = features if isinstance(features, int) else 0

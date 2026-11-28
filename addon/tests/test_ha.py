@@ -202,7 +202,7 @@ async def test_device_names(ha):
         {"id": "d2", "name": "Roomba j7", "name_by_user": "Ron"},
     ]
     async with Harness(ha, []) as h:
-        assert await h.client.device_names() == {
+        assert (await h.client.device_registry())[0] == {
             "sensor.printer_print_status": "Bambu Lab P1S", "vacuum.ron": "Ron"}
 
 
@@ -218,11 +218,11 @@ async def test_registry_gives_names_and_platforms_from_one_read(ha):
         assert platforms == {"media_player.spotify_dan": "spotify", "vacuum.ron": "roomba"}
 
 
-async def test_device_names_unavailable_is_an_error(ha):
+async def test_device_registry_unavailable_is_an_error(ha):
     ha.registries_supported = False
     async with Harness(ha, []) as h:
         with pytest.raises(HAError):
-            await h.client.device_names()
+            await h.client.device_registry()
 
 
 async def test_reconnect_resubscribes(ha):

@@ -1,8 +1,8 @@
 import pytest
-import hashlib
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from inkdash_bridge.covers import picture_rev
 from inkdash_bridge.model import EntityState
 from inkdash_bridge.sources.activity import activity_piece
 
@@ -135,7 +135,7 @@ def test_media_fields():
     living, kitchen, den = piece["media"]
     assert living == {"entity": "media_player.living_room", "player": "Living Room Sonos",
                       "title": "So What", "artist": "Miles Davis", "state": "playing",
-                      "cover": {"key": "living_room", "rev": hashlib.sha1(pic.encode()).hexdigest()[:10]},
+                      "cover": {"key": "living_room", "rev": picture_rev(pic)},
                       "canPrevious": False, "canNext": True, "canVolume": False}
     assert kitchen["player"] == "kitchen" and kitchen["cover"] is None
     assert kitchen["canPrevious"] and kitchen["canNext"] and kitchen["title"] is None

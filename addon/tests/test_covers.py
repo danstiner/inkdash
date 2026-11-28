@@ -9,6 +9,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from PIL import Image
 
+from inkdash_bridge import covers
 from inkdash_bridge.art import FetchError
 from inkdash_bridge.covers import SIZES, CoverStore, picture_rev
 from inkdash_bridge.server import make_app
@@ -42,6 +43,13 @@ def store(tmp_path, fetch, base="http://ha:8123"):
 
 def test_cover_sizes():
     assert SIZES == {"row": 157, "hero": 543}
+
+
+def test_rev_follows_the_picture_and_the_cover_format(monkeypatch):
+    rev = picture_rev("/a?token=1")
+    assert picture_rev("/a?token=2") != rev
+    monkeypatch.setattr(covers, "COVER_FORMAT", covers.COVER_FORMAT + 1)
+    assert picture_rev("/a?token=1") != rev
 
 
 async def test_covers_rendered_at_row_and_hero_sizes(tmp_path):

@@ -19,9 +19,10 @@ from PIL import Image, ImageOps
 from .art import FetchError
 from .artrender import png_bytes
 
-# Theme.px(67) in the app for the row; the hero is Theme.px(209).
+# Theme.px(67) in the app for the row; the hero is Theme.px(232).
 SIZES = {"row": 157, "hero": 543}
 REV_LENGTH = 10
+COVER_FORMAT = 2        # bump when the rendered covers change for the same picture (the app caches by rev)
 
 log = logging.getLogger(__name__)
 
@@ -29,7 +30,7 @@ Fetch = Callable[[str, dict], Awaitable[bytes]]
 
 
 def picture_rev(picture: str) -> str:
-    return hashlib.sha1(picture.encode()).hexdigest()[:REV_LENGTH]
+    return hashlib.sha1(f"{picture}|{COVER_FORMAT}".encode()).hexdigest()[:REV_LENGTH]
 
 
 def _origin(url: str) -> tuple[str, str]:
