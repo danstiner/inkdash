@@ -413,6 +413,7 @@ repository.yaml      (repo root) lets Home Assistant add this repo to its add-on
 dashboard_token: "…"                 # password; generate with: openssl rand -hex 24
 weather: weather.nws_home
 calendars_exclude: []                # e.g. [calendar.work]
+media_exclude: []                    # media players to leave out of the activity panel
 todoist_token: "…"                   # password
 todoist_filter: "today | overdue"
 climate: climate.living_room         # Nest

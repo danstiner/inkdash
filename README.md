@@ -120,7 +120,7 @@ local `HH:MM`. Any number may be `null`, which shows as "—".
 | `cards[]` `lights` | `lights: [{entity, name, on}]` | Lights card (first three) |
 | `cards[]` `car` | `battery`, `limit`, `line` | Car card: percentage, bar with a tick at the limit, and `line` verbatim ("To 80% · 11:40 pm") |
 | `cards[]` `status` | `label`, `rows: [{icon, text, strong, detail?}]` | Home card: the rows as given, `detail` (e.g. a time) right-aligned in grey; with more than three, the first two and "+N more" |
-| `activity` | `timers: [{entity, id, name, status, finishesAt, remaining}]`, `media: [{entity, player, title, artist, state, cover {key, rev} \| null, canPrevious, canNext}]` | Replaces the artwork with voice timers and playing media; present only when a timer or player is active, otherwise absent. Covers are at `/media/<key>-<kind>.png?v=<rev>` |
+| `activity` | `timers: [{entity, id, name, status, finishesAt, remaining}]`, `media: [{entity, player, title, artist, state, cover {key, rev} \| null, canPrevious, canNext}]` | Replaces the artwork with voice timers and playing media; present only when a timer or player is active, otherwise absent. Covers are fetched relative to the data's address, as `media/<key>-<kind>.png?v=<rev>` |
 
 Anything that can serve this JSON can drive the dashboard via
 `--data http://… --refresh 60`, for example a Home Assistant automation or a

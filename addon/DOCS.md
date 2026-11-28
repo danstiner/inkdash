@@ -86,12 +86,12 @@ While a timer runs or media plays, the display shows it in place of the artwork.
 
 - **Timers** come from voice devices. The device must be an ESPHome voice device with timers enabled: in Home Assistant 2026.12 only ESPHome devices get a timer list. Timers set on a phone aren't shown. Tapping a finished timer dismisses it in Home Assistant; "+1 min" and "Cancel" work on a running one. A finished timer drops off after 24 hours.
 - **Media** is every media player that is playing, or paused for less than 15 minutes. List a player in `media_exclude` to leave it out.
-- The timer lists and media players are read once when the add-on starts. After adding a voice device or a player, restart the add-on.
 
 The add-on fetches each cover from Home Assistant and serves it, greyscale, at `/media/<player>-full.png` and `-strip.png` with the same token as the dashboard data. It keeps only the covers of the players shown.
 
-The list of calendars is read once when the add-on starts. After adding a calendar
-to Home Assistant, restart the add-on to pick it up.
+The lists of calendars, timer lists (voice devices) and media players are read once
+when the add-on starts. After adding a calendar, a voice device or a player to Home
+Assistant, restart the add-on to pick it up.
 
 The add-on keeps a 30-day log of the summaries it wrote in `/data/summary-log.jsonl`.
 It contains calendar event titles and house facts, so it stays inside the add-on's
