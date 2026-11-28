@@ -4,7 +4,7 @@ import "Fmt.js" as Fmt
 // The dashboard on its 800 x 600 canvas (DESIGN.md, "Layout"):
 //
 //   16 px padding all round, 32 px between the columns, 64 px between the
-//   cards, 48 px between the top block and the cards
+//   cards, 32 px between the top block and the cards
 //
 //   [time, date          ] [weather]      header across columns 1-2; weather in column 3
 //   [summary (2 lines)   ] [artwork]      summary and art start together
