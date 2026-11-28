@@ -83,13 +83,17 @@ async def _live_bridge(opts, ha_url: str, token: str, data_dir: Path | None = No
     for line in entity_hints(opts, states):
         log.warning("%s", line)
     ids = calendar_ids({s["entity_id"]: EntityState.from_ha(s) for s in states}, opts.calendars_exclude)
+    timer_lists = sorted(s["entity_id"] for s in states if s["entity_id"].startswith("timer_list."))
+    players = sorted(s["entity_id"] for s in states
+                     if s["entity_id"].startswith("media_player.") and s["entity_id"] not in opts.media_exclude)
     todoist = Todoist(opts.todoist_token, opts.todoist_filter) if opts.todoist_token else None
     ha = HAClient(ha_url, token)
     summary = None
     if data_dir is not None:
         # The runner learns the time zone from the bridge once Home Assistant reports it.
         summary = SummaryRunner(ha, opts.summary, TextFit(), data_dir / "summary-log.jsonl")
-    return Bridge(opts, ha, todoist, calendar_ids=ids, summary=summary), todoist, ha
+    return Bridge(opts, ha, todoist, calendar_ids=ids, timer_lists=timer_lists,
+                  media_players=players, summary=summary), todoist, ha
 
 
 async def _once_live(opts, ha_url: str, token: str, facts: bool = False) -> dict:

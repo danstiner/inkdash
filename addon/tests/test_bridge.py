@@ -1,6 +1,7 @@
 """Bridge runtime tests against FakeHA and a fake Todoist."""
 
 import asyncio
+import dataclasses
 import json
 import logging
 from datetime import UTC, datetime
@@ -36,12 +37,14 @@ FIXTURE_NOW = datetime(2026, 11, 26, 22, 47, tzinfo=UTC)
 class Harness:
     """A running Bridge plus an inbox of everything it published."""
 
-    def __init__(self, ha, fake_todoist, intervals=FAST, clock=None, summary=None):
-        self.opts = load_options(FIXTURE / "options.json")
+    def __init__(self, ha, fake_todoist, intervals=FAST, clock=None, summary=None,
+                 timer_lists=(), media_players=(), media_exclude=()):
+        self.opts = dataclasses.replace(load_options(FIXTURE / "options.json"), media_exclude=tuple(media_exclude))
         self.client = HAClient(ha.url, TOKEN, backoff=(30, 60))
         self.todoist = Todoist("tok", base=fake_todoist.base) if fake_todoist else None
         self.bridge = Bridge(self.opts, self.client, self.todoist,
                              calendar_ids=CAL_IDS, intervals=intervals,
+                             timer_lists=timer_lists, media_players=media_players,
                              summary=summary(self.client) if summary else None,
                              clock=clock or (lambda: FIXTURE_NOW))
         self.published: list[dict] = []
@@ -301,3 +304,43 @@ async def test_failed_write_keeps_summary_on_screen(ha, todo, tmp_path, monkeypa
         await h.wait(lambda: sum(1 for c in ha.calls if c["domain"] == "ai_task") == 2)
         await h.settle()
         assert h.bridge.contract["summary"] == "A calm Thursday."
+
+
+def _timer(tid, finishes, status="active"):
+    return {"timer_id": tid, "name": "Pasta", "status": status, "created_duration": 600,
+            "total_duration": 600, "created_at": FIXTURE_NOW.isoformat(), "finishes_at": finishes,
+            "paused_remaining": None, "ended_at": None, "remaining": None}
+
+
+async def test_bridge_shows_a_voice_timer_then_its_removal(ha, todo):
+    from datetime import timedelta
+    t = _timer("t1", (FIXTURE_NOW + timedelta(minutes=10)).isoformat())
+    ha.timer_lists["timer_list.kitchen"] = [t]
+    async with Harness(ha, todo, timer_lists=["timer_list.kitchen"]) as h:
+        await h.wait(lambda: "activity" in h.bridge.contract)
+        assert h.bridge.contract["activity"]["timers"][0]["id"] == "t1"
+        assert h.bridge.timer_list_ids == ("timer_list.kitchen",)
+        await ha.timer_change("timer_list.kitchen", "removed", t)
+        await h.wait(lambda: "activity" not in h.bridge.contract)
+
+
+async def test_bridge_shows_a_playing_player(ha, todo):
+    await ha.set_state("media_player.living_room", "playing", {"media_title": "Song"})
+    await ha.set_state("media_player.office", "playing", {"media_title": "Other"})
+    async with Harness(ha, todo, media_players=["media_player.living_room"],
+                       media_exclude=["media_player.office"]) as h:
+        await h.wait(lambda: "activity" in h.bridge.contract)
+        assert [m["entity"] for m in h.bridge.contract["activity"]["media"]] == ["media_player.living_room"]
+        assert h.bridge.media_player_ids == ("media_player.living_room",)
+
+
+async def test_paused_player_drops_off_after_15_minutes_without_other_events(ha, todo):
+    from datetime import timedelta
+    now = [FIXTURE_NOW]
+    await ha.set_state("media_player.living_room", "paused", {"media_title": "Song"})
+    ha.states["media_player.living_room"]["last_changed"] = FIXTURE_NOW.timestamp()
+    iv = dataclasses.replace(FAST, activity_poll_s=0.05)
+    async with Harness(ha, todo, iv, clock=lambda: now[0], media_players=["media_player.living_room"]) as h:
+        await h.wait(lambda: "activity" in h.bridge.contract)
+        now[0] = FIXTURE_NOW + timedelta(minutes=16)
+        await h.wait(lambda: "activity" not in h.bridge.contract)

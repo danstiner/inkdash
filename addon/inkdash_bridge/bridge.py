@@ -29,6 +29,8 @@ class Intervals:
     # of the same input; wakes inside the gap collapse into one fetch.
     forecast_min_gap_s: float = 60
     calendar_min_gap_s: float = 30
+    # How often the wait for an activity to expire re-reads the clock (the wait is otherwise exact).
+    activity_poll_s: float = 30
 
 
 class Bridge:
@@ -39,6 +41,8 @@ class Bridge:
         todoist: Todoist | None,
         *,
         calendar_ids: Sequence[str] = (),
+        timer_lists: Sequence[str] = (),
+        media_players: Sequence[str] = (),
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         intervals: Intervals = Intervals(),
         summary: SummaryRunner | None = None,
@@ -48,6 +52,9 @@ class Bridge:
         self._todoist = todoist
         # Fixed at startup: a calendar added to Home Assistant later needs a restart.
         self._calendar_ids = list(calendar_ids)
+        self._timer_lists = tuple(timer_lists)
+        self._media_players = tuple(media_players)
+        self._activity_task: asyncio.Task | None = None
         self._clock = clock
         self._intervals = intervals
         self.contract: dict | None = None
@@ -72,6 +79,14 @@ class Bridge:
         self._calendar_dirty = asyncio.Event()
         self._forecast_dirty = asyncio.Event()
 
+    @property
+    def timer_list_ids(self) -> tuple[str, ...]:
+        return self._timer_lists
+
+    @property
+    def media_player_ids(self) -> tuple[str, ...]:
+        return self._media_players
+
     def summary_facts(self) -> dict:
         """What the summary model would be given now, from the last contract."""
         return public_facts(facts(self.contract, self._inputs, self._opts, self._clock()))
@@ -93,14 +108,16 @@ class Bridge:
 
     async def run(self) -> None:
         # sun.sun: sunrise and sunset for the summary's facts
-        entities = sorted({*configured_entities(self._opts), self._opts.weather, "sun.sun", *self._calendar_ids})
-        ha_task = asyncio.create_task(self._ha.run(entities, self._on_change))
+        entities = sorted({*configured_entities(self._opts), self._opts.weather, "sun.sun", *self._calendar_ids,
+                           *self._media_players})
+        ha_task = asyncio.create_task(self._ha.run(entities, self._on_change, self._timer_lists))
         main_task = asyncio.create_task(self._main())
         try:
             done, _ = await asyncio.wait({ha_task, main_task}, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 task.result()
         finally:
+            self._schedule_activity(None)
             for task in (ha_task, main_task):
                 task.cancel()
             await asyncio.gather(ha_task, main_task, return_exceptions=True)
@@ -261,6 +278,21 @@ class Bridge:
 
     # -- building and publishing ---------------------------------------------
 
+    def _schedule_activity(self, when: datetime | None) -> None:
+        """One pending rebuild for when an activity next changes alone; replaces any earlier one."""
+        if self._activity_task is not None:
+            self._activity_task.cancel()
+            self._activity_task = None
+        if when is not None:
+            self._activity_task = asyncio.create_task(self._rebuild_at(when))
+
+    async def _rebuild_at(self, when: datetime) -> None:
+        # The injected clock decides when it is; real time only drives the waiting.
+        while (left := (when - self._clock()).total_seconds()) > 0:
+            await asyncio.sleep(min(left, self._intervals.activity_poll_s))
+        self._activity_task = None
+        self.rebuild()
+
     async def _rebuild_async(self) -> None:
         self.rebuild()
 
@@ -282,7 +314,8 @@ class Bridge:
         inputs = Inputs(self._ha.states, self._tz, self._twice_daily, self._hourly,
                         self._calendar, self._tasks, self._summary,
                         notifications=list(self._ha.notifications.values()),
-                        device_names=self._device_names)
+                        device_names=self._device_names,
+                        timer_lists=self._ha.timer_lists, media_players=list(self._media_players))
         self._inputs = inputs
         try:
             contract = build_contract(inputs, self._opts, self._clock(), self._memo)
@@ -292,6 +325,7 @@ class Bridge:
                 log.exception("building the contract failed; keeping the last one")
             return
         self._build_failing = False
+        self._schedule_activity(self._memo.activity_next)
         self.contract = contract
         self._maybe_write_summary(contract, inputs)
         if self._published is not None and visible(contract) == visible(self._published):
