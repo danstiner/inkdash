@@ -208,6 +208,71 @@ recent first. Timers above players.
 - covers rendered at one size, 157 px square (`media/<key>-row.png`),
   instead of full and strip.
 
+### Hero player (one player, no timers)
+
+Agreed with the user from rendered spikes (2026-11-28; the last is
+`assets/2026-11-28-activity-hero.png`). When music is the only thing going
+on, the player gets most of column 3, like the artwork it replaces.
+
+**When:** no timers, exactly one active player, and that player has a cover.
+Anything else uses the rows above: two players, any timer, no cover, or a
+cover that fails to load. When a timer appears, the hero becomes a player
+row under it; when the timer goes, the hero comes back.
+
+```
+ SPOTIFY
+ ┌──────────────────┐
+ │                  │   cover, 209 px square, at the left inset
+ │      cover       │
+ │                  │
+ └──────────────────┘
+ Kind of Blue           title (serif), artist (grey), one line each
+ Miles Davis
+ 🔉   ⏮   (⏸)   ⏭   🔊  five buttons across the column
+```
+
+All sizes design px; the panel is 234.7 × 324.6; insets 4 px left and right.
+
+- **Label:** the player's name in the section-label style, at the top like a
+  row's title (line-box top at the inset).
+- **Cover:** 209 px square, left edge at the inset, its top **10 px below the
+  label's baseline** (visible gap). Rendered by the add-on at 489 screen px.
+- **Title and artist:** the row's styles (serif Medium 16; sans 16 grey),
+  one line each, elided at the right inset. The title's capitals start
+  **10 px below the cover** (the same visible gap as above the cover).
+- **Buttons:** five slots splitting the width between the insets (226.7 /
+  5 ≈ 45.3 px each, 44 tall), icons centred: volume down, previous,
+  play/pause, next, volume up. Play/pause is the action cards' circle button
+  (36 px circle, 1.5 px stroke, 18 px icon), the others bare 24 px icons.
+  The play circle's top is **8 px below the artist's baseline**; its bottom
+  is the panel's bottom (324.6). The tap areas may hang up to 4 px below the
+  panel, as the rows' do; the text isn't tappable, so the tap areas may also
+  overlap the space under the artist line.
+- **Volume:** a tap steps the volume (`media_player.volume_down` /
+  `volume_up`, Home Assistant's own step). The volume buttons show only when
+  the player supports volume (`supported_features` has VOLUME_SET 4 or
+  VOLUME_STEP 1024); their slots stay empty otherwise, like previous/next
+  without support. Nothing about the volume is drawn, so a volume change
+  doesn't redraw anything.
+- **Icons:** volume-down and volume-up are new: a solid speaker body
+  (`M10 6 6 9.5H2.5v5H6l4 3.5z`, filled) and one wave
+  (`M14 9.5a3.5 3.5 0 0 1 0 5`) or two (`… M20 5.5a9 9 0 0 1 0 13`), round
+  3.25-unit strokes, matching the × and the solid skips.
+- **Taps:** as the row's: play/pause optimistic with confirm/revert; previous,
+  next and the volume steps send and report a failure ("Couldn't reach
+  Spotify").
+- **E-ink** *(my call)*: when the hero goes (to rows or to the artwork), a
+  full refresh soon after, as when black goes, so the cover doesn't ghost.
+
+**The artwork panel** gets the same caption gap: its title's capitals 10 px
+below the image (today 10 px to the line box, about 15.6 visible). The
+dashboard's reference screenshot changes accordingly.
+
+**Add-on changes:** covers are rendered at two sizes, `row` (157) and `hero`
+(489), served as `media/<key>-row.png` and `media/<key>-hero.png`; each
+player carries `canVolume` (bool) in the contract; actions
+`media.volume_down` and `media.volume_up` {entity}.
+
 ### What the panel shows (first build; see the redesign above)
 
 The panel shows the artwork when there's nothing active. Otherwise:
