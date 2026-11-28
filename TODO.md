@@ -95,6 +95,7 @@ The reviews deferred these as fine to leave for now.
 ## Not built yet
 
 - [ ] **Show when the EV's doors are unlocked** (user, 2026-11-27). Likely a bold Home card row ("EV unlocked"), like the garage, from the car integration's lock entity (e.g. `lock.ioniq_5_door_lock`); maybe with a grace period so walking away doesn't flash it.
+- [ ] **TODOs through Home Assistant's Todoist integration** instead of the add-on's own Todoist token (user, 2026-11-28: "for now keep the custom Todoist integration"). HA makes one `todo.*` list per project (`todo.get_items`, `todo.update_item` closes the task in Todoist; HA polls Todoist every minute and the list's state is its open count). It would drop `todoist_token`/`todoist_filter`, but loses priority, labels, Todoist's day order, sub-tasks and custom filters.
 - [ ] **Smaller pushes, for the tablet's battery.** Every change sends the whole dashboard over the WebSocket, and radio time costs power. Options: permessage-deflate (if Qt's WebSocket client supports it), or sending only what changed (a diff against the last push). Not needed for the activity panel's v1 (user, 2026-11-27).
 - [ ] **Tapping a cover opens a screen for that media player.** The activity panel doesn't do it yet (user: "eventually").
 - [ ] **Phone timers.** Once Home Assistant's mobile app has a timer list (core PR #193497), they show like voice timers.
