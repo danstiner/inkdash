@@ -110,7 +110,7 @@ Item {
             elide: Text.ElideRight
         }
         Txt {
-            y: titleText.y + titleText.contentHeight + Theme.px(2)
+            y: titleText.y + titleText.lineCount * Theme.h3[1] + Theme.px(2)
             width: parent.width
             text: v.m.artist
             color: Theme.grey
@@ -122,18 +122,18 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: Theme.px(12)
             CircleButton {
-                objectName: "previous"
+                objectName: v.full ? "previous" : ""
                 visible: v.m.canPrevious
                 iconName: "skip-back"
                 onClicked: v.action("media.previous")
             }
             CircleButton {
-                objectName: "playpause"
+                objectName: v.full ? "playpause" : ""
                 iconName: v.m.playing ? "pause" : "play"
                 onClicked: v.action("media.play_pause")
             }
             CircleButton {
-                objectName: "next"
+                objectName: v.full ? "next" : ""
                 visible: v.m.canNext
                 iconName: "skip-forward"
                 onClicked: v.action("media.next")

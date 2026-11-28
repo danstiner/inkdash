@@ -329,6 +329,50 @@ Item {
             verify(!p.shownMedia[0].playing)
         }
 
+        function test_strip_play_pause_is_optimistic_and_reverts() {
+            const fake = createTemporaryObject(fakeC, root)
+            const p = createTemporaryObject(panelC, root, { actions: fake,
+                activity: { media: [player("a", "First"), player("b", "Second", { state: "paused" })] } })
+            compare(count(p, "playpause"), 2)
+            compare(count(p, "previous"), 0)
+            const btns = []
+            ;(function walk(it) {
+                if (it.objectName === "playpause") btns.push(it)
+                for (const c of it.children) walk(c)
+            })(p)
+            btns.sort((x, y) => x.mapToItem(p, 0, 0).y - y.mapToItem(p, 0, 0).y)
+            tapOn(btns[1])
+            compare(fake.sent.length, 1)
+            compare(fake.sent[0].a.action, "media.play_pause")
+            compare(fake.sent[0].a.entity, "media_player.b")
+            verify(p.shownMedia[1].playing)             // paused -> playing at once
+            verify(p.shownMedia[0].playing)
+            failedSpy.target = p; failedSpy.clear()
+            fake.actionResult(fake.sent[0].id, false, "x")
+            verify(!p.shownMedia[1].playing)
+            compare(failedSpy.signalArguments[0][0], "Couldn't reach B")
+        }
+
+        function test_artist_follows_the_title_lines() {
+            const p = createTemporaryObject(panelC, root, { activity: { media: [player("a", "Short")] } })
+            function ys() {
+                let title = null, artist = null
+                ;(function walk(it) {
+                    if (it.text === "Short" || (it.text || "").startsWith("A very long")) title = it
+                    if (it.text === "Artist a") artist = it
+                    for (const c of it.children) walk(c)
+                })(find(p, "player"))
+                return { title: title, artist: artist }
+            }
+            let r = ys()
+            const one = r.artist.y - r.title.y
+            p.activity = { media: [player("a", "A very long title that has to wrap onto a second line at least, surely")] }
+            r = ys()
+            const two = r.artist.y - r.title.y
+            verify(two > one + Theme.h3[1] * 0.9, one + " vs " + two)
+            verify(one < Theme.h3[1] + Theme.px(8), "one-line gap " + one)
+        }
+
         function test_skip_sends_and_reports_failure() {
             const fake = createTemporaryObject(fakeC, root)
             const p = createTemporaryObject(panelC, root, { actions: fake, activity: { media: [player("a", "A")] } })
