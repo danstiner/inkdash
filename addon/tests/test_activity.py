@@ -1,0 +1,137 @@
+import hashlib
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from inkdash_bridge.model import EntityState
+from inkdash_bridge.sources.activity import activity_piece
+
+TZ = ZoneInfo("America/Los_Angeles")
+NOW = datetime(2026, 11, 27, 18, 30, tzinfo=TZ)
+
+
+def at(minutes: float) -> str:
+    return (NOW + timedelta(minutes=minutes)).isoformat()
+
+
+def timer(tid, status, name=None, finishes=None, ended=None, created=600, remaining=None):
+    return {"timer_id": tid, "name": name, "status": status, "created_duration": created,
+            "total_duration": created, "created_at": at(-1), "finishes_at": finishes,
+            "paused_remaining": remaining, "ended_at": ended, "remaining": None}
+
+
+def player(eid, state, since=NOW, **attrs):
+    return EntityState(eid, state, attrs, since, since)
+
+
+def states_of(*players):
+    return {p.entity_id: p for p in players}
+
+
+def test_nothing_active_is_none():
+    assert activity_piece({}, {}, [], NOW, TZ, {}) == (None, None)
+
+
+def test_running_and_paused_timers_soonest_first():
+    lists = {"timer_list.k": {"a": timer("a", "active", "Pasta", finishes=at(+12)),
+                              "b": timer("b", "paused", remaining=300),
+                              "c": timer("c", "cancelled")}}
+    piece, nxt = activity_piece({}, lists, [], NOW, TZ, {})
+    assert [t["id"] for t in piece["timers"]] == ["b", "a"]
+    assert piece["timers"][1] == {"entity": "timer_list.k", "id": "a", "name": "Pasta", "status": "active",
+                                  "finishesAt": "2026-11-27T18:42:00-08:00", "remaining": None}
+    assert piece["timers"][0]["remaining"] == 300 and piece["timers"][0]["name"] == "10-minute timer"
+    assert piece["timers"][0]["finishesAt"] is None
+    assert piece["media"] == [] and nxt is None
+
+
+def test_finished_first_and_dropped_after_24_hours():
+    lists = {"timer_list.k": {
+        "new": timer("new", "finished", "New", finishes=at(-120), ended=at(-120)),
+        "newer": timer("newer", "finished", "Newer", finishes=at(-5), ended=at(-5)),
+        "old": timer("old", "finished", finishes=at(-25 * 60), ended=at(-25 * 60)),
+        "run": timer("run", "active", finishes=at(+1)),
+    }}
+    piece, nxt = activity_piece({}, lists, [], NOW, TZ, {})
+    assert [t["id"] for t in piece["timers"]] == ["newer", "new", "run"]
+    assert piece["timers"][0]["status"] == "finished"
+    assert piece["timers"][0]["finishesAt"] == "2026-11-27T18:25:00-08:00"
+    assert nxt == NOW + timedelta(hours=24, minutes=-120)
+
+
+def test_finished_exactly_24_hours_ago_is_dropped():
+    lists = {"timer_list.k": {"x": timer("x", "finished", ended=at(-24 * 60))}}
+    assert activity_piece({}, lists, [], NOW, TZ, {}) == (None, None)
+
+
+def test_finished_without_ended_at_is_kept_with_no_change_due():
+    lists = {"timer_list.k": {"x": timer("x", "finished", finishes=at(-3))}}
+    piece, nxt = activity_piece({}, lists, [], NOW, TZ, {})
+    assert piece["timers"][0]["finishesAt"] == "2026-11-27T18:27:00-08:00"
+    assert nxt is None
+
+
+def test_unnamed_short_timer_is_named_in_seconds():
+    lists = {"timer_list.k": {"a": timer("a", "active", finishes=at(1), created=45),
+                              "b": timer("b", "active", finishes=at(2), created="0:05:00"),
+                              "c": timer("c", "active", finishes=at(3), created=90)}}
+    piece, _ = activity_piece({}, lists, [], NOW, TZ, {})
+    assert [t["name"] for t in piece["timers"]] == ["45-second timer", "5-minute timer", "2-minute timer"]
+
+
+def test_paused_remaining_as_clock_string():
+    lists = {"timer_list.k": {"a": timer("a", "paused", remaining="0:01:30")}}
+    piece, _ = activity_piece({}, lists, [], NOW, TZ, {})
+    assert piece["timers"][0]["remaining"] == 90
+
+
+def test_utc_timestamps_come_out_in_house_time():
+    utc = "2026-11-28T02:42:00Z"
+    lists = {"timer_list.k": {"a": timer("a", "active", "P", finishes=utc)}}
+    piece, _ = activity_piece({}, lists, [], NOW, TZ, {})
+    assert piece["timers"][0]["finishesAt"] == "2026-11-27T18:42:00-08:00"
+
+
+def test_media_playing_and_recently_paused():
+    states = states_of(
+        player("media_player.a", "playing", NOW - timedelta(minutes=2)),
+        player("media_player.b", "paused", NOW - timedelta(minutes=10)),
+        player("media_player.c", "paused", NOW - timedelta(minutes=20)),
+        player("media_player.d", "idle", NOW - timedelta(minutes=1)),
+        player("media_player.e", "playing", NOW - timedelta(minutes=30)),
+    )
+    ids = ["media_player." + c for c in "abcde"] + ["media_player.gone"]
+    piece, nxt = activity_piece(states, {}, ids, NOW, TZ, {})
+    assert [m["entity"] for m in piece["media"]] == ["media_player.a", "media_player.b", "media_player.e"]
+    assert nxt == NOW + timedelta(minutes=5)
+
+
+def test_unwatched_players_are_ignored():
+    states = states_of(player("media_player.a", "playing"))
+    assert activity_piece(states, {}, [], NOW, TZ, {}) == (None, None)
+
+
+def test_media_fields():
+    pic = "/api/media_player_proxy/media_player.living_room?token=abc"
+    states = states_of(
+        player("media_player.living_room", "playing", friendly_name="Living Room", media_title="So What",
+               media_artist="Miles Davis", entity_picture=pic, supported_features=32),
+        player("media_player.kitchen", "playing", NOW - timedelta(minutes=1), supported_features=16 | 32),
+        player("media_player.den", "playing", NOW - timedelta(minutes=2), friendly_name="Den"),
+    )
+    ids = ["media_player.living_room", "media_player.kitchen", "media_player.den"]
+    piece, _ = activity_piece(states, {}, ids, NOW, TZ, {"media_player.living_room": "Living Room Sonos"})
+    living, kitchen, den = piece["media"]
+    assert living == {"entity": "media_player.living_room", "player": "Living Room Sonos",
+                      "title": "So What", "artist": "Miles Davis", "state": "playing",
+                      "cover": {"key": "living_room", "rev": hashlib.sha1(pic.encode()).hexdigest()[:10]},
+                      "canPrevious": False, "canNext": True}
+    assert kitchen["player"] == "kitchen" and kitchen["cover"] is None
+    assert kitchen["canPrevious"] and kitchen["canNext"] and kitchen["title"] is None
+    assert den["player"] == "Den" and not den["canNext"]
+
+
+def test_next_change_is_the_soonest_of_both():
+    states = states_of(player("media_player.b", "paused", NOW - timedelta(minutes=10)))
+    lists = {"timer_list.k": {"x": timer("x", "finished", ended=at(-24 * 60 + 2))}}
+    _, nxt = activity_piece(states, lists, ["media_player.b"], NOW, TZ, {})
+    assert nxt == NOW + timedelta(minutes=2)
