@@ -186,6 +186,22 @@ Item {
             verify(!p.active)
         }
 
+        function test_tap_ignored_when_actions_are_not_live() {
+            const fake = createTemporaryObject(fakeC, root, { live: false })
+            const p = createTemporaryObject(panelC, root, { actions: fake,
+                activity: { timers: [timer("a", "finished", "Pasta", root.t0 - 60000)] } })
+            tapOn(find(p, "finished0"))
+            verify(find(p, "finished0"))
+            compare(fake.sent.length, 0)
+        }
+
+        function test_long_countdown_drops_to_h2() {
+            const p = createTemporaryObject(panelC, root, {
+                activity: { timers: [timer("a", "active", "Roast", root.t0 + 240 * 60000)] } })
+            compare(p.shownTimers[0].minutes, 240)
+            verify(find(p, "large"))
+        }
+
         function test_taps_elsewhere_do_nothing() {
             const fake = createTemporaryObject(fakeC, root)
             const p = createTemporaryObject(panelC, root, { actions: fake,

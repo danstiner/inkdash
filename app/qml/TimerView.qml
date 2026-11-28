@@ -12,6 +12,7 @@ Item {
     required property var t              // {name, status, minutes, doneText}
     property string mode: "row"
     property string finishedStyle: "inverted"
+    property real inset: Theme.pad          // block: ink to edge
     signal action(string name)            // timer.dismiss | timer.add | timer.cancel
 
     readonly property bool finished: mode === "block" || mode === "line"
@@ -33,22 +34,24 @@ Item {
             anchors.fill: parent
             onClicked: v.action("timer.dismiss")
         }
-        Column {
+        Txt {
             visible: v.mode === "block"
             x: Theme.pad
-            y: Theme.pad
+            boxTop: v.inset - Theme.capTop(Theme.h3[0], Theme.h3[1], Theme.sansCap)
             width: parent.width - 2 * Theme.pad
-            spacing: Theme.px(4)
-            Txt {
-                width: parent.width
-                text: v.t.name
-                elide: Text.ElideRight
-                color: v.fg
-                font.pixelSize: Theme.h3[0]
-                lineBox: Theme.h3[1]
-                font.weight: Font.Medium
-            }
-            Txt { text: v.t.doneText; color: v.fg }
+            text: v.t.name
+            elide: Text.ElideRight
+            color: v.fg
+            font.pixelSize: Theme.h3[0]
+            lineBox: Theme.h3[1]
+            font.weight: Font.Medium
+        }
+        Txt {
+            visible: v.mode === "block"
+            x: Theme.pad
+            boxTop: v.inset - Theme.capTop(Theme.h3[0], Theme.h3[1], Theme.sansCap) + Theme.h3[1] + Theme.px(4)
+            text: v.t.doneText
+            color: v.fg
         }
         Txt {
             visible: v.mode === "line"
@@ -93,12 +96,27 @@ Item {
             boxTop: 0
             text: v.t.name
         }
+        TextMetrics {
+            id: numH1
+            font.family: Theme.serifTime
+            font.pixelSize: Theme.h1[0]
+            text: String(v.t.minutes)
+        }
+        TextMetrics {
+            id: unitH2
+            font.family: Theme.serif
+            font.weight: Font.Medium
+            font.pixelSize: Theme.h2[0]
+            text: "min"
+        }
+        // H1 digits if "NNN min" fits the column, else H2.
+        readonly property bool bigFits: numH1.advanceWidth + Theme.px(8) + unitH2.advanceWidth <= width
         Txt {
             id: bigNum
             boxTop: Theme.label[1] + Theme.px(8)
             text: String(v.t.minutes)
             font.family: Theme.serifTime
-            font.pixelSize: Theme.h1[0]
+            font.pixelSize: parent.bigFits ? Theme.h1[0] : Theme.h2[0]
             lineBox: Theme.h1[1]
         }
         Txt {
@@ -112,7 +130,7 @@ Item {
         }
         Txt {
             id: sub
-            boxTop: Theme.label[1] + Theme.px(8) + Theme.h1[1] + Theme.px(2)
+            boxTop: Theme.label[1] + Theme.px(8) + Theme.h1[1] + Theme.px(9)
             text: v.paused ? "paused" : v.t.doneText
             color: Theme.grey
         }

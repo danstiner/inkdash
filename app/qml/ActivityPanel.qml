@@ -80,14 +80,13 @@ Item {
     }
     function act(t, action) {
         const k = t.key, raw = rawTimer(k);
-        if (!raw) return;
+        if (!raw || !(actions && actions.live)) return;      // nothing can reach Home Assistant: ignore
         if (action === "timer.add") {
             added = Object.assign({}, added, { [k]: (added[k] || 0) + 60 });
             seen = Object.assign({}, seen, { [k]: sig(raw) });
         } else {
             hidden = Object.assign({}, hidden, { [k]: true });
         }
-        if (!(actions && actions.live)) return;
         const id = actions.send({ action: action, entity: t.entity, timer: t.id });
         if (id < 0) {
             revert(k);
@@ -126,10 +125,14 @@ Item {
 
     // ---- what fits
     readonly property real gap: Theme.px(12)
+    // The finished block: the ink (top of the name's capitals to the baseline
+    // of "done") sits this far from every edge, 4 px clear of the outline.
+    readonly property real blockInset: Theme.pad + Theme.px(4)
     readonly property var heights: ({
-        block: 2 * Theme.pad + Theme.h3[1] + Theme.px(4) + Theme.text[1],
+        block: 2 * blockInset + Theme.h3[1] + Theme.px(4) + Theme.baselineIn(Theme.text[0], Theme.text[1])
+                - Theme.capTop(Theme.h3[0], Theme.h3[1], Theme.sansCap),
         line: Theme.px(44),
-        large: Theme.label[1] + Theme.px(8) + Theme.h1[1] + Theme.text[1] + Theme.px(12) + Theme.px(44),
+        large: Theme.label[1] + Theme.px(8) + Theme.h1[1] + Theme.text[1] + Theme.px(20) + Theme.px(44),
         row: Theme.text[1] + Theme.px(8),
         more: Theme.text[1]
     })
@@ -195,6 +198,7 @@ Item {
                     t: slot.modelData.t
                     mode: slot.modelData.kind
                     finishedStyle: panel.finishedStyle
+                    inset: panel.blockInset
                     onAction: name => panel.act(slot.modelData.t, name)
                 }
             }
