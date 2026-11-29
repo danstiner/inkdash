@@ -237,16 +237,22 @@ In columns 1–2, with the same side column (no photo).
 
 - Title "What's cooking?" (serif Bold 24) and × (closes back to the dashboard),
   placed as the recipe title and ×.
-- **PLANNED TODAY** (column 1): today's Mealie meal-plan entries that have a
+- One column, the picker's full width (x 16 to 517.4). The first build
+  split it in two (PLANNED/RECENT, then BROWSE); with no categories, BROWSE's
+  one long list elided heavily in its 234.7 px. User: "Make the picker one
+  column, but 2/3 of the screen. We'll add filtering and categories later to
+  help deal with the overflow."
+- **PLANNED TODAY** (top): today's Mealie meal-plan entries that have a
   recipe (text-only notes are skipped), in breakfast, lunch, dinner, side
-  order; the section is left out when there are none. *(builder's call,
-  settled in review)*
-- **RECENT** (column 1, under it): the last recipes opened on the dashboard,
-  newest first, as many as fit.
-- **BROWSE** (column 2): Mealie's categories with their recipe counts.
+  order, at most three; the section is left out when there are none.
+  *(builder's call, settled in review)*
+- **RECENT** isn't shown yet (user: "Recent is a good idea but let's not do
+  it yet"). The add-on still sends the last recipes opened, for later.
+- **BROWSE** (under it): Mealie's categories with their recipe counts.
   Tapping a category shows its recipes, A–Z, in serif 18, paged like the card,
-  with "‹ <Category>" to go back.
-- Recipe titles are serif Medium 18 and elide. Tapping one opens its card.
+  with "‹ <Category>" to go back. With one list only, its recipes straight away.
+- Recipe titles are serif Medium 18 and elide at the column's full width.
+  Tapping one opens its card.
 
 ### How a recipe gets opened
 

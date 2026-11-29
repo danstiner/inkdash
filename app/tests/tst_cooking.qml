@@ -100,7 +100,8 @@ Item {
     function picker(extra) {
         return Object.assign({
             view: "picker",
-            planned: [{ id: "p1", name: "Red Wine Braised Short Ribs", meal: "dinner" }],
+            planned: [{ id: "p1", name: "Red Wine Braised Short Ribs", meal: "dinner" },
+                      { id: "p2", name: "Lemon Ricotta Pancakes", meal: "side" }],
             recent: [{ id: "r1", name: "Weeknight Chicken Tikka Masala with a very long name that elides" },
                      { id: "r2", name: "Lemon Ricotta Pancakes" }],
             categories: [
@@ -124,7 +125,7 @@ Item {
             if (!p.visible) return false;
         return true;
     }
-    // Visible items named `prefix` and a number ("ing3", "recentRow0"), top to bottom.
+    // Visible items named `prefix` and a number ("ing3", "plannedRow0"), top to bottom.
     function rows(it, prefix) {
         const out = [], re = new RegExp("^" + prefix + "\\d*$");
         (function walk(x) {
@@ -132,13 +133,6 @@ Item {
             for (const c of x.children) walk(c);
         })(it);
         return out.sort((a, b) => a.mapToItem(it, 0, 0).y - b.mapToItem(it, 0, 0).y);
-    }
-    // The same, in reading order for columns: down the first column, then the next.
-    function colRows(it, prefix) {
-        return rows(it, prefix).sort((a, b) => {
-            const pa = a.mapToItem(it, 0, 0), pb = b.mapToItem(it, 0, 0);
-            return Math.abs(pa.x - pb.x) > 1 ? pa.x - pb.x : pa.y - pb.y;
-        });
     }
     function texts(r) {
         const out = [];
@@ -808,7 +802,7 @@ Item {
             const p = find(dash, "recipePicker");
             verify(!p.loading);
             verify(!find(p, "loading").visible);
-            compare(rows(p, "plannedRow").length, 1);
+            compare(rows(p, "plannedRow").length, 2);
             dash.d = withCooking(ribs({ loading: true }));
             const c = find(dash, "recipeCard");
             verify(!c.loading);
@@ -816,22 +810,10 @@ Item {
             compare(rows(c, "ing").length, 6);
         }
 
-        function test_browse_columns_set_on_the_view() {
-            const all = Array.from({ length: 28 }, (_, i) => ({ id: "a" + i, name: "Recipe " + String(100 + i) }));
-            const dash = dashWith(picker({ categories: [{ name: "All recipes", recipes: all }] })).dash;
-            const view = find(dash, "cookingView");
-            compare(view.browseColumns, 2);
-            compare(find(dash, "recipePicker").cols, 2);
-            view.browseColumns = 3;
-            const p = find(dash, "recipePicker");
-            compare(p.cols, 3);
-            compare(find(colRows(p, "browseRow")[0], "name").font.family, Theme.sans);
-        }
-
         function test_close_from_the_loading_card() {
             const t = dashWith(picker());
             const dash = t.dash, fake = t.fake;
-            tapOn(rows(find(dash, "recipePicker"), "recentRow")[1]);
+            tapOn(rows(find(dash, "recipePicker"), "plannedRow")[1]);
             const c = find(dash, "recipeCard");
             verify(c.loading);
             tapOn(find(c, "close"));
@@ -842,7 +824,7 @@ Item {
             verify(!find(dash, "cookingView").visible);
             compare(homeTexts(dash).indexOf("Recipe failed"), -1);
             const r = ribs();
-            r.recipe.id = "r2";
+            r.recipe.id = "p2";
             dash.d = withCooking(r);
             verify(!find(dash, "cookingView").visible);
             dash.d = base();
@@ -861,41 +843,44 @@ Item {
             compare(title.font.weight, Font.Bold);
             tapOn(find(p, "close"));
             compare(closeSpy.count, 1);
-            compare(p.browseColumns, 2, "two columns by default");
-            const colW = (root.frameW - Theme.columnGutter) / 2, col2X = colW + Theme.columnGutter;
 
-            // PLANNED TODAY | RECENT side by side, BROWSE under them across the picker.
-            const planned = find(p, "plannedLabel"), recent = find(p, "recentLabel"), browse = find(p, "browseLabel");
-            compare(planned.text, "Planned today"); compare(recent.text, "Recent"); compare(browse.text, "Browse");
-            verify(planned.visible && recent.visible && browse.visible);
-            near(leftOf(planned, p), 0, "PLANNED in column 1");
-            near(leftOf(recent, p), col2X, "RECENT in column 2");
-            near(baselineOf(planned, p), baselineOf(recent, p), "PLANNED level with RECENT");
+            // One column, the picker's full width: PLANNED TODAY, then BROWSE. No RECENT (not yet).
+            const planned = find(p, "plannedLabel"), browse = find(p, "browseLabel");
+            compare(planned.text, "Planned today"); compare(browse.text, "Browse");
+            verify(planned.visible && browse.visible);
+            verify(!find(p, "recentLabel"), "no RECENT");
+            compare(rows(p, "recentRow").length, 0);
+            near(leftOf(planned, p), 0, "PLANNED at the left");
             near(capTop(planned, Theme.sansCap, p), Theme.px(56) + Theme.capTop(Theme.label[0], Theme.label[1], Theme.sansCap), "labels at 56");
             near(leftOf(browse, p), 0, "BROWSE at the left");
 
-            const pr = rows(p, "plannedRow"), rr = rows(p, "recentRow");
-            compare(pr.map(r => find(r, "name").text), ["Red Wine Braised Short Ribs"]);
-            compare(rr.map(r => find(r, "name").text), ["Weeknight Chicken Tikka Masala with a very long name that elides", "Lemon Ricotta Pancakes"]);
-            near(topOf(rr[1], p) - topOf(rr[0], p), Theme.para[1] + Theme.px(6), "pitch 31.2");
-            verify(rr.every(r => Math.abs(leftOf(r, p) - col2X) <= 1), "recent rows in column 2");
-            near(topOf(pr[0], p), topOf(rr[0], p), "first rows level");
-            const n0 = find(rr[0], "name");
+            const pr = rows(p, "plannedRow");
+            compare(pr.map(r => find(r, "name").text), ["Red Wine Braised Short Ribs", "Lemon Ricotta Pancakes"]);
+            near(topOf(pr[1], p) - topOf(pr[0], p), Theme.para[1] + Theme.px(6), "pitch 31.2");
+            const n0 = find(pr[0], "name");
             compare(n0.font.family, Theme.serif); compare(n0.font.weight, Font.Medium); compare(n0.font.pixelSize, Theme.para[0]);
-            verify(n0.truncated, "a long title elides");
-            verify(rightOf(n0, p) <= root.frameW + 0.5, "inside the picker");
-            verify(rightOf(find(pr[0], "name"), p) <= colW + 0.5, "inside column 1");
-            verify(topOf(browse, p) >= bottomOf(rr[1], p), "BROWSE under the recent rows");
+            near(pr[0].width, root.frameW, "rows the picker's full width");
+            verify(!n0.truncated, "a long title fits the full width");
+            near(capTop(browse, Theme.sansCap, p) - Theme.capTop(Theme.label[0], Theme.label[1], Theme.sansCap),
+                 bottomOf(pr[1], p) + Theme.px(6) + Theme.px(12), "BROWSE 12 below the planned rows' pitch");
+            // A very long title elides at the full width.
+            p.cooking = picker({ planned: [{ id: "x", name: "Weeknight Chicken Tikka Masala with a very long name that goes on and on and on past the edge", meal: "dinner" }] });
+            const nx = find(rows(p, "plannedRow")[0], "name");
+            verify(nx.truncated);
+            verify(rightOf(nx, p) <= root.frameW + 0.5);
+            // At most three planned rows.
+            p.cooking = picker({ planned: Array.from({ length: 5 }, (_, i) => ({ id: "q" + i, name: "Q" + i, meal: "dinner" })) });
+            compare(rows(p, "plannedRow").map(r => find(r, "name").text), ["Q0", "Q1", "Q2"]);
+            p.cooking = picker();
 
-            // Categories in the columns, counts at each column's right.
-            const br = colRows(p, "browseRow");
+            // Categories, counts at the right edge.
+            const br = rows(p, "browseRow");
             compare(br.map(r => find(r, "name").text), ["Dinner", "Soups"]);
             compare(br.map(r => find(r, "count").text), ["3", "1"]);
             compare(find(br[0], "count").color, Theme.grey);
-            near(rightOf(find(br[0], "count"), p), colW, "count at column 1's right");
-            near(rightOf(find(br[1], "count"), p), root.frameW, "count at column 2's right");
+            near(rightOf(find(br[0], "count"), p), root.frameW, "counts at the right");
 
-            // Into a category: A-Z down then across, with "‹ Dinner" to go back. Nothing is sent.
+            // Into a category: A-Z, with "‹ Dinner" to go back. Nothing is sent.
             tapOn(br[0]);
             verify(!browse.visible);
             const back = find(p, "back");
@@ -903,75 +888,33 @@ Item {
             compare(find(back, "backText").text, "‹ Dinner");
             near(leftOf(back, p), 0, "‹ at the left");
             near(back.y + back.height / 2, browse.y + browse.height / 2, "‹ in the label's place");
-            const dinner = colRows(p, "browseRow");
-            compare(dinner.map(r => find(r, "name").text), ["Arroz con pollo", "Braised ribs", "Chili"]);
-            near(leftOf(dinner[2], p), col2X, "Chili tops column 2");
-            near(topOf(dinner[2], p), topOf(dinner[0], p), "column tops level");
-            verify(dinner.every(r => !find(r, "count").visible));
+            compare(rows(p, "browseRow").map(r => find(r, "name").text), ["Arroz con pollo", "Braised ribs", "Chili"]);
+            verify(rows(p, "browseRow").every(r => !find(r, "count").visible && Math.abs(leftOf(r, p)) <= 1));
             verify(!find(p, "pager").visible);
             compare(openSpy.count, 0);
             tapOn(back);
             verify(browse.visible);
-            compare(colRows(p, "browseRow").map(r => find(r, "name").text), ["Dinner", "Soups"]);
+            compare(rows(p, "browseRow").map(r => find(r, "name").text), ["Dinner", "Soups"]);
 
-            // A long category pages, both columns above the pager.
+            // A long category pages above the pager.
             const many = picker();
-            many.categories[0].recipes = Array.from({ length: 60 }, (_, i) => ({ id: "m" + i, name: "Recipe " + String(100 + i) }));
+            many.categories[0].recipes = Array.from({ length: 40 }, (_, i) => ({ id: "m" + i, name: "Recipe " + String(100 + i) }));
             p.cooking = many;
-            tapOn(colRows(p, "browseRow")[0]);
+            tapOn(rows(p, "browseRow")[0]);
             const pager = find(p, "pager");
             verify(pager.visible);
-            const first = colRows(p, "browseRow");
+            const first = rows(p, "browseRow");
             compare(find(first[0], "name").text, "Recipe 100");
-            compare(first.length % 2, 0, "full columns");
-            near(leftOf(first[first.length / 2], p), col2X, "the second half in column 2");
             for (const r of first) verify(bottomOf(r, p) <= topOf(pager, p) + 0.5, "rows above the pager");
             tapOn(find(pager, "next"));
-            compare(find(colRows(p, "browseRow")[0], "name").text, "Recipe " + String(100 + first.length));
+            compare(find(rows(p, "browseRow")[0], "name").text, "Recipe " + String(100 + first.length));
             tapOn(back);
             verify(!pager.visible);
 
-            // Nothing planned: RECENT alone, across the columns.
+            // Nothing planned: BROWSE at the top.
             p.cooking = picker({ planned: [] });
             verify(!planned.visible);
-            near(leftOf(recent, p), 0, "RECENT at the left");
-            const alone = colRows(p, "recentRow");
-            near(leftOf(alone[1], p), col2X, "the second recent in column 2");
-            near(topOf(alone[1], p), topOf(alone[0], p), "one row");
-            // At most three rows: ten recents show six.
-            p.cooking = picker({ planned: [], recent: Array.from({ length: 10 }, (_, i) => ({ id: "r" + i, name: "R" + i })) });
-            compare(colRows(p, "recentRow").map(r => find(r, "name").text), ["R0", "R1", "R2", "R3", "R4", "R5"]);
-            // Neither: BROWSE at the top.
-            p.cooking = picker({ planned: [], recent: [] });
-            verify(!recent.visible);
-            near(baselineOf(browse, p), baselineOf(planned, p), "BROWSE at 56");
-        }
-
-        function test_picker_three_columns() {
-            const all = Array.from({ length: 28 }, (_, i) => ({ id: "a" + i, name: "Recipe " + String(100 + i) }));
-            const recent = [0, 1, 2, 3].map(i => ({ id: "a" + i, name: "Recipe " + String(100 + i) }));
-            const p = createTemporaryObject(pickerC, root, { browseColumns: 3, cooking: picker({ planned: [], recent: recent, categories: [{ name: "All recipes", recipes: all }] }) });
-            const gap = Theme.px(24), colW = (root.frameW - 2 * gap) / 3;
-            const br = colRows(p, "browseRow");
-            compare(br.length, 28, "all on one page");
-            verify(!find(p, "pager").visible);
-            const n0 = find(br[0], "name");
-            compare(n0.font.family, Theme.sans); compare(n0.font.weight, Font.Normal); compare(n0.font.pixelSize, Theme.text[0]);
-            near(br[1].y - br[0].y, Theme.text[1] + Theme.px(6), "pitch 26.8");
-            // 10, 10, 8: down then across.
-            const xs = [0, colW + gap, 2 * (colW + gap)];
-            compare(br.filter(r => Math.abs(leftOf(r, p) - xs[0]) <= 1).length, 10);
-            compare(br.filter(r => Math.abs(leftOf(r, p) - xs[1]) <= 1).length, 10);
-            compare(br.filter(r => Math.abs(leftOf(r, p) - xs[2]) <= 1).length, 8);
-            compare(br.map(r => find(r, "name").text), all.map(r => r.name));
-            for (const r of br) verify(rightOf(find(r, "name"), p) <= leftOf(r, p) + colW + 0.5, "inside its column");
-            near(rightOf(br[27], p), root.frameW, "the last column ends at the picker's edge");
-            verify(bottomOf(br[9], p) <= root.frameH + 0.5);
-            // RECENT across the three columns, in sans 16 too.
-            const rr = colRows(p, "recentRow");
-            compare(rr.length, 4);
-            compare(find(rr[0], "name").font.family, Theme.sans);
-            near(leftOf(rr[2], p), xs[1], "two rows: the third recent tops column 2");
+            near(capTop(browse, Theme.sansCap, p), Theme.px(56) + Theme.capTop(Theme.label[0], Theme.label[1], Theme.sansCap), "BROWSE at 56");
         }
 
         function test_picker_one_list_shows_its_recipes() {
@@ -982,16 +925,16 @@ Item {
             verify(browse.visible, "BROWSE stays");
             compare(browse.text, "Browse");
             verify(!back.visible, "nothing to go back to");
-            const first = colRows(p, "browseRow");
+            const first = rows(p, "browseRow");
             compare(find(first[0], "name").text, "Recipe 173", "A-Z");
             verify(first.every(r => !find(r, "count").visible), "recipes, not categories");
             verify(pager.visible, "28 recipes page");
             for (const r of first) verify(bottomOf(r, p) <= topOf(pager, p) + 0.5, "rows above the pager");
             tapOn(find(pager, "next"));
-            compare(find(colRows(p, "browseRow")[0], "name").text, "Recipe " + String(173 + first.length));
+            compare(find(rows(p, "browseRow")[0], "name").text, "Recipe " + String(173 + first.length));
             verify(!back.visible);
             // A recipe opens straight from the list.
-            tapOn(colRows(p, "browseRow")[0]);
+            tapOn(rows(p, "browseRow")[0]);
             compare(openSpy.count, 1);
             compare([openSpy.signalArguments[0][0], openSpy.signalArguments[0][1]], ["a" + String(200 - 173 - first.length), "Recipe " + String(173 + first.length)]);
 
@@ -1004,7 +947,7 @@ Item {
             verify(back.visible);
             p.cooking = picker({ categories: [picker().categories[0]] });
             verify(browse.visible && !back.visible);
-            compare(colRows(p, "browseRow").map(r => find(r, "name").text), ["Arroz con pollo", "Braised ribs", "Chili"]);
+            compare(rows(p, "browseRow").map(r => find(r, "name").text), ["Arroz con pollo", "Braised ribs", "Chili"]);
         }
 
         // ---- switching views at once
@@ -1030,7 +973,7 @@ Item {
             near(leftOf(l, p), 0, "loading x");
             near(capTop(l, Theme.sansCap, p), Theme.px(56) + Theme.capTop(Theme.label[0], Theme.label[1], Theme.sansCap), "loading caps level with the labels'");
             compare(rows(p, "browseRow").length, 0);
-            verify(!find(p, "browseLabel").visible && !find(p, "recentLabel").visible && !find(p, "plannedLabel").visible);
+            verify(!find(p, "browseLabel").visible && !find(p, "plannedLabel").visible);
             verify(find(dash, "sideTime").visible && find(dash, "cookingHome").visible, "the side column as usual");
             tapOn(cookButton(dash));                        // hidden, but one at a time anyway
             compare(fake.sent.length, 1);
@@ -1090,8 +1033,8 @@ Item {
             const t = dashWith(picker(), { policy: pol });
             const dash = t.dash, fake = t.fake;
             let soon = pol.soon;
-            tapOn(rows(find(dash, "recipePicker"), "recentRow")[1]);
-            compare(lastSent(fake), { action: "cooking.open", recipe: "r2" });
+            tapOn(rows(find(dash, "recipePicker"), "plannedRow")[1]);
+            compare(lastSent(fake), { action: "cooking.open", recipe: "p2" });
             compare(pol.soon, ++soon, "one refresh, at once");
             const c = find(dash, "recipeCard");
             verify(visibleIn(c));
@@ -1116,7 +1059,7 @@ Item {
             compare(pol.soon, soon);
             // The recipe arrives: the same card fills in, no second refresh.
             const r = ribs();
-            r.recipe.id = "r2";
+            r.recipe.id = "p2";
             dash.d = withCooking(r);
             verify(find(dash, "recipeCard") === c, "the same card");
             verify(!c.loading && !l.visible);
@@ -1135,7 +1078,7 @@ Item {
             const t = dashWith(picker(), { policy: pol });
             const dash = t.dash, fake = t.fake;
             let soon = pol.soon;
-            tapOn(rows(find(dash, "recipePicker"), "recentRow")[1]);
+            tapOn(rows(find(dash, "recipePicker"), "plannedRow")[1]);
             compare(pol.soon, ++soon);
             fake.actionResult(fake.sent[0].id, false, "x");
             verify(visibleIn(find(dash, "recipePicker")), "back on the picker");

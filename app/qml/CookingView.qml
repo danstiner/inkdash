@@ -20,7 +20,6 @@ Item {
     id: view
     property var cooking: null             // what to show (CookingNav.shown), or null
     property bool loading: false           // `cooking` is a stand-in until the add-on answers (CookingNav.loading)
-    property int browseColumns: 2          // the picker's list: 2 or 3 columns
     property var now: new Date()
     property var actions: null
     property Item panel: null              // the ActivityPanel: what its rows need
@@ -60,7 +59,6 @@ Item {
             objectName: "recipePicker"
             cooking: view.cooking
             loading: view.loading
-            browseColumns: view.browseColumns
             onOpenRequested: (id, name) => view.openRequested(id, name)
             onCloseRequested: view.closeRequested()
         }
