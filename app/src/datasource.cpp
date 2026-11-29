@@ -253,7 +253,7 @@ void DataSource::reload()
         if (!m_nam)
             m_nam = new QNetworkAccessManager(this);
         QNetworkRequest request(url);
-        request.setTransferTimeout(15000);
+        request.setTransferTimeout(30000);
         if (!m_token.isEmpty())
             request.setRawHeader("Authorization", "Bearer " + m_token.toUtf8());
         QNetworkReply *reply = m_nam->get(request);

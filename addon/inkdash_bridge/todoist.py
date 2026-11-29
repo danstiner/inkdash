@@ -6,7 +6,7 @@ from datetime import date, datetime
 
 import aiohttp
 
-TIMEOUT = aiohttp.ClientTimeout(total=20)
+TIMEOUT = aiohttp.ClientTimeout(total=30)
 
 
 @dataclass(frozen=True)
