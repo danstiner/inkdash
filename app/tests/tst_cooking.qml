@@ -133,6 +133,13 @@ Item {
         })(it);
         return out.sort((a, b) => a.mapToItem(it, 0, 0).y - b.mapToItem(it, 0, 0).y);
     }
+    // The same, in reading order for columns: down the first column, then the next.
+    function colRows(it, prefix) {
+        return rows(it, prefix).sort((a, b) => {
+            const pa = a.mapToItem(it, 0, 0), pb = b.mapToItem(it, 0, 0);
+            return Math.abs(pa.x - pb.x) > 1 ? pa.x - pb.x : pa.y - pb.y;
+        });
+    }
     function texts(r) {
         const out = [];
         (function walk(it) {
@@ -733,62 +740,117 @@ Item {
             compare(title.font.weight, Font.Bold);
             tapOn(find(p, "close"));
             compare(closeSpy.count, 1);
+            compare(p.browseColumns, 2, "two columns by default");
+            const colW = (root.frameW - Theme.columnGutter) / 2, col2X = colW + Theme.columnGutter;
 
+            // PLANNED TODAY | RECENT side by side, BROWSE under them across the picker.
             const planned = find(p, "plannedLabel"), recent = find(p, "recentLabel"), browse = find(p, "browseLabel");
             compare(planned.text, "Planned today"); compare(recent.text, "Recent"); compare(browse.text, "Browse");
             verify(planned.visible && recent.visible && browse.visible);
             near(leftOf(planned, p), 0, "PLANNED in column 1");
-            near(leftOf(browse, p), (root.frameW + Theme.columnGutter) / 2, "BROWSE in column 2");
-            near(baselineOf(planned, p), baselineOf(browse, p), "PLANNED level with BROWSE");
+            near(leftOf(recent, p), col2X, "RECENT in column 2");
+            near(baselineOf(planned, p), baselineOf(recent, p), "PLANNED level with RECENT");
+            near(capTop(planned, Theme.sansCap, p), Theme.px(56) + Theme.capTop(Theme.label[0], Theme.label[1], Theme.sansCap), "labels at 56");
+            near(leftOf(browse, p), 0, "BROWSE at the left");
 
             const pr = rows(p, "plannedRow"), rr = rows(p, "recentRow");
             compare(pr.map(r => find(r, "name").text), ["Red Wine Braised Short Ribs"]);
             compare(rr.map(r => find(r, "name").text), ["Weeknight Chicken Tikka Masala with a very long name that elides", "Lemon Ricotta Pancakes"]);
-            verify(topOf(recent, p) > bottomOf(pr[0], p), "RECENT under PLANNED TODAY");
+            near(topOf(rr[1], p) - topOf(rr[0], p), Theme.para[1] + Theme.px(6), "pitch 31.2");
+            verify(rr.every(r => Math.abs(leftOf(r, p) - col2X) <= 1), "recent rows in column 2");
+            near(topOf(pr[0], p), topOf(rr[0], p), "first rows level");
             const n0 = find(rr[0], "name");
             compare(n0.font.family, Theme.serif); compare(n0.font.weight, Font.Medium); compare(n0.font.pixelSize, Theme.para[0]);
             verify(n0.truncated, "a long title elides");
-            verify(rightOf(n0, p) <= (root.frameW - Theme.columnGutter) / 2 + 0.5, "inside column 1");
+            verify(rightOf(n0, p) <= root.frameW + 0.5, "inside the picker");
+            verify(rightOf(find(pr[0], "name"), p) <= colW + 0.5, "inside column 1");
+            verify(topOf(browse, p) >= bottomOf(rr[1], p), "BROWSE under the recent rows");
 
-            const br = rows(p, "browseRow");
+            // Categories in the columns, counts at each column's right.
+            const br = colRows(p, "browseRow");
             compare(br.map(r => find(r, "name").text), ["Dinner", "Soups"]);
             compare(br.map(r => find(r, "count").text), ["3", "1"]);
             compare(find(br[0], "count").color, Theme.grey);
-            near(rightOf(find(br[0], "count"), p), root.frameW, "counts at the right");
+            near(rightOf(find(br[0], "count"), p), colW, "count at column 1's right");
+            near(rightOf(find(br[1], "count"), p), root.frameW, "count at column 2's right");
 
-            // Into a category: A-Z, with "‹ Dinner" to go back. Nothing is sent.
+            // Into a category: A-Z down then across, with "‹ Dinner" to go back. Nothing is sent.
             tapOn(br[0]);
             verify(!browse.visible);
             const back = find(p, "back");
             verify(back.visible);
             compare(find(back, "backText").text, "‹ Dinner");
-            compare(rows(p, "browseRow").map(r => find(r, "name").text), ["Arroz con pollo", "Braised ribs", "Chili"]);
-            verify(rows(p, "browseRow").every(r => !find(r, "count").visible));
+            near(leftOf(back, p), 0, "‹ at the left");
+            near(back.y + back.height / 2, browse.y + browse.height / 2, "‹ in the label's place");
+            const dinner = colRows(p, "browseRow");
+            compare(dinner.map(r => find(r, "name").text), ["Arroz con pollo", "Braised ribs", "Chili"]);
+            near(leftOf(dinner[2], p), col2X, "Chili tops column 2");
+            near(topOf(dinner[2], p), topOf(dinner[0], p), "column tops level");
+            verify(dinner.every(r => !find(r, "count").visible));
             verify(!find(p, "pager").visible);
             compare(openSpy.count, 0);
             tapOn(back);
             verify(browse.visible);
-            compare(rows(p, "browseRow").map(r => find(r, "name").text), ["Dinner", "Soups"]);
+            compare(colRows(p, "browseRow").map(r => find(r, "name").text), ["Dinner", "Soups"]);
 
-            // A long category pages.
+            // A long category pages, both columns above the pager.
             const many = picker();
-            many.categories[0].recipes = Array.from({ length: 40 }, (_, i) => ({ id: "m" + i, name: "Recipe " + String(100 + i) }));
+            many.categories[0].recipes = Array.from({ length: 60 }, (_, i) => ({ id: "m" + i, name: "Recipe " + String(100 + i) }));
             p.cooking = many;
-            tapOn(rows(p, "browseRow")[0]);
+            tapOn(colRows(p, "browseRow")[0]);
             const pager = find(p, "pager");
             verify(pager.visible);
-            const first = rows(p, "browseRow");
+            const first = colRows(p, "browseRow");
             compare(find(first[0], "name").text, "Recipe 100");
+            compare(first.length % 2, 0, "full columns");
+            near(leftOf(first[first.length / 2], p), col2X, "the second half in column 2");
             for (const r of first) verify(bottomOf(r, p) <= topOf(pager, p) + 0.5, "rows above the pager");
             tapOn(find(pager, "next"));
-            compare(find(rows(p, "browseRow")[0], "name").text, "Recipe " + String(100 + first.length));
+            compare(find(colRows(p, "browseRow")[0], "name").text, "Recipe " + String(100 + first.length));
             tapOn(back);
             verify(!pager.visible);
 
-            // Nothing planned: the section is left out and RECENT moves up.
+            // Nothing planned: RECENT alone, across the columns.
             p.cooking = picker({ planned: [] });
             verify(!planned.visible);
-            near(baselineOf(recent, p), baselineOf(browse, p), "RECENT at the top");
+            near(leftOf(recent, p), 0, "RECENT at the left");
+            const alone = colRows(p, "recentRow");
+            near(leftOf(alone[1], p), col2X, "the second recent in column 2");
+            near(topOf(alone[1], p), topOf(alone[0], p), "one row");
+            // At most three rows: ten recents show six.
+            p.cooking = picker({ planned: [], recent: Array.from({ length: 10 }, (_, i) => ({ id: "r" + i, name: "R" + i })) });
+            compare(colRows(p, "recentRow").map(r => find(r, "name").text), ["R0", "R1", "R2", "R3", "R4", "R5"]);
+            // Neither: BROWSE at the top.
+            p.cooking = picker({ planned: [], recent: [] });
+            verify(!recent.visible);
+            near(baselineOf(browse, p), baselineOf(planned, p), "BROWSE at 56");
+        }
+
+        function test_picker_three_columns() {
+            const all = Array.from({ length: 28 }, (_, i) => ({ id: "a" + i, name: "Recipe " + String(100 + i) }));
+            const recent = [0, 1, 2, 3].map(i => ({ id: "a" + i, name: "Recipe " + String(100 + i) }));
+            const p = createTemporaryObject(pickerC, root, { browseColumns: 3, cooking: picker({ planned: [], recent: recent, categories: [{ name: "All recipes", recipes: all }] }) });
+            const gap = Theme.px(24), colW = (root.frameW - 2 * gap) / 3;
+            const br = colRows(p, "browseRow");
+            compare(br.length, 28, "all on one page");
+            verify(!find(p, "pager").visible);
+            const n0 = find(br[0], "name");
+            compare(n0.font.family, Theme.sans); compare(n0.font.weight, Font.Normal); compare(n0.font.pixelSize, Theme.text[0]);
+            near(br[1].y - br[0].y, Theme.text[1] + Theme.px(6), "pitch 26.8");
+            // 10, 10, 8: down then across.
+            const xs = [0, colW + gap, 2 * (colW + gap)];
+            compare(br.filter(r => Math.abs(leftOf(r, p) - xs[0]) <= 1).length, 10);
+            compare(br.filter(r => Math.abs(leftOf(r, p) - xs[1]) <= 1).length, 10);
+            compare(br.filter(r => Math.abs(leftOf(r, p) - xs[2]) <= 1).length, 8);
+            compare(br.map(r => find(r, "name").text), all.map(r => r.name));
+            for (const r of br) verify(rightOf(find(r, "name"), p) <= leftOf(r, p) + colW + 0.5, "inside its column");
+            near(rightOf(br[27], p), root.frameW, "the last column ends at the picker's edge");
+            verify(bottomOf(br[9], p) <= root.frameH + 0.5);
+            // RECENT across the three columns, in sans 16 too.
+            const rr = colRows(p, "recentRow");
+            compare(rr.length, 4);
+            compare(find(rr[0], "name").font.family, Theme.sans);
+            near(leftOf(rr[2], p), xs[1], "two rows: the third recent tops column 2");
         }
 
         function test_picker_one_list_shows_its_recipes() {
@@ -799,16 +861,16 @@ Item {
             verify(browse.visible, "BROWSE stays");
             compare(browse.text, "Browse");
             verify(!back.visible, "nothing to go back to");
-            const first = rows(p, "browseRow");
+            const first = colRows(p, "browseRow");
             compare(find(first[0], "name").text, "Recipe 173", "A-Z");
             verify(first.every(r => !find(r, "count").visible), "recipes, not categories");
             verify(pager.visible, "28 recipes page");
             for (const r of first) verify(bottomOf(r, p) <= topOf(pager, p) + 0.5, "rows above the pager");
             tapOn(find(pager, "next"));
-            compare(find(rows(p, "browseRow")[0], "name").text, "Recipe " + String(173 + first.length));
+            compare(find(colRows(p, "browseRow")[0], "name").text, "Recipe " + String(173 + first.length));
             verify(!back.visible);
             // A recipe opens straight from the list.
-            tapOn(rows(p, "browseRow")[0]);
+            tapOn(colRows(p, "browseRow")[0]);
             compare(openSpy.count, 1);
             compare([openSpy.signalArguments[0][0], openSpy.signalArguments[0][1]], ["a" + String(200 - 173 - first.length), "Recipe " + String(173 + first.length)]);
 
@@ -821,7 +883,7 @@ Item {
             verify(back.visible);
             p.cooking = picker({ categories: [picker().categories[0]] });
             verify(browse.visible && !back.visible);
-            compare(rows(p, "browseRow").map(r => find(r, "name").text), ["Arroz con pollo", "Braised ribs", "Chili"]);
+            compare(colRows(p, "browseRow").map(r => find(r, "name").text), ["Arroz con pollo", "Braised ribs", "Chili"]);
         }
 
         // ---- switching views at once
