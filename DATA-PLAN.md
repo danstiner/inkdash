@@ -122,9 +122,17 @@ The add-on connects to `ws://supervisor/core/websocket` and authenticates with
   The `calendars_exclude` option lists any that shouldn't appear, such as
   work. Calendars from Home Assistant's Todoist integration (one per
   project) are always skipped, since those tasks are already in the to-do list.
-- **Fetching:** `calendar.get_events` for today, 00:00 to 24:00 in Home
-  Assistant's time zone (`get_config`). Every 5 minutes, and whenever a
-  calendar entity changes.
+- **Fetching:** `calendar.get_events` for three local days, from today's
+  00:00 to 00:00 three days later, in Home Assistant's time zone
+  (`get_config`). Every 5 minutes, and whenever a calendar entity changes.
+- **Three days.** The contract has `calendar.days`: 3 entries, today first,
+  each `{"date": "YYYY-MM-DD", "events": [...]}`. An event looks like one in
+  `calendar.today`: `title` and `allDay`, or `start` and `end` as "HH:MM",
+  clamped to "00:00" and "23:59". An event that crosses a day's edge also has
+  `from` and `until`, its real start and end ("HH:MM", or "YYYY-MM-DD HH:MM"
+  when that is on another day). The app's three-day view (tap TODAY) reads it.
+  `calendar.today` is unchanged. The summary's event details still come only
+  from today's events.
 - **All-day events** (holidays, birthdays, "Mom visiting") become **untimed
   rows** at the top of Today, starting at the left edge without the time
   column. They also go to the summary.

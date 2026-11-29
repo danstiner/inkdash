@@ -95,6 +95,8 @@ They invert while pressed, which is the quickest feedback e-ink can give.
 - **Cooking:** tap a recipe to open it. Tap an ingredient to cross it off, a
   bold underlined time in a step to start a timer, a "+" to add the ingredient
   to the shopping list, and × to close. Long recipes have pages (‹ ›).
+- **Calendar:** tap the TODAY list to open a three-day view (today and the
+  next two days). × closes it, and so does 15 minutes without a touch.
 - **To-dos:** tap one to tick it. It leaves the list a moment later.
 - **Artwork:** tap it to open the gallery. In the gallery, tap the left or
   right third to browse, or the middle to return.
@@ -122,6 +124,7 @@ local `HH:MM`. Any number may be `null`, which shows as "—".
 | `summary` | string, ≤ 160 characters (three lines) | the serif line under the masthead (LLM-written: only what's unusual today) |
 | `weather` | `null`, or `condition`, `temperature`, `high`, `low`, `daily[3] {day, condition, high, low}` | the masthead's weather block (omitted when `null`); conditions use Home Assistant names (`rainy`, `partlycloudy`, …) |
 | `calendar.today` | `[{start, end, title}]`, or `{title, allDay: true}` for an all-day event | timed rows (all-day events are untimed rows); finished events drop off first when space runs out |
+| `calendar.days` | `[{date, events}]`, 3 entries, today first; events like `today`'s, plus `from` / `until` when clipped at midnight | the three-day view (tap TODAY) |
 | `tasks` | `[{id, title, done, due, overdue}]` | open to-dos with checkboxes; done ones are hidden. `due` is an ISO date or `null`; an overdue task shows its due date |
 | `cards` | up to four typed cards | the bottom row, left to right; an unknown type leaves its column empty |
 | `cards[]` `climate` | `entity`, `mode` (heat/cool/heat_cool/off), `action`, `current`, `humidity`, `heatTo`, `coolTo` | Heat card |
