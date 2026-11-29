@@ -248,3 +248,28 @@ async def test_loop_survives_a_failing_iteration(tmp_path, monkeypatch):
     finally:
         await env.timers.aclose()
         await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_persistent_failure_does_not_starve_the_loop(tmp_path, monkeypatch):
+    env = Env(tmp_path / "k.json")
+    env.timers.start("A", 10, "r:1")        # leaves the wake event set
+
+    def broken(*args, **kwargs):
+        raise TypeError("state bug")
+
+    monkeypatch.setattr(env.timers, "_settle", broken)
+    ticks = 0
+
+    async def counter():
+        nonlocal ticks
+        for _ in range(20):
+            await asyncio.sleep(0)
+            ticks += 1
+
+    task = await running(env)
+    try:
+        await asyncio.wait_for(counter(), 1)
+        assert ticks == 20
+    finally:
+        await env.timers.aclose()
+        await asyncio.gather(task, return_exceptions=True)

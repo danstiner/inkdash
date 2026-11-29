@@ -97,16 +97,17 @@ class KitchenTimers:
         self._task = asyncio.current_task()
         while True:
             wait = self._poll_s
+            self._wake.clear()          # before the work, so a change made meanwhile is not lost
             try:
                 self._settle()
                 await self._flush()
-                self._wake.clear()
                 # The injected clock decides when it is; real time only drives the waiting.
                 soonest = self._soonest()
                 if soonest is not None:
                     wait = min(wait, max(0.0, (soonest - self._clock()).total_seconds()))
             except Exception:
                 log.exception("kitchen timer loop failed; carrying on")
+                await asyncio.sleep(self._poll_s)       # never spin on a persistent failure
             try:
                 await asyncio.wait_for(self._wake.wait(), wait)
             except asyncio.TimeoutError:
