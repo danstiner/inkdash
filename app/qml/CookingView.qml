@@ -11,7 +11,10 @@ import "Fmt.js" as Fmt
 //   [                           ] [Home card ]   placed at panelTop by Dashboard
 //
 // The photo only gets the height the activity panel's rows don't need, and
-// goes when that is under 60 px. Long-press the time for the system menu.
+// goes when that is under 60 px. It is decoded once at the largest size it can
+// have and cropped to what it gets, so a timer row coming or going doesn't
+// reload it (a blank, then a redraw, on e-ink). Long-press the time for the
+// system menu.
 Item {
     id: view
     property var cooking: null             // the data's `cooking`, or null
@@ -119,6 +122,8 @@ Item {
     // Whole pixels, rounded down: the panel then never ends up a hair short of its rows.
     readonly property real photoRoom: Math.floor(panelBottom - photoTop - (panelNeed > 0 ? panelNeed + Theme.px(16) : 0))
     readonly property bool showPhoto: !!(photo && photo.key) && photoRoom >= Theme.px(60)
+    // The room with no rows: the add-on renders the photo to cover this (549 x 789).
+    readonly property real photoRoomMax: Math.floor(panelBottom - photoTop)
     // 16 under the photo, or under the date.
     readonly property real panelTop: showPhoto ? photoTop + photoRoom + Theme.px(16) : dateBaseline + Theme.px(16)
 
@@ -130,9 +135,10 @@ Item {
         width: view.col3
         height: Math.max(0, view.photoRoom)
         fillMode: Image.PreserveAspectCrop
-        // Decoded at the size on screen, grey and dithered like the artwork.
-        sourceSize.width: Math.round(width * Theme.pixelScale)
-        sourceSize.height: Math.round(height * Theme.pixelScale)
+        // Decoded at the largest size it can have, grey and dithered like the
+        // artwork; a shorter box crops it, centred.
+        sourceSize.width: Math.round(view.col3 * Theme.pixelScale)
+        sourceSize.height: Math.round(view.photoRoomMax * Theme.pixelScale)
         smooth: Theme.greyLevels < 2
         source: {
             if (!view.showPhoto) return "";

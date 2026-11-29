@@ -4,7 +4,8 @@ import QtQuick
 // (left out when nothing is planned) and RECENT in column 1, BROWSE in column
 // 2, Mealie's categories with their counts. A category opens in place, its
 // recipes A-Z and paged, with "‹ <Category>" to go back; that is local, and
-// starts over when the view does.
+// starts over when the view does. With only one list (no categories: "All
+// recipes"), BROWSE shows its recipes straight away, with nothing to go back to.
 //
 // Tapping a title marks it pending (grey) and asks the add-on to open it; the
 // card replaces the picker when the add-on pushes it. A failure or
@@ -41,7 +42,9 @@ Item {
     // Column 2: the categories, or one category's recipes, paged.
     property string category: ""
     property int page: 0
-    readonly property var current: category === "" ? null : (categories.find(c => c.name === category) || null)
+    readonly property bool single: categories.length === 1
+    readonly property var current: single ? categories[0]
+        : category === "" ? null : (categories.find(c => c.name === category) || null)
     readonly property var browse: current
         ? (current.recipes || []).slice().sort((a, b) => String(a.name).localeCompare(String(b.name)))
         : categories.map(c => ({ name: c.name, count: (c.recipes || []).length }))
@@ -55,6 +58,8 @@ Item {
     function openCategory(name) { category = name; page = 0; }
     // A category the add-on no longer lists: back to the list.
     onCurrentChanged: if (category !== "" && !current) openCategory("")
+    // Down to one list: nothing open; that list is BROWSE now.
+    onSingleChanged: if (single) openCategory("")
     onPagesChanged: if (page >= pages) page = pages - 1
 
     // ---- opening a recipe
@@ -180,11 +185,11 @@ Item {
     }
 
     // ---- column 2
-    SectionLabel { objectName: "browseLabel"; visible: pick.category === ""; x: pick.col2X; boxTop: pick.bodyTop; text: "Browse" }
+    SectionLabel { objectName: "browseLabel"; visible: pick.category === "" || pick.single; x: pick.col2X; boxTop: pick.bodyTop; text: "Browse" }
     // "‹ Dinner" in the label's place, in a 44 px tall tap area.
     Item {
         objectName: "back"
-        visible: pick.category !== ""
+        visible: pick.category !== "" && !pick.single
         x: pick.col2X
         y: pick.bodyTop + Theme.label[1] / 2 - height / 2
         width: backText.width + Theme.px(16)

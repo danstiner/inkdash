@@ -311,6 +311,30 @@ Item {
             verify(!find(c, "pager").visible);
         }
 
+        function test_photo_not_reloaded_when_panel_rows_change() {
+            const timer = i => ({ entity: "timer_list.k", id: "t" + i, name: "T" + i, status: "paused", finishesAt: null, remaining: 60 });
+            const dash = dashWith(ribs(), {}, { activity: { timers: [], media: [] } }).dash;
+            const photo = find(dash, "photo");
+            verify(photo.visible);
+            const source = String(photo.source), w = photo.sourceSize.width, h = photo.sourceSize.height;
+            // The largest box: the side column's width, from under the date to the panel's lowest top.
+            compare(w, 549); compare(h, 789);
+            near(photo.height, h, "the whole room with no rows");
+            const tall = photo.height;
+            dash.d = withCooking(ribs(), { activity: { timers: [timer(0)], media: [] } });
+            verify(photo.visible);
+            verify(photo.height < tall, "a row takes some of the room");
+            compare(String(photo.source), source);
+            compare(photo.sourceSize.width, w); compare(photo.sourceSize.height, h);
+            compare(photo.fillMode, Image.PreserveAspectCrop);
+            dash.d = withCooking(ribs(), { activity: { timers: [timer(0), timer(1)], media: [] } });
+            compare(String(photo.source), source);
+            compare(photo.sourceSize.width, w); compare(photo.sourceSize.height, h);
+            dash.d = withCooking(ribs(), { activity: { timers: [], media: [] } });
+            compare(String(photo.source), source);
+            compare(photo.sourceSize.height, h);
+        }
+
         function test_photo_hidden_under_60_px() {
             const timers = [0, 1, 2].map(i => ({ entity: "timer_list.k", id: "t" + i, name: "T" + i, status: "paused", finishesAt: null, remaining: 60 }));
             const dash = dashWith(ribs(), {}, { activity: { timers: timers, media: [] } }).dash;
@@ -699,6 +723,38 @@ Item {
             p.cooking = picker({ planned: [] });
             verify(!planned.visible);
             near(baselineOf(recent, p), baselineOf(browse, p), "RECENT at the top");
+        }
+
+        function test_picker_one_list_shows_its_recipes() {
+            const fake = createTemporaryObject(fakeC, root);
+            const all = Array.from({ length: 28 }, (_, i) => ({ id: "a" + i, name: "Recipe " + String(200 - i) }));
+            const p = createTemporaryObject(pickerC, root, { actions: fake, cooking: picker({ categories: [{ name: "All recipes", recipes: all }] }) });
+            const browse = find(p, "browseLabel"), back = find(p, "back"), pager = find(p, "pager");
+            verify(browse.visible, "BROWSE stays");
+            compare(browse.text, "Browse");
+            verify(!back.visible, "nothing to go back to");
+            const first = rows(p, "browseRow");
+            compare(find(first[0], "name").text, "Recipe 173", "A-Z");
+            verify(first.every(r => !find(r, "count").visible), "recipes, not categories");
+            verify(pager.visible, "28 recipes page");
+            for (const r of first) verify(bottomOf(r, p) <= topOf(pager, p) + 0.5, "rows above the pager");
+            tapOn(find(pager, "next"));
+            compare(find(rows(p, "browseRow")[0], "name").text, "Recipe " + String(173 + first.length));
+            verify(!back.visible);
+            // A recipe opens straight from the list.
+            tapOn(rows(p, "browseRow")[0]);
+            compare(lastSent(fake), { action: "cooking.open", recipe: "a" + String(200 - 173 - first.length) });
+
+            // Two lists again: the categories come back.
+            p.cooking = picker();
+            compare(rows(p, "browseRow").map(r => find(r, "name").text), ["Dinner", "Soups"]);
+            verify(browse.visible && !back.visible);
+            // Into one, then down to that one alone: its recipes, no "‹".
+            tapOn(rows(p, "browseRow")[0]);
+            verify(back.visible);
+            p.cooking = picker({ categories: [picker().categories[0]] });
+            verify(browse.visible && !back.visible);
+            compare(rows(p, "browseRow").map(r => find(r, "name").text), ["Arroz con pollo", "Braised ribs", "Chili"]);
         }
 
         function test_picker_open_pending_then_failure_row() {
