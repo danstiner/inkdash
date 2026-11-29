@@ -7,6 +7,18 @@
   "todoist_filter": "today | overdue",
   "climate": "climate.living_room",
   "climate_humidity": "sensor.living_room_humidity",
+  "actions": [
+    {
+      "button": "switch.living_room_plug",
+      "name": "Backyard"
+    },
+    {
+      "button": "cook"
+    }
+  ],
+  "mealie_url": "http://a0d7b954-mealie:9001",
+  "timer_speaker": "media_player.kitchen_speaker",
+  "shopping_list": "todo.shopping_list",
   "lights": [
     {
       "entity": "light.living_room",

@@ -15,7 +15,7 @@ from .sources.calendar import merge_events
 from .sources.car import car_card
 from .sources.climate import climate_card
 from .sources.home import HomeMemo, home_card
-from .sources.lights import lights_card
+from .sources.lights import actions_card
 from .sources.weather import weather_piece
 from .todoist import TodoTask, _parse, order_today, tasks_piece
 
@@ -57,8 +57,8 @@ def build_contract(inputs: Inputs, opts: Options, now: datetime, memo: Memo) -> 
     if opts.climate:
         humidity = num(states, opts.climate_humidity)
         cards.append(climate_card(states.get(opts.climate), opts.climate, humidity=humidity))
-    if opts.lights:
-        cards.append(lights_card(states, opts.lights))
+    if (actions := actions_card(states, opts)) is not None:
+        cards.append(actions)
     if opts.car:
         cards.append(car_card(states, opts.car, tz))
     cards.append(home_card(states, opts, now, tz, memo.home, inputs.notifications, inputs.device_names))

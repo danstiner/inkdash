@@ -40,7 +40,11 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 | `todoist_filter` | Todoist filter for the task list. Default `today \| overdue`. |
 | `calendars_exclude` | Calendar entity IDs to leave out. All other calendars are shown, except Todoist's (those tasks are in the to-do list). |
 | `media_exclude` | Media player entity IDs to leave out of the activity panel (a TV that reports playing whenever an app is open). Players are read at startup. |
-| `lights` | List of `entity` (a light entity) and `name` (the label shown). |
+| `actions` | List of buttons for the Actions card, in order. Each is a `button` (`cook`, or a `light.` or `switch.` entity) and an optional `name` (the label; a light or switch falls back to its Home Assistant name, `cook` to "Cook"). Three buttons show; list the ones you want first. Example: `- button: switch.eve_plug_1` with `name: Backyard`, then `- button: cook`. |
+| `lights` | The old form of `actions`: a list of `entity` (a light entity) and `name` (the label shown). It still works while `actions` is empty, showing the lights only (a "Lights" card, no Cook button). |
+| `mealie_url` | Optional. Your Mealie address, for recipes behind the `cook` button. On Home Assistant OS with the Mealie add-on: `http://a0d7b954-mealie:9001`. |
+| `timer_speaker` | Optional. Media player that announces finished recipe timers. |
+| `shopping_list` | Optional. To-do list the recipe "+" button adds ingredients to. |
 | `car.battery` | Battery level sensor. Set it to enable the car card. |
 | `car.limit` | AC charge limit number entity (shown while charging at home or on AC). |
 | `car.dc_limit` | DC charge limit number entity (shown while DC fast charging). |
@@ -76,7 +80,7 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 | `summary.at` | Times of day (`HH:MM`) to generate the summary. Default `05:30`. |
 | `summary.instructions` | The prompt the model gets before today's facts, replacing the built-in one (in `summary.py`). Leave it empty to use the built-in prompt, which follows the add-on's updates. The fit checks (three lines, 160 characters) apply either way. |
 
-The display's lights card shows at most three lights; list the ones you want first. Each name shows under its bulb, and long ones are shortened (about 7 letters fit).
+The display's Actions card shows at most three buttons; list the ones you want first. Each name shows under its button, and long ones are shortened (about 7 letters fit).
 
 Home Assistant notifications show on the Home card until they are cleared in Home Assistant. A print in progress shows in regular text: its finish time, or "Printing" when there is none. With `vacuum` set, "Ron stuck" shows in bold, and "Ron vacuuming", "returning" or "charging" in regular text. With `litter_box` set, a full drawer, a fault or low litter shows in bold ("Empty litter box", "Add litter"), and "Litter box busy" and the pet's weight in regular text. Regular rows are ordered newest first.
 

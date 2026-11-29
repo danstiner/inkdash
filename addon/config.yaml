@@ -20,6 +20,7 @@ options:
   calendars_exclude: []
   media_exclude: []
   lights: []
+  actions: []
   car: {}
   power: {}
   garage: {}
@@ -47,6 +48,12 @@ schema:
   lights:
     - entity: str
       name: str
+  actions:
+    - button: str
+      name: str?
+  mealie_url: url?
+  timer_speaker: str?
+  shopping_list: str?
   car:
     battery: str?
     limit: str?

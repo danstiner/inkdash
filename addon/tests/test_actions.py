@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from faketodoist import FakeTodoist
 from inkdash_bridge.actions import Actions
 from inkdash_bridge.ha import HAClient
 from inkdash_bridge.model import EntityState
-from inkdash_bridge.options import load_options
+from inkdash_bridge.options import ActionOpt, load_options
 from inkdash_bridge.server import make_app
 from inkdash_bridge.todoist import Todoist, TodoistError
 
@@ -121,6 +122,16 @@ async def test_light_on_off(ha):
         assert r == {"type": "result", "id": 8, "ok": True}
         assert (ha.calls[-1]["domain"], ha.calls[-1]["service"]) == ("light", service)
         assert ha.calls[-1]["target"] == {"entity_id": "light.porch"}
+
+
+async def test_light_set_allows_action_button_entity_in_its_own_domain(ha):
+    opts = replace(OPTS, actions=(ActionOpt("switch.eve_plug_1", "Backyard"), ActionOpt("cook", None)))
+    actions = Actions(opts, ha.client, StubBridge(), FakeClose())
+    for on, service in ((True, "turn_on"), (False, "turn_off")):
+        r = await actions.handle({"action": "light.set", "id": 9, "entity": "switch.eve_plug_1", "on": on})
+        assert r == {"type": "result", "id": 9, "ok": True}
+        assert (ha.calls[-1]["domain"], ha.calls[-1]["service"]) == ("switch", service)
+        assert ha.calls[-1]["target"] == {"entity_id": "switch.eve_plug_1"}
 
 
 async def test_rejects_unconfigured_entity(ha):

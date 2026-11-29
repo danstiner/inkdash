@@ -129,8 +129,8 @@ async def test_bridge_publishes_on_light_change(ha, todo):
         await h.wait(lambda: len(h.published) == 2)
         await h.settle()
         assert len(h.published) == 2
-        lights = next(c for c in h.published[1]["cards"] if c["type"] == "lights")
-        assert lights["lights"][2]["on"] is True
+        lights = next(c for c in h.published[1]["cards"] if c["type"] == "actions")
+        assert lights["buttons"][2]["on"] is True
 
 
 async def test_bridge_ignores_invisible_change(ha, todo):

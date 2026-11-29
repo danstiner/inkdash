@@ -107,9 +107,11 @@ class Actions:
         entity, on = msg.get("entity"), msg.get("on")
         if not isinstance(entity, str) or not isinstance(on, bool):
             raise _Refused("bad request")
-        if entity not in {light.entity for light in self._opts.lights}:
+        allowed = {light.entity for light in self._opts.lights}
+        allowed.update(a.button for a in self._opts.actions if a.button != "cook")
+        if entity not in allowed:
             raise _Refused("not allowed")
-        await self._ha.call_service("light", "turn_on" if on else "turn_off",
+        await self._ha.call_service(entity.split(".", 1)[0], "turn_on" if on else "turn_off",
                                     target={"entity_id": entity})
 
     async def _timer(self, action: str, msg: dict) -> None:

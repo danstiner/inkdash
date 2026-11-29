@@ -11,6 +11,12 @@ class LightOpt:
 
 
 @dataclass(frozen=True)
+class ActionOpt:
+    button: str                        # "cook", or a light.* / switch.* entity
+    name: str | None = None
+
+
+@dataclass(frozen=True)
 class CarOpt:
     battery: str
     limit: str | None = None
@@ -98,6 +104,10 @@ class Options:
     climate_humidity: str | None = None
     vacuum: VacuumOpt | None = None
     litter_box: LitterBoxOpt | None = None
+    actions: tuple[ActionOpt, ...] = ()
+    mealie_url: str | None = None
+    timer_speaker: str | None = None
+    shopping_list: str | None = None
 
 
 class OptionsError(ValueError):
@@ -171,6 +181,9 @@ def _simple(r: _Reader | None, cls, required: str):
     return kwargs
 
 
+_BUTTON_DOMAINS = ("light.", "switch.")
+
+
 def parse_options(raw: dict) -> Options:
     problems: list[str] = []
     top = _Reader(raw, "", problems)
@@ -198,6 +211,28 @@ def parse_options(raw: dict) -> Options:
         entity, name = r.string("entity", required=True), r.string("name", required=True)
         if entity and name:
             lights.append(LightOpt(entity, name))
+
+    actions: list[ActionOpt] = []
+    raw_actions = raw.get("actions")
+    if raw_actions is None:
+        raw_actions = []
+    if not isinstance(raw_actions, list):
+        problems.append("actions: must be a list")
+        raw_actions = []
+    for i, item in enumerate(raw_actions):
+        if not isinstance(item, dict):
+            problems.append(f"actions[{i}]: must be an object")
+            continue
+        r = _Reader(item, f"actions[{i}]", problems)
+        button, name = r.string("button", required=True), r.string("name")
+        if button and button != "cook" and not button.startswith(_BUTTON_DOMAINS):
+            problems.append(f"actions[{i}].button: must be cook or a light or switch entity")
+        elif button:
+            actions.append(ActionOpt(button, name))
+
+    mealie_url = top.string("mealie_url")
+    timer_speaker = top.string("timer_speaker")
+    shopping_list = top.string("shopping_list")
 
     car = power = garage = printer = None
     if (r := _section(raw, "car", problems)) is not None:
@@ -269,6 +304,8 @@ def parse_options(raw: dict) -> Options:
         todoist_token=todoist_token, todoist_filter=todoist_filter or "today | overdue",
         calendars_exclude=exclude, media_exclude=media_exclude, port=port, plants=tuple(plants),
         climate_humidity=climate_humidity, vacuum=vacuum, litter_box=litter_box,
+        actions=tuple(actions), mealie_url=mealie_url, timer_speaker=timer_speaker,
+        shopping_list=shopping_list,
     )
 
 
@@ -285,6 +322,8 @@ def load_options(path: Path) -> Options:
 def configured_entities(opts: Options) -> list[str]:
     ids: set[str | None] = {opts.weather, opts.climate, opts.climate_humidity}
     ids.update(light.entity for light in opts.lights)
+    ids.update(a.button for a in opts.actions if a.button != "cook")
+    ids.update((opts.timer_speaker, opts.shopping_list))
     if opts.car:
         ids.update(getattr(opts.car, f.name) for f in fields(opts.car))
     if opts.power:

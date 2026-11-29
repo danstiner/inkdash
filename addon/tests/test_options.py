@@ -3,7 +3,7 @@ import json
 import pytest
 
 from inkdash_bridge.options import (
-    CarOpt, LitterBoxOpt, Options, OptionsError, PlantOpt, SummaryOpt, VacuumOpt, configured_entities,
+    ActionOpt, CarOpt, LitterBoxOpt, Options, OptionsError, PlantOpt, SummaryOpt, VacuumOpt, configured_entities,
     load_options, parse_options,
 )
 
@@ -177,3 +177,36 @@ def test_summary_instructions_override_the_built_in_prompt():
 def test_media_exclude_parses():
     assert parse_options({**base(), "media_exclude": ["media_player.tv"]}).media_exclude == ("media_player.tv",)
     assert parse_options(base()).media_exclude == ()
+
+
+def test_cooking_options_parse():
+    opts = parse_options({**base(), "mealie_url": "http://m:9001", "timer_speaker": "media_player.kitchen",
+                          "shopping_list": "todo.shopping",
+                          "actions": [{"button": "switch.eve_plug_1", "name": "Backyard"}, {"button": "cook"},
+                                      {"button": "light.den"}]})
+    assert opts.actions == (ActionOpt("switch.eve_plug_1", "Backyard"), ActionOpt("cook", None),
+                            ActionOpt("light.den", None))
+    assert (opts.mealie_url, opts.timer_speaker, opts.shopping_list) == (
+        "http://m:9001", "media_player.kitchen", "todo.shopping")
+
+
+def test_cooking_options_default_empty():
+    opts = parse_options(base())
+    assert opts.actions == ()
+    assert (opts.mealie_url, opts.timer_speaker, opts.shopping_list) == (None, None, None)
+
+
+def test_action_button_must_be_cook_light_or_switch():
+    with pytest.raises(OptionsError) as e:
+        parse_options({**base(), "actions": [{"button": "cook"}, {"button": "sensor.x"}, {"name": "n"}]})
+    assert len(e.value.problems) == 2
+    assert e.value.problems[0].startswith("actions[1].button:")
+    assert e.value.problems[1].startswith("actions[2].button:")
+
+
+def test_configured_entities_include_cooking_entities():
+    ents = configured_entities(parse_options({
+        **base(), "timer_speaker": "media_player.kitchen", "shopping_list": "todo.shopping",
+        "actions": [{"button": "cook"}, {"button": "switch.eve_plug_1"}]}))
+    assert {"media_player.kitchen", "todo.shopping", "switch.eve_plug_1"} <= set(ents)
+    assert "cook" not in ents

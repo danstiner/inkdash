@@ -25,7 +25,7 @@ def test_visible_drops_snapshot():
     assert "snapshot" not in visible(contract)
     assert contract["snapshot"] == {"date": "2026-11-26", "time": "14:47"}
     assert list(contract) == ["schema", "snapshot", "timeZone", "summary", "weather", "calendar", "tasks", "cards"]
-    assert [c["type"] for c in contract["cards"]] == ["climate", "lights", "car", "status"]
+    assert [c["type"] for c in contract["cards"]] == ["climate", "actions", "car", "status"]
 
 
 def test_climate_humidity_sensor_feeds_the_card():
