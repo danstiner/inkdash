@@ -307,19 +307,80 @@ Item {
             const v = view(days3([], [ev("09:00", "09:15", "Call Mum"), ev("09:15", "10:15", "Next"),
                                       ev("13:00", "13:15", "Alone")]));
             const call = eventBox(v, "Call Mum"), next = eventBox(v, "Next"), alone = eventBox(v, "Alone");
-            // Under 25 minutes: one text line tall at least…
-            verify(alone.height >= Theme.px(18), "one line: " + alone.height);
+            // Short: one text line tall at least, the line inside the box…
+            compare(v.oneLine, Theme.px(22));
+            near(alone.height, v.oneLine, "one line");
             verify(alone.height > v.yOf(13 * 60 + 15) - v.yOf(13 * 60), "taller than its 15 minutes");
+            const t = find(alone, "title"), fill = find(alone, "fill");
+            verify(capTop(t, v) >= topOf(fill, v) + Theme.px(3), "capitals inside the top");
+            verify(capTop(t, v) + v.lineInk <= bottomOf(fill, v), "descenders inside the bottom: "
+                   + (capTop(t, v) + v.lineInk) + " vs " + bottomOf(fill, v));
             // …so the event starting within that line goes beside it, its text clear.
-            verify(call.height >= Theme.px(18), "call one line: " + call.height);
+            near(call.height, v.oneLine, "call one line");
             verify(topOf(next, v) < bottomOf(call, v), "next starts within call's line");
             verify(leftOf(next, v) >= rightOf(call, v), "beside");
-            // From 25 minutes, the true length; back to back, stacked 2 px apart.
+            // 25 minutes is under a line here too (about 44 px an hour), so it
+            // is a line tall, and the lanes see it as one: the next event goes beside.
+            const v3 = view(days3([ev("09:00", "09:25", "Quick"), ev("09:25", "10:00", "Then")]));
+            near(eventBox(v3, "Quick").height, v3.oneLine, "25 min: a line");
+            verify(leftOf(eventBox(v3, "Then"), v3) >= rightOf(eventBox(v3, "Quick"), v3), "beside it");
+            // Longer than a line, the true length; back to back, stacked 2 px apart.
             const v2 = view(days3([ev("09:00", "09:30", "Half"), ev("09:30", "10:00", "After")]));
             const half = eventBox(v2, "Half"), after = eventBox(v2, "After");
             near(half.height, v2.yOf(9 * 60 + 30) - v2.yOf(9 * 60), "true length");
             near(bottomOf(half, v2), topOf(after, v2), "stacked");
             near(bottomOf(find(half, "bar"), v2), topOf(find(after, "bar"), v2) - Theme.px(2), "2 px between the bars");
+            near(bottomOf(find(half, "fill"), v2), topOf(find(after, "fill"), v2) - Theme.px(2), "2 px between the boxes");
+        }
+
+        function test_boxes_filled() {
+            const v = view(days3([ev("09:00", "10:30", "Standup"), ev("13:00", "14:00", "a"), ev("13:00", "14:00", "b"),
+                                  ev("13:00", "14:00", "c"), ev("13:00", "14:00", "d")]));
+            const box = eventBox(v, "Standup"), fill = find(box, "fill"), bar = find(box, "bar");
+            // The lane's width, the box's length less the 2 px gap, the lightest grey.
+            compare(fill.color, Theme.ground);
+            near(leftOf(fill, v), v.colX(0), "fill from the column's left");
+            near(rightOf(fill, v), v.colX(0) + v.colW, "fill across the lane");
+            near(topOf(fill, v), v.yOf(9 * 60), "fill top");
+            near(bottomOf(fill, v), v.yOf(10 * 60 + 30) - Theme.px(2), "fill bottom");
+            // The bar on it at the left, the text on the fill: no white backing.
+            verify(bar.z >= fill.z && box.children.indexOf(bar) > box.children.indexOf(fill), "bar over the fill");
+            compare(bar.color, Theme.ink);
+            for (const b of all(v, "event"))
+                for (const c of b.children)
+                    verify(!(c instanceof Rectangle) || c.color !== Theme.paper, b.entry.event.title + ": no white backing");
+            const title = find(box, "title");
+            verify(leftOf(title, v) >= rightOf(bar, v) && rightOf(title, v) <= rightOf(fill, v) - v.textEnd + 0.5, "title on the fill");
+            // A "+N" is the same box.
+            const more = eventBox(v, "+2");
+            compare(find(more, "fill").color, Theme.ground);
+            compare(find(more, "fill").width, more.width);
+        }
+
+        function test_hour_rule_hidden_under_a_box() {
+            // 9 to 10:30 on Sunday covers the 10 am rule in Sunday's column; Monday's shows.
+            const v = view(days3([ev("09:00", "10:30", "Standup")]));
+            const img = grabImage(v);
+            const y = v.yOf(10 * 60);
+            const under = img.pixel(Math.round(v.colX(0) + v.colW / 2), y);
+            const open = img.pixel(Math.round(v.colX(1) + v.colW / 2), y);
+            verify(Qt.colorEqual(under, Theme.ground), "rule hidden: " + under);
+            verify(Qt.colorEqual(open, Theme.track), "rule shown: " + open);
+        }
+
+        function test_box_ends_on_the_last_rule() {
+            // Seen on the tablet: two 6-10 pm events, the grid ending at 10 pm.
+            const v = view(days3([], [], [ev("18:00", "22:00", "Eastra"), ev("18:00", "22:00", "Eastravaganza")]));
+            compare(v.endHour, 22);
+            const labels = all(v, "hourLabel");
+            compare(labels[labels.length - 1].text, "10 pm");
+            for (const t of ["Eastra", "Eastravaganza"]) {
+                const b = eventBox(v, t);
+                verify(!b.openBottom, t + " ends on the grid");
+                near(bottomOf(find(b, "fill"), v), v.gridBottom - Theme.px(2), t + " 2 px short of the last rule");
+                verify(leftOf(b, v) >= v.gridX, t + " clear of the labels");
+            }
+            verify(bottomOf(labels[labels.length - 1], v) <= v.height, "the last label inside the view");
         }
 
         function test_continuation_just_into_the_grid_one_line() {
@@ -328,7 +389,7 @@ Item {
             compare(v.startHour, 8);
             const night = eventBox(v, "Night shift"), breakfast = eventBox(v, "Breakfast");
             near(topOf(night, v), v.gridTop, "at the grid's top");
-            verify(night.height >= Theme.px(18), "one line: " + night.height);
+            verify(night.height >= v.oneLine, "one line: " + night.height);
             verify(night.openTop);
             verify(leftOf(breakfast, v) >= rightOf(night, v), "breakfast beside it");
             // One that runs well into the grid keeps its length.
@@ -404,7 +465,7 @@ Item {
             // Tuesday: all before the first hour, one line open at the grid's top.
             verify(tue.openTop && !tue.openBottom);
             near(topOf(find(tue, "bar"), v), v.gridTop, "open at the top");
-            verify(tue.height >= Theme.px(18));
+            verify(tue.height >= v.oneLine);
             compare(tue.time, "from 10 pm");
             // An event at the grid's top goes beside it, not under it.
             const sourdough = eventBox(v, "Sourdough");

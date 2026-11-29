@@ -8,8 +8,8 @@ import "Week.js" as Week
 //         [Sun 29          ] [Mon 30          ] [Tue 1 Dec        ]  ×    day headers, today bold
 //         [all-day band: at most 2 rows, "+N more"                ]
 //   7 am  ─────────────────────────────────────────────────────────       one hour range for all
-//         ▌Long run 7:30–8 am                                             three, events as left bars
-//   8 am  ─────────────────────────────────────────────────────────
+//         ▌Long run 7:30–8 am ░░░░░░                                       three, events as grey boxes
+//   8 am  ─────────────────────────────────────────────────────────       with a left bar
 //
 // The hour gutter runs x 16 to 59, then three equal columns 6 px apart. It
 // redraws only when `days` or `nowQuarter` change, so the e-ink panel stays
@@ -132,7 +132,7 @@ Rectangle {
                 objectName: "hourRule"
                 x: view.gridX
                 y: parent.ry - height / 2
-                width: view.gridRight - view.gridX
+                width: view.colX(view.columns - 1) + view.colW - view.gridX     // to the last column's edge: no nub past a box there
                 height: Theme.stroke
                 color: Theme.track
             }
@@ -149,10 +149,13 @@ Rectangle {
     }
 
     // ---- events: each a box in its lane, [{entry (Week.lanes), date, x, y, w, h, openTop, openBottom}].
-    // True length from 25 minutes shown on the grid, one text line under that,
-    // but never into the next box below. A part before the first hour (only
-    // ever one continued from the day before) sits one line tall at the grid's top.
-    readonly property real oneLine: Theme.px(18)
+    // The true length, at least one text line (oneLine: the title's capitals
+    // capPad under the top, its descenders and the 2 px gap inside), but never
+    // into the next box below. A part before the first hour (only ever one
+    // continued from the day before) sits one line tall at the grid's top.
+    // Week.lanes packs with the same minimum, so a short event and one
+    // starting within its line go side by side.
+    readonly property real oneLine: Theme.px(22)
     readonly property real laneGap: Theme.px(3)
     readonly property var boxes: {
         const out = [];
@@ -161,10 +164,9 @@ Rectangle {
                 const laneW = (colW - (entry.lanes - 1) * laneGap) / entry.lanes;
                 const s = Week.startOf(entry.event), e = Week.endOf(entry.event);
                 const y = clampY(yOf(s)), trueH = clampY(yOf(e)) - y;
-                const shownMins = Math.min(e, endHour * 60) - Math.max(s, startHour * 60);
                 const x = Math.round(colX(col) + entry.lane * (laneW + laneGap));
                 return { entry: entry, date: day.date, x: x, y: y, w: Math.round(colX(col) + entry.lane * (laneW + laneGap) + laneW) - x,
-                         h: shownMins >= 25 ? trueH : Math.max(trueH, oneLine),
+                         h: Math.max(trueH, oneLine),
                          openTop: !!entry.event.from, openBottom: !!entry.event.until || yOf(e) > gridBottom };
             });
             for (const b of placed) {
@@ -179,17 +181,19 @@ Rectangle {
     readonly property real capPad: Theme.px(4)                              // box top to the title's capitals
     readonly property real lineInk: Theme.sansCap * Theme.label[0] + Theme.px(4)   // capitals and descenders
     readonly property real textInset: Theme.px(7)
+    readonly property real textEnd: Theme.px(4)                             // the text stops this short of the box's right edge
     FontMetrics { id: labelFm; font.family: Theme.sans; font.pixelSize: Theme.label[0] }
     function textW(s) { return labelFm.advanceWidth(s); }
     // The fonts' ↓ is CJK width with its own side room: no spaces around it.
     function shownTime(e, date) { return Week.timeText(e, date).replace(" ↓ ", "↓"); }
 
-    // An event: a 3 px bar its length (open at a clipped end: to the grid's
-    // edge, no gap), the title beside it on a white backing (hour rules don't
-    // cross it), and the time in grey: after the title when both fit on the
-    // line, else on a line of its own when the box is tall enough, else just
-    // the start after the title, else none. Titles wrap at spaces in tall
-    // boxes and elide in short ones.
+    // An event: a box filled Theme.ground across its lane, its length (2 px
+    // short of the next box; open at a clipped end: to the grid's edge, no
+    // gap), hiding the hour rules under it; a 3 px bar down its left (grey
+    // once past); the title on the fill, and the time in grey: after the title
+    // when both fit on the line, else on a line of its own when the box is
+    // tall enough, else just the start after the title, else none. Titles wrap
+    // at spaces in tall boxes and elide in short ones. A "+N" is the same box.
     Repeater {
         model: view.boxes
         delegate: Item {
@@ -202,7 +206,7 @@ Rectangle {
             readonly property bool past: Week.isPast(event, modelData.date, view.todayIso, view.nowMins)
             readonly property color fg: past ? Theme.grey : Theme.ink
             objectName: "event"
-            // Earlier boxes over later ones: a short one's descenders stay over the next one's backing.
+            // Earlier boxes over later ones: a short one's descenders stay over the next one's fill.
             z: 2 - modelData.y / view.height
             x: modelData.x
             y: modelData.y
@@ -211,7 +215,7 @@ Rectangle {
 
             readonly property real clearBelow: openBottom ? 0 : Theme.px(2)
             readonly property int lines: 1 + Math.max(0, Math.floor((height - view.capPad - view.lineInk - Theme.px(3)) / Theme.label[1]))
-            readonly property real textRoom: width - view.textInset
+            readonly property real textRoom: width - view.textInset - view.textEnd
             readonly property string time: entry.more ? "" : view.shownTime(event, modelData.date)
             readonly property string at: entry.more ? "" : Week.startText(event)
             readonly property bool wordsFit: String(event.title).split(" ").every(w => view.textW(w) <= textRoom)
@@ -222,25 +226,16 @@ Rectangle {
             readonly property real firstCapTop: Math.min(view.capPad, (height - clearBelow - Theme.sansCap * Theme.label[0]) / 2)
 
             Rectangle {
+                objectName: "fill"
+                width: box.width
+                height: box.height - box.clearBelow
+                color: Theme.ground
+            }
+            Rectangle {
                 objectName: "bar"
                 width: Theme.px(3)
                 height: box.height - box.clearBelow
                 color: box.fg
-            }
-            Rectangle {
-                x: title.x - Theme.px(2)
-                y: title.y
-                width: Math.min(box.width - x, (box.after ? view.textW(box.event.title + "  " + box.after) : title.contentWidth) + Theme.px(4))
-                height: title.height
-                color: Theme.paper
-            }
-            Rectangle {
-                visible: box.timeLine
-                x: timeLine.x - Theme.px(2)
-                y: timeLine.y
-                width: Math.min(box.width - x, timeLine.contentWidth + Theme.px(4))
-                height: timeLine.height
-                color: Theme.paper
             }
             Txt {
                 id: title
