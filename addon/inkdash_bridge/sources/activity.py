@@ -7,7 +7,7 @@ from inkdash_bridge.covers import picture_rev
 from inkdash_bridge.model import States
 
 PAUSED_FOR = timedelta(minutes=15)
-FINISHED_FOR = timedelta(hours=24)
+FINISHED_FOR = timedelta(hours=12)
 _PREVIOUS_TRACK = 16
 _NEXT_TRACK = 32
 _VOLUME = 4 | 1024      # VOLUME_SET or VOLUME_STEP

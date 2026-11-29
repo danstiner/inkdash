@@ -312,12 +312,12 @@ None. Lock rows aren't built until there's a lock.
 Shown in place of the artwork while something is active (DESIGN.md has the look). It is the contract's `activity` key, absent when nothing is active.
 
 - **Timers:** voice timers through Home Assistant's `timer_list` entities. At startup the add-on finds every `timer_list.*` and subscribes to each with `timer_list/item/subscribe`: a snapshot, then change events. A failed subscription is logged once and leaves that list empty. A list added later needs an add-on restart. Phone timers and `timer.*` helpers are not followed.
-  - Counts: active and paused timers; a finished timer for 24 hours after `ended_at`, unless removed sooner. Never cancelled.
+  - Counts: active and paused timers; a finished timer for 12 hours after `ended_at`, unless removed sooner. Never cancelled.
   - Name: the timer's `name`, else its length in words ("45 sec", "10 min", "90 min", "1 hr 31 min", "2 hr").
   - Order: by completion time: finished timers first, oldest-finished first, then the rest by when each would finish, soonest first (paused: now plus what remains).
   - `finishesAt` is ISO with the house's offset; `remaining` (seconds) only when paused. The tablet works the countdown out itself on its minute tick, so nothing is pushed for it.
 - **Media:** every `media_player.*` not in `media_exclude`, from the state feed. A player counts while `playing`, and while `paused` for 15 minutes after its state changed (`last_changed`). Most recent first. Name: the device's name, else `friendly_name`; for a Spotify player (entity platform `spotify`, read from the entity registry with the device names) with a non-empty `source` attribute, `Spotify · <source>`. `canPrevious` / `canNext` come from `supported_features` (bits 16 and 32), `canVolume` from bit 4 (VOLUME_SET) or 1024 (VOLUME_STEP).
-- **15-minute and 24-hour rules:** neither moment is a state change, so after each build the add-on schedules one rebuild for the soonest of them. When a player passes its 15 minutes, or a finished timer its 24 hours, `activity` changes and is pushed.
+- **15-minute and 12-hour rules:** neither moment is a state change, so after each build the add-on schedules one rebuild for the soonest of them. When a player passes its 15 minutes, or a finished timer its 12 hours, `activity` changes and is pushed.
 - **Covers:** `entity_picture` is fetched from Home Assistant (its token goes only to Home Assistant's own origin), rendered greyscale, square and centre-cropped, at 157 px (`row`) and 543 px (`hero`), and served at `/media/<key>-<kind>.png?v=<rev>` (`key` the player's object id; `rev` the first 10 hex of the picture URL's sha1) behind the dashboard token. The contract carries `cover: {key, rev}`, or null when there is none. Only covers of players shown are kept.
 - **Actions:** the entity must be a discovered timer list or a watched player.
 

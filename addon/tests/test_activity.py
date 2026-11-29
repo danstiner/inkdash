@@ -45,22 +45,22 @@ def test_running_and_paused_timers_soonest_first():
     assert piece["media"] == [] and nxt is None
 
 
-def test_finished_oldest_first_and_dropped_after_24_hours():
+def test_finished_oldest_first_and_dropped_after_12_hours():
     lists = {"timer_list.k": {
         "new": timer("new", "finished", "New", finishes=at(-120), ended=at(-120)),
         "newer": timer("newer", "finished", "Newer", finishes=at(-5), ended=at(-5)),
-        "old": timer("old", "finished", finishes=at(-25 * 60), ended=at(-25 * 60)),
+        "old": timer("old", "finished", finishes=at(-13 * 60), ended=at(-13 * 60)),
         "run": timer("run", "active", finishes=at(+1)),
     }}
     piece, nxt = activity_piece({}, lists, [], NOW, TZ, {})
     assert [t["id"] for t in piece["timers"]] == ["new", "newer", "run"]
     assert piece["timers"][1]["status"] == "finished"
     assert piece["timers"][1]["finishesAt"] == "2026-11-27T18:25:00-08:00"
-    assert nxt == NOW + timedelta(hours=24, minutes=-120)
+    assert nxt == NOW + timedelta(hours=12, minutes=-120)
 
 
-def test_finished_exactly_24_hours_ago_is_dropped():
-    lists = {"timer_list.k": {"x": timer("x", "finished", ended=at(-24 * 60))}}
+def test_finished_exactly_12_hours_ago_is_dropped():
+    lists = {"timer_list.k": {"x": timer("x", "finished", ended=at(-12 * 60))}}
     assert activity_piece({}, lists, [], NOW, TZ, {}) == (None, None)
 
 
@@ -68,11 +68,11 @@ def test_finished_without_ended_at_uses_its_finish_time():
     lists = {"timer_list.k": {"x": timer("x", "finished", finishes=at(-3))}}
     piece, nxt = activity_piece({}, lists, [], NOW, TZ, {})
     assert piece["timers"][0]["finishesAt"] == "2026-11-27T18:27:00-08:00"
-    assert nxt == NOW + timedelta(minutes=-3, hours=24)
+    assert nxt == NOW + timedelta(minutes=-3, hours=12)
 
 
-def test_finished_without_ended_at_drops_after_a_day_from_its_finish_time():
-    lists = {"timer_list.k": {"x": timer("x", "finished", finishes=at(-24 * 60 - 1))}}
+def test_finished_without_ended_at_drops_after_12_hours_from_its_finish_time():
+    lists = {"timer_list.k": {"x": timer("x", "finished", finishes=at(-12 * 60 - 1))}}
     assert activity_piece({}, lists, [], NOW, TZ, {}) == (None, None)
 
 
@@ -168,7 +168,7 @@ def test_other_platform_with_a_source_keeps_the_device_name():
 
 def test_next_change_is_the_soonest_of_both():
     states = states_of(player("media_player.b", "paused", NOW - timedelta(minutes=10)))
-    lists = {"timer_list.k": {"x": timer("x", "finished", ended=at(-24 * 60 + 2))}}
+    lists = {"timer_list.k": {"x": timer("x", "finished", ended=at(-12 * 60 + 2))}}
     _, nxt = activity_piece(states, lists, ["media_player.b"], NOW, TZ, {})
     assert nxt == NOW + timedelta(minutes=2)
 

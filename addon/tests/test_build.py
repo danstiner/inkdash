@@ -71,7 +71,7 @@ def test_memo_keeps_the_next_activity_change():
     lists["timer_list.k"]["a"].update(status="finished", ended_at=now.isoformat())
     inputs.timer_lists = lists
     build_contract(inputs, opts, now, memo)
-    assert memo.activity_next == now + timedelta(hours=24)
+    assert memo.activity_next == now + timedelta(hours=12)
 
 
 def test_a_failing_activity_piece_leaves_the_dashboard_alone(monkeypatch, caplog):
