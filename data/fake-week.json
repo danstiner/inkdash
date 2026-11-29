@@ -1,0 +1,296 @@
+{
+  "_comment": "Fake dashboard snapshot with a busy three days in calendar.days (the calendar view's sample, docs/superpowers/specs/2026-11-29-week-calendar-design.md), an instance of contract schema 1. Times are local 24h HH:MM; the app formats them, except the add-on's ready-made card text (the car's line, the status rows). cards holds up to four typed cards drawn left to right. Any number may be null. snapshot is the moment the data describes, used by --freeze-clock for screenshots. A task's due is an ISO date or null; overdue is due before today. summary is written by an LLM: at most ~100 characters, only what is unusual today.",
+  "schema": 1,
+  "snapshot": {
+    "date": "2026-11-29",
+    "time": "10:20"
+  },
+  "summary": "A slow, wet Thanksgiving. Showers ease by mid-afternoon; dinner at four.",
+  "weather": {
+    "condition": "rainy",
+    "temperature": 52,
+    "high": 54,
+    "low": 41,
+    "daily": [
+      {
+        "day": "Fri",
+        "condition": "rainy",
+        "high": 50,
+        "low": 39
+      },
+      {
+        "day": "Sat",
+        "condition": "cloudy",
+        "high": 47,
+        "low": 36
+      },
+      {
+        "day": "Sun",
+        "condition": "partlycloudy",
+        "high": 49,
+        "low": 38
+      }
+    ]
+  },
+  "calendar": {
+    "today": [
+      {
+        "title": "Aunt Jo's birthday",
+        "allDay": true
+      },
+      {
+        "title": "Dinner: Easy Banana Bread",
+        "allDay": true
+      },
+      {
+        "title": "Recycling day",
+        "allDay": true
+      },
+      {
+        "start": "07:30",
+        "end": "08:00",
+        "title": "Long run"
+      },
+      {
+        "start": "09:00",
+        "end": "09:15",
+        "title": "Call Mum"
+      },
+      {
+        "start": "11:00",
+        "end": "11:15",
+        "title": "Water the plants"
+      },
+      {
+        "start": "13:00",
+        "end": "15:00",
+        "title": "Seahawks at 49ers"
+      },
+      {
+        "start": "13:30",
+        "end": "14:30",
+        "title": "Grandma video call"
+      },
+      {
+        "start": "14:00",
+        "end": "14:45",
+        "title": "Bake banana bread"
+      },
+      {
+        "start": "18:00",
+        "end": "19:00",
+        "title": "Dinner with the Parks"
+      }
+    ],
+    "days": [
+      {
+        "date": "2026-11-29",
+        "events": [
+          {
+            "title": "Aunt Jo's birthday",
+            "allDay": true
+          },
+          {
+            "title": "Dinner: Easy Banana Bread",
+            "allDay": true
+          },
+          {
+            "title": "Recycling day",
+            "allDay": true
+          },
+          {
+            "start": "07:30",
+            "end": "08:00",
+            "title": "Long run"
+          },
+          {
+            "start": "09:00",
+            "end": "09:15",
+            "title": "Call Mum"
+          },
+          {
+            "start": "11:00",
+            "end": "11:15",
+            "title": "Water the plants"
+          },
+          {
+            "start": "13:00",
+            "end": "15:00",
+            "title": "Seahawks at 49ers"
+          },
+          {
+            "start": "13:30",
+            "end": "14:30",
+            "title": "Grandma video call"
+          },
+          {
+            "start": "14:00",
+            "end": "14:45",
+            "title": "Bake banana bread"
+          },
+          {
+            "start": "18:00",
+            "end": "19:00",
+            "title": "Dinner with the Parks"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-30",
+        "events": [
+          {
+            "title": "Hobbiton Half — travel",
+            "allDay": true
+          },
+          {
+            "start": "09:30",
+            "end": "10:00",
+            "title": "Standup"
+          },
+          {
+            "start": "10:00",
+            "end": "10:30",
+            "title": "Design review"
+          },
+          {
+            "start": "10:30",
+            "end": "11:00",
+            "title": "Vet: Binksy check-up"
+          },
+          {
+            "start": "14:00",
+            "end": "16:30",
+            "title": "Drive to Matamata"
+          },
+          {
+            "start": "22:00",
+            "end": "23:59",
+            "title": "Stargazing tour",
+            "until": "2026-12-01 01:00"
+          }
+        ]
+      },
+      {
+        "date": "2026-12-01",
+        "events": [
+          {
+            "title": "Dinner: Chicken Tikka Masala",
+            "allDay": true
+          },
+          {
+            "title": "Hobbiton Half — travel",
+            "allDay": true
+          },
+          {
+            "start": "00:00",
+            "end": "01:00",
+            "title": "Stargazing tour",
+            "from": "2026-11-30 22:00"
+          },
+          {
+            "start": "08:00",
+            "end": "08:15",
+            "title": "Feed the sourdough"
+          },
+          {
+            "start": "12:00",
+            "end": "13:00",
+            "title": "Lunch with Sam"
+          },
+          {
+            "start": "15:30",
+            "end": "16:00",
+            "title": "Packet pickup"
+          }
+        ]
+      }
+    ]
+  },
+  "tasks": [
+    {
+      "id": "todo.home/1",
+      "title": "Brine the turkey",
+      "done": true,
+      "due": "2026-11-26",
+      "overdue": false
+    },
+    {
+      "id": "todo.home/2",
+      "title": "Chill the cider",
+      "done": false,
+      "due": "2026-11-25",
+      "overdue": true
+    },
+    {
+      "id": "todo.home/3",
+      "title": "Set the table for eight",
+      "done": false,
+      "due": "2026-11-26",
+      "overdue": false
+    }
+  ],
+  "cards": [
+    {
+      "type": "climate",
+      "entity": "climate.hallway",
+      "mode": "heat",
+      "action": "heating",
+      "current": 66,
+      "humidity": 38,
+      "heatTo": 68,
+      "coolTo": 76
+    },
+    {
+      "type": "actions",
+      "label": "Lights",
+      "buttons": [
+        {
+          "kind": "light",
+          "entity": "light.living_room",
+          "name": "Living",
+          "on": true
+        },
+        {
+          "kind": "light",
+          "entity": "light.kitchen",
+          "name": "Kitchen",
+          "on": true
+        },
+        {
+          "kind": "light",
+          "entity": "light.porch",
+          "name": "Porch",
+          "on": false
+        }
+      ]
+    },
+    {
+      "type": "car",
+      "battery": 72,
+      "limit": 80,
+      "line": "To 80% · 11:40 pm"
+    },
+    {
+      "type": "status",
+      "label": "Home",
+      "rows": [
+        {
+          "icon": "alert",
+          "text": "Lock battery low",
+          "strong": true
+        },
+        {
+          "icon": "printer",
+          "text": "Printing",
+          "detail": "3:50",
+          "strong": false
+        },
+        {
+          "icon": "bolt",
+          "text": "Using 1.8 kW",
+          "strong": false
+        }
+      ]
+    }
+  ]
+}
