@@ -11,8 +11,9 @@ import QtQuick
 // page, cut off above the pager). Page n shows the n-th chunk of each column.
 //
 // Taps show at once. A crossed-off ingredient is local until a push agrees
-// (or a failure or confirmTimeoutMs of silence puts it back); the "+" turns to
-// a check for shopShowMs, and comes back early on a failure.
+// (or a failure or confirmTimeoutMs of silence puts it back). A long press on
+// an ingredient adds it to the shopping list (only with `canShop`) and shows a
+// grey check beside it for shopShowMs, gone early on a failure.
 //
 // Right after a tap on a title (`loading`, CookingNav's stand-in) the card has
 // only that title, room for the meta line and "Loading…" where the method goes.
@@ -43,7 +44,7 @@ Item {
     readonly property real ingTop: ingTopFor(hasMeta)
     readonly property real ingW: Theme.px(180)
     readonly property real ingGap: Theme.px(6)                       // row pitch: its lines + 6
-    readonly property real ingTextW: ingTextWFor(canShop)
+    readonly property real ingTextW: ingW
     readonly property real stepsX: ingW + Theme.columnGutter         // x 228 on the canvas
     readonly property real stepsW: width - stepsX
     readonly property real stepLine: Theme.px(22)
@@ -56,7 +57,6 @@ Item {
     // As functions too, so relayout() can work from `cooking` before the bindings above catch up.
     function bodyTopFor(meta) { return meta ? metaTop + Theme.text[1] + Theme.px(18) : Theme.h3[1] + Theme.px(14); }
     function ingTopFor(meta) { return bodyTopFor(meta) + Theme.label[1] + Theme.px(6); }
-    function ingTextWFor(shop) { return ingW - (shop ? Theme.px(22) : 0); }       // room for the "+"
     // The first step's capitals level with the first ingredient's.
     function stepsTopFor(top) {
         return top + Theme.capTop(Theme.text[0], Theme.text[1], Theme.sansCap) - Theme.capTop(Theme.text[0], Theme.px(22), Theme.serifCap);
@@ -145,7 +145,7 @@ Item {
             numW = Math.max(numW, numProbe.advanceWidth);
         }
         bodyX = Math.max(Theme.px(20), Math.ceil(numW + Theme.px(8)));
-        ingProbe.width = ingTextWFor(!!(cooking && cooking.canShop));
+        ingProbe.width = ingTextW;
         stepProbe.width = width - stepsX - bodyX;
         const key = JSON.stringify([width, height, top, ingProbe.width, stepProbe.width,
                                     ings.map(i => [i.quantity, i.text]), sts.map(s => [s.text, s.durations])]);
@@ -381,7 +381,7 @@ Item {
             y: card.ingTop + modelData.y
             width: card.ingW
             height: modelData.h
-            // The middle of the first line's capitals: the "+" and the check centre on it.
+            // The middle of the first line's capitals: the check centres on it.
             readonly property real markY: Theme.baselineIn(Theme.text[0], Theme.text[1]) - Theme.sansCap * Theme.text[0] / 2
 
             Txt {
@@ -396,40 +396,24 @@ Item {
                 font.strikeout: row.crossed
                 color: row.crossed ? Theme.grey : Theme.ink
             }
+            // A tap crosses off; a long press (as the time's) adds to the
+            // shopping list instead, and never crosses.
             MouseArea {
                 objectName: "crossArea"
                 y: -card.ingGap / 2
                 width: card.ingTextW
                 height: row.height + card.ingGap
+                pressAndHoldInterval: 800
                 onClicked: card.cross(row.ingredient)
+                onPressAndHold: if (card.canShop) card.shop(row.ingredient)
             }
-            // A faint "+" adds the ingredient to the shopping list.
-            Item {
-                id: plus
-                objectName: "plus"
-                visible: card.canShop && !row.crossed && !row.checked
-                x: card.ingW - width
-                y: row.markY - height / 2
-                width: Theme.px(12)
-                height: Theme.px(12)
-                Rectangle { objectName: "plusBar"; y: (parent.height - height) / 2; width: parent.width; height: Theme.px(2); color: Theme.track }
-                Rectangle { x: (parent.width - width) / 2; width: Theme.px(2); height: parent.height; color: Theme.track }
-            }
+            // Added: a grey check in the gutter beside the row, so the text doesn't move.
             Icon {
                 objectName: "shopCheck"
                 visible: card.canShop && row.checked
-                x: plus.x + plus.width / 2 - width / 2
+                x: card.ingW + Theme.px(6)
                 y: row.markY - height / 2
                 name: "check-grey"
-            }
-            MouseArea {
-                objectName: "plusArea"
-                enabled: plus.visible
-                x: plus.x + plus.width / 2 - width / 2
-                y: -card.ingGap / 2
-                width: Theme.px(44)
-                height: row.height + card.ingGap
-                onClicked: card.shop(row.ingredient)
             }
         }
     }

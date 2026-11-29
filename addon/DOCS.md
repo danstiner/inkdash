@@ -44,7 +44,7 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 | `lights` | The old form of `actions`: a list of `entity` (a light entity) and `name` (the label shown). It still works while `actions` is empty, showing the lights only (a "Lights" card, no Cook button). |
 | `mealie_url` | Optional. Your Mealie address, used only for recipe photos. On Home Assistant OS with the Mealie add-on: `http://a0d7b954-mealie:9001`. Without it, recipes show no photo. |
 | `timer_speaker` | Optional. Media player that announces finished recipe timers (through a TTS entity: `tts.piper` if you have it, else the first one found). Without it, finished timers are silent. |
-| `shopping_list` | Optional. To-do entity (for example `todo.shopping_list`) that the recipe "+" button adds ingredients to. Without it, there are no "+" buttons. |
+| `shopping_list` | Optional. To-do entity (for example `todo.shopping_list`) that a long press on a recipe's ingredient adds it to. Without it, a long press does nothing. |
 | `car.battery` | Battery level sensor. Set it to enable the car card. |
 | `car.limit` | AC charge limit number entity (shown while charging at home or on AC). |
 | `car.dc_limit` | DC charge limit number entity (shown while DC fast charging). |
@@ -103,7 +103,7 @@ on screen; the other cards are hidden.
   The add-on serves the photo greyscale; it keeps only the open recipe's.
 - **Crossing off** an ingredient is kept with the recipe. Reopening the same
   recipe within 12 hours keeps it; another recipe starts fresh.
-- **Shopping list:** with `shopping_list` set, the "+" beside an ingredient adds
+- **Shopping list:** with `shopping_list` set, a long press on an ingredient adds
   it (quantity and name) to that Home Assistant to-do list.
 - **Timers:** a time in a step (such as "8 minutes"; for a range like "2 to 3
   hours", the shorter) starts a timer named "Step 5". It shows in the timers

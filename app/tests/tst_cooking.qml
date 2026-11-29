@@ -451,39 +451,59 @@ Item {
             near(topOf(b, c) - topOf(a, c), 2 * Theme.text[1] + Theme.px(6), "a two-line row");
         }
 
-        function test_plus_only_with_canShop_and_sends_shop() {
+        function longPress(item) {
+            mousePress(item, item.width / 2, item.height / 2);
+            wait(900);                                      // past the 800 ms hold
+            mouseRelease(item, item.width / 2, item.height / 2);
+        }
+
+        function test_long_press_adds_to_the_list() {
             const t = card(ribs());
             const c = t.card, fake = t.fake;
-            verify(!find(ingRow(c, "i0"), "plus").visible, "no + on a crossed row");
             const row = ingRow(c, "i3");
-            const plus = find(row, "plus");
-            verify(plus.visible);
-            compare(find(plus, "plusBar").color, Theme.track);
-            verify(rightOf(plus, c) <= Theme.px(180) + Theme.dp && rightOf(plus, c) >= Theme.px(170), "+ at the row's right");
+            verify(!find(row, "plus"), "no + marks");
+            near(find(row, "ingText").width, Theme.px(180), "the text keeps the row's width");
+            const check = find(row, "shopCheck");
+            verify(!check.visible);
 
-            tapOn(find(row, "plusArea"));
+            longPress(find(row, "crossArea"));
             compare(lastSent(fake), { action: "cooking.shop", ingredient: "i3" });
-            verify(!find(row, "ingText").font.strikeout, "the + doesn't cross");
-            verify(find(row, "shopCheck").visible, "a check at once");
-            verify(!plus.visible);
-            tryVerify(() => plus.visible && !find(row, "shopCheck").visible, 2000, "the + comes back");
+            compare(fake.sent.length, 1, "no cross-off too");
+            verify(!find(row, "ingText").font.strikeout, "a long press doesn't cross");
+            verify(check.visible, "a check at once");
+            compare(check.name, "check-grey");
+            compare(check.width, Theme.px(18));
+            verify(leftOf(check, c) >= Theme.px(180) && rightOf(check, c) <= Theme.px(212) - Theme.px(4), "in the gutter, clear of the method");
+            tryVerify(() => !check.visible, 2000, "the check goes");
             compare(failedSpy.count, 0);
 
-            // A failure brings the + back at once and says so.
-            tapOn(find(row, "plusArea"));
-            verify(find(row, "shopCheck").visible);
+            // A failure takes the check away early and says so.
+            longPress(find(row, "crossArea"));
+            verify(check.visible);
             fake.actionResult(fake.sent[fake.sent.length - 1].id, false, "x");
-            verify(plus.visible);
+            verify(!check.visible);
             compare(failedSpy.count, 1);
             compare(failedSpy.signalArguments[0][0], "List failed");
             fake.refuse = true;
-            tapOn(find(row, "plusArea"));
-            verify(plus.visible);
+            longPress(find(row, "crossArea"));
+            verify(!check.visible);
             compare(failedSpy.count, 2);
+            fake.refuse = false;
+            // A plain tap still crosses off.
+            tapOn(find(row, "crossArea"));
+            compare(lastSent(fake), { action: "cooking.cross", ingredient: "i3", crossed: true });
+            verify(find(row, "ingText").font.strikeout);
+        }
 
-            // No shopping list: no + marks.
-            c.cooking = ribs({ canShop: false });
-            for (const r of rows(c, "ing")) verify(!find(r, "plus").visible, r.ingredient.id);
+        function test_long_press_without_a_list_does_nothing() {
+            const t = card(ribs({ canShop: false }));
+            const c = t.card, fake = t.fake;
+            const row = ingRow(c, "i4");
+            longPress(find(row, "crossArea"));
+            compare(fake.sent.length, 0);
+            verify(!find(row, "ingText").font.strikeout, "not crossed");
+            verify(!find(row, "shopCheck").visible);
+            near(find(row, "ingText").width, Theme.px(180));
         }
 
         // ---- steps

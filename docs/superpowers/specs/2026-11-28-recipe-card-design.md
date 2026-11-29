@@ -161,12 +161,12 @@ In columns 1–2 (x 16 to 517.4).
   wraps to a second line rather than eliding. Row pitch line + 6.
   - Tap an ingredient: crossed off (grey, strike-through); tap again to undo.
     The change shows at once and goes to the add-on like other taps.
-  - A faint "+" (track grey) at the right of each ingredient not crossed off
-    adds it to the shopping list. A confirmation is the "+" turning to a check
-    for a few seconds; this state is the tablet's only (no contract field).
-    Adding the same ingredient twice adds it twice. On a failure the "+"
-    comes back and a failure row shows on the Home card. This mark was shown in an earlier mock and not
-    objected to; it is not in the E1 render.
+  - A long press on an ingredient adds it to the shopping list (user, after
+    the first build: "Get rid of the little + by every ingredient, just use
+    the long tap"). A long press never crosses off. A confirmation is a grey
+    check beside the row for a few seconds; this state is the tablet's only
+    (no contract field). Adding the same ingredient twice adds it twice. On a
+    failure the check goes and a failure row shows on the Home card.
 - **Method** (x 228 to 517.4, about 289 wide): numbered steps, the number serif Bold 16,
   the text serif Medium 16 on a 22 px line, 12 px between steps.
   - Durations in a step are bold and underlined and tappable: a tap starts a
@@ -359,9 +359,9 @@ reMarkable can't make a sound. So for now:
 
 ### Shopping list
 
-A new option `shopping_list` names a Home Assistant to-do entity. The "+" calls
-`todo.add_item` with the ingredient's text (quantity included). Without the
-option, no "+" marks.
+A new option `shopping_list` names a Home Assistant to-do entity. A long press on
+an ingredient calls `todo.add_item` with its text (quantity included). Without
+the option, a long press does nothing.
 
 ### New add-on options
 
@@ -378,7 +378,7 @@ hours too"); DESIGN.md, DATA-PLAN.md and the add-on's activity code follow.
 
 - Exact contract field names and action names.
 - How durations are tokenised, within the rules above.
-- The "+" mark's exact place.
+- The shopping check's exact place.
 - The tablet-side code structure (a new view next to `Dashboard`, how it
   reuses `ActivityPanel` in the side column).
 - Test fixtures: a recipe with many ingredients (pages), long ingredient

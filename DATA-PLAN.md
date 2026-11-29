@@ -446,7 +446,7 @@ Absent when nothing is open. Two shapes:
   Mealie's servings, else "12 pretzels" from its yield quantity and unit (a
   unit with no quantity is left out), then the total time. `photo` is `null` without one;
   the app fetches `recipe/<key>-side.png?v=<rev>` relative to the data's address.
-- `canShop` is true when `shopping_list` is set (it turns the "+" marks on).
+- `canShop` is true when `shopping_list` is set (it turns on the long press that adds an ingredient).
 - `start` and `end` are offsets of the duration in `text` in UTF-16 code
   units (as JavaScript strings count them, so an emoji counts two), `end`
   exclusive. `seconds` is for the add-on's use; the app sends step and
@@ -573,7 +573,7 @@ actions:                             # up to three buttons, in order
 # lights: [{entity: light.kitchen, name: Kitchen}]   # old form, used while actions is empty
 mealie_url: http://a0d7b954-mealie:9001   # recipe photos (Home Assistant OS Mealie add-on)
 timer_speaker: media_player.kitchen_display   # announces finished recipe timers
-shopping_list: todo.shopping_list    # where the recipe "+" adds ingredients
+shopping_list: todo.shopping_list    # where a long press on an ingredient adds it
 car:                                 # Ioniq 5 (kia_uvo); IDs are examples
   battery: sensor.ioniq_5_ev_battery_level
   limit: number.ioniq_5_ac_charging_limit
