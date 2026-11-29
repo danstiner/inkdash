@@ -91,12 +91,16 @@ render: `assets/2026-11-29-week-busy.png`.
     days + 1 h (a continuation from the day before doesn't count as a start),
     rounded up, no earlier than 8 pm. In a normal week this
     gives ≈ 40 px an hour (8 am–8 pm); a 7 am–11 pm week ≈ 30.
-  - **Events** are left bars: a 3 px ink bar the event's true length (at least
-    one text line for events under 25 minutes), title sans 14 to its right on a
-    white backing just wide enough for the text, the time in grey after the
-    title ("Standup 9:30–10 am") when it fits on the first line, else on the
-    next line when the event is tall enough, else the start only, else none.
-    Long titles wrap in tall events (at spaces), elide in short ones.
+  - **Events** are filled boxes *(changed 2026-11-29, see "Changes after the
+    tablet")*: a box filled `Theme.ground` (#ececec) across its lane, the
+    event's true length but at least one text line (22 px, so the line's
+    capitals and descenders sit inside the fill), with a 3 px ink bar down its
+    left; the hour rules are hidden under it. Title sans 14 on the fill (no
+    white backing), the time in grey after the title ("Standup 9:30–10 am")
+    when it fits on the first line, else on the next line when the event is
+    tall enough, else the start only, else none. Long titles wrap in tall
+    events (at spaces), elide in short ones. A "+N" is the same box. Lane
+    packing treats every event as at least that line tall.
   - **Overlaps:** events whose real times overlap sit side by side in equal
     lanes; back-to-back events stack (2 px apart). At most 3 lanes; a 4th or
     later overlapping event shows as "+N" in the last lane.
@@ -134,6 +138,18 @@ render: `assets/2026-11-29-week-busy.png`.
   shows today alone from `calendar.today` *(builder's call)*.
 - Deduplication and ordering as `merge_events` does today, per day.
 - At midnight the window moves with the existing midnight refetch.
+
+## Changes after the tablet (2026-11-29)
+
+The user saw the view on the tablet the same day and changed the events'
+look: from left bars on a white backing to filled boxes ("Events" above),
+picked from rendered options (bars, filled boxes, outlined boxes, a backing
+under the rule). A box is drawn whatever the event's length, so the minimum
+height grew from 18 to 22 px to keep one line of text inside it. A one-hour
+tail under the last event (grid ending the hour after it) was tried and
+dropped: the hour range is unchanged, and a box ending at the grid's end sits
+2 px above the last rule. On the dashboard, an empty TODAY now reads "Nothing
+scheduled" with a daily quote at the list's bottom (DESIGN.md, "Lists").
 
 ## Anti-goals
 
