@@ -148,6 +148,30 @@ Item {
             compare(Week.lanes([ev("11:00", "12:00"), ev("11:00", "12:00"), ev("11:00", "12:00")]).map(x => x.lane), [0, 1, 2]);
         }
 
+        function test_lanes_pack_as_drawn() {
+            // One line is 25 min here: an 8:00-8:05 event draws to 8:25, so the
+            // 8:05 event goes beside it, not over its text...
+            const short = Week.lanes([ev("08:00", "08:05", "Feed cat"), ev("08:05", "08:45", "School run"),
+                                      ev("08:45", "09:30", "Later")], 8 * 60, 25);
+            compare(short.map(x => [x.event.title, x.lane, x.lanes]),
+                    [["Feed cat", 0, 2], ["School run", 1, 2], ["Later", 0, 1]]);
+            // ...and back to back from a line on still stack.
+            compare(Week.lanes([ev("09:00", "09:30", "A"), ev("09:30", "10:00", "B")], 8 * 60, 25).map(x => x.lanes), [1, 1]);
+            // Two events with no length at the same time: side by side, with or without a line.
+            for (const args of [[8 * 60, 25], []]) {
+                const zero = Week.lanes.apply(null, [[ev("09:00", "09:00", "Pills"), ev("09:00", "09:00", "Plants")]].concat(args));
+                compare(zero.map(x => [x.event.title, x.lane, x.lanes]), [["Pills", 0, 2], ["Plants", 1, 2]], args.length ? "line" : "none");
+            }
+            // A part from the day before that ends just under the grid's top
+            // draws a line from the top: an event starting in that line goes beside it.
+            const night = Week.lanes([ev("00:00", "08:10", "Night shift", { from: "2026-11-28 22:00" }),
+                                      ev("08:15", "09:00", "Breakfast")], 8 * 60, 25);
+            compare(night.map(x => [x.event.title, x.lane, x.lanes]), [["Night shift", 0, 2], ["Breakfast", 1, 2]]);
+            // A "+N" keeps the real times.
+            const more = Week.lanes([ev("09:00", "09:05"), ev("09:00", "09:05"), ev("09:00", "09:05"), ev("09:00", "09:05")], 8 * 60, 25);
+            compare([more[2].event.title, more[2].event.start, more[2].event.end], ["+2", "09:00", "09:05"]);
+        }
+
         function test_all_day_joined_and_more() {
             const r = Week.allDayRows(days3([allDay("Banana bread"), allDay("Recycling"), allDay("Birthday")],
                                             [allDay("Travel"), allDay("Travel")],
@@ -286,12 +310,30 @@ Item {
             // Under 25 minutes: one text line tall at least…
             verify(alone.height >= Theme.px(18), "one line: " + alone.height);
             verify(alone.height > v.yOf(13 * 60 + 15) - v.yOf(13 * 60), "taller than its 15 minutes");
-            // …but never into the next event below: stacked 2 px apart.
-            near(bottomOf(call, v), topOf(next, v), "call stops at the next box");
-            near(bottomOf(find(call, "bar"), v), topOf(find(next, "bar"), v) - Theme.px(2), "2 px between the bars");
-            // From 25 minutes, the true length.
-            const v2 = view(days3([ev("09:00", "09:30", "Half")]));
-            near(eventBox(v2, "Half").height, v2.yOf(9 * 60 + 30) - v2.yOf(9 * 60), "true length");
+            // …so the event starting within that line goes beside it, its text clear.
+            verify(call.height >= Theme.px(18), "call one line: " + call.height);
+            verify(topOf(next, v) < bottomOf(call, v), "next starts within call's line");
+            verify(leftOf(next, v) >= rightOf(call, v), "beside");
+            // From 25 minutes, the true length; back to back, stacked 2 px apart.
+            const v2 = view(days3([ev("09:00", "09:30", "Half"), ev("09:30", "10:00", "After")]));
+            const half = eventBox(v2, "Half"), after = eventBox(v2, "After");
+            near(half.height, v2.yOf(9 * 60 + 30) - v2.yOf(9 * 60), "true length");
+            near(bottomOf(half, v2), topOf(after, v2), "stacked");
+            near(bottomOf(find(half, "bar"), v2), topOf(find(after, "bar"), v2) - Theme.px(2), "2 px between the bars");
+        }
+
+        function test_continuation_just_into_the_grid_one_line() {
+            // From yesterday until 8:10: 10 minutes on an 8 am grid, so a line tall, not its sliver.
+            const v = view(days3([ev("00:00", "08:10", "Night shift", { from: "2026-11-28 22:00" }), ev("08:15", "09:00", "Breakfast")]));
+            compare(v.startHour, 8);
+            const night = eventBox(v, "Night shift"), breakfast = eventBox(v, "Breakfast");
+            near(topOf(night, v), v.gridTop, "at the grid's top");
+            verify(night.height >= Theme.px(18), "one line: " + night.height);
+            verify(night.openTop);
+            verify(leftOf(breakfast, v) >= rightOf(night, v), "breakfast beside it");
+            // One that runs well into the grid keeps its length.
+            const v2 = view(days3([ev("00:00", "10:00", "Night shift", { from: "2026-11-28 22:00" })]));
+            near(eventBox(v2, "Night shift").height, v2.yOf(10 * 60) - v2.gridTop, "true length shown");
         }
 
         function test_past_events_grey() {
@@ -522,6 +564,54 @@ Item {
             compare(v.shownDays[0].date, "2026-11-29");
             compare(v.todayColumn, 0);
             verify(eventBox(v, "Standup"));
+        }
+        function test_finished_timer_closes_week() {
+            const t = (id, status) => ({ entity: "timer_list.k", id: id, name: id, status: status,
+                                         finishesAt: status === "active" ? "2026-11-29T18:20:00Z" : null, remaining: null });
+            const dash = make({ d: dashData({ activity: { timers: [t("rice", "finished"), t("pasta", "active")], media: [] } }) });
+            tapToday(dash);
+            compare(dash.policy.soon, 1);
+            // Already finished at opening, or another push of the same: it stays open.
+            dash.d = dashData({ activity: { timers: [t("rice", "finished"), t("pasta", "active"), t("tea", "active")], media: [] } });
+            verify(dash.weekOpen, "rice was finished before");
+            compare(dash.policy.soon, 1);
+            // Pasta finishes: closed, with the one refresh.
+            dash.d = dashData({ activity: { timers: [t("rice", "finished"), t("pasta", "finished"), t("tea", "active")], media: [] } });
+            verify(!dash.weekOpen);
+            verify(!weekLayer(dash).visible);
+            verify(find(dash, "activity").visible);
+            compare(dash.policy.soon, 2);
+            // Opened again with pasta finished: stays open until another finishes.
+            tapToday(dash);
+            dash.d = dashData({ activity: { timers: [t("pasta", "finished"), t("tea", "active")], media: [] } });
+            verify(dash.weekOpen);
+            dash.d = dashData({ activity: { timers: [t("pasta", "finished"), t("tea", "finished")], media: [] } });
+            verify(!dash.weekOpen);
+        }
+        function test_dashboard_hidden_under_week() {
+            const t = (id, status) => ({ entity: "timer_list.k", id: id, name: id, status: status,
+                                         finishesAt: status === "active" ? "2026-11-29T18:20:00Z" : null, remaining: null });
+            const two = { activity: { timers: [t("rice", "finished"), t("pasta", "finished")], media: [] } };
+            const one = { activity: { timers: [t("pasta", "finished")], media: [] } };
+            // Control: closed, a finished row going moves the black: a full refresh.
+            const closed = make({ d: dashData(two) });
+            closed.d = dashData(one);
+            compare(closed.policy.soon, 1, "control");
+            // Open: nothing under the view asks for one, and it is all hidden.
+            const dash = make({ d: dashData(two) });
+            tapToday(dash);
+            compare(dash.policy.soon, 1);
+            for (const name of ["masthead", "events", "eventsTap", "weather", "todo", "summary", "art", "activity", "slot0"])
+                verify(!find(dash, name).visible, name + " hidden");
+            dash.d = dashData(one);
+            verify(dash.weekOpen);
+            compare(dash.policy.soon, 1, "no refresh from the panel");
+            // Closing shows it again.
+            const x = find(view(dash), "close");
+            mouseClick(x, x.width / 2, x.height / 2);
+            compare(dash.policy.soon, 2);
+            for (const name of ["masthead", "events", "weather", "todo", "summary", "activity", "slot0"])
+                verify(find(dash, name).visible, name + " shown");
         }
         function test_cooking_closes_week() {
             const dash = make();

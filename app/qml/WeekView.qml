@@ -149,9 +149,9 @@ Rectangle {
     }
 
     // ---- events: each a box in its lane, [{entry (Week.lanes), date, x, y, w, h, openTop, openBottom}].
-    // True length from 25 minutes, one text line under that, but never into
-    // the next box below. A part before the first hour (only ever one
-    // continued from the day before) sits one line tall at the grid's top.
+    // True length from 25 minutes shown on the grid, one text line under that,
+    // but never into the next box below. A part before the first hour (only
+    // ever one continued from the day before) sits one line tall at the grid's top.
     readonly property real oneLine: Theme.px(18)
     readonly property real laneGap: Theme.px(3)
     readonly property var boxes: {
@@ -161,9 +161,10 @@ Rectangle {
                 const laneW = (colW - (entry.lanes - 1) * laneGap) / entry.lanes;
                 const s = Week.startOf(entry.event), e = Week.endOf(entry.event);
                 const y = clampY(yOf(s)), trueH = clampY(yOf(e)) - y;
+                const shownMins = Math.min(e, endHour * 60) - Math.max(s, startHour * 60);
                 const x = Math.round(colX(col) + entry.lane * (laneW + laneGap));
                 return { entry: entry, date: day.date, x: x, y: y, w: Math.round(colX(col) + entry.lane * (laneW + laneGap) + laneW) - x,
-                         h: e - s >= 25 && trueH > 0 ? trueH : Math.max(trueH, oneLine),
+                         h: shownMins >= 25 ? trueH : Math.max(trueH, oneLine),
                          openTop: !!entry.event.from, openBottom: !!entry.event.until || yOf(e) > gridBottom };
             });
             for (const b of placed) {

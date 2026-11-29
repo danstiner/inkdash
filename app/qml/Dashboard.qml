@@ -20,8 +20,9 @@ import "Week.js" as Week
 // filling in a view already shown doesn't.
 //
 // A tap on TODAY opens the three-day calendar (WeekView) over everything; its
-// x, or 15 minutes without a tap, closes it. That state is the tablet's own,
-// and opening and closing do a full refresh. It and the cooking view never
+// x, 15 minutes without a tap, or a timer finishing closes it. That state is
+// the tablet's own, and opening and closing do a full refresh. The dashboard
+// is hidden under it, so nothing redraws there. It and the cooking view never
 // show together.
 Item {
     id: dash
@@ -67,6 +68,7 @@ Item {
         if (weekOpen || cooking)
             return;
         weekOpen = true;
+        weekFinished = finishedTimers;
         weekIdle.restart();
         policy && policy.refreshSoon();
     }
@@ -81,6 +83,19 @@ Item {
     onCookingChanged: if (cooking && weekOpen) {
         weekOpen = false;
         weekIdle.stop();
+    }
+    // A timer that finishes closes it, so the finished row isn't hidden; one
+    // already finished when it opened doesn't.
+    readonly property var finishedTimers: ((d && d.activity && d.activity.timers) || [])
+        .filter(t => t.status === "finished").map(t => t.entity + "|" + t.id)
+    property var weekFinished: []             // finishedTimers as last seen while open
+    onFinishedTimersChanged: {
+        if (!weekOpen)
+            return;
+        const fresh = finishedTimers.some(k => weekFinished.indexOf(k) < 0);
+        weekFinished = finishedTimers;
+        if (fresh)
+            closeWeek();
     }
     Timer {
         id: weekIdle
@@ -102,7 +117,7 @@ Item {
     Masthead {
         id: head
         objectName: "masthead"
-        visible: !dash.cooking
+        visible: !dash.cooking && !dash.weekOpen
         x: Theme.pad
         y: Theme.pad
         width: 2 * dash.col3 + Theme.columnGutter
@@ -117,7 +132,7 @@ Item {
 
     EventList {
         objectName: "events"
-        visible: !dash.cooking
+        visible: !dash.cooking && !dash.weekOpen
         x: Theme.pad
         y: dash.listTop
         width: dash.col3
@@ -127,7 +142,7 @@ Item {
     }
     MouseArea {
         objectName: "eventsTap"
-        visible: !dash.cooking
+        visible: !dash.cooking && !dash.weekOpen
         x: Theme.pad
         y: dash.listTop
         width: dash.col3
@@ -138,7 +153,7 @@ Item {
     Weather {
         id: wx
         objectName: "weather"
-        visible: !dash.cooking
+        visible: !dash.cooking && !dash.weekOpen
         x: Theme.pad + 2 * (dash.col3 + Theme.columnGutter)
         y: Theme.pad
         width: dash.col3
@@ -147,7 +162,7 @@ Item {
 
     TodoList {
         objectName: "todo"
-        visible: !dash.cooking
+        visible: !dash.cooking && !dash.weekOpen
         x: Theme.pad + dash.col3 + Theme.columnGutter
         y: dash.listTop
         width: dash.col3
@@ -161,7 +176,7 @@ Item {
     Txt {
         id: summary
         objectName: "summary"
-        visible: !dash.cooking
+        visible: !dash.cooking && !dash.weekOpen
         x: Theme.pad
         width: 2 * dash.col3 + Theme.columnGutter
         boxTop: dash.summaryTop
@@ -181,7 +196,7 @@ Item {
         y: dash.summaryTop
         width: dash.col3
         height: dash.topBottom - y
-        visible: !activity.active && !dash.cooking
+        visible: !activity.active && !dash.cooking && !dash.weekOpen
         art: dash.art
         base: dash.artBase
         onTapped: dash.artTapped()
@@ -213,13 +228,13 @@ Item {
         y: dash.cooking ? cookingView.panelTop : dash.summaryTop
         width: dash.col3
         height: dash.topBottom - y
-        visible: active
+        visible: active && !dash.weekOpen
         allowHero: !dash.cooking
         activity: dash.d.activity || null
         now: dash.now
         houseTime: dash.houseTime
         actions: dash.actions
-        policy: dash.policy
+        policy: dash.weekOpen ? null : dash.policy      // its ghost refreshes would flash over the view
         onFailed: text => dash.addFailure(text)
     }
 
@@ -256,7 +271,7 @@ Item {
         delegate: CardSlot {
             required property int index
             objectName: "slot" + index
-            visible: !dash.cooking
+            visible: !dash.cooking && !dash.weekOpen
             x: Theme.pad + index * (Theme.cardWidth + Theme.cardGutter)
             y: dash.cardsTop
             card: (dash.d.cards || [])[index]

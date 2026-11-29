@@ -54,18 +54,21 @@ function hourRange(days) {
 }
 
 // One day's timed events in lanes, by start: [{event, lane, lanes}]. Only
-// events whose times really overlap share the width (back to back is no
-// overlap); `lanes` is the count across that group of overlapping events. At
-// most 3: an event needing a 4th lane is hidden, with any lane-2 event it
-// overlaps; each run of overlapping hidden events becomes one
-// {more: N, events, lane: 2} entry, whose `event` is a "+N" spanning that run.
-// With `top` (the grid's first minute) and `lineMins` (one text line in
-// minutes): a part continued from the day before that ends above the grid
-// shows one line tall at its top, so it is packed as if it ran that line.
+// events that overlap as drawn share the width (back to back is no overlap);
+// `lanes` is the count across that group of overlapping events. At most 3: an
+// event needing a 4th lane is hidden, with any lane-2 event it overlaps; each
+// run of overlapping hidden events becomes one {more: N, events, lane: 2}
+// entry, whose `event` is a "+N" spanning that run.
+// As drawn: every event is at least `lineMins` (one text line, in minutes)
+// from where it shows, its start or `top` (the grid's first minute) for a part
+// continued from the day before, so a short event and the one right after it
+// go side by side; without `lineMins`, at least a minute, so two events with
+// no length at the same time do too.
 function lanes(events, top, lineMins) {
+    const line = Math.max(1, lineMins || 0);
     const items = timed(events).map((e, i) => {
-        const above = top !== undefined && e.from && endOf(e) <= top;
-        return { event: e, i: i, start: above ? top : startOf(e), end: above ? top + lineMins : endOf(e) };
+        const shown = top !== undefined ? Math.max(startOf(e), top) : startOf(e);
+        return { event: e, i: i, start: startOf(e), end: Math.max(endOf(e), shown + line), realEnd: endOf(e) };
     }).sort((a, b) => a.start - b.start || b.end - a.end || a.i - b.i);
     const out = [];
     let group = [], groupEnd = -1;
@@ -87,8 +90,8 @@ function lanes(events, top, lineMins) {
         let run = [], runEnd = -1;
         function pushRun() {
             const first = run.reduce((a, b) => b.start < a.start ? b : a);
-            const latest = run.reduce((a, b) => b.end > a.end ? b : a);
-            const more = { title: "+" + run.length, start: hhmm(first.start), end: hhmm(latest.end) };
+            const latest = run.reduce((a, b) => b.realEnd > a.realEnd ? b : a);
+            const more = { title: "+" + run.length, start: hhmm(first.start), end: hhmm(Math.min(latest.realEnd, 23 * 60 + 59)) };
             if (first.event.from) more.from = first.event.from;
             if (latest.event.until) more.until = latest.event.until;
             out.push({ event: more, more: run.length, events: run.map(it => it.event), lane: last, lanes: n });
