@@ -149,7 +149,7 @@ height grew from 18 to 22 px to keep one line of text inside it. A one-hour
 tail under the last event (grid ending the hour after it) was tried and
 dropped: the hour range is unchanged, and a box ending at the grid's end sits
 2 px above the last rule. On the dashboard, an empty TODAY now reads "Nothing
-scheduled" with a daily quote at the list's bottom (DESIGN.md, "Lists").
+scheduled" with a daily quote under it (DESIGN.md, "Lists").
 
 ## Anti-goals
 

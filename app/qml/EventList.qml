@@ -9,7 +9,7 @@ import "Fmt.js" as Fmt
 //
 // A day with nothing on it (once the calendar has loaded) reads "Nothing
 // scheduled" where the first row goes, and a short quote with its author
-// sits at the list's bottom, clear of it, or not at all when it won't fit.
+// under it, or not at all when it won't fit.
 Item {
     id: list
     required property var events      // [{start, end, title}] or [{title, allDay: true}]
@@ -108,15 +108,13 @@ Item {
         color: Theme.grey
         text: "Nothing scheduled"
     }
-    // The quote (serif 16 grey, upright: the serif has no italic) and "— Author"
-    // (sans 14 grey) 6 px under it. The author's baseline sits where a 16 px
-    // line ending at the list's bottom has its own, level with the artwork's
-    // credit. Shown only with 24 px or more between "Nothing scheduled" and the quote.
-    readonly property real authorTop: height - Theme.text[1] + Theme.baselineIn(Theme.text[0], Theme.text[1])
-                                      - Theme.baselineIn(Theme.label[0], Theme.label[1])
-    readonly property real quoteTop: authorTop - Theme.px(6) - quoteText.lineCount * quoteText.lineBox
-    readonly property bool quoteFits: quoteTop + Theme.capTop(Theme.text[0], Theme.text[1], Theme.serifCap)
-                                      - (nothing.boxTop + Theme.baselineIn(Theme.label[0], Theme.label[1])) >= Theme.px(24)
+    // The quote (serif 16 grey, upright: the serif has no italic), its capitals
+    // 24 px under the baseline of "Nothing scheduled", and "— Author" (sans 14
+    // grey) 6 px under it. Left out when the author's line would end past the list.
+    readonly property real quoteTop: nothing.boxTop + Theme.baselineIn(Theme.label[0], Theme.label[1]) + Theme.px(24)
+                                     - Theme.capTop(Theme.text[0], Theme.text[1], Theme.serifCap)
+    readonly property real authorTop: quoteTop + quoteText.lineCount * quoteText.lineBox + Theme.px(6)
+    readonly property bool quoteFits: authorTop + Theme.label[1] <= height
     Txt {
         id: quoteText
         objectName: "quote"

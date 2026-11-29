@@ -142,18 +142,19 @@ Item {
             // The capitals of "Nothing scheduled" level with TODO's first row.
             const capTop = t => t.y + t.baselineOffset - Theme.sansCap * t.font.pixelSize
             fuzzyCompare(capTop(nothing), list.rowsTop + Theme.capTop(Theme.text[0], Theme.text[1], Theme.sansCap), 1)
-            // The author at the bottom, its baseline where a 16 px line ending there has its own.
-            fuzzyCompare(author.y + author.baselineOffset, list.height - Theme.text[1] + Theme.baselineIn(Theme.text[0], Theme.text[1]), 1)
-            // The quote above it, 24 px or more under "Nothing scheduled".
-            verify(quote.y + quote.lineCount * quote.lineBox <= author.y + 1)
-            verify(quote.y + quote.baselineOffset - Theme.serifCap * Theme.text[0]
-                   - (nothing.y + nothing.baselineOffset) >= Theme.px(24))
+            // The quote's capitals 24 px under the baseline of "Nothing scheduled"…
+            fuzzyCompare(quote.y + quote.baselineOffset - Theme.serifCap * Theme.text[0]
+                         - (nothing.y + nothing.baselineOffset), Theme.px(24), 1)
+            // …and the author 6 px under the quote's last line, inside the list.
+            fuzzyCompare(list.authorTop, list.quoteTop + quote.lineCount * quote.lineBox + Theme.px(6), 0.01)
+            fuzzyCompare(author.y + author.baselineOffset, list.authorTop + Theme.baselineIn(Theme.label[0], Theme.label[1]), 1)
+            verify(list.authorTop + Theme.label[1] <= list.height)
             // No rows.
             compare(list.rows.length, 0)
         }
 
         function test_quoteDroppedWhenItWontFit() {
-            // A list too short for 24 px between them: "Nothing scheduled" alone.
+            // A list too short for the quote and its author: "Nothing scheduled" alone.
             const list = createTemporaryObject(emptyC, root, { height: Theme.px(96) })
             verify(findChild(list, "nothing").visible)
             verify(!findChild(list, "quote").visible)
