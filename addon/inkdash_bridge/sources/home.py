@@ -292,7 +292,7 @@ def _ev(states: States, opt: CarOpt, memo: HomeMemo, now: datetime) -> list[dict
     if memo.ev_key != (state, low) or memo.ev_since is None:
         memo.ev_key, memo.ev_since = (state, low), now
     text = f"EV {battery}%" + (f" \u2192 {limit}%" if limit is not None else "")
-    icon = {"charging": "battery-charging", "plugged": "plug"}.get(state, "battery")
+    icon = "car-charging" if state == "charging" else "car"
     return [{"icon": icon, "text": text, "strong": low, "hideWith": "car", "since": memo.ev_since}]
 
 

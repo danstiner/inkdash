@@ -330,9 +330,8 @@ litter box, EV.
 
 **The EV row.** With the `car` option set and the battery known, the Home card
 gets a row: "EV 72%", or "EV 72% → 80%" while charging with a limit (no finish
-time: it wouldn't fit the card). The icon shows the state: a battery with a
-bolt while charging, a plug when plugged in and not charging, a battery when
-unplugged. Below 20% the row is bold; otherwise it is a regular row. Its time
+time: it wouldn't fit the card). The icon is a car seen from the side, with
+a bolt above it while charging. Below 20% the row is bold; otherwise it is a regular row. Its time
 is when the charge state or the 20% line last changed. No row when the charge
 is unknown.
 

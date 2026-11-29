@@ -630,7 +630,7 @@ def test_ev_row_unplugged_grey_last_change():
     states = {STATE: st(STATE, "printing", since=at(60)), REMAIN: st(REMAIN, "32"), **ev_states()}
     rows = card(states, o)["rows"]
     assert [r["text"] for r in rows] == ["EV 72%", "Printing"]  # first sight is now, newer than the print
-    assert rows[0] == {"icon": "battery", "text": "EV 72%", "strong": False, "hideWith": "car"}
+    assert rows[0] == {"icon": "car", "text": "EV 72%", "strong": False, "hideWith": "car"}
 
 
 def test_ev_row_charging_text_and_rises():
@@ -639,9 +639,9 @@ def test_ev_row_charging_text_and_rises():
     quiet = {STATE: st(STATE, "printing", since=at(60)), REMAIN: st(REMAIN, "32")}
     home_card({**quiet, **ev_states()}, o, at(30), TZ, memo)
     rows = home_card({**quiet, **ev_states(plugged="on", kw="7.2")}, o, NOW, TZ, memo)["rows"]
-    assert rows[0] == {"icon": "battery-charging", "text": "EV 72% \u2192 80%", "strong": False, "hideWith": "car"}
+    assert rows[0] == {"icon": "car-charging", "text": "EV 72% \u2192 80%", "strong": False, "hideWith": "car"}
     plugged = home_card({**quiet, **ev_states(plugged="on")}, o, at(-5), TZ, memo)["rows"]
-    assert plugged[0]["icon"] == "plug" and plugged[0]["text"] == "EV 72%"
+    assert plugged[0]["icon"] == "car" and plugged[0]["text"] == "EV 72%"
 
 
 def test_ev_row_low_is_bold():

@@ -172,12 +172,15 @@ In columns 1–2 (x 16 to 517.4).
   - Durations in a step are bold and underlined and tappable: a tap starts a
     timer for that duration, named "Step N" (shows as "STEP 5 TIMER"). A range
     ("2½ to 3 hours") starts the shorter time.
-- **Pages:** when the ingredients or the method don't fit, one pager pages both
-  columns together: page n shows the n-th chunk of each, and the card has as
-  many pages as the longer of the two needs. Steps don't split across pages.
-  Where the pages break is measured at run time from the laid-out text
-  (the render's 6-of-7 steps on page 1 is a measurement, not a budget). The pager "‹ 1 / 2 ›" (chevrons in 44 px tap areas, the count grey) sits at
-  the card's bottom right, only when there is more than one page. Turning a
+- **Pages:** each column pages separately (user, after the first build:
+  "method and ingredients should have separate pagination"). When the
+  ingredients or the method don't fit, that column gets its own pager
+  "‹ 1 / 2 ›" (chevrons in 44 px tap areas, the count grey) at its bottom:
+  the method's at the card's bottom right, the ingredients' right-aligned in
+  its column. A pager shows only when its column has more than one page, and
+  turning one doesn't move the other. Steps don't split across pages. Where
+  the pages break is measured at run time from the laid-out text (the
+  render's 6-of-7 steps on page 1 is a measurement, not a budget). Turning a
   page is a partial refresh.
 
 ### EV on the Home card
@@ -190,10 +193,11 @@ percentage under HOME if the action card ev is not visible"). Rendered in
 - **Text:** "EV 72%"; while charging, "EV 72% → 80%" (the charge limit after
   an arrow; user picked the arrow over "to"). No finish time: it doesn't fit
   the card's 144 px.
-- **Icon** shows the charging state: a battery with a bolt while charging, a
-  plug when plugged in and not charging, a plain battery when unplugged. New
-  icons `battery`, `battery-charging`, `plug` (with `-grey` variants) in
-  `tools/make_icons.py`, in the set's Lucide-derived style.
+- **Icon:** a car seen from the side (Lucide "car"), with a bolt above its
+  back while charging (user picked the side view over a front view; plugged in
+  but not charging shows the plain car, since the text already says it isn't
+  charging). Icons `car`, `car-charging` (with `-grey` variants) in
+  `tools/make_icons.py`.
 - **Tier:** below 20% the row is bold (strong), a warning like the others;
   otherwise it is an ordinary row *(builder's call that charging alone stays
   grey)*.
