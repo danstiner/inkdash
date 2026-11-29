@@ -1,0 +1,743 @@
+import QtQuick
+import QtTest
+import inkdash
+
+// The cooking view: the recipe card or the picker over columns 1-2, the side
+// column in column 3 (docs/superpowers/specs/2026-11-28-recipe-card-design.md).
+Item {
+    id: root
+    width: 1872; height: 1404
+
+    readonly property real frameW: 2 * Math.floor((Theme.canvasWidth - 2 * Theme.pad - 2 * Theme.columnGutter) / 3) + Theme.columnGutter
+    readonly property real frameH: Theme.canvasHeight - 2 * Theme.pad
+
+    Component {
+        id: fakeC
+        QtObject {
+            property bool live: true
+            property var sent: []
+            property int nextId: 1
+            property bool refuse: false
+            signal actionResult(int id, bool ok, string error)
+            function resolve(path) { return "http://stub/" + path; }
+            function send(a) {
+                if (refuse) return -1;
+                const id = nextId++;
+                sent = sent.concat([{ id: id, a: a }]);
+                return id;
+            }
+        }
+    }
+    // Counts refreshSoon() calls (RefreshPolicy's only use here).
+    Component { id: policyC; QtObject { property int soon: 0; function refreshSoon() { soon++; } } }
+    Component {
+        id: dashC
+        Dashboard {
+            failureMs: 5000
+            d: root.base()
+            now: new Date(2026, 10, 26, 14, 47); art: undefined; artBase: ""
+        }
+    }
+    Component {
+        id: cardC
+        RecipeCard {
+            width: root.frameW; height: root.frameH
+            confirmTimeoutMs: 300; shopShowMs: 300
+        }
+    }
+    Component {
+        id: pickerC
+        RecipePicker {
+            width: root.frameW; height: root.frameH
+            openTimeoutMs: 300
+        }
+    }
+    Component { id: probeC; TextMetrics { font.family: Theme.sans; font.pixelSize: Theme.text[0]; font.weight: Font.Bold } }
+    Component { id: serifC; TextMetrics { font.family: Theme.serif; font.pixelSize: Theme.text[0]; font.weight: Font.Medium } }
+    SignalSpy { id: failedSpy; signalName: "failed" }
+    SignalSpy { id: closeSpy; signalName: "closeRequested" }
+
+    // ---- data
+    function base() {
+        return {
+            summary: "Rain later.",
+            cards: [
+                { type: "climate", entity: "climate.hallway", mode: "heat", action: "idle", current: 66, heatTo: 68, coolTo: 76 },
+                { type: "actions", label: "Actions", buttons: [{ kind: "cook", name: "Cook" }] },
+                { type: "car", battery: 72, limit: 80, line: "" },
+                { type: "status", label: "Home", rows: [{ icon: "battery", text: "EV 72%", strong: false, hideWith: "car" }] }
+            ]
+        };
+    }
+    function withCooking(cooking, extra) { return Object.assign(base(), { cooking: cooking }, extra || {}); }
+    function dur(text, phrase, seconds) {
+        const s = text.indexOf(phrase);
+        if (s < 0) throw new Error("no '" + phrase + "' in " + text);
+        return { start: s, end: s + phrase.length, seconds: seconds || 60 };
+    }
+    function step(text, phrases) { return { text: text, durations: (phrases || []).map(p => dur(text, p)) }; }
+    function ing(id, quantity, text, crossed) { return { id: id, quantity: quantity, text: text, crossed: !!crossed }; }
+    function ribs(extra) {
+        return Object.assign({
+            view: "recipe", canShop: true,
+            recipe: {
+                id: "ribs", name: "Red Wine Braised Short Ribs", meta: "Serves 4 · 3 hr 30 min",
+                photo: { key: "ribs", rev: "1" },
+                ingredients: [
+                    ing("i0", "4 lb", "bone-in short ribs", true), ing("i1", "2 tsp", "kosher salt", true),
+                    ing("i2", "1 tsp", "black pepper"), ing("i3", "2 tbsp", "olive oil"), ing("i4", "1", "onion, diced"),
+                    ing("i5", "2 cups", "dry red wine")
+                ],
+                steps: [
+                    step("Season the ribs with the salt and pepper and let them sit while the oven heats to 325°F."),
+                    step("Brown the ribs in the oil in a Dutch oven over medium-high heat, in batches, about 8 minutes a batch.", ["8 minutes"]),
+                    step("Fry 8 minutes, rest 2 minutes.", ["8 minutes", "2 minutes"]),
+                    step("Heat the oven to 325°F & wait <b>.")
+                ]
+            }
+        }, extra || {});
+    }
+    function picker(extra) {
+        return Object.assign({
+            view: "picker",
+            planned: [{ id: "p1", name: "Red Wine Braised Short Ribs", meal: "dinner" }],
+            recent: [{ id: "r1", name: "Weeknight Chicken Tikka Masala with a very long name that elides" },
+                     { id: "r2", name: "Lemon Ricotta Pancakes" }],
+            categories: [
+                { name: "Dinner", recipes: [{ id: "d3", name: "Chili" }, { id: "d1", name: "Arroz con pollo" }, { id: "d2", name: "Braised ribs" }] },
+                { name: "Soups", recipes: [{ id: "s1", name: "Black Bean Soup" }] }
+            ]
+        }, extra || {});
+    }
+
+    // ---- item helpers
+    function find(it, name) {
+        if (it.objectName === name) return it;
+        for (const c of it.children) {
+            const f = find(c, name);
+            if (f) return f;
+        }
+        return null;
+    }
+    function visibleIn(it) {
+        for (let p = it; p; p = p.parent)
+            if (!p.visible) return false;
+        return true;
+    }
+    // Visible items named `prefix` and a number ("ing3", "recentRow0"), top to bottom.
+    function rows(it, prefix) {
+        const out = [], re = new RegExp("^" + prefix + "\\d*$");
+        (function walk(x) {
+            if (re.test(x.objectName) && x.visible) out.push(x);
+            for (const c of x.children) walk(c);
+        })(it);
+        return out.sort((a, b) => a.mapToItem(it, 0, 0).y - b.mapToItem(it, 0, 0).y);
+    }
+    function texts(r) {
+        const out = [];
+        (function walk(it) {
+            if (it.text !== undefined && it.visible && it.text !== "") out.push(it.text);
+            for (const c of it.children) walk(c);
+        })(r);
+        return out;
+    }
+    function homeTexts(dash) { return texts(find(dash, "cookingHome")); }
+    // Where an item's capitals start, in `to`'s coordinates.
+    function capTop(item, cap, to) { return item.mapToItem(to, 0, item.baselineOffset).y - cap * item.font.pixelSize; }
+    function baselineOf(item, to) { return item.mapToItem(to, 0, item.baselineOffset).y; }
+    function leftOf(item, to) { return item.mapToItem(to, 0, 0).x; }
+    function rightOf(item, to) { return item.mapToItem(to, item.width, 0).x; }
+    function topOf(item, to) { return item.mapToItem(to, 0, 0).y; }
+    function bottomOf(item, to) { return item.mapToItem(to, 0, item.height).y; }
+
+    TestCase {
+        name: "Cooking"
+        when: windowShown
+
+        function init() { failOnWarning(/.?/); }
+        function near(actual, expected, msg) {
+            verify(Math.abs(actual - expected) <= Theme.dp, (msg || "") + ": " + actual + " vs " + expected);
+        }
+        function tapOn(item) { mouseClick(item, item.width / 2, item.height / 2); }
+        function dashWith(cooking, props, extra) {
+            const fake = createTemporaryObject(fakeC, root);
+            const dash = createTemporaryObject(dashC, root, Object.assign({ actions: fake }, props || {}));
+            if (cooking) dash.d = withCooking(cooking, extra);
+            return { dash: dash, fake: fake };
+        }
+        function card(cooking, props) {
+            const fake = createTemporaryObject(fakeC, root);
+            const c = createTemporaryObject(cardC, root, Object.assign({ actions: fake, cooking: cooking }, props || {}));
+            failedSpy.target = c; failedSpy.clear();
+            return { card: c, fake: fake };
+        }
+        function ingRow(c, id) { return rows(c, "ing").find(r => r.ingredient && r.ingredient.id === id); }
+        function stepRow(c, i) { return rows(c, "step").find(r => r.stepIndex === i); }
+        function lastSent(fake) { return fake.sent.length ? fake.sent[fake.sent.length - 1].a : null; }
+
+        // ---- frame
+
+        function test_cooking_hides_dashboard_and_refreshes() {
+            const pol = createTemporaryObject(policyC, root);
+            const t = dashWith(null, { policy: pol });
+            const dash = t.dash;
+            const normal = ["masthead", "summary", "events", "todo", "weather", "art", "slot0", "slot1", "slot2", "slot3"];
+            for (const n of normal) verify(find(dash, n).visible, n);
+            verify(!find(dash, "cookingView").visible);
+            verify(!find(dash, "cookingHome").visible);
+            compare(pol.soon, 0);
+
+            dash.d = withCooking(picker());
+            compare(pol.soon, 1);                               // opening: a full refresh
+            for (const n of normal) verify(!find(dash, n).visible, n + " hidden while cooking");
+            verify(find(dash, "cookingView").visible);
+            verify(visibleIn(find(dash, "recipePicker")));
+            verify(find(dash, "cookingHome").visible);
+            // The Home card's EV row shows: the car card is off screen.
+            verify(homeTexts(dash).indexOf("EV 72%") >= 0, homeTexts(dash));
+
+            dash.d = withCooking(ribs());
+            compare(pol.soon, 2);                               // the card replaces the picker
+            verify(visibleIn(find(dash, "recipeCard")));
+            dash.d = withCooking(ribs());                       // a push: no refresh
+            compare(pol.soon, 2);
+
+            dash.d = base();
+            compare(pol.soon, 3);                               // closing
+            for (const n of normal) verify(find(dash, n).visible, n + " back");
+            verify(!find(dash, "cookingView").visible);
+            verify(!find(dash, "cookingHome").visible);
+        }
+
+        function test_recipe_geometry() {
+            const timer = { entity: "timer_list.k", id: "a", name: "Wine", status: "paused", finishesAt: null, remaining: 60 };
+            const dash = dashWith(ribs(), {}, { activity: { timers: [timer], media: [] } }).dash;
+            const c = find(dash, "recipeCard");
+            // Frame: columns 1-2, y 16 to 584.
+            near(leftOf(c, dash), Theme.px(16), "card x");
+            near(topOf(c, dash), Theme.px(16), "card y");
+            near(rightOf(c, dash), Theme.px(517.4), "card right");
+            near(bottomOf(c, dash), Theme.px(584), "card bottom");
+
+            const title = find(c, "title");
+            compare(title.text, "Red Wine Braised Short Ribs");
+            compare(title.font.family, Theme.serif);
+            compare(title.font.weight, Font.Bold);
+            compare(title.font.pixelSize, Theme.h3[0]);
+            near(leftOf(title, dash), Theme.px(16), "title x");
+            const titleCaps = capTop(title, Theme.serifCap, dash);
+            near(titleCaps, Theme.px(16) + Theme.capTop(Theme.h3[0], Theme.h3[1], Theme.serifCap), "title caps");
+
+            // × at the card's right edge, centred on the title's capitals, 54 x 44.
+            const x = find(c, "close");
+            compare(x.width, Theme.px(54)); compare(x.height, Theme.px(44));
+            near(rightOf(find(x, "icon"), dash), Theme.px(517.4), "× glyph right");
+            near(topOf(x, dash) + x.height / 2, titleCaps + Theme.serifCap * Theme.h3[0] / 2, "× centred on caps");
+            verify(rightOf(title, dash) <= leftOf(x, dash), "title ends before ×");
+
+            const meta = find(c, "meta");
+            verify(meta.visible);
+            compare(meta.text, "Serves 4 · 3 hr 30 min");
+            compare(meta.color, Theme.grey);
+            compare(meta.font.family, Theme.sans);
+            verify(capTop(meta, Theme.sansCap, dash) > baselineOf(title, dash), "meta under the title");
+
+            // INGREDIENTS at x 16, METHOD at x 228, level; method to 517.4.
+            const il = find(c, "ingredientsLabel"), ml = find(c, "methodLabel");
+            compare(il.text, "Ingredients"); compare(ml.text, "Method");
+            near(leftOf(il, dash), Theme.px(16), "INGREDIENTS x");
+            near(leftOf(ml, dash), Theme.px(228), "METHOD x");
+            near(baselineOf(il, dash), baselineOf(ml, dash), "labels level");
+            verify(topOf(il, dash) > bottomOf(meta, dash));
+
+            // Ingredients 180 wide, row pitch line + 6.
+            const ings = rows(c, "ing");
+            compare(ings.length, 6);
+            near(leftOf(ings[0], dash), Theme.px(16), "ingredient x");
+            near(ings[0].width, Theme.px(180), "ingredients width");
+            near(topOf(ings[1], dash) - topOf(ings[0], dash), Theme.text[1] + Theme.px(6), "ingredient pitch");
+
+            // Steps: number serif Bold, text serif Medium 16 on a 22 px line, 12 px apart.
+            const s0 = stepRow(c, 0), s1 = stepRow(c, 1);
+            const num = find(s0, "stepNumber"), body = find(s0, "stepBody");
+            compare(num.text, "1");
+            compare(num.font.family, Theme.serif); compare(num.font.weight, Font.Bold);
+            compare(body.font.family, Theme.serif); compare(body.font.weight, Font.Medium);
+            compare(body.font.pixelSize, Theme.text[0]);
+            compare(body.lineHeight, Theme.px(22));
+            near(leftOf(num, dash), Theme.px(228), "step number x");
+            near(rightOf(body, dash), Theme.px(517.4), "method right edge");
+            near(topOf(s1, dash) - bottomOf(s0, dash), Theme.px(12), "between steps");
+            near(s0.height, body.lineCount * Theme.px(22), "a step is its lines");
+            // The first step's capitals level with the first ingredient's.
+            near(capTop(find(s0, "stepBody"), Theme.serifCap, dash), capTop(find(ings[0], "ingText"), Theme.sansCap, dash), "first rows level");
+
+            // Side column: column 3.
+            const sideX = Theme.pad + 2 * ((root.frameW - Theme.columnGutter) / 2 + Theme.columnGutter);
+            const sideRight = sideX + (root.frameW - Theme.columnGutter) / 2;
+            near(sideX, Theme.px(549.3), "side column x");
+            const time = find(dash, "sideTime"), date = find(dash, "sideDate");
+            compare(time.text, "2:47");
+            compare(time.font.family, Theme.serifTime);
+            compare(time.font.pixelSize, Theme.h1[0]);
+            near(rightOf(time, dash), sideRight, "time right-aligned");
+            near(capTop(time, Theme.timeCap, dash), titleCaps, "time caps level with title caps");
+            compare(date.text, "Thursday, 26 November");
+            compare(date.color, Theme.grey);
+            near(rightOf(date, dash), sideRight, "date right-aligned");
+            near(capTop(date, Theme.sansCap, dash), baselineOf(time, dash) + Theme.px(12), "date 12 under the time");
+
+            const photo = find(dash, "photo");
+            verify(photo.visible);
+            near(leftOf(photo, dash), sideX, "photo x"); near(photo.width, sideRight - sideX, "photo width");
+            near(topOf(photo, dash), baselineOf(date, dash) + Theme.px(16), "photo top");
+            verify(String(photo.source).indexOf(encodeURIComponent("http://stub/recipe/ribs-side.png?v=1")) >= 0, photo.source);
+            verify(String(photo.source).indexOf("image://art/crop/") === 0, photo.source);
+
+            const panel = find(dash, "activity");
+            verify(panel.visible);
+            near(leftOf(panel, dash), sideX, "panel x");
+            near(topOf(panel, dash), bottomOf(photo, dash) + Theme.px(16), "panel under the photo");
+            near(bottomOf(panel, dash), Theme.px(457), "panel ends 32 above the Home card");
+            // The photo only gets what the panel's rows don't need.
+            near(panel.height, panel.timerHeight, "panel just fits its row");
+
+            const home = find(dash, "cookingHome");
+            near(leftOf(home, dash), sideX, "Home x");
+            near(topOf(home, dash), Theme.px(489), "Home y");
+
+            // One page: no pager.
+            compare(c.pages, 1);
+            verify(!find(c, "pager").visible);
+        }
+
+        function test_photo_hidden_under_60_px() {
+            const timers = [0, 1, 2].map(i => ({ entity: "timer_list.k", id: "t" + i, name: "T" + i, status: "paused", finishesAt: null, remaining: 60 }));
+            const dash = dashWith(ribs(), {}, { activity: { timers: timers, media: [] } }).dash;
+            verify(!find(dash, "photo").visible);
+            const date = find(dash, "sideDate"), panel = find(dash, "activity");
+            near(topOf(panel, dash), baselineOf(date, dash) + Theme.px(16), "panel under the date");
+            // and in the picker, never a photo
+            dash.d = withCooking(picker());
+            verify(!find(dash, "photo").visible);
+        }
+
+        function test_bare_recipe_no_meta_no_photo() {
+            const bare = { view: "recipe", canShop: false,
+                recipe: { id: "bare", name: "Toast", meta: "", photo: null, ingredients: [], steps: [step("Toast it.")] } };
+            const timer = { entity: "timer_list.k", id: "a", name: "Wine", status: "paused", finishesAt: null, remaining: 60 };
+            const dash = dashWith(bare, {}, { activity: { timers: [timer], media: [] } }).dash;
+            const c = find(dash, "recipeCard");
+            verify(!find(c, "meta").visible);
+            // The labels move up under the title.
+            const il = find(c, "ingredientsLabel");
+            verify(topOf(il, dash) - bottomOf(find(c, "title"), dash) < Theme.px(20));
+            compare(rows(c, "ing").length, 0);
+            verify(!il.visible, "no INGREDIENTS over nothing");
+            verify(find(c, "methodLabel").visible);
+            compare(rows(c, "step").length, 1);
+            verify(!find(dash, "photo").visible);
+            const panel = find(dash, "activity");
+            near(topOf(panel, dash), baselineOf(find(dash, "sideDate"), dash) + Theme.px(16), "panel under the date");
+            near(bottomOf(panel, dash), Theme.px(457), "panel bottom");
+        }
+
+        function test_side_column_no_hero() {
+            const player = { entity: "media_player.k", player: "Kitchen", title: "Song", artist: "Artist", state: "playing",
+                             cover: { key: "c", rev: "1" }, canPrevious: true, canNext: true };
+            const t = dashWith(null);
+            const dash = t.dash;
+            dash.d = Object.assign(base(), { activity: { timers: [], media: [player] } });
+            const panel = find(dash, "activity");
+            verify(panel.heroCase, "the hero off the cooking view");
+            dash.d = withCooking(ribs(), { activity: { timers: [], media: [player] } });
+            verify(!panel.heroCase, "never the hero while cooking");
+            verify(panel.visible);
+            compare(rows(panel, "mediaRow").length, 1);
+            verify(!find(panel, "mediaHero"));
+            near(panel.height, panel.mediaHeight, "the row's height only");
+            near(bottomOf(panel, dash), Theme.px(457), "panel bottom");
+        }
+
+        // ---- ingredients
+
+        function test_cross_toggles_and_sends() {
+            const t = card(ribs());
+            const c = t.card, fake = t.fake;
+            const row = ingRow(c, "i4");
+            const txt = find(row, "ingText");
+            compare(txt.text, "<b>1</b> onion, diced");
+            verify(!txt.font.strikeout);
+            compare(txt.color, Theme.ink);
+            verify(find(ingRow(c, "i0"), "ingText").font.strikeout);          // crossed in the data
+            compare(find(ingRow(c, "i0"), "ingText").color, Theme.grey);
+
+            tapOn(find(row, "crossArea"));
+            verify(txt.font.strikeout, "crossed at once");
+            compare(txt.color, Theme.grey);
+            compare(lastSent(fake), { action: "cooking.cross", ingredient: "i4", crossed: true });
+
+            // The add-on confirms; tap again to undo.
+            const confirmed = ribs();
+            confirmed.recipe.ingredients[4].crossed = true;
+            c.cooking = confirmed;
+            verify(txt.font.strikeout);
+            tapOn(find(row, "crossArea"));
+            verify(!txt.font.strikeout, "uncrossed at once");
+            compare(lastSent(fake), { action: "cooking.cross", ingredient: "i4", crossed: false });
+            // A failure puts it back and says so.
+            fake.actionResult(fake.sent[fake.sent.length - 1].id, false, "x");
+            verify(txt.font.strikeout, "reverted");
+            compare(failedSpy.count, 1);
+            compare(failedSpy.signalArguments[0][0], "Cross-off failed");
+
+            // Refused (no bridge) and silence revert too.
+            fake.refuse = true;
+            tapOn(find(row, "crossArea"));
+            verify(txt.font.strikeout);
+            compare(failedSpy.count, 2);
+            fake.refuse = false;
+            tapOn(find(row, "crossArea"));
+            verify(!txt.font.strikeout);
+            tryVerify(() => txt.font.strikeout, 2000, "silence reverts");
+            compare(failedSpy.count, 3);
+        }
+
+        function test_long_ingredient_wraps_to_two_lines() {
+            const r = ribs();
+            r.recipe.ingredients = [ing("a", "2 cups", "dry red wine, something full-bodied like a Cabernet or a Zinfandel or a Syrah, and more"),
+                                    ing("b", "1", "onion")];
+            const c = card(r).card;
+            const a = ingRow(c, "a"), b = ingRow(c, "b");
+            compare(find(a, "ingText").lineCount, 2);
+            verify(find(a, "ingText").truncated, "elided after two lines");
+            near(topOf(b, c) - topOf(a, c), 2 * Theme.text[1] + Theme.px(6), "a two-line row");
+        }
+
+        function test_plus_only_with_canShop_and_sends_shop() {
+            const t = card(ribs());
+            const c = t.card, fake = t.fake;
+            verify(!find(ingRow(c, "i0"), "plus").visible, "no + on a crossed row");
+            const row = ingRow(c, "i3");
+            const plus = find(row, "plus");
+            verify(plus.visible);
+            compare(find(plus, "plusBar").color, Theme.track);
+            verify(rightOf(plus, c) <= Theme.px(180) + Theme.dp && rightOf(plus, c) >= Theme.px(170), "+ at the row's right");
+
+            tapOn(find(row, "plusArea"));
+            compare(lastSent(fake), { action: "cooking.shop", ingredient: "i3" });
+            verify(!find(row, "ingText").font.strikeout, "the + doesn't cross");
+            verify(find(row, "shopCheck").visible, "a check at once");
+            verify(!plus.visible);
+            tryVerify(() => plus.visible && !find(row, "shopCheck").visible, 2000, "the + comes back");
+            compare(failedSpy.count, 0);
+
+            // A failure brings the + back at once and says so.
+            tapOn(find(row, "plusArea"));
+            verify(find(row, "shopCheck").visible);
+            fake.actionResult(fake.sent[fake.sent.length - 1].id, false, "x");
+            verify(plus.visible);
+            compare(failedSpy.count, 1);
+            compare(failedSpy.signalArguments[0][0], "List failed");
+            fake.refuse = true;
+            tapOn(find(row, "plusArea"));
+            verify(plus.visible);
+            compare(failedSpy.count, 2);
+
+            // No shopping list: no + marks.
+            c.cooking = ribs({ canShop: false });
+            for (const r of rows(c, "ing")) verify(!find(r, "plus").visible, r.ingredient.id);
+        }
+
+        // ---- steps
+
+        function test_duration_tap_sends_timer() {
+            const t = card(ribs());
+            const c = t.card, fake = t.fake;
+            const body = find(stepRow(c, 2), "stepBody");
+            compare(body.lineCount, 1);
+            verify(body.text.indexOf("<u>8 minutes</u>") >= 0 && body.text.indexOf("<b>") >= 0, body.text);
+            const m = createTemporaryObject(serifC, root);
+            const w = (s, bold) => { m.font.weight = bold ? Font.Bold : Font.Medium; m.text = s; return m.advanceWidth; };
+            const x2 = w("Fry ") + w("8 minutes", true) + w(", rest ") + w("2 minutes", true) / 2;
+            const x1 = w("Fry ") + w("8 minutes", true) / 2;
+            const cy = Theme.px(22) / 2;
+            mouseClick(body, x2, cy);
+            compare(lastSent(fake), { action: "cooking.timer", step: 2, duration: 1 });
+            mouseClick(body, x1, cy);
+            compare(lastSent(fake), { action: "cooking.timer", step: 2, duration: 0 });
+            // At least 44 px tall, centred on the line.
+            const n = fake.sent.length;
+            mouseClick(body, x1, cy - Theme.px(21));
+            mouseClick(body, x1, cy + Theme.px(21));
+            compare(fake.sent.length, n + 2);
+            compare(lastSent(fake), { action: "cooking.timer", step: 2, duration: 0 });
+            // Step 2's one duration.
+            const b1 = find(stepRow(c, 1), "stepBody");
+            let hit = null;
+            for (let l = 0; l < b1.lineCount && !hit; l++)
+                for (let xx = 0; xx < b1.width && !hit; xx += Theme.px(4))
+                    if (b1.linkAt(xx, (l + 0.5) * Theme.px(22)) !== "") hit = [xx, (l + 0.5) * Theme.px(22)];
+            verify(hit, "the duration is laid out as a link");
+            mouseClick(b1, hit[0] + Theme.px(4), hit[1]);
+            compare(lastSent(fake), { action: "cooking.timer", step: 1, duration: 0 });
+            // A refusal says so.
+            fake.refuse = true;
+            mouseClick(body, x1, cy);
+            compare(failedSpy.count, 1);
+            compare(failedSpy.signalArguments[0][0], "Timer failed");
+            fake.refuse = false;
+            mouseClick(body, x1, cy);
+            fake.actionResult(fake.sent[fake.sent.length - 1].id, false, "x");
+            compare(failedSpy.count, 2);
+        }
+
+        function test_wrapped_duration_takes_taps_on_both_lines() {
+            const t = card(ribs());
+            const c = t.card, fake = t.fake;
+            // Grow the text before the duration until the duration breaks across two lines.
+            let body = null, segs = null;
+            for (let k = 20; k < 80 && !segs; k++) {
+                const r = ribs();
+                const text = "Braise " + "a ".repeat(k) + "for 2½ to 3 hours.";
+                r.recipe.steps = [step(text, ["2½ to 3 hours"])];
+                c.cooking = r;
+                body = find(stepRow(c, 0), "stepBody");
+                const found = [];
+                for (let l = 0; l < body.lineCount; l++)
+                    for (let xx = 0; xx < body.width; xx += Theme.px(2))
+                        if (body.linkAt(xx, (l + 0.5) * Theme.px(22)) !== "") { found.push([xx + Theme.px(1), (l + 0.5) * Theme.px(22)]); break; }
+                if (found.length === 2) segs = found;
+            }
+            verify(segs, "a wrapped duration");
+            for (const s of segs) {
+                const n = fake.sent.length;
+                mouseClick(body, s[0], s[1]);
+                compare(fake.sent.length, n + 1);
+                compare(lastSent(fake), { action: "cooking.timer", step: 0, duration: 0 });
+            }
+        }
+
+        function test_non_duration_text_not_tappable() {
+            const t = card(ribs());
+            const c = t.card, fake = t.fake;
+            const body = find(stepRow(c, 2), "stepBody");
+            const m = createTemporaryObject(serifC, root);
+            const w = (s, bold) => { m.font.weight = bold ? Font.Bold : Font.Medium; m.text = s; return m.advanceWidth; };
+            const cy = Theme.px(22) / 2;
+            mouseClick(body, w("Fr"), cy);                                           // "Fry"
+            mouseClick(body, w("Fry ") + w("8 minutes", true) + w(", re"), cy);     // "rest"
+            mouseClick(body, body.width - Theme.px(4), cy);                           // past the end of the line
+            mouseClick(find(stepRow(c, 0), "stepBody"), Theme.px(60), cy);          // a step without durations ("325°F")
+            mouseClick(find(stepRow(c, 0), "stepNumber"), 2, cy);
+            compare(fake.sent.length, 0);
+            // The step text is escaped, not read as markup.
+            const s3 = find(stepRow(c, 3), "stepBody");
+            verify(s3.text.indexOf("&amp;") >= 0 && s3.text.indexOf("&lt;b&gt;") >= 0, s3.text);
+        }
+
+        // ---- pages
+
+        function test_long_recipe_pages_no_overlap() {
+            const r = ribs();
+            r.recipe.ingredients = [];
+            for (let i = 0; i < 30; i++)
+                r.recipe.ingredients.push(ing("x" + i, String(i + 1), i % 7 === 3 ? "celery stalks, diced finely, leaves kept for the garnish" : "item " + i));
+            r.recipe.steps = [];
+            for (let i = 0; i < 15; i++) {
+                if (i === 6)
+                    r.recipe.steps.push(step("Long. " + "Stir the pot slowly and keep stirring until it thickens. ".repeat(40)));
+                else
+                    r.recipe.steps.push(step("Simmer the sauce, stirring now and then, for 10 minutes until it coats a spoon.", ["10 minutes"]));
+            }
+            const pol = createTemporaryObject(policyC, root);
+            const t = dashWith(r, { policy: pol });
+            const dash = t.dash;
+            const c = find(dash, "recipeCard");
+            const soon = pol.soon;
+            verify(c.pages > 2, "pages " + c.pages);
+            const pager = find(c, "pager");
+            verify(pager.visible);
+            compare(find(pager, "count").text, "1 / " + c.pages);
+            // The pager sits at the card's bottom right.
+            near(rightOf(find(pager, "next"), c), c.width + Theme.px(15), "pager right");
+            verify(bottomOf(pager, dash) <= Theme.canvasHeight);
+
+            const seenIng = [], seenSteps = [];
+            for (let p = 0; p < c.pages; p++) {
+                c.page = p;
+                compare(find(pager, "count").text, (p + 1) + " / " + c.pages);
+                const ings = rows(c, "ing"), steps = rows(c, "step");
+                for (let i = 0; i < ings.length; i++) {
+                    seenIng.push(ings[i].ingIndex);
+                    verify(bottomOf(ings[i], c) <= c.height + 0.5, "ingredient inside the card");
+                    if (i > 0) verify(topOf(ings[i], c) >= bottomOf(ings[i - 1], c), "ingredients overlap");
+                }
+                for (let i = 0; i < steps.length; i++) {
+                    seenSteps.push(steps[i].stepIndex);
+                    verify(bottomOf(steps[i], c) <= topOf(pager, c) + 0.5, "step " + steps[i].stepIndex + " runs into the pager on page " + p);
+                    if (i > 0) verify(topOf(steps[i], c) >= bottomOf(steps[i - 1], c) + Theme.px(12) - 1, "steps overlap");
+                }
+                if (steps.some(s => s.stepIndex === 6)) {
+                    compare(steps.length, 1, "the over-tall step is alone");
+                    verify(find(steps[0], "stepBody").truncated, "clipped");
+                }
+            }
+            compare(seenIng, Array.from({ length: 30 }, (_, i) => i));
+            compare(seenSteps, Array.from({ length: 15 }, (_, i) => i));   // each once: no step splits
+
+            // Pager taps; a page turn isn't a full refresh.
+            c.page = 0;
+            compare(find(find(pager, "prev"), "glyph").color, Theme.track);   // nothing before page 1
+            compare(find(find(pager, "next"), "glyph").color, Theme.ink);
+            tapOn(find(pager, "next"));
+            compare(c.page, 1);
+            tapOn(find(pager, "prev"));
+            compare(c.page, 0);
+            tapOn(find(pager, "prev"));
+            compare(c.page, 0);
+            compare(pol.soon, soon);
+
+            // The page holds over a push of the same recipe and resets for another one.
+            c.page = 2;
+            dash.d = withCooking(r);
+            compare(c.page, 2);
+            const other = JSON.parse(JSON.stringify(r));
+            other.recipe.id = "other";
+            dash.d = withCooking(other);
+            compare(c.page, 0);
+            // A short recipe: one page, no pager.
+            dash.d = withCooking(ribs());
+            compare(c.pages, 1);
+            verify(!pager.visible);
+        }
+
+        // ---- close
+
+        function test_close_sends_close() {
+            const t = dashWith(ribs());
+            const dash = t.dash, fake = t.fake;
+            tapOn(find(find(dash, "recipeCard"), "close"));
+            compare(lastSent(fake), { action: "cooking.close" });
+            dash.d = withCooking(picker());
+            tapOn(find(find(dash, "recipePicker"), "close"));
+            compare(fake.sent.length, 2);
+            compare(lastSent(fake), { action: "cooking.close" });
+            fake.actionResult(fake.sent[1].id, false, "x");
+            verify(homeTexts(dash).indexOf("Close failed") >= 0, homeTexts(dash));
+            fake.refuse = true;
+            dash.d = withCooking(ribs());
+            tapOn(find(find(dash, "recipeCard"), "close"));
+            verify(homeTexts(dash).indexOf("Close failed") >= 0);
+        }
+
+        // ---- picker
+
+        function test_picker_sections_and_category_drilldown() {
+            const fake = createTemporaryObject(fakeC, root);
+            const p = createTemporaryObject(pickerC, root, { actions: fake, cooking: picker() });
+            closeSpy.target = p; closeSpy.clear();
+            const title = find(p, "title");
+            compare(title.text, "What's cooking?");
+            compare(title.font.pixelSize, Theme.h3[0]);
+            compare(title.font.weight, Font.Bold);
+            tapOn(find(p, "close"));
+            compare(closeSpy.count, 1);
+
+            const planned = find(p, "plannedLabel"), recent = find(p, "recentLabel"), browse = find(p, "browseLabel");
+            compare(planned.text, "Planned today"); compare(recent.text, "Recent"); compare(browse.text, "Browse");
+            verify(planned.visible && recent.visible && browse.visible);
+            near(leftOf(planned, p), 0, "PLANNED in column 1");
+            near(leftOf(browse, p), (root.frameW + Theme.columnGutter) / 2, "BROWSE in column 2");
+            near(baselineOf(planned, p), baselineOf(browse, p), "PLANNED level with BROWSE");
+
+            const pr = rows(p, "plannedRow"), rr = rows(p, "recentRow");
+            compare(pr.map(r => find(r, "name").text), ["Red Wine Braised Short Ribs"]);
+            compare(rr.map(r => find(r, "name").text), ["Weeknight Chicken Tikka Masala with a very long name that elides", "Lemon Ricotta Pancakes"]);
+            verify(topOf(recent, p) > bottomOf(pr[0], p), "RECENT under PLANNED TODAY");
+            const n0 = find(rr[0], "name");
+            compare(n0.font.family, Theme.serif); compare(n0.font.weight, Font.Medium); compare(n0.font.pixelSize, Theme.para[0]);
+            verify(n0.truncated, "a long title elides");
+            verify(rightOf(n0, p) <= (root.frameW - Theme.columnGutter) / 2 + 0.5, "inside column 1");
+
+            const br = rows(p, "browseRow");
+            compare(br.map(r => find(r, "name").text), ["Dinner", "Soups"]);
+            compare(br.map(r => find(r, "count").text), ["3", "1"]);
+            compare(find(br[0], "count").color, Theme.grey);
+            near(rightOf(find(br[0], "count"), p), root.frameW, "counts at the right");
+
+            // Into a category: A-Z, with "‹ Dinner" to go back. Nothing is sent.
+            tapOn(br[0]);
+            verify(!browse.visible);
+            const back = find(p, "back");
+            verify(back.visible);
+            compare(find(back, "backText").text, "‹ Dinner");
+            compare(rows(p, "browseRow").map(r => find(r, "name").text), ["Arroz con pollo", "Braised ribs", "Chili"]);
+            verify(rows(p, "browseRow").every(r => !find(r, "count").visible));
+            verify(!find(p, "pager").visible);
+            compare(fake.sent.length, 0);
+            tapOn(back);
+            verify(browse.visible);
+            compare(rows(p, "browseRow").map(r => find(r, "name").text), ["Dinner", "Soups"]);
+
+            // A long category pages.
+            const many = picker();
+            many.categories[0].recipes = Array.from({ length: 40 }, (_, i) => ({ id: "m" + i, name: "Recipe " + String(100 + i) }));
+            p.cooking = many;
+            tapOn(rows(p, "browseRow")[0]);
+            const pager = find(p, "pager");
+            verify(pager.visible);
+            const first = rows(p, "browseRow");
+            compare(find(first[0], "name").text, "Recipe 100");
+            for (const r of first) verify(bottomOf(r, p) <= topOf(pager, p) + 0.5, "rows above the pager");
+            tapOn(find(pager, "next"));
+            compare(find(rows(p, "browseRow")[0], "name").text, "Recipe " + String(100 + first.length));
+            tapOn(back);
+            verify(!pager.visible);
+
+            // Nothing planned: the section is left out and RECENT moves up.
+            p.cooking = picker({ planned: [] });
+            verify(!planned.visible);
+            near(baselineOf(recent, p), baselineOf(browse, p), "RECENT at the top");
+        }
+
+        function test_picker_open_pending_then_failure_row() {
+            const t = dashWith(picker());
+            const dash = t.dash, fake = t.fake;
+            const p = find(dash, "recipePicker");
+            p.openTimeoutMs = 300;
+            const row = rows(p, "recentRow")[1];
+            tapOn(row);
+            compare(lastSent(fake), { action: "cooking.open", recipe: "r2" });
+            verify(row.pending, "marked at once");
+            compare(find(row, "name").color, Theme.grey);
+            tapOn(rows(p, "recentRow")[0]);                  // one at a time
+            compare(fake.sent.length, 1);
+            fake.actionResult(fake.sent[0].id, false, "x");
+            verify(!row.pending, "un-marked");
+            compare(find(row, "name").color, Theme.ink);
+            verify(homeTexts(dash).indexOf("Recipe failed") >= 0, homeTexts(dash));
+
+            // Silence for the timeout does the same.
+            tapOn(rows(p, "plannedRow")[0]);
+            compare(lastSent(fake), { action: "cooking.open", recipe: "p1" });
+            verify(rows(p, "plannedRow")[0].pending);
+            tryVerify(() => !rows(p, "plannedRow")[0].pending, 2000);
+
+            // The card arriving ends it.
+            tapOn(rows(p, "browseRow")[0]);
+            tapOn(rows(p, "browseRow")[0]);
+            compare(lastSent(fake), { action: "cooking.open", recipe: "d1" });
+            dash.d = withCooking(ribs());
+            verify(visibleIn(find(dash, "recipeCard")));
+        }
+
+        function test_failure_texts_fit_the_home_row() {
+            for (const text of ["Recipe failed", "Close failed", "Cross-off failed", "List failed", "Timer failed"]) {
+                const m = createTemporaryObject(probeC, root, { text: text });
+                // Home card row text: 337 px card, 26 px icon, bold
+                verify(m.advanceWidth <= Theme.cardWidth - Theme.px(26), text + ": " + m.advanceWidth);
+            }
+        }
+    }
+}

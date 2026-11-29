@@ -81,6 +81,31 @@ While a voice timer runs or media plays, the artwork box (y 114.4 to 457) shows 
 - **Countdown:** it moves only on the clock's minute tick. Nothing counts in seconds, and the add-on doesn't push for it.
 - **Refresh:** when the last inverted row goes, the app does a full refresh about 2 s later so the black doesn't ghost.
 
+## Cooking (recipe card and picker)
+While the data has `cooking` (Cook on the Actions card opens the picker), the dashboard keeps its three columns but uses them differently. The masthead, weather, summary, TODAY/TODO, artwork and the four cards are hidden. Opening, switching (picker to card) and closing do a full refresh about 2 s later; turning a page doesn't.
+- **Frame:** columns 1–2 (x 16 to 517.4, y 16 to 584) hold the recipe card or the picker; column 3 (x 549.3, 234.7 wide) is the side column, the same for both.
+- **Side column,** top to bottom:
+  - Time: serif ExtraBold 80 (as the masthead), right-aligned to the column's right edge, its capitals level with the title's. Long-press it for the system menu (the masthead is hidden).
+  - Date: "Thursday, 26 November", sans 16 grey, right-aligned, its capitals 12 below the time's baseline.
+  - Photo (recipe card only): the recipe's photo from the add-on (`/recipe/<key>-side.png?v=<rev>`), full column width, cropped to fill, grey and dithered like the artwork. Its top 16 below the date's baseline; it gets only the height the activity panel's rows don't need. Hidden when there is no photo or under 60 px is left.
+  - Activity panel, unchanged rows, 16 below the photo (or the date's baseline), down to 457 (32 above the Home card). Never the hero while cooking: one player shows as a row.
+  - Home card at y 489, at column 3's left edge, with its rows and the app's "Offline since …" / failure rows. The car card is off screen, so the EV row shows.
+- **Recipe card:**
+  - Title serif Bold 24, one line, elided before the ×; the × (bare 24 px icon in a 54 × 44 area) has its glyph's right edge on the card's right edge, centred on the title's capitals. Tap × to close.
+  - Meta line, sans 16 grey, from the add-on ("Serves 4 · 3 hr 30 min"), 4 below the title's line; left out when empty, and the sections move up.
+  - INGREDIENTS (x 16) and METHOD (x 228) level, 18 under the meta line (14 under the title without it). A label over an empty list is left out.
+  - Ingredients: x 16, 180 wide, sans 16, the quantity bold then the text; wraps to a second line, then elides. Row pitch: its lines + 6. Tap a row to cross it off (grey, strike-through) or back; it shows at once, and a failure or 15 s without the add-on agreeing puts it back with a "Cross-off failed" row.
+  - "+" (12 px, track grey) at the column's right edge, centred on the first line's capitals, on rows not crossed off, only when the add-on has a shopping list (`canShop`). The text keeps 22 px clear for it. A tap adds the ingredient (`cooking.shop`; twice adds twice) and shows a grey check for 3 s; a failure brings the "+" back with "List failed". Tap area 44 wide, the row's pitch tall.
+  - Method: x 228 to 517.4; the number serif Bold 16 at the left, the text serif Medium 16 on a 22 px line 20 px in (more when two-digit numbers need it: their width + 8); 12 px between steps; the first step's capitals level with the first ingredient's.
+  - Durations (from the add-on's character offsets) are bold and underlined. A tap starts that step's timer (`cooking.timer {step, duration}`, the add-on names it "Step N"); a failure shows "Timer failed". Each duration takes taps up to 22 px above and below its line's centre (44 tall), on every line it wraps onto; where two steps' targets meet in the 12 px gap the nearer line wins. Other text takes no taps.
+  - Pages: each ingredient and step is laid out at its column's width; the columns are cut where the next one wouldn't fit, and page n shows the n-th chunk of each (as many pages as the longer column needs). A step never splits; one taller than the column sits alone on its page, cut to whole lines (elided) above the pager. With more than one page the steps stop above the pager's tap areas; ingredients, left of it, run to the card's bottom. The page goes back to 1 when another recipe opens.
+  - Pager "‹ 1 / 2 ›" at the card's bottom right, only with more than one page: the count sans 16 grey with its baseline on the card's bottom edge, chevrons (sans 36) in 44 × 44 tap areas, ink when there is a page that way, track grey when not; the › glyph's right edge about level with the card's.
+- **Picker:** "What's cooking?" and × placed as the recipe's title and ×. Section labels 56 below the frame's top; rows serif Medium 18 on a 25.2 line, pitch 31.2, elided.
+  - Column 1: PLANNED TODAY (left out when nothing is planned), then RECENT (left out when empty) 12 below the planned rows' pitch; as many rows as fit.
+  - Column 2: BROWSE, the categories with their recipe counts (sans 16 grey, right-aligned). A tap shows that category's recipes A–Z in its place, paged like the card (the pager at the frame's bottom right), with "‹ <Category>" in the label's place (44 tall) to go back. Local; it starts over when the view changes.
+  - A tap on a recipe title turns it grey (pending) and sends `cooking.open`; the card replaces the picker when the add-on pushes it. A failure or 15 s of silence un-greys it with "Recipe failed". One at a time.
+- **Failure rows** while cooking: "Recipe failed", "Cross-off failed", "List failed", "Timer failed", "Close failed" (each fits the Home card's row).
+
 ## Behaviour notes
 - Summary is LLM-written, ≤ 3 lines (≤ 160 chars, asked for as about 25 words); mention only what's unusual. The add-on checks the fit at the line's 501 px.
 - Artwork: a random work at boot, then the next one each day; the panel is cut 0.80 wide to 1 tall; the caption's title has its capitals 12 px below the image (not 12 px to the line box); the art box is about 0.80; panels are rendered at 0.80. The art column shows timers and media while they are active (Activity panel).

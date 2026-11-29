@@ -10,6 +10,11 @@ import "Fmt.js" as Fmt
 //   [summary (2 lines)   ] [artwork]      summary and art start together
 //   [TODAY ] [TODO       ] [artwork]      lists under the summary, art to the same bottom
 //   [heat] [actions] [car] [home]          four 144 px cards, bottom-aligned
+//
+// While the data has `cooking`, the recipe card or the picker takes columns
+// 1-2 and column 3 becomes the side column (CookingView): the time, the date,
+// the recipe's photo, this same activity panel and the Home card. Everything
+// else is hidden. Opening, switching and closing it do a full refresh.
 Item {
     id: dash
     required property var d
@@ -31,9 +36,17 @@ Item {
     readonly property real col3: Math.floor((width - 2 * Theme.pad - 2 * Theme.columnGutter) / 3)       // 234.7
     readonly property real cardsTop: height - Theme.pad - Theme.px(95)                                // 489
     readonly property real topBottom: cardsTop - Theme.cardsGap                             // 457: the lists and the caption end here
+    readonly property real col3X: Theme.pad + 2 * (col3 + Theme.columnGutter)                  // 549.3
+
+    readonly property bool cooking: !!(d && d.cooking)
+    // "picker" or "recipe" while cooking: a change of view redraws the whole frame.
+    readonly property string cookingKey: cooking ? "open:" + (d.cooking.view || "") : ""
+    onCookingKeyChanged: policy && policy.refreshSoon()
 
     Masthead {
         id: head
+        objectName: "masthead"
+        visible: !dash.cooking
         x: Theme.pad
         y: Theme.pad
         width: 2 * dash.col3 + Theme.columnGutter
@@ -48,6 +61,7 @@ Item {
 
     EventList {
         objectName: "events"
+        visible: !dash.cooking
         x: Theme.pad
         y: dash.listTop
         width: dash.col3
@@ -59,6 +73,7 @@ Item {
     Weather {
         id: wx
         objectName: "weather"
+        visible: !dash.cooking
         x: Theme.pad + 2 * (dash.col3 + Theme.columnGutter)
         y: Theme.pad
         width: dash.col3
@@ -67,6 +82,7 @@ Item {
 
     TodoList {
         objectName: "todo"
+        visible: !dash.cooking
         x: Theme.pad + dash.col3 + Theme.columnGutter
         y: dash.listTop
         width: dash.col3
@@ -80,6 +96,7 @@ Item {
     Txt {
         id: summary
         objectName: "summary"
+        visible: !dash.cooking
         x: Theme.pad
         width: 2 * dash.col3 + Theme.columnGutter
         boxTop: dash.summaryTop
@@ -99,21 +116,37 @@ Item {
         y: dash.summaryTop
         width: dash.col3
         height: dash.topBottom - y
-        visible: !activity.active
+        visible: !activity.active && !dash.cooking
         art: dash.art
         base: dash.artBase
         onTapped: dash.artTapped()
     }
 
-    // Timers (and media) take the artwork's place while there are any.
+    CookingView {
+        id: cookingView
+        objectName: "cookingView"
+        width: dash.width
+        height: dash.height
+        visible: dash.cooking
+        cooking: dash.d.cooking || null
+        now: dash.now
+        actions: dash.actions
+        panel: activity
+        onFailed: text => dash.addFailure(text)
+        onMenuRequested: dash.menuRequested()
+    }
+
+    // Timers (and media) take the artwork's place while there are any; while
+    // cooking, the side column's place under the photo, and never as the hero.
     ActivityPanel {
         id: activity
         objectName: "activity"
-        x: Theme.pad + 2 * (dash.col3 + Theme.columnGutter)
-        y: dash.summaryTop
+        x: dash.col3X
+        y: dash.cooking ? cookingView.panelTop : dash.summaryTop
         width: dash.col3
         height: dash.topBottom - y
         visible: active
+        allowHero: !dash.cooking
         activity: dash.d.activity || null
         now: dash.now
         houseTime: dash.houseTime
@@ -155,6 +188,7 @@ Item {
         delegate: CardSlot {
             required property int index
             objectName: "slot" + index
+            visible: !dash.cooking
             x: Theme.pad + index * (Theme.cardWidth + Theme.cardGutter)
             y: dash.cardsTop
             card: (dash.d.cards || [])[index]
@@ -164,5 +198,19 @@ Item {
             onFailed: text => dash.addFailure(text)
             extraRows: card && card.type === "status" ? dash.offlineRows.concat(dash.failureRows) : []
         }
+    }
+
+    // While cooking, the Home card alone, at column 3's left edge. With the
+    // car card off screen its EV row shows.
+    CardSlot {
+        objectName: "cookingHome"
+        visible: dash.cooking
+        x: dash.col3X
+        y: dash.cardsTop
+        card: dash.cooking ? ((dash.d.cards || []).find(c => c && c.type === "status") || { type: "status", label: "Home", rows: [] })
+                           : undefined
+        actions: dash.actions
+        shownCardTypes: ["status"]
+        extraRows: dash.offlineRows.concat(dash.failureRows)
     }
 }

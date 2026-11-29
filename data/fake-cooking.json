@@ -1,0 +1,314 @@
+{
+  "_comment": "data/fake-data.json with a recipe open (contract `cooking`, view \"recipe\"), for cooking-view screenshots: --data data/fake-cooking.json --freeze-clock. The Actions card has a Cook button; the Home card has the EV row (hideWith: car), which shows only while the car card is off screen. A wine timer and a player fill the activity panel. Step durations are character offsets into the step text, end exclusive.",
+  "schema": 1,
+  "snapshot": {
+    "date": "2026-11-26",
+    "time": "14:47"
+  },
+  "timeZone": "America/Los_Angeles",
+  "summary": "A slow, wet Thanksgiving. Showers ease by mid-afternoon; dinner at four.",
+  "weather": {
+    "condition": "rainy",
+    "temperature": 52,
+    "high": 54,
+    "low": 41,
+    "daily": [
+      {
+        "day": "Fri",
+        "condition": "rainy",
+        "high": 50,
+        "low": 39
+      },
+      {
+        "day": "Sat",
+        "condition": "cloudy",
+        "high": 47,
+        "low": 36
+      },
+      {
+        "day": "Sun",
+        "condition": "partlycloudy",
+        "high": 49,
+        "low": 38
+      }
+    ]
+  },
+  "calendar": {
+    "today": [
+      {
+        "start": "10:00",
+        "end": "14:00",
+        "title": "Turkey in the oven"
+      },
+      {
+        "start": "13:30",
+        "end": "14:30",
+        "title": "Pick up Grandma"
+      },
+      {
+        "start": "16:00",
+        "end": "19:00",
+        "title": "Thanksgiving dinner"
+      }
+    ]
+  },
+  "tasks": [
+    {
+      "id": "todo.home/1",
+      "title": "Brine the turkey",
+      "done": true,
+      "due": "2026-11-26",
+      "overdue": false
+    },
+    {
+      "id": "todo.home/2",
+      "title": "Chill the cider",
+      "done": false,
+      "due": "2026-11-25",
+      "overdue": true
+    },
+    {
+      "id": "todo.home/3",
+      "title": "Set the table for eight",
+      "done": false,
+      "due": "2026-11-26",
+      "overdue": false
+    }
+  ],
+  "cards": [
+    {
+      "type": "climate",
+      "entity": "climate.hallway",
+      "mode": "heat",
+      "action": "heating",
+      "current": 66,
+      "humidity": 38,
+      "heatTo": 68,
+      "coolTo": 76
+    },
+    {
+      "type": "actions",
+      "label": "Actions",
+      "buttons": [
+        {
+          "kind": "light",
+          "entity": "light.living_room",
+          "name": "Living",
+          "on": true
+        },
+        {
+          "kind": "light",
+          "entity": "light.kitchen",
+          "name": "Kitchen",
+          "on": true
+        },
+        {
+          "kind": "cook",
+          "name": "Cook"
+        }
+      ]
+    },
+    {
+      "type": "car",
+      "battery": 72,
+      "limit": 80,
+      "line": "To 80% · 11:40 pm"
+    },
+    {
+      "type": "status",
+      "label": "Home",
+      "rows": [
+        {
+          "icon": "alert",
+          "text": "Lock battery low",
+          "strong": true
+        },
+        {
+          "icon": "plug",
+          "text": "EV 72%",
+          "strong": false,
+          "hideWith": "car"
+        },
+        {
+          "icon": "printer",
+          "text": "Printing",
+          "detail": "3:50",
+          "strong": false
+        },
+        {
+          "icon": "bolt",
+          "text": "Using 1.8 kW",
+          "strong": false
+        }
+      ]
+    }
+  ],
+  "activity": {
+    "timers": [
+      {
+        "entity": "inkdash.kitchen",
+        "id": "k1",
+        "name": "Step 5",
+        "status": "active",
+        "finishesAt": "2026-11-26T14:55:00-08:00",
+        "remaining": null
+      }
+    ],
+    "media": [
+      {
+        "entity": "media_player.soundbar",
+        "player": "Spotify · Soundbar",
+        "title": "Dracula",
+        "artist": "Tame Impala",
+        "state": "playing",
+        "cover": null,
+        "canPrevious": true,
+        "canNext": true
+      }
+    ]
+  },
+  "cooking": {
+    "view": "recipe",
+    "canShop": true,
+    "recipe": {
+      "id": "red-wine-braised-short-ribs",
+      "name": "Red Wine Braised Short Ribs",
+      "meta": "Serves 4 · 3 hr 30 min",
+      "photo": null,
+      "ingredients": [
+        {
+          "id": "i0",
+          "quantity": "4 lb",
+          "text": "bone-in short ribs",
+          "crossed": true
+        },
+        {
+          "id": "i1",
+          "quantity": "2 tsp",
+          "text": "kosher salt",
+          "crossed": true
+        },
+        {
+          "id": "i2",
+          "quantity": "1 tsp",
+          "text": "black pepper",
+          "crossed": true
+        },
+        {
+          "id": "i3",
+          "quantity": "2 tbsp",
+          "text": "olive oil",
+          "crossed": true
+        },
+        {
+          "id": "i4",
+          "quantity": "1",
+          "text": "onion, diced",
+          "crossed": false
+        },
+        {
+          "id": "i5",
+          "quantity": "2",
+          "text": "carrots, diced",
+          "crossed": false
+        },
+        {
+          "id": "i6",
+          "quantity": "2",
+          "text": "celery stalks, diced",
+          "crossed": false
+        },
+        {
+          "id": "i7",
+          "quantity": "3 cloves",
+          "text": "garlic",
+          "crossed": false
+        },
+        {
+          "id": "i8",
+          "quantity": "2 tbsp",
+          "text": "tomato paste",
+          "crossed": false
+        },
+        {
+          "id": "i9",
+          "quantity": "2 cups",
+          "text": "dry red wine",
+          "crossed": false
+        },
+        {
+          "id": "i10",
+          "quantity": "2 cups",
+          "text": "beef stock",
+          "crossed": false
+        },
+        {
+          "id": "i11",
+          "quantity": "3 sprigs",
+          "text": "thyme",
+          "crossed": false
+        }
+      ],
+      "steps": [
+        {
+          "text": "Season the ribs with the salt and pepper and let them sit while the oven heats to 325°F.",
+          "durations": []
+        },
+        {
+          "text": "Brown the ribs in the oil in a Dutch oven over medium-high heat, in batches, about 8 minutes a batch. Set them aside.",
+          "durations": [
+            {
+              "start": 83,
+              "end": 92,
+              "seconds": 480
+            }
+          ]
+        },
+        {
+          "text": "Pour off all but 2 tbsp of fat. Cook the onion, carrots and celery until soft, about 6 minutes.",
+          "durations": [
+            {
+              "start": 85,
+              "end": 94,
+              "seconds": 360
+            }
+          ]
+        },
+        {
+          "text": "Stir in the garlic and tomato paste and cook for 1 minute.",
+          "durations": [
+            {
+              "start": 49,
+              "end": 57,
+              "seconds": 60
+            }
+          ]
+        },
+        {
+          "text": "Add the wine, scrape up the browned bits, and simmer until reduced by half, about 10 minutes.",
+          "durations": [
+            {
+              "start": 82,
+              "end": 92,
+              "seconds": 600
+            }
+          ]
+        },
+        {
+          "text": "Return the ribs, add the stock and thyme, cover, and braise in the oven until tender, 2½ to 3 hours.",
+          "durations": [
+            {
+              "start": 86,
+              "end": 99,
+              "seconds": 9000
+            }
+          ]
+        },
+        {
+          "text": "Skim the fat, season the sauce, and serve the ribs over polenta or mashed potatoes.",
+          "durations": []
+        }
+      ]
+    }
+  }
+}
