@@ -19,6 +19,11 @@ from inkdash_bridge.durations import find_durations
         ("steep 10 or 12 MIN", [("10 or 12 MIN", 600)]),
         ("whisk 30 secs", [("30 secs", 30)]),
         ("1 hour 30 minutes", [("1 hour 30 minutes", 5400)]),
+        ("5 min 10 min", [("5 min", 300), ("10 min", 600)]),
+        ("3 hours 5 minutes", [("3 hours 5 minutes", 11100)]),
+        ("8 minutes\n10 minutes", [("8 minutes", 480), ("10 minutes", 600)]),
+        ("about 1/2 hour", [("1/2 hour", 1800)]),
+        ("1 hr30 min", [("1 hr30 min", 5400)]),
         (
             "Heat the oven to 325°F. Add 2 tbsp oil, 4 lb ribs (serves 4), see step 3.",
             [],

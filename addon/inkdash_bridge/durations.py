@@ -4,11 +4,11 @@ from dataclasses import dataclass
 _FRACTIONS = {"½": 0.5, "¼": 0.25, "¾": 0.75, "⅓": 1 / 3, "⅔": 2 / 3}
 _UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600}
 
-_NUM = r"(?:\d+\s+\d+/\d+|\d*[½¼¾⅓⅔]|\d+(?:\.\d+)?)"
-_UNIT = r"(?:seconds?|secs?|minutes?|mins?|hours?|hrs?)\b"
+_NUM = r"(?:\d+\s+\d+/\d+|\d*[½¼¾⅓⅔]|\d+/\d+|\d+(?:\.\d+)?)"
+_UNIT = r"(?:seconds?|secs?|minutes?|mins?|hours?|hrs?)(?![^\W\d_])"
 _SPAN = rf"{_NUM}(?:\s*(?:to|or|-|–)\s*{_NUM})?\s*{_UNIT}"
 _RE = re.compile(
-    rf"(?<![\w./])(?P<first>{_SPAN})(?:\s+(?P<second>{_SPAN}))?", re.IGNORECASE
+    rf"(?<![\w./])(?P<first>{_SPAN})(?:[ \t]*(?P<second>{_SPAN}))?", re.IGNORECASE
 )
 _PARTS = re.compile(rf"(?P<a>{_NUM})(?:\s*(?:to|or|-|–)\s*(?P<b>{_NUM}))?\s*(?P<unit>\w+)", re.IGNORECASE)
 
@@ -23,30 +23,41 @@ class Duration:
 def _number(s: str) -> float:
     s = s.strip()
     if "/" in s:
-        whole, frac = s.split()
+        whole, _, frac = s.rpartition(" ")
         num, den = frac.split("/")
-        return int(whole) + int(num) / int(den)
+        return (int(whole) if whole else 0) + int(num) / int(den)
     if s[-1] in _FRACTIONS:
         return (int(s[:-1]) if s[:-1] else 0) + _FRACTIONS[s[-1]]
     return float(s)
 
 
+def _unit_seconds(span: str) -> int:
+    return _UNIT_SECONDS[_PARTS.fullmatch(span)["unit"][0].lower()]
+
+
 def _span_seconds(span: str) -> float:
     m = _PARTS.fullmatch(span)
     shorter = min(_number(m["a"]), _number(m["b"]) if m["b"] else float("inf"))
-    return shorter * _UNIT_SECONDS[m["unit"][0].lower()]
+    return shorter * _unit_seconds(span)
 
 
 def find_durations(text: str) -> list[Duration]:
     """Timer-worthy durations in `text`, sorted by start and non-overlapping.
 
-    Each span covers the number(s) and unit only; ranges use the shorter end
-    and compounds ("1 hour 30 minutes") are summed.
+    Each span covers the number(s) and unit only; ranges use the shorter end.
+    A compound ("1 hour 30 minutes") needs a strictly smaller second unit on
+    the same line; anything else is emitted as separate durations.
     """
     out = []
-    for m in _RE.finditer(text):
-        total = _span_seconds(m["first"])
-        if m["second"]:
-            total += _span_seconds(m["second"])
-        out.append(Duration(m.start(), m.end(), round(total)))
+    pos = 0
+    while m := _RE.search(text, pos):
+        first, second = m["first"], m["second"]
+        end = m.end()
+        total = _span_seconds(first)
+        if second and _unit_seconds(second) < _unit_seconds(first):
+            total += _span_seconds(second)
+        else:
+            end = m.start("first") + len(first)
+        out.append(Duration(m.start(), end, round(total)))
+        pos = end
     return out
