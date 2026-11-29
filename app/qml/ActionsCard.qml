@@ -2,18 +2,17 @@ import QtQuick
 
 // Up to three round buttons with their names. A light is solid when on: tap to
 // switch; local until a bridge sends it on (light.set). Cook is never solid:
-// it asks the add-on for the recipe picker (cooking.picker).
+// it asks the dashboard for the recipe picker (CookingNav sends cooking.picker).
 Item {
     id: card
     objectName: "actions"
     required property var buttons      // [{kind: "light", entity, name, on} | {kind: "cook", name}]
     property string label: "Actions"
-    property bool cookingOpen: false   // the data carries `cooking`: the picker is up
 
     property var actions: null         // DataSource-like: live, send(map), actionResult(id, ok, error)
     property int confirmTimeoutMs: 15000
-    property int cookTimeoutMs: 35000   // the add-on allows cooking actions 30 s
     signal failed(string text)
+    signal cookRequested()
 
     width: Theme.cardWidth
     height: Theme.px(95)
@@ -81,36 +80,6 @@ Item {
         setPending(i, { id: id, entity: l.entity, want: want });
     }
 
-    // Cook: sent and waiting for `cooking` to appear in the data.
-    property int cookPendingId: -1
-    property bool cookPending: false
-    function cook() {
-        if (cookPending || !(actions && actions.live))
-            return;
-        const id = actions.send({ action: "cooking.picker" });
-        if (id < 0) {
-            failed("Cook failed");
-            return;
-        }
-        cookPendingId = id;
-        cookPending = true;
-        cookTimer.restart();
-    }
-    function cookDone() {
-        cookTimer.stop();
-        cookPending = false;
-        cookPendingId = -1;
-    }
-    onCookingOpenChanged: if (cookingOpen) cookDone()
-    Timer {
-        id: cookTimer
-        interval: card.cookTimeoutMs
-        onTriggered: {
-            card.cookDone();
-            card.failed("Cook failed");
-        }
-    }
-
     Timer {
         id: confirmTimer
         interval: card.confirmTimeoutMs
@@ -125,11 +94,6 @@ Item {
         function onActionResult(id, ok, error) {
             if (ok)
                 return;
-            if (card.cookPending && id === card.cookPendingId) {
-                card.cookDone();
-                card.failed("Cook failed");
-                return;
-            }
             for (const k in card.pending) {
                 if (card.pending[k].id === id) {
                     const name = card.buttons[k].name;
@@ -194,7 +158,7 @@ Item {
             CircleButton {
                 iconName: card.isLight(light.modelData) ? "bulb" : "cook"
                 on: light.lit
-                onClicked: card.isLight(light.modelData) ? card.toggle(light.index) : card.cook()
+                onClicked: card.isLight(light.modelData) ? card.toggle(light.index) : card.cookRequested()
             }
             Txt {
                 anchors.horizontalCenter: parent.horizontalCenter

@@ -8,16 +8,16 @@ Item {
     required property var card
     property var extraRows: []          // for the status card only
     property var shownCardTypes: []     // types of the cards on screen; for the status card
-    property bool cookingOpen: false    // for the actions card
     property var actions: null          // forwarded to the heat and actions cards
     signal failed(string text)
+    signal cookRequested()              // the actions card's Cook
     readonly property Item item: loader.item
 
     width: Theme.cardWidth
     height: Theme.px(95)
 
     Component { id: heat;   HeatCard   { climate: slot.card; actions: slot.actions; onFailed: text => slot.failed(text) } }
-    Component { id: actionsC; ActionsCard { buttons: slot.card.buttons || []; label: slot.card.label || "Actions"; cookingOpen: slot.cookingOpen; actions: slot.actions; onFailed: text => slot.failed(text) } }
+    Component { id: actionsC; ActionsCard { buttons: slot.card.buttons || []; label: slot.card.label || "Actions"; actions: slot.actions; onFailed: text => slot.failed(text); onCookRequested: slot.cookRequested() } }
     Component { id: car;    CarCard    { car: slot.card } }
     Component { id: status; HomeCard   { status: slot.card; extraRows: slot.extraRows; shownCardTypes: slot.shownCardTypes } }
 

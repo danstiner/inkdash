@@ -45,6 +45,7 @@ set(QML_FILES
     qml/RecipeCard.qml
     qml/RecipePicker.qml
     qml/CookingView.qml
+    qml/CookingNav.qml
 )
 # Serve qml/Foo.qml as qrc:/qt/qml/inkdash/Foo.qml so the module stays flat.
 foreach(f IN LISTS QML_FILES)

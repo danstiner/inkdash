@@ -33,7 +33,7 @@ Item {
     Component {
         id: dashC
         Dashboard {
-            failureMs: 5000
+            failureMs: 5000; cookingTimeoutMs: 300
             d: root.base()
             now: new Date(2026, 10, 26, 14, 47); art: undefined; artBase: ""
         }
@@ -49,13 +49,13 @@ Item {
         id: pickerC
         RecipePicker {
             width: root.frameW; height: root.frameH
-            openTimeoutMs: 300
         }
     }
     Component { id: probeC; TextMetrics { font.family: Theme.sans; font.pixelSize: Theme.text[0]; font.weight: Font.Bold } }
     Component { id: serifC; TextMetrics { font.family: Theme.serif; font.pixelSize: Theme.text[0]; font.weight: Font.Medium } }
     SignalSpy { id: failedSpy; signalName: "failed" }
     SignalSpy { id: closeSpy; signalName: "closeRequested" }
+    SignalSpy { id: openSpy; signalName: "openRequested" }
 
     // ---- data
     function base() {
@@ -142,6 +142,12 @@ Item {
         return out;
     }
     function homeTexts(dash) { return texts(find(dash, "cookingHome")); }
+    function dashHomeTexts(dash) { return texts(find(dash, "slot3")); }     // the Home card off the cooking view
+    function cookButton(dash) {
+        let out = null;
+        (function walk(x) { if (x.iconName === "cook") out = x; for (const c of x.children) walk(c); })(find(dash, "slot1"));
+        return out;
+    }
     // Where an item's capitals start, in `to`'s coordinates.
     function capTop(item, cap, to) { return item.mapToItem(to, 0, item.baselineOffset).y - cap * item.font.pixelSize; }
     function baselineOf(item, to) { return item.mapToItem(to, 0, item.baselineOffset).y; }
@@ -638,29 +644,89 @@ Item {
 
         // ---- close
 
-        function test_close_sends_close() {
-            const t = dashWith(ribs());
+        function test_close_switches_at_once() {
+            const pol = createTemporaryObject(policyC, root);
+            const t = dashWith(ribs(), { policy: pol });
             const dash = t.dash, fake = t.fake;
+            let soon = pol.soon;
             tapOn(find(find(dash, "recipeCard"), "close"));
             compare(lastSent(fake), { action: "cooking.close" });
-            dash.d = withCooking(picker());
-            tapOn(find(find(dash, "recipePicker"), "close"));
-            compare(fake.sent.length, 2);
-            compare(lastSent(fake), { action: "cooking.close" });
-            fake.actionResult(fake.sent[1].id, false, "x");
-            verify(homeTexts(dash).indexOf("Close failed") >= 0, homeTexts(dash));
-            fake.refuse = true;
+            verify(!find(dash, "cookingView").visible, "the dashboard at once");
+            verify(find(dash, "masthead").visible);
+            compare(pol.soon, ++soon, "one refresh");
+            // A push that still has the recipe is stale: the dashboard stays.
             dash.d = withCooking(ribs());
+            verify(!find(dash, "cookingView").visible);
+            compare(pol.soon, soon);
+            fake.actionResult(fake.sent[0].id, true, "");
+            verify(!find(dash, "cookingView").visible);
+            // The add-on agrees; nothing is pending any more, so a later `cooking` shows.
+            dash.d = base();
+            compare(pol.soon, soon);
+            dash.d = withCooking(ribs());
+            verify(visibleIn(find(dash, "recipeCard")));
+            compare(pol.soon, ++soon);
+
+            // A failed close shows the card again, says so, and counts as a view change.
             tapOn(find(find(dash, "recipeCard"), "close"));
+            compare(pol.soon, ++soon);
+            fake.actionResult(fake.sent[fake.sent.length - 1].id, false, "x");
+            verify(visibleIn(find(dash, "recipeCard")), "back on the card");
+            compare(pol.soon, ++soon);
+            verify(homeTexts(dash).indexOf("Close failed") >= 0, homeTexts(dash));
+
+            // Refused: nothing moves.
+            dash.failures = [];
+            fake.refuse = true;
+            tapOn(find(find(dash, "recipeCard"), "close"));
+            verify(visibleIn(find(dash, "recipeCard")));
+            compare(pol.soon, soon);
             verify(homeTexts(dash).indexOf("Close failed") >= 0);
+            fake.refuse = false;
+
+            // From the picker too; silence follows the add-on, which still shows the picker.
+            dash.failures = [];
+            dash.d = withCooking(picker());
+            compare(pol.soon, ++soon);
+            tapOn(find(find(dash, "recipePicker"), "close"));
+            compare(lastSent(fake), { action: "cooking.close" });
+            verify(!find(dash, "cookingView").visible);
+            compare(pol.soon, ++soon);
+            dash.d = withCooking(picker());                 // stale
+            verify(!find(dash, "cookingView").visible);
+            tryVerify(() => find(dash, "cookingView").visible, 2000, "the add-on still shows the picker");
+            verify(visibleIn(find(dash, "recipePicker")));
+            compare(pol.soon, ++soon);
+            verify(homeTexts(dash).indexOf("Close failed") >= 0, homeTexts(dash));
+        }
+
+        function test_close_from_the_loading_card() {
+            const t = dashWith(picker());
+            const dash = t.dash, fake = t.fake;
+            tapOn(rows(find(dash, "recipePicker"), "recentRow")[1]);
+            const c = find(dash, "recipeCard");
+            verify(c.loading);
+            tapOn(find(c, "close"));
+            compare(lastSent(fake), { action: "cooking.close" });
+            verify(!find(dash, "cookingView").visible);
+            // The open's late result and the recipe it fetched are both stale now.
+            fake.actionResult(fake.sent[0].id, false, "x");
+            verify(!find(dash, "cookingView").visible);
+            compare(homeTexts(dash).indexOf("Recipe failed"), -1);
+            const r = ribs();
+            r.recipe.id = "r2";
+            dash.d = withCooking(r);
+            verify(!find(dash, "cookingView").visible);
+            dash.d = base();
+            verify(!find(dash, "cookingView").visible);
         }
 
         // ---- picker
 
         function test_picker_sections_and_category_drilldown() {
-            const fake = createTemporaryObject(fakeC, root);
-            const p = createTemporaryObject(pickerC, root, { actions: fake, cooking: picker() });
+            const p = createTemporaryObject(pickerC, root, { cooking: picker() });
             closeSpy.target = p; closeSpy.clear();
+            openSpy.target = p; openSpy.clear();
             const title = find(p, "title");
             compare(title.text, "What's cooking?");
             compare(title.font.pixelSize, Theme.h3[0]);
@@ -699,7 +765,7 @@ Item {
             compare(rows(p, "browseRow").map(r => find(r, "name").text), ["Arroz con pollo", "Braised ribs", "Chili"]);
             verify(rows(p, "browseRow").every(r => !find(r, "count").visible));
             verify(!find(p, "pager").visible);
-            compare(fake.sent.length, 0);
+            compare(openSpy.count, 0);
             tapOn(back);
             verify(browse.visible);
             compare(rows(p, "browseRow").map(r => find(r, "name").text), ["Dinner", "Soups"]);
@@ -726,9 +792,9 @@ Item {
         }
 
         function test_picker_one_list_shows_its_recipes() {
-            const fake = createTemporaryObject(fakeC, root);
             const all = Array.from({ length: 28 }, (_, i) => ({ id: "a" + i, name: "Recipe " + String(200 - i) }));
-            const p = createTemporaryObject(pickerC, root, { actions: fake, cooking: picker({ categories: [{ name: "All recipes", recipes: all }] }) });
+            const p = createTemporaryObject(pickerC, root, { cooking: picker({ categories: [{ name: "All recipes", recipes: all }] }) });
+            openSpy.target = p; openSpy.clear();
             const browse = find(p, "browseLabel"), back = find(p, "back"), pager = find(p, "pager");
             verify(browse.visible, "BROWSE stays");
             compare(browse.text, "Browse");
@@ -743,7 +809,8 @@ Item {
             verify(!back.visible);
             // A recipe opens straight from the list.
             tapOn(rows(p, "browseRow")[0]);
-            compare(lastSent(fake), { action: "cooking.open", recipe: "a" + String(200 - 173 - first.length) });
+            compare(openSpy.count, 1);
+            compare([openSpy.signalArguments[0][0], openSpy.signalArguments[0][1]], ["a" + String(200 - 173 - first.length), "Recipe " + String(173 + first.length)]);
 
             // Two lists again: the categories come back.
             p.cooking = picker();
@@ -757,39 +824,161 @@ Item {
             compare(rows(p, "browseRow").map(r => find(r, "name").text), ["Arroz con pollo", "Braised ribs", "Chili"]);
         }
 
-        function test_picker_open_pending_then_failure_row() {
-            const t = dashWith(picker());
+        // ---- switching views at once
+
+        function test_cook_shows_the_picker_at_once() {
+            const pol = createTemporaryObject(policyC, root);
+            const t = dashWith(null, { policy: pol });
             const dash = t.dash, fake = t.fake;
+            tapOn(cookButton(dash));
+            compare(lastSent(fake), { action: "cooking.picker" });
+            compare(pol.soon, 1, "one refresh, at once");
+            verify(!find(dash, "masthead").visible);
             const p = find(dash, "recipePicker");
-            p.openTimeoutMs = 300;
-            const row = rows(p, "recentRow")[1];
-            tapOn(row);
-            compare(lastSent(fake), { action: "cooking.open", recipe: "r2" });
-            verify(row.pending, "marked at once");
-            compare(find(row, "name").color, Theme.grey);
-            tapOn(rows(p, "recentRow")[0]);                  // one at a time
+            verify(visibleIn(p));
+            compare(find(p, "title").text, "What's cooking?");
+            verify(find(p, "close").visible);
+            const l = find(p, "loading");
+            verify(l.visible);
+            compare(l.text, "Loading recipes…");
+            compare(l.color, Theme.grey);
+            compare(l.font.family, Theme.sans);
+            compare(l.font.pixelSize, Theme.text[0]);
+            near(leftOf(l, p), 0, "loading x");
+            near(capTop(l, Theme.sansCap, p), Theme.px(56) + Theme.capTop(Theme.label[0], Theme.label[1], Theme.sansCap), "loading caps level with the labels'");
+            compare(rows(p, "browseRow").length, 0);
+            verify(!find(p, "browseLabel").visible && !find(p, "recentLabel").visible && !find(p, "plannedLabel").visible);
+            verify(find(dash, "sideTime").visible && find(dash, "cookingHome").visible, "the side column as usual");
+            tapOn(cookButton(dash));                        // hidden, but one at a time anyway
             compare(fake.sent.length, 1);
+
+            // Other pushes (no `cooking` yet) don't take it away.
+            dash.d = base();
+            verify(visibleIn(p));
+            // The picker arrives: the same picker fills in, no second refresh.
+            dash.d = withCooking(picker());
+            verify(find(dash, "recipePicker") === p, "the same picker");
+            verify(!l.visible);
+            compare(rows(p, "browseRow").map(r => find(r, "name").text), ["Dinner", "Soups"]);
+            compare(pol.soon, 1);
+            fake.actionResult(fake.sent[0].id, true, "");
+            fake.actionResult(fake.sent[0].id, false, "late");   // too late to matter
+            verify(visibleIn(p));
+            compare(dashHomeTexts(dash).indexOf("Cook failed"), -1);
+            compare(pol.soon, 1);
+        }
+
+        function test_cook_failure_goes_back() {
+            const pol = createTemporaryObject(policyC, root);
+            const t = dashWith(null, { policy: pol });
+            const dash = t.dash, fake = t.fake;
+            // A failed result: back to the dashboard (one refresh each way), with the row.
+            tapOn(cookButton(dash));
+            compare(pol.soon, 1);
+            fake.actionResult(fake.sent[0].id, false, "no");
+            verify(!find(dash, "cookingView").visible);
+            verify(find(dash, "masthead").visible);
+            compare(pol.soon, 2);
+            verify(dashHomeTexts(dash).indexOf("Cook failed") >= 0, dashHomeTexts(dash));
+            // Refused: it never leaves the dashboard.
+            dash.failures = [];
+            fake.refuse = true;
+            tapOn(cookButton(dash));
+            verify(!find(dash, "cookingView").visible);
+            compare(pol.soon, 2);
+            verify(dashHomeTexts(dash).indexOf("Cook failed") >= 0);
+            fake.refuse = false;
+            // Silence.
+            dash.failures = [];
+            tapOn(cookButton(dash));
+            verify(find(dash, "cookingView").visible);
+            tryVerify(() => !find(dash, "cookingView").visible, 2000, "back after the timeout");
+            compare(pol.soon, 4);
+            verify(dashHomeTexts(dash).indexOf("Cook failed") >= 0);
+            // Not live: nothing happens.
+            fake.live = false;
+            tapOn(cookButton(dash));
+            compare(fake.sent.length, 2);
+            verify(!find(dash, "cookingView").visible);
+        }
+
+        function test_recipe_tap_shows_the_card_at_once() {
+            const pol = createTemporaryObject(policyC, root);
+            const t = dashWith(picker(), { policy: pol });
+            const dash = t.dash, fake = t.fake;
+            let soon = pol.soon;
+            tapOn(rows(find(dash, "recipePicker"), "recentRow")[1]);
+            compare(lastSent(fake), { action: "cooking.open", recipe: "r2" });
+            compare(pol.soon, ++soon, "one refresh, at once");
+            const c = find(dash, "recipeCard");
+            verify(visibleIn(c));
+            verify(c.loading);
+            compare(find(c, "title").text, "Lemon Ricotta Pancakes");
+            compare(find(c, "meta").text, "");
+            const l = find(c, "loading");
+            verify(l.visible);
+            compare(l.text, "Loading…");
+            compare(l.color, Theme.grey);
+            near(leftOf(l, dash), Theme.px(228), "in the method column");
+            compare(rows(c, "ing").length, 0);
+            compare(rows(c, "step").length, 0);
+            verify(!find(c, "ingredientsLabel").visible && !find(c, "methodLabel").visible);
+            verify(!find(c, "pager").visible);
+            verify(!find(dash, "photo").visible);
+            const loadingCaps = capTop(l, Theme.sansCap, dash);
+
+            // A push that still shows the picker is stale.
+            dash.d = withCooking(picker());
+            verify(find(dash, "recipeCard") === c && c.loading);
+            compare(pol.soon, soon);
+            // The recipe arrives: the same card fills in, no second refresh.
+            const r = ribs();
+            r.recipe.id = "r2";
+            dash.d = withCooking(r);
+            verify(find(dash, "recipeCard") === c, "the same card");
+            verify(!c.loading && !l.visible);
+            compare(find(c, "title").text, "Red Wine Braised Short Ribs");
+            compare(rows(c, "ing").length, 6);
+            // "Loading…" sat where the first step goes on a card with a meta line.
+            near(capTop(find(stepRow(c, 0), "stepBody"), Theme.serifCap, dash), loadingCaps, "first step where Loading… was");
+            verify(find(dash, "photo").visible);
+            compare(pol.soon, soon);
+            fake.actionResult(fake.sent[0].id, true, "");
+            compare(pol.soon, soon);
+        }
+
+        function test_recipe_failure_goes_back_to_the_picker() {
+            const pol = createTemporaryObject(policyC, root);
+            const t = dashWith(picker(), { policy: pol });
+            const dash = t.dash, fake = t.fake;
+            let soon = pol.soon;
+            tapOn(rows(find(dash, "recipePicker"), "recentRow")[1]);
+            compare(pol.soon, ++soon);
             fake.actionResult(fake.sent[0].id, false, "x");
-            verify(!row.pending, "un-marked");
-            compare(find(row, "name").color, Theme.ink);
+            verify(visibleIn(find(dash, "recipePicker")), "back on the picker");
+            compare(pol.soon, ++soon);
             verify(homeTexts(dash).indexOf("Recipe failed") >= 0, homeTexts(dash));
-
-            // Silence for the timeout does the same.
-            tapOn(rows(p, "plannedRow")[0]);
+            // Silence does the same.
+            dash.failures = [];
+            tapOn(rows(find(dash, "recipePicker"), "plannedRow")[0]);
             compare(lastSent(fake), { action: "cooking.open", recipe: "p1" });
-            verify(rows(p, "plannedRow")[0].pending);
-            tryVerify(() => !rows(p, "plannedRow")[0].pending, 2000);
-
-            // The card arriving ends it.
-            tapOn(rows(p, "browseRow")[0]);
-            tapOn(rows(p, "browseRow")[0]);
-            compare(lastSent(fake), { action: "cooking.open", recipe: "d1" });
-            dash.d = withCooking(ribs());
             verify(visibleIn(find(dash, "recipeCard")));
+            compare(find(find(dash, "recipeCard"), "title").text, "Red Wine Braised Short Ribs");
+            tryVerify(() => !!find(dash, "recipePicker") && visibleIn(find(dash, "recipePicker")), 2000);
+            compare(pol.soon, soon + 2);
+            soon = pol.soon;
+            verify(homeTexts(dash).indexOf("Recipe failed") >= 0);
+            // Refused: the picker stays.
+            dash.failures = [];
+            fake.refuse = true;
+            tapOn(rows(find(dash, "recipePicker"), "plannedRow")[0]);
+            verify(visibleIn(find(dash, "recipePicker")));
+            compare(pol.soon, soon);
+            verify(homeTexts(dash).indexOf("Recipe failed") >= 0);
         }
 
         function test_failure_texts_fit_the_home_row() {
-            for (const text of ["Recipe failed", "Close failed", "Cross-off failed", "List failed", "Timer failed"]) {
+            for (const text of ["Cook failed", "Recipe failed", "Close failed", "Cross-off failed", "List failed", "Timer failed"]) {
                 const m = createTemporaryObject(probeC, root, { text: text });
                 // Home card row text: 337 px card, 26 px icon, bold
                 verify(m.advanceWidth <= Theme.cardWidth - Theme.px(26), text + ": " + m.advanceWidth);

@@ -14,7 +14,9 @@ import "Fmt.js" as Fmt
 // While the data has `cooking`, the recipe card or the picker takes columns
 // 1-2 and column 3 becomes the side column (CookingView): the time, the date,
 // the recipe's photo, this same activity panel and the Home card. Everything
-// else is hidden. Opening, switching and closing it do a full refresh.
+// else is hidden. A tap switches views at once (CookingNav), before the add-on
+// answers. Opening, switching and closing do a full refresh; the add-on's data
+// filling in a view already shown doesn't.
 Item {
     id: dash
     required property var d
@@ -25,6 +27,7 @@ Item {
     property var lastMessageAt                // JS Date, or undefined before the first message
     property var actions: null                // DataSource-like; see HeatCard
     property int failureMs: 60000
+    property int cookingTimeoutMs: 35000        // the add-on allows cooking actions 30 s
     property var houseTime: ms => new Date(ms)  // ms -> Date whose local fields read the house's clock
     property var policy: null                   // RefreshPolicy, for refreshSoon()
     signal menuRequested()
@@ -38,9 +41,17 @@ Item {
     readonly property real topBottom: cardsTop - Theme.cardsGap                             // 457: the lists and the caption end here
     readonly property real col3X: Theme.pad + 2 * (col3 + Theme.columnGutter)                  // 549.3
 
-    readonly property bool cooking: !!(d && d.cooking)
+    CookingNav {
+        id: nav
+        cooking: (dash.d && dash.d.cooking) || null
+        actions: dash.actions
+        timeoutMs: dash.cookingTimeoutMs
+        onFailed: text => dash.addFailure(text)
+    }
+    readonly property var shownCooking: nav.shown
+    readonly property bool cooking: !!shownCooking
     // "picker" or "recipe" while cooking: a change of view redraws the whole frame.
-    readonly property string cookingKey: cooking ? "open:" + (d.cooking.view || "") : ""
+    readonly property string cookingKey: cooking ? "open:" + (shownCooking.view || "") : ""
     onCookingKeyChanged: policy && policy.refreshSoon()
 
     Masthead {
@@ -128,11 +139,13 @@ Item {
         width: dash.width
         height: dash.height
         visible: dash.cooking
-        cooking: dash.d.cooking || null
+        cooking: dash.shownCooking
         now: dash.now
         actions: dash.actions
         panel: activity
         onFailed: text => dash.addFailure(text)
+        onOpenRequested: (id, name) => nav.open(id, name)
+        onCloseRequested: nav.close()
         onMenuRequested: dash.menuRequested()
     }
 
@@ -194,8 +207,8 @@ Item {
             card: (dash.d.cards || [])[index]
             actions: dash.actions
             shownCardTypes: (dash.d.cards || []).slice(0, 4).map(c => c && c.type)
-            cookingOpen: !!dash.d.cooking
             onFailed: text => dash.addFailure(text)
+            onCookRequested: nav.cook()
             extraRows: card && card.type === "status" ? dash.offlineRows.concat(dash.failureRows) : []
         }
     }

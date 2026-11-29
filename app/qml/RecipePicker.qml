@@ -7,17 +7,16 @@ import QtQuick
 // starts over when the view does. With only one list (no categories: "All
 // recipes"), BROWSE shows its recipes straight away, with nothing to go back to.
 //
-// Tapping a title marks it pending (grey) and asks the add-on to open it; the
-// card replaces the picker when the add-on pushes it. A failure or
-// openTimeoutMs of silence un-marks it and reports "Recipe failed".
+// A tap on a title opens it (openRequested; the dashboard shows its card at
+// once). Before the add-on has sent the lists (`loading`, the stand-in
+// CookingNav shows right after Cook), the header and "Loading recipes…".
 Item {
     id: pick
-    required property var cooking          // {view: "picker", planned: [{id, name, meal}], recent: [{id, name}], categories: [{name, recipes}]}
-    property var actions: null
-    property int openTimeoutMs: 35000   // the add-on allows cooking actions 30 s
-    signal failed(string text)
+    required property var cooking          // {view: "picker", loading?, planned: [{id, name, meal}], recent: [{id, name}], categories: [{name, recipes}]}
+    signal openRequested(var id, string name)
     signal closeRequested()
 
+    readonly property bool loading: !!(cooking && cooking.loading)
     readonly property var planned: (cooking && cooking.planned) || []
     readonly property var recent: (cooking && cooking.recent) || []
     readonly property var categories: (cooking && cooking.categories) || []
@@ -62,43 +61,7 @@ Item {
     onSingleChanged: if (single) openCategory("")
     onPagesChanged: if (page >= pages) page = pages - 1
 
-    // ---- opening a recipe
-    property string pendingId: ""
-    property int pendingReq: -1
-    function open(id) {
-        if (pendingId !== "" || id === undefined || !(actions && actions.live)) return;
-        const req = actions.send({ action: "cooking.open", recipe: id });
-        if (req < 0) {
-            failed("Recipe failed");
-            return;
-        }
-        pendingId = String(id);
-        pendingReq = req;
-        openTimer.restart();
-    }
-    function unmark() {
-        openTimer.stop();
-        pendingId = "";
-        pendingReq = -1;
-    }
-    Timer {
-        id: openTimer
-        interval: pick.openTimeoutMs
-        onTriggered: {
-            pick.unmark();
-            pick.failed("Recipe failed");
-        }
-    }
-    Connections {
-        target: pick.actions
-        ignoreUnknownSignals: true
-        function onActionResult(id, ok, error) {
-            if (!ok && pick.pendingId !== "" && id === pick.pendingReq) {
-                pick.unmark();
-                pick.failed("Recipe failed");
-            }
-        }
-    }
+    function open(entry) { if (entry && entry.id !== undefined) openRequested(entry.id, entry.name || ""); }
 
     // ---- header, placed as the recipe card's
     Txt {
@@ -126,7 +89,6 @@ Item {
         id: prow
         required property var entry          // {id, name} or {name, count}
         required property int index
-        readonly property bool pending: entry.id !== undefined && pick.pendingId === String(entry.id)
         signal tapped()
         width: pick.colW
         height: Theme.para[1]
@@ -150,7 +112,6 @@ Item {
             font.weight: Font.Medium
             font.pixelSize: Theme.para[0]
             lineBox: Theme.para[1]
-            color: prow.pending ? Theme.grey : Theme.ink
         }
         MouseArea {
             y: -Theme.px(3)
@@ -158,6 +119,15 @@ Item {
             height: pick.pitch
             onClicked: prow.tapped()
         }
+    }
+
+    // Until the add-on sends the lists: one grey line, its capitals level with the labels'.
+    Txt {
+        objectName: "loading"
+        visible: pick.loading
+        boxTop: pick.bodyTop + Theme.capTop(Theme.label[0], Theme.label[1], Theme.sansCap) - Theme.capTop(Theme.text[0], Theme.text[1], Theme.sansCap)
+        text: "Loading recipes…"
+        color: Theme.grey
     }
 
     // ---- column 1
@@ -169,7 +139,7 @@ Item {
             entry: modelData
             required property var modelData
             y: pick.plannedRowsTop + index * pick.pitch
-            onTapped: pick.open(entry.id)
+            onTapped: pick.open(entry)
         }
     }
     SectionLabel { objectName: "recentLabel"; visible: pick.recentShown.length > 0; boxTop: pick.recentTop; text: "Recent" }
@@ -180,12 +150,12 @@ Item {
             entry: modelData
             required property var modelData
             y: pick.recentRowsTop + index * pick.pitch
-            onTapped: pick.open(entry.id)
+            onTapped: pick.open(entry)
         }
     }
 
     // ---- column 2
-    SectionLabel { objectName: "browseLabel"; visible: pick.category === "" || pick.single; x: pick.col2X; boxTop: pick.bodyTop; text: "Browse" }
+    SectionLabel { objectName: "browseLabel"; visible: !pick.loading && (pick.category === "" || pick.single); x: pick.col2X; boxTop: pick.bodyTop; text: "Browse" }
     // "‹ Dinner" in the label's place, in a 44 px tall tap area.
     Item {
         objectName: "back"
@@ -213,7 +183,7 @@ Item {
             required property var modelData
             x: pick.col2X
             y: pick.browseRowsTop + index * pick.pitch
-            onTapped: entry.count !== undefined ? pick.openCategory(entry.name) : pick.open(entry.id)
+            onTapped: entry.count !== undefined ? pick.openCategory(entry.name) : pick.open(entry)
         }
     }
 

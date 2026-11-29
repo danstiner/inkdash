@@ -14,15 +14,18 @@ import "Fmt.js" as Fmt
 // goes when that is under 60 px. It is decoded once at the largest size it can
 // have and cropped to what it gets, so a timer row coming or going doesn't
 // reload it (a blank, then a redraw, on e-ink). Long-press the time for the
-// system menu.
+// system menu. Opening a recipe and closing go to the dashboard's CookingNav,
+// which switches the view at once.
 Item {
     id: view
-    property var cooking: null             // the data's `cooking`, or null
+    property var cooking: null             // what to show (CookingNav.shown), or null
     property var now: new Date()
     property var actions: null
     property Item panel: null              // the ActivityPanel: what its rows need
     signal failed(string text)
     signal menuRequested()
+    signal openRequested(var id, string name)
+    signal closeRequested()
 
     readonly property string kind: (cooking && cooking.view) || ""
     readonly property real col3: Math.floor((width - 2 * Theme.pad - 2 * Theme.columnGutter) / 3)
@@ -45,7 +48,7 @@ Item {
             cooking: view.cooking
             actions: view.actions
             onFailed: text => view.failed(text)
-            onCloseRequested: view.close()
+            onCloseRequested: view.closeRequested()
         }
     }
     Component {
@@ -53,31 +56,8 @@ Item {
         RecipePicker {
             objectName: "recipePicker"
             cooking: view.cooking
-            actions: view.actions
-            onFailed: text => view.failed(text)
-            onCloseRequested: view.close()
-        }
-    }
-
-    property var closeReqs: ({})           // action id -> true, until its result
-    function close() {
-        if (!(actions && actions.live)) return;
-        const id = actions.send({ action: "cooking.close" });
-        if (id < 0) {
-            failed("Close failed");
-            return;
-        }
-        closeReqs = Object.assign({}, closeReqs, { [id]: true });
-    }
-    Connections {
-        target: view.actions
-        ignoreUnknownSignals: true
-        function onActionResult(id, ok, error) {
-            if (!view.closeReqs[id]) return;
-            const m = Object.assign({}, view.closeReqs);
-            delete m[id];
-            view.closeReqs = m;
-            if (!ok) view.failed("Close failed");
+            onOpenRequested: (id, name) => view.openRequested(id, name)
+            onCloseRequested: view.closeRequested()
         }
     }
 

@@ -39,7 +39,7 @@ Item {
     Component {
         id: cookC
         ActionsCard {
-            confirmTimeoutMs: 300; cookTimeoutMs: 300
+            confirmTimeoutMs: 300
             buttons: [{ kind: "light", entity: "light.porch", name: "Porch", on: false }, { kind: "cook", name: "Cook" }]
         }
     }
@@ -62,6 +62,7 @@ Item {
     }
     Component { id: probeC; TextMetrics { text: "Cook failed"; font.family: Theme.sans; font.pixelSize: Theme.text[1]; font.weight: Font.Bold } }
     SignalSpy { id: failedSpy; signalName: "failed" }
+    Component { id: spyC; SignalSpy {} }
 
     function find(it, name) {
         if (it.objectName === name) return it;
@@ -286,38 +287,18 @@ Item {
             compare(failedSpy.count, 0);
         }
 
-        function test_actions_card_cook_sends_picker() {
+        // Cook asks the dashboard (CookingNav sends cooking.picker: tst_cooking).
+        function test_actions_card_cook_requests_picker() {
             const fake = createTemporaryObject(fakeC, root);
             const card = createTemporaryObject(cookC, root, { actions: fake });
-            failedSpy.target = card; failedSpy.clear();
-            card.cook();
-            compare(fake.sent.length, 1);
-            compare(fake.sent[0].a, { action: "cooking.picker" });
+            const spy = createTemporaryObject(spyC, root, { target: card, signalName: "cookRequested" });
+            const circles = [];
+            (function walk(x) { if (x.iconName === "cook") circles.push(x); for (const c of x.children) walk(c); })(card);
+            compare(circles.length, 1);
+            mouseClick(circles[0], circles[0].width / 2, circles[0].height / 2);
+            compare(spy.count, 1);
+            compare(fake.sent.length, 0);
             compare(card.on[1], false);
-            card.cook();                       // already waiting: no second send
-            compare(fake.sent.length, 1);
-            card.cookingOpen = true;           // the picker arrived: nothing fails
-            wait(450);
-            compare(failedSpy.count, 0);
-            compare(card.cookPending, false);
-        }
-
-        function test_actions_card_cook_failure_row() {
-            const fake = createTemporaryObject(fakeC, root);
-            const card = createTemporaryObject(cookC, root, { actions: fake });
-            failedSpy.target = card; failedSpy.clear();
-            card.cook();
-            fake.actionResult(fake.sent[0].id, false, "no");
-            compare(failedSpy.count, 1);
-            compare(failedSpy.signalArguments[0][0], "Cook failed");
-            fake.refuse = true;
-            card.cook();
-            compare(failedSpy.count, 2);
-            fake.refuse = false;
-            card.cook();                       // no `cooking` in 300 ms
-            tryCompare(failedSpy, "count", 3, 1000);
-            compare(failedSpy.signalArguments[2][0], "Cook failed");
-            compare(card.cookPending, false);
         }
 
         function test_actions_card_lights_unchanged() {

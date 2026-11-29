@@ -83,6 +83,11 @@ While a voice timer runs or media plays, the artwork box (y 114.4 to 457) shows 
 
 ## Cooking (recipe card and picker)
 While the data has `cooking` (Cook on the Actions card opens the picker), the dashboard keeps its three columns but uses them differently. The masthead, weather, summary, TODAY/TODO, artwork and the four cards are hidden. Opening, switching (picker to card) and closing do a full refresh about 2 s later; turning a page doesn't.
+- **Switching at once:** a tap changes the view before the add-on answers, and the add-on's push fills it in. That push doesn't refresh again: one full refresh per view change.
+  - Cook: the picker's title and ×, and "Loading recipes…" (sans 16 grey, its capitals level with the section labels') where the lists go, until the add-on pushes `cooking`.
+  - A recipe title: the card with that title, room for the meta line, and "Loading…" (sans 16 grey) where the first step goes; no labels, ingredients or pager. Pushes that still show the picker are ignored until the recipe comes.
+  - ×: the dashboard. Pushes that still have `cooking` are ignored until one without it.
+  - A failure (refused, a failed result, or 35 s of silence; the add-on allows cooking actions 30 s) goes back to what the add-on shows, with "Cook failed", "Recipe failed" or "Close failed" on the Home card. Going back is a view change too (one refresh). A close with no answer in 35 s also follows the add-on, with "Close failed" if it still shows a view. One switch at a time.
 - **Frame:** columns 1–2 (x 16 to 517.4, y 16 to 584) hold the recipe card or the picker; column 3 (x 549.3, 234.7 wide) is the side column, the same for both.
 - **Side column,** top to bottom:
   - Time: serif ExtraBold 80 (as the masthead), right-aligned to the column's right edge, its capitals level with the title's. Long-press it for the system menu (the masthead is hidden).
@@ -103,8 +108,8 @@ While the data has `cooking` (Cook on the Actions card opens the picker), the da
 - **Picker:** "What's cooking?" and × placed as the recipe's title and ×. Section labels 56 below the frame's top; rows serif Medium 18 on a 25.2 line, pitch 31.2, elided.
   - Column 1: PLANNED TODAY (left out when nothing is planned), then RECENT (left out when empty) 12 below the planned rows' pitch; as many rows as fit.
   - Column 2: BROWSE, the categories with their recipe counts (sans 16 grey, right-aligned). A tap shows that category's recipes A–Z in its place, paged like the card (the pager at the frame's bottom right), with "‹ <Category>" in the label's place (44 tall) to go back. Local; it starts over when the view changes. With only one list (no categories: "All recipes"), BROWSE shows its recipes straight away, paged the same, with no "‹".
-  - A tap on a recipe title turns it grey (pending) and sends `cooking.open`; the card replaces the picker when the add-on pushes it. A failure or 35 s of silence (the add-on allows cooking actions 30 s) un-greys it with "Recipe failed". One at a time.
-- **Failure rows** while cooking: "Recipe failed", "Cross-off failed", "List failed", "Timer failed", "Close failed" (each fits the Home card's row).
+  - A tap on a recipe title sends `cooking.open` and shows its card at once (above). A failure brings the picker back, starting over, with "Recipe failed".
+- **Failure rows** while cooking: "Cook failed" (on the dashboard), "Recipe failed", "Cross-off failed", "List failed", "Timer failed", "Close failed" (each fits the Home card's row).
 
 ## Behaviour notes
 - Summary is LLM-written, ≤ 3 lines (≤ 160 chars, asked for as about 25 words); mention only what's unusual. The add-on checks the fit at the line's 501 px.

@@ -13,9 +13,12 @@ import QtQuick
 // Taps show at once. A crossed-off ingredient is local until a push agrees
 // (or a failure or confirmTimeoutMs of silence puts it back); the "+" turns to
 // a check for shopShowMs, and comes back early on a failure.
+//
+// Right after a tap on a title (`loading`, CookingNav's stand-in) the card has
+// only that title, room for the meta line and "Loading…" where the method goes.
 Item {
     id: card
-    required property var cooking          // {view: "recipe", canShop, recipe: {id, name, meta, photo, ingredients, steps}}
+    required property var cooking          // {view: "recipe", loading?, canShop, recipe: {id, name, meta, photo, ingredients, steps}}
     property var actions: null             // DataSource-like: live, send(map), actionResult(id, ok, error)
     property int confirmTimeoutMs: 15000
     property int shopShowMs: 3000
@@ -33,7 +36,8 @@ Item {
 
     // ---- geometry (card coordinates)
     readonly property real titleCapTop: Theme.capTop(Theme.h3[0], Theme.h3[1], Theme.serifCap)
-    readonly property bool hasMeta: !!recipe.meta
+    readonly property bool loading: !!(cooking && cooking.loading)
+    readonly property bool hasMeta: !!recipe.meta || loading       // loading: most recipes have one
     readonly property real metaTop: Theme.h3[1] + Theme.px(4)
     readonly property real bodyTop: bodyTopFor(hasMeta)
     readonly property real ingTop: ingTopFor(hasMeta)
@@ -134,7 +138,7 @@ Item {
         if (!_ready || width <= 0 || height <= 0) return;
         const r = (cooking && cooking.recipe) || {};
         const ings = r.ingredients || [], sts = r.steps || [];
-        const top = ingTopFor(!!r.meta), sTop = stepsTopFor(top);
+        const top = ingTopFor(!!r.meta || !!(cooking && cooking.loading)), sTop = stepsTopFor(top);
         let numW = 0;
         for (let n = 1; n <= sts.length; n++) {
             numProbe.text = String(n);
@@ -347,6 +351,16 @@ Item {
         boxTop: card.metaTop
         text: card.recipe.meta || ""
         elide: Text.ElideRight
+        color: Theme.grey
+    }
+
+    // The stand-in: one grey line where the first step goes.
+    Txt {
+        objectName: "loading"
+        visible: card.loading
+        x: card.stepsX
+        boxTop: card.ingTop
+        text: "Loading…"
         color: Theme.grey
     }
 
