@@ -111,9 +111,10 @@ class Cooking:
                     "id": r.id, "name": r.name, "meta": r.meta, "photo": photo,
                     "ingredients": [{"id": i.id, "quantity": i.quantity, "text": i.text,
                                      "crossed": i.id in self.crossed} for i in r.ingredients],
+                    # Offsets in UTF-16 code units, as the app's strings count them.
                     "steps": [{"text": s.text,
-                               "durations": [{"start": d.start, "end": d.end, "seconds": d.seconds}
-                                             for d in s.durations]} for s in r.steps],
+                               "durations": [{"start": _utf16(s.text, d.start), "end": _utf16(s.text, d.end),
+                                              "seconds": d.seconds} for d in s.durations]} for s in r.steps],
                 },
             }
         return None
@@ -160,8 +161,8 @@ class Cooking:
             lc = d["last_closed"]
             last_closed = None if lc is None else {
                 "recipe_id": str(lc["recipe_id"]), "crossed": {str(c) for c in lc["crossed"]},
-                "at": datetime.fromisoformat(lc["at"])}
-            last_touch = datetime.fromisoformat(d["last_touch"])
+                "at": _aware(lc["at"])}
+            last_touch = _aware(d["last_touch"])
         except FileNotFoundError:
             return
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -169,6 +170,19 @@ class Cooking:
             return
         self.view, self.planned, self.summaries, self.recipe = view, planned, summaries, recipe
         self.crossed, self.recent, self.last_closed, self.last_touch = crossed, recent, last_closed, last_touch
+
+
+def _utf16(text: str, index: int) -> int:
+    """The code-point `index` into `text` as a UTF-16 offset."""
+    return len(text[:index].encode("utf-16-le")) // 2
+
+
+def _aware(text: str) -> datetime:
+    """A saved time; one without a zone (a hand-edited file) can't be compared, so it is corrupt."""
+    moment = datetime.fromisoformat(text)
+    if moment.tzinfo is None:
+        raise ValueError(f"no time zone: {text}")
+    return moment
 
 
 def _recipe_to_json(r: Recipe | None) -> dict | None:

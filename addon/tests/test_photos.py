@@ -47,7 +47,7 @@ def test_photo_ref_sanitises_the_key(tmp_path):
     assert p.photo_ref(recipe("6f1C-9a.b/x", image_rev="Xk3d")) == {"key": "6f1c-9a_b_x", "rev": "Xk3d"}
 
 
-async def test_get_writes_grey_549_wide(tmp_path):
+async def test_get_writes_grey_549_by_789(tmp_path):
     fetch = Fetcher(webp(400, 300))
     p = RecipePhotos(tmp_path / "photos", MEALIE + "/", fetch)
     r = recipe("6f1c-9a", image_rev="v1")
@@ -55,17 +55,34 @@ async def test_get_writes_grey_549_wide(tmp_path):
     path = await p.get("6f1c-9a")
     assert path == tmp_path / "photos" / "6f1c-9a-v1-side.png"
     with Image.open(path) as img:
-        assert img.mode == "L" and img.size == (549, 412)
+        assert img.mode == "L" and img.size == (549, 789)
     assert fetch.calls == [f"{MEALIE}/api/media/recipes/6f1c-9a/images/original.webp"]
     assert await p.get("6f1c-9a") == path          # cached: downloaded once
     assert len(fetch.calls) == 1
 
 
-async def test_tall_photo_is_cropped_to_824(tmp_path):
-    p = RecipePhotos(tmp_path, MEALIE, Fetcher(webp(300, 900)))
+@pytest.mark.parametrize("w,h", [(300, 900), (1600, 900), (100, 50), (549, 789)])
+async def test_any_photo_covers_the_largest_box(tmp_path, w, h):
+    p = RecipePhotos(tmp_path, MEALIE, Fetcher(webp(w, h)))
     p.set_current(recipe())
     with Image.open(await p.get("r1")) as img:
-        assert img.size == (549, 824)
+        assert img.size == (549, 789)
+
+
+async def test_wide_photo_is_cropped_at_the_sides_centred(tmp_path):
+    # 1600 x 900: blue left half, red right half. Scaled to 789 tall it is ~1403 wide, and the
+    # centred 549 crop straddles the middle: blue on the left, red on the right.
+    img = Image.new("RGB", (1600, 900), (200, 30, 30))
+    img.paste((0, 0, 255), (0, 0, 800, 900))
+    out = io.BytesIO()
+    img.save(out, format="PNG")
+    p = RecipePhotos(tmp_path, MEALIE, Fetcher(out.getvalue()))
+    p.set_current(recipe())
+    with Image.open(await p.get("r1")) as got:
+        left, right = got.getpixel((10, 394)), got.getpixel((538, 394))
+        mid_blue = got.getpixel((264, 394)), got.getpixel((284, 394))
+    assert left < right                          # blue is the darker grey
+    assert mid_blue[0] < mid_blue[1]             # the split falls at the middle
 
 
 async def test_get_unknown_key_is_none(tmp_path):

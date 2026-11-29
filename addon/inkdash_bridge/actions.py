@@ -38,6 +38,10 @@ class _Refused(Exception):
     """An action that can't be carried out; the message goes back to the app."""
 
 
+def _view_of(cooking) -> tuple:
+    return cooking.view, cooking.recipe.id if cooking.recipe is not None else None
+
+
 def _is_number(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
@@ -74,8 +78,9 @@ class Actions:
         except Exception:
             log.exception("action %s failed", action)
             error = "internal error"
+        # The reason is our own refusal text or Home Assistant's message: no secrets in either.
         log.info("action %s %s %s", action, subject if isinstance(subject, str) else "-",
-                 "error" if error else "ok")
+                 f"error: {error}" if error else "ok")
         reply: dict = {"type": "result", "id": msg.get("id"), "ok": error is None}
         if error is not None:
             reply["error"] = error
@@ -172,8 +177,16 @@ class Actions:
 
     async def _cooking_picker(self, cooking, msg: dict) -> None:
         mealie = await self._mealie()
-        summaries, planned = await asyncio.gather(mealie.recipes(), mealie.planned(self._bridge.today()))
+        summaries, planned = await asyncio.gather(mealie.recipes(), self._planned(mealie))
         cooking.show_picker(planned, summaries)
+
+    async def _planned(self, mealie) -> list:
+        """Today's plan; one that can't be read leaves the picker without PLANNED TODAY."""
+        try:
+            return await mealie.planned(self._bridge.today())
+        except Exception as e:      # an HA error, or a plan shaped other than expected
+            log.warning("reading today's meal plan failed, showing none: %s: %s", type(e).__name__, e)
+            return []
 
     async def _cooking_open(self, cooking, msg: dict) -> None:
         recipe_id = msg.get("recipe")
@@ -185,7 +198,13 @@ class Actions:
             raise _Refused("not allowed")
         mealie = await self._mealie()
         # The card appears only once the recipe is here: a failed fetch leaves the picker up.
-        cooking.open(await mealie.recipe(recipe_id))
+        before = _view_of(cooking)
+        recipe = await mealie.recipe(recipe_id)
+        if _view_of(cooking) != before:
+            # Closed, or moved on, while the recipe was on its way: don't bring it back.
+            log.info("recipe %s arrived after the view changed; not opening it", recipe_id)
+            return
+        cooking.open(recipe)
 
     async def _cooking_close(self, cooking, msg: dict) -> None:
         cooking.close()

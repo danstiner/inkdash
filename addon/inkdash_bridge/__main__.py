@@ -111,6 +111,10 @@ async def _live_bridge(opts, ha_url: str, token: str, data_dir: Path | None = No
     def clock() -> datetime:
         return datetime.now(UTC)
 
+    tts = tts_entity(states)
+    if opts.timer_speaker and tts is None:
+        log.warning("timer_speaker is set but Home Assistant has no tts.* entity; "
+                    "kitchen timers won't be announced (add a text-to-speech integration such as Piper)")
     cooking = kitchen = None
     if cooking_dir is not None:
         cooking = Cooking(cooking_dir / "cooking.json", clock)
@@ -119,7 +123,7 @@ async def _live_bridge(opts, ha_url: str, token: str, data_dir: Path | None = No
                                 lambda text: bridge.announce(text), lambda: bridge.rebuild())
     bridge = Bridge(opts, ha, todoist, calendar_ids=ids, timer_lists=timer_lists,
                     media_players=players, summary=summary, covers=covers, clock=clock,
-                    cooking=cooking, kitchen=kitchen, photos=photos, tts_entity=tts_entity(states))
+                    cooking=cooking, kitchen=kitchen, photos=photos, tts_entity=tts)
     return bridge, todoist, ha
 
 

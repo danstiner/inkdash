@@ -289,7 +289,16 @@ async def test_logs_action_line(ha, caplog):
         await actions.handle({"action": "light.set", "entity": "light.nope", "on": True})
     msgs = [r.getMessage() for r in caplog.records]
     assert "action light.set light.porch ok" in msgs
-    assert "action light.set light.nope error" in msgs
+    assert "action light.set light.nope error: not allowed" in msgs
+
+
+async def test_logs_the_home_assistant_error(ha, caplog):
+    ha.errors[("light", "turn_on")] = {"code": "x", "message": "Entity not found"}
+    actions, _, _ = make(ha)
+    with caplog.at_level(logging.INFO):
+        await actions.handle({"action": "light.set", "entity": "light.porch", "on": True})
+    assert "action light.set light.porch error: Home Assistant: Entity not found" in \
+        [r.getMessage() for r in caplog.records]
 
 
 async def test_live_end_to_end(ha):
@@ -491,6 +500,69 @@ async def test_cooking_open_unknown_refused(ha, tmp_path, rid):
     r = await actions.handle({"action": "cooking.open", "id": 2, "recipe": rid})
     assert r["error"] == ("not allowed" if rid == "zzz" else "bad request")
     assert bridge.mealie.calls == calls and bridge.cooking.view == "picker"
+
+
+async def test_cooking_picker_survives_a_failing_plan(ha, tmp_path, caplog):
+    class NoPlan(StubMealie):
+        async def planned(self, day):
+            raise HAError("no mealplan service")
+
+    actions, bridge = cook(ha, tmp_path, mealie=NoPlan())
+    with caplog.at_level(logging.WARNING):
+        r = await actions.handle({"action": "cooking.picker", "id": 3})
+    assert r["ok"]
+    assert bridge.cooking.view == "picker" and bridge.cooking.planned == []
+    assert [s.id for s in bridge.cooking.summaries] == ["a", "b"]
+    assert any("meal plan" in rec.getMessage() and rec.levelno == logging.WARNING for rec in caplog.records)
+
+
+async def test_cooking_picker_fails_when_the_recipes_do(ha, tmp_path):
+    class NoRecipes(StubMealie):
+        async def recipes(self):
+            raise HAError("mealie down")
+
+    actions, bridge = cook(ha, tmp_path, mealie=NoRecipes())
+    r = await actions.handle({"action": "cooking.picker", "id": 3})
+    assert r["error"] == "Home Assistant: mealie down"
+    assert bridge.cooking.view is None
+
+
+class GatedMealie(StubMealie):
+    """recipe(rid) waits for gates[rid] when there is one, so other actions can land meanwhile."""
+
+    def __init__(self, *gated):
+        super().__init__()
+        self.gates = {rid: asyncio.Event() for rid in gated}
+
+    async def recipe(self, rid):
+        if rid in self.gates:
+            await self.gates[rid].wait()
+        return await super().recipe(rid)
+
+
+async def test_cooking_open_closed_while_fetching_stays_closed(ha, tmp_path):
+    mealie = GatedMealie("a")
+    actions, bridge = cook(ha, tmp_path, mealie=mealie)
+    await actions.handle({"action": "cooking.picker", "id": 1})
+    opening = asyncio.create_task(actions.handle({"action": "cooking.open", "id": 2, "recipe": "a"}))
+    await asyncio.sleep(0)
+    assert (await actions.handle({"action": "cooking.close", "id": 3}))["ok"]
+    mealie.gates["a"].set()
+    assert (await opening) == {"type": "result", "id": 2, "ok": True}
+    assert bridge.cooking.view is None and bridge.cooking.recipe is None
+    assert bridge.cooking.recent == []
+
+
+async def test_cooking_open_superseded_while_fetching(ha, tmp_path):
+    mealie = GatedMealie("a")
+    actions, bridge = cook(ha, tmp_path, mealie=mealie)
+    await actions.handle({"action": "cooking.picker", "id": 1})
+    slow = asyncio.create_task(actions.handle({"action": "cooking.open", "id": 2, "recipe": "a"}))
+    await asyncio.sleep(0)
+    assert (await actions.handle({"action": "cooking.open", "id": 3, "recipe": "b"}))["ok"]
+    mealie.gates["a"].set()
+    assert (await slow)["ok"]
+    assert bridge.cooking.view == "recipe" and bridge.cooking.recipe.id == "b"
 
 
 async def test_cooking_open_failure_keeps_the_picker(ha, tmp_path):

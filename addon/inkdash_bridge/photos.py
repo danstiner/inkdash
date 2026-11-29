@@ -1,8 +1,11 @@
 """The open recipe's photo, fetched from Mealie and served grey for the side column.
 
 Mealie serves recipe images without a login, so no credentials go with the download. The photo
-is rendered 549 px wide (the side column at the tablet's resolution) keeping its aspect, at most
-824 px tall, and cached as <cache>/<key>-<rev>-side.png; only the open recipe's photo is kept.
+is rendered at 549 x 789 (scaled to cover, centre-cropped): the largest box the side column gives
+it at the tablet's resolution, from under the date down to the activity panel's bottom when there
+are no timer or music rows. The app crops it further when rows take some of that height, without
+decoding it again. It is cached as <cache>/<key>-<rev>-side.png; only the open recipe's photo is
+kept.
 """
 
 import asyncio
@@ -20,7 +23,7 @@ from .covers import _flatten
 from .mealie import Recipe
 
 WIDTH = 549
-MAX_HEIGHT = 824
+HEIGHT = 789
 
 Fetch = Callable[[str], Awaitable[bytes]]
 
@@ -100,10 +103,9 @@ class RecipePhotos:
                 grey = _flatten(ImageOps.exif_transpose(src))
         except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as e:
             raise FetchError(None, "not a usable image") from e
-        height = min(MAX_HEIGHT, max(1, round(grey.height * WIDTH / grey.width)))
         self._cache.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_suffix(".tmp")
-        tmp.write_bytes(png_bytes(ImageOps.fit(grey, (WIDTH, height), Image.LANCZOS)))
+        tmp.write_bytes(png_bytes(ImageOps.fit(grey, (WIDTH, HEIGHT), Image.LANCZOS)))
         tmp.replace(dest)
 
     async def aclose(self) -> None:

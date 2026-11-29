@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from .durations import Duration, find_durations
+from .durations import NUMBER, Duration, find_durations
 from .ha import HAClient, HAError
 
 log = logging.getLogger(__name__)
@@ -74,9 +74,10 @@ def categories_for(summaries: list[RecipeSummary]) -> list[tuple[str, list[Recip
 
 
 def format_meta(servings: str | None, total_minutes: int | None) -> str:
+    """`servings` is the whole phrase ("Serves 4", "12 pretzels"); the time follows it."""
     parts = []
     if servings:
-        parts.append(f"Serves {servings}")
+        parts.append(servings)
     if total_minutes and total_minutes > 0:
         hours, mins = divmod(total_minutes, 60)
         parts.append(" ".join(p for p in (f"{hours} hr" if hours else "", f"{mins} min" if mins else "") if p))
@@ -86,7 +87,7 @@ def format_meta(servings: str | None, total_minutes: int | None) -> str:
 _FRACTIONS = {0.5: "½", 0.25: "¼", 0.75: "¾", 1 / 3: "⅓", 2 / 3: "⅔"}
 _MEAL_ORDER = ("breakfast", "lunch", "dinner", "side")
 
-_NUM = r"(?:\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?[½¼¾⅓⅔]?|[½¼¾⅓⅔])"
+_NUM = NUMBER
 _UNITS = (
     "cups?|tbsp|tablespoons?|tsp|teaspoons?|oz|ounces?|lbs?|pounds?|g|grams?|kg|ml|l|liters?"
     "|cloves?|cans?|sprigs?|pinch|dash|sticks?|slices?|packages?|large|medium|small"
@@ -116,11 +117,21 @@ def parse_recipes(response: Any) -> list[RecipeSummary]:
     return out
 
 
+def _count(n: float) -> str:
+    return str(int(n)) if float(n).is_integer() else f"{n:g}"
+
+
 def _servings_text(r: dict) -> str | None:
+    """The meta's first part: "Serves 4" from the servings, else "12 pretzels" from Mealie's
+    yield quantity and unit. A yield unit without a quantity ("servings") says nothing, so it
+    is left out."""
     servings = r.get("recipe_servings") or 0
     if servings > 0:
-        return str(int(servings)) if float(servings).is_integer() else str(servings)
-    return (r.get("recipe_yield") or "").strip() or None
+        return f"Serves {_count(servings)}"
+    quantity = r.get("recipe_yield_quantity") or 0
+    if quantity > 0:
+        return " ".join(p for p in (_count(quantity), (r.get("recipe_yield") or "").strip()) if p)
+    return None
 
 
 def _quantity(q: float) -> str:

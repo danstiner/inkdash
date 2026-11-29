@@ -64,6 +64,23 @@ def test_recipe_piece_shape(tmp_path):
     }
 
 
+def test_duration_offsets_are_utf16(tmp_path):
+    from inkdash_bridge.durations import find_durations
+
+    text = "🔥 Sear 8 minutes, then rest ½ hour."
+    steps = (Step(text, tuple(find_durations(text))),)
+    c = Env(tmp_path / "c.json").cooking
+    c.open(recipe(steps=steps))
+    (step,) = c.piece(None, False)["recipe"]["steps"]
+    units = text.encode("utf-16-le")
+
+    def utf16_slice(d):
+        return units[2 * d["start"]: 2 * d["end"]].decode("utf-16-le")
+
+    assert [utf16_slice(d) for d in step["durations"]] == ["8 minutes", "½ hour"]
+    assert step["durations"][0]["start"] == text.index("8") + 1      # the emoji is two code units
+
+
 def test_bare_recipe_piece(tmp_path):
     c = Env(tmp_path / "c.json").cooking
     c.open(recipe(meta="", image_rev=None, steps=(Step("Stir.", ()),)))
@@ -175,6 +192,26 @@ def test_corrupt_or_missing_starts_closed(tmp_path):
     assert c.view is None and c.recent == []
     p.write_text(json.dumps({"view": "recipe"}))
     assert Env(p).cooking.view is None
+
+
+def test_naive_times_are_corrupt(tmp_path):
+    e = Env(tmp_path / "c.json")
+    e.cooking.open(recipe())
+    data = json.loads(e.path.read_text())
+    data["last_touch"] = "2026-11-28T18:00:00"              # hand-edited: no zone
+    e.path.write_text(json.dumps(data))
+    c = e.reload()
+    assert c.view is None
+    assert c.expire(False) is False                          # comparing times doesn't raise
+    c.open(recipe())
+    c.close()
+    data = json.loads(e.path.read_text())
+    data["last_closed"]["at"] = "2026-11-28T18:00:00"
+    e.path.write_text(json.dumps(data))
+    c = e.reload()
+    assert c.last_closed is None
+    c.open(recipe())                                         # nor does a reopen
+    assert c.view == "recipe"
 
 
 def test_save_failure_keeps_running(tmp_path):

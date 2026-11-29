@@ -137,3 +137,22 @@ async def test_live_bridge_without_a_data_dir_has_no_cooking():
     async with FakeHA() as ha:
         bridge, _, _ = await _live_bridge(parse_options(OPTIONS), ha.url, TOKEN)
     assert bridge.cooking is None and bridge.kitchen is None
+
+
+async def test_live_bridge_warns_once_when_the_speaker_has_no_tts(caplog):
+    from inkdash_bridge.options import parse_options
+
+    def tts_warnings():
+        return [r for r in caplog.records if r.levelno == logging.WARNING and "tts" in r.getMessage()]
+
+    async with FakeHA() as ha:
+        with caplog.at_level(logging.WARNING):
+            await _live_bridge(parse_options(OPTIONS | {"timer_speaker": "media_player.k"}), ha.url, TOKEN)
+        assert len(tts_warnings()) == 1
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            await _live_bridge(parse_options(OPTIONS), ha.url, TOKEN)          # no speaker: nothing to say
+        ha.states["tts.piper"] = {"state": "unknown", "attributes": {}, "last_changed": 1.0}
+        with caplog.at_level(logging.WARNING):
+            await _live_bridge(parse_options(OPTIONS | {"timer_speaker": "media_player.k"}), ha.url, TOKEN)
+        assert tts_warnings() == []

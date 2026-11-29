@@ -51,9 +51,10 @@ def test_categories_exactly_one_all_recipes_only_when_some_lack_one():
 @pytest.mark.parametrize(
     "servings,minutes,expected",
     [
-        ("4", 210, "Serves 4 · 3 hr 30 min"),
+        ("Serves 4", 210, "Serves 4 · 3 hr 30 min"),
         (None, 45, "45 min"),
-        ("4", None, "Serves 4"),
+        ("Serves 4", None, "Serves 4"),
+        ("12 pretzels", 40, "12 pretzels · 40 min"),
         (None, 120, "2 hr"),
         (None, None, ""),
         ("", 0, ""),
@@ -185,6 +186,10 @@ def test_parsed_ingredient_uses_quantity_unit_food():
         ("3 large eggs", "3 large", "eggs"),
         ("2 carrots", "2", "carrots"),
         ("1 can of beans", "1 can", "beans"),
+        ("1 ½ cups flour", "1 ½ cups", "flour"),
+        ("1½ cups flour", "1½ cups", "flour"),
+        ("1-1/2 cups flour", "1-1/2 cups", "flour"),
+        ("2 - 3 cups stock", "2 - 3 cups", "stock"),
     ],
 )
 def test_ingredient_without_amount(display, quantity, text):
@@ -205,11 +210,32 @@ def test_unparsed_ingredient_text_fallbacks():
 def test_meta_from_servings_and_seconds():
     raw = recipe_with(recipe_servings=4.0, total_time_seconds=5400, recipe_yield="ignored")
     assert mealie.parse_recipe(raw).meta == "Serves 4 · 1 hr 30 min"
-    raw = recipe_with(recipe_servings=0.0, recipe_yield="2 loaves", total_time_seconds=61)
-    assert mealie.parse_recipe(raw).meta == "Serves 2 loaves · 2 min"
+    raw = recipe_with(recipe_servings=0.0, recipe_yield="loaves", recipe_yield_quantity=2.0, total_time_seconds=61)
+    assert mealie.parse_recipe(raw).meta == "2 loaves · 2 min"
+    raw = recipe_with(recipe_servings=0.0, recipe_yield="", recipe_yield_quantity=1.5)
+    assert mealie.parse_recipe(raw).meta == "1.5"
     raw = recipe_with(recipe_servings=2.5, image="abcd")
     r = mealie.parse_recipe(raw)
     assert r.meta == "Serves 2.5" and r.image_rev == "abcd"
+
+
+@pytest.mark.parametrize(
+    "name,meta",
+    [
+        # Mealie v3 splits the yield: recipe_yield_quantity 12.0, recipe_yield "pretzels".
+        ("Easy Homemade Soft Pretzels", "12 pretzels · 40 min"),
+        ("Easy Banana Bread", "12 slices · 20 min"),
+        ("Cornbread", "16 slices · 45 min"),
+        # recipe_yield "servings" with no quantity says nothing.
+        ("Banana Banana Bread Recipe (with Video)", "1 hr 15 min"),
+        # Servings win over a yield ("about 1.25 cups each").
+        ("Homemade Mac And Cheese Recipe", "Serves 4 · 25 min"),
+        ("Pizza Sauce", "Serves 24 · 5 min"),
+    ],
+)
+def test_meta_from_the_fixture_recipes(name, meta):
+    (item,) = [i for i in fixture("get_recipes.json")["recipes"]["items"] if i["name"] == name]
+    assert mealie.parse_recipe({"recipe": {**item, "ingredients": [], "instructions": []}}).meta == meta
 
 
 def test_step_durations_found():

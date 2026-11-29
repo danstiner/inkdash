@@ -4,12 +4,18 @@ from dataclasses import dataclass
 _FRACTIONS = {"½": 0.5, "¼": 0.25, "¾": 0.75, "⅓": 1 / 3, "⅔": 2 / 3}
 _UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600}
 
-_NUM = r"(?:\d+\s+\d+/\d+|\d*[½¼¾⅓⅔]|\d+/\d+|\d+(?:\.\d+)?)"
+# A number as recipes write it. Mixed numbers ("1 1/2", "1-1/2", "1 ½", "1½") come first, so
+# that "1-1/2" is one and a half rather than a range from 1 to ½.
+NUMBER = r"(?:\d+\s*-\s*\d+/\d+|\d+\s+\d+/\d+|\d+\s*[½¼¾⅓⅔]|[½¼¾⅓⅔]|\d+/\d+|\d+(?:\.\d+)?)"
+_NUM = NUMBER
 _UNIT = r"(?:seconds?|secs?|minutes?|mins?|hours?|hrs?)(?![^\W\d_])"
 _SPAN = rf"{_NUM}(?:\s*(?:to|or|-|–)\s*{_NUM})?\s*{_UNIT}"
+# A compound's parts may be joined by "and" or a comma, on the same line.
+_JOIN = r"[ \t]*(?:(?:,|\band\b)[ \t]*)?"
 _RE = re.compile(
-    rf"(?<![\w./])(?P<first>{_SPAN})(?:[ \t]*(?P<second>{_SPAN}))?", re.IGNORECASE
+    rf"(?<![\w./])(?P<first>{_SPAN})(?:{_JOIN}(?P<second>{_SPAN}))?", re.IGNORECASE
 )
+_MIXED = re.compile(r"(?:(?P<whole>\d+)(?:\s+|\s*-\s*))?(?P<num>\d+)/(?P<den>\d+)")
 _PARTS = re.compile(rf"(?P<a>{_NUM})(?:\s*(?:to|or|-|–)\s*(?P<b>{_NUM}))?\s*(?P<unit>\w+)", re.IGNORECASE)
 
 
@@ -22,12 +28,11 @@ class Duration:
 
 def _number(s: str) -> float:
     s = s.strip()
-    if "/" in s:
-        whole, _, frac = s.rpartition(" ")
-        num, den = frac.split("/")
-        return (int(whole) if whole else 0) + int(num) / int(den)
+    if m := _MIXED.fullmatch(s):
+        return int(m["whole"] or 0) + int(m["num"]) / int(m["den"])
     if s[-1] in _FRACTIONS:
-        return (int(s[:-1]) if s[:-1] else 0) + _FRACTIONS[s[-1]]
+        whole = s[:-1].strip()
+        return (int(whole) if whole else 0) + _FRACTIONS[s[-1]]
     return float(s)
 
 
@@ -45,8 +50,9 @@ def find_durations(text: str) -> list[Duration]:
     """Timer-worthy durations in `text`, sorted by start and non-overlapping.
 
     Each span covers the number(s) and unit only; ranges use the shorter end.
-    A compound ("1 hour 30 minutes") needs a strictly smaller second unit on
-    the same line; anything else is emitted as separate durations.
+    A compound ("1 hour 30 minutes", "1 hour and 30 minutes", "1 hr, 30 min")
+    needs a strictly smaller second unit on the same line; anything else is
+    emitted as separate durations.
     """
     out = []
     pos = 0
