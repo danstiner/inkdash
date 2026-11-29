@@ -103,7 +103,7 @@ While the data has `cooking` (Cook on the Actions card opens the picker), the da
 - **Picker:** "What's cooking?" and × placed as the recipe's title and ×. Section labels 56 below the frame's top; rows serif Medium 18 on a 25.2 line, pitch 31.2, elided.
   - Column 1: PLANNED TODAY (left out when nothing is planned), then RECENT (left out when empty) 12 below the planned rows' pitch; as many rows as fit.
   - Column 2: BROWSE, the categories with their recipe counts (sans 16 grey, right-aligned). A tap shows that category's recipes A–Z in its place, paged like the card (the pager at the frame's bottom right), with "‹ <Category>" in the label's place (44 tall) to go back. Local; it starts over when the view changes. With only one list (no categories: "All recipes"), BROWSE shows its recipes straight away, paged the same, with no "‹".
-  - A tap on a recipe title turns it grey (pending) and sends `cooking.open`; the card replaces the picker when the add-on pushes it. A failure or 15 s of silence un-greys it with "Recipe failed". One at a time.
+  - A tap on a recipe title turns it grey (pending) and sends `cooking.open`; the card replaces the picker when the add-on pushes it. A failure or 35 s of silence (the add-on allows cooking actions 30 s) un-greys it with "Recipe failed". One at a time.
 - **Failure rows** while cooking: "Recipe failed", "Cross-off failed", "List failed", "Timer failed", "Close failed" (each fits the Home card's row).
 
 ## Behaviour notes

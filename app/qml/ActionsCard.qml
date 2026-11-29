@@ -12,7 +12,7 @@ Item {
 
     property var actions: null         // DataSource-like: live, send(map), actionResult(id, ok, error)
     property int confirmTimeoutMs: 15000
-    property int cookTimeoutMs: 15000
+    property int cookTimeoutMs: 35000   // the add-on allows cooking actions 30 s
     signal failed(string text)
 
     width: Theme.cardWidth

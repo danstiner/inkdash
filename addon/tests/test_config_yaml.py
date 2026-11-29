@@ -10,7 +10,7 @@ CONFIG = yaml.safe_load((Path(__file__).parent.parent / "config.yaml").read_text
 
 def test_config_yaml_metadata():
     assert CONFIG["name"] == "inkdash"
-    assert CONFIG["version"] == "0.1.0"
+    assert CONFIG["version"] == "0.2.0"
     assert CONFIG["slug"] == "inkdash"
     assert CONFIG["arch"] == ["aarch64", "amd64"]
     assert CONFIG["init"] is False

@@ -516,6 +516,27 @@ async def test_cooking_picker_survives_a_failing_plan(ha, tmp_path, caplog):
     assert any("meal plan" in rec.getMessage() and rec.levelno == logging.WARNING for rec in caplog.records)
 
 
+class SlowMealie(StubMealie):
+    async def recipes(self):
+        await asyncio.sleep(0.2)            # a Mealie waking up from idle
+        return await super().recipes()
+
+
+async def test_cooking_actions_get_the_longer_timeout(ha, tmp_path):
+    bridge = CookingBridge(tmp_path, mealie=SlowMealie())
+    actions = Actions(OPTS, ha.client, bridge, FakeClose(), timeout=0.05, cooking_timeout=2)
+    r = await actions.handle({"action": "cooking.picker", "id": 3})
+    assert r == {"type": "result", "id": 3, "ok": True}
+    assert bridge.cooking.view == "picker"
+
+
+async def test_cooking_actions_still_time_out(ha, tmp_path):
+    bridge = CookingBridge(tmp_path, mealie=SlowMealie())
+    actions = Actions(OPTS, ha.client, bridge, FakeClose(), timeout=2, cooking_timeout=0.05)
+    r = await actions.handle({"action": "cooking.picker", "id": 3})
+    assert r == {"type": "result", "id": 3, "ok": False, "error": "timed out"}
+
+
 async def test_cooking_picker_fails_when_the_recipes_do(ha, tmp_path):
     class NoRecipes(StubMealie):
         async def recipes(self):

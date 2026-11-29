@@ -14,7 +14,7 @@ Item {
     id: pick
     required property var cooking          // {view: "picker", planned: [{id, name, meal}], recent: [{id, name}], categories: [{name, recipes}]}
     property var actions: null
-    property int openTimeoutMs: 15000
+    property int openTimeoutMs: 35000   // the add-on allows cooking actions 30 s
     signal failed(string text)
     signal closeRequested()
 

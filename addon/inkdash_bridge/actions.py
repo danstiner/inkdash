@@ -52,12 +52,15 @@ def _is_index(v) -> bool:
 
 class Actions:
     def __init__(self, opts: Options, ha: HAClient, bridge: Bridge, todoist: Todoist | None,
-                 *, timeout: float = 10) -> None:
+                 *, timeout: float = 10, cooking_timeout: float = 30) -> None:
         self._opts = opts
         self._ha = ha
         self._bridge = bridge
         self._todoist = todoist
         self._timeout = timeout
+        # Cooking goes tablet -> add-on -> Home Assistant -> Mealie, and a Mealie that
+        # has sat idle can take several seconds to answer its first call.
+        self._cooking_timeout = cooking_timeout
         self._refreshes: set[asyncio.Task] = set()
 
     async def handle(self, msg: dict) -> dict:
@@ -65,7 +68,8 @@ class Actions:
         subject = msg.get("entity") if isinstance(msg.get("entity"), str) else msg.get("task")
         error: str | None = None
         try:
-            async with asyncio.timeout(self._timeout):
+            cooking = isinstance(action, str) and action.startswith("cooking.")
+            async with asyncio.timeout(self._cooking_timeout if cooking else self._timeout):
                 await self._run(action, msg)
         except _Refused as e:
             error = str(e)
