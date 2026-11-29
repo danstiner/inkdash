@@ -10,7 +10,7 @@ Usage:
         await ha.drop()
 
 Attributes tests may read or set: states, calls, responses, errors,
-subscribe_count, pings, config, notifications_supported, notifications.
+subscribe_count, pings, config, notifications_supported, notifications, config_entries.
 """
 
 import time
@@ -49,6 +49,7 @@ class FakeHA:
         self.silent_timer_subscribes = 0  # ignore the next N timer_list/item/subscribes
         self.entity_registry: list[dict[str, Any]] = []  # config/entity_registry/list
         self.device_registry: list[dict[str, Any]] = []  # config/device_registry/list
+        self.config_entries: list[dict[str, Any]] = []  # config_entries/get (filtered by domain)
         self.registries_supported = True  # False: answer the registry lists with unknown_command
         self.url = ""
         self._sockets: list[web.WebSocketResponse] = []
@@ -271,6 +272,9 @@ class FakeHA:
             await ok(self.config)
         elif kind == "get_states":
             await ok(self._get_states())
+        elif kind == "config_entries/get":
+            domain = msg.get("domain")
+            await ok([e for e in self.config_entries if domain is None or e.get("domain") == domain])
         elif kind == "config/entity_registry/list" and self.registries_supported:
             await ok(self.entity_registry)
         elif kind == "config/device_registry/list" and self.registries_supported:

@@ -592,3 +592,17 @@ async def test_timer_changes_after_a_reconnect_reach_the_right_list(ha):
         await ha.timer_change(KITCHEN, "created", timer("b"))
         await _changes_until(h, lambda: set(h.client.timer_lists[KITCHEN]) == {"a", "b"})
         assert set(h.client.timer_lists[other]) == {"x", "y", "z"}
+
+
+async def test_config_entries(ha):
+    ha.config_entries = [
+        {"entry_id": "e1", "domain": "mealie", "state": "loaded"},
+        {"entry_id": "e2", "domain": "mealie", "state": "setup_error"},
+    ]
+    async with Harness(ha, []) as h:
+        assert await h.client.config_entries("mealie") == ha.config_entries
+
+
+async def test_config_entries_default_empty(ha):
+    async with Harness(ha, []) as h:
+        assert await h.client.config_entries("mealie") == []

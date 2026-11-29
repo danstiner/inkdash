@@ -399,6 +399,9 @@ class HAClient:
     async def get_states(self) -> list[dict]:
         return await self._command({"type": "get_states"}, 30)
 
+    async def config_entries(self, domain: str) -> list[dict]:
+        return await self._command({"type": "config_entries/get", "domain": domain}, 30) or []
+
     async def device_registry(self) -> tuple[dict[str, str], dict[str, str]]:
         """(each entity's device name, each entity's platform), from one read of the registries.
 
