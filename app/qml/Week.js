@@ -56,8 +56,9 @@ function hourRange(days) {
 // One day's timed events in lanes, by start: [{event, lane, lanes}]. Only
 // events whose times really overlap share the width (back to back is no
 // overlap); `lanes` is the count across that group of overlapping events. At
-// most 3: a group needing more keeps lanes 0-1 and puts the rest into one
-// {more: N, events, lane: 2} entry, whose `event` is a "+N" spanning them.
+// most 3: an event needing a 4th lane is hidden, with any lane-2 event it
+// overlaps; each run of overlapping hidden events becomes one
+// {more: N, events, lane: 2} entry, whose `event` is a "+N" spanning that run.
 // With `top` (the grid's first minute) and `lineMins` (one text line in
 // minutes): a part continued from the day before that ends above the grid
 // shows one line tall at its top, so it is packed as if it ran that line.
@@ -77,17 +78,27 @@ function lanes(events, top, lineMins) {
             it.lane = lane;
         }
         const n = Math.min(MAX_LANES, ends.length);
-        const hidden = ends.length > MAX_LANES ? group.filter(it => it.lane >= MAX_LANES - 1) : [];
+        const last = MAX_LANES - 1;
+        const beyond = group.filter(it => it.lane > last);
+        const hidden = group.filter(it => it.lane > last
+            || it.lane === last && beyond.some(b => b.start < it.end && it.start < b.end));
         for (const it of group)
             if (hidden.indexOf(it) < 0) out.push({ event: it.event, lane: it.lane, lanes: n });
-        if (hidden.length) {
-            const first = hidden.reduce((a, b) => b.start < a.start ? b : a);
-            const last = hidden.reduce((a, b) => b.end > a.end ? b : a);
-            const more = { title: "+" + hidden.length, start: hhmm(first.start), end: hhmm(last.end) };
+        let run = [], runEnd = -1;
+        function pushRun() {
+            const first = run.reduce((a, b) => b.start < a.start ? b : a);
+            const latest = run.reduce((a, b) => b.end > a.end ? b : a);
+            const more = { title: "+" + run.length, start: hhmm(first.start), end: hhmm(latest.end) };
             if (first.event.from) more.from = first.event.from;
-            if (last.event.until) more.until = last.event.until;
-            out.push({ event: more, more: hidden.length, events: hidden.map(it => it.event), lane: MAX_LANES - 1, lanes: n });
+            if (latest.event.until) more.until = latest.event.until;
+            out.push({ event: more, more: run.length, events: run.map(it => it.event), lane: last, lanes: n });
         }
+        for (const it of hidden) {                     // in start order, as the group is
+            if (run.length && it.start >= runEnd) { pushRun(); run = []; }
+            run.push(it);
+            runEnd = Math.max(runEnd, it.end);
+        }
+        if (run.length) pushRun();
         group = [];
     }
     for (const it of items) {

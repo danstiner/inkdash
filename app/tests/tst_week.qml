@@ -136,6 +136,14 @@ Item {
                                      ev("11:00", "12:00"), ev("11:00", "12:00")]);
             compare(five.length, 3);
             compare(five[2].more, 3);
+            // One long event links unrelated overlaps into one group: only the
+            // 9 am overlap overflows; 3 pm still fits lane 2 and the "+N" spans 9-10 only.
+            const chain = Week.lanes([ev("09:00", "17:00", "Work"), ev("09:00", "10:00", "A"), ev("09:00", "10:00", "B"),
+                                      ev("09:00", "10:00", "C"), ev("15:00", "16:00", "D"), ev("15:00", "16:00", "E")]);
+            compare(chain.map(x => [x.event.title, x.lane, x.lanes]),
+                    [["Work", 0, 3], ["A", 1, 3], ["D", 1, 3], ["E", 2, 3], ["+2", 2, 3]]);
+            compare([chain[4].event.start, chain[4].event.end], ["09:00", "10:00"]);
+            compare(chain[4].events.map(e => e.title), ["B", "C"]);
             // Exactly three: no "+N".
             compare(Week.lanes([ev("11:00", "12:00"), ev("11:00", "12:00"), ev("11:00", "12:00")]).map(x => x.lane), [0, 1, 2]);
         }

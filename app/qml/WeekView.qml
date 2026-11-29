@@ -210,13 +210,13 @@ Rectangle {
 
             readonly property real clearBelow: openBottom ? 0 : Theme.px(2)
             readonly property int lines: 1 + Math.max(0, Math.floor((height - view.capPad - view.lineInk - Theme.px(3)) / Theme.label[1]))
-            readonly property real textW: width - view.textInset
+            readonly property real textRoom: width - view.textInset
             readonly property string time: entry.more ? "" : view.shownTime(event, modelData.date)
             readonly property string at: entry.more ? "" : Week.startText(event)
-            readonly property bool wordsFit: String(event.title).split(" ").every(w => view.textW(w) <= textW)
+            readonly property bool wordsFit: String(event.title).split(" ").every(w => view.textW(w) <= textRoom)
             readonly property string after: !time ? ""
-                : view.textW(event.title + "  " + time) <= textW ? time
-                : lines < 2 && at && view.textW(event.title + "  " + at) <= textW ? at : ""
+                : view.textW(event.title + "  " + time) <= textRoom ? time
+                : lines < 2 && at && view.textW(event.title + "  " + at) <= textRoom ? at : ""
             readonly property bool timeLine: !after && lines >= 2 && !!time
             readonly property real firstCapTop: Math.min(view.capPad, (height - clearBelow - Theme.sansCap * Theme.label[0]) / 2)
 
@@ -245,7 +245,7 @@ Rectangle {
                 id: title
                 objectName: "title"
                 x: view.textInset
-                width: box.textW
+                width: box.textRoom
                 boxTop: box.firstCapTop - Theme.capTop(Theme.label[0], Theme.label[1], Theme.sansCap)
                 lineBox: Theme.label[1]
                 font.pixelSize: Theme.label[0]
