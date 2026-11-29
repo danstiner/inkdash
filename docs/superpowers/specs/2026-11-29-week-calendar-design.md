@@ -55,12 +55,15 @@ render: `assets/2026-11-29-week-busy.png`.
 ### Opening and closing
 
 - Tap the TODAY list (its label or anywhere in it) on the dashboard to open the
-  view. The open/closed state is the tablet's own (not sent to the add-on).
+  view. EventList has no taps of its own today, so one tap area over the whole
+  list takes it *(checked in review)*. The open/closed state is the tablet's own
+  (not sent to the add-on).
 - × at the top right closes it. Opening and closing do a full refresh, as the
   cooking view does.
 - The view replaces the whole dashboard (no side column): full width, 16 px
   page padding. It closes by itself after 15 minutes with no tap *(builder's
-  call; a forgotten view shouldn't hide the dashboard)*.
+  call; a forgotten view shouldn't hide the dashboard)*, with the same full
+  refresh as ×.
 - While the cooking view is open the TODAY list isn't shown, so the two views
   never meet.
 
@@ -75,14 +78,18 @@ render: `assets/2026-11-29-week-busy.png`.
 - **All-day band** under the headers: one-line boxes filled `Theme.ground`, sans
   14, elided. A multi-day all-day event is one continuous bar across its days.
   At most 2 rows; a day with more shows "+N more" (sans 14 grey) in its column
-  on the last row.
+  on the last row. The app joins the same all-day title on consecutive days into
+  one bar (no span field needed); all-day events stay deduplicated by title per
+  day, as today.
 - **Timed grid** below the band, to the bottom padding:
   - Hour labels sans 14 grey ("7 am", "noon", "1 pm"); faint hour rules
     (`Theme.track`) across the columns.
-  - **Hour range:** start = earliest start among the three days' timed events,
-    rounded down to the hour, no later than 8 am; end = the later of the
-    latest end among events that end on the day they start and the latest start
-    of any event + 1 h, rounded up, no earlier than 8 pm. In a normal week this
+  - **Hour range** (one range shared by all three columns): start = earliest
+    start among the three days' timed events, rounded down to the hour, no
+    later than 8 am; end = the later of the latest end among events that end on
+    the day they start and the latest real start of any event within the three
+    days + 1 h (a continuation from the day before doesn't count as a start),
+    rounded up, no earlier than 8 pm. In a normal week this
     gives ≈ 40 px an hour (8 am–8 pm); a 7 am–11 pm week ≈ 30.
   - **Events** are left bars: a 3 px ink bar the event's true length (at least
     one text line for events under 25 minutes), title sans 14 to its right on a
@@ -93,15 +100,19 @@ render: `assets/2026-11-29-week-busy.png`.
   - **Overlaps:** events whose real times overlap sit side by side in equal
     lanes; back-to-back events stack (2 px apart). At most 3 lanes; a 4th or
     later overlapping event shows as "+N" in the last lane.
-  - **Past events** (ended before now): grey bar and grey text.
+  - **Past events** (ended before the now line's time): grey bar and grey text.
+  - **An empty day** is just its header (and any all-day events) over the empty
+    grid; blank is accurate, so no "nothing scheduled" text *(builder's call)*.
   - **Events past the grid's end** (late or overnight): the bar runs open to the
     grid's bottom edge, time text "10 pm ↓ until 1 am"; the next day's part
     starts open at the grid top with "from 10 pm". (Draw the arrow from a glyph
     the app's fonts have, or as a small icon; the spike's CJK-width arrow
     spaced oddly.)
 - **Now line:** in today's column only, a 2 px ink line with a dot at its left
-  at the current time, moved on the quarter hour (not every minute). The rest
-  of the view changes only when the data does.
+  at the current time, moved on the wall-clock quarter hour (:00, :15, :30,
+  :45), not every minute: the view derives a quarter-hour time from the
+  dashboard's per-minute clock and binds only to that. The rest of the view
+  changes only when the data does.
 
 ### Data (add-on)
 
@@ -114,7 +125,13 @@ render: `assets/2026-11-29-week-busy.png`.
   `{"date": "2026-11-29", "events": [...]}`, each event as in `today`
   (`title`, `allDay` or `start`/`end` "HH:MM") plus, for an event clipped at a
   day boundary, `"from"`/`"until"` with the real start/end as "HH:MM" (and its
-  date when not that day). Exact field names are the builder's.
+  date when not that day). An event ending exactly at midnight is not clipped.
+  Exact field names are the builder's.
+- `calendar.days[0]` must describe today exactly as `calendar.today` does today
+  (same events, same "00:00"/"23:59" clamps); the new fields are additions, so
+  the dashboard and the summary are unaffected *(settled in review)*.
+- Add-on and app ship together; if `calendar.days` is missing anyway, the view
+  shows today alone from `calendar.today` *(builder's call)*.
 - Deduplication and ordering as `merge_events` does today, per day.
 - At midnight the window moves with the existing midnight refetch.
 
