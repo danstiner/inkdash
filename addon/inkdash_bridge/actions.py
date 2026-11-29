@@ -1,19 +1,22 @@
-"""Carry out the screen's actions in Home Assistant and Todoist, allowlisted."""
+"""Carry out the screen's actions in Home Assistant, Todoist and the add-on's cooking view, allowlisted."""
 
 import asyncio
 import logging
 
 from .bridge import Bridge
 from .ha import HAClient, HAError
+from .kitchen_timers import KITCHEN
 from .options import Options
 from .sources.climate import set_temperature_data
 from .todoist import Todoist, TodoistError
 
 log = logging.getLogger(__name__)
 
+_COOKING_ACTIONS = ("cooking.picker", "cooking.open", "cooking.close", "cooking.cross", "cooking.shop",
+                    "cooking.timer")
 ACTIONS = ("climate.set", "light.set", "todo.complete", "timer.dismiss", "timer.cancel",
            "timer.pause", "timer.resume", "media.play_pause", "media.next", "media.previous",
-           "media.volume_down", "media.volume_up")
+           "media.volume_down", "media.volume_up", *_COOKING_ACTIONS)
 
 # action -> (service, extra service data)
 _TIMER_SERVICES = {
@@ -37,6 +40,10 @@ class _Refused(Exception):
 
 def _is_number(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _is_index(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
 
 
 class Actions:
@@ -85,6 +92,8 @@ class Actions:
             await self._timer(action, msg)
         elif action in _MEDIA_SERVICES:
             await self._media(action, msg)
+        elif action in _COOKING_ACTIONS:
+            await self._cooking(action, msg)
         else:
             raise _Refused("unknown action")
 
@@ -119,6 +128,14 @@ class Actions:
         entity, timer = msg.get("entity"), msg.get("timer")
         if not isinstance(entity, str) or not isinstance(timer, str) or not timer:
             raise _Refused("bad request")
+        kitchen = self._bridge.kitchen
+        if entity == KITCHEN and kitchen is not None:
+            # The add-on's own step timers.
+            run = {"timer.dismiss": kitchen.dismiss, "timer.cancel": kitchen.cancel,
+                   "timer.pause": kitchen.pause, "timer.resume": kitchen.resume}[action]
+            if not run(timer):
+                raise _Refused("not allowed")
+            return
         if entity not in self._bridge.timer_list_ids:
             raise _Refused("not allowed")
         service, extra = _TIMER_SERVICES[action]
@@ -133,6 +150,78 @@ class Actions:
             raise _Refused("not allowed")
         await self._ha.call_service("media_player", _MEDIA_SERVICES[action],
                                     target={"entity_id": entity})
+
+    # --- cooking
+
+    async def _cooking(self, action: str, msg: dict) -> None:
+        cooking = self._bridge.cooking
+        if cooking is None:
+            raise _Refused("cooking not set up")
+        cooking.touch()             # any tap keeps the view from closing as idle
+        run = {"cooking.picker": self._cooking_picker, "cooking.open": self._cooking_open,
+               "cooking.close": self._cooking_close, "cooking.cross": self._cooking_cross,
+               "cooking.shop": self._cooking_shop, "cooking.timer": self._cooking_timer}[action]
+        await run(cooking, msg)
+        self._bridge.rebuild()
+
+    def _mealie(self):
+        if self._bridge.mealie is None:
+            raise _Refused("Mealie not set up")
+        return self._bridge.mealie
+
+    async def _cooking_picker(self, cooking, msg: dict) -> None:
+        mealie = self._mealie()
+        summaries, planned = await asyncio.gather(mealie.recipes(), mealie.planned(self._bridge.today()))
+        cooking.show_picker(planned, summaries)
+
+    async def _cooking_open(self, cooking, msg: dict) -> None:
+        recipe_id = msg.get("recipe")
+        if not isinstance(recipe_id, str):
+            raise _Refused("bad request")
+        allowed = {s.id for s in cooking.summaries} | {p.id for p in cooking.planned} \
+            | {rid for rid, _ in cooking.recent}
+        if recipe_id not in allowed:
+            raise _Refused("not allowed")
+        # The card appears only once the recipe is here: a failed fetch leaves the picker up.
+        cooking.open(await self._mealie().recipe(recipe_id))
+
+    async def _cooking_close(self, cooking, msg: dict) -> None:
+        cooking.close()
+
+    async def _cooking_cross(self, cooking, msg: dict) -> None:
+        ingredient, crossed = msg.get("ingredient"), msg.get("crossed")
+        if not isinstance(ingredient, str) or not isinstance(crossed, bool):
+            raise _Refused("bad request")
+        if not cooking.cross(ingredient, crossed):
+            raise _Refused("not allowed")
+
+    async def _cooking_shop(self, cooking, msg: dict) -> None:
+        ingredient = msg.get("ingredient")
+        if not isinstance(ingredient, str):
+            raise _Refused("bad request")
+        if not self._opts.shopping_list:
+            raise _Refused("No shopping list")
+        recipe = cooking.recipe if cooking.view == "recipe" else None
+        found = next((i for i in (recipe.ingredients if recipe else ()) if i.id == ingredient), None)
+        if found is None:
+            raise _Refused("not allowed")
+        item = f"{found.quantity} {found.text}" if found.quantity else found.text
+        await self._ha.call_service("todo", "add_item", {"item": item},
+                                    target={"entity_id": self._opts.shopping_list})
+
+    async def _cooking_timer(self, cooking, msg: dict) -> None:
+        step, duration = msg.get("step"), msg.get("duration")
+        if not _is_index(step) or not _is_index(duration):
+            raise _Refused("bad request")
+        recipe = cooking.recipe if cooking.view == "recipe" else None
+        kitchen = self._bridge.kitchen
+        if recipe is None or kitchen is None or not 0 <= step < len(recipe.steps) \
+                or not 0 <= duration < len(recipe.steps[step].durations):
+            raise _Refused("not allowed")
+        # The seconds come from the recipe, never from the app. A timer for this step already
+        # running or paused makes this a no-op.
+        seconds = recipe.steps[step].durations[duration].seconds
+        kitchen.start(f"Step {step + 1}", seconds, f"{recipe.id}:{step}")
 
     async def _todo(self, msg: dict) -> None:
         task = msg.get("task")

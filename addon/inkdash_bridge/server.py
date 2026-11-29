@@ -1,5 +1,5 @@
-"""Serves the contract as /dashboard.json (and /live), and the artwork under /art/,
-all behind a bearer token."""
+"""Serves the contract as /dashboard.json (and /live), the artwork under /art/, player covers
+under /media/ and the open recipe's photo under /recipe/, all behind a bearer token."""
 
 import asyncio
 import contextlib
@@ -15,6 +15,7 @@ from aiohttp import web
 from .art import ArtStore, FetchError, public_catalog
 from .covers import CoverStore
 from .options import Options
+from .photos import RecipePhotos
 
 MAX_FAILURES = 5
 WINDOW_S = 60.0
@@ -51,7 +52,7 @@ class _Outbox:
 
 
 def make_app(bridge, opts: Options, *, actions=None, art: ArtStore | None = None,
-             covers: CoverStore | None = None,
+             covers: CoverStore | None = None, photos: RecipePhotos | None = None,
              heartbeat_s: float = 60, clock: Callable[[], float] = time.monotonic) -> web.Application:
     expected = opts.dashboard_token.encode()
     failures: dict[str | None, deque[float]] = {}
@@ -184,6 +185,20 @@ def make_app(bridge, opts: Options, *, actions=None, art: ArtStore | None = None
         return web.FileResponse(path, headers={"Content-Type": "image/png",
                                                "Cache-Control": "public, max-age=31536000, immutable"})
 
+    async def recipe_photo(request: web.Request) -> web.StreamResponse:
+        key = request.match_info["key"]
+        try:
+            path = await photos.get(key)
+        except FetchError as e:
+            log.warning("recipe: photo %s: %s", key, e)
+            resp = _json(503, {"error": "photo not available yet"})
+            resp.headers["Retry-After"] = "60"
+            return resp
+        if path is None:
+            return _json(404, {"error": "no such photo"})
+        return web.FileResponse(path, headers={"Content-Type": "image/png",
+                                               "Cache-Control": "public, max-age=31536000, immutable"})
+
     async def close_sockets(_app: web.Application) -> None:
         for ws in list(sockets):
             with contextlib.suppress(Exception):
@@ -197,5 +212,7 @@ def make_app(bridge, opts: Options, *, actions=None, art: ArtStore | None = None
         app.router.add_get(r"/art/{id:[a-z0-9-]+}-{kind:panel|full}.png", art_image)
     if covers is not None:
         app.router.add_get(r"/media/{key:[a-z0-9_]+}-{kind:row|hero}.png", media_image)
+    if photos is not None:
+        app.router.add_get(r"/recipe/{key:[a-z0-9_-]+}-side.png", recipe_photo)
     app.on_shutdown.append(close_sockets)
     return app

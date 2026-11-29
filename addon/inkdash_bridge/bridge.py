@@ -5,13 +5,17 @@ import logging
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 
 from .build import Inputs, Memo, build_contract, visible
+from .cooking import Cooking
 from .ha import HAClient
+from .kitchen_timers import KITCHEN, KitchenTimers
+from .mealie import Mealie, find_entry
 from .model import States
 from .options import Options, configured_entities
+from .photos import RecipePhotos
 from .sources.calendar import today_window
 from .summary import SummaryRunner, digest, facts, public_facts
 from .todoist import TodoTask, Todoist
@@ -47,6 +51,10 @@ class Bridge:
         intervals: Intervals = Intervals(),
         summary: SummaryRunner | None = None,
         covers=None,
+        cooking: Cooking | None = None,
+        kitchen: KitchenTimers | None = None,
+        photos: RecipePhotos | None = None,
+        tts_entity: str | None = None,
     ) -> None:
         self._opts = opts
         self._ha = ha
@@ -56,6 +64,13 @@ class Bridge:
         self._timer_lists = tuple(timer_lists)
         self._media_players = tuple(media_players)
         self._covers = covers
+        # Cooking: what the tablet shows, the step timers the add-on runs, the open recipe's
+        # photo, and Mealie once its config entry is found (None until then, or without one).
+        self.cooking = cooking
+        self.kitchen = kitchen
+        self.mealie: Mealie | None = None
+        self._photos = photos
+        self._tts_entity = tts_entity
         self._activity_task: asyncio.Task | None = None
         self._clock = clock
         self._intervals = intervals
@@ -91,6 +106,22 @@ class Bridge:
     def media_player_ids(self) -> tuple[str, ...]:
         return self._media_players
 
+    def today(self) -> date:
+        """The house's date (Home Assistant's time zone)."""
+        return self._local_date()
+
+    async def announce(self, text: str) -> None:
+        """Say `text` on the timer speaker; silent without one or without a TTS entity."""
+        speaker = self._opts.timer_speaker
+        if not speaker or not self._tts_entity:
+            log.debug("no timer speaker or TTS entity; not announcing %r", text)
+            return
+        try:
+            await self._ha.call_service("tts", "speak", {"media_player_entity_id": speaker, "message": text},
+                                        target={"entity_id": self._tts_entity})
+        except Exception as e:
+            log.warning("announcing %r on %s failed: %s", text, speaker, e)
+
     def summary_facts(self) -> dict:
         """What the summary model would be given now, from the last contract."""
         return public_facts(facts(self.contract, self._inputs, self._opts, self._clock()))
@@ -119,17 +150,19 @@ class Bridge:
         # sun.sun: sunrise and sunset for the summary's facts
         entities = sorted({*configured_entities(self._opts), self._opts.weather, "sun.sun", *self._calendar_ids,
                            *self._media_players})
-        ha_task = asyncio.create_task(self._ha.run(entities, self._on_change, self._timer_lists))
-        main_task = asyncio.create_task(self._main())
+        tasks = [asyncio.create_task(self._ha.run(entities, self._on_change, self._timer_lists)),
+                 asyncio.create_task(self._main())]
+        if self.kitchen is not None:
+            tasks.append(asyncio.create_task(self.kitchen.run()))
         try:
-            done, _ = await asyncio.wait({ha_task, main_task}, return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 task.result()
         finally:
             self._schedule_activity(None)
-            for task in (ha_task, main_task):
+            for task in tasks:
                 task.cancel()
-            await asyncio.gather(ha_task, main_task, return_exceptions=True)
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _main(self) -> None:
         await self._ha.connected.wait()
@@ -143,6 +176,9 @@ class Bridge:
             self._device_names, self._platforms = await self._ha.device_registry()   # context for the summary's facts and player names
         except Exception as e:
             log.warning("Home Assistant's device names unavailable (%s); the summary goes without them, Spotify players lose their device naming, and Todoist calendars may show in TODAY as well as TODO", e)
+        if self.cooking is not None and any(a.button == "cook" for a in self._opts.actions):
+            entry = await find_entry(self._ha)          # warns once when there is none
+            self.mealie = Mealie(self._ha, entry) if entry else None
         # The initial state dump (delivered before get_config's reply) marks everything dirty;
         # the fetches below cover it.
         self._calendar_dirty.clear()
@@ -319,6 +355,21 @@ class Bridge:
                 pictures[cover["key"]] = picture
         self._covers.set_current(pictures)
 
+    def _cooking_piece(self) -> dict | None:
+        """The contract's `cooking`, after closing a view left idle (and no step timer of its running)."""
+        if self.cooking is None:
+            return None
+        recipe = self.cooking.recipe
+        running = recipe is not None and self.kitchen is not None and any(
+            k.startswith(f"{recipe.id}:") for k in self.kitchen.running_keys())
+        self.cooking.expire(running)
+        recipe = self.cooking.recipe
+        photo = None
+        if self._photos is not None:
+            self._photos.set_current(recipe)
+            photo = self._photos.photo_ref(recipe) if recipe is not None else None
+        return self.cooking.piece(photo, bool(self._opts.shopping_list))
+
     def rebuild(self) -> None:
         """Rebuild the contract and publish it if anything visible changed."""
         if not self._ready or self._tz is None or not self._ha.connected.is_set():
@@ -334,13 +385,17 @@ class Bridge:
             self._forecast_dirty.set()
         if self._day_pending:
             return
+        timer_lists = self._ha.timer_lists
+        if self.kitchen is not None:
+            timer_lists = {**timer_lists, KITCHEN: self.kitchen.view()}
         inputs = Inputs(self._ha.states, self._tz, self._twice_daily, self._hourly,
                         self._calendar, self._tasks, self._summary,
                         notifications=list(self._ha.notifications.values()),
                         device_names=self._device_names, platforms=self._platforms,
-                        timer_lists=self._ha.timer_lists, media_players=list(self._media_players))
+                        timer_lists=timer_lists, media_players=list(self._media_players))
         self._inputs = inputs
         try:
+            inputs.cooking = self._cooking_piece()
             contract = build_contract(inputs, self._opts, self._clock(), self._memo)
         except Exception:
             if not self._build_failing:

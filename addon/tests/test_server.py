@@ -111,3 +111,55 @@ async def test_token_not_logged(caplog):
         await client.close()
     assert TOKEN not in caplog.text
     assert "secret-wrong" not in caplog.text
+
+
+async def test_recipe_photo_route_404_and_auth(tmp_path):
+    import io
+
+    from PIL import Image
+    from test_cooking import recipe
+    from test_photos import MEALIE, Fetcher
+
+    from inkdash_bridge.photos import RecipePhotos
+
+    photos = RecipePhotos(tmp_path, MEALIE, Fetcher())
+    photos.set_current(recipe("6f1c-9a"))
+    client = TestClient(TestServer(make_app(StubBridge({}), OPTS, photos=photos)))
+    await client.start_server()
+    try:
+        assert (await client.get("/recipe/6f1c-9a-side.png")).status == 401
+        r = await client.get("/recipe/6f1c-9a-side.png?v=v1", headers=GOOD)
+        assert r.status == 200 and r.headers["Content-Type"] == "image/png"
+        assert "immutable" in r.headers["Cache-Control"]
+        with Image.open(io.BytesIO(await r.read())) as img:
+            assert img.width == 549
+        assert (await client.get("/recipe/other-side.png", headers=GOOD)).status == 404
+        assert (await client.get("/recipe/6f1c-9a-full.png", headers=GOOD)).status == 404
+    finally:
+        await client.close()
+
+
+async def test_recipe_photo_fetch_failure_is_503(tmp_path):
+    from test_cooking import recipe
+    from test_photos import MEALIE, Fetcher
+
+    from inkdash_bridge.art import FetchError
+    from inkdash_bridge.photos import RecipePhotos
+
+    photos = RecipePhotos(tmp_path, MEALIE, Fetcher(error=FetchError(None, "ClientError")))
+    photos.set_current(recipe())
+    client = TestClient(TestServer(make_app(StubBridge({}), OPTS, photos=photos)))
+    await client.start_server()
+    try:
+        r = await client.get("/recipe/r1-side.png", headers=GOOD)
+        assert r.status == 503 and r.headers["Retry-After"] == "60"
+    finally:
+        await client.close()
+
+
+async def test_no_recipe_route_without_a_photo_store():
+    client = await _client({})
+    try:
+        assert (await client.get("/recipe/r1-side.png", headers=GOOD)).status == 404
+    finally:
+        await client.close()

@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import aiohttp
@@ -11,9 +11,14 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from fakeha import FakeHA
 from faketodoist import FakeTodoist
+from test_cooking import recipe
 
 from inkdash_bridge.actions import Actions
-from inkdash_bridge.ha import HAClient
+from inkdash_bridge.cooking import Cooking
+from inkdash_bridge.durations import Duration
+from inkdash_bridge.ha import HAClient, HAError
+from inkdash_bridge.kitchen_timers import KITCHEN, KitchenTimers
+from inkdash_bridge.mealie import PlanEntry, RecipeSummary, Step
 from inkdash_bridge.model import EntityState
 from inkdash_bridge.options import ActionOpt, load_options
 from inkdash_bridge.server import make_app
@@ -30,6 +35,7 @@ class StubBridge:
         self.refreshes = 0
         self.timer_list_ids = ("timer_list.kitchen",)
         self.media_player_ids = ("media_player.den",)
+        self.cooking = self.kitchen = self.mealie = None
 
     async def refresh_todoist(self):
         self.refreshes += 1
@@ -373,3 +379,247 @@ async def test_timer_action_without_an_id_is_a_bad_request(ha, timer):
         msg["timer"] = timer
     r = await actions.handle(msg)
     assert r["error"] == "bad request" and ha.calls == []
+
+
+# --- cooking -----------------------------------------------------------------
+
+TODAY = date(2026, 11, 26)
+
+
+class StubMealie:
+    def __init__(self, recipes=None, error=None):
+        self.recipes_by_id = recipes or {
+            "a": recipe("a", "Apple pie"),
+            "b": recipe("b", "Bread", steps=(Step("Bake 30 min, rest 1 hour.",
+                                                 (Duration(5, 11, 1800), Duration(18, 24, 3600))),
+                                            Step("Slice.", ()))),
+            "p": recipe("p", "Pasta"),
+        }
+        self.error = error
+        self.calls = []
+
+    async def recipes(self):
+        self.calls.append(("recipes",))
+        return [RecipeSummary("a", "Apple pie", ("Dessert",)), RecipeSummary("b", "Bread", ())]
+
+    async def planned(self, day):
+        self.calls.append(("planned", day))
+        return [PlanEntry("p", "Pasta", "dinner")]
+
+    async def recipe(self, rid):
+        self.calls.append(("recipe", rid))
+        if self.error:
+            raise self.error
+        return self.recipes_by_id[rid]
+
+
+class CookingBridge(StubBridge):
+    def __init__(self, tmp_path, mealie="stub"):
+        super().__init__()
+        self.now = T
+        clock = lambda: self.now  # noqa: E731
+        self.cooking = Cooking(tmp_path / "cooking.json", clock)
+        self.announced = []
+        self.kitchen = KitchenTimers(tmp_path / "kitchen-timers.json", clock,
+                                     self._announce, lambda: None)
+        self.mealie = StubMealie() if mealie == "stub" else mealie
+        self.rebuilds = 0
+
+    async def _announce(self, text):
+        self.announced.append(text)
+
+    def today(self):
+        return TODAY
+
+    def rebuild(self):
+        self.rebuilds += 1
+
+
+def cook(ha, tmp_path, opts=OPTS, **kw):
+    bridge = CookingBridge(tmp_path, **kw)
+    return Actions(opts, ha.client, bridge, FakeClose()), bridge
+
+
+async def _open(actions, rid="b"):
+    assert (await actions.handle({"action": "cooking.picker", "id": 1}))["ok"]
+    assert (await actions.handle({"action": "cooking.open", "id": 2, "recipe": rid}))["ok"]
+
+
+async def test_cooking_picker_fetches_today_and_shows(ha, tmp_path):
+    actions, bridge = cook(ha, tmp_path)
+    r = await actions.handle({"action": "cooking.picker", "id": 3})
+    assert r == {"type": "result", "id": 3, "ok": True}
+    assert bridge.cooking.view == "picker"
+    assert [p.id for p in bridge.cooking.planned] == ["p"]
+    assert [s.id for s in bridge.cooking.summaries] == ["a", "b"]
+    assert ("planned", TODAY) in bridge.mealie.calls
+    assert bridge.rebuilds == 1
+
+
+async def test_cooking_picker_without_mealie_refused(ha, tmp_path):
+    actions, bridge = cook(ha, tmp_path, mealie=None)
+    r = await actions.handle({"action": "cooking.picker", "id": 3})
+    assert r == {"type": "result", "id": 3, "ok": False, "error": "Mealie not set up"}
+    assert bridge.cooking.view is None and bridge.rebuilds == 0
+
+
+async def test_cooking_open_fetches_then_opens(ha, tmp_path):
+    actions, bridge = cook(ha, tmp_path)
+    await _open(actions, "a")
+    assert bridge.mealie.calls[-1] == ("recipe", "a")
+    assert bridge.cooking.view == "recipe" and bridge.cooking.recipe.id == "a"
+    assert bridge.rebuilds == 2
+
+
+async def test_cooking_open_allows_planned_and_recent(ha, tmp_path):
+    actions, bridge = cook(ha, tmp_path)
+    await _open(actions, "p")                              # from today's plan
+    await actions.handle({"action": "cooking.close", "id": 3})
+    bridge.cooking.summaries, bridge.cooking.planned = [], []
+    r = await actions.handle({"action": "cooking.open", "id": 4, "recipe": "p"})   # from the recent list
+    assert r["ok"] and bridge.cooking.recipe.id == "p"
+
+
+@pytest.mark.parametrize("rid", ["zzz", None, 7])
+async def test_cooking_open_unknown_refused(ha, tmp_path, rid):
+    actions, bridge = cook(ha, tmp_path)
+    await actions.handle({"action": "cooking.picker", "id": 1})
+    calls = list(bridge.mealie.calls)
+    r = await actions.handle({"action": "cooking.open", "id": 2, "recipe": rid})
+    assert r["error"] == ("not allowed" if rid == "zzz" else "bad request")
+    assert bridge.mealie.calls == calls and bridge.cooking.view == "picker"
+
+
+async def test_cooking_open_failure_keeps_the_picker(ha, tmp_path):
+    actions, bridge = cook(ha, tmp_path, mealie=StubMealie(error=HAError("mealie down")))
+    await actions.handle({"action": "cooking.picker", "id": 1})
+    r = await actions.handle({"action": "cooking.open", "id": 2, "recipe": "a"})
+    assert r["error"] == "Home Assistant: mealie down"
+    assert bridge.cooking.view == "picker" and bridge.rebuilds == 1
+
+
+async def test_cooking_close(ha, tmp_path):
+    actions, bridge = cook(ha, tmp_path)
+    await _open(actions)
+    r = await actions.handle({"action": "cooking.close", "id": 5})
+    assert r["ok"] and bridge.cooking.view is None and bridge.rebuilds == 3
+
+
+async def test_cooking_cross(ha, tmp_path):
+    actions, bridge = cook(ha, tmp_path)
+    await _open(actions)
+    r = await actions.handle({"action": "cooking.cross", "id": 5, "ingredient": "i1", "crossed": True})
+    assert r["ok"] and bridge.cooking.crossed == {"i1"}
+    await actions.handle({"action": "cooking.cross", "id": 6, "ingredient": "i1", "crossed": False})
+    assert bridge.cooking.crossed == set()
+
+
+@pytest.mark.parametrize("fields,error", [
+    ({"ingredient": "nope", "crossed": True}, "not allowed"),
+    ({"ingredient": "i1", "crossed": 1}, "bad request"),
+    ({"ingredient": 3, "crossed": True}, "bad request"),
+])
+async def test_cooking_cross_refused(ha, tmp_path, fields, error):
+    actions, bridge = cook(ha, tmp_path)
+    await _open(actions)
+    r = await actions.handle({"action": "cooking.cross", "id": 5, **fields})
+    assert r["error"] == error and bridge.cooking.crossed == set()
+
+
+async def test_cooking_shop_without_list_refused(ha, tmp_path):
+    actions, _ = cook(ha, tmp_path, opts=replace(OPTS, shopping_list=None))
+    await _open(actions)
+    r = await actions.handle({"action": "cooking.shop", "id": 5, "ingredient": "i1"})
+    assert r["error"] == "No shopping list" and ha.calls == []
+
+
+@pytest.mark.parametrize("ingredient,item", [("i1", "2 onions"), ("i2", "salt")])
+async def test_cooking_shop_adds_to_the_list(ha, tmp_path, ingredient, item):
+    actions, _ = cook(ha, tmp_path, opts=replace(OPTS, shopping_list="todo.shopping"))
+    await _open(actions)
+    r = await actions.handle({"action": "cooking.shop", "id": 5, "ingredient": ingredient})
+    assert r["ok"]
+    call = ha.calls[-1]
+    assert (call["domain"], call["service"]) == ("todo", "add_item")
+    assert call["service_data"] == {"item": item}
+    assert call["target"] == {"entity_id": "todo.shopping"}
+
+
+async def test_cooking_shop_unknown_ingredient_refused(ha, tmp_path):
+    actions, _ = cook(ha, tmp_path, opts=replace(OPTS, shopping_list="todo.shopping"))
+    await _open(actions)
+    r = await actions.handle({"action": "cooking.shop", "id": 5, "ingredient": "nope"})
+    assert r["error"] == "not allowed" and ha.calls == []
+
+
+async def test_cooking_timer_starts_a_kitchen_timer_once(ha, tmp_path):
+    actions, bridge = cook(ha, tmp_path)
+    await _open(actions, "b")
+    r = await actions.handle({"action": "cooking.timer", "id": 5, "step": 0, "duration": 1,
+                              "seconds": 5})
+    assert r["ok"]
+    [timer] = bridge.kitchen.view().values()
+    assert timer["name"] == "Step 1" and timer["status"] == "active"
+    assert timer["finishes_at"] == (T + timedelta(hours=1)).isoformat()   # its seconds, not the app's
+    assert bridge.kitchen.running_keys() == {"b:0"}
+    again = await actions.handle({"action": "cooking.timer", "id": 6, "step": 0, "duration": 1})
+    assert again["ok"] and len(bridge.kitchen.view()) == 1
+
+
+@pytest.mark.parametrize("step,duration,error", [
+    (1, 0, "not allowed"),       # step 2 has no durations
+    (2, 0, "not allowed"),
+    (-1, 0, "not allowed"),
+    (0, -1, "not allowed"),
+    (0, 2, "not allowed"),
+    (True, 0, "bad request"),
+    (0, "1", "bad request"),
+])
+async def test_cooking_timer_bad_indexes_refused(ha, tmp_path, step, duration, error):
+    actions, bridge = cook(ha, tmp_path)
+    await _open(actions, "b")
+    r = await actions.handle({"action": "cooking.timer", "id": 5, "step": step, "duration": duration})
+    assert r["error"] == error and bridge.kitchen.view() == {}
+
+
+async def test_cooking_timer_without_an_open_recipe_refused(ha, tmp_path):
+    actions, bridge = cook(ha, tmp_path)
+    r = await actions.handle({"action": "cooking.timer", "id": 5, "step": 0, "duration": 0})
+    assert r["error"] == "not allowed" and bridge.kitchen.view() == {}
+
+
+async def test_kitchen_timer_actions_route_to_add_on(ha, tmp_path):
+    actions, bridge = cook(ha, tmp_path)
+    tid = bridge.kitchen.start("Step 1", 600, "b:0")
+
+    async def act(action, timer=tid):
+        return await actions.handle({"action": action, "id": 9, "entity": KITCHEN, "timer": timer})
+
+    assert (await act("timer.pause"))["ok"]
+    assert bridge.kitchen.view()[tid]["status"] == "paused"
+    assert (await act("timer.resume"))["ok"]
+    assert bridge.kitchen.view()[tid]["status"] == "active"
+    assert (await act("timer.cancel"))["ok"]
+    assert bridge.kitchen.view() == {}
+    assert (await act("timer.dismiss"))["error"] == "not allowed"      # gone
+    assert (await act("timer.pause", "k99"))["error"] == "not allowed"
+    assert ha.calls == []
+
+
+async def test_kitchen_timer_actions_refused_without_kitchen_timers(ha):
+    actions, _, _ = make(ha)
+    r = await actions.handle({"action": "timer.pause", "id": 9, "entity": KITCHEN, "timer": "k1"})
+    assert r["error"] == "not allowed" and ha.calls == []
+
+
+async def test_every_cooking_action_touches(ha, tmp_path):
+    actions, bridge = cook(ha, tmp_path, opts=replace(OPTS, shopping_list="todo.shopping"))
+    await _open(actions, "b")
+    for msg in ({"action": "cooking.cross", "ingredient": "i1", "crossed": True},
+                {"action": "cooking.shop", "ingredient": "i1"},
+                {"action": "cooking.timer", "step": 0, "duration": 0},
+                {"action": "cooking.cross", "ingredient": "nope", "crossed": True},   # refused, still a tap
+                {"action": "cooking.picker"}):
+        bridge.now += timedelta(minutes=5)
+        await actions.handle({"id": 1, **msg})
+        assert bridge.cooking.last_touch == bridge.now, msg

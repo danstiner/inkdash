@@ -5,6 +5,7 @@ import logging
 import os
 import signal
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import aiohttp
@@ -15,10 +16,13 @@ from .art import ArtStore, http_fetcher, load_catalog
 from .bridge import Bridge
 from .covers import CoverStore
 from .build import Memo, build_contract, load_fixture
+from .cooking import Cooking
 from .hints import entity_hints
 from .ha import HAClient, HAError, fetch_states, ws_url
+from .kitchen_timers import KitchenTimers
 from .model import EntityState
 from .options import OptionsError, load_options
+from .photos import RecipePhotos
 from .server import make_app
 from .summary import SummaryRunner, facts, public_facts
 from .textfit import TextFit
@@ -80,8 +84,16 @@ async def _fetch_states_retrying(ha_url: str, token: str) -> list[dict]:
         delay = min(delay * 2, STARTUP_BACKOFF[1])
 
 
+def tts_entity(states: list[dict]) -> str | None:
+    """The text-to-speech entity timers are announced with: Piper's if there is one, else the first."""
+    ids = sorted(s["entity_id"] for s in states if s["entity_id"].startswith("tts."))
+    return "tts.piper" if "tts.piper" in ids else next(iter(ids), None)
+
+
 async def _live_bridge(opts, ha_url: str, token: str, data_dir: Path | None = None,
-                       covers: CoverStore | None = None) -> tuple[Bridge, Todoist | None, HAClient]:
+                       covers: CoverStore | None = None, cooking_dir: Path | None = None,
+                       photos: RecipePhotos | None = None) -> tuple[Bridge, Todoist | None, HAClient]:
+    """With `cooking_dir`, the bridge also keeps the cooking view and the kitchen timers there."""
     states = await _fetch_states_retrying(ha_url, token)
     for line in entity_hints(opts, states):
         log.warning("%s", line)
@@ -95,8 +107,20 @@ async def _live_bridge(opts, ha_url: str, token: str, data_dir: Path | None = No
     if data_dir is not None:
         # The runner learns the time zone from the bridge once Home Assistant reports it.
         summary = SummaryRunner(ha, opts.summary, TextFit(), data_dir / "summary-log.jsonl")
-    return Bridge(opts, ha, todoist, calendar_ids=ids, timer_lists=timer_lists,
-                  media_players=players, summary=summary, covers=covers), todoist, ha
+
+    def clock() -> datetime:
+        return datetime.now(UTC)
+
+    cooking = kitchen = None
+    if cooking_dir is not None:
+        cooking = Cooking(cooking_dir / "cooking.json", clock)
+        # The timers call back into the bridge, made just below.
+        kitchen = KitchenTimers(cooking_dir / "kitchen-timers.json", clock,
+                                lambda text: bridge.announce(text), lambda: bridge.rebuild())
+    bridge = Bridge(opts, ha, todoist, calendar_ids=ids, timer_lists=timer_lists,
+                    media_players=players, summary=summary, covers=covers, clock=clock,
+                    cooking=cooking, kitchen=kitchen, photos=photos, tts_entity=tts_entity(states))
+    return bridge, todoist, ha
 
 
 async def _once_live(opts, ha_url: str, token: str, facts: bool = False) -> dict:
@@ -130,7 +154,7 @@ class _FixtureBridge:
 
 async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_bridge: bool = False,
                  actions: Actions | None = None, data_dir: Path | None = None,
-                 covers: CoverStore | None = None) -> None:
+                 covers: CoverStore | None = None, photos: RecipePhotos | None = None) -> None:
     stop = asyncio.Event()
     run = None
     stopper = asyncio.create_task(stop.wait())
@@ -144,7 +168,8 @@ async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_br
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(sig, stop.set)
-        runner = web.AppRunner(make_app(bridge, opts, actions=actions, art=art, covers=covers), access_log=None)
+        runner = web.AppRunner(make_app(bridge, opts, actions=actions, art=art, covers=covers, photos=photos),
+                               access_log=None)
         run = asyncio.create_task(bridge.run()) if run_bridge else None
         await runner.setup()
         await web.TCPSite(runner, "0.0.0.0", port).start()
@@ -156,6 +181,8 @@ async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_br
         await art.aclose()
         if covers:
             await covers.aclose()
+        if photos:
+            await photos.aclose()
         await art_session.close()
         stopper.cancel()
         if run:
@@ -169,11 +196,15 @@ async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_br
 
 async def _serve_live(opts, ha_url: str, token: str, port: int, data_dir: Path | None = None) -> None:
     # Cover pictures come over HTTP: the websocket URL's base, or the Supervisor's proxy.
-    covers = CoverStore((data_dir or DEV_DATA) / "covers",
-                        SUPERVISOR_HTTP_URL if ha_url == SUPERVISOR_URL else ha_url, token)
-    bridge, todoist, ha = await _live_bridge(opts, ha_url, token, data_dir, covers)
+    data = data_dir or DEV_DATA
+    covers = CoverStore(data / "covers", SUPERVISOR_HTTP_URL if ha_url == SUPERVISOR_URL else ha_url, token)
+    # Recipe photos come from Mealie's own web server (no photos without its address).
+    photos = RecipePhotos(data / "recipe-photos", opts.mealie_url)
+    bridge, todoist, ha = await _live_bridge(opts, ha_url, token, data_dir, covers,
+                                             cooking_dir=data, photos=photos)
     await _serve(opts, port, bridge, todoist, run_bridge=True,
-                 actions=Actions(opts, ha, bridge, todoist), data_dir=data_dir, covers=covers)
+                 actions=Actions(opts, ha, bridge, todoist), data_dir=data_dir, covers=covers,
+                 photos=photos)
 
 
 def configure_logging() -> None:

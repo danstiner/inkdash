@@ -39,6 +39,7 @@ class Inputs:
     platforms: dict[str, str] = field(default_factory=dict)      # entity id -> its integration
     timer_lists: dict[str, dict[str, dict]] = field(default_factory=dict)   # entity id -> timer id -> timer
     media_players: list[str] = field(default_factory=list)
+    cooking: dict | None = None       # the open picker or recipe, as the contract shows it
 
 
 @dataclass
@@ -89,6 +90,8 @@ def build_contract(inputs: Inputs, opts: Options, now: datetime, memo: Memo) -> 
     }
     if activity:
         contract["activity"] = activity
+    if inputs.cooking:
+        contract["cooking"] = inputs.cooking
     return contract
 
 

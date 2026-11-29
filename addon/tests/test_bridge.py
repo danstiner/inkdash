@@ -4,16 +4,21 @@ import asyncio
 import dataclasses
 import json
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from faketodoist import FakeTodoist, _task
 from fakeha import TOKEN, FakeHA
+from test_cooking import recipe
 
 from inkdash_bridge.bridge import Bridge, Intervals
+from inkdash_bridge.cooking import Cooking
 from inkdash_bridge.ha import HAClient
-from inkdash_bridge.options import load_options
+from inkdash_bridge.kitchen_timers import KITCHEN, KitchenTimers
+from inkdash_bridge.options import ActionOpt, load_options
+from inkdash_bridge.photos import RecipePhotos
 from inkdash_bridge.todoist import Todoist
 
 FIXTURE = Path(__file__).parent / "fixtures" / "thanksgiving"
@@ -38,15 +43,24 @@ class Harness:
     """A running Bridge plus an inbox of everything it published."""
 
     def __init__(self, ha, fake_todoist, intervals=FAST, clock=None, summary=None,
-                 timer_lists=(), media_players=(), media_exclude=(), covers=None):
-        self.opts = dataclasses.replace(load_options(FIXTURE / "options.json"), media_exclude=tuple(media_exclude))
+                 timer_lists=(), media_players=(), media_exclude=(), covers=None,
+                 opts=None, cooking_dir=None, photos=None, tts_entity=None):
+        self.opts = dataclasses.replace(opts or load_options(FIXTURE / "options.json"),
+                                        media_exclude=tuple(media_exclude))
         self.client = HAClient(ha.url, TOKEN, backoff=(30, 60))
         self.todoist = Todoist("tok", base=fake_todoist.base) if fake_todoist else None
+        clock = clock or (lambda: FIXTURE_NOW)
+        cooking = kitchen = None
+        if cooking_dir is not None:
+            cooking = Cooking(cooking_dir / "cooking.json", clock)
+            kitchen = KitchenTimers(cooking_dir / "kitchen-timers.json", clock,
+                                    lambda text: self.bridge.announce(text), lambda: self.bridge.rebuild())
         self.bridge = Bridge(self.opts, self.client, self.todoist,
                              calendar_ids=CAL_IDS, intervals=intervals,
                              timer_lists=timer_lists, media_players=media_players,
                              summary=summary(self.client) if summary else None,
-                             covers=covers, clock=clock or (lambda: FIXTURE_NOW))
+                             covers=covers, clock=clock, cooking=cooking, kitchen=kitchen,
+                             photos=photos, tts_entity=tts_entity)
         self.published: list[dict] = []
         self.bridge.subscribe(self.published.append)
         self.task: asyncio.Task | None = None
@@ -217,7 +231,7 @@ async def test_weather_refetch_is_throttled(ha, todo):
 
 
 async def test_refetch_at_local_midnight(ha, todo):
-    from datetime import UTC, datetime
+    from datetime import UTC, date, datetime, timedelta
     now = [datetime(2026, 11, 27, 7, 59, 50, tzinfo=UTC)]  # 23:59:50 on the 26th, Los Angeles
     async with Harness(ha, todo, Intervals(3600, 3600, 3600, 0.05), clock=lambda: now[0]) as h:
         weather = lambda: sum(1 for c in ha.calls if c["domain"] == "weather")  # noqa: E731
@@ -261,7 +275,7 @@ async def test_build_failure_keeps_last_contract(ha, todo, monkeypatch, caplog):
 
 
 async def test_summary_written_after_rebuild_then_blank_after_midnight(ha, todo, tmp_path):
-    from datetime import UTC, datetime
+    from datetime import UTC, date, datetime, timedelta
     from inkdash_bridge.options import SummaryOpt
     from inkdash_bridge.summary import SummaryRunner
     from inkdash_bridge.textfit import TextFit
@@ -284,7 +298,7 @@ async def test_summary_written_after_rebuild_then_blank_after_midnight(ha, todo,
 
 
 async def test_failed_write_keeps_summary_on_screen(ha, todo, tmp_path, monkeypatch):
-    from datetime import UTC, datetime
+    from datetime import UTC, date, datetime, timedelta
     from inkdash_bridge import summary as summary_mod
     from inkdash_bridge.options import SummaryOpt
     from inkdash_bridge.summary import SummaryRunner
@@ -406,3 +420,128 @@ async def test_all_todoist_calendars_means_no_fetch(ha, todo):
         await h.bridge.refresh_calendar()
         assert _get_events_calls(ha) == []
         assert h.bridge.contract["calendar"]["today"] == []
+
+
+# --- cooking -----------------------------------------------------------------
+
+def _speaking(opts=None, speaker="media_player.kitchen_display"):
+    return dataclasses.replace(opts or load_options(FIXTURE / "options.json"), timer_speaker=speaker)
+
+
+async def test_kitchen_timers_in_activity(ha, todo, tmp_path):
+    async with Harness(ha, todo, cooking_dir=tmp_path) as h:
+        tid = h.bridge.kitchen.start("Step 2", 600, "r1:1")
+        await h.wait(lambda: "activity" in h.bridge.contract)
+        assert h.bridge.contract["activity"]["timers"] == [{
+            "entity": KITCHEN, "id": tid, "name": "Step 2", "status": "active",
+            "finishesAt": (FIXTURE_NOW + timedelta(minutes=10)).astimezone(ZoneInfo("America/Los_Angeles")).isoformat(),
+            "remaining": None}]
+        assert h.published[-1] is h.bridge.contract          # on_change published it
+
+
+async def test_kitchen_timers_merge_with_home_assistant_timers(ha, todo, tmp_path):
+    t = _timer("t1", (FIXTURE_NOW + timedelta(minutes=5)).isoformat())
+    ha.timer_lists["timer_list.kitchen"] = [t]
+    async with Harness(ha, todo, timer_lists=["timer_list.kitchen"], cooking_dir=tmp_path) as h:
+        h.bridge.kitchen.start("Step 1", 600, "r1:0")
+        await h.wait(lambda: len((h.bridge.contract.get("activity") or {}).get("timers", [])) == 2)
+        assert [(x["entity"], x["name"]) for x in h.bridge.contract["activity"]["timers"]] == [
+            ("timer_list.kitchen", "Pasta"), (KITCHEN, "Step 1")]
+
+
+async def test_a_finished_kitchen_timer_is_announced_and_shown(ha, todo, tmp_path):
+    async with Harness(ha, todo, cooking_dir=tmp_path, opts=_speaking(), tts_entity="tts.piper") as h:
+        h.bridge.kitchen.start("Step 3", 0, "r1:2")
+        await h.wait(lambda: any(c["domain"] == "tts" for c in ha.calls))
+        await h.wait(lambda: h.bridge.contract["activity"]["timers"][0]["status"] == "finished")
+
+
+async def test_announce_calls_tts_speak(ha, todo):
+    async with Harness(ha, todo, opts=_speaking(), tts_entity="tts.piper") as h:
+        await h.bridge.announce("Step 1 timer is done")
+        call = ha.calls[-1]
+        assert (call["domain"], call["service"]) == ("tts", "speak")
+        assert call["service_data"] == {"media_player_entity_id": "media_player.kitchen_display",
+                                        "message": "Step 1 timer is done"}
+        assert call["target"] == {"entity_id": "tts.piper"}
+
+
+@pytest.mark.parametrize("speaker,tts", [(None, "tts.piper"), ("media_player.kitchen_display", None)])
+async def test_announce_without_speaker_is_silent(ha, todo, speaker, tts):
+    async with Harness(ha, todo, opts=_speaking(speaker=speaker), tts_entity=tts) as h:
+        await h.bridge.announce("Step 1 timer is done")
+        assert not any(c["domain"] == "tts" for c in ha.calls)
+
+
+async def test_announce_failure_is_logged_not_raised(ha, todo, caplog):
+    ha.errors[("tts", "speak")] = {"code": "service_not_found", "message": "no tts"}
+    async with Harness(ha, todo, opts=_speaking(), tts_entity="tts.piper") as h:
+        with caplog.at_level(logging.WARNING):
+            await h.bridge.announce("Step 1 timer is done")
+        assert "announcing" in caplog.text
+
+
+async def test_cooking_in_contract_and_expires(ha, todo, tmp_path):
+    photos = RecipePhotos(tmp_path / "photos", "http://mealie:9001")
+    async with Harness(ha, todo, cooking_dir=tmp_path, photos=photos) as h:
+        assert "cooking" not in h.bridge.contract
+        h.bridge.cooking.open(recipe("r1", image_rev="v1"))
+        h.bridge.rebuild()
+        piece = h.published[-1]["cooking"]
+        assert piece["view"] == "recipe" and piece["canShop"] is False
+        assert piece["recipe"]["photo"] == {"key": "r1", "rev": "v1"}
+        assert piece == h.bridge.cooking.piece({"key": "r1", "rev": "v1"}, False)
+
+        # A running timer from this recipe holds it open past the 12 hours...
+        tid = h.bridge.kitchen.start("Step 1", 13 * 3600, "r1:0")
+        h.bridge.cooking.last_touch = FIXTURE_NOW - timedelta(hours=12, minutes=1)
+        h.bridge.rebuild()
+        assert "cooking" in h.published[-1]
+        # ...a timer from another recipe doesn't.
+        h.bridge.kitchen.cancel(tid)
+        h.bridge.kitchen.start("Step 1", 13 * 3600, "r2:0")
+        h.bridge.rebuild()
+        assert "cooking" not in h.published[-1]
+        assert h.bridge.cooking.view is None
+
+
+async def test_can_shop_follows_the_option(ha, todo, tmp_path):
+    opts = dataclasses.replace(load_options(FIXTURE / "options.json"), shopping_list="todo.shopping")
+    async with Harness(ha, todo, cooking_dir=tmp_path, opts=opts) as h:
+        h.bridge.cooking.open(recipe(image_rev="v1"))
+        h.bridge.rebuild()
+        assert h.published[-1]["cooking"]["canShop"] is True
+        assert h.published[-1]["cooking"]["recipe"]["photo"] is None        # no photo store
+
+
+async def test_bridge_tells_the_photo_store_the_open_recipe(ha, todo, tmp_path):
+    photos = RecipePhotos(tmp_path / "photos", "http://mealie:9001")
+    async with Harness(ha, todo, cooking_dir=tmp_path, photos=photos) as h:
+        h.bridge.cooking.open(recipe("r1"))
+        h.bridge.rebuild()
+        assert photos.current == ("r1", "r1", "v1")
+        h.bridge.cooking.close()
+        h.bridge.rebuild()
+        assert photos.current is None
+
+
+async def test_mealie_entry_discovered_at_startup_with_a_cook_button(ha, todo, tmp_path):
+    ha.config_entries = [{"domain": "mealie", "entry_id": "e1", "state": "loaded"}]
+    opts = dataclasses.replace(load_options(FIXTURE / "options.json"), actions=(ActionOpt("cook"),))
+    async with Harness(ha, todo, opts=opts, cooking_dir=tmp_path) as h:
+        assert h.bridge.mealie is not None and h.bridge.mealie.entry_id == "e1"
+
+
+async def test_no_mealie_without_an_entry_or_a_cook_button(ha, todo, tmp_path):
+    opts = dataclasses.replace(load_options(FIXTURE / "options.json"), actions=(ActionOpt("cook"),))
+    async with Harness(ha, todo, opts=opts, cooking_dir=tmp_path) as h:
+        assert h.bridge.mealie is None
+    ha.config_entries = [{"domain": "mealie", "entry_id": "e1", "state": "loaded"}]
+    async with Harness(ha, todo, cooking_dir=tmp_path) as h:      # the fixture has no Cook button
+        assert h.bridge.mealie is None
+
+
+async def test_today_is_the_house_date(ha, todo):
+    # 05:00 UTC on the 27th is still the 26th in Los Angeles.
+    async with Harness(ha, todo, clock=lambda: datetime(2026, 11, 27, 5, 0, tzinfo=UTC)) as h:
+        assert h.bridge.today() == date(2026, 11, 26)

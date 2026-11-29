@@ -63,6 +63,14 @@ def test_activity_in_the_contract_only_when_active():
     assert list(contract)[-2:] == ["cards", "activity"]
 
 
+def test_cooking_in_the_contract_only_when_open():
+    inputs, opts, now = load_fixture(FIXTURE)
+    assert "cooking" not in build_contract(inputs, opts, now, Memo())
+    inputs.cooking = {"view": "picker", "planned": [], "recent": [], "categories": []}
+    contract = build_contract(inputs, opts, now, Memo())
+    assert contract["cooking"] == inputs.cooking
+
+
 def test_memo_keeps_the_next_activity_change():
     inputs, opts, now = load_fixture(FIXTURE)
     memo = Memo()

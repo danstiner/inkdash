@@ -106,3 +106,34 @@ async def test_live_bridge_retries_startup_fetch(monkeypatch, caplog):
     monkeypatch.setattr(m, "fetch_states", bad_token)
     with pytest.raises(HAError):
         await _live_bridge(parse_options(OPTIONS | {"weather": "weather.x"}), "http://h", "t")
+
+
+def test_tts_entity_prefers_piper_else_the_first():
+    def states(*ids):
+        return [{"entity_id": i} for i in ids]
+
+    assert m.tts_entity(states("tts.zed", "tts.piper", "media_player.x")) == "tts.piper"
+    assert m.tts_entity(states("tts.zed", "tts.google_en", "light.a")) == "tts.google_en"
+    assert m.tts_entity(states("light.a")) is None
+
+
+async def test_live_bridge_keeps_cooking_and_kitchen_timers_in_the_data_dir(tmp_path):
+    from inkdash_bridge.options import parse_options
+
+    async with FakeHA() as ha:
+        ha.states["tts.piper"] = {"state": "unknown", "attributes": {}, "last_changed": 1.0}
+        bridge, _, _ = await _live_bridge(parse_options(OPTIONS | {"timer_speaker": "media_player.k"}),
+                                          ha.url, TOKEN, cooking_dir=tmp_path)
+    bridge.kitchen.start("Step 1", 60, "r:0")
+    bridge.cooking.touch()
+    assert (tmp_path / "kitchen-timers.json").exists() and (tmp_path / "cooking.json").exists()
+    assert bridge._tts_entity == "tts.piper"
+    assert bridge.mealie is None                          # found once Home Assistant is connected
+
+
+async def test_live_bridge_without_a_data_dir_has_no_cooking():
+    from inkdash_bridge.options import parse_options
+
+    async with FakeHA() as ha:
+        bridge, _, _ = await _live_bridge(parse_options(OPTIONS), ha.url, TOKEN)
+    assert bridge.cooking is None and bridge.kitchen is None
