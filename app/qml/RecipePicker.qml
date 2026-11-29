@@ -18,16 +18,16 @@ import QtQuick
 // nothing to go back to.
 //
 // A tap on a title opens it (openRequested; the dashboard shows its card at
-// once). Before the add-on has sent the lists (`loading`, the stand-in
-// CookingNav shows right after Cook), the header and "Loading recipes…".
+// once). Before the add-on has sent the lists (`loading`: CookingNav's stand-in
+// right after Cook), the header and "Loading recipes…".
 Item {
     id: pick
-    required property var cooking          // {view: "picker", loading?, planned: [{id, name, meal}], recent: [{id, name}], categories: [{name, recipes}]}
+    required property var cooking          // {view: "picker", planned: [{id, name, meal}], recent: [{id, name}], categories: [{name, recipes}]}
     property int browseColumns: 2          // 2 or 3
     signal openRequested(var id, string name)
     signal closeRequested()
 
-    readonly property bool loading: !!(cooking && cooking.loading)
+    property bool loading: false           // no lists yet: the add-on hasn't answered Cook
     readonly property var planned: (cooking && cooking.planned) || []
     readonly property var recent: (cooking && cooking.recent) || []
     readonly property var categories: (cooking && cooking.categories) || []

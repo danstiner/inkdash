@@ -21,13 +21,14 @@ QtObject {
     // {kind: "picker" | "recipe" | "close", req, id?, name?}, or null
     property var pending: null
 
-    // What to show: `cooking`, or a stand-in for the view a tap asked for (`loading`).
+    // What to show: `cooking`, or a stand-in for the view a tap asked for, then `loading`.
     readonly property var shown: {
         if (!pending) return cooking;
-        if (pending.kind === "picker") return { view: "picker", loading: true };
-        if (pending.kind === "recipe") return { view: "recipe", loading: true, recipe: { id: pending.id, name: pending.name } };
+        if (pending.kind === "picker") return { view: "picker" };
+        if (pending.kind === "recipe") return { view: "recipe", recipe: { id: pending.id, name: pending.name } };
         return null;                       // closing
     }
+    readonly property bool loading: !!pending && pending.kind !== "close"
 
     function start(p, action, failure) {
         if (!(actions && actions.live)) return;
@@ -40,7 +41,9 @@ QtObject {
         timer.restart();
     }
     function cook() {
-        if (shown) return;                 // only from the dashboard (also while a close is pending)
+        // Only from the dashboard, and not while a close waits on an add-on
+        // that still shows a view: its stale pushes would answer this.
+        if (shown || (pending && cooking)) return;
         start({ kind: "picker" }, { action: "cooking.picker" }, "Cook failed");
     }
     function open(id, name) {

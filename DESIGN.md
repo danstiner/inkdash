@@ -86,7 +86,7 @@ While the data has `cooking` (Cook on the Actions card opens the picker), the da
 - **Switching at once:** a tap changes the view before the add-on answers, and the add-on's push fills it in. That push doesn't refresh again: one full refresh per view change.
   - Cook: the picker's title and ×, and "Loading recipes…" (sans 16 grey, its capitals level with the section labels') where the lists go, until the add-on pushes `cooking`.
   - A recipe title: the card with that title, room for the meta line, and "Loading…" (sans 16 grey) where the first step goes; no labels, ingredients or pager. Pushes that still show the picker are ignored until the recipe comes.
-  - ×: the dashboard. Pushes that still have `cooking` are ignored until one without it.
+  - ×: the dashboard. Pushes that still have `cooking` are ignored until one without it. Cook does nothing until then, so a stale push can't bring the old view back.
   - A failure (refused, a failed result, or 35 s of silence; the add-on allows cooking actions 30 s) goes back to what the add-on shows, with "Cook failed", "Recipe failed" or "Close failed" on the Home card. Going back is a view change too (one refresh). A close with no answer in 35 s also follows the add-on, with "Close failed" if it still shows a view. One switch at a time.
 - **Frame:** columns 1–2 (x 16 to 517.4, y 16 to 584) hold the recipe card or the picker; column 3 (x 549.3, 234.7 wide) is the side column, the same for both.
 - **Side column,** top to bottom:

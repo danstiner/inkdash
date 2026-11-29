@@ -16,11 +16,11 @@ import QtQuick
 // an ingredient adds it to the shopping list (only with `canShop`) and shows a
 // grey check beside it for shopShowMs, gone early on a failure.
 //
-// Right after a tap on a title (`loading`, CookingNav's stand-in) the card has
+// Right after a tap on a title (`loading`: CookingNav's stand-in) the card has
 // only that title, room for the meta line and "Loading…" where the method goes.
 Item {
     id: card
-    required property var cooking          // {view: "recipe", loading?, canShop, recipe: {id, name, meta, photo, ingredients, steps}}
+    required property var cooking          // {view: "recipe", canShop, recipe: {id, name, meta, photo, ingredients, steps}}
     property var actions: null             // DataSource-like: live, send(map), actionResult(id, ok, error)
     property int confirmTimeoutMs: 15000
     property int shopShowMs: 3000
@@ -40,7 +40,7 @@ Item {
 
     // ---- geometry (card coordinates)
     readonly property real titleCapTop: Theme.capTop(Theme.h3[0], Theme.h3[1], Theme.serifCap)
-    readonly property bool loading: !!(cooking && cooking.loading)
+    property bool loading: false           // only the tapped title yet: the add-on hasn't answered
     readonly property bool hasMeta: !!recipe.meta || loading       // loading: most recipes have one
     readonly property real metaTop: Theme.h3[1] + Theme.px(4)
     readonly property real bodyTop: bodyTopFor(hasMeta)
@@ -141,7 +141,7 @@ Item {
         if (!_ready || width <= 0 || height <= 0) return;
         const r = (cooking && cooking.recipe) || {};
         const ings = r.ingredients || [], sts = r.steps || [];
-        const top = ingTopFor(!!r.meta || !!(cooking && cooking.loading)), sTop = stepsTopFor(top);
+        const top = ingTopFor(!!r.meta || loading), sTop = stepsTopFor(top);
         let numW = 0;
         for (let n = 1; n <= sts.length; n++) {
             numProbe.text = String(n);
@@ -174,6 +174,7 @@ Item {
         if (stepPage >= stepPages) stepPage = stepPages - 1;
     }
     onCookingChanged: { settle(); relayout(); }
+    onLoadingChanged: relayout()
     onWidthChanged: relayout()
     onHeightChanged: relayout()
     Component.onCompleted: { _ready = true; relayout(); }

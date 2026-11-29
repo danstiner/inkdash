@@ -780,6 +780,54 @@ Item {
             verify(homeTexts(dash).indexOf("Close failed") >= 0, homeTexts(dash));
         }
 
+        function test_cook_waits_for_a_pending_close() {
+            const pol = createTemporaryObject(policyC, root);
+            const t = dashWith(ribs(), { policy: pol });
+            const dash = t.dash, fake = t.fake;
+            let soon = pol.soon;
+            tapOn(find(find(dash, "recipeCard"), "close"));
+            compare(pol.soon, ++soon);
+            verify(!find(dash, "cookingView").visible);
+            // The add-on still has the recipe: Cook does nothing, so its stale push can't bring the card back.
+            tapOn(cookButton(dash));
+            compare(fake.sent.length, 1, "no cooking.picker");
+            dash.d = withCooking(ribs());
+            verify(!find(dash, "cookingView").visible, "the old card stays away");
+            compare(pol.soon, soon);
+            // Once the add-on has closed, Cook works.
+            dash.d = base();
+            tapOn(cookButton(dash));
+            compare(lastSent(fake), { action: "cooking.picker" });
+            verify(find(find(dash, "recipePicker"), "loading").visible);
+            compare(pol.soon, ++soon);
+        }
+
+        function test_loading_comes_from_the_app_not_the_add_on() {
+            // A `loading` key from the add-on changes nothing.
+            const dash = dashWith(picker({ loading: true })).dash;
+            const p = find(dash, "recipePicker");
+            verify(!p.loading);
+            verify(!find(p, "loading").visible);
+            compare(rows(p, "plannedRow").length, 1);
+            dash.d = withCooking(ribs({ loading: true }));
+            const c = find(dash, "recipeCard");
+            verify(!c.loading);
+            verify(!find(c, "loading").visible);
+            compare(rows(c, "ing").length, 6);
+        }
+
+        function test_browse_columns_set_on_the_view() {
+            const all = Array.from({ length: 28 }, (_, i) => ({ id: "a" + i, name: "Recipe " + String(100 + i) }));
+            const dash = dashWith(picker({ categories: [{ name: "All recipes", recipes: all }] })).dash;
+            const view = find(dash, "cookingView");
+            compare(view.browseColumns, 2);
+            compare(find(dash, "recipePicker").cols, 2);
+            view.browseColumns = 3;
+            const p = find(dash, "recipePicker");
+            compare(p.cols, 3);
+            compare(find(colRows(p, "browseRow")[0], "name").font.family, Theme.sans);
+        }
+
         function test_close_from_the_loading_card() {
             const t = dashWith(picker());
             const dash = t.dash, fake = t.fake;

@@ -140,6 +140,7 @@ Item {
         height: dash.height
         visible: dash.cooking
         cooking: dash.shownCooking
+        loading: nav.loading
         now: dash.now
         actions: dash.actions
         panel: activity
