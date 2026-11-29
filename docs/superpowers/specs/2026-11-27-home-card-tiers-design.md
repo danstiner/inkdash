@@ -32,6 +32,8 @@ Notifications are cleared in Home Assistant; the dashboard only shows them.
 **Rows, in order** (the card shows three; past that the third reads "+N more",
 as today):
 
+The order below is superseded by 2026-11-28-recipe-card-design.md ("EV on the Home card"): each tier is ordered by last state change.
+
 1. The app's own rows: "Offline since …", "Couldn't reach …" (bold; unchanged).
 2. Home Assistant notifications, newest first: icon `alert`, bold. The text
    is the notification's title, or, without one, the first non-empty line of

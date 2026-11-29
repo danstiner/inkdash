@@ -218,6 +218,17 @@ def test_house_facts_by_priority():
     assert f["_house_kinds"] == ["alert", "printer"]
 
 
+def test_hidewith_rows_not_in_house_facts():
+    inputs, opts, now = load_fixture(FIXTURE)
+    contract = build_contract(inputs, opts, now, Memo())
+    status = next(c for c in contract["cards"] if c["type"] == "status")
+    status["rows"] = [{"icon": "battery", "text": "EV 72%", "strong": False, "hideWith": "car"},
+                      {"icon": "printer", "text": "Printing", "strong": False}]
+    f = facts(contract, inputs, opts, now)
+    assert f["house"] == {"warnings": [], "active": [{"status": "Printing until 3:50 pm"}]}
+    assert f["_house_kinds"] == ["printer"]
+
+
 def _house_digest(*rows):
     def put(contract):
         status = next(c for c in contract["cards"] if c["type"] == "status")

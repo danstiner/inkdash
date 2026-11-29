@@ -122,6 +122,12 @@
           "strong": false
         },
         {
+          "icon": "battery-charging",
+          "text": "EV 72% → 80%",
+          "strong": false,
+          "hideWith": "car"
+        },
+        {
           "icon": "printer",
           "text": "Printing",
           "detail": "3:50",

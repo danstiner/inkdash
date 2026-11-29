@@ -96,7 +96,8 @@ def facts(contract: dict, inputs: "Inputs", opts: "Options", now: datetime) -> d
         f["sun"] = times
     forecast = rest_of_day(inputs.hourly, tz, now)
     status = next((c for c in contract["cards"] if c["type"] == "status"), None)
-    rows = status["rows"] if status else []
+    # Rows with "hideWith" are the app's to show or hide; they are not house facts.
+    rows = [r for r in status["rows"] if not r.get("hideWith")] if status else []
     end = printer_end(inputs.states, opts.printer, now, tz) if opts.printer and printing(inputs.states, opts.printer) else None
 
     def row_text(r: dict) -> str:

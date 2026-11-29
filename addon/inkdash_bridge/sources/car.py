@@ -50,15 +50,26 @@ def _charging(states: States, opt: CarOpt) -> str | None:
     return "ac" if car_on else None
 
 
+def _limits(states: States, opt: CarOpt, mode: str | None) -> tuple[int | None, int | None]:
+    """(AC limit, the limit that applies now). The limit (and its tick on the screen) only
+    shows while charging: the AC limit on AC, the DC limit on DC."""
+    ac_limit = whole(num(states, opt.limit))
+    return ac_limit, {"ac": ac_limit, "dc": whole(num(states, opt.dc_limit))}.get(mode)
+
+
+def ev_status(states: States, opt: CarOpt) -> tuple[int | None, str, int | None]:
+    """(battery, "charging" | "plugged" | "unplugged", limit while charging)."""
+    mode = _charging(states, opt)
+    state = "charging" if mode else "plugged" if is_on(states, opt.plugged) is True else "unplugged"
+    return whole(num(states, opt.battery)), state, _limits(states, opt, mode)[1]
+
+
 def car_card(states: States, opt: CarOpt, tz: ZoneInfo) -> dict:
     battery = whole(num(states, opt.battery))
-    ac_limit = whole(num(states, opt.limit))
     mode = _charging(states, opt)
     charging = mode is not None
     plugged = is_on(states, opt.plugged) is True
-    # The limit (and its tick on the screen) only shows while charging: the
-    # AC limit on AC, the DC limit on DC.
-    limit = {"ac": ac_limit, "dc": whole(num(states, opt.dc_limit))}.get(mode)
+    ac_limit, limit = _limits(states, opt, mode)
 
     if battery is None:
         line = "No data from the car"

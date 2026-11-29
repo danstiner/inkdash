@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 from inkdash_bridge.model import EntityState
 from inkdash_bridge.options import (
-    GarageOpt, LitterBoxOpt, Options, PlantOpt, PowerOpt, PrinterOpt, VacuumOpt, parse_options,
+    CarOpt, GarageOpt, LitterBoxOpt, Options, PlantOpt, PowerOpt, PrinterOpt, VacuumOpt, parse_options,
 )
 from inkdash_bridge.sources.home import HomeMemo, home_card, notification_rows, notification_text
 
@@ -25,10 +25,10 @@ def st(entity, state, since=NOW, unit=None, attrs=None):
     return EntityState(entity, state, attrs, since, since)
 
 
-def opts(garage=None, printer=None, power=None, plants=(), vacuum=None, litter_box=None):
+def opts(garage=None, printer=None, power=None, plants=(), vacuum=None, litter_box=None, car=None):
     return Options(
         dashboard_token="t", weather="weather.home", climate=None, lights=(),
-        car=None, power=power, garage=garage, printer=printer,
+        car=car, power=power, garage=garage, printer=printer,
         summary=parse_options({"dashboard_token": "t", "weather": "w"}).summary,
         todoist_token=None, plants=plants,
         vacuum=vacuum, litter_box=litter_box,
@@ -327,7 +327,7 @@ def test_tiers_order_and_weight():
     n = [{"notification_id": "a", "title": "Heads up", "message": "", "created_at": "2026-11-27T10:00:00+00:00"}]
     rows = card(states, o, notifications=n)["rows"]
     assert [r["text"] for r in rows] == [
-        "Heads up", "Garage open since 2:20", "Fern needs water", "Printing", "Using 2.0 kW"]
+        "Heads up", "Fern needs water", "Garage open since 2:20", "Printing", "Using 2.0 kW"]
     assert [r["strong"] for r in rows] == [True, True, True, False, False]
 
 
@@ -553,7 +553,7 @@ def test_add_litter_has_hysteresis():
     assert rows("72") == []
 
 
-def test_bold_rows_keep_their_order_across_sources():
+def test_bold_rows_tie_in_source_order_then_older_ones():
     LB = LitterBoxOpt("sensor.lr_status", "sensor.lr_drawer", "sensor.lr_litter")
     s = {
         DOOR: st(DOOR, "open", since=at(10)),
@@ -567,8 +567,8 @@ def test_bold_rows_keep_their_order_across_sources():
              vacuum=VacuumOpt("vacuum.ron"), litter_box=LB)
     notes = [{"title": "Leak", "message": "", "created_at": "2026-11-26T10:00:00+00:00"}]
     assert [r["text"] for r in card(s, o, notifications=notes)["rows"]] == [
-        "Leak", "Garage open since 3:10", "Fern needs water", "Ron stuck",
-        "Empty litter box", "Litter box stuck", "Add litter"]
+        "Fern needs water", "Ron stuck", "Empty litter box", "Litter box stuck", "Add litter",
+        "Garage open since 3:10", "Leak"]
     assert all(set(r) <= {"icon", "text", "strong", "detail"} for r in card(s, o)["rows"])
 
 
@@ -580,3 +580,87 @@ def test_pet_name_from_its_device_unless_set():
     assert text(LitterBoxOpt("sensor.lr_status", pet_weight=W), {W: "Barry"}) == ["Barry 10.5 lb"]
     assert text(LitterBoxOpt("sensor.lr_status", pet_weight=W), {}) == ["Cat 10.5 lb"]
     assert text(LitterBoxOpt("sensor.lr_status", pet_weight=W, pet_name="Mr B"), {W: "Barry"}) == ["Mr B 10.5 lb"]
+
+
+def test_bold_rows_newest_change_first():
+    states = {DOOR: st(DOOR, "open", since=at(10))}
+    notes = [{"title": "Old news", "message": "", "created_at": at(30).isoformat()}]
+    assert [r["text"] for r in card(states, opts(garage=GARAGE), notifications=notes)["rows"]] == [
+        "Garage open since 3:10", "Old news"]
+    notes = [{"title": "Fresh", "message": "", "created_at": at(5).isoformat()}]
+    assert [r["text"] for r in card(states, opts(garage=GARAGE), notifications=notes)["rows"]] == [
+        "Fresh", "Garage open since 3:10"]
+
+
+def test_plant_since_set_on_thirst():
+    memo = HomeMemo()
+    o = opts(plants=(PlantOpt("Fern", "sensor.fern", 20),))
+    home_card({"sensor.fern": st("sensor.fern", "10")}, o, NOW, TZ, memo)
+    assert memo.plant_since == {"Fern": NOW}
+    home_card({"sensor.fern": st("sensor.fern", "12")}, o, at(-5), TZ, memo)
+    assert memo.plant_since == {"Fern": NOW}  # still thirsty: unchanged
+    home_card({"sensor.fern": st("sensor.fern", "60")}, o, at(-10), TZ, memo)
+    assert memo.plant_since == {}
+
+
+def test_plants_row_sorts_by_latest_thirsty_plant():
+    memo = HomeMemo(thirsty={"Fern"}, plant_since={"Fern": at(60)})
+    states = {"sensor.fern": st("sensor.fern", "10"), "sensor.basil": st("sensor.basil", "10"), DOOR: st(DOOR, "open", since=at(30))}
+    o = opts(garage=GARAGE, plants=(PlantOpt("Fern", "sensor.fern", 20), PlantOpt("Basil", "sensor.basil", 20)))
+    rows = card(states, o, memo=memo)["rows"]
+    assert [r["text"] for r in rows] == ["Fern and Basil need water", "Garage open since 2:50"]
+
+
+CAR = CarOpt("sensor.ev_battery", limit="sensor.ev_limit", charging="binary_sensor.ev_charging",
+             plugged="binary_sensor.ev_plugged", charger_power="sensor.ev_charger")
+
+
+def ev_states(battery="72", plugged="off", kw="0", limit="80"):
+    return {
+        "sensor.ev_battery": st("sensor.ev_battery", battery),
+        "sensor.ev_limit": st("sensor.ev_limit", limit),
+        "binary_sensor.ev_charging": st("binary_sensor.ev_charging", "on" if float(kw) > 0.5 else "off"),
+        "binary_sensor.ev_plugged": st("binary_sensor.ev_plugged", plugged),
+        "sensor.ev_charger": st("sensor.ev_charger", kw, unit="kW"),
+    }
+
+
+def test_ev_row_unplugged_grey_last_change():
+    o = opts(printer=PrinterOpt(STATE, remaining_minutes=REMAIN), car=CAR)
+    states = {STATE: st(STATE, "printing", since=at(60)), REMAIN: st(REMAIN, "32"), **ev_states()}
+    rows = card(states, o)["rows"]
+    assert [r["text"] for r in rows] == ["EV 72%", "Printing"]  # first sight is now, newer than the print
+    assert rows[0] == {"icon": "battery", "text": "EV 72%", "strong": False, "hideWith": "car"}
+
+
+def test_ev_row_charging_text_and_rises():
+    memo = HomeMemo()
+    o = opts(printer=PrinterOpt(STATE, remaining_minutes=REMAIN), car=CAR)
+    quiet = {STATE: st(STATE, "printing", since=at(60)), REMAIN: st(REMAIN, "32")}
+    home_card({**quiet, **ev_states()}, o, at(30), TZ, memo)
+    rows = home_card({**quiet, **ev_states(plugged="on", kw="7.2")}, o, NOW, TZ, memo)["rows"]
+    assert rows[0] == {"icon": "battery-charging", "text": "EV 72% \u2192 80%", "strong": False, "hideWith": "car"}
+    plugged = home_card({**quiet, **ev_states(plugged="on")}, o, at(-5), TZ, memo)["rows"]
+    assert plugged[0]["icon"] == "plug" and plugged[0]["text"] == "EV 72%"
+
+
+def test_ev_row_low_is_bold():
+    memo = HomeMemo()
+    home_card(ev_states(battery="25"), opts(car=CAR), at(30), TZ, memo)
+    states = {DOOR: st(DOOR, "open", since=at(10)), **ev_states(battery="15")}
+    rows = card(states, opts(garage=GARAGE, car=CAR), memo=memo)["rows"]
+    assert [(r["text"], r["strong"]) for r in rows] == [("EV 15%", True), ("Garage open since 3:10", True)]
+
+
+def test_ev_row_since_unchanged_by_percentage():
+    memo = HomeMemo()
+    home_card(ev_states(battery="50"), opts(car=CAR), at(30), TZ, memo)
+    home_card(ev_states(battery="55"), opts(car=CAR), NOW, TZ, memo)
+    assert memo.ev_since == at(30)
+
+
+def test_no_ev_row_without_battery():
+    states = ev_states()
+    del states["sensor.ev_battery"]
+    assert card(states, opts(car=CAR))["rows"] == []
+    assert card(ev_states(battery="unavailable"), opts(car=CAR))["rows"] == []
