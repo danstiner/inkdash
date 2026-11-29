@@ -194,14 +194,34 @@ percentage under HOME if the action card ev is not visible"). Rendered in
   plug when plugged in and not charging, a plain battery when unplugged. New
   icons `battery`, `battery-charging`, `plug` (with `-grey` variants) in
   `tools/make_icons.py`, in the set's Lucide-derived style.
-- **Priority** (user: "EV row is just normal priority normally. Below 20% or
-  while charging it is high priority"):
-  - normally an ordinary row, after the add-on's other ordinary rows;
-  - below 20% or while charging, right after the bold (strong) rows, ahead of
-    the ordinary ones;
-  - below 20% it is also bold (strong), like other warnings *(builder's call;
-    charging alone stays grey)*.
+- **Tier:** below 20% the row is bold (strong), a warning like the others;
+  otherwise it is an ordinary row *(builder's call that charging alone stays
+  grey)*.
+- **Order: by last state change** (user: "Do it by last state change"). This
+  changes the Home card for every row, not only EV:
+  - The tiers stay: the app's own rows ("Offline since …", "Couldn't reach …")
+    first, then bold rows, then ordinary rows.
+  - Within each tier, the row whose *state* changed most recently comes first.
+    A state change is the row appearing or its status changing (EV: charging,
+    plugged in, unplugged, dropping below 20%; printer: printing, done; garage:
+    opened; a plant: needs water; power: crossing the threshold; a
+    notification: created). A new reading of the same state (the charge going
+    from 72% to 73%, power from 1.8 to 1.9 kW) is not a change, so rows don't
+    reshuffle on every reading.
+  - So the EV row rises to the top of its tier when charging starts, as the
+    user wanted ("while charging it will naturally bump up"), and sinks as
+    other things change after it.
+  - Each Home row in the contract gets a `since` time (ISO), and the car card
+    gets the time its charging state last changed, so the app can merge the EV
+    row by the same rule. The add-on takes the time from Home Assistant's
+    `last_changed` where one entity carries the state, and records it itself
+    otherwise (power threshold, the 20% line); times it records reset to the
+    add-on's start time after a restart *(builder's call)*.
+  - This replaces the fixed order in `2026-11-27-home-card-tiers-design.md`
+    ("Rows, in order", items 2–6); DESIGN.md's Home section follows.
 - No row when the car's charge is unknown ("No data from the car").
+- The render (`assets/2026-11-28-recipe-ev-rows.png`) predates the ordering
+  rule: it shows the EV row's look, not its place.
 - The app builds the row, since only it knows whether the EV card is shown. It
   needs the car card to carry the charging state (charging / plugged in /
   unplugged) as a field, not only inside its `line` text; the add-on adds it.
