@@ -14,6 +14,15 @@ Item {
         id: tightEventsC
         EventList { width: Theme.px(232); height: Theme.px(96); now: new Date(2026, 10, 26, 14, 47) }
     }
+    // The dashboard's own size: from the lists' labels (y 214) to the cards' gap (457).
+    Component {
+        id: emptyC
+        EventList { width: Theme.px(234.7); height: Theme.px(457 - 214); now: new Date(2026, 10, 30, 10, 0); events: []; loaded: true }
+    }
+    Component {
+        id: dashC
+        Dashboard { now: new Date(2026, 10, 30, 10, 0); art: undefined; artBase: "" }
+    }
     Component {
         id: todoC
         TodoList { width: Theme.px(232); height: Theme.px(200) }
@@ -107,6 +116,101 @@ Item {
             compare(allDay.x, 0)
             compare(allDay.width, list.width)
             verify(timed.x > 40)           // timed rows keep the time column
+        }
+
+        function test_emptyDayQuote() {
+            // 30 Nov is day 333 of the year: the fourth quote.
+            const list = createTemporaryObject(emptyC, root)
+            const nothing = findChild(list, "nothing"), quote = findChild(list, "quote"), author = findChild(list, "author")
+            verify(nothing.visible)
+            compare(nothing.text, "Nothing scheduled")
+            compare(nothing.font.pixelSize, Theme.label[0])
+            compare(nothing.font.family, Theme.sans)
+            compare(nothing.color, Theme.grey)
+            verify(quote.visible)
+            compare(quote.text, "“Our life is frittered away by detail. Simplify, simplify.”")
+            compare(quote.font.family, Theme.serif)
+            compare(quote.font.pixelSize, Theme.text[0])
+            compare(quote.font.italic, false)
+            compare(quote.color, Theme.grey)
+            verify(quote.lineCount >= 2)
+            verify(author.visible)
+            compare(author.text, "— Thoreau")
+            compare(author.font.family, Theme.sans)
+            compare(author.font.pixelSize, Theme.label[0])
+            compare(author.color, Theme.grey)
+            // The capitals of "Nothing scheduled" level with TODO's first row.
+            const capTop = t => t.y + t.baselineOffset - Theme.sansCap * t.font.pixelSize
+            fuzzyCompare(capTop(nothing), list.rowsTop + Theme.capTop(Theme.text[0], Theme.text[1], Theme.sansCap), 1)
+            // The author at the bottom, its baseline where a 16 px line ending there has its own.
+            fuzzyCompare(author.y + author.baselineOffset, list.height - Theme.text[1] + Theme.baselineIn(Theme.text[0], Theme.text[1]), 1)
+            // The quote above it, 24 px or more under "Nothing scheduled".
+            verify(quote.y + quote.lineCount * quote.lineBox <= author.y + 1)
+            verify(quote.y + quote.baselineOffset - Theme.serifCap * Theme.text[0]
+                   - (nothing.y + nothing.baselineOffset) >= Theme.px(24))
+            // No rows.
+            compare(list.rows.length, 0)
+        }
+
+        function test_quoteDroppedWhenItWontFit() {
+            // A list too short for 24 px between them: "Nothing scheduled" alone.
+            const list = createTemporaryObject(emptyC, root, { height: Theme.px(96) })
+            verify(findChild(list, "nothing").visible)
+            verify(!findChild(list, "quote").visible)
+            verify(!findChild(list, "author").visible)
+            list.height = Theme.px(457 - 214)
+            verify(findChild(list, "quote").visible)
+        }
+
+        function test_quoteChangesOnlyWithTheDate() {
+            const list = createTemporaryObject(emptyC, root)
+            const quote = findChild(list, "quote"), author = findChild(list, "author")
+            let changes = 0
+            quote.textChanged.connect(() => changes++)
+            author.textChanged.connect(() => changes++)
+            list.dayOfYearChanged.connect(() => changes++)
+            const before = quote.text
+            for (const [h, m] of [[10, 1], [10, 2], [13, 37], [23, 59]])
+                list.now = new Date(2026, 10, 30, h, m)
+            compare(changes, 0, "minute ticks redraw nothing")
+            compare(quote.text, before)
+            list.now = new Date(2026, 11, 1, 0, 0)
+            verify(changes > 0)
+            compare(quote.text, "“Rest is not idleness.”")
+            compare(author.text, "— John Lubbock")
+            // Each day of a ten-day run has its own.
+            const seen = []
+            for (let d = 1; d <= 10; d++) {
+                list.now = new Date(2026, 11, d, 9, 0)
+                verify(seen.indexOf(quote.text) < 0, quote.text)
+                seen.push(quote.text)
+            }
+        }
+
+        function test_noEmptyTextWithoutData() {
+            // No calendar yet (offline, first load): just the label.
+            const list = createTemporaryObject(emptyC, root, { loaded: false })
+            for (const name of ["nothing", "quote", "author"])
+                verify(!findChild(list, name).visible, name)
+            // A day with events: the rows, no empty text.
+            list.loaded = true
+            list.events = [{start: "10:00", end: "11:00", title: "a"}]
+            for (const name of ["nothing", "quote", "author"])
+                verify(!findChild(list, name).visible, name)
+            compare(list.rows.length, 1)
+        }
+
+        function test_dashboardEmptyDay() {
+            const events = d => findChild(createTemporaryObject(dashC, root, { d: d }), "events")
+            const none = events({ summary: "" })
+            verify(!findChild(none, "nothing").visible, "no calendar: no empty text")
+            verify(!findChild(none, "quote").visible)
+            const empty = events({ summary: "", calendar: { today: [], days: [] } })
+            verify(findChild(empty, "nothing").visible, "an empty day")
+            verify(findChild(empty, "quote").visible, "room for the quote on the dashboard")
+            compare(findChild(empty, "author").text, "— Thoreau")
+            const busy = events({ summary: "", calendar: { today: [{start: "10:00", end: "11:00", title: "a"}] } })
+            verify(!findChild(busy, "nothing").visible)
         }
 
         function test_timeColumnFitsWidestTime() {

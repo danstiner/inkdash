@@ -139,6 +139,7 @@ Item {
         height: dash.topBottom - y
         now: dash.now
         events: dash.d.calendar ? dash.d.calendar.today : []
+        loaded: !!(dash.d.calendar && dash.d.calendar.today)
     }
     MouseArea {
         objectName: "eventsTap"
