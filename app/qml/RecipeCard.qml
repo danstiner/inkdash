@@ -6,9 +6,10 @@ import QtQuick
 // underlined links; a tap on one starts that step's timer in the add-on.
 //
 // Pages are measured, not budgeted: each ingredient and step is laid out in a
-// hidden probe at its column's width, and the two columns are cut into chunks
-// that fit (a step never splits; one taller than the column sits alone on its
-// page, cut off above the pager). Page n shows the n-th chunk of each column.
+// hidden probe at its column's width, and each column is cut into chunks that
+// fit (a step never splits; one taller than the column sits alone on its page,
+// cut off above the pager). The two columns page separately, each with its own
+// pager at its bottom right, shown only when that column has more than one page.
 //
 // Taps show at once. A crossed-off ingredient is local until a push agrees
 // (or a failure or confirmTimeoutMs of silence puts it back). A long press on
@@ -26,8 +27,10 @@ Item {
     signal failed(string text)
     signal closeRequested()
 
-    property int page: 0
-    readonly property int pages: plan.pages
+    property int ingPage: 0
+    property int stepPage: 0
+    readonly property int ingPages: Math.max(1, plan.ings.length)
+    readonly property int stepPages: Math.max(1, plan.steps.length)
 
     readonly property var recipe: (cooking && cooking.recipe) || ({})
     readonly property var ingredients: recipe.ingredients || []
@@ -51,8 +54,8 @@ Item {
     readonly property real stepGap: Theme.px(12)
     readonly property real stepsTop: stepsTopFor(ingTop)
     property real bodyX: Theme.px(20)                                // the step text, after its number
-    // The pager's count sits on the card's bottom edge; steps stop above its tap areas.
-    readonly property real pagerTop: height - pager.countBaseline
+    // A pager's count sits on the card's bottom edge; a column that pages stops above its tap areas.
+    readonly property real pagerTop: height - stepPager.countBaseline
 
     // As functions too, so relayout() can work from `cooking` before the bindings above catch up.
     function bodyTopFor(meta) { return meta ? metaTop + Theme.text[1] + Theme.px(18) : Theme.h3[1] + Theme.px(14); }
@@ -110,8 +113,8 @@ Item {
         font.pixelSize: Theme.text[0]
     }
 
-    // {pages, ings: [[{i, y, h}]], steps: [[{i, y, h, maxLines}]]}: y from the column's top.
-    property var plan: ({ pages: 1, ings: [], steps: [] })
+    // {ings: [[{i, y, h}]], steps: [[{i, y, h, maxLines}]]}: y from the column's top.
+    property var plan: ({ ings: [], steps: [] })
     property string _planKey: ""
     property bool _ready: false
 
@@ -159,13 +162,16 @@ Item {
             stepProbe.text = stepHtml(s);
             return Math.max(1, stepProbe.lineCount) * stepLine;
         });
-        const ingChunks = chunks(ih, ingGap, height - top, Theme.text[1]);
+        // Down to the card's bottom; above the pager when the column pages.
+        let ingChunks = chunks(ih, ingGap, height - top, Theme.text[1]);
+        if (ingChunks.length > 1)
+            ingChunks = chunks(ih, ingGap, pagerTop - top, Theme.text[1]);
         let stepChunks = chunks(sh, stepGap, height - sTop, stepLine);
-        if (ingChunks.length > 1 || stepChunks.length > 1)
+        if (stepChunks.length > 1)
             stepChunks = chunks(sh, stepGap, pagerTop - sTop, stepLine);
-        const pages = Math.max(1, ingChunks.length, stepChunks.length);
-        plan = { pages: pages, ings: ingChunks, steps: stepChunks };
-        if (page >= pages) page = pages - 1;
+        plan = { ings: ingChunks, steps: stepChunks };
+        if (ingPage >= ingPages) ingPage = ingPages - 1;
+        if (stepPage >= stepPages) stepPage = stepPages - 1;
     }
     onCookingChanged: { settle(); relayout(); }
     onWidthChanged: relayout()
@@ -174,7 +180,8 @@ Item {
 
     // A different recipe starts on its first page with nothing local.
     onRecipeIdChanged: {
-        page = 0;
+        ingPage = 0;
+        stepPage = 0;
         crossLocal = {};
         crossReqs = {};
         shopShown = {};
@@ -369,7 +376,7 @@ Item {
 
     // ---- ingredients
     Repeater {
-        model: card.plan.ings[card.page] || []
+        model: card.plan.ings[card.ingPage] || []
         delegate: Item {
             id: row
             required property var modelData
@@ -421,7 +428,7 @@ Item {
     // ---- method
     Repeater {
         id: stepRepeater
-        model: card.plan.steps[card.page] || []
+        model: card.plan.steps[card.stepPage] || []
         delegate: Item {
             id: step
             required property var modelData
@@ -470,14 +477,25 @@ Item {
         onClicked: mouse => card.tapMethod(mouse.x, mouse.y)
     }
 
+    // The ingredients' pager, its tap areas inside the column (the › glyph about 15 short of its edge).
     Pager {
-        id: pager
-        objectName: "pager"
-        visible: card.pages > 1
+        id: ingPager
+        objectName: "ingPager"
+        visible: card.ingPages > 1
+        x: card.ingW - width
+        y: card.height - countBaseline
+        page: card.ingPage
+        pages: card.ingPages
+        onTurned: p => card.ingPage = p
+    }
+    Pager {
+        id: stepPager
+        objectName: "methodPager"
+        visible: card.stepPages > 1
         x: card.width + Theme.px(15) - width             // the › glyph about level with the card's edge
         y: card.height - countBaseline
-        page: card.page
-        pages: card.pages
-        onTurned: p => card.page = p
+        page: card.stepPage
+        pages: card.stepPages
+        onTurned: p => card.stepPage = p
     }
 }

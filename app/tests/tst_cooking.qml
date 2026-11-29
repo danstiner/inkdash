@@ -65,7 +65,7 @@ Item {
                 { type: "climate", entity: "climate.hallway", mode: "heat", action: "idle", current: 66, heatTo: 68, coolTo: 76 },
                 { type: "actions", label: "Actions", buttons: [{ kind: "cook", name: "Cook" }] },
                 { type: "car", battery: 72, limit: 80, line: "" },
-                { type: "status", label: "Home", rows: [{ icon: "battery", text: "EV 72%", strong: false, hideWith: "car" }] }
+                { type: "status", label: "Home", rows: [{ icon: "car", text: "EV 72%", strong: false, hideWith: "car" }] }
             ]
         };
     }
@@ -319,9 +319,9 @@ Item {
             near(leftOf(home, dash), sideX, "Home x");
             near(topOf(home, dash), Theme.px(489), "Home y");
 
-            // One page: no pager.
-            compare(c.pages, 1);
-            verify(!find(c, "pager").visible);
+            // One page each: no pagers.
+            compare(c.ingPages, 1); compare(c.stepPages, 1);
+            verify(!find(c, "ingPager").visible && !find(c, "methodPager").visible);
         }
 
         function test_photo_not_reloaded_when_panel_rows_change() {
@@ -595,44 +595,63 @@ Item {
 
         // ---- pages
 
-        function test_long_recipe_pages_no_overlap() {
+        function longRecipe(nIngs, nSteps) {
             const r = ribs();
             r.recipe.ingredients = [];
-            for (let i = 0; i < 30; i++)
+            for (let i = 0; i < nIngs; i++)
                 r.recipe.ingredients.push(ing("x" + i, String(i + 1), i % 7 === 3 ? "celery stalks, diced finely, leaves kept for the garnish" : "item " + i));
             r.recipe.steps = [];
-            for (let i = 0; i < 15; i++) {
+            for (let i = 0; i < nSteps; i++) {
                 if (i === 6)
                     r.recipe.steps.push(step("Long. " + "Stir the pot slowly and keep stirring until it thickens. ".repeat(40)));
                 else
                     r.recipe.steps.push(step("Simmer the sauce, stirring now and then, for 10 minutes until it coats a spoon.", ["10 minutes"]));
             }
+            return r;
+        }
+
+        function test_long_recipe_pages_each_column_separately() {
+            const r = longRecipe(30, 15);
             const pol = createTemporaryObject(policyC, root);
             const t = dashWith(r, { policy: pol });
             const dash = t.dash;
             const c = find(dash, "recipeCard");
             const soon = pol.soon;
-            verify(c.pages > 2, "pages " + c.pages);
-            const pager = find(c, "pager");
-            verify(pager.visible);
-            compare(find(pager, "count").text, "1 / " + c.pages);
-            // The pager sits at the card's bottom right.
-            near(rightOf(find(pager, "next"), c), c.width + Theme.px(15), "pager right");
-            verify(bottomOf(pager, dash) <= Theme.canvasHeight);
+            const ip = find(c, "ingPager"), mp = find(c, "methodPager");
+            verify(c.ingPages > 1, "ingredient pages " + c.ingPages);
+            verify(c.stepPages > 2, "method pages " + c.stepPages);
+            verify(c.ingPages !== c.stepPages, "the columns need different counts here");
+            verify(ip.visible && mp.visible);
+            compare(find(ip, "count").text, "1 / " + c.ingPages);
+            compare(find(mp, "count").text, "1 / " + c.stepPages);
+            // Each at the bottom of its own column: the method's at the card's right, the
+            // ingredients' right-aligned inside its 180 px, tap areas 44 px.
+            near(rightOf(find(mp, "next"), c), c.width + Theme.px(15), "method pager right");
+            near(rightOf(find(ip, "next"), c), Theme.px(180), "ingredient pager right");
+            verify(leftOf(ip, c) >= 0, "ingredient pager inside its column");
+            compare(find(ip, "next").width, Theme.px(44)); compare(find(ip, "next").height, Theme.px(44));
+            near(baselineOf(find(ip, "count"), c), c.height, "count on the card's bottom");
+            near(baselineOf(find(ip, "count"), c), baselineOf(find(mp, "count"), c), "pagers level");
+            verify(bottomOf(ip, dash) <= Theme.canvasHeight);
 
+            // Every ingredient and step once, none overlapping or under its pager.
             const seenIng = [], seenSteps = [];
-            for (let p = 0; p < c.pages; p++) {
-                c.page = p;
-                compare(find(pager, "count").text, (p + 1) + " / " + c.pages);
-                const ings = rows(c, "ing"), steps = rows(c, "step");
+            for (let p = 0; p < c.ingPages; p++) {
+                c.ingPage = p;
+                compare(find(ip, "count").text, (p + 1) + " / " + c.ingPages);
+                const ings = rows(c, "ing");
                 for (let i = 0; i < ings.length; i++) {
                     seenIng.push(ings[i].ingIndex);
-                    verify(bottomOf(ings[i], c) <= c.height + 0.5, "ingredient inside the card");
+                    verify(bottomOf(ings[i], c) <= topOf(ip, c) + 0.5, "ingredient " + ings[i].ingIndex + " runs into its pager");
                     if (i > 0) verify(topOf(ings[i], c) >= bottomOf(ings[i - 1], c), "ingredients overlap");
                 }
+            }
+            for (let p = 0; p < c.stepPages; p++) {
+                c.stepPage = p;
+                const steps = rows(c, "step");
                 for (let i = 0; i < steps.length; i++) {
                     seenSteps.push(steps[i].stepIndex);
-                    verify(bottomOf(steps[i], c) <= topOf(pager, c) + 0.5, "step " + steps[i].stepIndex + " runs into the pager on page " + p);
+                    verify(bottomOf(steps[i], c) <= topOf(mp, c) + 0.5, "step " + steps[i].stepIndex + " runs into the pager on page " + p);
                     if (i > 0) verify(topOf(steps[i], c) >= bottomOf(steps[i - 1], c) + Theme.px(12) - 1, "steps overlap");
                 }
                 if (steps.some(s => s.stepIndex === 6)) {
@@ -643,30 +662,64 @@ Item {
             compare(seenIng, Array.from({ length: 30 }, (_, i) => i));
             compare(seenSteps, Array.from({ length: 15 }, (_, i) => i));   // each once: no step splits
 
-            // Pager taps; a page turn isn't a full refresh.
-            c.page = 0;
-            compare(find(find(pager, "prev"), "glyph").color, Theme.track);   // nothing before page 1
-            compare(find(find(pager, "next"), "glyph").color, Theme.ink);
-            tapOn(find(pager, "next"));
-            compare(c.page, 1);
-            tapOn(find(pager, "prev"));
-            compare(c.page, 0);
-            tapOn(find(pager, "prev"));
-            compare(c.page, 0);
+            // Turning one column doesn't move the other, and isn't a full refresh.
+            c.ingPage = 0; c.stepPage = 0;
+            const firstIng = rows(c, "ing")[0].ingIndex, firstStep = rows(c, "step")[0].stepIndex;
+            compare(find(find(mp, "prev"), "glyph").color, Theme.track);   // nothing before page 1
+            compare(find(find(mp, "next"), "glyph").color, Theme.ink);
+            tapOn(find(mp, "next"));
+            compare(c.stepPage, 1);
+            compare(c.ingPage, 0);
+            compare(rows(c, "ing")[0].ingIndex, firstIng, "ingredients stay");
+            tapOn(find(ip, "next"));
+            compare(c.ingPage, 1);
+            compare(c.stepPage, 1);
+            verify(rows(c, "ing")[0].ingIndex > firstIng);
+            tapOn(find(mp, "prev"));
+            compare(c.stepPage, 0);
+            compare(c.ingPage, 1, "the method's turn leaves the ingredients' page");
+            compare(rows(c, "step")[0].stepIndex, firstStep);
+            tapOn(find(mp, "prev"));
+            compare(c.stepPage, 0);
             compare(pol.soon, soon);
 
-            // The page holds over a push of the same recipe and resets for another one.
-            c.page = 2;
+            // Pages hold over a push of the same recipe and reset for another one.
+            c.ingPage = 1; c.stepPage = 2;
             dash.d = withCooking(r);
-            compare(c.page, 2);
+            compare(c.ingPage, 1); compare(c.stepPage, 2);
             const other = JSON.parse(JSON.stringify(r));
             other.recipe.id = "other";
             dash.d = withCooking(other);
-            compare(c.page, 0);
-            // A short recipe: one page, no pager.
+            compare(c.ingPage, 0); compare(c.stepPage, 0);
+            // A short recipe: one page each, no pagers.
             dash.d = withCooking(ribs());
-            compare(c.pages, 1);
-            verify(!pager.visible);
+            compare(c.ingPages, 1); compare(c.stepPages, 1);
+            verify(!ip.visible && !mp.visible);
+        }
+
+        function test_only_the_column_that_needs_it_pages() {
+            // Many ingredients, few steps: only the ingredients' pager.
+            const c = card(longRecipe(30, 2)).card;
+            verify(c.ingPages > 1);
+            compare(c.stepPages, 1);
+            verify(find(c, "ingPager").visible && !find(c, "methodPager").visible);
+            // Many steps, few ingredients: only the method's; the ingredients run to the bottom.
+            c.cooking = longRecipe(3, 15);
+            compare(c.ingPages, 1);
+            verify(c.stepPages > 1);
+            verify(!find(c, "ingPager").visible && find(c, "methodPager").visible);
+            // Ingredients that just fit down to the bottom don't page.
+            let n = 3;
+            while (n < 40) {
+                c.cooking = longRecipe(n + 1, 2);
+                if (c.ingPages > 1) break;
+                n++;
+            }
+            c.cooking = longRecipe(n, 2);
+            compare(c.ingPages, 1);
+            const ings = rows(c, "ing");
+            compare(ings.length, n);
+            verify(bottomOf(ings[ings.length - 1], c) > c.height - find(c, "ingPager").countBaseline, "uses the room a pager would take");
         }
 
         // ---- close
@@ -1005,7 +1058,7 @@ Item {
             compare(rows(c, "ing").length, 0);
             compare(rows(c, "step").length, 0);
             verify(!find(c, "ingredientsLabel").visible && !find(c, "methodLabel").visible);
-            verify(!find(c, "pager").visible);
+            verify(!find(c, "ingPager").visible && !find(c, "methodPager").visible);
             verify(!find(dash, "photo").visible);
             const loadingCaps = capTop(l, Theme.sansCap, dash);
 

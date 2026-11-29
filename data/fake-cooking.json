@@ -124,7 +124,7 @@
           "strong": true
         },
         {
-          "icon": "plug",
+          "icon": "car",
           "text": "EV 72%",
           "strong": false,
           "hideWith": "car"
