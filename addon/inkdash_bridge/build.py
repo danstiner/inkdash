@@ -3,7 +3,7 @@
 import json
 import logging
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -11,7 +11,7 @@ from .fmt import hhmm
 from .model import EntityState, States, num
 from .options import Options, load_options
 from .sources.activity import activity_piece
-from .sources.calendar import merge_events
+from .sources.calendar import day_events, merge_events
 from .sources.car import car_card
 from .sources.climate import climate_card
 from .sources.home import HomeMemo, home_card
@@ -84,7 +84,13 @@ def build_contract(inputs: Inputs, opts: Options, now: datetime, memo: Memo) -> 
         "summary": inputs.summary,
         "weather": weather_piece(states.get(opts.weather), inputs.twice_daily, inputs.hourly,
                                  tz, now, memo.weather),
-        "calendar": {"today": merge_events(inputs.calendar, tz, local.date())},
+        "calendar": {
+            "today": merge_events(inputs.calendar, tz, local.date()),
+            "days": [
+                {"date": d.isoformat(), "events": day_events(inputs.calendar, tz, d)}
+                for d in (local.date() + timedelta(days=i) for i in range(3))
+            ],
+        },
         "tasks": tasks_piece(inputs.tasks, local.date()),
         "cards": cards,
     }

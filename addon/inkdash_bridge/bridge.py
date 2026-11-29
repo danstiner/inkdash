@@ -16,7 +16,7 @@ from .mealie import Mealie, find_entry
 from .model import States
 from .options import Options, configured_entities
 from .photos import RecipePhotos
-from .sources.calendar import today_window
+from .sources.calendar import days_window
 from .summary import SummaryRunner, digest, facts, public_facts
 from .todoist import TodoTask, Todoist
 
@@ -286,7 +286,7 @@ class Bridge:
         calendar_ids = self._active_calendar_ids
         if not calendar_ids or self._tz is None:
             return
-        start, end = today_window(self._tz, self._clock())
+        start, end = days_window(self._tz, self._clock())
         try:
             response = await self._ha.call_service(
                 "calendar", "get_events", {"start_date_time": start, "end_date_time": end},

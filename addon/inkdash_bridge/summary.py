@@ -12,7 +12,7 @@ from inkdash_bridge.ha import HAClient
 from inkdash_bridge.options import SummaryOpt
 
 from inkdash_bridge.fmt import hhmm
-from inkdash_bridge.sources.calendar import event_details
+from inkdash_bridge.sources.calendar import event_details, events_on
 from inkdash_bridge.model import num
 from inkdash_bridge.sources.home import LITTER_BUSY, pet_name, printer_end, printing
 from inkdash_bridge.sources.weather import rest_of_day
@@ -71,8 +71,9 @@ def facts(contract: dict, inputs: "Inputs", opts: "Options", now: datetime) -> d
         return _time(time.fromisoformat(hm)) if hm != "23:59" else "midnight"
 
     entries = contract["calendar"]["today"]
-    details = event_details(inputs.calendar, {cid: inputs.states[cid].attributes.get("friendly_name")
-                                              for cid in inputs.calendar if cid in inputs.states})
+    details = event_details(events_on(inputs.calendar, tz, today),
+                            {cid: inputs.states[cid].attributes.get("friendly_name")
+                             for cid in inputs.calendar if cid in inputs.states})
     now_hm = hhmm(local)
     events, upcoming = [], None
     for e in entries:

@@ -273,3 +273,15 @@ def test_rules_title_ending_in_punctuation_gets_no_extra_period():
     f["_allDay"] = ["Binksy!"]
     f["_next"] = None
     assert rules_summary(f, TextFit()).startswith("Binksy! Rain")
+
+
+def test_summary_details_ignore_other_days():
+    inputs, opts, now = load_fixture(FIXTURE)
+    inputs.calendar["calendar.family"]["events"].append(
+        {"start": "2026-11-27T10:00:00-08:00", "end": "2026-11-27T11:00:00-08:00",
+         "summary": "Turkey in the oven", "description": "Tomorrow's leftovers", "location": "Elsewhere"})
+    contract = build_contract(inputs, opts, now, Memo())
+    f = facts(contract, inputs, opts, now)
+    turkey = next(e for e in f["events"] if e["title"] == "Turkey in the oven")
+    assert turkey["location"] == "Kitchen"
+    assert "Tomorrow" not in str(turkey)

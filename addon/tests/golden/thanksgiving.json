@@ -53,6 +53,40 @@
         "end": "19:00",
         "title": "Thanksgiving dinner"
       }
+    ],
+    "days": [
+      {
+        "date": "2026-11-26",
+        "events": [
+          {
+            "title": "Thanksgiving",
+            "allDay": true
+          },
+          {
+            "start": "10:00",
+            "end": "14:00",
+            "title": "Turkey in the oven"
+          },
+          {
+            "start": "13:30",
+            "end": "14:30",
+            "title": "Pick up Grandma"
+          },
+          {
+            "start": "16:00",
+            "end": "19:00",
+            "title": "Thanksgiving dinner"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-27",
+        "events": []
+      },
+      {
+        "date": "2026-11-28",
+        "events": []
+      }
     ]
   },
   "tasks": [

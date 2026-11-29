@@ -98,3 +98,23 @@ def test_a_failing_activity_piece_leaves_the_dashboard_alone(monkeypatch, caplog
     assert "activity" not in contract and "cards" in contract
     assert memo.activity_next is None
     assert len([r for r in caplog.records if r.levelno >= 40]) == 1
+
+
+def test_contract_days_three_entries_today_first():
+    inputs, opts, now = load_fixture(FIXTURE)
+    contract = build_contract(inputs, opts, now, Memo())
+    days = contract["calendar"]["days"]
+    assert [d["date"] for d in days] == ["2026-11-26", "2026-11-27", "2026-11-28"]
+    strip = lambda events: [{k: v for k, v in e.items() if k not in ("from", "until")} for e in events]
+    assert strip(days[0]["events"]) == contract["calendar"]["today"]
+
+
+def test_today_unchanged_by_wider_window():
+    inputs, opts, now = load_fixture(FIXTURE)
+    before = build_contract(inputs, opts, now, Memo())["calendar"]["today"]
+    inputs.calendar["calendar.family"]["events"].append(
+        {"start": "2026-11-27T09:00:00-08:00", "end": "2026-11-27T10:00:00-08:00", "summary": "Tomorrow"})
+    contract = build_contract(inputs, opts, now, Memo())
+    assert contract["calendar"]["today"] == before
+    assert contract["calendar"]["days"][1]["events"] == [
+        {"start": "09:00", "end": "10:00", "title": "Tomorrow"}]
