@@ -35,6 +35,8 @@ class Intervals:
     calendar_min_gap_s: float = 30
     # How often the wait for an activity to expire re-reads the clock (the wait is otherwise exact).
     activity_poll_s: float = 30
+    # Looking for the Mealie integration again (on a Cook tap) waits at least this long after the last look.
+    mealie_retry_s: float = 30
 
 
 class Bridge:
@@ -69,6 +71,7 @@ class Bridge:
         self.cooking = cooking
         self.kitchen = kitchen
         self.mealie: Mealie | None = None
+        self._mealie_looked: float | None = None      # time.monotonic() of the last look for it
         self._photos = photos
         self._tts_entity = tts_entity
         self._activity_task: asyncio.Task | None = None
@@ -109,6 +112,27 @@ class Bridge:
     def today(self) -> date:
         """The house's date (Home Assistant's time zone)."""
         return self._local_date()
+
+    async def ensure_mealie(self) -> Mealie | None:
+        """Mealie, looking for its config entry if not found yet (it may still be loading).
+
+        Only with a Cook button, and at most once per `mealie_retry_s`, so a missing integration
+        warns rarely."""
+        if self.mealie is not None or self.cooking is None \
+                or not any(a.button == "cook" for a in self._opts.actions):
+            return self.mealie
+        now = time.monotonic()
+        if self._mealie_looked is not None and now - self._mealie_looked < self._intervals.mealie_retry_s:
+            return None
+        self._mealie_looked = now
+        try:
+            entry = await find_entry(self._ha)          # warns when there is none
+        except Exception as e:
+            log.warning("looking up the Mealie integration failed: %s", e)
+            return None
+        if entry:
+            self.mealie = Mealie(self._ha, entry)
+        return self.mealie
 
     async def announce(self, text: str) -> None:
         """Say `text` on the timer speaker; silent without one or without a TTS entity."""
@@ -176,9 +200,7 @@ class Bridge:
             self._device_names, self._platforms = await self._ha.device_registry()   # context for the summary's facts and player names
         except Exception as e:
             log.warning("Home Assistant's device names unavailable (%s); the summary goes without them, Spotify players lose their device naming, and Todoist calendars may show in TODAY as well as TODO", e)
-        if self.cooking is not None and any(a.button == "cook" for a in self._opts.actions):
-            entry = await find_entry(self._ha)          # warns once when there is none
-            self.mealie = Mealie(self._ha, entry) if entry else None
+        await self.ensure_mealie()
         # The initial state dump (delivered before get_config's reply) marks everything dirty;
         # the fetches below cover it.
         self._calendar_dirty.clear()

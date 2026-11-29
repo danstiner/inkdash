@@ -428,6 +428,9 @@ class CookingBridge(StubBridge):
     async def _announce(self, text):
         self.announced.append(text)
 
+    async def ensure_mealie(self):
+        return self.mealie
+
     def today(self):
         return TODAY
 
@@ -623,3 +626,15 @@ async def test_every_cooking_action_touches(ha, tmp_path):
         bridge.now += timedelta(minutes=5)
         await actions.handle({"id": 1, **msg})
         assert bridge.cooking.last_touch == bridge.now, msg
+
+
+async def test_cooking_picker_asks_the_bridge_to_find_mealie(ha, tmp_path):
+    actions, bridge = cook(ha, tmp_path, mealie=None)
+
+    async def found_late():
+        bridge.mealie = StubMealie()
+        return bridge.mealie
+
+    bridge.ensure_mealie = found_late
+    r = await actions.handle({"action": "cooking.picker", "id": 3})
+    assert r["ok"] and bridge.cooking.view == "picker"

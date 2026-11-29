@@ -164,13 +164,14 @@ class Actions:
         await run(cooking, msg)
         self._bridge.rebuild()
 
-    def _mealie(self):
-        if self._bridge.mealie is None:
+    async def _mealie(self):
+        mealie = await self._bridge.ensure_mealie()
+        if mealie is None:
             raise _Refused("Mealie not set up")
-        return self._bridge.mealie
+        return mealie
 
     async def _cooking_picker(self, cooking, msg: dict) -> None:
-        mealie = self._mealie()
+        mealie = await self._mealie()
         summaries, planned = await asyncio.gather(mealie.recipes(), mealie.planned(self._bridge.today()))
         cooking.show_picker(planned, summaries)
 
@@ -182,8 +183,9 @@ class Actions:
             | {rid for rid, _ in cooking.recent}
         if recipe_id not in allowed:
             raise _Refused("not allowed")
+        mealie = await self._mealie()
         # The card appears only once the recipe is here: a failed fetch leaves the picker up.
-        cooking.open(await self._mealie().recipe(recipe_id))
+        cooking.open(await mealie.recipe(recipe_id))
 
     async def _cooking_close(self, cooking, msg: dict) -> None:
         cooking.close()

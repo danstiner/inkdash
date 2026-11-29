@@ -545,3 +545,56 @@ async def test_today_is_the_house_date(ha, todo):
     # 05:00 UTC on the 27th is still the 26th in Los Angeles.
     async with Harness(ha, todo, clock=lambda: datetime(2026, 11, 27, 5, 0, tzinfo=UTC)) as h:
         assert h.bridge.today() == date(2026, 11, 26)
+
+
+def _cook_opts():
+    return dataclasses.replace(load_options(FIXTURE / "options.json"), actions=(ActionOpt("cook"),))
+
+
+async def test_mealie_loaded_after_startup_is_found_on_a_cook_tap(ha, todo, tmp_path):
+    ha.config_entries = [{"domain": "mealie", "entry_id": "e1", "state": "setup_retry"}]
+    async with Harness(ha, todo, opts=_cook_opts(), cooking_dir=tmp_path,
+                       intervals=dataclasses.replace(FAST, mealie_retry_s=0)) as h:
+        assert h.bridge.mealie is None
+        ha.config_entries[0]["state"] = "loaded"
+        mealie = await h.bridge.ensure_mealie()
+        assert mealie is h.bridge.mealie and mealie.entry_id == "e1"
+
+
+async def test_looking_for_mealie_again_is_throttled(ha, todo, tmp_path):
+    async with Harness(ha, todo, opts=_cook_opts(), cooking_dir=tmp_path,
+                       intervals=dataclasses.replace(FAST, mealie_retry_s=0.3)) as h:
+        assert h.bridge.mealie is None                        # looked at startup: none
+        ha.config_entries = [{"domain": "mealie", "entry_id": "e1", "state": "loaded"}]
+        assert await h.bridge.ensure_mealie() is None         # too soon to look again
+        await asyncio.sleep(0.35)
+        assert (await h.bridge.ensure_mealie()).entry_id == "e1"
+
+
+async def test_no_look_for_mealie_without_a_cook_button(ha, todo, tmp_path, monkeypatch):
+    from inkdash_bridge import bridge as bridge_mod
+    looked = []
+
+    async def spy(client):
+        looked.append(client)
+        return "e1"
+
+    monkeypatch.setattr(bridge_mod, "find_entry", spy)
+    async with Harness(ha, todo, cooking_dir=tmp_path) as h:
+        assert await h.bridge.ensure_mealie() is None
+    assert looked == []
+
+
+async def test_a_failing_mealie_lookup_at_startup_does_not_stop_the_bridge(ha, todo, tmp_path,
+                                                                           monkeypatch, caplog):
+    from inkdash_bridge import bridge as bridge_mod
+
+    async def broken(client):
+        raise ConnectionResetError("gone")
+
+    monkeypatch.setattr(bridge_mod, "find_entry", broken)
+    with caplog.at_level(logging.WARNING):
+        async with Harness(ha, todo, opts=_cook_opts(), cooking_dir=tmp_path) as h:
+            await h.settle()
+            assert not h.task.done() and h.bridge.mealie is None
+    assert "looking up the Mealie integration failed: gone" in caplog.text
