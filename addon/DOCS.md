@@ -93,9 +93,11 @@ and the method. While it is open the time, timers, music and the Home card stay
 on screen; the other cards are hidden.
 
 - **Needs** Home Assistant's Mealie integration, with your Mealie set up in it.
-  The add-on reads recipes through it, so it needs no Mealie login. It finds the
-  Mealie entry when it starts: restart the add-on after adding the integration.
-  Without it, tapping Cook shows "Mealie not set up" on the Home card.
+  The add-on reads recipes through it, so it needs no Mealie login. It looks for
+  the Mealie entry when it starts, and again when Cook is tapped (at most every
+  30 seconds), so there is no need to restart it after adding the integration.
+  Without it, tapping Cook shows "Cook failed" on the Home card, and the add-on's
+  log says "Mealie not set up".
 - **Photos** come straight from Mealie's web server, so set `mealie_url`. On
   Home Assistant OS with the Mealie add-on that is `http://a0d7b954-mealie:9001`.
   The add-on serves the photo greyscale; it keeps only the open recipe's.

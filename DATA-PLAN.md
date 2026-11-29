@@ -395,20 +395,26 @@ has the reasons.
 - **Source:** Home Assistant's Mealie integration, through three actions with
   responses over the existing WebSocket: `mealie.get_recipes`,
   `mealie.get_recipe` and `mealie.get_mealplan`. The Mealie config entry is
-  found at startup, like calendars and players; restart the add-on after
-  adding it. Without an entry, Cook shows a failure row ("Mealie not set up").
+  looked up at startup and again on a Cook tap while there is none (at most
+  every 30 s), so adding the integration needs no restart. Without an entry
+  `cooking.picker` is refused with "Mealie not set up" (in the add-on's log);
+  the app shows its own "Cook failed" row. A meal plan that can't be read
+  leaves PLANNED TODAY out rather than failing the picker.
 - **Categories** come from the recipe summaries (tags if there are no
-  categories; "All recipes" if neither).
-- **Durations** are found in each step's text: numbers, decimals and
-  fractions; minutes, hours and seconds; compounds ("1 hour 30 minutes");
+  categories; "All recipes" if neither). When "All recipes" is the only list,
+  the picker shows its recipes directly under BROWSE.
+- **Durations** are found in each step's text: numbers, decimals, fractions
+  and mixed numbers ("1 1/2", "1-1/2", "1 ½"); minutes, hours and seconds;
+  compounds ("1 hour 30 minutes", "1 hour and 30 minutes", "1 hr, 30 min");
   ranges ("2 to 3 hours"), which count as the shorter time.
 - **Photos:** Mealie serves its images from its own web server, which the
   tablet can't reach. The `mealie_url` option gives the add-on its address (on
   Home Assistant OS, `http://a0d7b954-mealie:9001`). The add-on downloads
   `<mealie_url>/api/media/recipes/<id>/images/original.webp` once, without a
-  login (Mealie doesn't ask for one), renders it grey and 549 px wide, keeps
-  the aspect, and serves it at `GET /recipe/<key>-side.png` behind the dashboard
-  token. Only the open recipe's photo is kept. Without `mealie_url`, no photos.
+  login (Mealie doesn't ask for one), renders it grey at 549 × 789 (scaled to
+  cover the largest box the side column gives it, centre-cropped; the app crops
+  it further when timer rows take room), and serves it at
+  `GET /recipe/<key>-side.png` behind the dashboard token. Only the open recipe's photo is kept. Without `mealie_url`, no photos.
 - **State** is kept in `cooking.json` in `/data`: the view, the open recipe,
   what is crossed off, the last 10 recipes opened. Reopening the same recipe
   within 12 hours of closing it keeps what was crossed off; another recipe
@@ -436,10 +442,13 @@ Absent when nothing is open. Two shapes:
 - `planned` is today's meal plan entries that have a recipe (house time zone),
   in breakfast, lunch, dinner, side order. `recent` is newest first.
   `categories` hold Mealie's categories, names sorted, recipes A to Z.
-- `meta` is "" when there is nothing to show. `photo` is `null` without one;
+- `meta` is "" when there is nothing to show. It reads "Serves 4" from
+  Mealie's servings, else "12 pretzels" from its yield quantity and unit (a
+  unit with no quantity is left out), then the total time. `photo` is `null` without one;
   the app fetches `recipe/<key>-side.png?v=<rev>` relative to the data's address.
 - `canShop` is true when `shopping_list` is set (it turns the "+" marks on).
-- `start` and `end` are character offsets of the duration in `text`, `end`
+- `start` and `end` are offsets of the duration in `text` in UTF-16 code
+  units (as JavaScript strings count them, so an emoji counts two), `end`
   exclusive. `seconds` is for the add-on's use; the app sends step and
   duration indexes, never seconds.
 
@@ -450,7 +459,7 @@ All allowlisted, and each one counts as a tap for the 12-hour idle rule.
 | Tap | Message | Carried out as |
 |---|---|---|
 | Cook | `cooking.picker` `{}` | Fetch recipes and today's plan, show the picker. Refused with "Mealie not set up" without a Mealie entry. |
-| A recipe title | `cooking.open` `{recipe}` | The id must be in the picker's lists or the recent list. The card appears only after the recipe has been fetched. |
+| A recipe title | `cooking.open` `{recipe}` | The id must be in the picker's lists or the recent list. The card appears only after the recipe has been fetched, and not at all if the view was closed or changed meanwhile (the reply is still ok). |
 | × | `cooking.close` `{}` | Close the picker or recipe. |
 | An ingredient | `cooking.cross` `{ingredient, crossed}` | Cross it off or bring it back; an unknown id is refused. |
 | + | `cooking.shop` `{ingredient}` | `todo.add_item` on `shopping_list`, the item being quantity and text. Refused with "No shopping list" when unset. |

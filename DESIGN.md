@@ -92,7 +92,7 @@ While the data has `cooking` (Cook on the Actions card opens the picker), the da
   - Home card at y 489, at column 3's left edge, with its rows and the app's "Offline since …" / failure rows. The car card is off screen, so the EV row shows.
 - **Recipe card:**
   - Title serif Bold 24, one line, elided before the ×; the × (bare 24 px icon in a 54 × 44 area) has its glyph's right edge on the card's right edge, centred on the title's capitals. Tap × to close.
-  - Meta line, sans 16 grey, from the add-on ("Serves 4 · 3 hr 30 min"), 4 below the title's line; left out when empty, and the sections move up.
+  - Meta line, sans 16 grey, from the add-on ("Serves 4 · 3 hr 30 min", or "12 pretzels · 40 min" from Mealie's yield), 4 below the title's line; left out when empty, and the sections move up.
   - INGREDIENTS (x 16) and METHOD (x 228) level, 18 under the meta line (14 under the title without it). A label over an empty list is left out.
   - Ingredients: x 16, 180 wide, sans 16, the quantity bold then the text; wraps to a second line, then elides. Row pitch: its lines + 6. Tap a row to cross it off (grey, strike-through) or back; it shows at once, and a failure or 15 s without the add-on agreeing puts it back with a "Cross-off failed" row.
   - "+" (12 px, track grey) at the column's right edge, centred on the first line's capitals, on rows not crossed off, only when the add-on has a shopping list (`canShop`). The text keeps 22 px clear for it. A tap adds the ingredient (`cooking.shop`; twice adds twice) and shows a grey check for 3 s; a failure brings the "+" back with "List failed". Tap area 44 wide, the row's pitch tall.
@@ -102,7 +102,7 @@ While the data has `cooking` (Cook on the Actions card opens the picker), the da
   - Pager "‹ 1 / 2 ›" at the card's bottom right, only with more than one page: the count sans 16 grey with its baseline on the card's bottom edge, chevrons (sans 36) in 44 × 44 tap areas, ink when there is a page that way, track grey when not; the › glyph's right edge about level with the card's.
 - **Picker:** "What's cooking?" and × placed as the recipe's title and ×. Section labels 56 below the frame's top; rows serif Medium 18 on a 25.2 line, pitch 31.2, elided.
   - Column 1: PLANNED TODAY (left out when nothing is planned), then RECENT (left out when empty) 12 below the planned rows' pitch; as many rows as fit.
-  - Column 2: BROWSE, the categories with their recipe counts (sans 16 grey, right-aligned). A tap shows that category's recipes A–Z in its place, paged like the card (the pager at the frame's bottom right), with "‹ <Category>" in the label's place (44 tall) to go back. Local; it starts over when the view changes.
+  - Column 2: BROWSE, the categories with their recipe counts (sans 16 grey, right-aligned). A tap shows that category's recipes A–Z in its place, paged like the card (the pager at the frame's bottom right), with "‹ <Category>" in the label's place (44 tall) to go back. Local; it starts over when the view changes. With only one list (no categories: "All recipes"), BROWSE shows its recipes straight away, paged the same, with no "‹".
   - A tap on a recipe title turns it grey (pending) and sends `cooking.open`; the card replaces the picker when the add-on pushes it. A failure or 15 s of silence un-greys it with "Recipe failed". One at a time.
 - **Failure rows** while cooking: "Recipe failed", "Cross-off failed", "List failed", "Timer failed", "Close failed" (each fits the Home card's row).
 
