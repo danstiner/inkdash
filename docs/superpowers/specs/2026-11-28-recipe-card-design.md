@@ -5,8 +5,8 @@ spike of the real app: `assets/2026-11-28-recipe-card.png` (the card, layout
 E1), `assets/2026-11-28-recipe-picker-mock.png` (an earlier picker mock, in the
 old middle-only frame; the content carries over, the frame doesn't). The
 spike's grey box stands in for the recipe photo, its timer reads "1 min"
-because of how the sample timer was set up, and its Lights card predates the
-Actions card below.
+because of how the sample timer was set up, and its bottom card is the old
+Lights card where the design now has the Home card.
 
 ## Intent
 
@@ -14,8 +14,8 @@ The user wants an interactive cooking assistant on the dashboard. It should
 look mostly like a paper recipe card, set in the dashboard's own type, with a
 few things paper can't do: cross off ingredients, start a timer by tapping a
 time in a step, and add an ingredient to the shopping list. While cooking they
-still want the time, their timers, the music controls and a light switch in
-reach.
+still want the time, their timers, the music controls and the Home card (where
+problems and "Couldn't reach …" messages show) in view.
 
 This is the first of several "pop open the details" views the user wants
 (calendar, to-dos, heat, EV come later). Recipes go first because they are the
@@ -38,8 +38,8 @@ short ribs recipe") should later be able to drive the same state that taps do.
   that shows in the activity panel like a voice timer and is announced aloud
   when it finishes.
 - Add an ingredient to a Home Assistant to-do list (the shopping list).
-- While a recipe is open: the time, the activity panel (timers, media) and one
-  action card stay on screen.
+- While a recipe is open: the time, the activity panel (timers, media) and the
+  Home card stay on screen.
 - Long recipes page; nothing scrolls.
 
 ## Non-goals (this version)
@@ -89,7 +89,7 @@ short ribs recipe") should later be able to drive the same state that taps do.
   but loses the dashboard entirely.
 - **E1 — chosen:** the recipe over the left two of the dashboard's three
   columns at full height, ingredients beside the method; column 3 holds the
-  time, photo, activity panel and one action card. 6 of the sample's 7 steps
+  time, photo, activity panel and one card. 6 of the sample's 7 steps
   fit on page 1. The user preferred it to E2 for "simpler and consistent
   pagination for long ingredient lists".
 - E2: the same frame with the ingredients in two columns above a full-width
@@ -132,12 +132,17 @@ Top to bottom:
    photo or less than 60 px is left. Not shown in the picker.
 4. **Activity panel,** unchanged in its rows and sizes (timer rows 92, player
    rows 108, "+k more"), 16 px below the photo (or the date), down to 32 px
-   above the action card. While cooking it never takes the hero form: one
+   above the Home card. While cooking it never takes the hero form: one
    player shows as a row *(builder's call: the hero needs the panel's full
    height, which the photo and card take)*. The photo gives way first: it only
    gets the height the panel's rows don't need.
-5. **One action card** at the cards' usual top (y 489), at column 3's left
-   edge: the Actions card (see below), fixed (no swapping in this version).
+5. **The Home card** at the cards' usual top (y 489), at column 3's left edge,
+   with its usual rows, including the "Couldn't reach …" failure rows. The
+   other cards (heat, Actions, EV) aren't shown while cooking (user: "Put just
+   the home card in the column. We can figure out swipe gestures or something
+   for bringing up the full action bar later"). Its rows are 144 px wide, so
+   new failure texts must be short ("Couldn't reach Mealie" already elides;
+   the builder picks wording that fits).
 
 ### Recipe card
 
@@ -160,7 +165,7 @@ In columns 1–2 (x 16 to 517.4).
     adds it to the shopping list. A confirmation is the "+" turning to a check
     for a few seconds; this state is the tablet's only (no contract field).
     Adding the same ingredient twice adds it twice. On a failure the "+"
-    comes back and the failure line shows (see Failures). This mark was shown in an earlier mock and not
+    comes back and a failure row shows on the Home card. This mark was shown in an earlier mock and not
     objected to; it is not in the E1 render.
 - **Method** (x 228 to 517.4, about 289 wide): numbered steps, the number serif Bold 16,
   the text serif Medium 16 on a 22 px line, 12 px between steps.
@@ -197,28 +202,41 @@ In columns 1–2, with the same side column (no photo).
 The Lights card becomes the **Actions** card (label "ACTIONS"; user:
 "Rename lights to actions and add a cook button"). It keeps its bulb buttons
 and gains a **Cook** button (a pot icon, "Cook" under it) in the same
-circle-and-name style. The card still holds three buttons, so Cook takes the
-last place and at most two lights show beside it *(builder's call; the user has
-one light configured today)*.
+circle-and-name style.
 
-- On the dashboard, tap Cook to open the picker.
-- While cooking, the Actions card is the one in the side column. Cook shows
-  solid (like a light that's on, meaning "cooking is open") and tapping it opens
-  the picker, to switch recipes.
+**Which buttons, in which order, is configurable** (user: "Make the actions
+card configurable which buttons it has and in which order"). A new add-on
+option `actions` replaces `lights`: an ordered list of up to three buttons,
+each `button:` either a light or switch entity, or `cook`, with an optional
+`name:` (the label under it; for `cook` it defaults to "Cook"). For example:
 
-Later the user may want a swipe-activated menu instead; not in this version.
+```yaml
+actions:
+  - button: switch.eve_plug_1
+    name: Backyard
+  - button: cook
+```
+
+The card shows them in that order; more than three are cut, as lights are
+today. While `actions` is unset, an existing `lights` list still works as
+before (lights only, no Cook) *(builder's call, so today's setup doesn't
+break)*; DOCS.md describes `actions` and marks `lights` as the old form.
+
+- On the dashboard, tap Cook to open the picker. The Actions card isn't shown
+  while cooking; to switch recipes, close the card (×) and tap Cook again.
+
+Later the user wants a swipe gesture (or similar) to bring up the full row of
+cards while cooking; not in this version.
 
 ### Opening a recipe, and failures
 
 - Tapping a recipe title marks it pending (as other taps do); the card
   appears when the add-on pushes `view: "recipe"`, which it does only after
   the recipe has been fetched. After the usual 15 s with no push, or on a
-  failure, the title un-marks and the failure line shows.
-- **Failures** while cooking ("Couldn't reach Mealie", "Couldn't add to the
-  list", "Couldn't reach Home Assistant") can't go on the Home card, which
-  isn't shown. They show as one bold line with the alert icon under the meta
-  line (in the picker, under its title) for 60 s. *(builder's call, settled in
-  review)*
+  failure, the title un-marks and a failure row shows.
+- **Failures** while cooking (Mealie unreachable, adding to the list failed,
+  Home Assistant unreachable) go on the Home card as "Couldn't reach …" rows,
+  as other failures do today.
 
 ### Data and state (add-on)
 
@@ -263,7 +281,7 @@ it, voice can later change it the same way, and it survives an app restart.
   `/data` with it. Opening a different recipe starts fresh. Reopening the same
   recipe within 12 hours of closing it keeps what was crossed off.
 - **Recent:** the last 10 recipes opened, kept in `/data`.
-- **Auto-close:** an open recipe or picker closes after 6 hours with no tap on
+- **Auto-close:** an open recipe or picker closes after 12 hours with no tap on
   it and no timer it started still running, so a forgotten recipe doesn't hide
   the dashboard for days.
 
@@ -277,8 +295,7 @@ reMarkable can't make a sound. So for now:
   fields as a voice timer, in the same order, and the existing pause, resume,
   cancel and dismiss taps work on it: its `entity` is a fixed pseudo-id (e.g.
   `inkdash.kitchen`) that the timer actions route to the add-on instead of a
-  `timer_list` service. Like a voice timer, a finished one stays until
-  dismissed, or 24 hours.
+  `timer_list` service. A finished one stays until dismissed, or 12 hours.
 - Tapping a duration whose step timer is already running or paused does
   nothing; once it has finished and been dismissed, a tap starts a new one.
 - When it finishes, the row inverts as today, and the add-on has Home
@@ -301,8 +318,14 @@ option, no "+" marks.
 
 ### New add-on options
 
-`mealie_url`, `timer_speaker`, `shopping_list`. The Mealie config entry and the
-TTS entity are discovered.
+`mealie_url`, `timer_speaker`, `shopping_list`, and `actions` (replacing
+`lights`). The Mealie config entry and the TTS entity are discovered.
+
+**Every long timeout in this design is 12 hours** (user: "Use a consistent 12
+hours for all timeouts"): crossed-off ingredients kept after closing, the
+auto-close, and how long a finished add-on timer stays. The existing rule for
+finished voice timers changes from 24 to 12 hours to match (user: "Yes, 12
+hours too"); DESIGN.md, DATA-PLAN.md and the add-on's activity code follow.
 
 ## What's left to the builder
 
