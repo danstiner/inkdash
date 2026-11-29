@@ -1,11 +1,12 @@
 """Mealie recipes and meal plan, read through Home Assistant's Mealie integration actions."""
 
 import logging
+import re
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from .durations import Duration
+from .durations import Duration, find_durations
 from .ha import HAClient, HAError
 
 log = logging.getLogger(__name__)
@@ -82,16 +83,115 @@ def format_meta(servings: str | None, total_minutes: int | None) -> str:
     return " · ".join(parts)
 
 
+_FRACTIONS = {0.5: "½", 0.25: "¼", 0.75: "¾", 1 / 3: "⅓", 2 / 3: "⅔"}
+_MEAL_ORDER = ("breakfast", "lunch", "dinner", "side")
+
+_NUM = r"(?:\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?[½¼¾⅓⅔]?|[½¼¾⅓⅔])"
+_UNITS = (
+    "cups?|tbsp|tablespoons?|tsp|teaspoons?|oz|ounces?|lbs?|pounds?|g|grams?|kg|ml|l|liters?"
+    "|cloves?|cans?|sprigs?|pinch|dash|sticks?|slices?|packages?|large|medium|small"
+)
+_LEADING_AMOUNT = re.compile(
+    rf"^(?P<amount>{_NUM}(?:\s*[-–]\s*{_NUM})?(?:\s*(?:{_UNITS})\b\.?)?)\s*(?:of\s+)?(?P<rest>.*)$",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _names(entries: Any) -> tuple[str, ...]:
+    out = []
+    for e in entries or []:
+        name = e.get("name") if isinstance(e, dict) else e
+        if isinstance(name, str) and name.strip():
+            out.append(name.strip())
+    return tuple(out)
+
+
 def parse_recipes(response: Any) -> list[RecipeSummary]:
-    raise NotImplementedError("needs Mealie fixtures")
+    out = []
+    for item in response["recipes"]["items"]:
+        id, name = item.get("recipe_id"), item.get("name")
+        if not id or not name:
+            continue
+        out.append(RecipeSummary(id, name, _names(item.get("categories")) or _names(item.get("tags"))))
+    return out
+
+
+def _servings_text(r: dict) -> str | None:
+    servings = r.get("recipe_servings") or 0
+    if servings > 0:
+        return str(int(servings)) if float(servings).is_integer() else str(servings)
+    return (r.get("recipe_yield") or "").strip() or None
+
+
+def _quantity(q: float) -> str:
+    if not q or q <= 0:
+        return ""
+    whole = int(q)
+    frac = q - whole
+    if frac < 0.01:
+        return str(whole)
+    for value, glyph in _FRACTIONS.items():
+        if abs(frac - value) < 0.01:
+            return f"{whole or ''}{glyph}"
+    return f"{q:g}"
+
+
+def _ingredient(id: str, raw: dict) -> Ingredient | None:
+    note = (raw.get("note") or "").strip()
+    food = raw.get("food")
+    if food and food.get("name"):
+        unit = raw.get("unit") or {}
+        unit_text = unit.get("abbreviation") or unit.get("name") or ""
+        quantity = f"{_quantity(raw.get('quantity') or 0)} {unit_text}".strip()
+        return Ingredient(id, quantity, food["name"] + (f", {note}" if note else ""))
+    display = (raw.get("display") or "").strip() or note or (raw.get("original_text") or "").strip()
+    if not display:
+        return None
+    m = _LEADING_AMOUNT.match(display)
+    if m and m.group("rest").strip():
+        return Ingredient(id, m.group("amount").strip(), m.group("rest").strip())
+    return Ingredient(id, "", display)
 
 
 def parse_recipe(response: Any) -> Recipe:
-    raise NotImplementedError("needs Mealie fixtures")
+    r = response["recipe"]
+    seconds = r.get("total_time_seconds") or 0
+    minutes = -(-seconds // 60) if seconds > 0 else None
+    ingredients: list[Ingredient] = []
+    for raw in r.get("ingredients") or []:
+        ing = _ingredient(str(len(ingredients)), raw)
+        if ing:
+            ingredients.append(ing)
+    steps = tuple(
+        Step(text, tuple(find_durations(text)))
+        for text in ((i.get("text") or "").strip() for i in r.get("instructions") or [])
+        if text
+    )
+    return Recipe(
+        id=r["recipe_id"],
+        name=r["name"],
+        meta=format_meta(_servings_text(r), minutes),
+        image_rev=r.get("image") or None,
+        ingredients=tuple(ingredients),
+        steps=steps,
+    )
+
+
+def _meal_rank(meal: str) -> int:
+    return _MEAL_ORDER.index(meal) if meal in _MEAL_ORDER else len(_MEAL_ORDER)
 
 
 def parse_mealplan(response: Any, day: date) -> list[PlanEntry]:
-    raise NotImplementedError("needs Mealie fixtures")
+    iso = day.isoformat()
+    out = []
+    for e in response["mealplan"]:
+        recipe = e.get("recipe")
+        if e.get("mealplan_date") != iso or not recipe:
+            continue
+        if not recipe.get("recipe_id") or not recipe.get("name"):
+            continue
+        out.append(PlanEntry(recipe["recipe_id"], recipe["name"], e.get("entry_type") or ""))
+    return sorted(out, key=lambda p: _meal_rank(p.meal))  # stable: keeps response order within a meal
 
 
 class Mealie:

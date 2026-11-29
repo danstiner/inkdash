@@ -1,5 +1,7 @@
+import json
 import logging
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -102,14 +104,152 @@ async def test_client_sends_service_calls(monkeypatch):
     ]
 
 
-def test_parsers_are_stubs():
-    for call in (
-        lambda: mealie.parse_recipes({}),
-        lambda: mealie.parse_recipe({}),
-        lambda: mealie.parse_mealplan({}, date(2026, 11, 28)),
-    ):
-        with pytest.raises(NotImplementedError):
-            call()
+FIXTURES = Path(__file__).parent / "fixtures" / "mealie"
+
+
+def fixture(name):
+    return json.loads((FIXTURES / name).read_text())["service_response"]
+
+
+def recipe_with(**fields):
+    base = {"recipe_id": "r1", "name": "R", "ingredients": [], "instructions": []}
+    return {"recipe": {**base, **fields}}
+
+
+def test_parse_recipes_fixture():
+    raw = fixture("get_recipes.json")
+    out = mealie.parse_recipes(raw)
+    first = raw["recipes"]["items"][0]
+    assert len(out) == 28
+    assert (out[0].id, out[0].name) == (first["recipe_id"], first["name"])
+    assert all(r.categories == () for r in out)
+    groups = categories_for(out)
+    assert [(n, len(rs)) for n, rs in groups] == [("All recipes", 28)]
+
+
+def test_categories_fall_back_to_tags():
+    raw = {"recipes": {"items": [
+        {"recipe_id": "1", "name": "A", "categories": [{"name": "Dinner"}], "tags": [{"name": "x"}]},
+        {"recipe_id": "2", "name": "B", "categories": [], "tags": [{"name": "Quick"}, "Easy"]},
+        {"recipe_id": "3", "name": "C", "categories": ["Soup"], "tags": []},
+        {"recipe_id": "", "name": "no id"},
+        {"recipe_id": "5", "name": ""},
+    ]}}
+    out = mealie.parse_recipes(raw)
+    assert [(r.id, r.categories) for r in out] == [
+        ("1", ("Dinner",)),
+        ("2", ("Quick", "Easy")),
+        ("3", ("Soup",)),
+    ]
+
+
+def test_parse_recipe_fixture():
+    r = mealie.parse_recipe(fixture("get_recipe.json"))
+    assert r.name == "Tini's Famous Mac and Cheese"
+    assert r.meta == ""
+    assert r.image_rev is None
+    assert len(r.ingredients) == 13
+    assert (r.ingredients[0].quantity, r.ingredients[0].text) == ("1 lb.", "cavatappi pasta, cooked")
+    assert (r.ingredients[1].quantity, r.ingredients[1].text) == ("16 ounces", "mozzarella cheese, grated")
+    assert len(r.steps) == 9
+    assert r.steps[1].text == "Cook cavatappi according to package instructions. Drain and set aside."
+
+
+def test_parsed_ingredient_uses_quantity_unit_food():
+    raw = recipe_with(ingredients=[
+        {"title": "Sauce", "note": "", "display": ""},
+        {"quantity": 1.5, "unit": {"name": "cup", "abbreviation": "c"}, "food": {"name": "flour"}, "note": "sifted"},
+        {"quantity": 0.5, "unit": {"name": "teaspoon"}, "food": {"name": "salt"}, "note": ""},
+        {"quantity": 2.0, "unit": None, "food": {"name": "eggs"}, "note": ""},
+        {"quantity": 0.0, "unit": None, "food": {"name": "pepper"}, "note": None},
+        {"quantity": 0.333, "unit": None, "food": {"name": "onion"}},
+    ])
+    got = [(i.id, i.quantity, i.text) for i in mealie.parse_recipe(raw).ingredients]
+    assert got == [
+        ("0", "1½ c", "flour, sifted"),
+        ("1", "½ teaspoon", "salt"),
+        ("2", "2", "eggs"),
+        ("3", "", "pepper"),
+        ("4", "⅓", "onion"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "display,quantity,text",
+    [
+        ("Salt and pepper to taste", "", "Salt and pepper to taste"),
+        ("1 1/2 cups sugar", "1 1/2 cups", "sugar"),
+        ("2-3 cloves garlic", "2-3 cloves", "garlic"),
+        ("½ tsp. vanilla", "½ tsp.", "vanilla"),
+        ("1.5 Tablespoons of butter", "1.5 Tablespoons", "butter"),
+        ("3 large eggs", "3 large", "eggs"),
+        ("2 carrots", "2", "carrots"),
+        ("1 can of beans", "1 can", "beans"),
+    ],
+)
+def test_ingredient_without_amount(display, quantity, text):
+    raw = recipe_with(ingredients=[{"quantity": 0.0, "food": None, "unit": None, "note": display, "display": display}])
+    (i,) = mealie.parse_recipe(raw).ingredients
+    assert (i.quantity, i.text) == (quantity, text)
+
+
+def test_unparsed_ingredient_text_fallbacks():
+    raw = recipe_with(ingredients=[
+        {"food": None, "note": "a pinch", "display": ""},
+        {"food": None, "note": "", "display": "", "original_text": "zest"},
+    ])
+    got = [(i.quantity, i.text) for i in mealie.parse_recipe(raw).ingredients]
+    assert got == [("", "a pinch"), ("", "zest")]
+
+
+def test_meta_from_servings_and_seconds():
+    raw = recipe_with(recipe_servings=4.0, total_time_seconds=5400, recipe_yield="ignored")
+    assert mealie.parse_recipe(raw).meta == "Serves 4 · 1 hr 30 min"
+    raw = recipe_with(recipe_servings=0.0, recipe_yield="2 loaves", total_time_seconds=61)
+    assert mealie.parse_recipe(raw).meta == "Serves 2 loaves · 2 min"
+    raw = recipe_with(recipe_servings=2.5, image="abcd")
+    r = mealie.parse_recipe(raw)
+    assert r.meta == "Serves 2.5" and r.image_rev == "abcd"
+
+
+def test_step_durations_found():
+    raw = recipe_with(instructions=[
+        {"title": "Prep", "text": ""},
+        {"text": "Bake 25 minutes", "title": None},
+    ])
+    (step,) = mealie.parse_recipe(raw).steps
+    assert step.text == "Bake 25 minutes"
+    assert [d.seconds for d in step.durations] == [1500]
+
+
+def test_mealplan_empty_fixture():
+    assert mealie.parse_mealplan(fixture("get_mealplan.json"), date(2026, 11, 28)) == []
+
+
+def test_mealplan_order_and_text_only_skipped():
+    day = date(2026, 11, 28)
+
+    def e(meal, rid, name, d="2026-11-28"):
+        recipe = {"recipe_id": rid, "name": name} if rid else None
+        return {"entry_type": meal, "mealplan_date": d, "title": "", "recipe": recipe}
+
+    raw = {"mealplan": [
+        e("dinner", "d", "Dinner dish"),
+        e("snack", "n", "Snack"),
+        e("side", "s", "Side"),
+        e("lunch", None, "text only"),
+        e("breakfast", "b", "Eggs"),
+        e("lunch", "l", "Wrap", d="2026-11-29"),
+        e("lunch", "l2", "Soup"),
+    ]}
+    got = [(p.id, p.name, p.meal) for p in mealie.parse_mealplan(raw, day)]
+    assert got == [
+        ("b", "Eggs", "breakfast"),
+        ("l2", "Soup", "lunch"),
+        ("d", "Dinner dish", "dinner"),
+        ("s", "Side", "side"),
+        ("n", "Snack", "snack"),
+    ]
 
 
 class EntriesHA:
