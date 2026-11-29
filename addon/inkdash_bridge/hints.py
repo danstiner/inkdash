@@ -11,6 +11,8 @@ def _labelled(opts: Options) -> list[tuple[str, str]]:
     """(option path, entity id) for every configured entity."""
     out: list[tuple[str, str | None]] = [("weather", opts.weather), ("climate", opts.climate)]
     out += [(f"lights[{i}]", light.entity) for i, light in enumerate(opts.lights)]
+    out += [(f"actions[{i}]", a.button) for i, a in enumerate(opts.actions) if a.button != "cook"]
+    out += [("timer_speaker", opts.timer_speaker), ("shopping_list", opts.shopping_list)]
     for name in ("car", "power", "garage", "printer", "vacuum", "litter_box"):
         section = getattr(opts, name)
         if section is None:

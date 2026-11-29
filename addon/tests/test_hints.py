@@ -37,6 +37,14 @@ def test_hint_labels_weather_and_lights():
     assert lines[1].startswith("lights[0]: light.l not found. light entities: none")
 
 
+def test_hints_cover_actions_timer_speaker_and_shopping_list():
+    opts = _opts(actions=[{"button": "cook"}, {"button": "switch.typo"}],
+                 timer_speaker="media_player.kitchen", shopping_list="todo.shop")
+    lines = entity_hints(opts, _states("weather.home", "switch.plug"))
+    assert [l.split(":")[0] for l in lines] == ["actions[1]", "timer_speaker", "shopping_list"]
+    assert "switch entities: switch.plug" in lines[0]
+
+
 def test_hints_cover_vacuum_and_litter_box():
     opts = _opts(vacuum={"entity": "vacuum.rno", "battery": "sensor.rb"},
                  litter_box={"status": "sensor.lr_stat", "pet_name": "Mr. Whiskers", "litter_below": 70})

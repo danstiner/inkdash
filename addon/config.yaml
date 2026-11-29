@@ -1,7 +1,7 @@
 name: inkdash
 version: "0.1.0"
 slug: inkdash
-description: Serves an e-ink dashboard's data (calendar, weather, lights, car, power, tasks) from Home Assistant
+description: Serves an e-ink dashboard's data (calendar, weather, actions, car, power, tasks) from Home Assistant
 arch:
   - aarch64
   - amd64
