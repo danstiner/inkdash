@@ -4,8 +4,11 @@ A calm home dashboard for the reMarkable 2's 10.3" e-ink touch screen (1872 × 1
 landscape). The 7.3" panel comes later, with a layout of its own.
 At the top are the time, date and weather, today's events and to-dos, and the
 artwork of the day; a one- or two-line summary of the day sits under the header, above the lists.
-Along the bottom, four touch cards: the thermostat set point, lights, the car's
-charge and the house (exceptions only).
+Along the bottom, four touch cards: the thermostat set point, actions (lights,
+switches and a Cook button), the car's charge and the house (exceptions only).
+Cook opens a recipe card from Mealie, with ingredients to cross off, tappable
+step timers and a shopping-list button, while the time, timers, music and the
+house card stay in view.
 
 The design lives in [`DESIGN.md`](DESIGN.md), and the Qt Quick app in `app/`
 implements it. The app lays out the tablet's own 1872 × 1404 pixels and draws
@@ -87,7 +90,11 @@ They invert while pressed, which is the quickest feedback e-ink can give.
 
 - **Heat:** – / + change the set point, and "Heating" / "Idle" follows. When
   the system is cooling, the card becomes **Cool** and adjusts that set point.
-- **Lights:** tap a bulb to switch it. Solid means on.
+- **Actions:** tap a bulb to switch a light or switch. Solid means on. Tap Cook
+  to pick a recipe.
+- **Cooking:** tap a recipe to open it. Tap an ingredient to cross it off, a
+  bold underlined time in a step to start a timer, a "+" to add the ingredient
+  to the shopping list, and × to close. Long recipes have pages (‹ ›).
 - **To-dos:** tap one to tick it. It leaves the list a moment later.
 - **Artwork:** tap it to open the gallery. In the gallery, tap the left or
   right third to browse, or the middle to return.
@@ -96,7 +103,8 @@ They invert while pressed, which is the quickest feedback e-ink can give.
   reMarkable.
 
 With a `ws://` data source (the add-on's `/live`), taps go back to Home Assistant
-as actions: the thermostat's set points, a light's on/off, and completing a task.
+as actions: the thermostat's set points, a light's or switch's on/off, completing a
+task, and the cooking view (Mealie recipes, through Home Assistant).
 A tap shows at once and settles when the add-on confirms it; if the add-on can't
 be reached or doesn't answer, the control reverts and a "Couldn't reach …" row
 appears. With a file or http(s) source, changes stay local.
@@ -117,10 +125,11 @@ local `HH:MM`. Any number may be `null`, which shows as "—".
 | `tasks` | `[{id, title, done, due, overdue}]` | open to-dos with checkboxes; done ones are hidden. `due` is an ISO date or `null`; an overdue task shows its due date |
 | `cards` | up to four typed cards | the bottom row, left to right; an unknown type leaves its column empty |
 | `cards[]` `climate` | `entity`, `mode` (heat/cool/heat_cool/off), `action`, `current`, `humidity`, `heatTo`, `coolTo` | Heat card |
-| `cards[]` `lights` | `lights: [{entity, name, on}]` | Lights card (first three) |
+| `cards[]` `actions` | `label` ("Actions", or "Lights" for the old lights-only form), `buttons: [{kind: "light", entity, name, on} \| {kind: "cook", name}]` | Actions card (first three buttons) |
 | `cards[]` `car` | `battery`, `limit`, `line` | Car card: percentage, bar with a tick at the limit, and `line` verbatim ("To 80% · 11:40 pm") |
-| `cards[]` `status` | `label`, `rows: [{icon, text, strong, detail?}]` | Home card: the rows as given, `detail` (e.g. a time) right-aligned in grey; with more than three, the first two and "+N more" |
+| `cards[]` `status` | `label`, `rows: [{icon, text, strong, detail?, hideWith?}]` | Home card: the rows as given, `detail` (e.g. a time) right-aligned in grey; a row with `hideWith` (a card type) is left out while that card is on screen; with more than three, the first two and "+N more" |
 | `activity` | `timers: [{entity, id, name, status, finishesAt, remaining}]`, `media: [{entity, player, title, artist, state, cover {key, rev} \| null, canPrevious, canNext, canVolume}]` | Replaces the artwork with voice timers and playing media; present only when a timer or player is active, otherwise absent. Covers are fetched relative to the data's address, as `media/<key>-row.png?v=<rev>` (`-hero` for the large cover) |
+| `cooking` | `{view: "picker", planned, recent, categories}` or `{view: "recipe", canShop, recipe {id, name, meta, photo, ingredients, steps}}`; absent when closed | The recipe picker or recipe card, in place of the dashboard's left two columns. Shapes in [`DATA-PLAN.md`](DATA-PLAN.md) |
 
 Anything that can serve this JSON can drive the dashboard via
 `--data http://… --refresh 60`, for example a Home Assistant automation or a

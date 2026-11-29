@@ -2,7 +2,8 @@
 
 How the dashboard gets its data: Home Assistant, Google Calendar, Todoist,
 weather, the thermostat, lights, car and house sensors, and a summary written
-by a language model. It also covers how taps on the screen get back to them.
+by a language model. It also covers how taps on the screen get back to them, and
+the cooking view (recipes from Mealie, step timers).
 
 The app already defines what it needs: `data/fake-data.json` is the whole
 contract (see README, *Data*). This plan is about producing that JSON from real
@@ -25,7 +26,8 @@ sources, keeping it live, and carrying actions back.
 | Litter box | Litter-Robot 4, through Home Assistant |
 | Smart locks | none |
 | Plant sensors | later: thirsty plants become Home exceptions |
-| Action cards | the four from the design for v0; the contract is shaped so cards become configurable later |
+| Action cards | the four from the design for v0; the contract is shaped so cards become configurable later. The second is the **Actions** card: lights, switches and a Cook button, picked in the options |
+| Recipes | **Mealie**, read through Home Assistant's Mealie integration; the add-on keeps the open recipe and runs the step timers |
 | Weather | NWS |
 | Summary | Home Assistant **AI Task** entities tried in order: Ollama on the desktop, then Claude; a rule-based sentence if both fail |
 | Panel | partial refresh under 100 ms, so updates show promptly. A full refresh after **30 partial updates** (a guess, tunable) and once overnight |
@@ -175,9 +177,19 @@ The add-on connects to `ws://supervisor/core/websocket` and authenticates with
 - **Confirmation:** Nest reports the new state a few seconds later, which is
   well inside the 15 s window the screen waits.
 
-### Lights
+### Actions card (lights, switches, Cook)
 
-`light.*` states, with short names from the options ("Living").
+The `actions` option lists up to three buttons, in order. Each is a `button`
+(`cook`, or a `light.` or `switch.` entity) with an optional `name`.
+
+- A light or switch button shows the entity's on/off state. The name is the
+  option's `name`, else the entity's friendly name, else its object id.
+- The `cook` button opens the cooking view (see Cooking). Its name is "Cook"
+  unless the option says otherwise.
+- The card is labelled "Actions". More than three buttons are cut.
+- **The old `lights` option** (`entity`, `name`) still works while `actions`
+  is empty: the card is then labelled "Lights", has those lights only and no
+  Cook button. With neither option there is no card.
 
 ### Car (Ioniq 5, through Hyundai Bluelink)
 
@@ -297,11 +309,37 @@ On the Home card:
   card they would redraw after every visit.
 - Ready, cycle-complete, paused, powering up and unknown codes show nothing.
 
-Regular-weight Home rows are ordered newest first by when each last changed:
-the printer state's last change, power's threshold crossing, Ron's state
-change, the litter status change for "busy", and the last change of the
-weight row's displayed text (a re-weigh that rounds to the same text doesn't
-move it). Ties keep that order.
+**Order of the Home rows.** The tiers stay: the app's own rows ("Offline
+since …", "Couldn't reach …") first, then bold rows, then regular rows. Within
+the add-on's two tiers, the row whose state changed most recently comes first.
+A new reading of the same state (power from 1.8 to 1.9 kW, the charge from 72%
+to 73%) isn't a change, so rows don't reshuffle on every reading. Where the
+add-on gets each time:
+
+- Bold rows: a notification's `created_at`; the garage door's `last_changed`;
+  a plant from when it became thirsty (kept by the add-on); the vacuum's and
+  the litter box's `last_changed`.
+- Regular rows: the printer state's last change, power's threshold crossing,
+  Ron's state change, the litter status change for "busy", and the last change
+  of the weight row's displayed text (a re-weigh that rounds to the same text
+  doesn't move it).
+- Times the add-on records itself reset to its start time after a restart.
+
+Ties keep this order: notifications, garage, plants, printer, power, Ron,
+litter box, EV.
+
+**The EV row.** With the `car` option set and the battery known, the Home card
+gets a row: "EV 72%", or "EV 72% → 80%" while charging with a limit (no finish
+time: it wouldn't fit the card). The icon shows the state: a battery with a
+bolt while charging, a plug when plugged in and not charging, a battery when
+unplugged. Below 20% the row is bold; otherwise it is a regular row. Its time
+is when the charge state or the 20% line last changed. No row when the charge
+is unknown.
+
+The row carries `"hideWith": "car"`: the app leaves out any row whose
+`hideWith` card type is on screen, before counting "+N more". So the EV row
+shows only while the EV card is hidden (while cooking). The summary's house
+facts leave such rows out, since the car has its own facts.
 
 ### Locks
 
@@ -332,6 +370,11 @@ Shown in place of the artwork while something is active (DESIGN.md has the look)
 
   The timer's id travels as `timer`: the app uses `id` for its own request id.
 
+- **Kitchen timers** (started from a recipe step, see Cooking) appear in
+  `activity.timers` like voice timers, with `entity: "inkdash.kitchen"`, ids
+  `k1`, `k2`, … and the name "Step N" (the 1-based step number). The same four
+  timer actions with that entity go to the add-on, not to a `timer_list`.
+
 ### Plants (later)
 
 - **Source:** a moisture sensor per plant, with a threshold.
@@ -343,6 +386,92 @@ Shown in place of the artwork while something is active (DESIGN.md has the look)
 The artwork comes from the add-on too: `GET /art/catalog.json` and `GET /art/<id>-panel.png` / `-full.png`,
 behind the same token, and cover pictures at `GET /media/<key>-row.png` and `-hero.png`. See the Artwork section of [`addon/DOCS.md`](addon/DOCS.md).
 
+## Cooking (recipes from Mealie)
+
+The add-on keeps the cooking state, so the tablet only shows it and taps
+change it. DESIGN.md has the look; `docs/superpowers/specs/2026-11-28-recipe-card-design.md`
+has the reasons.
+
+- **Source:** Home Assistant's Mealie integration, through three actions with
+  responses over the existing WebSocket: `mealie.get_recipes`,
+  `mealie.get_recipe` and `mealie.get_mealplan`. The Mealie config entry is
+  found at startup, like calendars and players; restart the add-on after
+  adding it. Without an entry, Cook shows a failure row ("Mealie not set up").
+- **Categories** come from the recipe summaries (tags if there are no
+  categories; "All recipes" if neither).
+- **Durations** are found in each step's text: numbers, decimals and
+  fractions; minutes, hours and seconds; compounds ("1 hour 30 minutes");
+  ranges ("2 to 3 hours"), which count as the shorter time.
+- **Photos:** Mealie serves its images from its own web server, which the
+  tablet can't reach. The `mealie_url` option gives the add-on its address (on
+  Home Assistant OS, `http://a0d7b954-mealie:9001`). The add-on downloads
+  `<mealie_url>/api/media/recipes/<id>/images/original.webp` once, without a
+  login (Mealie doesn't ask for one), renders it grey and 549 px wide, keeps
+  the aspect, and serves it at `GET /recipe/<key>-side.png` behind the dashboard
+  token. Only the open recipe's photo is kept. Without `mealie_url`, no photos.
+- **State** is kept in `cooking.json` in `/data`: the view, the open recipe,
+  what is crossed off, the last 10 recipes opened. Reopening the same recipe
+  within 12 hours of closing it keeps what was crossed off; another recipe
+  starts fresh. A view with no tap on it for 12 hours closes, unless a timer
+  started from it is still running.
+
+### The `cooking` key
+
+Absent when nothing is open. Two shapes:
+
+```json
+{"view": "picker",
+ "planned": [{"id": "…", "name": "Short ribs", "meal": "dinner"}],
+ "recent": [{"id": "…", "name": "Short ribs"}],
+ "categories": [{"name": "Mains", "recipes": [{"id": "…", "name": "Short ribs"}]}]}
+
+{"view": "recipe", "canShop": true,
+ "recipe": {"id": "…", "name": "Short ribs", "meta": "Serves 4 · 3 hr 30 min",
+            "photo": {"key": "…", "rev": "…"},
+            "ingredients": [{"id": "…", "quantity": "2 cups", "text": "dry red wine", "crossed": false}],
+            "steps": [{"text": "Simmer for about 8 minutes.",
+                       "durations": [{"start": 17, "end": 26, "seconds": 480}]}]}}
+```
+
+- `planned` is today's meal plan entries that have a recipe (house time zone),
+  in breakfast, lunch, dinner, side order. `recent` is newest first.
+  `categories` hold Mealie's categories, names sorted, recipes A to Z.
+- `meta` is "" when there is nothing to show. `photo` is `null` without one;
+  the app fetches `recipe/<key>-side.png?v=<rev>` relative to the data's address.
+- `canShop` is true when `shopping_list` is set (it turns the "+" marks on).
+- `start` and `end` are character offsets of the duration in `text`, `end`
+  exclusive. `seconds` is for the add-on's use; the app sends step and
+  duration indexes, never seconds.
+
+### Cooking actions
+
+All allowlisted, and each one counts as a tap for the 12-hour idle rule.
+
+| Tap | Message | Carried out as |
+|---|---|---|
+| Cook | `cooking.picker` `{}` | Fetch recipes and today's plan, show the picker. Refused with "Mealie not set up" without a Mealie entry. |
+| A recipe title | `cooking.open` `{recipe}` | The id must be in the picker's lists or the recent list. The card appears only after the recipe has been fetched. |
+| × | `cooking.close` `{}` | Close the picker or recipe. |
+| An ingredient | `cooking.cross` `{ingredient, crossed}` | Cross it off or bring it back; an unknown id is refused. |
+| + | `cooking.shop` `{ingredient}` | `todo.add_item` on `shopping_list`, the item being quantity and text. Refused with "No shopping list" when unset. |
+| A duration | `cooking.timer` `{step, duration}` | Start a kitchen timer named "Step N". The indexes must exist in the open recipe. Starting one that is already running or paused does nothing. |
+
+### Kitchen timers
+
+There is no Home Assistant voice satellite yet, and the tablet can't make a
+sound, so the add-on runs the step timers itself (`kitchen_timers.py`).
+
+- They show in `activity.timers` (see Activity: timers and media), in the same
+  order as voice timers. A finished one stays until dismissed, or 12 hours.
+- They are kept in `kitchen-timers.json` in `/data` and survive a restart.
+  One that finished while the add-on was down shows as finished, and is
+  announced only if it finished less than 2 minutes before the add-on came back.
+- When one finishes the add-on calls `tts.speak` on a TTS entity (`tts.piper`
+  if there is one, else the first `tts.*`), with `media_player_entity_id` set
+  to the `timer_speaker` option and the message "Step 5 timer is done". Once
+  only. Without `timer_speaker` or a TTS entity it is silent and the row just
+  inverts.
+
 ## The contract, shaped for configurable cards
 
 For v0, the bottom row stays the four cards from the design. To let it become
@@ -353,12 +482,20 @@ cards as an ordered, typed list, and the add-on does the deciding:
 "cards": [
   {"type": "climate", "entity": "climate.hallway", "mode": "heat", "action": "heating",
    "current": 66, "humidity": 38, "heatTo": 68, "coolTo": 76},
-  {"type": "lights", "lights": [{"entity": "light.kitchen", "name": "Kitchen", "on": true}, …]},
+  {"type": "actions", "label": "Actions", "buttons": [
+    {"kind": "light", "entity": "light.kitchen", "name": "Kitchen", "on": true},
+    {"kind": "cook", "name": "Cook"}]},
   {"type": "car", "battery": 72, "limit": 80, "line": "To 80% · 11:40 pm"},
   {"type": "status", "label": "Home", "rows": [
-    {"icon": "bolt", "text": "Using 1.8 kW", "strong": false}]}
+    {"icon": "bolt", "text": "Using 1.8 kW", "strong": false},
+    {"icon": "battery", "text": "EV 72%", "strong": false, "hideWith": "car"}]}
 ]
 ```
+
+The Actions card replaces the old `lights` type, which the app no longer draws
+(the app and add-on ship together). Its `label` is "Actions", or "Lights" for
+the old `lights` option; `buttons` has at most three, in option order. Besides
+`cards`, the contract has the optional keys `activity` and `cooking`.
 
 - **The app draws the first four cards, in order, by `type`.** An unknown type
   draws nothing rather than breaking the screen.
@@ -420,10 +557,14 @@ media_exclude: []                    # media players to leave out of the activit
 todoist_token: "…"                   # password
 todoist_filter: "today | overdue"
 climate: climate.living_room         # Nest
-lights:
-  - {entity: light.living_room, name: Living}
-  - {entity: light.kitchen, name: Kitchen}
-  - {entity: light.porch, name: Porch}
+actions:                             # up to three buttons, in order
+  - {button: light.living_room, name: Living}
+  - {button: switch.eve_plug_1, name: Backyard}
+  - {button: cook}
+# lights: [{entity: light.kitchen, name: Kitchen}]   # old form, used while actions is empty
+mealie_url: http://a0d7b954-mealie:9001   # recipe photos (Home Assistant OS Mealie add-on)
+timer_speaker: media_player.kitchen_display   # announces finished recipe timers
+shopping_list: todo.shopping_list    # where the recipe "+" adds ingredients
 car:                                 # Ioniq 5 (kia_uvo); IDs are examples
   battery: sensor.ioniq_5_ev_battery_level
   limit: number.ioniq_5_ac_charging_limit
@@ -481,10 +622,10 @@ ghosting, so fewer is better even when they're fast.
 | Tap | Message | Carried out as |
 |---|---|---|
 | Heat or cool – / + | `climate.set` with the new set point, once taps stop for about 1.5 s | `climate.set_temperature`, with `temperature`, or `target_temp_low` / `target_temp_high` in `heat_cool` mode |
-| Light | `light.set` with the desired on/off state | `light.turn_on` / `light.turn_off`. Sending the desired state rather than a toggle means a retry can't flip it twice. |
+| Light or switch button | `light.set` with the desired on/off state | `light.turn_on` / `light.turn_off`, in the entity's own domain (`switch.turn_on` for a switch). Sending the desired state rather than a toggle means a retry can't flip it twice. Allowed for the `actions` buttons and the old `lights`. |
 | Tick a to-do | `todo.complete` with the Todoist task id, sent when the 2.5 s "leaving" delay ends, so un-ticking within that window sends nothing | Close the task through Todoist's API |
 
-The activity panel's taps are listed under Activity: timers and media.
+The activity panel's taps are listed under Activity: timers and media, and the cooking taps under Cooking.
 
 The screen updates the moment it's tapped, which it already does. It then
 keeps that local value until one of three things happens:

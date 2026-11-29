@@ -22,7 +22,7 @@ Serves the data for an e-ink dashboard from Home Assistant as one JSON document,
 The display itself uses the live socket, `ws://<home-assistant-host>:8765/live`, with
 the same `Authorization: Bearer <dashboard_token>` header. The add-on pushes a new
 dashboard whenever something visible changes, and a heartbeat every 60 seconds. The
-display sends taps back over it (thermostat set points, lights, completing a task).
+display sends taps back over it (thermostat set points, lights and switches, completing a task, the cooking view).
 `/dashboard.json` stays available for checking the data by hand.
 
 At startup the add-on logs one warning for every configured entity ID that does not
@@ -42,9 +42,9 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 | `media_exclude` | Media player entity IDs to leave out of the activity panel (a TV that reports playing whenever an app is open). Players are read at startup. |
 | `actions` | List of buttons for the Actions card, in order. Each is a `button` (`cook`, or a `light.` or `switch.` entity) and an optional `name` (the label; a light or switch falls back to its Home Assistant name, `cook` to "Cook"). Three buttons show; list the ones you want first. Example: `- button: switch.eve_plug_1` with `name: Backyard`, then `- button: cook`. |
 | `lights` | The old form of `actions`: a list of `entity` (a light entity) and `name` (the label shown). It still works while `actions` is empty, showing the lights only (a "Lights" card, no Cook button). |
-| `mealie_url` | Optional. Your Mealie address, for recipes behind the `cook` button. On Home Assistant OS with the Mealie add-on: `http://a0d7b954-mealie:9001`. |
-| `timer_speaker` | Optional. Media player that announces finished recipe timers. |
-| `shopping_list` | Optional. To-do list the recipe "+" button adds ingredients to. |
+| `mealie_url` | Optional. Your Mealie address, used only for recipe photos. On Home Assistant OS with the Mealie add-on: `http://a0d7b954-mealie:9001`. Without it, recipes show no photo. |
+| `timer_speaker` | Optional. Media player that announces finished recipe timers (through a TTS entity: `tts.piper` if you have it, else the first one found). Without it, finished timers are silent. |
+| `shopping_list` | Optional. To-do entity (for example `todo.shopping_list`) that the recipe "+" button adds ingredients to. Without it, there are no "+" buttons. |
 | `car.battery` | Battery level sensor. Set it to enable the car card. |
 | `car.limit` | AC charge limit number entity (shown while charging at home or on AC). |
 | `car.dc_limit` | DC charge limit number entity (shown while DC fast charging). |
@@ -83,6 +83,34 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 The display's Actions card shows at most three buttons; list the ones you want first. Each name shows under its button, and long ones are shortened (about 7 letters fit).
 
 Home Assistant notifications show on the Home card until they are cleared in Home Assistant. A print in progress shows in regular text: its finish time, or "Printing" when there is none. With `vacuum` set, "Ron stuck" shows in bold, and "Ron vacuuming", "returning" or "charging" in regular text. With `litter_box` set, a full drawer, a fault or low litter shows in bold ("Empty litter box", "Add litter"), and "Litter box busy" and the pet's weight in regular text. Regular rows are ordered newest first.
+
+## Cooking
+
+The Cook button on the Actions card (list `cook` in `actions`) opens a recipe
+picker on the display: today's meal plan, recently opened recipes, and Mealie's
+categories. Tapping a recipe opens it as a card with a photo, the ingredients
+and the method. While it is open the time, timers, music and the Home card stay
+on screen; the other cards are hidden.
+
+- **Needs** Home Assistant's Mealie integration, with your Mealie set up in it.
+  The add-on reads recipes through it, so it needs no Mealie login. It finds the
+  Mealie entry when it starts: restart the add-on after adding the integration.
+  Without it, tapping Cook shows "Mealie not set up" on the Home card.
+- **Photos** come straight from Mealie's web server, so set `mealie_url`. On
+  Home Assistant OS with the Mealie add-on that is `http://a0d7b954-mealie:9001`.
+  The add-on serves the photo greyscale; it keeps only the open recipe's.
+- **Crossing off** an ingredient is kept with the recipe. Reopening the same
+  recipe within 12 hours keeps it; another recipe starts fresh.
+- **Shopping list:** with `shopping_list` set, the "+" beside an ingredient adds
+  it (quantity and name) to that Home Assistant to-do list.
+- **Timers:** a time in a step (such as "8 minutes"; for a range like "2 to 3
+  hours", the shorter) starts a timer named "Step 5". It shows in the timers
+  panel like a voice timer and can be paused, resumed, cancelled or dismissed.
+  The add-on runs it, so it survives a restart. When it finishes, the add-on has
+  `timer_speaker` say "Step 5 timer is done", once. A finished timer drops off
+  after 12 hours.
+- **Closing:** tap ×. A recipe or picker nobody has tapped for 12 hours closes
+  itself, unless a timer started from it is still running.
 
 ## Timers and media
 
