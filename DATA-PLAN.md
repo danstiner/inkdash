@@ -128,9 +128,11 @@ The add-on connects to `ws://supervisor/core/websocket` and authenticates with
 - **Three days.** The contract has `calendar.days`: 3 entries, today first,
   each `{"date": "YYYY-MM-DD", "events": [...]}`. An event looks like one in
   `calendar.today`: `title` and `allDay`, or `start` and `end` as "HH:MM",
-  clamped to "00:00" and "23:59". An event that crosses a day's edge also has
-  `from` and `until`, its real start and end ("HH:MM", or "YYYY-MM-DD HH:MM"
-  when that is on another day). The app's three-day view (tap TODAY) reads it.
+  clamped to "00:00" and "23:59". An event cut at the day's start also has
+  `from`, its real start, and one cut at the day's end `until`, its real end
+  ("HH:MM", or "YYYY-MM-DD HH:MM" when that is on another day); one cut at
+  both has both. An event ending exactly at midnight isn't cut: it ends
+  "23:59", with no `until`. The app's three-day view (tap TODAY) reads it.
   `calendar.today` is unchanged. The summary's event details still come only
   from today's events.
 - **All-day events** (holidays, birthdays, "Mom visiting") become **untimed
