@@ -211,20 +211,21 @@ percentage under HOME if the action card ev is not visible"). Rendered in
   - So the EV row rises to the top of its tier when charging starts, as the
     user wanted ("while charging it will naturally bump up"), and sinks as
     other things change after it.
-  - Each Home row in the contract gets a `since` time (ISO), and the car card
-    gets the time its charging state last changed, so the app can merge the EV
-    row by the same rule. The add-on takes the time from Home Assistant's
-    `last_changed` where one entity carries the state, and records it itself
-    otherwise (power threshold, the 20% line); times it records reset to the
-    add-on's start time after a restart *(builder's call)*.
+  - The add-on orders the rows. It takes each state-change time from Home
+    Assistant's `last_changed` where one entity carries the state, and records
+    it itself otherwise (power threshold, a plant's thirst, the EV state and
+    the 20% line); times it records reset to the add-on's start time after a
+    restart *(builder's call)*.
   - This replaces the fixed order in `2026-11-27-home-card-tiers-design.md`
     ("Rows, in order", items 2–6); DESIGN.md's Home section follows.
 - No row when the car's charge is unknown ("No data from the car").
 - The render (`assets/2026-11-28-recipe-ev-rows.png`) predates the ordering
   rule: it shows the EV row's look, not its place.
-- The app builds the row, since only it knows whether the EV card is shown. It
-  needs the car card to carry the charging state (charging / plugged in /
-  unplugged) as a field, not only inside its `line` text; the add-on adds it.
+- The add-on builds the row and places it by the ordering rule, tagged
+  `"hideWith": "car"`; the app leaves out any row whose `hideWith` card type is
+  on screen, before counting "+N more" *(settled in planning: keeps all
+  ordering in the add-on and needs no timestamps in the contract)*. The
+  summary's house facts leave such rows out (the car has its own facts).
 
 ### Picker
 
