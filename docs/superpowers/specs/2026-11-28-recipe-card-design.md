@@ -1,12 +1,12 @@
 # Cooking: a recipe card on the dashboard — design
 
 Agreed with the user in conversation, 2026-11-28. Renders from a throwaway
-spike of the real app: `assets/2026-11-28-recipe-card-f.png` (the card),
-`assets/2026-11-28-recipe-side-timers.png` (the side column with a 90 min and a
-2 hr 30 min timer), `assets/2026-11-28-recipe-picker-mock.png` (an earlier
-picker mock, in the old middle-only frame; the content carries over, the frame
-doesn't). The spike's grey box stands in for the recipe photo, and its timer
-reads "1 min" because of how the sample timer was set up.
+spike of the real app: `assets/2026-11-28-recipe-card.png` (the card, layout
+E1), `assets/2026-11-28-recipe-picker-mock.png` (an earlier picker mock, in the
+old middle-only frame; the content carries over, the frame doesn't). The
+spike's grey box stands in for the recipe photo, its timer reads "1 min"
+because of how the sample timer was set up, and its Lights card predates the
+Actions card below.
 
 ## Intent
 
@@ -87,11 +87,17 @@ short ribs recipe") should later be able to drive the same state that taps do.
   labelled variant.
 - C: full screen with a timer/music strip at the bottom. Room for everything,
   but loses the dashboard entirely.
-- E1/E2: the recipe over the left two of three columns at full height, time
-  and activity in column 3.
-- **F — chosen:** four columns. Ingredients one column, method two, and a side
-  column with the time, photo, activity and one action card. The whole sample
-  recipe (12 ingredients, 7 steps) fits on one page.
+- **E1 — chosen:** the recipe over the left two of the dashboard's three
+  columns at full height, ingredients beside the method; column 3 holds the
+  time, photo, activity panel and one action card. 6 of the sample's 7 steps
+  fit on page 1. The user preferred it to E2 for "simpler and consistent
+  pagination for long ingredient lists".
+- E2: the same frame with the ingredients in two columns above a full-width
+  method. Longer lines, but only 5 steps fit.
+- F: four columns (ingredients one, method two, side column one, 168 wide).
+  The whole sample fits on one page, but the timers, player rows and clock
+  need smaller sizes at 168 px. The user went back to three columns "so we're
+  not adding complexity of more sizes for cards".
 
 ## The design
 
@@ -100,12 +106,13 @@ scale. Spacing is judged on visible ink (capitals, baselines), as elsewhere.
 
 ### Frame
 
-While cooking (picker or recipe open) the dashboard's normal layout is
-replaced by four columns, 168 wide with 32 gutters, inside the 16 px page
-padding: x = 16, 216, 416, 616.
+While cooking (picker or recipe open) the dashboard keeps its three columns
+(234.7 wide, 32 gutters, 16 px page padding) but uses them differently:
 
-- Columns 1–3 (x 16 to 584, y 16 to 584): the picker or the recipe card.
-- Column 4 (x 616, 168 wide): the side column, the same for picker and card.
+- Columns 1–2 (x 16 to 517.4, y 16 to 584, full height): the picker or the
+  recipe card.
+- Column 3 (x 549.3, 234.7 wide): the side column, the same for picker and
+  card.
 
 The masthead, weather, summary, TODAY/TODO, artwork and the four action cards
 are not shown. Opening and closing either view does a full refresh (as when
@@ -117,34 +124,24 @@ Top to bottom:
 
 1. **Time:** serif ExtraBold 80 (as the masthead), right-aligned to the
    column's right edge, its capitals level with the recipe title's capitals.
-   Four-digit times (10:00–12:59) don't fit 168 px at 80: they use 54 px, caps
-   still level with the title.
 2. **Date:** sans 16 grey, right-aligned, e.g. "Thursday, 26 November", its
-   capitals 12 px below the time's baseline. If a long day and month don't fit
-   the column, use the short day ("Wed, 30 September").
+   capitals 12 px below the time's baseline.
 3. **Photo:** the recipe's photo, full column width, cropped to fill, grey and
    dithered like the artwork. Its top 16 px below the date's baseline; it takes
    whatever height is left above the activity panel. Hidden when there is no
    photo or less than 60 px is left. Not shown in the picker.
-4. **Activity panel, narrow form:** 16 px below the photo (or the date), down to
-   32 px above the action card. Same data, order and overflow ("+k more") as
-   today, with these differences at this width:
-   - Timer rows about 70 px tall (not 92). The minutes number in serif
-     ExtraBold 54 (not 80) with "min" in serif 24; past 90 minutes the
-     "1 hr 31 min" line in 24 (not 36).
-   - Only the × button (54 × 44) at the right; no pause button. A tap anywhere
-     else on the row pauses or resumes it, as rows already allow. A paused
-     timer's title reads "<NAME> TIMER · PAUSED" (the name elides, the suffix
-     stays).
-   - Player rows: the label is the device only ("SOUNDBAR", not
-     "SPOTIFY · SOUNDBAR"), so it fits.
-   - No hero player in the narrow form: one player shows as a row.
-5. **One action card** at the cards' usual top (y 489), x 616: the Actions
-   card (see below), fixed (no swapping in this version).
+4. **Activity panel,** unchanged in its rows and sizes (timer rows 92, player
+   rows 108, "+k more"), 16 px below the photo (or the date), down to 32 px
+   above the action card. While cooking it never takes the hero form: one
+   player shows as a row *(builder's call: the hero needs the panel's full
+   height, which the photo and card take)*. The photo gives way first: it only
+   gets the height the panel's rows don't need.
+5. **One action card** at the cards' usual top (y 489), at column 3's left
+   edge: the Actions card (see below), fixed (no swapping in this version).
 
 ### Recipe card
 
-In columns 1–3 (x 16 to 584).
+In columns 1–2 (x 16 to 517.4).
 
 - **Title:** serif Bold 24, one line, elided before the ×. The × (a bare 24 px
   icon in a 54 × 44 tap area, like the activity rows) at the card's right edge,
@@ -152,9 +149,9 @@ In columns 1–3 (x 16 to 584).
 - **Meta line:** sans 16 grey under the title, "Serves 4 · 3 hr 30 min", from
   Mealie's servings/yield and total time; a missing part is left out, and the
   line is left out when both are.
-- **INGREDIENTS** (section label, x 16) and **METHOD** (section label, x 216),
+- **INGREDIENTS** (section label, x 16) and **METHOD** (section label, x 228),
   level, under the meta line.
-- **Ingredients** (column 1, 168 wide): sans 16, one per row, the quantity and
+- **Ingredients** (x 16, 180 wide, as rendered): sans 16, one per row, the quantity and
   unit in bold, then the rest ("**2 cups** dry red wine"). A long ingredient
   wraps to a second line rather than eliding. Row pitch line + 6.
   - Tap an ingredient: crossed off (grey, strike-through); tap again to undo.
@@ -163,9 +160,9 @@ In columns 1–3 (x 16 to 584).
     adds it to the shopping list. A confirmation is the "+" turning to a check
     for a few seconds; this state is the tablet's only (no contract field).
     Adding the same ingredient twice adds it twice. On a failure the "+"
-    comes back and the failure line shows (see Failures). This mark was shown in an earlier mock and not objected
-    to; it is not in the F render.
-- **Method** (columns 2–3, 368 wide): numbered steps, the number serif Bold 16,
+    comes back and the failure line shows (see Failures). This mark was shown in an earlier mock and not
+    objected to; it is not in the E1 render.
+- **Method** (x 228 to 517.4, about 289 wide): numbered steps, the number serif Bold 16,
   the text serif Medium 16 on a 22 px line, 12 px between steps.
   - Durations in a step are bold and underlined and tappable: a tap starts a
     timer for that duration, named "Step N" (shows as "STEP 5 TIMER"). A range
@@ -174,14 +171,13 @@ In columns 1–3 (x 16 to 584).
   columns together: page n shows the n-th chunk of each, and the card has as
   many pages as the longer of the two needs. Steps don't split across pages.
   Where the pages break is measured at run time from the laid-out text
-  (the sample's fitting on one page was measured on the render, not a
-  budget). The pager "‹ 1 / 2 ›" (chevrons in 44 px tap areas, the count grey) sits at
+  (the render's 6-of-7 steps on page 1 is a measurement, not a budget). The pager "‹ 1 / 2 ›" (chevrons in 44 px tap areas, the count grey) sits at
   the card's bottom right, only when there is more than one page. Turning a
   page is a partial refresh.
 
 ### Picker
 
-In columns 1–3, with the same side column (no photo).
+In columns 1–2, with the same side column (no photo).
 
 - Title "What's cooking?" (serif Bold 24) and × (closes back to the dashboard),
   placed as the recipe title and ×.
@@ -191,7 +187,7 @@ In columns 1–3, with the same side column (no photo).
   settled in review)*
 - **RECENT** (column 1, under it): the last recipes opened on the dashboard,
   newest first, as many as fit.
-- **BROWSE** (columns 2–3): Mealie's categories with their recipe counts.
+- **BROWSE** (column 2): Mealie's categories with their recipe counts.
   Tapping a category shows its recipes, A–Z, in serif 18, paged like the card,
   with "‹ <Category>" to go back.
 - Recipe titles are serif Medium 18 and elide. Tapping one opens its card.
@@ -312,8 +308,8 @@ TTS entity are discovered.
 
 - Exact contract field names and action names.
 - How durations are tokenised, within the rules above.
-- How the narrow timer row's ~70 px divides; the "+" mark's exact place.
+- The "+" mark's exact place.
 - The tablet-side code structure (a new view next to `Dashboard`, how it
-  reuses `ActivityPanel`/`TimerRow`/`MediaRow` with a narrow mode).
+  reuses `ActivityPanel` in the side column).
 - Test fixtures: a recipe with many ingredients (pages), long ingredient
   names, steps with each duration form, no photo, no meal plan, no categories.
