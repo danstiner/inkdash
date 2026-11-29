@@ -157,6 +157,23 @@ def test_missing_title_is_busy():
     ]
 
 
+def test_title_trims_emoji_and_invisible_characters():
+    # Seen on the tablet: the leading emoji drew as nothing but kept its width.
+    def title(summary):
+        response = {"calendar.family": {"events": [
+            {"start": "2026-11-26T18:00:00-08:00", "end": "2026-11-26T22:00:00-08:00", "summary": summary}]}}
+        return merge_events(response, TZ, DAY)[0]["title"]
+
+    assert title("\U0001F423 Eastravaganza") == "Eastravaganza"
+    assert title("\u00a0\u200bEastravaganza\ufeff ") == "Eastravaganza"
+    assert title("\U0001F468\u200d\U0001F469\u200d\U0001F467 Family dinner \U0001F44D\U0001F3FD") == "Family dinner"
+    assert title("\u2764\ufe0f Date night") == "Date night"
+    # Inside a title, and digits or punctuation at its ends, stay.
+    assert title("Bake \U0001F35E bread") == "Bake \U0001F35E bread"
+    assert title("#1 pick-up (school)") == "#1 pick-up (school)"
+    assert title("\U0001F382") == "\U0001F382"
+
+
 def test_all_day_without_end_is_one_day():
     response = {
         "calendar.family": {"events": [{"start": "2026-11-26", "summary": "Birthday"}]}

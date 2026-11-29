@@ -1,3 +1,4 @@
+import unicodedata
 from collections.abc import Iterable
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
@@ -21,8 +22,23 @@ def calendar_ids(states: States, exclude: Iterable[str]) -> list[str]:
     )
 
 
+# Trimmed from both ends of a title: whitespace, invisible format characters (zero-width space and joiner, BOM,
+# direction marks) and emoji (symbols, skin-tone modifiers, variation
+# selectors). The tablet has no emoji font: a leading emoji draws as nothing
+# but keeps its width, so the title looks pushed away from its bar. A title
+# of nothing else stays as it is.
+_EDGE = {"Zs", "Zl", "Zp", "Cc", "Cf", "Cn", "Co", "So", "Sk", "Mn", "Me"}
+
+
 def _title(event: dict) -> str:
-    return str(event.get("summary") or "").strip() or "Busy"
+    raw = str(event.get("summary") or "")
+    end = len(raw)
+    start = 0
+    while start < end and unicodedata.category(raw[start]) in _EDGE:
+        start += 1
+    while end > start and unicodedata.category(raw[end - 1]) in _EDGE:
+        end -= 1
+    return raw[start:end] or raw.strip() or "Busy"
 
 
 def _is_date_only(value: str) -> bool:

@@ -431,6 +431,31 @@ Item {
             // The text keeps inside its lane.
             verify(rightOf(find(short, "title"), v) <= v.colX(0) + v.colW + 0.5);
         }
+
+        function test_narrow_lane_title_by_its_bar() {
+            // Seen on the tablet: two 6–10 pm events side by side in the last
+            // column, the second's title against the column's right edge. The
+            // layout was right; the real title began with an emoji the tablet
+            // can't draw (it keeps its width), which the add-on now trims.
+            // In two lanes and in three, each title starts the inset after its
+            // bar and ends inside its lane.
+            const two = view(days3([], [], [ev("18:00", "22:00", "Eastra"), ev("18:00", "22:00", "Eastravaganza")]));
+            const three = view(days3([], [], [ev("18:00", "22:00", "Eastra"), ev("18:00", "22:00", "Eastravaganza"),
+                                              ev("18:00", "22:00", "Eastravaganza finale")]));
+            for (const [v, t] of [[two, "Eastra"], [two, "Eastravaganza"], [three, "Eastravaganza"], [three, "Eastravaganza finale"]]) {
+                const box = eventBox(v, t), bar = find(box, "bar"), title = find(box, "title");
+                near(leftOf(title, v) - rightOf(bar, v), v.textInset - bar.width, t + " beside its bar");
+                verify(leftOf(title, v) + title.contentWidth <= rightOf(box, v) + 0.5,
+                       t + " inside its lane: " + (leftOf(title, v) + title.contentWidth) + " vs " + rightOf(box, v));
+            }
+            compare(find(eventBox(two, "Eastra"), "after").text, "6–10 pm");
+            const second = eventBox(two, "Eastravaganza");
+            verify(!find(second, "after").visible);
+            verify(find(second, "timeLine").visible, "the time on the next line");
+            near(leftOf(find(second, "timeLine"), two), leftOf(find(second, "title"), two), "time under the title");
+            // Too narrow for the word: one elided line.
+            verify(find(eventBox(three, "Eastravaganza"), "title").truncated);
+        }
     }
 
     // ---- the dashboard's side: opening and closing
