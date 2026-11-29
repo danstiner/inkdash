@@ -390,4 +390,137 @@ Item {
             verify(rightOf(find(short, "title"), v) <= v.colX(0) + v.colW + 0.5);
         }
     }
+
+    // ---- the dashboard's side: opening and closing
+    Component { id: policyC; QtObject { property int soon: 0; function refreshSoon() { soon++; } } }
+    Component {
+        id: dashC
+        Dashboard {
+            d: root.dashData()
+            now: new Date(2026, 10, 29, 10, 7); art: undefined; artBase: ""
+        }
+    }
+    function dashData(extra) {
+        return Object.assign({
+            summary: "Rain later.",
+            calendar: { today: [ev("09:00", "10:00", "Standup")], days: days3([ev("09:00", "10:00", "Standup")], [ev("11:00", "12:00", "Dentist")]) },
+            cards: [{ type: "actions", label: "Actions", buttons: [{ kind: "cook", name: "Cook" }] }]
+        }, extra || {});
+    }
+
+    TestCase {
+        name: "WeekDashboard"
+        when: windowShown
+
+        function init() { failOnWarning(/.?/); }
+        function make(props) {
+            const policy = createTemporaryObject(policyC, root);
+            const dash = createTemporaryObject(dashC, root, Object.assign({ policy: policy }, props || {}));
+            verify(dash);
+            return dash;
+        }
+        function weekLayer(dash) { return find(dash, "weekLayer"); }
+        function view(dash) { return find(dash, "weekView"); }
+        function tapToday(dash) { const t = find(dash, "eventsTap"); mouseClick(t, t.width / 2, t.height / 2); }
+
+        function test_tap_today_opens_and_refreshes() {
+            const dash = make();
+            verify(!weekLayer(dash).visible);
+            tapToday(dash);
+            verify(dash.weekOpen);
+            verify(weekLayer(dash).visible);
+            compare(dash.policy.soon, 1);
+            compare(view(dash).shownDays.length, 3);
+            tapToday(dash);                        // under the view: nothing more
+            compare(dash.policy.soon, 1);
+        }
+        function test_opens_offline_and_empty() {
+            const dash = make({ online: false, d: dashData({ calendar: { today: [], days: days3() } }) });
+            tapToday(dash);
+            verify(weekLayer(dash).visible);
+            compare(dash.policy.soon, 1);
+        }
+        function test_close_button_and_refresh() {
+            const dash = make();
+            tapToday(dash);
+            const x = find(view(dash), "close");
+            mouseClick(x, x.width / 2, x.height / 2);
+            verify(!dash.weekOpen);
+            verify(!weekLayer(dash).visible);
+            compare(dash.policy.soon, 2);
+        }
+        function test_idle_close_after_15_min() {
+            const dash = make({ weekIdleMs: 400 });
+            tapToday(dash);
+            tryVerify(() => !dash.weekOpen, 2000);
+            compare(dash.policy.soon, 2);
+            verify(!weekLayer(dash).visible);
+        }
+        function test_tap_restarts_idle() {
+            const dash = make({ weekIdleMs: 600 });
+            tapToday(dash);
+            wait(400);
+            mouseClick(weekLayer(dash), 300, 300);     // a tap in the view
+            wait(400);
+            verify(dash.weekOpen, "restarted");
+            compare(dash.policy.soon, 1);
+            tryVerify(() => !dash.weekOpen, 2000);
+            compare(dash.policy.soon, 2);
+        }
+        function test_default_idle_is_15_min() {
+            compare(make().weekIdleMs, 15 * 60000);
+        }
+        function test_now_quarter_steps() {
+            const dash = make();
+            const at = (h, m) => new Date(2026, 10, 29, h, m);
+            dash.now = at(10, 14);
+            compare(dash.nowQuarter.getTime(), at(10, 0).getTime());
+            tapToday(dash);
+            let changes = 0;
+            const before = view(dash).nowQuarter.getTime();
+            view(dash).nowQuarterChanged.connect(() => changes++);
+            dash.now = at(10, 1); dash.now = at(10, 8); dash.now = at(10, 14);
+            compare(changes, 0);
+            compare(view(dash).nowQuarter.getTime(), before);
+            dash.now = at(10, 15);
+            compare(changes, 1);
+            compare(view(dash).nowQuarter.getTime(), at(10, 15).getTime());
+            dash.now = at(10, 44);
+            compare(view(dash).nowQuarter.getTime(), at(10, 30).getTime());
+            dash.now = at(10, 45);
+            compare(view(dash).nowQuarter.getTime(), at(10, 45).getTime());
+        }
+        function test_midnight_rolls_days() {
+            const dash = make();
+            tapToday(dash);
+            const v = view(dash);
+            compare(v.todayColumn, 0);
+            dash.d = dashData({ calendar: { today: [], days: [{ date: "2026-11-30", events: [] }, { date: "2026-12-01", events: [] },
+                                                              { date: "2026-12-02", events: [] }] } });
+            dash.now = new Date(2026, 10, 30, 0, 0);
+            compare(v.shownDays[0].date, "2026-11-30");
+            compare(v.todayColumn, 0);
+            compare(find(v, "dayHeader2").text, "Wed 2");
+        }
+        function test_fallback_without_days() {
+            const dash = make({ d: dashData({ calendar: { today: [ev("09:00", "10:00", "Standup")] } }) });
+            tapToday(dash);
+            const v = view(dash);
+            compare(v.shownDays.length, 1);
+            compare(v.shownDays[0].date, "2026-11-29");
+            compare(v.todayColumn, 0);
+            verify(eventBox(v, "Standup"));
+        }
+        function test_cooking_closes_week() {
+            const dash = make();
+            tapToday(dash);
+            compare(dash.policy.soon, 1);
+            dash.d = dashData({ cooking: { view: "picker", planned: [], recent: [], categories: [] } });
+            verify(dash.cooking);
+            verify(!dash.weekOpen);
+            verify(!weekLayer(dash).visible);
+            verify(!find(dash, "eventsTap").visible);
+            compare(dash.policy.soon, 2);          // the cooking view's refresh covers both
+        }
+    }
 }

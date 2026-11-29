@@ -113,6 +113,14 @@ While the data has `cooking` (Cook on the Actions card opens the picker), the da
   - A tap on a recipe title sends `cooking.open` and shows its card at once (above). A failure brings the picker back, starting over, with "Recipe failed".
 - **Failure rows** while cooking: "Cook failed" (on the dashboard), "Recipe failed", "Cross-off failed", "List failed", "Timer failed", "Close failed" (each fits the Home card's row).
 
+## Calendar view
+Tap the TODAY list (its label or anywhere in it) to open a three-day calendar over the whole screen (full spec: `docs/superpowers/specs/2026-11-29-week-calendar-design.md`). The state is the tablet's own; nothing is sent to the add-on.
+- **Closing:** × at the top right (a bare 24 px icon in a 54 × 44 area, as on the recipe card), or 15 minutes without a tap; a tap anywhere in the view restarts the 15 minutes. Opening and closing do a full refresh about 2 s later; nothing else in the view does.
+- **Frame:** no title, no clock, 16 px padding. The top row is the day headers (sans 16, "Sun 29", "Tue 1 Dec" on the 1st; today's ink and bold, the others grey). Under it the all-day band (at most 2 rows of 20, "+N more" past that), then the timed grid: hour gutter x 16 to 59, three columns about 237.6 wide with 6 px between.
+- **Now line:** 2 px ink with a dot at its left, in today's column only, at the wall-clock quarter hour (:00, :15, :30, :45), not each minute; the rest of the view changes only when the data does. At midnight it shows the new three days.
+- **Without `calendar.days`** (an older add-on) it shows today alone, from `calendar.today`.
+- **Cooking:** the two views never meet. Opening cooking closes the calendar view, and TODAY isn't shown while cooking.
+
 ## Behaviour notes
 - Summary is LLM-written, ≤ 3 lines (≤ 160 chars, asked for as about 25 words); mention only what's unusual. The add-on checks the fit at the line's 501 px.
 - Artwork: a random work at boot, then the next one each day; the panel is cut 0.80 wide to 1 tall; the caption's title has its capitals 12 px below the image (not 12 px to the line box); the art box is about 0.80; panels are rendered at 0.80. The art column shows timers and media while they are active (Activity panel).

@@ -1,5 +1,6 @@
 import QtQuick
 import "Fmt.js" as Fmt
+import "Week.js" as Week
 
 // The dashboard on its 800 x 600 canvas (DESIGN.md, "Layout"):
 //
@@ -17,6 +18,11 @@ import "Fmt.js" as Fmt
 // else is hidden. A tap switches views at once (CookingNav), before the add-on
 // answers. Opening, switching and closing do a full refresh; the add-on's data
 // filling in a view already shown doesn't.
+//
+// A tap on TODAY opens the three-day calendar (WeekView) over everything; its
+// x, or 15 minutes without a tap, closes it. That state is the tablet's own,
+// and opening and closing do a full refresh. It and the cooking view never
+// show together.
 Item {
     id: dash
     required property var d
@@ -30,6 +36,7 @@ Item {
     property int cookingTimeoutMs: 35000        // the add-on allows cooking actions 30 s
     property var houseTime: ms => new Date(ms)  // ms -> Date whose local fields read the house's clock
     property var policy: null                   // RefreshPolicy, for refreshSoon()
+    property int weekIdleMs: 15 * 60000         // the calendar view closes itself after this long without a tap
     signal menuRequested()
     signal artTapped()
 
@@ -53,6 +60,44 @@ Item {
     // "picker" or "recipe" while cooking: a change of view redraws the whole frame.
     readonly property string cookingKey: cooking ? "open:" + (shownCooking.view || "") : ""
     onCookingKeyChanged: policy && policy.refreshSoon()
+
+    // ---- the calendar view
+    property bool weekOpen: false
+    function openWeek() {
+        if (weekOpen || cooking)
+            return;
+        weekOpen = true;
+        weekIdle.restart();
+        policy && policy.refreshSoon();
+    }
+    function closeWeek() {
+        if (!weekOpen)
+            return;
+        weekOpen = false;
+        weekIdle.stop();
+        policy && policy.refreshSoon();
+    }
+    // Opening cooking closes it; the cooking view's own refresh covers both.
+    onCookingChanged: if (cooking && weekOpen) {
+        weekOpen = false;
+        weekIdle.stop();
+    }
+    Timer {
+        id: weekIdle
+        interval: dash.weekIdleMs
+        onTriggered: dash.closeWeek()
+    }
+    // The wall clock snapped to :00/:15/:30/:45. A number, so a bound view
+    // sees a change only when the quarter does, not every minute.
+    readonly property real quarterMs: new Date(now.getFullYear(), now.getMonth(), now.getDate(),
+                                               now.getHours(), Math.floor(now.getMinutes() / 15) * 15).getTime()
+    readonly property date nowQuarter: new Date(quarterMs)
+    readonly property var weekDays: {
+        const c = d.calendar;
+        if (c && c.days)
+            return c.days;
+        return [{ date: Week.isoDate(nowQuarter), events: (c && c.today) || [] }];
+    }
 
     Masthead {
         id: head
@@ -79,6 +124,15 @@ Item {
         height: dash.topBottom - y
         now: dash.now
         events: dash.d.calendar ? dash.d.calendar.today : []
+    }
+    MouseArea {
+        objectName: "eventsTap"
+        visible: !dash.cooking
+        x: Theme.pad
+        y: dash.listTop
+        width: dash.col3
+        height: dash.topBottom - y
+        onClicked: dash.openWeek()
     }
 
     Weather {
@@ -226,5 +280,25 @@ Item {
         actions: dash.actions
         shownCardTypes: ["status"]
         extraRows: dash.offlineRows.concat(dash.failureRows)
+    }
+
+    // Over everything. The MouseArea keeps taps from reaching the dashboard
+    // below and restarts the idle timer.
+    Item {
+        objectName: "weekLayer"
+        anchors.fill: parent
+        visible: dash.weekOpen && !dash.cooking
+        MouseArea {
+            anchors.fill: parent
+            onPressed: weekIdle.restart()
+        }
+        WeekView {
+            objectName: "weekView"
+            anchors.fill: parent
+            days: dash.weekDays
+            nowQuarter: dash.nowQuarter
+            todayDate: dash.nowQuarter
+            onClosed: dash.closeWeek()
+        }
     }
 }
