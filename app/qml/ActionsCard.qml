@@ -89,7 +89,7 @@ Item {
             return;
         const id = actions.send({ action: "cooking.picker" });
         if (id < 0) {
-            failed("Recipes failed");
+            failed("Cook failed");
             return;
         }
         cookPendingId = id;
@@ -107,7 +107,7 @@ Item {
         interval: card.cookTimeoutMs
         onTriggered: {
             card.cookDone();
-            card.failed("Recipes failed");
+            card.failed("Cook failed");
         }
     }
 
@@ -127,7 +127,7 @@ Item {
                 return;
             if (card.cookPending && id === card.cookPendingId) {
                 card.cookDone();
-                card.failed("Recipes failed");
+                card.failed("Cook failed");
                 return;
             }
             for (const k in card.pending) {

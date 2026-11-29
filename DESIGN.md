@@ -40,7 +40,7 @@ Spacing:
   - Columns 1–2: header, summary, then the TODAY and TODO lists.
   - Column 3: weather, then artwork and caption.
 - Column 3 swaps its artwork box for the activity panel while a timer or media is active (below).
-- Bottom row: 4 cards, bottom-aligned: Heat · Lights · EV · Home.
+- Bottom row: 4 cards, bottom-aligned: Heat · Actions · EV · Home.
 
 ## Components
 - **Header** (columns 1–2, 501.3 wide, from y 16): the time (H1) at the left. The day name (H2) sits 16 px after the widest time with as many digits, so the day and date don't move as the minutes change; its capitals level with the top of the digits; the date ("26 November", sans 16, grey) is on a second line under it. Long-press on the header opens the system menu.
@@ -53,7 +53,7 @@ Spacing:
 - **Action card** (144 wide): label, 44 px control row, one grey text line.
   - Visible buttons are 36 px circles (1.5 px outline, or solid black when on); hit area 44×44 (~11.6 mm on the tablet). Edge buttons bleed 4 px outside the card so circles align with the label.
   - Heat: − / setpoint (H3, centred on the buttons) / +; line "Heating · RH 38%" (action, indoor humidity; the humidity is left out when unknown). The current temperature isn't shown. Section labels are titles only.
-  - Lights: three bulb circles, name under each; solid = on.
+  - Actions: up to three round buttons, name under each, configured in the add-on: lights and switches (solid = on) and Cook, which opens the recipe picker.
   - EV (the car; labelled EV): charge % (H3, centred on the bar) + 4 px bar; line "To 80% · 11:40 pm". The tick at the charge limit, and the "To 80%", show only while charging: the AC limit on AC, the DC limit on DC fast charging.
 - **Home (exceptions only):** rows in three tiers, each with an icon.
   - Warnings, bold black, first: Home Assistant notifications (shown until cleared in Home Assistant), garage open or unknown (e.g. "Garage open since 3:10"), plants that need water (one row; counts from when the latest of them became thirsty), Ron stuck or in error ("Ron stuck"), and the litter box needing attention (the drawer: "Empty litter box" or "Litter box full"; then a fault: stuck, pinch, fault, off; then "Add litter"). Within the tier, the newest state change comes first (a notification's creation, the door's last change, and so on); ties keep that listing order. The app's own "Offline since …" and "Couldn't reach …" rows lead.

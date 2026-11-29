@@ -231,7 +231,8 @@ Item {
     readonly property real mediaHeight: Theme.px(108)
 
     // The lone player's hero: no timers, one player, its cover loads.
-    readonly property bool heroCase: shownTimers.length === 0 && shownMedia.length === 1
+    property bool allowHero: true
+    readonly property bool heroCase: allowHero && shownTimers.length === 0 && shownMedia.length === 1
         && shownMedia[0].coverHero !== "" && !heroFailed[shownMedia[0].coverHero]
 
     // [{kind: hero|timer|media|more, item, n, y, h, extTop, extBottom}]

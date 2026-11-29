@@ -542,6 +542,13 @@ Item {
             compare(find(p, "mediaHero").height, p.height)
         }
 
+        function test_no_hero_when_not_allowed() {
+            const p = mk(null, [], [hp()], { allowHero: false })
+            compare(p.layout[0].kind, "media")
+            compare(count(p, "mediaHero"), 0)
+            compare(count(p, "mediaRow"), 1)
+        }
+
         function test_two_players_or_a_timer_are_rows() {
             const two = mk(null, [], [hp(), player("b", "B", { cover: { key: "k2", rev: "r" } })])
             compare(count(two, "mediaHero"), 0)

@@ -9,7 +9,7 @@ import "Fmt.js" as Fmt
 //   [time, date          ] [weather]      header across columns 1-2; weather in column 3
 //   [summary (2 lines)   ] [artwork]      summary and art start together
 //   [TODAY ] [TODO       ] [artwork]      lists under the summary, art to the same bottom
-//   [heat] [lights] [car] [home]          four 144 px cards, bottom-aligned
+//   [heat] [actions] [car] [home]          four 144 px cards, bottom-aligned
 Item {
     id: dash
     required property var d
@@ -159,6 +159,8 @@ Item {
             y: dash.cardsTop
             card: (dash.d.cards || [])[index]
             actions: dash.actions
+            shownCardTypes: (dash.d.cards || []).slice(0, 4).map(c => c && c.type)
+            cookingOpen: !!dash.d.cooking
             onFailed: text => dash.addFailure(text)
             extraRows: card && card.type === "status" ? dash.offlineRows.concat(dash.failureRows) : []
         }

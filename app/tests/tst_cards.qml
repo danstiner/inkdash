@@ -12,7 +12,7 @@ Item {
     Component { id: rhC; HeatCard { climate: ({ mode: "heat", action: "heating", current: 66, heatTo: 68, coolTo: 76, humidity: 38 }) } }
     Component { id: nullC; HeatCard { climate: ({ mode: "off", action: "off", current: null, humidity: null, heatTo: null, coolTo: null }) } }
     Component { id: otherNullC; HeatCard { climate: ({ mode: "heat_cool", action: "idle", current: 70, heatTo: 68, coolTo: null }) } }
-    Component { id: lightsC; LightsCard { lights: [{name: "A", on: true}, {name: "B", on: false}] } }
+    Component { id: lightsC; ActionsCard { buttons: [{kind: "light", name: "A", on: true}, {kind: "light", name: "B", on: false}] } }
     Component { id: slotC; CardSlot { card: ({ type: "car", battery: 72, limit: 80, line: "To 80% · 11:40 pm" }) } }
     Component { id: carC; CarCard { car: ({ battery: 72, limit: 80, line: "To 80% · 11:40 pm" }) } }
     Component { id: homeC; HomeCard { status: ({ label: "Home", rows: [] }) } }
@@ -70,7 +70,7 @@ Item {
         }
 
         function namesOf(names) {
-            const card = createTemporaryObject(lightsC, root, { lights: names.map(n => ({name: n, on: true})) })
+            const card = createTemporaryObject(lightsC, root, { buttons: names.map(n => ({kind: "light", name: n, on: true})) })
             return [0, 1, 2].map(i => find(card, "name" + i)).map(t => ({
                 left: t.mapToItem(card, 0, 0).x, right: t.mapToItem(card, t.width, 0).x, t: t }))
         }
@@ -131,7 +131,7 @@ Item {
         function test_light_keeps_toggle_on_same_push() {
             const lights = createTemporaryObject(lightsC, root)
             lights.toggle(1)
-            lights.lights = [{name: "A", on: true}, {name: "B", on: false}]
+            lights.buttons = [{kind: "light", name: "A", on: true}, {kind: "light", name: "B", on: false}]
             compare(lights.on, [true, true])
         }
 
@@ -140,12 +140,12 @@ Item {
             lights.toggle(0)
             lights.toggle(1)
             compare(lights.on, [false, true])
-            lights.lights = [{name: "A", on: true}, {name: "B", on: true}]
+            lights.buttons = [{kind: "light", name: "A", on: true}, {kind: "light", name: "B", on: true}]
             compare(lights.on, [false, true])
-            lights.lights = [{name: "A", on: false}, {name: "B", on: true}]
+            lights.buttons = [{kind: "light", name: "A", on: false}, {kind: "light", name: "B", on: true}]
             compare(lights.on, [false, true])
             lights.toggle(0)
-            lights.lights = [{name: "A", on: false}, {name: "B", on: false}]
+            lights.buttons = [{kind: "light", name: "A", on: false}, {kind: "light", name: "B", on: false}]
             compare(lights.on, [true, false])
         }
 
@@ -207,7 +207,7 @@ Item {
             compare(lights.on, [true, true])
             lights.toggle(0)
             compare(lights.on, [false, true])
-            lights.lights = [{name: "A", on: false}, {name: "B", on: false}]
+            lights.buttons = [{kind: "light", name: "A", on: false}, {kind: "light", name: "B", on: false}]
             compare(lights.on, [false, true])   // A reported changed; B kept its local toggle
         }
 
@@ -218,9 +218,9 @@ Item {
             compare(slot.item, null)
             slot.card = undefined
             compare(slot.item, null)
-            const types = { climate: "climate", lights: "lights", status: "status" }
+            const types = { climate: "climate", actions: "actions", status: "status" }
             for (const t in types) {
-                slot.card = ({ type: t, lights: [], rows: [], mode: "heat", action: "idle", current: 66, heatTo: 68, coolTo: 76 })
+                slot.card = ({ type: t, buttons: [], rows: [], mode: "heat", action: "idle", current: 66, heatTo: 68, coolTo: 76 })
                 compare(slot.item.objectName, types[t])
             }
         }
@@ -347,6 +347,25 @@ Item {
                                                    { icon: "bolt", text: "c", strong: true }] })
             compare(find(home, "row0").y, home.firstRowTop)
             compare(find(home, "row2").y, home.lastRowTop)
+        }
+
+        function test_home_hides_ev_row_with_car_card() {
+            const home = createTemporaryObject(homeC, root)
+            home.status = ({ label: "Home", rows: [{icon: "bolt", text: "EV 72%", strong: true, hideWith: "car"},
+                                                  {icon: "check", text: "Locked", strong: false}] })
+            home.shownCardTypes = ["climate", "actions", "car", "status"]
+            compare(home.rows.map(r => r.text), ["Locked"])
+            home.shownCardTypes = ["status"]
+            compare(home.rows.map(r => r.text), ["EV 72%", "Locked"])
+        }
+
+        function test_home_more_counts_shown_rows() {
+            const home = createTemporaryObject(homeC, root)
+            home.status = ({ label: "Home", rows: [{icon: "bolt", text: "EV", strong: true, hideWith: "car"},
+                                                  {icon: "a", text: "A"}, {icon: "b", text: "B"}, {icon: "c", text: "C"}] })
+            compare(home.rows.map(r => r.text), ["EV", "A", "+2 more"])
+            home.shownCardTypes = ["car"]
+            compare(home.rows.map(r => r.text), ["A", "B", "C"])
         }
     }
 }

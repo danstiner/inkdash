@@ -86,19 +86,23 @@
       "coolTo": 76
     },
     {
-      "type": "lights",
-      "lights": [
+      "type": "actions",
+      "label": "Lights",
+      "buttons": [
         {
+          "kind": "light",
           "entity": "light.living_room",
           "name": "Living",
           "on": true
         },
         {
+          "kind": "light",
           "entity": "light.kitchen",
           "name": "Kitchen",
           "on": true
         },
         {
+          "kind": "light",
           "entity": "light.porch",
           "name": "Porch",
           "on": false

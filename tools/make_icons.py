@@ -63,6 +63,8 @@ UI = {
     "plus": ('<path d="M5 12h14M12 5v14"/>', ["white"]),
     "bulb": ('<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.5 1 2.5h6c0-1 .2-1.7 1-2.5A6 6 0 0 0 12 3z"/>',
              ["white"]),
+    "cook": ('<path d="M2 12h20M20 12v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8M4 8l16-4M8.86 6.78l-.45-1.81a2 2 0 0 1 1.45-2.43l1.94-.48a2 2 0 0 1 2.43 1.46l.45 1.8"/>',
+             ["white"]),
     "printer": ('<path d="M4 3h16v18H4zM4 8h16"/><path d="M10 8v3l2 2 2-2V8"/><path d="M8 18h8"/>', ["grey"]),
     "bolt": ('<path d="M13 2 5 13.5h6L10 22l8-11.5h-6z"/>', ["grey"]),
     "vacuum": ('<circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8"/><circle cx="12" cy="15" r="2"/>', ["grey"]),

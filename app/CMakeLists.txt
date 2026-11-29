@@ -34,7 +34,7 @@ set(QML_FILES
     qml/MediaHero.qml
     qml/CardSlot.qml
     qml/HeatCard.qml
-    qml/LightsCard.qml
+    qml/ActionsCard.qml
     qml/CarCard.qml
     qml/HomeCard.qml
     qml/Gallery.qml
