@@ -1,0 +1,278 @@
+{
+    "changed_states": [],
+    "service_response": {
+        "recipe": {
+            "recipe_id": "668e6013-21bf-474d-91da-2c6f853a92b3",
+            "user_id": "3b8d6140-ad9c-41e4-8dba-bb5200ad889c",
+            "group_id": "df2ace80-cbe1-4a7b-a917-d3ca824fd437",
+            "name": "Tini's Famous Mac and Cheese",
+            "slug": "tini-s-famous-mac-and-cheese",
+            "description": "Or also known as cheese with noods.",
+            "categories": [],
+            "tags": [],
+            "tools": [],
+            "date_added": "2026-11-29",
+            "last_made": null,
+            "total_time": null,
+            "prep_time": null,
+            "perform_time": null,
+            "total_time_seconds": null,
+            "prep_time_seconds": null,
+            "perform_time_seconds": null,
+            "image": null,
+            "rating": null,
+            "recipe_servings": 0.0,
+            "recipe_yield_quantity": 0.0,
+            "recipe_yield": "",
+            "original_url": "https://rouxgirl.substack.com/p/tinis-famous-mac-and-cheese?utm_campaign=post&utm_medium=web&triedRedirect=true",
+            "household_id": "24135d81-ead2-4c84-a361-19bea861da1c",
+            "ingredients": [
+                {
+                    "quantity": 0.0,
+                    "note": "1 lb. cavatappi pasta, cooked",
+                    "title": null,
+                    "display": "1 lb. cavatappi pasta, cooked",
+                    "unit": null,
+                    "food": null,
+                    "reference_id": "a14f8d4f-273b-4264-b1d0-45fbc882560e",
+                    "original_text": null,
+                    "referenced_recipe": null,
+                    "is_food": null
+                },
+                {
+                    "quantity": 0.0,
+                    "note": "16 ounces of mozzarella cheese, grated",
+                    "title": null,
+                    "display": "16 ounces of mozzarella cheese, grated",
+                    "unit": null,
+                    "food": null,
+                    "reference_id": "3098a0c1-a5f0-4091-9969-1b55b7e3913a",
+                    "original_text": null,
+                    "referenced_recipe": null,
+                    "is_food": null
+                },
+                {
+                    "quantity": 0.0,
+                    "note": "16 ounces of Colby jack cheese, grated",
+                    "title": null,
+                    "display": "16 ounces of Colby jack cheese, grated",
+                    "unit": null,
+                    "food": null,
+                    "reference_id": "ff8db9ba-2669-47a5-8e06-84b34bab31e1",
+                    "original_text": null,
+                    "referenced_recipe": null,
+                    "is_food": null
+                },
+                {
+                    "quantity": 0.0,
+                    "note": "8 ounces of cheddar cheese, grated",
+                    "title": null,
+                    "display": "8 ounces of cheddar cheese, grated",
+                    "unit": null,
+                    "food": null,
+                    "reference_id": "57ef5898-3de0-4960-b958-e4df4eebf80c",
+                    "original_text": null,
+                    "referenced_recipe": null,
+                    "is_food": null
+                },
+                {
+                    "quantity": 0.0,
+                    "note": "1 teaspoon of garlic powder",
+                    "title": null,
+                    "display": "1 teaspoon of garlic powder",
+                    "unit": null,
+                    "food": null,
+                    "reference_id": "01a5006d-3a5c-4cf0-8c6d-89a21e3ad68b",
+                    "original_text": null,
+                    "referenced_recipe": null,
+                    "is_food": null
+                },
+                {
+                    "quantity": 0.0,
+                    "note": "1 teaspoon of smoked paprika",
+                    "title": null,
+                    "display": "1 teaspoon of smoked paprika",
+                    "unit": null,
+                    "food": null,
+                    "reference_id": "0c506249-0569-486b-ae3e-f371cdbc3a4a",
+                    "original_text": null,
+                    "referenced_recipe": null,
+                    "is_food": null
+                },
+                {
+                    "quantity": 0.0,
+                    "note": "1/2 teaspoon of salt",
+                    "title": null,
+                    "display": "1/2 teaspoon of salt",
+                    "unit": null,
+                    "food": null,
+                    "reference_id": "75567a90-7b35-479e-acf3-302dbd35cd59",
+                    "original_text": null,
+                    "referenced_recipe": null,
+                    "is_food": null
+                },
+                {
+                    "quantity": 0.0,
+                    "note": "1/2 teaspoon of pepper",
+                    "title": null,
+                    "display": "1/2 teaspoon of pepper",
+                    "unit": null,
+                    "food": null,
+                    "reference_id": "959cb8b3-76de-4a8a-a98b-b0d9e25398c1",
+                    "original_text": null,
+                    "referenced_recipe": null,
+                    "is_food": null
+                },
+                {
+                    "quantity": 0.0,
+                    "note": "3 Tablespoons of butter",
+                    "title": null,
+                    "display": "3 Tablespoons of butter",
+                    "unit": null,
+                    "food": null,
+                    "reference_id": "0f6fd33d-6383-4f54-9a4e-605ba3b431e9",
+                    "original_text": null,
+                    "referenced_recipe": null,
+                    "is_food": null
+                },
+                {
+                    "quantity": 0.0,
+                    "note": "3 Tablespoons of flour",
+                    "title": null,
+                    "display": "3 Tablespoons of flour",
+                    "unit": null,
+                    "food": null,
+                    "reference_id": "818876b8-9231-4443-9074-07e8da67bd87",
+                    "original_text": null,
+                    "referenced_recipe": null,
+                    "is_food": null
+                },
+                {
+                    "quantity": 0.0,
+                    "note": "1 can Carnation Evaporated Milk",
+                    "title": null,
+                    "display": "1 can Carnation Evaporated Milk",
+                    "unit": null,
+                    "food": null,
+                    "reference_id": "fff73444-ab76-44de-aef0-5081f6fdd6ac",
+                    "original_text": null,
+                    "referenced_recipe": null,
+                    "is_food": null
+                },
+                {
+                    "quantity": 0.0,
+                    "note": "2 cups heavy cream",
+                    "title": null,
+                    "display": "2 cups heavy cream",
+                    "unit": null,
+                    "food": null,
+                    "reference_id": "0426a67a-4170-4212-ba21-b959e1bf9edc",
+                    "original_text": null,
+                    "referenced_recipe": null,
+                    "is_food": null
+                },
+                {
+                    "quantity": 0.0,
+                    "note": "1 Tablespoon Dijon mustard",
+                    "title": null,
+                    "display": "1 Tablespoon Dijon mustard",
+                    "unit": null,
+                    "food": null,
+                    "reference_id": "fd0b0ce5-526e-4342-876d-f8724b20cd1b",
+                    "original_text": null,
+                    "referenced_recipe": null,
+                    "is_food": null
+                }
+            ],
+            "instructions": [
+                {
+                    "instruction_id": "35dce26b-54b8-4eaa-97a4-bc21b85760fe",
+                    "text": "Preheat oven to 350 degrees Fahrenheit. Grease a 9 x 13 inch baking dish",
+                    "ingredient_references": [],
+                    "title": null,
+                    "recipe_notes": [],
+                    "duration_seconds": null
+                },
+                {
+                    "instruction_id": "c3006d0e-26e8-4c80-ac6d-bcf1a7e8b0b9",
+                    "text": "Cook cavatappi according to package instructions. Drain and set aside.",
+                    "ingredient_references": [],
+                    "title": null,
+                    "recipe_notes": [],
+                    "duration_seconds": null
+                },
+                {
+                    "instruction_id": "65409b95-4964-4fb6-9941-faa6cdaf766d",
+                    "text": "Combine all 3 shredded cheeses in a bowl and divide half into another bowl. Set aside",
+                    "ingredient_references": [],
+                    "title": null,
+                    "recipe_notes": [],
+                    "duration_seconds": null
+                },
+                {
+                    "instruction_id": "8d69cb44-887a-4417-9dac-46190217876f",
+                    "text": "Combine garlic powder, smoked paprika, salt, and pepper in a small bowl. Divide in half and set aside.",
+                    "ingredient_references": [],
+                    "title": null,
+                    "recipe_notes": [],
+                    "duration_seconds": null
+                },
+                {
+                    "instruction_id": "893fdd22-96ef-4437-a4da-b8f17b811f43",
+                    "text": "Melt butter in a large skillet over medium heat. Once melted, add half of the season mixture and flour. Stir until the mixture becomes paste-like, about 3-5 minutes. Add evaporated milk and whisk until thick. Add heavy cream and the rest of the seasoning mixture and mix until combined. Whisk in Dijon mustard until thick. Slowly add in half the cheese, allowing it to melt before adding more.",
+                    "ingredient_references": [],
+                    "title": null,
+                    "recipe_notes": [],
+                    "duration_seconds": null
+                },
+                {
+                    "instruction_id": "560cf812-6fed-4a8c-a360-5f940f107afc",
+                    "text": "Stir in cavatappi until coated with cheese sauce.",
+                    "ingredient_references": [],
+                    "title": null,
+                    "recipe_notes": [],
+                    "duration_seconds": null
+                },
+                {
+                    "instruction_id": "712d9972-8e35-4ecb-b824-1133903f19c9",
+                    "text": "Add a layer of cavatappi and then a layer of shredded cheese to prepared baking dish. Repeat layers",
+                    "ingredient_references": [],
+                    "title": null,
+                    "recipe_notes": [],
+                    "duration_seconds": null
+                },
+                {
+                    "instruction_id": "e8ae99a9-911d-4446-833b-7cc40b776937",
+                    "text": "Bake in preheated oven until cheese is melted and bubbly, about 25-30 min.",
+                    "ingredient_references": [],
+                    "title": null,
+                    "recipe_notes": [],
+                    "duration_seconds": null
+                },
+                {
+                    "instruction_id": "ad729843-44a5-4de4-9e99-5d1d15ddbf0d",
+                    "text": "Finish by broiling until top is golden brown, about 2 min.",
+                    "ingredient_references": [],
+                    "title": null,
+                    "recipe_notes": [],
+                    "duration_seconds": null
+                }
+            ],
+            "nutrition": {
+                "calories": null,
+                "carbohydrate_content": null,
+                "cholesterol_content": null,
+                "fat_content": null,
+                "fiber_content": null,
+                "protein_content": null,
+                "saturated_fat_content": null,
+                "sodium_content": null,
+                "sugar_content": null,
+                "trans_fat_content": null,
+                "unsaturated_fat_content": null
+            },
+            "notes": [],
+            "extras": {}
+        }
+    }
+}
