@@ -94,7 +94,7 @@ Item {
     readonly property date nowQuarter: new Date(quarterMs)
     readonly property var weekDays: {
         const c = d.calendar;
-        if (c && c.days)
+        if (c && c.days && c.days.length)
             return c.days;
         return [{ date: Week.isoDate(nowQuarter), events: (c && c.today) || [] }];
     }

@@ -392,6 +392,7 @@ Item {
     }
 
     // ---- the dashboard's side: opening and closing
+    Component { id: spyC; SignalSpy { } }
     Component { id: policyC; QtObject { property int soon: 0; function refreshSoon() { soon++; } } }
     Component {
         id: dashC
@@ -431,7 +432,18 @@ Item {
             verify(weekLayer(dash).visible);
             compare(dash.policy.soon, 1);
             compare(view(dash).shownDays.length, 3);
-            tapToday(dash);                        // under the view: nothing more
+        }
+        function test_taps_do_not_fall_through() {
+            const dash = make();
+            const art = find(dash, "art");
+            const spy = createTemporaryObject(spyC, root, { target: dash, signalName: "artTapped" });
+            mouseClick(art, art.width / 2, art.height / 2);
+            compare(spy.count, 1, "control: the art takes taps while closed");
+            tapToday(dash);
+            compare(dash.policy.soon, 1);
+            mouseClick(art, art.width / 2, art.height / 2);
+            tapToday(dash);
+            compare(spy.count, 1, "no tap reaches the dashboard under the view");
             compare(dash.policy.soon, 1);
         }
         function test_opens_offline_and_empty() {
