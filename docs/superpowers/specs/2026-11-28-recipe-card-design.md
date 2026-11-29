@@ -180,6 +180,32 @@ In columns 1–2 (x 16 to 517.4).
   the card's bottom right, only when there is more than one page. Turning a
   page is a partial refresh.
 
+### EV on the Home card
+
+Whenever the EV card isn't on screen (today: while cooking), the Home card
+gets an EV row, so the charge is still visible (user: "try adding EV charge
+percentage under HOME if the action card ev is not visible"). Rendered in
+`assets/2026-11-28-recipe-ev-rows.png`.
+
+- **Text:** "EV 72%"; while charging, "EV 72% → 80%" (the charge limit after
+  an arrow; user picked the arrow over "to"). No finish time: it doesn't fit
+  the card's 144 px.
+- **Icon** shows the charging state: a battery with a bolt while charging, a
+  plug when plugged in and not charging, a plain battery when unplugged. New
+  icons `battery`, `battery-charging`, `plug` (with `-grey` variants) in
+  `tools/make_icons.py`, in the set's Lucide-derived style.
+- **Priority** (user: "EV row is just normal priority normally. Below 20% or
+  while charging it is high priority"):
+  - normally an ordinary row, after the add-on's other ordinary rows;
+  - below 20% or while charging, right after the bold (strong) rows, ahead of
+    the ordinary ones;
+  - below 20% it is also bold (strong), like other warnings *(builder's call;
+    charging alone stays grey)*.
+- No row when the car's charge is unknown ("No data from the car").
+- The app builds the row, since only it knows whether the EV card is shown. It
+  needs the car card to carry the charging state (charging / plugged in /
+  unplugged) as a field, not only inside its `line` text; the add-on adds it.
+
 ### Picker
 
 In columns 1–2, with the same side column (no photo).
