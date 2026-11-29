@@ -96,14 +96,17 @@ class KitchenTimers:
         """Finish timers as their time comes; runs until `aclose()`."""
         self._task = asyncio.current_task()
         while True:
-            self._settle()
-            await self._flush()
-            self._wake.clear()
-            # The injected clock decides when it is; real time only drives the waiting.
             wait = self._poll_s
-            soonest = self._soonest()
-            if soonest is not None:
-                wait = min(wait, max(0.0, (soonest - self._clock()).total_seconds()))
+            try:
+                self._settle()
+                await self._flush()
+                self._wake.clear()
+                # The injected clock decides when it is; real time only drives the waiting.
+                soonest = self._soonest()
+                if soonest is not None:
+                    wait = min(wait, max(0.0, (soonest - self._clock()).total_seconds()))
+            except Exception:
+                log.exception("kitchen timer loop failed; carrying on")
             try:
                 await asyncio.wait_for(self._wake.wait(), wait)
             except asyncio.TimeoutError:
@@ -163,8 +166,13 @@ class KitchenTimers:
             timer_id: {**t, "finishes_at": _iso(t["finishes_at"]), "ended_at": _iso(t["ended_at"])}
             for timer_id, t in self._timers.items()}}
         temp = self._path.with_name(self._path.name + ".tmp")
-        temp.write_text(json.dumps(data))
-        os.replace(temp, self._path)
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            temp.write_text(json.dumps(data))
+            os.replace(temp, self._path)
+        except OSError:
+            # Best effort: the timers keep running from memory, they just won't survive a restart.
+            log.warning("could not save kitchen timers to %s", self._path, exc_info=True)
 
     def _load(self) -> None:
         try:

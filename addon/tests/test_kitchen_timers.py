@@ -200,3 +200,51 @@ def test_activity_reads_view(tmp_path):
     assert [(r["entity"], r["id"], r["name"], r["status"]) for r in rows] == [
         ("inkdash.kitchen", "k1", "Step 5", "active"), ("inkdash.kitchen", "k2", "Step 6", "paused")]
     assert rows[1]["remaining"] == 600
+
+
+def test_missing_directory_is_created(tmp_path):
+    env = Env(tmp_path / "data" / "deeper" / "k.json")
+    assert env.timers.start("A", 60, "r:1") == "k1"
+    assert Env(env.path).timers.view()["k1"]["name"] == "A"
+
+
+async def test_failing_save_does_not_stop_timers(tmp_path, monkeypatch, caplog):
+    env = Env(tmp_path / "k.json")
+
+    def full_disk(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("inkdash_bridge.kitchen_timers.os.replace", full_disk)
+    assert env.timers.start("A", 60, "r:1") == "k1"
+    assert env.changes == 1
+    task = await running(env)
+    try:
+        await env.advance(seconds=61)
+        assert env.said == ["A timer is done"]
+        assert env.timers.view()["k1"]["status"] == "finished"
+        assert "could not save" in caplog.text
+    finally:
+        await env.timers.aclose()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_loop_survives_a_failing_iteration(tmp_path, monkeypatch):
+    env = Env(tmp_path / "k.json")
+    real = env.timers._soonest
+    failures = []
+
+    def flaky():
+        if not failures:
+            failures.append(1)
+            raise RuntimeError("boom")
+        return real()
+
+    monkeypatch.setattr(env.timers, "_soonest", flaky)
+    env.timers.start("A", 10, "r:1")
+    task = await running(env)
+    try:
+        await env.advance(seconds=11)
+        assert failures and env.said == ["A timer is done"]
+    finally:
+        await env.timers.aclose()
+        await asyncio.gather(task, return_exceptions=True)
