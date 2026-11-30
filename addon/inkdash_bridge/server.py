@@ -6,13 +6,14 @@ import contextlib
 import hmac
 import json
 import logging
+import math
 import time
 from collections import deque
 from collections.abc import Callable
 
 from aiohttp import web
 
-from .art import ArtStore, FetchError, public_catalog
+from .art import ArtStore, BackingOff, FetchError, public_catalog
 from .covers import CoverStore
 from .options import Options
 from .photos import RecipePhotos
@@ -161,8 +162,12 @@ def make_app(bridge, opts: Options, *, actions=None, art: ArtStore | None = None
             path = await art.get(request.match_info["id"], request.match_info["kind"])
         except FetchError as e:
             log.warning("art: %s", e)
+            if not isinstance(e, BackingOff):
+                # Refused for good: the display retries on its own schedule.
+                return _json(502, {"error": "artwork could not be downloaded"})
+            # Its museum is being left alone: ask again when the add-on will have tried.
             resp = _json(503, {"error": "artwork not available yet"})
-            resp.headers["Retry-After"] = "60"
+            resp.headers["Retry-After"] = str(max(1, math.ceil(e.retry_after)))
             return resp
         if path is None:
             return _json(404, {"error": "no such artwork"})

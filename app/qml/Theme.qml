@@ -14,8 +14,9 @@ QtObject {
 
     // An artwork image through the art provider (ArtImageProvider): decoded at
     // screen pixels, grey, dithered. mode: "crop" (cover the box) or "fit".
-    function artSource(url, mode) {
-        return url ? "image://art/" + mode + "/" + encodeURIComponent(url) : "";
+    // retry: a failed download is tried again until it loads (the image stays loading).
+    function artSource(url, mode, retry) {
+        return url ? "image://art/" + mode + (retry ? "+retry" : "") + "/" + encodeURIComponent(url) : "";
     }
 
     readonly property real dp: 1872 / 800          // screen pixels per design pixel

@@ -182,6 +182,8 @@ async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_br
         if run in done:
             run.result()  # the bridge stopped on its own: raises why
     finally:
+        if runner:
+            await runner.cleanup()                 # no requests from here on, then the stores
         await art.aclose()
         if covers:
             await covers.aclose()
@@ -192,8 +194,6 @@ async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_br
         if run:
             run.cancel()
             await asyncio.gather(run, return_exceptions=True)
-        if runner:
-            await runner.cleanup()
         if todoist:
             await todoist.aclose()
 

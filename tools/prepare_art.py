@@ -26,7 +26,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "addon"))
 from inkdash_bridge import artrender                       # noqa: E402
-from inkdash_bridge.art import CATALOG, PUBLIC              # noqa: E402
+from inkdash_bridge.art import CATALOG, PUBLIC, USER_AGENT  # noqa: E402
 
 ART = ROOT / "assets/art"
 CACHE = ROOT / ".cache/art-src"
@@ -37,7 +37,7 @@ def fetch(url: str) -> Path:
     path = CACHE / (hashlib.sha1(url.encode()).hexdigest()[:16] + (Path(url.split("?")[0]).suffix or ".jpg"))
     if not path.exists():
         print(f"downloading {url}")
-        req = urllib.request.Request(url, headers={"User-Agent": "art-cache/1.0"})
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         with urllib.request.urlopen(req, timeout=120) as r:
             path.write_bytes(r.read())
     return path
