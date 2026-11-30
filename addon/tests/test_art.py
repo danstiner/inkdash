@@ -153,6 +153,8 @@ class Fetcher:
         self.calls.append(url)
         status = self.fail.get(url)
         if status:
+            if isinstance(status, FetchError):
+                raise status
             if isinstance(status, list):
                 s = status.pop(0)
                 if s is None:
@@ -330,15 +332,341 @@ async def test_serving_a_work_prefetches_its_neighbours(tmp_path):
 
 
 async def test_art_image_route_when_the_source_is_down(tmp_path):
-    client = await _client(ArtStore(ITEMS, tmp_path, Fetcher(fail={"https://x/a.jpg": 503})))
+    store = ArtStore(ITEMS, tmp_path, Fetcher(fail={"https://x/a.jpg": 503}), rand=lambda: 0.0)
+    client = await _client(store)
     try:
         r = await client.get("/art/a-one-panel.png", headers=GOOD)
         assert r.status == 503
         assert r.headers["Retry-After"] == "60"
     finally:
         await client.close()
+        await store.aclose()
+
+
+async def test_art_image_route_while_backing_off_gives_the_time_left(tmp_path):
+    clock = Clock()
+    fetch = Fetcher(fail={"https://x/a.jpg": 429})
+    store = ArtStore(ITEMS, tmp_path, fetch, clock=clock, sleep=clock.sleep, rand=lambda: 0.0)
+    client = await _client(store)
+    try:
+        assert (await client.get("/art/a-one-panel.png", headers=GOOD)).headers["Retry-After"] == "60"
+        clock.t += 20.5
+        r = await client.get("/art/a-one-full.png", headers=GOOD)
+        assert r.status == 503 and r.headers["Retry-After"] == "40"     # rounded up
+        assert fetch.calls == ["https://x/a.jpg"]                         # not asked again
+    finally:
+        await client.close()
+        await store.aclose()
+
+
+async def test_art_image_route_when_the_source_refuses_the_work(tmp_path):
+    store = ArtStore(ITEMS, tmp_path, Fetcher(fail={"https://x/a.jpg": 404}))
+    client = await _client(store)
+    try:
+        r = await client.get("/art/a-one-panel.png", headers=GOOD)
+        assert r.status == 502 and "Retry-After" not in r.headers        # the display backs off itself
+    finally:
+        await client.close()
+        await store.aclose()
 
 
 def test_no_art_routes_without_a_store():
     app = make_app(StubBridge({}), OPTS)
     assert not [r for r in app.router.routes() if "/art/" in str(r.resource)]
+
+
+# ---- failures: backoff per host, retries, the shared download
+
+class Clock:
+    """A fake monotonic clock. Its sleep() waits until release(), or passes the time
+    at once with auto=True."""
+
+    def __init__(self, auto=False):
+        self.t = 1000.0
+        self.auto = auto
+        self.sleeps: list[float] = []
+        self._wake = asyncio.Event()
+
+    def __call__(self):
+        return self.t
+
+    async def sleep(self, s):
+        self.sleeps.append(s)
+        if self.auto:
+            self.t += s
+        else:
+            await self._wake.wait()
+            self._wake.clear()
+        await asyncio.sleep(0)
+
+    def release(self):
+        self._wake.set()
+
+
+WIKI = [{"id": "a-one", "title": "A", "image": "https://x/a.jpg", "rev": "r1"},
+        {"id": "b-two", "title": "B", "image": "https://x/b.jpg", "rev": "r2"},
+        {"id": "y-one", "title": "Y", "image": "https://y/y.jpg", "rev": "r3"}]
+
+
+def store_with(tmp_path, fetch, clock, items=WIKI):
+    return ArtStore(items, tmp_path, fetch, clock=clock, sleep=clock.sleep, rand=lambda: 0.0)
+
+
+async def unavailable(store, art_id, kind="panel") -> FetchError:
+    with pytest.raises(FetchError) as e:
+        await store.get(art_id, kind)
+    return e.value
+
+
+async def test_a_rate_limited_host_is_left_alone_while_it_backs_off(tmp_path):
+    clock = Clock()
+    fetch = Fetcher(fail={"https://x/a.jpg": 429})
+    store = store_with(tmp_path, fetch, clock)
+    try:
+        assert (await unavailable(store, "a-one")).retry_after == 60
+        clock.t += 30
+        assert (await unavailable(store, "b-two")).retry_after == 30          # same host: not asked
+        assert fetch.calls == ["https://x/a.jpg"]
+        assert await store.get("y-one", "panel") is not None                  # another host is fine
+    finally:
+        await store.aclose()
+
+
+async def test_backoff_honours_retry_after_seconds(tmp_path):
+    clock = Clock()
+    fetch = Fetcher(fail={"https://x/a.jpg": FetchError(429, "HTTP 429", retry_after=900)})
+    store = store_with(tmp_path, fetch, clock)
+    try:
+        assert (await unavailable(store, "a-one")).retry_after == 900
+    finally:
+        await store.aclose()
+
+
+async def test_backoff_doubles_to_an_hour_and_success_resets_it(tmp_path):
+    clock = Clock()
+    fetch = Fetcher(fail={"https://x/a.jpg": [503] * 8 + [None, 503]})
+    store = store_with(tmp_path, fetch, clock)
+    try:
+        waits = []
+        for _ in range(8):
+            waits.append((await unavailable(store, "a-one")).retry_after)
+            clock.t += waits[-1]
+        assert waits == [60, 120, 240, 480, 960, 1920, 3600, 3600]
+        assert await store.get("a-one", "panel") is not None
+        store.path(WIKI[0], "panel").unlink()                                 # gone again
+        assert (await unavailable(store, "a-one")).retry_after == 60
+    finally:
+        await store.aclose()
+
+
+async def test_backoff_has_jitter(tmp_path):
+    clock = Clock()
+    store = ArtStore(WIKI, tmp_path, Fetcher(fail={"https://x/a.jpg": 429}),
+                     clock=clock, sleep=clock.sleep, rand=lambda: 1.0)
+    try:
+        assert 60 < (await unavailable(store, "a-one")).retry_after <= 75
+    finally:
+        await store.aclose()
+
+
+async def test_network_errors_back_off_too(tmp_path):
+    clock = Clock()
+    store = store_with(tmp_path, Fetcher(fail={"https://x/a.jpg": FetchError(None, "TimeoutError")}), clock)
+    try:
+        assert (await unavailable(store, "a-one")).retry_after == 60
+    finally:
+        await store.aclose()
+
+
+async def test_a_refused_work_does_not_back_off_its_host(tmp_path):
+    clock = Clock()
+    fetch = Fetcher(fail={"https://x/a.jpg": 404})
+    store = store_with(tmp_path, fetch, clock)
+    try:
+        assert (await unavailable(store, "a-one")).retry_after is None
+        assert await store.get("b-two", "panel") is not None
+        await asyncio.sleep(0)
+        assert clock.sleeps == []                                             # and no retry
+    finally:
+        await store.aclose()
+
+
+async def test_the_wanted_work_is_retried_once_the_backoff_ends(tmp_path):
+    clock = Clock(auto=True)
+    fetch = Fetcher(fail={"https://x/a.jpg": [429, 503, None]})
+    store = store_with(tmp_path, fetch, clock)
+    try:
+        await unavailable(store, "a-one")
+        await store.retried()
+        assert clock.sleeps == [60, 120]                                      # waited out each backoff
+        assert fetch.calls == ["https://x/a.jpg"] * 3
+        assert store.cached(WIKI[0])
+        assert await store.get("a-one", "full") is not None and len(fetch.calls) == 3
+    finally:
+        await store.aclose()
+
+
+async def test_a_work_asked_for_while_backing_off_is_fetched_when_it_ends(tmp_path):
+    clock = Clock()
+    fetch = Fetcher(fail={"https://x/a.jpg": [429, None]})
+    store = store_with(tmp_path, fetch, clock)
+    try:
+        await unavailable(store, "a-one")
+        await unavailable(store, "b-two")                                     # failed fast
+        assert fetch.calls == ["https://x/a.jpg"]
+        clock.t += 60
+        clock.release()
+        await store.retried()
+        assert fetch.calls == ["https://x/a.jpg", "https://x/a.jpg", "https://x/b.jpg"]
+        assert store.cached(WIKI[0]) and store.cached(WIKI[1])
+    finally:
+        await store.aclose()
+
+
+async def test_a_refused_work_is_not_retried(tmp_path):
+    clock = Clock(auto=True)
+    fetch = Fetcher(fail={"https://x/a.jpg": 404})
+    store = store_with(tmp_path, fetch, clock)
+    try:
+        await unavailable(store, "a-one")
+        await store.retried()
+        assert fetch.calls == ["https://x/a.jpg"]
+    finally:
+        await store.aclose()
+
+
+async def test_prefetching_is_not_retried_in_the_background(tmp_path):
+    clock = Clock(auto=True)
+    fetch = Fetcher(fail={"https://x/b.jpg": 429})
+    store = store_with(tmp_path, fetch, clock)
+    try:
+        store.prefetch_around("a-one")                                        # next b-two, then y-one
+        await store.drained()
+        await store.retried()
+        assert fetch.calls == ["https://x/b.jpg", "https://y/y.jpg"]          # other host still fetched
+    finally:
+        await store.aclose()
+
+
+class Gate:
+    """A fetch that waits until opened, then fails (or succeeds) for every caller."""
+
+    def __init__(self, error=None):
+        self.calls = 0
+        self.error = error
+        self.open = asyncio.Event()
+
+    async def __call__(self, url):
+        self.calls += 1
+        await self.open.wait()
+        if self.error:
+            raise self.error
+        return jpeg()
+
+
+async def test_waiting_requests_share_one_failed_download(tmp_path):
+    clock = Clock()
+    fetch = Gate(FetchError(429, "HTTP 429"))
+    store = store_with(tmp_path, fetch, clock)
+    try:
+        waits = [asyncio.create_task(store.get("a-one", k)) for k in ("panel", "full", "panel")]
+        await asyncio.sleep(0.01)
+        fetch.open.set()
+        results = await asyncio.gather(*waits, return_exceptions=True)
+        assert fetch.calls == 1
+        assert all(isinstance(r, FetchError) and r.retry_after == 60 for r in results)
+    finally:
+        await store.aclose()
+
+
+async def test_waiting_requests_share_one_download(tmp_path):
+    clock = Clock()
+    fetch = Gate()
+    store = store_with(tmp_path, fetch, clock)
+    try:
+        waits = [asyncio.create_task(store.get("a-one", k)) for k in ("panel", "full")]
+        await asyncio.sleep(0.01)
+        fetch.open.set()
+        panel, full = await asyncio.gather(*waits)
+        assert fetch.calls == 1 and panel.exists() and full.exists()
+    finally:
+        await store.aclose()
+
+
+async def test_a_cancelled_request_does_not_cancel_the_download(tmp_path):
+    clock = Clock()
+    fetch = Gate()
+    store = store_with(tmp_path, fetch, clock)
+    try:
+        first = asyncio.create_task(store.get("a-one", "panel"))
+        await asyncio.sleep(0.01)
+        first.cancel()                                                       # the display hung up
+        second = asyncio.create_task(store.get("a-one", "full"))
+        await asyncio.sleep(0.01)
+        fetch.open.set()
+        assert (await second).exists() and fetch.calls == 1
+    finally:
+        await store.aclose()
+
+
+# ---- the download itself
+
+def test_retry_after_seconds_or_date():
+    from datetime import datetime, timezone
+    from inkdash_bridge.art import retry_after_s
+    now = datetime(2026, 11, 29, 12, 0, 0, tzinfo=timezone.utc)
+    assert retry_after_s("120", now) == 120
+    assert retry_after_s("Sun, 29 Nov 2026 12:05:00 GMT", now) == 300
+    assert retry_after_s("Sun, 29 Nov 2026 11:00:00 GMT", now) == 0          # already past
+    assert retry_after_s(None, now) is None
+    assert retry_after_s("soon", now) is None
+    assert retry_after_s("-5", now) is None
+
+
+async def _upstream(handler):
+    from aiohttp import ClientSession, web
+    app = web.Application()
+    app.router.add_get("/{name}", handler)
+    server = TestServer(app)
+    await server.start_server()
+    return server, ClientSession()
+
+
+async def test_downloads_say_who_is_asking(tmp_path):
+    from aiohttp import web
+    from inkdash_bridge.art import http_fetcher
+    seen = {}
+
+    async def handler(request):
+        seen["ua"] = request.headers.get("User-Agent")
+        return web.Response(body=b"img")
+
+    server, session = await _upstream(handler)
+    try:
+        assert await http_fetcher(session)(str(server.make_url("/a.jpg"))) == b"img"
+    finally:
+        await session.close()
+        await server.close()
+    ua = seen["ua"]
+    # Wikimedia's policy: a name and version, then what the client is.
+    assert re.fullmatch(r"[a-z][a-z-]+/\d+\.\d+ \([^()]{10,}\)", ua), ua
+    for private in ("inkdash", "dan", "stiner", "@", "http", ".com", ".lan", "local"):
+        assert private not in ua.lower(), ua
+
+
+async def test_a_refusal_carries_retry_after_and_no_query_string(tmp_path):
+    from aiohttp import web
+    from inkdash_bridge.art import http_fetcher
+
+    async def handler(request):
+        return web.Response(status=429, headers={"Retry-After": "120"})
+
+    server, session = await _upstream(handler)
+    try:
+        with pytest.raises(FetchError) as e:
+            await http_fetcher(session)(str(server.make_url("/a.jpg")) + "?token=s3cret")
+    finally:
+        await session.close()
+        await server.close()
+    assert e.value.status == 429 and e.value.retry_after == 120
+    assert "s3cret" not in str(e.value) and "a.jpg" in str(e.value)
