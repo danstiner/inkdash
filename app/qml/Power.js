@@ -16,7 +16,9 @@ function warningStep(known, level, charging) {
 function warningText(step) { return step ? "Battery < " + step + "%" : ""; }
 
 function lowScreen(wasLow, known, level, charging) {
-    if (!known || charging)
+    if (!known)
+        return wasLow;          // a failed read changes nothing
+    if (charging)
         return false;
     return wasLow ? level <= LEAVE : level <= ENTER;
 }

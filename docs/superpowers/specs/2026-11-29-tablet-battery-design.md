@@ -101,6 +101,8 @@ work will measure itself.
 - States set over REST don't survive a Home Assistant restart: the add-on publishes
   them again when its Home Assistant connection comes back. After an add-on restart
   connected starts `off` and battery unknown until the tablet reconnects and reports.
+  (2026-11-29: not what happens. Home Assistant keeps the last battery and charging
+  values until the tablet reports, usually within seconds.)
 - `/dashboard.json` polling doesn't count as connected.
 - A failed publish is logged once and retried with the next report; it never
   affects the dashboard.

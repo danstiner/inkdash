@@ -65,6 +65,9 @@ Spacing:
   - When everything is normal the card shows only its label: no "all clear" line.
   - The label sits at the top like the other cards'. Rows hang from just under it, so a full card's third row lines up with the other cards' grey lines.
   - At most three rows; past that, the third becomes "+N more".
+- **Tablet battery:** the tablet's own charge, read once a minute with the clock.
+  - Under 20% and not charging, a bold Home row leads the others, icon `battery-low`: "Battery < 20%", then "< 15%", "< 10%" as it drains. The longer "Battery under 20%" is 300 px wide against the row's 276 and would elide, so the `<` form (230 px) is used. It is left out while charging, when the level is unknown, and at 5% or below, where the low screen takes over.
+  - At 5% or below, unplugged, the dashboard is replaced by a still full screen, centred: the battery icon (64 px), "Battery empty" (serif, bold), "Plug in the tablet to bring the dashboard back." (serif), and "Since 11:15 pm Sun" (sans, grey; the house time at entry, fixed, and never updated; left out until the house time zone is known, then it appears once). Entering does one full refresh; while it shows there are no ghost refreshes, no overlays and taps do nothing. It leaves when plugged in or above 10%, with a full refresh soon after, and the dashboard comes back.
 
 ## Activity panel (column 3)
 While a voice timer runs or media plays, the artwork box (y 114.4 to 457) shows them instead. With nothing active the artwork is back. While it is hidden the gallery isn't reachable. Taps on a row's controls act as labelled; a timer row also takes a tap anywhere else (pause/resume, or dismiss when finished), and a player row's other areas do nothing. The panel (234.7 x 342.3 design px) is a stack of rows, one per timer and per player, in one format: no strips; the one larger form is the hero player below. Rows have a 4 px inset left and right. Sizes below are design px.
@@ -128,9 +131,6 @@ Tap the TODAY list (its label or anywhere in it) to open a three-day calendar ov
 - **Without `calendar.days`** (an older add-on) it shows today alone, from `calendar.today`.
 - **Cooking:** the two views never meet. Opening cooking closes the calendar view, and TODAY isn't shown while cooking.
 
-- **Tablet battery:** the tablet's own charge, read once a minute with the clock.
-  - Under 20% and not charging, a bold Home row leads the others, icon `battery-low`: "Battery < 20%", then "< 15%", "< 10%" as it drains. The longer "Battery under 20%" is 300 px wide against the row's 276 and would elide, so the `<` form (230 px) is used. It is left out while charging, when the level is unknown, and at 5% or below, where the low screen takes over.
-  - At 5% or below, unplugged, the dashboard is replaced by a still full screen, centred: the battery icon (64 px), "Battery empty" (serif, bold), "Plug in the tablet to bring the dashboard back." (serif), and "Since 11:15 Sun" (sans, grey; the house time at entry, fixed, and never updated). Entering does one full refresh; while it shows there are no ghost refreshes, no overlays and taps do nothing. It leaves when plugged in or above 10%, with a full refresh soon after, and the dashboard comes back.
 ## Behaviour notes
 - Summary is LLM-written, ≤ 3 lines (≤ 160 chars, asked for as about 25 words); mention only what's unusual. The add-on checks the fit at the line's 501 px.
 - Artwork: a random work at boot, then the next one each day; the panel is cut 0.80 wide to 1 tall; the caption's title has its capitals 12 px below the image (not 12 px to the line box); the art box is about 0.80; panels are rendered at 0.80. The art column shows timers and media while they are active (Activity panel).

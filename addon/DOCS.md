@@ -177,12 +177,13 @@ Home Assistant:
 
 | Entity | State | Attributes |
 |---|---|---|
-| `sensor.inkdash_tablet_battery` | charge, 0 to 100 (%) | |
-| `binary_sensor.inkdash_tablet_charging` | `on` while charging | |
-| `binary_sensor.inkdash_tablet_connected` | `on` while the tablet's live connection is open | |
+| `sensor.inkdash_tablet_battery` | charge, 0 to 100 (%) | unit `%`, device_class `battery` |
+| `binary_sensor.inkdash_tablet_charging` | `on` while charging | device_class `battery_charging` |
+| `binary_sensor.inkdash_tablet_connected` | `on` while the tablet's live connection is open | device_class `connectivity` |
 
 Battery and charging update when the tablet connects and then once an hour. Connected
-turns `off` within about 3 minutes of the tablet going silent.
+goes `off` as soon as the tablet's last connection closes, or within a few minutes if
+the tablet goes silent.
 
 These entities are not stored by Home Assistant, so a Home Assistant restart loses
 them until the add-on publishes them again. It does so automatically when it
@@ -199,6 +200,11 @@ triggers:
     below: 20
     id: low
   - trigger: state
+    entity_id: binary_sensor.inkdash_tablet_charging
+    from: "on"
+    to: "off"
+    id: unplugged
+  - trigger: state
     entity_id: binary_sensor.inkdash_tablet_connected
     to: "off"
     for: "00:15:00"
@@ -211,6 +217,16 @@ actions:
           - condition: state
             entity_id: binary_sensor.inkdash_tablet_charging
             state: "off"
+        sequence:
+          - action: notify.mobile_app_<your_phone>
+            data:
+              message: "The inkdash tablet is below 20%. Charge it."
+      - conditions:
+          - condition: trigger
+            id: unplugged
+          - condition: numeric_state
+            entity_id: sensor.inkdash_tablet_battery
+            below: 20
         sequence:
           - action: notify.mobile_app_<your_phone>
             data:

@@ -36,7 +36,8 @@ TestCase {
             { tag: "stays at 10", was: true, known: true, level: 10, charging: false, low: true },
             { tag: "leaves above 10", was: true, known: true, level: 11, charging: false, low: false },
             { tag: "leaves charging", was: true, known: true, level: 3, charging: true, low: false },
-            { tag: "unknown", was: true, known: false, level: 3, charging: false, low: false },
+            { tag: "unknown stays low", was: true, known: false, level: 3, charging: false, low: true },
+            { tag: "unknown stays out", was: false, known: false, level: 3, charging: false, low: false },
         ]
     }
     function test_lowScreen(d) { compare(Power.lowScreen(d.was, d.known, d.level, d.charging), d.low) }

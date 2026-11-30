@@ -56,13 +56,15 @@ Window {
     // ---- the tablet's battery: a Home row under 20%, a frozen screen at 5%
     readonly property int batteryStep: Power.warningStep(battery.known, battery.level, battery.charging)
     property bool lowBattery: false
-    property date lowSince: new Date(0)         // house time at entry; fixed while the screen shows
+    property real lowSinceMs: 0                 // the instant of entry; the screen formats it once the house zone is known
+    // --freeze-clock shows the frozen clock itself (its fields already read house time).
+    function lowSinceTime(ms) { return freezeClock ? new Date(ms) : houseTime(ms); }
     function updateLowBattery() {
         const low = Power.lowScreen(lowBattery, battery.known, battery.level, battery.charging);
         if (low === lowBattery)
             return;
         if (low) {
-            lowSince = houseTime(Date.now());
+            lowSinceMs = freezeClock ? now.getTime() : Date.now();
             overlay.state = "";
             lowBattery = true;
             cleanScreen();
@@ -230,7 +232,9 @@ Window {
             LowBattery {
                 anchors.fill: parent
                 visible: win.lowBattery
-                since: win.lowSince
+                sinceMs: win.lowSinceMs
+                zoneKnown: win.freezeClock || win.timeZone !== ""
+                houseTime: win.lowSinceTime
             }
 
             Item {

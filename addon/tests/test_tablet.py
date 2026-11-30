@@ -42,6 +42,7 @@ async def test_report_publishes_battery_and_charging():
         BATTERY: {"state": "87", "attributes": BATTERY_ATTRS},
         CHARGING: {"state": "on", "attributes": CHARGING_ATTRS}}
     assert len(rec.calls) == 2
+    assert [e for e, _ in rec.calls] == [CHARGING, BATTERY]     # automations on battery see the new charging
     await t.aclose()
 
 

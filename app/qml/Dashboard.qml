@@ -34,7 +34,7 @@ Item {
     property var lastMessageAt                // JS Date, or undefined before the first message
     property var actions: null                // DataSource-like; see HeatCard
     property int failureMs: 60000
-    property string batteryWarning: ""          // "Tablet battery under 20%", or empty
+    property string batteryWarning: ""          // "Battery < 20%", or empty
     property int cookingTimeoutMs: 35000        // the add-on allows cooking actions 30 s
     property var houseTime: ms => new Date(ms)  // ms -> Date whose local fields read the house's clock
     property var policy: null                   // RefreshPolicy, for refreshSoon()

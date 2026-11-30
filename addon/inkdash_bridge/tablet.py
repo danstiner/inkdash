@@ -96,8 +96,9 @@ class TabletSensors:
         if self._battery is None:
             return []
         return [
-            (BATTERY, {"state": str(self._battery["level"]), "attributes": dict(_BATTERY_ATTRS)}),
+            # Charging first: an automation triggered by the battery state then sees it.
             (CHARGING, {"state": _on(self._battery["charging"]), "attributes": dict(_CHARGING_ATTRS)}),
+            (BATTERY, {"state": str(self._battery["level"]), "attributes": dict(_BATTERY_ATTRS)}),
         ]
 
     def _connected_state(self) -> tuple[str, dict]:
