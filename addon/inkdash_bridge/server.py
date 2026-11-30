@@ -17,6 +17,7 @@ from .art import ArtStore, BackingOff, FetchError, public_catalog
 from .covers import CoverStore
 from .options import Options
 from .photos import RecipePhotos
+from .tablet import TabletSensors
 
 MAX_FAILURES = 5
 WINDOW_S = 60.0
@@ -54,6 +55,7 @@ class _Outbox:
 
 def make_app(bridge, opts: Options, *, actions=None, art: ArtStore | None = None,
              covers: CoverStore | None = None, photos: RecipePhotos | None = None,
+             tablet: TabletSensors | None = None,
              heartbeat_s: float = 60, clock: Callable[[], float] = time.monotonic) -> web.Application:
     expected = opts.dashboard_token.encode()
     failures: dict[str | None, deque[float]] = {}
@@ -95,10 +97,17 @@ def make_app(bridge, opts: Options, *, actions=None, art: ArtStore | None = None
                       "error": "internal error"}
         outbox.put(result)
 
-    async def heartbeat(outbox: _Outbox) -> None:
+    async def heartbeat(outbox: _Outbox, ws: web.WebSocketResponse, heard: list[float]) -> None:
+        # One turn per heartbeat: the app-level heartbeat, the protocol ping behind it, and
+        # the dead-peer check. A peer silent (no text, no pong) for 3 turns is closed.
         while True:
             await asyncio.sleep(heartbeat_s)
             outbox.put({"type": "heartbeat"})
+            await ws.ping()
+            if clock() - heard[0] > 3 * heartbeat_s:
+                log.info("live: no frame for %.0fs, closing", clock() - heard[0])
+                await ws.close()
+                return
 
     async def sender(ws: web.WebSocketResponse, outbox: _Outbox) -> None:
         try:
@@ -113,24 +122,40 @@ def make_app(bridge, opts: Options, *, actions=None, art: ArtStore | None = None
                 await ws.close()
 
     async def live(request: web.Request) -> web.WebSocketResponse:
-        ws = web.WebSocketResponse()
+        ws = web.WebSocketResponse(autoping=False)
         await ws.prepare(request)
         sockets.add(ws)
+        heard = [clock()]
         outbox = _Outbox()
         unsubscribe = bridge.subscribe(lambda contract: outbox.put({"type": "dashboard", "data": contract}))
-        tasks = [asyncio.create_task(sender(ws, outbox)), asyncio.create_task(heartbeat(outbox))]
+        tasks = [asyncio.create_task(sender(ws, outbox)), asyncio.create_task(heartbeat(outbox, ws, heard))]
         in_flight: set[asyncio.Task] = set()
+        if tablet:
+            tablet.socket_opened()
         try:
             if bridge.contract is not None:
                 outbox.put({"type": "dashboard", "data": bridge.contract})
             async for frame in ws:
+                if frame.type == web.WSMsgType.PING:
+                    await ws.pong(frame.data)
+                    continue
+                if frame.type == web.WSMsgType.PONG:
+                    heard[0] = clock()
+                    continue
                 if frame.type != web.WSMsgType.TEXT:
                     log.info("live: ignoring %s frame", frame.type.name.lower())
                     continue
+                heard[0] = clock()
                 try:
                     msg = json.loads(frame.data)
                 except ValueError:
                     log.info("live: ignoring invalid JSON")
+                    continue
+                if isinstance(msg, dict) and msg.get("type") == "device":
+                    if tablet:
+                        tablet.report(msg)
+                    else:
+                        log.info("live: ignoring device report (no tablet sensors)")
                     continue
                 if not isinstance(msg, dict) or msg.get("type") != "action":
                     log.info("live: ignoring unsupported message")
@@ -148,6 +173,8 @@ def make_app(bridge, opts: Options, *, actions=None, art: ArtStore | None = None
         finally:
             unsubscribe()
             sockets.discard(ws)
+            if tablet:
+                tablet.socket_closed()
             everything = [*tasks, *in_flight]
             for t in everything:
                 t.cancel()
