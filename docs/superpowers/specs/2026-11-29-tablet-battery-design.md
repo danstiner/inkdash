@@ -57,6 +57,8 @@ work will measure itself.
 - Icon: Lucide `battery-low` (or `battery-warning`), added beside the other Lucide
   icons in `assets/icons`, with its `-grey`/`-white` variants if the row needs them.
 
+(2026-11-30: the user replaced the Home-card row with a battery icon in the header, in 20% steps, and kept the label HOME.)
+
 ### 5% full-screen warning
 
 - At 5% and below, unplugged: everything else hides and one screen shows, drawn

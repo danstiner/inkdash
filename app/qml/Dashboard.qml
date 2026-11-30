@@ -34,7 +34,9 @@ Item {
     property var lastMessageAt                // JS Date, or undefined before the first message
     property var actions: null                // DataSource-like; see HeatCard
     property int failureMs: 60000
-    property string batteryWarning: ""          // "Battery < 20%", or empty
+    property int batteryStep: 0                 // 0 hides the header's battery icon
+    property bool batteryLow: false
+    property bool batteryCharging: false
     property int cookingTimeoutMs: 35000        // the add-on allows cooking actions 30 s
     property var houseTime: ms => new Date(ms)  // ms -> Date whose local fields read the house's clock
     property var policy: null                   // RefreshPolicy, for refreshSoon()
@@ -123,6 +125,9 @@ Item {
         y: Theme.pad
         width: 2 * dash.col3 + Theme.columnGutter
         now: dash.now
+        batteryStep: dash.batteryStep
+        batteryLow: dash.batteryLow
+        batteryCharging: dash.batteryCharging
         onMenuRequested: dash.menuRequested()
     }
 
@@ -248,8 +253,6 @@ Item {
                   text: known ? "Offline since " + Fmt.clock(Fmt.hhmm(lastMessageAt)) : "Offline" }];
     }
 
-    readonly property var batteryRows: batteryWarning ? [{ icon: "battery-low", text: batteryWarning, strong: true }] : []
-
     // "Couldn't reach …" rows for failureMs; the same text shares one row.
     property var failures: []                 // [{text, until}]
     function addFailure(text) {
@@ -283,7 +286,7 @@ Item {
             shownCardTypes: (dash.d.cards || []).slice(0, 4).map(c => c && c.type)
             onFailed: text => dash.addFailure(text)
             onCookRequested: nav.cook()
-            extraRows: card && card.type === "status" ? dash.batteryRows.concat(dash.offlineRows, dash.failureRows) : []
+            extraRows: card && card.type === "status" ? dash.offlineRows.concat(dash.failureRows) : []
         }
     }
 
@@ -294,11 +297,11 @@ Item {
         visible: dash.cooking
         x: dash.col3X
         y: dash.cardsTop
-        card: dash.cooking ? ((dash.d.cards || []).find(c => c && c.type === "status") || { type: "status", label: "Status", rows: [] })
+        card: dash.cooking ? ((dash.d.cards || []).find(c => c && c.type === "status") || { type: "status", label: "Home", rows: [] })
                            : undefined
         actions: dash.actions
         shownCardTypes: ["status"]
-        extraRows: dash.batteryRows.concat(dash.offlineRows, dash.failureRows)
+        extraRows: dash.offlineRows.concat(dash.failureRows)
     }
 
     // Over everything. The MouseArea keeps taps from reaching the dashboard

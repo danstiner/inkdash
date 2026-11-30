@@ -65,7 +65,7 @@ Item {
                 { type: "climate", entity: "climate.hallway", mode: "heat", action: "idle", current: 66, heatTo: 68, coolTo: 76 },
                 { type: "actions", label: "Actions", buttons: [{ kind: "cook", name: "Cook" }] },
                 { type: "car", battery: 72, limit: 80, line: "" },
-                { type: "status", label: "Status", rows: [{ icon: "car", text: "EV 72%", strong: false, hideWith: "car" }] }
+                { type: "status", label: "Home", rows: [{ icon: "car", text: "EV 72%", strong: false, hideWith: "car" }] }
             ]
         };
     }
@@ -183,12 +183,6 @@ Item {
         function lastSent(fake) { return fake.sent.length ? fake.sent[fake.sent.length - 1].a : null; }
 
         // ---- frame
-
-        function test_battery_row_on_the_cooking_home_card() {
-            const t = dashWith(null, { batteryWarning: "Battery < 15%" });
-            t.dash.d = withCooking(picker());
-            verify(homeTexts(t.dash).indexOf("Battery < 15%") >= 0, homeTexts(t.dash));
-        }
 
         function test_cooking_hides_dashboard_and_refreshes() {
             const pol = createTemporaryObject(policyC, root);

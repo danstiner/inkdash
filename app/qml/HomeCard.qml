@@ -34,7 +34,7 @@ Item {
     SectionLabel {
         objectName: "label"
         boxTop: 0
-        text: (card.status && card.status.label) || "Status"
+        text: (card.status && card.status.label) || "Home"
     }
 
     Repeater {

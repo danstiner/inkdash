@@ -1,19 +1,17 @@
 .pragma library
-// The tablet's own battery: when the Home card warns, and when the dashboard
+// The tablet's own battery: the header icon, and when the dashboard
 // gives way to the low-battery screen.
 
 const ENTER = 5;        // the low screen at or below this, unplugged
 const LEAVE = 10;       // and it stays until the level is above this (or it's plugged in)
 
-// The Home row's step: 20, 15 or 10 for "under N%", else 0 (no row). The
-// low screen takes over at ENTER, so there is no row there.
-function warningStep(known, level, charging) {
-    if (!known || charging || level <= ENTER)
-        return 0;
-    return level < 10 ? 10 : level < 15 ? 15 : level < 20 ? 20 : 0;
+// The header icon's fill, in steps of 20: 20 to 100, or 0 (no icon) when unreadable.
+function iconStep(known, level) {
+    return known ? Math.min(100, Math.max(20, Math.ceil(level / 20) * 20)) : 0;
 }
 
-function warningText(step) { return step ? "Battery < " + step + "%" : ""; }
+// Black rather than grey below 20%, unplugged.
+function iconLow(known, level, charging) { return known && !charging && level < 20; }
 
 function lowScreen(wasLow, known, level, charging) {
     if (!known)

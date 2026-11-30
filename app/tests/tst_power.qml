@@ -5,27 +5,28 @@ import "../qml/Power.js" as Power
 TestCase {
     name: "Power"
 
-    function test_warningStep_data() {
+    function test_iconStep_data() {
         return [
-            { tag: "20 is not under 20", known: true, level: 20, charging: false, step: 0 },
-            { tag: "19", known: true, level: 19, charging: false, step: 20 },
-            { tag: "15", known: true, level: 15, charging: false, step: 20 },
-            { tag: "14", known: true, level: 14, charging: false, step: 15 },
-            { tag: "10", known: true, level: 10, charging: false, step: 15 },
-            { tag: "9", known: true, level: 9, charging: false, step: 10 },
-            { tag: "6", known: true, level: 6, charging: false, step: 10 },
-            { tag: "5: the low screen instead", known: true, level: 5, charging: false, step: 0 },
-            { tag: "charging", known: true, level: 12, charging: true, step: 0 },
-            { tag: "unknown", known: false, level: 12, charging: false, step: 0 },
+            { tag: "unknown", known: false, level: 50, step: 0 },
+            { tag: "100", known: true, level: 100, step: 100 },
+            { tag: "95", known: true, level: 95, step: 100 },
+            { tag: "81", known: true, level: 81, step: 100 },
+            { tag: "80", known: true, level: 80, step: 80 },
+            { tag: "61", known: true, level: 61, step: 80 },
+            { tag: "41", known: true, level: 41, step: 60 },
+            { tag: "21", known: true, level: 21, step: 40 },
+            { tag: "20", known: true, level: 20, step: 20 },
+            { tag: "18", known: true, level: 18, step: 20 },
+            { tag: "3", known: true, level: 3, step: 20 },
         ]
     }
-    function test_warningStep(d) { compare(Power.warningStep(d.known, d.level, d.charging), d.step) }
+    function test_iconStep(d) { compare(Power.iconStep(d.known, d.level), d.step) }
 
-    function test_warningText() {
-        compare(Power.warningText(0), "")
-        compare(Power.warningText(20), "Battery < 20%")
-        compare(Power.warningText(15), "Battery < 15%")
-        compare(Power.warningText(10), "Battery < 10%")
+    function test_iconLow() {
+        verify(Power.iconLow(true, 19, false))
+        verify(!Power.iconLow(true, 20, false))
+        verify(!Power.iconLow(true, 19, true))
+        verify(!Power.iconLow(false, 19, false))
     }
 
     function test_lowScreen_data() {

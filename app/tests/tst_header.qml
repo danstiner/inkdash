@@ -66,6 +66,47 @@ Item {
             verify(wday.x + wday.width <= wide.width)
         }
 
+        function test_battery_hidden_at_step_0() {
+            const head = createTemporaryObject(headC, root)
+            verify(!findChild(head, "battery").visible)
+            head.batteryStep = 50
+            verify(findChild(head, "battery").visible)
+        }
+
+        function test_battery_fill_ratio() {
+            const head = createTemporaryObject(headC, root, { batteryStep: 20 })
+            const fill = findChild(head, "fill")
+            const w20 = fill.width
+            head.batteryStep = 100
+            compare(fill.width / w20, 5)
+            head.batteryStep = 60
+            compare(fill.width / w20, 3)
+        }
+
+        function test_battery_colour_and_bolt() {
+            const head = createTemporaryObject(headC, root, { batteryStep: 40 })
+            const fill = findChild(head, "fill"), bolt = findChild(head, "bolt")
+            compare(fill.color, Theme.grey)
+            verify(!bolt.visible)
+            head.batteryLow = true
+            compare(fill.color, Theme.ink)
+            head.batteryLow = false
+            head.batteryCharging = true
+            verify(bolt.visible)
+            compare(fill.color, Theme.grey)
+        }
+
+        function test_battery_top_right_beside_day() {
+            const head = createTemporaryObject(headC, root, { now: new Date(2026, 10, 25, 12, 59), batteryStep: 100, batteryCharging: true })
+            const b = findChild(head, "battery"), day = findChild(head, "day"), bolt = findChild(head, "bolt")
+            compare(day.text, "Wednesday")
+            compare(b.x + b.width, head.width)
+            verify(b.x >= 0 && b.y >= 0)
+            verify(day.x + day.width <= b.x + bolt.x, "day ends %1, bolt starts %2".arg(day.x + day.width).arg(b.x + bolt.x))
+            const mid = b.y + b.height / 2
+            verify(mid > day.y && mid < day.y + day.height)
+        }
+
         function test_long_press_opens_the_menu() {
             const head = createTemporaryObject(headC, root)
             const spy = createTemporaryObject(spyC, root, { target: head, signalName: "menuRequested" })

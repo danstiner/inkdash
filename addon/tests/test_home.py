@@ -193,7 +193,7 @@ def test_row_order():
     o = opts(garage=GARAGE,
              printer=PrinterOpt(STATE, remaining_minutes=REMAIN),
              power=PowerOpt(HOUSE, (), 1.5))
-    assert card(states, o) == {"type": "status", "label": "Status", "rows": [
+    assert card(states, o) == {"type": "status", "label": "Home", "rows": [
         {"icon": "printer", "text": "Printing", "detail": "3:50", "strong": False},
         {"icon": "bolt", "text": "Using 2.0 kW", "strong": False},
     ]}

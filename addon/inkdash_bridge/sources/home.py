@@ -321,4 +321,4 @@ def home_card(states: States, opts: Options, now: datetime, tz: ZoneInfo, memo: 
     rows = [r if r.get("since") is not None else dict(r, since=now) for r in rows]
     ordered = [r for strong in (True, False) for r in
                sorted((r for r in rows if r["strong"] is strong), key=lambda r: -r["since"].timestamp())]  # stable
-    return {"type": "status", "label": "Status", "rows": [{k: v for k, v in r.items() if k != "since"} for r in ordered]}
+    return {"type": "status", "label": "Home", "rows": [{k: v for k, v in r.items() if k != "since"} for r in ordered]}

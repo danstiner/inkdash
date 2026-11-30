@@ -53,8 +53,10 @@ Window {
         partialsBeforeFull: win.fullRefreshAfter
         onFullRefreshDue: if (!win.lowBattery) win.cleanScreen()
     }
-    // ---- the tablet's battery: a Home row under 20%, a frozen screen at 5%
-    readonly property int batteryStep: Power.warningStep(battery.known, battery.level, battery.charging)
+    // ---- the tablet's battery: a header icon, a frozen screen at 5%
+    readonly property int batteryStep: Power.iconStep(battery.known, battery.level)
+    readonly property bool batteryLow: Power.iconLow(battery.known, battery.level, battery.charging)
+    readonly property bool batteryCharging: battery.known && battery.charging
     property bool lowBattery: false
     property real lowSinceMs: 0                 // the instant of entry; the screen formats it once the house zone is known
     // --freeze-clock shows the frozen clock itself (its fields already read house time).
@@ -207,7 +209,9 @@ Window {
                 active: win.dataSource.ready && !win.lowBattery
                 sourceComponent: Dashboard {
                     d: win.d
-                    batteryWarning: Power.warningText(win.batteryStep)
+                    batteryStep: win.batteryStep
+                    batteryLow: win.batteryLow
+                    batteryCharging: win.batteryCharging
                     actions: win.dataSource
                     online: win.dataSource.online
                     lastMessageAt: win.dataSource.lastMessageAt instanceof Date ? win.houseTime(win.dataSource.lastMessageAt.getTime())

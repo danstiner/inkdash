@@ -116,7 +116,7 @@
     },
     {
       "type": "status",
-      "label": "Status",
+      "label": "Home",
       "rows": [
         {
           "icon": "alert",

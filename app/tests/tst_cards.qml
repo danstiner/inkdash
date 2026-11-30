@@ -15,9 +15,9 @@ Item {
     Component { id: lightsC; ActionsCard { buttons: [{kind: "light", name: "A", on: true}, {kind: "light", name: "B", on: false}] } }
     Component { id: slotC; CardSlot { card: ({ type: "car", battery: 72, limit: 80, line: "To 80% · 11:40 pm" }) } }
     Component { id: carC; CarCard { car: ({ battery: 72, limit: 80, line: "To 80% · 11:40 pm" }) } }
-    Component { id: homeC; HomeCard { status: ({ label: "Status", rows: [] }) } }
+    Component { id: homeC; HomeCard { status: ({ label: "Home", rows: [] }) } }
 
-    Component { id: dashC; Dashboard { d: ({ cards: [{ type: "status", label: "Status", rows: [{icon: "check", text: "Everything locked", strong: false}] }] }); now: new Date(2026, 10, 26, 14, 47); art: undefined; artBase: "" } }
+    Component { id: dashC; Dashboard { d: ({ cards: [{ type: "status", label: "Home", rows: [{icon: "check", text: "Everything locked", strong: false}] }] }); now: new Date(2026, 10, 26, 14, 47); art: undefined; artBase: "" } }
 
     function find(it, name) {
         if (it.objectName === name) return it;
@@ -161,29 +161,6 @@ Item {
             compare(find(dash, "status").rows.map(r => r.text), ["Everything locked"])
         }
 
-        function test_battery_row() {
-            const dash = createTemporaryObject(dashC, root, { batteryWarning: "Battery < 20%" })
-            const home = find(dash, "status")
-            compare(home.rows.map(r => r.text), ["Battery < 20%", "Everything locked"])
-            compare(home.rows[0].icon, "battery-low")
-            verify(home.rows[0].strong)
-            const row = find(home, "row0")
-            const text = find(row, "text")
-            compare(text.font.weight, Font.Bold)
-            for (const step of [20, 15, 10]) {
-                text.text = "Battery < %1%".arg(step)
-                verify(text.implicitWidth <= text.width, "%1 fits: %2 <= %3".arg(text.text).arg(text.implicitWidth).arg(text.width))
-            }
-            dash.batteryWarning = ""
-            compare(find(dash, "status").rows.map(r => r.text), ["Everything locked"])
-        }
-
-        function test_battery_row_widest_fits_and_leads_offline() {
-            const dash = createTemporaryObject(dashC, root, { batteryWarning: "Battery < 20%", online: false })
-            compare(find(dash, "status").rows[0].icon, "battery-low")
-            compare(find(dash, "status").rows[1].icon, "offline")
-        }
-
         function test_dualHeatCappedBelowCool() {
             const dual = createTemporaryObject(dualC, root)
             dual.step(1)
@@ -277,13 +254,13 @@ Item {
                           {icon: "bolt", text: "Using 1.8 kW", strong: true},
                           {icon: "garage", text: "Garage open since 3:10", strong: true},
                           {icon: "check", text: "Everything locked", strong: false}]
-            home.status = ({ label: "Status", rows: rows })
+            home.status = ({ label: "Home", rows: rows })
             compare(home.rows.map(r => r.text), ["Print done 3:50", "Using 1.8 kW", "+2 more"])
-            home.status = ({ label: "Status", rows: rows.slice(0, 3) })
+            home.status = ({ label: "Home", rows: rows.slice(0, 3) })
             compare(home.rows.map(r => r.text), ["Print done 3:50", "Using 1.8 kW", "Garage open since 3:10"])
-            compare(texts(home).slice(0, 1), ["Status"])
+            compare(texts(home).slice(0, 1), ["Home"])
             home.status = ({ rows: [] })
-            compare(texts(home), ["Status"])
+            compare(texts(home), ["Home"])
         }
 
         function test_deg_null() {
@@ -300,7 +277,7 @@ Item {
                 const rows = []
                 for (let i = 0; i < n; i++)
                     rows.push({ icon: "check", text: "row " + i, strong: false })
-                home.status = ({ label: "Status", rows: rows })
+                home.status = ({ label: "Home", rows: rows })
                 compare(label.boxTop, 0, n + " rows")
             }
         }
@@ -345,7 +322,7 @@ Item {
 
         function test_home_detail_right_and_more_row_left() {
             const home = createTemporaryObject(homeC, root)
-            home.status = ({ label: "Status", rows: [
+            home.status = ({ label: "Home", rows: [
                 { icon: "printer", text: "Printing", detail: "3:50", strong: false },
                 { icon: "bolt", text: "Using 1.8 kW", strong: false },
                 { icon: "garage", text: "a", strong: true },
@@ -363,9 +340,9 @@ Item {
 
         function test_home_rows_hang_from_the_label() {
             const home = createTemporaryObject(homeC, root)
-            home.status = ({ label: "Status", rows: [{ icon: "garage", text: "Garage open since 3:10", strong: true }] })
+            home.status = ({ label: "Home", rows: [{ icon: "garage", text: "Garage open since 3:10", strong: true }] })
             compare(find(home, "row0").y, home.firstRowTop)
-            home.status = ({ label: "Status", rows: [{ icon: "garage", text: "a", strong: true },
+            home.status = ({ label: "Home", rows: [{ icon: "garage", text: "a", strong: true },
                                                    { icon: "printer", text: "b", strong: true },
                                                    { icon: "bolt", text: "c", strong: true }] })
             compare(find(home, "row0").y, home.firstRowTop)
@@ -374,7 +351,7 @@ Item {
 
         function test_home_hides_ev_row_with_car_card() {
             const home = createTemporaryObject(homeC, root)
-            home.status = ({ label: "Status", rows: [{icon: "bolt", text: "EV 72%", strong: true, hideWith: "car"},
+            home.status = ({ label: "Home", rows: [{icon: "bolt", text: "EV 72%", strong: true, hideWith: "car"},
                                                   {icon: "check", text: "Locked", strong: false}] })
             home.shownCardTypes = ["climate", "actions", "car", "status"]
             compare(home.rows.map(r => r.text), ["Locked"])
@@ -384,7 +361,7 @@ Item {
 
         function test_home_more_counts_shown_rows() {
             const home = createTemporaryObject(homeC, root)
-            home.status = ({ label: "Status", rows: [{icon: "bolt", text: "EV", strong: true, hideWith: "car"},
+            home.status = ({ label: "Home", rows: [{icon: "bolt", text: "EV", strong: true, hideWith: "car"},
                                                   {icon: "a", text: "A"}, {icon: "b", text: "B"}, {icon: "c", text: "C"}] })
             compare(home.rows.map(r => r.text), ["EV", "A", "+2 more"])
             home.shownCardTypes = ["car"]
