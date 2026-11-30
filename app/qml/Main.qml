@@ -1,5 +1,6 @@
 import QtQuick
 import "Fmt.js" as Fmt
+import "Power.js" as Power
 
 Window {
     id: win
@@ -7,6 +8,7 @@ Window {
     required property DataSource artSource     // the add-on's catalog, or --art
     required property DataSource builtinArt    // stands in until artSource loads
     required property InputActivity inputActivity
+    required property Battery battery
     property bool kiosk: false          // true on the tablet (epaper platform)
     property bool freezeClock: false
     property int canvasRotation: 90     // used when the screen is portrait
@@ -49,7 +51,51 @@ Window {
     RefreshPolicy {
         id: policy
         partialsBeforeFull: win.fullRefreshAfter
-        onFullRefreshDue: win.cleanScreen()
+        onFullRefreshDue: if (!win.lowBattery) win.cleanScreen()
+    }
+    // ---- the tablet's battery: a frozen screen at 5%
+    property bool lowBattery: false
+    property real lowSinceMs: 0                 // the instant of entry; the screen formats it once the house zone is known
+    // --freeze-clock shows the frozen clock itself (its fields already read house time).
+    function lowSinceTime(ms) { return freezeClock ? new Date(ms) : houseTime(ms); }
+    function updateLowBattery() {
+        const low = Power.lowScreen(lowBattery, battery.known, battery.level, battery.charging);
+        if (low === lowBattery)
+            return;
+        if (low) {
+            lowSinceMs = freezeClock ? now.getTime() : Date.now();
+            overlay.state = "";
+            lowBattery = true;
+            cleanScreen();
+        } else {
+            lowBattery = false;
+            policy.refreshSoon();
+        }
+    }
+    Connections { target: win.battery; function onChanged() { win.updateLowBattery() } }
+
+    // ---- the battery report: once when the data link comes up, then hourly
+    property bool wasSendable: false
+    function sendReport() {
+        const msg = Power.reportMessage(battery);
+        if (msg)
+            dataSource.report(msg);
+    }
+    Connections {
+        target: win.dataSource
+        // onlineChanged fires on every message: only the false -> true edge counts.
+        function onOnlineChanged() {
+            const can = win.dataSource.canSend;
+            if (can && !win.wasSendable)
+                win.sendReport();
+            win.wasSendable = can;
+        }
+    }
+    Timer {
+        interval: 3600000
+        repeat: true
+        running: win.dataSource.canSend
+        onTriggered: win.sendReport()
     }
     Connections { target: win.inputActivity; function onInput() { policy.touched(Date.now()) } }
     onFrameSwapped: if (!flash.visible) policy.frame(Date.now())
@@ -68,8 +114,10 @@ Window {
         onTriggered: {
             const t = win.houseTime(Date.now());
             policy.tick(t);
-            if (t.getMinutes() !== win.now.getMinutes() || t.getHours() !== win.now.getHours())
+            if (t.getMinutes() !== win.now.getMinutes() || t.getHours() !== win.now.getHours()) {
                 win.now = t;
+                win.battery.read();
+            }
         }
     }
     function snapshotTime() { return new Date(d.snapshot.date + "T" + d.snapshot.time); }
@@ -104,7 +152,10 @@ Window {
     }
     Component.onCompleted: {
         resetState();
-        overlay.state = initialOverlay;
+        battery.read();
+        updateLowBattery();
+        if (!lowBattery)
+            overlay.state = initialOverlay;
     }
 
     function handleMenu(name) {
@@ -152,7 +203,7 @@ Window {
 
             Loader {
                 anchors.fill: parent
-                active: win.dataSource.ready
+                active: win.dataSource.ready && !win.lowBattery
                 sourceComponent: Dashboard {
                     d: win.d
                     actions: win.dataSource
@@ -169,16 +220,25 @@ Window {
                 }
             }
             Txt {
-                visible: !win.dataSource.ready
+                visible: !win.dataSource.ready && !win.lowBattery
                 anchors.centerIn: parent
                 text: win.dataSource.error || "Loading…"
                 font.family: Theme.serif
                 font.pixelSize: Theme.para[0]
             }
 
+            LowBattery {
+                anchors.fill: parent
+                visible: win.lowBattery
+                sinceMs: win.lowSinceMs
+                zoneKnown: win.freezeClock || win.timeZone !== ""
+                houseTime: win.lowSinceTime
+            }
+
             Item {
                 id: overlay
                 anchors.fill: parent
+                visible: !win.lowBattery
                 state: ""
                 states: [State { name: "gallery" }, State { name: "menu" }, State { name: "touch" }]
 

@@ -1,5 +1,6 @@
 #include "artimage.h"
 #include "artnetwork.h"
+#include "battery.h"
 #include "datasource.h"
 #include "fonts.h"
 #include "inputactivity.h"
@@ -75,6 +76,10 @@ int main(int argc, char *argv[])
     InputActivity inputActivity;
     app.installEventFilter(&inputActivity);
 
+    // INKDASH_POWER_SUPPLY points at a fake sysfs tree for desktop testing.
+    const QString powerSupply = qEnvironmentVariable("INKDASH_POWER_SUPPLY");
+    Battery battery(powerSupply.isEmpty() ? QStringLiteral("/sys/class/power_supply") : powerSupply);
+
     const QString token = cli.isSet(tokenOpt) ? cli.value(tokenOpt) : qEnvironmentVariable("INKDASH_TOKEN");
     DataSource source;
     source.setToken(token);
@@ -109,6 +114,7 @@ int main(int argc, char *argv[])
     QVariantMap props{
         {QStringLiteral("dataSource"), QVariant::fromValue(&source)},
         {QStringLiteral("inputActivity"), QVariant::fromValue(&inputActivity)},
+        {QStringLiteral("battery"), QVariant::fromValue(&battery)},
         {QStringLiteral("artSource"), QVariant::fromValue(&art)},
         {QStringLiteral("builtinArt"), QVariant::fromValue(&builtinArt)},
         {QStringLiteral("canvasRotation"), cli.value(rotateOpt).toInt()},

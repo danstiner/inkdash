@@ -176,6 +176,11 @@ class HAClient:
         self.timer_lists: dict[str, dict[str, dict]] = {}
         self._timer_subs: dict[int, str] = {}
         self._on_change: Callable[[set[str]], None] = lambda ids: None
+        self._connected_listeners: list[Callable[[], None]] = []
+
+    def add_connected_listener(self, cb: Callable[[], None]) -> None:
+        """Call cb after every (re)connect, once the entity subscription is in place."""
+        self._connected_listeners.append(cb)
 
     async def run(
         self,
@@ -229,6 +234,11 @@ class HAClient:
                     raise HAError((reply.get("error") or {}).get("message", "subscribe_entities failed"))
                 self.connected.set()
                 on_connected()
+                for cb in self._connected_listeners:
+                    try:
+                        cb()
+                    except Exception:
+                        log.exception("connected listener failed")
                 ping_task = asyncio.create_task(self._ping_loop())
                 self._notif_sub_id = self._next_id + 1
                 try:

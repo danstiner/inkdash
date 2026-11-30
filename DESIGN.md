@@ -65,6 +65,9 @@ Spacing:
   - When everything is normal the card shows only its label: no "all clear" line.
   - The label sits at the top like the other cards'. Rows hang from just under it, so a full card's third row lines up with the other cards' grey lines.
   - At most three rows; past that, the third becomes "+N more".
+- **Tablet battery:** the tablet's own charge, read once a minute with the clock.
+  - The dashboard doesn't show the battery level yet: the header icon tried on 2026-11-30 floated without alignment. The tablet's own status (battery, offline, stale data) will go in a folio line at the foot of the page, part of the planned contents page (TODO.md).
+  - At 5% or below, unplugged, the dashboard is replaced by a still full screen, centred: the battery icon (64 px), "Battery empty" (serif, bold), "Plug in now" (serif), and "Since 11:15 pm Sun 29 Nov" (sans, grey; the house time and date at entry, fixed, and never updated; left out until the house time zone is known, then it appears once). Entering does one full refresh; while it shows there are no ghost refreshes, no overlays and taps do nothing. It leaves when plugged in or above 10%, with a full refresh soon after, and the dashboard comes back.
 
 ## Activity panel (column 3)
 While a voice timer runs or media plays, the artwork box (y 114.4 to 457) shows them instead. With nothing active the artwork is back. While it is hidden the gallery isn't reachable. Taps on a row's controls act as labelled; a timer row also takes a tap anywhere else (pause/resume, or dismiss when finished), and a player row's other areas do nothing. The panel (234.7 x 342.3 design px) is a stack of rows, one per timer and per player, in one format: no strips; the one larger form is the hero player below. Rows have a 4 px inset left and right. Sizes below are design px.

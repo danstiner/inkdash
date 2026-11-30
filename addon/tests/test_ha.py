@@ -606,3 +606,21 @@ async def test_config_entries(ha):
 async def test_config_entries_default_empty(ha):
     async with Harness(ha, []) as h:
         assert await h.client.config_entries("mealie") == []
+
+
+async def test_connected_listener_runs_on_reconnect(ha):
+    ha.states["light.porch"] = dict(PORCH)
+    calls = []
+
+    def boom():
+        raise RuntimeError("bad listener")
+
+    h = Harness(ha, ["light.porch"])
+    h.client.add_connected_listener(boom)  # logged, doesn't stop the next one
+    h.client.add_connected_listener(lambda: calls.append(1))
+    async with h:
+        assert calls == [1]
+        await ha.drop()
+        async with asyncio.timeout(5):
+            while len(calls) < 2:
+                await asyncio.sleep(0.01)

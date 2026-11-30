@@ -278,6 +278,38 @@ private slots:
         QCOMPARE(spy[1][2].toString(), QString());
     }
 
+    void reportSendsMessageUnchanged()
+    {
+        DataSource ds;
+        ds.setSource(url());
+        waitPeer();
+        peer->sendTextMessage(dash(1));
+        QTRY_VERIFY_WITH_TIMEOUT(ds.canSend(), 2000);
+        QSignalSpy spy(&ds, &DataSource::actionResult);
+        // A QML int arrives as a QVariant int: it must go out as 87, not 87.0.
+        const QVariantMap msg{{"type", "device"}, {"battery", QVariantMap{{"level", 87}, {"charging", false}}}};
+        QVERIFY(ds.report(msg));
+        QTRY_COMPARE_WITH_TIMEOUT(received.size(), 1, 2000);
+        QCOMPARE(received[0], QStringLiteral("{\"battery\":{\"charging\":false,\"level\":87},\"type\":\"device\"}"));
+        // It is not an action: the next action still gets id 1, and nothing is awaited.
+        QCOMPARE(ds.send({{"action", "x"}}), 1);
+        QCOMPARE(spy.count(), 0);
+        peer->sendTextMessage(QStringLiteral("{\"type\":\"result\",\"id\":1,\"ok\":true}"));
+        QTRY_COMPARE_WITH_TIMEOUT(spy.count(), 1, 2000);
+    }
+
+    void reportFalseWhileNotConnected()
+    {
+        DataSource ds;
+        QVERIFY(!ds.report({{"type", "device"}}));
+        ds.setSource(url());
+        waitPeer();
+        QVERIFY(!ds.canSend()); // connected, but no message yet
+        QVERIFY(!ds.report({{"type", "device"}}));
+        QTest::qWait(100);
+        QCOMPARE(received.size(), 0);
+    }
+
     void silentSocketIsReconnected()
     {
         DataSource ds;

@@ -15,6 +15,7 @@ from .actions import Actions
 from .art import ArtStore, http_fetcher, load_catalog
 from .bridge import Bridge
 from .covers import CoverStore
+from .tablet import TabletSensors
 from .build import Memo, build_contract, load_fixture
 from .cooking import Cooking
 from .hints import entity_hints
@@ -158,7 +159,8 @@ class _FixtureBridge:
 
 async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_bridge: bool = False,
                  actions: Actions | None = None, data_dir: Path | None = None,
-                 covers: CoverStore | None = None, photos: RecipePhotos | None = None) -> None:
+                 covers: CoverStore | None = None, photos: RecipePhotos | None = None,
+                 tablet: TabletSensors | None = None) -> None:
     stop = asyncio.Event()
     run = None
     stopper = asyncio.create_task(stop.wait())
@@ -172,7 +174,8 @@ async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_br
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(sig, stop.set)
-        runner = web.AppRunner(make_app(bridge, opts, actions=actions, art=art, covers=covers, photos=photos),
+        runner = web.AppRunner(make_app(bridge, opts, actions=actions, art=art, covers=covers, photos=photos,
+                                         tablet=tablet),
                                access_log=None)
         run = asyncio.create_task(bridge.run()) if run_bridge else None
         await runner.setup()
@@ -194,6 +197,9 @@ async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_br
         if run:
             run.cancel()
             await asyncio.gather(run, return_exceptions=True)
+        if tablet:
+            # Last: the sockets (runner) and the HA client (run) can no longer call into it.
+            await tablet.aclose()
         if todoist:
             await todoist.aclose()
 
@@ -201,14 +207,17 @@ async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_br
 async def _serve_live(opts, ha_url: str, token: str, port: int, data_dir: Path | None = None) -> None:
     # Cover pictures come over HTTP: the websocket URL's base, or the Supervisor's proxy.
     data = data_dir or DEV_DATA
-    covers = CoverStore(data / "covers", SUPERVISOR_HTTP_URL if ha_url == SUPERVISOR_URL else ha_url, token)
+    http_base = SUPERVISOR_HTTP_URL if ha_url == SUPERVISOR_URL else ha_url
+    covers = CoverStore(data / "covers", http_base, token)
+    tablet = TabletSensors.over_http(http_base, token)
     # Recipe photos come from Mealie's own web server (no photos without its address).
     photos = RecipePhotos(data / "recipe-photos", opts.mealie_url)
     bridge, todoist, ha = await _live_bridge(opts, ha_url, token, data_dir, covers,
                                              cooking_dir=data, photos=photos)
+    ha.add_connected_listener(tablet.republish)
     await _serve(opts, port, bridge, todoist, run_bridge=True,
                  actions=Actions(opts, ha, bridge, todoist), data_dir=data_dir, covers=covers,
-                 photos=photos)
+                 photos=photos, tablet=tablet)
 
 
 def configure_logging() -> None:

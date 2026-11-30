@@ -270,3 +270,126 @@ async def test_action_cap_and_pruning():
         assert {(await _recv(ws))["id"] for _ in range(8)} == set(range(10, 18))
     finally:
         await client.close()
+
+
+class FakeTablet:
+    def __init__(self):
+        self.reports, self.opened, self.closed = [], 0, 0
+
+    def report(self, msg):
+        self.reports.append(msg)
+        return True
+
+    def socket_opened(self):
+        self.opened += 1
+
+    def socket_closed(self):
+        self.closed += 1
+
+
+DEVICE = {"type": "device", "battery": {"level": 80, "charging": False}}
+
+
+async def test_live_device_message_reported():
+    tablet = FakeTablet()
+    client = await _start(StubBridge({"a": 1}), tablet=tablet)
+    try:
+        ws = await client.ws_connect("/live", headers=GOOD)
+        await _recv(ws)
+        await ws.send_json(DEVICE)
+        await _wait(lambda: tablet.reports)
+        assert tablet.reports == [DEVICE]
+        await ws.close()
+    finally:
+        await client.close()
+
+
+async def test_live_device_invalid_keeps_socket():
+    class Rejecting(FakeTablet):
+        def report(self, msg):
+            super().report(msg)
+            return False
+
+    tablet = Rejecting()
+    actions = Actions()
+    client = await _start(StubBridge({"a": 1}), tablet=tablet, actions=actions)
+    try:
+        ws = await client.ws_connect("/live", headers=GOOD)
+        await _recv(ws)
+        await ws.send_json({"type": "device", "battery": "nope"})
+        await ws.send_json({"type": "action", "id": 1, "action": "x"})
+        assert (await _recv(ws))["id"] == 1  # no reply to the device frame, socket alive
+        assert len(tablet.reports) == 1
+        await ws.close()
+    finally:
+        await client.close()
+
+
+async def test_live_device_without_tablet_ignored():
+    client = await _start(StubBridge({"a": 1}))
+    try:
+        ws = await client.ws_connect("/live", headers=GOOD)
+        await _recv(ws)
+        await ws.send_json(DEVICE)
+        await ws.send_json({"type": "action", "id": 2, "action": "x"})
+        assert (await _recv(ws))["ok"] is False
+        await ws.close()
+    finally:
+        await client.close()
+
+
+async def test_live_connected_open_close():
+    tablet = FakeTablet()
+    client = await _start(StubBridge({"a": 1}), tablet=tablet)
+    try:
+        a = await client.ws_connect("/live", headers=GOOD)
+        b = await client.ws_connect("/live", headers=GOOD)
+        await _recv(a), await _recv(b)
+        assert tablet.opened == 2 and tablet.closed == 0
+        await a.close()
+        await _wait(lambda: tablet.closed == 1)
+        await b.close()
+        await _wait(lambda: tablet.closed == 2)
+        assert tablet.opened == 2
+    finally:
+        await client.close()
+
+
+async def _closed_by_server(ws) -> bool:
+    async with asyncio.timeout(T):
+        while True:
+            m = await ws.receive()
+            if m.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSING):
+                return True
+
+
+async def test_live_closes_silent_peer():
+    now = [0.0]
+    tablet = FakeTablet()
+    client = await _start(StubBridge({"a": 1}), tablet=tablet, heartbeat_s=0.05, clock=lambda: now[0])
+    try:
+        ws = await client.ws_connect("/live", headers=GOOD, autoping=False)
+        await _recv(ws)
+        now[0] = 1.0  # far past 3 heartbeats with nothing heard
+        assert await _closed_by_server(ws)
+        await _wait(lambda: tablet.closed == 1)
+    finally:
+        await client.close()
+
+
+async def test_live_pong_keeps_peer():
+    now = [0.0]
+    tablet = FakeTablet()
+    client = await _start(StubBridge({"a": 1}), tablet=tablet, heartbeat_s=0.05, clock=lambda: now[0])
+    try:
+        ws = await client.ws_connect("/live", headers=GOOD)  # autoping answers
+        beats = 0
+        async with asyncio.timeout(T):
+            while beats < 6:
+                if (await ws.receive_json()).get("type") == "heartbeat":
+                    beats += 1
+                    now[0] += 0.1  # under 3 * heartbeat_s per turn, but well over it in total
+        assert tablet.closed == 0 and not ws.closed
+        await ws.close()
+    finally:
+        await client.close()
