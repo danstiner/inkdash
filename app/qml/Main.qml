@@ -7,6 +7,7 @@ Window {
     required property DataSource artSource     // the add-on's catalog, or --art
     required property DataSource builtinArt    // stands in until artSource loads
     required property InputActivity inputActivity
+    required property Battery battery
     property bool kiosk: false          // true on the tablet (epaper platform)
     property bool freezeClock: false
     property int canvasRotation: 90     // used when the screen is portrait
@@ -68,8 +69,10 @@ Window {
         onTriggered: {
             const t = win.houseTime(Date.now());
             policy.tick(t);
-            if (t.getMinutes() !== win.now.getMinutes() || t.getHours() !== win.now.getHours())
+            if (t.getMinutes() !== win.now.getMinutes() || t.getHours() !== win.now.getHours()) {
                 win.now = t;
+                win.battery.read();
+            }
         }
     }
     function snapshotTime() { return new Date(d.snapshot.date + "T" + d.snapshot.time); }
@@ -104,6 +107,7 @@ Window {
     }
     Component.onCompleted: {
         resetState();
+        battery.read();
         overlay.state = initialOverlay;
     }
 
