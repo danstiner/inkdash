@@ -165,6 +165,65 @@ responding.
 A device section (`car`, `power`, `garage`, `printer`, `vacuum`, `litter_box`) with none of its keys set is
 treated as not configured.
 
+## Tablet battery
+
+The tablet reads its own battery. Below 20% and unplugged, the Home card shows a bold
+row: "Battery < 20%", then "< 15%" and "< 10%". At 5% the tablet shows a full-screen
+"Battery empty" and stops updating, to save what is left. It leaves that screen when
+it is charging or back above 10%.
+
+The tablet also reports its battery to the add-on, which publishes three entities in
+Home Assistant:
+
+| Entity | State | Attributes |
+|---|---|---|
+| `sensor.inkdash_tablet_battery` | charge, 0 to 100 (%) | |
+| `binary_sensor.inkdash_tablet_charging` | `on` while charging | |
+| `binary_sensor.inkdash_tablet_connected` | `on` while the tablet's live connection is open | |
+
+Battery and charging update when the tablet connects and then once an hour. Connected
+turns `off` within about 3 minutes of the tablet going silent.
+
+These entities are not stored by Home Assistant, so a Home Assistant restart loses
+them until the add-on publishes them again. It does so automatically when it
+reconnects.
+
+Example automation. Replace `notify.mobile_app_<your_phone>` with your phone's notify action:
+
+```yaml
+alias: inkdash tablet battery
+mode: queued
+triggers:
+  - trigger: numeric_state
+    entity_id: sensor.inkdash_tablet_battery
+    below: 20
+    id: low
+  - trigger: state
+    entity_id: binary_sensor.inkdash_tablet_connected
+    to: "off"
+    for: "00:15:00"
+    id: offline
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: low
+          - condition: state
+            entity_id: binary_sensor.inkdash_tablet_charging
+            state: "off"
+        sequence:
+          - action: notify.mobile_app_<your_phone>
+            data:
+              message: "The inkdash tablet is below 20%. Charge it."
+      - conditions:
+          - condition: trigger
+            id: offline
+        sequence:
+          - action: notify.mobile_app_<your_phone>
+            data:
+              message: "The inkdash tablet has been offline for 15 minutes."
+```
+
 ## Finding entity IDs: the `inventory` command
 
 `inventory` lists candidate entities by domain, with state and friendly name. Run it
