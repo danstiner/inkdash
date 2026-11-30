@@ -51,8 +51,8 @@ Item {
         id: day
         objectName: "day"
         x: head.dayX
-        // its capitals on the masthead's top, leaving room for the line under the date
-        boxTop: -Theme.capTop(Theme.h2[0], Theme.h2[1], Theme.serifCap)
+        // its capitals level with the top of the digits
+        boxTop: Theme.capTop(Theme.h1[0], Theme.h1[1], Theme.timeCap) - Theme.capTop(Theme.h2[0], Theme.h2[1], Theme.serifCap)
         text: Fmt.dayName(head.now)
         font.family: Theme.serif
         font.weight: Font.Bold

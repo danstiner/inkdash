@@ -104,14 +104,16 @@ long-presses still work. The thresholds go into part 4. Not merged.
 
 **Out-of-date line (the masthead)**
 
-- The day name moves up so its capitals sit on the masthead's top (y 16) instead of
-  level with the time's digit tops. The date stays one h2 line below it.
+- The day and date stay where they are (the day's capitals level with the digit tops;
+  the date one h2 line below it).
 - When `DataSource.online` is false (nothing from the add-on for 5 minutes; that rule and
   its timer exist already, `m_offlineAfterMs`), a third line shows under the date: sans 16
   Bold black, "Last updated 10:42", the time from `lastMessageAt` in house time
   (`Fmt.clock`). When that time isn't today: "Last updated Sun 10:42". Before any message
   has arrived: "Not updated yet". (Calls: the day and the no-message text.)
-- Its baseline lands about on the time's baseline, which is intended.
+- The line hangs one text line under the date, a little below the time's baseline (user,
+  2026-11-30, after the visual diff: option A, "I like the alignment of the day name from
+  before").
 - It shows and hides with `online`, nothing else.
 - The cooking view's column 3 (its time and date) gets the same line under its date. The
   photo and panel below follow it down while it shows.

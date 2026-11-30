@@ -48,7 +48,8 @@ Item {
             const head = createTemporaryObject(headC, root)
             const day = findChild(head, "day"), date = findChild(head, "date"), lu = findChild(head, "lastUpdated")
             verify(lu)
-            compare(day.boxTop, -Theme.capTop(Theme.h2[0], Theme.h2[1], Theme.serifCap))
+            const dayTop = Theme.capTop(Theme.h1[0], Theme.h1[1], Theme.timeCap) - Theme.capTop(Theme.h2[0], Theme.h2[1], Theme.serifCap)
+            compare(day.boxTop, dayTop)
             compare(date.boxTop, day.boxTop + Theme.h2[1])
             verify(!lu.visible)
             head.status = "Last updated 10:42"
@@ -56,6 +57,7 @@ Item {
             compare(lu.text, "Last updated 10:42")
             compare(lu.x, day.x)
             compare(lu.boxTop, date.boxTop + Theme.text[1])
+            compare(day.boxTop, dayTop)     // the day never moves
             verify(lu.font.bold)
             compare(lu.color, Theme.ink)
         }
