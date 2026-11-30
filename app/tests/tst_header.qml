@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import inkdash
+import "../qml/Fmt.js" as Fmt
 
 Item {
     id: root
@@ -26,6 +27,35 @@ Item {
             compare(date.x, day.x)
             compare(date.text, "26 November")
             verify(date.y > day.y)
+        }
+
+        function test_lastUpdated_text() {
+            const now = new Date(2026, 10, 26, 14, 47)
+            const cases = [
+                [true, new Date(2026, 10, 26, 10, 42), ""],
+                [false, undefined, "Not updated yet"],
+                [false, new Date(NaN), "Not updated yet"],
+                [false, new Date(2026, 10, 26, 10, 42), "Last updated 10:42"],
+                [false, new Date(2026, 10, 22, 10, 42), "Last updated Sun 10:42"],
+                [false, new Date(2026, 10, 26, 23, 5), "Last updated 11:05"]]
+            for (const c of cases)
+                compare(Fmt.lastUpdated(c[0], c[1], now), c[2], JSON.stringify(c))
+        }
+
+        function test_masthead_geometry_and_status() {
+            const head = createTemporaryObject(headC, root)
+            const day = findChild(head, "day"), date = findChild(head, "date"), lu = findChild(head, "lastUpdated")
+            verify(lu)
+            compare(day.boxTop, -Theme.capTop(Theme.h2[0], Theme.h2[1], Theme.serifCap))
+            compare(date.boxTop, day.boxTop + Theme.h2[1])
+            verify(!lu.visible)
+            head.status = "Last updated 10:42"
+            verify(lu.visible)
+            compare(lu.text, "Last updated 10:42")
+            compare(lu.x, day.x)
+            compare(lu.boxTop, date.boxTop + Theme.text[1])
+            verify(lu.font.bold)
+            compare(lu.color, Theme.ink)
         }
 
         function dayXAt(h, m) {

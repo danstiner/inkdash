@@ -343,6 +343,31 @@ Item {
             compare(photo.sourceSize.height, h);
         }
 
+        function test_side_last_updated() {
+            const panelRows = { activity: { timers: [{ entity: "timer_list.k", id: "a", name: "Wine", status: "paused", finishesAt: null, remaining: 60 }], media: [] } };
+            const on = dashWith(ribs(), { online: false, lastMessageAt: new Date(2026, 10, 26, 10, 42), now: new Date(2026, 10, 26, 14, 47) }, panelRows).dash;
+            const off = dashWith(ribs(), { now: new Date(2026, 10, 26, 14, 47) }, panelRows).dash;
+            const lu = find(on, "sideLastUpdated"), date = find(on, "sideDate");
+            verify(lu.visible);
+            compare(lu.text, "Last updated 10:42");
+            verify(lu.font.bold);
+            compare(lu.boxTop, date.boxTop + Theme.text[1]);
+            near(rightOf(lu, on), rightOf(date, on), "right-aligned like the date");
+            verify(!find(off, "sideLastUpdated").visible);
+            const cv = find(on, "cookingView"), cvOff = find(off, "cookingView");
+            near(cv.photoTop - cvOff.photoTop, Theme.text[1], "photo moves");
+            near(cv.panelTop - cvOff.panelTop, 0, "under the photo the panel stays at the bottom");
+            // with no photo the panel hangs from the head
+            const bare = { view: "recipe", canShop: false,
+                recipe: { id: "bare", name: "Toast", meta: "", photo: null, ingredients: [], steps: [step("Toast it.")] } };
+            const b1 = dashWith(bare, { online: false, lastMessageAt: new Date(2026, 10, 26, 10, 42), now: new Date(2026, 10, 26, 14, 47) }, panelRows).dash;
+            const b0 = dashWith(bare, { now: new Date(2026, 10, 26, 14, 47) }, panelRows).dash;
+            near(find(b1, "cookingView").panelTop - find(b0, "cookingView").panelTop, Theme.text[1], "panel top moves");
+            near(bottomOf(find(b1, "activity"), b1), Theme.px(457), "panel bottom");
+            const panel = find(on, "activity");
+            verify(bottomOf(panel, on) <= cv.panelBottom + 1, "panel ends above panelBottom");
+        }
+
         function test_photo_hidden_under_60_px() {
             const timers = [0, 1, 2].map(i => ({ entity: "timer_list.k", id: "t" + i, name: "T" + i, status: "paused", finishesAt: null, remaining: 60 }));
             const dash = dashWith(ribs(), {}, { activity: { timers: timers, media: [] } }).dash;

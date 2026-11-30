@@ -6,6 +6,7 @@ import "Fmt.js" as Fmt
 Item {
     id: head
     required property date now
+    property string status: ""        // the line under the date; "" hides it
     signal menuRequested()
 
     width: 232
@@ -50,8 +51,8 @@ Item {
         id: day
         objectName: "day"
         x: head.dayX
-        // its capitals level with the top of the digits
-        boxTop: Theme.capTop(Theme.h1[0], Theme.h1[1], Theme.timeCap) - Theme.capTop(Theme.h2[0], Theme.h2[1], Theme.serifCap)
+        // its capitals on the masthead's top, leaving room for the line under the date
+        boxTop: -Theme.capTop(Theme.h2[0], Theme.h2[1], Theme.serifCap)
         text: Fmt.dayName(head.now)
         font.family: Theme.serif
         font.weight: Font.Bold
@@ -65,6 +66,16 @@ Item {
         boxTop: day.boxTop + Theme.h2[1]
         text: Fmt.dayMonth(head.now)
         color: Theme.grey
+    }
+    Txt {
+        id: lastUpdated
+        objectName: "lastUpdated"
+        visible: head.status !== ""
+        x: day.x
+        boxTop: date.boxTop + Theme.text[1]
+        text: head.status
+        font.bold: true
+        color: Theme.ink
     }
     MouseArea {
         width: parent.width

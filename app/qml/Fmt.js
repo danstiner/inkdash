@@ -16,6 +16,13 @@ function minsOf(date) { return date.getHours() * 60 + date.getMinutes(); }
 function hhmm(date) { return pad2(date.getHours()) + ":" + pad2(date.getMinutes()); }
 function clock(t) { const m = mins(t); return ((Math.floor(m / 60) % 12) || 12) + ":" + pad2(m % 60); }  // "16:05" -> "4:05"
 function clockAmPm(t) { return clock(t) + (mins(t) < 720 ? " am" : " pm"); }                          // "23:40" -> "11:40 pm"
+// The "last updated" line shown while the add-on has been silent: "" while online.
+function lastUpdated(online, last, now) {
+    if (online) return "";
+    if (!(last instanceof Date) || isNaN(last)) return "Not updated yet";
+    const sameDay = last.getFullYear() === now.getFullYear() && last.getMonth() === now.getMonth() && last.getDate() === now.getDate();
+    return "Last updated " + (sameDay ? "" : DAYS[last.getDay()].slice(0, 3) + " ") + clock(hhmm(last));
+}
 function dayName(date) { return DAYS[date.getDay()]; }
 function dayMonth(date, short) {                                         // "26 November", "26 Nov"
     const m = MONTHS[date.getMonth()];
