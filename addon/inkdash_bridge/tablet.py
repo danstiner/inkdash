@@ -40,6 +40,7 @@ class TabletSensors:
         self._sockets = 0
         self._tasks: set[asyncio.Task] = set()
         self._failing = False
+        self._order = asyncio.Lock()      # FIFO: publishes reach Home Assistant in the order scheduled
 
     @classmethod
     def over_http(cls, base_url: str, token: str) -> "TabletSensors":
@@ -108,12 +109,13 @@ class TabletSensors:
         task.add_done_callback(self._tasks.discard)
 
     async def _send(self, states: list[tuple[str, dict]]) -> None:
-        for entity_id, body in states:
-            try:
-                await self._post(entity_id, body)
-            except Exception as e:
-                if not self._failing:
-                    log.warning("publishing %s failed: %s", entity_id, type(e).__name__)
-                self._failing = True
-            else:
-                self._failing = False
+        async with self._order:
+            for entity_id, body in states:
+                try:
+                    await self._post(entity_id, body)
+                except Exception as e:
+                    if not self._failing:
+                        log.warning("publishing %s failed: %s", entity_id, type(e).__name__)
+                    self._failing = True
+                else:
+                    self._failing = False

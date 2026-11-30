@@ -1,5 +1,6 @@
 """TabletSensors: validation, the three sensor bodies, failure handling, HTTP."""
 
+import asyncio
 import logging
 
 import pytest
@@ -174,3 +175,44 @@ async def test_over_http_non_2xx_is_a_logged_failure(caplog):
     mine = [r for r in caplog.records if r.name == "inkdash_bridge.tablet"]
     assert len(mine) == 1
     assert "sekrit" not in mine[0].getMessage()
+
+
+class SlowFirst(Recorder):
+    """The first post waits for `release`; later ones would finish first without ordering."""
+
+    def __init__(self):
+        super().__init__()
+        self.release, self.first = asyncio.Event(), True
+
+    async def __call__(self, entity_id, body):
+        if self.first:
+            self.first = False
+            await self.release.wait()
+        await super().__call__(entity_id, body)
+
+
+async def test_connected_latest_state_wins_when_first_post_is_slow():
+    rec = SlowFirst()
+    t = TabletSensors(rec)
+    t.socket_opened()
+    t.socket_closed()
+    await asyncio.sleep(0)
+    rec.release.set()
+    await t.drain()
+    states = [b["state"] for e, b in rec.calls if e == CONNECTED]
+    assert states == ["on", "off"]
+    await t.aclose()
+
+
+async def test_latest_battery_report_wins_when_first_post_is_slow():
+    rec = SlowFirst()
+    t = TabletSensors(rec)
+    t.report(msg(80, False))
+    t.report(msg(70, True))
+    await asyncio.sleep(0)
+    rec.release.set()
+    await t.drain()
+    battery = [b["state"] for e, b in rec.calls if e == BATTERY]
+    charging = [b["state"] for e, b in rec.calls if e == CHARGING]
+    assert battery[-1] == "70" and charging[-1] == "on"
+    await t.aclose()
