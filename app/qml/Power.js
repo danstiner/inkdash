@@ -28,3 +28,10 @@ function batteryParts(level) {
 function batteryLow(level, charging) {
     return level <= 20 && !charging;
 }
+
+// Top-left of the battery body, in whole screen pixels: centred across the
+// canvas, vertically centred on the middle of the bottom padding.
+function batteryOrigin(canvasWidth, canvasHeight, pad, bodyWidth, bodyHeight) {
+    return { x: Math.round((canvasWidth - bodyWidth) / 2),
+             y: Math.round(canvasHeight - pad / 2 - bodyHeight / 2) };
+}

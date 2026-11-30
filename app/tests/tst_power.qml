@@ -117,5 +117,27 @@ TestCase {
         compare(body.radius, Theme.px(1.6))
         compare(m.width, Theme.px(15) + Theme.px(0.6) + Theme.px(1.2))
     }
+
+    function test_mark_whole_pixels() {
+        const m = createTemporaryObject(markC, root)
+        const body = findChild(m, "body")
+        const nub = m.children[1]
+        compare(body.y % 1, 0)
+        compare(nub.x % 1, 0)
+        compare(nub.y % 1, 0)
+        for (let i = 0; i < 4; i++) {
+            const p = findChild(m, "part" + i)
+            compare(p.x % 1, 0); compare(p.y % 1, 0); compare(p.width % 1, 0); compare(p.height % 1, 0)
+        }
+    }
+
+    function test_batteryOrigin_whole_pixels() {
+        const w = Theme.px(15), h = Theme.px(7.5)
+        const o = Power.batteryOrigin(Theme.canvasWidth, Theme.canvasHeight, Theme.pad, w, h)
+        compare(o.x % 1, 0)
+        compare(o.y % 1, 0)
+        verify(Math.abs(o.x + w / 2 - Theme.canvasWidth / 2) <= 0.5)
+        verify(Math.abs(o.y + h / 2 - (Theme.canvasHeight - Theme.pad / 2)) <= 0.5)
+    }
 }
 }

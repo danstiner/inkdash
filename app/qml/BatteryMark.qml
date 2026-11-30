@@ -34,7 +34,7 @@ Item {
     }
     Rectangle {
         x: body.width + Theme.px(0.6)
-        y: (body.height - height) / 2
+        y: Math.round((body.height - height) / 2)
         width: Theme.px(1.2)
         height: Theme.px(2.7)
         color: root.color
