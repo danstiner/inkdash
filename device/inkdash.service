@@ -7,6 +7,9 @@ StartLimitBurst=3
 
 [Service]
 Environment=INKDASH_UNDER_SYSTEMD=1
+# systemd gives a unit without User= no HOME, and Qt then keeps its cache (the
+# artwork, up to 200 MB) in /.cache on the 256 MB root filesystem, which it filled.
+Environment=HOME=/home/root
 ExecStart=/home/root/inkdash/inkdash.sh
 Restart=on-failure
 RestartSec=5
