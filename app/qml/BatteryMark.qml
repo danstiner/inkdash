@@ -34,6 +34,7 @@ Item {
         border.color: root.color
     }
     Rectangle {
+        objectName: "nub"
         x: body.width + Theme.px(0.6)
         y: Math.round((body.height - height) / 2)
         width: Theme.px(1.2)

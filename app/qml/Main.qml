@@ -276,8 +276,9 @@ Window {
                 known: win.battery.known && !win.lowBattery
                 level: win.battery.level
                 charging: win.battery.charging
-                x: Power.batteryOrigin(Theme.canvasWidth, Theme.canvasHeight, Theme.pad, Theme.px(15), Theme.px(7.5)).x
-                y: Power.batteryOrigin(Theme.canvasWidth, Theme.canvasHeight, Theme.pad, Theme.px(15), Theme.px(7.5)).y
+                readonly property var origin: Power.batteryOrigin(Theme.canvasWidth, Theme.canvasHeight, Theme.pad, Theme.px(15), Theme.px(7.5))
+                x: origin.x
+                y: origin.y
             }
 
             Rectangle {

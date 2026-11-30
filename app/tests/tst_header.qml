@@ -38,6 +38,8 @@ Item {
                 [false, new Date(2026, 10, 26, 10, 42), "Last updated 10:42"],
                 [false, new Date(2026, 10, 22, 10, 42), "Last updated Sun 10:42"],
                 [false, new Date(2026, 10, 26, 23, 5), "Last updated 11:05"]]
+            const midnight = new Date(2026, 10, 26, 0, 1)
+            compare(Fmt.lastUpdated(false, new Date(2026, 10, 25, 23, 59), midnight), "Last updated Wed 11:59")
             for (const c of cases)
                 compare(Fmt.lastUpdated(c[0], c[1], now), c[2], JSON.stringify(c))
         }

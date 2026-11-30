@@ -26,7 +26,8 @@ Item {
     Icon {
         anchors.centerIn: parent
         size: btn.iconSize
-        name: btn.iconName + (btn.solid ? "-white" : "")
+        // The white icons have no grey variant.
+        name: btn.solid ? btn.iconName.replace(/-grey$/, "") + "-white" : btn.iconName
     }
     MouseArea {
         id: area

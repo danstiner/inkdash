@@ -118,8 +118,10 @@ Item {
     // Whole pixels, rounded down: the panel then never ends up a hair short of its rows.
     readonly property real photoRoom: Math.floor(panelBottom - photoTop - (panelNeed > 0 ? panelNeed + Theme.px(16) : 0))
     readonly property bool showPhoto: !!(photo && photo.key) && photoRoom >= Theme.px(60)
-    // The room with no rows: the add-on renders the photo to cover this (549 x 789).
-    readonly property real photoRoomMax: Math.floor(panelBottom - photoTop)
+    // The most room the photo can ever have (no rows, no status line): the add-on
+    // renders it to cover this (549 x 789). Independent of the status line so
+    // going offline never changes the decode size.
+    readonly property real photoRoomMax: Math.floor(panelBottom - (dateBaseline + Theme.px(16)))
     // 16 under the photo, or under the head.
     readonly property real panelTop: showPhoto ? photoTop + photoRoom + Theme.px(16) : headBaseline + Theme.px(16)
 

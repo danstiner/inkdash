@@ -121,7 +121,7 @@ TestCase {
     function test_mark_whole_pixels() {
         const m = createTemporaryObject(markC, root)
         const body = findChild(m, "body")
-        const nub = m.children[1]
+        const nub = findChild(m, "nub")
         compare(body.y % 1, 0)
         compare(nub.x % 1, 0)
         compare(nub.y % 1, 0)

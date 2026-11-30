@@ -355,6 +355,10 @@ Item {
             near(rightOf(lu, on), rightOf(date, on), "right-aligned like the date");
             verify(!find(off, "sideLastUpdated").visible);
             const cv = find(on, "cookingView"), cvOff = find(off, "cookingView");
+            const pOn = find(on, "photo"), pOff = find(off, "photo");
+            compare(pOn.sourceSize.height, pOff.sourceSize.height);
+            compare(pOn.sourceSize.width, pOff.sourceSize.width);
+            compare(String(pOn.source), String(pOff.source));
             near(cv.photoTop - cvOff.photoTop, Theme.text[1], "photo moves");
             near(cv.panelTop - cvOff.panelTop, 0, "under the photo the panel stays at the bottom");
             // with no photo the panel hangs from the head

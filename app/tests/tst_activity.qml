@@ -1140,6 +1140,23 @@ Item {
                 verify(find(h, n).iconName.endsWith("-grey"), n + " is " + find(h, n).iconName);
         }
 
+        // Pressing inverts the circle and swaps to the white icon, which has no grey variant.
+        function test_hero_press_loads_the_white_icon() {
+            for (const playing of [true, false]) {
+                const h = hero({ playing: playing });
+                const btn = find(h, "playPauseButton");
+                const icon = btn.children.find(c => c.name !== undefined);
+                const want = playing ? "pause" : "play";
+                compare(icon.name, want + "-grey");
+                mousePress(btn, btn.width / 2, btn.height / 2);
+                compare(icon.name, want + "-white");
+                tryVerify(() => icon.status !== Image.Loading);
+                verify(icon.status !== Image.Error, "white icon loads");
+                mouseRelease(btn, btn.width / 2, btn.height / 2);
+                compare(icon.name, want + "-grey");
+            }
+        }
+
         function test_hero_geometry() {
             const h = hero();
             compare(h.width, 549);
