@@ -72,6 +72,30 @@ Window {
         }
     }
     Connections { target: win.battery; function onChanged() { win.updateLowBattery() } }
+
+    // ---- the battery report: once when the data link comes up, then hourly
+    property bool wasSendable: false
+    function sendReport() {
+        const msg = Power.reportMessage(battery);
+        if (msg)
+            dataSource.report(msg);
+    }
+    Connections {
+        target: win.dataSource
+        // onlineChanged fires on every message: only the false -> true edge counts.
+        function onOnlineChanged() {
+            const can = win.dataSource.canSend;
+            if (can && !win.wasSendable)
+                win.sendReport();
+            win.wasSendable = can;
+        }
+    }
+    Timer {
+        interval: 3600000
+        repeat: true
+        running: win.dataSource.canSend
+        onTriggered: win.sendReport()
+    }
     Connections { target: win.inputActivity; function onInput() { policy.touched(Date.now()) } }
     onFrameSwapped: if (!flash.visible) policy.frame(Date.now())
 

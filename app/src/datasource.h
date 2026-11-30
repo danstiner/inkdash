@@ -65,6 +65,8 @@ public:
     // Sends an action over the ws connection, adding "type" and "id". Returns
     // the id, or -1 when not connected.
     Q_INVOKABLE int send(const QVariantMap &action);
+    // Fire and forget: the map goes out as it is (no id, no "type" added).
+    Q_INVOKABLE bool report(const QVariantMap &message);
 
 signals:
     void dataChanged();

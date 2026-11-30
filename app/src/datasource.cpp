@@ -200,6 +200,14 @@ int DataSource::send(const QVariantMap &action)
     return id;
 }
 
+bool DataSource::report(const QVariantMap &message)
+{
+    if (!canSend())
+        return false;
+    m_ws->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(message)).toJson(QJsonDocument::Compact)));
+    return true;
+}
+
 QUrl DataSource::baseUrl() const
 {
     QUrl url;

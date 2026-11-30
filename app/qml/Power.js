@@ -20,3 +20,10 @@ function lowScreen(wasLow, known, level, charging) {
         return false;
     return wasLow ? level <= LEAVE : level <= ENTER;
 }
+
+// What the tablet tells the add-on, or null while the battery is unreadable.
+function reportMessage(battery) {
+    if (!battery.known)
+        return null;
+    return { type: "device", battery: { level: battery.level, charging: battery.charging } };
+}

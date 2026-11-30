@@ -53,4 +53,14 @@ TestCase {
         low = Power.lowScreen(low, true, 7, false)      // unplugged at 7%: stays out
         verify(!low)
     }
+
+    function test_reportMessage() {
+        compare(Power.reportMessage({ known: true, level: 87, charging: false }),
+                { type: "device", battery: { level: 87, charging: false } })
+        compare(Power.reportMessage({ known: true, level: 3, charging: true }).battery.charging, true)
+    }
+
+    function test_noReportWhenUnknown() {
+        compare(Power.reportMessage({ known: false, level: 0, charging: false }), null)
+    }
 }
