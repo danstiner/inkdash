@@ -200,6 +200,21 @@ private slots:
         QCOMPARE(r->errorString(), QString());
     }
 
+    void undecodableImageIsRetried()
+    {
+        Server server([](int n) {
+            return n == 0 ? QByteArray("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 4\r\n\r\njunk") : ok();
+        });
+        PlainNetwork network;
+        ArtImageProvider provider(&network, 0, 20, 80);
+        std::unique_ptr<QQuickImageResponse> r(
+            provider.requestImageResponse(id(QStringLiteral("crop+retry"), server.url("/art/a-panel.png")), QSize()));
+        QSignalSpy finished(r.get(), &QQuickImageResponse::finished);
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 5000);
+        QCOMPARE(server.requests, 2);
+        QCOMPARE(r->errorString(), QString());
+    }
+
     void withoutRetryAFailureFinishes()
     {
         Server server([](int) { return unavailable(); });

@@ -100,6 +100,7 @@ public:
         : m_url(url), m_crop(crop), m_box(box), m_levels(levels), m_nam(nam), m_retry(retry)
     {
         if (url.scheme() == QLatin1String("http") || url.scheme() == QLatin1String("https")) {
+            m_network = true;
             m_retryTimer.setSingleShot(true);
             connect(&m_retryTimer, &QTimer::timeout, this, [this] { get(); });
             get();
@@ -143,12 +144,16 @@ private:
                 return process(reply->readAll());
             if (!m_retry)
                 return fail(reply->errorString());
-            // Logged without the query (or the host): the path names the work.
-            const int ms = m_retry->nextDelayMs(reply->rawHeader("Retry-After"), QDateTime::currentDateTimeUtc());
-            qInfo("inkdash: %s failed (%s), trying again in %d s", qPrintable(m_url.path()),
-                  QMetaEnum::fromType<QNetworkReply::NetworkError>().valueToKey(reply->error()), (ms + 999) / 1000);
-            m_retryTimer.start(ms);
+            retryLater(QMetaEnum::fromType<QNetworkReply::NetworkError>().valueToKey(reply->error()),
+                       reply->rawHeader("Retry-After"));
         });
+    }
+    void retryLater(const char *why, const QByteArray &retryAfter = {})
+    {
+        // Logged without the query (or the host): the path names the work.
+        const int ms = m_retry->nextDelayMs(retryAfter, QDateTime::currentDateTimeUtc());
+        qInfo("inkdash: %s failed (%s), trying again in %d s", qPrintable(m_url.path()), why, (ms + 999) / 1000);
+        m_retryTimer.start(ms);
     }
     void dropReply()
     {
@@ -167,8 +172,12 @@ private:
         QImageReader reader(&buffer);
         reader.setScaledSize(decodeSize(reader.size(), m_box, m_crop));
         const QImage decoded = reader.read();
-        if (decoded.isNull())
+        if (decoded.isNull()) {
+            // A download cut short or garbled is worth another try; a bad file isn't.
+            if (m_retry && m_network)
+                return retryLater("not an image");
             return fail(reader.errorString());
+        }
         m_image = ditherToLevels(decoded, m_levels);
         m_done = true;
         emit finished();
@@ -188,6 +197,7 @@ private:
     std::optional<ArtRetry> m_retry;
     QPointer<QNetworkReply> m_reply;
     QTimer m_retryTimer;
+    bool m_network = false;
     bool m_done = false;
     QImage m_image;
     QString m_error;

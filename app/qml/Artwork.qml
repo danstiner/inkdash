@@ -18,8 +18,18 @@ Item {
     property var shown: undefined                  // the work whose picture is on screen
     property string shownSource: ""                // ... and that picture
     readonly property var captioned: shown !== undefined ? shown : art
-    readonly property string wantedSource: Theme.artSource(art ? base + art.id + "-panel.png" + (art.rev ? "?v=" + art.rev : "") : "", "crop", true)
-    onArtChanged: if (!art) { shown = undefined; shownSource = ""; }
+    function sourceOf(work) {
+        return Theme.artSource(work ? base + work.id + "-panel.png" + (work.rev ? "?v=" + work.rev : "") : "", "crop", true);
+    }
+    readonly property string wantedSource: sourceOf(art)
+    onArtChanged: {
+        if (!art) {
+            shown = undefined;
+            shownSource = "";
+        } else if (shown && art.id === shown.id && sourceOf(art) === shownSource) {
+            shown = art;                           // the same picture, perhaps a corrected caption
+        }
+    }
 
     readonly property real creditTop: height - Theme.text[1]
     readonly property real titleTop: creditTop - Theme.px(2) - title.lineCount * Theme.text[1]

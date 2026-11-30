@@ -110,6 +110,12 @@ Item {
             compare(title(fig), "Never Arrives");
         }
 
+        function test_new_details_for_the_work_on_screen_show_at_once() {
+            const fig = make(root.a);
+            fig.art = Object.assign({}, root.a, { title: "Wheat Field with Cypresses" });   // the catalog refreshed
+            compare(title(fig), "Wheat Field with Cypresses");
+        }
+
         function test_no_work_shows_nothing() {
             const fig = make(root.a);
             fig.art = undefined;

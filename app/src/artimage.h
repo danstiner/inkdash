@@ -40,7 +40,7 @@ private:
 // qrc:, file: and http(s): URLs; network requests go through the factory's
 // manager (token and disk cache).
 //
-// With +retry, a download that fails is tried again (ArtRetry, from
+// With +retry, a download that fails or doesn't decode is tried again (ArtRetry, from
 // retryMinMs to retryMaxMs) until it loads or the engine cancels it: the
 // image just stays loading, so nothing on screen changes until it arrives.
 // Each load backs off on its own, so another work starts from retryMinMs.
