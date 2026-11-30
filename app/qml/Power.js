@@ -19,3 +19,12 @@ function reportMessage(battery) {
         return null;
     return { type: "device", battery: { level: battery.level, charging: battery.charging } };
 }
+
+// The battery mark: lit quarters, and when it turns black.
+function batteryParts(level) {
+    return Math.max(0, Math.min(4, Math.ceil(level / 25)));
+}
+
+function batteryLow(level, charging) {
+    return level <= 20 && !charging;
+}

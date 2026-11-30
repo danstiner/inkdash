@@ -18,6 +18,7 @@ set(QML_FILES
     qml/Fmt.js
     qml/Power.js
     qml/LowBattery.qml
+    qml/BatteryMark.qml
     qml/Txt.qml
     qml/SectionLabel.qml
     qml/Icon.qml

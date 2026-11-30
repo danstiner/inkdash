@@ -1,9 +1,18 @@
 import QtQuick
 import QtTest
+import inkdash
 import "../qml/Power.js" as Power
+
+Item {
+    id: root
+    width: 800; height: 600
+    Component { id: markC; BatteryMark { known: true; level: 60; charging: false } }
+    SignalSpy { id: partsSpy; signalName: "partsChanged" }
+    SignalSpy { id: colorSpy; signalName: "colorChanged" }
 
 TestCase {
     name: "Power"
+    when: windowShown
 
     function test_lowScreen_data() {
         return [
@@ -41,4 +50,72 @@ TestCase {
     function test_noReportWhenUnknown() {
         compare(Power.reportMessage({ known: false, level: 0, charging: false }), null)
     }
+
+    function test_batteryParts_data() {
+        return [
+            { level: 100, parts: 4 }, { level: 76, parts: 4 }, { level: 75, parts: 3 },
+            { level: 51, parts: 3 }, { level: 50, parts: 2 }, { level: 26, parts: 2 },
+            { level: 25, parts: 1 }, { level: 1, parts: 1 }, { level: 0, parts: 0 },
+            { level: -5, parts: 0 }, { level: 120, parts: 4 },
+        ]
+    }
+    function test_batteryParts(d) { compare(Power.batteryParts(d.level), d.parts) }
+
+    function test_batteryLow() {
+        verify(Power.batteryLow(20, false))
+        verify(!Power.batteryLow(21, false))
+        verify(!Power.batteryLow(20, true))
+        verify(Power.batteryLow(0, false))
+    }
+
+    function test_mark_parts_visible() {
+        const m = createTemporaryObject(markC, root, { level: 60 })
+        compare(m.parts, 3)
+        for (let i = 0; i < 4; i++)
+            compare(findChild(m, "part" + i).visible, i < 3)
+        m.level = 100
+        for (let i = 0; i < 4; i++)
+            verify(findChild(m, "part" + i).visible)
+    }
+
+    function test_mark_colour() {
+        const m = createTemporaryObject(markC, root, { level: 60 })
+        compare(m.color, Theme.track)
+        m.level = 20
+        compare(m.color, Theme.ink)
+        m.charging = true
+        compare(m.color, Theme.track)
+        compare(findChild(m, "body").border.color, Theme.track)
+    }
+
+    function test_mark_hidden_unknown() {
+        const m = createTemporaryObject(markC, root, { known: false })
+        verify(!m.visible)
+        m.known = true
+        verify(m.visible)
+    }
+
+    function test_mark_no_change_within_quarter() {
+        const m = createTemporaryObject(markC, root, { level: 74 })
+        partsSpy.target = m; colorSpy.target = m
+        partsSpy.clear(); colorSpy.clear()
+        m.level = 51
+        m.level = 60
+        compare(partsSpy.count, 0)
+        compare(colorSpy.count, 0)
+        m.level = 50
+        compare(partsSpy.count, 1)
+        compare(colorSpy.count, 0)
+    }
+
+    function test_mark_size() {
+        const m = createTemporaryObject(markC, root)
+        const body = findChild(m, "body")
+        compare(body.width, Theme.px(15))
+        compare(body.height, Theme.px(7.5))
+        compare(body.border.width, Theme.px(1.1))
+        compare(body.radius, Theme.px(1.6))
+        compare(m.width, Theme.px(15) + Theme.px(0.6) + Theme.px(1.2))
+    }
+}
 }
