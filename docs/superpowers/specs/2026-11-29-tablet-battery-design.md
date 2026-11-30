@@ -69,6 +69,8 @@ work will measure itself.
               Since 10:42 pm Sun
   ```
 
+  (2026-11-30: the user shortened the second line to "Plug in now".)
+
   "Since" is the house time it appeared (`houseTime`), fixed.
 - After that full refresh, nothing redraws: the clock, the add-on's pushes and taps
   change nothing on screen. Taps do nothing.

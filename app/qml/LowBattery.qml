@@ -33,7 +33,7 @@ Rectangle {
         }
         Txt {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: "Plug in the tablet to bring the dashboard back."
+            text: "Plug in now"
             font.family: Theme.serif
             font.pixelSize: Theme.para[0]
         }
