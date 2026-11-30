@@ -44,6 +44,7 @@ BACKOFF_FIRST_S = 60.0
 BACKOFF_CAP_S = 3600.0
 BACKOFF_JITTER = 0.25                     # up to this fraction longer, below the cap
 RETRY_AFTER_MAX_S = 24 * 3600.0           # a longer Retry-After is taken as this
+RETRY_WANTED_S = 2 * 3600.0               # a work not asked for in this long isn't retried
 
 log = logging.getLogger(__name__)
 
@@ -63,6 +64,17 @@ class FetchError(Exception):
         return self.status is None or self.status == 429 or self.status >= 500
 
 
+class BadImage(FetchError):
+    """Downloaded, but not an image that renders: trying again soon won't help."""
+
+    def __init__(self, message: str):
+        super().__init__(None, message)
+
+    @property
+    def transient(self) -> bool:
+        return False
+
+
 class BackingOff(FetchError):
     """The work's host is being left alone; retry_after is the time left."""
 
@@ -75,7 +87,7 @@ def retry_after_s(value: str | None, now: datetime) -> float | None:
     if not value:
         return None
     value = value.strip()
-    if value.isdigit():
+    if value.isascii() and value.isdigit():
         return float(value)
     try:
         when = parsedate_to_datetime(value)
@@ -142,12 +154,14 @@ class ArtStore:
         self._fetch = fetch
         self._sleep = sleep
         self._limit = limit_bytes
+        self._clock = clock
         self._backoff = HostBackoff(clock, rand)
         self._downloads: dict[str, asyncio.Task] = {}   # one download per work at a time
         self._wanted: list[str] = []                     # neighbours waiting to be prefetched
         self._worker: asyncio.Task | None = None
-        self._retry: dict[str, list[str]] = {}           # host -> works asked for that failed
+        self._retry: dict[str, dict[str, float]] = {}    # host -> {work: last asked for}
         self._retriers: dict[str, asyncio.Task] = {}
+        self._closed = False
 
     def path(self, item: dict, kind: str) -> Path:
         return self._cache / f"{item['id']}-{item['rev']}-{kind}.png"
@@ -180,6 +194,8 @@ class ArtStore:
         time share one download, and its failure."""
         if self.cached(item):
             return
+        if self._closed:
+            raise FetchError(None, "the art store is closed")
         task = self._downloads.get(item["id"])
         if task is None:
             host = urlsplit(item["image"]).netloc.lower()
@@ -207,7 +223,10 @@ class ArtStore:
             log.info("art: %s; leaving %s alone for %d s", e, host, math.ceil(wait))
             raise BackingOff(host, wait) from e
         self._backoff.succeeded(host)
-        await asyncio.to_thread(self._write, item, data)
+        try:
+            await asyncio.to_thread(self._write, item, data)
+        except Exception as e:
+            raise BadImage(f"no usable image from {safe_url(item['image'])} ({type(e).__name__})") from e
         await asyncio.to_thread(self.trim, item["id"])
 
     def trim(self, keep: str | None = None) -> None:
@@ -244,36 +263,44 @@ class ArtStore:
                 old.unlink(missing_ok=True)
 
     # ---- retrying: the works the display asked for while their host was refusing
-    # One task per host waits out its backoff, then downloads them in the order asked.
-    # The display asks again by itself (the 503's Retry-After is the time left), and
-    # then finds the work cached, or joins the download in flight.
+    # One task per host waits out its backoff, then downloads the most recently asked
+    # for first, so yesterday's work that keeps failing can't hold up today's. A work
+    # not asked for in RETRY_WANTED_S is dropped (the display has moved on). The
+    # display asks again by itself (the 503's Retry-After is the time left), and then
+    # finds the work cached, or joins the download in flight.
 
     def _retry_later(self, item: dict) -> None:
+        if self._closed:
+            return
         host = urlsplit(item["image"]).netloc.lower()
-        queue = self._retry.setdefault(host, [])
-        if item["id"] not in queue:
-            queue.append(item["id"])
+        self._retry.setdefault(host, {})[item["id"]] = self._clock()
         task = self._retriers.get(host)
         if task is None or task.done():
             self._retriers[host] = asyncio.create_task(self._retry_host(host))
 
     async def _retry_host(self, host: str) -> None:
-        queue = self._retry[host]
-        while queue:
+        wanted = self._retry[host]
+        while True:
+            for art_id, asked in list(wanted.items()):
+                if self._clock() - asked > RETRY_WANTED_S:
+                    log.info("art: no longer retrying %s: not asked for lately", art_id)
+                    del wanted[art_id]
+            if not wanted:
+                break
             left = self._backoff.remaining(host)
             if left > 0:
                 await self._sleep(left)
                 continue
-            item = self._by_id[queue[0]]
+            art_id = max(wanted, key=wanted.__getitem__)
             try:
-                await self._ensure(item)
+                await self._ensure(self._by_id[art_id])
             except BackingOff:
                 continue                                    # refused again: wait again
             except Exception as e:                         # refused for good, or a bad image
-                log.warning("art: retrying %s: %s: %s", item["id"], type(e).__name__, e)
+                log.warning("art: retrying %s: %s: %s", art_id, type(e).__name__, e)
             else:
-                log.info("art: %s downloaded on retry", item["id"])
-            queue.pop(0)
+                log.info("art: %s downloaded on retry", art_id)
+            wanted.pop(art_id, None)
         self._retry.pop(host, None)
 
     async def retried(self) -> None:
@@ -289,7 +316,7 @@ class ArtStore:
     # fetched is not retried: it is asked for again when the display moves on.
 
     def prefetch_around(self, art_id: str) -> None:
-        if art_id not in self._by_id or len(self.items) < 2:
+        if self._closed or art_id not in self._by_id or len(self.items) < 2:
             return
         k = next(i for i, item in enumerate(self.items) if item["id"] == art_id)
         for item in (self.items[(k + 1) % len(self.items)], self.items[k - 1]):
@@ -320,6 +347,8 @@ class ArtStore:
             await asyncio.gather(self._worker, return_exceptions=True)
 
     async def aclose(self) -> None:
+        """Stop for good: nothing new starts after this."""
+        self._closed = True
         self._wanted.clear()
         self._retry.clear()
         tasks = [t for t in (self._worker, *self._retriers.values(), *self._downloads.values()) if t]

@@ -670,3 +670,85 @@ async def test_a_refusal_carries_retry_after_and_no_query_string(tmp_path):
         await server.close()
     assert e.value.status == 429 and e.value.retry_after == 120
     assert "s3cret" not in str(e.value) and "a.jpg" in str(e.value)
+
+
+# ---- fix round 1
+
+async def test_a_newer_work_is_retried_before_an_old_failing_one(tmp_path):
+    clock = Clock()
+    fetch = Fetcher(fail={"https://x/a.jpg": 503})                          # yesterday's: always fails
+    store = store_with(tmp_path, fetch, clock)
+    try:
+        await unavailable(store, "a-one")
+        clock.t += 30
+        await unavailable(store, "b-two")                                     # today's, queued behind it
+        clock.t += 30
+        clock.release()
+        for _ in range(200):
+            await asyncio.sleep(0.01)
+            if store.cached(WIKI[1]):
+                break
+        assert store.cached(WIKI[1])
+        assert fetch.calls[:2] == ["https://x/a.jpg", "https://x/b.jpg"]      # b-two first on retry
+    finally:
+        await store.aclose()
+
+
+async def test_works_no_longer_asked_for_are_given_up(tmp_path):
+    clock = Clock(auto=True)
+    fetch = Fetcher(fail={"https://x/a.jpg": 503})
+    store = store_with(tmp_path, fetch, clock)
+    try:
+        await unavailable(store, "a-one")
+        await asyncio.wait_for(store.retried(), 1)                           # ends: not asked for in 2 h
+        assert 1 < len(fetch.calls) < 10
+        assert clock.t - 1000 <= 2 * 3600 + 3600
+    finally:
+        await store.aclose()
+
+
+async def test_a_closed_store_starts_nothing(tmp_path):
+    clock = Clock()
+    fetch = Fetcher(fail={"https://x/a.jpg": 429})
+    store = store_with(tmp_path, fetch, clock)
+    await store.aclose()
+    with pytest.raises(FetchError):
+        await store.get("b-two", "panel")
+    store.prefetch_around("a-one")
+    store._retry_later(WIKI[0])
+    assert fetch.calls == []
+    assert store._worker is None and not store._retriers and not store._downloads
+
+
+def test_retry_after_ignores_non_ascii_digits():
+    from datetime import datetime, timezone
+    from inkdash_bridge.art import retry_after_s
+    assert retry_after_s("²", datetime(2026, 11, 29, tzinfo=timezone.utc)) is None
+
+
+class Garbage:
+    def __init__(self):
+        self.calls = 0
+
+    async def __call__(self, url):
+        self.calls += 1
+        return b"not an image"
+
+
+async def test_an_unreadable_image_is_a_502_and_not_a_backoff(tmp_path):
+    from inkdash_bridge.art import BackingOff
+    clock = Clock()
+    fetch = Garbage()
+    store = store_with(tmp_path, fetch, clock)
+    client = await _client(store)
+    try:
+        r = await client.get("/art/a-one-panel.png", headers=GOOD)
+        assert r.status == 502 and "Retry-After" not in r.headers          # the display backs off itself
+        with pytest.raises(FetchError) as e:
+            await store.get("b-two", "panel")
+        assert not isinstance(e.value, BackingOff) and fetch.calls == 2       # its host isn't blamed
+        await asyncio.sleep(0)
+        assert clock.sleeps == []                                             # nor retried
+    finally:
+        await client.close()
+        await store.aclose()
