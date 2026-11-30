@@ -56,7 +56,7 @@ Item {
         Dashboard {
             failureMs: 200
             d: ({ cards: [{ type: "climate", entity: "climate.hallway", mode: "heat", action: "idle", current: 66, heatTo: 68, coolTo: 76 },
-                          { type: "status", label: "Home", rows: [] }] })
+                          { type: "status", label: "Status", rows: [] }] })
             now: new Date(2026, 10, 26, 14, 47); art: undefined; artBase: ""
         }
     }

@@ -294,7 +294,7 @@ Item {
         visible: dash.cooking
         x: dash.col3X
         y: dash.cardsTop
-        card: dash.cooking ? ((dash.d.cards || []).find(c => c && c.type === "status") || { type: "status", label: "Home", rows: [] })
+        card: dash.cooking ? ((dash.d.cards || []).find(c => c && c.type === "status") || { type: "status", label: "Status", rows: [] })
                            : undefined
         actions: dash.actions
         shownCardTypes: ["status"]
