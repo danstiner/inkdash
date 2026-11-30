@@ -349,7 +349,7 @@ Item {
         objectName: "close"
         x: card.width - width + (width - Theme.px(24)) / 2
         y: card.titleCapTop + Theme.serifCap * Theme.h3[0] / 2 - height / 2
-        iconName: "x"
+        iconName: "close-grey"
         onClicked: card.closeRequested()
     }
     Txt {

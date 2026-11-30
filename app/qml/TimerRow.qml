@@ -123,7 +123,7 @@ Item {
         enabled: !row.t.removing
         x: row.width - Theme.px(108)
         y: row.iconsTop
-        iconName: row.paused ? "play" : "pause"
+        iconName: row.paused ? "play-grey" : "pause-grey"
         onClicked: row.action(row.rowAction)
     }
     IconButton {
@@ -131,7 +131,7 @@ Item {
         enabled: !row.t.removing
         x: row.width - width
         y: row.iconsTop
-        iconName: row.finished ? "x-white" : "x"
+        iconName: row.finished ? "x-white" : "close-grey"
         onClicked: row.action(row.finished ? "timer.dismiss" : "timer.cancel")
     }
 }

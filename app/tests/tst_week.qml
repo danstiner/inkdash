@@ -258,6 +258,7 @@ Item {
 
             // The × at the far right of the header row, a 24 px icon in 54 x 44.
             const close = find(v, "close");
+            compare(close.iconName, "close-grey");
             const icon = find(close, "icon");
             compare(close.width, Theme.px(54));
             compare(close.height, Theme.px(44));
@@ -584,6 +585,7 @@ Item {
             const dash = make();
             tapToday(dash);
             const x = find(view(dash), "close");
+            compare(x.iconName, "close-grey");
             mouseClick(x, x.width / 2, x.height / 2);
             verify(!dash.weekOpen);
             verify(!weekLayer(dash).visible);

@@ -131,6 +131,30 @@ Item {
         function active(name, min, extra) { return timer(name, "active", name, root.t0 + min * 60000, undefined); }
         function titles(p) { return rows(p, "timerRow").map(r => find(r, "timerTitle").text); }
 
+        // Every visible IconButton under r.
+        function iconButtons(r) {
+            const out = [];
+            (function walk(it) {
+                if (it.iconName !== undefined && it.visible) out.push(it);
+                for (const c of it.children) walk(c);
+            })(r);
+            return out;
+        }
+        function test_controls_are_grey() {
+            const p = mk(null, [active("A", 5), timer("b", "paused", "Tea", null, 300), timer("f", "finished", "Rice", root.t0 - 60000)]);
+            const q = mk(null, [], [player("a", "T")]);
+            const rs = rows(p, "timerRow"), ms = rows(q, "mediaRow");
+            compare(rs.length, 3);
+            compare(ms.length, 1);
+            const finished = rs.filter(r => r.finished);
+            compare(finished.length, 1);
+            compare(find(finished[0], "cancelButton").iconName, "x-white");
+            for (const r of rs.concat(ms))
+                for (const b of iconButtons(r))
+                    if (b !== find(finished[0], "cancelButton"))
+                        verify(b.iconName.endsWith("-grey"), b.objectName + " is " + b.iconName);
+        }
+
         function test_no_activity_shows_the_artwork() {
             const dash = createTemporaryObject(dashC, root)
             verify(find(dash, "art").visible)
@@ -249,7 +273,7 @@ Item {
             p.clock = () => root.t0 + 31000
             p.activity = { timers: [timer("a", "active", "Tea", root.t0 + 31000 + 300000)] }
             compare(find(p, "timerNumber").text, "5")
-            compare(find(p, "pauseButton").iconName, "pause")
+            compare(find(p, "pauseButton").iconName, "pause-grey")
             p.now = root.la(root.t0 + 120000)
             compare(find(p, "timerNumber").text, "4")      // 3.85 min left
         }
@@ -298,14 +322,14 @@ Item {
             const fake = createTemporaryObject(fakeC, root)
             const p = mk(fake, [timer("a", "active", "Pasta", null)])
             tapOn(find(p, "pauseButton"))
-            compare(find(p, "pauseButton").iconName, "play")
+            compare(find(p, "pauseButton").iconName, "play-grey")
             compare(p.shownTimers[0].minutes, null)
         }
 
         function test_paused_shows_remaining_and_play() {
             const p = mk(null, [timer("a", "paused", "Tea", null, 290)])
             compare(find(p, "timerNumber").text, "5")
-            compare(find(p, "pauseButton").iconName, "play")
+            compare(find(p, "pauseButton").iconName, "play-grey")
         }
 
         function test_null_finish_time_shows_no_nan() {
@@ -327,18 +351,18 @@ Item {
         function test_pause_is_optimistic_and_settles() {
             const fake = createTemporaryObject(fakeC, root)
             const p = mk(fake, [timer("a", "active", "Pasta", root.t0 + 11 * 60000 + 30000)])
-            compare(find(p, "pauseButton").iconName, "pause")
+            compare(find(p, "pauseButton").iconName, "pause-grey")
             tapOn(find(p, "pauseButton"))
             compare(fake.sent.length, 1)
             compare(fake.sent[0].a, { action: "timer.pause", entity: "timer_list.k", timer: "a" })
-            compare(find(p, "pauseButton").iconName, "play")          // at once
+            compare(find(p, "pauseButton").iconName, "play-grey")          // at once
             p.now = root.la(root.t0 + 3 * 60000)
             compare(find(p, "timerNumber").text, "12")                // frozen
             p.activity = { timers: [timer("a", "paused", "Pasta", null, 690)] }       // the add-on confirms
             compare(Object.keys(p.pending).length, 0)
-            compare(find(p, "pauseButton").iconName, "play")
+            compare(find(p, "pauseButton").iconName, "play-grey")
             wait(450)                                                  // no revert after the timeout
-            compare(find(p, "pauseButton").iconName, "play")
+            compare(find(p, "pauseButton").iconName, "play-grey")
         }
 
         function test_second_pause_tap_while_pending_is_ignored() {
@@ -357,15 +381,15 @@ Item {
             failedSpy.target = p; failedSpy.clear()
             tapOn(find(p, "pauseButton"))
             fake.actionResult(fake.sent[0].id, false, "nope")
-            compare(find(p, "pauseButton").iconName, "pause")
+            compare(find(p, "pauseButton").iconName, "pause-grey")
             compare(find(p, "timerNumber").text, "10")
             compare(failedSpy.count, 1)
             compare(failedSpy.signalArguments[0][0], "Couldn't reach Pasta timer")
             tapOn(find(p, "pauseButton"))                              // live again
             compare(fake.sent.length, 2)
-            compare(find(p, "pauseButton").iconName, "play")
+            compare(find(p, "pauseButton").iconName, "play-grey")
             failedSpy.clear(); failedSpy.wait(1000)
-            compare(find(p, "pauseButton").iconName, "pause")
+            compare(find(p, "pauseButton").iconName, "pause-grey")
             compare(failedSpy.signalArguments[0][0], "Couldn't reach Pasta timer")
         }
 
@@ -374,7 +398,7 @@ Item {
             const p = mk(fake, [timer("a", "paused", "Tea", null, 290)])
             tapOn(find(p, "pauseButton"))
             compare(fake.sent[0].a, { action: "timer.resume", entity: "timer_list.k", timer: "a" })
-            compare(find(p, "pauseButton").iconName, "pause")
+            compare(find(p, "pauseButton").iconName, "pause-grey")
             compare(find(p, "timerNumber").text, "5")
             p.now = root.la(root.t0 + 60000)
             compare(find(p, "timerNumber").text, "4")                  // counts from the minutes it had
@@ -385,7 +409,7 @@ Item {
             const p = mk(fake, [timer("a", "active", "Pasta", root.t0 + 600000)])
             failedSpy.target = p; failedSpy.clear()
             tapOn(find(p, "pauseButton"))
-            compare(find(p, "pauseButton").iconName, "pause")
+            compare(find(p, "pauseButton").iconName, "pause-grey")
             compare(failedSpy.count, 1)
             tapOn(find(p, "cancelButton"))
             verify(find(p, "timerRow"))
@@ -463,11 +487,11 @@ Item {
             const fake = createTemporaryObject(fakeC, root)
             const p = mk(fake, [], [player("a", "A")])
             verify(p.shownMedia[0].playing)
-            compare(find(p, "playPauseButton").iconName, "pause")
+            compare(find(p, "playPauseButton").iconName, "pause-grey")
             tapOn(find(p, "playPauseButton"))
             compare(fake.sent[0].a, { action: "media.play_pause", entity: "media_player.a" })
             verify(!p.shownMedia[0].playing)
-            compare(find(p, "playPauseButton").iconName, "play")
+            compare(find(p, "playPauseButton").iconName, "play-grey")
             failedSpy.target = p; failedSpy.clear()
             fake.actionResult(fake.sent[0].id, false, "x")
             verify(p.shownMedia[0].playing)
@@ -698,7 +722,7 @@ Item {
             tapOn(find(p, "playPauseButton"))
             compare(fake.sent[0].a.action, "media.play_pause")
             verify(!p.shownMedia[0].playing)
-            compare(find(p, "playPauseButton").iconName, "play")
+            compare(find(p, "playPauseButton").iconName, "play-grey")
             tapOn(find(p, "nextButton"))
             compare(fake.sent[1].a.action, "media.next")
         }
@@ -860,8 +884,8 @@ Item {
             compare(pause.x, r.width - Theme.px(108));
             compare(cancel.x + cancel.width, r.width);
             compare(pause.y, Math.round(base - Theme.px(31)));
-            compare(pause.iconName, "pause");
-            compare(cancel.iconName, "x");
+            compare(pause.iconName, "pause-grey");
+            compare(cancel.iconName, "close-grey");
 
             // the small line: from the inset, its digit tops where the big digits' are
             const top = capTopOf(r, num, Theme.timeCap);
@@ -891,7 +915,7 @@ Item {
 
         function test_running_taps() {
             const r = timerRow();
-            compare(find(r, "pauseButton").iconName, "pause");
+            compare(find(r, "pauseButton").iconName, "pause-grey");
             verify(!find(r, "finishedFill").visible);
             tapOn(find(r, "pauseButton"));
             compare(actions(), ["timer.pause"]);
@@ -906,7 +930,7 @@ Item {
 
         function test_paused_shows_play_and_taps_resume() {
             const r = timerRow({ status: "paused", minutes: 12 });
-            compare(find(r, "pauseButton").iconName, "play");
+            compare(find(r, "pauseButton").iconName, "play-grey");
             compare(texts(r), ["PASTA TIMER", "12", "min"]);     // no "paused" line
             tapOn(find(r, "pauseButton"));
             compare(actions(), ["timer.resume"]);
@@ -976,7 +1000,7 @@ Item {
             compare(title.font.family, Theme.serif);
             compare(title.font.weight, Font.Medium);
             compare(artist.color, Theme.grey);
-            compare(play.iconName, "pause");
+            compare(play.iconName, "pause-grey");
             verify(prev.visible && play.visible && next.visible);
             verify(!cover.visible);                          // no cover: nothing there
 
@@ -992,8 +1016,8 @@ Item {
                 compare(find(b, "icon").width, Theme.px(24));
             });
             verify(play.y + play.height <= r.height);
-            compare(prev.iconName, "skip-back");
-            compare(next.iconName, "skip-forward");
+            compare(prev.iconName, "skip-back-grey");
+            compare(next.iconName, "skip-forward-grey");
 
             // the cover's place: 67 px square at the right inset, its top at the title's capitals
             compare(cover.width, Theme.px(67));
@@ -1012,7 +1036,7 @@ Item {
             verify(!prev.visible);
             verify(next.visible);
             compare(play.x, px);                             // the slot stays empty
-            compare(play.iconName, "play");
+            compare(play.iconName, "play-grey");
             r.m = Object.assign({}, r.m, { canPrevious: true, canNext: false });
             verify(prev.visible);
             verify(!next.visible);
@@ -1110,6 +1134,12 @@ Item {
             fuzzyCompare(root.panelHeight / Theme.dp, 342.3, 0.05);
         }
 
+        function test_hero_controls_are_grey() {
+            const h = hero();
+            for (const n of buttonNames)
+                verify(find(h, n).iconName.endsWith("-grey"), n + " is " + find(h, n).iconName);
+        }
+
         function test_hero_geometry() {
             const h = hero();
             compare(h.width, 549);
@@ -1199,7 +1229,7 @@ Item {
             const h = hero();
             const cover = find(h, "heroCover");
             const slot = cover.width / 5;                    // the cover's width, from x = 0: centred under it
-            const icons = ["volume-down", "skip-back", "pause", "skip-forward", "volume-up"];
+            const icons = ["volume-down-grey", "skip-back-grey", "pause-grey", "skip-forward-grey", "volume-up-grey"];
             const b = buttonNames.map(n => find(h, n));
             for (let i = 0; i < 5; i++) {
                 verify(b[i], buttonNames[i]);
@@ -1243,9 +1273,9 @@ Item {
             }
 
             h.m = Object.assign({}, h.m, { playing: false });
-            compare(play.iconName, "play");
+            compare(play.iconName, "play-grey");
             h.m = Object.assign({}, h.m, { playing: true });
-            compare(play.iconName, "pause");
+            compare(play.iconName, "pause-grey");
         }
 
         function test_hero_without_volume_or_skips() {

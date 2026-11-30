@@ -76,14 +76,14 @@ Item {
         x: row.iconLeft(0)
         y: row.iconsTop
         visible: !!row.m.canPrevious
-        iconName: "skip-back"
+        iconName: "skip-back-grey"
         onClicked: row.action("media.previous")
     }
     IconButton {
         objectName: "playPauseButton"
         x: row.iconLeft(1)
         y: row.iconsTop
-        iconName: row.m.playing ? "pause" : "play"
+        iconName: row.m.playing ? "pause-grey" : "play-grey"
         onClicked: row.action("media.play_pause")
     }
     IconButton {
@@ -91,7 +91,7 @@ Item {
         x: row.iconLeft(2)
         y: row.iconsTop
         visible: !!row.m.canNext
-        iconName: "skip-forward"
+        iconName: "skip-forward-grey"
         onClicked: row.action("media.next")
     }
 }

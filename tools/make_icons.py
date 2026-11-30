@@ -79,6 +79,9 @@ UI = {
     "offline": ('<path d="M7 19a4.5 4.5 0 0 1-.4-9A6 6 0 0 1 17.8 8.6a5.2 5.2 0 0 1 .2 10.4z"/><path d="M3 3l18 18"/>',
                 ["white", "grey"]),
     "alert": ('<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/>', ["white", "grey"]),
+    "battery-low": ('<rect width="16" height="10" x="2" y="7" rx="2" ry="2"/><line x1="22" x2="22" y1="11" y2="13"/>'
+                    '<line x1="6" x2="6" y1="11" y2="13"/>', []),
+    "close": ('<path d="M4.625 4.625 19.375 19.375M19.375 4.625 4.625 19.375"/>', ["grey"]),
     "plant": ('<path d="M12 14v-4"/><path d="M12 10c0-3.5 2-5.5 5.5-5.5 0 3.5-2 5.5-5.5 5.5z"/>'
               '<path d="M12 10c0-2.5-2-4.5-5.5-4.5 0 2.5 2 4.5 5.5 4.5z"/><path d="M7 14h10l-1.5 7h-7z"/>',
               ["white", "grey"]),
@@ -90,10 +93,10 @@ UI = {
     "skip-forward": ('<path d="M5 5l10 7-10 7z" fill="#000000"/><path d="M19 5v14"/>', ["white", "grey"]),
     "unlock": ('<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.8-1.2"/>', []),
     "volume-down": ('<path d="M10 6 6 9.5H2.5v5H6l4 3.5z" fill="#000000" stroke-width="3.25"/>'
-                    '<path d="M14 9.5a3.5 3.5 0 0 1 0 5" stroke-width="3.25"/>', []),
+                    '<path d="M14 9.5a3.5 3.5 0 0 1 0 5" stroke-width="3.25"/>', ["grey"]),
     "volume-up": ('<path d="M10 6 6 9.5H2.5v5H6l4 3.5z" fill="#000000" stroke-width="3.25"/>'
                   '<path d="M14 9.5a3.5 3.5 0 0 1 0 5" stroke-width="3.25"/>'
-                  '<path d="M20 5.5a9 9 0 0 1 0 13" stroke-width="3.25"/>', []),
+                  '<path d="M20 5.5a9 9 0 0 1 0 13" stroke-width="3.25"/>', ["grey"]),
 }
 
 

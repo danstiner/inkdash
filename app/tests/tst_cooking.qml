@@ -237,6 +237,7 @@ Item {
 
             // × at the card's right edge, centred on the title's capitals, 54 x 44.
             const x = find(c, "close");
+            compare(x.iconName, "close-grey");
             compare(x.width, Theme.px(54)); compare(x.height, Theme.px(44));
             near(rightOf(find(x, "icon"), dash), Theme.px(517.4), "× glyph right");
             near(topOf(x, dash) + x.height / 2, titleCaps + Theme.serifCap * Theme.h3[0] / 2, "× centred on caps");
@@ -762,6 +763,7 @@ Item {
             dash.failures = [];
             dash.d = withCooking(picker());
             compare(pol.soon, ++soon);
+            compare(find(find(dash, "recipePicker"), "close").iconName, "close-grey");
             tapOn(find(find(dash, "recipePicker"), "close"));
             compare(lastSent(fake), { action: "cooking.close" });
             verify(!find(dash, "cookingView").visible);

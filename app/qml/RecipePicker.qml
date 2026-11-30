@@ -83,7 +83,7 @@ Item {
         objectName: "close"
         x: pick.width - width + (width - Theme.px(24)) / 2
         y: pick.titleCapTop + Theme.serifCap * Theme.h3[0] / 2 - height / 2
-        iconName: "x"
+        iconName: "close-grey"
         onClicked: pick.closeRequested()
     }
 
