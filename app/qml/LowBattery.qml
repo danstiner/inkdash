@@ -41,7 +41,7 @@ Rectangle {
             objectName: "since"
             anchors.horizontalCenter: parent.horizontalCenter
             visible: low.zoneKnown
-            text: "Since " + Fmt.clockAmPm(Fmt.hhmm(low.since)) + " " + Fmt.dayName(low.since).substring(0, 3)
+            text: "Since " + Fmt.clockAmPm(Fmt.hhmm(low.since)) + " " + Fmt.dayName(low.since).substring(0, 3) + " " + Fmt.dayMonth(low.since, true)
             color: Theme.grey
         }
     }
