@@ -2,8 +2,8 @@ import QtQuick
 
 // "‹ 1 / 2 ›" for the cooking view: chevrons in 44 px tap areas (ink when
 // there is a page that way, track grey when not) around the grey count. The
-// count's baseline is `countBaseline`, so a parent can set it on its
-// own bottom edge. Turning a page is an ordinary (partial) update.
+// chevrons' lowest ink is `inkBottom` below the pager's top; a parent puts that
+// on its own bottom edge (`y: height - inkBottom`). Turning a page is an ordinary (partial) update.
 Item {
     id: pager
     required property int page          // 0-based
@@ -14,6 +14,9 @@ Item {
     // The count's baseline, from the top: its line box is centred in the tap areas.
     readonly property real countBaseline: (tap - Theme.text[1]) / 2 + Theme.baselineIn(Theme.text[0], Theme.text[1])
 
+    // The lowest ink of either chevron, from the pager's top.
+    readonly property real inkBottom: Math.max(prev.inkBottom, next.inkBottom)
+
     width: 2 * tap + count.width
     height: tap
 
@@ -22,9 +25,17 @@ Item {
         property string glyph
         property bool on
         signal tapped()
+        // The glyph's lowest ink, from the chevron's top.
+        readonly property real inkBottom: glyphText.y + glyphText.baselineOffset + metrics.tightBoundingRect.y + metrics.tightBoundingRect.height
         width: pager.tap
         height: pager.tap
+        TextMetrics {
+            id: metrics
+            font: glyphText.font
+            text: chev.glyph
+        }
         Txt {
+            id: glyphText
             objectName: "glyph"
             anchors.centerIn: parent
             text: chev.glyph
@@ -39,6 +50,7 @@ Item {
     }
 
     Chevron {
+        id: prev
         objectName: "prev"
         glyph: "‹"
         on: pager.page > 0
@@ -53,6 +65,7 @@ Item {
         color: Theme.grey
     }
     Chevron {
+        id: next
         objectName: "next"
         x: pager.tap + count.width
         glyph: "›"

@@ -625,7 +625,6 @@ Item {
             near(rightOf(find(ip, "next"), c), Theme.px(180), "ingredient pager right");
             verify(leftOf(ip, c) >= 0, "ingredient pager inside its column");
             compare(find(ip, "next").width, Theme.px(44)); compare(find(ip, "next").height, Theme.px(44));
-            near(baselineOf(find(ip, "count"), c), c.height, "count on the card's bottom");
             near(baselineOf(find(ip, "count"), c), baselineOf(find(mp, "count"), c), "pagers level");
             verify(bottomOf(ip, dash) <= Theme.canvasHeight);
 
@@ -714,7 +713,24 @@ Item {
             compare(c.ingPages, 1);
             const ings = rows(c, "ing");
             compare(ings.length, n);
-            verify(bottomOf(ings[ings.length - 1], c) > c.height - find(c, "ingPager").countBaseline, "uses the room a pager would take");
+            verify(bottomOf(ings[ings.length - 1], c) > c.height - find(c, "ingPager").inkBottom, "uses the room a pager would take");
+        }
+
+        // The chevrons' ink ends on the frame's bottom edge, not below it.
+        function test_pager_ink_on_bottom_edge() {
+            const c = card(longRecipe(30, 15)).card;
+            const picks = [];
+            for (const n of ["ingPager", "methodPager"]) picks.push({ pager: find(c, n), frame: c, name: n });
+            const recipes = [];
+            for (let i = 0; i < 30; i++) recipes.push({ id: "q" + i, name: "Recipe " + i });
+            const p = createTemporaryObject(pickerC, root, { cooking: picker({ categories: [{ name: "All", recipes: recipes }] }) });
+            picks.push({ pager: find(p, "pager"), frame: p, name: "pager" });
+            for (const q of picks) {
+                verify(q.pager.visible, q.name + " shows");
+                const ink = q.pager.y + q.pager.inkBottom;
+                verify(ink <= q.frame.height, q.name + " ink below the frame: " + ink + " vs " + q.frame.height);
+                verify(ink >= q.frame.height - 1, q.name + " ink short of the edge: " + ink + " vs " + q.frame.height);
+            }
         }
 
         // ---- close

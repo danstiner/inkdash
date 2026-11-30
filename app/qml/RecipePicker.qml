@@ -53,7 +53,7 @@ Item {
     // Down to the frame's bottom, or above the pager when it pages.
     readonly property int perPage: {
         const all = fit(browseRowsTop, height);
-        return Math.max(1, browse.length <= all ? all : fit(browseRowsTop, height - pager.countBaseline));
+        return Math.max(1, browse.length <= all ? all : fit(browseRowsTop, height - pager.inkBottom));
     }
     readonly property int pages: Math.max(1, Math.ceil(browse.length / perPage))
     readonly property var browseShown: browse.slice(page * perPage, (page + 1) * perPage)
@@ -182,7 +182,7 @@ Item {
         objectName: "pager"
         visible: pick.pages > 1
         x: pick.width + Theme.px(15) - width
-        y: pick.height - countBaseline
+        y: pick.height - inkBottom
         page: pick.page
         pages: pick.pages
         onTurned: p => pick.page = p
