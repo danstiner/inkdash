@@ -142,11 +142,22 @@ kept). When it serves a work, the add-on also fetches the works either side of i
 in the catalog, one download at a time, so tomorrow's work and the gallery's next
 step are ready. It never fetches the whole list at once, which got it rate limited.
 The cache holds at most 10 MB (some 9 works); past that, the works used least
-recently are deleted. The add-on needs internet access for this; a work that
-can't be downloaded is tried again the next time it's asked for.
+recently are deleted. The add-on needs internet access for this.
+
+When a museum refuses a download (rate limited, a server error, or no answer),
+the add-on leaves that museum alone for a minute, doubling up to an hour (with
+some jitter), or as long as its `Retry-After` asks; a download that works resets
+the wait. Meanwhile the works the display asked for are downloaded by the add-on
+itself as soon as the wait is over, and requests for the same work share one
+download. Downloads identify themselves with a descriptive User-Agent, as
+Wikimedia asks, that names no person or house.
 
 The display reads `/art/catalog.json`, `/art/<id>-panel.png` and `/art/<id>-full.png`
-with the same token as the dashboard data.
+with the same token as the dashboard data. While the work's museum is being left
+alone, an image request gets 503 with `Retry-After` set to the time left; a work
+the museum refuses for good (such as a 404) gets 502. The display keeps the
+artwork it is showing and asks again: after `Retry-After`, or else after a minute,
+doubling up to 30 minutes.
 
 Turn on the add-on's Watchdog (Info tab) so Home Assistant restarts it if it stops
 responding.
