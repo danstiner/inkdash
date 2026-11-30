@@ -80,12 +80,12 @@ TestCase {
 
     function test_mark_colour() {
         const m = createTemporaryObject(markC, root, { level: 60 })
-        compare(m.color, Theme.track)
+        compare(m.color, Qt.color("#aaaaaa"))
         m.level = 20
         compare(m.color, Theme.ink)
         m.charging = true
-        compare(m.color, Theme.track)
-        compare(findChild(m, "body").border.color, Theme.track)
+        compare(m.color, Qt.color("#aaaaaa"))
+        compare(findChild(m, "body").border.color, Qt.color("#aaaaaa"))
     }
 
     function test_mark_hidden_unknown() {

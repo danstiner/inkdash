@@ -5,7 +5,7 @@
 ## Display
 - 10.3" reMarkable 2 (the test device), 1872 × 1404 px landscape, 226 ppi, touch. The Seeed reTerminal E1003 has the same panel.
 - The app lays out the screen's own 1872 × 1404 pixels and draws them 1:1. Sizes below are design px, an 800 × 600 grid: 1 design px = 2.34 screen px ≈ 0.26 mm, and the app rounds each size to whole screen pixels (`Theme.px()`). The tablet's e-paper renderer resamples images at their item size, so a canvas scaled up to the screen made icons and artwork blocky.
-- Colour: black `#000`, white `#fff`, greys `#555` (secondary text), `#ccc` (bar track), `#ececec` (art ground). No other values.
+- Colour: black `#000`, white `#fff`, greys `#555` (secondary text), `#ccc` (bar track), `#aaa` (battery mark), `#ececec` (art ground). No other values.
 - Strokes ≥ 1.5 px; avoid thin/light weights (e-ink breaks up hairlines).
 
 ## Type — two families, six sizes
@@ -69,7 +69,7 @@ Spacing:
 - **Tablet battery:** the tablet's own charge, read once a minute with the clock.
   - **Battery mark** (every view, the bottom padding; `BatteryMark.qml`): body 15 × 7.5 design px, a rounded outline 1.1 px thick (radius 1.6), with a nub 1.2 × 2.7 px 0.6 px to its right. Centred across the page, and its middle on the padding's middle (y 592; body y 588.25 to 595.75), rounded to whole screen pixels. Nothing else moves for it.
     - Four parts, 0.625 px apart and inset 1.725 px from the outline, lit from the left: `ceil(level / 25)` of them (60% shows 3, 20% shows 1, 0% none).
-    - Colour: #ccc (`Theme.track`) while charging or above 20%; black #000 at 20% and below, unplugged. Charging is always grey.
+    - Colour: #aaa while charging or above 20%; black #000 at 20% and below, unplugged. Charging is always grey.
     - Hidden when the battery is unknown (the desktop) and on the 5% "Battery empty" screen. It is drawn above whatever page is open.
     - It redraws only when the number of parts or the black/grey state changes.
     - Pagers: nothing but the battery goes below y 584 (the chevrons' ink ends there), so every view keeps the area around the battery free of its own tap targets.

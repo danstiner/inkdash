@@ -86,7 +86,7 @@ long-presses still work. The thresholds go into part 4. Not merged.
   fits the padding as it is.)
 - The battery's body is 15 × 7.5 design px (user: "I like even ratios"), plus a small nub
   on the right, centred across the page and centred in the padding (y 588.25 to 595.75).
-- Drawn in #cccccc: a rounded outline about 1.1 design px thick (the weight of a 1.5 line
+- Drawn in #aaaaaa (user, on the tablet, 2026-11-30: #ccc too faint; tried #bbb and #999, chose #aaa): a rounded outline about 1.1 design px thick (the weight of a 1.5 line
   on a 24 px icon). Inside, 4 equal parts with small gaps, lit from the left:
   `ceil(level / 25)` of them (60% shows 3, 20% shows 1, 0% none). Mockup:
   `assets/2026-11-30-battery-15x7.5.png` (top to bottom: 12, 14 and 15 wide; 15 chosen).

@@ -42,6 +42,7 @@ None of this has run against the real Home Assistant, Supervisor or tablet yet.
   - `addon/DOCS.md` says the Watchdog restarts a hung add-on. It only restarts on crash or exit, unless a `watchdog:` health URL is added to `config.yaml`.
 - [ ] **Boot unit restarts.** `ExecStopPost` starts the reMarkable UI, and that cancels `Restart=on-failure`. The UI comes back after the first crash, and the `StartLimit*` lines are mostly inert. `systemctl restart inkdash` may also race. Decide on the device.
 - [ ] **Stopping the reMarkable UI while it starts reboots the tablet.** `systemctl stop inkdash` starts xochitl (`ExecStopPost`); stopping xochitl again a second or two later, before it has finished starting (e.g. running `inkdash.sh` right after), made it crash, and its `OnFailure=` handler rebooted the tablet (2026-11-27). Seen once. `inkdash.sh` could wait until xochitl is fully up before stopping it; meanwhile, `systemctl mask --runtime xochitl` before stopping the service avoids the race.
+- [ ] **Weather row's fit depends on font load order** (2026-11-30). Adding any property to Theme.qml makes `Weather::test_hot_and_cold_still_fit` fail: for 100°/85° with 102°/88° forecasts the row measures 549.8 against the 549 column (gap at its 14 px minimum), even after waiting; with the file unchanged it measures 549. The FontMetrics in Weather.qml likely resolve a different face depending on when fonts load. Investigate before the next Theme change.
 
 ## Smaller follow-ups
 

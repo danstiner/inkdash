@@ -12,7 +12,8 @@ Item {
 
     readonly property int parts: Power.batteryParts(level)
     readonly property bool low: Power.batteryLow(level, charging)
-    readonly property color color: low ? Theme.ink : Theme.track
+    // Chosen on the tablet: lighter than Theme.grey, darker than Theme.track.
+    readonly property color color: low ? Theme.ink : "#aaaaaa"
 
     visible: known
     width: body.width + Theme.px(0.6) + Theme.px(1.2)
