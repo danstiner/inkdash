@@ -725,11 +725,19 @@ Item {
             for (let i = 0; i < 30; i++) recipes.push({ id: "q" + i, name: "Recipe " + i });
             const p = createTemporaryObject(pickerC, root, { cooking: picker({ categories: [{ name: "All", recipes: recipes }] }) });
             picks.push({ pager: find(p, "pager"), frame: p, name: "pager" });
+            // Real pixels: the lowest dark row under each pager's chevrons.
             for (const q of picks) {
                 verify(q.pager.visible, q.name + " shows");
-                const ink = q.pager.y + q.pager.inkBottom;
-                verify(ink <= q.frame.height, q.name + " ink below the frame: " + ink + " vs " + q.frame.height);
-                verify(ink >= q.frame.height - 1, q.name + " ink short of the edge: " + ink + " vs " + q.frame.height);
+                const img = grabImage(q.frame);
+                const x0 = Math.max(0, Math.floor(q.pager.x)), x1 = Math.min(img.width, Math.ceil(q.pager.x + q.pager.width));
+                let low = -1;
+                for (let y = img.height - 1; y >= Math.floor(q.pager.y) && low < 0; y--)
+                    for (let x = x0; x < x1; x++)
+                        if (img.red(x, y) < 160) { low = y; break; }
+                verify(low >= 0, q.name + " has ink");
+                const edge = low + 1;
+                verify(edge <= q.frame.height, q.name + " ink below the frame: " + edge + " vs " + q.frame.height);
+                verify(edge >= q.frame.height - 1, q.name + " ink short of the edge: " + edge + " vs " + q.frame.height);
             }
         }
 

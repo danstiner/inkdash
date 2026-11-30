@@ -25,15 +25,11 @@ Item {
         property string glyph
         property bool on
         signal tapped()
-        // The glyph's lowest ink, from the chevron's top.
-        readonly property real inkBottom: glyphText.y + glyphText.baselineOffset + metrics.tightBoundingRect.y + metrics.tightBoundingRect.height
+        // The glyph's lowest ink, from the chevron's top: a fixed 0.088 em above the baseline in
+        // this font (measured from rendered pixels; TextMetrics.tightBoundingRect reports it at the baseline).
+        readonly property real inkBottom: glyphText.y + glyphText.baselineOffset - 0.088 * glyphText.font.pixelSize
         width: pager.tap
         height: pager.tap
-        TextMetrics {
-            id: metrics
-            font: glyphText.font
-            text: chev.glyph
-        }
         Txt {
             id: glyphText
             objectName: "glyph"
