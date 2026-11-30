@@ -5,30 +5,6 @@ import "../qml/Power.js" as Power
 TestCase {
     name: "Power"
 
-    function test_iconStep_data() {
-        return [
-            { tag: "unknown", known: false, level: 50, step: 0 },
-            { tag: "100", known: true, level: 100, step: 100 },
-            { tag: "95", known: true, level: 95, step: 100 },
-            { tag: "81", known: true, level: 81, step: 100 },
-            { tag: "80", known: true, level: 80, step: 80 },
-            { tag: "61", known: true, level: 61, step: 80 },
-            { tag: "41", known: true, level: 41, step: 60 },
-            { tag: "21", known: true, level: 21, step: 40 },
-            { tag: "20", known: true, level: 20, step: 20 },
-            { tag: "18", known: true, level: 18, step: 20 },
-            { tag: "3", known: true, level: 3, step: 20 },
-        ]
-    }
-    function test_iconStep(d) { compare(Power.iconStep(d.known, d.level), d.step) }
-
-    function test_iconLow() {
-        verify(Power.iconLow(true, 19, false))
-        verify(!Power.iconLow(true, 20, false))
-        verify(!Power.iconLow(true, 19, true))
-        verify(!Power.iconLow(false, 19, false))
-    }
-
     function test_lowScreen_data() {
         return [
             { tag: "enter at 5", was: false, known: true, level: 5, charging: false, low: true },

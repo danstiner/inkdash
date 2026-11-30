@@ -34,9 +34,6 @@ Item {
     property var lastMessageAt                // JS Date, or undefined before the first message
     property var actions: null                // DataSource-like; see HeatCard
     property int failureMs: 60000
-    property int batteryStep: 0                 // 0 hides the header's battery icon
-    property bool batteryLow: false
-    property bool batteryCharging: false
     property int cookingTimeoutMs: 35000        // the add-on allows cooking actions 30 s
     property var houseTime: ms => new Date(ms)  // ms -> Date whose local fields read the house's clock
     property var policy: null                   // RefreshPolicy, for refreshSoon()
@@ -125,9 +122,6 @@ Item {
         y: Theme.pad
         width: 2 * dash.col3 + Theme.columnGutter
         now: dash.now
-        batteryStep: dash.batteryStep
-        batteryLow: dash.batteryLow
-        batteryCharging: dash.batteryCharging
         onMenuRequested: dash.menuRequested()
     }
 

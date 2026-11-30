@@ -167,9 +167,8 @@ treated as not configured.
 
 ## Tablet battery
 
-The tablet reads its own battery. The dashboard header shows a small battery
-icon at its top right, in 20% steps; it turns black below 20% and unplugged, and a bolt
-appears while charging. At 5% the tablet shows a full-screen
+The tablet reads its own battery. The dashboard doesn't show it yet (a place for
+the tablet's own status is being designed). At 5% the tablet shows a full-screen
 "Battery empty" and stops updating, to save what is left. It leaves that screen when
 it is charging or back above 10%.
 

@@ -7,11 +7,6 @@ Item {
     id: head
     required property date now
     signal menuRequested()
-    // The tablet's battery, at the top right: 0 hides it. Only the step, the low
-    // flag and charging change it, so it redraws once per 20%.
-    property int batteryStep: 0
-    property bool batteryLow: false
-    property bool batteryCharging: false
 
     width: 232
     height: Theme.h1[1]
@@ -70,52 +65,6 @@ Item {
         boxTop: day.boxTop + Theme.h2[1]
         text: Fmt.dayMonth(head.now)
         color: Theme.grey
-    }
-    Item {
-        id: battery
-        objectName: "battery"
-        visible: head.batteryStep > 0
-        readonly property real bodyW: Theme.px(24)
-        readonly property real bodyH: Theme.px(12)
-        readonly property real nubW: Theme.px(2)
-        width: bodyW + nubW
-        height: bodyH
-        x: head.width - width
-        y: day.boxTop + Theme.h2[1] / 2 - height / 2     // centred on the day line
-        readonly property color tone: head.batteryLow ? Theme.ink : Theme.grey
-        Icon {
-            objectName: "bolt"
-            visible: head.batteryCharging
-            name: "bolt-grey"
-            size: Theme.px(12)
-            x: -width - Theme.px(3)
-            y: (parent.height - height) / 2
-        }
-        Rectangle {
-            id: outline
-            width: battery.bodyW
-            height: battery.bodyH
-            radius: Theme.px(2)
-            color: "transparent"
-            border.width: Theme.stroke
-            border.color: battery.tone
-        }
-        Rectangle {                         // the nub
-            x: battery.bodyW
-            y: (battery.bodyH - height) / 2
-            width: battery.nubW
-            height: Theme.px(5)
-            color: battery.tone
-        }
-        Rectangle {
-            objectName: "fill"
-            readonly property real inner: battery.bodyW - 2 * Theme.stroke - 2 * Theme.px(1)
-            x: Theme.stroke + Theme.px(1)
-            y: x
-            width: inner * head.batteryStep / 100
-            height: battery.bodyH - 2 * x
-            color: battery.tone
-        }
     }
     MouseArea {
         width: parent.width
