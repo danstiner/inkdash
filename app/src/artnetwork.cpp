@@ -52,7 +52,9 @@ QNetworkAccessManager *ArtNetworkFactory::create(QObject *parent)
         }
         auto *cache = new QNetworkDiskCache(nam);
         cache->setCacheDirectory(m_cacheDir + QLatin1Char('/') + QString::number(n));
-        cache->setMaximumCacheSize(200LL * 1024 * 1024);
+        // Today's panel (~300 KB), a few gallery images (~800 KB) and covers. The
+        // add-on keeps the originals, so anything dropped costs one LAN fetch.
+        cache->setMaximumCacheSize(5LL * 1024 * 1024);
         nam->setCache(cache);
     }
     return nam;
