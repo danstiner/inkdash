@@ -16,6 +16,8 @@ set(QML_FILES
     qml/Dashboard.qml
     qml/Theme.qml
     qml/Fmt.js
+    qml/Power.js
+    qml/LowBattery.qml
     qml/Txt.qml
     qml/SectionLabel.qml
     qml/Icon.qml

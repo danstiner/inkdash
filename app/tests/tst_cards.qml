@@ -161,6 +161,29 @@ Item {
             compare(find(dash, "status").rows.map(r => r.text), ["Everything locked"])
         }
 
+        function test_battery_row() {
+            const dash = createTemporaryObject(dashC, root, { batteryWarning: "Battery < 20%" })
+            const home = find(dash, "status")
+            compare(home.rows.map(r => r.text), ["Battery < 20%", "Everything locked"])
+            compare(home.rows[0].icon, "battery-low")
+            verify(home.rows[0].strong)
+            const row = find(home, "row0")
+            const text = find(row, "text")
+            compare(text.font.weight, Font.Bold)
+            for (const step of [20, 15, 10]) {
+                text.text = "Battery < %1%".arg(step)
+                verify(text.implicitWidth <= text.width, "%1 fits: %2 <= %3".arg(text.text).arg(text.implicitWidth).arg(text.width))
+            }
+            dash.batteryWarning = ""
+            compare(find(dash, "status").rows.map(r => r.text), ["Everything locked"])
+        }
+
+        function test_battery_row_widest_fits_and_leads_offline() {
+            const dash = createTemporaryObject(dashC, root, { batteryWarning: "Battery < 20%", online: false })
+            compare(find(dash, "status").rows[0].icon, "battery-low")
+            compare(find(dash, "status").rows[1].icon, "offline")
+        }
+
         function test_dualHeatCappedBelowCool() {
             const dual = createTemporaryObject(dualC, root)
             dual.step(1)

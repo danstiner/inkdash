@@ -1,5 +1,6 @@
 import QtQuick
 import "Fmt.js" as Fmt
+import "Power.js" as Power
 
 Window {
     id: win
@@ -50,8 +51,27 @@ Window {
     RefreshPolicy {
         id: policy
         partialsBeforeFull: win.fullRefreshAfter
-        onFullRefreshDue: win.cleanScreen()
+        onFullRefreshDue: if (!win.lowBattery) win.cleanScreen()
     }
+    // ---- the tablet's battery: a Home row under 20%, a frozen screen at 5%
+    readonly property int batteryStep: Power.warningStep(battery.known, battery.level, battery.charging)
+    property bool lowBattery: false
+    property date lowSince: new Date(0)         // house time at entry; fixed while the screen shows
+    function updateLowBattery() {
+        const low = Power.lowScreen(lowBattery, battery.known, battery.level, battery.charging);
+        if (low === lowBattery)
+            return;
+        if (low) {
+            lowSince = houseTime(Date.now());
+            overlay.state = "";
+            lowBattery = true;
+            cleanScreen();
+        } else {
+            lowBattery = false;
+            policy.refreshSoon();
+        }
+    }
+    Connections { target: win.battery; function onChanged() { win.updateLowBattery() } }
     Connections { target: win.inputActivity; function onInput() { policy.touched(Date.now()) } }
     onFrameSwapped: if (!flash.visible) policy.frame(Date.now())
 
@@ -108,7 +128,9 @@ Window {
     Component.onCompleted: {
         resetState();
         battery.read();
-        overlay.state = initialOverlay;
+        updateLowBattery();
+        if (!lowBattery)
+            overlay.state = initialOverlay;
     }
 
     function handleMenu(name) {
@@ -156,9 +178,10 @@ Window {
 
             Loader {
                 anchors.fill: parent
-                active: win.dataSource.ready
+                active: win.dataSource.ready && !win.lowBattery
                 sourceComponent: Dashboard {
                     d: win.d
+                    batteryWarning: Power.warningText(win.batteryStep)
                     actions: win.dataSource
                     online: win.dataSource.online
                     lastMessageAt: win.dataSource.lastMessageAt instanceof Date ? win.houseTime(win.dataSource.lastMessageAt.getTime())
@@ -173,16 +196,23 @@ Window {
                 }
             }
             Txt {
-                visible: !win.dataSource.ready
+                visible: !win.dataSource.ready && !win.lowBattery
                 anchors.centerIn: parent
                 text: win.dataSource.error || "Loading…"
                 font.family: Theme.serif
                 font.pixelSize: Theme.para[0]
             }
 
+            LowBattery {
+                anchors.fill: parent
+                visible: win.lowBattery
+                since: win.lowSince
+            }
+
             Item {
                 id: overlay
                 anchors.fill: parent
+                visible: !win.lowBattery
                 state: ""
                 states: [State { name: "gallery" }, State { name: "menu" }, State { name: "touch" }]
 

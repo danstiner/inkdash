@@ -184,6 +184,12 @@ Item {
 
         // ---- frame
 
+        function test_battery_row_on_the_cooking_home_card() {
+            const t = dashWith(null, { batteryWarning: "Battery < 15%" });
+            t.dash.d = withCooking(picker());
+            verify(homeTexts(t.dash).indexOf("Battery < 15%") >= 0, homeTexts(t.dash));
+        }
+
         function test_cooking_hides_dashboard_and_refreshes() {
             const pol = createTemporaryObject(policyC, root);
             const t = dashWith(null, { policy: pol });
