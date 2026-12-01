@@ -74,7 +74,9 @@ NN = "\u202f"
 @pytest.mark.parametrize("raw, want", [
     ("Rain until 3pm", f"Rain until 3{NN}pm"),
     ("Dinner at 4:30 PM.", f"Dinner at 4:30{NN}pm."),
-    ("From 9 a.m. to 5 p.m.", f"From 9{NN}am to 5{NN}pm"),
+    ("From 9 a.m. to 5 p.m.", f"From 9{NN}am to 5{NN}pm."),
+    ("Rain until 5 p.m. Then clear.", f"Rain until 5{NN}pm. Then clear."),
+    ("Rain at 9 a.m. and again", f"Rain at 9{NN}am and again"),
     ("Out at 7\u00a0Pm", f"Out at 7{NN}pm"),
     ("Done at 3 pm", f"Done at 3{NN}pm"),
     ("2 amazing days, 3 pmx", "2 amazing days, 3 pmx"),

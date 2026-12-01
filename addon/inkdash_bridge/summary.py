@@ -51,8 +51,13 @@ _AMPM = re.compile(r"(\d)\s*([ap])(?:\.m\.?|m\b)", re.IGNORECASE)
 
 
 def screen_ampm(text: str) -> str:
-    """Every "3pm", "3 PM", "3 p.m." in on-screen text as "3\u202fpm" (digit, NNBSP, lowercase)."""
-    return _AMPM.sub(lambda m: f"{m[1]}{NNBSP}{m[2].lower()}m", text)
+    """Every "3pm", "3 PM", "3 p.m." in on-screen text as "3\u202fpm" (digit, NNBSP, lowercase).
+    A "p.m." that ends a sentence keeps its dot as the full stop ("until 5 pm.")."""
+    def one(m: re.Match) -> str:
+        rest = text[m.end():]
+        ends = m[0].endswith(".m.") and (not rest.strip() or (rest[:1].isspace() and rest.lstrip()[:1].isupper()))
+        return f"{m[1]}{NNBSP}{m[2].lower()}m" + ("." if ends else "")
+    return _AMPM.sub(one, text)
 
 
 def _time(t: time) -> str:
