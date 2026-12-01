@@ -2,7 +2,6 @@
 import hashlib
 import json
 import logging
-import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 from datetime import UTC, date, datetime, time, timedelta
@@ -29,7 +28,8 @@ INSTRUCTIONS = (
     "In house, warnings need someone's attention: mention them before anything else; "
     "active items are routine, worth a word only when they matter today. "
     "Calm, plain tone. About 25 words, at most 160 characters. "
-    "Use 12-hour times in words where natural (\"at four\"). "
+    "Use 12-hour times in words where natural (\"at four\"); otherwise write a time exactly as the facts do: "
+    "lowercase am or pm after a narrow no-break space (U+202F), as in \"3:50\u202fpm\", never \"PM\" or \"p.m.\". "
     "No emoji, no greeting, no quotation marks, no list. "
     "Reply with the summary only: no notes, no counting, no drafts."
 )
@@ -47,22 +47,9 @@ def _hour12(hour: int, minute: int = 0) -> str:
     return (f"{h}:{minute:02d}" if minute else str(h)) + NNBSP + ("pm" if hour >= 12 else "am")
 
 
-_AMPM = re.compile(r"(\d)\s*([ap])(?:\.m\.?|m\b)", re.IGNORECASE)
-
-
-def screen_ampm(text: str) -> str:
-    """Every "3pm", "3 PM", "3 p.m." in on-screen text as "3\u202fpm" (digit, NNBSP, lowercase).
-    A "p.m." that ends a sentence keeps its dot as the full stop ("until 5 pm.")."""
-    def one(m: re.Match) -> str:
-        rest = text[m.end():]
-        ends = m[0].endswith(".m.") and (not rest.strip() or (rest[:1].isspace() and rest.lstrip()[:1].isupper()))
-        return f"{m[1]}{NNBSP}{m[2].lower()}m" + ("." if ends else "")
-    return _AMPM.sub(one, text)
-
-
 def _time(t: time) -> str:
-    """"2 pm", "2:25 pm": the one way the facts write a time of day."""
-    return f"{t.hour % 12 or 12}{f':{t.minute:02d}' if t.minute else ''} {'pm' if t.hour >= 12 else 'am'}"
+    """"2\u202fpm", "2:25\u202fpm": the one way the facts write a time of day, the same as the screen."""
+    return f"{t.hour % 12 or 12}{f':{t.minute:02d}' if t.minute else ''}{NNBSP}{'pm' if t.hour >= 12 else 'am'}"
 
 
 def _day(d: date) -> str:
@@ -198,9 +185,9 @@ def _pet(inputs: "Inputs", opts: "Options") -> dict | None:
 
 
 def _row_text(row: dict) -> str:
-    """A Home row as one phrase. The right-hand detail is an end time ("Printing 3:50 pm"
-    on the card), so the model reads "Printing until 3:50 pm", with an ordinary space."""
-    return f"{row['text']} until {row['detail'].replace(NNBSP, ' ')}" if row.get("detail") else row["text"]
+    """A Home row as one phrase. The right-hand detail is an end time ("Printing 3:50\u202fpm"
+    on the card), so the model reads "Printing until 3:50\u202fpm"."""
+    return f"{row['text']} until {row['detail']}" if row.get("detail") else row["text"]
 
 
 def public_facts(f: dict) -> dict:
@@ -377,7 +364,7 @@ class SummaryRunner:
                 if not isinstance(data, str):
                     output, reason = None, "not text"
                 else:
-                    output = screen_ampm(_clean(data))
+                    output = _clean(data)
                     reason = "empty" if not output else self._fit.check(output)
                 attempts.append({"model": model, "output": output, "reason": reason})
                 if reason is None:

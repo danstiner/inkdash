@@ -7,7 +7,7 @@ import pytest
 
 from inkdash_bridge.ha import HAError
 from inkdash_bridge.options import SummaryOpt
-from inkdash_bridge.summary import INSTRUCTIONS, SummaryRunner, digest, public_facts, screen_ampm
+from inkdash_bridge.summary import INSTRUCTIONS, SummaryRunner, digest, public_facts
 from inkdash_bridge.textfit import TextFit
 
 TZ = ZoneInfo("America/Los_Angeles")
@@ -68,27 +68,16 @@ async def test_first_model_used(tmp_path):
     assert entry["attempts"] == [{"model": "ai_task.a", "output": "A calm Thursday. Enjoy.", "reason": None}]
 
 
-NN = "\u202f"
 
 
-@pytest.mark.parametrize("raw, want", [
-    ("Rain until 3pm", f"Rain until 3{NN}pm"),
-    ("Dinner at 4:30 PM.", f"Dinner at 4:30{NN}pm."),
-    ("From 9 a.m. to 5 p.m.", f"From 9{NN}am to 5{NN}pm."),
-    ("Rain until 5 p.m. Then clear.", f"Rain until 5{NN}pm. Then clear."),
-    ("Rain at 9 a.m. and again", f"Rain at 9{NN}am and again"),
-    ("Out at 7\u00a0Pm", f"Out at 7{NN}pm"),
-    ("Done at 3 pm", f"Done at 3{NN}pm"),
-    ("2 amazing days, 3 pmx", "2 amazing days, 3 pmx"),
-    ("noon or 12:05AM", f"noon or 12:05{NN}am"),
-])
-def test_screen_ampm(raw, want):
-    assert screen_ampm(raw) == want
+async def test_model_summary_is_shown_as_written(tmp_path):
+    """The time format is asked for in the instructions and shown by the facts; the reply isn't rewritten."""
+    ha = StubHA(reply("Rain until 3 PM."))
+    assert await runner(tmp_path, ha).write(FACTS) == ("Rain until 3 PM.", "ai_task.a")
 
 
-async def test_model_summary_ampm_normalised(tmp_path):
-    ha = StubHA(reply("Rain until 3pm; dinner at 4:30 PM."))
-    assert await runner(tmp_path, ha).write(FACTS) == (f"Rain until 3{NN}pm; dinner at 4:30{NN}pm.", "ai_task.a")
+def test_instructions_ask_for_the_screen_time_format():
+    assert "3:50\u202fpm" in INSTRUCTIONS and "U+202F" in INSTRUCTIONS
 
 
 async def test_falls_through_on_timeout(tmp_path):
