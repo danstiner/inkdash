@@ -4,6 +4,7 @@ import QtQuick
 // once, before the add-on answers; its push then fills the view in:
 //
 //   Cook            the picker's header and "Loading recipes…", until any push with `cooking`
+//   back (recipe)   the same, until a push that shows the picker (a push still on the recipe is stale)
 //   a recipe title  the card with that title and "Loading…", until a push that isn't the picker
 //   ×               the dashboard, until a push without `cooking`
 //
@@ -50,6 +51,11 @@ QtObject {
         if (shown || (pending && cooking)) return;
         start({ kind: "picker" }, { action: "cooking.picker" }, "Cook failed");
     }
+    // Back from a recipe to the picker.
+    function picker() {
+        if (pending || !(shown && shown.view === "recipe")) return;
+        start({ kind: "picker" }, { action: "cooking.picker" }, "Cook failed");
+    }
     function open(id, name) {
         if (pending || id === undefined) return;
         start({ kind: "recipe", id: String(id), name: String(name || "") }, { action: "cooking.open", recipe: id }, "Recipe failed");
@@ -78,7 +84,7 @@ QtObject {
         dismissed = false;
         if (!pending) return;
         const k = pending.kind;
-        if ((k === "picker" && cooking) || (k === "recipe" && !(cooking && cooking.view === "picker")) || (k === "close" && !cooking))
+        if ((k === "picker" && cooking && cooking.view === "picker") || (k === "recipe" && !(cooking && cooking.view === "picker")) || (k === "close" && !cooking))
             done();
     }
 

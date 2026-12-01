@@ -34,7 +34,14 @@ class Cooking:
 
     # --- actions
 
+    def _stash_closed(self) -> None:
+        """Remember the open recipe's cross-offs, for open() to restore."""
+        if self.view == "recipe" and self.recipe is not None:
+            self.last_closed = {"recipe_id": self.recipe.id, "crossed": set(self.crossed),
+                                "at": self._clock()}
+
     def show_picker(self, planned: list[PlanEntry], summaries: list[RecipeSummary]) -> None:
+        self._stash_closed()
         self.view = "picker"
         self.planned = list(planned)
         self.summaries = list(summaries)
@@ -59,9 +66,7 @@ class Cooking:
         self.save()
 
     def close(self) -> None:
-        if self.view == "recipe" and self.recipe is not None:
-            self.last_closed = {"recipe_id": self.recipe.id, "crossed": set(self.crossed),
-                                "at": self._clock()}
+        self._stash_closed()
         self.view = None
         self.recipe = None
         self.crossed = set()

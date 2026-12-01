@@ -218,6 +218,9 @@ made-up sections to show paging; the bottom-margin, masthead and ✕ choices are
 
 ### Part 4: swipes
 
+(2026-11-30, user) The battery tap is removed; the swipe up from the bottom centre is the only way to the contents page.
+(2026-12-01, user) Back is a swipe in from the left edge (full height), not across the title; it goes up one level like a phone: recipe → picker → category list → dashboard or contents.
+
 Thresholds from part 1. A swipe acts when the finger lifts; nothing moves during it.
 Each tap target keeps working; a movement that is a swipe never also counts as a tap or
 a long-press.

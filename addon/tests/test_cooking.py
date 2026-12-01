@@ -140,6 +140,38 @@ def test_other_recipe_starts_fresh(tmp_path):
     assert e.cooking.crossed == set()
 
 
+def test_picker_from_recipe_keeps_crossed_for_reopen(tmp_path):
+    e = Env(tmp_path / "c.json")
+    e.cooking.open(recipe())
+    e.cooking.cross("i1", True)
+    e.cooking.show_picker([], [])
+    assert e.cooking.view == "picker" and e.cooking.crossed == set()
+    e.now += 11 * H
+    e.cooking.open(recipe())
+    assert e.cooking.crossed == {"i1"}
+
+
+def test_picker_from_recipe_persists_last_closed(tmp_path):
+    e = Env(tmp_path / "c.json")
+    e.cooking.open(recipe())
+    e.cooking.cross("i1", True)
+    e.cooking.show_picker([], [])
+    c = e.reload()
+    c.open(recipe())
+    assert c.crossed == {"i1"}
+
+
+def test_picker_from_picker_leaves_last_closed(tmp_path):
+    e = Env(tmp_path / "c.json")
+    e.cooking.open(recipe())
+    e.cooking.cross("i1", True)
+    e.cooking.close()
+    e.cooking.show_picker([], [])
+    e.cooking.show_picker([], [])
+    e.cooking.open(recipe())
+    assert e.cooking.crossed == {"i1"}
+
+
 def test_closing_picker_keeps_last_closed(tmp_path):
     e = Env(tmp_path / "c.json")
     e.cooking.open(recipe())

@@ -58,6 +58,12 @@ Item {
     readonly property int pages: Math.max(1, Math.ceil(browse.length / perPage))
     readonly property var browseShown: browse.slice(page * perPage, (page + 1) * perPage)
     function openCategory(name) { category = name; page = 0; }
+    // Out of an open category, back to the list; false when there is none.
+    function up() {
+        if (category === "" || single) return false;
+        openCategory("");
+        return true;
+    }
     // A category the add-on no longer lists: back to the list.
     onCurrentChanged: if (category !== "" && !current) openCategory("")
     // Down to one list: nothing open; that list is BROWSE now.
@@ -65,6 +71,19 @@ Item {
     onPagesChanged: if (page >= pages) page = pages - 1
 
     function open(entry) { if (entry && entry.id !== undefined) openRequested(entry.id, entry.name || ""); }
+
+    function turn(delta) {
+        const p = page + delta;
+        if (p >= 0 && p < pages) page = p;
+    }
+    // Swipes over the browse list turn its page.
+    SwipeZone {
+        objectName: "listZone"
+        y: pick.browseTop
+        width: pick.width
+        height: pick.height - y
+        onSwiped: kind => pick.turn(kind === "up" ? 1 : kind === "down" ? -1 : 0)
+    }
 
     // ---- header, placed as the recipe card's
     Txt {
@@ -163,7 +182,7 @@ Item {
         }
         MouseArea {
             anchors.fill: parent
-            onClicked: pick.openCategory("")
+            onClicked: pick.up()
         }
     }
     Repeater {
@@ -176,8 +195,6 @@ Item {
             onTapped: entry.count !== undefined ? pick.openCategory(entry.name) : pick.open(entry)
         }
     }
-
-    readonly property var pagers: [pager]                     // for CookingView's tap-area clip
 
     Pager {
         id: pager

@@ -21,10 +21,18 @@ import "Week.js" as Week
 //
 // Pages (Pages.qml, owned by `pages`) open over everything: the three-day
 // calendar (a tap on TODAY), the gallery (a tap on the art), the contents page
-// (the battery tap) and the Touch test. An open page hides the dashboard and
-// the cooking view, so nothing redraws under it. Its ✕, 15 minutes without a
-// touch, a timer finishing or cooking opening closes it; opening and closing
-// do a full refresh.
+// (a swipe up from the bottom centre) and the Touch test. An open page hides
+// the dashboard and the cooking view, so nothing redraws under it. Its ✕, 15
+// minutes without a touch, a timer finishing or cooking opening closes it;
+// opening and closing do a full refresh.
+//
+// Swipes (SwipeLayer, fed to swipe() by Main): up from the bottom edge opens
+// the contents page; down from the top edge closes the open page or the
+// cooking view; left to right from the left edge goes back one level, like a
+// phone (a page to where it was opened from; a recipe to the picker; a
+// category to the category list; the picker to the dashboard, or to contents
+// when cooking was started there); up or down elsewhere turns the page of the
+// SwipeZone under the start point. The Touch test takes none.
 Item {
     id: dash
     required property var d
@@ -192,7 +200,7 @@ Item {
         panel: activity
         onFailed: text => dash.addFailure(text)
         onOpenRequested: (id, name) => nav.open(id, name)
-        onCloseRequested: dash.online ? nav.close() : nav.dismiss()
+        onCloseRequested: dash.closeCooking()
     }
 
     // Timers (and media) take the artwork's place while there are any; while
@@ -346,17 +354,63 @@ Item {
         }
     }
 
-    // The way in to contents: the battery's patch at the bottom centre. Last, so on top.
-    MouseArea {
-        objectName: "batteryTap"
-        // 44 x 44 centred, but never over a shown pager of the cooking view, and
-        // under a recipe or the picker only the strip below their frame.
-        readonly property real baseX: Math.round((dash.width - Theme.px(44)) / 2)
-        width: Math.max(0, Math.min(baseX + Theme.px(44), cookingView.batteryClip) - baseX)
-        height: cookingView.visible ? Math.min(Theme.px(44), Math.max(0, dash.height - cookingView.batteryTop)) : Theme.px(44)
-        x: baseX
-        y: dash.height - height
-        enabled: pages.page === "" || pages.page === "calendar"
-        onClicked: pages.open("contents")
+    // ---- swipes
+    function closeCooking() { online ? nav.close() : nav.dismiss(); }
+    function back() {
+        if (pages.page !== "") {
+            if (pages.from === "contents" && pages.page !== "contents")
+                pages.open("contents");
+            else
+                pages.close();
+        } else if (cooking) {
+            if (cookingView.back())
+                return;
+            // A recipe goes up to the picker (nothing while a switch is still pending).
+            if (online && shownCooking && shownCooking.view === "recipe") {
+                nav.picker();
+                return;
+            }
+            const toContents = pages.cookFromContents;
+            closeCooking();
+            if (toContents && !cooking)
+                pages.open("contents");
+        }
+    }
+    // The last-painted visible SwipeZone containing the point (dashboard coordinates).
+    function zoneAt(x, y) {
+        let found = null;
+        (function walk(it) {
+            if (!it.visible || it.opacity === 0)
+                return;
+            if (it.swipeZone === true) {
+                const p = it.mapFromItem(dash, x, y);
+                if (p.x >= 0 && p.y >= 0 && p.x < it.width && p.y < it.height)
+                    found = it;
+            }
+            const kids = Array.from(it.children).map((c, i) => ({ c: c, i: i }));
+            kids.sort((a, b) => (a.c.z - b.c.z) || (a.i - b.i));
+            for (const k of kids)
+                walk(k.c);
+        })(dash);
+        return found;
+    }
+    function swipe(kind, x, y) {
+        if (pages.page === "touch")
+            return;
+        if (kind === "up" && y >= height - Theme.px(4) && Math.abs(x - width / 2) <= Theme.px(100)) {
+            if (pages.page !== "contents")
+                pages.open("contents");
+        } else if (kind === "down" && y < Theme.pad) {
+            if (pages.page !== "")
+                pages.close();
+            else if (cooking)
+                closeCooking();
+        } else if (kind === "right" && x < Theme.pad) {
+            back();
+        } else if (kind === "up" || kind === "down") {
+            const z = zoneAt(x, y);
+            if (z)
+                z.swiped(kind);
+        }
     }
 }

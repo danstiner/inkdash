@@ -111,6 +111,8 @@ on screen; the other cards are hidden.
   The add-on runs it, so it survives a restart. When it finishes, the add-on has
   `timer_speaker` say "Step 5 timer is done", once. A finished timer drops off
   after 12 hours.
+- **Back to the picker:** a swipe in from the left edge on a recipe returns to the
+  picker; reopening that recipe within 12 hours keeps its crossed-off ingredients.
 - **Closing:** tap ×. A recipe or picker nobody has tapped for 12 hours closes
   itself, unless a timer started from it is still running.
 

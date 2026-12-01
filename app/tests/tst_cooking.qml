@@ -51,6 +51,8 @@ Item {
             width: root.frameW; height: root.frameH
         }
     }
+    Component { id: pagerC; Pager {} }
+    Component { id: spyC; SignalSpy {} }
     Component { id: probeC; TextMetrics { font.family: Theme.sans; font.pixelSize: Theme.text[0]; font.weight: Font.Bold } }
     Component { id: serifC; TextMetrics { font.family: Theme.serif; font.pixelSize: Theme.text[0]; font.weight: Font.Medium } }
     SignalSpy { id: failedSpy; signalName: "failed" }
@@ -655,7 +657,8 @@ Item {
             verify(leftOf(ip, c) >= 0, "ingredient pager inside its column");
             compare(find(ip, "next").width, Theme.px(44)); compare(find(ip, "next").height, Theme.px(44));
             near(baselineOf(find(ip, "count"), c), baselineOf(find(mp, "count"), c), "pagers level");
-            verify(bottomOf(ip, dash) <= Theme.canvasHeight);
+            // The chevrons' ink is on the canvas; the 44 px tap area may run a pixel or two off its edge.
+            verify(bottomOf(ip, dash) - ip.height + ip.inkBottom <= Theme.canvasHeight);
 
             // Every ingredient and step once, none overlapping or under its pager.
             const seenIng = [], seenSteps = [];
@@ -688,8 +691,8 @@ Item {
             // Turning one column doesn't move the other, and isn't a full refresh.
             c.ingPage = 0; c.stepPage = 0;
             const firstIng = rows(c, "ing")[0].ingIndex, firstStep = rows(c, "step")[0].stepIndex;
-            compare(find(find(mp, "prev"), "glyph").color, Theme.track);   // nothing before page 1
-            compare(find(find(mp, "next"), "glyph").color, Theme.ink);
+            compare(find(find(mp, "prev"), "icon").name, "chevron-up-track");   // nothing before page 1
+            compare(find(find(mp, "next"), "icon").name, "chevron-down");
             tapOn(find(mp, "next"));
             compare(c.stepPage, 1);
             compare(c.ingPage, 0);
@@ -720,6 +723,50 @@ Item {
             verify(!ip.visible && !mp.visible);
         }
 
+        function test_recipe_zones_turn_separately() {
+            const c = card(longRecipe(30, 15)).card;
+            const iz = find(c, "ingZone"), mz = find(c, "methodZone");
+            verify(iz && mz && iz.swipeZone === true && mz.swipeZone === true);
+            verify(c.ingPages > 1 && c.stepPages > 1);
+            compare(iz.x, 0); compare(iz.y, c.bodyTop);
+            compare(iz.width, c.ingW + Theme.columnGutter / 2);
+            compare(mz.x, c.stepsX - Theme.columnGutter / 2); compare(mz.y, c.bodyTop);
+            compare(mz.x + mz.width, c.width);
+            compare(mz.y + mz.height, c.height);
+            iz.swiped("up");
+            compare(c.ingPage, 1); compare(c.stepPage, 0);
+            compare(find(find(c, "ingPager"), "count").text, "2 / " + c.ingPages);
+            mz.swiped("up");
+            compare(c.ingPage, 1); compare(c.stepPage, 1);
+            compare(find(find(c, "methodPager"), "count").text, "2 / " + c.stepPages);
+            mz.swiped("down"); compare(c.stepPage, 0);
+            mz.swiped("down"); compare(c.stepPage, 0);
+            iz.swiped("left"); compare(c.ingPage, 1);
+            for (let i = 0; i < c.ingPages + 2; i++) iz.swiped("up");
+            compare(c.ingPage, c.ingPages - 1);
+            for (let i = 0; i < c.stepPages + 2; i++) mz.swiped("up");
+            compare(c.stepPage, c.stepPages - 1);
+            iz.swiped("up"); mz.swiped("up");
+            compare(c.ingPage, c.ingPages - 1); compare(c.stepPage, c.stepPages - 1);
+        }
+
+        function test_picker_zone_turns() {
+            const recipes = [];
+            for (let i = 0; i < 30; i++) recipes.push({ id: "q" + i, name: "Recipe " + i });
+            const p = createTemporaryObject(pickerC, root, { cooking: picker({ categories: [{ name: "All", recipes: recipes }] }) });
+            const z = find(p, "listZone");
+            verify(z && z.swipeZone === true);
+            compare(z.x, 0); compare(z.y, p.browseTop); compare(z.width, p.width);
+            compare(z.y + z.height, p.height);
+            verify(p.pages > 1);
+            z.swiped("up"); compare(p.page, 1);
+            z.swiped("down"); compare(p.page, 0);
+            z.swiped("down"); compare(p.page, 0);
+            for (let i = 0; i < p.pages + 2; i++) z.swiped("up");
+            compare(p.page, p.pages - 1);
+            z.swiped("left"); compare(p.page, p.pages - 1);
+        }
+
         function test_only_the_column_that_needs_it_pages() {
             // Many ingredients, few steps: only the ingredients' pager.
             const c = card(longRecipe(30, 2)).card;
@@ -743,6 +790,55 @@ Item {
             const ings = rows(c, "ing");
             compare(ings.length, n);
             verify(bottomOf(ings[ings.length - 1], c) > c.height - find(c, "ingPager").inkBottom, "uses the room a pager would take");
+        }
+
+        function test_pager_up_down_icons() {
+            let p = createTemporaryObject(pagerC, root, { page: 0, pages: 3 });
+            compare(find(find(p, "prev"), "icon").name, "chevron-up-track");
+            compare(find(find(p, "next"), "icon").name, "chevron-down");
+            p = createTemporaryObject(pagerC, root, { page: 2, pages: 3 });
+            compare(find(find(p, "prev"), "icon").name, "chevron-up");
+            compare(find(find(p, "next"), "icon").name, "chevron-down-track");
+            const ic = find(find(p, "next"), "icon");
+            compare(ic.width, Theme.px(20));
+            near(ic.x, (Theme.px(44) - ic.width) / 2, "icon centred x");
+            near(ic.y, (Theme.px(44) - ic.height) / 2, "icon centred y");
+        }
+
+        function test_pager_taps_only_when_on() {
+            const p = createTemporaryObject(pagerC, root, { page: 0, pages: 3 });
+            const spy = createTemporaryObject(spyC, root, { target: p, signalName: "turned" });
+            tapOn(find(p, "prev"));
+            compare(spy.count, 0);
+            tapOn(find(p, "next"));
+            compare(spy.count, 1);
+            compare(spy.signalArguments[0][0], 1);
+        }
+
+        function test_pager_ink_bottom() {
+            const p = createTemporaryObject(pagerC, root, { page: 1, pages: 3 });
+            for (const n of ["prev", "next"]) {
+                const ch = find(p, n), ic = find(ch, "icon");
+                compare(ch.inkBottom, ic.y + ic.height * 18 / 24);
+            }
+            compare(p.inkBottom, find(p, "next").inkBottom);
+        }
+
+        function test_pager_icon_pixels() {
+            const p = createTemporaryObject(pagerC, root, { page: 1, pages: 3 });
+            const nx = find(p, "next");
+            const img = grabImage(p);
+            const k = img.width / p.width;   // grabbed pixels per item pixel (1 on the device)
+            let x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1;
+            for (let y = 0; y < img.height; y++)
+                for (let x = Math.floor(nx.x * k); x < Math.ceil((nx.x + nx.width) * k) && x < img.width; x++)
+                    if (img.red(x, y) < 128) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+            verify(x1 >= 0, "has ink");
+            const w = (x1 - x0 + 1) / k, h = (y1 - y0 + 1) / k;
+            verify(Math.abs((y1 + 1) / k - nx.inkBottom) <= 1, "ink bottom " + (y1 + 1) / k + " vs " + nx.inkBottom);
+            verify(w >= 28 && w <= 36, "width " + w);
+            verify(h >= 17 && h <= 23, "height " + h);
+            verify(w > h);
         }
 
         // The chevrons' ink ends on the frame's bottom edge, not below it.
@@ -1194,6 +1290,65 @@ Item {
                 // Home card row text: 337 px card, 26 px icon, bold
                 verify(m.advanceWidth <= Theme.cardWidth - Theme.px(26), text + ": " + m.advanceWidth);
             }
+        }
+
+        function test_picker_from_a_recipe_shows_the_picker_at_once() {
+            const pol = createTemporaryObject(policyC, root);
+            const t = dashWith(ribs(), { policy: pol });
+            const dash = t.dash, fake = t.fake;
+            const soon = pol.soon;
+            dash.back();
+            compare(lastSent(fake), { action: "cooking.picker" });
+            compare(dash.shownCooking.view, "picker");
+            const p = find(dash, "recipePicker");
+            verify(visibleIn(p));
+            verify(find(p, "loading").visible);
+            compare(pol.soon, soon + 1);
+            // A stale push still showing the recipe doesn't end it.
+            dash.d = withCooking(ribs());
+            compare(dash.shownCooking.view, "picker");
+            verify(find(p, "loading").visible);
+            // The picker's push does.
+            dash.d = withCooking(picker());
+            compare(dash.shownCooking.view, "picker");
+            verify(!find(find(dash, "recipePicker"), "loading").visible);
+            compare(find(dash, "recipeCard"), null);
+            // Another back from the picker closes.
+            dash.back();
+            compare(lastSent(fake), { action: "cooking.close" });
+        }
+
+        function test_picker_from_a_recipe_failure_goes_back_to_the_recipe() {
+            let t = dashWith(ribs());
+            let dash = t.dash, fake = t.fake;
+            dash.back();
+            compare(dash.shownCooking.view, "picker");
+            fake.actionResult(fake.sent[0].id, false, "x");
+            compare(dash.shownCooking.view, "recipe");
+            verify(homeTexts(dash).indexOf("Cook failed") >= 0, homeTexts(dash));
+            dash.destroy();
+            // Refused: it never leaves the recipe.
+            t = dashWith(ribs());
+            dash = t.dash; fake = t.fake;
+            fake.refuse = true;
+            dash.back();
+            compare(dash.shownCooking.view, "recipe");
+            verify(homeTexts(dash).indexOf("Cook failed") >= 0);
+            dash.destroy();
+            // Silence.
+            t = dashWith(ribs());
+            dash = t.dash;
+            dash.back();
+            compare(dash.shownCooking.view, "picker");
+            tryVerify(() => dash.shownCooking.view === "recipe", 2000, "back to the recipe after the timeout");
+            verify(homeTexts(dash).indexOf("Cook failed") >= 0);
+        }
+
+        function test_back_from_the_picker_asks_nothing_new() {
+            const t = dashWith(picker());
+            t.dash.back();
+            compare(lastSent(t.fake), { action: "cooking.close" });
+            compare(t.fake.sent.length, 1);
         }
     }
 }
