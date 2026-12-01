@@ -74,14 +74,14 @@ def _printer(states: States, opt: PrinterOpt, now: datetime, tz: ZoneInfo) -> li
     end = printer_end(states, opt, now, tz)
     if end is None:
         return [{"icon": "printer", "text": "Printing", "strong": False}]
-    # A finish today shows its time with am/pm ("2:25 pm"), so an overnight print can't
-    # read either way. Another day shows only the day ("Sat"): a day with a time
-    # ("Sat 10:40 pm") squeezes "Printing" out of the card.
+    # The finish goes in the text, like the other rows' numbers: today as a time with
+    # am/pm ("Printing 2:25\u202fpm"), so an overnight print can't read either way;
+    # another day as the day alone ("Printing Sat"), as a day with a time doesn't fit.
     if end.date() != now.astimezone(tz).date():
-        detail = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")[end.weekday()]
+        when = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")[end.weekday()]
     else:
-        detail = clock_ampm(end)
-    return [{"icon": "printer", "text": "Printing", "detail": detail, "strong": False}]
+        when = clock_ampm(end)
+    return [{"icon": "printer", "text": f"Printing {when}", "strong": False}]
 
 
 def _tenths(kw: float) -> int:

@@ -168,8 +168,7 @@
         },
         {
           "icon": "printer",
-          "text": "Printing",
-          "detail": "3:50 pm",
+          "text": "Printing 3:50 pm",
           "strong": false
         }
       ]
