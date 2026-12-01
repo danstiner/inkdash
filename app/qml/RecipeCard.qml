@@ -478,6 +478,8 @@ Item {
         onClicked: mouse => card.tapMethod(mouse.x, mouse.y)
     }
 
+    readonly property var pagers: [ingPager, stepPager]       // for CookingView's tap-area clip
+
     // The ingredients' pager, its tap areas inside the column (the › glyph about 15 short of its edge).
     Pager {
         id: ingPager

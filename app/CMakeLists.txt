@@ -24,7 +24,6 @@ set(QML_FILES
     qml/Icon.qml
     qml/CircleButton.qml
     qml/TextButton.qml
-    qml/Sheet.qml
     qml/Masthead.qml
     qml/Weather.qml
     qml/EventList.qml
@@ -41,7 +40,6 @@ set(QML_FILES
     qml/CarCard.qml
     qml/HomeCard.qml
     qml/Gallery.qml
-    qml/SystemMenu.qml
     qml/TouchTest.qml
     qml/RefreshPolicy.qml
     qml/Pager.qml
@@ -51,6 +49,8 @@ set(QML_FILES
     qml/CookingNav.qml
     qml/Week.js
     qml/WeekView.qml
+    qml/ContentsPage.qml
+    qml/Pages.qml
 )
 # Serve qml/Foo.qml as qrc:/qt/qml/inkdash/Foo.qml so the module stays flat.
 foreach(f IN LISTS QML_FILES)

@@ -2,12 +2,10 @@ import QtQuick
 import "Fmt.js" as Fmt
 
 // Columns 1-2, top: the time, with the day and the date stacked beside it.
-// Long-press anywhere on it for the system menu.
 Item {
     id: head
     required property date now
     property string status: ""        // the line under the date; "" hides it
-    signal menuRequested()
 
     width: 232
     height: Theme.h1[1]
@@ -76,11 +74,5 @@ Item {
         text: head.status
         font.bold: true
         color: Theme.ink
-    }
-    MouseArea {
-        width: parent.width
-        height: parent.height
-        pressAndHoldInterval: 800
-        onPressAndHold: head.menuRequested()
     }
 }

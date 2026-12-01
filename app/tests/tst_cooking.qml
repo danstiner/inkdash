@@ -829,6 +829,36 @@ Item {
             verify(homeTexts(dash).indexOf("Close failed") >= 0, homeTexts(dash));
         }
 
+        function test_offline_close_shows_dashboard() {
+            const t = dashWith(ribs(), { online: false });
+            const dash = t.dash, fake = t.fake;
+            tapOn(find(find(dash, "recipeCard"), "close"));
+            verify(!find(dash, "cookingView").visible, "the dashboard at once");
+            verify(find(dash, "masthead").visible);
+            compare(fake.sent.length, 0, "nothing sent");
+            verify(homeTexts(dash).indexOf("Close failed") < 0, homeTexts(dash));
+            compare(dash.failures.length, 0);
+        }
+
+        function test_push_after_offline_close_shows_cooking_again() {
+            const t = dashWith(ribs(), { online: false });
+            const dash = t.dash;
+            tapOn(find(find(dash, "recipeCard"), "close"));
+            verify(!find(dash, "cookingView").visible);
+            dash.d = withCooking(ribs());
+            verify(visibleIn(find(dash, "recipeCard")), "cooking is back");
+            // A push without cooking just leaves it closed.
+            tapOn(find(find(dash, "recipeCard"), "close"));
+            dash.d = base();
+            verify(!find(dash, "cookingView").visible);
+        }
+
+        function test_online_close_unchanged() {
+            const t = dashWith(ribs(), { online: true });
+            tapOn(find(find(t.dash, "recipeCard"), "close"));
+            compare(lastSent(t.fake), { action: "cooking.close" });
+        }
+
         function test_cook_waits_for_a_pending_close() {
             const pol = createTemporaryObject(policyC, root);
             const t = dashWith(ribs(), { policy: pol });

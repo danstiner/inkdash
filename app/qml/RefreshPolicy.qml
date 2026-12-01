@@ -55,7 +55,9 @@ QtObject {
         }
     }
 
+    // Ends a flash, which was itself a full refresh: a pending refreshSoon is moot.
     function reset() {
+        _soon.stop();
         _partials = 0;
         _due = false;
         _emitted = false;

@@ -110,6 +110,7 @@ The reviews deferred these as fine to leave for now.
 - [ ] **Phone timers.** Once Home Assistant's mobile app has a timer list (core PR #193497), they show like voice timers.
 - [ ] **`timer.*` helpers** in the activity panel. They can't be dismissed in Home Assistant, which is why they are left out.
 - [ ] **Start a timer from the dashboard.**
+- [ ] **Weather alerts and a forecast page** (user, 2026-11-30). Wind advisories and other weather alerts show in the weather widget as important info (bold, like the Home card's warnings). Tapping the weather opens a full-screen page with the alert's full text, an hourly forecast and the week's forecast; it is also a section on the contents page.
 - [ ] **Every piece of text does something when tapped.** The user's goal: e.g. the weather opens a full-screen forecast; other blocks to follow.
 - [ ] **`repository.yaml`**, so add-on updates come through the add-on store. This needs the repo hosted.
 - [ ] **Configurable cards:** a `cards:` option, new card types, maybe an Ingress setup page.

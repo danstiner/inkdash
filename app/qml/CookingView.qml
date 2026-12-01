@@ -13,9 +13,8 @@ import "Fmt.js" as Fmt
 // The photo only gets the height the activity panel's rows don't need, and
 // goes when that is under 60 px. It is decoded once at the largest size it can
 // have and cropped to what it gets, so a timer row coming or going doesn't
-// reload it (a blank, then a redraw, on e-ink). Long-press the time for the
-// system menu. Opening a recipe and closing go to the dashboard's CookingNav,
-// which switches the view at once.
+// reload it (a blank, then a redraw, on e-ink). Opening a recipe and closing
+// go to the dashboard's CookingNav, which switches the view at once.
 Item {
     id: view
     property var cooking: null             // what to show (CookingNav.shown), or null
@@ -25,7 +24,6 @@ Item {
     property var actions: null
     property Item panel: null              // the ActivityPanel: what its rows need
     signal failed(string text)
-    signal menuRequested()
     signal openRequested(var id, string name)
     signal closeRequested()
 
@@ -35,8 +33,25 @@ Item {
     readonly property real sideX: Theme.pad + 2 * (col3 + Theme.columnGutter)
     readonly property real panelBottom: height - Theme.pad - Theme.px(95) - Theme.cardsGap   // 457: the Home card's top - 32
 
+    // The left edge of a shown pager whose tap areas reach the bottom `band` px
+    // (the dashboard's battery tap area stops short of it); 1e9 without one.
+    function pagerEdge(band) {
+        const f = frame.item;
+        let edge = 1e9;
+        for (const p of (f && f.pagers) || []) {
+            if (p.visible && frame.y + p.y + p.height > view.height - band)
+                edge = Math.min(edge, frame.x + p.x);
+        }
+        return edge;
+    }
+    readonly property real batteryClip: pagerEdge(Theme.px(44))
+    // Where the dashboard's battery tap area may start: the frame's bottom while
+    // a recipe or the picker is shown (their lowest taps reach it), else 0.
+    readonly property real batteryTop: kind === "recipe" || kind === "picker" ? frame.y + frame.height : 0
+
     // ---- columns 1-2
     Loader {
+        id: frame
         x: Theme.pad
         y: Theme.pad
         width: view.frameW
@@ -78,11 +93,6 @@ Item {
         font.pixelSize: Theme.h1[0]
         lineBox: Theme.h1[1]
         font.letterSpacing: -Theme.px(1)
-        MouseArea {
-            anchors.fill: parent
-            pressAndHoldInterval: 800
-            onPressAndHold: view.menuRequested()
-        }
     }
     readonly property real timeBaseline: time.boxTop + Theme.baselineIn(Theme.h1[0], Theme.h1[1])
     Txt {

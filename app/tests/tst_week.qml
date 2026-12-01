@@ -543,10 +543,12 @@ Item {
         when: windowShown
 
         function init() { failOnWarning(/.?/); }
-        function make(props) {
+        function make(props, idleMs) {
             const policy = createTemporaryObject(policyC, root);
-            const dash = createTemporaryObject(dashC, root, Object.assign({ policy: policy }, props || {}));
+            const dash = createTemporaryObject(dashC, root, Object.assign({ policy: policy, artCount: 3 }, props || {}));
             verify(dash);
+            if (idleMs)
+                dash.pages.idleMs = idleMs;
             return dash;
         }
         function weekLayer(dash) { return find(dash, "weekLayer"); }
@@ -557,23 +559,41 @@ Item {
             const dash = make();
             verify(!weekLayer(dash).visible);
             tapToday(dash);
-            verify(dash.weekOpen);
+            verify(dash.pages.page === "calendar");
             verify(weekLayer(dash).visible);
             compare(dash.policy.soon, 1);
             compare(view(dash).shownDays.length, 3);
         }
         function test_taps_do_not_fall_through() {
+            const control = make();
+            const cart = find(control, "art");
+            mouseClick(cart, cart.width / 2, cart.height / 2);
+            compare(control.pages.page, "gallery", "control: the art takes taps while closed");
             const dash = make();
             const art = find(dash, "art");
-            const spy = createTemporaryObject(spyC, root, { target: dash, signalName: "artTapped" });
-            mouseClick(art, art.width / 2, art.height / 2);
-            compare(spy.count, 1, "control: the art takes taps while closed");
             tapToday(dash);
             compare(dash.policy.soon, 1);
             mouseClick(art, art.width / 2, art.height / 2);
             tapToday(dash);
-            compare(spy.count, 1, "no tap reaches the dashboard under the view");
+            compare(dash.pages.page, "calendar", "no tap reaches the dashboard under the view");
             compare(dash.policy.soon, 1);
+        }
+        function test_art_tap_opens_gallery_page() {
+            const dash = make();
+            const art = find(dash, "art");
+            mouseClick(art, art.width / 2, art.height / 2);
+            compare(dash.pages.page, "gallery");
+            compare(dash.policy.soon, 1);
+        }
+        function test_covered_hides_cooking_view() {
+            const dash = make({ d: dashData({ cooking: { view: "picker", planned: [], recent: [], categories: [] } }) });
+            verify(dash.cooking);
+            verify(find(dash, "cookingView").visible);
+            verify(find(dash, "cookingHome").visible);
+            dash.pages.open("calendar");
+            verify(!find(dash, "cookingView").visible);
+            verify(!find(dash, "cookingHome").visible);
+            verify(weekLayer(dash).visible);
         }
         function test_opens_offline_and_empty() {
             const dash = make({ online: false, d: dashData({ calendar: { today: [], days: days3() } }) });
@@ -587,30 +607,30 @@ Item {
             const x = find(view(dash), "close");
             compare(x.iconName, "close-grey");
             mouseClick(x, x.width / 2, x.height / 2);
-            verify(!dash.weekOpen);
+            verify(dash.pages.page !== "calendar");
             verify(!weekLayer(dash).visible);
             compare(dash.policy.soon, 2);
         }
         function test_idle_close_after_15_min() {
-            const dash = make({ weekIdleMs: 400 });
+            const dash = make({}, 400);
             tapToday(dash);
-            tryVerify(() => !dash.weekOpen, 2000);
+            tryVerify(() => dash.pages.page !== "calendar", 2000);
             compare(dash.policy.soon, 2);
             verify(!weekLayer(dash).visible);
         }
         function test_tap_restarts_idle() {
-            const dash = make({ weekIdleMs: 600 });
+            const dash = make({}, 600);
             tapToday(dash);
             wait(400);
             mouseClick(weekLayer(dash), 300, 300);     // a tap in the view
             wait(400);
-            verify(dash.weekOpen, "restarted");
+            verify(dash.pages.page === "calendar", "restarted");
             compare(dash.policy.soon, 1);
-            tryVerify(() => !dash.weekOpen, 2000);
+            tryVerify(() => dash.pages.page !== "calendar", 2000);
             compare(dash.policy.soon, 2);
         }
         function test_default_idle_is_15_min() {
-            compare(make().weekIdleMs, 15 * 60000);
+            compare(make().pages.idleMs, 15 * 60000);
         }
         function test_now_quarter_steps() {
             const dash = make();
@@ -661,20 +681,20 @@ Item {
             compare(dash.policy.soon, 1);
             // Already finished at opening, or another push of the same: it stays open.
             dash.d = dashData({ activity: { timers: [t("rice", "finished"), t("pasta", "active"), t("tea", "active")], media: [] } });
-            verify(dash.weekOpen, "rice was finished before");
+            verify(dash.pages.page === "calendar", "rice was finished before");
             compare(dash.policy.soon, 1);
             // Pasta finishes: closed, with the one refresh.
             dash.d = dashData({ activity: { timers: [t("rice", "finished"), t("pasta", "finished"), t("tea", "active")], media: [] } });
-            verify(!dash.weekOpen);
+            verify(dash.pages.page !== "calendar");
             verify(!weekLayer(dash).visible);
             verify(find(dash, "activity").visible);
             compare(dash.policy.soon, 2);
             // Opened again with pasta finished: stays open until another finishes.
             tapToday(dash);
             dash.d = dashData({ activity: { timers: [t("pasta", "finished"), t("tea", "active")], media: [] } });
-            verify(dash.weekOpen);
+            verify(dash.pages.page === "calendar");
             dash.d = dashData({ activity: { timers: [t("pasta", "finished"), t("tea", "finished")], media: [] } });
-            verify(!dash.weekOpen);
+            verify(dash.pages.page !== "calendar");
         }
         function test_dashboard_hidden_under_week() {
             const t = (id, status) => ({ entity: "timer_list.k", id: id, name: id, status: status,
@@ -692,7 +712,7 @@ Item {
             for (const name of ["masthead", "events", "eventsTap", "weather", "todo", "summary", "art", "activity", "slot0"])
                 verify(!find(dash, name).visible, name + " hidden");
             dash.d = dashData(one);
-            verify(dash.weekOpen);
+            verify(dash.pages.page === "calendar");
             compare(dash.policy.soon, 1, "no refresh from the panel");
             // Closing shows it again.
             const x = find(view(dash), "close");
@@ -707,7 +727,7 @@ Item {
             compare(dash.policy.soon, 1);
             dash.d = dashData({ cooking: { view: "picker", planned: [], recent: [], categories: [] } });
             verify(dash.cooking);
-            verify(!dash.weekOpen);
+            verify(dash.pages.page !== "calendar");
             verify(!weekLayer(dash).visible);
             verify(!find(dash, "eventsTap").visible);
             compare(dash.policy.soon, 2);          // the cooking view's refresh covers both

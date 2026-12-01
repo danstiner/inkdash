@@ -64,7 +64,6 @@ Window {
             return;
         if (low) {
             lowSinceMs = freezeClock ? now.getTime() : Date.now();
-            overlay.state = "";
             lowBattery = true;
             cleanScreen();
         } else {
@@ -97,7 +96,7 @@ Window {
         running: win.dataSource.canSend
         onTriggered: win.sendReport()
     }
-    Connections { target: win.inputActivity; function onInput() { policy.touched(Date.now()) } }
+    Connections { target: win.inputActivity; function onInput() { policy.touched(Date.now()); if (dashLoader.item) dashLoader.item.pages.touched() } }
     onFrameSwapped: if (!flash.visible) policy.frame(Date.now())
 
     // ---- clock: repaint once a minute, the cheapest e-ink update there is
@@ -154,20 +153,34 @@ Window {
         resetState();
         battery.read();
         updateLowBattery();
-        if (!lowBattery)
-            overlay.state = initialOverlay;
+        openInitialPage();
+    }
+
+    // The page open now, "" for the dashboard.
+    readonly property string openPage: dashLoader.item ? dashLoader.item.pages.page : ""
+    function closePage() {
+        if (dashLoader.item)
+            dashLoader.item.pages.close();
+    }
+    // --show: open a page once the dashboard has loaded. Anything else is ignored.
+    property bool initialPageDone: false
+    function openInitialPage() {
+        if (initialPageDone || !dashLoader.item)
+            return;
+        initialPageDone = true;
+        if (["contents", "calendar", "gallery", "touch"].indexOf(initialOverlay) >= 0)
+            dashLoader.item.pages.open(initialOverlay);
     }
 
     function handleMenu(name) {
-        overlay.state = "";
+        if (dashLoader.item)
+            dashLoader.item.pages.close();
         if (name === "refresh") {
             dataSource.reload();
             artSource.reload();
             cleanScreen();
         } else if (name === "clean") {
             cleanScreen();
-        } else if (name === "touch") {
-            overlay.state = "touch";
         } else if (name === "rotate") {
             canvasRotation = (canvasRotation + 180) % 360;
         } else if (name === "exit") {
@@ -201,9 +214,13 @@ Window {
             scale: win.simulateInches > 0 ? win.simulatedScale
                                           : Math.min(stage.width / width, stage.height / height)
 
+            // Under low battery this goes inactive, so Pages is destroyed and the
+            // page is "" again when the dashboard comes back.
             Loader {
+                id: dashLoader
                 anchors.fill: parent
                 active: win.dataSource.ready && !win.lowBattery
+                onLoaded: win.openInitialPage()
                 sourceComponent: Dashboard {
                     d: win.d
                     actions: win.dataSource
@@ -215,8 +232,12 @@ Window {
                     policy: policy
                     art: win.artItems[win.artIndex]
                     artBase: win.art.baseUrl
-                    onMenuRequested: overlay.state = "menu"
-                    onArtTapped: overlay.state = "gallery"
+                    battery: win.battery
+                    artCount: win.artItems.length
+                    info: "Qt %1 · %2 · %3 x %4 · %5 dpi%6".arg(win.qtVersion).arg(Qt.platform.pluginName)
+                          .arg(Screen.width).arg(Screen.height).arg(Math.round(win.dpi))
+                          .arg(win.simulateInches > 0 ? " · " + win.simulateInches + "″ preview" : "")
+                    onMenuAction: name => win.handleMenu(name)
                 }
             }
             Txt {
@@ -239,36 +260,23 @@ Window {
                 id: overlay
                 anchors.fill: parent
                 visible: !win.lowBattery
-                state: ""
-                states: [State { name: "gallery" }, State { name: "menu" }, State { name: "touch" }]
 
                 Loader {
                     anchors.fill: parent
-                    active: overlay.state === "gallery" && win.artItems.length > 0
+                    active: win.openPage === "gallery" && win.artItems.length > 0
                     sourceComponent: Gallery {
                         items: win.artItems
                         base: win.art.baseUrl
                         index: win.artIndex
                         now: win.now
-                        onClosed: overlay.state = ""
+                        onClosed: win.closePage()
                         onBrowse: delta => win.artIndex = (win.artIndex + delta + win.artItems.length) % win.artItems.length
                     }
                 }
                 Loader {
                     anchors.fill: parent
-                    active: overlay.state === "menu"
-                    sourceComponent: SystemMenu {
-                        info: "Qt %1 · %2 · %3 x %4 · %5 dpi%6".arg(win.qtVersion).arg(Qt.platform.pluginName)
-                              .arg(Screen.width).arg(Screen.height).arg(Math.round(win.dpi))
-                              .arg(win.simulateInches > 0 ? " · " + win.simulateInches + "″ preview" : "")
-                        onAction: name => win.handleMenu(name)
-                        onClosed: overlay.state = ""
-                    }
-                }
-                Loader {
-                    anchors.fill: parent
-                    active: overlay.state === "touch"
-                    sourceComponent: TouchTest { onDone: overlay.state = "" }
+                    active: win.openPage === "touch"
+                    sourceComponent: TouchTest { onDone: win.closePage() }
                 }
             }
 

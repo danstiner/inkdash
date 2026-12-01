@@ -14,7 +14,7 @@ The headline sizes step by 1.5× from the 16 px text: 16 → 24 → 36 → (54) 
 | Role | Family | Weight | Size / line-height | Used for |
 |---|---|---|---|---|
 | Serif H1 | Shippori Mincho B1 | 800 | 80 / 0.78 | Time |
-| Serif H2 | Shippori Mincho B1 | 700 | 36 / 1.1 | Day name, current temp (also the gallery's clock, the system menu's title) |
+| Serif H2 | Shippori Mincho B1 | 700 | 36 / 1.1 | Day name, current temp (also the gallery's clock) |
 | Serif H3 | Shippori Mincho B1 | 700 | 24 / 1.1 | Setpoint, charge % |
 | Serif paragraph | Shippori Mincho B1 | 500 | 18 / 1.4 | Daily summary |
 | Serif small | Shippori Mincho B1 | 500 | 16 / 1.3 | Artwork title (same size as its sans credit) |
@@ -43,7 +43,7 @@ Spacing:
 - Bottom row: 4 cards, bottom-aligned: Heat · Actions · EV · Home.
 
 ## Components
-- **Header** (columns 1–2, 501.3 wide, from y 16): the time (H1) at the left. The day name (H2) sits 16 px after the widest time with as many digits, so the day and date don't move as the minutes change; its capitals are level with the tops of the digits; the date ("26 November", sans 16, grey) is on a second line under it. Long-press on the header opens the system menu.
+- **Header** (columns 1–2, 501.3 wide, from y 16): the time (H1) at the left. The day name (H2) sits 16 px after the widest time with as many digits, so the day and date don't move as the minutes change; its capitals are level with the tops of the digits; the date ("26 November", sans 16, grey) is on a second line under it.
   - **Last updated:** while `DataSource.online` is false (nothing from the add-on for 5 minutes), a third line one text line under the date, hanging a little below the time's baseline (nothing above it moves): sans 16 bold black, "Last updated 10:42" (house time). When that time isn't today: "Last updated Sun 10:42". Before any message has arrived: "Not updated yet". It shows and hides with `online`, nothing else. The cooking view's side column gets the same line under its date.
 - **Weather** (column 3, 234.7 × 66.4): today's icon and temperature (H2) on the first row: the digits' tops level with the first forecast row's capitals, the icon a little over the digits' em (30:28, ~39 px) and centred on them. On a day whose reading wouldn't fit ("100°" or "-10°" with wide forecast temperatures), the temperature and icon shrink just enough (to about 30 px). Today's `H°/ L°` (grey) sits under it, its capitals 8 px below the digits, right-aligned to the temperature. To the right, the next three days: day name (grey), icon (18 px), `H°/ L°`. The spare width is shared equally between three gaps: after today, after the day names, after the icons.
 - **Summary** (columns 1–2): top-anchored at y 114.4, at most three lines (serif 18 / 25.2), 501 px wide.
@@ -76,7 +76,7 @@ Spacing:
     - Pagers: nothing but the battery goes below y 584 (the chevrons' ink ends there), so every view keeps the area around the battery free of its own tap targets.
   - At 5% or below, unplugged, the dashboard is replaced by a still full screen, centred: the battery icon (64 px), "Battery empty" (serif, bold), "Plug in now" (serif), and "Since 11:15 pm Sun 29 Nov" (sans, grey; the house time and date at entry, fixed, and never updated; left out until the house time zone is known, then it appears once). Entering does one full refresh; while it shows there are no ghost refreshes, no overlays and taps do nothing. It leaves when plugged in or above 10%, with a full refresh soon after, and the dashboard comes back.
 
-- **Grey ✕ and controls:** the ✕ on white is #555 at the normal icon weight (2 px; `close-grey`) on every close: the calendar, the recipe card, the picker, and a timer row's dismiss. The timer and media controls are #555 with their shapes unchanged (`*-grey`): pause (bars still 3 wide), play, skip back, skip forward, and the media hero's volume down and up. The finished timer row's ✕ stays white (`x-white`, 3.25 px) on its black row, so the row stands out.
+- **Grey ✕ and controls:** the ✕ on white is #555 at the normal icon weight (2 px; `close-grey`) on every close: the calendar, the contents page, the recipe card, the picker, and a timer row's dismiss. The timer and media controls are #555 with their shapes unchanged (`*-grey`): pause (bars still 3 wide), play, skip back, skip forward, and the media hero's volume down and up. The finished timer row's ✕ stays white (`x-white`, 3.25 px) on its black row, so the row stands out.
 
 ## Activity panel (column 3)
 While a voice timer runs or media plays, the artwork box (y 114.4 to 457) shows them instead. With nothing active the artwork is back. While it is hidden the gallery isn't reachable. Taps on a row's controls act as labelled; a timer row also takes a tap anywhere else (pause/resume, or dismiss when finished), and a player row's other areas do nothing. The panel (234.7 x 342.3 design px) is a stack of rows, one per timer and per player, in one format: no strips; the one larger form is the hero player below. Rows have a 4 px inset left and right. Sizes below are design px.
@@ -99,11 +99,11 @@ While the data has `cooking` (Cook on the Actions card opens the picker), the da
 - **Switching at once:** a tap changes the view before the add-on answers, and the add-on's push fills it in. That push doesn't refresh again: one full refresh per view change.
   - Cook: the picker's title and ×, and "Loading recipes…" (sans 16 grey, its capitals level with the section labels') where the lists go, until the add-on pushes `cooking`.
   - A recipe title: the card with that title, room for the meta line, and "Loading…" (sans 16 grey) where the first step goes; no labels, ingredients or pager. Pushes that still show the picker are ignored until the recipe comes.
-  - ×: the dashboard. Pushes that still have `cooking` are ignored until one without it. Cook does nothing until then, so a stale push can't bring the old view back.
+  - ×: the dashboard. Pushes that still have `cooking` are ignored until one without it. Cook does nothing until then, so a stale push can't bring the old view back. While the add-on is offline (`DataSource.online` false, so nothing can be sent) the ✕ shows the dashboard locally, with no "Close failed"; a later push with `cooking` shows cooking again.
   - A failure (refused, a failed result, or 35 s of silence; the add-on allows cooking actions 30 s) goes back to what the add-on shows, with "Cook failed", "Recipe failed" or "Close failed" on the Home card. Going back is a view change too (one refresh). A close with no answer in 35 s also follows the add-on, with "Close failed" if it still shows a view. One switch at a time.
 - **Frame:** columns 1–2 (x 16 to 517.4, y 16 to 584) hold the recipe card or the picker; column 3 (x 549.3, 234.7 wide) is the side column, the same for both.
 - **Side column,** top to bottom:
-  - Time: serif ExtraBold 80 (as the masthead), right-aligned to the column's right edge, its capitals level with the title's. Long-press it for the system menu (the masthead is hidden).
+  - Time: serif ExtraBold 80 (as the masthead), right-aligned to the column's right edge, its capitals level with the title's.
   - Date: "Thursday, 26 November", sans 16 grey, right-aligned, its capitals 12 below the time's baseline.
   - Photo (recipe card only): the recipe's photo from the add-on (`/recipe/<key>-side.png?v=<rev>`), full column width, cropped to fill, grey and dithered like the artwork. Its top 16 below the date's baseline; it gets only the height the activity panel's rows don't need. Hidden when there is no photo or under 60 px is left.
   - Activity panel, unchanged rows, 16 below the photo (or the date's baseline), down to 457 (32 above the Home card). Never the hero while cooking: one player shows as a row.
@@ -113,7 +113,7 @@ While the data has `cooking` (Cook on the Actions card opens the picker), the da
   - Meta line, sans 16 grey, from the add-on ("Serves 4 · 3 hr 30 min", or "12 pretzels · 40 min" from Mealie's yield), 4 below the title's line; left out when empty, and the sections move up.
   - INGREDIENTS (x 16) and METHOD (x 228) level, 18 under the meta line (14 under the title without it). A label over an empty list is left out.
   - Ingredients: x 16, 180 wide, sans 16, the quantity bold then the text; wraps to a second line, then elides. Row pitch: its lines + 6. Tap a row to cross it off (grey, strike-through) or back; it shows at once, and a failure or 15 s without the add-on agreeing puts it back with a "Cross-off failed" row.
-  - Long-press a row (800 ms, as the time) to add it to the shopping list (`cooking.shop`; twice adds twice), only when the add-on has one (`canShop`); a long press never crosses off, and without a list it does nothing. There are no "+" marks (user: "just use the long tap"), so the text has the row's full 180. A grey check (18 px) shows for 3 s in the gutter, 6 right of the column, centred on the first line's capitals; a failure takes it away with "List failed".
+  - Long-press a row (800 ms) to add it to the shopping list (`cooking.shop`; twice adds twice), only when the add-on has one (`canShop`); a long press never crosses off, and without a list it does nothing. There are no "+" marks (user: "just use the long tap"), so the text has the row's full 180. A grey check (18 px) shows for 3 s in the gutter, 6 right of the column, centred on the first line's capitals; a failure takes it away with "List failed".
   - Method: x 228 to 517.4; the number serif Bold 16 at the left, the text serif Medium 16 on a 22 px line 20 px in (more when two-digit numbers need it: their width + 8); 12 px between steps; the first step's capitals level with the first ingredient's.
   - Durations (from the add-on's character offsets) are bold and underlined. A tap starts that step's timer (`cooking.timer {step, duration}`, the add-on names it "Step N"); a failure shows "Timer failed". Each duration takes taps up to 22 px above and below its line's centre (44 tall), on every line it wraps onto; where two steps' targets meet in the 12 px gap the nearer line wins. Other text takes no taps.
   - Pages: the ingredients and the method page separately (user: "separate pagination"). Each ingredient and step is laid out at its column's width, and each column is cut where the next one wouldn't fit. A step never splits; one taller than the column sits alone on its page, cut to whole lines (elided) above the pager. A column that pages stops above its pager's tap areas; one that doesn't runs to the card's bottom. Turning one column's page leaves the other's; both go back to 1 when another recipe opens.
@@ -126,9 +126,28 @@ While the data has `cooking` (Cook on the Actions card opens the picker), the da
   - A tap on a recipe title sends `cooking.open` and shows its card at once (above). A failure brings the picker back, starting over, with "Recipe failed".
 - **Failure rows** while cooking: "Cook failed" (on the dashboard), "Recipe failed", "Cross-off failed", "List failed", "Timer failed", "Close failed" (each fits the Home card's row).
 
+## Pages
+The calendar, the gallery, the contents page and the Touch test are pages. One model (`Pages.qml`) holds the open one; the dashboard, or the cooking view, is hidden under it so nothing redraws there.
+- Opening and closing a page each do a full refresh about 2 s later.
+- A page closes to the dashboard after 15 minutes without a touch (any touch restarts the 15 minutes; the gallery's close is new), when a timer finishes (one already finished when the page opened doesn't count), and when cooking opens.
+- A page opened while cooking shows over the cooking view, which hides under it.
+- A page's ✕ closes it: to the dashboard, or to the cooking view when one is open.
+- **Battery tap:** a 44 × 44 area centred across the bottom, its bottom on the screen edge, opens the contents page. It works from the dashboard, the cooking view and the calendar. Not from the gallery or the Touch test, where taps stay where they are, and the contents page itself has no battery tap. In the cooking view its right edge stops at a page turner's left edge when one is beside it, and while a recipe or the picker shows its top is clipped to the cooking frame's bottom (y 584), so it is a 44 wide × 16 tall strip there and covers none of the method, its duration taps or the picker's rows.
+
+## Contents page
+Opened from the battery tap (see Pages). Full screen, paper white, 16 px padding; it always opens on page 1, and the values are read when it opens and don't change while it's open (spec: `docs/superpowers/specs/2026-11-30-contents-page-design.md`, "Part 3").
+- **Title:** "Contents" (serif Bold 36), its capitals at y 16, at x 16. The grey ✕ at the top right, its glyph's right edge on the padding.
+- **Section list:** x 16 to 517.4, from y 84. Rows 54 tall, 8 a page: the name (serif Bold 24) at x 16, vertically centred, and a grey chevron (18 px) at the row's right edge. #ccc rules (`Theme.stroke`) above each row and under the last. The whole row is the tap target. More than 8 sections page with the shared pager, at the list's bottom right, its › about level with the list's right edge; nothing below y 584.
+  - Sections, in order, each only when it has something to show: Cook (the add-on has a `cook` button), Calendar (`calendar.days`), Art (at least one artwork). No placeholder rows. While cooking is shown, the Cook row just closes the contents page.
+- **Tablet column:** x 549.3, 234.7 wide.
+  - A #ccc rule level with the list's first rule, then the label TABLET (14 below it), and a long-press on it (800 ms) opens the Touch test.
+  - Rows (sans 16, label grey, value black, 3.2 px apart): Battery ("60%", or "60%, charging"; left out when the battery is unknown), Updated ("2:46 pm"; "Never" before the first message), Connection ("Connected" or "Not connected", from `DataSource.online`). The values start at the column's x + max(76, the width of "Connection" + 8), because "Connection" is wider than 76.
+  - 20 below, full-width buttons 8 apart: Refresh data, Clean screen, Rotate 180°, Exit to reMarkable.
+  - The info line (Qt version, platform, screen, dpi; sans 14 grey) at the column's bottom, its last line's bottom at y 584.
+
 ## Calendar view
 Tap the TODAY list (its label or anywhere in it) to open a three-day calendar over the whole screen (full spec: `docs/superpowers/specs/2026-11-29-week-calendar-design.md`). The state is the tablet's own; nothing is sent to the add-on.
-- **Closing:** × at the top right (a bare 24 px icon in a 54 × 44 area, as on the recipe card), or 15 minutes without a tap; a tap anywhere in the view restarts the 15 minutes. A timer that finishes also closes it, so its black row isn't hidden (as the cooking view keeps the activity panel in sight); a timer already finished when it opened doesn't. Opening and closing do a full refresh about 2 s later; nothing else in the view does.
+- **Closing:** × at the top right (a bare 24 px icon in a 54 × 44 area, as on the recipe card), or the page rules (Pages): 15 minutes without a touch, or a timer finishing. Opening and closing do a full refresh about 2 s later; nothing else in the view does.
 - **Underneath:** the dashboard is hidden while the view is open, so the clock, countdowns and the rest don't redraw under it, and the activity panel's own refreshes (a finished row or the hero going) wait for the close's.
 - **Frame:** no title, no clock, 16 px padding. The top row is the day headers (sans 16, "Sun 29", "Tue 1 Dec" on the 1st; today's ink and bold, the others grey). Under it the all-day band (at most 2 rows of 20, "+N more" past that), then the timed grid: hour gutter x 16 to 59, three columns about 237.6 wide with 6 px between.
 - **Hours:** one range for all three days, labels sans 14 grey ("8 am", "noon", "1 pm") with `#ccc` rules across the columns, to the bottom padding. It starts at the earliest start, rounded down, no later than 8 am, and ends at the later of the latest end of an event that ends the day it starts and the latest start + 1 h, rounded up, no earlier than 8 pm and no later than midnight. A part continued from the day before has no start of its own, so it doesn't widen the range. 8 am to 8 pm is about 40 px an hour.
@@ -138,7 +157,7 @@ Tap the TODAY list (its label or anywhere in it) to open a three-day calendar ov
 - **Cut at the grid's edge:** an event running past the day's end has its box open to the grid's bottom, "10 pm↓until 1 am"; the next day's part sits open at the grid's top, "from 10 pm", one line tall if it ends before the first hour. An event ending exactly at midnight isn't cut ("10 pm–midnight").
 - **Now line:** 2 px ink with a dot at its left, in today's column only, at the wall-clock quarter hour (:00, :15, :30, :45), not each minute; the rest of the view changes only when the data does. Outside the hour range there is no line. After midnight it shows the old three days until the add-on's midnight push brings the new ones, with today's bold header in the second column meanwhile.
 - **Without `calendar.days`** (an older add-on) it shows today alone, from `calendar.today`.
-- **Cooking:** the two views never meet. Opening cooking closes the calendar view, and TODAY isn't shown while cooking.
+- **Cooking:** opening cooking closes any page, the calendar included, and TODAY isn't shown while cooking. A calendar opened from the contents page while cooking shows over the cooking view (see Pages).
 
 ## Behaviour notes
 - Summary is LLM-written, ≤ 3 lines (≤ 160 chars, asked for as about 25 words); mention only what's unusual. The add-on checks the fit at the line's 501 px.

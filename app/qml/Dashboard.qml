@@ -19,11 +19,12 @@ import "Week.js" as Week
 // answers. Opening, switching and closing do a full refresh; the add-on's data
 // filling in a view already shown doesn't.
 //
-// A tap on TODAY opens the three-day calendar (WeekView) over everything; its
-// x, 15 minutes without a tap, or a timer finishing closes it. That state is
-// the tablet's own, and opening and closing do a full refresh. The dashboard
-// is hidden under it, so nothing redraws there. It and the cooking view never
-// show together.
+// Pages (Pages.qml, owned by `pages`) open over everything: the three-day
+// calendar (a tap on TODAY), the gallery (a tap on the art), the contents page
+// (the battery tap) and the Touch test. An open page hides the dashboard and
+// the cooking view, so nothing redraws under it. Its ✕, 15 minutes without a
+// touch, a timer finishing or cooking opening closes it; opening and closing
+// do a full refresh.
 Item {
     id: dash
     required property var d
@@ -37,9 +38,10 @@ Item {
     property int cookingTimeoutMs: 35000        // the add-on allows cooking actions 30 s
     property var houseTime: ms => new Date(ms)  // ms -> Date whose local fields read the house's clock
     property var policy: null                   // RefreshPolicy, for refreshSoon()
-    property int weekIdleMs: 15 * 60000         // the calendar view closes itself after this long without a tap
-    signal menuRequested()
-    signal artTapped()
+    property var battery: null                  // {known, level, charging} or the Battery object; read once when contents opens
+    property string info: ""                    // the contents page's info line
+    property int artCount: 0                    // the Art section shows with at least one
+    signal menuAction(string name)              // a contents button: refresh, clean, rotate, exit
 
     width: Theme.canvasWidth
     height: Theme.canvasHeight
@@ -62,46 +64,19 @@ Item {
     readonly property string cookingKey: cooking ? "open:" + (shownCooking.view || "") : ""
     onCookingKeyChanged: policy && policy.refreshSoon()
 
-    // ---- the calendar view
-    property bool weekOpen: false
-    function openWeek() {
-        if (weekOpen || cooking)
-            return;
-        weekOpen = true;
-        weekFinished = finishedTimers;
-        weekIdle.restart();
-        policy && policy.refreshSoon();
+    // ---- pages: contents, the calendar, gallery and touch test
+    readonly property alias pages: pages
+    Pages {
+        id: pages
+        cooking: dash.cooking
+        finishedTimers: dash.finishedTimers
+        policy: dash.policy
     }
-    function closeWeek() {
-        if (!weekOpen)
-            return;
-        weekOpen = false;
-        weekIdle.stop();
-        policy && policy.refreshSoon();
-    }
-    // Opening cooking closes it; the cooking view's own refresh covers both.
-    onCookingChanged: if (cooking && weekOpen) {
-        weekOpen = false;
-        weekIdle.stop();
-    }
-    // A timer that finishes closes it, so the finished row isn't hidden; one
-    // already finished when it opened doesn't.
+    // Any open page hides the dashboard and the cooking view.
+    readonly property bool covered: pages.page !== ""
+    // Keys "entity|id" of the finished timers; Pages closes on a new one.
     readonly property var finishedTimers: ((d && d.activity && d.activity.timers) || [])
         .filter(t => t.status === "finished").map(t => t.entity + "|" + t.id)
-    property var weekFinished: []             // finishedTimers as last seen while open
-    onFinishedTimersChanged: {
-        if (!weekOpen)
-            return;
-        const fresh = finishedTimers.some(k => weekFinished.indexOf(k) < 0);
-        weekFinished = finishedTimers;
-        if (fresh)
-            closeWeek();
-    }
-    Timer {
-        id: weekIdle
-        interval: dash.weekIdleMs
-        onTriggered: dash.closeWeek()
-    }
     // The wall clock snapped to :00/:15/:30/:45. A number, so a bound view
     // sees a change only when the quarter does, not every minute.
     readonly property real quarterMs: new Date(now.getFullYear(), now.getMonth(), now.getDate(),
@@ -117,13 +92,12 @@ Item {
     Masthead {
         id: head
         objectName: "masthead"
-        visible: !dash.cooking && !dash.weekOpen
+        visible: !dash.cooking && !dash.covered
         x: Theme.pad
         y: Theme.pad
         width: 2 * dash.col3 + Theme.columnGutter
         now: dash.now
         status: dash.lastUpdatedText
-        onMenuRequested: dash.menuRequested()
     }
 
     // The summary and the art start 32 px under the weather. The lists start
@@ -133,7 +107,7 @@ Item {
 
     EventList {
         objectName: "events"
-        visible: !dash.cooking && !dash.weekOpen
+        visible: !dash.cooking && !dash.covered
         x: Theme.pad
         y: dash.listTop
         width: dash.col3
@@ -144,18 +118,18 @@ Item {
     }
     MouseArea {
         objectName: "eventsTap"
-        visible: !dash.cooking && !dash.weekOpen
+        visible: !dash.cooking && !dash.covered
         x: Theme.pad
         y: dash.listTop
         width: dash.col3
         height: dash.topBottom - y
-        onClicked: dash.openWeek()
+        onClicked: pages.open("calendar")
     }
 
     Weather {
         id: wx
         objectName: "weather"
-        visible: !dash.cooking && !dash.weekOpen
+        visible: !dash.cooking && !dash.covered
         x: Theme.pad + 2 * (dash.col3 + Theme.columnGutter)
         y: Theme.pad
         width: dash.col3
@@ -164,7 +138,7 @@ Item {
 
     TodoList {
         objectName: "todo"
-        visible: !dash.cooking && !dash.weekOpen
+        visible: !dash.cooking && !dash.covered
         x: Theme.pad + dash.col3 + Theme.columnGutter
         y: dash.listTop
         width: dash.col3
@@ -178,7 +152,7 @@ Item {
     Txt {
         id: summary
         objectName: "summary"
-        visible: !dash.cooking && !dash.weekOpen
+        visible: !dash.cooking && !dash.covered
         x: Theme.pad
         width: 2 * dash.col3 + Theme.columnGutter
         boxTop: dash.summaryTop
@@ -198,10 +172,10 @@ Item {
         y: dash.summaryTop
         width: dash.col3
         height: dash.topBottom - y
-        visible: !activity.active && !dash.cooking && !dash.weekOpen
+        visible: !activity.active && !dash.cooking && !dash.covered
         art: dash.art
         base: dash.artBase
-        onTapped: dash.artTapped()
+        onTapped: if (dash.artCount > 0) pages.open("gallery")
     }
 
     CookingView {
@@ -209,7 +183,7 @@ Item {
         objectName: "cookingView"
         width: dash.width
         height: dash.height
-        visible: dash.cooking
+        visible: dash.cooking && !dash.covered
         cooking: dash.shownCooking
         loading: nav.loading
         now: dash.now
@@ -218,8 +192,7 @@ Item {
         panel: activity
         onFailed: text => dash.addFailure(text)
         onOpenRequested: (id, name) => nav.open(id, name)
-        onCloseRequested: nav.close()
-        onMenuRequested: dash.menuRequested()
+        onCloseRequested: dash.online ? nav.close() : nav.dismiss()
     }
 
     // Timers (and media) take the artwork's place while there are any; while
@@ -231,13 +204,13 @@ Item {
         y: dash.cooking ? cookingView.panelTop : dash.summaryTop
         width: dash.col3
         height: dash.topBottom - y
-        visible: active && !dash.weekOpen
+        visible: active && !dash.covered
         allowHero: !dash.cooking
         activity: dash.d.activity || null
         now: dash.now
         houseTime: dash.houseTime
         actions: dash.actions
-        policy: dash.weekOpen ? null : dash.policy      // its ghost refreshes would flash over the view
+        policy: dash.covered ? null : dash.policy      // its ghost refreshes would flash over the view
         onFailed: text => dash.addFailure(text)
     }
 
@@ -268,7 +241,7 @@ Item {
         delegate: CardSlot {
             required property int index
             objectName: "slot" + index
-            visible: !dash.cooking && !dash.weekOpen
+            visible: !dash.cooking && !dash.covered
             x: Theme.pad + index * (Theme.cardWidth + Theme.cardGutter)
             y: dash.cardsTop
             card: (dash.d.cards || [])[index]
@@ -284,7 +257,7 @@ Item {
     // car card off screen its EV row shows.
     CardSlot {
         objectName: "cookingHome"
-        visible: dash.cooking
+        visible: dash.cooking && !dash.covered
         x: dash.col3X
         y: dash.cardsTop
         card: dash.cooking ? ((dash.d.cards || []).find(c => c && c.type === "status") || { type: "status", label: "Home", rows: [] })
@@ -299,10 +272,10 @@ Item {
     Item {
         objectName: "weekLayer"
         anchors.fill: parent
-        visible: dash.weekOpen && !dash.cooking
+        visible: pages.page === "calendar"
         MouseArea {
             anchors.fill: parent
-            onPressed: weekIdle.restart()
+            onPressed: pages.touched()
         }
         WeekView {
             objectName: "weekView"
@@ -310,7 +283,80 @@ Item {
             days: dash.weekDays
             nowQuarter: dash.nowQuarter
             todayDate: dash.nowQuarter
-            onClosed: dash.closeWeek()
+            onClosed: pages.close()
         }
+    }
+
+    // The contents page, over everything. The Loader is active only while open,
+    // so the page reads its values once; pushes don't change it.
+    Item {
+        objectName: "contentsLayer"
+        anchors.fill: parent
+        visible: pages.page === "contents"
+        Loader {
+            anchors.fill: parent
+            active: pages.page === "contents"
+            sourceComponent: ContentsPage {
+                info: dash.info
+                onSectionTapped: key => dash.openSection(key)
+                onAction: name => dash.menuAction(name)
+                onTouchTestRequested: dash.pages.open("touch", "contents")
+                onClosed: dash.pages.close()      // not `pages`: the page has its own
+            }
+            onLoaded: {
+                const b = dash.battery;
+                item.sections = dash.contentsSections();
+                item.battery = b ? { known: !!b.known, level: b.level, charging: !!b.charging } : null;
+                item.lastMessageAt = dash.lastMessageAt;
+                item.online = dash.online;
+            }
+        }
+        // On top of the page, only to restart the idle timer: it declines every
+        // press, so the page's own areas still get them.
+        MouseArea {
+            anchors.fill: parent
+            onPressed: mouse => { pages.touched(); mouse.accepted = false; }
+        }
+    }
+
+    function contentsSections() {
+        const out = [];
+        const cards = (d && d.cards) || [];
+        if (cards.some(c => c && c.type === "actions" && (c.buttons || []).some(b => b.kind === "cook")))
+            out.push({ key: "cook", name: "Cook" });
+        if (d && d.calendar && d.calendar.days && d.calendar.days.length)
+            out.push({ key: "calendar", name: "Calendar" });
+        if (artCount > 0)
+            out.push({ key: "art", name: "Art" });
+        return out;
+    }
+    function openSection(key) {
+        if (key === "cook") {
+            if (!cooking) {
+                pages.cookFromContents = true;
+                nav.cook();
+                if (!cooking)
+                    pages.cookFromContents = false;
+            }
+            pages.close();                // a no-op when cooking opening already closed it
+        } else if (key === "calendar") {
+            pages.open("calendar", "contents");
+        } else if (key === "art") {
+            pages.open("gallery", "contents");
+        }
+    }
+
+    // The way in to contents: the battery's patch at the bottom centre. Last, so on top.
+    MouseArea {
+        objectName: "batteryTap"
+        // 44 x 44 centred, but never over a shown pager of the cooking view, and
+        // under a recipe or the picker only the strip below their frame.
+        readonly property real baseX: Math.round((dash.width - Theme.px(44)) / 2)
+        width: Math.max(0, Math.min(baseX + Theme.px(44), cookingView.batteryClip) - baseX)
+        height: cookingView.visible ? Math.min(Theme.px(44), Math.max(0, dash.height - cookingView.batteryTop)) : Theme.px(44)
+        x: baseX
+        y: dash.height - height
+        enabled: pages.page === "" || pages.page === "calendar"
+        onClicked: pages.open("contents")
     }
 }
