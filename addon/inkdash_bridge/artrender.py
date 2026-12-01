@@ -9,8 +9,8 @@ source image this makes:
 
 Sizes are the reMarkable 2's screen px (the app lays out an 800 x 600 design grid
 at 2.34 screen px each, on the 1872 x 1404 screen). The panel is larger than its
-box (549 x 683); the full rendition is smaller than the gallery's picture box
-(1798 x 1188), so the gallery scales it up a little.
+box (549 x 683); the full rendition fits the gallery's picture box (1798 x 1188)
+exactly, so neither is scaled up on the tablet.
 
 Item fields used: crop [left, top, right, bottom] as fractions of the source;
 focus [x, y] as fractions of the cropped image (default: the centre of the
@@ -31,8 +31,8 @@ Image.MAX_IMAGE_PIXELS = 150_000_000      # museum scans run large; still refuse
 # screen px): PANEL_ASPECT is its shape (DESIGN.md, Layout).
 PANEL_ASPECT = 0.80                       # width / height
 PANEL_WIDTH = 600
-FULL = (1760, 1000)
-RENDER_VERSION = 3                        # bump when the output changes for the same inputs
+FULL = (1798, 1188)                       # the gallery's picture box, screen px
+RENDER_VERSION = 4                        # bump when the output changes for the same inputs
 
 
 def tone(img: Image.Image) -> Image.Image:
