@@ -232,9 +232,15 @@ spike is branch `swipe-spike`, not merged):
 - Down from the top edge: every attempt started at y 0–2, ordinary downward swipes at 193
   or more. "From the top edge" = starting in the top padding (16 design px).
 - Left to right across the title band (y 116–192) was always recognised.
-- Up from the bottom edge is still open: two attempts started at y 1403, one at 1310,
-  while an ordinary swipe up started at 1360. A second round (5 of each, near the bottom)
-  settles the start zone before part 4 is built.
+- Up from the bottom edge (second round, 2026-11-30): six of seven attempts started on the
+  screen's last row (y 1403, x 927–956); the seventh started at y 1344 and moved only 108,
+  short of a swipe anyway. Eleven ordinary swipes up, started low as if scrolling a list,
+  began at y 1255 or higher (x anywhere). With round 1 (1403, 1403, 1310 for the edge; an
+  ordinary one at 1360), the rule is: "from the bottom edge" = starting within 4 design px
+  of the bottom (y ≥ 1394), within 100 design px of the centre (x 702–1170), then a swipe
+  up as above. 8 of 10 edge attempts pass, no ordinary swipe does; the misses started
+  well up the screen and read as ordinary swipes (on a list they turn its page, elsewhere
+  nothing).
 
 - **Swipe up from the bottom centre** (starting in the bottom padding, around the
   battery's tap area) opens the contents page, from every view but the contents page.
