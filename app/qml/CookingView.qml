@@ -21,6 +21,7 @@ Item {
     property var cooking: null             // what to show (CookingNav.shown), or null
     property bool loading: false           // `cooking` is a stand-in until the add-on answers (CookingNav.loading)
     property var now: new Date()
+    property string status: ""             // "Last updated 10:42" under the date; "" hides it
     property var actions: null
     property Item panel: null              // the ActivityPanel: what its rows need
     signal failed(string text)
@@ -92,7 +93,19 @@ Item {
         text: Fmt.dayName(view.now) + ", " + Fmt.dayMonth(view.now)
         color: Theme.grey
     }
+    Txt {
+        id: lastUpdated
+        objectName: "sideLastUpdated"
+        visible: view.status !== ""
+        x: view.sideX + view.col3 - width
+        boxTop: date.boxTop + Theme.text[1]
+        text: view.status
+        font.bold: true
+        color: Theme.ink
+    }
+    // The lowest line of the side column's head: what the photo and the panel hang from.
     readonly property real dateBaseline: date.boxTop + Theme.baselineIn(Theme.text[0], Theme.text[1])
+    readonly property real headBaseline: status !== "" ? lastUpdated.boxTop + Theme.baselineIn(Theme.text[0], Theme.text[1]) : dateBaseline
 
     // The activity panel's rows, stacked 16 apart: what it needs to show them all.
     readonly property real panelNeed: {
@@ -101,14 +114,16 @@ Item {
         return t * panel.timerHeight + m * panel.mediaHeight + Math.max(0, t + m - 1) * panel.gap;
     }
     readonly property var photo: kind === "recipe" && cooking.recipe ? cooking.recipe.photo : null
-    readonly property real photoTop: dateBaseline + Theme.px(16)
+    readonly property real photoTop: headBaseline + Theme.px(16)
     // Whole pixels, rounded down: the panel then never ends up a hair short of its rows.
     readonly property real photoRoom: Math.floor(panelBottom - photoTop - (panelNeed > 0 ? panelNeed + Theme.px(16) : 0))
     readonly property bool showPhoto: !!(photo && photo.key) && photoRoom >= Theme.px(60)
-    // The room with no rows: the add-on renders the photo to cover this (549 x 789).
-    readonly property real photoRoomMax: Math.floor(panelBottom - photoTop)
-    // 16 under the photo, or under the date.
-    readonly property real panelTop: showPhoto ? photoTop + photoRoom + Theme.px(16) : dateBaseline + Theme.px(16)
+    // The most room the photo can ever have (no rows, no status line): the add-on
+    // renders it to cover this (549 x 789). Independent of the status line so
+    // going offline never changes the decode size.
+    readonly property real photoRoomMax: Math.floor(panelBottom - (dateBaseline + Theme.px(16)))
+    // 16 under the photo, or under the head.
+    readonly property real panelTop: showPhoto ? photoTop + photoRoom + Theme.px(16) : headBaseline + Theme.px(16)
 
     Image {
         objectName: "photo"

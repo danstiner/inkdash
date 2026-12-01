@@ -6,6 +6,7 @@ import "Fmt.js" as Fmt
 Item {
     id: head
     required property date now
+    property string status: ""        // the line under the date; "" hides it
     signal menuRequested()
 
     width: 232
@@ -65,6 +66,16 @@ Item {
         boxTop: day.boxTop + Theme.h2[1]
         text: Fmt.dayMonth(head.now)
         color: Theme.grey
+    }
+    Txt {
+        id: lastUpdated
+        objectName: "lastUpdated"
+        visible: head.status !== ""
+        x: day.x
+        boxTop: date.boxTop + Theme.text[1]
+        text: head.status
+        font.bold: true
+        color: Theme.ink
     }
     MouseArea {
         width: parent.width

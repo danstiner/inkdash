@@ -272,6 +272,12 @@ Window {
                 }
             }
 
+            BatteryMark {
+                known: win.battery.known && !win.lowBattery
+                level: win.battery.level
+                charging: win.battery.charging
+            }
+
             Rectangle {
                 id: flash
                 anchors.fill: parent

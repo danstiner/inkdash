@@ -122,6 +122,7 @@ Item {
         y: Theme.pad
         width: 2 * dash.col3 + Theme.columnGutter
         now: dash.now
+        status: dash.lastUpdatedText
         onMenuRequested: dash.menuRequested()
     }
 
@@ -212,6 +213,7 @@ Item {
         cooking: dash.shownCooking
         loading: nav.loading
         now: dash.now
+        status: dash.lastUpdatedText
         actions: dash.actions
         panel: activity
         onFailed: text => dash.addFailure(text)
@@ -239,13 +241,7 @@ Item {
         onFailed: text => dash.addFailure(text)
     }
 
-    readonly property var offlineRows: {
-        if (online)
-            return [];
-        const known = lastMessageAt instanceof Date && !isNaN(lastMessageAt);
-        return [{ icon: "offline", strong: true,
-                  text: known ? "Offline since " + Fmt.clock(Fmt.hhmm(lastMessageAt)) : "Offline" }];
-    }
+    readonly property string lastUpdatedText: Fmt.lastUpdated(online, lastMessageAt, now)
 
     // "Couldn't reach …" rows for failureMs; the same text shares one row.
     property var failures: []                 // [{text, until}]
@@ -280,7 +276,7 @@ Item {
             shownCardTypes: (dash.d.cards || []).slice(0, 4).map(c => c && c.type)
             onFailed: text => dash.addFailure(text)
             onCookRequested: nav.cook()
-            extraRows: card && card.type === "status" ? dash.offlineRows.concat(dash.failureRows) : []
+            extraRows: card && card.type === "status" ? dash.failureRows : []
         }
     }
 
@@ -295,7 +291,7 @@ Item {
                            : undefined
         actions: dash.actions
         shownCardTypes: ["status"]
-        extraRows: dash.offlineRows.concat(dash.failureRows)
+        extraRows: dash.failureRows
     }
 
     // Over everything. The MouseArea keeps taps from reaching the dashboard

@@ -237,6 +237,7 @@ Item {
 
             // × at the card's right edge, centred on the title's capitals, 54 x 44.
             const x = find(c, "close");
+            compare(x.iconName, "close-grey");
             compare(x.width, Theme.px(54)); compare(x.height, Theme.px(44));
             near(rightOf(find(x, "icon"), dash), Theme.px(517.4), "× glyph right");
             near(topOf(x, dash) + x.height / 2, titleCaps + Theme.serifCap * Theme.h3[0] / 2, "× centred on caps");
@@ -340,6 +341,35 @@ Item {
             dash.d = withCooking(ribs(), { activity: { timers: [], media: [] } });
             compare(String(photo.source), source);
             compare(photo.sourceSize.height, h);
+        }
+
+        function test_side_last_updated() {
+            const panelRows = { activity: { timers: [{ entity: "timer_list.k", id: "a", name: "Wine", status: "paused", finishesAt: null, remaining: 60 }], media: [] } };
+            const on = dashWith(ribs(), { online: false, lastMessageAt: new Date(2026, 10, 26, 10, 42), now: new Date(2026, 10, 26, 14, 47) }, panelRows).dash;
+            const off = dashWith(ribs(), { now: new Date(2026, 10, 26, 14, 47) }, panelRows).dash;
+            const lu = find(on, "sideLastUpdated"), date = find(on, "sideDate");
+            verify(lu.visible);
+            compare(lu.text, "Last updated 10:42");
+            verify(lu.font.bold);
+            compare(lu.boxTop, date.boxTop + Theme.text[1]);
+            near(rightOf(lu, on), rightOf(date, on), "right-aligned like the date");
+            verify(!find(off, "sideLastUpdated").visible);
+            const cv = find(on, "cookingView"), cvOff = find(off, "cookingView");
+            const pOn = find(on, "photo"), pOff = find(off, "photo");
+            compare(pOn.sourceSize.height, pOff.sourceSize.height);
+            compare(pOn.sourceSize.width, pOff.sourceSize.width);
+            compare(String(pOn.source), String(pOff.source));
+            near(cv.photoTop - cvOff.photoTop, Theme.text[1], "photo moves");
+            near(cv.panelTop - cvOff.panelTop, 0, "under the photo the panel stays at the bottom");
+            // with no photo the panel hangs from the head
+            const bare = { view: "recipe", canShop: false,
+                recipe: { id: "bare", name: "Toast", meta: "", photo: null, ingredients: [], steps: [step("Toast it.")] } };
+            const b1 = dashWith(bare, { online: false, lastMessageAt: new Date(2026, 10, 26, 10, 42), now: new Date(2026, 10, 26, 14, 47) }, panelRows).dash;
+            const b0 = dashWith(bare, { now: new Date(2026, 10, 26, 14, 47) }, panelRows).dash;
+            near(find(b1, "cookingView").panelTop - find(b0, "cookingView").panelTop, Theme.text[1], "panel top moves");
+            near(bottomOf(find(b1, "activity"), b1), Theme.px(457), "panel bottom");
+            const panel = find(on, "activity");
+            verify(bottomOf(panel, on) <= cv.panelBottom + 1, "panel ends above panelBottom");
         }
 
         function test_photo_hidden_under_60_px() {
@@ -624,7 +654,6 @@ Item {
             near(rightOf(find(ip, "next"), c), Theme.px(180), "ingredient pager right");
             verify(leftOf(ip, c) >= 0, "ingredient pager inside its column");
             compare(find(ip, "next").width, Theme.px(44)); compare(find(ip, "next").height, Theme.px(44));
-            near(baselineOf(find(ip, "count"), c), c.height, "count on the card's bottom");
             near(baselineOf(find(ip, "count"), c), baselineOf(find(mp, "count"), c), "pagers level");
             verify(bottomOf(ip, dash) <= Theme.canvasHeight);
 
@@ -713,7 +742,32 @@ Item {
             compare(c.ingPages, 1);
             const ings = rows(c, "ing");
             compare(ings.length, n);
-            verify(bottomOf(ings[ings.length - 1], c) > c.height - find(c, "ingPager").countBaseline, "uses the room a pager would take");
+            verify(bottomOf(ings[ings.length - 1], c) > c.height - find(c, "ingPager").inkBottom, "uses the room a pager would take");
+        }
+
+        // The chevrons' ink ends on the frame's bottom edge, not below it.
+        function test_pager_ink_on_bottom_edge() {
+            const c = card(longRecipe(30, 15)).card;
+            const picks = [];
+            for (const n of ["ingPager", "methodPager"]) picks.push({ pager: find(c, n), frame: c, name: n });
+            const recipes = [];
+            for (let i = 0; i < 30; i++) recipes.push({ id: "q" + i, name: "Recipe " + i });
+            const p = createTemporaryObject(pickerC, root, { cooking: picker({ categories: [{ name: "All", recipes: recipes }] }) });
+            picks.push({ pager: find(p, "pager"), frame: p, name: "pager" });
+            // Real pixels: the lowest dark row under each pager's chevrons.
+            for (const q of picks) {
+                verify(q.pager.visible, q.name + " shows");
+                const img = grabImage(q.frame);
+                const x0 = Math.max(0, Math.floor(q.pager.x)), x1 = Math.min(img.width, Math.ceil(q.pager.x + q.pager.width));
+                let low = -1;
+                for (let y = img.height - 1; y >= Math.floor(q.pager.y) && low < 0; y--)
+                    for (let x = x0; x < x1; x++)
+                        if (img.red(x, y) < 160) { low = y; break; }
+                verify(low >= 0, q.name + " has ink");
+                const edge = low + 1;
+                verify(edge <= q.frame.height, q.name + " ink below the frame: " + edge + " vs " + q.frame.height);
+                verify(edge >= q.frame.height - 1, q.name + " ink short of the edge: " + edge + " vs " + q.frame.height);
+            }
         }
 
         // ---- close
@@ -762,6 +816,7 @@ Item {
             dash.failures = [];
             dash.d = withCooking(picker());
             compare(pol.soon, ++soon);
+            compare(find(find(dash, "recipePicker"), "close").iconName, "close-grey");
             tapOn(find(find(dash, "recipePicker"), "close"));
             compare(lastSent(fake), { action: "cooking.close" });
             verify(!find(dash, "cookingView").visible);

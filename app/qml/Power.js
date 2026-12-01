@@ -19,3 +19,16 @@ function reportMessage(battery) {
         return null;
     return { type: "device", battery: { level: battery.level, charging: battery.charging } };
 }
+
+// The battery mark: parts lit, one per 20% above 20 (empty at 20% and below).
+function batteryParts(level) {
+    return Math.max(0, Math.min(4, Math.ceil((level - 20) / 20)));
+}
+
+// Top-left of the battery mark, in whole screen pixels: the badge (lead) and
+// body centred across the canvas, vertically centred on the middle of the
+// bottom padding.
+function batteryOrigin(canvasWidth, canvasHeight, pad, bodyWidth, bodyHeight, lead) {
+    return { x: Math.round((canvasWidth - (lead || 0) - bodyWidth) / 2),
+             y: Math.round(canvasHeight - pad / 2 - bodyHeight / 2) };
+}

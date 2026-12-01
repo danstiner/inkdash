@@ -153,12 +153,16 @@ Item {
             const dash = createTemporaryObject(dashC, root, { online: false, lastMessageAt: new Date(2026, 10, 26, 14, 47) })
             const home = find(dash, "status")
             verify(home)
-            compare(home.rows.map(r => r.text), ["Offline since 2:47", "Everything locked"])
-            compare(home.rows[0].icon, "offline")
+            compare(home.rows.map(r => r.text), ["Everything locked"])
+            compare(find(dash, "lastUpdated").text, "Last updated 2:47")
+            compare(find(dash, "cookingHome").extraRows.length, 0)
             dash.lastMessageAt = undefined
-            compare(find(dash, "status").rows[0].text, "Offline")
-            dash.online = true
             compare(find(dash, "status").rows.map(r => r.text), ["Everything locked"])
+            compare(find(dash, "lastUpdated").text, "Not updated yet")
+            dash.addFailure("Couldn't reach X")
+            compare(find(dash, "status").rows.map(r => r.text), ["Couldn't reach X", "Everything locked"])
+            dash.online = true
+            compare(find(dash, "lastUpdated").text, "")
         }
 
         function test_dualHeatCappedBelowCool() {

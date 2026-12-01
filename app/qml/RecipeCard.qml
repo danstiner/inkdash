@@ -54,8 +54,8 @@ Item {
     readonly property real stepGap: Theme.px(12)
     readonly property real stepsTop: stepsTopFor(ingTop)
     property real bodyX: Theme.px(20)                                // the step text, after its number
-    // A pager's count sits on the card's bottom edge; a column that pages stops above its tap areas.
-    readonly property real pagerTop: height - stepPager.countBaseline
+    // A pager's chevron ink ends on the card's bottom edge; a column that pages stops above its tap areas.
+    readonly property real pagerTop: height - stepPager.inkBottom
 
     // As functions too, so relayout() can work from `cooking` before the bindings above catch up.
     function bodyTopFor(meta) { return meta ? metaTop + Theme.text[1] + Theme.px(18) : Theme.h3[1] + Theme.px(14); }
@@ -349,7 +349,7 @@ Item {
         objectName: "close"
         x: card.width - width + (width - Theme.px(24)) / 2
         y: card.titleCapTop + Theme.serifCap * Theme.h3[0] / 2 - height / 2
-        iconName: "x"
+        iconName: "close-grey"
         onClicked: card.closeRequested()
     }
     Txt {
@@ -484,7 +484,7 @@ Item {
         objectName: "ingPager"
         visible: card.ingPages > 1
         x: card.ingW - width
-        y: card.height - countBaseline
+        y: card.height - inkBottom
         page: card.ingPage
         pages: card.ingPages
         onTurned: p => card.ingPage = p
@@ -494,7 +494,7 @@ Item {
         objectName: "methodPager"
         visible: card.stepPages > 1
         x: card.width + Theme.px(15) - width             // the › glyph about level with the card's edge
-        y: card.height - countBaseline
+        y: card.height - inkBottom
         page: card.stepPage
         pages: card.stepPages
         onTurned: p => card.stepPage = p

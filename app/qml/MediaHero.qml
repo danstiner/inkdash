@@ -104,7 +104,7 @@ Item {
         y: hero.buttonsTop
         width: hero.slotWidth(0)
         visible: !!hero.m.canVolume
-        iconName: "volume-down"
+        iconName: "volume-down-grey"
         onClicked: hero.action("media.volume_down")
     }
     IconButton {
@@ -113,7 +113,7 @@ Item {
         y: hero.buttonsTop
         width: hero.slotWidth(1)
         visible: !!hero.m.canPrevious
-        iconName: "skip-back"
+        iconName: "skip-back-grey"
         onClicked: hero.action("media.previous")
     }
     CircleButton {
@@ -121,7 +121,7 @@ Item {
         x: hero.slotLeft(2)
         y: hero.buttonsTop
         width: hero.slotWidth(2)
-        iconName: hero.m.playing ? "pause" : "play"
+        iconName: hero.m.playing ? "pause-grey" : "play-grey"
         onClicked: hero.action("media.play_pause")
     }
     IconButton {
@@ -130,7 +130,7 @@ Item {
         y: hero.buttonsTop
         width: hero.slotWidth(3)
         visible: !!hero.m.canNext
-        iconName: "skip-forward"
+        iconName: "skip-forward-grey"
         onClicked: hero.action("media.next")
     }
     IconButton {
@@ -139,7 +139,7 @@ Item {
         y: hero.buttonsTop
         width: hero.slotWidth(4)
         visible: !!hero.m.canVolume
-        iconName: "volume-up"
+        iconName: "volume-up-grey"
         onClicked: hero.action("media.volume_up")
     }
 }

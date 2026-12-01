@@ -46,7 +46,7 @@ Rectangle {
         // The icon's right edge on the padding, centred on the headers' capitals.
         x: view.width - Theme.pad - width + (width - Theme.px(24)) / 2
         y: Math.round(view.dayCapMid - height / 2)
-        iconName: "x"
+        iconName: "close-grey"
         onClicked: view.closed()
     }
     Repeater {

@@ -15,7 +15,7 @@ Item {
     height: Theme.px(95)
 
     readonly property int maxRows: 3
-    property var extraRows: []         // shown ahead of status.rows (e.g. "Offline since")
+    property var extraRows: []         // shown ahead of status.rows (e.g. failures)
 
     property var shownCardTypes: []    // rows with `hideWith` among these are left out
 
