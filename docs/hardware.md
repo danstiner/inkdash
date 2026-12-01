@@ -170,11 +170,26 @@ refused downloads), so their energy per update and standby draw are still open.
 | Price, stock (buy-lcd.com) | price not checked; one retailer showed it sold out | $129.55 panel + $106.84 TCON board; both 0 in stock | no listing found; likely the most expensive |
 | Fit | simplest: nothing between it and the nRF54; Zephyr has a UC8179-family driver; but 4 greys and a new 800 × 480 layout (TODO.md: "7.3" layout") | the current 800 × 600 design grid and 16-grey artwork carry over; the TCON adds cost, power and parts | bigger than the brief; same TCON question as the 10.3" |
 
+- **GDEP103TC2-FT11 power (*published*, spec section 6.2, read 2026-12-01):** panel power while
+  updating 379.77 mW typical, 5525.15 mW max (content-dependent); standby 1.22 mW max; logic
+  3.3 V at 3.6 mA typical (9.1 max); drive rails the TCON must make: source ±15 V, gate +28 V and
+  −20 V. The panel shows 2–16 greys "depending on the display controller and the associated
+  waveform file". Front light 27 V; touch 3.3 V, GT9110H. 1.93 mm thick with both bonded; 110 g.
+  - *Estimate* per update, panel only at typical power from a 3.7 V cell, before the PMIC's
+    losses and the IT8951's own draw: full GC (450 ms) ~13 µAh; partial DU (220 ms) ~6 µAh;
+    fast A2 (120 ms) ~3.4 µAh; worst case (max power, 450 ms) ~0.19 mAh.
+  - A clock redraw every minute in DU is ~9 mAh a day, ~0.35 mA for the panel alone: more than
+    the smaller-panel screen line in the budget below. Every 2–5 minutes, or PIR gating, brings it
+    down.
+  - Standby has to be power-gated: left powered, 1.22 mW is ~0.33 mA, as much as the whole radio
+    budget. Switch off the rails and the panel between updates (the image stays); the E1003 must
+    do the same to reach its 6 months.
 - **The 10.3" also comes plain:** the GDEP103TC2 is the same panel (active area 157.25 ×
   209.66 mm) without touch or front light, with both offered as customisations. The
   GDEP103TC2-FT11, GDEP103TC2 and DEJA-TC103 spec PDFs hold the electrical figures; their links
-  refuse automated downloads (HTTP 403), so download them from Good Display's product pages by
-  hand.
+  refuse automated downloads (HTTP 403); the FT11's opens in Good Display's online viewer, which
+  is where the figures above come from. The DEJA-TC103's (the IT8951 board: its draw while
+  updating and switched off) is still to read.
 - **The TCON's power is the open question for the 10.3" and 13.3".** The DEJA-TC103 is
   "powered via USB-C"; for a battery we'd feed it from our own regulator and either switch it
   off between updates (it then loses its frame, so each update re-sends the image: about
