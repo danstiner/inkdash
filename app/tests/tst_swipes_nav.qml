@@ -109,7 +109,7 @@ Item {
         function swipe(x0, y0, x1, y1) { Touch.swipe(tc, root, x0, y0, x1, y1); }
         function up(x, y) { swipe(x, y, x, y - 400); }
         function down(x, y) { swipe(x, y, x, y + 400); }
-        function goRight(y) { swipe(100, y, 500, y); }
+        function goRight(y) { swipe(36, y, 436, y); }
         function find(it, name) { return root.find(it, name); }
         function center(dash, item) { return item.mapToItem(dash, item.width / 2, item.height / 2); }
         function tapItem(dash, item) { const p = center(dash, item); Touch.tap(tc, root, p.x, p.y); }
@@ -188,7 +188,7 @@ Item {
         }
 
         function test_back_from_pages() {
-            for (const y of [37, 196]) {
+            for (const y of [100, 700, 1300]) {
                 let dash = make();
                 dash.pages.open("calendar", "contents");
                 goRight(y);
@@ -215,26 +215,38 @@ Item {
         function test_back_bounds() {
             const dash = make();
             dash.pages.open("calendar", "contents");
-            for (const y of [36, 197]) {
-                goRight(y);
-                compare(dash.pages.page, "calendar", "y " + y);
+            for (const y of [100, 700, 1300]) {
+                swipe(36, y, 436, y);
+                compare(dash.pages.page, "contents", "x 36, y " + y);
+                dash.pages.open("calendar", "contents");
+                swipe(37, y, 437, y);
+                compare(dash.pages.page, "calendar", "x 37, y " + y);
                 compare(dash.pages.from, "contents");
             }
+            // The old title band no longer goes back.
+            swipe(900, 100, 1300, 100);
+            compare(dash.pages.page, "calendar");
+            swipe(100, 100, 500, 100);
+            compare(dash.pages.page, "calendar");
+        }
+
+        function test_back_on_the_dashboard_does_nothing() {
+            const dash = make();
+            goRight(700);
+            compare(dash.pages.page, "");
+            verify(!dash.cooking);
+            compare(dash.actions.sent.length, 0);
         }
 
         function test_back_with_failed_close_stays_on_cooking() {
-            const dash = make();
-            dash.pages.open("contents");
-            tapItem(dash, rowButton(dash));
-            verify(dash.cooking);
+            const dash = make({ d: cookingData() });
             dash.actions.refuse = true;
-            dash.actions.sent = [];
-            goRight(100);
+            goRight(700);
             verify(dash.cooking);
             compare(dash.pages.page, "");
         }
 
-        function test_back_from_cooking_to_contents() {
+        function test_back_from_the_picker_to_contents() {
             let dash = make();
             dash.pages.open("contents");
             tapItem(dash, rowButton(dash));
@@ -242,7 +254,7 @@ Item {
             verify(dash.cooking);
             verify(dash.pages.cookFromContents);
             dash.actions.sent = [];
-            goRight(100);
+            goRight(700);
             compare(dash.actions.sent.length, 1);
             compare(dash.actions.sent[0].a, { action: "cooking.close" });
             compare(dash.pages.page, "contents");
@@ -253,7 +265,7 @@ Item {
             tapItem(dash, rowButton(dash));
             verify(dash.cooking);
             dash.actions.sent = [];
-            goRight(100);
+            goRight(700);
             compare(dash.actions.sent.length, 0);
             verify(!dash.cooking);
             compare(dash.pages.page, "contents");
@@ -265,9 +277,69 @@ Item {
             tapItem(dash, btn);
             verify(dash.cooking);
             dash.actions.sent = [];
-            goRight(100);
+            goRight(700);
             compare(dash.actions.sent.length, 1);
             compare(dash.pages.page, "");
+        }
+
+        function test_back_from_a_recipe_goes_to_the_picker() {
+            const dash = make();
+            dash.pages.open("contents");
+            tapItem(dash, rowButton(dash));
+            dash.d = baseData({ cooking: manyPicker() });
+            dash.d = baseData({ cooking: longRecipe() });
+            compare(dash.shownCooking.view, "recipe");
+            verify(dash.pages.cookFromContents);
+            dash.actions.sent = [];
+            goRight(700);
+            compare(dash.actions.sent.length, 1);
+            compare(dash.actions.sent[0].a, { action: "cooking.picker" });
+            compare(dash.shownCooking.view, "picker");
+            compare(dash.pages.page, "");
+            verify(dash.pages.cookFromContents, "the flag survives");
+            dash.d = baseData({ cooking: manyPicker() });
+            dash.actions.sent = [];
+            goRight(700);
+            compare(dash.actions.sent.length, 1);
+            compare(dash.actions.sent[0].a, { action: "cooking.close" });
+            compare(dash.pages.page, "contents");
+        }
+
+        function test_back_from_a_recipe_offline_closes() {
+            let dash = make({ d: baseData({ cooking: longRecipe() }), online: false });
+            goRight(700);
+            compare(dash.actions.sent.length, 0);
+            verify(!dash.cooking);
+            compare(dash.pages.page, "");
+            dash.destroy();
+
+            dash = make({ online: false });
+            dash.pages.open("contents");
+            tapItem(dash, rowButton(dash));
+            dash.d = baseData({ cooking: manyPicker() });
+            dash.d = baseData({ cooking: longRecipe() });
+            dash.actions.sent = [];
+            goRight(700);
+            compare(dash.actions.sent.length, 0);
+            verify(!dash.cooking);
+            compare(dash.pages.page, "contents");
+        }
+
+        function test_back_from_a_category_returns_to_the_list() {
+            const data = { view: "picker", planned: [], recent: [], categories: [
+                { name: "Dinner", recipes: [{ id: "d1", name: "Chili" }, { id: "d2", name: "Stew" }] },
+                { name: "Soups", recipes: [{ id: "s1", name: "Bean soup" }] }] };
+            const dash = make({ d: baseData({ cooking: data }) });
+            const pick = find(dash, "recipePicker");
+            tapItem(dash, find(pick, "browseRow0"));
+            compare(pick.category, "Dinner");
+            goRight(700);
+            compare(pick.category, "");
+            compare(dash.actions.sent.length, 0);
+            verify(dash.cooking);
+            goRight(700);
+            compare(dash.actions.sent.length, 1);
+            compare(dash.actions.sent[0].a, { action: "cooking.close" });
         }
 
         function bigRecipe() {

@@ -28,9 +28,10 @@ import "Week.js" as Week
 //
 // Swipes (SwipeLayer, fed to swipe() by Main): up from the bottom edge opens
 // the contents page; down from the top edge closes the open page or the
-// cooking view; left to right across the title band goes back (to contents
-// when the page was opened from it, and from cooking to contents when cooking
-// was started there); up or down elsewhere turns the page of the SwipeZone
+// cooking view; left to right from the left edge goes back one level, like a
+// phone (a page to where it was opened from; a recipe to the picker; a
+// category to the category list; the picker to the dashboard, or to contents
+// when cooking was started there); up or down elsewhere turns the page of the SwipeZone
 // under the start point. The Touch test takes none.
 Item {
     id: dash
@@ -362,6 +363,12 @@ Item {
             else
                 pages.close();
         } else if (cooking) {
+            if (cookingView.back())
+                return;
+            if (online && shownCooking && shownCooking.view === "recipe" && !nav.pending) {
+                nav.picker();
+                return;
+            }
             const toContents = pages.cookFromContents;
             closeCooking();
             if (toContents && !cooking)
@@ -397,7 +404,7 @@ Item {
                 pages.close();
             else if (cooking)
                 closeCooking();
-        } else if (kind === "right" && y >= Theme.pad && y < Theme.px(84)) {
+        } else if (kind === "right" && x < Theme.pad) {
             back();
         } else if (kind === "up" || kind === "down") {
             const z = zoneAt(x, y);

@@ -58,6 +58,12 @@ Item {
     readonly property int pages: Math.max(1, Math.ceil(browse.length / perPage))
     readonly property var browseShown: browse.slice(page * perPage, (page + 1) * perPage)
     function openCategory(name) { category = name; page = 0; }
+    // Out of an open category, back to the list; false when there is none.
+    function up() {
+        if (category === "" || single) return false;
+        openCategory("");
+        return true;
+    }
     // A category the add-on no longer lists: back to the list.
     onCurrentChanged: if (category !== "" && !current) openCategory("")
     // Down to one list: nothing open; that list is BROWSE now.
@@ -176,7 +182,7 @@ Item {
         }
         MouseArea {
             anchors.fill: parent
-            onClicked: pick.openCategory("")
+            onClicked: pick.up()
         }
     }
     Repeater {

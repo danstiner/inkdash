@@ -1291,5 +1291,64 @@ Item {
                 verify(m.advanceWidth <= Theme.cardWidth - Theme.px(26), text + ": " + m.advanceWidth);
             }
         }
+
+        function test_picker_from_a_recipe_shows_the_picker_at_once() {
+            const pol = createTemporaryObject(policyC, root);
+            const t = dashWith(ribs(), { policy: pol });
+            const dash = t.dash, fake = t.fake;
+            const soon = pol.soon;
+            dash.back();
+            compare(lastSent(fake), { action: "cooking.picker" });
+            compare(dash.shownCooking.view, "picker");
+            const p = find(dash, "recipePicker");
+            verify(visibleIn(p));
+            verify(find(p, "loading").visible);
+            compare(pol.soon, soon + 1);
+            // A stale push still showing the recipe doesn't end it.
+            dash.d = withCooking(ribs());
+            compare(dash.shownCooking.view, "picker");
+            verify(find(p, "loading").visible);
+            // The picker's push does.
+            dash.d = withCooking(picker());
+            compare(dash.shownCooking.view, "picker");
+            verify(!find(find(dash, "recipePicker"), "loading").visible);
+            compare(find(dash, "recipeCard"), null);
+            // Another back from the picker closes.
+            dash.back();
+            compare(lastSent(fake), { action: "cooking.close" });
+        }
+
+        function test_picker_from_a_recipe_failure_goes_back_to_the_recipe() {
+            let t = dashWith(ribs());
+            let dash = t.dash, fake = t.fake;
+            dash.back();
+            compare(dash.shownCooking.view, "picker");
+            fake.actionResult(fake.sent[0].id, false, "x");
+            compare(dash.shownCooking.view, "recipe");
+            verify(homeTexts(dash).indexOf("Cook failed") >= 0, homeTexts(dash));
+            dash.destroy();
+            // Refused: it never leaves the recipe.
+            t = dashWith(ribs());
+            dash = t.dash; fake = t.fake;
+            fake.refuse = true;
+            dash.back();
+            compare(dash.shownCooking.view, "recipe");
+            verify(homeTexts(dash).indexOf("Cook failed") >= 0);
+            dash.destroy();
+            // Silence.
+            t = dashWith(ribs());
+            dash = t.dash;
+            dash.back();
+            compare(dash.shownCooking.view, "picker");
+            tryVerify(() => dash.shownCooking.view === "recipe", 2000, "back to the recipe after the timeout");
+            verify(homeTexts(dash).indexOf("Cook failed") >= 0);
+        }
+
+        function test_back_from_the_picker_asks_nothing_new() {
+            const t = dashWith(picker());
+            t.dash.back();
+            compare(lastSent(t.fake), { action: "cooking.close" });
+            compare(t.fake.sent.length, 1);
+        }
     }
 }

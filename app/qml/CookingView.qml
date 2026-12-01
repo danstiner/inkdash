@@ -33,6 +33,9 @@ Item {
     readonly property real sideX: Theme.pad + 2 * (col3 + Theme.columnGutter)
     readonly property real panelBottom: height - Theme.pad - Theme.px(95) - Theme.cardsGap   // 457: the Home card's top - 32
 
+    // One level up inside the view (the picker's category to its list); false when there is none.
+    function back() { return !!(frame.item && frame.item.up && frame.item.up()); }
+
     // ---- columns 1-2
     Loader {
         id: frame

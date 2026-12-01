@@ -105,8 +105,8 @@ They invert while pressed, which is the quickest feedback e-ink can give.
   use `--show contents`). It lists Cook, Calendar and Art, and has Refresh data, Clean
   screen (a black/white flash that clears ghosting), Rotate 180° and Exit to
   reMarkable; long-press its tablet heading for the touch test.
-- **Swipes:** swipe down from the top edge to close, and left to right across
-  the title to go back.
+- **Swipes:** swipe down from the top edge to close, and swipe in from the
+  left edge to go back.
 
 With a `ws://` data source (the add-on's `/live`), taps go back to Home Assistant
 as actions: the thermostat's set points, a light's or switch's on/off, completing a
