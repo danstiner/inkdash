@@ -48,14 +48,47 @@ own could keep push updates, touch and even a wake word, and still last months.
   (a wake about every 205 ms). It receives about 1.3 small packets a second, mostly LAN chatter
   (ARP, IPv6 neighbour discovery, mDNS, SSDP); the dashboard's own traffic is a heartbeat a
   minute and a push per change.
-- Suspended (`mem`, woken by the RTC), the draw is under about 3 mA (10-minute test; the fuel
-  gauge reports in 0.5 mAh steps). A 1-hour test is running to pin it down. After waking, Wi-Fi
-  reassociates in 5.3 s and the add-on is reachable after 11.5 s, so a wake that fetches data
-  costs roughly 0.5 mAh.
+- Suspended (`mem`, woken by the RTC), the draw is under 0.5 mA: over a 1-hour suspend the
+  fuel gauge's charge didn't move (it reports in 0.5 mAh steps; awake, it counted 3 mAh in
+  90 s, ~120 mA, as expected). After waking, Wi-Fi reassociates in 5.3 s and the add-on is
+  reachable after 11.4 s (both tests), so a wake that fetches data costs roughly 0.5 mAh.
 - Only the power button and the RTC wake it; touch can't. So on the rM2, battery life comes
-  from suspending between updates: roughly 3–6 mA (3–5 weeks) with the clock redrawn every
-  5 minutes and data fetched every 15 (*estimate*), at the cost of instant updates and
-  tap-to-wake.
+  from suspending between updates: roughly 2.5–3.5 mA, about 4–6 weeks (*estimate*: under
+  0.5 mA asleep, a clock-only wake every 5 minutes at ~0.05–0.1 mAh each, a data fetch every
+  15 minutes at ~0.5 mAh), at the cost of instant updates and tap-to-wake.
+
+## Inside the reMarkable 2 (read off the tablet, 2026-12-01)
+
+Read-only, from the device tree, sysfs and the filesystem.
+
+- **The panel is driven in software.** The display output is the i.MX7's generic LCD
+  controller (`fb0` is `mxs-lcdif`), not its e-paper controller (EPDC, which the rM2 doesn't
+  use; the rM1's i.MX6 did). The framebuffer is 260 × 23,936 at 32 bits: no image size, but the
+  raw panel-timing stream, many frames of drive data stacked up. A software timing controller
+  ("SWTCON") on the two Cortex-A7 cores looks each changing pixel up in the waveform every frame
+  and writes the drive data; the LCD controller clocks it out. It lives in reMarkable's Qt
+  `epaper` platform plugin (`libepaper.so`, `QT_QUICK_BACKEND=epaper`), which inkdash runs on.
+  Why: pen latency (pixels under the pen tip can start changing at once), many small regions
+  updating independently, control over the waveforms, and no extra chip beside a processor they
+  already need. The cost is power: the A7s and DDR are busy for every update.
+- **E-paper power chip:** Silergy SY7636A (I²C bus 3, 0x62), with its own temperature sensor;
+  VCOM −1.450 V.
+- **Waveform:** `/usr/share/remarkable/320_R467_AF4731_ED103TC2C6_VB3300-KCD_TC.wbf`: panel
+  ED103TC2C6, front plane VB3300-KCD. E Ink's file, on a device we own: fine for our own use,
+  not to redistribute.
+- **Finger touch:** Parade controller on I²C bus 2 at 0x24 (`parade,pt_i2c_adapter`), Parade's
+  TTDL driver 04.11, PIP protocol 1.7 (HID-over-I²C descriptor), firmware 3.0.950520, JTAG ID
+  0x1600 13A6. Interrupt falling-edge on GPIO 14 and reset on GPIO 13 of one bank; a `vdd`
+  supply. Sensor 159.25 × 211.66 mm, 28 × 37 electrodes, reporting in the display's own
+  1404 × 1872 coordinates, up to 10 touches, pressure to 255. The driver has an "easy wake-up
+  gesture" setting (off) and sleep control. Idle, it interrupts about 7 times a second.
+- **Pen:** a Wacom EMR digitizer (`wacom-i2c`, I²C bus 0, 0x09), a separate sheet behind the
+  panel.
+- **A replacement panel** (sold for the rM2) is this display with the Parade touch layer bonded on
+  (two cables: the wide parallel display one and a small touch one with its own little board).
+  Driving it from our own hardware needs a controller for the display, and a port of Parade's PIP
+  protocol for touch (the GPL TTDL driver in reMarkable's published kernel shows it); harder than
+  a Goodix GT911's simple registers.
 
 ## The architecture we'd aim for
 
@@ -264,6 +297,48 @@ E1003's own main board next to the ESP32-S3, not on the panel. An nRF54 would ha
 their SPI and I²C lines (ESP32 held in reset, wires to test points; J2 doesn't carry SPI). Seeed
 calls the device open source: find its schematics before opening it. The co-processor route on
 J2 gets most of the learning without a soldering iron.
+
+## Driving a parallel panel: what it takes
+
+The rM2's panel (and the GDEP103TC2 family) has no controller of its own. During an update
+something must re-send 2 bits per pixel (push black, push white, or leave alone) for every pixel
+on every frame: ~657 KB a frame at 1872 × 1404, at roughly 50–85 frames a second (the waveforms
+are tuned to the frame time), for ~10–60 frames per 16-grey change: ~30–55 MB/s on an 8- or
+16-bit bus (bus width to confirm). Each pixel's drive per frame is a waveform lookup on its old
+and new grey (and the temperature), so the controller needs both images (~2.6 MB at 4 bits).
+
+- **An nRF54LM20 alone can't:** 512 KB of RAM, no parallel display peripheral, and software
+  GPIO is far short of the bus rate. The add-on could precompute the drive data (it knows old and
+  new), but the bytes still have to reach the panel at the bus rate: too much to stream over a
+  1–2 Mbit/s radio or to hold (6–40 MB per update). Even a clock-sized partial update needs
+  ~10 MB/s, because each changed row clocks in a full 1872-pixel line. RRAM (2 MB) won't serve as
+  a framebuffer: slow writes and limited endurance, and the bus problem remains.
+- **So a panel driver is unavoidable** for a raw parallel panel; the single-chip alternative is an
+  SPI panel with its own controller (the 7.5" GDEY075T7, the 10.2" GDEM102T91), where the nRF54
+  sends one image (48–150 KB) and everything sleeps.
+
+| | ESP32-S3 drives it (EPDiy-style) + nRF54 | IT8951 controller board + nRF54LM20 |
+|---|---|---|
+| Parts | S3 module with 8 MB PSRAM ~$4–6, a power chip (TPS65185 or SY7636A); ~$15–20; EPDiy is a reference design | DEJA-TC103 ~$107 off the shelf; your own IT8951 board means a BGA, SDRAM, flash and a power chip, ~$25–40 |
+| Power during an update | panel ~380 mW typ. + S3 at full speed ~0.2–0.4 W (*estimate*) | panel + the IT8951 (unknown; also a processor with SDRAM) |
+| Between updates | both switched off; the add-on sends the region's old and new pixels, since a switched-off S3 forgets the old image | switched off; the image is re-sent after power-up |
+| Effort, quality | the panel's waveform file needed (the rM2 has one); two processors, two firmwares | works out of the box with the panel's waveform; one well-documented SPI protocol |
+
+Prototype on the IT8951 route (the E1003 is one; a DEJA-TC103 drives an rM2 replacement panel
+with no driver work). For a product, the ESP32-S3 route wins on cost and flexibility at about the
+same power, if we own the panel driving. Measure the IT8951's update energy on the E1003 first.
+
+**What we want:** fast-ish response to touch (a tap starts a visible update within a few hundred
+ms; DU and A2 partial updates take 120–220 ms on this panel) while sleeping at µA. That is a
+heterogeneous design: a slow always-on core for Thread, touch, the PIR and background work, and a
+fast core or a hardware EPDC powered only to compute and clock out updates. Candidates under
+research (from memory, to verify): NXP i.MX RT700 (always-on sense domain + main domain, large
+SRAM, display controller, 2D GPU); NXP i.MX 8ULP (always-on M33 + A35 application domain;
+possibly a hardware EPDC); Nordic nRF54H20 (several cores, Thread/Bluetooth on chip, RISC-V
+co-processors for software peripherals; 1 MB RAM); Ambiq Apollo510 (one M55 with a frugal
+low-speed mode and a 250 MHz boost, Helium vectors); STM32U5G9 (3 MB SRAM, LTDC, Stop 3 at
+~8 µA with all of it retained) as the fast side beside an nRF54; RP2350 (PIO); a small FPGA
+(the approach of Modos's open-source EPD controller).
 
 ## Power budget (*estimate*)
 
