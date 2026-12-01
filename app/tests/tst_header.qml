@@ -100,11 +100,11 @@ Item {
             verify(wday.x + wday.width <= wide.width)
         }
 
-        function test_long_press_opens_the_menu() {
+        function test_long_press_does_nothing() {
+            failOnWarning(/.?/)
             const head = createTemporaryObject(headC, root)
-            const spy = createTemporaryObject(spyC, root, { target: head, signalName: "menuRequested" })
+            verify(head.menuRequested === undefined, "the signal is gone")
             mousePress(head, head.width - 10, head.height / 2); wait(900); mouseRelease(head, head.width - 10, head.height / 2)
-            compare(spy.count, 1)
         }
     }
 

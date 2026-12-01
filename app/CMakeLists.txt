@@ -24,7 +24,6 @@ set(QML_FILES
     qml/Icon.qml
     qml/CircleButton.qml
     qml/TextButton.qml
-    qml/Sheet.qml
     qml/Masthead.qml
     qml/Weather.qml
     qml/EventList.qml
@@ -41,7 +40,6 @@ set(QML_FILES
     qml/CarCard.qml
     qml/HomeCard.qml
     qml/Gallery.qml
-    qml/SystemMenu.qml
     qml/TouchTest.qml
     qml/RefreshPolicy.qml
     qml/Pager.qml

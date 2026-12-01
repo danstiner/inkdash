@@ -36,7 +36,7 @@ Useful options (`--help` lists them all):
 | `--freeze-clock` | show the data's snapshot time (for screenshots) |
 | `--grey-levels N` | dither the artwork to N greys at the screen's own pixels (default 16 on the tablet, 0 elsewhere: grey, not dithered) |
 | `--full-refresh-after N` | full black/white refresh after N partial updates (default 30, 0 disables); also at 03:00, never within 30 s of a touch |
-| `--show gallery\|menu\|touch --screenshot out.png` | render a state to PNG and exit |
+| `--show contents\|calendar\|gallery\|touch --screenshot out.png` | render a state to PNG and exit |
 
 ## 2. Preview it on the reMarkable as a PDF
 
@@ -100,9 +100,10 @@ They invert while pressed, which is the quickest feedback e-ink can give.
 - **To-dos:** tap one to tick it. It leaves the list a moment later.
 - **Artwork:** tap it to open the gallery. In the gallery, tap the left or
   right third to browse, or the middle to return.
-- **System menu:** long-press the time. It has Refresh data, Clean screen (a
-  black/white flash that clears ghosting), Touch test, Rotate 180° and Exit to
-  reMarkable.
+- **Contents:** tap the battery at the bottom centre. It lists Cook, Calendar
+  and Art, and has Refresh data, Clean screen (a black/white flash that clears
+  ghosting), Rotate 180° and Exit to reMarkable; long-press its tablet heading
+  for the touch test.
 
 With a `ws://` data source (the add-on's `/live`), taps go back to Home Assistant
 as actions: the thermostat's set points, a light's or switch's on/off, completing a

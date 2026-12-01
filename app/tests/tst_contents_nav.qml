@@ -1,0 +1,334 @@
+import QtQuick
+import QtTest
+import inkdash
+
+// The contents page inside the dashboard: the battery tap, the section rows,
+// the values read once, the buttons (docs/superpowers/specs/2026-11-30-contents-page-design.md, "Part 3").
+Item {
+    id: root
+    width: 1872; height: 1404
+
+    Component { id: policyC; QtObject { property int soon: 0; function refreshSoon() { soon++; } } }
+    Component {
+        id: fakeC
+        QtObject {
+            property bool live: true
+            property var sent: []
+            property int nextId: 1
+            signal actionResult(int id, bool ok, string error)
+            function resolve(path) { return "http://stub/" + path; }
+            function send(a) {
+                const id = nextId++;
+                sent = sent.concat([{ id: id, a: a }]);
+                return id;
+            }
+        }
+    }
+    Component {
+        id: dashC
+        Dashboard {
+            d: root.baseData()
+            now: new Date(2026, 10, 29, 10, 7); art: undefined; artBase: ""
+            artCount: 3
+            battery: ({ known: true, level: 60, charging: false })
+            online: true
+            lastMessageAt: new Date(2026, 10, 29, 10, 0)
+            info: "Qt test"
+        }
+    }
+    SignalSpy { id: actionSpy; signalName: "menuAction" }
+
+    function baseData(extra) {
+        return Object.assign({
+            summary: "Rain later.",
+            calendar: { today: [], days: [{ date: "2026-11-29", events: [] }, { date: "2026-11-30", events: [] }, { date: "2026-12-01", events: [] }] },
+            cards: [{ type: "climate", entity: "climate.hallway", mode: "heat", action: "idle", current: 66, heatTo: 68, coolTo: 76 },
+                    { type: "actions", label: "Actions", buttons: [{ kind: "cook", name: "Cook" }] },
+                    { type: "car", battery: 72, limit: 80, line: "" },
+                    { type: "status", label: "Home", rows: [{ icon: "car", text: "EV 72%", strong: false, hideWith: "car" }] }]
+        }, extra || {});
+    }
+    function cookingData(extra) {
+        return baseData(Object.assign({ cooking: { view: "picker", planned: [], recent: [], categories: [] } }, extra || {}));
+    }
+    function find(it, name) {
+        if (it.objectName === name) return it;
+        for (const c of it.children) {
+            const f = find(c, name);
+            if (f) return f;
+        }
+        return null;
+    }
+    function texts(it, out) {
+        if (it.visible && it.text !== undefined && it.objectName !== "glyph" && it.objectName !== "count")
+            out.push(it.text);
+        for (const c of it.children) texts(c, out);
+        return out;
+    }
+
+    TestCase {
+        name: "ContentsNav"
+        when: windowShown
+
+        function init() { failOnWarning(/.?/); actionSpy.clear(); }
+        function make(props) {
+            const fake = createTemporaryObject(fakeC, root);
+            const policy = createTemporaryObject(policyC, root);
+            const dash = createTemporaryObject(dashC, root, Object.assign({ policy: policy, actions: fake }, props || {}));
+            verify(dash);
+            actionSpy.target = dash;
+            
+            return dash;
+        }
+        function tapOn(item) { mouseClick(item, item.width / 2, item.height / 2); }
+        function tapBattery(dash) { tapOn(find(dash, "batteryTap")); }
+        function page(dash) { return find(dash, "contentsLayer"); }
+        function pageView(dash) { return find(page(dash), "title") ? find(page(dash), "title").parent : null; }
+        function row(dash, i) { return find(page(dash), "row" + i); }
+        function rowNames(dash) {
+            const out = [];
+            for (let i = 0; i < 8; i++) {
+                const r = row(dash, i);
+                if (!r) break;
+                out.push(find(r, "name").text);
+            }
+            return out;
+        }
+
+        function test_battery_tap_opens_contents() {
+            const dash = make();
+            verify(!page(dash).visible);
+            tapBattery(dash);
+            compare(dash.pages.page, "contents");
+            compare(dash.pages.from, "dashboard");
+            compare(dash.policy.soon, 1);
+            verify(page(dash).visible);
+            verify(!find(dash, "masthead").visible);
+        }
+
+        function test_battery_tap_from_cooking_and_calendar() {
+            const cook = make({ d: cookingData() });
+            verify(cook.cooking);
+            const before = cook.policy.soon;            // the cooking view's own refresh
+            tapBattery(cook);
+            compare(cook.pages.page, "contents");
+            compare(cook.policy.soon, before + 1);
+            verify(!find(cook, "cookingView").visible);
+
+            const cal = make();
+            tapOn(find(cal, "eventsTap"));
+            compare(cal.pages.page, "calendar");
+            compare(cal.policy.soon, 1);
+            tapBattery(cal);
+            compare(cal.pages.page, "contents");
+            compare(cal.pages.from, "dashboard");
+            compare(cal.policy.soon, 2, "one refresh for the switch");
+        }
+
+        function test_battery_tap_is_off_while_contents_open() {
+            const dash = make();
+            tapBattery(dash);
+            compare(find(dash, "batteryTap").enabled, false);
+            tapBattery(dash);
+            compare(dash.policy.soon, 1);
+        }
+
+        // The tap area takes only its own patch: the neighbours' nearest points still reach their targets.
+        function test_battery_tap_spares_neighbours() {
+            const dash = make();
+            const tap = find(dash, "batteryTap");
+            compare(tap.width, Theme.px(44));
+            compare(tap.height, Theme.px(44));
+            compare(tap.y + tap.height, dash.height);
+            fuzzyCompare(tap.x + tap.width / 2, dash.width / 2, 1);
+            // Points just outside the area, level with it, on each side.
+            const pts = [];
+            for (const n of ["slot1", "slot2"]) {
+                const slot = find(dash, n);
+                const area = slot.mapToItem(tap.parent, 0, 0);
+                pts.push({ name: n, x: n === "slot1" ? area.x + slot.width - 2 : area.x + 2, y: dash.height - Theme.pad - 4 });
+            }
+            for (const p of pts) {
+                const slot = find(dash, p.name);
+                const loc = tap.parent.mapToItem(slot, p.x, p.y);
+                verify(loc.x >= 0 && loc.x < slot.width && loc.y >= 0 && loc.y < slot.height, p.name + " point is on the card");
+                verify(p.x < tap.x || p.x >= tap.x + tap.width, p.name + " point is outside the tap area: " + p.x + " vs " + tap.x);
+                mouseClick(dash, p.x, p.y);
+                compare(dash.pages.page, "", p.name + " tap did not open contents");
+            }
+            compare(dash.policy.soon, 0);
+            // The actions card's Cook button still reaches CookingNav.
+            const slot1 = find(dash, "slot1");
+            let btn = null;
+            (function walk(x) { if (x.iconName === "cook") btn = x; for (const c of x.children) walk(c); })(slot1);
+            verify(btn);
+            tapOn(btn);
+            compare(dash.actions.sent.length, 1);
+        }
+
+        function test_battery_tap_spares_cooking_view() {
+            // Geometric: no visible MouseArea / button of the cooking view overlaps the tap area.
+            const dash = make({ d: cookingData() });
+            const tap = find(dash, "batteryTap");
+            const r = tap.mapToItem(dash, 0, 0);
+            const hits = [];
+            (function walk(x) {
+                if (!x.visible) return;
+                const isTarget = x.hasOwnProperty("pressed") && x.hasOwnProperty("hoverEnabled") || x.iconName !== undefined && x.clicked !== undefined;
+                if (isTarget && x !== tap && x.width > 0 && x.enabled !== false) {
+                    const p = x.mapToItem(dash, 0, 0);
+                    const full = x.width >= dash.width - 1 && x.height >= dash.height - 1;
+                    if (!full && p.x < r.x + tap.width && p.x + x.width > r.x && p.y < r.y + tap.height && p.y + x.height > r.y)
+                        hits.push(x.objectName + "@" + p.x + "," + p.y + " " + x.width + "x" + x.height);
+                }
+                for (const c of x.children) walk(c);
+            })(find(dash, "cookingView"));
+            compare(hits, [], "targets under the battery tap area");
+        }
+
+        function test_sections_shown() {
+            let dash = make();
+            tapBattery(dash);
+            compare(rowNames(dash), ["Cook", "Calendar", "Art"]);
+
+            dash = make({ artCount: 0 });
+            tapBattery(dash);
+            compare(rowNames(dash), ["Cook", "Calendar"]);
+
+            dash = make({ d: baseData({ calendar: { today: [], days: [] } }) });
+            tapBattery(dash);
+            compare(rowNames(dash), ["Cook", "Art"]);
+
+            dash = make({ d: baseData({ cards: [{ type: "actions", label: "Actions", buttons: [{ kind: "lights", name: "x" }] }] }) });
+            tapBattery(dash);
+            compare(rowNames(dash), ["Calendar", "Art"]);
+
+            dash = make({ d: baseData({ calendar: undefined, cards: [] }), artCount: 0 });
+            tapBattery(dash);
+            compare(rowNames(dash), []);
+        }
+
+        function test_calendar_row_from_contents() {
+            const dash = make();
+            tapBattery(dash);
+            tapOn(find(row(dash, 1), "name").parent);
+            compare(dash.pages.page, "calendar");
+            compare(dash.pages.from, "contents");
+            compare(dash.policy.soon, 2);
+        }
+
+        function test_art_row_opens_gallery() {
+            const dash = make();
+            tapBattery(dash);
+            tapOn(find(row(dash, 2), "name").parent);
+            compare(dash.pages.page, "gallery");
+            compare(dash.pages.from, "contents");
+        }
+
+        function test_cook_row_opens_picker() {
+            const dash = make();
+            tapBattery(dash);
+            compare(dash.policy.soon, 1);
+            tapOn(find(row(dash, 0), "name").parent);
+            compare(dash.actions.sent.length, 1);
+            compare(dash.actions.sent[0].a, { action: "cooking.picker" });
+            compare(dash.pages.page, "");
+            verify(dash.cooking);
+            verify(find(dash, "cookingView").visible);
+            verify(!page(dash).visible);
+            verify(dash.pages.cookFromContents);
+            compare(dash.policy.soon, 2, "the picker's one refresh covers closing contents");
+        }
+
+        function test_cook_row_twice_sends_once() {
+            const dash = make();
+            tapBattery(dash);
+            tapOn(find(row(dash, 0), "name").parent);
+            compare(dash.actions.sent.length, 1);
+            tapBattery(dash);                            // contents over the (pending) picker
+            compare(dash.pages.page, "contents");
+            tapOn(find(row(dash, 0), "name").parent);    // Cook again
+            compare(dash.actions.sent.length, 1);
+            compare(dash.pages.page, "");
+        }
+
+        function test_cook_row_when_add_on_is_down_clears_flag() {
+            const dash = make();
+            dash.actions.live = false;
+            tapBattery(dash);
+            tapOn(find(row(dash, 0), "name").parent);
+            compare(dash.actions.sent.length, 0);
+            verify(!dash.cooking);
+            verify(!dash.pages.cookFromContents);
+            compare(dash.pages.page, "");
+        }
+
+        function test_contents_over_cooking_then_cooking_closes() {
+            const dash = make({ d: cookingData() });
+            tapBattery(dash);
+            compare(dash.pages.page, "contents");
+            // The Cook row while cooking is shown just closes contents.
+            tapOn(find(row(dash, 0), "name").parent);
+            compare(dash.actions.sent.length, 0);
+            compare(dash.pages.page, "");
+            verify(find(dash, "cookingView").visible);
+            // Cooking starting closes contents on the dashboard, with no refresh of its own.
+            const d2 = make();
+            tapBattery(d2);
+            compare(d2.policy.soon, 1);
+            d2.d = cookingData();
+            compare(d2.pages.page, "");
+            compare(d2.policy.soon, 2, "the cooking view's refresh alone");
+            verify(find(d2, "cookingView").visible);
+        }
+
+        function test_values_frozen_while_open() {
+            const dash = make();
+            tapBattery(dash);
+            const v = pageView(dash);
+            const before = texts(v, []).join("|");
+            verify(before.indexOf("60%") >= 0, before);
+            dash.battery = { known: true, level: 20, charging: false };
+            dash.online = false;
+            dash.lastMessageAt = new Date(2026, 10, 29, 11, 0);
+            dash.d = baseData({ calendar: { today: [], days: [] } });
+            compare(texts(v, []).join("|"), before);
+            compare(rowNames(dash), ["Cook", "Calendar", "Art"]);
+            // Reopened, it reads the new values.
+            dash.pages.close();
+            tapBattery(dash);
+            verify(texts(pageView(dash), []).join("|").indexOf("20%") >= 0);
+            compare(rowNames(dash), ["Cook", "Art"]);
+        }
+
+        function test_buttons_reach_menuAction() {
+            const dash = make();
+            const names = ["refresh", "clean", "rotate", "exit"];
+            for (let i = 0; i < 4; i++) {
+                tapBattery(dash);
+                const b = find(page(dash), "button" + i);
+                verify(b, "button" + i);
+                tapOn(b);
+                compare(actionSpy.count, i + 1);
+                compare(actionSpy.signalArguments[i][0], names[i]);
+                dash.pages.close();
+            }
+        }
+
+        function test_touch_test_opens_from_contents() {
+            const dash = make();
+            tapBattery(dash);
+            find(page(dash), "title").parent.touchTestRequested();
+            compare(dash.pages.page, "touch");
+            compare(dash.pages.from, "contents");
+        }
+
+        function test_close_goes_to_dashboard() {
+            const dash = make();
+            tapBattery(dash);
+            tapOn(find(page(dash), "close"));
+            compare(dash.pages.page, "");
+            compare(dash.policy.soon, 2);
+        }
+    }
+}

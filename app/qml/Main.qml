@@ -64,7 +64,6 @@ Window {
             return;
         if (low) {
             lowSinceMs = freezeClock ? now.getTime() : Date.now();
-            overlay.state = "";
             lowBattery = true;
             cleanScreen();
         } else {
@@ -174,16 +173,14 @@ Window {
     }
 
     function handleMenu(name) {
-        overlay.state = "";
+        if (dashLoader.item)
+            dashLoader.item.pages.close();
         if (name === "refresh") {
             dataSource.reload();
             artSource.reload();
             cleanScreen();
         } else if (name === "clean") {
             cleanScreen();
-        } else if (name === "touch") {
-            if (dashLoader.item)
-                dashLoader.item.pages.open("touch");
         } else if (name === "rotate") {
             canvasRotation = (canvasRotation + 180) % 360;
         } else if (name === "exit") {
@@ -235,7 +232,12 @@ Window {
                     policy: policy
                     art: win.artItems[win.artIndex]
                     artBase: win.art.baseUrl
-                    onMenuRequested: overlay.state = "menu"
+                    battery: win.battery
+                    artCount: win.artItems.length
+                    info: "Qt %1 · %2 · %3 x %4 · %5 dpi%6".arg(win.qtVersion).arg(Qt.platform.pluginName)
+                          .arg(Screen.width).arg(Screen.height).arg(Math.round(win.dpi))
+                          .arg(win.simulateInches > 0 ? " · " + win.simulateInches + "″ preview" : "")
+                    onMenuAction: name => win.handleMenu(name)
                 }
             }
             Txt {
@@ -258,8 +260,6 @@ Window {
                 id: overlay
                 anchors.fill: parent
                 visible: !win.lowBattery
-                state: ""
-                states: [State { name: "menu" }]
 
                 Loader {
                     anchors.fill: parent
@@ -271,17 +271,6 @@ Window {
                         now: win.now
                         onClosed: win.closePage()
                         onBrowse: delta => win.artIndex = (win.artIndex + delta + win.artItems.length) % win.artItems.length
-                    }
-                }
-                Loader {
-                    anchors.fill: parent
-                    active: overlay.state === "menu"
-                    sourceComponent: SystemMenu {
-                        info: "Qt %1 · %2 · %3 x %4 · %5 dpi%6".arg(win.qtVersion).arg(Qt.platform.pluginName)
-                              .arg(Screen.width).arg(Screen.height).arg(Math.round(win.dpi))
-                              .arg(win.simulateInches > 0 ? " · " + win.simulateInches + "″ preview" : "")
-                        onAction: name => win.handleMenu(name)
-                        onClosed: overlay.state = ""
                     }
                 }
                 Loader {

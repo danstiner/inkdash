@@ -14,7 +14,7 @@ The headline sizes step by 1.5× from the 16 px text: 16 → 24 → 36 → (54) 
 | Role | Family | Weight | Size / line-height | Used for |
 |---|---|---|---|---|
 | Serif H1 | Shippori Mincho B1 | 800 | 80 / 0.78 | Time |
-| Serif H2 | Shippori Mincho B1 | 700 | 36 / 1.1 | Day name, current temp (also the gallery's clock, the system menu's title) |
+| Serif H2 | Shippori Mincho B1 | 700 | 36 / 1.1 | Day name, current temp (also the gallery's clock) |
 | Serif H3 | Shippori Mincho B1 | 700 | 24 / 1.1 | Setpoint, charge % |
 | Serif paragraph | Shippori Mincho B1 | 500 | 18 / 1.4 | Daily summary |
 | Serif small | Shippori Mincho B1 | 500 | 16 / 1.3 | Artwork title (same size as its sans credit) |
@@ -43,7 +43,7 @@ Spacing:
 - Bottom row: 4 cards, bottom-aligned: Heat · Actions · EV · Home.
 
 ## Components
-- **Header** (columns 1–2, 501.3 wide, from y 16): the time (H1) at the left. The day name (H2) sits 16 px after the widest time with as many digits, so the day and date don't move as the minutes change; its capitals are level with the tops of the digits; the date ("26 November", sans 16, grey) is on a second line under it. Long-press on the header opens the system menu.
+- **Header** (columns 1–2, 501.3 wide, from y 16): the time (H1) at the left. The day name (H2) sits 16 px after the widest time with as many digits, so the day and date don't move as the minutes change; its capitals are level with the tops of the digits; the date ("26 November", sans 16, grey) is on a second line under it.
   - **Last updated:** while `DataSource.online` is false (nothing from the add-on for 5 minutes), a third line one text line under the date, hanging a little below the time's baseline (nothing above it moves): sans 16 bold black, "Last updated 10:42" (house time). When that time isn't today: "Last updated Sun 10:42". Before any message has arrived: "Not updated yet". It shows and hides with `online`, nothing else. The cooking view's side column gets the same line under its date.
 - **Weather** (column 3, 234.7 × 66.4): today's icon and temperature (H2) on the first row: the digits' tops level with the first forecast row's capitals, the icon a little over the digits' em (30:28, ~39 px) and centred on them. On a day whose reading wouldn't fit ("100°" or "-10°" with wide forecast temperatures), the temperature and icon shrink just enough (to about 30 px). Today's `H°/ L°` (grey) sits under it, its capitals 8 px below the digits, right-aligned to the temperature. To the right, the next three days: day name (grey), icon (18 px), `H°/ L°`. The spare width is shared equally between three gaps: after today, after the day names, after the icons.
 - **Summary** (columns 1–2): top-anchored at y 114.4, at most three lines (serif 18 / 25.2), 501 px wide.
@@ -103,7 +103,7 @@ While the data has `cooking` (Cook on the Actions card opens the picker), the da
   - A failure (refused, a failed result, or 35 s of silence; the add-on allows cooking actions 30 s) goes back to what the add-on shows, with "Cook failed", "Recipe failed" or "Close failed" on the Home card. Going back is a view change too (one refresh). A close with no answer in 35 s also follows the add-on, with "Close failed" if it still shows a view. One switch at a time.
 - **Frame:** columns 1–2 (x 16 to 517.4, y 16 to 584) hold the recipe card or the picker; column 3 (x 549.3, 234.7 wide) is the side column, the same for both.
 - **Side column,** top to bottom:
-  - Time: serif ExtraBold 80 (as the masthead), right-aligned to the column's right edge, its capitals level with the title's. Long-press it for the system menu (the masthead is hidden).
+  - Time: serif ExtraBold 80 (as the masthead), right-aligned to the column's right edge, its capitals level with the title's.
   - Date: "Thursday, 26 November", sans 16 grey, right-aligned, its capitals 12 below the time's baseline.
   - Photo (recipe card only): the recipe's photo from the add-on (`/recipe/<key>-side.png?v=<rev>`), full column width, cropped to fill, grey and dithered like the artwork. Its top 16 below the date's baseline; it gets only the height the activity panel's rows don't need. Hidden when there is no photo or under 60 px is left.
   - Activity panel, unchanged rows, 16 below the photo (or the date's baseline), down to 457 (32 above the Home card). Never the hero while cooking: one player shows as a row.

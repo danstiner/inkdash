@@ -37,7 +37,10 @@ Item {
     property int cookingTimeoutMs: 35000        // the add-on allows cooking actions 30 s
     property var houseTime: ms => new Date(ms)  // ms -> Date whose local fields read the house's clock
     property var policy: null                   // RefreshPolicy, for refreshSoon()
-    signal menuRequested()
+    property var battery: null                  // {known, level, charging} or the Battery object; read once when contents opens
+    property string info: ""                    // the contents page's info line
+    property int artCount: 0                    // the Art section shows with at least one
+    signal menuAction(string name)              // a contents button: refresh, clean, rotate, exit
 
     width: Theme.canvasWidth
     height: Theme.canvasHeight
@@ -60,7 +63,7 @@ Item {
     readonly property string cookingKey: cooking ? "open:" + (shownCooking.view || "") : ""
     onCookingKeyChanged: policy && policy.refreshSoon()
 
-    // ---- pages: the calendar, gallery and touch test (and contents, Task 3)
+    // ---- pages: contents, the calendar, gallery and touch test
     readonly property alias pages: pages
     Pages {
         id: pages
@@ -94,7 +97,6 @@ Item {
         width: 2 * dash.col3 + Theme.columnGutter
         now: dash.now
         status: dash.lastUpdatedText
-        onMenuRequested: dash.menuRequested()
     }
 
     // The summary and the art start 32 px under the weather. The lists start
@@ -190,7 +192,6 @@ Item {
         onFailed: text => dash.addFailure(text)
         onOpenRequested: (id, name) => nav.open(id, name)
         onCloseRequested: nav.close()
-        onMenuRequested: dash.menuRequested()
     }
 
     // Timers (and media) take the artwork's place while there are any; while
@@ -283,5 +284,73 @@ Item {
             todayDate: dash.nowQuarter
             onClosed: pages.close()
         }
+    }
+
+    // The contents page, over everything. The Loader is active only while open,
+    // so the page reads its values once; pushes don't change it.
+    Item {
+        objectName: "contentsLayer"
+        anchors.fill: parent
+        visible: pages.page === "contents"
+        MouseArea {
+            anchors.fill: parent
+            onPressed: pages.touched()
+        }
+        Loader {
+            anchors.fill: parent
+            active: pages.page === "contents"
+            sourceComponent: ContentsPage {
+                info: dash.info
+                onSectionTapped: key => dash.openSection(key)
+                onAction: name => dash.menuAction(name)
+                onTouchTestRequested: dash.pages.open("touch", "contents")
+                onClosed: dash.pages.close()      // not `pages`: the page has its own
+            }
+            onLoaded: {
+                const b = dash.battery;
+                item.sections = dash.contentsSections();
+                item.battery = b ? { known: !!b.known, level: b.level, charging: !!b.charging } : null;
+                item.lastMessageAt = dash.lastMessageAt;
+                item.online = dash.online;
+            }
+        }
+    }
+
+    function contentsSections() {
+        const out = [];
+        const cards = (d && d.cards) || [];
+        if (cards.some(c => c && c.type === "actions" && (c.buttons || []).some(b => b.kind === "cook")))
+            out.push({ key: "cook", name: "Cook" });
+        if (d && d.calendar && d.calendar.days && d.calendar.days.length)
+            out.push({ key: "calendar", name: "Calendar" });
+        if (artCount > 0)
+            out.push({ key: "art", name: "Art" });
+        return out;
+    }
+    function openSection(key) {
+        if (key === "cook") {
+            if (!cooking) {
+                pages.cookFromContents = true;
+                nav.cook();
+                if (!cooking)
+                    pages.cookFromContents = false;
+            }
+            pages.close();                // a no-op when cooking opening already closed it
+        } else if (key === "calendar") {
+            pages.open("calendar", "contents");
+        } else if (key === "art") {
+            pages.open("gallery", "contents");
+        }
+    }
+
+    // The way in to contents: the battery's patch at the bottom centre. Last, so on top.
+    MouseArea {
+        objectName: "batteryTap"
+        width: Theme.px(44)
+        height: Theme.px(44)
+        x: Math.round((dash.width - width) / 2)
+        y: dash.height - height
+        enabled: pages.page === "" || pages.page === "calendar"
+        onClicked: pages.open("contents")
     }
 }
