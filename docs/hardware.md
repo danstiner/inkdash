@@ -1,7 +1,8 @@
-# Custom hardware: notes toward a low-power inkdash panel
+# Hardware: from the reMarkable 2 to a panel of our own
 
-Status: exploration notes (2026-12-01), not a design. They collect what we measured on the
-reMarkable 2 and what we looked up while asking how far our own hardware could go. Figures
+Status: plan and exploration notes (2026-12-01), not a design. They collect what we measured on
+the reMarkable 2, what we looked up while asking how far our own hardware could go, and the
+plan for getting there through a reTerminal E1003 prototype. Figures
 marked *measured* come from the tablet; *published* ones are vendor figures (sources at the end);
 *estimate* means a back-of-envelope number to check with Nordic's Online Power Profiler and a
 prototype before relying on it.
@@ -11,6 +12,26 @@ prototype before relying on it.
 The goal from the start is a week or more on battery. The reMarkable 2 can't get there while it
 stays awake, and staying awake is what instant updates and touch need on it. A panel of our
 own could keep push updates, touch and even a wake word, and still last months.
+
+## The plan
+
+1. **Keep the reMarkable 2 as the working dashboard.** It runs the Qt app and everything built so
+   far. Its battery life only improves by suspending between updates (see below); whether that's
+   worth doing while the rest happens is still open.
+2. **Render on the add-on.** Teach the add-on to produce the dashboard as images and take touches
+   back, so a display doesn't need to run Qt. One option keeps every line of QML: run the inkdash
+   app itself offscreen on the Home Assistant side as the renderer (it already renders to PNG
+   with `--screenshot`), inject the touches it receives as Qt touch events, and send the
+   rectangles that changed. Each display then needs only to draw images and report touches.
+3. **Prototype on the reTerminal E1003** (bought 2026-12-01; details below) as a thin client of
+   that renderer: same panel class and resolution as the rM2, real battery, touch, microphone
+   and a header for a PIR. It proves the render-and-draw split, PIR-gated touch, the wake-word
+   flow and Bluetooth bulk transfer, and lets us measure energy per refresh on a 10.3" panel with
+   an IT8951 controller. Thread can be added with an nRF54 dev board on its header.
+4. **Build our own panel** on an nRF54LM20: Thread for push, Bluetooth LE for bulk and audio, a
+   PIR, a microphone with sound detection, and one of the panels below, first on the 7.5"
+   GDEY075T7-T01 (nothing between it and the nRF54), then deciding on the 10.3".
+5. **Retire the reMarkable 2**, or keep it as a second, wall-powered display.
 
 ## What the reMarkable 2 costs today (measured, 2026-12-01)
 
@@ -132,6 +153,44 @@ refused downloads), so their energy per update and standby draw are still open.
 - Waveshare has no 7.5" or larger panel with touch (its touch e-paper stops at 2.9"), and Good
   Display's larger SPI panels (10.2" GDEM102T91, 13.3" GDEM133T91) have no touch.
 
+## The reTerminal E1003 as a prototype
+
+From Seeed's wiki and product page (its ESPHome example names the controllers); $159.90.
+
+- **Panel:** 10.3", 1404 × 1872, 16 greys, "integrated T-CON" (the IT8951) on SPI (GPIO 7, 8, 9);
+  about 3 s full refresh, partial refresh supported.
+- **Touch:** Goodix GT911 on the I²C bus (GPIO 19, 20), interrupt on GPIO 2, reset on GPIO 48.
+- **Also on board:** a PDM microphone ("reserved for voice interaction"), a buzzer (GPIO 45),
+  three buttons (GPIO 3, 4, 5; GPIO 3 wakes it from deep sleep), an SHT4x temperature and
+  humidity sensor, probably a PCF8563 RTC (unconfirmed), microSD, a status LED.
+- **Expansion header J2:** 3.3 V, GND, GPIO 47, GPIO 6, and the I²C pair. GPIO 6 is one of the
+  ESP32-S3's RTC pins, so it can wake it from deep sleep: the PIR goes there.
+- **Processor and radio:** ESP32-S3, 8 MB PSRAM, 32 MB flash; 2.4 GHz Wi-Fi and Bluetooth 5.
+  No 802.15.4, so no Thread on its own.
+- **Battery:** 3000 mAh, "up to 6 months … under a once-per-day refresh". That bounds its
+  sleeping draw, IT8951 included, at about 0.7 mA on average, so the controller must be switched
+  off or deeply asleep between updates: encouraging for the 10.3"-plus-TCON question. No
+  currents are published.
+- **Software:** Seeed's SenseCraft firmware by default; Arduino/PlatformIO; ESPHome 2026.7.0 or
+  later has its display driver (`it8951`, model `seeed-reterminal-e1003`); ESPHome's
+  microWakeWord runs on the ESP32-S3.
+
+What to prototype on it:
+
+| Experiment | How | What it proves or measures |
+|---|---|---|
+| Thin client | firmware that draws the rectangles the add-on sends and reports touches | the render-on-add-on split; latency; energy per refresh, IT8951 included |
+| PIR-gated touch | a PIR on J2 (GPIO 6) as a deep-sleep wake source; the GT911 asleep until then | touch and redraws only when someone is near |
+| Wake word | microWakeWord + the PDM mic, as a Home Assistant voice satellite | the voice flow end to end (not the power: the S3 listening draws tens of mA) |
+| Bluetooth bulk transfer | images over Bluetooth 5 to a base station | throughput and energy against Wi-Fi |
+| Thread push | an nRF54 dev board on J2 as a radio co-processor (Thread/Bluetooth), waking the S3 on GPIO 6 when a change arrives | the push path on the real panel, with the S3 asleep |
+
+**Taking it apart for an nRF54:** possible, but the IT8951 and the GT911 are most likely on the
+E1003's own main board next to the ESP32-S3, not on the panel. An nRF54 would have to take over
+their SPI and I²C lines (ESP32 held in reset, wires to test points; J2 doesn't carry SPI). Seeed
+calls the device open source: find its schematics before opening it. The co-processor route on
+J2 gets most of the learning without a soldering iron.
+
 ## Power budget (*estimate*)
 
 | Part | Average |
@@ -172,4 +231,5 @@ A 2000–3000 mAh battery would then last several months, against a day on the r
 - Axon NPU: [Nordic blog](https://devzone.nordicsemi.com/nordic/nordic-blog/b/blog/posts/meet-the-axon-npu), [DevZone performance thread](https://devzone.nordicsemi.com/f/nordic-q-a/127431/nrf54lm20b-axon-npu-performance-specs), [CNX Software](https://www.cnx-software.com/2026/01/07/nordic-semi-nrf54lm20b-wireless-soc-integrates-128-mhz-axon-npu-for-edge-ai-workloads/)
 - Touch: [GT911 datasheet](https://files.waveshare.com/wiki/common/GT911_Datasheet.pdf), [FT6336G](https://crystalfontz.com/controllers/FocalTech/FT6336G/455), [TI wake-on-touch consumption](https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/166/Wake-on-touch-Comsumption.pdf)
 - Panels: [GDEY075T7-T01](https://www.good-display.com/product/483.html) ([buy-lcd](https://www.buy-lcd.com/products/gdey075t7-t01), [GDEY075T7 datasheet](https://v4.cecdn.yun300.cn/100001_2104235158/GDEY075T7.pdf)); [GDEP103TC2-FT11](https://www.good-display.com/product/716.html) ([buy-lcd](https://buy-lcd.com/products/gdep103tc2-ft11)); [DEJA-TC103 TCON board](https://www.good-display.com/product/472.html) ([buy-lcd](https://buy-lcd.com/products/deja-tc103)); [GDEP133UT3-T](https://www.good-display.com/product/576.html); [Good Display large panels](https://www.good-display.com/product/91/); [Waveshare 10.3" IT8951 HAT](https://www.waveshare.com/10.3inch-e-paper-hat-d.htm); [Seeed forum: nRF54L15 Zephyr e-paper example](https://forum.seeedstudio.com/t/nrf54l15-zephyr-epaper-example-with-epaper-breakout-board/293768); [Zephyr Waveshare e-paper shields](https://docs.zephyrproject.org/latest/boards/shields/waveshare_epaper/doc/index.html)
+- reTerminal E1003: [Seeed wiki](https://wiki.seeedstudio.com/getting_started_with_reterminal_e1003/), [product page](https://www.seeedstudio.com/reTerminal-E1003-p-6731.html), [ESPHome advanced guide](https://wiki.seeedstudio.com/reterminal_e10xx_with_esphome_advanced/)
 - Microphones: [TDK InvenSense SmartSound](https://invensense.tdk.com/smartsound/), [Vesper VM1010 datasheet](https://www.mouser.com/datasheet/2/960/vesper_tech_06182019_VM1010-1605563.pdf), [DigiKey: always-on voice power](https://www.digikey.com/en/articles/how-to-reduce-power-consumption-in-always-on-voice-interface-designs)
