@@ -18,6 +18,7 @@ from .covers import CoverStore
 from .tablet import TabletSensors
 from .build import Memo, build_contract, load_fixture
 from .cooking import Cooking
+from .fmt import error_text
 from .hints import entity_hints
 from .ha import HAClient, HAError, fetch_states, ws_url
 from .kitchen_timers import KitchenTimers
@@ -77,9 +78,9 @@ async def _fetch_states_retrying(ha_url: str, token: str) -> list[dict]:
         except HAError as e:
             if str(e) == "auth_invalid":
                 raise
-            failure: object = e
+            failure = error_text(e)
         except (OSError, TimeoutError, aiohttp.ClientError) as e:
-            failure = e or type(e).__name__
+            failure = error_text(e)
         log.warning("Home Assistant is not ready (%s); retrying in %gs", failure, delay)
         await asyncio.sleep(delay)
         delay = min(delay * 2, STARTUP_BACKOFF[1])

@@ -35,7 +35,7 @@ None of this has run against the real Home Assistant, Supervisor or tablet yet.
 - [ ] **Startup retry gives up too early** (`_fetch_states_retrying`, `addon/inkdash_bridge/__main__.py`).
   - **Problem:** it gives up on aiohttp's `WSMessageTypeError`, which happens when Home Assistant closes the socket mid-login (for example while it restarts).
   - **Fix:** catch `Exception` except `auth_invalid`, as `HAClient.run` does.
-- [ ] **Retry log line shows "()"** for exceptions with no text. Use `str(e) or type(e).__name__`.
+- [x] **Retry log line shows "()"** for exceptions with no text. Use `str(e) or type(e).__name__`. Done 2026-12-01: `fmt.error_text`, used by the startup retry and the other warnings that log a generic exception (`ha.py`, `bridge.py`).
 - [ ] **Docs wording.**
   - README says "Couldn't reach …" appears when the add-on doesn't answer, but an unconfirmed change reverts silently after 15 s.
   - README also says taps all go to Home Assistant, but to-dos go to Todoist.

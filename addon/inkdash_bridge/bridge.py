@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from .build import Inputs, Memo, build_contract, visible
 from .cooking import Cooking
+from .fmt import error_text
 from .ha import HAClient
 from .kitchen_timers import KITCHEN, KitchenTimers
 from .mealie import Mealie, find_entry
@@ -128,7 +129,7 @@ class Bridge:
         try:
             entry = await find_entry(self._ha)          # warns when there is none
         except Exception as e:
-            log.warning("looking up the Mealie integration failed: %s", e)
+            log.warning("looking up the Mealie integration failed: %s", error_text(e))
             return None
         if entry:
             self.mealie = Mealie(self._ha, entry)
@@ -144,7 +145,7 @@ class Bridge:
             await self._ha.call_service("tts", "speak", {"media_player_entity_id": speaker, "message": text},
                                         target={"entity_id": self._tts_entity})
         except Exception as e:
-            log.warning("announcing %r on %s failed: %s", text, speaker, e)
+            log.warning("announcing %r on %s failed: %s", text, speaker, error_text(e))
 
     def summary_facts(self) -> dict:
         """What the summary model would be given now, from the last contract."""
@@ -194,12 +195,12 @@ class Bridge:
             try:
                 self._tz = ZoneInfo((await self._ha.get_config())["time_zone"])
             except Exception as e:
-                log.warning("Home Assistant config unavailable: %s", e)
+                log.warning("Home Assistant config unavailable: %s", error_text(e))
                 await asyncio.sleep(1)
         try:
             self._device_names, self._platforms = await self._ha.device_registry()   # context for the summary's facts and player names
         except Exception as e:
-            log.warning("Home Assistant's device names unavailable (%s); the summary goes without them, Spotify players lose their device naming, and Todoist calendars may show in TODAY as well as TODO", e)
+            log.warning("Home Assistant's device names unavailable (%s); the summary goes without them, Spotify players lose their device naming, and Todoist calendars may show in TODAY as well as TODO", error_text(e))
         await self.ensure_mealie()
         # The initial state dump (delivered before get_config's reply) marks everything dirty;
         # the fetches below cover it.

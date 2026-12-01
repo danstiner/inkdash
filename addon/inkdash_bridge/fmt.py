@@ -30,6 +30,11 @@ def round5(dt: datetime) -> datetime:
     return base + timedelta(minutes=5) if rest >= 150 else base
 
 
+def error_text(e: BaseException) -> str:
+    """An exception for a log line: its text, or its type when it has none (a bare TimeoutError())."""
+    return str(e) or type(e).__name__
+
+
 def whole(x: float | None) -> int | None:
     """Nearest integer, halves up (not banker's rounding); None passes through."""
     return None if x is None else math.floor(x + 0.5)
