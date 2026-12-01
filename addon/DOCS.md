@@ -82,7 +82,7 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 
 The display's Actions card shows at most three buttons; list the ones you want first. Each name shows under its button, and long ones are shortened (about 7 letters fit).
 
-Home Assistant notifications show on the Home card until they are cleared in Home Assistant. A print in progress shows in regular text: its finish time, or "Printing" when there is none. With `vacuum` set, "Ron stuck" shows in bold, and "Ron vacuuming", "returning" or "charging" in regular text. With `litter_box` set, a full drawer, a fault or low litter shows in bold ("Empty litter box", "Add litter"), and "Litter box busy" and the pet's weight in regular text. Regular rows are ordered newest first.
+Home Assistant notifications show on the Home card until they are cleared in Home Assistant. A print in progress shows in regular text: its finish time with am/pm, or "Printing" when there is none. With `vacuum` set, "Ron stuck" shows in bold, and "Ron vacuuming", "returning" or "charging" in regular text. With `litter_box` set, a full drawer, a fault or low litter shows in bold ("Empty litter box", "Add litter"), and "Litter box busy" and the pet's weight in regular text. Regular rows are ordered newest first.
 
 ## Cooking
 

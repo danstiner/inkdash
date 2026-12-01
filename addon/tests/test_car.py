@@ -46,15 +46,15 @@ def card(**vals):
 
 def test_charging_from_charger():
     assert card() == {"type": "car", "battery": 72, "limit": 80,
-                      "line": "To 80% · 11:40 pm"}
+                      "line": "To 80% · 11:40\u202fpm"}
 
 
 def test_ready_time_rounds():
     # 23:37 local is 07:37 UTC the next day; zero minutes to full.
     later = "2026-11-27T07:37:00+00:00"
-    assert card(updated=later, time_to_full="0")["line"] == "To 80% · 11:35 pm"
+    assert card(updated=later, time_to_full="0")["line"] == "To 80% · 11:35\u202fpm"
     later = "2026-11-27T07:38:00+00:00"
-    assert card(updated=later, time_to_full="0")["line"] == "To 80% · 11:40 pm"
+    assert card(updated=later, time_to_full="0")["line"] == "To 80% · 11:40\u202fpm"
 
 
 def test_charged_plugged_in():
@@ -78,7 +78,7 @@ def test_limit_only_while_charging():
 def test_dc_fast_charging_shows_the_dc_limit():
     # Away from home: the home charger is idle, the car reports 150 kW.
     assert card(charger_power="0", charging="on", charging_power="150") == {
-        "type": "car", "battery": 72, "limit": 90, "line": "To 90% · 11:40 pm"}
+        "type": "car", "battery": 72, "limit": 90, "line": "To 90% · 11:40\u202fpm"}
 
 
 def test_dc_fast_charging_without_a_dc_limit():
@@ -102,13 +102,13 @@ def test_car_unavailable():
 
 
 def test_no_charger_uses_car_flag():
-    assert card(charger_power=None, charging="on")["line"] == "To 80% · 11:40 pm"
+    assert card(charger_power=None, charging="on")["line"] == "To 80% · 11:40\u202fpm"
     assert card(charger_power=None, charging="off")["line"] == "Plugged in"
 
 
 def test_charger_unavailable_uses_car_flag():
     assert card(charger_power="unavailable", charging="on")["line"] == \
-        "To 80% · 11:40 pm"
+        "To 80% · 11:40\u202fpm"
 
 
 def test_charging_without_time_to_full():
@@ -122,4 +122,4 @@ def test_charging_without_limit():
 
 def test_ready_time_falls_back_to_last_changed():
     # Without updated, the time_to_full sensor's last_changed (14:21) is the data time.
-    assert card(updated=None)["line"] == "To 80% · 11:40 pm"
+    assert card(updated=None)["line"] == "To 80% · 11:40\u202fpm"

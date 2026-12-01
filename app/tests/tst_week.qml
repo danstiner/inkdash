@@ -109,7 +109,7 @@ Item {
             // An event that only overlaps the first frees its lane for the next.
             const two = Week.lanes([ev("09:00", "11:00", "Long"), ev("09:00", "10:00", "A"), ev("10:00", "11:00", "B")]);
             compare(two.map(x => [x.event.title, x.lane, x.lanes]), [["Long", 0, 2], ["A", 1, 2], ["B", 1, 2]]);
-            // A part from the day before that ends above an 8 am grid shows one
+            // A part from the day before that ends above an 8\u202fam grid shows one
             // line (here 25 min) at its top: beside an 8:00 event, not over it.
             const top = [ev("00:00", "01:00", "Late", { from: "2026-11-28 22:00" }), ev("08:00", "08:15", "Sourdough"),
                          ev("08:30", "09:00", "Later")];
@@ -137,7 +137,7 @@ Item {
             compare(five.length, 3);
             compare(five[2].more, 3);
             // One long event links unrelated overlaps into one group: only the
-            // 9 am overlap overflows; 3 pm still fits lane 2 and the "+N" spans 9-10 only.
+            // 9\u202fam overlap overflows; 3\u202fpm still fits lane 2 and the "+N" spans 9-10 only.
             const chain = Week.lanes([ev("09:00", "17:00", "Work"), ev("09:00", "10:00", "A"), ev("09:00", "10:00", "B"),
                                       ev("09:00", "10:00", "C"), ev("15:00", "16:00", "D"), ev("15:00", "16:00", "E")]);
             compare(chain.map(x => [x.event.title, x.lane, x.lanes]),
@@ -216,18 +216,18 @@ Item {
         }
 
         function test_time_text_forms() {
-            compare(Week.timeText(ev("09:30", "10:00")), "9:30–10 am");
-            compare(Week.timeText(ev("13:00", "15:00")), "1–3 pm");
-            compare(Week.timeText(ev("12:00", "13:00")), "noon–1 pm");
-            compare(Week.timeText(ev("11:00", "13:30")), "11 am–1:30 pm");
-            compare(Week.timeText(ev("11:30", "12:00")), "11:30 am–noon");
-            compare(Week.timeText(ev("22:00", "23:59")), "10 pm–midnight");
-            compare(Week.timeText(ev("22:00", "23:59", "", { until: "2026-12-01 01:00" }), "2026-11-30"), "10 pm ↓ until 1 am");
-            compare(Week.timeText(ev("00:00", "01:00", "", { from: "2026-11-30 22:00" }), "2026-12-01"), "from 10 pm");
+            compare(Week.timeText(ev("09:30", "10:00")), "9:30–10\u202fam");
+            compare(Week.timeText(ev("13:00", "15:00")), "1–3\u202fpm");
+            compare(Week.timeText(ev("12:00", "13:00")), "noon–1\u202fpm");
+            compare(Week.timeText(ev("11:00", "13:30")), "11\u202fam–1:30\u202fpm");
+            compare(Week.timeText(ev("11:30", "12:00")), "11:30\u202fam–noon");
+            compare(Week.timeText(ev("22:00", "23:59")), "10\u202fpm–midnight");
+            compare(Week.timeText(ev("22:00", "23:59", "", { until: "2026-12-01 01:00" }), "2026-11-30"), "10\u202fpm ↓ until 1\u202fam");
+            compare(Week.timeText(ev("00:00", "01:00", "", { from: "2026-11-30 22:00" }), "2026-12-01"), "from 10\u202fpm");
             // Further than the next or previous day: the day's name.
-            compare(Week.timeText(ev("09:00", "23:59", "", { until: "2026-12-02 17:00" }), "2026-11-29"), "9 am ↓ until Wed 5 pm");
+            compare(Week.timeText(ev("09:00", "23:59", "", { until: "2026-12-02 17:00" }), "2026-11-29"), "9\u202fam ↓ until Wed 5\u202fpm");
             compare(Week.timeText(ev("00:00", "23:59", "", { from: "2026-11-29 09:00", until: "2026-12-01 17:00" }), "2026-11-30"),
-                    "from 9 am ↓ until 5 pm");
+                    "from 9\u202fam ↓ until 5\u202fpm");
             // The start alone, for when the range doesn't fit.
             compare(Week.startText(ev("13:30", "14:30")), "1:30");
             compare(Week.startText(ev("12:00", "13:00")), "noon");
@@ -271,13 +271,13 @@ Item {
             mouseClick(close);
             compare(closedSpy.count, 1);
 
-            // Hour rules and labels: 8 am to 8 pm, "noon" at 12, the grid to the bottom padding.
+            // Hour rules and labels: 8\u202fam to 8\u202fpm, "noon" at 12, the grid to the bottom padding.
             compare([v.startHour, v.endHour], [8, 20]);
             const labels = all(v, "hourLabel");
             compare(labels.length, 13);
-            compare(labels[0].text, "8 am");
+            compare(labels[0].text, "8\u202fam");
             compare(labels[4].text, "noon");
-            compare(labels[12].text, "8 pm");
+            compare(labels[12].text, "8\u202fpm");
             labels.forEach(l => {
                 compare(l.color, Theme.grey);
                 compare(l.font.pixelSize, Theme.label[0]);
@@ -300,7 +300,7 @@ Item {
             near(bottomOf(bar, v), v.yOf(10 * 60) - Theme.px(2), "bar to 10, 2 px clear");
             compare(find(box, "title").text, "Standup");
             compare(find(box, "title").font.pixelSize, Theme.label[0]);
-            compare(find(box, "after").text, "9–10 am");
+            compare(find(box, "after").text, "9–10\u202fam");
             compare(find(box, "after").color, Theme.grey);
         }
 
@@ -359,7 +359,7 @@ Item {
         }
 
         function test_hour_rule_hidden_under_a_box() {
-            // 9 to 10:30 on Sunday covers the 10 am rule in Sunday's column; Monday's shows.
+            // 9 to 10:30 on Sunday covers the 10\u202fam rule in Sunday's column; Monday's shows.
             const v = view(days3([ev("09:00", "10:30", "Standup")]));
             const img = grabImage(v);
             const y = v.yOf(10 * 60);
@@ -370,11 +370,11 @@ Item {
         }
 
         function test_box_ends_on_the_last_rule() {
-            // Seen on the tablet: two 6-10 pm events, the grid ending at 10 pm.
+            // Seen on the tablet: two 6-10\u202fpm events, the grid ending at 10\u202fpm.
             const v = view(days3([], [], [ev("18:00", "22:00", "Eastra"), ev("18:00", "22:00", "Eastravaganza")]));
             compare(v.endHour, 22);
             const labels = all(v, "hourLabel");
-            compare(labels[labels.length - 1].text, "10 pm");
+            compare(labels[labels.length - 1].text, "10\u202fpm");
             for (const t of ["Eastra", "Eastravaganza"]) {
                 const b = eventBox(v, t);
                 verify(!b.openBottom, t + " ends on the grid");
@@ -385,7 +385,7 @@ Item {
         }
 
         function test_continuation_just_into_the_grid_one_line() {
-            // From yesterday until 8:10: 10 minutes on an 8 am grid, so a line tall, not its sliver.
+            // From yesterday until 8:10: 10 minutes on an 8\u202fam grid, so a line tall, not its sliver.
             const v = view(days3([ev("00:00", "08:10", "Night shift", { from: "2026-11-28 22:00" }), ev("08:15", "09:00", "Breakfast")]));
             compare(v.startHour, 8);
             const night = eventBox(v, "Night shift"), breakfast = eventBox(v, "Breakfast");
@@ -458,16 +458,16 @@ Item {
             const boxes = all(v, "event").filter(b => b.entry.event.title === "Stargazing");
             compare(boxes.length, 2);
             const mon = boxes.find(b => leftOf(b, v) < v.colX(2)), tue = boxes.find(b => leftOf(b, v) >= v.colX(2));
-            // Monday: from 10 pm, the bar open to the grid's bottom edge.
+            // Monday: from 10\u202fpm, the bar open to the grid's bottom edge.
             verify(mon.openBottom && !mon.openTop);
-            near(topOf(find(mon, "bar"), v), v.yOf(22 * 60), "Monday's part starts at 10 pm");
+            near(topOf(find(mon, "bar"), v), v.yOf(22 * 60), "Monday's part starts at 10\u202fpm");
             near(bottomOf(find(mon, "bar"), v), v.gridBottom, "open to the bottom");
-            compare(find(mon, "after").text, "10 pm ↓ until 1 am".replace(" ↓ ", "↓"));
+            compare(find(mon, "after").text, "10\u202fpm ↓ until 1\u202fam".replace(" ↓ ", "↓"));
             // Tuesday: all before the first hour, one line open at the grid's top.
             verify(tue.openTop && !tue.openBottom);
             near(topOf(find(tue, "bar"), v), v.gridTop, "open at the top");
             verify(tue.height >= v.oneLine);
-            compare(tue.time, "from 10 pm");
+            compare(tue.time, "from 10\u202fpm");
             // An event at the grid's top goes beside it, not under it.
             const sourdough = eventBox(v, "Sourdough");
             near(topOf(sourdough, v), v.gridTop, "sourdough at 8");
@@ -484,7 +484,7 @@ Item {
             verify(t.lineCount >= 2, "wraps: " + t.lineCount);
             verify(t.truncated || t.lineCount * Theme.label[1] <= tall.height);
             verify(find(tall, "timeLine").visible);
-            compare(find(tall, "timeLine").text, "1–3 pm");
+            compare(find(tall, "timeLine").text, "1–3\u202fpm");
             // Short: one elided line, no time.
             const short = eventBox(v, "Bake banana bread");
             compare(find(short, "title").lineCount, 1);
@@ -495,7 +495,7 @@ Item {
         }
 
         function test_narrow_lane_title_by_its_bar() {
-            // Seen on the tablet: two 6–10 pm events side by side in the last
+            // Seen on the tablet: two 6–10\u202fpm events side by side in the last
             // column, the second's title against the column's right edge. The
             // layout was right; the real title began with an emoji the tablet
             // can't draw (it keeps its width), which the add-on now trims.
@@ -510,7 +510,7 @@ Item {
                 verify(leftOf(title, v) + title.contentWidth <= rightOf(box, v) + 0.5,
                        t + " inside its lane: " + (leftOf(title, v) + title.contentWidth) + " vs " + rightOf(box, v));
             }
-            compare(find(eventBox(two, "Eastra"), "after").text, "6–10 pm");
+            compare(find(eventBox(two, "Eastra"), "after").text, "6–10\u202fpm");
             const second = eventBox(two, "Eastravaganza");
             verify(!find(second, "after").visible);
             verify(find(second, "timeLine").visible, "the time on the next line");

@@ -5,7 +5,7 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from inkdash_bridge.fmt import clock, round5
+from inkdash_bridge.fmt import clock, clock_ampm, round5
 from inkdash_bridge.model import States, num, power_kw
 from inkdash_bridge.sources.car import ev_status
 from inkdash_bridge.options import (
@@ -74,12 +74,13 @@ def _printer(states: States, opt: PrinterOpt, now: datetime, tz: ZoneInfo) -> li
     end = printer_end(states, opt, now, tz)
     if end is None:
         return [{"icon": "printer", "text": "Printing", "strong": False}]
-    # A finish on another day shows only the day ("Sat"): "2:25" alone reads as today,
-    # and a day with a time ("Sat 10:40") squeezes "Printing" out of the card.
+    # A finish today shows its time with am/pm ("2:25 pm"), so an overnight print can't
+    # read either way. Another day shows only the day ("Sat"): a day with a time
+    # ("Sat 10:40 pm") squeezes "Printing" out of the card.
     if end.date() != now.astimezone(tz).date():
         detail = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")[end.weekday()]
     else:
-        detail = clock(end)
+        detail = clock_ampm(end)
     return [{"icon": "printer", "text": "Printing", "detail": detail, "strong": False}]
 
 

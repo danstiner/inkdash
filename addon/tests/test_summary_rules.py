@@ -45,7 +45,7 @@ def test_facts_shape():
     assert [h["time"] for h in pub["forecast"]][-1] == "11 pm"
     assert pub["house"] == {"warnings": [], "active": [{"device": "Emporia Vue", "status": "Using 1.8 kW"},
                                                        {"device": "Bambu Lab P1S", "status": "Printing until 3:50 pm"}]}
-    assert f["_next"] == {"hour": "4pm", "title": "Thanksgiving dinner"}
+    assert f["_next"] == {"hour": "4\u202fpm", "title": "Thanksgiving dinner"}
 
 
 def test_a_time_on_another_day_carries_its_date():
@@ -178,7 +178,7 @@ def test_digest_unchanged_when_a_condition_run_continues():
 
 def test_rules_thanksgiving():
     f, _ = _facts()
-    assert rules_summary(f, TextFit()) == "Thanksgiving. Rain until 3pm; Thanksgiving dinner at 4pm."
+    assert rules_summary(f, TextFit()) == "Thanksgiving. Rain until 3\u202fpm; Thanksgiving dinner at 4\u202fpm."
 
 
 def test_rules_drops_parts_to_fit():
@@ -186,7 +186,7 @@ def test_rules_drops_parts_to_fit():
     title = "An extraordinarily long all-day title that runs across the first line and most of the way along the second"
     f["_allDay"] = [title]
     f["_next"] = {"hour": "4pm", "title": "Thanksgiving dinner with everybody"}
-    assert rules_summary(f, TextFit()) == f"{title}. Rain until 3pm."
+    assert rules_summary(f, TextFit()) == f"{title}. Rain until 3\u202fpm."
     f["_allDay"] = [(title + " and then on and on into the third line of the summary")[:150]]
     assert rules_summary(f, TextFit()) == f["_allDay"][0] + "."
 
@@ -265,7 +265,7 @@ def test_rules_times_say_am_or_pm():
     f["_allDay"] = []
     f["_forecast"] = [{**h, "condition": "rainy" if h["hour"] < "19:00" else "cloudy"} for h in f["_forecast"]]
     f["_next"] = None
-    assert rules_summary(f, TextFit()).startswith("Rain until 7pm")
+    assert rules_summary(f, TextFit()).startswith("Rain until 7\u202fpm")
 
 
 def test_rules_title_ending_in_punctuation_gets_no_extra_period():

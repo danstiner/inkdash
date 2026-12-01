@@ -2,6 +2,7 @@
 import hashlib
 import json
 import logging
+import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 from datetime import UTC, date, datetime, time, timedelta
@@ -11,7 +12,7 @@ from zoneinfo import ZoneInfo
 from inkdash_bridge.ha import HAClient
 from inkdash_bridge.options import SummaryOpt
 
-from inkdash_bridge.fmt import hhmm
+from inkdash_bridge.fmt import NNBSP, hhmm
 from inkdash_bridge.sources.calendar import event_details, events_on
 from inkdash_bridge.model import num
 from inkdash_bridge.sources.home import LITTER_BUSY, pet_name, printer_end, printing
@@ -41,9 +42,17 @@ _WET = {"rainy": "Rain", "pouring": "Rain", "lightning-rainy": "Storms",
 
 
 def _hour12(hour: int, minute: int = 0) -> str:
-    """"7pm", "4:30pm": the fallback summary's times."""
+    """"7\u202fpm", "4:30\u202fpm": the fallback summary's times (shown on screen)."""
     h = hour % 12 or 12
-    return (f"{h}:{minute:02d}" if minute else str(h)) + ("pm" if hour >= 12 else "am")
+    return (f"{h}:{minute:02d}" if minute else str(h)) + NNBSP + ("pm" if hour >= 12 else "am")
+
+
+_AMPM = re.compile(r"(\d)\s*([ap])(?:\.m\.?|m\b)", re.IGNORECASE)
+
+
+def screen_ampm(text: str) -> str:
+    """Every "3pm", "3 PM", "3 p.m." in on-screen text as "3\u202fpm" (digit, NNBSP, lowercase)."""
+    return _AMPM.sub(lambda m: f"{m[1]}{NNBSP}{m[2].lower()}m", text)
 
 
 def _time(t: time) -> str:
@@ -184,9 +193,9 @@ def _pet(inputs: "Inputs", opts: "Options") -> dict | None:
 
 
 def _row_text(row: dict) -> str:
-    """A Home row as one phrase. The right-hand detail is an end time ("Printing 3:50"
-    on the card), so the model reads "Printing until 3:50"."""
-    return f"{row['text']} until {row['detail']}" if row.get("detail") else row["text"]
+    """A Home row as one phrase. The right-hand detail is an end time ("Printing 3:50 pm"
+    on the card), so the model reads "Printing until 3:50 pm", with an ordinary space."""
+    return f"{row['text']} until {row['detail'].replace(NNBSP, ' ')}" if row.get("detail") else row["text"]
 
 
 def public_facts(f: dict) -> dict:
@@ -363,7 +372,7 @@ class SummaryRunner:
                 if not isinstance(data, str):
                     output, reason = None, "not text"
                 else:
-                    output = _clean(data)
+                    output = screen_ampm(_clean(data))
                     reason = "empty" if not output else self._fit.check(output)
                 attempts.append({"model": model, "output": output, "reason": reason})
                 if reason is None:

@@ -167,11 +167,11 @@ function clockShort(m) {
     return ((h % 12) || 12) + (m % 60 ? ":" + Fmt.pad2(m % 60) : "");
 }
 function half(m) { return m % (24 * 60) < 12 * 60 ? "am" : "pm"; }
-// "9:30 am", "noon", "midnight" (the day's end).
+// "9:30 am" (narrow no-break space, U+202F, before am/pm), "noon", "midnight" (the day's end).
 function clockFull(m) {
     if (m === 12 * 60) return "noon";
     if (m === 24 * 60) return "midnight";
-    return clockShort(m) + " " + half(m);
+    return clockShort(m) + "\u202f" + half(m);
 }
 // A real start or end, "HH:MM" or "YYYY-MM-DD HH:MM", as "1 am"; with the day's
 // name when further than the day before or after `date`.

@@ -217,7 +217,7 @@ Item {
 
         function test_updated_and_connection() {
             const p = make({ lastMessageAt: new Date(2026, 10, 30, 14, 46), online: true });
-            compare(find(p, "updatedValue").text, "2:46 pm");
+            compare(find(p, "updatedValue").text, "2:46\u202fpm");
             compare(find(p, "connectionValue").text, "Connected");
         }
 

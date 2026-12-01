@@ -96,7 +96,7 @@ def test_printer_finishes_at():
     }
     o = opts(printer=PrinterOpt(STATE, finishes_at=FINISH))
     assert card(states, o)["rows"] == [
-        {"icon": "printer", "text": "Printing", "detail": "3:50", "strong": False},
+        {"icon": "printer", "text": "Printing", "detail": "3:50\u202fpm", "strong": False},
     ]
 
 
@@ -113,7 +113,7 @@ def test_printer_remaining():
     states = {STATE: st(STATE, "printing"), REMAIN: st(REMAIN, "32")}
     o = opts(printer=PrinterOpt(STATE, remaining_minutes=REMAIN))
     assert card(states, o)["rows"] == [
-        {"icon": "printer", "text": "Printing", "detail": "3:50", "strong": False},
+        {"icon": "printer", "text": "Printing", "detail": "3:50\u202fpm", "strong": False},
     ]
 
 
@@ -194,7 +194,7 @@ def test_row_order():
              printer=PrinterOpt(STATE, remaining_minutes=REMAIN),
              power=PowerOpt(HOUSE, (), 1.5))
     assert card(states, o) == {"type": "status", "label": "Home", "rows": [
-        {"icon": "printer", "text": "Printing", "detail": "3:50", "strong": False},
+        {"icon": "printer", "text": "Printing", "detail": "3:50\u202fpm", "strong": False},
         {"icon": "bolt", "text": "Using 2.0 kW", "strong": False},
     ]}
 

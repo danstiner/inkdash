@@ -61,8 +61,8 @@ Item {
             }
             Txt {
                 objectName: "text"
-                x: modelData.icon ? Theme.px(18 + 8) : 0
-                width: (detail.visible ? detail.x - Theme.px(10) : card.width) - x
+                x: modelData.icon ? Theme.px(18 + 6) : 0
+                width: (detail.visible ? detail.x - Theme.px(9) : card.width) - x
                 boxTop: 0
                 elide: Text.ElideRight
                 text: modelData.text

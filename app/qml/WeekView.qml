@@ -122,7 +122,7 @@ Rectangle {
     readonly property real pph: (gridBottom - gridTop) / (endHour - startHour)
     function yOf(mins) { return Math.round(gridTop + (mins / 60 - startHour) * pph); }
     function clampY(y) { return Math.max(gridTop, Math.min(gridBottom, y)); }
-    function hourLabel(h) { return h === 12 ? "noon" : ((h % 12) || 12) + (h < 12 || h === 24 ? " am" : " pm"); }
+    function hourLabel(h) { return h === 12 ? "noon" : ((h % 12) || 12) + (h < 12 || h === 24 ? "\u202fam" : "\u202fpm"); }
     Repeater {
         model: view.endHour - view.startHour + 1
         delegate: Item {

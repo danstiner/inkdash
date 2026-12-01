@@ -26,7 +26,7 @@ Item {
 
         function test_since_formats_the_stored_instant_in_the_house_zone() {
             const low = createTemporaryObject(lowC, root, { sinceMs: root.entered, houseTime: root.west, zoneKnown: true })
-            compare(findChild(low, "since").text, "Since 1:42 pm Sun 29 Nov")
+            compare(findChild(low, "since").text, "Since 1:42\u202fpm Sun 29 Nov")
         }
     }
 }
