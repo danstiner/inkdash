@@ -13,8 +13,8 @@ Item {
     Component { id: nullC; HeatCard { climate: ({ mode: "off", action: "off", current: null, humidity: null, heatTo: null, coolTo: null }) } }
     Component { id: otherNullC; HeatCard { climate: ({ mode: "heat_cool", action: "idle", current: 70, heatTo: 68, coolTo: null }) } }
     Component { id: lightsC; ActionsCard { buttons: [{kind: "light", name: "A", on: true}, {kind: "light", name: "B", on: false}] } }
-    Component { id: slotC; CardSlot { card: ({ type: "car", battery: 72, limit: 80, line: "To 80% · 11:40\u202fpm" }) } }
-    Component { id: carC; CarCard { car: ({ battery: 72, limit: 80, line: "To 80% · 11:40\u202fpm" }) } }
+    Component { id: slotC; CardSlot { card: ({ type: "car", battery: 72, limit: 80, status: [{ text: "Locked", strong: false }, { text: "charging", strong: false }] }) } }
+    Component { id: carC; CarCard { car: ({ battery: 72, limit: 80, status: [{ text: "Locked", strong: false }, { text: "charging", strong: false }] }) } }
     Component { id: homeC; HomeCard { status: ({ label: "Home", rows: [] }) } }
 
     Component { id: dashC; Dashboard { d: ({ cards: [{ type: "status", label: "Home", rows: [{icon: "check", text: "Everything locked", strong: false}] }] }); now: new Date(2026, 10, 26, 14, 47); art: undefined; artBase: "" } }
@@ -233,23 +233,58 @@ Item {
             const slot = createTemporaryObject(slotC, root)
             const first = slot.item
             verify(first !== null)
-            slot.card = ({ type: "car", battery: 50, limit: 80, line: "Charging" })
+            slot.card = ({ type: "car", battery: 50, limit: 80, status: [{ text: "Charging", strong: false }] })
             verify(slot.item === first)
             compare(first.car.battery, 50)
         }
 
-        function test_car_line_verbatim() {
-            const car = createTemporaryObject(carC, root)
-            verify(texts(car).indexOf("To 80% · 11:40\u202fpm") >= 0)
-            compare(texts(car)[0], "EV")
+        function status(car, parts) {
+            car.car = ({ battery: 72, limit: 80, status: parts })
+            return find(car, "status")
         }
 
-        function test_car_null_battery() {
+        function test_car_status_lines() {
             const car = createTemporaryObject(carC, root)
-            car.car = ({ battery: null, limit: null, line: "No data from the car" })
-            const t = texts(car)
-            verify(t.indexOf("—") >= 0)
-            verify(t.indexOf("No data from the car") >= 0)
+            compare(texts(car)[0], "EV")
+            const cases = [
+                [[], ""],
+                [["Locked"], "Locked"],
+                [["Locked", "plugged in"], "Locked, plugged in"],
+                [["Locked", "charging"], "Locked, charging"],
+                [["Locked", "charged"], "Locked, charged"],
+                [["Unlocked"], "Unlocked"],
+                [["Unlocked", "plugged in"], "Unlocked, plugged in"],
+                [["Plugged in"], "Plugged in"],
+                [["Charged"], "Charged"],
+            ]
+            for (const [parts, want] of cases) {
+                const t = status(car, parts.map(x => ({ text: x, strong: x === "Unlocked" })))
+                compare(t.text.replace(/<[^>]*>/g, ""), want)
+            }
+        }
+
+        function test_car_unlocked_is_bold_ink_rest_grey() {
+            const car = createTemporaryObject(carC, root)
+            const t = status(car, [{ text: "Unlocked", strong: true }, { text: "charging", strong: false }])
+            compare(t.textFormat, Text.StyledText)
+            compare(t.color, Theme.grey)
+            verify(t.text.indexOf("<b>Unlocked</b>") >= 0)
+            verify(t.text.indexOf("" + Theme.ink) >= 0)
+            verify(t.text.indexOf("<b>charging") < 0)
+            verify(t.text.endsWith(", charging"))
+            compare(status(car, [{ text: "Locked", strong: false }]).text.indexOf("<b>"), -1)
+        }
+
+        function test_car_status_text_is_escaped() {
+            const car = createTemporaryObject(carC, root)
+            const t = status(car, [{ text: "a<b>&c", strong: false }])
+            compare(t.text, "a&lt;b&gt;&amp;c")
+        }
+
+        function test_car_unlocked_plugged_in_fits_the_card() {
+            const car = createTemporaryObject(carC, root)
+            const t = status(car, [{ text: "Unlocked", strong: true }, { text: "plugged in", strong: false }])
+            verify(t.implicitWidth <= car.width, t.implicitWidth + " > " + car.width)
         }
 
         function test_home_rows() {

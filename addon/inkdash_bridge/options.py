@@ -27,6 +27,7 @@ class CarOpt:
     charger_power: str | None = None
     dc_limit: str | None = None
     charging_power: str | None = None
+    lock: str | None = None
 
 
 @dataclass(frozen=True)

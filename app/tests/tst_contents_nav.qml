@@ -44,7 +44,7 @@ Item {
             calendar: { today: [], days: [{ date: "2026-11-29", events: [] }, { date: "2026-11-30", events: [] }, { date: "2026-12-01", events: [] }] },
             cards: [{ type: "climate", entity: "climate.hallway", mode: "heat", action: "idle", current: 66, heatTo: 68, coolTo: 76 },
                     { type: "actions", label: "Actions", buttons: [{ kind: "cook", name: "Cook" }] },
-                    { type: "car", battery: 72, limit: 80, line: "" },
+                    { type: "car", battery: 72, limit: 80, status: [] },
                     { type: "status", label: "Home", rows: [{ icon: "car", text: "EV 72%", strong: false, hideWith: "car" }] }]
         }, extra || {});
     }

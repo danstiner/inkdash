@@ -144,7 +144,12 @@
       "type": "car",
       "battery": 72,
       "limit": 80,
-      "line": "To 80% · 11:40 pm"
+      "status": [
+        {
+          "text": "Charging",
+          "strong": false
+        }
+      ]
     },
     {
       "type": "status",

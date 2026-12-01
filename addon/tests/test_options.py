@@ -210,3 +210,10 @@ def test_configured_entities_include_cooking_entities():
         "actions": [{"button": "cook"}, {"button": "switch.eve_plug_1"}]}))
     assert {"media_player.kitchen", "todo.shopping", "switch.eve_plug_1"} <= set(ents)
     assert "cook" not in ents
+
+
+def test_car_lock_is_optional_and_parsed():
+    car = {"battery": "sensor.b"}
+    assert parse_options({**base(), "car": car}).car.lock is None
+    opts = parse_options({**base(), "car": {**car, "lock": "lock.ioniq_5_door_lock"}})
+    assert opts.car.lock == "lock.ioniq_5_door_lock"
