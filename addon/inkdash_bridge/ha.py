@@ -8,6 +8,7 @@ from typing import Any
 
 import aiohttp
 
+from .fmt import error_text
 from .model import EntityState
 
 log = logging.getLogger(__name__)
@@ -205,9 +206,9 @@ class HAClient:
                 except HAError as e:
                     if str(e) == "auth_invalid":
                         raise
-                    log.warning("Home Assistant connection failed: %s", e)
+                    log.warning("Home Assistant connection failed: %s", error_text(e))
                 except (aiohttp.ClientError, OSError, asyncio.TimeoutError) as e:
-                    log.warning("Home Assistant connection failed: %s", e)
+                    log.warning("Home Assistant connection failed: %s", error_text(e))
                 except Exception:
                     log.exception("Home Assistant connection failed unexpectedly")
                 else:
