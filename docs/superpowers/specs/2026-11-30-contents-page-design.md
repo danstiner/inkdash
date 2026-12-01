@@ -95,10 +95,10 @@ long-presses still work. The thresholds go into part 4. Not merged.
   (about 6 px); its count moves with it. Every view keeps the area around the battery free of
   its own tap targets.
 - At 20% and below, not charging: the same icon in black (#000000).
-- Charging draws like not charging, in grey; the Tablet panel says "charging".
+- Charging draws in grey, with the bolt badge (next line); the Tablet panel says "charging".
 - Ruling (after Part 2, chosen on mocks): a badge 12 × 18 screen px left of the body, in the battery's colour. While charging, an upright bolt (grey, the level kept). At 20% and below unplugged, a "!" with the black battery. Badge and body are centred together.
 - Battery unknown (the desktop): no icon.
-- It redraws only when the number of parts, or black vs grey, changes. It reads from
+- It redraws only when the number of parts, black vs grey, or the badge changes. It reads from
   `Battery`, which already updates each minute; no new timer.
 - It is drawn above whatever page is open, so views don't each draw their own. On the
   5% "Battery empty" screen it doesn't show.

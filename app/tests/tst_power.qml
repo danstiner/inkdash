@@ -109,6 +109,14 @@ TestCase {
         compare(partsSpy.count, 1)
         compare(colorSpy.count, 0)
         compare(badgeSpy.count, 0)
+        m.level = 20                // low: black and "!", once
+        compare(badgeSpy.count, 1)
+        m.level = 10
+        compare(badgeSpy.count, 1)
+        m.charging = true           // the bolt, once
+        compare(badgeSpy.count, 2)
+        m.level = 60
+        compare(badgeSpy.count, 2)
     }
 
     function test_mark_size() {
@@ -160,6 +168,8 @@ TestCase {
         compare(body.x, m.lead)
         compare(m.width, plain + m.lead)
         verify(!findChild(m, "alertBar").visible)
+        verify(!findChild(m, "alertDot").visible)
+        compare(findChild(m, "bolt").count, 13)
 
         m.charging = false
         m.level = 15
@@ -167,12 +177,14 @@ TestCase {
         compare(m.color, Theme.ink)
         verify(findChild(m, "alertBar").visible)
         verify(findChild(m, "alertDot").visible)
+        compare(findChild(m, "bolt").count, 0)
 
         m.charging = true           // low but plugged in: the bolt, grey
         compare(m.badge, "bolt")
         compare(m.color, Qt.color("#aaaaaa"))
     }
 
+    // Screen px at the rM2's scale (Theme.px(v) = round(v * 2.34)).
     function test_mark_badge_geometry() {
         const m = createTemporaryObject(markC, root, { level: 15 })
         const badge = findChild(m, "badge")
@@ -187,6 +199,7 @@ TestCase {
 
     function test_mark_bolt_pixels() {
         const m = createTemporaryObject(markC, root, { level: 60, charging: true })
+        m.x = 0; m.y = 0           // on screen, for the grab
         waitForRendering(m)
         const img = grabImage(m)
         const grey = (x, y) => img.red(x, y) === 0xaa && img.alpha(x, y) === 255
@@ -196,6 +209,30 @@ TestCase {
         verify(grey(4, 17)); verify(grey(5, 17)); verify(!grey(6, 17)); verify(!grey(0, 17))
         verify(!grey(13, 9))         // the gap before the body
         verify(grey(m.lead, 9))      // the body's left edge
+    }
+
+    function test_mark_places_itself() {
+        const m = createTemporaryObject(markC, root, { level: 60 })
+        const body = findChild(m, "body")
+        const plain = Power.batteryOrigin(Theme.canvasWidth, Theme.canvasHeight, Theme.pad, Theme.px(15), Theme.px(7.5))
+        compare(m.x, plain.x)
+        compare(m.y, plain.y)
+        const bodyX = m.x + body.x
+        m.charging = true
+        // badge and body centred together; the body moves right by half the lead
+        verify(Math.abs(m.x + (m.lead + body.width) / 2 - Theme.canvasWidth / 2) <= 0.5)
+        compare(m.x + body.x, bodyX + 8)
+        compare(m.y, plain.y)
+    }
+
+    function test_mark_alert_pixels() {
+        const m = createTemporaryObject(markC, root, { level: 15 })
+        m.x = 0; m.y = 0           // on screen, for the grab
+        waitForRendering(m)
+        const img = grabImage(m)
+        const black = (x, y) => img.red(x, y) === 0 && img.alpha(x, y) === 255
+        verify(black(5, 5)); verify(black(6, 10)); verify(!black(5, 12)); verify(black(5, 15))
+        verify(!black(1, 5)); verify(!black(10, 5))
     }
 
     function test_batteryOrigin_with_badge() {

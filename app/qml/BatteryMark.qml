@@ -19,6 +19,11 @@ Item {
     // Room the badge takes left of the body (badge + gap), 0 without one.
     readonly property real lead: badge ? Theme.px(5.1) + Theme.px(1.7) : 0
 
+    // Placed on the canvas by itself: badge and body centred across it, the
+    // middle on the bottom padding's middle.
+    readonly property var origin: Power.batteryOrigin(Theme.canvasWidth, Theme.canvasHeight, Theme.pad, Theme.px(15), Theme.px(7.5), lead)
+    x: origin.x
+    y: origin.y
     visible: known
     width: lead + body.width + Theme.px(0.6) + Theme.px(1.2)
     height: body.height
