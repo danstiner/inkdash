@@ -545,7 +545,7 @@ Item {
         function init() { failOnWarning(/.?/); }
         function make(props, idleMs) {
             const policy = createTemporaryObject(policyC, root);
-            const dash = createTemporaryObject(dashC, root, Object.assign({ policy: policy }, props || {}));
+            const dash = createTemporaryObject(dashC, root, Object.assign({ policy: policy, artCount: 3 }, props || {}));
             verify(dash);
             if (idleMs)
                 dash.pages.idleMs = idleMs;

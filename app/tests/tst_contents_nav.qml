@@ -125,6 +125,27 @@ Item {
             compare(cal.policy.soon, 2, "one refresh for the switch");
         }
 
+        function test_art_tap_opens_gallery_only_with_art() {
+            let dash = make();
+            tapOn(find(dash, "art"));
+            compare(dash.pages.page, "gallery");
+            dash = make({ artCount: 0 });
+            tapOn(find(dash, "art"));
+            compare(dash.pages.page, "");
+        }
+
+        function test_press_on_contents_restarts_idle() {
+            const dash = make();
+            dash.pages.idleMs = 600;
+            tapBattery(dash);
+            wait(400);
+            mouseClick(page(dash), 100, 1000);      // empty area of the page
+            wait(400);
+            compare(dash.pages.page, "contents", "restarted by the press");
+            tapOn(find(row(dash, 0), "name").parent);   // a row still gets its tap
+            compare(dash.pages.page, "", "the row's own tap still works");
+        }
+
         function test_battery_tap_is_off_while_contents_open() {
             const dash = make();
             tapBattery(dash);

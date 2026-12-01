@@ -101,5 +101,15 @@ Item {
             p.frame(4000);
             compare(p.partials, 1);
         }
+
+        function test_reset_cancels_refresh_soon() {
+            const p = make();
+            p.refreshSoon();
+            p.reset();
+            wait(2300);
+            compare(spy.count, 0);
+            p.refreshSoon();
+            tryCompare(spy, "count", 1, 3000);
+        }
     }
 }

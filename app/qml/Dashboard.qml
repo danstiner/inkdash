@@ -175,7 +175,7 @@ Item {
         visible: !activity.active && !dash.cooking && !dash.covered
         art: dash.art
         base: dash.artBase
-        onTapped: pages.open("gallery")
+        onTapped: if (dash.artCount > 0) pages.open("gallery")
     }
 
     CookingView {
@@ -293,10 +293,6 @@ Item {
         objectName: "contentsLayer"
         anchors.fill: parent
         visible: pages.page === "contents"
-        MouseArea {
-            anchors.fill: parent
-            onPressed: pages.touched()
-        }
         Loader {
             anchors.fill: parent
             active: pages.page === "contents"
@@ -314,6 +310,12 @@ Item {
                 item.lastMessageAt = dash.lastMessageAt;
                 item.online = dash.online;
             }
+        }
+        // On top of the page, only to restart the idle timer: it declines every
+        // press, so the page's own areas still get them.
+        MouseArea {
+            anchors.fill: parent
+            onPressed: mouse => { pages.touched(); mouse.accepted = false; }
         }
     }
 
