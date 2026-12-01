@@ -19,6 +19,7 @@ set(QML_FILES
     qml/Power.js
     qml/Swipe.js
     qml/SwipeLayer.qml
+    qml/SwipeZone.qml
     qml/LowBattery.qml
     qml/BatteryMark.qml
     qml/Txt.qml

@@ -66,6 +66,19 @@ Item {
 
     function open(entry) { if (entry && entry.id !== undefined) openRequested(entry.id, entry.name || ""); }
 
+    function turn(delta) {
+        const p = page + delta;
+        if (p >= 0 && p < pages) page = p;
+    }
+    // Swipes over the browse list turn its page.
+    SwipeZone {
+        objectName: "listZone"
+        y: pick.browseTop
+        width: pick.width
+        height: pick.height - y
+        onSwiped: kind => pick.turn(kind === "up" ? 1 : kind === "down" ? -1 : 0)
+    }
+
     // ---- header, placed as the recipe card's
     Txt {
         objectName: "title"

@@ -64,6 +64,29 @@ Item {
         }
         function nameOf(page, i) { return find(find(page, "row" + i), "name").text; }
 
+        function test_list_zone_turns() {
+            const p = make({ sections: sections(9) });
+            const z = find(p, "listZone");
+            verify(z && z.swipeZone === true);
+            compare(p.pages, 2);
+            z.swiped("up"); compare(p.page, 1);
+            z.swiped("up"); compare(p.page, 1);
+            z.swiped("down"); compare(p.page, 0);
+            z.swiped("down"); compare(p.page, 0);
+            z.swiped("left"); compare(p.page, 0);
+            const q = make({ sections: sections(3) });
+            find(q, "listZone").swiped("up"); compare(q.page, 0);
+        }
+
+        function test_list_zone_geometry() {
+            const p = make({ sections: sections(9) });
+            const z = find(p, "listZone");
+            compare(z.x, 0);
+            compare(z.y, p.listTop);
+            compare(z.x + z.width, p.listRight + Theme.columnGutter / 2);
+            compare(z.y + z.height, p.height);
+        }
+
         function test_rows_and_taps() {
             const p = make();
             compare(nameOf(p, 0), "Cook");
@@ -150,7 +173,7 @@ Item {
             const pager = find(p, "pager");
             let lowest = 0;
             function walk(it) {
-                if (it === pager || it.objectName === "swallow" || !it.visible) return;
+                if (it === pager || it.objectName === "swallow" || it.swipeZone || !it.visible) return;
                 if (it.width > 0 && it.height > 0 && it !== p)
                     lowest = Math.max(lowest, it.mapToItem(p, 0, 0).y + it.height);
                 for (const c of it.children) walk(c);

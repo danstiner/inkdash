@@ -723,6 +723,50 @@ Item {
             verify(!ip.visible && !mp.visible);
         }
 
+        function test_recipe_zones_turn_separately() {
+            const c = card(longRecipe(30, 15)).card;
+            const iz = find(c, "ingZone"), mz = find(c, "methodZone");
+            verify(iz && mz && iz.swipeZone === true && mz.swipeZone === true);
+            verify(c.ingPages > 1 && c.stepPages > 1);
+            compare(iz.x, 0); compare(iz.y, c.bodyTop);
+            compare(iz.width, c.ingW + Theme.columnGutter / 2);
+            compare(mz.x, c.stepsX - Theme.columnGutter / 2); compare(mz.y, c.bodyTop);
+            compare(mz.x + mz.width, c.width);
+            compare(mz.y + mz.height, c.height);
+            iz.swiped("up");
+            compare(c.ingPage, 1); compare(c.stepPage, 0);
+            compare(find(find(c, "ingPager"), "count").text, "2 / " + c.ingPages);
+            mz.swiped("up");
+            compare(c.ingPage, 1); compare(c.stepPage, 1);
+            compare(find(find(c, "methodPager"), "count").text, "2 / " + c.stepPages);
+            mz.swiped("down"); compare(c.stepPage, 0);
+            mz.swiped("down"); compare(c.stepPage, 0);
+            iz.swiped("left"); compare(c.ingPage, 1);
+            for (let i = 0; i < c.ingPages + 2; i++) iz.swiped("up");
+            compare(c.ingPage, c.ingPages - 1);
+            for (let i = 0; i < c.stepPages + 2; i++) mz.swiped("up");
+            compare(c.stepPage, c.stepPages - 1);
+            iz.swiped("up"); mz.swiped("up");
+            compare(c.ingPage, c.ingPages - 1); compare(c.stepPage, c.stepPages - 1);
+        }
+
+        function test_picker_zone_turns() {
+            const recipes = [];
+            for (let i = 0; i < 30; i++) recipes.push({ id: "q" + i, name: "Recipe " + i });
+            const p = createTemporaryObject(pickerC, root, { cooking: picker({ categories: [{ name: "All", recipes: recipes }] }) });
+            const z = find(p, "listZone");
+            verify(z && z.swipeZone === true);
+            compare(z.x, 0); compare(z.y, p.browseTop); compare(z.width, p.width);
+            compare(z.y + z.height, p.height);
+            verify(p.pages > 1);
+            z.swiped("up"); compare(p.page, 1);
+            z.swiped("down"); compare(p.page, 0);
+            z.swiped("down"); compare(p.page, 0);
+            for (let i = 0; i < p.pages + 2; i++) z.swiped("up");
+            compare(p.page, p.pages - 1);
+            z.swiped("left"); compare(p.page, p.pages - 1);
+        }
+
         function test_only_the_column_that_needs_it_pages() {
             // Many ingredients, few steps: only the ingredients' pager.
             const c = card(longRecipe(30, 2)).card;

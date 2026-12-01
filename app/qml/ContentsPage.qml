@@ -46,6 +46,19 @@ Rectangle {
     readonly property var pageRows: list.slice(page * perPage, (page + 1) * perPage)
     onPagesChanged: if (page >= pages) page = pages - 1
 
+    function turn(delta) {
+        const p = page + delta;
+        if (p >= 0 && p < pages) page = p;
+    }
+    // Swipes over the list turn its page.
+    SwipeZone {
+        objectName: "listZone"
+        y: view.listTop
+        width: view.listRight + Theme.columnGutter / 2
+        height: view.height - y
+        onSwiped: kind => view.turn(kind === "up" ? 1 : kind === "down" ? -1 : 0)
+    }
+
     // Taps on the empty areas stop here, so nothing underneath gets them.
     MouseArea {
         objectName: "swallow"

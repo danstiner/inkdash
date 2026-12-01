@@ -478,6 +478,31 @@ Item {
         onClicked: mouse => card.tapMethod(mouse.x, mouse.y)
     }
 
+    function turnIng(delta) {
+        const p = ingPage + delta;
+        if (p >= 0 && p < ingPages) ingPage = p;
+    }
+    function turnSteps(delta) {
+        const p = stepPage + delta;
+        if (p >= 0 && p < stepPages) stepPage = p;
+    }
+    // Swipes over a column turn its page.
+    SwipeZone {
+        objectName: "ingZone"
+        y: card.bodyTop
+        width: card.ingW + Theme.columnGutter / 2
+        height: card.height - y
+        onSwiped: kind => card.turnIng(kind === "up" ? 1 : kind === "down" ? -1 : 0)
+    }
+    SwipeZone {
+        objectName: "methodZone"
+        x: card.stepsX - Theme.columnGutter / 2
+        y: card.bodyTop
+        width: card.width - x
+        height: card.height - y
+        onSwiped: kind => card.turnSteps(kind === "up" ? 1 : kind === "down" ? -1 : 0)
+    }
+
     readonly property var pagers: [ingPager, stepPager]       // for CookingView's tap-area clip
 
     // The ingredients' pager, its tap areas inside the column (the › glyph about 15 short of its edge).
