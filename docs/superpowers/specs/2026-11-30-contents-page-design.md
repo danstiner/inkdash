@@ -88,17 +88,17 @@ long-presses still work. The thresholds go into part 4. Not merged.
   on the right, centred across the page and centred in the padding (y 588.25 to 595.75).
 - Drawn in #aaaaaa (user, on the tablet, 2026-11-30: #ccc too faint; tried #bbb and #999, chose #aaa): a rounded outline about 1.1 design px thick (the weight of a 1.5 line
   on a 24 px icon). Inside, 4 equal parts with small gaps, lit from the left:
-  `ceil((level − 20) / 20)` of them, one per 20% above 20 (100–81% shows 4, 70% shows 3, 60% shows 2, 21% shows 1, 20% and below none, so an empty battery is exactly the black low range). Mockup:
+  `ceil((level − 20) / 20)` of them, one per 20% above 20 (81–100% shows 4, 70% shows 3, 60% shows 2, 21% shows 1, 20% and below an empty outline). Mockup:
   `assets/2026-11-30-battery-15x7.5.png` (top to bottom: 12, 14 and 15 wide; 15 chosen).
 - **Nothing but the battery goes below y 584.** The shared `Pager` (recipe card, picker,
   contents page) moves up so its chevron glyphs end at 584 instead of hanging below it
   (about 6 px); its count moves with it. Every view keeps the area around the battery free of
   its own tap targets.
-- At 20% and below, not charging: the same icon in black (#000000).
+- At 20% and below: an empty outline, still grey (the black low state and a "!" badge were tried and dropped for now).
 - Charging draws in grey, with the bolt badge (next line); the Tablet panel says "charging".
-- Ruling (after Part 2, chosen on mocks): a badge 12 × 18 screen px left of the body, in the battery's colour. While charging, an upright bolt (grey, the level kept). At 20% and below unplugged, a "!" with the black battery. Badge and body are centred together.
+- Ruling (after Part 2, chosen on mocks): a badge 12 × 18 screen px left of the body, in the battery's colour. While charging, an upright bolt (grey, the level kept). Badge and body are centred together.
 - Battery unknown (the desktop): no icon.
-- It redraws only when the number of parts, black vs grey, or the badge changes. It reads from
+- It redraws only when the number of parts or the badge changes. It reads from
   `Battery`, which already updates each minute; no new timer.
 - It is drawn above whatever page is open, so views don't each draw their own. On the
   5% "Battery empty" screen it doesn't show.
@@ -251,8 +251,8 @@ a long-press.
 ## Tests
 
 - Part 2: the battery on every view, in the padding, and no view's content or pager below
-  y 584; the icon's parts at 100, 76, 75, 51, 50, 26, 25, 1, 0 (4 4 3 3 2 2 1 1 0); black
-  at 20 and below unplugged, grey charging; hidden when unknown; no redraw from 79 to 61.
+  y 584; the icon's parts at 100, 81, 80, 61, 60, 41, 40, 21, 20, 0 (4 4 3 3 2 2 1 1 0 0);
+  always grey, the bolt badge while charging; hidden when unknown; no redraw from 79 to 61.
   The third line hidden while online, shown with today's time, with the day name for an
   earlier day, and "Not updated yet" without a message; the same in the cooking view; no
   "Offline since" row. The baseline screenshot updated.

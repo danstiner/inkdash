@@ -1,9 +1,9 @@
 import QtQuick
 import "Power.js" as Power
 
-// A faint battery in four parts, with a badge on its left: a bolt while
-// charging, a "!" when low. Its visible properties bind only to the derived
-// parts / color / badge, so e-ink redraws only when one of those changes.
+// A faint battery in four parts, with a bolt badge on its left while charging.
+// Its visible properties bind only to the derived parts / badge, so e-ink
+// redraws only when one of those changes.
 Item {
     id: root
 
@@ -12,10 +12,9 @@ Item {
     property bool charging: false
 
     readonly property int parts: Power.batteryParts(level)
-    readonly property bool low: Power.batteryLow(level, charging)
     // Chosen on the tablet: lighter than Theme.grey, darker than Theme.track.
-    readonly property color color: low ? Theme.ink : "#aaaaaa"
-    readonly property string badge: charging ? "bolt" : low ? "alert" : ""
+    readonly property color color: "#aaaaaa"
+    readonly property string badge: charging ? "bolt" : ""
     // Room the badge takes left of the body (badge + gap), 0 without one.
     readonly property real lead: badge ? Theme.px(5.1) + Theme.px(1.7) : 0
 
@@ -94,24 +93,6 @@ Item {
                 height: badgeBox.gy(modelData.y + modelData.h) - y
                 color: root.color
             }
-        }
-
-        // The "!": a 4 x 11 bar, a 3 px gap, a 4 x 4 dot.
-        Rectangle {
-            objectName: "alertBar"
-            visible: root.badge === "alert"
-            x: badgeBox.gx(4); y: 0
-            width: badgeBox.gx(8) - x; height: badgeBox.gy(11)
-            radius: Theme.px(0.4)
-            color: root.color
-        }
-        Rectangle {
-            objectName: "alertDot"
-            visible: root.badge === "alert"
-            x: badgeBox.gx(4); y: badgeBox.gy(14)
-            width: badgeBox.gx(8) - x; height: badgeBox.gy(18) - y
-            radius: Theme.px(0.4)
-            color: root.color
         }
     }
 }

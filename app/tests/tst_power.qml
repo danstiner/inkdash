@@ -63,19 +63,6 @@ TestCase {
     }
     function test_batteryParts(d) { compare(Power.batteryParts(d.level), d.parts) }
 
-    function test_empty_is_low() {
-        // No parts lit exactly when the battery is in its black "low" range.
-        for (let level = 0; level <= 100; level++)
-            compare(Power.batteryParts(level) === 0, Power.batteryLow(level, false), "level " + level)
-    }
-
-    function test_batteryLow() {
-        verify(Power.batteryLow(20, false))
-        verify(!Power.batteryLow(21, false))
-        verify(!Power.batteryLow(20, true))
-        verify(Power.batteryLow(0, false))
-    }
-
     function test_mark_parts_visible() {
         const m = createTemporaryObject(markC, root, { level: 70 })
         compare(m.parts, 3)
@@ -89,8 +76,10 @@ TestCase {
     function test_mark_colour() {
         const m = createTemporaryObject(markC, root, { level: 60 })
         compare(m.color, Qt.color("#aaaaaa"))
-        m.level = 20
-        compare(m.color, Theme.ink)
+        m.level = 20                // low stays grey, just empty
+        compare(m.color, Qt.color("#aaaaaa"))
+        m.level = 0
+        compare(m.color, Qt.color("#aaaaaa"))
         m.charging = true
         compare(m.color, Qt.color("#aaaaaa"))
         compare(findChild(m, "body").border.color, Qt.color("#aaaaaa"))
@@ -116,14 +105,13 @@ TestCase {
         compare(partsSpy.count, 1)
         compare(colorSpy.count, 0)
         compare(badgeSpy.count, 0)
-        m.level = 20                // low: black and "!", once
-        compare(badgeSpy.count, 1)
-        m.level = 10
-        compare(badgeSpy.count, 1)
+        m.level = 10                // empty: no badge, no colour change
+        compare(badgeSpy.count, 0)
+        compare(colorSpy.count, 0)
         m.charging = true           // the bolt, once
-        compare(badgeSpy.count, 2)
+        compare(badgeSpy.count, 1)
         m.level = 60
-        compare(badgeSpy.count, 2)
+        compare(badgeSpy.count, 1)
     }
 
     function test_mark_size() {
@@ -174,32 +162,22 @@ TestCase {
         compare(m.lead, Theme.px(5.1) + Theme.px(1.7))
         compare(body.x, m.lead)
         compare(m.width, plain + m.lead)
-        verify(!findChild(m, "alertBar").visible)
-        verify(!findChild(m, "alertDot").visible)
         compare(findChild(m, "bolt").count, 13)
 
         m.charging = false
-        m.level = 15
-        compare(m.badge, "alert")
-        compare(m.color, Theme.ink)
-        verify(findChild(m, "alertBar").visible)
-        verify(findChild(m, "alertDot").visible)
+        m.level = 15                // low, unplugged: no badge
+        compare(m.badge, "")
+        verify(!badge.visible)
         compare(findChild(m, "bolt").count, 0)
-
-        m.charging = true           // low but plugged in: the bolt, grey
-        compare(m.badge, "bolt")
-        compare(m.color, Qt.color("#aaaaaa"))
+        compare(body.x, 0)
     }
 
     // Screen px at the rM2's scale (Theme.px(v) = round(v * 2.34)).
     function test_mark_badge_geometry() {
-        const m = createTemporaryObject(markC, root, { level: 15 })
+        const m = createTemporaryObject(markC, root, { level: 15, charging: true })
         const badge = findChild(m, "badge")
         compare(badge.width, 12)
         compare(badge.height, 18)
-        const bar = findChild(m, "alertBar"), dot = findChild(m, "alertDot")
-        compare([bar.x, bar.y, bar.width, bar.height], [4, 0, 4, 11])
-        compare([dot.x, dot.y, dot.width, dot.height], [4, 14, 4, 4])
         compare(findChild(m, "part0").x, findChild(m, "body").x + Theme.px(m.inset))
         compare(findChild(m, "nub").x, findChild(m, "body").x + Theme.px(15) + Theme.px(0.6))
     }
@@ -230,16 +208,6 @@ TestCase {
         verify(Math.abs(m.x + (m.lead + body.width) / 2 - Theme.canvasWidth / 2) <= 0.5)
         compare(m.x + body.x, bodyX + 8)
         compare(m.y, plain.y)
-    }
-
-    function test_mark_alert_pixels() {
-        const m = createTemporaryObject(markC, root, { level: 15 })
-        m.x = 0; m.y = 0           // on screen, for the grab
-        waitForRendering(m)
-        const img = grabImage(m)
-        const black = (x, y) => img.red(x, y) === 0 && img.alpha(x, y) === 255
-        verify(black(5, 5)); verify(black(6, 10)); verify(!black(5, 12)); verify(black(5, 15))
-        verify(!black(1, 5)); verify(!black(10, 5))
     }
 
     function test_batteryOrigin_with_badge() {
