@@ -1,5 +1,5 @@
 name: inkdash
-version: "0.3.2"
+version: "0.3.3"
 slug: inkdash
 description: Serves an e-ink dashboard's data (calendar, weather, actions, car, power, tasks) from Home Assistant
 arch:
@@ -64,6 +64,7 @@ schema:
     charger_power: str?
     dc_limit: str?
     charging_power: str?
+    lock: str?
   power:
     entity: str?
     exclude:

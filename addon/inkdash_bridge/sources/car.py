@@ -1,7 +1,7 @@
-from datetime import datetime, timedelta
+from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from inkdash_bridge.fmt import clock_ampm, round5, whole
+from inkdash_bridge.fmt import whole
 from inkdash_bridge.model import States, is_on, num, power_kw
 from inkdash_bridge.options import CarOpt
 
@@ -22,14 +22,6 @@ def _data_time(states: States, opt: CarOpt) -> datetime | None:
     if opt.time_to_full in states:
         return states[opt.time_to_full].last_changed
     return None
-
-
-def _ready(states: States, opt: CarOpt, tz: ZoneInfo) -> datetime | None:
-    minutes = num(states, opt.time_to_full)
-    start = _data_time(states, opt)
-    if minutes is None or start is None:
-        return None
-    return round5((start + timedelta(minutes=minutes)).astimezone(tz))
 
 
 def _charging(states: States, opt: CarOpt) -> str | None:
@@ -64,6 +56,13 @@ def ev_status(states: States, opt: CarOpt) -> tuple[int | None, str, int | None]
     return whole(num(states, opt.battery)), state, _limits(states, opt, mode)[1]
 
 
+def _lock(states: States, opt: CarOpt) -> str | None:
+    """"Locked", "Unlocked" (open counts), or None when the lock is unknown or in transit."""
+    if opt.lock is None or opt.lock not in states:
+        return None
+    return {"locked": "Locked", "unlocked": "Unlocked", "open": "Unlocked"}.get(states[opt.lock].state)
+
+
 def car_card(states: States, opt: CarOpt, tz: ZoneInfo) -> dict:
     battery = whole(num(states, opt.battery))
     mode = _charging(states, opt)
@@ -72,19 +71,18 @@ def car_card(states: States, opt: CarOpt, tz: ZoneInfo) -> dict:
     ac_limit, limit = _limits(states, opt, mode)
 
     if battery is None:
-        line = "No data from the car"
-    elif charging and limit is not None:
-        line = f"To {limit}%"
-        ready = _ready(states, opt, tz)
-        if ready is not None:
-            line += f" · {clock_ampm(ready)}"
-    elif charging:
-        line = "Charging"
-    elif plugged and ac_limit is not None and battery >= ac_limit:
-        line = "Charged · plugged in"
-    elif plugged:
-        line = "Plugged in"
+        status = [{"text": "No data from car", "strong": False}]
     else:
-        line = "Not plugged in"
+        lock = _lock(states, opt)
+        if charging:
+            plug = "charging"
+        elif plugged and ac_limit is not None and battery >= ac_limit:
+            plug = "charged"
+        else:
+            plug = "plugged in" if plugged else None
+        parts = [] if lock is None else [(lock, lock == "Unlocked")]
+        if plug is not None:
+            parts.append((plug if parts else plug.capitalize(), False))
+        status = [{"text": t, "strong": strong} for t, strong in parts]
 
-    return {"type": "car", "battery": battery, "limit": limit, "line": line}
+    return {"type": "car", "battery": battery, "limit": limit, "status": status}

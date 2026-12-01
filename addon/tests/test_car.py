@@ -19,6 +19,7 @@ IDS = {
     "charger_power": "sensor.emporia_power",
     "dc_limit": "number.ioniq_dc_limit",
     "charging_power": "sensor.ioniq_charging_power",
+    "lock": "lock.ioniq_door_lock",
 }
 UNITS = {"charger_power": {"unit_of_measurement": "W"},
          "charging_power": {"unit_of_measurement": "kW"}}
@@ -27,7 +28,7 @@ UNITS = {"charger_power": {"unit_of_measurement": "W"},
 def make(**vals):
     base = dict(battery="72", limit="80", charging="off", plugged="on",
                 time_to_full="559", updated=UPDATED, charger_power="7300",
-                dc_limit="90", charging_power="7.2")
+                dc_limit="90", charging_power="7.2", lock=None)
     base.update(vals)
     states, kw = {}, {}
     for key, eid in IDS.items():
@@ -44,30 +45,74 @@ def card(**vals):
     return car_card(states, opt, TZ)
 
 
-def test_charging_from_charger():
-    assert card() == {"type": "car", "battery": 72, "limit": 80,
-                      "line": "To 80% · 11:40\u202fpm"}
+def status(**vals):
+    return [(p["text"], p["strong"]) for p in card(**vals)["status"]]
 
 
-def test_ready_time_rounds():
-    # 23:37 local is 07:37 UTC the next day; zero minutes to full.
-    later = "2026-11-27T07:37:00+00:00"
-    assert card(updated=later, time_to_full="0")["line"] == "To 80% · 11:35\u202fpm"
-    later = "2026-11-27T07:38:00+00:00"
-    assert card(updated=later, time_to_full="0")["line"] == "To 80% · 11:40\u202fpm"
+IDLE = dict(charger_power="0")  # plugged in (default), not charging, 72% of 80%
+CHARGED = dict(charger_power="0", battery="80")
+UNPLUGGED = dict(charger_power="0", plugged="off")
 
 
-def test_charged_plugged_in():
-    assert card(battery="80", charger_power="0")["line"] == "Charged · plugged in"
+def test_card_shape():
+    assert card(lock="locked") == {
+        "type": "car", "battery": 72, "limit": 80,
+        "status": [{"text": "Locked", "strong": False}, {"text": "charging", "strong": False}]}
 
 
-def test_plugged_in():
-    assert card(charger_power="0", plugged="on")["line"] == "Plugged in"
+def test_every_line():
+    cases = [
+        (dict(lock="locked", **UNPLUGGED), [("Locked", False)]),
+        (dict(lock="locked", **IDLE), [("Locked", False), ("plugged in", False)]),
+        (dict(lock="locked"), [("Locked", False), ("charging", False)]),
+        (dict(lock="locked", **CHARGED), [("Locked", False), ("charged", False)]),
+        (dict(lock="unlocked", **UNPLUGGED), [("Unlocked", True)]),
+        (dict(lock="unlocked", **IDLE), [("Unlocked", True), ("plugged in", False)]),
+        (dict(lock="unlocked"), [("Unlocked", True), ("charging", False)]),
+        (dict(lock="unlocked", **CHARGED), [("Unlocked", True), ("charged", False)]),
+    ]
+    for vals, expected in cases:
+        assert status(**vals) == expected, vals
 
 
-def test_not_plugged_in():
-    assert card(charger_power="0", plugged="off") == {
-        "type": "car", "battery": 72, "limit": None, "line": "Not plugged in"}
+def test_open_counts_as_unlocked():
+    assert status(lock="open", **UNPLUGGED) == [("Unlocked", True)]
+
+
+def test_unknown_lock_leaves_the_plug_state_alone():
+    for lock in ("unavailable", "unknown", "locking", "unlocking", "jammed", "nonsense"):
+        assert status(lock=lock) == [("Charging", False)], lock
+        assert status(lock=lock, **IDLE) == [("Plugged in", False)], lock
+        assert status(lock=lock, **CHARGED) == [("Charged", False)], lock
+        assert status(lock=lock, **UNPLUGGED) == [], lock
+
+
+def test_no_lock_entity_or_missing_state():
+    assert status() == [("Charging", False)]
+    states, opt = make(lock="locked")
+    del states[opt.lock]
+    assert car_card(states, opt, TZ)["status"] == [{"text": "Charging", "strong": False}]
+
+
+def test_charging_wins_over_charged():
+    assert status(lock="locked", battery="80", charger_power="7300") == [
+        ("Locked", False), ("charging", False)]
+
+
+def test_charged_needs_plugged_and_at_or_above_the_limit():
+    assert status(lock="locked", charger_power="0", battery="79") == [
+        ("Locked", False), ("plugged in", False)]
+    assert status(lock="locked", charger_power="0", battery="100") == [
+        ("Locked", False), ("charged", False)]
+    assert status(lock="locked", charger_power="0", battery="80", plugged="off") == [("Locked", False)]
+    assert status(lock="locked", charger_power="0", battery="80", limit=None) == [
+        ("Locked", False), ("plugged in", False)]
+
+
+def test_no_data_from_car():
+    assert card(battery="unavailable", lock="unlocked") == {
+        "type": "car", "battery": None, "limit": 80,
+        "status": [{"text": "No data from car", "strong": False}]}
 
 
 def test_limit_only_while_charging():
@@ -77,13 +122,13 @@ def test_limit_only_while_charging():
 
 def test_dc_fast_charging_shows_the_dc_limit():
     # Away from home: the home charger is idle, the car reports 150 kW.
-    assert card(charger_power="0", charging="on", charging_power="150") == {
-        "type": "car", "battery": 72, "limit": 90, "line": "To 90% · 11:40\u202fpm"}
+    c = card(charger_power="0", charging="on", charging_power="150")
+    assert (c["limit"], c["status"]) == (90, [{"text": "Charging", "strong": False}])
 
 
 def test_dc_fast_charging_without_a_dc_limit():
-    assert card(charger_power="0", charging="on", charging_power="150", dc_limit=None) == {
-        "type": "car", "battery": 72, "limit": None, "line": "Charging"}
+    c = card(charger_power="0", charging="on", charging_power="150", dc_limit=None)
+    assert (c["limit"], c["status"]) == (None, [{"text": "Charging", "strong": False}])
 
 
 def test_ac_charging_at_home_shows_the_ac_limit():
@@ -93,33 +138,13 @@ def test_ac_charging_at_home_shows_the_ac_limit():
 def test_stale_car_flag_with_idle_home_charger_is_not_charging():
     # Home charging just stopped; the car's last report still says 7 kW.
     c = card(charger_power="0", charging="on", charging_power="7.2")
-    assert (c["limit"], c["line"]) == (None, "Plugged in")
-
-
-def test_car_unavailable():
-    assert card(battery="unavailable") == {
-        "type": "car", "battery": None, "limit": 80, "line": "No data from the car"}
+    assert (c["limit"], c["status"]) == (None, [{"text": "Plugged in", "strong": False}])
 
 
 def test_no_charger_uses_car_flag():
-    assert card(charger_power=None, charging="on")["line"] == "To 80% · 11:40\u202fpm"
-    assert card(charger_power=None, charging="off")["line"] == "Plugged in"
+    assert status(charger_power=None, charging="on") == [("Charging", False)]
+    assert status(charger_power=None, charging="off") == [("Plugged in", False)]
 
 
 def test_charger_unavailable_uses_car_flag():
-    assert card(charger_power="unavailable", charging="on")["line"] == \
-        "To 80% · 11:40\u202fpm"
-
-
-def test_charging_without_time_to_full():
-    assert card(time_to_full=None)["line"] == "To 80%"
-    assert card(time_to_full="unavailable")["line"] == "To 80%"
-
-
-def test_charging_without_limit():
-    assert card(limit=None)["line"] == "Charging"
-
-
-def test_ready_time_falls_back_to_last_changed():
-    # Without updated, the time_to_full sensor's last_changed (14:21) is the data time.
-    assert card(updated=None)["line"] == "To 80% · 11:40\u202fpm"
+    assert status(charger_power="unavailable", charging="on") == [("Charging", False)]

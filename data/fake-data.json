@@ -113,7 +113,7 @@
       "type": "car",
       "battery": 72,
       "limit": 80,
-      "line": "To 80% · 11:40\u202fpm"
+      "status": [{"text": "Locked", "strong": false}, {"text": "charging", "strong": false}]
     },
     {
       "type": "status",

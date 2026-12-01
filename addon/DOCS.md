@@ -54,6 +54,7 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 | `car.updated` | Sensor: when the car last reported. |
 | `car.charger_power` | Sensor: the home charger's power draw. Above 0.5 kW the car counts as charging (AC). |
 | `car.charging_power` | Sensor: the car's own charging power. Above 20 kW with the car charging counts as DC fast charging. |
+| `car.lock` | Optional. The car's door lock entity (for example `lock.ioniq_5_door_lock`). The card's status line starts with "Locked" or "Unlocked" (bold); "open" counts as unlocked. Without it, or while the lock is unavailable, unknown, locking, unlocking or jammed, the line shows only the plug state. |
 | `power.entity` | Whole-home power sensor. Set it to enable the power card. |
 | `power.exclude` | Power sensors to subtract (for example the car charger). |
 | `power.notify_above_kw` | Show a notice above this many kW (default 1.5). |
