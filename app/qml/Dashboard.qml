@@ -191,7 +191,7 @@ Item {
         panel: activity
         onFailed: text => dash.addFailure(text)
         onOpenRequested: (id, name) => nav.open(id, name)
-        onCloseRequested: nav.close()
+        onCloseRequested: dash.online ? nav.close() : nav.dismiss()
     }
 
     // Timers (and media) take the artwork's place while there are any; while

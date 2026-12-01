@@ -18,11 +18,15 @@ QtObject {
     property int timeoutMs: 35000          // the add-on allows cooking actions 30 s
     signal failed(string text)
 
+    // ✕ while the add-on is unreachable: show the dashboard locally, until the next push.
+    property bool dismissed: false
+
     // {kind: "picker" | "recipe" | "close", req, id?, name?}, or null
     property var pending: null
 
     // What to show: `cooking`, or a stand-in for the view a tap asked for, then `loading`.
     readonly property var shown: {
+        if (dismissed) return null;
         if (!pending) return cooking;
         if (pending.kind === "picker") return { view: "picker" };
         if (pending.kind === "recipe") return { view: "recipe", recipe: { id: pending.id, name: pending.name } };
@@ -55,6 +59,10 @@ QtObject {
         if (pending && pending.kind === "close") return;
         start({ kind: "close" }, { action: "cooking.close" }, "Close failed");
     }
+    function dismiss() {
+        done();
+        dismissed = true;
+    }
     function done() {
         timer.stop();
         pending = null;
@@ -67,6 +75,7 @@ QtObject {
 
     // A push the switch was waiting for: the add-on's view takes over.
     onCookingChanged: {
+        dismissed = false;
         if (!pending) return;
         const k = pending.kind;
         if ((k === "picker" && cooking) || (k === "recipe" && !(cooking && cooking.view === "picker")) || (k === "close" && !cooking))
