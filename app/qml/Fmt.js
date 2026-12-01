@@ -15,7 +15,7 @@ function mins(t) { if (!t) return 0; const p = String(t).split(":"); return Numb
 function minsOf(date) { return date.getHours() * 60 + date.getMinutes(); }
 function hhmm(date) { return pad2(date.getHours()) + ":" + pad2(date.getMinutes()); }
 function clock(t) { const m = mins(t); return ((Math.floor(m / 60) % 12) || 12) + ":" + pad2(m % 60); }  // "16:05" -> "4:05"
-function clockAmPm(t) { return clock(t) + (mins(t) < 720 ? " am" : " pm"); }                          // "23:40" -> "11:40 pm"
+function clockAmPm(t) { return clock(t) + (mins(t) < 720 ? "\u202fam" : "\u202fpm"); }              // "23:40" -> "11:40 pm" (narrow no-break space, U+202F, before am/pm)
 // The "last updated" line shown while the add-on has been silent: "" while online.
 function lastUpdated(online, last, now) {
     if (online) return "";

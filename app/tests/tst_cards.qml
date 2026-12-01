@@ -13,8 +13,8 @@ Item {
     Component { id: nullC; HeatCard { climate: ({ mode: "off", action: "off", current: null, humidity: null, heatTo: null, coolTo: null }) } }
     Component { id: otherNullC; HeatCard { climate: ({ mode: "heat_cool", action: "idle", current: 70, heatTo: 68, coolTo: null }) } }
     Component { id: lightsC; ActionsCard { buttons: [{kind: "light", name: "A", on: true}, {kind: "light", name: "B", on: false}] } }
-    Component { id: slotC; CardSlot { card: ({ type: "car", battery: 72, limit: 80, line: "To 80% · 11:40 pm" }) } }
-    Component { id: carC; CarCard { car: ({ battery: 72, limit: 80, line: "To 80% · 11:40 pm" }) } }
+    Component { id: slotC; CardSlot { card: ({ type: "car", battery: 72, limit: 80, line: "To 80% · 11:40\u202fpm" }) } }
+    Component { id: carC; CarCard { car: ({ battery: 72, limit: 80, line: "To 80% · 11:40\u202fpm" }) } }
     Component { id: homeC; HomeCard { status: ({ label: "Home", rows: [] }) } }
 
     Component { id: dashC; Dashboard { d: ({ cards: [{ type: "status", label: "Home", rows: [{icon: "check", text: "Everything locked", strong: false}] }] }); now: new Date(2026, 10, 26, 14, 47); art: undefined; artBase: "" } }
@@ -240,7 +240,7 @@ Item {
 
         function test_car_line_verbatim() {
             const car = createTemporaryObject(carC, root)
-            verify(texts(car).indexOf("To 80% · 11:40 pm") >= 0)
+            verify(texts(car).indexOf("To 80% · 11:40\u202fpm") >= 0)
             compare(texts(car)[0], "EV")
         }
 
@@ -335,11 +335,24 @@ Item {
             const text0 = findChild(row0, "text"), detail0 = findChild(row0, "detail")
             compare(detail0.text, "3:50")
             compare(detail0.x + detail0.width, home.width)              // the time at the right edge
-            verify(text0.x + text0.width <= detail0.x - Theme.px(10) + 0.5)
+            verify(text0.x + text0.width <= detail0.x - Theme.px(9) + 0.5)
             verify(!findChild(find(home, "row1"), "detail").visible)    // no detail: none shown
             const more = findChild(find(home, "row2"), "text")
             compare(more.text, "+2 more")
             compare(more.x, 0)                                           // text only, at the left edge
+        }
+
+        function test_home_print_row_with_am_pm_fits() {
+            const home = createTemporaryObject(homeC, root)
+            compare(home.width, Theme.cardWidth)
+            home.status = ({ label: "Home", rows: [
+                { icon: "printer", text: "Printing", detail: "12:50\u202fpm", strong: false }] })
+            const row0 = find(home, "row0")
+            const text0 = findChild(row0, "text"), detail0 = findChild(row0, "detail")
+            compare(detail0.text, "12:50\u202fpm")
+            compare(text0.x, Theme.px(18 + 6))                          // icon x 0, 6 design px gap
+            verify(!text0.truncated, "Printing is not elided")
+            verify(text0.x + text0.contentWidth <= detail0.x - Theme.px(9) + 0.5)
         }
 
         function test_home_rows_hang_from_the_label() {

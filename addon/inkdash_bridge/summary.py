@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from inkdash_bridge.ha import HAClient
 from inkdash_bridge.options import SummaryOpt
 
-from inkdash_bridge.fmt import hhmm
+from inkdash_bridge.fmt import NNBSP, hhmm
 from inkdash_bridge.sources.calendar import event_details, events_on
 from inkdash_bridge.model import num
 from inkdash_bridge.sources.home import LITTER_BUSY, pet_name, printer_end, printing
@@ -28,7 +28,8 @@ INSTRUCTIONS = (
     "In house, warnings need someone's attention: mention them before anything else; "
     "active items are routine, worth a word only when they matter today. "
     "Calm, plain tone. About 25 words, at most 160 characters. "
-    "Use 12-hour times in words where natural (\"at four\"). "
+    "Use 12-hour times in words where natural (\"at four\"); otherwise write a time exactly as the facts do: "
+    "lowercase am or pm after a narrow no-break space (U+202F), as in \"3:50\u202fpm\", never \"PM\" or \"p.m.\". "
     "No emoji, no greeting, no quotation marks, no list. "
     "Reply with the summary only: no notes, no counting, no drafts."
 )
@@ -41,14 +42,14 @@ _WET = {"rainy": "Rain", "pouring": "Rain", "lightning-rainy": "Storms",
 
 
 def _hour12(hour: int, minute: int = 0) -> str:
-    """"7pm", "4:30pm": the fallback summary's times."""
+    """"7\u202fpm", "4:30\u202fpm": the fallback summary's times (shown on screen)."""
     h = hour % 12 or 12
-    return (f"{h}:{minute:02d}" if minute else str(h)) + ("pm" if hour >= 12 else "am")
+    return (f"{h}:{minute:02d}" if minute else str(h)) + NNBSP + ("pm" if hour >= 12 else "am")
 
 
 def _time(t: time) -> str:
-    """"2 pm", "2:25 pm": the one way the facts write a time of day."""
-    return f"{t.hour % 12 or 12}{f':{t.minute:02d}' if t.minute else ''} {'pm' if t.hour >= 12 else 'am'}"
+    """"2\u202fpm", "2:25\u202fpm": the one way the facts write a time of day, the same as the screen."""
+    return f"{t.hour % 12 or 12}{f':{t.minute:02d}' if t.minute else ''}{NNBSP}{'pm' if t.hour >= 12 else 'am'}"
 
 
 def _day(d: date) -> str:
@@ -184,8 +185,8 @@ def _pet(inputs: "Inputs", opts: "Options") -> dict | None:
 
 
 def _row_text(row: dict) -> str:
-    """A Home row as one phrase. The right-hand detail is an end time ("Printing 3:50"
-    on the card), so the model reads "Printing until 3:50"."""
+    """A Home row as one phrase. The right-hand detail is an end time ("Printing 3:50\u202fpm"
+    on the card), so the model reads "Printing until 3:50\u202fpm"."""
     return f"{row['text']} until {row['detail']}" if row.get("detail") else row["text"]
 
 

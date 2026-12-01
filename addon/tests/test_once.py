@@ -20,8 +20,8 @@ def test_once_fixture_prints_golden(capsys):
 def test_once_facts_prints_what_the_summary_model_gets(capsys):
     assert main(["once", "--fixture", str(FIXTURE), "--facts"]) == 0
     f = json.loads(capsys.readouterr().out)
-    assert f["now"] == {"date": "Thursday 26 November", "time": "2:47 pm"}
-    assert f["house"]["active"][-1]["status"] == "Printing until 3:50 pm"
+    assert f["now"] == {"date": "Thursday 26 November", "time": "2:47\u202fpm"}
+    assert f["house"]["active"][-1]["status"] == "Printing until 3:50\u202fpm"
     assert not any(k.startswith("_") for k in f)
 
 
@@ -82,7 +82,7 @@ async def test_once_live_facts():
             f = await _once_live(opts, ha.url, TOKEN, facts=True)
         finally:
             m.Bridge = orig_bridge
-        assert f["now"] == {"date": "Thursday 26 November", "time": "2:47 pm"}
-        assert f["sun"]["sunset"] == "4:42 pm"
+        assert f["now"] == {"date": "Thursday 26 November", "time": "2:47\u202fpm"}
+        assert f["sun"]["sunset"] == "4:42\u202fpm"
         assert f["allDayEvents"] == [{"title": "Thanksgiving", "calendar": "Family"}]
-        assert f["house"]["active"][-1] == {"device": "Bambu Lab P1S", "status": "Printing until 3:50 pm"}
+        assert f["house"]["active"][-1] == {"device": "Bambu Lab P1S", "status": "Printing until 3:50\u202fpm"}

@@ -17,9 +17,9 @@ def test_clock():
 
 
 def test_clock_ampm():
-    assert clock_ampm(t(23, 40)) == "11:40 pm"
-    assert clock_ampm(t(9, 5)) == "9:05 am"
-    assert clock_ampm(t(12, 0)) == "12:00 pm"
+    assert clock_ampm(t(23, 40)) == "11:40\u202fpm"
+    assert clock_ampm(t(9, 5)) == "9:05\u202fam"
+    assert clock_ampm(t(12, 0)) == "12:00\u202fpm"
 
 
 def test_round5():

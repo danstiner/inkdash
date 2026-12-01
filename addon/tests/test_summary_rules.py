@@ -22,30 +22,30 @@ def _facts():
 
 
 def test_facts_shape():
-    """Data, not a digest of it: every time in one format ("2:47 pm" today, dated on
+    """Data, not a digest of it: every time in one format ("2:47\u202fpm" today, dated on
     other days), so the model can compare anything with "now"."""
     f, (inputs, now) = _facts()
     pub = public_facts(f)
     assert list(pub) == ["now", "sun", "allDayEvents", "events", "todos", "forecast", "house"]
-    assert pub["now"] == {"date": "Thursday 26 November", "time": "2:47 pm"}
-    assert pub["sun"] == {"sunset": "4:42 pm", "sunrise": "Friday 27 November, 7:24 am"}
+    assert pub["now"] == {"date": "Thursday 26 November", "time": "2:47\u202fpm"}
+    assert pub["sun"] == {"sunset": "4:42\u202fpm", "sunrise": "Friday 27 November, 7:24\u202fam"}
     assert pub["allDayEvents"] == [{"title": "Thanksgiving", "calendar": "Family"}]
     assert pub["events"] == [
-        {"start": "10 am", "end": "2 pm", "title": "Turkey in the oven", "calendar": "Family", "location": "Kitchen"},
-        {"start": "1:30 pm", "end": "2:30 pm", "title": "Pick up Grandma", "calendar": "Personal"},
-        {"start": "4 pm", "end": "7 pm", "title": "Thanksgiving dinner", "calendar": "Family, Personal",
+        {"start": "10\u202fam", "end": "2\u202fpm", "title": "Turkey in the oven", "calendar": "Family", "location": "Kitchen"},
+        {"start": "1:30\u202fpm", "end": "2:30\u202fpm", "title": "Pick up Grandma", "calendar": "Personal"},
+        {"start": "4\u202fpm", "end": "7\u202fpm", "title": "Thanksgiving dinner", "calendar": "Family, Personal",
          "description": "Bring the pie. Grandma's recipe, the one in the blue folder."},
     ]
     assert pub["todos"] == [{"title": "Chill the cider", "due": "Thursday 26 November"},
                             {"title": "Set the table for eight", "due": "Thursday 26 November"}]
     raw = rest_of_day(inputs.hourly, inputs.tz, now)
     assert len(pub["forecast"]) == len(raw)
-    assert pub["forecast"][0] == {"time": "2 pm", "condition": raw[0]["condition"],
+    assert pub["forecast"][0] == {"time": "2\u202fpm", "condition": raw[0]["condition"],
                                   "temperature": raw[0]["temperature"], "precipitationChance": raw[0]["precip"]}
-    assert [h["time"] for h in pub["forecast"]][-1] == "11 pm"
+    assert [h["time"] for h in pub["forecast"]][-1] == "11\u202fpm"
     assert pub["house"] == {"warnings": [], "active": [{"device": "Emporia Vue", "status": "Using 1.8 kW"},
-                                                       {"device": "Bambu Lab P1S", "status": "Printing until 3:50 pm"}]}
-    assert f["_next"] == {"hour": "4pm", "title": "Thanksgiving dinner"}
+                                                       {"device": "Bambu Lab P1S", "status": "Printing until 3:50\u202fpm"}]}
+    assert f["_next"] == {"hour": "4\u202fpm", "title": "Thanksgiving dinner"}
 
 
 def test_a_time_on_another_day_carries_its_date():
@@ -54,7 +54,7 @@ def test_a_time_on_another_day_carries_its_date():
     inputs.states["sensor.printer_end_time"] = end.__class__(**{**end.__dict__, "state": "2026-11-27T22:25:00+00:00"})
     contract = build_contract(inputs, opts, now, Memo())
     f = facts(contract, inputs, opts, now)
-    assert {"status": "Printing until Friday 27 November, 2:25 pm"} in f["house"]["active"]
+    assert {"status": "Printing until Friday 27 November, 2:25\u202fpm"} in f["house"]["active"]
 
 
 def test_a_device_falls_back_to_the_entity_name_then_to_none():
@@ -62,7 +62,7 @@ def test_a_device_falls_back_to_the_entity_name_then_to_none():
     inputs.states["sensor.printer_print_status"].attributes["friendly_name"] = "Printer status"
     contract = build_contract(inputs, opts, now, Memo())
     active = facts(contract, inputs, opts, now)["house"]["active"]
-    assert active == [{"status": "Using 1.8 kW"}, {"device": "Printer status", "status": "Printing until 3:50 pm"}]
+    assert active == [{"status": "Using 1.8 kW"}, {"device": "Printer status", "status": "Printing until 3:50\u202fpm"}]
 
 
 def test_pets_weight_and_visits_today():
@@ -92,7 +92,7 @@ def test_todos_carry_their_context():
                     replace(table, project="Home", repeats="every Thursday")]
     f = facts(build_contract(inputs, opts, now, Memo()), inputs, opts, now)
     assert f["todos"] == [
-        {"title": "Chill the cider", "project": "Home", "due": "3:30 pm", "deadline": "Friday 27 November",
+        {"title": "Chill the cider", "project": "Home", "due": "3:30\u202fpm", "deadline": "Friday 27 November",
          "priority": "p1", "labels": ["party"], "description": "The cold one"},
         {"title": "Set the table for eight", "project": "Home", "due": "Thursday 26 November",
          "repeats": "every Thursday"},
@@ -178,7 +178,7 @@ def test_digest_unchanged_when_a_condition_run_continues():
 
 def test_rules_thanksgiving():
     f, _ = _facts()
-    assert rules_summary(f, TextFit()) == "Thanksgiving. Rain until 3pm; Thanksgiving dinner at 4pm."
+    assert rules_summary(f, TextFit()) == "Thanksgiving. Rain until 3\u202fpm; Thanksgiving dinner at 4\u202fpm."
 
 
 def test_rules_drops_parts_to_fit():
@@ -186,7 +186,7 @@ def test_rules_drops_parts_to_fit():
     title = "An extraordinarily long all-day title that runs across the first line and most of the way along the second"
     f["_allDay"] = [title]
     f["_next"] = {"hour": "4pm", "title": "Thanksgiving dinner with everybody"}
-    assert rules_summary(f, TextFit()) == f"{title}. Rain until 3pm."
+    assert rules_summary(f, TextFit()) == f"{title}. Rain until 3\u202fpm."
     f["_allDay"] = [(title + " and then on and on into the third line of the summary")[:150]]
     assert rules_summary(f, TextFit()) == f["_allDay"][0] + "."
 
@@ -214,7 +214,7 @@ def test_house_facts_by_priority():
                       {"icon": "printer", "text": "Printing", "detail": "3:50", "strong": False}]
     f = facts(contract, inputs, opts, now)
     assert f["house"] == {"warnings": [{"status": "Lock battery low"}],
-                          "active": [{"status": "Printing until 3:50 pm"}]}
+                          "active": [{"status": "Printing until 3:50\u202fpm"}]}
     assert f["_house_kinds"] == ["alert", "printer"]
 
 
@@ -225,7 +225,7 @@ def test_hidewith_rows_not_in_house_facts():
     status["rows"] = [{"icon": "car", "text": "EV 72%", "strong": False, "hideWith": "car"},
                       {"icon": "printer", "text": "Printing", "strong": False}]
     f = facts(contract, inputs, opts, now)
-    assert f["house"] == {"warnings": [], "active": [{"status": "Printing until 3:50 pm"}]}
+    assert f["house"] == {"warnings": [], "active": [{"status": "Printing until 3:50\u202fpm"}]}
     assert f["_house_kinds"] == ["printer"]
 
 
@@ -265,7 +265,7 @@ def test_rules_times_say_am_or_pm():
     f["_allDay"] = []
     f["_forecast"] = [{**h, "condition": "rainy" if h["hour"] < "19:00" else "cloudy"} for h in f["_forecast"]]
     f["_next"] = None
-    assert rules_summary(f, TextFit()).startswith("Rain until 7pm")
+    assert rules_summary(f, TextFit()).startswith("Rain until 7\u202fpm")
 
 
 def test_rules_title_ending_in_punctuation_gets_no_extra_period():

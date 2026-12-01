@@ -2,6 +2,10 @@ import math
 from datetime import datetime, timedelta
 
 
+# CLDR's US English time format puts a narrow no-break space before am/pm.
+NNBSP = "\u202f"
+
+
 def hhmm(dt: datetime) -> str:
     return f"{dt.hour:02d}:{dt.minute:02d}"
 
@@ -15,7 +19,8 @@ def clock(dt: datetime) -> str:
 
 
 def clock_ampm(dt: datetime) -> str:
-    return f"{clock(dt)} {'pm' if dt.hour >= 12 else 'am'}"
+    """"3:50\u202fpm": a time with its am/pm, after NNBSP."""
+    return f"{clock(dt)}{NNBSP}{'pm' if dt.hour >= 12 else 'am'}"
 
 
 def round5(dt: datetime) -> datetime:

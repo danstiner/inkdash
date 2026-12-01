@@ -68,6 +68,18 @@ async def test_first_model_used(tmp_path):
     assert entry["attempts"] == [{"model": "ai_task.a", "output": "A calm Thursday. Enjoy.", "reason": None}]
 
 
+
+
+async def test_model_summary_is_shown_as_written(tmp_path):
+    """The time format is asked for in the instructions and shown by the facts; the reply isn't rewritten."""
+    ha = StubHA(reply("Rain until 3 PM."))
+    assert await runner(tmp_path, ha).write(FACTS) == ("Rain until 3 PM.", "ai_task.a")
+
+
+def test_instructions_ask_for_the_screen_time_format():
+    assert "3:50\u202fpm" in INSTRUCTIONS and "U+202F" in INSTRUCTIONS
+
+
 async def test_falls_through_on_timeout(tmp_path):
     ha = StubHA("hang", reply("Fine."))
     r = runner(tmp_path, ha, timeout_s=0.1)

@@ -112,7 +112,7 @@
       "type": "car",
       "battery": 72,
       "limit": 80,
-      "line": "To 80% · 11:40 pm"
+      "line": "To 80% · 11:40\u202fpm"
     },
     {
       "type": "status",
@@ -132,7 +132,7 @@
         {
           "icon": "printer",
           "text": "Printing",
-          "detail": "3:50",
+          "detail": "3:50\u202fpm",
           "strong": false
         },
         {
