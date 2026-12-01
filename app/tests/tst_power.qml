@@ -54,13 +54,20 @@ TestCase {
 
     function test_batteryParts_data() {
         return [
-            { level: 100, parts: 4 }, { level: 76, parts: 4 }, { level: 75, parts: 3 },
-            { level: 51, parts: 3 }, { level: 50, parts: 2 }, { level: 26, parts: 2 },
-            { level: 25, parts: 1 }, { level: 1, parts: 1 }, { level: 0, parts: 0 },
+            { level: 100, parts: 4 }, { level: 81, parts: 4 }, { level: 80, parts: 3 },
+            { level: 61, parts: 3 }, { level: 60, parts: 2 }, { level: 41, parts: 2 },
+            { level: 40, parts: 1 }, { level: 21, parts: 1 }, { level: 20, parts: 0 },
+            { level: 1, parts: 0 }, { level: 0, parts: 0 },
             { level: -5, parts: 0 }, { level: 120, parts: 4 },
         ]
     }
     function test_batteryParts(d) { compare(Power.batteryParts(d.level), d.parts) }
+
+    function test_empty_is_low() {
+        // No parts lit exactly when the battery is in its black "low" range.
+        for (let level = 0; level <= 100; level++)
+            compare(Power.batteryParts(level) === 0, Power.batteryLow(level, false), "level " + level)
+    }
 
     function test_batteryLow() {
         verify(Power.batteryLow(20, false))
@@ -70,7 +77,7 @@ TestCase {
     }
 
     function test_mark_parts_visible() {
-        const m = createTemporaryObject(markC, root, { level: 60 })
+        const m = createTemporaryObject(markC, root, { level: 70 })
         compare(m.parts, 3)
         for (let i = 0; i < 4; i++)
             compare(findChild(m, "part" + i).visible, i < 3)
@@ -96,16 +103,16 @@ TestCase {
         verify(m.visible)
     }
 
-    function test_mark_no_change_within_quarter() {
-        const m = createTemporaryObject(markC, root, { level: 74 })
+    function test_mark_no_change_within_step() {
+        const m = createTemporaryObject(markC, root, { level: 79 })
         partsSpy.target = m; colorSpy.target = m; badgeSpy.target = m
         partsSpy.clear(); colorSpy.clear(); badgeSpy.clear()
-        m.level = 51
-        m.level = 60
+        m.level = 61
+        m.level = 70
         compare(partsSpy.count, 0)
         compare(colorSpy.count, 0)
         compare(badgeSpy.count, 0)
-        m.level = 50
+        m.level = 60
         compare(partsSpy.count, 1)
         compare(colorSpy.count, 0)
         compare(badgeSpy.count, 0)

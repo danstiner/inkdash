@@ -88,7 +88,7 @@ long-presses still work. The thresholds go into part 4. Not merged.
   on the right, centred across the page and centred in the padding (y 588.25 to 595.75).
 - Drawn in #aaaaaa (user, on the tablet, 2026-11-30: #ccc too faint; tried #bbb and #999, chose #aaa): a rounded outline about 1.1 design px thick (the weight of a 1.5 line
   on a 24 px icon). Inside, 4 equal parts with small gaps, lit from the left:
-  `ceil(level / 25)` of them (60% shows 3, 20% shows 1, 0% none). Mockup:
+  `ceil((level − 20) / 20)` of them, one per 20% above 20 (100–81% shows 4, 70% shows 3, 60% shows 2, 21% shows 1, 20% and below none, so an empty battery is exactly the black low range). Mockup:
   `assets/2026-11-30-battery-15x7.5.png` (top to bottom: 12, 14 and 15 wide; 15 chosen).
 - **Nothing but the battery goes below y 584.** The shared `Pager` (recipe card, picker,
   contents page) moves up so its chevron glyphs end at 584 instead of hanging below it
@@ -252,7 +252,7 @@ a long-press.
 
 - Part 2: the battery on every view, in the padding, and no view's content or pager below
   y 584; the icon's parts at 100, 76, 75, 51, 50, 26, 25, 1, 0 (4 4 3 3 2 2 1 1 0); black
-  at 20 and below unplugged, grey charging; hidden when unknown; no redraw from 74 to 51.
+  at 20 and below unplugged, grey charging; hidden when unknown; no redraw from 79 to 61.
   The third line hidden while online, shown with today's time, with the day name for an
   earlier day, and "Not updated yet" without a message; the same in the cooking view; no
   "Offline since" row. The baseline screenshot updated.

@@ -68,7 +68,7 @@ Spacing:
   - At most three rows; past that, the third becomes "+N more".
 - **Tablet battery:** the tablet's own charge, read once a minute with the clock.
   - **Battery mark** (every view, the bottom padding; `BatteryMark.qml`): body 15 × 7.5 design px, a rounded outline 1.1 px thick (radius 1.6), with a nub 1.2 × 2.7 px 0.6 px to its right. Centred across the page, and its middle on the padding's middle (y 592; body y 588.25 to 595.75), rounded to whole screen pixels. Nothing else moves for it.
-    - Four parts, 0.625 px apart and inset 1.725 px from the outline, lit from the left: `ceil(level / 25)` of them (60% shows 3, 20% shows 1, 0% none).
+    - Four parts, 0.625 px apart and inset 1.725 px from the outline, lit from the left: `ceil((level − 20) / 20)` of them, one per 20% above 20 (100–81% shows 4, 70% shows 3, 60% shows 2, 21% shows 1, 20% and below none, so an empty battery is exactly the black low range).
     - Colour: #aaa while charging or above 20%; black #000 at 20% and below, unplugged. Charging is always grey.
     - Badge, 5.1 × 7.5 design px (12 × 18 screen px), 1.7 px left of the body, in the battery's colour: an upright lightning bolt while charging (grey; the level still shows), a "!" (bar 4 × 11, dot 4 × 4 screen px, 3 px apart) at 20% and below, unplugged (black, with the black battery). With a badge, the badge and body together are centred instead of the body alone, so the battery moves 8 px right when one appears.
     - Hidden when the battery is unknown (the desktop) and on the 5% "Battery empty" screen. It is drawn above whatever page is open.

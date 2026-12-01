@@ -20,9 +20,10 @@ function reportMessage(battery) {
     return { type: "device", battery: { level: battery.level, charging: battery.charging } };
 }
 
-// The battery mark: lit quarters, and when it turns black.
+// The battery mark: parts lit per 20% above 20 (so empty is exactly the
+// black "low" range), and when it turns black.
 function batteryParts(level) {
-    return Math.max(0, Math.min(4, Math.ceil(level / 25)));
+    return Math.max(0, Math.min(4, Math.ceil((level - 20) / 20)));
 }
 
 function batteryLow(level, charging) {
