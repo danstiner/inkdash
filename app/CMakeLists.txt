@@ -51,6 +51,7 @@ set(QML_FILES
     qml/CookingNav.qml
     qml/Week.js
     qml/WeekView.qml
+    qml/ContentsPage.qml
     qml/Pages.qml
 )
 # Serve qml/Foo.qml as qrc:/qt/qml/inkdash/Foo.qml so the module stays flat.
