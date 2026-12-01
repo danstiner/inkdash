@@ -70,8 +70,9 @@ Spacing:
   - **Battery mark** (every view, the bottom padding; `BatteryMark.qml`): body 15 × 7.5 design px, a rounded outline 1.1 px thick (radius 1.6), with a nub 1.2 × 2.7 px 0.6 px to its right. Centred across the page, and its middle on the padding's middle (y 592; body y 588.25 to 595.75), rounded to whole screen pixels. Nothing else moves for it.
     - Four parts, 0.625 px apart and inset 1.725 px from the outline, lit from the left: `ceil(level / 25)` of them (60% shows 3, 20% shows 1, 0% none).
     - Colour: #aaa while charging or above 20%; black #000 at 20% and below, unplugged. Charging is always grey.
+    - Badge, 5.1 × 7.5 design px (12 × 18 screen px), 1.7 px left of the body, in the battery's colour: an upright lightning bolt while charging (grey; the level still shows), a "!" (bar 4 × 11, dot 4 × 4 screen px, 3 px apart) at 20% and below, unplugged (black, with the black battery). With a badge, the badge and body together are centred instead of the body alone, so the battery moves 8 px right when one appears.
     - Hidden when the battery is unknown (the desktop) and on the 5% "Battery empty" screen. It is drawn above whatever page is open.
-    - It redraws only when the number of parts or the black/grey state changes.
+    - It redraws only when the number of parts, the black/grey state or the badge changes.
     - Pagers: nothing but the battery goes below y 584 (the chevrons' ink ends there), so every view keeps the area around the battery free of its own tap targets.
   - At 5% or below, unplugged, the dashboard is replaced by a still full screen, centred: the battery icon (64 px), "Battery empty" (serif, bold), "Plug in now" (serif), and "Since 11:15 pm Sun 29 Nov" (sans, grey; the house time and date at entry, fixed, and never updated; left out until the house time zone is known, then it appears once). Entering does one full refresh; while it shows there are no ghost refreshes, no overlays and taps do nothing. It leaves when plugged in or above 10%, with a full refresh soon after, and the dashboard comes back.
 

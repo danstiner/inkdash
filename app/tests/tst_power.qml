@@ -9,6 +9,7 @@ Item {
     Component { id: markC; BatteryMark { known: true; level: 60; charging: false } }
     SignalSpy { id: partsSpy; signalName: "partsChanged" }
     SignalSpy { id: colorSpy; signalName: "colorChanged" }
+    SignalSpy { id: badgeSpy; signalName: "badgeChanged" }
 
 TestCase {
     name: "Power"
@@ -97,15 +98,17 @@ TestCase {
 
     function test_mark_no_change_within_quarter() {
         const m = createTemporaryObject(markC, root, { level: 74 })
-        partsSpy.target = m; colorSpy.target = m
-        partsSpy.clear(); colorSpy.clear()
+        partsSpy.target = m; colorSpy.target = m; badgeSpy.target = m
+        partsSpy.clear(); colorSpy.clear(); badgeSpy.clear()
         m.level = 51
         m.level = 60
         compare(partsSpy.count, 0)
         compare(colorSpy.count, 0)
+        compare(badgeSpy.count, 0)
         m.level = 50
         compare(partsSpy.count, 1)
         compare(colorSpy.count, 0)
+        compare(badgeSpy.count, 0)
     }
 
     function test_mark_size() {
@@ -138,6 +141,71 @@ TestCase {
         compare(o.y % 1, 0)
         verify(Math.abs(o.x + w / 2 - Theme.canvasWidth / 2) <= 0.5)
         verify(Math.abs(o.y + h / 2 - (Theme.canvasHeight - Theme.pad / 2)) <= 0.5)
+    }
+
+    function test_mark_badge() {
+        const m = createTemporaryObject(markC, root, { level: 60 })
+        const badge = findChild(m, "badge")
+        const body = findChild(m, "body")
+        const plain = m.width
+        compare(m.badge, "")
+        verify(!badge.visible)
+        compare(m.lead, 0)
+        compare(body.x, 0)
+
+        m.charging = true
+        compare(m.badge, "bolt")
+        verify(badge.visible)
+        compare(m.lead, Theme.px(5.1) + Theme.px(1.7))
+        compare(body.x, m.lead)
+        compare(m.width, plain + m.lead)
+        verify(!findChild(m, "alertBar").visible)
+
+        m.charging = false
+        m.level = 15
+        compare(m.badge, "alert")
+        compare(m.color, Theme.ink)
+        verify(findChild(m, "alertBar").visible)
+        verify(findChild(m, "alertDot").visible)
+
+        m.charging = true           // low but plugged in: the bolt, grey
+        compare(m.badge, "bolt")
+        compare(m.color, Qt.color("#aaaaaa"))
+    }
+
+    function test_mark_badge_geometry() {
+        const m = createTemporaryObject(markC, root, { level: 15 })
+        const badge = findChild(m, "badge")
+        compare(badge.width, 12)
+        compare(badge.height, 18)
+        const bar = findChild(m, "alertBar"), dot = findChild(m, "alertDot")
+        compare([bar.x, bar.y, bar.width, bar.height], [4, 0, 4, 11])
+        compare([dot.x, dot.y, dot.width, dot.height], [4, 14, 4, 4])
+        compare(findChild(m, "part0").x, findChild(m, "body").x + Theme.px(m.inset))
+        compare(findChild(m, "nub").x, findChild(m, "body").x + Theme.px(15) + Theme.px(0.6))
+    }
+
+    function test_mark_bolt_pixels() {
+        const m = createTemporaryObject(markC, root, { level: 60, charging: true })
+        waitForRendering(m)
+        const img = grabImage(m)
+        const grey = (x, y) => img.red(x, y) === 0xaa && img.alpha(x, y) === 255
+        // The bolt's top and bottom tips, its widest rows, and empty corners.
+        verify(grey(6, 0)); verify(grey(7, 0)); verify(!grey(5, 0)); verify(!grey(8, 0))
+        verify(grey(11, 7)); verify(grey(0, 10)); verify(!grey(11, 10)); verify(!grey(0, 7))
+        verify(grey(4, 17)); verify(grey(5, 17)); verify(!grey(6, 17)); verify(!grey(0, 17))
+        verify(!grey(13, 9))         // the gap before the body
+        verify(grey(m.lead, 9))      // the body's left edge
+    }
+
+    function test_batteryOrigin_with_badge() {
+        const w = Theme.px(15), h = Theme.px(7.5), lead = Theme.px(5.1) + Theme.px(1.7)
+        const plain = Power.batteryOrigin(Theme.canvasWidth, Theme.canvasHeight, Theme.pad, w, h)
+        const o = Power.batteryOrigin(Theme.canvasWidth, Theme.canvasHeight, Theme.pad, w, h, lead)
+        compare(o.x % 1, 0)
+        compare(o.y, plain.y)
+        verify(Math.abs(o.x + (lead + w) / 2 - Theme.canvasWidth / 2) <= 0.5)
+        compare(Power.batteryOrigin(Theme.canvasWidth, Theme.canvasHeight, Theme.pad, w, h, 0).x, plain.x)
     }
 }
 }

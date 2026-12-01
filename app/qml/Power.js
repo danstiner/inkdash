@@ -29,9 +29,10 @@ function batteryLow(level, charging) {
     return level <= 20 && !charging;
 }
 
-// Top-left of the battery body, in whole screen pixels: centred across the
-// canvas, vertically centred on the middle of the bottom padding.
-function batteryOrigin(canvasWidth, canvasHeight, pad, bodyWidth, bodyHeight) {
-    return { x: Math.round((canvasWidth - bodyWidth) / 2),
+// Top-left of the battery mark, in whole screen pixels: the badge (lead) and
+// body centred across the canvas, vertically centred on the middle of the
+// bottom padding.
+function batteryOrigin(canvasWidth, canvasHeight, pad, bodyWidth, bodyHeight, lead) {
+    return { x: Math.round((canvasWidth - (lead || 0) - bodyWidth) / 2),
              y: Math.round(canvasHeight - pad / 2 - bodyHeight / 2) };
 }
