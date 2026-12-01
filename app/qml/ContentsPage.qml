@@ -93,20 +93,19 @@ Rectangle {
             }
             Txt {
                 objectName: "name"
-                boxTop: (row.height - Theme.h3[1]) / 2       // the line box centred in the row
+                boxTop: Math.round((row.height - Theme.h3[1]) / 2)       // the line box centred in the row
                 text: row.modelData.name
                 font.family: Theme.serif
                 font.weight: Font.Bold
                 font.pixelSize: Theme.h3[0]
                 lineBox: Theme.h3[1]
             }
-            Txt {
+            Icon {
                 objectName: "chevron"
+                name: "chevron-right-grey"
+                size: Theme.px(18)
                 x: row.width - width
-                y: (row.height - height) / 2
-                text: "›"
-                color: Theme.grey
-                font.pixelSize: Theme.px(18)
+                y: Math.round((row.height - height) / 2)
             }
             MouseArea {
                 anchors.fill: parent

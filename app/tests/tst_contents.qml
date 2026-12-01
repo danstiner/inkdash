@@ -15,6 +15,15 @@ Item {
             info: "Qt 6.8 | linuxfb | 1872x1404"
         }
     }
+    Component {
+        id: underC
+        Item {
+            property alias area: area
+            anchors.fill: parent
+            MouseArea { id: area; anchors.fill: parent }
+        }
+    }
+    SignalSpy { id: clickedSpy; signalName: "clicked" }
     SignalSpy { id: tappedSpy; signalName: "sectionTapped" }
     SignalSpy { id: actionSpy; signalName: "action" }
     SignalSpy { id: closedSpy; signalName: "closed" }
@@ -150,6 +159,23 @@ Item {
             verify(lowest <= Theme.px(584), "lowest " + lowest);
             // The pager's chevron ink ends on 584.
             compare(Math.round(pager.mapToItem(p, 0, 0).y + pager.inkBottom), Theme.px(584));
+        }
+
+        function test_empty_area_swallows_taps() {
+            const under = createTemporaryObject(underC, root);
+            const p = createTemporaryObject(pageC, root);
+            clickedSpy.target = under.area;
+            clickedSpy.clear();
+            mouseClick(p, Theme.px(300), Theme.px(570));    // below the list, clear of the pager
+            mouseClick(p, Theme.px(300), Theme.px(40));     // beside the title
+            compare(clickedSpy.count, 0);
+        }
+
+        function test_title_and_close() {
+            const p = make();
+            compare(find(p, "title").x, Theme.pad);
+            compare(find(p, "title").text, "Contents");
+            compare(find(p, "close").iconName, "close-grey");
         }
 
         function test_long_info_ends_at_584() {
