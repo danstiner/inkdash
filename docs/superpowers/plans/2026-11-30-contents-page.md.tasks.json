@@ -37,7 +37,7 @@
     {
       "id": 4,
       "subject": "Task 5: Cooking ✕ while offline",
-      "status": "pending",
+      "status": "completed",
       "description": "**Goal:** While the add-on is unreachable, the cooking view's ✕ shows the dashboard locally instead of failing with \"Close failed\". A later push that still has cooking shows it again.\n\n**Files:**\n- Modify: `app/qml/CookingNav.qml`\n  - Add `property bool dismissed: false`. While it's true, `shown` is `null`.\n  - Add `function dismiss()`, which sets it and clears any pending request.\n  - `onCookingChanged` clears `dismissed`: any push re-decides what shows.\n- Modify: `app/qml/Dashboard.qml`: `onCloseRequested: dash.online ? nav.close() : nav.dismiss()`.\n- Test: `app/tests/tst_cooking.qml`. Tests:\n  - `test_offline_close_shows_dashboard`: no `send` call and no failure row.\n  - `test_push_after_offline_close_shows_cooking_again`.\n  - `test_online_close_unchanged`: it still sends `cooking.close`.\n\n**Acceptance Criteria:**\n- [ ] With `online: false`, tapping the cooking view's ✕ hides it immediately, sends nothing, and adds no \"Close failed\" row.\n- [ ] A later push with `cooking` set shows the cooking view again.\n- [ ] Online behaviour is unchanged, and all existing `tst_cooking` cases pass.\n\n**Verify:** `cmake --build build-desktop && ctest --test-dir build-desktop -R qml --output-on-failure` → 100% passed.\n\n**Steps:**\n\n- [ ] **Step 1: Write the three failing tests,** using `tst_cooking.qml`'s existing harness and stub actions.\n- [ ] **Step 2: Implement `dismiss()`** and the Dashboard switch.\n- [ ] **Step 3: Run the suite.**\n- [ ] **Step 4: Commit** with \"Cooking: ✕ shows the dashboard while offline\".\n\n```json:metadata\n{\"files\": [\"app/qml/CookingNav.qml\", \"app/qml/Dashboard.qml\", \"app/tests/tst_cooking.qml\"], \"verifyCommand\": \"cmake --build build-desktop && ctest --test-dir build-desktop -R qml --output-on-failure\", \"acceptanceCriteria\": [\"offline close hides cooking, sends nothing, no failure row\", \"later push with cooking shows it again\", \"online close unchanged\"], \"modelTier\": \"standard\"}\n```",
       "blockedBy": [
         3
@@ -53,5 +53,5 @@
       ]
     }
   ],
-  "lastUpdated": "2026-11-30T19:47:25"
+  "lastUpdated": "2026-11-30T19:50:07"
 }
