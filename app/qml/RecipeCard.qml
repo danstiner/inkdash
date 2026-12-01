@@ -503,8 +503,6 @@ Item {
         onSwiped: kind => card.turnSteps(kind === "up" ? 1 : kind === "down" ? -1 : 0)
     }
 
-    readonly property var pagers: [ingPager, stepPager]       // for CookingView's tap-area clip
-
     // The ingredients' pager, its tap areas inside the column (the › glyph about 15 short of its edge).
     Pager {
         id: ingPager

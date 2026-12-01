@@ -101,8 +101,8 @@ They invert while pressed, which is the quickest feedback e-ink can give.
 - **Artwork:** tap it to open the gallery. In the gallery, tap the left or
   right third to browse, or the middle to return. The gallery closes after
   15 minutes without a touch.
-- **Contents:** tap the battery at the bottom centre, or swipe up from the
-  bottom centre. It lists Cook, Calendar and Art, and has Refresh data, Clean
+- **Contents:** swipe up from the bottom centre (on a desktop, with no touch,
+  use `--show contents`). It lists Cook, Calendar and Art, and has Refresh data, Clean
   screen (a black/white flash that clears ghosting), Rotate 180° and Exit to
   reMarkable; long-press its tablet heading for the touch test.
 - **Swipes:** swipe down from the top edge to close, and left to right across

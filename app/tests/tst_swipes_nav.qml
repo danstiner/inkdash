@@ -314,8 +314,7 @@ Item {
 
         function test_touch_taps_still_work() {
             let dash = make();
-            Touch.tap(tc, root, dash.width / 2, dash.height - 10);
-            compare(dash.pages.page, "contents");
+            dash.pages.open("contents");
             tapItem(dash, rowButton(dash));
             compare(dash.actions.sent[0].a, { action: "cooking.picker" });
             dash.destroy();
@@ -374,11 +373,28 @@ Item {
             compare(dash.pages.page, "touch");
         }
 
-        function test_mouse_battery_tap() {
+        // The battery's old tap is gone: a click or a touch tap at the bottom centre does nothing.
+        function test_no_tap_at_bottom_centre() {
             const dash = make();
-            const b = find(dash, "batteryTap");
-            mouseClick(b, b.width / 2, b.height / 2);
+            mouseClick(root, 936, 1400);
+            compare(dash.pages.page, "");
+            Touch.tap(tc, root, 936, 1400);
+            compare(dash.pages.page, "");
+            compare(dash.policy.soon, 0);
+        }
+
+        // The method pager's tap area reaches the bottom edge; the swipe still wins there, and the pager still turns.
+        function test_swipe_over_method_pager_and_chevron_tap() {
+            const dash = make({ d: baseData({ cooking: longRecipe() }) });
+            const card = find(find(dash, "cookingView"), "methodZone").parent;
+            verify(find(card, "methodPager").visible, "method pager shown");
+            up(936, 1403);
             compare(dash.pages.page, "contents");
+            dash.pages.close();
+            wait(500);
+            tapItem(dash, find(find(card, "methodPager"), "next"));
+            compare(card.stepPage, 1);
+            compare(dash.pages.page, "");
         }
     }
 }

@@ -21,10 +21,10 @@ import "Week.js" as Week
 //
 // Pages (Pages.qml, owned by `pages`) open over everything: the three-day
 // calendar (a tap on TODAY), the gallery (a tap on the art), the contents page
-// (the battery tap) and the Touch test. An open page hides the dashboard and
-// the cooking view, so nothing redraws under it. Its ✕, 15 minutes without a
-// touch, a timer finishing or cooking opening closes it; opening and closing
-// do a full refresh.
+// (a swipe up from the bottom centre) and the Touch test. An open page hides
+// the dashboard and the cooking view, so nothing redraws under it. Its ✕, 15
+// minutes without a touch, a timer finishing or cooking opening closes it;
+// opening and closing do a full refresh.
 //
 // Swipes (SwipeLayer, fed to swipe() by Main): up from the bottom edge opens
 // the contents page; down from the top edge closes the open page or the
@@ -351,20 +351,6 @@ Item {
         } else if (key === "art") {
             pages.open("gallery", "contents");
         }
-    }
-
-    // The way in to contents: the battery's patch at the bottom centre. Last, so on top.
-    MouseArea {
-        objectName: "batteryTap"
-        // 44 x 44 centred, but never over a shown pager of the cooking view, and
-        // under a recipe or the picker only the strip below their frame.
-        readonly property real baseX: Math.round((dash.width - Theme.px(44)) / 2)
-        width: Math.max(0, Math.min(baseX + Theme.px(44), cookingView.batteryClip) - baseX)
-        height: cookingView.visible ? Math.min(Theme.px(44), Math.max(0, dash.height - cookingView.batteryTop)) : Theme.px(44)
-        x: baseX
-        y: dash.height - height
-        enabled: pages.page === "" || pages.page === "calendar"
-        onClicked: pages.open("contents")
     }
 
     // ---- swipes
