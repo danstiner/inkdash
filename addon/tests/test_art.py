@@ -92,8 +92,8 @@ def test_renditions_sizes_and_greyscale():
         out = artrender.renditions(src, {"image": "x"})
     assert out["panel"].size == (600, 750)
     assert out["panel"].mode == "L"
-    assert out["full"].size[0] <= 1760 and out["full"].size[1] <= 1000
-    assert out["full"].size == (1333, 1000)
+    assert out["full"].size[0] <= 1798 and out["full"].size[1] <= 1188     # the gallery's picture box
+    assert out["full"].size == (1584, 1188)
 
 
 def test_png_drops_the_colour_profile():
