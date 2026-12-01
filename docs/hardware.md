@@ -150,6 +150,17 @@ refused downloads), so their energy per update and standby draw are still open.
 - **A first prototype on the GDEY075T7-T01** proves the radio, touch, PIR and power design with
   nothing between the panel and the nRF54. Then decide whether the 10.3" panel's greys and
   layout match are worth the TCON's power and parts.
+- **Where to get a 10.3" touch panel with its TCON (checked 2026-12-01):** buy-lcd's
+  GDEP103TC2-FT11 is out of stock, and with the DEJA-TC103 it would be about $236. A second
+  reTerminal E1003 ($159.90) is cheaper and includes the touch panel, the IT8951 controller, a
+  3000 mAh battery and a microphone. Alibaba lists the FT11 at $73.50–117 but with a minimum
+  order of 50; Good Display also sells samples directly. Bare ED103TC2 panels (~$60–105) have no
+  touch or front light, and Waveshare's 10.3" HAT (~$198, IT8951) has no touch.
+- **13.3" with touch costs $400 or more everywhere:** the GDEP133UT3-FL (front light) is end of
+  life at $399 plus $118 shipping; Waveshare's 13.3" black and white (1600 × 1200) is ~$365 raw
+  or ~$403 with its IT8951 HAT, without touch; 13.3" colour panels (Spectra 6, ACeP, ~$250) have
+  no touch and refresh far too slowly; Good Display offers touch on its Spectra 6 GDEP133C02 on
+  request. Not worth it for now.
 - Waveshare has no 7.5" or larger panel with touch (its touch e-paper stops at 2.9"), and Good
   Display's larger SPI panels (10.2" GDEM102T91, 13.3" GDEM133T91) have no touch.
 
@@ -231,5 +242,6 @@ A 2000–3000 mAh battery would then last several months, against a day on the r
 - Axon NPU: [Nordic blog](https://devzone.nordicsemi.com/nordic/nordic-blog/b/blog/posts/meet-the-axon-npu), [DevZone performance thread](https://devzone.nordicsemi.com/f/nordic-q-a/127431/nrf54lm20b-axon-npu-performance-specs), [CNX Software](https://www.cnx-software.com/2026/01/07/nordic-semi-nrf54lm20b-wireless-soc-integrates-128-mhz-axon-npu-for-edge-ai-workloads/)
 - Touch: [GT911 datasheet](https://files.waveshare.com/wiki/common/GT911_Datasheet.pdf), [FT6336G](https://crystalfontz.com/controllers/FocalTech/FT6336G/455), [TI wake-on-touch consumption](https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/166/Wake-on-touch-Comsumption.pdf)
 - Panels: [GDEY075T7-T01](https://www.good-display.com/product/483.html) ([buy-lcd](https://www.buy-lcd.com/products/gdey075t7-t01), [GDEY075T7 datasheet](https://v4.cecdn.yun300.cn/100001_2104235158/GDEY075T7.pdf)); [GDEP103TC2-FT11](https://www.good-display.com/product/716.html) ([buy-lcd](https://buy-lcd.com/products/gdep103tc2-ft11)); [DEJA-TC103 TCON board](https://www.good-display.com/product/472.html) ([buy-lcd](https://buy-lcd.com/products/deja-tc103)); [GDEP133UT3-T](https://www.good-display.com/product/576.html); [Good Display large panels](https://www.good-display.com/product/91/); [Waveshare 10.3" IT8951 HAT](https://www.waveshare.com/10.3inch-e-paper-hat-d.htm); [Seeed forum: nRF54L15 Zephyr e-paper example](https://forum.seeedstudio.com/t/nrf54l15-zephyr-epaper-example-with-epaper-breakout-board/293768); [Zephyr Waveshare e-paper shields](https://docs.zephyrproject.org/latest/boards/shields/waveshare_epaper/doc/index.html)
+- Panel prices: [Alibaba GDEP103TC2-FT11](https://www.alibaba.com/product-detail/Goodisplay-GDEP103TC2-FT11-10-3-Front_1601841802200.html), [eBay ED103TC2](https://www.ebay.com/itm/177581257956), [XSRUPB ED103TC2](https://xsrupb.com/index.php?product_id=22&route=product%2Fproduct), [Waveshare e-paper range](https://www.waveshare.com/product/displays/e-paper.htm?dir=asc&p=4), [Waveshare 13.3" e-Paper](https://www.waveshare.com/13.3inch-e-Paper.htm), [Good Display GDEP133C02](https://en.buyepaper.com/products/gdep133c02)
 - reTerminal E1003: [Seeed wiki](https://wiki.seeedstudio.com/getting_started_with_reterminal_e1003/), [product page](https://www.seeedstudio.com/reTerminal-E1003-p-6731.html), [ESPHome advanced guide](https://wiki.seeedstudio.com/reterminal_e10xx_with_esphome_advanced/)
 - Microphones: [TDK InvenSense SmartSound](https://invensense.tdk.com/smartsound/), [Vesper VM1010 datasheet](https://www.mouser.com/datasheet/2/960/vesper_tech_06182019_VM1010-1605563.pdf), [DigiKey: always-on voice power](https://www.digikey.com/en/articles/how-to-reduce-power-consumption-in-always-on-voice-interface-designs)
