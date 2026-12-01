@@ -103,6 +103,35 @@ own could keep push updates, touch and even a wake word, and still last months.
   pipeline, the way ESPHome and Wyoming voice satellites do. Replies as text on the screen;
   a speaker and amplifier cost far more than listening.
 
+## Panels with capacitive touch (7–13")
+
+An nRF54 has SPI, I²C and GPIO, but no parallel e-paper interface, and 512 KB of RAM. So a
+panel either has its own controller on SPI, or needs a timing-controller (TCON) board between
+them. Looked up 2026-12-01; no power figures could be read for any of them (the spec PDFs
+refused downloads), so their energy per update and standby draw are still open.
+
+| | Good Display GDEY075T7-T01 | Good Display GDEP103TC2-FT11 | Good Display GDEP133UT3-T |
+|---|---|---|---|
+| Size, resolution | 7.5", 800 × 480 | 10.3", 1872 × 1404 (227 dpi): the rM2's panel class | 13.3", 1600 × 1200 |
+| Greys | 4 | 16 (E Ink Carta 1000) | 16 |
+| Interface to the nRF54 | SPI, own controller (UltraChip UC8179) | parallel (TTL): needs the DEJA-TC103 TCON board (IT8951), which takes SPI at up to 20 MHz on a 14-pin FPC | parallel: needs a TCON (the DEJA-TC103 lists the 13.3" GDEP133UT3; the -T variant isn't stated) |
+| Touch | Goodix GT911, I²C + interrupt, 5 points | Goodix GT9110H, 3.3 V (bus not stated) | GT911 datasheet listed (controller not stated) |
+| Refresh (published) | ~1.5 s fast, ~3 s full | 0.45 s full, 0.22 s partial, 0.12 s fast partial | ~1 s full |
+| Extras | — | front light, 18 LEDs on 27 V, warm and cool | — |
+| Price, stock (buy-lcd.com) | price not checked; one retailer showed it sold out | $129.55 panel + $106.84 TCON board; both 0 in stock | no listing found; likely the most expensive |
+| Fit | simplest: nothing between it and the nRF54; Zephyr has a UC8179-family driver; but 4 greys and a new 800 × 480 layout (TODO.md: "7.3" layout") | the current 800 × 600 design grid and 16-grey artwork carry over; the TCON adds cost, power and parts | bigger than the brief; same TCON question as the 10.3" |
+
+- **The TCON's power is the open question for the 10.3" and 13.3".** The DEJA-TC103 is
+  "powered via USB-C"; for a battery we'd feed it from our own regulator and either switch it
+  off between updates (it then loses its frame, so each update re-sends the image: about
+  1.3 MB at 16 greys, ~0.5 s at 20 MHz, streamed from the radio or external flash, since it
+  won't fit the nRF54's RAM) or keep the IT8951 in its sleep mode, at a cost no page states.
+- **A first prototype on the GDEY075T7-T01** proves the radio, touch, PIR and power design with
+  nothing between the panel and the nRF54. Then decide whether the 10.3" panel's greys and
+  layout match are worth the TCON's power and parts.
+- Waveshare has no 7.5" or larger panel with touch (its touch e-paper stops at 2.9"), and Good
+  Display's larger SPI panels (10.2" GDEM102T91, 13.3" GDEM133T91) have no touch.
+
 ## Power budget (*estimate*)
 
 | Part | Average |
@@ -122,8 +151,11 @@ A 2000–3000 mAh battery would then last several months, against a day on the r
 
 - The suspended rM2's real draw (the 1-hour test), and whether the rM2 is worth a suspend mode
   while custom hardware is built.
-- Which e-paper panel and controller (TODO.md: "The panel", "7.3" layout"), and its energy per
-  partial and full update, which sets the screen line above.
+- Which panel (see "Panels with capacitive touch"), and its energy per partial and full update,
+  which sets the screen line above; for the 10.3" and 13.3", the DEJA-TC103 board's supply,
+  sleep current and whether it can be powered from the battery side. Good Display's spec
+  downloads (GDEP103TC2-FT11, GDEP133UT3-T) and the DEJA-TC103 PDF would answer these; they
+  couldn't be fetched automatically.
 - Thread and Bluetooth LE concurrently on one nRF54LM20, and the stack (nRF Connect SDK).
 - Render-on-add-on: image format, compression and how changed regions are found.
 - Whether a Nest Wifi Pro or Home Assistant's own border router is the Thread path, and how the
@@ -139,4 +171,5 @@ A 2000–3000 mAh battery would then last several months, against a day on the r
 - Nordic: [nRF54LM20A](https://www.nordicsemi.com/Products/nRF54LM20A), [nRF54LM20B](https://www.nordicsemi.com/Products/nRF54LM20B?lang=en), [nRF54LM20 key features](https://docs.nordicsemi.com/r/bundle/ps_nrf54lm20a/page/keyfeatures_html5.html), [electrical specifications](https://docs.nordicsemi.com/r/bundle/ps_nrf54lm20a/page/elspec.html-unique_703450561), [nRF54L15 key features](https://docs.nordicsemi.com/r/bundle/ps_nrf54l15/page/keyfeatures_html5.html)
 - Axon NPU: [Nordic blog](https://devzone.nordicsemi.com/nordic/nordic-blog/b/blog/posts/meet-the-axon-npu), [DevZone performance thread](https://devzone.nordicsemi.com/f/nordic-q-a/127431/nrf54lm20b-axon-npu-performance-specs), [CNX Software](https://www.cnx-software.com/2026/01/07/nordic-semi-nrf54lm20b-wireless-soc-integrates-128-mhz-axon-npu-for-edge-ai-workloads/)
 - Touch: [GT911 datasheet](https://files.waveshare.com/wiki/common/GT911_Datasheet.pdf), [FT6336G](https://crystalfontz.com/controllers/FocalTech/FT6336G/455), [TI wake-on-touch consumption](https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/166/Wake-on-touch-Comsumption.pdf)
+- Panels: [GDEY075T7-T01](https://www.good-display.com/product/483.html) ([buy-lcd](https://www.buy-lcd.com/products/gdey075t7-t01), [GDEY075T7 datasheet](https://v4.cecdn.yun300.cn/100001_2104235158/GDEY075T7.pdf)); [GDEP103TC2-FT11](https://www.good-display.com/product/716.html) ([buy-lcd](https://buy-lcd.com/products/gdep103tc2-ft11)); [DEJA-TC103 TCON board](https://www.good-display.com/product/472.html) ([buy-lcd](https://buy-lcd.com/products/deja-tc103)); [GDEP133UT3-T](https://www.good-display.com/product/576.html); [Good Display large panels](https://www.good-display.com/product/91/); [Waveshare 10.3" IT8951 HAT](https://www.waveshare.com/10.3inch-e-paper-hat-d.htm); [Seeed forum: nRF54L15 Zephyr e-paper example](https://forum.seeedstudio.com/t/nrf54l15-zephyr-epaper-example-with-epaper-breakout-board/293768); [Zephyr Waveshare e-paper shields](https://docs.zephyrproject.org/latest/boards/shields/waveshare_epaper/doc/index.html)
 - Microphones: [TDK InvenSense SmartSound](https://invensense.tdk.com/smartsound/), [Vesper VM1010 datasheet](https://www.mouser.com/datasheet/2/960/vesper_tech_06182019_VM1010-1605563.pdf), [DigiKey: always-on voice power](https://www.digikey.com/en/articles/how-to-reduce-power-consumption-in-always-on-voice-interface-designs)
