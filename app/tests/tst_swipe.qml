@@ -34,6 +34,18 @@ TestCase {
     }
 
     Item {
+        id: half
+        width: 1872
+        height: 1404
+        scale: 0.5
+        visible: false
+        SwipeLayer {
+            id: halfLayer
+            anchors.fill: parent
+        }
+    }
+
+    Item {
         id: turned
         width: 1872
         height: 1404
@@ -47,13 +59,21 @@ TestCase {
     }
 
     SignalSpy { id: spy; target: layer; signalName: "swiped" }
+    SignalSpy { id: halfSpy; target: halfLayer; signalName: "swiped" }
     SignalSpy { id: turnedSpy; target: turnedLayer; signalName: "swiped" }
 
     function init() {
         clicks = 0; cancels = 0; holds = 0;
         spy.clear();
         turnedSpy.clear();
+        halfSpy.clear();
         wait(500);
+    }
+    function cleanup() {
+        turned.visible = false;
+        turned.rotation = 0;
+        half.visible = false;
+        Theme.pixelScale = 1;
     }
 
     function test_kind_data() {
@@ -95,6 +115,7 @@ TestCase {
         compare(a[1], 900);
         compare(a[2], 1000);
         compare(clicks, 0);
+        compare(cancels, 1);
     }
     function test_swipe_each_direction_data() {
         return [
@@ -108,6 +129,7 @@ TestCase {
         compare(spy.count, 1);
         compare(spy.signalArguments[0][0], d.want);
         compare(clicks, 0);
+        compare(cancels, 1);
     }
     function test_diagonal_is_nothing() {
         Touch.swipe(tc, root, 900, 700, 1100, 450);
@@ -132,5 +154,38 @@ TestCase {
         compare(turnedSpy.signalArguments[0][0], "up");
         verify(Math.abs(turnedSpy.signalArguments[0][1] - 900) <= 1);
         verify(Math.abs(turnedSpy.signalArguments[0][2] - 1000) <= 1);
+    }
+
+    function localSwipe(dy) {
+        // Finger travel dy local px on the half-scale layer = dy / 2 scene px.
+        const a = halfLayer.mapToItem(tc, 900, 1000);
+        const b = halfLayer.mapToItem(tc, 900, 1000 - dy);
+        Touch.swipe(tc, tc, a.x, a.y, b.x, b.y);
+    }
+    function test_scaled_canvas_threshold() {
+        Theme.pixelScale = 0.5;
+        half.visible = true;
+        localSwipe(200);
+        compare(halfSpy.count, 1);
+        compare(halfSpy.signalArguments[0][0], "up");
+        compare(clicks, 0);
+        halfSpy.clear();
+        wait(500);
+        localSwipe(139);
+        compare(halfSpy.count, 0);
+    }
+    function test_hold_then_travel_is_no_swipe() {
+        const t = touchEvent(root);
+        t.press(0, root, 900, 1000);
+        t.commit();
+        wait(900);
+        for (let i = 1; i <= 10; i++) {
+            t.move(0, root, 900, 1000 - 40 * i);
+            t.commit();
+        }
+        t.release(0, root, 900, 600);
+        t.commit();
+        compare(holds, 1);
+        compare(spy.count, 0);
     }
 }

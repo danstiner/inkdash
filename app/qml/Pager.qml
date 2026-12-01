@@ -25,7 +25,8 @@ Item {
         property string icon     // base name: "chevron-up" or "chevron-down"
         property bool on
         signal tapped()
-        // The chevron's lowest ink, from the chevron's top: its path ends at y 17 of the icon's 24.
+        // The chevron's lowest ink, from its top: the path ends at y 17 of the icon's 24,
+        // and the half stroke below it puts the ink's end at 18.
         readonly property real inkBottom: chevIcon.y + chevIcon.height * 18 / 24
         width: pager.tap
         height: pager.tap

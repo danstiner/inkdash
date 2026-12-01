@@ -7,6 +7,11 @@ import "Swipe.js" as Swipe
 //
 // Touch only: a DragHandler would swallow mouse presses before they reach the
 // items below it, so mouse input is left out.
+// A press held 800 ms (the app's long-press time) before the finger travels is
+// a long press, never also a swipe: the grab is stolen at the threshold, and
+// if that comes 800 ms or more after the press nothing is emitted on lift.
+// The threshold is in scene pixels, so it follows the canvas scale like
+// Swipe.kind's canvas-pixel measure does.
 // Reads the result from grabChanged: by activeChanged the centroid is already
 // reset, but the lifted point still carries its press and end positions.
 Item {
@@ -17,9 +22,19 @@ Item {
     DragHandler {
         target: null
         acceptedDevices: PointerDevice.TouchScreen
-        dragThreshold: Theme.px(60)
+        dragThreshold: Theme.px(60) * Theme.pixelScale
+        property double pressedAt: 0
+        property bool held: false
         onGrabChanged: (transition, point) => {
+            if (transition === PointerDevice.GrabPassive) {
+                pressedAt = Date.now();
+                held = false;
+            } else if (transition === PointerDevice.GrabExclusive) {
+                held = Date.now() - pressedAt >= 800;
+            }
             if (transition !== PointerDevice.UngrabExclusive)
+                return;
+            if (held)
                 return;
             const a = layer.mapFromItem(null, point.scenePressPosition.x, point.scenePressPosition.y);
             const b = layer.mapFromItem(null, point.scenePosition.x, point.scenePosition.y);

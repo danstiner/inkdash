@@ -15,9 +15,12 @@ Item {
             property bool live: true
             property var sent: []
             property int nextId: 1
+            property bool refuse: false
             signal actionResult(int id, bool ok, string error)
             function resolve(path) { return "http://stub/" + path; }
             function send(a) {
+                if (refuse)
+                    return -1;
                 const id = nextId++;
                 sent = sent.concat([{ id: id, a: a }]);
                 return id;
@@ -98,10 +101,11 @@ Item {
             const policy = createTemporaryObject(policyC, root);
             const dash = createTemporaryObject(dashC, root, Object.assign({ policy: policy, actions: fake }, props || {}));
             verify(dash);
-            const layer = createTemporaryObject(layerC, root, { dash: dash });
-            verify(layer);
+            // A child of the dashboard, above its content, so it goes with it.
+            verify(createTemporaryObject(layerC, dash, { dash: dash }));
             return dash;
         }
+        function rowButton(dash) { return find(find(dash, "contentsLayer"), "row0").children[0]; }
         function swipe(x0, y0, x1, y1) { Touch.swipe(tc, root, x0, y0, x1, y1); }
         function up(x, y) { swipe(x, y, x, y - 400); }
         function down(x, y) { swipe(x, y, x, y + 400); }
@@ -125,7 +129,6 @@ Item {
             up(936, 1403);
             compare(dash.pages.page, "contents");
             dash = make();
-            Touch.tap(tc, root, 100, 100);
             dash.pages.open("calendar");
             up(936, 1403);
             compare(dash.pages.page, "contents");
@@ -219,10 +222,22 @@ Item {
             }
         }
 
+        function test_back_with_failed_close_stays_on_cooking() {
+            const dash = make();
+            dash.pages.open("contents");
+            tapItem(dash, rowButton(dash));
+            verify(dash.cooking);
+            dash.actions.refuse = true;
+            dash.actions.sent = [];
+            goRight(100);
+            verify(dash.cooking);
+            compare(dash.pages.page, "");
+        }
+
         function test_back_from_cooking_to_contents() {
             let dash = make();
             dash.pages.open("contents");
-            tapItem(dash, find(find(dash, "contentsLayer"), "row0").children[0]);
+            tapItem(dash, rowButton(dash));
             compare(dash.actions.sent.length, 1);
             verify(dash.cooking);
             verify(dash.pages.cookFromContents);
@@ -235,7 +250,7 @@ Item {
 
             dash = make({ online: false });
             dash.pages.open("contents");
-            tapItem(dash, find(find(dash, "contentsLayer"), "row0").children[0]);
+            tapItem(dash, rowButton(dash));
             verify(dash.cooking);
             dash.actions.sent = [];
             goRight(100);
@@ -301,7 +316,7 @@ Item {
             let dash = make();
             Touch.tap(tc, root, dash.width / 2, dash.height - 10);
             compare(dash.pages.page, "contents");
-            tapItem(dash, find(find(dash, "contentsLayer"), "row0").children[0]);
+            tapItem(dash, rowButton(dash));
             compare(dash.actions.sent[0].a, { action: "cooking.picker" });
             dash.destroy();
 
@@ -338,7 +353,7 @@ Item {
         function test_swipe_never_taps() {
             let dash = make();
             dash.pages.open("contents");
-            const r = center(dash, find(find(dash, "contentsLayer"), "row0").children[0]);
+            const r = center(dash, rowButton(dash));
             up(r.x, r.y);
             compare(dash.actions.sent.length, 0);
             compare(dash.pages.page, "contents");

@@ -378,7 +378,7 @@ Item {
         } else if (cooking) {
             const toContents = pages.cookFromContents;
             closeCooking();
-            if (toContents)
+            if (toContents && !cooking)
                 pages.open("contents");
         }
     }
