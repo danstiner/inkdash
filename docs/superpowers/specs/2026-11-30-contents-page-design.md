@@ -222,6 +222,20 @@ Thresholds from part 1. A swipe acts when the finger lifts; nothing moves during
 Each tap target keeps working; a movement that is a swipe never also counts as a tap or
 a long-press.
 
+Part 1 results (2026-11-30, 59 gestures on the tablet, canvas px; 2.34 per design px; the
+spike is branch `swipe-spike`, not merged):
+
+- Taps moved 0–17 px (one sloppy tap 38), 43–104 ms; long-presses 2–7 px, 823–1460 ms.
+- Swipes travelled 380–1391 px in 182–624 ms, sideways drift at most 15% of the travel.
+- So: a swipe is a lift after more than 60 design px (140 px) of travel with its main
+  direction at least twice the other; anything shorter stays a tap or long-press as today.
+- Down from the top edge: every attempt started at y 0–2, ordinary downward swipes at 193
+  or more. "From the top edge" = starting in the top padding (16 design px).
+- Left to right across the title band (y 116–192) was always recognised.
+- Up from the bottom edge is still open: two attempts started at y 1403, one at 1310,
+  while an ordinary swipe up started at 1360. A second round (5 of each, near the bottom)
+  settles the start zone before part 4 is built.
+
 - **Swipe up from the bottom centre** (starting in the bottom padding, around the
   battery's tap area) opens the contents page, from every view but the contents page.
 - **Swipe down from the top edge** on any page closes it to the dashboard, the same as its
