@@ -286,6 +286,14 @@ Window {
                 charging: win.battery.charging
             }
 
+            // Below flash, so the flash's MouseArea blocks swipes; off on low
+            // battery and in the touch test.
+            SwipeLayer {
+                anchors.fill: parent
+                enabled: !win.lowBattery && !!dashLoader.item && win.openPage !== "touch"
+                onSwiped: (kind, x, y) => dashLoader.item.swipe(kind, x, y)
+            }
+
             Rectangle {
                 id: flash
                 anchors.fill: parent
