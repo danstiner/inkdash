@@ -93,6 +93,34 @@ own could keep push updates, touch and even a wake word, and still last months.
 - Nordic's proprietary 2.4 GHz mode (up to 4 Mbit/s) is the fastest and leanest, but we'd write
   both ends; Bluetooth LE gets close with standard stacks.
 
+### ESP32-C6 or nRF54, for push in under 10 s
+
+Both stay reachable the same way: a sleepy Thread device polls its parent every few seconds
+(the parent holds messages in between), or a Bluetooth connection skips empty events with
+peripheral latency. Each check is a few milliseconds of radio. Only the cost of a check and the
+sleep between them differ (*estimate*, a ~5 ms check every 9 s; radio and sleep figures
+*published*):
+
+| | ESP32-C6 | nRF54LM20 |
+|---|---|---|
+| Radio receiving | 74 mA (802.15.4) | 3.3 mA |
+| Asleep with RAM kept | 35–180 µA by datasheet configuration; 220 µA measured on one board | 1–4 µA |
+| Deep sleep (the ESP32 reboots from it) | 7 µA; 17 µA measured on one board | 0.7–1 µA |
+| Checks, averaged | ~50 µA (~5 ms at ~90 mA) | ~2 µA (~5 ms at ~4 mA) |
+| **Staying reachable** | **~85–270 µA** | **~5–10 µA** |
+| Whole device, PIR-gated touch, no voice | ~0.25–0.5 mA: ~6–11 months on 2000 mAh | ~0.12–0.25 mA: ~1–2 years |
+| With an always-on wake word | ~5–8 mA (no NPU: the S3 runs it at tens of mA while there's sound) | ~0.4–0.6 mA |
+
+- The link alone is 10–40× cheaper on the nRF54; the whole device about 2×, because the screen
+  (~0.1–0.2 mA) costs the same on either. Both beat the week target by far.
+- The ESP32-C6's sleep floor is most of its cost and depends on the board and firmware: measure
+  it. Thread's scheduled listening (CSL, near-instant delivery cheaply) is well supported on
+  Nordic's stack; whether the C6 supports it is unconfirmed.
+- For a no-voice panel with push under 10 s, an ESP32-C6 is a fine choice at about half the
+  battery life, with Espressif's tooling, ESPHome, and Wi-Fi for bulk downloads. The nRF54 is
+  for the wake word, sub-second push, or the longest battery. The ESP32-H2 (Thread and
+  Bluetooth only) would be the fairer comparison; not looked up yet.
+
 ## Touch, gated by presence
 
 - The nRF54 has no controller for a full touch panel; an I²C capacitive controller (Goodix
@@ -137,11 +165,16 @@ refused downloads), so their energy per update and standby draw are still open.
 | Greys | 4 | 16 (E Ink Carta 1000) | 16 |
 | Interface to the nRF54 | SPI, own controller (UltraChip UC8179) | parallel (TTL): needs the DEJA-TC103 TCON board (IT8951), which takes SPI at up to 20 MHz on a 14-pin FPC | parallel: needs a TCON (the DEJA-TC103 lists the 13.3" GDEP133UT3; the -T variant isn't stated) |
 | Touch | Goodix GT911, I²C + interrupt, 5 points | Goodix GT9110H, 3.3 V (bus not stated) | GT911 datasheet listed (controller not stated) |
-| Refresh (published) | ~1.5 s fast, ~3 s full | 0.45 s full, 0.22 s partial, 0.12 s fast partial | ~1 s full |
+| Refresh (published) | ~1.5 s fast, ~3 s full | at 25 °C: GC and GL (full, 16 greys) 450 ms, DU (partial) 220 ms, A2 (fast partial) 120 ms | ~1 s full |
 | Extras | — | front light, 18 LEDs on 27 V, warm and cool | — |
 | Price, stock (buy-lcd.com) | price not checked; one retailer showed it sold out | $129.55 panel + $106.84 TCON board; both 0 in stock | no listing found; likely the most expensive |
 | Fit | simplest: nothing between it and the nRF54; Zephyr has a UC8179-family driver; but 4 greys and a new 800 × 480 layout (TODO.md: "7.3" layout") | the current 800 × 600 design grid and 16-grey artwork carry over; the TCON adds cost, power and parts | bigger than the brief; same TCON question as the 10.3" |
 
+- **The 10.3" also comes plain:** the GDEP103TC2 is the same panel (active area 157.25 ×
+  209.66 mm) without touch or front light, with both offered as customisations. The
+  GDEP103TC2-FT11, GDEP103TC2 and DEJA-TC103 spec PDFs hold the electrical figures; their links
+  refuse automated downloads (HTTP 403), so download them from Good Display's product pages by
+  hand.
 - **The TCON's power is the open question for the 10.3" and 13.3".** The DEJA-TC103 is
   "powered via USB-C"; for a battery we'd feed it from our own regulator and either switch it
   off between updates (it then loses its frame, so each update re-sends the image: about
@@ -163,6 +196,21 @@ refused downloads), so their energy per update and standby draw are still open.
   request. Not worth it for now.
 - Waveshare has no 7.5" or larger panel with touch (its touch e-paper stops at 2.9"), and Good
   Display's larger SPI panels (10.2" GDEM102T91, 13.3" GDEM133T91) have no touch.
+
+**Other panels around 10" (checked 2026-12-01).** None has bonded touch you can buy in ones:
+
+| Panel | Size, resolution | Interface | Touch | Notes |
+|---|---|---|---|---|
+| Good Display GDEM102T91 | 10.2", 960 × 640 (~113 dpi) | SPI, own controller (SSD1677): straight from the nRF54 | none | the most direct big panel; about half the rM2's sharpness, black and white with few greys; the GDEQ102T90 it replaces is end of life |
+| E Ink ED097TC2 | 9.7", 1200 × 825, 16 greys | parallel: needs an IT8951 (Waveshare's 9.7" HAT, ~$158) | no reliable module found | Newegg "touch" listings ($118, $224) are labelled as LCDs and look doubtful |
+| Pervasive Displays 9.7" / 12" iTC | ~121 dpi | SPI, with their EXT3 kit | an optional EXT3 touch board exists; fit at these sizes unconfirmed | industrial supplier, good documentation; low resolution, mostly tri-colour at large sizes |
+| E Ink Kaleido 3, 10.3" colour | 10.3" | — | — | listed by E Ink; no module found for sale |
+
+A generic 10.1" GT911 capacitive overlay (made for 10.1" LCDs, cheap and common) on the
+GDEM102T91 would give SPI display plus I²C touch, all direct to the nRF54, with no TCON. But the
+overlays are 16:10 against the panel's 3:2, and a loose overlay adds glare and a gap above the
+e-paper that e-readers avoid by bonding. For about 10" with bonded touch and rM2 sharpness, the
+10.3" panels above (the E1003, or a GDEP103TC2-FT11 sample) remain the choice.
 
 ## The reTerminal E1003 as a prototype
 
@@ -243,5 +291,7 @@ A 2000–3000 mAh battery would then last several months, against a day on the r
 - Touch: [GT911 datasheet](https://files.waveshare.com/wiki/common/GT911_Datasheet.pdf), [FT6336G](https://crystalfontz.com/controllers/FocalTech/FT6336G/455), [TI wake-on-touch consumption](https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/166/Wake-on-touch-Comsumption.pdf)
 - Panels: [GDEY075T7-T01](https://www.good-display.com/product/483.html) ([buy-lcd](https://www.buy-lcd.com/products/gdey075t7-t01), [GDEY075T7 datasheet](https://v4.cecdn.yun300.cn/100001_2104235158/GDEY075T7.pdf)); [GDEP103TC2-FT11](https://www.good-display.com/product/716.html) ([buy-lcd](https://buy-lcd.com/products/gdep103tc2-ft11)); [DEJA-TC103 TCON board](https://www.good-display.com/product/472.html) ([buy-lcd](https://buy-lcd.com/products/deja-tc103)); [GDEP133UT3-T](https://www.good-display.com/product/576.html); [Good Display large panels](https://www.good-display.com/product/91/); [Waveshare 10.3" IT8951 HAT](https://www.waveshare.com/10.3inch-e-paper-hat-d.htm); [Seeed forum: nRF54L15 Zephyr e-paper example](https://forum.seeedstudio.com/t/nrf54l15-zephyr-epaper-example-with-epaper-breakout-board/293768); [Zephyr Waveshare e-paper shields](https://docs.zephyrproject.org/latest/boards/shields/waveshare_epaper/doc/index.html)
 - Panel prices: [Alibaba GDEP103TC2-FT11](https://www.alibaba.com/product-detail/Goodisplay-GDEP103TC2-FT11-10-3-Front_1601841802200.html), [eBay ED103TC2](https://www.ebay.com/itm/177581257956), [XSRUPB ED103TC2](https://xsrupb.com/index.php?product_id=22&route=product%2Fproduct), [Waveshare e-paper range](https://www.waveshare.com/product/displays/e-paper.htm?dir=asc&p=4), [Waveshare 13.3" e-Paper](https://www.waveshare.com/13.3inch-e-Paper.htm), [Good Display GDEP133C02](https://en.buyepaper.com/products/gdep133c02)
+- ESP32-C6 and others: [ESP32-C6 datasheet](https://www.espressif.com/sites/default/files/documentation/esp32-c6_datasheet_en.pdf), [ESP32-C6-WROOM-1 datasheet](https://cdn.sparkfun.com/assets/e/e/4/2/1/ESP32-C6-WROOM-1-Datasheet.pdf), [Qoitech: S3/C3/C6 sleep power, measured](https://www.qoitech.com/blog/esp32-s3-c3-c6-sleep-power-consumption/), [Seeed XIAO ESP32-C6](https://manuals.plus/m/6ac38bcc33219965df93a0a0b5162defa7da2e79257d75c36d8d6859f020fd63)
+- ~10" panels: [GDEM102T91](https://www.good-display.com/product/485.html) ([datasheet](https://v4.cecdn.yun300.cn/100001_1909185148/GDEM102T91.pdf)), [GDEP103TC2](https://www.good-display.com/product/682.html), [AERI ED097TC2](https://www.aeri.com/pn/e-ink/ed097tc2), [Waveshare 9.7" HAT](https://www.robotshop.com/products/waveshare-1200x825-97-in-e-ink-display-hat-raspberry-pi), [Pervasive EXT3 kit](https://www.digikey.com/en/product-highlight/p/pervasive-displays/epd-extension-kit-gen-3), [E Ink Kaleido 3](https://www.eink.com/brand/detail/Kaleido3)
 - reTerminal E1003: [Seeed wiki](https://wiki.seeedstudio.com/getting_started_with_reterminal_e1003/), [product page](https://www.seeedstudio.com/reTerminal-E1003-p-6731.html), [ESPHome advanced guide](https://wiki.seeedstudio.com/reterminal_e10xx_with_esphome_advanced/)
 - Microphones: [TDK InvenSense SmartSound](https://invensense.tdk.com/smartsound/), [Vesper VM1010 datasheet](https://www.mouser.com/datasheet/2/960/vesper_tech_06182019_VM1010-1605563.pdf), [DigiKey: always-on voice power](https://www.digikey.com/en/articles/how-to-reduce-power-consumption-in-always-on-voice-interface-designs)
