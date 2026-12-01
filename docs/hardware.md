@@ -329,16 +329,45 @@ with no driver work). For a product, the ESP32-S3 route wins on cost and flexibi
 same power, if we own the panel driving. Measure the IT8951's update energy on the E1003 first.
 
 **What we want:** fast-ish response to touch (a tap starts a visible update within a few hundred
-ms; DU and A2 partial updates take 120–220 ms on this panel) while sleeping at µA. That is a
-heterogeneous design: a slow always-on core for Thread, touch, the PIR and background work, and a
-fast core or a hardware EPDC powered only to compute and clock out updates. Candidates under
-research (from memory, to verify): NXP i.MX RT700 (always-on sense domain + main domain, large
-SRAM, display controller, 2D GPU); NXP i.MX 8ULP (always-on M33 + A35 application domain;
-possibly a hardware EPDC); Nordic nRF54H20 (several cores, Thread/Bluetooth on chip, RISC-V
-co-processors for software peripherals; 1 MB RAM); Ambiq Apollo510 (one M55 with a frugal
-low-speed mode and a 250 MHz boost, Helium vectors); STM32U5G9 (3 MB SRAM, LTDC, Stop 3 at
-~8 µA with all of it retained) as the fast side beside an nRF54; RP2350 (PIO); a small FPGA
-(the approach of Modos's open-source EPD controller).
+ms) while sleeping at µA: a slow always-on side for Thread, touch, the PIR and background work, and
+a fast side powered only to compute and clock out updates.
+
+### Which chip drives the panel (research, 2026-12-01)
+
+Full report, with every figure tagged verified / derived / unverified and sourced:
+[`epd-controller-research.md`](epd-controller-research.md). The main findings:
+
+- **The bus is easy for any chip with a parallel RGB (DPI) display controller.** The panel's bus
+  is 16 bits wide: 234 words a line, 657,072 bytes a frame, 55.9 MB/s at 85 Hz. The rM2 drives it
+  from a plain LCD controller at 34.7–40 MHz; the STM32U5G9's LTDC is rated to 100 MHz.
+- **The hard part is the per-pixel waveform lookup for full-screen 16-grey updates:** 223 million
+  lookups a second at 85 Hz, beyond any microcontroller here (EPDiy runs this resolution at about
+  32 Hz on an ESP32-S3; the rM2 uses two 1 GHz Cortex-A7s).
+- **Dashboard content mostly avoids it.** Unchanged pixels cost no compute, and a 1-bit DU update
+  replays one precomputed frame. Full-screen 16-grey art (GC16: 46 phases, a 30 MB stream) needs
+  on-device precompute into PSRAM (~3–6 s on an M33, *estimate*) or a slower frame rate. Keeping
+  the UI 1-bit and confining greys to an art rectangle removes most of the cost.
+- **Touch latency is set by the panel's power rails, not the processor:** first frame ~20–35 ms
+  after a tap, a DU update complete ~250–330 ms after it (*derived*), provided the new pixels are
+  already on the device: Thread is too slow to fetch them on demand.
+
+| Rank | Design | Why | Main risk |
+|---|---|---|---|
+| 1 | nRF54LM20 (always on) + STM32U5G9 (LTDC) | 8.25 µA in Stop 3 with all 3 MB retained; wakes in 0.03–0.13 ms; ~10 mW at 160 MHz; LQFP; ~$13–15 | LTDC as an EPD controller is unproven; 16-grey old + new images plus a frame don't fit 3 MB, so art needs PSRAM |
+| 2 | nRF54LM20 + Ambiq Apollo510 (DPI-2) | Cortex-M55 with Helium for the lookups; 3.75 MB; 57 µW with all RAM retained | BGA only; small community; unproven; wake latency not found |
+| 3 | nRF54LM20 + NXP i.MX RT700 / RT595 (LCDIF) | most RAM (5–7.5 MB); ~0.1 ms wake | external flash and PMIC; BGA; 50–125 µA retained; its sense domain duplicates the nRF54 |
+| 4 | nRF54LM20 + ESP32-S3 (EPDiy), power-gated | the only proven open path at this resolution (though the ED103TC2 isn't in EPDiy's list); cheapest | 66–88 mA active; cold boot hurts touch latency; frame state lost when gated |
+| 5 | nRF54LM20 + IT8951 board, power-gated | proven waveform engine | ~0.1 W standby unless gated (*unverified*) |
+| 6 | NXP i.MX 8ULP | a real hardware EPDC (LPAV domain, 16-bit source bus, NXP BSP driver) and an always-on M33 | Linux, LPDDR4, PMIC, 0.4–0.5 mm BGA; 0.77 mW suspended, 453 mW during an E Ink page flip (EVK); proven only on a 6" panel; no radio; EVK ~$770 |
+| 7 | nRF54H20 alone | Thread and Bluetooth on chip; 320 MHz cores | 1 MB RAM (~760 KB usable), no parallel peripheral, no GPIO port wider than 14 pins; at best ~25–30 Hz 1-bit bit-banged (*estimate*) |
+
+Ruled out: Apollo4 Blue Plus and Apollo510B (no parallel RGB output), RP2350 (57–166 µA asleep,
+520 KB), Alif E3 (bulk SRAM not retained in sleep), an FPGA (building our own IT8951).
+
+**Two chips, not one:** no single chip combines a radio, µA sleep with its state kept, a parallel
+display output and enough RAM. **Next step:** prove LTDC timing on an STM32U5G9J-DK2 with a logic
+analyser before any board design, and get the ED103TC2's own spec to confirm the pin table (the
+report's pinout comes from its sibling, the ES103TC1).
 
 ## Power budget (*estimate*)
 
