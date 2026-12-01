@@ -97,7 +97,7 @@ Window {
         running: win.dataSource.canSend
         onTriggered: win.sendReport()
     }
-    Connections { target: win.inputActivity; function onInput() { policy.touched(Date.now()) } }
+    Connections { target: win.inputActivity; function onInput() { policy.touched(Date.now()); if (dashLoader.item) dashLoader.item.pages.touched() } }
     onFrameSwapped: if (!flash.visible) policy.frame(Date.now())
 
     // ---- clock: repaint once a minute, the cheapest e-ink update there is
@@ -154,8 +154,23 @@ Window {
         resetState();
         battery.read();
         updateLowBattery();
-        if (!lowBattery)
-            overlay.state = initialOverlay;
+        openInitialPage();
+    }
+
+    // The page open now, "" for the dashboard.
+    readonly property string openPage: dashLoader.item ? dashLoader.item.pages.page : ""
+    function closePage() {
+        if (dashLoader.item)
+            dashLoader.item.pages.close();
+    }
+    // --show: open a page once the dashboard has loaded. Anything else is ignored.
+    property bool initialPageDone: false
+    function openInitialPage() {
+        if (initialPageDone || !dashLoader.item)
+            return;
+        initialPageDone = true;
+        if (["contents", "calendar", "gallery", "touch"].indexOf(initialOverlay) >= 0)
+            dashLoader.item.pages.open(initialOverlay);
     }
 
     function handleMenu(name) {
@@ -167,7 +182,8 @@ Window {
         } else if (name === "clean") {
             cleanScreen();
         } else if (name === "touch") {
-            overlay.state = "touch";
+            if (dashLoader.item)
+                dashLoader.item.pages.open("touch");
         } else if (name === "rotate") {
             canvasRotation = (canvasRotation + 180) % 360;
         } else if (name === "exit") {
@@ -201,9 +217,13 @@ Window {
             scale: win.simulateInches > 0 ? win.simulatedScale
                                           : Math.min(stage.width / width, stage.height / height)
 
+            // Under low battery this goes inactive, so Pages is destroyed and the
+            // page is "" again when the dashboard comes back.
             Loader {
+                id: dashLoader
                 anchors.fill: parent
                 active: win.dataSource.ready && !win.lowBattery
+                onLoaded: win.openInitialPage()
                 sourceComponent: Dashboard {
                     d: win.d
                     actions: win.dataSource
@@ -216,7 +236,6 @@ Window {
                     art: win.artItems[win.artIndex]
                     artBase: win.art.baseUrl
                     onMenuRequested: overlay.state = "menu"
-                    onArtTapped: overlay.state = "gallery"
                 }
             }
             Txt {
@@ -240,17 +259,17 @@ Window {
                 anchors.fill: parent
                 visible: !win.lowBattery
                 state: ""
-                states: [State { name: "gallery" }, State { name: "menu" }, State { name: "touch" }]
+                states: [State { name: "menu" }]
 
                 Loader {
                     anchors.fill: parent
-                    active: overlay.state === "gallery" && win.artItems.length > 0
+                    active: win.openPage === "gallery" && win.artItems.length > 0
                     sourceComponent: Gallery {
                         items: win.artItems
                         base: win.art.baseUrl
                         index: win.artIndex
                         now: win.now
-                        onClosed: overlay.state = ""
+                        onClosed: win.closePage()
                         onBrowse: delta => win.artIndex = (win.artIndex + delta + win.artItems.length) % win.artItems.length
                     }
                 }
@@ -267,8 +286,8 @@ Window {
                 }
                 Loader {
                     anchors.fill: parent
-                    active: overlay.state === "touch"
-                    sourceComponent: TouchTest { onDone: overlay.state = "" }
+                    active: win.openPage === "touch"
+                    sourceComponent: TouchTest { onDone: win.closePage() }
                 }
             }
 

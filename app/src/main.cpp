@@ -55,7 +55,7 @@ int main(int argc, char *argv[])
         QStringLiteral("Do a full black/white refresh after this many partial updates (0 disables)."),
         QStringLiteral("n"), QStringLiteral("30"));
     const QCommandLineOption showOpt(QStringLiteral("show"),
-        QStringLiteral("Open an overlay at startup: gallery, menu or touch."),
+        QStringLiteral("Open a page at startup: contents, calendar, gallery or touch."),
         QStringLiteral("overlay"));
     const QCommandLineOption shotOpt(QStringLiteral("screenshot"),
         QStringLiteral("Render once, save a PNG to <file> and exit."), QStringLiteral("file"));
