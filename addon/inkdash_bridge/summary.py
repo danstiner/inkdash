@@ -104,7 +104,7 @@ def facts(contract: dict, inputs: "Inputs", opts: "Options", now: datetime) -> d
 
     def row_text(r: dict) -> str:
         if r.get("icon") == "printer" and end is not None:
-            return f"{r['text']} until {moment(end)}"
+            return f"Printing until {moment(end)}"     # the row's own text already carries a short form of the time
         return _row_text(r)
 
     details_by_id = {t.id: t for t in inputs.tasks}

@@ -96,7 +96,7 @@ def test_printer_finishes_at():
     }
     o = opts(printer=PrinterOpt(STATE, finishes_at=FINISH))
     assert card(states, o)["rows"] == [
-        {"icon": "printer", "text": "Printing", "detail": "3:50\u202fpm", "strong": False},
+        {"icon": "printer", "text": "Printing 3:50\u202fpm", "strong": False},
     ]
 
 
@@ -105,7 +105,7 @@ def test_printer_finishing_another_day_shows_the_day():
     states = {STATE: st(STATE, "printing"), FINISH: st(FINISH, "2026-11-27T22:25:00+00:00")}
     o = opts(printer=PrinterOpt(STATE, finishes_at=FINISH))
     assert card(states, o)["rows"] == [
-        {"icon": "printer", "text": "Printing", "detail": "Fri", "strong": False},
+        {"icon": "printer", "text": "Printing Fri", "strong": False},
     ]
 
 
@@ -113,7 +113,7 @@ def test_printer_remaining():
     states = {STATE: st(STATE, "printing"), REMAIN: st(REMAIN, "32")}
     o = opts(printer=PrinterOpt(STATE, remaining_minutes=REMAIN))
     assert card(states, o)["rows"] == [
-        {"icon": "printer", "text": "Printing", "detail": "3:50\u202fpm", "strong": False},
+        {"icon": "printer", "text": "Printing 3:50\u202fpm", "strong": False},
     ]
 
 
@@ -194,7 +194,7 @@ def test_row_order():
              printer=PrinterOpt(STATE, remaining_minutes=REMAIN),
              power=PowerOpt(HOUSE, (), 1.5))
     assert card(states, o) == {"type": "status", "label": "Home", "rows": [
-        {"icon": "printer", "text": "Printing", "detail": "3:50\u202fpm", "strong": False},
+        {"icon": "printer", "text": "Printing 3:50\u202fpm", "strong": False},
         {"icon": "bolt", "text": "Using 2.0 kW", "strong": False},
     ]}
 
@@ -327,7 +327,7 @@ def test_tiers_order_and_weight():
     n = [{"notification_id": "a", "title": "Heads up", "message": "", "created_at": "2026-11-27T10:00:00+00:00"}]
     rows = card(states, o, notifications=n)["rows"]
     assert [r["text"] for r in rows] == [
-        "Heads up", "Fern needs water", "Garage open since 2:20", "Printing", "Using 2.0 kW"]
+        "Heads up", "Fern needs water", "Garage open since 2:20", "Printing 3:50\u202fpm", "Using 2.0 kW"]
     assert [r["strong"] for r in rows] == [True, True, True, False, False]
 
 
@@ -629,7 +629,7 @@ def test_ev_row_unplugged_grey_last_change():
     o = opts(printer=PrinterOpt(STATE, remaining_minutes=REMAIN), car=CAR)
     states = {STATE: st(STATE, "printing", since=at(60)), REMAIN: st(REMAIN, "32"), **ev_states()}
     rows = card(states, o)["rows"]
-    assert [r["text"] for r in rows] == ["EV 72%", "Printing"]  # first sight is now, newer than the print
+    assert [r["text"] for r in rows] == ["EV 72%", "Printing 3:50\u202fpm"]  # first sight is now, newer than the print
     assert rows[0] == {"icon": "car", "text": "EV 72%", "strong": False, "hideWith": "car"}
 
 
