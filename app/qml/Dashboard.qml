@@ -19,11 +19,12 @@ import "Week.js" as Week
 // answers. Opening, switching and closing do a full refresh; the add-on's data
 // filling in a view already shown doesn't.
 //
-// A tap on TODAY opens the three-day calendar (WeekView) over everything, and a
-// tap on the art opens the gallery: pages, owned by `pages` (Pages.qml). An
-// open page hides the dashboard and the cooking view, so nothing redraws under
-// it. Its x, 15 minutes without a tap, or a timer finishing closes it; opening
-// and closing do a full refresh.
+// Pages (Pages.qml, owned by `pages`) open over everything: the three-day
+// calendar (a tap on TODAY), the gallery (a tap on the art), the contents page
+// (the battery tap) and the Touch test. An open page hides the dashboard and
+// the cooking view, so nothing redraws under it. Its ✕, 15 minutes without a
+// touch, a timer finishing or cooking opening closes it; opening and closing
+// do a full refresh.
 Item {
     id: dash
     required property var d
