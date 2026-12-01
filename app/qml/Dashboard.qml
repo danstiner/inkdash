@@ -31,8 +31,8 @@ import "Week.js" as Week
 // cooking view; left to right from the left edge goes back one level, like a
 // phone (a page to where it was opened from; a recipe to the picker; a
 // category to the category list; the picker to the dashboard, or to contents
-// when cooking was started there); up or down elsewhere turns the page of the SwipeZone
-// under the start point. The Touch test takes none.
+// when cooking was started there); up or down elsewhere turns the page of the
+// SwipeZone under the start point. The Touch test takes none.
 Item {
     id: dash
     required property var d
@@ -365,7 +365,8 @@ Item {
         } else if (cooking) {
             if (cookingView.back())
                 return;
-            if (online && shownCooking && shownCooking.view === "recipe" && !nav.pending) {
+            // A recipe goes up to the picker (nothing while a switch is still pending).
+            if (online && shownCooking && shownCooking.view === "recipe") {
                 nav.picker();
                 return;
             }
