@@ -94,17 +94,18 @@ They invert while pressed, which is the quickest feedback e-ink can give.
   to pick a recipe.
 - **Cooking:** tap a recipe to open it. Tap an ingredient to cross it off, a
   bold underlined time in a step to start a timer, a "+" to add the ingredient
-  to the shopping list, and × to close. Long recipes have pages (‹ ›).
+  to the shopping list, and × to close. Long recipes have pages (˄ ˅).
 - **Calendar:** tap the TODAY list to open a three-day view (today and the
   next two days). × closes it, and so does 15 minutes without a touch.
 - **To-dos:** tap one to tick it. It leaves the list a moment later.
 - **Artwork:** tap it to open the gallery. In the gallery, tap the left or
   right third to browse, or the middle to return. The gallery closes after
   15 minutes without a touch.
-- **Contents:** tap the battery at the bottom centre. It lists Cook, Calendar
-  and Art, and has Refresh data, Clean screen (a black/white flash that clears
-  ghosting), Rotate 180° and Exit to reMarkable; long-press its tablet heading
-  for the touch test.
+- **Contents:** tap the battery at the bottom centre, or swipe up from the
+  bottom centre. It lists Cook, Calendar and Art, and has Refresh data, Clean
+  screen (a black/white flash that clears ghosting), Rotate 180° and Exit to
+  reMarkable; long-press its tablet heading for the touch test.
+- **Swipes:** swipe down from the top edge to close, and left to right across the top to go back.
 
 With a `ws://` data source (the add-on's `/live`), taps go back to Home Assistant
 as actions: the thermostat's set points, a light's or switch's on/off, completing a
