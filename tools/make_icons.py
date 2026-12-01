@@ -55,7 +55,7 @@ WEATHER = {
                     '<path d="M12 9v4M12 17h.01"/>', None),
 }
 
-COLOURS = {"": "#000000", "white": "#ffffff", "grey": "#555555"}
+COLOURS = {"": "#000000", "white": "#ffffff", "grey": "#555555", "track": "#cccccc"}
 
 UI = {
     # name: (paths, extra colour variants)
@@ -83,6 +83,8 @@ UI = {
                     '<line x1="6" x2="6" y1="11" y2="13"/>', []),
     "close": ('<path d="M4.625 4.625 19.375 19.375M19.375 4.625 4.625 19.375"/>', ["grey"]),
     "chevron-right": ('<path d="m9 18 6-6-6-6"/>', ["grey"]),
+    "chevron-up": ('<path d="M4 17l8-10 8 10"/>', ["track"]),
+    "chevron-down": ('<path d="M4 7l8 10 8-10"/>', ["track"]),
     "plant": ('<path d="M12 14v-4"/><path d="M12 10c0-3.5 2-5.5 5.5-5.5 0 3.5-2 5.5-5.5 5.5z"/>'
               '<path d="M12 10c0-2.5-2-4.5-5.5-4.5 0 2.5 2 4.5 5.5 4.5z"/><path d="M7 14h10l-1.5 7h-7z"/>',
               ["white", "grey"]),

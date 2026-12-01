@@ -1,6 +1,6 @@
 import QtQuick
 
-// "‹ 1 / 2 ›" for the cooking view: chevrons in 44 px tap areas (ink when
+// "˄ 1 / 2 ˅" for the cooking view: chevrons in 44 px tap areas (ink when
 // there is a page that way, track grey when not) around the grey count. The
 // chevrons' lowest ink is `inkBottom` below the pager's top; a parent puts that
 // on its own bottom edge (`y: height - inkBottom`). Turning a page is an ordinary (partial) update.
@@ -22,22 +22,19 @@ Item {
 
     component Chevron: Item {
         id: chev
-        property string glyph
+        property string icon     // base name: "chevron-up" or "chevron-down"
         property bool on
         signal tapped()
-        // The glyph's lowest ink, from the chevron's top: a fixed 0.088 em above the baseline in
-        // this font (measured from rendered pixels; TextMetrics.tightBoundingRect reports it at the baseline).
-        readonly property real inkBottom: glyphText.y + glyphText.baselineOffset - 0.088 * glyphText.font.pixelSize
+        // The chevron's lowest ink, from the chevron's top: its path ends at y 17 of the icon's 24.
+        readonly property real inkBottom: chevIcon.y + chevIcon.height * 18 / 24
         width: pager.tap
         height: pager.tap
-        Txt {
-            id: glyphText
-            objectName: "glyph"
+        Icon {
+            id: chevIcon
+            objectName: "icon"
+            size: Theme.px(20)
             anchors.centerIn: parent
-            text: chev.glyph
-            font.pixelSize: Theme.h2[0]
-            lineBox: Theme.h2[1]
-            color: chev.on ? Theme.ink : Theme.track
+            name: chev.icon + (chev.on ? "" : "-track")
         }
         MouseArea {
             anchors.fill: parent
@@ -48,7 +45,7 @@ Item {
     Chevron {
         id: prev
         objectName: "prev"
-        glyph: "‹"
+        icon: "chevron-up"
         on: pager.page > 0
         onTapped: pager.turned(pager.page - 1)
     }
@@ -64,7 +61,7 @@ Item {
         id: next
         objectName: "next"
         x: pager.tap + count.width
-        glyph: "›"
+        icon: "chevron-down"
         on: pager.page < pager.pages - 1
         onTapped: pager.turned(pager.page + 1)
     }
