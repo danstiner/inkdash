@@ -46,12 +46,12 @@
     {
       "id": 5,
       "subject": "Task 6: Docs",
-      "status": "pending",
+      "status": "completed",
       "description": "**Goal:** DESIGN.md describes the contents page, the page model and the battery tap, and no longer describes the system menu or the long-presses.\n\n**Files:**\n- Modify: `DESIGN.md`\n  - The Header and cooking-time entries: remove \"Long-press … opens the system menu\".\n  - Add a \"Contents page\" section with the spec's layout values, the sections rules and the tablet panel.\n  - Add \"Pages\" rules (idle 15 min, a finished timer and cooking close any page, ✕ to the dashboard, the battery tap and where it works).\n  - The gallery now closes after 15 minutes idle.\n- Modify: `app/qml/Dashboard.qml`'s header comment (lines 22-26) so it describes pages rather than \"the calendar view\" alone.\n\n**Acceptance Criteria:**\n- [ ] `grep -n \"system menu\\|Long-press\" DESIGN.md` shows no stale mention of the menu. Long-press for the recipe card's shopping list stays.\n- [ ] DESIGN.md's contents section matches the values in Task 3.\n\n**Verify:** `grep -n \"system menu\" DESIGN.md app/qml/*.qml` → no output.\n\n**Steps:**\n\n- [ ] **Step 1: Edit DESIGN.md and the comment.**\n- [ ] **Step 2: Commit** with \"DESIGN: contents page and pages\".\n\n```json:metadata\n{\"files\": [\"DESIGN.md\", \"app/qml/Dashboard.qml\"], \"verifyCommand\": \"grep -n \\\"system menu\\\" DESIGN.md app/qml/*.qml\", \"acceptanceCriteria\": [\"no stale system-menu or long-press-menu mentions\", \"contents section matches Task 3 values\"], \"modelTier\": \"mechanical\"}\n```",
       "blockedBy": [
         4
       ]
     }
   ],
-  "lastUpdated": "2026-11-30T19:50:07"
+  "lastUpdated": "2026-11-30T19:52:09"
 }
