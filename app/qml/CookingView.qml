@@ -33,8 +33,22 @@ Item {
     readonly property real sideX: Theme.pad + 2 * (col3 + Theme.columnGutter)
     readonly property real panelBottom: height - Theme.pad - Theme.px(95) - Theme.cardsGap   // 457: the Home card's top - 32
 
+    // The left edge of a shown pager whose tap areas reach the bottom `band` px
+    // (the dashboard's battery tap area stops short of it); 1e9 without one.
+    function pagerEdge(band) {
+        const f = frame.item;
+        let edge = 1e9;
+        for (const p of (f && f.pagers) || []) {
+            if (p.visible && frame.y + p.y + p.height > view.height - band)
+                edge = Math.min(edge, frame.x + p.x);
+        }
+        return edge;
+    }
+    readonly property real batteryClip: pagerEdge(Theme.px(44))
+
     // ---- columns 1-2
     Loader {
+        id: frame
         x: Theme.pad
         y: Theme.pad
         width: view.frameW

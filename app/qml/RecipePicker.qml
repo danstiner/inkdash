@@ -177,6 +177,8 @@ Item {
         }
     }
 
+    readonly property var pagers: [pager]                     // for CookingView's tap-area clip
+
     Pager {
         id: pager
         objectName: "pager"

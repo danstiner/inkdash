@@ -172,10 +172,12 @@ Item {
             const tap = find(dash, "batteryTap");
             const r = tap.mapToItem(dash, 0, 0);
             const hits = [];
+            let targets = 0;
             (function walk(x) {
                 if (!x.visible) return;
                 const isTarget = x.hasOwnProperty("pressed") && x.hasOwnProperty("hoverEnabled") || x.iconName !== undefined && x.clicked !== undefined;
                 if (isTarget && x !== tap && x.width > 0 && x.enabled !== false) {
+                    targets++;
                     const p = x.mapToItem(dash, 0, 0);
                     const full = x.width >= dash.width - 1 && x.height >= dash.height - 1;
                     if (!full && p.x < r.x + tap.width && p.x + x.width > r.x && p.y < r.y + tap.height && p.y + x.height > r.y)
@@ -184,6 +186,63 @@ Item {
                 for (const c of x.children) walk(c);
             })(find(dash, "cookingView"));
             compare(hits, [], "targets under the battery tap area");
+            verify(targets > 0, "positive control: the walk saw " + targets + " targets");
+        }
+
+        function longRecipe() {
+            const steps = [];
+            for (let i = 0; i < 15; i++)
+                steps.push({ text: "Simmer the sauce, stirring now and then, for 10 minutes until it coats a spoon.", durations: [] });
+            return { view: "recipe", canShop: true, recipe: { id: "r", name: "Long", meta: "", photo: { key: "r", rev: "1" },
+                ingredients: [{ id: "i0", quantity: "1", text: "item", crossed: false }], steps: steps } };
+        }
+        function manyPicker() {
+            return { view: "picker", planned: [], recent: [], categories: [
+                { name: "Dinner", recipes: Array.from({ length: 40 }, (_, i) => ({ id: "m" + i, name: "Recipe " + (100 + i) })) }] };
+        }
+        // A click in the dashboard's coordinates.
+        function clickAt(dash, x, y) { mouseClick(dash, x, y); }
+        function checkPagerBesideTap(cooking, pagerName) {
+            const dash = make({ d: baseData({ cooking: cooking }) });
+            const view = find(dash, "cookingView");
+            const pager = find(view, pagerName);
+            verify(pager && pager.visible, pagerName + " shown");
+            const tap = find(dash, "batteryTap");
+            const full = Math.round((dash.width - Theme.px(44)) / 2);
+            const prev = find(pager, "prev"), next = find(pager, "next");
+            const pr = prev.mapToItem(dash, 0, 0);
+            verify(pr.x < full + Theme.px(44) && pr.x + prev.width > full, "the pager overlaps the unclipped area: " + pr.x);
+            compare(tap.x, full);
+            verify(tap.x + tap.width <= pr.x, "area stops at the pager: " + (tap.x + tap.width) + " vs " + pr.x);
+            verify(tap.width > 0);
+            // Turn to page 2 with the right chevron, then back with the left one.
+            const nr = next.mapToItem(dash, next.width / 2, next.height / 2);
+            clickAt(dash, nr.x, nr.y);
+            compare(pager.page, 1);
+            clickAt(dash, pr.x + prev.width / 2, pr.y + prev.height / 2);
+            compare(pager.page, 0, "the ‹ centre turns the page");
+            clickAt(dash, nr.x, nr.y);
+            clickAt(dash, pr.x + 1, pr.y + prev.height / 2);
+            compare(pager.page, 0, "the ‹ left edge turns the page");
+            compare(dash.pages.page, "", "no click opened contents");
+            // The remaining left part of the area still opens it.
+            const ty = tap.y + tap.height / 2;
+            clickAt(dash, tap.x + 2, ty);
+            compare(dash.pages.page, "contents");
+        }
+        function test_battery_tap_clips_to_recipe_pager() { checkPagerBesideTap(longRecipe(), "methodPager"); }
+        function test_battery_tap_clips_to_picker_pager() { checkPagerBesideTap(manyPicker(), "pager"); }
+
+        function test_cooking_ends_while_contents_open() {
+            const dash = make({ d: cookingData() });
+            tapBattery(dash);
+            compare(dash.pages.page, "contents");
+            dash.d = baseData();
+            compare(dash.pages.page, "contents");
+            tapOn(find(page(dash), "close"));
+            compare(dash.pages.page, "");
+            verify(!find(dash, "cookingView").visible);
+            verify(find(dash, "masthead").visible);
         }
 
         function test_sections_shown() {
