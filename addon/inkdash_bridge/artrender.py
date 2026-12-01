@@ -7,12 +7,16 @@ source image this makes:
          PANEL_WIDTH wide
   full   the whole (cropped) work for the gallery, within FULL
 
-Both are large enough for the reMarkable 2, which draws the 800x480 canvas
-2.34x larger. Item fields used: crop [left, top, right, bottom] as fractions of
-the source; focus [x, y] as fractions of the cropped image (default: the
-centre of the ink); zoom (default 1), below 1 to show more of a work than the
-panel's shape allows: the cut grows by 1 / zoom and the paper around the
-image is filled white (the works are prints and drawings on paper).
+Sizes are the reMarkable 2's screen px (the app lays out an 800 x 600 design grid
+at 2.34 screen px each, on the 1872 x 1404 screen). The panel is larger than its
+box (549 x 683); the full rendition is smaller than the gallery's picture box
+(1798 x 1188), so the gallery scales it up a little.
+
+Item fields used: crop [left, top, right, bottom] as fractions of the source;
+focus [x, y] as fractions of the cropped image (default: the centre of the
+ink); zoom (default 1), below 1 to show more of a work than the panel's shape
+allows: the cut grows by 1 / zoom and the paper around the image is filled
+white (the works are prints and drawings on paper).
 """
 
 import hashlib
@@ -23,7 +27,8 @@ from PIL import Image, ImageOps
 
 Image.MAX_IMAGE_PIXELS = 150_000_000      # museum scans run large; still refuse absurd ones
 
-# The art box with a one-line caption is 234.6 x 292 px (DESIGN.md, Layout).
+# The art box's picture, above a one-line caption, is 234.6 x 292 design px (549 x 683
+# screen px): PANEL_ASPECT is its shape (DESIGN.md, Layout).
 PANEL_ASPECT = 0.80                       # width / height
 PANEL_WIDTH = 600
 FULL = (1760, 1000)
