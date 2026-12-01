@@ -99,7 +99,8 @@ They invert while pressed, which is the quickest feedback e-ink can give.
   next two days). × closes it, and so does 15 minutes without a touch.
 - **To-dos:** tap one to tick it. It leaves the list a moment later.
 - **Artwork:** tap it to open the gallery. In the gallery, tap the left or
-  right third to browse, or the middle to return.
+  right third to browse, or the middle to return. The gallery closes after
+  15 minutes without a touch.
 - **Contents:** tap the battery at the bottom centre. It lists Cook, Calendar
   and Art, and has Refresh data, Clean screen (a black/white flash that clears
   ghosting), Rotate 180° and Exit to reMarkable; long-press its tablet heading

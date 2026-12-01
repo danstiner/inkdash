@@ -45,6 +45,9 @@ Item {
         return edge;
     }
     readonly property real batteryClip: pagerEdge(Theme.px(44))
+    // Where the dashboard's battery tap area may start: the frame's bottom while
+    // a recipe or the picker is shown (their lowest taps reach it), else 0.
+    readonly property real batteryTop: kind === "recipe" || kind === "picker" ? frame.y + frame.height : 0
 
     // ---- columns 1-2
     Loader {

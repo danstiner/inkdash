@@ -187,27 +187,78 @@ Item {
             compare(dash.actions.sent.length, 1);
         }
 
-        function test_battery_tap_spares_cooking_view() {
-            // Geometric: no visible MouseArea / button of the cooking view overlaps the tap area.
-            const dash = make({ d: cookingData() });
+        // No visible MouseArea / button of the cooking view overlaps the tap area; returns the targets seen.
+        function checkNoOverlap(dash) {
             const tap = find(dash, "batteryTap");
             const r = tap.mapToItem(dash, 0, 0);
             const hits = [];
-            let targets = 0;
+            const seen = [];
             (function walk(x) {
                 if (!x.visible) return;
                 const isTarget = x.hasOwnProperty("pressed") && x.hasOwnProperty("hoverEnabled") || x.iconName !== undefined && x.clicked !== undefined;
                 if (isTarget && x !== tap && x.width > 0 && x.enabled !== false) {
-                    targets++;
                     const p = x.mapToItem(dash, 0, 0);
                     const full = x.width >= dash.width - 1 && x.height >= dash.height - 1;
+                    seen.push({ name: x.objectName, bottom: p.y + x.height });
                     if (!full && p.x < r.x + tap.width && p.x + x.width > r.x && p.y < r.y + tap.height && p.y + x.height > r.y)
                         hits.push(x.objectName + "@" + p.x + "," + p.y + " " + x.width + "x" + x.height);
                 }
                 for (const c of x.children) walk(c);
             })(find(dash, "cookingView"));
             compare(hits, [], "targets under the battery tap area");
-            verify(targets > 0, "positive control: the walk saw " + targets + " targets");
+            return seen;
+        }
+        // The lowest a target reaches: the control that the old 44 x 44 area would have covered it.
+        function lowest(seen) { return Math.max.apply(null, seen.map(t => t.bottom)); }
+
+        function test_battery_tap_spares_cooking_view() {
+            const dash = make({ d: cookingData() });
+            verify(checkNoOverlap(dash).length > 0, "positive control: the walk saw targets");
+        }
+
+        function singleRecipe() {
+            return { view: "recipe", canShop: true, recipe: { id: "r", name: "One", meta: "", photo: { key: "r", rev: "1" },
+                ingredients: [{ id: "i0", quantity: "1", text: "item", crossed: false }],
+                steps: [{ text: "Simmer for 10 minutes.", durations: [] }] } };
+        }
+        // A picker whose list fills the frame, with no pager.
+        function fullPicker(dashData) {
+            for (let n = 30; n > 0; n--) {
+                const cooking = { view: "picker", planned: [], recent: [], categories: [
+                    { name: "Dinner", recipes: Array.from({ length: n }, (_, i) => ({ id: "m" + i, name: "Recipe " + (100 + i) })) }] };
+                const dash = make({ d: baseData({ cooking: cooking }) });
+                if (!find(find(dash, "cookingView"), "pager").visible)
+                    return dash;
+            }
+            return null;
+        }
+
+        function test_battery_tap_spares_recipe_method() {
+            const dash = make({ d: baseData({ cooking: singleRecipe() }) });
+            const tap = find(dash, "batteryTap");
+            verify(!find(dash, "methodPager").visible, "one page of method");
+            const seen = checkNoOverlap(dash);
+            verify(lowest(seen) > dash.height - Theme.px(44), "positive control: the method area reaches the old tap area: " + lowest(seen));
+            verify(tap.y >= lowest(seen) - 0.5, "tap area starts below the cooking frame");
+            compare(tap.y + tap.height, dash.height);
+            // A click just above it goes to the method, just inside it opens contents.
+            clickAt(dash, tap.x + tap.width / 2, tap.y - 2);
+            compare(dash.pages.page, "");
+            clickAt(dash, tap.x + tap.width / 2, tap.y + tap.height / 2);
+            compare(dash.pages.page, "contents");
+        }
+
+        function test_battery_tap_spares_full_picker() {
+            const dash = fullPicker();
+            verify(dash, "found a list that fills the frame without paging");
+            const tap = find(dash, "batteryTap");
+            const seen = checkNoOverlap(dash);
+            verify(lowest(seen) > dash.height - Theme.px(44), "positive control: the last row reaches the old tap area: " + lowest(seen));
+            verify(tap.y >= lowest(seen) - 0.5, "tap area starts below the last row");
+            clickAt(dash, tap.x + tap.width / 2, tap.y - 2);
+            compare(dash.pages.page, "");
+            clickAt(dash, tap.x + tap.width / 2, tap.y + tap.height / 2);
+            compare(dash.pages.page, "contents");
         }
 
         function longRecipe() {

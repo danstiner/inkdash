@@ -131,14 +131,14 @@ The calendar, the gallery, the contents page and the Touch test are pages. One m
 - Opening and closing a page each do a full refresh about 2 s later.
 - A page closes to the dashboard after 15 minutes without a touch (any touch restarts the 15 minutes; the gallery's close is new), when a timer finishes (one already finished when the page opened doesn't count), and when cooking opens.
 - A page opened while cooking shows over the cooking view, which hides under it.
-- Every page's ✕ goes to the dashboard.
-- **Battery tap:** a 44 × 44 area centred across the bottom, its bottom on the screen edge, opens the contents page. It works from the dashboard, the cooking view and the calendar. Not from the gallery or the Touch test, where taps stay where they are, and the contents page itself has no battery tap. In the cooking view its right edge stops at a page turner's left edge when one is beside it.
+- A page's ✕ closes it: to the dashboard, or to the cooking view when one is open.
+- **Battery tap:** a 44 × 44 area centred across the bottom, its bottom on the screen edge, opens the contents page. It works from the dashboard, the cooking view and the calendar. Not from the gallery or the Touch test, where taps stay where they are, and the contents page itself has no battery tap. In the cooking view its right edge stops at a page turner's left edge when one is beside it, and while a recipe or the picker shows its top is clipped to the cooking frame's bottom (y 584), so it is a 44 wide × 16 tall strip there and covers none of the method, its duration taps or the picker's rows.
 
 ## Contents page
 Opened from the battery tap (see Pages). Full screen, paper white, 16 px padding; it always opens on page 1, and the values are read when it opens and don't change while it's open (spec: `docs/superpowers/specs/2026-11-30-contents-page-design.md`, "Part 3").
 - **Title:** "Contents" (serif Bold 36), its capitals at y 16, at x 16. The grey ✕ at the top right, its glyph's right edge on the padding.
 - **Section list:** x 16 to 517.4, from y 84. Rows 54 tall, 8 a page: the name (serif Bold 24) at x 16, vertically centred, and a grey chevron (18 px) at the row's right edge. #ccc rules (`Theme.stroke`) above each row and under the last. The whole row is the tap target. More than 8 sections page with the shared pager, at the list's bottom right, its › about level with the list's right edge; nothing below y 584.
-  - Sections, in order, each only when it has something to show: Cook (the add-on has a `cook` button), Calendar (`calendar.days`), Art (at least one artwork). No placeholder rows.
+  - Sections, in order, each only when it has something to show: Cook (the add-on has a `cook` button), Calendar (`calendar.days`), Art (at least one artwork). No placeholder rows. While cooking is shown, the Cook row just closes the contents page.
 - **Tablet column:** x 549.3, 234.7 wide.
   - A #ccc rule level with the list's first rule, then the label TABLET (14 below it), and a long-press on it (800 ms) opens the Touch test.
   - Rows (sans 16, label grey, value black, 3.2 px apart): Battery ("60%", or "60%, charging"; left out when the battery is unknown), Updated ("2:46 pm"; "Never" before the first message), Connection ("Connected" or "Not connected", from `DataSource.online`). The values start at the column's x + max(76, the width of "Connection" + 8), because "Connection" is wider than 76.
@@ -157,7 +157,7 @@ Tap the TODAY list (its label or anywhere in it) to open a three-day calendar ov
 - **Cut at the grid's edge:** an event running past the day's end has its box open to the grid's bottom, "10 pm↓until 1 am"; the next day's part sits open at the grid's top, "from 10 pm", one line tall if it ends before the first hour. An event ending exactly at midnight isn't cut ("10 pm–midnight").
 - **Now line:** 2 px ink with a dot at its left, in today's column only, at the wall-clock quarter hour (:00, :15, :30, :45), not each minute; the rest of the view changes only when the data does. Outside the hour range there is no line. After midnight it shows the old three days until the add-on's midnight push brings the new ones, with today's bold header in the second column meanwhile.
 - **Without `calendar.days`** (an older add-on) it shows today alone, from `calendar.today`.
-- **Cooking:** the two views never meet. Opening cooking closes the calendar view, and TODAY isn't shown while cooking.
+- **Cooking:** opening cooking closes any page, the calendar included, and TODAY isn't shown while cooking. A calendar opened from the contents page while cooking shows over the cooking view (see Pages).
 
 ## Behaviour notes
 - Summary is LLM-written, ≤ 3 lines (≤ 160 chars, asked for as about 25 words); mention only what's unusual. The add-on checks the fit at the line's 501 px.

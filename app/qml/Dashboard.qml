@@ -349,10 +349,11 @@ Item {
     // The way in to contents: the battery's patch at the bottom centre. Last, so on top.
     MouseArea {
         objectName: "batteryTap"
-        // 44 x 44 centred, but never over a shown pager of the cooking view.
+        // 44 x 44 centred, but never over a shown pager of the cooking view, and
+        // under a recipe or the picker only the strip below their frame.
         readonly property real baseX: Math.round((dash.width - Theme.px(44)) / 2)
         width: Math.max(0, Math.min(baseX + Theme.px(44), cookingView.batteryClip) - baseX)
-        height: Theme.px(44)
+        height: cookingView.visible ? Math.min(Theme.px(44), Math.max(0, dash.height - cookingView.batteryTop)) : Theme.px(44)
         x: baseX
         y: dash.height - height
         enabled: pages.page === "" || pages.page === "calendar"
