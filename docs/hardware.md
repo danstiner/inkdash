@@ -369,6 +369,78 @@ display output and enough RAM. **Next step:** prove LTDC timing on an STM32U5G9J
 analyser before any board design, and get the ED103TC2's own spec to confirm the pin table (the
 report's pinout comes from its sibling, the ES103TC1).
 
+## The ESP32 path: a panel driver plus a C6/C5 for connectivity (plan, 2026-12-01)
+
+For ease of development and cost, an all-Espressif design: one chip drives the panel, a second
+keeps the link (Thread, Wi-Fi 6, Bluetooth) and is always on. Same toolchain (ESP-IDF, ESPHome)
+on both. Espressif uses this split itself: its Thread border router pairs an S3 with an H2, and its
+P4 boards pair the P4 with a C6 over SDIO (ESP-Hosted).
+
+**The chips** (*published* unless marked):
+
+| | Role | What matters |
+|---|---|---|
+| ESP32-S3 | panel driver | LCD_CAM parallel output (8/16-bit) with DMA; octal PSRAM (8 MB+); two 240 MHz cores with vector instructions; EPDiy v7 is built on it and drives 1872 × 1404 panels at ~32 Hz frames. Deep sleep ~7 µA; light sleep 240 µA in the datasheet, ~700 µA reported on a board with PSRAM kept (forum, anecdotal); powering the CPU down in light sleep saves ~650 µA |
+| ESP32-P4 | panel driver | two 400 MHz RISC-V cores plus a low-power core; parallel RGB and MIPI DSI; a pixel-processing accelerator and 2D DMA; 16 or 32 MB PSRAM in the package; no radio. Sleep currents not found; EPDiy support not found (a port) |
+| ESP32-C6 | connectivity | 2.4 GHz Wi-Fi 6 (with Target Wake Time), Bluetooth 5, Thread; 512 KB SRAM, no PSRAM (from memory); light sleep 35–180 µA (datasheet configurations), 220 µA measured on one board |
+| ESP32-C5 | connectivity | dual-band (2.4 and 5 GHz) Wi-Fi 6, Bluetooth 5, Thread 1.4; 384 KB SRAM plus PSRAM support (up to 16 MB per Zephyr's notes); newer, less mature software. Sleep currents not retrieved |
+
+The panel side here is the rM2's (ED103TC2 class, 1872 × 1404, 16-bit bus); the old image is
+1.3 MB at 4 bits, 329 KB at 1 bit.
+
+### Variation A: the driver keeps its RAM and reacts at once
+
+- **Driver (S3 or P4) in light sleep, PSRAM kept:** it holds what's on screen (the old image the
+  waveform needs) and "pressed" versions of the tap targets, sent ahead by the add-on with each
+  page.
+- **Touch goes to the driver.** The touch interrupt wakes it in about a millisecond; it draws the
+  pressed state from PSRAM at once (DU: first frame ~20–35 ms after the tap, done in ~0.3 s), then
+  tells the C5/C6, which forwards the tap to the add-on.
+- **Updates:** the C5/C6 receives compressed changed regions over Thread or Wi-Fi and passes them
+  to the driver over SPI; the driver composes them onto its copy and draws.
+- **Power (*estimate*):** the driver's light sleep dominates, ~0.25–0.7 mA for the S3 (P4 unknown,
+  probably more), plus the C5/C6 staying reachable ~0.1–0.3 mA, plus the screen. ~0.5–1.2 mA:
+  roughly 3–8 months on 3000 mAh.
+
+### Variation B: the driver is a dumb engine; the C5/C6 is the brain
+
+- **Driver (S3, P4 or an IT8951) switched off between updates** (S3 deep sleep at ~7 µA, or
+  power-gated).
+- **The C5/C6 holds the screen state and handles touch.** It keeps the current image (or the
+  regions it manages) and composes local changes itself: a pressed button, the clock. The add-on
+  still renders the pages.
+- **Updates:** the C5/C6 powers the driver up, sends the region's old and new pixels over SPI
+  (the full screen is ~0.15–0.3 s at 40–80 MHz), the driver draws and goes back off. With an
+  IT8951 the driver keeps its own copy and the C5/C6 sends only the new pixels, but it boots from
+  scratch each time (boot time unknown).
+- **Touch latency** adds the driver's start-up: tens to a few hundred ms for an S3 from deep
+  sleep (*estimate*; a deep-sleep wake stub can shorten it), unknown for an IT8951.
+- **Power (*estimate*):** only the C5/C6 stays on, ~0.1–0.3 mA plus the screen and each
+  start-up: roughly 6–12 months on 3000 mAh.
+- **The C5 fits this better than the C6:** with PSRAM it can keep the whole 4-bit screen (1.3 MB)
+  and compose anywhere on it. The C6's 512 KB holds a 1-bit copy (329 KB) at most, so with a C6
+  the add-on would resend old pixels with each region, or an IT8951 keeps the image.
+
+### The four pairings
+
+| | Variation A (instant touch) | Variation B (dumb driver) | Notes |
+|---|---|---|---|
+| **S3 + C6** | good: EPDiy-proven driver, mature C6 | weak: the C6 can't hold the screen; the add-on resends old pixels, or use an IT8951 | the safest start |
+| **S3 + C5** | good | good: the C5 keeps the screen in PSRAM | dual-band Wi-Fi (5 GHz is quieter); C5 software is newer |
+| **P4 + C6** | strongest driver: faster lookups, 16–32 MB PSRAM, so full-screen 16-grey art at native frame rates is likelier | possible, but a P4 is a lot of chip to keep switching on and off | Espressif's standard pairing (ESP-Hosted over SDIO); EPDiy port needed; sleep current unknown |
+| **P4 + C5** | as P4 + C6, plus dual-band | as above | the most capable, the least proven; the C5's PSRAM is redundant beside the P4's |
+
+**Leaning:** S3 + C5 covers both variations, and the firmware can start as B (lowest power) and
+move to A if the S3's start-up makes taps feel slow. S3 + C6 is the safest if the C5's software
+proves immature (with an IT8951, or the add-on resending old pixels, for B). The P4 only if 16-grey
+art at native speed matters more than sleep current.
+
+**On the E1003 now:** it is an S3 plus an IT8951, so it already prototypes variation B, with the S3
+standing in for the C5/C6 brain; a C6 dev board on J2 adds Thread. Measure there: the S3's light
+sleep with PSRAM kept (variation A's floor), its start-up time from deep sleep to the first SPI
+command, and the IT8951's power-up time and energy per update. Variation A's direct driving needs
+a bare ED103TC2 (an rM2 replacement panel) and an EPDiy v7 board.
+
 ## Power budget (*estimate*)
 
 | Part | Average |
@@ -412,5 +484,6 @@ A 2000–3000 mAh battery would then last several months, against a day on the r
 - Panel prices: [Alibaba GDEP103TC2-FT11](https://www.alibaba.com/product-detail/Goodisplay-GDEP103TC2-FT11-10-3-Front_1601841802200.html), [eBay ED103TC2](https://www.ebay.com/itm/177581257956), [XSRUPB ED103TC2](https://xsrupb.com/index.php?product_id=22&route=product%2Fproduct), [Waveshare e-paper range](https://www.waveshare.com/product/displays/e-paper.htm?dir=asc&p=4), [Waveshare 13.3" e-Paper](https://www.waveshare.com/13.3inch-e-Paper.htm), [Good Display GDEP133C02](https://en.buyepaper.com/products/gdep133c02)
 - ESP32-C6 and others: [ESP32-C6 datasheet](https://www.espressif.com/sites/default/files/documentation/esp32-c6_datasheet_en.pdf), [ESP32-C6-WROOM-1 datasheet](https://cdn.sparkfun.com/assets/e/e/4/2/1/ESP32-C6-WROOM-1-Datasheet.pdf), [Qoitech: S3/C3/C6 sleep power, measured](https://www.qoitech.com/blog/esp32-s3-c3-c6-sleep-power-consumption/), [Seeed XIAO ESP32-C6](https://manuals.plus/m/6ac38bcc33219965df93a0a0b5162defa7da2e79257d75c36d8d6859f020fd63)
 - ~10" panels: [GDEM102T91](https://www.good-display.com/product/485.html) ([datasheet](https://v4.cecdn.yun300.cn/100001_1909185148/GDEM102T91.pdf)), [GDEP103TC2](https://www.good-display.com/product/682.html), [AERI ED097TC2](https://www.aeri.com/pn/e-ink/ed097tc2), [Waveshare 9.7" HAT](https://www.robotshop.com/products/waveshare-1200x825-97-in-e-ink-display-hat-raspberry-pi), [Pervasive EXT3 kit](https://www.digikey.com/en/product-highlight/p/pervasive-displays/epd-extension-kit-gen-3), [E Ink Kaleido 3](https://www.eink.com/brand/detail/Kaleido3)
+- ESP32 variants: [ESP32-C5 datasheet](https://documentation.espressif.com/esp32-c5_datasheet_en.html), [ESP32-C5 (Zephyr features)](https://docs.zephyrproject.org/latest/boards/espressif/common/soc-esp32c5-features.html), [ESP32-P4 datasheet](https://documentation.espressif.com/esp32-p4_datasheet_en.html), [ESP32-P4 sleep modes](https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4/api-reference/system/sleep_modes.html), [ESP32-S3 low-power guide](https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/api-guides/low-power-mode/low-power-mode-soc.html), [esp32.com: S3 light-sleep current](https://esp32.com/viewtopic.php?p=135260), [ESP32-P4 Function EV board](https://espressif2022.github.io/esp-bsp/bsp/esp32_p4_function_ev_board)
 - reTerminal E1003: [Seeed wiki](https://wiki.seeedstudio.com/getting_started_with_reterminal_e1003/), [product page](https://www.seeedstudio.com/reTerminal-E1003-p-6731.html), [ESPHome advanced guide](https://wiki.seeedstudio.com/reterminal_e10xx_with_esphome_advanced/)
 - Microphones: [TDK InvenSense SmartSound](https://invensense.tdk.com/smartsound/), [Vesper VM1010 datasheet](https://www.mouser.com/datasheet/2/960/vesper_tech_06182019_VM1010-1605563.pdf), [DigiKey: always-on voice power](https://www.digikey.com/en/articles/how-to-reduce-power-consumption-in-always-on-voice-interface-designs)
