@@ -156,6 +156,7 @@ function touched()                  // a press inside a page: restarts the idle 
 - [ ] New `test_covered_hides_cooking_view`: open the calendar while `d.cooking` is set (`pages.open("calendar")`). `cookingView` and `cookingHome` are hidden and the week layer is visible.
 - [ ] New `test_art_tap_opens_gallery_page`: tap `art`, and `pages.page === "gallery"` with one refresh.
 - [ ] The dashboard screenshot baseline is still identical.
+- [ ] Low battery needs no code: the dashboard Loader goes inactive under it, so `Pages` is destroyed and the page is `""` when it comes back (say so in a comment by the Loader).
 
 **Verify:**
 - `cmake --build build-desktop && ctest --test-dir build-desktop --output-on-failure` → 100% passed.
