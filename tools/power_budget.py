@@ -76,6 +76,20 @@ add("Hybrid: nRF54LM20A/B + IT8951 (asleep near, gated away)", LM20, 500, IT_DU_
 add("Hybrid: nRF54H20 + IT8951 (asleep near, gated away)", H20, 500, IT_DU_SLEEP, mAs(6 * 0.05), PANEL_DU, NRF_DATA, NRF_TOUCH, IT_ART_N, "35-50 / 300-370 near",
     away=(PANEL_GC, IT_DU_GATED + mAs(6 * 0.1)), away_floor=0.5)
 
+# ---- intermediate prototype: reTerminal E1003 (ESP32-S3 + IT8951 + GT911) + an ESP32-H2 dev board on J2 ----
+# H2: always-on Thread sleepy end device and PIR input; wakes the S3 on GPIO 6. Estimates [U]: the H2's
+# light-sleep floor and per-poll charge (no Espressif SED average published); E1003 deep sleep ~14 uA
+# (Seeed, E series). The S3 is the IT8951's SPI host, so every update wakes it too.
+H2 = 30 + 300 / POLL
+E_S3_WAKE = mAs(50 * 0.15)                         # S3 boot from deep sleep
+E_S3_WAIT_GATED = mAs(40 * (0.30 + T_GC + 0.02))   # S3 awake through the IT8951's boot and a GC16-length drive
+E_S3_WAIT_WARM = mAs(40 * (T_DU + 0.05))           # S3 awake through a DU from the IT8951's Sleep
+add("E1003 + H2: S3 deep sleep, IT8951 gated", H2, 14, IT_DU_GATED + E_S3_WAKE + E_S3_WAIT_GATED, 0, PANEL_GC,
+    ESP_DATA, ESP_TOUCH, IT_ART_E, "450-700 / 1000-1300")
+add("E1003 + H2 hybrid: S3 + IT8951 ready while near, off away", H2, 1100, IT_DU_SLEEP + E_S3_WAIT_WARM, 0, PANEL_DU,
+    ESP_DATA, ESP_TOUCH, IT_ART_E, "35-50 / 300-370 near",
+    away=(PANEL_GC, IT_DU_GATED + E_S3_WAKE + E_S3_WAIT_GATED), away_floor=14)
+
 SC = {"S1": dict(clock=1440, data_drawn=100, data_rx=100, approach=0),
       "S2": dict(clock=288, data_drawn=100, data_rx=100, approach=0),
       "S3": dict(clock=180, data_drawn=13, data_rx=100, approach=10)}
@@ -114,7 +128,7 @@ def life(ma):
 
 if __name__ == "__main__":
     print(f"PANEL_DU {PANEL_DU:.1f}  PANEL_GC {PANEL_GC:.1f}  PANEL_ART {PANEL_ART:.1f}  EPDIY_ART {PANEL_ART_EPDIY:.1f}  TOUCH_ACTIVE {TOUCH_ACTIVE:.2f}")
-    print(f"C6 {C6:.0f} C5 {C5:.0f} C5P {C5_PSRAM:.0f} LM20 {LM20:.2f} H20 {H20:.1f}")
+    print(f"C6 {C6:.0f} C5 {C5:.0f} C5P {C5_PSRAM:.0f} LM20 {LM20:.2f} H20 {H20:.1f} H2 {H2:.0f}")
     print("\n| Design | Sleep floor µA | Panel µAh | Driver µAh | Host µAh | Radio/data µAh | Per update µAh | Per touch µAh | Art change µAh | Touch latency ms (first frame / done) |")
     print("|---|---|---|---|---|---|---|---|---|---|")
     for d in D:

@@ -296,6 +296,39 @@ What to prototype on it:
 | Bluetooth bulk transfer | images over Bluetooth 5 to a base station | throughput and energy against Wi-Fi |
 | Thread push | an nRF54 dev board on J2 as a radio co-processor (Thread/Bluetooth), waking the S3 on GPIO 6 when a change arrives | the push path on the real panel, with the S3 asleep |
 
+### Intermediate prototype: the E1003 plus an ESP32-H2 dev board (plan, 2026-12-01)
+
+A step toward the custom board using parts on hand: the H2 (802.15.4 Thread and Bluetooth, no
+Wi-Fi) as the always-on side, the E1003's S3 as the panel host.
+
+| Part | Role |
+|---|---|
+| ESP32-H2 (always on) | Thread sleepy end device; the PIR's input; wakes the S3 |
+| E1003's ESP32-S3 | woken by the H2 or by touch; drives the IT8951 over SPI; uses its own Wi-Fi only for big downloads (the daily art) |
+| IT8951 | switched off between updates (the E1003 already does this), or kept in its Sleep mode while someone is near |
+| GT911 | its interrupt is on the S3's GPIO 2, a deep-sleep wake pin; scanning only while someone is near |
+
+- **Wiring (J2):** 3.3 V and GND; GPIO 6 as the H2's wake line to the S3 (an RTC pin, so it wakes
+  deep sleep); the shared I²C pair (GPIO 19/20) or GPIO 47 for data. The PIR goes on the H2:
+  GPIO 47 can't wake the S3.
+- **Data paths:** small updates (the clock, a changed card at 1 bit) over Thread and I²C; full-screen
+  art over the S3's Wi-Fi.
+- **Hybrid mode:** when the PIR sees someone, the H2 wakes the S3; while they're near, the S3 keeps
+  the IT8951 in its memory-kept Sleep and the GT911 scanning, so a tap shows in ~0.3–0.4 s. When
+  the PIR goes quiet, everything goes back to sleep and the H2 stays reachable alone.
+- **Expected power** (`tools/power_budget.py`, rows "E1003 + H2"; *estimates*): asleep and nobody
+  near ~90 µA (the H2's floor ~63 µA is unpublished, plus ~14 µA E1003 deep sleep); per update
+  ~45 µAh with the IT8951 off (it boots, ~0.3 s, and redraws at GC16 length) or ~21 µAh warm.
+  S1 / S2 / S3: 3.54 / 1.37 / 1.02 mA with the IT8951 always off (35 days / 3.0 / 4.0 months);
+  3.42 / 1.40 / 0.91 mA as the hybrid (37 days / 89 days / 4.5 months). Without the GT911's scanning
+  the hybrid's S3 is 0.49 mA, ~8 months.
+- **Touch latency:** while someone is near, first frame 35–50 ms, done 300–370 ms; with everything
+  asleep a tap wakes the S3, which starts the IT8951: first frame ~0.45–0.7 s, done ~1–1.3 s.
+- **What it measures for the real design:** the IT8951's Sleep current and start-up time; a DU after
+  a cold start; the S3's light sleep with PSRAM; the GT911's real scan current; a real Thread
+  sleepy-end-device average (from the H2). These are the unknowns that decide between every row
+  of the budget table.
+
 **Taking it apart for an nRF54:** possible, but the IT8951 and the GT911 are most likely on the
 E1003's own main board next to the ESP32-S3, not on the panel. An nRF54 would have to take over
 their SPI and I²C lines (ESP32 held in reset, wires to test points; J2 doesn't carry SPI). Seeed
@@ -467,6 +500,8 @@ scanning 3 h a day. Average current and life on 3000 mAh:
 | nRF54LM20A/B + IT8951 switched off | 2.66 mA, 47 d | 1.06 mA, 3.9 mo | 0.80 mA, 5.1 mo |
 | nRF54LM20A/B + IT8951 hybrid (asleep while near, off otherwise) | 2.55 mA, 49 d | 1.05 mA, 3.9 mo | 0.69 mA, 5.9 mo |
 | nRF54H20 + IT8951: asleep / off / hybrid | 2.12 / 2.70 / 2.59 mA | 1.29 / 1.09 / 1.08 mA | 1.15 / 0.83 / 0.72 mA |
+| E1003 + ESP32-H2: S3 deep sleep, IT8951 off (intermediate prototype) | 3.54 mA, 35 d | 1.37 mA, 3.0 mo | 1.02 mA, 4.0 mo |
+| E1003 + ESP32-H2 hybrid: S3 and IT8951 ready while near, off otherwise | 3.42 mA, 37 d | 1.40 mA, 89 d | 0.91 mA, 4.5 mo |
 | rM2 today | 119 mA, 25 h | | |
 | rM2 with suspend | 7.6 mA, 16 d | 4.0 mA, 31 d | no sensor input; 3.2 mA, 40 d with no clock |
 
