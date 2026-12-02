@@ -1,9 +1,8 @@
 import QtQuick
 
 // Column 3: the artwork of the day on a light ground, filling the height the
-// caption leaves (title in serif, credit in grey sans beneath, both 16 px). An optional
-// native-language title is set vertically in the top-right corner. Tap for
-// the full-screen gallery.
+// caption leaves (title in serif, credit in grey sans beneath, both 16 px). Tap
+// for the full-screen gallery.
 //
 // The work on screen changes only once the next one's picture has loaded. Until
 // then the picture and caption already showing stay; the provider keeps retrying
@@ -71,19 +70,6 @@ Item {
                     fig.shownSource = source;
                 }
             }
-        }
-
-        Txt {
-            visible: text !== ""
-            x: parent.width - Theme.px(12) - width
-            boxTop: Theme.px(10.5)                        // 12 in the reference; horizontal lines sit lower than vertical text
-            width: Theme.px(14)
-            lineBox: Theme.px(18)                         // 14 px characters + 4 px tracking
-            horizontalAlignment: Text.AlignHCenter
-            text: fig.captioned && fig.captioned.nativeTitle ? fig.captioned.nativeTitle.split("").join("\n") : ""
-            font.family: Theme.serif
-            font.weight: Font.Bold
-            font.pixelSize: Theme.px(14)
         }
     }
 

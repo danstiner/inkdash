@@ -1,10 +1,9 @@
 {
-  "_comment": "Artworks the add-on serves at /art/. Each is downloaded once from `image`, rendered greyscale (inkdash_bridge/artrender.py) and cached. crop is [left, top, right, bottom] as fractions of the source; focus is the [x, y] point (fractions of the cropped image) the dashboard's panel is centred on, by default the centre of the ink. shortArtist is used in the dashboard caption; nativeTitle, if set, is set vertically over the panel's top-right corner. builtin marks the works tools/prepare_art.py also builds into the app, for when the add-on can't be reached. Only CC0 or public-domain works.",
+  "_comment": "Artworks the add-on serves at /art/. Each is downloaded once from `image`, rendered greyscale (inkdash_bridge/artrender.py) and cached. crop is [left, top, right, bottom] as fractions of the source; focus is the [x, y] point (fractions of the cropped image) the dashboard's panel is centred on, by default the centre of the ink. shortArtist is used in the dashboard caption. builtin marks the works tools/prepare_art.py also builds into the app, for when the add-on can't be reached. Only CC0 or public-domain works.",
   "items": [
     {
       "id": "great-wave",
       "title": "Under the Wave off Kanagawa",
-      "nativeTitle": "神奈川沖浪裏",
       "artist": "Katsushika Hokusai",
       "shortArtist": "Hokusai",
       "date": "c. 1830–32",

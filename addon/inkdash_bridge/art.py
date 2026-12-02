@@ -36,7 +36,7 @@ KINDS = ("panel", "full")
 # ~790 KB): some 9 works, today's and its neighbours with room for browsing.
 CACHE_LIMIT_BYTES = 10 * 1024 * 1024
 # What the app needs for the caption and the gallery; image, crop and focus stay here.
-PUBLIC = ("id", "title", "nativeTitle", "artist", "shortArtist", "date", "medium", "credit", "source")
+PUBLIC = ("id", "title", "artist", "shortArtist", "date", "medium", "credit", "source")
 # Sent with every art download. Wikimedia asks for "name/version (what it is)"; this
 # names no one, so it carries no contact details either.
 USER_AGENT = "home-art-frame/1.0 (self-hosted e-ink picture frame; a few images a day)"
