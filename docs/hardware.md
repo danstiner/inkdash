@@ -110,7 +110,7 @@ Read-only, from the device tree, sysfs and the filesystem.
 | | Thread | Bluetooth LE to a base station | Wi-Fi (ESP32-C6 class) |
 |---|---|---|---|
 | Push latency | ~1 s with CSL (scheduled listening) | ≤ the connection interval (e.g. 1 s, with peripheral latency to skip empty intervals) | instant while associated |
-| Idle cost | tens of µA (*estimate*) | ~10–50 µA (*estimate*) | ~0.6–1.3 mA in auto light sleep, DTIM3, shielded box (*published*); more on a chatty LAN |
+| Idle cost | tens of µA (*estimate*); nRF54LM20 ~3.8 µA polling every 9 s (Nordic's OpenThread table, via docs/power-budgets.md) | ~10–50 µA (*estimate*) | ESP32-C6 0.37 mA in auto light sleep at DTIM3, 0.17 mA at DTIM10; S3/C3 class 0.6–1.3 mA (*published*); more on a chatty LAN |
 | Bulk transfer | slow: 250 kbit/s raw, ~20–50 kbit/s in practice | fast: 2M PHY, ~1 Mbit/s in practice | fastest, but ~150 mA while awake |
 | Infrastructure | a Thread border router; mesh extends range | our own base station; one hop | the existing Wi-Fi |
 
@@ -161,6 +161,10 @@ sleep between them differ (*estimate*, a ~5 ms check every 9 s; radio and sleep 
   nRF54. In their slow "monitor"/"gesture" scan, expect tens to low hundreds of µA for a full
   panel (*estimate*; the datasheets' figures to confirm; TI quotes 4–10 µA for small
   wake-on-touch button designs).
+- **The touch controller is a big line item:** the GT911 datasheet gives Normal 8 mA, Green (idle
+  scan) 3.3 mA, Doze 0.78 mA, Sleep 70–120 µA (*published*). Three hours a day of Green scanning
+  is ~10 mAh a day, ~0.41 mA on average, in every design; even its Sleep mode isn't "about zero",
+  so its supply should be switched off when nobody is near.
 - **A PIR sensor turns touch on only when someone is near.** PIR modules such as Panasonic's
   EKMB series draw single-digit µA (from memory; to confirm). The touch controller can then
   hibernate until someone approaches. PIR sees movement, not someone standing still, but someone
@@ -383,7 +387,7 @@ P4 boards pair the P4 with a C6 over SDIO (ESP-Hosted).
 | ESP32-S3 | panel driver | LCD_CAM parallel output (8/16-bit) with DMA; octal PSRAM (8 MB+); two 240 MHz cores with vector instructions; EPDiy v7 is built on it and drives 1872 × 1404 panels at ~32 Hz frames. Deep sleep ~7 µA; light sleep 240 µA in the datasheet, ~700 µA reported on a board with PSRAM kept (forum, anecdotal); powering the CPU down in light sleep saves ~650 µA |
 | ESP32-P4 | panel driver | two 400 MHz RISC-V cores plus a low-power core; parallel RGB and MIPI DSI; a pixel-processing accelerator and 2D DMA; 16 or 32 MB PSRAM in the package; no radio. Sleep currents not found; EPDiy support not found (a port) |
 | ESP32-C6 | connectivity | 2.4 GHz Wi-Fi 6 (with Target Wake Time), Bluetooth 5, Thread; 512 KB SRAM, no PSRAM (from memory); light sleep 35–180 µA (datasheet configurations), 220 µA measured on one board |
-| ESP32-C5 | connectivity | dual-band (2.4 and 5 GHz) Wi-Fi 6, Bluetooth 5, Thread 1.4; 384 KB SRAM plus PSRAM support (up to 16 MB per Zephyr's notes); newer, less mature software. Sleep currents not retrieved |
+| ESP32-C5 | connectivity | dual-band (2.4 and 5 GHz) Wi-Fi 6, Bluetooth 5, Thread 1.4; 384 KB SRAM plus PSRAM support (up to 16 MB per Zephyr's notes); newer, less mature software. Light-sleep floor 60–250 µA, 2–4× the C6's (docs/power-budgets.md) |
 
 The panel side here is the rM2's (ED103TC2 class, 1872 × 1404, 16-bit bus); the old image is
 1.3 MB at 4 bits, 329 KB at 1 bit.
@@ -440,6 +444,62 @@ standing in for the C5/C6 brain; a C6 dev board on J2 adds Thread. Measure there
 sleep with PSRAM kept (variation A's floor), its start-up time from deep sleep to the first SPI
 command, and the IT8951's power-up time and energy per update. Variation A's direct driving needs
 a bare ED103TC2 (an rM2 replacement panel) and an EPDiy v7 board.
+
+## Power budgets for every design (research, 2026-12-01)
+
+Full report, with every figure tagged and sourced: [`power-budgets.md`](power-budgets.md); the
+model behind every table: [`tools/power_budget.py`](../tools/power_budget.py) (change a constant,
+rerun). Scenarios: **S1** clock redrawn every minute + 100 data updates + 1 art change + 30 touches
+a day; **S2** the clock every 5 minutes, otherwise the same; **S3** redraws only while the PIR sees
+someone (3 h a day), 1 art change, 30 touches. Every custom row includes 0.41 mA for a GT911
+scanning 3 h a day. Average current and life on 3000 mAh:
+
+| Design | S1 | S2 | S3 |
+|---|---|---|---|
+| ESP A: S3 + C6 (S3 light sleep, PSRAM kept) | 2.78 mA, 45 d | 1.60 mA, 78 d | 1.41 mA, 89 d |
+| ESP A: P4 + C6 | 2.66 mA, 47 d | 1.38 mA, 3.0 mo | 1.18 mA, 3.5 mo |
+| ESP B: S3 + C6 (S3 deep sleep) | 2.40 mA, 52 d | 1.08 mA, 3.8 mo | 0.86 mA, 4.8 mo |
+| ESP B: P4 + C6 | 2.62 mA, 48 d | 1.14 mA, 3.6 mo | 0.90 mA, 4.6 mo |
+| ESP B: IT8951 switched off + C6 | 2.83 mA, 44 d | 1.18 mA, 3.5 mo | 0.91 mA, 4.5 mo |
+| ESP hybrid: S3 + C6 (A while someone is near, B otherwise) | 2.44 mA, 51 d | 1.14 mA, 3.6 mo | 0.90 mA, 4.5 mo |
+| nRF54LM20 + STM32U5G9 | 1.31 mA, 3.1 mo | 0.68 mA, 6.0 mo | 0.58 mA, 7.0 mo |
+| nRF54LM20A/B + IT8951 asleep, memory kept | 2.09 mA, 60 d | 1.26 mA, 3.3 mo | 1.12 mA, 3.7 mo |
+| nRF54LM20A/B + IT8951 switched off | 2.66 mA, 47 d | 1.06 mA, 3.9 mo | 0.80 mA, 5.1 mo |
+| nRF54LM20A/B + IT8951 hybrid (asleep while near, off otherwise) | 2.55 mA, 49 d | 1.05 mA, 3.9 mo | 0.69 mA, 5.9 mo |
+| nRF54H20 + IT8951: asleep / off / hybrid | 2.12 / 2.70 / 2.59 mA | 1.29 / 1.09 / 1.08 mA | 1.15 / 0.83 / 0.72 mA |
+| rM2 today | 119 mA, 25 h | | |
+| rM2 with suspend | 7.6 mA, 16 d | 4.0 mA, 31 d | no sensor input; 3.2 mA, 40 d with no clock |
+
+- A C5 instead of a C6 adds ~0.05 mA, or ~0.15 mA where its PSRAM holds the screen. The LM20B
+  is electrically the LM20A; its wake word is an optional +0.02–0.3 mA. Without the touch
+  controller's line, S3 drops to 0.17 mA (nRF54LM20 + STM32U5G9, ~24 months), 0.28 mA (nRF54LM20
+  + IT8951 hybrid), 0.45 mA (ESP B, S3 + C6). Battery self-discharge (~82 µA at 2 %/month) isn't
+  in the tables.
+- **What dominates:** the number of updates (a DU costs ~12 µAh in the panel alone; a clock every
+  minute is ~19.5 mAh a day, ~0.8 mA, before the driver: S1 is 1.7–2.5× S2 everywhere); the touch
+  controller's scanning; a driver that keeps its memory (S3 light sleep + octal PSRAM 380 µA by
+  datasheet, 0.7–1.3 mA on real boards; P4 ~75 µA + ~0.1 mA + PSRAM; the IT8951's sleep is
+  unpublished, 0.5 mA assumed); the driver's own energy per update (S3/P4 12–18 µAh, as much as the
+  panel; a warm IT8951 ~5 µAh; the STM32U5G9 under 1 µAh). The radio never dominates: the C6
+  ~90 µA to stay reachable on Thread, the nRF54LM20 ~3.8 µA, the nRF54H20 ~33 µA (*unverified*).
+- **IT8951 start-up:** no published figure. Drivers wait 100–300 ms after reset and then poll its
+  ready line (Waveshare 200 ms, M5EPD 100 ms, ESPHome 300 ms, Zephyr 150 ms with a 5 s timeout);
+  0.3 s assumed. Waking from its Sleep mode is a SYS_RUN command plus ~10 ms, with registers and
+  SDRAM kept. Switched off, it also forgets what's on the glass, so a GC16-length drive was
+  budgeted per update. Touch latency (first frame / done): asleep 35–50 / 300–370 ms; switched off
+  200–400 / 750–1000 ms. The E1003 switches it off (enable GPIOs 21 and 11, held low in deep sleep).
+- **The unknowns that move the answer most:** the IT8951's Sleep current (it decides asleep versus
+  switched off; break-even ~1.1 / 0.30 / 0.18 mA for S1 / S2 / S3); whether a cold IT8951 can do a
+  DU without re-driving the old image (0.14–0.85 mA in the switched-off rows); the panel's energy
+  for a small-region DU (4–25 µAh); the touch controller's scan current; the S3's real light sleep
+  with PSRAM.
+- **Measure first on the E1003:** enable-to-ready time; board current after the IT8951's SLEEP and
+  STANDBY commands; charge per DU and GC16, from Sleep and from off; a DU after a cold start
+  (leftover pixels?); the S3's light sleep with PSRAM; the GT911's mode currents.
+- Not found: Espressif's Thread sleepy-device or Wi-Fi 6 TWT averages (CSL exists as
+  `CONFIG_OPENTHREAD_CSL_ENABLE`, unproven); measured E1003 currents beyond Seeed's ~14 µA deep
+  sleep for the E series; the nRF54H20's datasheet currents; EPDiy on the P4 (the maintainer
+  declined, issue #430).
 
 ## Power budget (*estimate*)
 
