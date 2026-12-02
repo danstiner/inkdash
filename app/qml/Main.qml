@@ -17,7 +17,7 @@ Window {
     property string qtVersion: ""
     property string initialOverlay: ""  // --show, for screenshots and demos
     property string initialArtwork: ""  // --artwork, instead of the artwork of the day
-    property int fullRefreshAfter: 30   // --full-refresh-after; 0 disables counting
+    property int fullRefreshAfter: 0    // --full-refresh-after; 0 disables counting
     property int greyLevels: 0          // --grey-levels: the artwork is dithered to these (0: not)
 
     property bool fullSize: false       // --screenshot: render the canvas at its full 1872 x 1404
@@ -47,7 +47,7 @@ Window {
         return widthInches * dpi / Theme.canvasWidth;
     }
 
-    // ---- ghosting: a full refresh after N partial updates and at 03:00
+    // ---- ghosting: a full refresh just after midnight (and after N partial updates, if set)
     RefreshPolicy {
         id: policy
         partialsBeforeFull: win.fullRefreshAfter
@@ -111,8 +111,9 @@ Window {
         repeat: true
         running: !win.freezeClock
         onTriggered: {
-            const t = win.houseTime(Date.now());
-            policy.tick(t);
+            const ms = Date.now();
+            const t = win.houseTime(ms);
+            policy.tick(ms, Qt.formatDate(t, "yyyy-MM-dd"));
             if (t.getMinutes() !== win.now.getMinutes() || t.getHours() !== win.now.getHours()) {
                 win.now = t;
                 win.battery.read();

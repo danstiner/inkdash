@@ -35,7 +35,7 @@ Useful options (`--help` lists them all):
 | `--art PATH/catalog.json`, `--artwork ID` | use your own artwork (default: the add-on's, with an http(s) or ws(s) `--data`, else the built-in three); pin one instead of the artwork of the day |
 | `--freeze-clock` | show the data's snapshot time (for screenshots) |
 | `--grey-levels N` | dither the artwork to N greys at the screen's own pixels (default 16 on the tablet, 0 elsewhere: grey, not dithered) |
-| `--full-refresh-after N` | full black/white refresh after N partial updates (default 30, 0 disables); also at 03:00, never within 30 s of a touch |
+| `--full-refresh-after N` | also do a full black/white refresh after N partial updates (default 0: off). The full refresh comes anyway about 10 s after the house's midnight; neither comes within 30 s of a touch |
 | `--show contents\|calendar\|gallery\|touch --screenshot out.png` | render a state to PNG and exit |
 
 ## 2. Preview it on the reMarkable as a PDF

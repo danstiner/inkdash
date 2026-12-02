@@ -25,7 +25,7 @@ None of this has run against the real Home Assistant, Supervisor or tablet yet.
   - `deploy.sh --enable-boot` and the handover to and from the reMarkable UI work, including after a crash.
   - Qt WebSockets is on the device's root filesystem.
   - The device's time zone matches Home Assistant's.
-- [ ] **Tune `--full-refresh-after`** on the real panel. 30 partial updates is a guess.
+- [ ] **Ghosting with one full refresh a day.** Full refreshes now happen just after midnight and on view changes only. If ghosting builds up during the day, turn the count back on with `--full-refresh-after N` (it was 30).
 
 ## Known issues
 
@@ -85,7 +85,8 @@ The reviews deferred these as fine to leave for now.
 - [ ] **Failure rows** live in `Dashboard` and are lost if it reloads.
 - [ ] **Missing forecast day.** A day missing from `weather.daily` shows the "cloudy" icon; a blank would be clearer.
 - [ ] **Test warnings.** `tst_cards` (icons) and `tst_datasource` print QWARNs that were there before this work. Suppress the expected ones with `QTest::ignoreMessage`.
-- [ ] **Suspended device.** A device that is asleep at 03:00 misses that full refresh.
+- [ ] **Suspended device.** A device that is asleep at midnight misses that full refresh.
+- [ ] **House time as shifted Dates.** `houseTime()` (`Fmt.inZone`) makes Date objects moved by the zone offset, so their `getTime()` isn't a real instant (19 uses in Main, Dashboard, ActivityPanel, LowBattery). Keep instants internally and convert to house time only for display text.
 
 ### Device
 

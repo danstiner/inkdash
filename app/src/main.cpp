@@ -52,8 +52,8 @@ int main(int argc, char *argv[])
     const QCommandLineOption freezeOpt(QStringLiteral("freeze-clock"),
         QStringLiteral("Show the snapshot time from the data instead of the real clock."));
     const QCommandLineOption fullRefreshOpt(QStringLiteral("full-refresh-after"),
-        QStringLiteral("Do a full black/white refresh after this many partial updates (0 disables)."),
-        QStringLiteral("n"), QStringLiteral("30"));
+        QStringLiteral("Also do a full black/white refresh after this many partial updates (0, the default, disables)."),
+        QStringLiteral("n"), QStringLiteral("0"));
     const QCommandLineOption showOpt(QStringLiteral("show"),
         QStringLiteral("Open a page at startup: contents, calendar, gallery or touch."),
         QStringLiteral("overlay"));

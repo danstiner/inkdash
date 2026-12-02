@@ -20,8 +20,16 @@ Item {
             return p;
         }
 
-        function test_coalesces_frames() {
+        function test_counting_off_by_default() {
             const p = make();
+            for (let i = 0; i < 50; ++i)
+                p.frame(i * 2000);
+            compare(p.partials, 0);
+            verify(!p.due);
+        }
+
+        function test_coalesces_frames() {
+            const p = make({partialsBeforeFull: 30});
             p.frame(0);
             p.frame(300);
             p.frame(999);
@@ -32,8 +40,8 @@ Item {
             compare(p.partials, 2);
         }
 
-        function test_due_after_30() {
-            const p = make();
+        function test_due_after_n() {
+            const p = make({partialsBeforeFull: 30});
             for (let i = 0; i < 29; ++i)
                 p.frame(i * 2000);
             compare(p.partials, 29);
@@ -49,44 +57,57 @@ Item {
             p.frame(2000);
             verify(p.due);
             p.touched(10000);
-            p.tick(new Date(15000));
+            p.tick(15000);
             compare(spy.count, 0);
-            p.tick(new Date(39999));
+            p.tick(39999);
             compare(spy.count, 0);
-            p.tick(new Date(40000));
+            p.tick(40000);
             compare(spy.count, 1);
-            p.tick(new Date(50000));
+            p.tick(50000);
             compare(spy.count, 1);
             p.reset();
             p.frame(60000);
             p.frame(62000);
-            p.tick(new Date(70000));
+            p.tick(70000);
             compare(spy.count, 2);
         }
 
-        function test_three_am() {
+        function test_midnight() {
             const p = make();
-            p.tick(new Date(2026, 10, 26, 2, 59, 59));
+            const mid = 1800000000000;          // any instant: the house's day is passed in
+            p.tick(mid - 1000, "2026-11-26");   // the first tick only learns the day
             verify(!p.due);
-            p.tick(new Date(2026, 10, 26, 3, 0, 0));
+            p.tick(mid, "2026-11-27");
             verify(p.due);
+            compare(spy.count, 0);              // waits for the add-on's midnight update
+            p.tick(mid + 9999, "2026-11-27");
+            compare(spy.count, 0);
+            p.tick(mid + 10000, "2026-11-27");
             compare(spy.count, 1);
             p.reset();
-            p.tick(new Date(2026, 10, 26, 3, 0, 30));
+            p.tick(mid + 60000, "2026-11-27");
             verify(!p.due);
-            p.tick(new Date(2026, 10, 27, 3, 0, 5));
+            p.tick(mid + 86400000, "2026-11-28");
             verify(p.due);
-            compare(spy.count, 2);
         }
 
-        function test_disabled_when_zero() {
-            const p = make({partialsBeforeFull: 0});
-            for (let i = 0; i < 50; ++i)
-                p.frame(i * 2000);
-            compare(p.partials, 0);
+        function test_no_refresh_at_start() {
+            const p = make();
+            p.tick(1800000000000, "2026-11-27");
+            p.tick(1800000030000, "2026-11-27");
             verify(!p.due);
-            p.tick(new Date(2026, 10, 26, 3, 0, 0));
-            verify(p.due);
+            compare(spy.count, 0);
+        }
+
+        function test_midnight_waits_for_idle() {
+            const p = make();
+            const mid = 1800000000000;
+            p.tick(mid - 1000, "2026-11-26");
+            p.touched(mid + 5000);
+            p.tick(mid + 10000, "2026-11-27");
+            p.tick(mid + 34999, "2026-11-27");
+            compare(spy.count, 0);
+            p.tick(mid + 35000, "2026-11-27");
             compare(spy.count, 1);
         }
 
