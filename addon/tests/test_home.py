@@ -53,6 +53,17 @@ def test_garage_open_row():
     ]
 
 
+def test_garage_names_the_day_after_midnight():
+    states = {DOOR: st(DOOR, "open", since=datetime(2026, 11, 25, 15, 10, tzinfo=TZ))}
+    assert card(states, opts(garage=GARAGE))["rows"] == [
+        {"icon": "garage", "text": "Garage open since Wed 3:10", "strong": True},
+    ]
+    states = {DOOR: st(DOOR, "open", since=datetime(2026, 11, 26, 15, 10, tzinfo=TZ))}
+    assert card(states, opts(garage=GARAGE))["rows"] == [
+        {"icon": "garage", "text": "Garage open since 3:10", "strong": True},
+    ]
+
+
 def test_garage_grace_period_shows_neither():
     states = {DOOR: st(DOOR, "open", since=at(3))}
     assert card(states, opts(garage=GARAGE))["rows"] == []
@@ -554,6 +565,44 @@ def test_add_litter_has_hysteresis():
     assert rows("72") == []
 
 
+def test_drawer_row_dates_from_the_crossing():
+    LB = LitterBoxOpt("sensor.lr_status", "sensor.lr_drawer", full_above=80)
+    memo = HomeMemo()
+
+    def at_time(hours, level):
+        when = NOW + timedelta(hours=hours)
+        s = {"sensor.lr_status": st("sensor.lr_status", "rdy", since=when),
+             "sensor.lr_drawer": st("sensor.lr_drawer", level, since=when)}
+        return card(s, opts(litter_box=LB), memo)["rows"]
+    assert at_time(0, "80") == [{"icon": "litter", "text": "Empty litter box", "strong": True}]
+    assert memo.drawer_since == NOW
+    assert at_time(1, "81") == [{"icon": "litter", "text": "Empty litter box", "strong": True}]
+    assert memo.drawer_since == NOW
+    assert at_time(2, "82") == [{"icon": "litter", "text": "Empty litter box", "strong": True}]
+    assert memo.drawer_since == NOW
+    assert at_time(3, "10") == []
+    assert memo.drawer_since is None
+
+
+def test_add_litter_dates_from_the_crossing():
+    LB = LitterBoxOpt("sensor.lr_status", litter_level="sensor.lr_litter")
+    memo = HomeMemo()
+
+    def at_time(hours, level):
+        when = NOW + timedelta(hours=hours)
+        s = {"sensor.lr_status": st("sensor.lr_status", "rdy", since=when),
+             "sensor.lr_litter": st("sensor.lr_litter", level, since=when)}
+        return card(s, opts(litter_box=LB), memo)["rows"]
+    assert at_time(0, "69") == [{"icon": "litter", "text": "Add litter", "strong": True}]
+    assert memo.litter_low_since == NOW
+    assert at_time(1, "68") == [{"icon": "litter", "text": "Add litter", "strong": True}]
+    assert memo.litter_low_since == NOW
+    assert at_time(2, "67") == [{"icon": "litter", "text": "Add litter", "strong": True}]
+    assert memo.litter_low_since == NOW
+    assert at_time(3, "75") == []
+    assert memo.litter_low_since is None
+
+
 def test_bold_rows_tie_in_source_order_then_older_ones():
     LB = LitterBoxOpt("sensor.lr_status", "sensor.lr_drawer", "sensor.lr_litter")
     s = {
@@ -779,7 +828,7 @@ def test_safety_print_and_ev_survive_the_sweep():
               STATE: st(STATE, "printing", since=datetime(2026, 11, 24, 9, 0, tzinfo=TZ)),
               REMAIN: st(REMAIN, "32"), **ev_states()}
     rows = card(states, o, memo)["rows"]
-    assert {r["text"] for r in rows} == {"Garage open since 9:00", "EV 72%", "Printing 3:50\u202fpm"}
+    assert {r["text"] for r in rows} == {"Garage open since Fri 9:00", "EV 72%", "Printing 3:50\u202fpm"}
 
 
 def test_cutoff_on_dst_change():

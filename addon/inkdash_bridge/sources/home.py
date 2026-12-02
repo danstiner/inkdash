@@ -34,6 +34,8 @@ class HomeMemo:
     plant_since: dict[str, datetime] = field(default_factory=dict)
     ev_key: tuple[str, bool] | None = None
     ev_since: datetime | None = None
+    drawer_since: datetime | None = None
+    litter_low_since: datetime | None = None
 
 
 def _garage(states: States, opt: GarageOpt, now: datetime, tz: ZoneInfo) -> list[dict]:
@@ -48,7 +50,9 @@ def _garage(states: States, opt: GarageOpt, now: datetime, tz: ZoneInfo) -> list
     if entity.state in _NO_DATA:
         return [{"icon": "garage", "text": "Garage status unknown", "strong": True, "kind": "garage"}]
     since = entity.last_changed.astimezone(tz)
-    return [{"icon": "garage", "text": f"Garage open since {clock(since)}", "strong": True, "kind": "garage"}]
+    # Past midnight, the day goes in too: "Wed 3:10", not a time that could be read as today's.
+    when = f"{since:%a} {clock(since)}" if since.date() < now.astimezone(tz).date() else clock(since)
+    return [{"icon": "garage", "text": f"Garage open since {when}", "strong": True, "kind": "garage"}]
 
 
 def printing(states: States, opt: PrinterOpt) -> bool:
@@ -234,8 +238,10 @@ def pet_name(opt: LitterBoxOpt, device_names: Mapping[str, str]) -> str:
     return opt.pet_name or (opt.pet_weight and device_names.get(opt.pet_weight)) or "Cat"
 
 
-def _litter_box(states: States, opt: LitterBoxOpt, memo: HomeMemo, device_names: Mapping[str, str]) -> list[dict]:
-    """Grey rows carry a private "since" (when their sensor last changed, if known) that home_card removes."""
+def _litter_box(states: States, opt: LitterBoxOpt, memo: HomeMemo, device_names: Mapping[str, str],
+                now: datetime) -> list[dict]:
+    """Grey rows carry a private "since" that home_card removes: when the sensor last changed, or for the
+    drawer and add-litter rows, when their level crossed its threshold."""
     def row(icon, text, strong=True, since=None, kind="litter"):
         out = {"icon": icon, "text": text, "strong": strong, "kind": kind}
         if since is not None:
@@ -250,20 +256,27 @@ def _litter_box(states: States, opt: LitterBoxOpt, memo: HomeMemo, device_names:
     litter = num(states, opt.litter_level)
     weight = num(states, opt.pet_weight)
     rows = []
+    drawer_shown = drawer is not None and drawer >= opt.full_above and code not in _LITTER_FULL | _LITTER_EMPTY
+    if not drawer_shown:
+        memo.drawer_since = None
+    elif memo.drawer_since is None:
+        memo.drawer_since = now
     if code in _LITTER_FULL:
         rows.append(row("litter", "Litter box full", since=changed(opt.status)))
     elif code in _LITTER_EMPTY:
         rows.append(row("litter", "Empty litter box", since=changed(opt.status)))
-    elif drawer is not None and drawer >= opt.full_above:
-        rows.append(row("litter", "Empty litter box", since=changed(opt.waste_drawer)))
+    elif drawer_shown:
+        rows.append(row("litter", "Empty litter box", since=memo.drawer_since))
     rows += [row("litter", text, since=changed(opt.status), kind="litter_fault") for codes, text in _LITTER_FAULTS if code in codes]
-    if litter is None:
-        memo.litter_low = False
-    elif litter < opt.litter_below or (memo.litter_low and litter < opt.litter_below + _LITTER_RECOVER_POINTS):
-        memo.litter_low = True
-        rows.append(row("litter", "Add litter", since=changed(opt.litter_level)))
-    else:
-        memo.litter_low = False
+    low = litter is not None and (
+        litter < opt.litter_below or (memo.litter_low and litter < opt.litter_below + _LITTER_RECOVER_POINTS))
+    memo.litter_low = low
+    if not low:
+        memo.litter_low_since = None
+    elif memo.litter_low_since is None:
+        memo.litter_low_since = now
+    if low:
+        rows.append(row("litter", "Add litter", since=memo.litter_low_since))
     if code in ("ccp", "ec"):
         rows.append(row("litter", LITTER_BUSY, False, states[opt.status].last_changed, "litter_busy"))
     if weight is not None and weight > 0:  # the Litter-Robot reports 0 before any weighing
@@ -370,7 +383,7 @@ def home_card(states: States, opts: Options, now: datetime, tz: ZoneInfo, memo: 
     if opts.vacuum is not None:
         rows += _vacuum(states, opts.vacuum)
     if opts.litter_box is not None:
-        rows += _litter_box(states, opts.litter_box, memo, device_names or {})
+        rows += _litter_box(states, opts.litter_box, memo, device_names or {}, now)
     if opts.car is not None:
         rows += _ev(states, opts.car, memo, now)
     rows = [r if r.get("since") is not None else dict(r, since=now) for r in rows]
