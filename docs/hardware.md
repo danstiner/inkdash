@@ -15,6 +15,10 @@ own could keep push updates, touch and even a wake word, and still last months.
 
 ## The plan
 
+Update 2026-12-02: the next device is a fresh Rust codebase on an ESP32-S3, designed for low
+power from the start. The rM2 stays as it is: we stopped optimising its power (see "Power
+experiments on the reMarkable 2"). The steps below predate that decision.
+
 1. **Keep the reMarkable 2 as the working dashboard.** It runs the Qt app and everything built so
    far. Its battery life only improves by suspending between updates (see below); whether that's
    worth doing while the rest happens is still open.
@@ -41,10 +45,11 @@ own could keep push updates, touch and even a wake word, and still last months.
   screen updates). Full charge is 2715 mAh, so about 23 hours.
 - The app keeps the tablet awake (a systemd sleep inhibitor), so the i.MX7 and Wi-Fi never
   suspend. inkdash itself used 0.2% CPU and wakes about once a second (its clock check).
-- The CPU wakes about 115 times a second, too often for its deepest idle state (12 ms
-  latency), which it has never entered. The sources: the Wi-Fi driver (traffic and its
+- The CPU wakes about 115 times a second. The sources: the Wi-Fi driver (traffic and its
   watchdog), kernel workers polling the power chip and fuel gauge on I²C, and the touch
-  controller (about 7 interrupts a second with nothing touching it).
+  controller (about 7 interrupts a second with nothing touching it). It has never entered its
+  deepest idle state, but the wakes aren't the reason: drivers hold the memory bus at full speed
+  (see "Why the rM2 never idles deeply").
 - Wi-Fi is a Broadcom/Cypress BCM4345/9 (CYW43455, Wi-Fi 5), associated on 5 GHz with DTIM 2
   (a wake about every 205 ms). It receives about 1.3 small packets a second, mostly LAN chatter
   (ARP, IPv6 neighbour discovery, mDNS, SSDP); the dashboard's own traffic is a heartbeat a
@@ -57,6 +62,68 @@ own could keep push updates, touch and even a wake word, and still last months.
   from suspending between updates: roughly 2.5–3.5 mA, about 4–6 weeks (*estimate*: under
   0.5 mA asleep, a clock-only wake every 5 minutes at ~0.05–0.1 mAh each, a data fetch every
   15 minutes at ~0.5 mAh), at the cost of instant updates and tap-to-wake.
+
+## Power experiments on the reMarkable 2 (2026-12-01 to 12-02)
+
+We stopped optimising the rM2's power here (user, 2026-12-02). It was only ever a prototype, and
+the next device is a fresh Rust codebase on an ESP32-S3, built for low power from the start.
+These are the results that led there.
+
+- **Wi-Fi off, touch on (*measured*).** With the radio blocked (`rfkill`) and the app idle, the
+  tablet drew 107 mA, against 123 mA with Wi-Fi up, so the radio costs about 15 mA. Reconnecting
+  drew 136 mA and cost about 0.6 mAh in all. That's the most a "Wi-Fi off for 1–5 minutes"
+  scheme could save, because rfkill only turns off the radio: the driver stays loaded, and so
+  does everything below.
+- **Tap to wake from suspend: doesn't work.** The touch controller (Parade, `/sys/bus/i2c/devices/2-0024`,
+  irq 75) has an `easy_wakeup_gesture` setting. Set to 0x01, it didn't wake the suspended
+  tablet with a tap or a double tap: it woke on the RTC (irq 41), the touch interrupt's wakeup
+  count stayed 0, and the driver logged "Failed to set power to state:0". Making it work needs
+  kernel or device-tree changes, and perhaps touch firmware support. The setting is back at 0x00.
+- **Midnight is the only timed full refresh** (2026-12-01). The app no longer counts partial
+  updates or refreshes at 03:00; page changes still get one.
+
+### Why the rM2 never idles deeply (kernel source and sysfs, 2026-12-02)
+
+Read from reMarkable's published kernel for the version the tablet runs (5.4.70, branch
+`rm1xx_5.4.70_v1.6.x` of github.com/reMarkable/linux; the rM2's device tree is
+`zero-sugar.dts`, and `zero-gravitas` is the rM1).
+
+- **The deepest idle state needs a slow bus.** The i.MX7D's LOW-POWER-IDLE (12 ms exit,
+  `cpuidle-imx7d.c`) is used only when NXP's bus-frequency driver (`busfreq-imx.c`) has the
+  DDR and AXI clocks down at 24 MHz. Otherwise the request quietly falls back to the shallower
+  WAIT state. The bus drops only when no driver holds a "high" request. On the tablet DRAM sat
+  at 533 MHz and AXI at 332 MHz, and LOW-POWER-IDLE's use count was 0. The board's LPDDR3 is
+  supported by the downclocking code, so nothing in software stops it except the holders.
+- **The holders:**
+
+  | Holder | Holds the bus high | Way out |
+  |---|---|---|
+  | Wi-Fi SD host (`30b50000.usdhc`, brcmfmac) | Always while the Wi-Fi driver is loaded. The chip signals interrupts over the SD bus itself, so the host stays runtime-active (`sdhci.c`, `sdhci_enable_sdio_irq`). The device tree wires no separate host-wake line (only power-enable and the 32 kHz clock). | Unload the driver (`rmmod brcmfmac_ampak brcmfmac`), which means no Wi-Fi |
+  | Keyboard connector's serial port (`ttymxc5`, `30a80000.serial`, the `pogo` driver) | From the first keyboard-detection event until reboot: the driver opens the port (`pogo_fsm.c`, `fsm_entry_enumerate`) and never closes it, not on return to idle nor on removal. An open non-console i.MX serial port uses DMA, which asks for the high bus and a zero CPU wake-up latency (`imx.c`, `imx_uart_dma_init`). | Reboot (until the next detection event); unloading `pogo` doesn't close it |
+  | USB controller (`30b20000.usb`, the USB-network gadget) | While a cable is connected; the code releases it on unplug (`udc.c`, `ci_hdrc_gadget_connect`). Earlier it looked active unplugged; not rechecked. | Unplug |
+  | eMMC (`30b60000.usdhc`) | Only while busy; it runtime-suspends when idle | none needed |
+
+- **The zero-latency request blocks the middle state too.** `/sys/kernel/debug/pm_qos/cpu_dma_latency`
+  showed one request at 0 (the serial port's), so the idle governor could only use WFI: over
+  10 s, WFI +310, WAIT +0. The WAIT counter shows about 8.6 hours in WAIT this boot, so the port
+  opened some time after boot. A reboot should bring WAIT back with Wi-Fi up; the saving is
+  probably a few mA (not measured: the tablet was rebooted on 2026-12-02 and its readings are
+  still to take).
+- **Not the cause:** the CPU frequency driver is `cpufreq-dt` (no bus request), and the CPU spends
+  99% of its time at 792 MHz already. Running at 792 MHz or turning the pen digitizer off would
+  save only about 3–8 mA (*estimate*).
+- **So:** deep idle with Wi-Fi connected is impossible on the stock kernel and hardware. It's
+  reachable only in Wi-Fi-off windows with the driver unloaded, the keyboard port never opened
+  and USB unplugged, at the cost of live updates and a driver reload, firmware load and
+  reconnect each window (more than rfkill's 0.6 mAh; risk of the tablet staying offline if the
+  driver doesn't come back). How much it would save was never measured. reMarkable's own answer
+  is suspending the tablet, which explains why none of this is fixed.
+- **After a resume, SSH over Wi-Fi refuses connections** until `systemctl restart dropbear-wlan.socket`:
+  the socket is bound to `wlan0` (`BindToDevice=wlan0`), and brcmfmac recreates the interface on
+  resume. Suspend tests: no `rtcwake` on the tablet, so use
+  `echo +N > /sys/class/rtc/rtc0/wakealarm; echo mem > /sys/power/state`.
+- **Fuel gauge:** `/sys/class/power_supply/max77818_battery` (`charge_now` in µAh,
+  `current_now`, `current_avg`).
 
 ## Inside the reMarkable 2 (read off the tablet, 2026-12-01)
 
