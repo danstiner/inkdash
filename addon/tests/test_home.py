@@ -327,7 +327,7 @@ def test_tiers_order_and_weight():
     n = [{"notification_id": "a", "title": "Heads up", "message": "", "created_at": "2026-11-27T10:00:00+00:00"}]
     rows = card(states, o, notifications=n)["rows"]
     assert [r["text"] for r in rows] == [
-        "Heads up", "Fern needs water", "Garage open since 2:20", "Printing 3:50\u202fpm", "Last hour 2 kW"]
+        "Garage open since 2:20", "Heads up", "Fern needs water", "Printing 3:50\u202fpm", "Last hour 2 kW"]
     assert [r["strong"] for r in rows] == [True, True, True, False, False]
 
 
@@ -567,8 +567,8 @@ def test_bold_rows_tie_in_source_order_then_older_ones():
              vacuum=VacuumOpt("vacuum.ron"), litter_box=LB)
     notes = [{"title": "Leak", "message": "", "created_at": "2026-11-26T10:00:00+00:00"}]
     assert [r["text"] for r in card(s, o, notifications=notes)["rows"]] == [
-        "Fern needs water", "Ron stuck", "Empty litter box", "Litter box stuck", "Add litter",
-        "Garage open since 3:10", "Leak"]
+        "Ron stuck", "Litter box stuck", "Garage open since 3:10",
+        "Fern needs water", "Empty litter box", "Add litter", "Leak"]
     assert all(set(r) <= {"icon", "text", "strong", "detail"} for r in card(s, o)["rows"])
 
 
@@ -583,13 +583,9 @@ def test_pet_name_from_its_device_unless_set():
 
 
 def test_bold_rows_newest_change_first():
-    states = {DOOR: st(DOOR, "open", since=at(10))}
-    notes = [{"title": "Old news", "message": "", "created_at": at(30).isoformat()}]
-    assert [r["text"] for r in card(states, opts(garage=GARAGE), notifications=notes)["rows"]] == [
-        "Garage open since 3:10", "Old news"]
-    notes = [{"title": "Fresh", "message": "", "created_at": at(5).isoformat()}]
-    assert [r["text"] for r in card(states, opts(garage=GARAGE), notifications=notes)["rows"]] == [
-        "Fresh", "Garage open since 3:10"]
+    old, fresh = note("Old news", at(30)), note("Fresh", at(5))
+    assert [r["text"] for r in card({}, opts(), notifications=[old, fresh])["rows"]] == ["Fresh", "Old news"]
+    assert [r["text"] for r in card({}, opts(), notifications=[fresh, old])["rows"]] == ["Fresh", "Old news"]
 
 
 def test_plant_since_set_on_thirst():
@@ -605,10 +601,10 @@ def test_plant_since_set_on_thirst():
 
 def test_plants_row_sorts_by_latest_thirsty_plant():
     memo = HomeMemo(thirsty={"Fern"}, plant_since={"Fern": at(60)})
-    states = {"sensor.fern": st("sensor.fern", "10"), "sensor.basil": st("sensor.basil", "10"), DOOR: st(DOOR, "open", since=at(30))}
-    o = opts(garage=GARAGE, plants=(PlantOpt("Fern", "sensor.fern", 20), PlantOpt("Basil", "sensor.basil", 20)))
-    rows = card(states, o, memo=memo)["rows"]
-    assert [r["text"] for r in rows] == ["Fern and Basil need water", "Garage open since 2:50"]
+    states = {"sensor.fern": st("sensor.fern", "10"), "sensor.basil": st("sensor.basil", "10")}
+    o = opts(plants=(PlantOpt("Fern", "sensor.fern", 20), PlantOpt("Basil", "sensor.basil", 20)))
+    rows = card(states, o, memo=memo, notifications=[note("Heads up", at(30))])["rows"]
+    assert [r["text"] for r in rows] == ["Fern and Basil need water", "Heads up"]
 
 
 CAR = CarOpt("sensor.ev_battery", limit="sensor.ev_limit", charging="binary_sensor.ev_charging",
@@ -647,9 +643,8 @@ def test_ev_row_charging_text_and_rises():
 def test_ev_row_low_is_bold():
     memo = HomeMemo()
     home_card(ev_states(battery="25"), opts(car=CAR), at(30), TZ, memo)
-    states = {DOOR: st(DOOR, "open", since=at(10)), **ev_states(battery="15")}
-    rows = card(states, opts(garage=GARAGE, car=CAR), memo=memo)["rows"]
-    assert [(r["text"], r["strong"]) for r in rows] == [("EV 15%", True), ("Garage open since 3:10", True)]
+    rows = card(ev_states(battery="15"), opts(car=CAR), memo=memo, notifications=[note("Heads up", at(10))])["rows"]
+    assert [(r["text"], r["strong"]) for r in rows] == [("EV 15%", True), ("Heads up", True)]
 
 
 def test_ev_row_since_unchanged_by_percentage():
@@ -733,3 +728,69 @@ def test_power_shows_whole_kw_with_the_threshold_in_tenths():
     memo = HomeMemo()
     shown("1.6", memo)
     assert shown("1.3", memo) == "Last hour 1 kW"     # held by the hysteresis
+
+
+def note(title, created):
+    return {"title": title, "message": "", "created_at": created.isoformat()}
+
+
+def test_safety_then_bold_then_grey_newest_first():
+    o = opts(garage=GARAGE, plants=(PlantOpt("Fern", FERN),), printer=PrinterOpt(STATE, remaining_minutes=REMAIN),
+             power=PowerOpt(HOUSE, (), 1.5))
+    states = {DOOR: st(DOOR, "open", since=at(120)), FERN: moisture(FERN, 15),
+              STATE: st(STATE, "printing", since=at(5)), REMAIN: st(REMAIN, "32"),
+              HOUSE: st(HOUSE, "3", unit="kW")}
+    memo = HomeMemo(thirsty={"Fern"}, plant_since={"Fern": at(60)})
+    rows = card(states, o, memo, notifications=[note("Leak", at(10))])["rows"]
+    assert [r["text"] for r in rows] == [
+        "Garage open since 1:20", "Leak", "Fern needs water", "Last hour 3 kW", "Printing 3:50 pm"]
+
+
+def test_vacuum_stuck_and_litter_fault_rank_with_the_garage():
+    s = {"vacuum.ron": st("vacuum.ron", "error", since=at(180), attrs={"friendly_name": "Ron", "status": "Stuck"})}
+    rows = card(s, opts(vacuum=VacuumOpt("vacuum.ron")), notifications=[note("Fresh", at(1))])["rows"]
+    assert [r["text"] for r in rows] == ["Ron stuck", "Fresh"]
+    LB = LitterBoxOpt("sensor.lr_status")
+    s = {"sensor.lr_status": st("sensor.lr_status", "otf", since=at(180))}
+    rows = card(s, opts(litter_box=LB), notifications=[note("Fresh", at(1))])["rows"]
+    assert [r["text"] for r in rows] == ["Litter box stuck", "Fresh"]
+
+
+YESTERDAY = datetime(2026, 11, 25, 12, 0, tzinfo=TZ)
+
+
+def test_rows_from_before_noon_yesterday_are_swept():
+    early = datetime(2026, 11, 25, 11, 0, tzinfo=TZ)
+    LB = LitterBoxOpt("sensor.lr_status", pet_weight="sensor.lr_weight")
+    o = opts(plants=(PlantOpt("Fern", FERN),), litter_box=LB)
+    states = {FERN: moisture(FERN, 15), "sensor.lr_status": st("sensor.lr_status", "df1", since=early),
+              "sensor.lr_weight": st("sensor.lr_weight", "10.5", since=early, unit="lb")}
+    memo = HomeMemo(thirsty={"Fern"}, plant_since={"Fern": early})
+    notes = [note("At cutoff", YESTERDAY), note("Before cutoff", YESTERDAY - timedelta(minutes=1))]
+    rows = card(states, o, memo, notifications=notes)["rows"]
+    assert [r["text"] for r in rows] == ["At cutoff"]
+
+
+def test_safety_print_and_ev_survive_the_sweep():
+    memo = HomeMemo(ev_key=("idle", False), ev_since=datetime(2026, 11, 23, 9, 0, tzinfo=TZ))
+    o = opts(garage=GARAGE, printer=PrinterOpt(STATE, remaining_minutes=REMAIN), car=CAR)
+    states = {DOOR: st(DOOR, "open", since=datetime(2026, 11, 20, 9, 0, tzinfo=TZ)),
+              STATE: st(STATE, "printing", since=datetime(2026, 11, 24, 9, 0, tzinfo=TZ)),
+              REMAIN: st(REMAIN, "32"), **ev_states()}
+    rows = card(states, o, memo)["rows"]
+    assert {r["text"] for r in rows} == {"Garage open since 9:00", "EV 72%", "Printing 3:50\u202fpm"}
+
+
+def test_cutoff_on_dst_change():
+    now = datetime(2026, 11, 2, 8, 0, tzinfo=TZ)
+    keep = datetime(2026, 11, 1, 12, 0, tzinfo=TZ)
+    notes = [note("Kept", keep), note("Gone", keep - timedelta(minutes=1))]
+    rows = home_card({}, opts(), now, TZ, HomeMemo(), notes)["rows"]
+    assert [r["text"] for r in rows] == ["Kept"]
+
+
+def test_unparseable_notification_is_not_swept():
+    notes = [{"title": "Odd", "message": "", "created_at": "garbage"}]
+    rows = card({FERN: moisture(FERN, 15)}, opts(plants=(PlantOpt("Fern", FERN),)), notifications=notes)["rows"]
+    assert [r["text"] for r in rows] == ["Odd", "Fern needs water"]
+    assert all(set(r) <= {"icon", "text", "strong", "hideWith"} for r in rows)

@@ -2,7 +2,7 @@ import math
 import re
 from dataclasses import dataclass, field
 from collections.abc import Iterable, Mapping
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from inkdash_bridge.fmt import clock, clock_ampm, round5
@@ -39,16 +39,16 @@ class HomeMemo:
 def _garage(states: States, opt: GarageOpt, now: datetime, tz: ZoneInfo) -> list[dict]:
     """The garage only shows when it needs attention: open, or its state unknown."""
     if opt.door not in states:
-        return [{"icon": "garage", "text": "Garage status unknown", "strong": True}]
+        return [{"icon": "garage", "text": "Garage status unknown", "strong": True, "kind": "garage"}]
     entity = states[opt.door]
     held = now - entity.last_changed
     grace = timedelta(minutes=opt.after_minutes)
     if entity.state == "closed" or held < grace:
         return []
     if entity.state in _NO_DATA:
-        return [{"icon": "garage", "text": "Garage status unknown", "strong": True}]
+        return [{"icon": "garage", "text": "Garage status unknown", "strong": True, "kind": "garage"}]
     since = entity.last_changed.astimezone(tz)
-    return [{"icon": "garage", "text": f"Garage open since {clock(since)}", "strong": True}]
+    return [{"icon": "garage", "text": f"Garage open since {clock(since)}", "strong": True, "kind": "garage"}]
 
 
 def printing(states: States, opt: PrinterOpt) -> bool:
@@ -77,7 +77,7 @@ def _printer(states: States, opt: PrinterOpt, now: datetime, tz: ZoneInfo) -> li
         return []
     end = printer_end(states, opt, now, tz)
     if end is None:
-        return [{"icon": "printer", "text": "Printing", "strong": False}]
+        return [{"icon": "printer", "text": "Printing", "strong": False, "kind": "printer"}]
     # The finish goes in the text, like the other rows' numbers: today as a time with
     # am/pm ("Printing 2:25\u202fpm"), so an overnight print can't read either way;
     # another day as the day alone ("Printing Sat"), as a day with a time doesn't fit.
@@ -85,7 +85,7 @@ def _printer(states: States, opt: PrinterOpt, now: datetime, tz: ZoneInfo) -> li
         when = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")[end.weekday()]
     else:
         when = clock_ampm(end)
-    return [{"icon": "printer", "text": f"Printing {when}", "strong": False}]
+    return [{"icon": "printer", "text": f"Printing {when}", "strong": False, "kind": "printer"}]
 
 
 def _tenths(kw: float) -> int:
@@ -144,7 +144,7 @@ def _power(states: States, opt: PowerOpt, memo: HomeMemo, now: datetime) -> list
     if not shown:
         return []
     # Whole kW: the threshold still works in tenths, but the text changes less often.
-    return [{"icon": "bolt", "text": f"Last hour {math.floor(mean + 0.5)} kW", "strong": False}]
+    return [{"icon": "bolt", "text": f"Last hour {math.floor(mean + 0.5)} kW", "strong": False, "kind": "power"}]
 
 
 def _plants(states: States, plants: tuple[PlantOpt, ...], memo: HomeMemo, now: datetime) -> list[dict]:
@@ -175,7 +175,7 @@ def _plants(states: States, plants: tuple[PlantOpt, ...], memo: HomeMemo, now: d
     else:
         text = f"{len(names)} plants need water"
     since = max(memo.plant_since.get(n, now) for n in names)
-    return [{"icon": "plant", "text": text, "strong": True, "since": since}]
+    return [{"icon": "plant", "text": text, "strong": True, "kind": "plants", "since": since}]
 
 
 def _text(states: States, entity_id: str | None) -> str:
@@ -194,7 +194,7 @@ def _number(value) -> float | None:
 
 
 def _vacuum(states: States, opt: VacuumOpt) -> list[dict]:
-    """Rows carry a private "since" (when the entity last changed) that home_card removes.
+    """Rows carry private "since" and "kind" keys (when the entity last changed) that home_card removes.
     The Roomba reports "Charging" while docked even when full, so "charging" needs a known
     level below 100 (never shown: it would redraw every few percent)."""
     entity = states.get(opt.entity)
@@ -206,7 +206,7 @@ def _vacuum(states: States, opt: VacuumOpt) -> list[dict]:
     if state == "error" or "stuck" in status:
         error = entity.attributes.get("error")
         text = f"{name}: {error}" if error and "stuck" not in status else f"{name} stuck"
-        return [{"icon": "vacuum", "text": text, "strong": True, "since": entity.last_changed}]
+        return [{"icon": "vacuum", "text": text, "strong": True, "kind": "vacuum_stuck", "since": entity.last_changed}]
     text = {"cleaning": "vacuuming", "returning": "returning"}.get(state)
     if text is None and state == "docked" and "charg" in status:
         level = num(states, opt.battery) if opt.battery else None
@@ -216,7 +216,7 @@ def _vacuum(states: States, opt: VacuumOpt) -> list[dict]:
             text = "charging"
     if text is None:
         return []
-    return [{"icon": "vacuum", "text": f"{name} {text}", "strong": False, "since": entity.last_changed}]
+    return [{"icon": "vacuum", "text": f"{name} {text}", "strong": False, "kind": "vacuum", "since": entity.last_changed}]
 
 
 _LITTER_FULL = {"dfs", "sdf"}
@@ -236,8 +236,8 @@ def pet_name(opt: LitterBoxOpt, device_names: Mapping[str, str]) -> str:
 
 def _litter_box(states: States, opt: LitterBoxOpt, memo: HomeMemo, device_names: Mapping[str, str]) -> list[dict]:
     """Grey rows carry a private "since" (when their sensor last changed, if known) that home_card removes."""
-    def row(icon, text, strong=True, since=None):
-        out = {"icon": icon, "text": text, "strong": strong}
+    def row(icon, text, strong=True, since=None, kind="litter"):
+        out = {"icon": icon, "text": text, "strong": strong, "kind": kind}
         if since is not None:
             out["since"] = since
         return out
@@ -256,7 +256,7 @@ def _litter_box(states: States, opt: LitterBoxOpt, memo: HomeMemo, device_names:
         rows.append(row("litter", "Empty litter box", since=changed(opt.status)))
     elif drawer is not None and drawer >= opt.full_above:
         rows.append(row("litter", "Empty litter box", since=changed(opt.waste_drawer)))
-    rows += [row("litter", text, since=changed(opt.status)) for codes, text in _LITTER_FAULTS if code in codes]
+    rows += [row("litter", text, since=changed(opt.status), kind="litter_fault") for codes, text in _LITTER_FAULTS if code in codes]
     if litter is None:
         memo.litter_low = False
     elif litter < opt.litter_below or (memo.litter_low and litter < opt.litter_below + _LITTER_RECOVER_POINTS):
@@ -265,13 +265,13 @@ def _litter_box(states: States, opt: LitterBoxOpt, memo: HomeMemo, device_names:
     else:
         memo.litter_low = False
     if code in ("ccp", "ec"):
-        rows.append(row("litter", LITTER_BUSY, False, states[opt.status].last_changed))
+        rows.append(row("litter", LITTER_BUSY, False, states[opt.status].last_changed, "litter_busy"))
     if weight is not None and weight > 0:  # the Litter-Robot reports 0 before any weighing
         unit = states[opt.pet_weight].attributes.get("unit_of_measurement")
         text = f"{pet_name(opt, device_names)} {weight:.1f}" + (f" {unit}" if unit else "")
         if text != memo.weight_text or memo.weight_since is None:
             memo.weight_text, memo.weight_since = text, states[opt.pet_weight].last_changed
-        rows.append(row("paw", text, False, memo.weight_since))
+        rows.append(row("paw", text, False, memo.weight_since, "pet_weight"))
     else:
         memo.weight_text = memo.weight_since = None
     return rows
@@ -304,14 +304,14 @@ def _created(n: dict):
 
 
 def _notification_items(notifications: Iterable[dict], now: datetime) -> list[dict]:
-    """Newest first; every notification is a warning. Rows carry a private "since" (when created)."""
+    """Newest first; every notification is a warning. Rows carry private "since" and "kind" keys (when created)."""
     rows = []
     for n in sorted(notifications, key=_created, reverse=True):
         text = notification_text(n)
         if text:
             kind, stamp, _ = _created(n)
             since = datetime.fromtimestamp(stamp, UTC) if kind == 0 else now
-            rows.append({"icon": "alert", "text": text, "strong": True, "since": since})
+            rows.append({"icon": "alert", "text": text, "strong": True, "kind": "notification", "since": since})
     return rows
 
 
@@ -333,13 +333,21 @@ def _ev(states: States, opt: CarOpt, memo: HomeMemo, now: datetime) -> list[dict
         memo.ev_key, memo.ev_since = (state, low), now
     text = f"EV {battery}%" + (f" \u2192 {limit}%" if limit is not None else "")
     icon = "car-charging" if state == "charging" else "car"
-    return [{"icon": icon, "text": text, "strong": low, "hideWith": "car", "since": memo.ev_since}]
+    return [{"icon": icon, "text": text, "strong": low, "hideWith": "car", "kind": "ev", "since": memo.ev_since}]
+
+
+# Display priority: tier 0 (safety) first, then other bold rows (tier 1), then grey rows (tier 2).
+# A kind missing from _TIERS is tier 1 if bold, else tier 2. Rows of a _KEEP kind survive the sweep
+# (tier 0 rows always do).
+_TIERS = {"garage": 0, "vacuum_stuck": 0, "litter_fault": 0}
+_KEEP = {"garage", "vacuum_stuck", "litter_fault", "printer", "ev"}
 
 
 def home_card(states: States, opts: Options, now: datetime, tz: ZoneInfo, memo: HomeMemo,
               notifications: Iterable[dict] = (), device_names: Mapping[str, str] | None = None) -> dict:
-    """Warnings (bold) first, then things in progress (grey); each tier newest state change first
-    (ties: notifications, garage, plants, printer, power, Ron, litter box, EV)."""
+    """Rows rank by tier (_TIERS), each tier newest state change first (ties: notifications, garage,
+    plants, printer, power, Ron, litter box, EV). Rows older than noon yesterday (local) are
+    dropped unless their kind is in _KEEP."""
     rows = _notification_items(notifications, now)
     if opts.garage is not None:
         door = states.get(opts.garage.door)
@@ -359,6 +367,12 @@ def home_card(states: States, opts: Options, now: datetime, tz: ZoneInfo, memo: 
     if opts.car is not None:
         rows += _ev(states, opts.car, memo, now)
     rows = [r if r.get("since") is not None else dict(r, since=now) for r in rows]
-    ordered = [r for strong in (True, False) for r in
-               sorted((r for r in rows if r["strong"] is strong), key=lambda r: -r["since"].timestamp())]  # stable
-    return {"type": "status", "label": "Home", "rows": [{k: v for k, v in r.items() if k != "since"} for r in ordered]}
+    cutoff = datetime.combine(now.astimezone(tz).date() - timedelta(days=1), time(12, 0), tzinfo=tz)
+
+    def tier(r):
+        return _TIERS.get(r["kind"], 1 if r["strong"] else 2)
+
+    rows = [r for r in rows if tier(r) == 0 or r["kind"] in _KEEP or r["since"] >= cutoff]
+    ordered = sorted(rows, key=lambda r: (tier(r), -r["since"].timestamp()))  # stable
+    return {"type": "status", "label": "Home",
+            "rows": [{k: v for k, v in r.items() if k not in ("since", "kind")} for r in ordered]}
