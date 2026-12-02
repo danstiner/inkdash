@@ -52,7 +52,14 @@ def test_catalog_crop_and_focus_are_fractions():
 def test_catalog_zoom_only_zooms_out():
     for item in CATALOG:
         if "zoom" in item:
-            assert 0 < item["zoom"] < 1, item["id"]
+            assert 0 < item["zoom"] <= 1, item["id"]
+
+
+def test_catalog_focus_only_with_a_cut():
+    # Without zoom the panel shows the whole work, so a focus would do nothing.
+    for item in CATALOG:
+        if "focus" in item:
+            assert "zoom" in item, item["id"]
 
 
 def test_catalog_licenses_are_open():
@@ -77,12 +84,7 @@ def test_rev_follows_the_render_inputs():
     assert artrender.rev(item) != artrender.rev({**item, "crop": [0, 0, 1, 0.9]})
     assert artrender.rev(item) != artrender.rev({**item, "image": "https://x/b.jpg"})
     assert artrender.rev(item) != artrender.rev({**item, "zoom": 0.66})
-
-
-def test_rev_unchanged_without_zoom():
-    # Works that don't zoom keep their rev, so their cached renders stay valid.
-    item = {"image": "https://x/a.jpg", "crop": [0, 0, 1, 1], "focus": [0.5, 0.5]}
-    assert artrender.rev(item) == artrender.rev({**item, "zoom": 1})
+    assert artrender.rev(item) != artrender.rev({**item, "zoom": 1})     # the whole work vs a cut
 
 
 # ---- rendering
@@ -103,13 +105,34 @@ def test_png_drops_the_colour_profile():
         assert "icc_profile" not in out.info
 
 
-def test_default_focus_is_the_ink():
-    # A wide image with the ink at the left: the panel takes the left end.
+def test_default_panel_is_the_whole_work():
+    # A wide image, ink on its left half: all of it shows, full width, sitting
+    # on the bottom of the panel with paper above.
     with Image.open(io.BytesIO(jpeg(1200, 300))) as src:
         panel = artrender.renditions(src, {"image": "x"})["panel"]
+    assert panel.size == (600, 750)
+    assert panel.getpixel((300, 10)) > 250               # paper above
+    assert panel.getpixel((10, 740)) < 50                # the ink, at the left edge
+    assert panel.getpixel((590, 740)) > 200              # the paper half, at the right edge
+    assert panel.getpixel((10, 590)) > 250               # 150 px tall: paper just above it
+
+
+def test_whole_work_centres_a_tall_one():
+    img = Image.new("L", (200, 1000), 0)
+    out = artrender.whole(img, 0.80)
+    assert out.size == (800, 1000)
+    assert out.getpixel((10, 500)) == 255 and out.getpixel((790, 500)) == 255
+    assert out.getpixel((400, 500)) == 0
+
+
+def test_cut_focus_defaults_to_the_ink():
+    # With zoom set, the panel is a cut: a wide image with the ink at the left
+    # gives its left end, unless the focus says otherwise.
+    with Image.open(io.BytesIO(jpeg(1200, 300))) as src:
+        panel = artrender.renditions(src, {"image": "x", "zoom": 1})["panel"]
     assert panel.getpixel((10, 300)) < 50
     with Image.open(io.BytesIO(jpeg(1200, 300))) as src:
-        panel = artrender.renditions(src, {"image": "x", "focus": [1, 0.5]})["panel"]
+        panel = artrender.renditions(src, {"image": "x", "zoom": 1, "focus": [1, 0.5]})["panel"]
     assert panel.getpixel((10, 300)) > 200
 
 
@@ -125,7 +148,7 @@ def test_cut_around_zooms_out_onto_white_paper():
 
 def test_zoom_shows_more_of_a_wide_work():
     with Image.open(io.BytesIO(jpeg(1200, 300))) as src:
-        plain = artrender.renditions(src, {"image": "x"})["panel"]
+        plain = artrender.renditions(src, {"image": "x", "zoom": 1})["panel"]
     with Image.open(io.BytesIO(jpeg(1200, 300))) as src:
         zoomed = artrender.renditions(src, {"image": "x", "zoom": 0.5})["panel"]
     assert zoomed.size == plain.size == (600, 750)

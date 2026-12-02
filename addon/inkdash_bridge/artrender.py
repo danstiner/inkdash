@@ -3,8 +3,8 @@
 Pillow only, so tools/prepare_art.py can share it. For a catalog item and its
 source image this makes:
 
-  panel  the dashboard's art box: a PANEL_ASPECT cut around the item's focus,
-         PANEL_WIDTH wide
+  panel  the dashboard's art box, PANEL_WIDTH wide and PANEL_ASPECT in shape:
+         the whole work on white paper, or a cut of it
   full   the whole (cropped) work for the gallery, within FULL
 
 Sizes are the reMarkable 2's screen px (the app lays out an 800 x 600 design grid
@@ -13,10 +13,12 @@ box (549 x 683); the full rendition fits the gallery's picture box (1798 x 1188)
 exactly, so neither is scaled up on the tablet.
 
 Item fields used: crop [left, top, right, bottom] as fractions of the source;
-focus [x, y] as fractions of the cropped image (default: the centre of the
-ink); zoom (default 1), below 1 to show more of a work than the panel's shape
-allows: the cut grows by 1 / zoom and the paper around the image is filled
-white (the works are prints and drawings on paper).
+zoom: without it the panel shows the whole (cropped) work, on white paper
+around it (the works are prints and drawings on paper), sitting on the panel's
+bottom edge like the gallery's picture. With it the panel is a cut around
+focus: 1 fills the panel's shape, below 1 shows more (the cut grows by
+1 / zoom, the overhang white). focus [x, y] as fractions of the cropped image
+(default: the centre of the ink), used only with zoom.
 """
 
 import hashlib
@@ -32,7 +34,7 @@ Image.MAX_IMAGE_PIXELS = 150_000_000      # museum scans run large; still refuse
 PANEL_ASPECT = 0.80                       # width / height
 PANEL_WIDTH = 600
 FULL = (1798, 1188)                       # the gallery's picture box, screen px
-RENDER_VERSION = 4                        # bump when the output changes for the same inputs
+RENDER_VERSION = 5                        # bump when the output changes for the same inputs
 
 
 def tone(img: Image.Image) -> Image.Image:
@@ -60,6 +62,21 @@ def ink_focus(img: Image.Image) -> tuple[float, float]:
     return (sx / total + 0.5) / 64, (sy / total + 0.5) / 64
 
 
+def whole(img: Image.Image, aspect: float) -> Image.Image:
+    """All of img on white paper in the width/height = aspect shape: a wide work
+    full width on the bottom edge, a tall one full height and centred."""
+    w, h = img.size
+    if w / h >= aspect:
+        cw, ch = w, round(w / aspect)
+        left, top = 0, ch - h
+    else:
+        cw, ch = round(h * aspect), h
+        left, top = (cw - w) // 2, 0
+    out = Image.new(img.mode, (cw, ch), 255)
+    out.paste(img, (left, top))
+    return out
+
+
 def cut_around(img: Image.Image, focus, aspect: float, zoom: float = 1.0) -> Image.Image:
     """The largest width/height = aspect region, as centred on focus as fits.
 
@@ -80,9 +97,11 @@ def cut_around(img: Image.Image, focus, aspect: float, zoom: float = 1.0) -> Ima
 
 def renditions(src: Image.Image, item: dict) -> dict[str, Image.Image]:
     img = tone(crop_frac(src, item.get("crop", [0, 0, 1, 1])))
-    focus = item.get("focus") or ink_focus(img)
-    panel = cut_around(img, focus, PANEL_ASPECT, item.get("zoom", 1)).resize(
-        (PANEL_WIDTH, round(PANEL_WIDTH / PANEL_ASPECT)), Image.Resampling.LANCZOS)
+    if "zoom" in item:
+        shaped = cut_around(img, item.get("focus") or ink_focus(img), PANEL_ASPECT, item["zoom"])
+    else:
+        shaped = whole(img, PANEL_ASPECT)
+    panel = shaped.resize((PANEL_WIDTH, round(PANEL_WIDTH / PANEL_ASPECT)), Image.Resampling.LANCZOS)
     return {"panel": panel, "full": ImageOps.contain(img, FULL, Image.Resampling.LANCZOS)}
 
 
@@ -98,9 +117,6 @@ def png_bytes(img: Image.Image) -> bytes:
 
 def rev(item: dict) -> str:
     """Changes whenever the renditions would: the source, the crop, the focus,
-    the zoom, the renderer. A work without zoom keeps the rev it had before
-    zoom existed, so its cached renders stay valid."""
-    key = [RENDER_VERSION, item.get("image"), item.get("crop"), item.get("focus")]
-    if item.get("zoom", 1) != 1:
-        key.append(item["zoom"])
+    the zoom, the renderer."""
+    key = [RENDER_VERSION, item.get("image"), item.get("crop"), item.get("focus"), item.get("zoom")]
     return hashlib.sha1(json.dumps(key).encode()).hexdigest()[:10]

@@ -210,10 +210,11 @@ python3 tools/make_icons.py               # icon set
 - **Artwork:** the add-on serves it (`addon/inkdash_bridge/art/catalog.json`,
   CC0 and public-domain works; see [`addon/DOCS.md`](addon/DOCS.md)). Each work is
   converted to greyscale with its tones stretched so aged paper reads as white,
-  then cut into a `-panel.png` for the art box (0.80 wide to 1 tall, around the
-  entry's `focus`, by default the centre of the ink) and a `-full.png` for the
-  gallery. A wide work that loses too much in that shape can set `zoom` below 1:
-  the panel then shows 1 / `zoom` more, on white paper. The app shows a random work at boot, then the next one each day. It
+  then made into a `-panel.png` for the art box (0.80 wide to 1 tall) and a
+  `-full.png` for the gallery. The panel shows the whole work on white paper,
+  sitting on its bottom edge. A work whose crop looks better can set `zoom`
+  instead: the panel is then cut to fill the box around the entry's `focus` (by
+  default the centre of the ink), showing 1 / `zoom` more below 1. The app shows a random work at boot, then the next one each day. It
   decodes each image at the screen's pixel size, then dithers it
   (Floyd–Steinberg) to the panel's grey levels: dithering any earlier would be
   smeared again by the rescale. The
