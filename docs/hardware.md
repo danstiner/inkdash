@@ -100,15 +100,22 @@ Read from reMarkable's published kernel for the version the tablet runs (5.4.70,
   |---|---|---|
   | Wi-Fi SD host (`30b50000.usdhc`, brcmfmac) | Always while the Wi-Fi driver is loaded. The chip signals interrupts over the SD bus itself, so the host stays runtime-active (`sdhci.c`, `sdhci_enable_sdio_irq`). The device tree wires no separate host-wake line (only power-enable and the 32 kHz clock). | Unload the driver (`rmmod brcmfmac_ampak brcmfmac`), which means no Wi-Fi |
   | Keyboard connector's serial port (`ttymxc5`, `30a80000.serial`, the `pogo` driver) | From the first keyboard-detection event until reboot: the driver opens the port (`pogo_fsm.c`, `fsm_entry_enumerate`) and never closes it, not on return to idle nor on removal. An open non-console i.MX serial port uses DMA, which asks for the high bus and a zero CPU wake-up latency (`imx.c`, `imx_uart_dma_init`). | Reboot (until the next detection event); unloading `pogo` doesn't close it |
-  | USB controller (`30b20000.usb`, the USB-network gadget) | While a cable is connected; the code releases it on unplug (`udc.c`, `ci_hdrc_gadget_connect`). Earlier it looked active unplugged; not rechecked. | Unplug |
+  | USB controller (`30b20000.usb`, the USB-network gadget) | While a cable is connected; the code releases it on unplug (`udc.c`, `ci_hdrc_gadget_connect`). Unplugged, it reads runtime-suspended (checked 2026-12-02). | Unplug |
   | eMMC (`30b60000.usdhc`) | Only while busy; it runtime-suspends when idle | none needed |
 
 - **The zero-latency request blocks the middle state too.** `/sys/kernel/debug/pm_qos/cpu_dma_latency`
   showed one request at 0 (the serial port's), so the idle governor could only use WFI: over
   10 s, WFI +310, WAIT +0. The WAIT counter shows about 8.6 hours in WAIT this boot, so the port
-  opened some time after boot. A reboot should bring WAIT back with Wi-Fi up; the saving is
-  probably a few mA (not measured: the tablet was rebooted on 2026-12-02 and its readings are
-  still to take).
+  opened some time after boot.
+- **A reboot brings WAIT back and saves about 16–21 mA (*measured*, 2026-12-02).** Eight hours
+  after a reboot, on battery, USB unplugged, Wi-Fi up and the app idle: the latency list was
+  empty, nothing had the keyboard port open, and over 5 minutes the CPU spent 288 s in WAIT and
+  12 s in WFI. The tablet drew 102 mA (mean of `current_now` every 2 s) or 107 mA (the charge
+  counter fell 9 mAh in 302 s), against 123 mA in the same state before the reboot: about 15%.
+  One sample each, at different times. LOW-POWER-IDLE was still unused and DRAM still at
+  533 MHz, with the USB controller and eMMC runtime-suspended and the Wi-Fi SD host active, so
+  Wi-Fi alone keeps the bus fast. The saving lasts until the next keyboard-detection event opens
+  the port.
 - **Not the cause:** the CPU frequency driver is `cpufreq-dt` (no bus request), and the CPU spends
   99% of its time at 792 MHz already. Running at 792 MHz or turning the pen digitizer off would
   save only about 3–8 mA (*estimate*).
