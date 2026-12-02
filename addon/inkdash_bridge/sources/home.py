@@ -315,9 +315,16 @@ def _notification_items(notifications: Iterable[dict], now: datetime) -> list[di
     return rows
 
 
+_PRIVATE = ("since", "kind")
+
+
+def _public(row: dict) -> dict:
+    return {k: v for k, v in row.items() if k not in _PRIVATE}
+
+
 def notification_rows(notifications: Iterable[dict]) -> list[dict]:
     """Newest first; every notification is a warning."""
-    return [{k: v for k, v in r.items() if k != "since"}
+    return [_public(r)
             for r in _notification_items(notifications, datetime.now(UTC))]
 
 
@@ -375,4 +382,4 @@ def home_card(states: States, opts: Options, now: datetime, tz: ZoneInfo, memo: 
     rows = [r for r in rows if tier(r) == 0 or r["kind"] in _KEEP or r["since"] >= cutoff]
     ordered = sorted(rows, key=lambda r: (tier(r), -r["since"].timestamp()))  # stable
     return {"type": "status", "label": "Home",
-            "rows": [{k: v for k, v in r.items() if k not in ("since", "kind")} for r in ordered]}
+            "rows": [_public(r) for r in ordered]}

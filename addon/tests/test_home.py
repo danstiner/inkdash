@@ -311,6 +311,7 @@ def test_notifications_newest_first():
     rows = notification_rows(ns)
     assert [r["text"] for r in rows] == ["N4", "N3", "N2", "N1", "N0"]
     assert all(r["icon"] == "alert" and r["strong"] for r in rows)
+    assert all(set(r) <= {"icon", "text", "strong"} for r in rows)
 
 
 def test_tiers_order_and_weight():
