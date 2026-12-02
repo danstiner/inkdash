@@ -189,6 +189,40 @@ sleep between them differ (*estimate*, a ~5 ms check every 9 s; radio and sleep 
   pipeline, the way ESPHome and Wyoming voice satellites do. Replies as text on the screen;
   a speaker and amplifier cost far more than listening.
 
+## Choosing the e-paper panel (2026-12-01)
+
+What matters, in order:
+
+1. **Bonded capacitive touch.** Taps are how the dashboard is used; a loose overlay adds glare
+   and a gap above the ink.
+2. **About 10" at rM2 sharpness, with 16 greys.** The 800 × 600 design grid and the 16-grey
+   artwork then carry over unchanged. A 7.5" panel means a new layout and 4 greys.
+3. **Price and stock, in ones.** We'll buy a few, not fifty.
+4. **What it takes to drive.** A panel with its own controller on SPI goes straight to the
+   nRF54; a parallel panel needs an IT8951 or an ESP32-S3 driver (see "Driving a parallel
+   panel"). A Goodix touch controller has simple registers; Parade's PIP protocol takes a port.
+5. **Energy per update and standby**, which sets the screen line in the budgets below.
+
+| | ED103TC2 with touch (an rM2 replacement screen) | reTerminal E1003 | GDEP103TC2-FT11 | GDEY075T7-T01 |
+|---|---|---|---|---|
+| Size, greys | 10.3", 1872 × 1404, 16 | the same 10.3" class | 10.3", 1872 × 1404, 16 | 7.5", 800 × 480, 4 |
+| Touch | Parade, bonded; its own small cable (8-pin, 0.5 mm: power, ground, I²C, interrupt, reset) | Goodix GT911 | Goodix GT9110H, plus a front light | Goodix GT911 |
+| Drive | parallel: IT8951 board or ESP32-S3 (EPDiy) | IT8951 built in, on SPI | parallel: DEJA-TC103 (IT8951) | SPI, own controller (UC8179) |
+| Price | **$70–100 on eBay or AliExpress** | $159.90, the whole device (battery, mic, S3) | $129.55 + $106.84 TCON; out of stock | not checked |
+| For us | the cheapest 10.3" with bonded touch; the very panel the rM2 runs, whose waveform file we already have (for our own use) | owned; the prototype | Goodix touch and a front light, if stock returns | simplest build, smallest screen |
+
+- **The ED103TC2 replacement screen is the pick for our own 10.3" build.** It costs about half the
+  FT11 and its board, ships in ones, and is the panel the dashboard already looks right on. What
+  it costs us: a parallel driver (an IT8951 board, or an S3 on an EPDiy-style board, which also
+  needs the waveform), and a port of Parade's PIP protocol for touch (reMarkable's published GPL
+  kernel has the driver; registers and power modes are to check against the GT911's).
+- **Check a listing before buying:** the touch version has the second, small touch cable. Some
+  "ED103TC2" listings are the bare panel, or carry a Wacom EMR sheet, which senses only the pen.
+- **Prototype on the E1003 first** (bought): same panel class, IT8951 and GT911 already wired.
+  Its numbers decide whether the IT8951 or an S3 drives the ED103TC2.
+- **The 7.5" GDEY075T7-T01 stays the fallback** for an nRF54-only build with nothing between panel
+  and radio; 13.3" stays out at $400 or more.
+
 ## Panels with capacitive touch (7–13")
 
 An nRF54 has SPI, I²C and GPIO, but no parallel e-paper interface, and 512 KB of RAM. So a
@@ -240,7 +274,9 @@ refused downloads), so their energy per update and standby draw are still open.
   reTerminal E1003 ($159.90) is cheaper and includes the touch panel, the IT8951 controller, a
   3000 mAh battery and a microphone. Alibaba lists the FT11 at $73.50–117 but with a minimum
   order of 50; Good Display also sells samples directly. Bare ED103TC2 panels (~$60–105) have no
-  touch or front light, and Waveshare's 10.3" HAT (~$198, IT8951) has no touch.
+  touch or front light; the rM2 replacement version with Parade touch bonded on is $70–100 on
+  eBay or AliExpress (see "Choosing the e-paper panel"), and Waveshare's 10.3" HAT (~$198, IT8951) has no
+  touch.
 - **13.3" with touch costs $400 or more everywhere:** the GDEP133UT3-FL (front light) is end of
   life at $399 plus $118 shipping; Waveshare's 13.3" black and white (1600 × 1200) is ~$365 raw
   or ~$403 with its IT8951 HAT, without touch; 13.3" colour panels (Spectra 6, ACeP, ~$250) have
