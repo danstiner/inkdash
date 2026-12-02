@@ -6,11 +6,13 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .build import Inputs, Memo, build_contract, visible
 from .cooking import Cooking
 from .fmt import error_text
+from .home_store import home_state, load_home_memo, save_home_memo
 from .ha import HAClient
 from .kitchen_timers import KITCHEN, KitchenTimers
 from .mealie import Mealie, find_entry
@@ -58,6 +60,7 @@ class Bridge:
         kitchen: KitchenTimers | None = None,
         photos: RecipePhotos | None = None,
         tts_entity: str | None = None,
+        memo_path: Path | None = None,
     ) -> None:
         self._opts = opts
         self._ha = ha
@@ -83,6 +86,11 @@ class Bridge:
         self._inputs: Inputs | None = None    # what the last contract was built from
         self._subscribers: list[Callable[[dict], None]] = []
         self._memo = Memo()
+        # The plant and litter crossing times, kept so a restart doesn't reset them.
+        self._memo_path = memo_path
+        if memo_path is not None:
+            load_home_memo(memo_path, self._memo.home)
+        self._memo_saved = home_state(self._memo.home)
         self._tz: ZoneInfo | None = None
         self._ready = False
         self._summary = ""
@@ -428,6 +436,9 @@ class Bridge:
         self._build_failing = False
         self._schedule_activity(self._memo.activity_next)
         self.contract = contract
+        if self._memo_path is not None and home_state(self._memo.home) != self._memo_saved:
+            self._memo_saved = home_state(self._memo.home)
+            save_home_memo(self._memo_path, self._memo.home)
         try:
             self._feed_covers(contract)
         except Exception:

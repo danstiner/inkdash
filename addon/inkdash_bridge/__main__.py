@@ -125,7 +125,8 @@ async def _live_bridge(opts, ha_url: str, token: str, data_dir: Path | None = No
                                 lambda text: bridge.announce(text), lambda: bridge.rebuild())
     bridge = Bridge(opts, ha, todoist, calendar_ids=ids, timer_lists=timer_lists,
                     media_players=players, summary=summary, covers=covers, clock=clock,
-                    cooking=cooking, kitchen=kitchen, photos=photos, tts_entity=tts)
+                    cooking=cooking, kitchen=kitchen, photos=photos, tts_entity=tts,
+                    memo_path=data_dir / "home-memo.json" if data_dir is not None else None)
     return bridge, todoist, ha
 
 

@@ -17,7 +17,7 @@ from inkdash_bridge.bridge import Bridge, Intervals
 from inkdash_bridge.cooking import Cooking
 from inkdash_bridge.ha import HAClient
 from inkdash_bridge.kitchen_timers import KITCHEN, KitchenTimers
-from inkdash_bridge.options import ActionOpt, load_options
+from inkdash_bridge.options import ActionOpt, PlantOpt, load_options
 from inkdash_bridge.photos import RecipePhotos
 from inkdash_bridge.todoist import Todoist
 
@@ -44,7 +44,7 @@ class Harness:
 
     def __init__(self, ha, fake_todoist, intervals=FAST, clock=None, summary=None,
                  timer_lists=(), media_players=(), media_exclude=(), covers=None,
-                 opts=None, cooking_dir=None, photos=None, tts_entity=None):
+                 opts=None, cooking_dir=None, photos=None, tts_entity=None, memo_path=None):
         self.opts = dataclasses.replace(opts or load_options(FIXTURE / "options.json"),
                                         media_exclude=tuple(media_exclude))
         self.client = HAClient(ha.url, TOKEN, backoff=(30, 60))
@@ -60,7 +60,7 @@ class Harness:
                              timer_lists=timer_lists, media_players=media_players,
                              summary=summary(self.client) if summary else None,
                              covers=covers, clock=clock, cooking=cooking, kitchen=kitchen,
-                             photos=photos, tts_entity=tts_entity)
+                             photos=photos, tts_entity=tts_entity, memo_path=memo_path)
         self.published: list[dict] = []
         self.bridge.subscribe(self.published.append)
         self.task: asyncio.Task | None = None
@@ -598,3 +598,17 @@ async def test_a_failing_mealie_lookup_at_startup_does_not_stop_the_bridge(ha, t
             await h.settle()
             assert not h.task.done() and h.bridge.mealie is None
     assert "looking up the Mealie integration failed: gone" in caplog.text
+
+
+async def test_plant_since_survives_a_restart(ha, todo, tmp_path):
+    _seed(ha)
+    ha.states["sensor.fern_moisture"] = {"state": "10", "attributes": {"unit_of_measurement": "%"},
+                                         "last_changed": 1_700_000_000.0}
+    opts = dataclasses.replace(load_options(FIXTURE / "options.json"),
+                               plants=(PlantOpt("Fern", "sensor.fern_moisture", 20),))
+    path = tmp_path / "home-memo.json"
+    async with Harness(ha, todo, opts=opts, memo_path=path) as first:
+        assert "Fern" in first.bridge._memo.home.plant_since
+        since = dict(first.bridge._memo.home.plant_since)
+    second = Harness(ha, todo, opts=opts, memo_path=path)
+    assert second.bridge._memo.home.plant_since == since
