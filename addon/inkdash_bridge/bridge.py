@@ -40,6 +40,21 @@ class Intervals:
     activity_poll_s: float = 30
     # Looking for the Mealie integration again (on a Cook tap) waits at least this long after the last look.
     mealie_retry_s: float = 30
+    # A change that only touches the Home card waits for the next multiple of this many seconds
+    # since the epoch (:00, :05 ...) so the tablet redraws less. 0 publishes at once.
+    home_hold_s: float = 300
+
+
+def _home_only(new: dict, old: dict) -> bool:
+    """True when the Home (status) card is the only visible difference."""
+    if visible(new) == visible(old):
+        return False
+    old_home = next((c for c in old.get("cards", []) if c.get("type") == "status"), None)
+    if old_home is None:
+        return False
+    swapped = {**new, "cards": [old_home if c.get("type") == "status" else c
+                                for c in new.get("cards", [])]}
+    return visible(swapped) == visible(old)
 
 
 class Bridge:
@@ -79,6 +94,8 @@ class Bridge:
         self._photos = photos
         self._tts_entity = tts_entity
         self._activity_task: asyncio.Task | None = None
+        self._home_mark: float | None = None  # epoch seconds a held Home-only change publishes at
+        self._home_task: asyncio.Task | None = None
         self._clock = clock
         self._intervals = intervals
         self.contract: dict | None = None
@@ -193,6 +210,7 @@ class Bridge:
                 task.result()
         finally:
             self._schedule_activity(None)
+            self._clear_home_mark()
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -363,12 +381,26 @@ class Bridge:
         if when is not None:
             self._activity_task = asyncio.create_task(self._rebuild_at(when))
 
-    async def _rebuild_at(self, when: datetime) -> None:
+    async def _wait_until(self, when: datetime) -> None:
         # The injected clock decides when it is; real time only drives the waiting.
         while (left := (when - self._clock()).total_seconds()) > 0:
             await asyncio.sleep(min(left, self._intervals.activity_poll_s))
+
+    async def _rebuild_at(self, when: datetime) -> None:
+        await self._wait_until(when)
         self._activity_task = None
         self.rebuild()
+
+    async def _rebuild_at_home_mark(self, when: datetime) -> None:
+        await self._wait_until(when)
+        self._home_task = None
+        self.rebuild()
+
+    def _clear_home_mark(self) -> None:
+        self._home_mark = None
+        if self._home_task is not None:
+            self._home_task.cancel()
+            self._home_task = None
 
     async def _rebuild_async(self) -> None:
         self.rebuild()
@@ -449,7 +481,20 @@ class Bridge:
             self._covers_failing = False
         self._maybe_write_summary(contract, inputs)
         if self._published is not None and visible(contract) == visible(self._published):
+            self._clear_home_mark()
             return
+        if (self._intervals.home_hold_s and self._published is not None
+                and _home_only(contract, self._published)):
+            now = self._clock().timestamp()
+            if self._home_mark is None:
+                hold = self._intervals.home_hold_s
+                self._home_mark = (now // hold + 1) * hold
+                self._home_task = asyncio.create_task(
+                    self._rebuild_at_home_mark(datetime.fromtimestamp(self._home_mark, UTC)))
+                return
+            if now < self._home_mark:
+                return
+        self._clear_home_mark()
         self._published = contract
         for callback in list(self._subscribers):
             try:

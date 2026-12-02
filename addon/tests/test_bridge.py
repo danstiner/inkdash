@@ -22,7 +22,8 @@ from inkdash_bridge.photos import RecipePhotos
 from inkdash_bridge.todoist import Todoist
 
 FIXTURE = Path(__file__).parent / "fixtures" / "thanksgiving"
-FAST = Intervals(calendar_s=3600, forecast_s=3600, todoist_s=3600, rebuild_s=3600)
+FAST = Intervals(calendar_s=3600, forecast_s=3600, todoist_s=3600, rebuild_s=3600,
+                  home_hold_s=0)
 CAL_IDS = ["calendar.family", "calendar.personal"]
 
 
@@ -124,6 +125,60 @@ async def test_bridge_shows_and_clears_notifications(ha, todo):
             {"icon": "alert", "text": "Lock battery low", "strong": True}])
         await ha.dismiss_notification("n1")
         await h.wait(lambda: all(r["icon"] != "alert" for r in _home_rows(h.published[-1])))
+
+
+def _held(**kw):
+    return dataclasses.replace(FAST, home_hold_s=300, activity_poll_s=0.05, **kw)
+
+
+def _has_alert(c):
+    return any(r["icon"] == "alert" for r in _home_rows(c))
+
+
+async def test_home_change_waits_for_the_mark(ha, todo):
+    from datetime import timedelta
+    now = [FIXTURE_NOW]
+    async with Harness(ha, todo, _held(), clock=lambda: now[0]) as h:
+        await ha.add_notification("n1", "Lock battery low", "", "2026-11-26T22:46:00+00:00")
+        await h.settle()
+        assert len(h.published) == 1
+        assert _has_alert(h.bridge.contract)
+        now[0] = FIXTURE_NOW + timedelta(minutes=3)
+        await h.wait(lambda: _has_alert(h.published[-1]))
+        assert len(h.published) == 2
+
+
+async def test_other_change_carries_the_home_change(ha, todo):
+    now = [FIXTURE_NOW]
+    async with Harness(ha, todo, _held(), clock=lambda: now[0]) as h:
+        await ha.add_notification("n1", "Lock battery low", "", "2026-11-26T22:46:00+00:00")
+        await h.settle()
+        assert len(h.published) == 1
+        await ha.set_state("light.porch", "on")
+        await h.wait(lambda: len(h.published) == 2)
+        lights = next(c for c in h.published[1]["cards"] if c["type"] == "actions")
+        assert lights["buttons"][2]["on"] is True
+        assert _has_alert(h.published[1])
+        assert h.bridge._home_mark is None and h.bridge._home_task is None
+
+
+async def test_home_change_undone_before_the_mark_publishes_nothing(ha, todo):
+    from datetime import timedelta
+    now = [FIXTURE_NOW]
+    async with Harness(ha, todo, _held(), clock=lambda: now[0]) as h:
+        await ha.add_notification("n1", "Lock battery low", "", "2026-11-26T22:46:00+00:00")
+        await h.settle()
+        await ha.dismiss_notification("n1")
+        await h.settle()
+        now[0] = FIXTURE_NOW + timedelta(minutes=3)
+        await h.settle()
+        assert len(h.published) == 1
+        assert h.bridge._home_task is None
+
+
+async def test_first_publish_is_not_held(ha, todo):
+    async with Harness(ha, todo, _held()) as h:
+        assert len(h.published) == 1
 
 
 async def test_subscribes_and_reads_config(ha, todo):
