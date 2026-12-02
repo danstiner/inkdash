@@ -4,13 +4,13 @@
     {
       "id": 0,
       "subject": "Task 1: Three-tier ranking and the midnight sweep",
-      "status": "pending",
+      "status": "completed",
       "description": "**Goal:** `home_card()` orders rows by tier then newest `since`, and drops unkept rows older than the cutoff.\n\n**Files:**\n- Modify: `addon/inkdash_bridge/sources/home.py`\n  - the row builders at 39-51, 196-219, 237-282 and 324-336;\n  - `home_card` at 339-364.\n- Test: `addon/tests/test_home.py`\n\n**Acceptance Criteria:**\n- [ ] Rows come out in the order tier 0, then 1, then 2, newest `since` first within each tier.\n- [ ] Unkept rows with `since` before yesterday 12:00 local are absent. Tier 0, printer and EV rows are present whatever their age.\n- [ ] Private keys (`since`, plus any tier or keep markers) never reach the output rows.\n- [ ] The full add-on suite passes. Existing tests whose rows are older than the cutoff are updated to fresh times, keeping their intent.\n\n**Verify:** `cd addon && .venv/bin/python -m pytest -q` \u2192 all pass\n\n```json:metadata\n{\"files\": [\"addon/inkdash_bridge/sources/home.py\", \"addon/tests/test_home.py\"], \"verifyCommand\": \"cd addon && .venv/bin/python -m pytest -q\", \"acceptanceCriteria\": [\"tier 0/1/2 order, newest since first within each\", \"unkept rows before yesterday 12:00 local swept; safety, printer, EV kept\", \"no private keys in output\", \"full suite passes, golden unchanged\"], \"modelTier\": \"standard\"}\n```"
     },
     {
       "id": 1,
       "subject": "Task 2: Litter crossing times and the garage's day",
-      "status": "pending",
+      "status": "completed",
       "description": "**Goal:** The drawer-level and add-litter rows date from when they crossed their threshold. The garage row names the day once it has been open past midnight.\n\n**Files:**\n- Modify: `addon/inkdash_bridge/sources/home.py`\n  - `HomeMemo` at 23-36;\n  - `_garage` at 39-51;\n  - `_litter_box` at 237-282.\n- Test: `addon/tests/test_home.py`\n\n**Acceptance Criteria:**\n- [ ] New `HomeMemo` fields `drawer_since: datetime | None = None` and `litter_low_since: datetime | None = None`.\n  - Each is set to `now` when its condition first becomes true and cleared when it ends.\n  - The row's `since` is that value, not the sensor's `last_changed`.\n- [ ] \"Empty litter box\" from the status codes (`_LITTER_EMPTY`) and \"Litter box full\" keep using the status sensor's `last_changed`.\n- [ ] Garage: \"Garage open since Fri 3:10\" when opened on an earlier local date, and \"Garage open since 3:10\" when opened today.\n\n**Verify:** `cd addon && .venv/bin/python -m pytest -q tests/test_home.py` \u2192 all pass\n\n```json:metadata\n{\"files\": [\"addon/inkdash_bridge/sources/home.py\", \"addon/tests/test_home.py\"], \"verifyCommand\": \"cd addon && .venv/bin/python -m pytest -q\", \"acceptanceCriteria\": [\"drawer_since and litter_low_since set on crossing, cleared on recovery, used as since\", \"status-code litter rows keep last_changed\", \"garage text gains weekday when opened before today's local date\"], \"modelTier\": \"mechanical\"}\n```",
       "blockedBy": [
         0
@@ -19,7 +19,7 @@
     {
       "id": 2,
       "subject": "Task 3: Keep plant and litter crossing times across restarts",
-      "status": "pending",
+      "status": "completed",
       "description": "**Goal:** `thirsty`, `plant_since`, `drawer_since` and `litter_low_since` survive an add-on restart.\n\n**Files:**\n- Create: `addon/inkdash_bridge/home_store.py`\n- Modify: `addon/inkdash_bridge/bridge.py`\n  - `__init__` at about 50-100;\n  - `_rebuild` at about 412-430.\n- Modify: `addon/inkdash_bridge/__main__.py:95-130` (pass `data_dir / \"home-memo.json\"` when `data_dir` is set).\n- Test: `addon/tests/test_home_store.py` (new); one test in `addon/tests/test_bridge.py`.\n\n**Acceptance Criteria:**\n- [ ] `load_home_memo(path: Path, memo: HomeMemo) -> None` fills those four fields from the file. A missing file leaves the memo as it is. A corrupt or wrong-shaped file leaves it as it is and logs one warning.\n- [ ] `save_home_memo(path: Path, memo: HomeMemo) -> None` writes them atomically (temp file plus `os.replace`), with ISO-8601 timestamps. An OSError logs a warning.\n- [ ] `Bridge(..., memo_path: Path | None = None)` loads the file at construction. After each successful build it saves, only when the four fields differ from the last save.\n- [ ] Without `memo_path`, nothing is read or written. Existing tests are unchanged.\n\n**Verify:** `cd addon && .venv/bin/python -m pytest -q` \u2192 all pass\n\n```json:metadata\n{\"files\": [\"addon/inkdash_bridge/home_store.py\", \"addon/inkdash_bridge/bridge.py\", \"addon/inkdash_bridge/__main__.py\", \"addon/tests/test_home_store.py\", \"addon/tests/test_bridge.py\"], \"verifyCommand\": \"cd addon && .venv/bin/python -m pytest -q\", \"acceptanceCriteria\": [\"load/save round-trip of thirsty, plant_since, drawer_since, litter_low_since\", \"missing or corrupt file starts empty with one warning\", \"Bridge memo_path loads at start and saves on change only\", \"no memo_path means no file I/O\"], \"modelTier\": \"standard\"}\n```",
       "blockedBy": [
         1
@@ -28,7 +28,7 @@
     {
       "id": 3,
       "subject": "Task 4: Hold Home-only changes until the next 5-minute mark",
-      "status": "pending",
+      "status": "completed",
       "description": "**Goal:** A rebuild whose only visible difference from the published contract is the Home (`type: \"status\"`) card is published at the next 5-minute mark. Any other visible change publishes everything at once.\n\n**Files:**\n- Modify: `addon/inkdash_bridge/bridge.py`\n  - `Intervals` at 27-40;\n  - `_rebuild` at about 412-450;\n  - a scheduled rebuild like `_schedule_activity` / `_rebuild_at` at 355-363.\n- Test: `addon/tests/test_bridge.py` (also set `FAST`'s `home_hold_s=0` at line 25).\n\n**Acceptance Criteria:**\n- [ ] The first publish is never held.\n- [ ] Home-only difference, before the mark: nothing is published; one rebuild is scheduled for the mark, `ceil(now / home_hold_s) * home_hold_s` seconds since the epoch, strictly after now.\n- [ ] At or after that mark, the current contract is published.\n- [ ] Any non-Home visible difference publishes the whole current contract (including the newest Home card) at once, and clears the pending mark.\n- [ ] If the Home card returns to what was published before the mark, nothing is published.\n- [ ] `self.contract` and the summary still follow every rebuild; only publishing waits.\n- [ ] `home_hold_s = 0` publishes at once (today's behaviour).\n\n**Verify:** `cd addon && .venv/bin/python -m pytest -q` \u2192 all pass\n\n```json:metadata\n{\"files\": [\"addon/inkdash_bridge/bridge.py\", \"addon/tests/test_bridge.py\"], \"verifyCommand\": \"cd addon && .venv/bin/python -m pytest -q\", \"acceptanceCriteria\": [\"first publish never held\", \"home-only change published at next 5-minute epoch mark\", \"other visible change publishes everything at once and clears the mark\", \"home change undone before the mark publishes nothing\", \"contract and summary still follow every rebuild\", \"home_hold_s=0 publishes at once\"], \"modelTier\": \"standard\"}\n```",
       "blockedBy": [
         2
@@ -37,12 +37,12 @@
     {
       "id": 4,
       "subject": "Task 5: Docs, TODO and version",
-      "status": "pending",
+      "status": "completed",
       "description": "**Goal:** The spec, the add-on docs and the TODO describe the new behaviour, and the add-on version is 0.3.9.\n\n**Files:**\n- Modify:\n  - `DESIGN.md:62-75` (Home section);\n  - `addon/DOCS.md:86`;\n  - `TODO.md:105`;\n  - `addon/config.yaml` (version);\n  - `addon/tests/test_config_yaml.py`.\n\n**Acceptance Criteria:**\n- [ ] DESIGN.md's Home section states:\n  - the three priorities with their members, and recency within each;\n  - the midnight sweep (cutoff, survivors, gone until the state changes again);\n  - the 5-minute marks, with Home changes riding along with any other redraw;\n  - the garage's day (\"Garage open since Fri 3:10\").\n\n  It removes \"shown until cleared in Home Assistant\" and the old \"Within the tier\u2026\" ordering sentences.\n- [ ] DOCS.md line 86 says notifications show until cleared or until the midnight after they turn 12 hours old, and states the new order.\n- [ ] TODO.md item \"Home card rows expire\" is ticked with \"Done 2026-12-01\" and a one-line summary.\n- [ ] `config.yaml` version \"0.3.9\"; `test_config_yaml.py` asserts \"0.3.9\".\n\n**Verify:** `cd addon && .venv/bin/python -m pytest -q` \u2192 all pass\n\n```json:metadata\n{\"files\": [\"DESIGN.md\", \"addon/DOCS.md\", \"TODO.md\", \"addon/config.yaml\", \"addon/tests/test_config_yaml.py\"], \"verifyCommand\": \"cd addon && .venv/bin/python -m pytest -q\", \"acceptanceCriteria\": [\"DESIGN.md Home section describes tiers, sweep, 5-minute marks, garage day\", \"DOCS.md notification line updated\", \"TODO item ticked Done 2026-12-01\", \"version 0.3.9 in config.yaml and its test\"], \"modelTier\": \"mechanical\"}\n```",
       "blockedBy": [
         3
       ]
     }
   ],
-  "lastUpdated": "2026-12-01T00:00:00Z"
+  "lastUpdated": "2026-12-02T05:23:14.165110+00:00"
 }
