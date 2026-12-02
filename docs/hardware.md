@@ -503,6 +503,10 @@ scanning 3 h a day. Average current and life on 3000 mAh:
 
 ## Power budget (*estimate*)
 
+*Superseded by "Power budgets for every design" above: this first sketch left out the touch
+controller's scanning (~0.41 mA for 3 h a day) and under-counted screen updates (~12 µAh per DU
+at 10.3").*
+
 | Part | Average |
 |---|---|
 | nRF54 asleep | ~4 µA |
