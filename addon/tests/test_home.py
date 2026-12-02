@@ -7,7 +7,7 @@ from inkdash_bridge.model import EntityState
 from inkdash_bridge.options import (
     CarOpt, GarageOpt, LitterBoxOpt, Options, PlantOpt, PowerOpt, PrinterOpt, VacuumOpt, parse_options,
 )
-from inkdash_bridge.sources.home import HomeMemo, home_card, notification_rows, notification_text
+from inkdash_bridge.sources.home import HomeMemo, _hour_mean, home_card, notification_rows, notification_text
 
 TZ = ZoneInfo("America/Los_Angeles")
 NOW = datetime(2026, 11, 26, 15, 20, tzinfo=TZ)
@@ -142,7 +142,7 @@ POWER = PowerOpt(HOUSE, exclude=(CHARGER,), notify_above_kw=1.5)
 def test_power_excludes_charger():
     states = {HOUSE: st(HOUSE, "9.1", unit="kW"), CHARGER: st(CHARGER, "7300", unit="W")}
     assert card(states, opts(power=POWER))["rows"] == [
-        {"icon": "bolt", "text": "Last hour 1.8 kW", "strong": False},
+        {"icon": "bolt", "text": "Last hour 2 kW", "strong": False},
     ]
 
 
@@ -160,7 +160,7 @@ def test_power_hysteresis():
 def test_power_watts():
     states = {HOUSE: st(HOUSE, "1800", unit="W")}
     assert card(states, opts(power=PowerOpt(HOUSE, (), 1.5)))["rows"] == [
-        {"icon": "bolt", "text": "Last hour 1.8 kW", "strong": False},
+        {"icon": "bolt", "text": "Last hour 2 kW", "strong": False},
     ]
 
 
@@ -174,7 +174,7 @@ def test_power_unknown_hides_row():
 def test_power_unavailable_exclude_counts_as_zero():
     states = {HOUSE: st(HOUSE, "2.0", unit="kW"), CHARGER: st(CHARGER, "unavailable", unit="W")}
     assert card(states, opts(power=POWER))["rows"] == [
-        {"icon": "bolt", "text": "Last hour 2.0 kW", "strong": False},
+        {"icon": "bolt", "text": "Last hour 2 kW", "strong": False},
     ]
 
 
@@ -195,7 +195,7 @@ def test_row_order():
              power=PowerOpt(HOUSE, (), 1.5))
     assert card(states, o) == {"type": "status", "label": "Home", "rows": [
         {"icon": "printer", "text": "Printing 3:50\u202fpm", "strong": False},
-        {"icon": "bolt", "text": "Last hour 2.0 kW", "strong": False},
+        {"icon": "bolt", "text": "Last hour 2 kW", "strong": False},
     ]}
 
 
@@ -220,7 +220,7 @@ def test_power_nan_house_hides_row():
 def test_power_inf_exclude_counts_as_zero():
     states = {HOUSE: st(HOUSE, "2.0", unit="kW"), CHARGER: st(CHARGER, "inf", unit="W")}
     assert card(states, opts(power=POWER))["rows"] == [
-        {"icon": "bolt", "text": "Last hour 2.0 kW", "strong": False},
+        {"icon": "bolt", "text": "Last hour 2 kW", "strong": False},
     ]
 
 
@@ -327,7 +327,7 @@ def test_tiers_order_and_weight():
     n = [{"notification_id": "a", "title": "Heads up", "message": "", "created_at": "2026-11-27T10:00:00+00:00"}]
     rows = card(states, o, notifications=n)["rows"]
     assert [r["text"] for r in rows] == [
-        "Heads up", "Fern needs water", "Garage open since 2:20", "Printing 3:50\u202fpm", "Last hour 2.0 kW"]
+        "Heads up", "Fern needs water", "Garage open since 2:20", "Printing 3:50\u202fpm", "Last hour 2 kW"]
     assert [r["strong"] for r in rows] == [True, True, True, False, False]
 
 
@@ -488,7 +488,7 @@ def test_power_since_is_the_threshold_crossing():
     s["vacuum.ron"] = st("vacuum.ron", "cleaning", since=at(10), attrs={"friendly_name": "Ron"})
     o = opts(power=PowerOpt(HOUSE, (), 1.5), vacuum=VacuumOpt("vacuum.ron"))
     rows = card(s, o, memo)["rows"]
-    assert [r["text"] for r in rows] == ["Ron vacuuming", "Last hour 2.0 kW"]
+    assert [r["text"] for r in rows] == ["Ron vacuuming", "Last hour 2 kW"]
     assert memo.power_since == at(50)
     assert all(set(r) <= {"icon", "text", "strong", "detail"} for r in rows)
     # drops below the hysteresis floor
@@ -680,24 +680,29 @@ def _power_at(memo, minutes, house, exclude=None, o=None):
 
 def test_power_is_the_time_weighted_hour_mean():
     memo = HomeMemo()
-    assert _power_at(memo, 0, "3.0") == "Last hour 3.0 kW"     # just started: the reading itself
-    assert _power_at(memo, 30, "0.0") == "Last hour 3.0 kW"    # 3.0 held for 30 min
-    assert _power_at(memo, 45, "0.0") == "Last hour 2.0 kW"    # 3.0 for 30 of 45 min
-    assert _power_at(memo, 60, "0.0") == "Last hour 1.5 kW"    # 30 of 60
-    assert _power_at(memo, 75, "0.0") is None                   # 15 of the last 60: 0.75, under the floor
+    mean = lambda minutes: _hour_mean(memo.power_samples, NOW + timedelta(minutes=minutes))
+    assert _power_at(memo, 0, "3.0") == "Last hour 3 kW"     # just started: the reading itself
+    assert mean(0) == 3.0
+    assert _power_at(memo, 30, "0.0") == "Last hour 3 kW"    # 3.0 held for 30 min
+    assert _power_at(memo, 45, "0.0") == "Last hour 2 kW"    # 3.0 for 30 of 45 min
+    assert mean(45) == 2.0
+    assert _power_at(memo, 60, "0.0") == "Last hour 2 kW"    # 30 of 60: 1.5, rounds up
+    assert mean(60) == 1.5
+    assert _power_at(memo, 75, "0.0") is None                # 15 of the last 60: 0.75, under the floor
+    assert mean(75) == 0.75
 
 
 def test_power_mean_ignores_wobble():
     memo = HomeMemo()
     _power_at(memo, 0, "2.0")       # an hour at 2.0, then the meter wobbles each minute
     texts = {_power_at(memo, 60 + m, kw) for m, kw in [(0, "2.4"), (1, "1.7"), (2, "2.3"), (3, "1.6"), (4, "2.0")]}
-    assert texts == {"Last hour 2.0 kW"}
+    assert texts == {"Last hour 2 kW"}
 
 
 def test_power_mean_subtracts_excluded_loads():
     memo = HomeMemo()
-    assert _power_at(memo, 0, "9.0", exclude="7.0") == "Last hour 2.0 kW"
-    assert _power_at(memo, 60, "2.0", exclude="0.0") == "Last hour 2.0 kW"
+    assert _power_at(memo, 0, "9.0", exclude="7.0") == "Last hour 2 kW"
+    assert _power_at(memo, 60, "2.0", exclude="0.0") == "Last hour 2 kW"
 
 
 def test_power_mean_skips_gaps_and_hides_while_unavailable():
@@ -706,7 +711,8 @@ def test_power_mean_skips_gaps_and_hides_while_unavailable():
     assert _power_at(memo, 10, "unavailable") is None
     # The 20 minutes without a reading don't count: 2.0 for 10 min, then 3.0 for 10 min.
     _power_at(memo, 30, "3.0")
-    assert _power_at(memo, 40, "3.0") == "Last hour 2.5 kW"
+    assert _power_at(memo, 40, "3.0") == "Last hour 3 kW"
+    assert _hour_mean(memo.power_samples, NOW + timedelta(minutes=40)) == 2.5
 
 
 def test_power_samples_stay_within_the_hour():
@@ -715,3 +721,15 @@ def test_power_samples_stay_within_the_hour():
         _power_at(memo, m, "2.0" if m % 10 else "2.2")
     assert len(memo.power_samples) <= 14
     assert memo.power_samples[0][0] <= NOW + timedelta(minutes=595) - timedelta(hours=1)
+
+
+def test_power_shows_whole_kw_with_the_threshold_in_tenths():
+    shown = lambda kw, memo=None: _power_at(memo or HomeMemo(), 0, kw)
+    assert shown("1.4") is None                       # under 1.5
+    assert shown("1.5") == "Last hour 2 kW"
+    assert shown("2.4") == "Last hour 2 kW"
+    assert shown("2.5") == "Last hour 3 kW"
+    assert shown("10.4") == "Last hour 10 kW"
+    memo = HomeMemo()
+    shown("1.6", memo)
+    assert shown("1.3", memo) == "Last hour 1 kW"     # held by the hysteresis

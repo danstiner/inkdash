@@ -290,13 +290,13 @@ Item {
         function test_home_rows() {
             const home = createTemporaryObject(homeC, root)
             const rows = [{icon: "printer", text: "Print done 3:50", strong: true},
-                          {icon: "bolt", text: "Last hour 1.8 kW", strong: true},
+                          {icon: "bolt", text: "Last hour 2 kW", strong: true},
                           {icon: "garage", text: "Garage open since 3:10", strong: true},
                           {icon: "check", text: "Everything locked", strong: false}]
             home.status = ({ label: "Home", rows: rows })
-            compare(home.rows.map(r => r.text), ["Print done 3:50", "Last hour 1.8 kW", "+2 more"])
+            compare(home.rows.map(r => r.text), ["Print done 3:50", "Last hour 2 kW", "+2 more"])
             home.status = ({ label: "Home", rows: rows.slice(0, 3) })
-            compare(home.rows.map(r => r.text), ["Print done 3:50", "Last hour 1.8 kW", "Garage open since 3:10"])
+            compare(home.rows.map(r => r.text), ["Print done 3:50", "Last hour 2 kW", "Garage open since 3:10"])
             compare(texts(home).slice(0, 1), ["Home"])
             home.status = ({ rows: [] })
             compare(texts(home), ["Home"])
@@ -363,7 +363,7 @@ Item {
             const home = createTemporaryObject(homeC, root)
             home.status = ({ label: "Home", rows: [
                 { icon: "printer", text: "Printing", detail: "3:50", strong: false },
-                { icon: "bolt", text: "Last hour 1.8 kW", strong: false },
+                { icon: "bolt", text: "Last hour 2 kW", strong: false },
                 { icon: "garage", text: "a", strong: true },
                 { icon: "plant", text: "b", strong: true }] })
             const row0 = find(home, "row0")

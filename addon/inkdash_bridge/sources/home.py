@@ -143,7 +143,8 @@ def _power(states: States, opt: PowerOpt, memo: HomeMemo, now: datetime) -> list
     memo.power_shown = shown
     if not shown:
         return []
-    return [{"icon": "bolt", "text": f"Last hour {kw_t / 10:.1f} kW", "strong": False}]
+    # Whole kW: the threshold still works in tenths, but the text changes less often.
+    return [{"icon": "bolt", "text": f"Last hour {math.floor(mean + 0.5)} kW", "strong": False}]
 
 
 def _plants(states: States, plants: tuple[PlantOpt, ...], memo: HomeMemo, now: datetime) -> list[dict]:

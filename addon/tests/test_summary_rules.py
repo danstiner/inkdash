@@ -43,7 +43,7 @@ def test_facts_shape():
     assert pub["forecast"][0] == {"time": "2\u202fpm", "condition": raw[0]["condition"],
                                   "temperature": raw[0]["temperature"], "precipitationChance": raw[0]["precip"]}
     assert [h["time"] for h in pub["forecast"]][-1] == "11\u202fpm"
-    assert pub["house"] == {"warnings": [], "active": [{"device": "Emporia Vue", "status": "Last hour 1.8 kW"},
+    assert pub["house"] == {"warnings": [], "active": [{"device": "Emporia Vue", "status": "Last hour 2 kW"},
                                                        {"device": "Bambu Lab P1S", "status": "Printing until 3:50\u202fpm"}]}
     assert f["_next"] == {"hour": "4\u202fpm", "title": "Thanksgiving dinner"}
 
@@ -62,7 +62,7 @@ def test_a_device_falls_back_to_the_entity_name_then_to_none():
     inputs.states["sensor.printer_print_status"].attributes["friendly_name"] = "Printer status"
     contract = build_contract(inputs, opts, now, Memo())
     active = facts(contract, inputs, opts, now)["house"]["active"]
-    assert active == [{"status": "Last hour 1.8 kW"}, {"device": "Printer status", "status": "Printing until 3:50\u202fpm"}]
+    assert active == [{"status": "Last hour 2 kW"}, {"device": "Printer status", "status": "Printing until 3:50\u202fpm"}]
 
 
 def test_pets_weight_and_visits_today():
@@ -152,7 +152,7 @@ def test_digest_unchanged_by_power_and_print_text():
         status = next(c for c in contract["cards"] if c["type"] == "status")
         for r in status["rows"]:
             if r["text"].startswith("Using"):
-                r["text"] = "Last hour 1.9 kW"
+                r["text"] = "Last hour 2 kW"
             if r["text"].startswith("Printing"):
                 r["detail"] = "3:55"
     base, _ = _digest_at()
@@ -241,7 +241,7 @@ def _row(icon, text, strong=False):
 
 
 def test_digest_ignores_grey_order_and_litter_cycles():
-    a, b = _row("printer", "Printing"), _row("bolt", "Last hour 2.0 kW")
+    a, b = _row("printer", "Printing"), _row("bolt", "Last hour 2 kW")
     assert _house_digest(a, b) == _house_digest(b, a)
     assert _house_digest(a) == _house_digest(a, _row("litter", "Litter box busy"))
 
