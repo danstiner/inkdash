@@ -55,9 +55,9 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 | `car.charger_power` | Sensor: the home charger's power draw. Above 0.5 kW the car counts as charging (AC). |
 | `car.charging_power` | Sensor: the car's own charging power. Above 20 kW with the car charging counts as DC fast charging. |
 | `car.lock` | Optional. The car's door lock entity (for example `lock.ioniq_5_door_lock`). The card's status line starts with "Locked" or "Unlocked" (bold); "open" counts as unlocked. Without it, or while the lock is unavailable, unknown, locking, unlocking or jammed, the line shows only the plug state. |
-| `power.entity` | Whole-home power sensor. Set it to enable the power card. |
+| `power.entity` | Whole-home power sensor. Set it to enable the Home card's "Last hour 2.3 kW" row: the add-on averages it (less `power.exclude`) over the last hour itself, so the row moves slowly instead of with every wobble. After the add-on restarts, the average covers only the time since. |
 | `power.exclude` | Power sensors to subtract (for example the car charger). |
-| `power.notify_above_kw` | Show a notice above this many kW (default 1.5). |
+| `power.notify_above_kw` | Show the row while the last hour's average is at least this many kW (default 1.5). |
 | `garage.door` | Garage door cover entity. Set it to enable the garage notice. |
 | `garage.after_minutes` | Minutes open before the notice appears (1 to 120, default 5). |
 | `printer.state` | 3D printer status sensor. Set it to enable the printer card. |

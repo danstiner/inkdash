@@ -13,6 +13,7 @@ from inkdash_bridge.options import (
 )
 
 _HYSTERESIS_TENTHS = 2
+_POWER_WINDOW = timedelta(hours=1)
 _NO_DATA = ("unavailable", "unknown")
 _PLANT_RECOVER_POINTS = 5
 _LITTER_RECOVER_POINTS = 5
@@ -23,6 +24,9 @@ LITTER_BUSY = "Litter box busy"
 class HomeMemo:
     power_shown: bool = False
     power_since: datetime | None = None
+    # (time, kW or None while the sensor had no reading), oldest first: the readings seen in the
+    # last hour, plus the one before it, which held at the window's start.
+    power_samples: list[tuple[datetime, float | None]] = field(default_factory=list)
     thirsty: set[str] = field(default_factory=set)
     litter_low: bool = False
     weight_text: str | None = None
@@ -88,14 +92,48 @@ def _tenths(kw: float) -> int:
     return math.floor(kw * 10 + 0.5)
 
 
+def _record_power(samples: list[tuple[datetime, float | None]], now: datetime, kw: float | None) -> None:
+    """Add a reading, then drop those that ended before the window began."""
+    if samples and now < samples[-1][0]:      # the clock went back: start over
+        samples.clear()
+    if samples and samples[-1][0] == now:
+        samples[-1] = (now, kw)
+    elif not samples or samples[-1][1] != kw:
+        samples.append((now, kw))
+    start = now - _POWER_WINDOW
+    while len(samples) >= 2 and samples[1][0] <= start:
+        samples.pop(0)
+
+
+def _hour_mean(samples: list[tuple[datetime, float | None]], now: datetime) -> float | None:
+    """The time-weighted mean over the last hour, each reading holding until the next one. Gaps
+    (no reading) don't count; with no time covered yet (just started), the latest reading."""
+    start = now - _POWER_WINDOW
+    total = covered = 0.0
+    for i, (t, kw) in enumerate(samples):
+        end = samples[i + 1][0] if i + 1 < len(samples) else now
+        seconds = (end - max(t, start)).total_seconds()
+        if kw is None or seconds <= 0:
+            continue
+        total += kw * seconds
+        covered += seconds
+    if covered > 0:
+        return total / covered
+    return samples[-1][1] if samples else None
+
+
 def _power(states: States, opt: PowerOpt, memo: HomeMemo, now: datetime) -> list[dict]:
+    """The house's use over the last hour (less the excluded loads), shown from the threshold:
+    an average moves slowly, so the row doesn't redraw with every wobble of the meter."""
     house = power_kw(states, opt.entity)
-    if house is None:
+    excluded = sum(power_kw(states, eid) or 0.0 for eid in opt.exclude)
+    _record_power(memo.power_samples, now, None if house is None else max(0.0, house - excluded))
+    mean = _hour_mean(memo.power_samples, now)
+    if house is None or mean is None:
         memo.power_shown = False
         memo.power_since = None
         return []
-    excluded = sum(power_kw(states, eid) or 0.0 for eid in opt.exclude)
-    kw_t = _tenths(max(0.0, house - excluded))
+    kw_t = _tenths(mean)
     threshold_t = _tenths(opt.notify_above_kw)
     shown = kw_t >= threshold_t or (memo.power_shown and kw_t >= threshold_t - _HYSTERESIS_TENTHS)
     if shown and memo.power_since is None:
@@ -105,7 +143,7 @@ def _power(states: States, opt: PowerOpt, memo: HomeMemo, now: datetime) -> list
     memo.power_shown = shown
     if not shown:
         return []
-    return [{"icon": "bolt", "text": f"Using {kw_t / 10:.1f} kW", "strong": False}]
+    return [{"icon": "bolt", "text": f"Last hour {kw_t / 10:.1f} kW", "strong": False}]
 
 
 def _plants(states: States, plants: tuple[PlantOpt, ...], memo: HomeMemo, now: datetime) -> list[dict]:
