@@ -29,8 +29,9 @@ own could keep push updates, touch and even a wake word, and still last months.
    flow and Bluetooth bulk transfer, and lets us measure energy per refresh on a 10.3" panel with
    an IT8951 controller. Thread can be added with an nRF54 dev board on its header.
 4. **Build our own panel** on an nRF54LM20: Thread for push, Bluetooth LE for bulk and audio, a
-   PIR, a microphone with sound detection, and one of the panels below, first on the 7.5"
-   GDEY075T7-T01 (nothing between it and the nRF54), then deciding on the 10.3".
+   PIR, a microphone with sound detection. The size is still open (7.5", 10.3" or 13.3"; see
+   "Choosing the e-paper panel"), but 10.3" comes first, since the E1003 is that size: likely
+   an ED103TC2 with touch (an rM2 replacement screen).
 5. **Retire the reMarkable 2**, or keep it as a second, wall-powered display.
 
 ## What the reMarkable 2 costs today (measured, 2026-12-01)
@@ -193,10 +194,14 @@ sleep between them differ (*estimate*, a ~5 ms check every 9 s; radio and sleep 
 
 What matters, in order:
 
+The size is undecided between 7.5", 10.3" and 13.3". 10.3" comes first, because the E1003 (on
+its way) is that size and the current layout fits it; the others stay open.
+
 1. **Bonded capacitive touch.** Taps are how the dashboard is used; a loose overlay adds glare
    and a gap above the ink.
-2. **About 10" at rM2 sharpness, with 16 greys.** The 800 × 600 design grid and the 16-grey
-   artwork then carry over unchanged. A 7.5" panel means a new layout and 4 greys.
+2. **Size, sharpness and greys.** At 10.3" and rM2 sharpness with 16 greys, the 800 × 600 design
+   grid and the artwork carry over unchanged. A 7.5" panel means a new layout and 4 greys; 13.3"
+   means a new layout and $400 or more.
 3. **Price and stock, in ones.** We'll buy a few, not fifty.
 4. **What it takes to drive.** A panel with its own controller on SPI goes straight to the
    nRF54; a parallel panel needs an IT8951 or an ESP32-S3 driver (see "Driving a parallel
@@ -211,17 +216,18 @@ What matters, in order:
 | Price | **$70–100 on eBay or AliExpress** | $159.90, the whole device (battery, mic, S3) | $129.55 + $106.84 TCON; out of stock | not checked |
 | For us | the cheapest 10.3" with bonded touch; the very panel the rM2 runs, whose waveform file we already have (for our own use) | owned; the prototype | Goodix touch and a front light, if stock returns | simplest build, smallest screen |
 
-- **The ED103TC2 replacement screen is the pick for our own 10.3" build.** It costs about half the
+- **If our own build is 10.3", the ED103TC2 replacement screen is the pick.** It costs about half the
   FT11 and its board, ships in ones, and is the panel the dashboard already looks right on. What
   it costs us: a parallel driver (an IT8951 board, or an S3 on an EPDiy-style board, which also
   needs the waveform), and a port of Parade's PIP protocol for touch (reMarkable's published GPL
   kernel has the driver; registers and power modes are to check against the GT911's).
 - **Check a listing before buying:** the touch version has the second, small touch cable. Some
   "ED103TC2" listings are the bare panel, or carry a Wacom EMR sheet, which senses only the pen.
-- **Prototype on the E1003 first** (bought): same panel class, IT8951 and GT911 already wired.
+- **Prototype on the E1003 first** (on its way): same panel class, IT8951 and GT911 already wired.
   Its numbers decide whether the IT8951 or an S3 drives the ED103TC2.
-- **The 7.5" GDEY075T7-T01 stays the fallback** for an nRF54-only build with nothing between panel
-  and radio; 13.3" stays out at $400 or more.
+- **7.5" and 13.3" stay open.** The 7.5" GDEY075T7-T01 is the simplest build, with nothing between
+  panel and nRF54; 13.3" is the biggest and costs $400 or more with touch (see the panel notes
+  below).
 
 ## Panels with capacitive touch (7–13")
 
