@@ -214,6 +214,89 @@ Item {
             verify(!findChild(busy, "nothing").visible)
         }
 
+        // ---- tomorrow, under today
+        function dashList(props) {
+            return createTemporaryObject(emptyC, root, props)
+        }
+        function test_tomorrowUnderToday() {
+            const list = dashList({ events: [{start: "10:00", end: "11:00", title: "a"}],
+                                    tomorrow: [{start: "09:00", end: "10:00", title: "y"},
+                                               {title: "x", allDay: true}] })
+            const label = findChild(list, "tomorrowLabel")
+            verify(label.visible)
+            compare(label.text, "Tomorrow")
+            compare(list.tomorrowRows.map(r => r.title), ["x", "y"])   // all-day first
+            // The label 24 px under today's last row; its rows sit under it as today's do under TODAY.
+            fuzzyCompare(list.tomorrowTop, list.rowY(0, false) + Theme.text[1] + Theme.px(24), 0.01)
+            fuzzyCompare(list.tomorrowRows[0].y, list.tomorrowTop + list.rowsTop, 0.01)
+            fuzzyCompare(list.tomorrowRows[1].y, list.tomorrowTop + list.rowsTop + list.pitch + list.groupGap, 0.01)
+            compare(findChild(list, "tomorrow1").y, list.tomorrowRows[1].y)
+            verify(findChild(list, "tomorrow1").y + Theme.text[1] <= list.height + Theme.px(4))
+            // Same format: the time in grey, the title after the shared time column.
+            const row = findChild(list, "tomorrow1")
+            compare(findChild(row, "title").x, list.timeWidth + Theme.px(10))
+        }
+        function test_tomorrowOnlyInTheRowsLeft() {
+            const many = []
+            for (let i = 0; i < 12; i++)
+                many.push({start: (8 + i) + ":00", end: (8 + i) + ":30", title: "t" + i})
+            const list = dashList({ events: [{start: "10:00", end: "11:00", title: "a"},
+                                             {start: "12:00", end: "13:00", title: "b"}],
+                                    tomorrow: many })
+            const n = list.tomorrowRows.length
+            verify(n >= 1 && n < 12, "as many as fit: " + n)
+            compare(list.tomorrowRows.map(r => r.title), many.slice(0, n).map(e => e.title))   // the earliest
+            const last = list.tomorrowRows[n - 1]
+            verify(last.y + Theme.text[1] <= list.height + Theme.px(4))
+            verify(last.y + list.pitch + Theme.text[1] > list.height + Theme.px(4), "no room for one more")
+        }
+        function test_noTomorrowWhenTodayIsFull() {
+            const today = []
+            for (let i = 0; i < 9; i++)
+                today.push({start: (15 + i % 8) + ":00", end: "23:30", title: "t" + i})
+            const list = dashList({ events: today, tomorrow: [{start: "09:00", end: "10:00", title: "y"}] })
+            verify(list.rows.length < 9)
+            compare(list.tomorrowRows.length, 0)
+            verify(!findChild(list, "tomorrowLabel").visible)
+            // Room for today's rows but not the label and one more row: none either.
+            const full = dashList({ events: today.slice(0, 7), tomorrow: [{start: "09:00", end: "10:00", title: "y"}] })
+            compare(full.rows.length, 7)
+            compare(full.tomorrowRows.length, 0)
+        }
+        function test_tomorrowReplacesTheQuote() {
+            const list = dashList({ tomorrow: [{start: "09:00", end: "10:00", title: "y"}] })
+            verify(findChild(list, "nothing").visible)
+            verify(!findChild(list, "quote").visible)
+            verify(!findChild(list, "author").visible)
+            compare(list.tomorrowRows.length, 1)
+            fuzzyCompare(list.tomorrowTop, findChild(list, "nothing").boxTop + Theme.label[1] + Theme.px(24), 0.01)
+            // Nothing tomorrow either: the quote, no Tomorrow label.
+            list.tomorrow = []
+            verify(findChild(list, "quote").visible)
+            verify(!findChild(list, "tomorrowLabel").visible)
+        }
+        function test_tomorrowNeedsData() {
+            const list = dashList({ loaded: false, tomorrow: [{start: "09:00", end: "10:00", title: "y"}] })
+            compare(list.tomorrowRows.length, 0)
+        }
+        function test_tomorrowIgnoresTheClock() {
+            const list = dashList({ events: [{start: "10:00", end: "11:00", title: "a"}],
+                                    tomorrow: [{start: "09:00", end: "10:00", title: "y"}] })
+            let changes = 0
+            list.tomorrowRowsChanged.connect(() => changes++)
+            for (const [h, m] of [[10, 30], [11, 1], [23, 59]])
+                list.now = new Date(2026, 10, 30, h, m)
+            compare(changes, 0)
+        }
+        function test_dashboardPassesTomorrow() {
+            const dash = createTemporaryObject(dashC, root, { d: { summary: "", calendar: {
+                today: [{start: "10:00", end: "11:00", title: "a"}],
+                days: [{date: "2026-11-30", events: [{start: "10:00", end: "11:00", title: "a"}]},
+                       {date: "2026-12-01", events: [{start: "09:00", end: "10:00", title: "y"}]}] } } })
+            const list = findChild(dash, "events")
+            compare(list.tomorrowRows.map(r => r.title), ["y"])
+        }
+
         function test_timeColumnFitsWidestTime() {
             const short = createTemporaryObject(eventsC, root, {
                 events: [{start: "12:00", end: "13:00", title: "Lunch"}]

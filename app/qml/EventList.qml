@@ -10,16 +10,23 @@ import "Fmt.js" as Fmt
 // A day with nothing on it (once the calendar has loaded) reads "Nothing
 // scheduled" where the first row goes, and a short quote with its author
 // under it, or not at all when it won't fit.
+//
+// When every one of today's events is listed and rows are left, a "Tomorrow"
+// label and tomorrow's events follow 24 px under them, in the same format, as
+// many as fit (all-day first, then the earliest); it takes the quote's place
+// on an empty day. Today never gives up rows for it, so it only changes when
+// the calendar does, not as events end.
 Item {
     id: list
     required property var events      // [{start, end, title}] or [{title, allDay: true}]
     required property date now
     property bool loaded: false       // the calendar has data: without it (offline before the first push) no empty-day text
+    property var tomorrow: []         // tomorrow's events, the same shape as `events`
 
     readonly property real rowsTop: Theme.label[1] + Theme.px(2 + 4)      // as in TodoList: the labels and first rows share a y (the 18 px gap shifts the timed rows)
     readonly property real pitch: Theme.text[1] + Theme.px(4)
     // The time column is as wide as the widest time listed, then a 10 px gap.
-    readonly property real timeWidth: Math.ceil(Math.max(0, ...rows.filter(r => !r.allDay).map(r => fm.advanceWidth(r.time))))
+    readonly property real timeWidth: Math.ceil(Math.max(0, ...rows.concat(tomorrowRows).filter(r => !r.allDay).map(r => fm.advanceWidth(r.time))))
     FontMetrics { id: fm; font.family: Theme.sans; font.pixelSize: Theme.text[0] }
     readonly property int maxRows: Math.max(0, Math.floor((height - rowsTop + Theme.px(4)) / pitch))
     readonly property real groupGap: Theme.px(18)      // between the all-day events and the timed ones
@@ -45,33 +52,71 @@ Item {
         return allDayRows.concat(timedRows).slice(0, fit);
     }
 
-    SectionLabel { objectName: "label"; boxTop: 0; text: "Today" }
+    // ---- tomorrow, in the rows today leaves
+    readonly property real sectionGap: Theme.px(24)     // from today's last row (or "Nothing scheduled") to the label
+    function rowY(i, allDay) { return rowsTop + i * pitch + (allDayCount && !allDay ? groupGap : 0); }
+    readonly property bool todayComplete: loaded && rows.length === (events || []).length
+    readonly property real tomorrowTop: (empty ? nothing.boxTop + Theme.label[1]
+                                               : rows.length ? rowY(rows.length - 1, rows[rows.length - 1].allDay) + Theme.text[1]
+                                                             : 0) + sectionGap
+    readonly property var tomorrowRows: {
+        if (!todayComplete)
+            return [];
+        const all = list.tomorrow || [];
+        const allDayRows = all.filter(e => e.allDay).map(e => ({ allDay: true, time: "", title: e.title }));
+        const timedRows = all.filter(e => !e.allDay).slice().sort((a, b) => Fmt.mins(a.start) - Fmt.mins(b.start))
+                             .map(e => ({ allDay: false, time: Fmt.clock(e.start), title: e.title }));
+        const top = tomorrowTop + rowsTop;
+        const room = height - top + Theme.px(4);
+        let fit = Math.max(0, Math.floor(room / pitch));
+        if (fit > allDayRows.length && allDayRows.length && timedRows.length)   // a timed row shows: the gap costs room
+            fit = Math.max(allDayRows.length, Math.floor((room - groupGap) / pitch));
+        return allDayRows.concat(timedRows).slice(0, fit).map((r, i) =>
+            Object.assign(r, { y: top + i * pitch + (allDayRows.length && !r.allDay ? groupGap : 0) }));
+    }
 
+    SectionLabel { objectName: "label"; boxTop: 0; text: "Today" }
+    SectionLabel {
+        objectName: "tomorrowLabel"
+        visible: list.tomorrowRows.length > 0
+        boxTop: list.tomorrowTop
+        text: "Tomorrow"
+    }
+
+    component Row: Item {
+        id: row
+        required property var modelData
+        required property int index
+        width: list.width
+        height: Theme.text[1]
+
+        Txt {
+            visible: !row.modelData.allDay
+            boxTop: 0
+            text: row.modelData.time
+            color: Theme.grey
+        }
+        Txt {
+            objectName: "title"
+            x: row.modelData.allDay ? 0 : list.timeWidth + Theme.px(10)
+            width: row.width - x
+            boxTop: 0
+            elide: Text.ElideRight
+            text: row.modelData.title
+        }
+    }
     Repeater {
         model: list.rows
-        delegate: Item {
-            id: row
-            required property var modelData
-            required property int index
+        delegate: Row {
             objectName: "row" + index
-            y: list.rowsTop + index * list.pitch + (list.allDayCount && !row.modelData.allDay ? list.groupGap : 0)
-            width: list.width
-            height: Theme.text[1]
-
-            Txt {
-                visible: !row.modelData.allDay
-                boxTop: 0
-                text: row.modelData.time
-                color: Theme.grey
-            }
-            Txt {
-                objectName: "title"
-                x: row.modelData.allDay ? 0 : list.timeWidth + Theme.px(10)
-                width: row.width - x
-                boxTop: 0
-                elide: Text.ElideRight
-                text: row.modelData.title
-            }
+            y: list.rowY(index, modelData.allDay)
+        }
+    }
+    Repeater {
+        model: list.tomorrowRows
+        delegate: Row {
+            objectName: "tomorrow" + index
+            y: modelData.y
         }
     }
 
@@ -118,7 +163,7 @@ Item {
     Txt {
         id: quoteText
         objectName: "quote"
-        visible: list.empty && list.quoteFits
+        visible: list.empty && list.quoteFits && list.tomorrowRows.length === 0
         boxTop: list.quoteTop
         width: list.width
         wrapMode: Text.WordWrap
