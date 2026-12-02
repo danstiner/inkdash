@@ -157,9 +157,7 @@ def _plants(states: States, plants: tuple[PlantOpt, ...], memo: HomeMemo, now: d
     names: list[str] = []
     for plant in plants:
         value = num(states, plant.moisture)
-        if value is None:
-            memo.thirsty.discard(plant.name)
-            memo.plant_since.pop(plant.name, None)
+        if value is None:  # unknown, not watered: keep the persisted crossing, show no row
             continue
         if plant.name in memo.thirsty:
             if value >= plant.below + _PLANT_RECOVER_POINTS:
@@ -256,11 +254,13 @@ def _litter_box(states: States, opt: LitterBoxOpt, memo: HomeMemo, device_names:
     litter = num(states, opt.litter_level)
     weight = num(states, opt.pet_weight)
     rows = []
-    drawer_shown = drawer is not None and drawer >= opt.full_above and code not in _LITTER_FULL | _LITTER_EMPTY
-    if not drawer_shown:
-        memo.drawer_since = None
-    elif memo.drawer_since is None:
-        memo.drawer_since = now
+    drawer_full = drawer is not None and drawer >= opt.full_above
+    drawer_shown = drawer_full and code not in _LITTER_FULL | _LITTER_EMPTY
+    if drawer is not None:  # unknown leaves the persisted crossing alone
+        if not drawer_full:
+            memo.drawer_since = None
+        elif memo.drawer_since is None:
+            memo.drawer_since = now
     if code in _LITTER_FULL:
         rows.append(row("litter", "Litter box full", since=changed(opt.status)))
     elif code in _LITTER_EMPTY:
@@ -268,13 +268,14 @@ def _litter_box(states: States, opt: LitterBoxOpt, memo: HomeMemo, device_names:
     elif drawer_shown:
         rows.append(row("litter", "Empty litter box", since=memo.drawer_since))
     rows += [row("litter", text, since=changed(opt.status), kind="litter_fault") for codes, text in _LITTER_FAULTS if code in codes]
-    low = litter is not None and (
-        litter < opt.litter_below or (memo.litter_low and litter < opt.litter_below + _LITTER_RECOVER_POINTS))
-    memo.litter_low = low
-    if not low:
-        memo.litter_low_since = None
-    elif memo.litter_low_since is None:
-        memo.litter_low_since = now
+    low = False
+    if litter is not None:  # unknown leaves the persisted crossing alone and shows no row
+        low = litter < opt.litter_below or (memo.litter_low and litter < opt.litter_below + _LITTER_RECOVER_POINTS)
+        memo.litter_low = low
+        if not low:
+            memo.litter_low_since = None
+        elif memo.litter_low_since is None:
+            memo.litter_low_since = now
     if low:
         rows.append(row("litter", "Add litter", since=memo.litter_low_since))
     if code in ("ccp", "ec"):

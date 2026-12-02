@@ -74,7 +74,7 @@ exist in Home Assistant, listing up to 15 entities of the same domain.
 | `litter_box.full_above` | Waste drawer percent at or above which "Empty litter box" shows (default 90). |
 | `litter_box.litter_below` | Litter level percent below which "Add litter" shows (default 70). |
 | `litter_box.pet_name` | Name shown for the pet. Default: the pet weight sensor's device name (a pet profile's name), else `Cat`. |
-| `plants` | List of `name` (the label shown), `moisture` (soil moisture sensor, percent) and `below` (default 20). A plant is thirsty below `below` and stays thirsty until it reaches `below` + 5. Unavailable sensors are ignored. |
+| `plants` | List of `name` (the label shown), `moisture` (soil moisture sensor, percent) and `below` (default 20). A plant is thirsty below `below` and stays thirsty until it reaches `below` + 5. An unavailable sensor shows no row and keeps its saved time. |
 | `summary.models` | `ai_task` entities to try, in order, for the morning summary. |
 | `summary.timeout_s` | Seconds to wait for each model. Default 90. |
 | `summary.fallback` | `rules` (built-in summary) or `none`. |

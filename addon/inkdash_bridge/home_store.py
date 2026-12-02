@@ -37,8 +37,12 @@ def save_home_memo(path: Path, memo: HomeMemo) -> None:
 def load_home_memo(path: Path, memo: HomeMemo) -> None:
     try:
         data = json.loads(path.read_text())
+        if not isinstance(data["thirsty"], list):
+            raise ValueError("thirsty is not a list")
         thirsty = {str(name) for name in data["thirsty"]}
-        plant_since = {str(name): datetime.fromisoformat(t) for name, t in data["plant_since"].items()}
+        plant_since = {str(name): _moment(t) for name, t in data["plant_since"].items()}
+        if None in plant_since.values():
+            raise ValueError("null plant time")
         drawer_since = _moment(data["drawer_since"])
         litter_low_since = _moment(data["litter_low_since"])
     except FileNotFoundError:
@@ -59,4 +63,9 @@ def _iso(moment: datetime | None) -> str | None:
 
 
 def _moment(text: str | None) -> datetime | None:
-    return datetime.fromisoformat(text) if text is not None else None
+    if text is None:
+        return None
+    moment = datetime.fromisoformat(text)
+    if moment.tzinfo is None:  # home_card compares these with an aware "now"
+        raise ValueError("naive timestamp")
+    return moment

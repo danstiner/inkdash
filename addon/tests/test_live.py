@@ -103,6 +103,21 @@ async def test_live_sends_current_then_changes():
         await client.close()
 
 
+async def test_live_skips_a_push_that_matches_what_it_sent():
+    bridge = StubBridge({"v": 1, "snapshot": "a"})
+    client = await _start(bridge)
+    try:
+        ws = await client.ws_connect("/live", headers=GOOD)
+        assert await _recv(ws) == {"type": "dashboard", "data": {"v": 1, "snapshot": "a"}}
+        await _wait(lambda: len(bridge.callbacks) == 1)
+        bridge.publish({"v": 1, "snapshot": "b"})  # visibly the same: no redraw
+        await asyncio.sleep(0.05)  # let the outbox drain rather than coalesce
+        bridge.publish({"v": 2, "snapshot": "b"})
+        assert await _recv(ws) == {"type": "dashboard", "data": {"v": 2, "snapshot": "b"}}
+    finally:
+        await client.close()
+
+
 async def test_live_no_contract_sends_nothing_first():
     bridge = StubBridge(None)
     client = await _start(bridge)

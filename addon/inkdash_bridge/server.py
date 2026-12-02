@@ -14,6 +14,7 @@ from collections.abc import Callable
 from aiohttp import web
 
 from .art import ArtStore, BackingOff, FetchError, public_catalog
+from .build import visible
 from .covers import CoverStore
 from .options import Options
 from .photos import RecipePhotos
@@ -127,14 +128,22 @@ def make_app(bridge, opts: Options, *, actions=None, art: ArtStore | None = None
         sockets.add(ws)
         heard = [clock()]
         outbox = _Outbox()
-        unsubscribe = bridge.subscribe(lambda contract: outbox.put({"type": "dashboard", "data": contract}))
+        sent = [None]
+
+        def push(contract):
+            # A redraw is costly: skip a contract that looks the same as the one this socket last got.
+            shown = visible(contract)
+            if shown != sent[0]:
+                sent[0] = shown
+                outbox.put({"type": "dashboard", "data": contract})
+        unsubscribe = bridge.subscribe(push)
         tasks = [asyncio.create_task(sender(ws, outbox)), asyncio.create_task(heartbeat(outbox, ws, heard))]
         in_flight: set[asyncio.Task] = set()
         if tablet:
             tablet.socket_opened()
         try:
             if bridge.contract is not None:
-                outbox.put({"type": "dashboard", "data": bridge.contract})
+                push(bridge.contract)
             async for frame in ws:
                 if frame.type == web.WSMsgType.PING:
                     await ws.pong(frame.data)

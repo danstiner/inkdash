@@ -306,7 +306,47 @@ def test_plant_unavailable_ignored():
     plants = (PlantOpt("Fern", FERN, 20),)
     states = {FERN: moisture(FERN, "unavailable")}
     assert card(states, opts(plants=plants), memo)["rows"] == []
-    assert memo.thirsty == set()
+    assert memo.thirsty == {"Fern"}  # unknown is not "watered": the persisted state stays
+
+
+def test_plant_crossing_survives_an_unavailable_reading():
+    memo = HomeMemo()
+    plants = (PlantOpt("Fern", FERN, 20),)
+
+    def rows(hours, value):
+        when = NOW + timedelta(hours=hours)
+        return home_card({FERN: moisture(FERN, value)}, opts(plants=plants), when, TZ, memo, (), {})["rows"]
+    assert len(rows(0, 10)) == 1
+    assert rows(1, "unavailable") == []
+    assert memo.plant_since == {"Fern": NOW}
+    assert len(rows(2, 10)) == 1
+    assert memo.plant_since == {"Fern": NOW}
+
+
+def test_litter_and_drawer_crossings_survive_unavailable_readings():
+    LB = LitterBoxOpt("sensor.lr_status", "sensor.lr_drawer", "sensor.lr_litter", full_above=80)
+    memo = HomeMemo()
+
+    def rows(hours, drawer, litter):
+        when = NOW + timedelta(hours=hours)
+        s = {"sensor.lr_status": st("sensor.lr_status", "rdy"), "sensor.lr_drawer": st("sensor.lr_drawer", drawer),
+             "sensor.lr_litter": st("sensor.lr_litter", litter)}
+        return [r["text"] for r in home_card(s, opts(litter_box=LB), when, TZ, memo, (), {})["rows"]]
+    assert rows(0, "90", "50") == ["Empty litter box", "Add litter"]
+    assert rows(1, "unavailable", "unavailable") == []
+    assert (memo.drawer_since, memo.litter_low_since, memo.litter_low) == (NOW, NOW, True)
+    assert rows(2, "90", "50") == ["Empty litter box", "Add litter"]
+    assert (memo.drawer_since, memo.litter_low_since) == (NOW, NOW)
+
+
+def test_drawer_since_ignores_the_status_code():
+    LB = LitterBoxOpt("sensor.lr_status", "sensor.lr_drawer", full_above=80)
+    memo = HomeMemo()
+    for hours, code in enumerate(["rdy", "ccp", "df1", "ccp"]):
+        when = NOW + timedelta(hours=hours)
+        s = {"sensor.lr_status": st("sensor.lr_status", code, since=when), "sensor.lr_drawer": st("sensor.lr_drawer", "95")}
+        home_card(s, opts(litter_box=LB), when, TZ, memo, (), {})
+    assert memo.drawer_since == NOW
 
 
 def test_notification_text():

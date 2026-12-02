@@ -1,5 +1,6 @@
 """Keeping the Home card's crossing times across restarts."""
 
+import json
 import logging
 from datetime import UTC, datetime
 
@@ -37,3 +38,28 @@ def test_corrupt_memo_file_starts_empty(tmp_path, caplog):
         load_home_memo(path, memo)
     assert memo == HomeMemo()
     assert [r.levelno for r in caplog.records] == [logging.WARNING]
+
+
+def _bad_memo(tmp_path, caplog, data):
+    path = tmp_path / "home-memo.json"
+    path.write_text(json.dumps(data))
+    memo = HomeMemo()
+    with caplog.at_level(logging.WARNING):
+        load_home_memo(path, memo)
+    assert memo == HomeMemo()
+    assert [r.levelno for r in caplog.records] == [logging.WARNING]
+
+
+GOOD_MEMO = {"thirsty": [], "plant_since": {}, "drawer_since": None, "litter_low_since": None}
+
+
+def test_naive_timestamp_is_unreadable(tmp_path, caplog):
+    _bad_memo(tmp_path, caplog, {**GOOD_MEMO, "thirsty": ["Fern"], "plant_since": {"Fern": "2026-11-26T20:00:00"}})
+
+
+def test_naive_drawer_time_is_unreadable(tmp_path, caplog):
+    _bad_memo(tmp_path, caplog, {**GOOD_MEMO, "drawer_since": "2026-11-26T20:00:00"})
+
+
+def test_thirsty_must_be_a_list(tmp_path, caplog):
+    _bad_memo(tmp_path, caplog, {**GOOD_MEMO, "thirsty": "Fern"})
