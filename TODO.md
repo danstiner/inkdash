@@ -115,6 +115,7 @@ The reviews deferred these as fine to leave for now.
 - [ ] **Every piece of text does something when tapped.** The user's goal: e.g. the weather opens a full-screen forecast; other blocks to follow.
 - [ ] **`repository.yaml`**, so add-on updates come through the add-on store. This needs the repo hosted.
 - [ ] **Configurable cards:** a `cards:` option, new card types, maybe an Ingress setup page.
+  - User, 2026-12-01: settings hold a list of devices / things / data sources; separately, each dashboard widget has its own configuration. The Home status widget would have priority lists, and you choose which things show in each. Home ranking already reads its tiers and sweep survivors from one table (`_TIERS`, `_KEEP` in `sources/home.py`), ready to be fed from this. A larger change; not started.
 - [ ] **The panel.** Pick the 7.3" panel and its controller and host board. Notes toward a low-power design (Thread, Bluetooth LE, PIR-gated touch, a wake word, measured rM2 power): [`docs/hardware.md`](docs/hardware.md).
 - [ ] **Check the dithered artwork on the tablet** (16 levels by default). If the display stack dithers on its own, or the panel shows fewer greys in partial updates, change `--grey-levels`. The 7.3" panel will need its own value.
 - [ ] **Art from a web service.** One central service hands out fresh works daily, instead of each add-on's fixed catalog. It would also show how many displays are out there.
