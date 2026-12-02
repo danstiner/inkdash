@@ -69,6 +69,28 @@
       "builtin": true
     },
     {
+      "id": "hokusai-red-fuji",
+      "title": "South Wind, Clear Sky",
+      "nativeTitle": "凱風快晴",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/55736",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141053.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "focus": [
+        0.62,
+        0.5
+      ]
+    },
+    {
       "id": "bracquemond-lobster",
       "title": "Lobster",
       "artist": "Félix Bracquemond",
@@ -104,6 +126,24 @@
       "focus": [
         0.5,
         0.5
+      ]
+    },
+    {
+      "id": "hokusai-storm-below-fuji",
+      "title": "Storm below Mount Fuji",
+      "nativeTitle": "山下白雨",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/56229",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141054.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
       ]
     },
     {
@@ -166,6 +206,24 @@
       ]
     },
     {
+      "id": "hokusai-mannen-bridge",
+      "title": "Under the Mannen Bridge at Fukagawa",
+      "nativeTitle": "深川万年橋下",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/56387",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141078.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ]
+    },
+    {
       "id": "hollar-leopard",
       "title": "Leopard with Plants and Insects",
       "artist": "Wenceslaus Hollar",
@@ -219,6 +277,28 @@
         0.45,
         0.8,
         0.95
+      ]
+    },
+    {
+      "id": "hokusai-surugadai",
+      "title": "Surugadai in Edo",
+      "nativeTitle": "東都駿台",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/55227",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP140999.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "focus": [
+        0.6,
+        0.5
       ]
     },
     {
@@ -281,6 +361,24 @@
       ]
     },
     {
+      "id": "hokusai-cushion-pine",
+      "title": "Cushion Pine at Aoyama",
+      "nativeTitle": "青山円座松",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/56388",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141084.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ]
+    },
+    {
       "id": "hollar-mitra",
       "title": "Mitra papalis",
       "artist": "Wenceslaus Hollar",
@@ -317,6 +415,24 @@
       "focus": [
         0.72,
         0.5
+      ]
+    },
+    {
+      "id": "hokusai-senju",
+      "title": "Senju in Musashi Province",
+      "nativeTitle": "武州千住",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/56390",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141087.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
       ]
     },
     {
@@ -375,6 +491,24 @@
       ]
     },
     {
+      "id": "hokusai-tama-river",
+      "title": "Tama River in Musashi Province",
+      "nativeTitle": "武州玉川",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/56392",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141090.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ]
+    },
+    {
       "id": "hoefnagel-archetypa-2-5",
       "title": "Archetypes and Studies II, 5",
       "artist": "Jacob Hoefnagel after Joris Hoefnagel",
@@ -430,6 +564,24 @@
       ]
     },
     {
+      "id": "hokusai-inume-pass",
+      "title": "The Inume Pass in Kai Province",
+      "nativeTitle": "甲州犬目峠",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/55456",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141045.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ]
+    },
+    {
       "id": "merian-convolvulus",
       "title": "Convolvulus and Hawk Moth",
       "artist": "Maria Sibylla Merian",
@@ -461,6 +613,24 @@
         0.0,
         1.0,
         0.96
+      ]
+    },
+    {
+      "id": "hokusai-fujimigahara",
+      "title": "Fujimigahara in Owari Province",
+      "nativeTitle": "尾州不二見原",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/56214",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141049.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
       ]
     },
     {
@@ -524,6 +694,24 @@
       ]
     },
     {
+      "id": "hokusai-asakusa-honganji",
+      "title": "Honganji at Asakusa in Edo",
+      "nativeTitle": "東都浅草本願寺",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/55282",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141006.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ]
+    },
+    {
       "id": "curtis-mountain-lake-lily",
       "title": "The Mountain Lake Lily",
       "artist": "Samuel Curtis",
@@ -572,6 +760,24 @@
         0.02,
         0.98,
         0.98
+      ]
+    },
+    {
+      "id": "hokusai-tsukudajima",
+      "title": "Tsukudajima in Musashi Province",
+      "nativeTitle": "武陽佃島",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/55741",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141089.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
       ]
     },
     {
@@ -626,6 +832,24 @@
       ]
     },
     {
+      "id": "hokusai-shichirigahama",
+      "title": "Shichirigahama in Sagami Province",
+      "nativeTitle": "相州七里浜",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/55737",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141074.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ]
+    },
+    {
       "id": "baurenfeind-mushrooms",
       "title": "Mushrooms",
       "artist": "Georg Wilhelm Baurenfeind",
@@ -657,6 +881,24 @@
         0.02,
         0.98,
         0.98
+      ]
+    },
+    {
+      "id": "hokusai-umezawa",
+      "title": "Umezawa Manor in Sagami Province",
+      "nativeTitle": "相州梅沢左",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/55738",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141076.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
       ]
     },
     {
@@ -712,6 +954,24 @@
       "zoom": 0.85
     },
     {
+      "id": "hokusai-kajikazawa",
+      "title": "Kajikazawa in Kai Province",
+      "nativeTitle": "甲州石班沢",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/56727",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP140973.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ]
+    },
+    {
       "id": "sayer-tulips",
       "title": "Tulips",
       "artist": "Robert Sayer, after de la Cour",
@@ -760,6 +1020,24 @@
         0.02,
         0.98,
         0.98
+      ]
+    },
+    {
+      "id": "hokusai-mishima-pass",
+      "title": "Mishima Pass in Kai Province",
+      "nativeTitle": "甲州三嶌越",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/56346",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141065.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
       ]
     },
     {
@@ -814,6 +1092,24 @@
       ]
     },
     {
+      "id": "hokusai-lake-suwa",
+      "title": "Lake Suwa in Shinano Province",
+      "nativeTitle": "信州諏訪湖",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/56240",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141058.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ]
+    },
+    {
       "id": "cavenezia-floral-design",
       "title": "Floral Design with Dog and Insects",
       "artist": "Giacomo Cavenezia",
@@ -845,6 +1141,28 @@
         0.02,
         0.98,
         0.98
+      ]
+    },
+    {
+      "id": "hokusai-ejiri",
+      "title": "Ejiri in Suruga Province",
+      "nativeTitle": "駿州江尻",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/55735",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141046.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "focus": [
+        0.42,
+        0.5
       ]
     },
     {
@@ -900,6 +1218,28 @@
       ]
     },
     {
+      "id": "hokusai-totomi-mountains",
+      "title": "In the Mountains of Tōtomi Province",
+      "nativeTitle": "遠江山中",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/56241",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141059.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "focus": [
+        0.42,
+        0.5
+      ]
+    },
+    {
       "id": "brookshaw-plums",
       "title": "Plums",
       "artist": "George Brookshaw",
@@ -951,6 +1291,28 @@
       ]
     },
     {
+      "id": "hokusai-ushibori",
+      "title": "Ushibori in Hitachi Province",
+      "nativeTitle": "常州牛堀",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/36508",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP140994.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "focus": [
+        0.6,
+        0.5
+      ]
+    },
+    {
       "id": "everdingen-lions-council",
       "title": "The Lion’s Council",
       "artist": "Allart van Everdingen",
@@ -982,6 +1344,24 @@
         0.02,
         0.98,
         0.98
+      ]
+    },
+    {
+      "id": "hokusai-mitsui-shop",
+      "title": "Mitsui Shop at Surugachō in Edo",
+      "nativeTitle": "江都駿河町三井見世略図",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/55238",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141004.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
       ]
     },
     {
@@ -1036,6 +1416,24 @@
       ]
     },
     {
+      "id": "hokusai-ryogoku-sunset",
+      "title": "Sunset over Ryōgoku Bridge",
+      "nativeTitle": "御厩川岸より両国橋夕陽見",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/37319",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141016.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ]
+    },
+    {
       "id": "camels-study",
       "title": "Study of Camels",
       "artist": "Anonymous",
@@ -1084,6 +1482,24 @@
         0.02,
         0.98,
         0.98
+      ]
+    },
+    {
+      "id": "hokusai-sazai-hall",
+      "title": "Sazai Hall at the Temple of the Five Hundred Arhats",
+      "nativeTitle": "五百らかん寺さざゐどう",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/37321",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141020.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
       ]
     },
     {
@@ -1139,6 +1555,28 @@
       ]
     },
     {
+      "id": "hokusai-koishikawa-snow",
+      "title": "Morning after the Snow at Koishikawa in Edo",
+      "nativeTitle": "礫川雪の旦",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/56215",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141050.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "focus": [
+        0.6,
+        0.5
+      ]
+    },
+    {
       "id": "boissieu-goat",
       "title": "Study of a Goat",
       "artist": "Jean-Jacques de Boissieu",
@@ -1170,6 +1608,24 @@
         0.02,
         0.98,
         0.98
+      ]
+    },
+    {
+      "id": "hokusai-lower-meguro",
+      "title": "Lower Meguro",
+      "nativeTitle": "下目黒",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/56389",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141086.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
       ]
     },
     {
@@ -1224,6 +1680,28 @@
       ]
     },
     {
+      "id": "hokusai-onden-waterwheel",
+      "title": "The Waterwheel at Onden",
+      "nativeTitle": "隠田の水車",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/56242",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141060.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "focus": [
+        0.58,
+        0.5
+      ]
+    },
+    {
       "id": "edwards-waxwing",
       "title": "Bohemian Waxwing",
       "artist": "George Edwards",
@@ -1272,6 +1750,28 @@
         0.02,
         0.98,
         0.98
+      ]
+    },
+    {
+      "id": "hokusai-enoshima",
+      "title": "Enoshima in Sagami Province",
+      "nativeTitle": "相州江の島",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/56996",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141035.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "focus": [
+        0.66,
+        0.5
       ]
     },
     {
@@ -1327,6 +1827,24 @@
       "zoom": 0.66
     },
     {
+      "id": "hokusai-tago-bay",
+      "title": "Tago Bay near Ejiri on the Tōkaidō",
+      "nativeTitle": "東海道江尻田子の浦略図",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/55228",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141000.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ]
+    },
+    {
       "id": "bonheur-stag",
       "title": "Stag Lying Down",
       "artist": "Rosa Bonheur",
@@ -1358,6 +1876,24 @@
         0.02,
         0.98,
         0.98
+      ]
+    },
+    {
+      "id": "hokusai-yoshida",
+      "title": "Yoshida on the Tōkaidō",
+      "nativeTitle": "東海道吉田",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/55283",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141007.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
       ]
     },
     {
@@ -1412,6 +1948,24 @@
       ]
     },
     {
+      "id": "hokusai-kazusa",
+      "title": "At Sea off Kazusa",
+      "nativeTitle": "上総の海路",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/56238",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141056.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ]
+    },
+    {
       "id": "verschuur-sheep-heads",
       "title": "Sheep Heads",
       "artist": "Wouter Verschuur",
@@ -1463,6 +2017,28 @@
       ]
     },
     {
+      "id": "hokusai-nihonbashi",
+      "title": "Nihonbashi in Edo",
+      "nativeTitle": "江戸日本橋",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/56394",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141092.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "focus": [
+        0.4,
+        0.5
+      ]
+    },
+    {
       "id": "dutilleux-marsh",
       "title": "Two Boatmen in a Marsh",
       "artist": "Henri-Joseph-Constant Dutilleux",
@@ -1494,6 +2070,24 @@
         0.02,
         0.98,
         0.98
+      ]
+    },
+    {
+      "id": "hokusai-sekiya",
+      "title": "Sekiya Village on the Sumida River",
+      "nativeTitle": "隅田川関屋の里",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/55742",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141097.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
       ]
     },
     {
@@ -1548,6 +2142,24 @@
       ]
     },
     {
+      "id": "hokusai-noboto-bay",
+      "title": "Noboto Bay",
+      "nativeTitle": "登戸浦",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/56216",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141051.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ]
+    },
+    {
       "id": "bazicaluva-tree",
       "title": "Tree in a Landscape",
       "artist": "Ercole Bazicaluva",
@@ -1596,6 +2208,28 @@
         0.02,
         0.98,
         0.98
+      ]
+    },
+    {
+      "id": "hokusai-hakone-lake",
+      "title": "The Lake at Hakone in Sagami Province",
+      "nativeTitle": "相州箱根湖水",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/56385",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141075.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "focus": [
+        0.42,
+        0.5
       ]
     },
     {
@@ -1650,6 +2284,24 @@
       ]
     },
     {
+      "id": "hokusai-misaka-reflection",
+      "title": "Reflection in Lake at Misaka in Kai Province",
+      "nativeTitle": "甲州三坂水面",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/54868",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141064.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
+      ]
+    },
+    {
       "id": "fraser-trees",
       "title": "Trees and Undergrowth",
       "artist": "Garden William Fraser",
@@ -1681,6 +2333,24 @@
         0.02,
         0.98,
         0.98
+      ]
+    },
+    {
+      "id": "hokusai-hodogaya",
+      "title": "Hodogaya on the Tōkaidō",
+      "nativeTitle": "東海道保土ケ谷",
+      "artist": "Katsushika Hokusai",
+      "shortArtist": "Hokusai",
+      "date": "c. 1830–32",
+      "medium": "Woodblock print",
+      "credit": "The Metropolitan Museum of Art, Open Access (CC0)",
+      "source": "https://www.metmuseum.org/art/collection/search/56357",
+      "image": "https://images.metmuseum.org/CRDImages/as/original/DP141068.jpg",
+      "crop": [
+        0,
+        0,
+        1,
+        1
       ]
     },
     {

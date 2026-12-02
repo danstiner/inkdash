@@ -6,7 +6,9 @@ full files are 2-15 MB each because of their kanji. The dashboard needs Latin
 text plus the few CJK characters used in artwork titles, so this keeps:
 
   - Basic Latin, Latin-1, Latin Extended-A, common punctuation and symbols
-  - every CJK character that appears in assets/art/catalog.json
+  - every CJK character that appears in the add-on's artwork catalog
+    (addon/inkdash_bridge/art/catalog.json), since any of its works can be
+    shown, not only the ones built into the app
 
 Sources are cached in .cache/fonts-src/; subsets go to assets/fonts/.
 Re-run after adding artwork with non-Latin titles.
@@ -93,8 +95,8 @@ def latin_ellipsis(font: TTFont) -> None:
 
 
 def catalog_chars() -> set:
-    """Non-Latin characters used anywhere in the artwork catalog."""
-    text = json.dumps(json.loads((ROOT / "assets/art/catalog.json").read_text()), ensure_ascii=False)
+    """Non-Latin characters used anywhere in the add-on's artwork catalog."""
+    text = json.dumps(json.loads((ROOT / "addon/inkdash_bridge/art/catalog.json").read_text()), ensure_ascii=False)
     return {ord(c) for c in text if ord(c) >= 0x2E80}
 
 
