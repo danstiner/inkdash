@@ -134,10 +134,11 @@ def test_tone_none_keeps_the_scans_greys():
     kept = artrender.renditions(src, {"image": "x", "tone": "none"})["full"]
     paper, ink = ImageOps.grayscale(src).getpixel((5, 5)), ImageOps.grayscale(src).getpixel((200, 250))
     assert (kept.getpixel((5, 5)), kept.getpixel((kept.width // 2, kept.height // 2))) == (paper, ink)
-    # By default the greys are stretched half way: the paper lighter but not white, the ink darker but not black.
-    half = artrender.renditions(src, {"image": "x"})["full"]
-    assert abs(half.getpixel((5, 5)) - (paper + 255) / 2) <= 1
-    assert abs(half.getpixel((half.width // 2, half.height // 2)) - ink / 2) <= 1
+    # By default the greys are stretched a quarter of the way: the paper a little lighter, the ink a little darker.
+    part = artrender.renditions(src, {"image": "x"})["full"]
+    assert artrender.BRIGHTEN == 0.25
+    assert abs(part.getpixel((5, 5)) - (paper + (255 - paper) * 0.25)) <= 1
+    assert abs(part.getpixel((part.width // 2, part.height // 2)) - ink * 0.75) <= 1
     whole = artrender.tone(src)
     assert (whole.getpixel((5, 5)), whole.getpixel((200, 250))) == (255, 0)
 

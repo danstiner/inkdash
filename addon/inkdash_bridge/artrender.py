@@ -39,13 +39,14 @@ Image.MAX_IMAGE_PIXELS = 150_000_000      # museum scans run large; still refuse
 PANEL_ASPECT = 0.80                       # width / height
 PANEL_WIDTH = 600
 FULL = (1798, 1188)                       # the gallery's picture box, screen px
-BRIGHTEN = 0.5                            # how far the greys are stretched: 1 takes aged paper to white
-RENDER_VERSION = 7                        # bump when the output changes for the same inputs
+BRIGHTEN = 0.25                           # how far the greys are stretched: 1 takes aged paper to white.
+                                          # A quarter (user, 2026-12-04): the original is changed only a little
+RENDER_VERSION = 8                        # bump when the output changes for the same inputs
 
 
 def tone(img: Image.Image, strength: float = 1.0) -> Image.Image:
     """Greyscale, stretched towards aged paper as white and ink as black: all the
-    way at strength 1, half way at 0.5 (the paper keeps some of its tone)."""
+    way at strength 1, part of the way below it (the paper keeps its tone)."""
     grey = ImageOps.grayscale(img)
     stretched = ImageOps.autocontrast(grey, cutoff=(0.5, 2.5))
     return stretched if strength >= 1 else Image.blend(grey, stretched, strength)
