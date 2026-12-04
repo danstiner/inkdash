@@ -1,12 +1,14 @@
 import QtQuick
 
 // Up to three round buttons with their names. A light is solid when on: tap to
-// switch; local until a bridge sends it on (light.set). Cook is never solid:
-// it asks the dashboard for the recipe picker (CookingNav sends cooking.picker).
+// switch; local until a bridge sends it on (light.set). A vacuum works the same
+// way (vacuum.set): solid while cleaning, a tap starts it or sends it home.
+// Cook is never solid: it asks the dashboard for the recipe picker (CookingNav
+// sends cooking.picker).
 Item {
     id: card
     objectName: "actions"
-    required property var buttons      // [{kind: "light", entity, name, on} | {kind: "cook", name}]
+    required property var buttons      // [{kind: "light" | "vacuum", entity, name, on} | {kind: "cook", name}]
     property string label: "Actions"
 
     property var actions: null         // DataSource-like: live, send(map), actionResult(id, ok, error)
@@ -17,7 +19,8 @@ Item {
     width: Theme.cardWidth
     height: Theme.px(95)
 
-    function isLight(b) { return !!b && b.kind === "light"; }
+    function isLight(b) { return !!b && (b.kind === "light" || b.kind === "vacuum"); }   // has an on/off state
+    function iconOf(b) { return !b || b.kind === "light" ? "bulb" : b.kind === "vacuum" ? "vacuum" : "cook"; }
     function stateOf(list) { return (list || []).slice(0, 3).map(l => isLight(l) && !!l.on); }
     readonly property var shown: (buttons || []).slice(0, 3)
     property var on: stateOf(buttons)
@@ -71,7 +74,7 @@ Item {
         setOn(i, want);
         if (!(actions && actions.live))
             return;
-        const id = actions.send({ action: "light.set", entity: l.entity, on: want });
+        const id = actions.send({ action: l.kind + ".set", entity: l.entity, on: want });
         if (id < 0) {
             revert(i);
             failed("Couldn't reach " + l.name);
@@ -156,7 +159,7 @@ Item {
             width: Theme.px(44)
 
             CircleButton {
-                iconName: card.isLight(light.modelData) ? "bulb" : "cook"
+                iconName: card.iconOf(light.modelData)
                 on: light.lit
                 onClicked: card.isLight(light.modelData) ? card.toggle(light.index) : card.cookRequested()
             }

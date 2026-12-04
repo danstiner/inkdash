@@ -37,6 +37,13 @@ Item {
         }
     }
     Component {
+        id: vacuumC
+        ActionsCard {
+            confirmTimeoutMs: 300
+            buttons: [{ kind: "light", entity: "light.porch", name: "Porch", on: false }, { kind: "vacuum", entity: "vacuum.ron", name: "Ron", on: false }]
+        }
+    }
+    Component {
         id: cookC
         ActionsCard {
             confirmTimeoutMs: 300
@@ -252,6 +259,27 @@ Item {
             card.step(1);
             tryCompare(failedSpy, "count", 1, 1000);
             compare(card.target, 68);
+        }
+
+        function test_vacuum_starts_and_goes_home() {
+            const fake = createTemporaryObject(fakeC, root);
+            const card = createTemporaryObject(vacuumC, root, { actions: fake, confirmTimeoutMs: 5000 });
+            failedSpy.target = card; failedSpy.clear();
+            const icons = [];
+            (function walk(x) { if (x.iconName !== undefined) icons.push(x.iconName); for (const c of x.children) walk(c); })(card);
+            compare(icons, ["bulb", "vacuum"]);
+            card.toggle(1);
+            compare(fake.sent[0].a, { action: "vacuum.set", entity: "vacuum.ron", on: true });
+            compare(card.on[1], true);
+            // Cleaning, says the data: solid, and the next tap sends it home.
+            card.buttons = [{ kind: "light", entity: "light.porch", name: "Porch", on: false }, { kind: "vacuum", entity: "vacuum.ron", name: "Ron", on: true }];
+            compare(card.on[1], true);
+            card.toggle(1);
+            compare(fake.sent[1].a, { action: "vacuum.set", entity: "vacuum.ron", on: false });
+            compare(card.on[1], false);
+            fake.actionResult(fake.sent[1].id, false, "no");
+            compare(card.on[1], true);
+            compare(failedSpy.signalArguments[0][0], "Couldn't reach Ron");
         }
 
         function test_light_send_and_revert() {

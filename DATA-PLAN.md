@@ -190,10 +190,12 @@ The add-on connects to `ws://supervisor/core/websocket` and authenticates with
 ### Actions card (lights, switches, Cook)
 
 The `actions` option lists up to three buttons, in order. Each is a `button`
-(`cook`, or a `light.` or `switch.` entity) with an optional `name`.
+(`cook`, or a `light.`, `switch.` or `vacuum.` entity) with an optional `name`.
 
 - A light or switch button shows the entity's on/off state. The name is the
   option's `name`, else the entity's friendly name, else its object id.
+- A vacuum button (`"kind": "vacuum"`) is on while the vacuum's state is `cleaning`,
+  and named the same way.
 - The `cook` button opens the cooking view (see Cooking). Its name is "Cook"
   unless the option says otherwise.
 - The card is labelled "Actions". More than three buttons are cut.
@@ -641,6 +643,7 @@ ghosting, so fewer is better even when they're fast.
 |---|---|---|
 | Heat or cool – / + | `climate.set` with the new set point, once taps stop for about 1.5 s | `climate.set_temperature`, with `temperature`, or `target_temp_low` / `target_temp_high` in `heat_cool` mode |
 | Light or switch button | `light.set` with the desired on/off state | `light.turn_on` / `light.turn_off`, in the entity's own domain (`switch.turn_on` for a switch). Sending the desired state rather than a toggle means a retry can't flip it twice. Allowed for the `actions` buttons and the old `lights`. |
+| Vacuum button | `vacuum.set` with the desired state: on to clean, off to go home | `vacuum.start` / `vacuum.return_to_base`. Allowed for the `actions` buttons that are vacuums. |
 | Tick a to-do | `todo.complete` with the Todoist task id, sent when the 2.5 s "leaving" delay ends, so un-ticking within that window sends nothing | Close the task through Todoist's API |
 
 The activity panel's taps are listed under Activity: timers and media, and the cooking taps under Cooking.

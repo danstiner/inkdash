@@ -12,7 +12,7 @@ class LightOpt:
 
 @dataclass(frozen=True)
 class ActionOpt:
-    button: str                        # "cook", or a light.* / switch.* entity
+    button: str                        # "cook", or a light.* / switch.* / vacuum.* entity
     name: str | None = None
 
 
@@ -182,7 +182,7 @@ def _simple(r: _Reader | None, cls, required: str):
     return kwargs
 
 
-_BUTTON_DOMAINS = ("light.", "switch.")
+_BUTTON_DOMAINS = ("light.", "switch.", "vacuum.")
 
 
 def parse_options(raw: dict) -> Options:
@@ -227,7 +227,7 @@ def parse_options(raw: dict) -> Options:
         r = _Reader(item, f"actions[{i}]", problems)
         button, name = r.string("button", required=True), r.string("name")
         if button and button != "cook" and not button.startswith(_BUTTON_DOMAINS):
-            problems.append(f"actions[{i}].button: must be cook or a light or switch entity")
+            problems.append(f"actions[{i}].button: must be cook or a light, switch or vacuum entity")
         elif button:
             actions.append(ActionOpt(button, name))
 

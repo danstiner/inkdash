@@ -69,3 +69,18 @@ def test_unavailable_or_missing_light_is_off():
 
 def test_no_actions_no_lights_no_card():
     assert actions_card({}, opts()) is None
+
+
+def test_vacuum_button_is_on_while_cleaning():
+    o = opts(actions=(ActionOpt("vacuum.ron", None), ActionOpt("vacuum.max", "Upstairs")))
+    for state, on in (("cleaning", True), ("docked", False), ("returning", False), ("paused", False),
+                      ("error", False), ("unavailable", False)):
+        states = {"vacuum.ron": ent("vacuum.ron", state, friendly_name="Ron")}
+        assert actions_card(states, o)["buttons"] == [
+            {"kind": "vacuum", "entity": "vacuum.ron", "name": "Ron", "on": on},
+            {"kind": "vacuum", "entity": "vacuum.max", "name": "Upstairs", "on": False}]
+
+
+def test_vacuum_button_option_is_accepted():
+    o = parse_options({"dashboard_token": "t", "weather": "weather.x", "actions": [{"button": "vacuum.ron"}]})
+    assert o.actions == (ActionOpt("vacuum.ron", None),)

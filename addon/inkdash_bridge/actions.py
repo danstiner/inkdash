@@ -14,7 +14,7 @@ log = logging.getLogger(__name__)
 
 _COOKING_ACTIONS = ("cooking.picker", "cooking.open", "cooking.close", "cooking.cross", "cooking.shop",
                     "cooking.timer")
-ACTIONS = ("climate.set", "light.set", "todo.complete", "timer.dismiss", "timer.cancel",
+ACTIONS = ("climate.set", "light.set", "vacuum.set", "todo.complete", "timer.dismiss", "timer.cancel",
            "timer.pause", "timer.resume", "media.play_pause", "media.next", "media.previous",
            "media.volume_down", "media.volume_up", *_COOKING_ACTIONS)
 
@@ -95,6 +95,8 @@ class Actions:
             await self._climate(msg)
         elif action == "light.set":
             await self._light(msg)
+        elif action == "vacuum.set":
+            await self._vacuum(msg)
         elif action == "todo.complete":
             await self._todo(msg)
         elif action in _TIMER_SERVICES:
@@ -126,11 +128,20 @@ class Actions:
         if not isinstance(entity, str) or not isinstance(on, bool):
             raise _Refused("bad request")
         allowed = {light.entity for light in self._opts.lights}
-        allowed.update(a.button for a in self._opts.actions if a.button != "cook")
+        allowed.update(a.button for a in self._opts.actions if a.button.startswith(("light.", "switch.")))
         if entity not in allowed:
             raise _Refused("not allowed")
         await self._ha.call_service(entity.split(".", 1)[0], "turn_on" if on else "turn_off",
                                     target={"entity_id": entity})
+
+    async def _vacuum(self, msg: dict) -> None:
+        # on: start cleaning; off: go back to the dock. The wanted state, not a toggle, so a retry is harmless.
+        entity, on = msg.get("entity"), msg.get("on")
+        if not isinstance(entity, str) or not isinstance(on, bool):
+            raise _Refused("bad request")
+        if entity not in {a.button for a in self._opts.actions if a.button.startswith("vacuum.")}:
+            raise _Refused("not allowed")
+        await self._ha.call_service("vacuum", "start" if on else "return_to_base", target={"entity_id": entity})
 
     async def _timer(self, action: str, msg: dict) -> None:
         # The timer's id travels as "timer": "id" is the request id the app stamps on every message.

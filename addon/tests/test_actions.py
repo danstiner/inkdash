@@ -140,6 +140,24 @@ async def test_light_set_allows_action_button_entity_in_its_own_domain(ha):
         assert ha.calls[-1]["target"] == {"entity_id": "switch.eve_plug_1"}
 
 
+async def test_vacuum_set_starts_and_sends_home(ha):
+    opts = replace(OPTS, actions=(ActionOpt("vacuum.ron", None), ActionOpt("switch.eve_plug_1", "Backyard")))
+    actions = Actions(opts, ha.client, StubBridge(), FakeClose())
+    for on, service in ((True, "start"), (False, "return_to_base")):
+        r = await actions.handle({"action": "vacuum.set", "id": 3, "entity": "vacuum.ron", "on": on})
+        assert r == {"type": "result", "id": 3, "ok": True}
+        assert (ha.calls[-1]["domain"], ha.calls[-1]["service"]) == ("vacuum", service)
+        assert ha.calls[-1]["target"] == {"entity_id": "vacuum.ron"}
+    calls = len(ha.calls)
+    # Only a vacuum button's own vacuum, and never through light.set.
+    for msg in ({"action": "vacuum.set", "entity": "vacuum.other", "on": True},
+                {"action": "vacuum.set", "entity": "switch.eve_plug_1", "on": True},
+                {"action": "light.set", "entity": "vacuum.ron", "on": True}):
+        assert (await actions.handle(msg))["error"] == "not allowed"
+    assert (await actions.handle({"action": "vacuum.set", "entity": "vacuum.ron", "on": "yes"}))["error"] == "bad request"
+    assert len(ha.calls) == calls
+
+
 async def test_rejects_unconfigured_entity(ha):
     climate(ha, "heat", temperature=68)
     actions, _, _ = make(ha)
