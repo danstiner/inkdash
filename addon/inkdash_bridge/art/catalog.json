@@ -16,6 +16,7 @@
       "delacroix-wild-horse-coming-out",
       "bracquemond-large-fish-in-a",
       "catesby-blue-heron",
+      "kyosai-tortoise-from-sketch-album",
       "rackham-parrot-and-the-cat",
       "marc-tiger",
       "nicholson-square-book-of-animals",
@@ -36,6 +37,7 @@
       "zeshin-rooster-hen-and-chicks",
       "sosen-monkeys",
       "toulouse-lautrec-old-horse",
+      "zeshin-mouse-from-album-of",
       "gericault-arabian-horse",
       "audubon-barn-owl",
       "bewick-barn-owl",
@@ -56,6 +58,7 @@
       "manet-cats",
       "catesby-grey-fox-squirrel",
       "gould-eugenia-imperatrix",
+      "durer-small-horse",
       "hollar-shell",
       "rembrandt-elephant",
       "audubon-californian-vulture",
@@ -76,6 +79,7 @@
       "muybridge-horse-in-motion",
       "rubens-lion",
       "goya-dog",
+      "barye-tiger",
       "audubon-frigate-pelican",
       "lear-owl-and-the-pussy",
       "tiepolo-bull-on-a-ledge",
@@ -96,6 +100,7 @@
       "audubon-great-horned-owl",
       "audubon-arctic-hare",
       "catesby-cat-fish",
+      "barye-study-of-a-tiger",
       "edwards-parrot-2",
       "gould-phasianus-colchicus",
       "huet-needle-tailed-swift",
@@ -116,6 +121,7 @@
       "audubon-hooping-crane",
       "toulouse-lautrec-small-pony-from-calmese",
       "flamen-alcedo-the-kingfisher",
+      "delacroix-tiger",
       "wolf-barnacle-goose",
       "gould-malacoturnix-superciliosus",
       "barraud-fallow-deer",
@@ -136,6 +142,7 @@
       "durer-head-of-a-walrus",
       "catesby-pole-cat",
       "delacroix-crouching-tiger-in-the",
+      "redon-dog",
       "bewick-guinea-hen",
       "gould-bird-of-paradise",
       "british-19th-century-rook",
@@ -4693,6 +4700,126 @@
         0.9,
         0.905
       ]
+    },
+    {
+      "id": "kyosai-tortoise-from-sketch-album",
+      "title": "Tortoise from Sketch Album",
+      "artist": "Kawanabe Kyōsai",
+      "shortArtist": "Kyōsai",
+      "date": "mid–late 1800s",
+      "medium": "Accordion-style book of 26 double-leaves; ink and color on paper",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1991.125.y",
+      "image": "https://openaccess-cdn.clevelandart.org/1991.125.y/1991.125.y_print.jpg",
+      "tone": "none",
+      "panelCrop": [
+        0.51,
+        0.05,
+        0.975,
+        0.93
+      ]
+    },
+    {
+      "id": "zeshin-mouse-from-album-of",
+      "title": "Mouse from Album of Paintings by the Venerable Zeshin",
+      "artist": "Shibata Zeshin",
+      "shortArtist": "Zeshin",
+      "date": "1847",
+      "medium": "Leaf in accordion-style album; ink, color, and gold on silk",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1990.130.l",
+      "image": "https://openaccess-cdn.clevelandart.org/1990.130.l/1990.130.l_print.jpg",
+      "tone": "none",
+      "panelCrop": [
+        0.035,
+        0.14,
+        0.96,
+        0.97
+      ]
+    },
+    {
+      "id": "durer-small-horse",
+      "title": "Small Horse",
+      "artist": "Albrecht Dürer",
+      "shortArtist": "Dürer",
+      "date": "1505",
+      "medium": "Engraving on laid paper",
+      "credit": "National Gallery of Art, Open Access (CC0)",
+      "source": "https://www.nga.gov/collection/art-object-page.6676.html",
+      "image": "https://api.nga.gov/iiif/814519bc-de84-4067-aaab-522b4b31b509/full/!2400,2400/0/default.jpg",
+      "tone": "none",
+      "panelCrop": [
+        0.055,
+        0.045,
+        0.95,
+        0.965
+      ]
+    },
+    {
+      "id": "barye-tiger",
+      "title": "Tiger",
+      "artist": "Antoine-Louis Barye",
+      "shortArtist": "Barye",
+      "date": "mid-19th century",
+      "medium": "Watercolor on wove paper",
+      "credit": "National Gallery of Art, Open Access (CC0)",
+      "source": "https://www.nga.gov/collection/art-object-page.181020.html",
+      "image": "https://api.nga.gov/iiif/a1376621-b226-4ce2-a124-535e1fc3b3ac/full/!2400,2400/0/default.jpg",
+      "tone": "none",
+      "panelCrop": [
+        0.12,
+        0.12,
+        0.88,
+        0.92
+      ]
+    },
+    {
+      "id": "barye-study-of-a-tiger",
+      "title": "Study of a Tiger",
+      "artist": "Antoine-Louis Barye",
+      "shortArtist": "Barye",
+      "date": "1832",
+      "medium": "Lithograph",
+      "credit": "The Cleveland Museum of Art, Open Access (CC0)",
+      "source": "https://clevelandart.org/art/1941.191",
+      "image": "https://openaccess-cdn.clevelandart.org/1941.191/1941.191_print.jpg",
+      "tone": "none",
+      "panelCrop": [
+        0.105,
+        0.2,
+        0.9,
+        0.735
+      ]
+    },
+    {
+      "id": "delacroix-tiger",
+      "title": "Tiger",
+      "artist": "Eugène Delacroix",
+      "shortArtist": "Delacroix",
+      "date": "c. 1830",
+      "medium": "Watercolor",
+      "credit": "National Gallery of Art, Open Access (CC0)",
+      "source": "https://www.nga.gov/collection/art-object-page.6493.html",
+      "image": "https://api.nga.gov/iiif/058a7bde-bfc9-4202-8016-dd97663952ea/full/!2400,2400/0/default.jpg",
+      "tone": "none",
+      "panelCrop": [
+        0.005,
+        0.015,
+        0.995,
+        0.96
+      ]
+    },
+    {
+      "id": "redon-dog",
+      "title": "The Dog",
+      "artist": "Odilon Redon",
+      "shortArtist": "Redon",
+      "date": "1896",
+      "medium": "Lithograph in brown and black",
+      "credit": "National Gallery of Art, Open Access (CC0)",
+      "source": "https://www.nga.gov/collection/art-object-page.65612.html",
+      "image": "https://api.nga.gov/iiif/b0ce13aa-72ed-4b89-800d-8cc5792fa5b2/full/!2400,2400/0/default.jpg",
+      "tone": "none"
     }
   ]
 }
