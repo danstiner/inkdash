@@ -77,7 +77,7 @@ def test_vacuum_button_is_on_while_cleaning():
                       ("error", False), ("unavailable", False)):
         states = {"vacuum.ron": ent("vacuum.ron", state, friendly_name="Ron")}
         assert actions_card(states, o)["buttons"] == [
-            {"kind": "vacuum", "entity": "vacuum.ron", "name": "Vacuum", "on": on},
+            {"kind": "vacuum", "entity": "vacuum.ron", "name": "Ron", "on": on},
             {"kind": "vacuum", "entity": "vacuum.max", "name": "Upstairs", "on": False}]
 
 
