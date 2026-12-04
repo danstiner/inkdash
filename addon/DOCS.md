@@ -136,7 +136,7 @@ private `/data` folder; it is not served anywhere.
 
 ## Artwork
 
-The add-on also serves the display's artwork: 293 CC0 and public-domain
+The add-on also serves the display's artwork: 289 CC0 and public-domain
 works (prints, drawings, paintings, naturalist plates) listed in
 `inkdash_bridge/art/catalog.json`. The catalog's `schedule` names the work of
 each day from its start date (`ids[0]` on `start`, `ids[1]` the day after); on a

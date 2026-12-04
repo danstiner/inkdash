@@ -51,16 +51,13 @@
       "catesby-bald-eagle",
       "hiroshige-copper-pheasant-by-snowy",
       "hoefnagel-southern-hawker-dragonfly",
-      "kipling-cat-that-walked-by",
       "british-18th-century-alpine-vulture",
       "garzoni-still-life-with-birds",
       "manet-cats",
       "catesby-grey-fox-squirrel",
       "gould-eugenia-imperatrix",
       "hollar-shell",
-      "degas-horse",
       "rembrandt-elephant",
-      "bada-shanren-fish-and-rocks",
       "audubon-californian-vulture",
       "koson-dancing-fox",
       "bosch-owl-s-nest",
@@ -75,7 +72,6 @@
       "audubon-fish-hawk",
       "catesby-logger-head-turtle",
       "han-gan-night-shining-white",
-      "klee-cat-and-bird",
       "hokusai-egrets-quick-lessons-in",
       "muybridge-horse-in-motion",
       "rubens-lion",
@@ -2851,24 +2847,6 @@
       ]
     },
     {
-      "id": "degas-horse",
-      "title": "Horse",
-      "artist": "Edgar Degas",
-      "shortArtist": "Degas",
-      "date": "c. 1890",
-      "medium": "Chalk and pastel counterproof on wove paper",
-      "credit": "National Gallery of Art, Open Access (CC0)",
-      "source": "https://www.nga.gov/collection/art-object-page.66580.html",
-      "image": "https://api.nga.gov/iiif/9ce71457-e143-4f1e-84ab-35da28cb3b7f/full/!2400,2400/0/default.jpg",
-      "tone": "none",
-      "panelCrop": [
-        0.12,
-        0.11,
-        0.91,
-        0.945
-      ]
-    },
-    {
       "id": "koson-dancing-fox",
       "title": "Dancing Fox",
       "artist": "Ohara Koson",
@@ -3007,30 +2985,6 @@
       "tone": "none"
     },
     {
-      "id": "kipling-cat-that-walked-by",
-      "title": "The Cat that Walked by Himself",
-      "artist": "Rudyard Kipling",
-      "shortArtist": "Kipling",
-      "date": "1902",
-      "medium": "Color plate",
-      "credit": "from Just So Stories; public domain, via Wikimedia Commons",
-      "source": "https://commons.wikimedia.org/wiki/File:Illustration_to_The_Cat_that_Walked_by_Himself_(Doubleday_ed.).jpg",
-      "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a9/Illustration_to_The_Cat_that_Walked_by_Himself_%28Doubleday_ed.%29.jpg/1920px-Illustration_to_The_Cat_that_Walked_by_Himself_%28Doubleday_ed.%29.jpg",
-      "tone": "none"
-    },
-    {
-      "id": "bada-shanren-fish-and-rocks",
-      "title": "Fish and Rocks",
-      "artist": "Bada Shanren",
-      "shortArtist": "Bada Shanren",
-      "date": "1699",
-      "medium": "Hanging scroll; ink on paper",
-      "credit": "The Metropolitan Museum of Art; public domain, via Wikimedia Commons",
-      "source": "https://commons.wikimedia.org/wiki/File:Bada_Shanren_(Zhu_Da)_-_Fish_and_rocks_-_1989.363.137_-_Metropolitan_Museum_of_Art.jpg",
-      "image": "https://upload.wikimedia.org/wikipedia/commons/f/f9/Bada_Shanren_%28Zhu_Da%29_-_Fish_and_rocks_-_1989.363.137_-_Metropolitan_Museum_of_Art.jpg",
-      "tone": "none"
-    },
-    {
       "id": "goya-dog",
       "title": "The Dog",
       "artist": "Francisco Goya",
@@ -3040,18 +2994,6 @@
       "credit": "Museo del Prado; public domain, via Wikimedia Commons",
       "source": "https://commons.wikimedia.org/wiki/File:Goya_Dog.jpg",
       "image": "https://upload.wikimedia.org/wikipedia/commons/3/38/Goya_Dog.jpg",
-      "tone": "none"
-    },
-    {
-      "id": "klee-cat-and-bird",
-      "title": "Cat and Bird",
-      "artist": "Paul Klee",
-      "shortArtist": "Klee",
-      "date": "1928",
-      "medium": "Oil and ink on gessoed canvas",
-      "credit": "The Museum of Modern Art; public domain, via Wikimedia Commons",
-      "source": "https://commons.wikimedia.org/wiki/File:Klee_Paul_Cat_and_Bird.jpg",
-      "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f9/Klee_Paul_Cat_and_Bird.jpg/1920px-Klee_Paul_Cat_and_Bird.jpg",
       "tone": "none"
     },
     {
