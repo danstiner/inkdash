@@ -13,6 +13,9 @@ box (549 x 683); the full rendition fits the gallery's picture box (1798 x 1188)
 exactly, so neither is scaled up on the tablet.
 
 Item fields used: crop [left, top, right, bottom] as fractions of the source;
+panelCrop, the same but for the panel alone: the dashboard shows that cut and the
+gallery still shows the whole (cropped) work; tone "none" keeps the scan's own
+greys, paper included, instead of stretching them;
 zoom: without it the panel shows the whole (cropped) work, on white paper
 around it (the works are prints and drawings on paper), sitting on the panel's
 bottom edge like the gallery's picture. With it the panel is a cut around
@@ -96,13 +99,15 @@ def cut_around(img: Image.Image, focus, aspect: float, zoom: float = 1.0) -> Ima
 
 
 def renditions(src: Image.Image, item: dict) -> dict[str, Image.Image]:
-    img = tone(crop_frac(src, item.get("crop", [0, 0, 1, 1])))
+    shade = ImageOps.grayscale if item.get("tone") == "none" else tone
+    full = shade(crop_frac(src, item.get("crop", [0, 0, 1, 1])))
+    img = shade(crop_frac(src, item["panelCrop"])) if "panelCrop" in item else full
     if "zoom" in item:
         shaped = cut_around(img, item.get("focus") or ink_focus(img), PANEL_ASPECT, item["zoom"])
     else:
         shaped = whole(img, PANEL_ASPECT)
     panel = shaped.resize((PANEL_WIDTH, round(PANEL_WIDTH / PANEL_ASPECT)), Image.Resampling.LANCZOS)
-    return {"panel": panel, "full": ImageOps.contain(img, FULL, Image.Resampling.LANCZOS)}
+    return {"panel": panel, "full": ImageOps.contain(full, FULL, Image.Resampling.LANCZOS)}
 
 
 def png_bytes(img: Image.Image) -> bytes:
@@ -117,6 +122,9 @@ def png_bytes(img: Image.Image) -> bytes:
 
 def rev(item: dict) -> str:
     """Changes whenever the renditions would: the source, the crop, the focus,
-    the zoom, the renderer."""
+    the zoom, the renderer; and the panel's own crop and the tone, which join the
+    key only when set, so works without them keep the rev they had."""
     key = [RENDER_VERSION, item.get("image"), item.get("crop"), item.get("focus"), item.get("zoom")]
+    if "panelCrop" in item or "tone" in item:
+        key += [item.get("panelCrop"), item.get("tone")]
     return hashlib.sha1(json.dumps(key).encode()).hexdigest()[:10]

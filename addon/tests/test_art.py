@@ -6,7 +6,7 @@ import re
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
-from PIL import Image
+from PIL import Image, ImageOps
 
 from inkdash_bridge import artrender
 from inkdash_bridge.art import ArtStore, FetchError, load_catalog, load_schedule, public_catalog
@@ -103,6 +103,36 @@ def test_rev_follows_the_render_inputs():
     assert artrender.rev(item) != artrender.rev({**item, "image": "https://x/b.jpg"})
     assert artrender.rev(item) != artrender.rev({**item, "zoom": 0.66})
     assert artrender.rev(item) != artrender.rev({**item, "zoom": 1})     # the whole work vs a cut
+    assert artrender.rev(item) != artrender.rev({**item, "panelCrop": [0, 0, 1, 0.9]})
+    assert artrender.rev(item) != artrender.rev({**item, "tone": "none"})
+    assert artrender.rev({**item, "panelCrop": [0, 0, 1, 0.9]}) != artrender.rev({**item, "panelCrop": [0, 0, 1, 0.8]})
+    # Works without the newer fields keep the rev they have always had (no re-download).
+    assert artrender.rev({"image": "https://x/a.jpg"}) == "5e698b0d58"
+
+
+def test_panel_crop_cuts_the_panel_only():
+    # Left half black, right half white: the panel is cut to the black half, the full view keeps both.
+    src = Image.new("RGB", (400, 300), "white")
+    src.paste((0, 0, 0), (0, 0, 200, 300))
+    out = artrender.renditions(src, {"image": "x", "tone": "none", "panelCrop": [0, 0, 0.5, 1]})
+    panel = out["panel"]                                        # the black half, white paper at its sides
+    assert {panel.getpixel((panel.width // 2, y)) for y in (5, panel.height // 2, panel.height - 5)} == {0}
+    assert out["full"].getpixel((5, 5)) == 0 and out["full"].getpixel((out["full"].width - 5, 5)) == 255
+    assert out["full"].width / out["full"].height == pytest.approx(400 / 300, rel=0.01)
+    # With crop too, the full view takes crop and the panel takes panelCrop.
+    both = artrender.renditions(src, {"image": "x", "tone": "none", "crop": [0.25, 0, 1, 1], "panelCrop": [0.5, 0, 1, 1]})
+    assert both["panel"].getextrema() == (255, 255)
+    assert both["full"].getpixel((5, 5)) == 0 and both["full"].getpixel((both["full"].width - 5, 5)) == 255
+
+
+def test_tone_none_keeps_the_scans_greys():
+    src = Image.new("RGB", (400, 500), (200, 190, 170))          # aged paper
+    src.paste((60, 60, 60), (100, 100, 300, 400))                # grey ink
+    kept = artrender.renditions(src, {"image": "x", "tone": "none"})["full"]
+    paper, ink = ImageOps.grayscale(src).getpixel((5, 5)), ImageOps.grayscale(src).getpixel((200, 250))
+    assert (kept.getpixel((5, 5)), kept.getpixel((kept.width // 2, kept.height // 2))) == (paper, ink)
+    stretched = artrender.renditions(src, {"image": "x"})["full"]
+    assert (stretched.getpixel((5, 5)), stretched.getpixel((stretched.width // 2, stretched.height // 2))) == (255, 0)
 
 
 # ---- rendering
