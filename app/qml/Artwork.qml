@@ -1,8 +1,10 @@
 import QtQuick
 
-// Column 3: the artwork of the day on a light ground, filling the height the
-// caption leaves (title in serif, credit in grey sans beneath, both 16 px). Tap
-// for the full-screen gallery.
+// Column 3: the artwork of the day, as wide as the column and starting at its top,
+// with its caption (title in serif, credit in grey sans beneath, both 16 px) right
+// under it; the room a wide work leaves is at the bottom. A work taller than the
+// room above a bottom-set caption is cut to that room, evenly top and bottom. With
+// no picture yet, the light ground fills that room. Tap for the full-screen gallery.
 //
 // The work on screen changes only once the next one's picture has loaded. Until
 // then the picture and caption already showing stay; the provider keeps retrying
@@ -18,7 +20,7 @@ Item {
     property string shownSource: ""                // ... and that picture
     readonly property var captioned: shown !== undefined ? shown : art
     function sourceOf(work) {
-        return Theme.artSource(work ? base + work.id + "-panel.png" + (work.rev ? "?v=" + work.rev : "") : "", "crop", true);
+        return Theme.artSource(work ? base + work.id + "-panel.png" + (work.rev ? "?v=" + work.rev : "") : "", "width", true);
     }
     readonly property string wantedSource: sourceOf(art)
     onArtChanged: {
@@ -30,26 +32,35 @@ Item {
         }
     }
 
-    readonly property real creditTop: height - Theme.text[1]
-    readonly property real titleTop: creditTop - Theme.px(2) - title.lineCount * Theme.text[1]
+    readonly property int decodeWidth: Math.round(width * Theme.pixelScale)     // the picture's width in screen pixels
+    // The title's capitals start 12 px below the image (not its line box).
+    readonly property real capGap: Theme.capTop(Theme.text[0], Theme.text[1], Theme.serifCap) - Theme.px(12)
+    readonly property real captionHeight: title.lineCount * Theme.text[1] + Theme.px(2) + Theme.text[1]
+    readonly property real maxBox: height - captionHeight + capGap       // the picture's room with the caption at the bottom
+    // The picture's own height at the column's width; 0 with none on screen.
+    readonly property real natural: picture.status === Image.Ready && picture.implicitWidth > 0
+                                    ? Math.round(width * picture.implicitHeight / picture.implicitWidth) : 0
+    readonly property real boxHeight: natural > 0 ? Math.min(natural, maxBox) : maxBox
+    readonly property real titleTop: boxHeight - capGap
+    readonly property real creditTop: titleTop + title.lineCount * Theme.text[1] + Theme.px(2)
 
     Rectangle {
         id: box
         objectName: "artBox"
         width: parent.width
-        // The title's capitals start 12 px below the image (not its line box).
-        height: fig.titleTop + Theme.capTop(Theme.text[0], Theme.text[1], Theme.serifCap) - Theme.px(12)
+        height: fig.boxHeight
         color: Theme.ground
         clip: true
 
         Image {
+            id: picture
             objectName: "artImage"
-            anchors.fill: parent
-            fillMode: Image.PreserveAspectCrop
-            // Decode straight to the size on screen: one good downscale
+            width: parent.width
+            height: fig.natural > 0 ? fig.natural : parent.height
+            y: Math.round(Math.min(0, (fig.boxHeight - height) / 2))
+            // Decode straight to the width on screen: one good downscale
             // instead of resampling fine line work on every frame.
-            sourceSize.width: Math.round(width * Theme.pixelScale)
-            sourceSize.height: Math.round(height * Theme.pixelScale)
+            sourceSize: Qt.size(fig.decodeWidth, fig.decodeWidth)
             // Dithered pixels must land on screen pixels as they are.
             smooth: Theme.greyLevels < 2
             source: fig.shownSource
@@ -59,10 +70,8 @@ Item {
         Image {
             id: next
             visible: false
-            anchors.fill: parent
-            fillMode: Image.PreserveAspectCrop
-            sourceSize.width: Math.round(width * Theme.pixelScale)
-            sourceSize.height: Math.round(height * Theme.pixelScale)
+            width: parent.width
+            sourceSize: Qt.size(fig.decodeWidth, fig.decodeWidth)
             source: fig.wantedSource
             onStatusChanged: {
                 if (status === Image.Ready && fig.art) {

@@ -106,8 +106,11 @@ def test_rev_follows_the_render_inputs():
     assert artrender.rev(item) != artrender.rev({**item, "panelCrop": [0, 0, 1, 0.9]})
     assert artrender.rev(item) != artrender.rev({**item, "tone": "none"})
     assert artrender.rev({**item, "panelCrop": [0, 0, 1, 0.9]}) != artrender.rev({**item, "panelCrop": [0, 0, 1, 0.8]})
-    # Works without the newer fields keep the rev they have always had (no re-download).
-    assert artrender.rev({"image": "https://x/a.jpg"}) == "5e698b0d58"
+    # Works without the newer fields keep the key they have always had: adding the
+    # fields re-downloaded nothing.
+    import hashlib, json
+    old_key = [artrender.RENDER_VERSION, "https://x/a.jpg", None, None, None]
+    assert artrender.rev({"image": "https://x/a.jpg"}) == hashlib.sha1(json.dumps(old_key).encode()).hexdigest()[:10]
 
 
 def test_panel_crop_cuts_the_panel_only():
@@ -140,7 +143,7 @@ def test_tone_none_keeps_the_scans_greys():
 def test_renditions_sizes_and_greyscale():
     with Image.open(io.BytesIO(jpeg())) as src:
         out = artrender.renditions(src, {"image": "x"})
-    assert out["panel"].size == (600, 750)
+    assert out["panel"].size == (600, 450)     # a 4:3 source at its own height
     assert out["panel"].mode == "L"
     assert out["full"].size[0] <= 1798 and out["full"].size[1] <= 1188     # the gallery's picture box
     assert out["full"].size == (1584, 1188)
@@ -154,19 +157,18 @@ def test_png_drops_the_colour_profile():
 
 
 def test_default_panel_is_the_whole_work():
-    # A wide image, ink on its left half: all of it shows, full width, sitting
-    # on the bottom of the panel with paper above.
+    # A wide image, ink on its left half: all of it shows, full width, at its own
+    # height (the display sets it at the top of its column).
     with Image.open(io.BytesIO(jpeg(1200, 300))) as src:
         panel = artrender.renditions(src, {"image": "x"})["panel"]
-    assert panel.size == (600, 750)
-    assert panel.getpixel((300, 10)) > 250               # paper above
-    assert panel.getpixel((10, 740)) < 50                # the ink, at the left edge
-    assert panel.getpixel((590, 740)) > 200              # the paper half, at the right edge
-    assert panel.getpixel((10, 590)) > 250               # 150 px tall: paper just above it
+    assert panel.size == (600, 150)
+    assert panel.getpixel((10, 10)) < 50 and panel.getpixel((10, 140)) < 50      # the ink, at the left edge
+    assert panel.getpixel((590, 75)) > 200                                       # the paper half, at the right edge
 
 
 def test_whole_work_centres_a_tall_one():
     img = Image.new("L", (200, 1000), 0)
+    assert artrender.whole(Image.new("L", (1000, 200), 0), 0.80).size == (1000, 200)     # a wide one: as it is
     out = artrender.whole(img, 0.80)
     assert out.size == (800, 1000)
     assert out.getpixel((10, 500)) == 255 and out.getpixel((790, 500)) == 255
@@ -246,7 +248,7 @@ async def test_store_renders_once_for_both_kinds(tmp_path):
     full = await store.get("a-one", "full")
     assert panel.name == "a-one-r1-panel.png" and full.name == "a-one-r1-full.png"
     with Image.open(panel) as img:
-        assert img.size == (600, 750)
+        assert img.size == (600, 450)     # a 4:3 source at its own height
     assert fetch.calls == ["https://x/a.jpg"]
 
 
@@ -382,7 +384,7 @@ async def test_art_image_route(tmp_path):
         assert r.headers["Content-Type"] == "image/png"
         assert "immutable" in r.headers["Cache-Control"]
         with Image.open(io.BytesIO(await r.read())) as img:
-            assert img.size == (600, 750)
+            assert img.size == (600, 450)     # a 4:3 source at its own height
         assert (await client.get("/art/a-one-full.png", headers=GOOD)).status == 200
         assert (await client.get("/art/nope-panel.png", headers=GOOD)).status == 404
         assert (await client.get("/art/a-one-thumb.png", headers=GOOD)).status == 404

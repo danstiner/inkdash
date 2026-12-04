@@ -50,13 +50,14 @@ QImage ditherToLevels(const QImage &image, int levels)
     return grey;
 }
 
-QSize decodeSize(const QSize &source, const QSize &box, bool crop)
+QSize decodeSize(const QSize &source, const QSize &box, bool crop, bool widthOnly)
 {
-    if (source.isEmpty() || box.width() <= 0 || box.height() <= 0)
+    if (source.isEmpty() || box.width() <= 0 || (box.height() <= 0 && !widthOnly))
         return source;
     const double sx = double(box.width()) / source.width();
     const double sy = double(box.height()) / source.height();
-    const double s = crop ? std::max(sx, sy) : std::min(sx, sy);
+    // widthOnly: as wide as the box, whatever height that gives.
+    const double s = widthOnly ? sx : crop ? std::max(sx, sy) : std::min(sx, sy);
     return QSize(std::max(1, int(std::lround(source.width() * s))),
                  std::max(1, int(std::lround(source.height() * s))));
 }
@@ -95,9 +96,9 @@ namespace {
 class ArtImageResponse : public QQuickImageResponse
 {
 public:
-    ArtImageResponse(const QUrl &url, bool crop, const QSize &box, int levels, QNetworkAccessManager *nam,
+    ArtImageResponse(const QUrl &url, bool crop, bool widthOnly, const QSize &box, int levels, QNetworkAccessManager *nam,
                      std::optional<ArtRetry> retry)
-        : m_url(url), m_crop(crop), m_box(box), m_levels(levels), m_nam(nam), m_retry(retry)
+        : m_url(url), m_crop(crop), m_widthOnly(widthOnly), m_box(box), m_levels(levels), m_nam(nam), m_retry(retry)
     {
         if (url.scheme() == QLatin1String("http") || url.scheme() == QLatin1String("https")) {
             m_network = true;
@@ -170,7 +171,7 @@ private:
         buffer.setData(data);
         buffer.open(QIODevice::ReadOnly);
         QImageReader reader(&buffer);
-        reader.setScaledSize(decodeSize(reader.size(), m_box, m_crop));
+        reader.setScaledSize(decodeSize(reader.size(), m_box, m_crop, m_widthOnly));
         const QImage decoded = reader.read();
         if (decoded.isNull()) {
             // A download cut short or garbled is worth another try; a bad file isn't.
@@ -191,6 +192,7 @@ private:
 
     QUrl m_url;
     bool m_crop;
+    bool m_widthOnly;
     QSize m_box;
     int m_levels;
     QNetworkAccessManager *m_nam = nullptr;
@@ -219,9 +221,10 @@ QQuickImageResponse *ArtImageProvider::requestImageResponse(const QString &id, c
     const int slash = id.indexOf(QLatin1Char('/'));
     const QStringList options = id.left(slash).split(QLatin1Char('+'));
     const bool crop = options.contains(QLatin1String("crop"));
+    const bool widthOnly = options.contains(QLatin1String("width"));
     std::optional<ArtRetry> retry;
     if (options.contains(QLatin1String("retry")))
         retry.emplace(m_retryMinMs, m_retryMaxMs);
     const QUrl url(QUrl::fromPercentEncoding(id.mid(slash + 1).toUtf8()));
-    return new ArtImageResponse(url, crop, requestedSize, m_levels, managers.localData(), retry);
+    return new ArtImageResponse(url, crop, widthOnly, requestedSize, m_levels, managers.localData(), retry);
 }

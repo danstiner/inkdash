@@ -3,8 +3,10 @@
 Pillow only, so tools/prepare_art.py can share it. For a catalog item and its
 source image this makes:
 
-  panel  the dashboard's art box, PANEL_WIDTH wide and PANEL_ASPECT in shape:
-         the whole work on white paper, or a cut of it
+  panel  the dashboard's art box, PANEL_WIDTH wide: the whole work at its own
+         height when it is wider than PANEL_ASPECT (the display sets it at the top
+         of its column, the caption under it), on white paper in that shape when
+         it is narrower, or a cut of it in that shape
   full   the whole (cropped) work for the gallery, within FULL
 
 Sizes are the reMarkable 2's screen px (the app lays out an 800 x 600 design grid
@@ -16,9 +18,9 @@ Item fields used: crop [left, top, right, bottom] as fractions of the source;
 panelCrop, the same but for the panel alone: the dashboard shows that cut and the
 gallery still shows the whole (cropped) work; tone "none" keeps the scan's own
 greys, paper included, instead of stretching them;
-zoom: without it the panel shows the whole (cropped) work, on white paper
-around it (the works are prints and drawings on paper), sitting on the panel's
-bottom edge like the gallery's picture. With it the panel is a cut around
+zoom: without it the panel shows the whole (cropped) work, a narrow one with
+white paper at its sides (the works are prints and drawings on paper). With it
+the panel is a cut around
 focus: 1 fills the panel's shape, below 1 shows more (the cut grows by
 1 / zoom, the overhang white). focus [x, y] as fractions of the cropped image
 (default: the centre of the ink), used only with zoom.
@@ -37,7 +39,7 @@ Image.MAX_IMAGE_PIXELS = 150_000_000      # museum scans run large; still refuse
 PANEL_ASPECT = 0.80                       # width / height
 PANEL_WIDTH = 600
 FULL = (1798, 1188)                       # the gallery's picture box, screen px
-RENDER_VERSION = 5                        # bump when the output changes for the same inputs
+RENDER_VERSION = 6                        # bump when the output changes for the same inputs
 
 
 def tone(img: Image.Image) -> Image.Image:
@@ -66,17 +68,14 @@ def ink_focus(img: Image.Image) -> tuple[float, float]:
 
 
 def whole(img: Image.Image, aspect: float) -> Image.Image:
-    """All of img on white paper in the width/height = aspect shape: a wide work
-    full width on the bottom edge, a tall one full height and centred."""
+    """All of img, no shorter than the width/height = aspect shape: a wide work as
+    it is, a tall one centred on white paper of that shape."""
     w, h = img.size
     if w / h >= aspect:
-        cw, ch = w, round(w / aspect)
-        left, top = 0, ch - h
-    else:
-        cw, ch = round(h * aspect), h
-        left, top = (cw - w) // 2, 0
-    out = Image.new(img.mode, (cw, ch), 255)
-    out.paste(img, (left, top))
+        return img
+    cw = round(h * aspect)
+    out = Image.new(img.mode, (cw, h), 255)
+    out.paste(img, ((cw - w) // 2, 0))
     return out
 
 
@@ -106,7 +105,7 @@ def renditions(src: Image.Image, item: dict) -> dict[str, Image.Image]:
         shaped = cut_around(img, item.get("focus") or ink_focus(img), PANEL_ASPECT, item["zoom"])
     else:
         shaped = whole(img, PANEL_ASPECT)
-    panel = shaped.resize((PANEL_WIDTH, round(PANEL_WIDTH / PANEL_ASPECT)), Image.Resampling.LANCZOS)
+    panel = shaped.resize((PANEL_WIDTH, max(1, round(PANEL_WIDTH * shaped.height / shaped.width))), Image.Resampling.LANCZOS)
     return {"panel": panel, "full": ImageOps.contain(full, FULL, Image.Resampling.LANCZOS)}
 
 

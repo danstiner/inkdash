@@ -139,6 +139,9 @@ private slots:
         QCOMPARE(decodeSize(QSize(600, 682), QSize(549, 626), false), QSize(549, 624));
         QCOMPARE(decodeSize(QSize(1760, 1000), QSize(880, 880), false), QSize(880, 500));
         QCOMPARE(decodeSize(QSize(600, 682), QSize(), true), QSize(600, 682));
+        // Width only: a wide work and a full-height one, each as wide as the box.
+        QCOMPARE(decodeSize(QSize(600, 400), QSize(549, 549), false, true), QSize(549, 366));
+        QCOMPARE(decodeSize(QSize(600, 750), QSize(549, 0), false, true), QSize(549, 686));
     }
 
     // ---- retrying a failed load

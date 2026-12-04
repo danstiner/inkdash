@@ -13,7 +13,8 @@ QtObject {
     property int greyLevels: 0         // the artwork is dithered to these at screen pixels (set by Main.qml)
 
     // An artwork image through the art provider (ArtImageProvider): decoded at
-    // screen pixels, grey, dithered. mode: "crop" (cover the box) or "fit".
+    // screen pixels, grey, dithered. mode: "crop" (cover the box), "fit", or "width"
+    // (as wide as the box, whatever height that gives).
     // retry: a failed download is tried again until it loads (the image stays loading).
     function artSource(url, mode, retry) {
         return url ? "image://art/" + mode + (retry ? "+retry" : "") + "/" + encodeURIComponent(url) : "";

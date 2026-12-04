@@ -16,7 +16,9 @@ public:
     {
         if (id.contains(QStringLiteral("nonexistent")) || id.contains(QStringLiteral("fails-hero")))
             return {};
-        QImage img(8, 8, QImage::Format_Grayscale8);
+        // "wide" in the name: twice as wide as tall; "tall": twice as tall as wide; else square.
+        QImage img(8, id.contains(QStringLiteral("wide")) ? 4 : id.contains(QStringLiteral("tall")) ? 16 : 8,
+                   QImage::Format_Grayscale8);
         img.fill(128);
         *size = img.size();
         return img;

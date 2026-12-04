@@ -88,19 +88,47 @@ Item {
         function test_the_work_shows_once_loaded() {
             const fig = make(root.a);
             compare(picture(fig).source.toString(),
-                    Theme.artSource("http://stub/art/a-panel.png?v=1", "crop", true));
+                    Theme.artSource("http://stub/art/a-panel.png?v=1", "width", true));
             compare(picture(fig).status, Image.Ready);
             compare(title(fig), "Wheat Field");
         }
 
+        // The picture starts at the top, as wide as the column; the caption follows it.
+        function test_a_wide_work_sits_at_the_top_with_its_caption_under_it() {
+            const fig = make({ id: "wide", title: "Wide", artist: "A", date: "1" })
+            const box = find(fig, "artBox"), pic = picture(fig), t = find(fig, "artTitle")
+            compare(pic.status, Image.Ready)
+            compare(box.y, 0)
+            compare(box.height, Math.round(fig.width / 2))
+            compare(pic.y, 0)
+            compare(pic.height, box.height)
+            const capY = t.mapToItem(fig, 0, t.baselineOffset).y - Theme.serifCap * t.font.pixelSize
+            verify(Math.abs(capY - (box.height + Theme.px(12))) < 1.5)
+            verify(fig.creditTop + Theme.text[1] < fig.height - Theme.px(100))      // the spare room is below
+        }
+        function test_a_tall_work_fills_the_room_above_a_bottom_caption() {
+            const fig = make({ id: "tall", title: "Tall", artist: "A", date: "1" })
+            const box = find(fig, "artBox"), pic = picture(fig)
+            compare(box.height, fig.maxBox)
+            compare(fig.creditTop + Theme.text[1], fig.height)
+            compare(pic.height, 2 * fig.width)                                       // cut evenly, top and bottom
+            compare(pic.y, Math.round((box.height - pic.height) / 2))
+            verify(box.clip)
+        }
+        function test_no_picture_yet_keeps_the_caption_at_the_bottom() {
+            const fig = make(root.gone)
+            compare(find(fig, "artBox").height, fig.maxBox)
+            compare(fig.creditTop + Theme.text[1], fig.height)
+        }
+
         function test_the_picture_is_retried_by_the_provider() {
-            verify(picture(make(root.a)).source.toString().startsWith("image://art/crop+retry/"));
+            verify(picture(make(root.a)).source.toString().startsWith("image://art/width+retry/"));
         }
 
         function test_a_new_work_replaces_the_old_one_once_loaded() {
             const fig = make(root.a);
             fig.art = root.b;
-            compare(picture(fig).source.toString(), Theme.artSource("http://stub/art/b-panel.png", "crop", true));
+            compare(picture(fig).source.toString(), Theme.artSource("http://stub/art/b-panel.png", "width", true));
             compare(title(fig), "The Great Wave");
         }
 
@@ -124,7 +152,7 @@ Item {
             ignoreWarning(/Failed to get image from provider/);
             fig.art = root.gone;
             fig.art = root.b;
-            compare(picture(fig).source.toString(), Theme.artSource("http://stub/art/b-panel.png", "crop", true));
+            compare(picture(fig).source.toString(), Theme.artSource("http://stub/art/b-panel.png", "width", true));
             compare(title(fig), "The Great Wave");
         }
 

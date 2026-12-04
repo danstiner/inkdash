@@ -16,7 +16,7 @@ QImage ditherToLevels(const QImage &image, int levels);
 
 // The size to decode `source` at for a box of `box` pixels: covering it
 // (crop) or fitting inside it. An empty box keeps the source size.
-QSize decodeSize(const QSize &source, const QSize &box, bool crop);
+QSize decodeSize(const QSize &source, const QSize &box, bool crop, bool widthOnly = false);
 
 // When to try a failed load again: after the server's Retry-After (seconds or
 // an HTTP date; at least a second, at most an hour) when it sends one, else
