@@ -134,8 +134,22 @@ def test_tone_none_keeps_the_scans_greys():
     kept = artrender.renditions(src, {"image": "x", "tone": "none"})["full"]
     paper, ink = ImageOps.grayscale(src).getpixel((5, 5)), ImageOps.grayscale(src).getpixel((200, 250))
     assert (kept.getpixel((5, 5)), kept.getpixel((kept.width // 2, kept.height // 2))) == (paper, ink)
-    stretched = artrender.renditions(src, {"image": "x"})["full"]
-    assert (stretched.getpixel((5, 5)), stretched.getpixel((stretched.width // 2, stretched.height // 2))) == (255, 0)
+    # By default the greys are stretched half way: the paper lighter but not white, the ink darker but not black.
+    half = artrender.renditions(src, {"image": "x"})["full"]
+    assert abs(half.getpixel((5, 5)) - (paper + 255) / 2) <= 1
+    assert abs(half.getpixel((half.width // 2, half.height // 2)) - ink / 2) <= 1
+    whole = artrender.tone(src)
+    assert (whole.getpixel((5, 5)), whole.getpixel((200, 250))) == (255, 0)
+
+
+def test_a_cut_stays_put_whatever_the_tone():
+    # Faint ink low on aged paper: the cut is found on the stretched greys for both tones.
+    src = Image.new("RGB", (400, 1600), (200, 190, 170))
+    src.paste((120, 120, 120), (100, 1300, 300, 1500))
+    a = artrender.renditions(src, {"image": "x", "zoom": 1})["panel"]
+    b = artrender.renditions(src, {"image": "x", "zoom": 1, "tone": "none"})["panel"]
+    dark = lambda im: [y for y in range(im.height) if im.getpixel((300, y)) < 150][:1]      # noqa: E731
+    assert dark(a) == dark(b) != []
 
 
 # ---- rendering

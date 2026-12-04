@@ -423,11 +423,11 @@
       "credit": "The Cleveland Museum of Art, Open Access (CC0)",
       "source": "https://clevelandart.org/art/1971.232",
       "image": "https://openaccess-cdn.clevelandart.org/1971.232/1971.232_print.jpg",
-      "crop": [
-        0.0,
-        0.45,
-        0.8,
-        0.95
+      "panelCrop": [
+        0.03,
+        0.44,
+        0.97,
+        0.97
       ]
     },
     {
@@ -492,13 +492,12 @@
       "credit": "The Cleveland Museum of Art, Open Access (CC0)",
       "source": "https://clevelandart.org/art/1985.376.g",
       "image": "https://openaccess-cdn.clevelandart.org/1985.376.g/1985.376.g_print.jpg",
-      "crop": [
-        0.2,
-        0.3,
-        0.85,
-        0.85
-      ],
-      "zoom": 1
+      "panelCrop": [
+        0.14,
+        0.36,
+        0.88,
+        0.9
+      ]
     },
     {
       "id": "hokusai-cushion-pine",

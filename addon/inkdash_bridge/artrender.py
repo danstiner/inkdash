@@ -17,7 +17,7 @@ exactly, so neither is scaled up on the tablet.
 Item fields used: crop [left, top, right, bottom] as fractions of the source;
 panelCrop, the same but for the panel alone: the dashboard shows that cut and the
 gallery still shows the whole (cropped) work; tone "none" keeps the scan's own
-greys, paper included, instead of stretching them;
+greys, paper included, instead of brightening them (BRIGHTEN);
 zoom: without it the panel shows the whole (cropped) work, a narrow one with
 white paper at its sides (the works are prints and drawings on paper). With it
 the panel is a cut around
@@ -39,12 +39,16 @@ Image.MAX_IMAGE_PIXELS = 150_000_000      # museum scans run large; still refuse
 PANEL_ASPECT = 0.80                       # width / height
 PANEL_WIDTH = 600
 FULL = (1798, 1188)                       # the gallery's picture box, screen px
-RENDER_VERSION = 6                        # bump when the output changes for the same inputs
+BRIGHTEN = 0.5                            # how far the greys are stretched: 1 takes aged paper to white
+RENDER_VERSION = 7                        # bump when the output changes for the same inputs
 
 
-def tone(img: Image.Image) -> Image.Image:
-    """Greyscale, then stretch so aged paper becomes white and ink stays black."""
-    return ImageOps.autocontrast(ImageOps.grayscale(img), cutoff=(0.5, 2.5))
+def tone(img: Image.Image, strength: float = 1.0) -> Image.Image:
+    """Greyscale, stretched towards aged paper as white and ink as black: all the
+    way at strength 1, half way at 0.5 (the paper keeps some of its tone)."""
+    grey = ImageOps.grayscale(img)
+    stretched = ImageOps.autocontrast(grey, cutoff=(0.5, 2.5))
+    return stretched if strength >= 1 else Image.blend(grey, stretched, strength)
 
 
 def crop_frac(img: Image.Image, box) -> Image.Image:
@@ -98,11 +102,15 @@ def cut_around(img: Image.Image, focus, aspect: float, zoom: float = 1.0) -> Ima
 
 
 def renditions(src: Image.Image, item: dict) -> dict[str, Image.Image]:
-    shade = ImageOps.grayscale if item.get("tone") == "none" else tone
+    def shade(part: Image.Image) -> Image.Image:
+        return ImageOps.grayscale(part) if item.get("tone") == "none" else tone(part, BRIGHTEN)
     full = shade(crop_frac(src, item.get("crop", [0, 0, 1, 1])))
-    img = shade(crop_frac(src, item["panelCrop"])) if "panelCrop" in item else full
+    panel_src = crop_frac(src, item["panelCrop"]) if "panelCrop" in item else None
+    img = shade(panel_src) if panel_src is not None else full
     if "zoom" in item:
-        shaped = cut_around(img, item.get("focus") or ink_focus(img), PANEL_ASPECT, item["zoom"])
+        # The ink is found on the fully stretched greys, whatever the tone shown, so a cut stays where it was.
+        focus = item.get("focus") or ink_focus(tone(panel_src if panel_src is not None else crop_frac(src, item.get("crop", [0, 0, 1, 1]))))
+        shaped = cut_around(img, focus, PANEL_ASPECT, item["zoom"])
     else:
         shaped = whole(img, PANEL_ASPECT)
     panel = shaped.resize((PANEL_WIDTH, max(1, round(PANEL_WIDTH * shaped.height / shaped.width))), Image.Resampling.LANCZOS)
