@@ -63,7 +63,8 @@ def _lock(states: States, opt: CarOpt) -> str | None:
     return {"locked": "Locked", "unlocked": "Unlocked", "open": "Unlocked"}.get(states[opt.lock].state)
 
 
-def car_card(states: States, opt: CarOpt, tz: ZoneInfo) -> dict:
+def car_card(states: States, opt: CarOpt, tz: ZoneInfo, name: str | None = None) -> dict:
+    """`name`: the car's name in Home Assistant, for the card's label (the display says "EV" without one)."""
     battery = whole(num(states, opt.battery))
     mode = _charging(states, opt)
     charging = mode is not None
@@ -85,4 +86,7 @@ def car_card(states: States, opt: CarOpt, tz: ZoneInfo) -> dict:
             parts.append((plug if parts else plug.capitalize(), False))
         status = [{"text": t, "strong": strong} for t, strong in parts]
 
-    return {"type": "car", "battery": battery, "limit": limit, "status": status}
+    card = {"type": "car", "battery": battery, "limit": limit, "status": status}
+    if name and name.strip():
+        card["label"] = name.strip()
+    return card

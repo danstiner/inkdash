@@ -148,3 +148,10 @@ def test_no_charger_uses_car_flag():
 
 def test_charger_unavailable_uses_car_flag():
     assert status(charger_power="unavailable", charging="on") == [("Charging", False)]
+
+
+def test_label_is_the_cars_name_when_known():
+    states, opt = make(battery="72")
+    assert "label" not in car_card(states, opt, TZ)
+    assert "label" not in car_card(states, opt, TZ, "  ")
+    assert car_card(states, opt, TZ, "Ioniq 5")["label"] == "Ioniq 5"

@@ -244,6 +244,9 @@ Item {
         }
 
         function test_car_status_lines() {
+            const named = createTemporaryObject(carC, root, { car: { battery: 72, limit: 80, status: [], label: "Ioniq 5" } })
+            compare(findChild(named, "label").text, "Ioniq 5")
+            compare(findChild(createTemporaryObject(carC, root), "label").text, "EV")
             const car = createTemporaryObject(carC, root)
             compare(texts(car)[0], "EV")
             const cases = [

@@ -62,7 +62,8 @@ def build_contract(inputs: Inputs, opts: Options, now: datetime, memo: Memo) -> 
     if (actions := actions_card(states, opts)) is not None:
         cards.append(actions)
     if opts.car:
-        cards.append(car_card(states, opts.car, tz))
+        # The car is the device its battery sensor belongs to.
+        cards.append(car_card(states, opts.car, tz, inputs.device_names.get(opts.car.battery)))
     cards.append(home_card(states, opts, now, tz, memo.home, inputs.notifications, inputs.device_names))
 
     try:

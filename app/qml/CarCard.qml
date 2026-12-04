@@ -5,12 +5,13 @@ import QtQuick
 Item {
     id: card
     objectName: "car"
-    required property var car          // {battery, limit, status: [{text, strong}]}; battery and limit may be null
+    required property var car          // {battery, limit, status: [{text, strong}], label?}; battery and limit may be null
 
     width: Theme.cardWidth
     height: Theme.px(95)
 
-    SectionLabel { boxTop: 0; text: "EV" }
+    // The car's name from Home Assistant, or "EV" without one.
+    SectionLabel { objectName: "label"; boxTop: 0; width: card.width; elide: Text.ElideRight; text: card.car.label || "EV" }
 
     Txt {
         id: pct
