@@ -287,6 +287,18 @@ async def test_prefetch_fetches_the_next_work_then_the_previous(tmp_path):
     assert all(store.cached(i) for i in (THREE[0], THREE[2])) and not store.cached(THREE[1])
 
 
+async def test_prefetch_takes_the_schedules_next_work_first(tmp_path):
+    fetch = Fetcher()
+    store = ArtStore(THREE, tmp_path, fetch, sleep=lambda s: asyncio.sleep(0),
+                     schedule={"start": "2026-12-04", "ids": ["c-three", "a-one"]})
+    store.prefetch_around("c-three")                                      # tomorrow is a-one by the schedule
+    await store.drained()
+    assert fetch.calls == ["https://x/a.jpg", "https://x/b.jpg"]          # a-one is also the catalog's next
+    store.prefetch_around("a-one")                                        # the schedule's last day: neighbours only
+    await store.drained()
+    assert fetch.calls == ["https://x/a.jpg", "https://x/b.jpg", "https://x/c.jpg"]
+
+
 async def test_prefetch_wraps_and_skips_what_is_cached(tmp_path):
     fetch = Fetcher()
     store = ArtStore(THREE, tmp_path, fetch, sleep=lambda s: asyncio.sleep(0))

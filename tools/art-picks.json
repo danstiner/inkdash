@@ -1,0 +1,1155 @@
+{
+ "note": "Picked artwork for the inkdash art box. 'file' is the working scan name; 'treatment' records every change made to the scan.",
+ "works": [
+  {
+   "ref": "F1",
+   "file": "wm_YoungHare",
+   "title": "Young Hare",
+   "artist": "Albrecht Dürer",
+   "date": "1502",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:Albrecht_D%C3%BCrer_-_Hare,_1502_-_Google_Art_Project.jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/44/Albrecht_D%C3%BCrer_-_Hare%2C_1502_-_Google_Art_Project.jpg/960px-Albrecht_D%C3%BCrer_-_Hare%2C_1502_-_Google_Art_Project.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:Albrecht Dürer - Hare, 1502 - Google Art Project.jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": {
+     "cut_from": {
+      "left": 0.022,
+      "top": 0.018,
+      "right": 0.022,
+      "bottom": 0.02
+     },
+     "unit": "fraction of the scan"
+    },
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "F2",
+   "file": "wm_LittleOwl",
+   "title": "Little Owl",
+   "artist": "Albrecht Dürer",
+   "date": "1508",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:D%C3%BCrer,_Albrecht_-_Kleine_Eule_-_1508.jpg",
+    "image": "https://upload.wikimedia.org/wikipedia/commons/0/07/D%C3%BCrer%2C_Albrecht_-_Kleine_Eule_-_1508.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail_unscaled",
+    "commons_file": "File:Dürer, Albrecht - Kleine Eule - 1508.jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": {
+     "cut_from": {
+      "left": 0.035,
+      "top": 0.015,
+      "right": 0.03,
+      "bottom": 0.03
+     },
+     "unit": "fraction of the scan"
+    },
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "F3",
+   "file": "wm_WingofaBlueRoller",
+   "title": "Wing of a Blue Roller",
+   "artist": "Albrecht Dürer",
+   "date": "c. 1500",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:Albrecht_D%C3%BCrer_-_Der_Fl%C3%BCgel_einer_Blauracke_(ca._1500).jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/d8/Albrecht_D%C3%BCrer_-_Der_Fl%C3%BCgel_einer_Blauracke_%28ca._1500%29.jpg/960px-Albrecht_D%C3%BCrer_-_Der_Fl%C3%BCgel_einer_Blauracke_%28ca._1500%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:Albrecht Dürer - Der Flügel einer Blauracke (ca. 1500).jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": "none",
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "F4",
+   "file": "wm_StagBeetle",
+   "title": "Stag Beetle",
+   "artist": "Albrecht Dürer",
+   "date": "1505",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:Albrecht_D%C3%BCrer_-_Hirschk%C3%A4fer_(1505).jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f0/Albrecht_D%C3%BCrer_-_Hirschk%C3%A4fer_%281505%29.jpg/960px-Albrecht_D%C3%BCrer_-_Hirschk%C3%A4fer_%281505%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:Albrecht Dürer - Hirschkäfer (1505).jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": {
+     "cut_from": {
+      "left": 0.015,
+      "top": 0.015,
+      "right": 0.015,
+      "bottom": 0.015
+     },
+     "unit": "fraction of the scan"
+    },
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "F6",
+   "file": "wm_YoungLionResting",
+   "title": "Young Lion Resting",
+   "artist": "Rembrandt",
+   "date": "c. 1638",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:Young_Lion_Resting.jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c2/Young_Lion_Resting.jpg/960px-Young_Lion_Resting.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:Young Lion Resting.jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": {
+     "cut_from": {
+      "left": 0.01,
+      "top": 0.01,
+      "right": 0.01,
+      "bottom": 0.01
+     },
+     "unit": "fraction of the scan"
+    },
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "F8",
+   "file": "wm_AmericanFlamingo",
+   "title": "American Flamingo",
+   "artist": "Havell after Audubon",
+   "date": "1838",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:Robert_Havell_after_John_James_Audubon,_American_Flamingo,_1838,_NGA_32572.jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/d2/Robert_Havell_after_John_James_Audubon%2C_American_Flamingo%2C_1838%2C_NGA_32572.jpg/960px-Robert_Havell_after_John_James_Audubon%2C_American_Flamingo%2C_1838%2C_NGA_32572.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:Robert Havell after John James Audubon, American Flamingo, 1838, NGA 32572.jpg"
+   },
+   "licence": "CC0",
+   "treatment": {
+    "panel_crop": {
+     "cut_from": {
+      "left": 0.05,
+      "top": 0.02,
+      "right": 0.035,
+      "bottom": 0.05
+     },
+     "unit": "fraction of the scan"
+    },
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "F9",
+   "file": "wm_CarolinaParrot",
+   "title": "Carolina Parrot",
+   "artist": "Havell after Audubon",
+   "date": "1827",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:Robert_Havell_after_John_James_Audubon,_Carolina_Parrot,_1827,_NGA_32167.jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c5/Robert_Havell_after_John_James_Audubon%2C_Carolina_Parrot%2C_1827%2C_NGA_32167.jpg/960px-Robert_Havell_after_John_James_Audubon%2C_Carolina_Parrot%2C_1827%2C_NGA_32167.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:Robert Havell after John James Audubon, Carolina Parrot, 1827, NGA 32167.jpg"
+   },
+   "licence": "CC0",
+   "treatment": {
+    "panel_crop": {
+     "cut_from": {
+      "left": 0.05,
+      "top": 0.02,
+      "right": 0.05,
+      "bottom": 0.085
+     },
+     "unit": "fraction of the scan"
+    },
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "F14",
+   "file": "wm_Whistlejacket",
+   "title": "Whistlejacket",
+   "artist": "George Stubbs",
+   "date": "c. 1762",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:Whistlejacket_by_George_Stubbs_edit.jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/60/Whistlejacket_by_George_Stubbs_edit.jpg/960px-Whistlejacket_by_George_Stubbs_edit.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:Whistlejacket by George Stubbs edit.jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": "none",
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "F12",
+   "file": "wm_BlueandYellowMacaw",
+   "title": "Blue and Yellow Macaw",
+   "artist": "Edward Lear",
+   "date": "1832",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:Ara_ararauna_-Macrocercus_ararauna_Blue_%26_yellow_Maccaw_-by_Edward_Lear_1812-1888.jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a1/Ara_ararauna_-Macrocercus_ararauna_Blue_%26_yellow_Maccaw_-by_Edward_Lear_1812-1888.jpg/960px-Ara_ararauna_-Macrocercus_ararauna_Blue_%26_yellow_Maccaw_-by_Edward_Lear_1812-1888.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:Ara ararauna -Macrocercus ararauna Blue & yellow Maccaw -by Edward Lear 1812-1888.jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": {
+     "cut_from": {
+      "left": 0.0,
+      "top": 0.0,
+      "right": 0.0,
+      "bottom": 0.075
+     },
+     "unit": "fraction of the scan"
+    },
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "F20",
+   "file": "wm_BarnOwl",
+   "title": "Barn Owl",
+   "artist": "Thomas Bewick",
+   "date": "1797",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:Bewick_Thomas_Barn_Owl_Tyto_alba.png",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6e/Bewick_Thomas_Barn_Owl_Tyto_alba.png/960px-Bewick_Thomas_Barn_Owl_Tyto_alba.png?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:Bewick Thomas Barn Owl Tyto alba.png"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": "none",
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "F16",
+   "file": "wm_TigerintheSnow",
+   "title": "Tiger in the Snow",
+   "artist": "Hokusai",
+   "date": "1849",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:Hokusai,_Tiger_in_the_Snow.jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/1e/Hokusai%2C_Tiger_in_the_Snow.jpg/960px-Hokusai%2C_Tiger_in_the_Snow.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:Hokusai, Tiger in the Snow.jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": {
+     "cut_from": {
+      "left": 0.005,
+      "top": 0.005,
+      "right": 0.005,
+      "bottom": 0.005
+     },
+     "unit": "fraction of the scan"
+    },
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "F21",
+   "file": "wm_DodoamongIndianBirds",
+   "title": "Dodo among Indian Birds",
+   "artist": "Ustad Mansur",
+   "date": "c. 1625",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:DodoMansur.jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/36/DodoMansur.jpg/960px-DodoMansur.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:DodoMansur.jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": "none",
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "G1",
+   "file": "wm_NightShiningWhite",
+   "title": "Night-Shining White",
+   "artist": "Han Gan",
+   "date": "c. 750",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:%E5%94%90_%E9%9F%93%E5%B9%B9_%E7%85%A7%E5%A4%9C%E7%99%BD%E5%9C%96_%E5%8D%B7-Night-Shining_White_MET_DP153679.jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/36/%E5%94%90_%E9%9F%93%E5%B9%B9_%E7%85%A7%E5%A4%9C%E7%99%BD%E5%9C%96_%E5%8D%B7-Night-Shining_White_MET_DP153679.jpg/960px-%E5%94%90_%E9%9F%93%E5%B9%B9_%E7%85%A7%E5%A4%9C%E7%99%BD%E5%9C%96_%E5%8D%B7-Night-Shining_White_MET_DP153679.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:唐 韓幹 照夜白圖 卷-Night-Shining White MET DP153679.jpg"
+   },
+   "licence": "CC0",
+   "treatment": {
+    "panel_crop": {
+     "cut_from": {
+      "left": 0.156,
+      "top": 0.129,
+      "right": 0.502,
+      "bottom": 0.066
+     },
+     "unit": "fraction of the scan"
+    },
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "G2",
+   "file": "wm_AsakusaRicefieldscatatth",
+   "title": "Asakusa Ricefields (cat at the window)",
+   "artist": "Hiroshige",
+   "date": "1857",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:Asakusa_tanbo_torinomachi_m%C5%8Dde_LCCN2008660973.jpg",
+    "image": "https://upload.wikimedia.org/wikipedia/commons/1/14/Asakusa_tanbo_torinomachi_m%C5%8Dde_LCCN2008660973.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail_unscaled",
+    "commons_file": "File:Asakusa tanbo torinomachi mōde LCCN2008660973.jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": "auto: the printed block, sheet margin removed (printcrop.blockbox)",
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "G3",
+   "file": "wm_TheHorseinMotion",
+   "title": "The Horse in Motion",
+   "artist": "Eadweard Muybridge",
+   "date": "1878",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:The_Horse_in_Motion_high_res.jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/d2/The_Horse_in_Motion_high_res.jpg/960px-The_Horse_in_Motion_high_res.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:The Horse in Motion high res.jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": "none",
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "G4",
+   "file": "wm_TheOwlsNest",
+   "title": "The Owl's Nest",
+   "artist": "Hieronymus Bosch",
+   "date": "c. 1505",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:Jheronimus_Bosch_-_The_Owl%27s_Nest_-_Google_Art_Project.jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/4a/Jheronimus_Bosch_-_The_Owl%27s_Nest_-_Google_Art_Project.jpg/960px-Jheronimus_Bosch_-_The_Owl%27s_Nest_-_Google_Art_Project.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:Jheronimus Bosch - The Owl's Nest - Google Art Project.jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": {
+     "cut_from": {
+      "left": 0.048,
+      "top": 0.066,
+      "right": 0.052,
+      "bottom": 0.067
+     },
+     "unit": "fraction of the scan"
+    },
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "G8",
+   "file": "wm_JellyfishDiscomedusae",
+   "title": "Jellyfish (Discomedusae)",
+   "artist": "Ernst Haeckel",
+   "date": "1904",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:Haeckel_Discomedusae_8.jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/de/Haeckel_Discomedusae_8.jpg/960px-Haeckel_Discomedusae_8.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:Haeckel Discomedusae 8.jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": "none",
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "G15",
+   "file": "wm_TheOwlandthePussycat",
+   "title": "The Owl and the Pussy-cat",
+   "artist": "Edward Lear",
+   "date": "1871",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:Edward_Lear_The_Owl_and_the_Pussy_Cat_1.jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/64/Edward_Lear_The_Owl_and_the_Pussy_Cat_1.jpg/960px-Edward_Lear_The_Owl_and_the_Pussy_Cat_1.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:Edward Lear The Owl and the Pussy Cat 1.jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": "none",
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "G17",
+   "file": "wm_CatsLionsandaDragon",
+   "title": "Cats, Lions and a Dragon",
+   "artist": "Leonardo da Vinci",
+   "date": "c. 1515",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:Leonardo_da_vinci,_Study_sheet_with_cats,_dragon_and_other_animals.jpg",
+    "image": "https://upload.wikimedia.org/wikipedia/commons/2/25/Leonardo_da_vinci%2C_Study_sheet_with_cats%2C_dragon_and_other_animals.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail_unscaled",
+    "commons_file": "File:Leonardo da vinci, Study sheet with cats, dragon and other animals.jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": {
+     "cut_from": {
+      "left": 0.03,
+      "top": 0.03,
+      "right": 0.04,
+      "bottom": 0.035
+     },
+     "unit": "fraction of the scan"
+    },
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "G19",
+   "file": "wm_DignityandImpudence",
+   "title": "Dignity and Impudence",
+   "artist": "Edwin Landseer",
+   "date": "1839",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:Dignity_and_Impudence,_by_Landseer.png",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c1/Dignity_and_Impudence%2C_by_Landseer.png/960px-Dignity_and_Impudence%2C_by_Landseer.png?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:Dignity and Impudence, by Landseer.png"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": {
+     "cut_from": {
+      "left": 0.012,
+      "top": 0.012,
+      "right": 0.012,
+      "bottom": 0.012
+     },
+     "unit": "fraction of the scan"
+    },
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "N1",
+   "file": "nga_47903",
+   "title": "The Rhinoceros",
+   "artist": "Albrecht Dürer",
+   "date": "1515",
+   "source": {
+    "institution": "National Gallery of Art",
+    "page": "https://www.nga.gov/collection/art-object-page.47903.html",
+    "image": "https://api.nga.gov/iiif/a405d06a-f9b5-4ef9-9509-d27b4ac89bce/full/!900,900/0/default.jpg",
+    "full_image": "https://api.nga.gov/iiif/a405d06a-f9b5-4ef9-9509-d27b4ac89bce/full/max/0/default.jpg"
+   },
+   "licence": "CC0",
+   "treatment": {
+    "panel_crop": {
+     "cut_from": {
+      "left": 0.008,
+      "top": 0.115,
+      "right": 0.008,
+      "bottom": 0.01
+     },
+     "unit": "fraction of the scan"
+    },
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "N4",
+   "file": "cma_150175",
+   "title": "A Sleeping Leopard",
+   "artist": "George Stubbs",
+   "date": "1791",
+   "source": {
+    "institution": "The Cleveland Museum of Art",
+    "page": "https://clevelandart.org/art/1980.90",
+    "image": "https://openaccess-cdn.clevelandart.org/1980.90/1980.90_web.jpg",
+    "full_image": "https://openaccess-cdn.clevelandart.org/1980.90/1980.90_print.jpg"
+   },
+   "licence": "CC0",
+   "treatment": {
+    "panel_crop": {
+     "cut_from": {
+      "left": 0.012,
+      "top": 0.015,
+      "right": 0.012,
+      "bottom": 0.05
+     },
+     "unit": "fraction of the scan"
+    },
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "N9",
+   "file": "nga_55478",
+   "title": "Wild Horse Coming out of the Water (Cheval sauvage)",
+   "artist": "Eugène Delacroix",
+   "date": "1828",
+   "source": {
+    "institution": "National Gallery of Art",
+    "page": "https://www.nga.gov/collection/art-object-page.55478.html",
+    "image": "https://api.nga.gov/iiif/e44ae725-3533-410d-bce7-4fbe628528aa/full/!900,900/0/default.jpg",
+    "full_image": "https://api.nga.gov/iiif/e44ae725-3533-410d-bce7-4fbe628528aa/full/max/0/default.jpg"
+   },
+   "licence": "CC0",
+   "treatment": {
+    "panel_crop": {
+     "cut_from": {
+      "left": 0.03,
+      "top": 0.03,
+      "right": 0.03,
+      "bottom": 0.03
+     },
+     "unit": "fraction of the scan"
+    },
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "N10",
+   "file": "cma_136578",
+   "title": "Young Tiger Playing with its Mother",
+   "artist": "Eugène Delacroix",
+   "date": "1831",
+   "source": {
+    "institution": "The Cleveland Museum of Art",
+    "page": "https://clevelandart.org/art/1961.141",
+    "image": "https://openaccess-cdn.clevelandart.org/1961.141/1961.141_web.jpg",
+    "full_image": "https://openaccess-cdn.clevelandart.org/1961.141/1961.141_print.jpg"
+   },
+   "licence": "CC0",
+   "treatment": {
+    "panel_crop": {
+     "cut_from": {
+      "left": 0.05,
+      "top": 0.09,
+      "right": 0.05,
+      "bottom": 0.15
+     },
+     "unit": "fraction of the scan"
+    },
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "N11",
+   "file": "cma_136595",
+   "title": "Tiger",
+   "artist": "Franz Marc",
+   "date": "1912",
+   "source": {
+    "institution": "The Cleveland Museum of Art",
+    "page": "https://clevelandart.org/art/1961.157",
+    "image": "https://openaccess-cdn.clevelandart.org/1961.157/1961.157_web.jpg",
+    "full_image": "https://openaccess-cdn.clevelandart.org/1961.157/1961.157_print.jpg"
+   },
+   "licence": "CC0",
+   "treatment": {
+    "panel_crop": {
+     "cut_from": {
+      "left": 0.012,
+      "top": 0.015,
+      "right": 0.012,
+      "bottom": 0.015
+     },
+     "unit": "fraction of the scan"
+    },
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "N12",
+   "file": "nga_43034",
+   "title": "Animal Legend (Tierlegende)",
+   "artist": "Franz Marc",
+   "date": "1912",
+   "source": {
+    "institution": "National Gallery of Art",
+    "page": "https://www.nga.gov/collection/art-object-page.43034.html",
+    "image": "https://api.nga.gov/iiif/f63f5bd8-290c-4a37-b819-22e12eeac0cb/full/!900,900/0/default.jpg",
+    "full_image": "https://api.nga.gov/iiif/f63f5bd8-290c-4a37-b819-22e12eeac0cb/full/max/0/default.jpg"
+   },
+   "licence": "CC0",
+   "treatment": {
+    "panel_crop": {
+     "cut_from": {
+      "left": 0.008,
+      "top": 0.01,
+      "right": 0.008,
+      "bottom": 0.01
+     },
+     "unit": "fraction of the scan"
+    },
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "N13",
+   "file": "nga_11607",
+   "title": "Elephant",
+   "artist": "Martin Schongauer",
+   "date": "c. 1480/1490",
+   "source": {
+    "institution": "National Gallery of Art",
+    "page": "https://www.nga.gov/collection/art-object-page.11607.html",
+    "image": "https://api.nga.gov/iiif/7909c663-0c92-4602-a863-cba85b283af8/full/!900,900/0/default.jpg",
+    "full_image": "https://api.nga.gov/iiif/7909c663-0c92-4602-a863-cba85b283af8/full/max/0/default.jpg"
+   },
+   "licence": "CC0",
+   "treatment": {
+    "panel_crop": {
+     "cut_from": {
+      "left": 0.012,
+      "top": 0.015,
+      "right": 0.012,
+      "bottom": 0.012
+     },
+     "unit": "fraction of the scan"
+    },
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "N18",
+   "file": "nga_73676",
+   "title": "White Headed Eagle (Haliaetus leucocephalus)",
+   "artist": "Edward Lear",
+   "date": "published 1832-1837",
+   "source": {
+    "institution": "National Gallery of Art",
+    "page": "https://www.nga.gov/collection/art-object-page.73676.html",
+    "image": "https://api.nga.gov/iiif/05432d47-83d6-43ab-9a27-407c49ca13dc/full/!900,900/0/default.jpg",
+    "full_image": "https://api.nga.gov/iiif/05432d47-83d6-43ab-9a27-407c49ca13dc/full/max/0/default.jpg"
+   },
+   "licence": "CC0",
+   "treatment": {
+    "panel_crop": {
+     "cut_from": {
+      "left": 0.0,
+      "top": 0.0,
+      "right": 0.0,
+      "bottom": 0.085
+     },
+     "unit": "fraction of the scan"
+    },
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "N19",
+   "file": "nga_66755",
+   "title": "Winter: Cat on a Cushion (L'hiver: Chat sur un coussin)",
+   "artist": "Théophile Alexandre Steinlen",
+   "date": "",
+   "source": {
+    "institution": "National Gallery of Art",
+    "page": "https://www.nga.gov/collection/art-object-page.66755.html",
+    "image": "https://api.nga.gov/iiif/16943d3f-1589-4d52-b613-80856cec6ba2/full/!900,900/0/default.jpg",
+    "full_image": "https://api.nga.gov/iiif/16943d3f-1589-4d52-b613-80856cec6ba2/full/max/0/default.jpg"
+   },
+   "licence": "CC0",
+   "treatment": {
+    "panel_crop": "none",
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "N20",
+   "file": "nga_10527",
+   "title": "The Cats: Tsching, Batzar and Blanc-Blanc",
+   "artist": "Théophile Alexandre Steinlen",
+   "date": "",
+   "source": {
+    "institution": "National Gallery of Art",
+    "page": "https://www.nga.gov/collection/art-object-page.10527.html",
+    "image": "https://api.nga.gov/iiif/d7bb9d5d-0803-4b5a-b02c-9271eacb9b05/full/!900,900/0/default.jpg",
+    "full_image": "https://api.nga.gov/iiif/d7bb9d5d-0803-4b5a-b02c-9271eacb9b05/full/max/0/default.jpg"
+   },
+   "licence": "CC0",
+   "treatment": {
+    "panel_crop": {
+     "cut_from": {
+      "left": 0.012,
+      "top": 0.015,
+      "right": 0.012,
+      "bottom": 0.015
+     },
+     "unit": "fraction of the scan"
+    },
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "N25",
+   "file": "cma_152333",
+   "title": "Monkeys by a Stream",
+   "artist": "Nagasawa Rosetsu",
+   "date": "c. 1796",
+   "source": {
+    "institution": "The Cleveland Museum of Art",
+    "page": "https://clevelandart.org/art/1985.192",
+    "image": "https://openaccess-cdn.clevelandart.org/1985.192/1985.192_web.jpg",
+    "full_image": "https://openaccess-cdn.clevelandart.org/1985.192/1985.192_print.jpg"
+   },
+   "licence": "CC0",
+   "treatment": {
+    "panel_crop": {
+     "cut_from": {
+      "left": 0.045,
+      "top": 0.012,
+      "right": 0.045,
+      "bottom": 0.015
+     },
+     "unit": "fraction of the scan"
+    },
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "N36",
+   "file": "nga_66580",
+   "title": "Horse",
+   "artist": "Edgar Degas",
+   "date": "c. 1890",
+   "source": {
+    "institution": "National Gallery of Art",
+    "page": "https://www.nga.gov/collection/art-object-page.66580.html",
+    "image": "https://api.nga.gov/iiif/9ce71457-e143-4f1e-84ab-35da28cb3b7f/full/!900,900/0/default.jpg",
+    "full_image": "https://api.nga.gov/iiif/9ce71457-e143-4f1e-84ab-35da28cb3b7f/full/max/0/default.jpg"
+   },
+   "licence": "CC0",
+   "treatment": {
+    "panel_crop": {
+     "cut_from": {
+      "left": 0.12,
+      "top": 0.11,
+      "right": 0.09,
+      "bottom": 0.055
+     },
+     "unit": "fraction of the scan"
+    },
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "N21",
+   "file": "cma_293239",
+   "title": "Dancing Fox",
+   "artist": "Ohara Koson",
+   "date": "1900–1910s",
+   "source": {
+    "institution": "The Cleveland Museum of Art",
+    "page": "https://clevelandart.org/art/2016.546",
+    "image": "https://openaccess-cdn.clevelandart.org/2016.546/2016.546_web.jpg",
+    "full_image": "https://openaccess-cdn.clevelandart.org/2016.546/2016.546_print.jpg"
+   },
+   "licence": "CC0",
+   "treatment": {
+    "panel_crop": "auto: the printed block, sheet margin removed (printcrop.blockbox)",
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "N22",
+   "file": "cma_111627",
+   "title": "Copper Pheasant by Snowy Waterfall",
+   "artist": "Utagawa Hiroshige",
+   "date": "late 1830s or early 1840s",
+   "source": {
+    "institution": "The Cleveland Museum of Art",
+    "page": "https://clevelandart.org/art/1930.179",
+    "image": "https://openaccess-cdn.clevelandart.org/1930.179/1930.179_web.jpg",
+    "full_image": "https://openaccess-cdn.clevelandart.org/1930.179/1930.179_print.jpg"
+   },
+   "licence": "CC0",
+   "treatment": {
+    "panel_crop": "auto: the printed block, sheet margin removed (printcrop.blockbox)",
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "N23",
+   "file": "cma_152492",
+   "title": "Mandarin Ducks and Flowering Plants",
+   "artist": "Utagawa Hiroshige",
+   "date": "early or mid-1830s",
+   "source": {
+    "institution": "The Cleveland Museum of Art",
+    "page": "https://clevelandart.org/art/1985.314",
+    "image": "https://openaccess-cdn.clevelandart.org/1985.314/1985.314_web.jpg",
+    "full_image": "https://openaccess-cdn.clevelandart.org/1985.314/1985.314_print.jpg"
+   },
+   "licence": "CC0",
+   "treatment": {
+    "panel_crop": "auto: the printed block, sheet margin removed (printcrop.blockbox)",
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "F5",
+   "file": "wm_AnElephant",
+   "title": "An Elephant",
+   "artist": "Rembrandt",
+   "date": "1637",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:Rembrandt_Harmenszoon_van_Rijn_-_An_Elephant,_1637_-_Google_Art_Project.jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/51/Rembrandt_Harmenszoon_van_Rijn_-_An_Elephant%2C_1637_-_Google_Art_Project.jpg/960px-Rembrandt_Harmenszoon_van_Rijn_-_An_Elephant%2C_1637_-_Google_Art_Project.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:Rembrandt Harmenszoon van Rijn - An Elephant, 1637 - Google Art Project.jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": "none",
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "F13",
+   "file": "wm_TheGoldfinch",
+   "title": "The Goldfinch",
+   "artist": "Carel Fabritius",
+   "date": "1654",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:Carel_Fabritius_-_The_Goldfinch_-_605_-_Mauritshuis.jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5b/Carel_Fabritius_-_The_Goldfinch_-_605_-_Mauritshuis.jpg/960px-Carel_Fabritius_-_The_Goldfinch_-_605_-_Mauritshuis.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:Carel Fabritius - The Goldfinch - 605 - Mauritshuis.jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": "none",
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "F7",
+   "file": "wm_TheShell",
+   "title": "The Shell",
+   "artist": "Rembrandt",
+   "date": "1650",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:De_schelp_(Conus_marmoreus)_De_schelp_(Conus_Marmoreus),_RP-P-OB-241.jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/21/De_schelp_%28Conus_marmoreus%29_De_schelp_%28Conus_Marmoreus%29%2C_RP-P-OB-241.jpg/960px-De_schelp_%28Conus_marmoreus%29_De_schelp_%28Conus_Marmoreus%29%2C_RP-P-OB-241.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:De schelp (Conus marmoreus) De schelp (Conus Marmoreus), RP-P-OB-241.jpg"
+   },
+   "licence": "CC0",
+   "treatment": {
+    "panel_crop": "none",
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "F10",
+   "file": "wm_EgretsQuickLessonsinDraw",
+   "title": "Egrets, Quick Lessons in Drawing",
+   "artist": "Hokusai",
+   "date": "1823",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:Egrets_from_Quick_Lessons_in_Simplified_Drawing,_Hokusai,_1823.jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/55/Egrets_from_Quick_Lessons_in_Simplified_Drawing%2C_Hokusai%2C_1823.jpg/960px-Egrets_from_Quick_Lessons_in_Simplified_Drawing%2C_Hokusai%2C_1823.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:Egrets from Quick Lessons in Simplified Drawing, Hokusai, 1823.jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": "none",
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "F17",
+   "file": "wm_HeadofaWalrus",
+   "title": "Head of a Walrus",
+   "artist": "Albrecht Dürer",
+   "date": "1521",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:D%C3%BCrer_Kopf_eines_Walrosses.jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/42/D%C3%BCrer_Kopf_eines_Walrosses.jpg/960px-D%C3%BCrer_Kopf_eines_Walrosses.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:Dürer Kopf eines Walrosses.jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": "none",
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "F18",
+   "file": "wm_Zebra",
+   "title": "Zebra",
+   "artist": "George Stubbs",
+   "date": "1763",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:George_Stubbs_-_Zebra_-_Google_Art_Project.jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f4/George_Stubbs_-_Zebra_-_Google_Art_Project.jpg/960px-George_Stubbs_-_Zebra_-_Google_Art_Project.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:George Stubbs - Zebra - Google Art Project.jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": "none",
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "F24",
+   "file": "wm_Hummingbirds",
+   "title": "Hummingbirds",
+   "artist": "Ernst Haeckel",
+   "date": "1904",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:Haeckel_Trochilidae.jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/8e/Haeckel_Trochilidae.jpg/960px-Haeckel_Trochilidae.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:Haeckel Trochilidae.jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": "none",
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "G7",
+   "file": "wm_TheCatthatWalkedbyHimsel",
+   "title": "The Cat that Walked by Himself",
+   "artist": "Rudyard Kipling",
+   "date": "1902",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:Illustration_to_The_Cat_that_Walked_by_Himself_(Doubleday_ed.).jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a9/Illustration_to_The_Cat_that_Walked_by_Himself_%28Doubleday_ed.%29.jpg/960px-Illustration_to_The_Cat_that_Walked_by_Himself_%28Doubleday_ed.%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:Illustration to The Cat that Walked by Himself (Doubleday ed.).jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": "none",
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "G10",
+   "file": "wm_FishandRocks",
+   "title": "Fish and Rocks",
+   "artist": "Bada Shanren",
+   "date": "1699",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:Bada_Shanren_(Zhu_Da)_-_Fish_and_rocks_-_1989.363.137_-_Metropolitan_Museum_of_Art.jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f9/Bada_Shanren_%28Zhu_Da%29_-_Fish_and_rocks_-_1989.363.137_-_Metropolitan_Museum_of_Art.jpg/960px-Bada_Shanren_%28Zhu_Da%29_-_Fish_and_rocks_-_1989.363.137_-_Metropolitan_Museum_of_Art.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:Bada Shanren (Zhu Da) - Fish and rocks - 1989.363.137 - Metropolitan Museum of Art.jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": "none",
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "G11",
+   "file": "wm_TheDog",
+   "title": "The Dog",
+   "artist": "Francisco Goya",
+   "date": "c. 1820",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:Goya_Dog.jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/38/Goya_Dog.jpg/960px-Goya_Dog.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:Goya Dog.jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": "none",
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  },
+  {
+   "ref": "G16",
+   "file": "wm_CatandBird",
+   "title": "Cat and Bird",
+   "artist": "Paul Klee",
+   "date": "1928",
+   "source": {
+    "institution": "Wikimedia Commons",
+    "page": "https://commons.wikimedia.org/wiki/File:Klee_Paul_Cat_and_Bird.jpg",
+    "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f9/Klee_Paul_Cat_and_Bird.jpg/960px-Klee_Paul_Cat_and_Bird.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "commons_file": "File:Klee Paul Cat and Bird.jpg"
+   },
+   "licence": "Public domain",
+   "treatment": {
+    "panel_crop": "none",
+    "tone": "none",
+    "paper": "untouched",
+    "full_view": "whole scan, uncropped (planned)",
+    "approved": "2026-12-04"
+   }
+  }
+ ]
+}

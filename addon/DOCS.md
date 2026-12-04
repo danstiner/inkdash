@@ -136,14 +136,16 @@ private `/data` folder; it is not served anywhere.
 
 ## Artwork
 
-The add-on also serves the display's artwork: 98 CC0 and public-domain
-works (prints, drawings, naturalist studies) listed in
-`inkdash_bridge/art/catalog.json`. A work is downloaded from its museum when the
+The add-on also serves the display's artwork: 293 CC0 and public-domain
+works (prints, drawings, paintings, naturalist plates) listed in
+`inkdash_bridge/art/catalog.json`. The catalog's `schedule` names the work of
+each day from its start date (`ids[0]` on `start`, `ids[1]` the day after); on a
+day it doesn't cover, the display picks a random work from the date. A work is downloaded from its museum when the
 display first asks for it, rendered greyscale, and kept in `/data/art` (about 1 MB
 a work: a 600 × 682 panel and a 1696 × 1000 gallery image; the source scan is not
-kept). When it serves a work, the add-on also fetches the works either side of it
-in the catalog, one download at a time, so tomorrow's work and the gallery's next
-step are ready. It never fetches the whole list at once, which got it rate limited.
+kept). When it serves a work, the add-on also fetches the schedule's next work and
+the works either side of it in the catalog, one download at a time, so tomorrow's
+work and the gallery's next step are ready. It never fetches the whole list at once, which got it rate limited.
 The cache holds at most 10 MB (some 9 works); past that, the works used least
 recently are deleted. The add-on needs internet access for this.
 

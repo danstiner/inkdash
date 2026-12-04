@@ -329,12 +329,17 @@ class ArtStore:
     # background, the next (tomorrow's) first, one download at a time. Fetching every
     # work at once is what got the add-on rate limited. A neighbour that can't be
     # fetched is not retried: it is asked for again when the display moves on.
+    # With a schedule, tomorrow's work is the one it lists after this one, and
+    # that goes first.
 
     def prefetch_around(self, art_id: str) -> None:
         if self._closed or art_id not in self._by_id or len(self.items) < 2:
             return
         k = next(i for i, item in enumerate(self.items) if item["id"] == art_id)
-        for item in (self.items[(k + 1) % len(self.items)], self.items[k - 1]):
+        ids = (self.schedule or {}).get("ids", [])
+        after = ids[ids.index(art_id) + 1] if art_id in ids[:-1] else None
+        scheduled = [self._by_id[after]] if after in self._by_id else []
+        for item in (*scheduled, self.items[(k + 1) % len(self.items)], self.items[k - 1]):
             if item["id"] != art_id and item["id"] not in self._wanted and not self.cached(item):
                 self._wanted.append(item["id"])
         if self._wanted and (self._worker is None or self._worker.done()):
