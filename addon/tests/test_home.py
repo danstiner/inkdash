@@ -556,12 +556,14 @@ def test_ron_charging_needs_a_level_below_full():
         if level is not None:
             s["sensor.ron_battery"] = st("sensor.ron_battery", level)
         return [r["text"] for r in card(s, opts(vacuum=VacuumOpt("vacuum.ron", battery)))["rows"]]
-    assert rows("92", "sensor.ron_battery") == ["Ron charging"]
+    assert rows("92", "sensor.ron_battery") == ["Ron charging 90%"]         # in steps of 5, rounded down
+    assert rows("99", "sensor.ron_battery") == ["Ron charging 95%"]
+    assert rows("4", "sensor.ron_battery") == ["Ron charging 0%"]
     assert rows("100", "sensor.ron_battery") == []
     assert rows(None, "sensor.ron_battery") == []
     assert rows("unknown", "sensor.ron_battery") == []
     assert rows() == []
-    assert rows(attr=92) == ["Ron charging"]
+    assert rows(attr=92) == ["Ron charging 90%"]
     assert rows(attr=100) == []
     # the sensor wins over the attribute
     assert rows("100", "sensor.ron_battery", attr=50) == []
@@ -717,6 +719,16 @@ def test_ev_row_unplugged_grey_last_change():
     rows = card(states, o)["rows"]
     assert [r["text"] for r in rows] == ["EV 72%", "Printing 3:50\u202fpm"]  # first sight is now, newer than the print
     assert rows[0] == {"icon": "car", "text": "EV 72%", "strong": False, "hideWith": "car"}
+
+
+def test_ev_row_is_led_by_the_cars_name():
+    from inkdash_bridge.sources.home import HomeMemo, home_card
+    o = opts(car=CAR)
+    def text(names):
+        return home_card(ev_states(), o, NOW, TZ, HomeMemo(), device_names=names)["rows"][0]["text"]
+    assert text({"sensor.ev_battery": "Ioniq 5"}) == "Ioniq 5 72%"
+    assert text({"sensor.ev_battery": "  "}) == "EV 72%"
+    assert text({}) == "EV 72%"
 
 
 def test_ev_row_charging_text_and_rises():

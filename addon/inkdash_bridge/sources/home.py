@@ -198,7 +198,8 @@ def _number(value) -> float | None:
 def _vacuum(states: States, opt: VacuumOpt) -> list[dict]:
     """Rows carry private "since" and "kind" keys (when the entity last changed) that home_card removes.
     The Roomba reports "Charging" while docked even when full, so "charging" needs a known
-    level below 100 (never shown: it would redraw every few percent)."""
+    level below 100. The row shows it in steps of 5, rounded down ("Ron charging 60%"), so a
+    charge redraws the row a few times, not with every percent."""
     entity = states.get(opt.entity)
     if entity is None:
         return []
@@ -215,7 +216,7 @@ def _vacuum(states: States, opt: VacuumOpt) -> list[dict]:
         if level is None:
             level = _number(entity.attributes.get("battery_level"))
         if level is not None and level < 100:
-            text = "charging"
+            text = f"charging {int(level // 5 * 5)}%"
     if text is None:
         return []
     return [{"icon": "vacuum", "text": f"{name} {text}", "strong": False, "kind": "vacuum", "since": entity.last_changed}]
@@ -342,9 +343,10 @@ def notification_rows(notifications: Iterable[dict]) -> list[dict]:
             for r in _notification_items(notifications, datetime.now(UTC))]
 
 
-def _ev(states: States, opt: CarOpt, memo: HomeMemo, now: datetime) -> list[dict]:
-    """The EV row; the app shows it only while the EV card is hidden. Its since is when
-    the charge state or the low flag last changed (a new percentage alone is not a change)."""
+def _ev(states: States, opt: CarOpt, memo: HomeMemo, now: datetime, name: str | None = None) -> list[dict]:
+    """The EV row, led by the car's name in Home Assistant ("EV" without one); the app shows
+    it only while the EV card is hidden. Its since is when the charge state or the low flag
+    last changed (a new percentage alone is not a change)."""
     battery, state, limit = ev_status(states, opt)
     if battery is None:
         memo.ev_key = memo.ev_since = None
@@ -352,7 +354,7 @@ def _ev(states: States, opt: CarOpt, memo: HomeMemo, now: datetime) -> list[dict
     low = battery < 20
     if memo.ev_key != (state, low) or memo.ev_since is None:
         memo.ev_key, memo.ev_since = (state, low), now
-    text = f"EV {battery}%" + (f" \u2192 {limit}%" if limit is not None else "")
+    text = f"{(name or '').strip() or 'EV'} {battery}%" + (f" \u2192 {limit}%" if limit is not None else "")
     icon = "car-charging" if state == "charging" else "car"
     return [{"icon": icon, "text": text, "strong": low, "hideWith": "car", "kind": "ev", "since": memo.ev_since}]
 
@@ -386,7 +388,7 @@ def home_card(states: States, opts: Options, now: datetime, tz: ZoneInfo, memo: 
     if opts.litter_box is not None:
         rows += _litter_box(states, opts.litter_box, memo, device_names or {}, now)
     if opts.car is not None:
-        rows += _ev(states, opts.car, memo, now)
+        rows += _ev(states, opts.car, memo, now, (device_names or {}).get(opts.car.battery))
     rows = [r if r.get("since") is not None else dict(r, since=now) for r in rows]
     cutoff = datetime.combine(now.astimezone(tz).date() - timedelta(days=1), time(12, 0), tzinfo=tz)
 
