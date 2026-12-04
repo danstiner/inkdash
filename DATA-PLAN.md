@@ -194,8 +194,8 @@ The `actions` option lists up to three buttons, in order. Each is a `button`
 
 - A light or switch button shows the entity's on/off state. The name is the
   option's `name`, else the entity's friendly name, else its object id.
-- A vacuum button (`"kind": "vacuum"`) is on while the vacuum's state is `cleaning`,
-  and named the same way.
+- A vacuum button (`"kind": "vacuum"`) is on while the vacuum's state is `cleaning`.
+  Its name is "Vacuum" unless the option says otherwise.
 - The `cook` button opens the cooking view (see Cooking). Its name is "Cook"
   unless the option says otherwise.
 - The card is labelled "Actions". More than three buttons are cut.

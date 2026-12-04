@@ -13,12 +13,13 @@ def _light_button(states: States, entity: str, name: str | None) -> dict:
 
 
 def _button(states: States, entity: str, name: str | None) -> dict:
-    """A light or switch is on when on; a vacuum is on while it is cleaning (a tap then sends it home)."""
-    button = _light_button(states, entity, name)
-    if entity.startswith("vacuum."):
-        s = states.get(entity)
-        button.update(kind="vacuum", on=s is not None and s.state.strip().lower() == "cleaning")
-    return button
+    """A light or switch is on when on; a vacuum is on while it is cleaning (a tap then sends it home)
+    and is named "Vacuum" unless the option names it."""
+    if not entity.startswith("vacuum."):
+        return _light_button(states, entity, name)
+    s = states.get(entity)
+    return {"kind": "vacuum", "entity": entity, "name": name or "Vacuum",
+            "on": s is not None and s.state.strip().lower() == "cleaning"}
 
 
 def actions_card(states: States, opts: Options) -> dict | None:
