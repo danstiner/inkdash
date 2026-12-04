@@ -22,6 +22,7 @@ Item {
     required property date now
     property bool loaded: false       // the calendar has data: without it (offline before the first push) no empty-day text
     property var tomorrow: []         // tomorrow's events, the same shape as `events`
+    property bool stale: false        // a calendar is unavailable: the events are the last known, perhaps none
 
     readonly property real rowsTop: Theme.label[1] + Theme.px(2 + 4)      // as in TodoList: the labels and first rows share a y (the 18 px gap shifts the timed rows)
     readonly property real pitch: Theme.text[1] + Theme.px(4)
@@ -55,7 +56,7 @@ Item {
     // ---- tomorrow, in the rows today leaves
     readonly property real sectionGap: Theme.px(24)     // from today's last row (or "Nothing scheduled") to the label
     function rowY(i, allDay) { return rowsTop + i * pitch + (allDayCount && !allDay ? groupGap : 0); }
-    readonly property bool todayComplete: loaded && rows.length === (events || []).length
+    readonly property bool todayComplete: loaded && rows.length === (events || []).length && !(stale && rows.length === 0)
     readonly property real tomorrowTop: (empty ? nothing.boxTop + Theme.label[1]
                                                : rows.length ? rowY(rows.length - 1, rows[rows.length - 1].allDay) + Theme.text[1]
                                                              : 0) + sectionGap
@@ -76,6 +77,19 @@ Item {
     }
 
     SectionLabel { objectName: "label"; boxTop: 0; text: "Today" }
+    // A calendar Home Assistant can't reach: said at the right of the label's line,
+    // so no row moves. An empty list then makes no claim about the day.
+    Txt {
+        objectName: "stale"
+        visible: list.stale
+        boxTop: 0
+        width: list.width
+        horizontalAlignment: Text.AlignRight
+        font.pixelSize: Theme.label[0]
+        lineBox: Theme.label[1]
+        color: Theme.grey
+        text: "Calendar not updating"
+    }
     SectionLabel {
         objectName: "tomorrowLabel"
         visible: list.tomorrowRows.length > 0
@@ -121,7 +135,7 @@ Item {
     }
 
     // ---- an empty day
-    readonly property bool empty: loaded && (events || []).length === 0
+    readonly property bool empty: loaded && !stale && (events || []).length === 0
     // Public domain, one a day: picked by the date alone, so the minute clock
     // doesn't redraw it (an int only notifies when it changes).
     readonly property var quotes: [

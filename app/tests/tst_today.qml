@@ -118,6 +118,30 @@ Item {
             verify(timed.x > 40)           // timed rows keep the time column
         }
 
+        function test_staleCalendar() {
+            // Events last known: they stay, with the note at the right of the label's line.
+            const list = createTemporaryObject(emptyC, root, { stale: true,
+                events: [{start: "10:00", end: "11:00", title: "a"}], tomorrow: [{start: "09:00", end: "10:00", title: "b"}] })
+            const note = findChild(list, "stale"), label = findChild(list, "label")
+            verify(note.visible)
+            compare(note.text, "Calendar not updating")
+            compare(note.color, Theme.grey)
+            compare(note.y, label.y)
+            compare(note.x + note.width, list.width)
+            compare(list.rows.length, 1)
+            compare(list.tomorrowRows.length, 1)
+            // None known: no claim that the day is empty, no quote, no tomorrow.
+            list.events = []
+            verify(note.visible)
+            verify(!findChild(list, "nothing").visible)
+            verify(!findChild(list, "quote").visible)
+            compare(list.tomorrowRows.length, 0)
+            // Back: the note goes and the empty day says so.
+            list.stale = false
+            verify(!note.visible)
+            verify(findChild(list, "nothing").visible)
+        }
+
         function test_emptyDayQuote() {
             // 30 Nov is day 333 of the year: the fourth quote.
             const list = createTemporaryObject(emptyC, root)

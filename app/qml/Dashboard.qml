@@ -123,6 +123,7 @@ Item {
         now: dash.now
         events: dash.d.calendar ? dash.d.calendar.today : []
         loaded: !!(dash.d.calendar && dash.d.calendar.today)
+        stale: !!(dash.d.calendar && dash.d.calendar.stale)
         tomorrow: dash.d.calendar && dash.d.calendar.days && dash.d.calendar.days.length > 1
                   ? dash.d.calendar.days[1].events || [] : []
     }

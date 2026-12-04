@@ -40,6 +40,7 @@ class Inputs:
     timer_lists: dict[str, dict[str, dict]] = field(default_factory=dict)   # entity id -> timer id -> timer
     media_players: list[str] = field(default_factory=list)
     cooking: dict | None = None       # the open picker or recipe, as the contract shows it
+    calendar_stale: bool = False      # a calendar is unavailable: its events are the last it gave
 
 
 @dataclass
@@ -94,6 +95,8 @@ def build_contract(inputs: Inputs, opts: Options, now: datetime, memo: Memo) -> 
         "tasks": tasks_piece(inputs.tasks, local.date()),
         "cards": cards,
     }
+    if inputs.calendar_stale:
+        contract["calendar"]["stale"] = True
     if activity:
         contract["activity"] = activity
     if inputs.cooking:

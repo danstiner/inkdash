@@ -116,6 +116,7 @@ class Bridge:
         self._twice_daily: list[dict] = []
         self._hourly: list[dict] = []
         self._calendar: dict[str, dict] = {}
+        self._calendar_stale = False      # a calendar is unavailable in Home Assistant
         self._device_names: dict[str, str] = {}
         self._platforms: dict[str, str] = {}
         self._tasks: list[TodoTask] = []
@@ -328,6 +329,7 @@ class Bridge:
         # day, so the calendar keeps the events it last gave.
         missing = [c for c in calendar_ids if c not in response]
         self._calendar = {**{c: self._calendar[c] for c in missing if c in self._calendar}, **response}
+        self._calendar_stale = bool(missing)
         if missing:
             self._failed("calendar", HAError("unavailable in Home Assistant: " + ", ".join(missing)))
         else:
@@ -460,6 +462,7 @@ class Bridge:
             timer_lists = {**timer_lists, KITCHEN: self.kitchen.view()}
         inputs = Inputs(self._ha.states, self._tz, self._twice_daily, self._hourly,
                         self._calendar, self._tasks, self._summary,
+                        calendar_stale=self._calendar_stale,
                         notifications=list(self._ha.notifications.values()),
                         device_names=self._device_names, platforms=self._platforms,
                         timer_lists=timer_lists, media_players=list(self._media_players))

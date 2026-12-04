@@ -288,6 +288,8 @@ async def test_calendar_left_out_of_the_response_keeps_its_events(ha, todo, capl
         await h.wait(lambda: any("calendar fetch failed" in r.getMessage() for r in caplog.records))
         assert "calendar.family" in caplog.text
         assert h.bridge.contract["calendar"]["today"] == before
+        assert h.bridge.contract["calendar"]["stale"] is True
+        assert "stale" not in h.published[0]["calendar"]
 
         # One calendar back: its new events show, the other's stay.
         ha.responses[("calendar", "get_events")] = {
@@ -297,6 +299,13 @@ async def test_calendar_left_out_of_the_response_keeps_its_events(ha, todo, capl
         assert h.bridge._calendar["calendar.family"]["events"][0]["summary"] == "Parade"
         assert "calendar.personal" in h.bridge._calendar
         assert not any("calendar recovered" in r.getMessage() for r in caplog.records)
+
+        # Both back: the mark goes.
+        ha.responses[("calendar", "get_events")] = {"calendar.family": {"events": []}, "calendar.personal": {"events": []}}
+        await ha.set_state("calendar.family", "off")
+        await h.wait(lambda: count() == 4)
+        await h.wait(lambda: "stale" not in h.bridge.contract["calendar"])
+        assert h.bridge.contract["calendar"]["today"] == []
 
 
 async def test_weather_refetch_is_throttled(ha, todo):
