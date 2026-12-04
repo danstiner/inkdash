@@ -13,7 +13,7 @@ from .build import Inputs, Memo, build_contract, visible
 from .cooking import Cooking
 from .fmt import error_text
 from .home_store import home_state, load_home_memo, save_home_memo
-from .ha import HAClient
+from .ha import HAClient, HAError
 from .kitchen_timers import KITCHEN, KitchenTimers
 from .mealie import Mealie, find_entry
 from .model import States
@@ -320,11 +320,18 @@ class Bridge:
                 target={"entity_id": calendar_ids}, return_response=True)
             if not isinstance(response, dict):
                 raise ValueError("no calendar response")
-            self._calendar = response
         except Exception as e:
             self._failed("calendar", e)
             return
-        self._succeeded("calendar")
+        # Home Assistant leaves an unavailable calendar (its integration down, a lapsed
+        # sign-in) out of the response without an error: that is no answer, not an empty
+        # day, so the calendar keeps the events it last gave.
+        missing = [c for c in calendar_ids if c not in response]
+        self._calendar = {**{c: self._calendar[c] for c in missing if c in self._calendar}, **response}
+        if missing:
+            self._failed("calendar", HAError("unavailable in Home Assistant: " + ", ".join(missing)))
+        else:
+            self._succeeded("calendar")
         self.rebuild()
 
     async def refresh_forecasts(self) -> None:

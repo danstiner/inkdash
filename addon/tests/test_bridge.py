@@ -246,7 +246,8 @@ async def test_calendar_refetch_on_entity_change(ha, todo):
         count = lambda: sum(1 for c in ha.calls if c["domain"] == "calendar")  # noqa: E731
         assert count() == 1
         ha.responses[("calendar", "get_events")] = {
-            "calendar.family": {"events": [{"start": "2026-11-26", "end": "2026-11-27", "summary": "Parade"}]}}
+            "calendar.family": {"events": [{"start": "2026-11-26", "end": "2026-11-27", "summary": "Parade"}]},
+            "calendar.personal": {"events": []}}
         await ha.set_state("calendar.family", "on")
         await h.wait(lambda: count() == 2)
         await h.wait(lambda: len(h.published) == 2)
@@ -272,6 +273,30 @@ async def test_calendar_failure_keeps_last_value(ha, todo, caplog):
         assert sum(1 for c in ha.calls if c["domain"] == "calendar") == 2
         assert h.bridge.contract["calendar"]["today"][0]["title"] == "Thanksgiving"
         assert len(h.published) == 1
+
+
+async def test_calendar_left_out_of_the_response_keeps_its_events(ha, todo, caplog):
+    # A calendar whose integration is down (say Google's sign-in has lapsed) is unavailable:
+    # Home Assistant leaves it out of the response and reports no error.
+    caplog.set_level(logging.INFO)
+    async with Harness(ha, todo, Intervals(3600, 3600, 3600, 3600, calendar_min_gap_s=0)) as h:
+        before = h.bridge.contract["calendar"]["today"]
+        assert before
+        count = lambda: sum(1 for c in ha.calls if c["domain"] == "calendar")  # noqa: E731
+        ha.responses[("calendar", "get_events")] = {}
+        await ha.set_state("calendar.family", "unavailable")
+        await h.wait(lambda: any("calendar fetch failed" in r.getMessage() for r in caplog.records))
+        assert "calendar.family" in caplog.text
+        assert h.bridge.contract["calendar"]["today"] == before
+
+        # One calendar back: its new events show, the other's stay.
+        ha.responses[("calendar", "get_events")] = {
+            "calendar.family": {"events": [{"start": "2026-11-26", "end": "2026-11-27", "summary": "Parade"}]}}
+        await ha.set_state("calendar.family", "on")
+        await h.wait(lambda: count() == 3)
+        assert h.bridge._calendar["calendar.family"]["events"][0]["summary"] == "Parade"
+        assert "calendar.personal" in h.bridge._calendar
+        assert not any("calendar recovered" in r.getMessage() for r in caplog.records)
 
 
 async def test_weather_refetch_is_throttled(ha, todo):
