@@ -21,7 +21,7 @@ import math
 import random
 import time
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -137,8 +137,21 @@ def load_catalog(path: Path = CATALOG) -> list[dict]:
     return [{**item, "rev": artrender.rev(item)} for item in items]
 
 
-def public_catalog(items: list[dict]) -> dict:
-    return {"items": [{k: item[k] for k in (*PUBLIC, "rev") if k in item} for item in items]}
+def load_schedule(path: Path = CATALOG) -> dict | None:
+    """The artwork of each day, {"start": ISO date, "ids": [...]}: ids[n] is the work for n days
+    after start. None without one."""
+    schedule = json.loads(Path(path).read_text()).get("schedule")
+    if not schedule or not schedule.get("ids"):
+        return None
+    date.fromisoformat(schedule["start"])     # a bad date fails here, at startup
+    return {"start": schedule["start"], "ids": list(schedule["ids"])}
+
+
+def public_catalog(items: list[dict], schedule: dict | None = None) -> dict:
+    out: dict = {"items": [{k: item[k] for k in (*PUBLIC, "rev") if k in item} for item in items]}
+    if schedule:
+        out["schedule"] = schedule
+    return out
 
 
 class ArtStore:
@@ -147,8 +160,10 @@ class ArtStore:
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
                  limit_bytes: int = CACHE_LIMIT_BYTES,
                  clock: Callable[[], float] = time.monotonic,
-                 rand: Callable[[], float] = random.random):
+                 rand: Callable[[], float] = random.random,
+                 schedule: dict | None = None):
         self.items = items
+        self.schedule = schedule          # the artwork of each day, or None (load_schedule)
         self._by_id = {item["id"]: item for item in items}
         self._cache = Path(cache_dir)
         self._fetch = fetch

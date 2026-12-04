@@ -395,7 +395,7 @@ Shown in place of the artwork while something is active (DESIGN.md has the look)
   it, so a reading near the line doesn't flicker.
 
 The artwork comes from the add-on too: `GET /art/catalog.json` and `GET /art/<id>-panel.png` / `-full.png`,
-behind the same token, and cover pictures at `GET /media/<key>-row.png` and `-hero.png`. See the Artwork section of [`addon/DOCS.md`](addon/DOCS.md).
+behind the same token. The catalog's `schedule` (`start`, an ISO date, and `ids`) names the artwork of each day: `ids[n]` shows n days after `start`, by the house's date; on other days the display picks a random work from the date. Cover pictures are at `GET /media/<key>-row.png` and `-hero.png`. See the Artwork section of [`addon/DOCS.md`](addon/DOCS.md).
 
 ## Cooking (recipes from Mealie)
 

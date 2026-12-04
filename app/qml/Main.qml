@@ -126,16 +126,15 @@ Window {
     readonly property DataSource art: artSource.ready ? artSource : builtinArt
     readonly property var artItems: art.ready ? art.data.items : []
     property int artIndex: 0
-    // A different starting point on each boot, then one step a day. Screenshots
-    // (--freeze-clock) always start at the same place.
-    readonly property int artSeed: freezeClock ? 0 : Math.floor(Math.random() * 1000000)
+    // The catalog's schedule names each day's work; on a day it doesn't cover,
+    // a random one picked from the date (Fmt.artOfDay).
 
     function resetState() {
         if (dataSource.ready && freezeClock && d.snapshot)
             now = snapshotTime();
         if (artItems.length) {
             const pinned = artItems.findIndex(a => a.id === initialArtwork);
-            artIndex = pinned >= 0 ? pinned : (Fmt.dayOfYear(now) + artSeed) % artItems.length;
+            artIndex = pinned >= 0 ? pinned : Fmt.artOfDay(artItems, art.data.schedule, now);
         }
     }
     Connections { target: win.dataSource; function onDataChanged() { win.resetState(); } }

@@ -1,5 +1,13 @@
 {
   "_comment": "Artworks the add-on serves at /art/. Each is downloaded once from `image`, rendered greyscale (inkdash_bridge/artrender.py) and cached. crop is [left, top, right, bottom] as fractions of the source. The dashboard's panel shows the whole work unless zoom is set: then it is a cut around focus, the [x, y] point (fractions of the cropped image; by default the centre of the ink), filling the panel at zoom 1 and showing more below 1. shortArtist is used in the dashboard caption. builtin marks the works tools/prepare_art.py also builds into the app, for when the add-on can't be reached. Only CC0 or public-domain works.",
+  "schedule": {
+    "_comment": "The artwork of each day: ids[0] shows on `start` (the house's date), ids[1] the day after, and so on. Past the end, or before the start, the display picks for itself. Append to add days; never reorder or remove what has shown.",
+    "start": "2026-12-04",
+    "ids": [
+      "hokusai-asakusa-honganji",
+      "great-wave"
+    ]
+  },
   "items": [
     {
       "id": "great-wave",

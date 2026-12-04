@@ -191,7 +191,7 @@ def make_app(bridge, opts: Options, *, actions=None, art: ArtStore | None = None
         return ws
 
     async def art_catalog(request: web.Request) -> web.Response:
-        return _json(200, public_catalog(art.items))
+        return _json(200, public_catalog(art.items, art.schedule))
 
     async def art_image(request: web.Request) -> web.StreamResponse:
         try:

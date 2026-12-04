@@ -9,7 +9,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from PIL import Image
 
 from inkdash_bridge import artrender
-from inkdash_bridge.art import ArtStore, FetchError, load_catalog, public_catalog
+from inkdash_bridge.art import ArtStore, FetchError, load_catalog, load_schedule, public_catalog
 from inkdash_bridge.server import make_app
 
 from test_server import GOOD, OPTS, StubBridge
@@ -69,6 +69,24 @@ def test_catalog_licenses_are_open():
 
 def test_builtin_works_are_in_the_catalog():
     assert {i["id"] for i in CATALOG if i.get("builtin")} == {"great-wave", "three-trees", "rhinoceros"}
+
+
+def test_schedule_names_catalog_works_once_each_from_its_start():
+    from datetime import date
+    schedule = load_schedule()
+    assert schedule["start"] == "2026-12-04" and date.fromisoformat(schedule["start"])
+    ids = schedule["ids"]
+    assert ids[:2] == ["hokusai-asakusa-honganji", "great-wave"]     # these days have shown: never reorder
+    assert set(ids) <= {i["id"] for i in CATALOG}
+    assert len(ids) == len(set(ids))
+    assert public_catalog(CATALOG, schedule)["schedule"] == {"start": "2026-12-04", "ids": ids}
+    assert "schedule" not in public_catalog(CATALOG)
+
+
+def test_no_schedule_in_a_catalog_without_one(tmp_path):
+    for body in ('{"items": []}', '{"items": [], "schedule": {"start": "2026-12-04", "ids": []}}'):
+        (tmp_path / "c.json").write_text(body)
+        assert load_schedule(tmp_path / "c.json") is None
 
 
 def test_public_catalog_hides_the_render_settings():

@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import inkdash
+import "../qml/Fmt.js" as Fmt
 
 // The artwork of the day keeps the work on screen until the next one's picture has
 // loaded: a load that fails (the provider retries it) changes nothing on screen.
@@ -23,6 +24,43 @@ Item {
     SignalSpy { id: sourceSpy; signalName: "sourceChanged" }
     SignalSpy { id: statusSpy; signalName: "statusChanged" }
     SignalSpy { id: titleSpy; signalName: "textChanged" }
+
+    TestCase {
+        name: "ArtOfDay"
+
+        function test_schedule_names_each_day() {
+            const items = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }, { id: "e" }]
+            const s = { start: "2026-12-04", ids: ["c", "a", "nope"] }
+            compare(Fmt.artOfDay(items, s, new Date(2026, 11, 4, 0, 0)), 2)     // day 0, from midnight
+            compare(Fmt.artOfDay(items, s, new Date(2026, 11, 4, 23, 59)), 2)
+            compare(Fmt.artOfDay(items, s, new Date(2026, 11, 5, 0, 0)), 0)     // day 1
+            // Not covered (an id the catalog lacks, past the end, before the start, no schedule):
+            // a random work from the date, the same all day, with nothing remembered.
+            const day = new Date(2026, 11, 6, 9, 0)
+            const k = Fmt.artOfDay(items, s, day)
+            verify(k >= 0 && k < 5)
+            compare(Fmt.artOfDay(items, s, new Date(2026, 11, 6, 23, 59)), k)
+            compare(Fmt.artOfDay(items, undefined, day), k)
+            compare(Fmt.artOfDay(items, { start: "2026-12-04", ids: [] }, day), k)
+            compare(Fmt.artOfDay([], s, day), -1)
+            // Over a year of uncovered days the works come up about evenly, and neighbours differ.
+            const big = []; for (let i = 0; i < 100; i++) big.push({ id: "w" + i })
+            const seen = {}; let repeats = 0, last = -1
+            for (let n = 0; n < 365; n++) {
+                const i = Fmt.artOfDay(big, undefined, new Date(2027, 0, 1 + n, 12, 0))
+                seen[i] = (seen[i] || 0) + 1
+                if (i === last) repeats++
+                last = i
+            }
+            verify(Object.keys(seen).length > 90, "works seen: " + Object.keys(seen).length)
+            verify(Math.max(...Object.values(seen)) <= 10)
+            verify(repeats <= 8, "same work two days running: " + repeats)
+            // A year on, across both clock changes, the days still count whole.
+            const long = { start: "2026-12-04", ids: new Array(400).fill("a") }
+            long.ids[365] = "e"
+            compare(Fmt.artOfDay(items, long, new Date(2027, 11, 4, 0, 30)), 4)
+        }
+    }
 
     TestCase {
         name: "Artwork"

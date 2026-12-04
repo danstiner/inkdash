@@ -38,6 +38,27 @@ function shortDate(iso) {                                                // "202
 function inZone(ms, offsetSeconds) {
     return new Date(ms + (offsetSeconds + new Date(ms).getTimezoneOffset() * 60) * 1000);
 }
+// The index in `items` of the artwork for `date` (a house-time Date): the catalog's
+// schedule ({start: "2026-12-04", ids: [...]}) names one work per day from its start,
+// by id. On a day it doesn't cover (before the start, past the end, an id not in
+// `items`) the work is a random one: the date scrambled, so it holds all day and
+// nothing is remembered. -1 with no items.
+function artOfDay(items, schedule, date) {
+    if (!items || !items.length)
+        return -1;
+    const p = schedule && schedule.ids ? String(schedule.start).split("-").map(Number) : [];
+    if (p.length === 3) {
+        // Whole days between two local midnights; rounding absorbs a daylight-saving hour.
+        const day = Math.round((new Date(date.getFullYear(), date.getMonth(), date.getDate())
+                                - new Date(p[0], p[1] - 1, p[2])) / 86400000);
+        const k = day >= 0 && day < schedule.ids.length ? items.findIndex(a => a.id === schedule.ids[day]) : -1;
+        if (k >= 0)
+            return k;
+    }
+    let h = Math.imul(date.getFullYear() * 372 + date.getMonth() * 31 + date.getDate(), 2654435761) >>> 0;
+    h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0;
+    return ((h ^ (h >>> 13)) >>> 0) % items.length;
+}
 function dayOfYear(date) { return Math.floor((date - new Date(date.getFullYear(), 0, 1)) / 86400000); }
 function deg(n) { return n == null ? "—" : Math.round(Number(n)) + "°"; }
 function hiLo(high, low) { return deg(high) + "/ " + deg(low); }

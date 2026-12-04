@@ -12,7 +12,7 @@ import aiohttp
 from aiohttp import web
 
 from .actions import Actions
-from .art import ArtStore, http_fetcher, load_catalog
+from .art import ArtStore, http_fetcher, load_catalog, load_schedule
 from .bridge import Bridge
 from .covers import CoverStore
 from .tablet import TabletSensors
@@ -170,7 +170,8 @@ async def _serve(opts, port: int, bridge, todoist: Todoist | None = None, run_br
     # The artwork: downloaded from the museums as the display asks for it (and its
     # neighbours ahead of time), rendered and cached under data_dir/art.
     art_session = aiohttp.ClientSession()
-    art = ArtStore(load_catalog(), (data_dir or DEV_DATA) / "art", http_fetcher(art_session))
+    art = ArtStore(load_catalog(), (data_dir or DEV_DATA) / "art", http_fetcher(art_session),
+                   schedule=load_schedule())
     await asyncio.to_thread(art.trim)          # a cache from before a lower limit
     try:
         loop = asyncio.get_running_loop()
