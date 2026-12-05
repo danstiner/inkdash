@@ -1,23 +1,27 @@
-IT8951 up in 2206 ms: 1872x1404, firmware 'Seeed_d_0.1', waveform '3M29T'
+IT8951 up in 2206 ms: 1872x1404, firmware 'Seeed_v.0.1', waveform '3M29T'
 touch: GT911 at 0x5d, reports 1872x1404
-temperature: 23.0 C, declared 23 C
-display command: 12.62 ms for 6 words = waiting for ready 12.41 ms + SPI writes 0.14 ms
+temperature: 23.1 C, declared 23 C
+display command, wait before each word (ms): 0.03 6.40 0.01 2.04 2.23 2.23
+display command: 13.16 ms for 6 words = waiting for ready 12.91 ms + SPI writes 0.15 ms
 touch: reports every 10 ms; one status read 0.24 ms
-speculation: drawn 66.7 ms, loaded 50.4 ms (idle work)
+speculation: drawn 67.5 ms, loaded 50.4 ms (idle work)
 fast touch table armed (Some(45) C declared) in 19 ms
-touch: read 0.44 ms | waveform started 13.63 ms after the report | Slint caught up 82.8 ms (hit true, 0 more update(s)) | waveform done 189 ms
-  next speculation ready 241 ms after the report (drawn 66 ms during the waveform, loaded 50 ms after it)
-touch: read 0.44 ms | waveform started 13.63 ms after the report | Slint caught up 82.7 ms (hit true, 0 more update(s)) | waveform done 185 ms
-  next speculation ready 237 ms after the report (drawn 66 ms during the waveform, loaded 50 ms after it)
-touch: read 0.44 ms | waveform started 13.64 ms after the report | Slint caught up 82.8 ms (hit true, 0 more update(s)) | waveform done 185 ms
-  next speculation ready 237 ms after the report (drawn 66 ms during the waveform, loaded 50 ms after it)
-clock tick: pipeline 49.2 ms = draw new 37.1 + draw old 0.0 + diff 0.0
-clock tick: Fast (Du) at (80, 65) 336x216, 0 px changed | load 41.2 ms | display command issued 91.0 ms after the event | command 12.8 ms, busy 327 ms, then engine 0 ms | done 431 ms after the event
-touch: read 0.43 ms | waveform started 13.63 ms after the report | Slint caught up 82.6 ms (hit true, 0 more update(s)) | waveform done 189 ms
-  next speculation ready 242 ms after the report (drawn 68 ms during the waveform, loaded 50 ms after it)
-touch: read 0.44 ms | waveform started 13.62 ms after the report | Slint caught up 82.7 ms (hit true, 0 more update(s)) | waveform done 185 ms
-  next speculation ready 238 ms after the report (drawn 66 ms during the waveform, loaded 50 ms after it)
-touch: read 0.44 ms | waveform started 13.63 ms after the report | Slint caught up 82.8 ms (hit true, 0 more update(s)) | waveform done 185 ms
-  next speculation ready 237 ms after the report (drawn 66 ms during the waveform, loaded 50 ms after it)
-heap [after simulated touches]: internal free 185319 (lowest 41028), psram free 8000904 (lowest 7800196)
+display command armed: true in 36.9 ms
+touch: read 0.44 ms | waveform started 0.65 ms after the report (armed) | Slint caught up 69.7 ms (hit true, 0 more update(s)) | waveform done 176 ms
+  next speculation ready 266 ms after the report (drawn 67 ms during the waveform, loaded 88 ms after it)
+touch: read 0.44 ms | waveform started 0.68 ms after the report (armed) | Slint caught up 69.8 ms (hit true, 0 more update(s)) | waveform done 171 ms
+  next speculation ready 261 ms after the report (drawn 67 ms during the waveform, loaded 88 ms after it)
+touch: read 0.44 ms | waveform started 0.65 ms after the report (armed) | Slint caught up 69.9 ms (hit true, 0 more update(s)) | waveform done 171 ms
+  next speculation ready 261 ms after the report (drawn 67 ms during the waveform, loaded 88 ms after it)
+clock tick: pipeline 216.1 ms = draw new 37.0 + draw old 0.0 + diff 0.0
+clock tick: Fast (Du) at (80, 65) 336x216, 0 px changed | load 41.1 ms | display command issued 257.9 ms after the event | command 12.8 ms, busy 327 ms, then engine 0 ms | done 597 ms after the event
+  disarms so far: 1, 167 ms in all
+touch: read 0.43 ms | waveform started 0.59 ms after the report (armed) | Slint caught up 69.8 ms (hit true, 0 more update(s)) | waveform done 176 ms
+  next speculation ready 266 ms after the report (drawn 67 ms during the waveform, loaded 88 ms after it)
+touch: read 0.44 ms | waveform started 0.66 ms after the report (armed) | Slint caught up 69.9 ms (hit true, 0 more update(s)) | waveform done 171 ms
+  next speculation ready 261 ms after the report (drawn 67 ms during the waveform, loaded 88 ms after it)
+touch: read 0.44 ms | waveform started 0.66 ms after the report (armed) | Slint caught up 69.7 ms (hit true, 0 more update(s)) | waveform done 171 ms
+  next speculation ready 261 ms after the report (drawn 67 ms during the waveform, loaded 88 ms after it)
+heap [after simulated touches]: internal free 184687 (lowest 41068), psram free 8000904 (lowest 7800196)
 cleanup: GC16 at the real temperature on 624x169 took 616 ms
+disarms: 2 (334 ms in all); armed again: true

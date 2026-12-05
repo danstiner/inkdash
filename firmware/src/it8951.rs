@@ -38,6 +38,11 @@ pub struct It8951<'d> {
     reset: PinDriver<'d, Output>,
     image_buffer: u32,
     stats: (Duration, Duration, u32),
+    /// Wait before each word since the last `take_stats`, for the first 16 words.
+    pub per_word: Vec<Duration>,
+    armed: bool,
+    pub disarms: u32,
+    pub disarm_time: Duration,
 }
 
 impl<'d> It8951<'d> {
@@ -47,7 +52,7 @@ impl<'d> It8951<'d> {
         hrdy: PinDriver<'d, Input>,
         reset: PinDriver<'d, Output>,
     ) -> Self {
-        It8951 { spi, cs, hrdy, reset, image_buffer: 0, stats: Default::default() }
+        It8951 { spi, cs, hrdy, reset, image_buffer: 0, stats: Default::default(), per_word: Vec::new(), armed: false, disarms: 0, disarm_time: Duration::ZERO }
     }
 
     fn wait_ready(&mut self) -> Result<()> {
@@ -70,6 +75,9 @@ impl<'d> It8951<'d> {
         let t = Instant::now();
         self.wait_ready()?;
         self.stats.0 += t.elapsed();
+        if self.per_word.len() < 16 {
+            self.per_word.push(t.elapsed());
+        }
         let t = Instant::now();
         self.cs.set_low()?;
         let p = preamble.to_be_bytes();
@@ -83,10 +91,12 @@ impl<'d> It8951<'d> {
 
     /// Time spent waiting for the controller, time in SPI writes, words sent; then reset.
     pub fn take_stats(&mut self) -> (Duration, Duration, u32) {
+        self.per_word.clear();
         std::mem::take(&mut self.stats)
     }
 
     fn cmd(&mut self, cmd: u16, args: &[u16]) -> Result<()> {
+        self.disarm()?;
         // Each word in its own transaction, once the controller is ready. It holds its
         // ready line low for about 2 ms after every word (measured), and rejects words
         // sent before then, so nothing is gained by batching them.
@@ -214,6 +224,46 @@ impl<'d> It8951<'d> {
         self.cs.set_high()?;
         r?;
         self.cmd(0x0022, &[])
+    }
+
+    /// Send a display command up to its width and leave it waiting for the height. The
+    /// controller spends about 2 ms digesting each word before it takes the next (5.7 ms
+    /// after the command word); arming pays those waits while idle.
+    pub fn arm(&mut self, x: u16, y: u16, w: u16) -> Result<()> {
+        self.disarm()?;
+        let lx = if MIRROR_X { WIDTH - x - w } else { x };
+        self.word(0x6000, 0x0034)?;
+        for a in [lx, y, w] {
+            self.word(0x0000, a)?;
+        }
+        self.armed = true;
+        Ok(())
+    }
+
+    /// Finish the armed command: drive `h` rows from its top with `mode`.
+    pub fn fire(&mut self, h: u16, mode: Mode) -> Result<()> {
+        assert!(self.armed, "fire without arm");
+        self.armed = false;
+        self.word(0x0000, h)?;
+        self.word(0x0000, mode as u16)
+    }
+
+    pub fn is_armed(&self) -> bool {
+        self.armed
+    }
+
+    /// Finish an armed command without changing the panel: drive only its top row, which
+    /// the caller made sure reads the same in the image memory as on the panel. Waits for
+    /// that waveform to end.
+    pub fn disarm(&mut self) -> Result<()> {
+        if self.armed {
+            let t = Instant::now();
+            self.fire(1, Mode::Du)?;
+            self.wait_ready()?;
+            self.disarms += 1;
+            self.disarm_time += t.elapsed();
+        }
+        Ok(())
     }
 
     /// Start driving an area with a waveform and return at once; the controller holds its

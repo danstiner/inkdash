@@ -171,10 +171,15 @@ fn main() {
     };
     let mut spec = p.speculate_toggle();
     load(&mut memory, spec.rect, &spec.pixels);
+    let mut top_rows_safe = p.top_row_unchanged(&spec) as usize;
     let (mut guessed, mut extra) = (0, 0);
     for step in 0..6 {
         if step == 3 {
-            // A clock tick in between: its own area only.
+            // A clock tick in between. The armed command is finished first by driving
+            // only the speculated area's top row, which must not change the panel.
+            let before = panel.0.clone();
+            display(&mut panel, &memory, Rect { h: 1, ..spec.rect });
+            assert!(before == panel.0, "disarming changed the panel");
             state.clock = "10:44".into();
             for u in p.advance(state.clone()) {
                 load(&mut memory, u.rect, &u.pixels);
@@ -201,7 +206,9 @@ fn main() {
         }
         spec = p.speculate_toggle();
         load(&mut memory, spec.rect, &spec.pixels);
+        top_rows_safe += p.top_row_unchanged(&spec) as usize;
     }
+    println!("armed display commands: top row unchanged in {top_rows_safe} of 7 speculations");
     let fresh = p.shown.render_rect(Rect::SCREEN, &p.shown.crisp_zones());
     let wrong = fresh.iter().zip(&panel.0).filter(|(a, b)| a != b).count();
     for (i, (a, b)) in fresh.iter().zip(&panel.0).enumerate().filter(|(_, (a, b))| a != b).take(13) {

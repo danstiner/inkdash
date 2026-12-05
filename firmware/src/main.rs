@@ -219,8 +219,18 @@ fn run() -> Result<()> {
     let t = Instant::now();
     epd.start(z.x as u16, z.y as u16, z.w as u16, z.h as u16, Mode::Du)?;
     let sent = t.elapsed();
+    let per: Vec<String> = epd.per_word.iter().map(|d| format!("{:.2}", ms(*d))).collect();
     let (waiting, writing, words) = epd.take_stats();
     epd.wait()?;
+    println!("display command, wait before each word (ms): {}", per.join(" "));
+    // The same once more, after a pause, and right after another command.
+    FreeRtos::delay_ms(500);
+    epd.take_stats();
+    epd.start(z.x as u16, z.y as u16, z.w as u16, z.h as u16, Mode::Du)?;
+    let per: Vec<String> = epd.per_word.iter().map(|d| format!("{:.2}", ms(*d))).collect();
+    epd.take_stats();
+    epd.wait()?;
+    println!("again after 500 ms idle (ms): {}", per.join(" "));
     println!(
         "display command: {:.2} ms for {words} words = waiting for ready {:.2} ms + SPI writes {:.2} ms",
         ms(sent), ms(waiting), ms(writing)
@@ -251,6 +261,9 @@ fn run() -> Result<()> {
     temp.for_touch(&mut epd)?;
     epd.wait()?;
     println!("fast touch table armed ({:?} C declared) in {:.0} ms", FAST_TOUCH_CELSIUS, ms(t.elapsed()));
+    let t = Instant::now();
+    arm_for(&mut epd, &mut pipe, &spec)?;
+    println!("display command armed: {} in {:.1} ms", epd.is_armed(), ms(t.elapsed()));
 
     // Simulated touches. Each starts with a real touch-controller read (no finger, so it
     // reports nothing), then carries on as if it had reported the centre of the toggle.
@@ -267,11 +280,14 @@ fn run() -> Result<()> {
             send(&mut epd, &pipe, &updates, t, "clock tick")?;
             // Re-arm now, while idle, not when the next touch comes.
             temp.for_touch(&mut epd)?;
+            let (n, d) = (epd.disarms, epd.disarm_time);
+            println!("  disarms so far: {n}, {:.0} ms in all", ms(d));
             if overlaps {
                 spec = pipe.speculate_toggle();
                 let r = spec.rect;
                 epd.load(r.x as u16, r.y as u16, r.w as u16, r.h as u16, &spec.pixels)?;
             }
+            arm_for(&mut epd, &mut pipe, &spec)?;
         }
         // A pause between touches, as a person would leave (the clock tick above, when
         // there is one, falls in it).
@@ -289,6 +305,10 @@ fn run() -> Result<()> {
         temp.idle(&mut epd)?;
         FreeRtos::delay_ms(50);
     }
+    if !epd.is_armed() {
+        arm_for(&mut epd, &mut pipe, &spec)?;
+    }
+    println!("disarms: {} ({:.0} ms in all); armed again: {}", epd.disarms, ms(epd.disarm_time), epd.is_armed());
     println!("ready: tap the toggle");
     let mut down = false;
     let mut minute = 43;
@@ -321,13 +341,19 @@ fn run() -> Result<()> {
             send(&mut epd, &pipe, &updates, t, "clock tick")?;
             // Re-arm now, while idle, not when the next touch comes.
             temp.for_touch(&mut epd)?;
+            let (n, d) = (epd.disarms, epd.disarm_time);
+            println!("  disarms so far: {n}, {:.0} ms in all", ms(d));
             if overlaps {
                 spec = pipe.speculate_toggle();
                 let r = spec.rect;
                 epd.load(r.x as u16, r.y as u16, r.w as u16, r.h as u16, &spec.pixels)?;
             }
+            arm_for(&mut epd, &mut pipe, &spec)?;
         }
         temp.idle(&mut epd)?;
+        if !epd.is_armed() && temp.dirty.is_none() {
+            arm_for(&mut epd, &mut pipe, &spec)?;
+        }
         FreeRtos::delay_ms(1);
     }
 }
@@ -423,6 +449,16 @@ impl Temperature {
     }
 }
 
+/// Arm the display command for the speculated area, if finishing it early would be
+/// harmless (its top row is the same before and after).
+fn arm_for(epd: &mut It8951, pipe: &mut Pipeline, spec: &Speculation) -> Result<()> {
+    if pipe.top_row_unchanged(spec) {
+        let r = spec.rect;
+        epd.arm(r.x as u16, r.y as u16, r.w as u16)?;
+    }
+    Ok(())
+}
+
 /// A touch at (x, y), first reported at `t0`. If it lands on the speculated area the
 /// waveform starts at once from what is already in the controller; Slint catches up while
 /// the panel is busy, and anything the speculation missed follows. Returns the next
@@ -446,7 +482,12 @@ fn touched(
     }
     temp.for_touch(epd)?;
     temp.touched(r);
-    epd.start(r.x as u16, r.y as u16, r.w as u16, r.h as u16, Mode::Du)?;
+    let armed = epd.is_armed();
+    if armed {
+        epd.fire(r.h as u16, Mode::Du)?;
+    } else {
+        epd.start(r.x as u16, r.y as u16, r.w as u16, r.h as u16, Mode::Du)?;
+    }
     let started = t0.elapsed();
     pipe.next.tap(x, y);
     let hit = tapped.replace(false);
@@ -459,9 +500,9 @@ fn touched(
     epd.wait()?;
     let done = t0.elapsed();
     println!(
-        "touch: read {:.2} ms | waveform started {:.2} ms after the report | Slint caught up \
+        "touch: read {:.2} ms | waveform started {:.2} ms after the report ({}) | Slint caught up \
          {:.1} ms (hit {hit}, {} more update(s)) | waveform done {:.0} ms",
-        ms(read), ms(started), ms(caught_up), rest.len(), ms(done)
+        ms(read), ms(started), if armed { "armed" } else { "full command" }, ms(caught_up), rest.len(), ms(done)
     );
     if !rest.is_empty() {
         temp.for_other(epd)?;
@@ -471,6 +512,7 @@ fn touched(
     let t = Instant::now();
     let n = next.rect;
     epd.load(n.x as u16, n.y as u16, n.w as u16, n.h as u16, &next.pixels)?;
+    arm_for(epd, pipe, &next)?;
     println!(
         "  next speculation ready {:.0} ms after the report (drawn {:.0} ms during the waveform, loaded {:.0} ms after it)",
         ms(t0.elapsed()), ms(drawn), ms(t.elapsed())

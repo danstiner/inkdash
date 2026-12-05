@@ -29,10 +29,11 @@ SPI at 10 MHz, room at 22 °C):
 
 | | |
 |---|---|
-| Touch report to waveform started, toggle 624 × 169 px | **13.6 ms**: the display command alone (the next state was drawn and loaded while idle) |
-| Touch report to redraw finished | **185–189 ms** with the fast touch waveform (below); 343 ms with the waveform for the real temperature |
-| Finger to redraw finished, estimated | about 190–205 ms: the touch controller reports every 10 ms, we poll every 1 ms, a read takes 0.4 ms |
-| Next touch on the fast path | 237 ms after the last (next state drawn during the waveform, loaded after it) |
+| Touch report to waveform started, toggle 624 × 169 px | **0.6 ms**: the last two words of a display command armed while idle (13.6 ms for a whole command) |
+| Touch report to redraw finished | **171–176 ms** with the fast touch waveform (below); about 330 ms with the waveform for the real temperature |
+| Finger to redraw finished, estimated | about 172–188 ms: the touch controller reports every 10 ms, we poll every 1 ms, a read takes 0.4 ms |
+| Next touch on the fast path | about 270 ms after the last (next state drawn during the waveform, loaded and armed after it) |
+| Cost to other updates | 167 ms more each: finishing the armed command first (see below); a clock tick takes 597 ms instead of 431 |
 | Clean-up of touched areas | one GC16 at the real temperature, 616 ms with a flash, once the screen has been left alone for 5 s |
 | Without speculation | 93 ms to waveform start when only black and white changed; 185–205 ms when old pixels must be drawn and compared |
 | Clock digits change | 77 ms to waveform start, about 410 ms finished |
@@ -70,7 +71,7 @@ the clean-up flash is, needs eyes on the panel. `None` turns it off.
   that long after each word and rejects words sent before then: 0.14 ms of SPI, 12.4 ms
   of waiting for a 6-word display command.
 
-How the 13.6 ms to the ink moving is reached: while idle, the firmware draws what the toggle will look
+How the 0.6 ms to the ink moving is reached: while idle, the firmware draws what the toggle will look
 like after a tap and loads it into the controller's image memory without displaying it.
 A touch inside that area sends only the display command; Slint then processes the tap
 during the waveform and its result is checked against the guess (right 6 of 6 times on
@@ -79,8 +80,19 @@ tick in between is kept; an update that overlaps the speculated area redoes it. 
 desktop runs the same sequence against a model of the controller and ends pixel-identical
 to a fresh render. `evidence/device-touch.log`.
 
+The controller then spends about 2 ms digesting each command word before it takes the
+next (measured: 0.03, 5.7, 0.01, 2.2, 2.2, 2.2 ms before the six words of a display
+command). So while idle the firmware also sends the display command for the speculated
+area up to its width and leaves it waiting; a touch sends only the height and the mode.
+Before anything else can use the controller, the armed command is finished by driving
+just the area's top row, which the speculation step checks is the same before and after
+(the toggle's black border), so the fast waveform leaves it alone. That costs one
+waveform (167 ms) on every other update, and the energy of one; the desktop model
+asserts it changes no pixel.
+
 This relies on the controller driving each waveform from its own record of what the
-panel shows, so that loading without displaying changes nothing visible. That is how
+panel shows, so that loading without displaying changes nothing visible, and on DU not
+driving pixels that do not change. That is how
 partial loads work in the reference drivers, but it needs eyes on the panel to confirm.
 
 Not tried, and each needs eyes on the panel: loading black-and-white updates at 1 bit

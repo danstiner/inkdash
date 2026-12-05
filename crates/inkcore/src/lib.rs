@@ -557,6 +557,16 @@ impl Pipeline {
         Speculation { light_on: state.light_on, rect, pixels }
     }
 
+    /// Whether the speculation leaves the top row of its area as it is now. If so, a
+    /// display command armed for the area can be finished harmlessly by driving just that
+    /// row (unchanged pixels are left alone by the fast waveform).
+    pub fn top_row_unchanged(&mut self, spec: &Speculation) -> bool {
+        let row = Rect { h: 1, ..spec.rect };
+        let crisp = self.shown.crisp_zones();
+        let now = self.shown.render_rect(row, &crisp);
+        now[..] == spec.pixels[..spec.rect.w]
+    }
+
     /// Make the speculated state current; return the updates still needed beyond what the
     /// speculation already put on screen (none when it guessed right).
     pub fn confirm(&mut self, spec: &Speculation) -> Vec<Update> {
