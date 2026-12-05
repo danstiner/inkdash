@@ -11,7 +11,7 @@ Licence: GPL-3.0-only (Slint's licence for embedded use).
 **Slint is a workable choice, with the device-side pipeline written by us around it.**
 It draws straight into grey, shows grey pictures without a colour step, tells us what
 changed, handles touch, and its two UI instances fit in about 30 KB. True 1-bit text
-needs a 40-line patch to its build-time glyph rasteriser (in `patches/`). Its cost on
+needs a small patch (about 100 lines) to its build-time glyph rasteriser (in `patches/`). Its cost on
 this chip is a fixed 27 ms for every draw, however small.
 
 What the spike showed:

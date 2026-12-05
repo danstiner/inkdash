@@ -1,5 +1,5 @@
 --- a/passes/embed_glyphs.rs	2006-07-23 18:21:28
-+++ b/passes/embed_glyphs.rs	2026-12-04 19:33:54
++++ b/passes/embed_glyphs.rs	2026-12-04 19:42:33
 @@ -401,11 +401,11 @@
      let glyphs = if _compiler_config.use_sdf_fonts {
          embed_sdf_glyphs(pixel_sizes, &character_map, &font, fallback_fonts, _variations)
@@ -14,7 +14,7 @@
  
      let font_ref = skrifa::FontRef::from_index(font.font.blob.data(), font.font.index).unwrap();
      let location = skrifa::instance::LocationRef::new(normalized_coords);
-@@ -428,7 +428,18 @@
+@@ -428,16 +428,119 @@
          sdf: _compiler_config.use_sdf_fonts,
          #[cfg(not(feature = "sdf-fonts"))]
          sdf: false,
@@ -32,8 +32,101 @@
 +    Some(std::env::var("SLINT_1BIT_THRESHOLD").ok().and_then(|t| t.parse().ok()).unwrap_or(128))
  }
  
++/// Glyphs for a 1-bit family: hinted for monochrome output (the font's own instructions,
++/// or FreeType's autohinter, ported in skrifa, when it has none), rasterised, and
++/// thresholded so every pixel is fully covered or empty.
  #[cfg(not(target_arch = "wasm32"))]
-@@ -438,6 +449,7 @@
++struct MonoHinter<'a> {
++    font: skrifa::FontRef<'a>,
++    outlines: skrifa::outline::OutlineGlyphCollection<'a>,
++    instance: skrifa::outline::HintingInstance,
++    threshold: u8,
++}
++
++#[cfg(not(target_arch = "wasm32"))]
++impl<'a> MonoHinter<'a> {
++    fn new(font: &'a Font, pixel_size: f32, normalized_coords: &[i16], threshold: u8) -> Option<Self> {
++        use skrifa::outline::{Engine, HintingInstance, HintingOptions, Target};
++        let font = skrifa::FontRef::from_index(font.font.blob.data(), font.font.index).ok()?;
++        let outlines = font.outline_glyphs();
++        let coords: Vec<skrifa::instance::NormalizedCoord> = normalized_coords
++            .iter()
++            .map(|c| skrifa::instance::NormalizedCoord::from_bits(*c))
++            .collect();
++        let options = HintingOptions { engine: Engine::AutoFallback, target: Target::Mono };
++        let instance = HintingInstance::new(
++            &outlines,
++            skrifa::instance::Size::new(pixel_size),
++            skrifa::instance::LocationRef::new(&coords),
++            options,
++        )
++        .ok()?;
++        Some(Self { font, outlines, instance, threshold })
++    }
++
++    /// `None` when this font has no glyph for the character (a fallback font is used).
++    fn glyph(&self, code_point: char) -> Option<BitmapGlyph> {
++        use skrifa::outline::{DrawSettings, OutlinePen};
++        use swash::zeno::{Command, Format, Mask, Origin, Point};
++
++        struct Pen(Vec<Command>);
++        impl OutlinePen for Pen {
++            fn move_to(&mut self, x: f32, y: f32) {
++                self.0.push(Command::MoveTo(Point::new(x, y)))
++            }
++            fn line_to(&mut self, x: f32, y: f32) {
++                self.0.push(Command::LineTo(Point::new(x, y)))
++            }
++            fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
++                self.0.push(Command::QuadTo(Point::new(cx0, cy0), Point::new(x, y)))
++            }
++            fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
++                self.0.push(Command::CurveTo(
++                    Point::new(cx0, cy0),
++                    Point::new(cx1, cy1),
++                    Point::new(x, y),
++                ))
++            }
++            fn close(&mut self) {
++                self.0.push(Command::Close)
++            }
++        }
++
++        let glyph_id = self.font.charmap().map(code_point)?;
++        let outline = self.outlines.get(glyph_id)?;
++        let mut pen = Pen(Vec::new());
++        let metrics = outline.draw(DrawSettings::hinted(&self.instance, false), &mut pen).ok()?;
++        let advance = metrics.advance_width.unwrap_or_else(|| {
++            self.font
++                .glyph_metrics(self.instance.size(), skrifa::instance::LocationRef::default())
++                .advance_width(glyph_id)
++                .unwrap_or(0.)
++        });
++        let x_advance = i16::try_from((advance * 64.) as i64).expect("large advance width");
++        if pen.0.is_empty() {
++            return Some(BitmapGlyph { x: 0, y: 0, width: 0, height: 0, x_advance, data: vec![] });
++        }
++        let mut mask = Mask::new(&pen.0);
++        mask.format(Format::Alpha).origin(Origin::BottomLeft);
++        let (data, p) = mask.render();
++        let data = data.into_iter().map(|a| if a >= self.threshold { 255 } else { 0 }).collect();
++        Some(BitmapGlyph {
++            x: i16::try_from(p.left * 64).expect("large glyph x coordinate"),
++            // With the y-up outline, BottomLeft origin and no explicit size, zeno's `top` is
++            // the glyph's bottom edge, which is what BitmapGlyph::y wants.
++            y: i16::try_from(p.top * 64).expect("large glyph y coordinate"),
++            width: i16::try_from(p.width).expect("large width"),
++            height: i16::try_from(p.height).expect("large height"),
++            x_advance,
++            data,
++        })
++    }
++}
++
++#[cfg(not(target_arch = "wasm32"))]
+ fn embed_alpha_map_glyphs(
+     pixel_sizes: &[i16],
+     character_map: &[char],
      font: &Font,
      fallback_fonts: &[Font],
      normalized_coords: &[i16],
@@ -41,27 +134,19 @@
  ) -> Vec<BitmapGlyphs> {
      use rayon::prelude::*;
      use std::cell::RefCell;
-@@ -471,6 +483,7 @@
-                         let mut scaler = ctx
-                             .builder(font_ref)
-                             .size(*pixel_size as f32)
-+                            .hint(one_bit.is_some())
-                             .normalized_coords(normalized_coords)
-                             .build();
-                         let image = swash::scale::Render::new(&[swash::scale::Source::Outline])
-@@ -489,7 +502,14 @@
-                                     height: i16::try_from(p.height).expect("large height"),
-                                     x_advance: i16::try_from((advance_width * 64.) as i64)
-                                         .expect("large advance width"),
--                                    data: image.data,
-+                                    data: match one_bit {
-+                                        Some(t) => image
-+                                            .data
-+                                            .iter()
-+                                            .map(|&a| if a >= t { 255 } else { 0 })
-+                                            .collect(),
-+                                        None => image.data,
-+                                    },
-                                 }
-                             }
-                             None => BitmapGlyph {
+@@ -450,9 +553,15 @@
+     pixel_sizes
+         .par_iter()
+         .map(|pixel_size| {
++            let mono = one_bit.and_then(|threshold| {
++                MonoHinter::new(font, *pixel_size as f32, normalized_coords, threshold)
++            });
+             let glyph_data = character_map
+                 .par_iter()
+                 .map(|code_point| {
++                    if let Some(glyph) = mono.as_ref().and_then(|m| m.glyph(*code_point)) {
++                        return glyph;
++                    }
+                     let font_to_use = core::iter::once(font)
+                         .chain(fallback_fonts.iter())
+                         .find(|f| swash_font_ref(f).charmap().map(*code_point) != 0)
