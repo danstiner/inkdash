@@ -1,17 +1,25 @@
 heap [boot]: internal free 209831 (lowest 177800), psram free 8386156 (lowest 8386068)
-IT8951 up in 2204 ms: 1872x1404, firmware 'Seeed_v.0.1', waveform '3M29T'
+IT8951 up in 2205 ms: 1872x1404, firmware 'Seeed_v.0.11', waveform '3M29T'
 touch: GT911 at 0x5d, reports every 10 ms
-temperature: 22.1 C, declared 22 C
-experiment page shown in 5319 ms (clear 1433 ms)
-buttons' looks drawn in 1609 ms
-heap [looks drawn]: internal free 115291 (lowest 28876), psram free 6198628 (lowest 6198628)
-button A  Plain: Simulated: Dark 244 ms after the touch (done 576). Light 587 ms after the lift (done 914).
+temperature: 22.3 C, declared 22 C
+experiment page shown in 5291 ms (clear 1433 ms)
+buttons' looks drawn in 1590 ms
+heap [looks drawn]: internal free 134371 (lowest 68572), psram free 6198628 (lowest 6198628)
+button A  Plain: Simulated: Dark 243 ms after the touch (done 576). Light 586 ms after the lift (done 914).
 button B  Ready: Simulated: Dark 13 ms after the touch (done 341). Light 380 ms after the lift (done 708).
-button C  Fast ink: Simulated: Dark 33 ms after the touch (done 206). Light 249 ms after the lift (done 418). Includes 20 ms switching tables.
-button D  Fast, never tidied: Simulated: Dark 13 ms after the touch (done 187). Light 231 ms after the lift (done 405).
+button C  Fast press: Simulated: Dark 33 ms after the touch (done 206). Light 269 ms after the lift (done 602). Includes 40 ms switching tables.
+button D  Fast ink: Simulated: Dark 33 ms after the touch (done 211). Light 255 ms after the lift (done 429). Includes 20 ms switching tables.
 button E  Grey waveform: Simulated: Dark 33 ms after the touch (done 627). Light 666 ms after the lift (done 1255). Includes 20 ms switching tables.
 button F  Fast grey: Simulated: Dark 182 ms after the touch (done 679). Light 722 ms after the lift (done 1213). Includes 24 ms switching tables.
 button B  Ready: Simulated: Dark 34 ms after the touch (done 366). Light 12 ms after the lift (done 340). Includes 21 ms switching tables.
-tidy-up: C  Fast ink redrawn with GC16 in 590 ms
-heap [after simulated presses]: internal free 114483 (lowest 27080), psram free 6198628 (lowest 5909852)
+heap [after simulated presses]: internal free 133459 (lowest 53104), psram free 6198628 (lowest 5909852)
 ready: press the buttons
+touch at (258, 557)
+button A  Plain: Dark 270 ms after the touch (done 597). Light 260 ms after the lift (done 589).
+touch at (759, 450)
+touch at (751, 455)
+button B  Ready: Dark 141 ms after the touch (done 468). Light 13 ms after the lift (done 340).
+touch at (1369, 435)
+button C  Fast press: Dark 34 ms after the touch (done 207). Light 13 ms after the lift (done 346). Includes 20 ms switching tables.
+touch at (919, 1023)
+button E  Grey waveform: Dark 13 ms after the touch (done 606). Light 13 ms after the lift (done 602).

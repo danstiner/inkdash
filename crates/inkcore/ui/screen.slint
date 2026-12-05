@@ -48,8 +48,10 @@ component Choice inherits Rectangle {
             color: b.on ? white : black;
         }
     }
-    Rectangle {
-        visible: b.on && b.greys;
+    // Only the grey buttons get the columns: sixteen elements per button, in both UI
+    // instances, cost about 40 KB of internal RAM when every button had them.
+    if b.greys: Rectangle {
+        visible: b.on;
         x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px;
         HorizontalLayout {
             // 17 apart, so each column is exactly one of the panel's 16 levels.

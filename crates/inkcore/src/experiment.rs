@@ -17,10 +17,19 @@ pub struct Variant {
     /// Pressed, it shows the sixteen greys, drawn with the 16-grey waveform (GC16).
     /// Otherwise it turns black, drawn with the black-and-white one (DU).
     pub greys: bool,
-    /// Uses the waveform table for a much warmer panel: shorter, but under-drives the ink.
-    pub hot: bool,
-    /// Redrawn properly once the screen has been left alone.
-    pub tidy: bool,
+    /// The press, and the release, use the waveform table for a much warmer panel:
+    /// shorter, but it under-drives the ink.
+    pub hot_press: bool,
+    pub hot_release: bool,
+}
+
+impl Variant {
+    fn hot(&self, look: Look) -> bool {
+        match look {
+            Look::Dark => self.hot_press,
+            Look::Light => self.hot_release,
+        }
+    }
 }
 
 pub const VARIANTS: [Variant; 6] = [
@@ -29,60 +38,57 @@ pub const VARIANTS: [Variant; 6] = [
         detail: "Drawn when you touch, then sent to the controller.",
         prepared: false,
         greys: false,
-        hot: false,
-        tidy: false,
+        hot_press: false,
+        hot_release: false,
     },
     Variant {
         title: "B  Ready",
         detail: "Waiting in the controller: a touch only starts the ink.",
         prepared: true,
         greys: false,
-        hot: false,
-        tidy: false,
+        hot_press: false,
+        hot_release: false,
     },
     Variant {
-        title: "C  Fast ink",
-        detail: "As B, with a shorter waveform. Redrawn properly 5 s after your last touch.",
+        title: "C  Fast press",
+        detail: "As B, the press with a shorter waveform, the release driven fully.",
         prepared: true,
         greys: false,
-        hot: true,
-        tidy: true,
+        hot_press: true,
+        hot_release: false,
     },
     Variant {
-        title: "D  Fast, never tidied",
-        detail: "As C, never redrawn: shows what the short waveform leaves behind.",
+        title: "D  Fast ink",
+        detail: "As B, the shorter waveform both ways: shows what it leaves behind.",
         prepared: true,
         greys: false,
-        hot: true,
-        tidy: false,
+        hot_press: true,
+        hot_release: true,
     },
     Variant {
         title: "E  Grey waveform",
         detail: "As B, but pressed shows all 16 greys, drawn with the grey waveform.",
         prepared: true,
         greys: true,
-        hot: false,
-        tidy: false,
+        hot_press: false,
+        hot_release: false,
     },
     Variant {
         title: "F  Fast grey",
-        detail: "As E, with the shorter table, never redrawn: what it does to greys.",
+        detail: "As E, the shorter waveform both ways: what it does to greys.",
         prepared: true,
         greys: true,
-        hot: true,
-        tidy: false,
+        hot_press: true,
+        hot_release: true,
     },
 ];
 
 pub const NOTE: &str = "Each button changes while you hold it. Under it: its last press, timed \
 from when the touch was reported. C, D and F use waveforms meant for a much warmer panel: \
-shorter, but they under-drive the ink. C is redrawn properly, with one flash, 5 s after your \
-last touch.";
+shorter, but they under-drive the ink. Nothing is ever redrawn to tidy up.";
 
 /// The timing lines are redrawn once no one has touched the screen for this long.
 pub const LINES_AFTER: Duration = Duration::from_secs(3);
-/// Fast-ink buttons are redrawn properly once no one has touched the screen for this long.
-pub const TIDY_AFTER: Duration = Duration::from_secs(5);
 
 /// A button's box in layout px: x, y, width, height.
 pub fn layout(i: usize) -> (f32, f32, f32, f32) {
@@ -150,7 +156,6 @@ struct Press {
 
 enum Running {
     Press { button: usize, id: u32, look: Look },
-    Tidy { button: usize, since: Duration },
     Other,
 }
 
@@ -169,7 +174,6 @@ pub struct Bench {
     held: Option<usize>,
     fast: bool,
     running: Option<Running>,
-    untidy: Vec<bool>,
     lines: Vec<Option<String>>,
     queue: VecDeque<Update>,
     last_input: Duration,
@@ -201,7 +205,6 @@ impl Bench {
             held: None,
             fast: false,
             running: None,
-            untidy: vec![false; n],
             lines: vec![None; n],
             queue: VecDeque::new(),
             last_input: Duration::ZERO,
@@ -234,13 +237,12 @@ impl Bench {
         }
     }
 
-    /// Whether nothing is pending: no press under way, no line or tidy-up waiting.
+    /// Whether nothing is pending: no press under way, no line waiting.
     pub fn settled(&self) -> bool {
         self.held.is_none()
             && self.presses.iter().all(Option::is_none)
             && self.lines.iter().all(Option::is_none)
             && self.queue.is_empty()
-            && !self.untidy.iter().any(|&u| u)
             && self.running.is_none()
             && !self.fast
             && (0..VARIANTS.len()).all(|i| self.looks[i].is_none() || self.memory[i] == Look::Dark)
@@ -296,9 +298,9 @@ impl Bench {
         if let Some(i) = (0..n).filter(|&i| self.panel[i] != self.want(i)).min_by_key(|&i| order(i)) {
             let look = self.want(i);
             let v = &VARIANTS[i];
-            if self.fast != v.hot {
-                c.fast_table(v.hot)?;
-                self.fast = v.hot;
+            if self.fast != v.hot(look) {
+                c.fast_table(v.hot(look))?;
+                self.fast = v.hot(look);
                 if let Some(p) = &mut self.presses[i] {
                     p.switching += c.now() - now;
                 }
@@ -313,7 +315,6 @@ impl Bench {
             c.show(self.rects[i], v.greys)?;
             let at = c.now();
             self.panel[i] = look;
-            self.untidy[i] |= v.tidy;
             if let Some(p) = &mut self.presses[i] {
                 match look {
                     Look::Dark => p.dark = Some(at),
@@ -324,7 +325,15 @@ impl Bench {
             return Ok(true);
         }
 
-        // 2. Prepared buttons: the other look into image memory, the held button first.
+        // 2. Ready the held button's release: its table, then (below) its light look.
+        if let Some(i) = self.held {
+            if self.panel[i] == Look::Dark && self.fast != VARIANTS[i].hot(Look::Light) {
+                c.fast_table(VARIANTS[i].hot(Look::Light))?;
+                self.fast = VARIANTS[i].hot(Look::Light);
+                return Ok(true);
+            }
+        }
+        // Prepared buttons: the other look into image memory, the held button first.
         for i in self.held.into_iter().chain(0..n) {
             if self.looks[i].is_some() && self.memory[i] == self.panel[i] {
                 let other = if self.panel[i] == Look::Dark { Look::Light } else { Look::Dark };
@@ -335,7 +344,7 @@ impl Bench {
             }
         }
 
-        // 3. Once the screen has been left alone: timing lines, then tidying up.
+        // 3. Once the screen has been left alone: the room table back, the timing lines.
         if self.held.is_some() || self.presses.iter().any(Option::is_some) || now < self.last_input + LINES_AFTER {
             return Ok(false);
         }
@@ -365,18 +374,6 @@ impl Bench {
             self.queue.extend(updates);
             return Ok(true);
         }
-        if now >= self.last_input + TIDY_AFTER {
-            if let Some(i) = (0..n).find(|&i| self.untidy[i]) {
-                // The image memory may hold the dark look: put the light one back first.
-                let px = self.pixels(i, Look::Light);
-                c.load(self.rects[i], &px)?;
-                self.memory[i] = Look::Light;
-                c.show(self.rects[i], true)?;
-                self.untidy[i] = false;
-                self.running = Some(Running::Tidy { button: i, since: c.now() });
-                return Ok(true);
-            }
-        }
         Ok(false)
     }
 
@@ -398,9 +395,6 @@ impl Bench {
                     self.lines[i] = Some(line);
                     self.presses[i] = None;
                 }
-            }
-            Running::Tidy { button: i, since } => {
-                println!("tidy-up: {} redrawn with GC16 in {:.0} ms", VARIANTS[i].title, ms(now - since));
             }
             Running::Other => {}
         }
