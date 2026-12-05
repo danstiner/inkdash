@@ -95,6 +95,15 @@ impl Rect {
         let b = (((z.y + z.h) * SCALE).ceil() as usize).min(HEIGHT);
         Rect { x, y, w: r.saturating_sub(x), h: b.saturating_sub(y) }
     }
+    pub fn contains(&self, o: &Rect) -> bool {
+        o.x >= self.x && o.y >= self.y && o.right() <= self.right() && o.bottom() <= self.bottom()
+    }
+    pub fn intersects(&self, o: &Rect) -> bool {
+        o.x < self.right() && self.x < o.right() && o.y < self.bottom() && self.y < o.bottom()
+    }
+    pub fn contains_point(&self, x: usize, y: usize) -> bool {
+        x >= self.x && y >= self.y && x < self.right() && y < self.bottom()
+    }
     /// Widened so x and width are multiples of [`ALIGN_X`].
     pub fn aligned(&self) -> Rect {
         let a = ALIGN_X as usize;
@@ -498,6 +507,63 @@ impl Pipeline {
         self.state = state;
         self.timing = timing;
         updates
+    }
+}
+
+/// An update prepared ahead of a touch: what `rect` will show if `state` becomes current.
+/// It can be loaded into the controller while idle, so a touch only has to start the
+/// waveform.
+pub struct Speculation {
+    /// The change it guesses: the toggle's new value. Applied to whatever the state is
+    /// when the touch comes, so updates made in between are kept.
+    pub light_on: bool,
+    pub rect: Rect,
+    /// Levels 0..=15, one byte per pixel.
+    pub pixels: Vec<u8>,
+}
+
+impl Speculation {
+    /// Whether `u` puts on screen nothing the speculation did not already.
+    pub fn covers(&self, u: &Update) -> bool {
+        if !self.rect.contains(&u.rect) {
+            return false;
+        }
+        (0..u.rect.h).all(|row| {
+            let src = &u.pixels[row * u.rect.w..][..u.rect.w];
+            let at = (u.rect.y + row - self.rect.y) * self.rect.w + (u.rect.x - self.rect.x);
+            src == &self.pixels[at..at + u.rect.w]
+        })
+    }
+}
+
+impl Pipeline {
+    /// The pixels `rect` would show if `state` were current, drawn by `shown` without
+    /// changing what either instance records as on screen.
+    pub fn render_as_if(&mut self, state: &DashState, rect: Rect) -> Vec<u8> {
+        let crisp = self.shown.crisp_zones();
+        self.shown.apply(state);
+        let px = self.shown.render_rect(rect, &crisp);
+        let current = self.state.clone();
+        self.shown.apply(&current);
+        px
+    }
+
+    /// Prepare the toggle's next state.
+    pub fn speculate_toggle(&mut self) -> Speculation {
+        let mut state = self.state.clone();
+        state.light_on = !state.light_on;
+        let rect = self.next.toggle_zone().aligned();
+        let pixels = self.render_as_if(&state, rect);
+        Speculation { light_on: state.light_on, rect, pixels }
+    }
+
+    /// Make the speculated state current; return the updates still needed beyond what the
+    /// speculation already put on screen (none when it guessed right).
+    pub fn confirm(&mut self, spec: &Speculation) -> Vec<Update> {
+        let mut state = self.state.clone();
+        state.light_on = spec.light_on;
+        let updates = self.advance(state);
+        updates.into_iter().filter(|u| !spec.covers(u)).collect()
     }
 }
 

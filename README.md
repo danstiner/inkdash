@@ -24,14 +24,17 @@ What the spike showed:
 | Re-render two UI instances for a rectangle, diff, pick a waveform? | Yes. After three partial updates the simulated panel equals a fresh full render, pixel for pixel. | `evidence/3-*.png`, `evidence/desktop.log` |
 | Same code on desktop and device? | Yes, the `inkcore` crate is shared unchanged. | `evidence/device.log` |
 
-Measured on the E1003 (taps injected in software; ESP32-S3 at 240 MHz, SPI at 10 MHz):
+Measured on the E1003 (touches simulated in software, see below; ESP32-S3 at 240 MHz,
+SPI at 10 MHz, room at 22 °C):
 
 | | |
 |---|---|
-| Tap to display command sent, toggle 608 × 161 px | 93 ms (draw 53, load 27–47, command 13) |
-| Tap to update finished | 435 ms; 330 ms of it is the panel's fast (DU) waveform |
-| Same, when the old pixels must also be drawn and compared | 185–205 ms to command, about 530–550 ms finished |
-| Clock digits change | 62–77 ms to command, about 400 ms finished |
+| Touch report to waveform started, toggle 624 × 169 px | **13.6 ms**: the display command alone (the next state was drawn and loaded while idle) |
+| Finger to waveform started, estimated | about 15–25 ms: the touch controller reports every 10 ms, we poll every 1 ms, a read takes 0.4 ms |
+| Touch report to waveform finished | 343 ms; the panel's fast (DU) waveform takes 322–334 ms at 22 °C, whatever the area |
+| Next touch on the fast path | 395 ms after the last (next state drawn during the waveform, loaded after it) |
+| Without speculation | 93 ms to waveform start when only black and white changed; 185–205 ms when old pixels must be drawn and compared |
+| Clock digits change | 77 ms to waveform start, about 410 ms finished |
 | Draw one rectangle | 27 ms fixed + about 0.4 µs per pixel (16 × 16: 27 ms; 608 × 161: 65 ms; 1872 × 108: 95 ms; the 586 × 470 grey picture: 143 ms; the 1-bit text block: 105 ms) |
 | Full screen | draw 1.4 s, load 1.4 s, 16-grey waveform 0.64 s |
 | Create both UI instances | 46 ms |
@@ -39,6 +42,42 @@ Measured on the E1003 (taps injected in software; ESP32-S3 at 240 MHz, SPI at 10
 | Memory at peak | about 170 KB internal RAM in use (41 KB of 210 KB left) and 310 KB of PSRAM, plus the picture |
 | The 585 × 468 grey picture | 278 KB of PSRAM, one copy shared by both UI instances |
 | Firmware size | 6.1 MB, mostly pre-rendered glyphs: every font family at every text size the UI uses |
+
+## Touch latency
+
+The aim was touch to redraw under 200 ms. Touch to the ink starting to move is now
+about 15–25 ms. Touch to the redraw being finished cannot go under about 325 ms on
+this panel at room temperature:
+
+- **The waveform file holds three modes.** It is `3M29T`: INIT (0), DU (1) and GC16
+  (2). Modes 3–7 (GL16, GLR16, GLD16, DU4, A2) return in 38 ms and drive nothing, so
+  the faster A2 mode does not exist here, and grey updates must use GC16 (591 ms, with
+  a flash). `evidence/device-waveforms.log`.
+- **DU is fixed by temperature, not area.** 323 ms for 16 × 16 px, 322 ms for the
+  toggle, 376 ms for the whole screen. Declaring a warmer panel shortens it (297 ms at
+  25 °C, 236 at 30, 212 at 35) by driving the ink with less energy than it needs at the
+  real temperature; the firmware declares the temperature the board's SHT40 measures.
+- **The controller takes about 2 ms per command word.** It holds its ready line low
+  that long after each word and rejects words sent before then: 0.14 ms of SPI, 12.4 ms
+  of waiting for a 6-word display command.
+
+How the 13.6 ms is reached: while idle, the firmware draws what the toggle will look
+like after a tap and loads it into the controller's image memory without displaying it.
+A touch inside that area sends only the display command; Slint then processes the tap
+during the waveform and its result is checked against the guess (right 6 of 6 times on
+the device, so nothing more was sent). A speculation records only its change, so a clock
+tick in between is kept; an update that overlaps the speculated area redoes it. The
+desktop runs the same sequence against a model of the controller and ends pixel-identical
+to a fresh render. `evidence/device-touch.log`.
+
+This relies on the controller driving each waveform from its own record of what the
+panel shows, so that loading without displaying changes nothing visible. That is how
+partial loads work in the reference drivers, but it needs eyes on the panel to confirm.
+
+Not tried, and each needs eyes on the panel: loading black-and-white updates at 1 bit
+per pixel (4 times less data; ESPHome does this on this board); SPI writes at 20 MHz
+(reads fail at 20 MHz); keeping both toggle states in controller memory and switching
+between them with the display-from-address command, which would remove the reload.
 
 ## What had to be worked around
 
@@ -69,6 +108,8 @@ Board findings, independent of Slint:
   10 MHz works.
 - The controller holds its ready line busy for the whole waveform, so the host cannot
   queue a second update while one runs.
+- An ESP32 reset does not reset the controller; the firmware cuts both power rails for
+  300 ms at boot so it always starts clean.
 - USB is a CH340K serial bridge: flashing is slow, and above 230400 baud it drops bytes.
 
 ## Fallback

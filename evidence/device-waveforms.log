@@ -1,0 +1,18 @@
+IT8951 up in 2206 ms: 1872x1404, firmware 'Seeed_d_0.1', waveform '3M29T'
+temperature: 21.8 C, declared 22 C
+command cost: 3 words in 20.22 ms
+mode 0: busy 1386 ms (total with command 1399.0 ms)
+mode 1: busy 334 ms (total with command 347.0 ms)
+mode 2: busy 591 ms (total with command 604.0 ms)
+mode 3: busy 38 ms (total with command 51.0 ms)
+mode 4: busy 38 ms (total with command 51.0 ms)
+mode 5: busy 38 ms (total with command 51.0 ms)
+mode 6: busy 38 ms (total with command 51.0 ms)
+mode 7: busy 38 ms (total with command 51.0 ms)
+DU at declared 22 C: busy 334 ms
+DU at declared 25 C: busy 297 ms
+DU at declared 30 C: busy 236 ms
+DU at declared 35 C: busy 212 ms
+DU on 16x16: busy 323 ms
+DU on 624x169: busy 322 ms
+DU on 1872x1404: busy 376 ms

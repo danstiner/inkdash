@@ -37,6 +37,7 @@ pub struct It8951<'d> {
     hrdy: PinDriver<'d, Input>,
     reset: PinDriver<'d, Output>,
     image_buffer: u32,
+    stats: (Duration, Duration, u32),
 }
 
 impl<'d> It8951<'d> {
@@ -46,7 +47,7 @@ impl<'d> It8951<'d> {
         hrdy: PinDriver<'d, Input>,
         reset: PinDriver<'d, Output>,
     ) -> Self {
-        It8951 { spi, cs, hrdy, reset, image_buffer: 0 }
+        It8951 { spi, cs, hrdy, reset, image_buffer: 0, stats: Default::default() }
     }
 
     fn wait_ready(&mut self) -> Result<()> {
@@ -56,8 +57,9 @@ impl<'d> It8951<'d> {
             if Instant::now() > end {
                 bail!("IT8951 not ready after 5 s");
             }
-            // Spin for short waits; sleep a tick at a time for long ones.
-            if start.elapsed() > Duration::from_micros(500) {
+            // Spin for short waits (the controller is usually ready within microseconds);
+            // sleep a tick at a time only for long ones such as a running waveform.
+            if start.elapsed() > Duration::from_millis(5) {
                 FreeRtos::delay_ms(1);
             }
         }
@@ -65,16 +67,29 @@ impl<'d> It8951<'d> {
     }
 
     fn word(&mut self, preamble: u16, word: u16) -> Result<()> {
+        let t = Instant::now();
         self.wait_ready()?;
+        self.stats.0 += t.elapsed();
+        let t = Instant::now();
         self.cs.set_low()?;
         let p = preamble.to_be_bytes();
         let w = word.to_be_bytes();
         let r = self.spi.write(&[p[0], p[1], w[0], w[1]]);
         self.cs.set_high()?;
+        self.stats.1 += t.elapsed();
+        self.stats.2 += 1;
         Ok(r?)
     }
 
+    /// Time spent waiting for the controller, time in SPI writes, words sent; then reset.
+    pub fn take_stats(&mut self) -> (Duration, Duration, u32) {
+        std::mem::take(&mut self.stats)
+    }
+
     fn cmd(&mut self, cmd: u16, args: &[u16]) -> Result<()> {
+        // Each word in its own transaction, once the controller is ready. It holds its
+        // ready line low for about 2 ms after every word (measured), and rejects words
+        // sent before then, so nothing is gained by batching them.
         self.word(0x6000, cmd)?;
         for a in args {
             self.word(0x0000, *a)?;
@@ -121,8 +136,8 @@ impl<'d> It8951<'d> {
         FreeRtos::delay_ms(20);
         self.reset.set_high()?;
         FreeRtos::delay_ms(200);
-        self.wait_ready()?;
-        self.run()?;
+        self.wait_ready().map_err(|e| e.context("after reset"))?;
+        self.run().map_err(|e| e.context("SYS_RUN"))?;
         self.cmd(0x0039, &[0x0002, vcom_mv])?;
         // This board ships with the controller's temperature sensing off; without a
         // declared temperature the waveforms come from the wrong table.
@@ -140,6 +155,20 @@ impl<'d> It8951<'d> {
         };
         self.write_reg(0x0004, 1)?; // I80CPCR: packed writes
         Ok(Info { width: raw[0], height: raw[1], firmware: text(&raw[4..12]), lut: text(&raw[12..20]) })
+    }
+
+    /// Declare the panel temperature, which picks the waveform table.
+    pub fn set_temperature(&mut self, celsius: u16) -> Result<()> {
+        self.cmd(0x0040, &[0x0001, celsius])
+    }
+
+    /// Any mode number, for probing what this panel's waveform file contains.
+    pub fn display_raw(&mut self, x: u16, y: u16, w: u16, h: u16, mode: u16) -> Result<Duration> {
+        let lx = if MIRROR_X { WIDTH - x - w } else { x };
+        self.cmd(0x0034, &[lx, y, w, h, mode])?;
+        let t = Instant::now();
+        self.wait_ready()?;
+        Ok(t.elapsed())
     }
 
     pub fn run(&mut self) -> Result<()> {
@@ -185,6 +214,18 @@ impl<'d> It8951<'d> {
         self.cs.set_high()?;
         r?;
         self.cmd(0x0022, &[])
+    }
+
+    /// Start driving an area with a waveform and return at once; the controller holds its
+    /// ready line busy until the waveform ends.
+    pub fn start(&mut self, x: u16, y: u16, w: u16, h: u16, mode: Mode) -> Result<()> {
+        let lx = if MIRROR_X { WIDTH - x - w } else { x };
+        self.cmd(0x0034, &[lx, y, w, h, mode as u16])
+    }
+
+    /// Wait for the running waveform (or command) to finish.
+    pub fn wait(&mut self) -> Result<()> {
+        self.wait_ready()
     }
 
     /// Drive an area with a waveform. Returns how long the command took to send and how

@@ -154,8 +154,63 @@ fn main() {
     updates.iter().for_each(|u| panel.apply(u));
     panel.save_marked("out/3-date-update.png", &updates);
 
+    // Speculative taps against a model of the controller: loads go to its image memory,
+    // and only a display command copies an area of that memory onto the panel.
+    let mut memory = panel.0.clone();
+    let load = |memory: &mut Vec<u8>, rect: Rect, px: &[u8]| {
+        for row in 0..rect.h {
+            let d = (rect.y + row) * WIDTH + rect.x;
+            memory[d..d + rect.w].copy_from_slice(&px[row * rect.w..][..rect.w]);
+        }
+    };
+    let display = |panel: &mut Panel, memory: &Vec<u8>, rect: Rect| {
+        for row in rect.y..rect.bottom() {
+            let d = row * WIDTH + rect.x;
+            panel.0[d..d + rect.w].copy_from_slice(&memory[d..d + rect.w]);
+        }
+    };
+    let mut spec = p.speculate_toggle();
+    load(&mut memory, spec.rect, &spec.pixels);
+    let (mut guessed, mut extra) = (0, 0);
+    for step in 0..6 {
+        if step == 3 {
+            // A clock tick in between: its own area only.
+            state.clock = "10:44".into();
+            for u in p.advance(state.clone()) {
+                load(&mut memory, u.rect, &u.pixels);
+                display(&mut panel, &memory, u.rect);
+                if u.rect.intersects(&spec.rect) {
+                    spec = p.speculate_toggle();
+                    load(&mut memory, spec.rect, &spec.pixels);
+                }
+            }
+        }
+        // Touch: the waveform starts on the pre-loaded area before Slint has run.
+        display(&mut panel, &memory, spec.rect);
+        let z = p.next.toggle_zone();
+        p.next.tap(z.x + z.w / 2, z.y + z.h / 2);
+        state.light_on = !state.light_on;
+        let rest = p.confirm(&spec);
+        if rest.is_empty() { guessed += 1 } else { extra += rest.len() }
+        for u in &rest {
+            println!("  step {step}: extra {:?} {:?} {}x{} (speculated {:?})", u.waveform, (u.rect.x, u.rect.y), u.rect.w, u.rect.h, spec.rect);
+        }
+        for u in &rest {
+            load(&mut memory, u.rect, &u.pixels);
+            display(&mut panel, &memory, u.rect);
+        }
+        spec = p.speculate_toggle();
+        load(&mut memory, spec.rect, &spec.pixels);
+    }
+    let fresh = p.shown.render_rect(Rect::SCREEN, &p.shown.crisp_zones());
+    let wrong = fresh.iter().zip(&panel.0).filter(|(a, b)| a != b).count();
+    for (i, (a, b)) in fresh.iter().zip(&panel.0).enumerate().filter(|(_, (a, b))| a != b).take(13) {
+        println!("  differs at ({}, {}): panel {b}, fresh {a}", i % WIDTH, i / WIDTH);
+    }
+    println!("speculative taps: {guessed} of 6 needed nothing more, {extra} extra updates; panel vs fresh render: {wrong} pixels differ; clock reads {}", p.state.clock);
+
     // The panel after the partial updates must equal a fresh full render.
-    let fresh = p.shown.render_rect(Rect::SCREEN, &crisp);
+    let fresh = p.shown.render_rect(Rect::SCREEN, &p.shown.crisp_zones());
     let wrong = fresh.iter().zip(&panel.0).filter(|(a, b)| a != b).count();
     println!("panel vs fresh full render after 3 partial updates: {wrong} pixels differ");
     panel.save("out/4-final.png");

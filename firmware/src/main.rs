@@ -17,7 +17,7 @@ use esp_idf_svc::hal::spi::{Dma, SpiBusDriver, SpiDriver};
 use esp_idf_svc::hal::units::FromValueType;
 use esp_idf_svc::sys;
 
-use inkcore::{DashState, Pipeline, Rect, Update, Waveform};
+use inkcore::{DashState, Pipeline, Rect, Speculation, Update, Waveform};
 use it8951::{It8951, Mode};
 
 fn ms(d: Duration) -> f64 {
@@ -77,7 +77,8 @@ fn send(epd: &mut It8951, pipe: &Pipeline, updates: &[Update], since: Instant, w
         let loaded = t.elapsed();
         let mode = match u.waveform {
             Waveform::Fast => Mode::Du,
-            Waveform::Grey => Mode::Gl16,
+            // This panel's waveform file holds only INIT, DU and GC16: GL16 does nothing.
+            Waveform::Grey => Mode::Gc16,
         };
         let commanded = since.elapsed();
         let (sent, busy) = epd.display(r.x as u16, r.y as u16, r.w as u16, r.h as u16, mode)?;
@@ -100,6 +101,11 @@ fn run() -> Result<()> {
     // Power: 1.8 V logic for the controller, then the panel supply.
     let mut ite_enable = PinDriver::output(p.pins.gpio21)?;
     let mut epd_enable = PinDriver::output(p.pins.gpio11)?;
+    // Cut both rails first: an ESP32 reset alone leaves the controller in whatever state
+    // it was in.
+    ite_enable.set_low()?;
+    epd_enable.set_low()?;
+    FreeRtos::delay_ms(300);
     ite_enable.set_high()?;
     epd_enable.set_high()?;
     // The SD card shares the bus: keep it deselected.
@@ -186,66 +192,85 @@ fn run() -> Result<()> {
     );
     heap("first frame shown");
 
-    // Where the render time goes.
-    for (what, rect) in [
-        ("16x16", Rect { x: 96, y: 896, w: 16, h: 16 }),
-        ("toggle 608x161", pipe.next.toggle_zone()),
-        ("one band 1872x108", Rect { x: 0, y: 324, w: 1872, h: 108 }),
-        ("grey picture 586x470", Rect { x: 1216, y: 327, w: 586, h: 470 }),
-        ("1-bit text column", pipe.next.sample_zones().1),
-    ] {
-        let t = Instant::now();
-        pipe.shown.prepare_only();
-        let prep = t.elapsed();
-        let t = Instant::now();
-        let px = pipe.shown.render_rect(rect, &crisp);
-        println!(
-            "render {what}: {:.1} ms, of which walking the scene without drawing {:.1} ms ({} px)",
-            ms(t.elapsed()), ms(prep), px.len()
-        );
-    }
+    // The panel's real temperature, from the SHT40 on the same I2C bus.
+    let celsius = {
+        touch.i2c.write(0x44, &[0xFD], BLOCK)?;
+        FreeRtos::delay_ms(10);
+        let mut b = [0u8; 6];
+        touch.i2c.read(0x44, &mut b, BLOCK)?;
+        -45.0 + 175.0 * u16::from_be_bytes([b[0], b[1]]) as f32 / 65535.0
+    };
+    let room = celsius.round() as u16;
+    epd.set_temperature(room)?;
+    println!("temperature: {celsius:.1} C, declared {room} C");
 
-    // Timing without a finger: toggle and tick the clock, with and without the shortcut.
-    for i in 0..4 {
-        pipe.skip_old_when_bw = i >= 2;
-        FreeRtos::delay_ms(1500);
-        let t = Instant::now();
-        let z = pipe.next.toggle_zone();
-        pipe.next.tap(z.x + z.w / 2, z.y + z.h / 2);
-        assert!(tapped.replace(false));
-        state.light_on = !state.light_on;
-        let updates = pipe.advance(state.clone());
-        let _ = i;
-        send(&mut epd, &pipe, &updates, t, "synthetic tap")?;
-    }
+    // Command cost with one transaction per command and one for its arguments.
     let t = Instant::now();
-    state.clock = "10:43".into();
-    let updates = pipe.advance(state.clone());
-    send(&mut epd, &pipe, &updates, t, "clock tick")?;
-    heap("after updates");
+    epd.set_temperature(room)?;
+    epd.wait()?;
+    println!("command cost: temperature command (3 words) {:.2} ms", ms(t.elapsed()));
 
-    // How long does the controller take per waveform, and is there a fixed cost?
     let z = pipe.next.toggle_zone().aligned();
-    let (zx, zy, zw, zh) = (z.x as u16, z.y as u16, z.w as u16, z.h as u16);
-    for round in 0..2 {
-        if round == 1 {
-            match epd.panel_power(true) {
-                Ok(()) => println!("bench: panel power held on (command 0x0038 accepted)"),
-                Err(e) => println!("bench: command 0x0038 failed: {e}"),
+    epd.take_stats();
+    let t = Instant::now();
+    epd.start(z.x as u16, z.y as u16, z.w as u16, z.h as u16, Mode::Du)?;
+    let sent = t.elapsed();
+    let (waiting, writing, words) = epd.take_stats();
+    epd.wait()?;
+    println!(
+        "display command: {:.2} ms for {words} words = waiting for ready {:.2} ms + SPI writes {:.2} ms",
+        ms(sent), ms(waiting), ms(writing)
+    );
+
+    // The touch controller's own report interval, and what one read costs us.
+    let mut rate = [0u8];
+    touch.read(0x8056, &mut rate)?;
+    let t = Instant::now();
+    for _ in 0..20 {
+        let _ = touch.point();
+    }
+    println!(
+        "touch: reports every {} ms; one status read {:.2} ms",
+        5 + (rate[0] & 0x0f) as u32,
+        ms(t.elapsed()) / 20.0
+    );
+
+    // Prepare the toggle's next state and park it in the controller's image memory.
+    let t = Instant::now();
+    let mut spec = pipe.speculate_toggle();
+    let drawn = t.elapsed();
+    let r = spec.rect;
+    epd.load(r.x as u16, r.y as u16, r.w as u16, r.h as u16, &spec.pixels)?;
+    println!("speculation: drawn {:.1} ms, loaded {:.1} ms (idle work)", ms(drawn), ms(t.elapsed() - drawn));
+
+    // Simulated touches. Each starts with a real touch-controller read (no finger, so it
+    // reports nothing), then carries on as if it had reported the centre of the toggle.
+    for i in 0..6 {
+        FreeRtos::delay_ms(700);
+        if i == 3 {
+            // A clock tick in between, through the normal path.
+            let t = Instant::now();
+            state.clock = "10:43".into();
+            let mut s = pipe.state.clone();
+            s.clock = state.clock.clone();
+            let updates = pipe.advance(s);
+            let overlaps = updates.iter().any(|u| u.rect.intersects(&spec.rect));
+            send(&mut epd, &pipe, &updates, t, "clock tick")?;
+            if overlaps {
+                spec = pipe.speculate_toggle();
+                let r = spec.rect;
+                epd.load(r.x as u16, r.y as u16, r.w as u16, r.h as u16, &spec.pixels)?;
             }
         }
-        for mode in [Mode::A2, Mode::Du, Mode::Du4, Mode::Gl16, Mode::Gc16, Mode::Du] {
-            FreeRtos::delay_ms(if round == 0 { 1500 } else { 300 });
-            let t = Instant::now();
-            let (sent, busy) = epd.display(zx, zy, zw, zh, mode)?;
-            let lut = epd.wait_idle()?;
-            println!(
-                "bench round {round}: {mode:?} on {zw}x{zh}: command {:.1} ms, busy {:.0} ms, engine {:.0} ms, total {:.0} ms",
-                ms(sent), ms(busy), ms(lut), ms(t.elapsed())
-            );
-        }
+        let t0 = Instant::now();
+        let _ = touch.point();
+        let read = t0.elapsed();
+        let z = pipe.next.toggle_zone();
+        let (tx, ty) = (z.x + z.w / 2, z.y + z.h / 2);
+        spec = touched(&mut epd, &mut pipe, &tapped, spec, tx, ty, t0, read)?;
+        state.light_on = pipe.state.light_on;
     }
-    let _ = epd.panel_power(false);
+    heap("after simulated touches");
     println!("ready: tap the toggle");
     let mut down = false;
     let mut minute = 43;
@@ -256,16 +281,10 @@ fn run() -> Result<()> {
         match touch.point() {
             Ok(Some((tx, ty))) if !down => {
                 down = true;
-                let t = Instant::now();
-                pipe.next.tap(tx as usize, ty as usize);
-                let hit = tapped.replace(false);
-                println!("touch at ({tx}, {ty}), toggle hit: {hit}");
-                if hit {
-                    state.light_on = !state.light_on;
-                    let updates = pipe.advance(state.clone());
-                    send(&mut epd, &pipe, &updates, t, "touch")?;
-                    heap("after touch");
-                }
+                let t0 = Instant::now();
+                println!("touch at ({tx}, {ty})");
+                spec = touched(&mut epd, &mut pipe, &tapped, spec, tx as usize, ty as usize, t0, Duration::ZERO)?;
+                state.light_on = pipe.state.light_on;
             }
             Ok(Some(_)) => {}
             Ok(None) => down = false,
@@ -276,11 +295,69 @@ fn run() -> Result<()> {
             minute = (minute + 1) % 60;
             state.clock = format!("10:{minute:02}");
             let t = Instant::now();
-            let updates = pipe.advance(state.clone());
+            let mut s = pipe.state.clone();
+            s.clock = state.clock.clone();
+            let updates = pipe.advance(s);
+            let overlaps = updates.iter().any(|u| u.rect.intersects(&spec.rect));
             send(&mut epd, &pipe, &updates, t, "clock tick")?;
+            if overlaps {
+                spec = pipe.speculate_toggle();
+                let r = spec.rect;
+                epd.load(r.x as u16, r.y as u16, r.w as u16, r.h as u16, &spec.pixels)?;
+            }
         }
-        FreeRtos::delay_ms(5);
+        FreeRtos::delay_ms(1);
     }
+}
+
+/// A touch at (x, y), first reported at `t0`. If it lands on the speculated area the
+/// waveform starts at once from what is already in the controller; Slint catches up while
+/// the panel is busy, and anything the speculation missed follows. Returns the next
+/// speculation, already loaded.
+#[allow(clippy::too_many_arguments)]
+fn touched(
+    epd: &mut It8951,
+    pipe: &mut Pipeline,
+    tapped: &Cell<bool>,
+    spec: Speculation,
+    x: usize,
+    y: usize,
+    t0: Instant,
+    read: Duration,
+) -> Result<Speculation> {
+    let r = spec.rect;
+    if !r.contains_point(x, y) {
+        pipe.next.tap(x, y);
+        return Ok(spec);
+    }
+    epd.start(r.x as u16, r.y as u16, r.w as u16, r.h as u16, Mode::Du)?;
+    let started = t0.elapsed();
+    pipe.next.tap(x, y);
+    let hit = tapped.replace(false);
+    let rest = pipe.confirm(&spec);
+    let caught_up = t0.elapsed();
+    // The panel is busy for the whole waveform; draw the next guess meanwhile.
+    let t = Instant::now();
+    let next = pipe.speculate_toggle();
+    let drawn = t.elapsed();
+    epd.wait()?;
+    let done = t0.elapsed();
+    println!(
+        "touch: read {:.2} ms | waveform started {:.2} ms after the report | Slint caught up \
+         {:.1} ms (hit {hit}, {} more update(s)) | waveform done {:.0} ms",
+        ms(read), ms(started), ms(caught_up), rest.len(), ms(done)
+    );
+    if !rest.is_empty() {
+        send(epd, pipe, &rest, t0, "touch, correction")?;
+    }
+    let t = Instant::now();
+    let n = next.rect;
+    epd.load(n.x as u16, n.y as u16, n.w as u16, n.h as u16, &next.pixels)?;
+    println!(
+        "  next speculation ready {:.0} ms after the report (drawn {:.0} ms during the waveform, loaded {:.0} ms after it)",
+        ms(t0.elapsed()), ms(drawn), ms(t.elapsed())
+    );
+    Ok(next)
 }
 
 fn main() {
