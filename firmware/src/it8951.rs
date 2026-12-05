@@ -20,7 +20,8 @@ pub enum Mode {
     Du = 1,
     Gc16 = 2,
     Gl16 = 3,
-    A2 = 6,
+    Du4 = 6,
+    A2 = 7,
 }
 
 pub struct Info {
@@ -50,11 +51,15 @@ impl<'d> It8951<'d> {
 
     fn wait_ready(&mut self) -> Result<()> {
         let end = Instant::now() + Duration::from_secs(5);
+        let start = Instant::now();
         while self.hrdy.is_low() {
             if Instant::now() > end {
                 bail!("IT8951 not ready after 5 s");
             }
-            std::thread::yield_now();
+            // Spin for short waits; sleep a tick at a time for long ones.
+            if start.elapsed() > Duration::from_micros(500) {
+                FreeRtos::delay_ms(1);
+            }
         }
         Ok(())
     }
@@ -108,7 +113,7 @@ impl<'d> It8951<'d> {
     }
 
     /// Hardware reset, run mode, VCOM, packed pixel writes.
-    pub fn init(&mut self, vcom_mv: u16) -> Result<Info> {
+    pub fn init(&mut self, vcom_mv: u16, temp_c: u16) -> Result<Info> {
         self.cs.set_high()?;
         self.reset.set_high()?;
         FreeRtos::delay_ms(5);
@@ -119,6 +124,9 @@ impl<'d> It8951<'d> {
         self.wait_ready()?;
         self.run()?;
         self.cmd(0x0039, &[0x0002, vcom_mv])?;
+        // This board ships with the controller's temperature sensing off; without a
+        // declared temperature the waveforms come from the wrong table.
+        self.cmd(0x0040, &[0x0001, temp_c])?;
         self.cmd(0x0302, &[])?;
         let mut raw = [0u16; 20];
         self.read(&mut raw)?;
@@ -179,10 +187,21 @@ impl<'d> It8951<'d> {
         self.cmd(0x0022, &[])
     }
 
-    /// Start driving an area with a waveform. Returns once the controller has accepted it.
-    pub fn display(&mut self, x: u16, y: u16, w: u16, h: u16, mode: Mode) -> Result<()> {
+    /// Drive an area with a waveform. Returns how long the command took to send and how
+    /// long the controller then held its ready line busy.
+    pub fn display(&mut self, x: u16, y: u16, w: u16, h: u16, mode: Mode) -> Result<(Duration, Duration)> {
         let lx = if MIRROR_X { WIDTH - x - w } else { x };
+        let t = Instant::now();
         self.cmd(0x0034, &[lx, y, w, h, mode as u16])?;
+        let sent = t.elapsed();
+        let t = Instant::now();
+        self.wait_ready()?;
+        Ok((sent, t.elapsed()))
+    }
+
+    /// Vendor command 0x0038: keep the panel's supply rails up (true) or let them drop.
+    pub fn panel_power(&mut self, on: bool) -> Result<()> {
+        self.cmd(0x0038, &[on as u16])?;
         self.wait_ready()
     }
 

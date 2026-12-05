@@ -64,7 +64,12 @@ impl Touch<'_> {
     }
 }
 
-fn send(epd: &mut It8951, updates: &[Update], since: Instant, what: &str) -> Result<()> {
+fn send(epd: &mut It8951, pipe: &Pipeline, updates: &[Update], since: Instant, what: &str) -> Result<()> {
+    let tm = pipe.timing;
+    println!(
+        "{what}: pipeline {:.1} ms = draw new {:.1} + draw old {:.1} + diff {:.1}",
+        ms(since.elapsed()), ms(tm.render_new), ms(tm.render_old), ms(tm.diff)
+    );
     for u in updates {
         let r = u.rect;
         let t = Instant::now();
@@ -74,13 +79,15 @@ fn send(epd: &mut It8951, updates: &[Update], since: Instant, what: &str) -> Res
             Waveform::Fast => Mode::Du,
             Waveform::Grey => Mode::Gl16,
         };
-        epd.display(r.x as u16, r.y as u16, r.w as u16, r.h as u16, mode)?;
-        let started = since.elapsed();
-        let drove = epd.wait_idle()?;
+        let commanded = since.elapsed();
+        let (sent, busy) = epd.display(r.x as u16, r.y as u16, r.w as u16, r.h as u16, mode)?;
+        let lut = epd.wait_idle()?;
         println!(
-            "{what}: {:?} ({mode:?}) at ({}, {}) {}x{}, {} px changed | load {:.1} ms | \
-             ink starts moving {:.1} ms after the event | waveform {:.0} ms",
-            u.waveform, r.x, r.y, r.w, r.h, u.changed_pixels, ms(loaded), ms(started), ms(drove)
+            "{what}: {:?} ({mode:?}) at ({}, {}) {}x{}, {} px changed | load {:.1} ms | display command \
+             issued {:.1} ms after the event | command {:.1} ms, busy {:.0} ms, then engine {:.0} ms | \
+             done {:.0} ms after the event",
+            u.waveform, r.x, r.y, r.w, r.h, u.changed_pixels, ms(loaded), ms(commanded),
+            ms(sent), ms(busy), ms(lut), ms(since.elapsed())
         );
     }
     Ok(())
@@ -114,7 +121,7 @@ fn run() -> Result<()> {
     let mut epd = It8951::new(bus, cs, hrdy, reset);
 
     let t = Instant::now();
-    let info = epd.init(1400)?;
+    let info = epd.init(1400, 22)?;
     println!(
         "IT8951 up in {:.0} ms: {}x{}, firmware '{}', waveform '{}'",
         ms(t.elapsed()), info.width, info.height, info.firmware.trim(), info.lut.trim()
@@ -156,8 +163,9 @@ fn run() -> Result<()> {
 
     // First frame: clear, then the whole screen in bands so no full framebuffer exists.
     let t = Instant::now();
-    epd.display(0, 0, it8951::WIDTH, it8951::HEIGHT, Mode::Init)?;
-    println!("clear: {:.0} ms", ms(epd.wait_idle()?) + ms(t.elapsed()));
+    let (_, busy) = epd.display(0, 0, it8951::WIDTH, it8951::HEIGHT, Mode::Init)?;
+    let lut = epd.wait_idle()?;
+    println!("clear: busy {:.0} ms, engine {:.0} ms, total {:.0} ms", ms(busy), ms(lut), ms(t.elapsed()));
     let crisp = pipe.next.crisp_zones();
     let (mut render, mut load) = (Duration::ZERO, Duration::ZERO);
     const BAND: usize = 108;
@@ -170,16 +178,34 @@ fn run() -> Result<()> {
         epd.load(0, y as u16, rect.w as u16, rect.h as u16, &px)?;
         load += t.elapsed();
     }
-    epd.display(0, 0, it8951::WIDTH, it8951::HEIGHT, Mode::Gc16)?;
-    let drove = epd.wait_idle()?;
+    let (_, busy) = epd.display(0, 0, it8951::WIDTH, it8951::HEIGHT, Mode::Gc16)?;
+    let lut = epd.wait_idle()?;
     println!(
-        "full screen: render {:.0} ms, load {:.0} ms, waveform {:.0} ms",
-        ms(render), ms(load), ms(drove)
+        "full screen: render {:.0} ms, load {:.0} ms, display busy {:.0} ms, engine {:.0} ms",
+        ms(render), ms(load), ms(busy), ms(lut)
     );
     heap("first frame shown");
 
-    // Timing without a finger: toggle four times and tick the clock.
+    // Where the render time goes.
+    for (what, rect) in [
+        ("16x16", Rect { x: 96, y: 896, w: 16, h: 16 }),
+        ("toggle 608x161", pipe.next.toggle_zone()),
+        ("one band 1872x108", Rect { x: 0, y: 324, w: 1872, h: 108 }),
+    ] {
+        let t = Instant::now();
+        pipe.shown.prepare_only();
+        let prep = t.elapsed();
+        let t = Instant::now();
+        let px = pipe.shown.render_rect(rect, &crisp);
+        println!(
+            "render {what}: {:.1} ms, of which walking the scene without drawing {:.1} ms ({} px)",
+            ms(t.elapsed()), ms(prep), px.len()
+        );
+    }
+
+    // Timing without a finger: toggle and tick the clock, with and without the shortcut.
     for i in 0..4 {
+        pipe.skip_old_when_bw = i >= 2;
         FreeRtos::delay_ms(1500);
         let t = Instant::now();
         let z = pipe.next.toggle_zone();
@@ -187,16 +213,37 @@ fn run() -> Result<()> {
         assert!(tapped.replace(false));
         state.light_on = !state.light_on;
         let updates = pipe.advance(state.clone());
-        println!("synthetic tap {i}: pipeline (tap, re-render both, diff) {:.1} ms", ms(t.elapsed()));
-        send(&mut epd, &updates, t, "synthetic tap")?;
+        let _ = i;
+        send(&mut epd, &pipe, &updates, t, "synthetic tap")?;
     }
     let t = Instant::now();
     state.clock = "10:43".into();
     let updates = pipe.advance(state.clone());
-    println!("clock tick: pipeline {:.1} ms", ms(t.elapsed()));
-    send(&mut epd, &updates, t, "clock tick")?;
+    send(&mut epd, &pipe, &updates, t, "clock tick")?;
     heap("after updates");
 
+    // How long does the controller take per waveform, and is there a fixed cost?
+    let z = pipe.next.toggle_zone().aligned();
+    let (zx, zy, zw, zh) = (z.x as u16, z.y as u16, z.w as u16, z.h as u16);
+    for round in 0..2 {
+        if round == 1 {
+            match epd.panel_power(true) {
+                Ok(()) => println!("bench: panel power held on (command 0x0038 accepted)"),
+                Err(e) => println!("bench: command 0x0038 failed: {e}"),
+            }
+        }
+        for mode in [Mode::A2, Mode::Du, Mode::Du4, Mode::Gl16, Mode::Gc16, Mode::Du] {
+            FreeRtos::delay_ms(if round == 0 { 1500 } else { 300 });
+            let t = Instant::now();
+            let (sent, busy) = epd.display(zx, zy, zw, zh, mode)?;
+            let lut = epd.wait_idle()?;
+            println!(
+                "bench round {round}: {mode:?} on {zw}x{zh}: command {:.1} ms, busy {:.0} ms, engine {:.0} ms, total {:.0} ms",
+                ms(sent), ms(busy), ms(lut), ms(t.elapsed())
+            );
+        }
+    }
+    let _ = epd.panel_power(false);
     println!("ready: tap the toggle");
     let mut down = false;
     let mut minute = 43;
@@ -214,8 +261,7 @@ fn run() -> Result<()> {
                 if hit {
                     state.light_on = !state.light_on;
                     let updates = pipe.advance(state.clone());
-                    println!("touch: pipeline {:.1} ms", ms(t.elapsed()));
-                    send(&mut epd, &updates, t, "touch")?;
+                    send(&mut epd, &pipe, &updates, t, "touch")?;
                     heap("after touch");
                 }
             }
@@ -229,7 +275,7 @@ fn run() -> Result<()> {
             state.clock = format!("10:{minute:02}");
             let t = Instant::now();
             let updates = pipe.advance(state.clone());
-            send(&mut epd, &updates, t, "clock tick")?;
+            send(&mut epd, &pipe, &updates, t, "clock tick")?;
         }
         FreeRtos::delay_ms(5);
     }

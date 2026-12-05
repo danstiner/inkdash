@@ -234,6 +234,19 @@ impl Instance {
         out
     }
 
+    /// Walk the scene for a full redraw but rasterise nothing: Slint's fixed cost.
+    pub fn prepare_only(&self) {
+        self.window.request_redraw();
+        self.settle();
+    }
+
+    /// Mark everything as drawn without drawing it.
+    pub fn settle(&self) {
+        self.window.draw_if_needed(|r| {
+            r.render_by_line(SkipLines);
+        });
+    }
+
     /// Draw only what Slint says changed since the last call. Returns the changed
     /// rectangles (aligned) and their pixels as levels.
     pub fn render_dirty(&self, crisp: &[Rect]) -> Vec<(Rect, Vec<u8>)> {
@@ -354,6 +367,12 @@ impl LineBufferProvider for HardLines<'_> {
     }
 }
 
+struct SkipLines;
+impl LineBufferProvider for SkipLines {
+    type TargetPixel = Grey;
+    fn process_line(&mut self, _: usize, _: core::ops::Range<usize>, _: impl FnOnce(&mut [Grey])) {}
+}
+
 struct DirtyLines<'a> {
     spans: &'a mut Vec<(usize, usize, Vec<u8>)>,
     crisp: &'a [Rect],
@@ -399,6 +418,20 @@ pub struct Pipeline {
     pub shown: Instance,
     pub next: Instance,
     pub state: DashState,
+    /// How long each step of the last [`Pipeline::advance`] took.
+    pub timing: Timing,
+    /// When every new pixel of a changed rectangle is black or white, send it with the
+    /// fast waveform without drawing the old pixels at all.
+    pub skip_old_when_bw: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Timing {
+    /// Applying the state and drawing what Slint says changed, from `next`.
+    pub render_new: std::time::Duration,
+    /// Drawing the same rectangles from `shown`.
+    pub render_old: std::time::Duration,
+    pub diff: std::time::Duration,
 }
 
 impl Pipeline {
@@ -409,24 +442,39 @@ impl Pipeline {
         shown.apply(&state);
         next.apply(&state);
         let crisp = next.crisp_zones();
-        next.render_dirty(&crisp); // settle: the first frame is all dirty
-        Pipeline { shown, next, state }
+        next.settle(); // the first frame is all dirty
+        let _ = crisp;
+        Pipeline { shown, next, state, timing: Timing::default(), skip_old_when_bw: true }
     }
 
     /// Move to `state`. Returns what to send to the panel, already cut down to the
     /// pixels that differ.
     pub fn advance(&mut self, state: DashState) -> Vec<Update> {
+        use std::time::Instant;
+        let mut timing = Timing::default();
+        let t = Instant::now();
         self.next.apply(&state);
         let crisp = self.next.crisp_zones();
+        let dirty = self.next.render_dirty(&crisp);
+        timing.render_new = t.elapsed();
         let mut updates = Vec::new();
-        for (rect, new) in self.next.render_dirty(&crisp) {
+        for (rect, new) in dirty {
+            if self.skip_old_when_bw && new.iter().all(|&v| v == 0 || v == 15) {
+                updates.push(Update { rect, waveform: Waveform::Fast, pixels: new, changed_pixels: 0 });
+                continue;
+            }
+            let t = Instant::now();
             let old = self.shown.render_rect(rect, &crisp);
+            timing.render_old += t.elapsed();
+            let t = Instant::now();
             if let Some(u) = diff(rect, &old, &new) {
                 updates.push(u);
             }
+            timing.diff += t.elapsed();
         }
         self.shown.apply(&state);
         self.state = state;
+        self.timing = timing;
         updates
     }
 }
