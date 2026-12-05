@@ -153,22 +153,26 @@ studies used e-paper's gradual change, so that last step is our inference.
 
 ## Faster modes on this hardware
 
-Researched, not tried (sources in the commit message of this change):
+Researched, not tried:
 
 - This board's controller boots from a 4 MB SPI flash (U24) holding its firmware and the
-  `3M29T` waveform, which has only INIT, DU and GC16. Seeed's other IT8951 board runs the
-  same image; Seeed's own driver and ESPHome use only DU and GC16. No other Seeed image is
+  `3M29T` waveform, which has only INIT, DU and GC16
+  ([E1003 schematic](https://files.seeedstudio.com/wiki/reterminal_e10xx/img/e1003/202004522_reTerminal_E1003_V1.0_SCH_251231.pdf)). Seeed's other IT8951 board runs the
+  same image; [Seeed's own driver](https://github.com/Seeed-Studio/Seeed_GFX2/blob/main/src/driver/epaper/Driver_ED103TC2.cpp)
+  and [ESPHome](https://esphome.io/components/display/it8951/) use only DU and GC16. No other Seeed image is
   published.
 - The controller's USB pins and the flash's pins reach test points on the board (per the
   E1003 schematic), not a connector. Over USB, ITE's vendor commands read and write that
-  flash; no documented SPI command from the ESP32 reaches it, and no command uploads a
-  custom waveform.
-- Waveshare's 10.3" IT8951 board carries a fuller waveform (`M841_TFA5210`, A2 as mode 6),
+  flash ([it8951 tool](https://github.com/Seagate/it8951)); no documented SPI command from the ESP32 reaches it, and no command uploads a
+  custom waveform ([IT8951 datasheet](https://www.waveshare.net/w/upload/1/18/IT8951_D_V0.2.4.3_20170728.pdf)).
+- Waveshare's 10.3" IT8951 board carries a fuller waveform (`M841_TFA5210`, A2 as mode 6;
+  [examples](https://github.com/waveshareteam/IT8951-ePaper)),
   but waveforms are matched to panel lots, the image is not public, and cross-flashing
   would bring that board's other settings too.
 - Driving the panel directly from an ESP32-S3 (EPDiy, FastEPD) is not possible on this
   board: the ESP32 is not wired to the panel's 40-pin connector. On a separate driver
-  board (FastEPD has an ED103TC2 profile), black-and-white partial updates of roughly
+  board ([FastEPD](https://github.com/bitbank2/FastEPD) has an ED103TC2 profile;
+  [EPDiy](https://github.com/vroland/epdiy)), black-and-white partial updates of roughly
   100-150 ms are plausible, with weaker greys.
 
 Ranked for this device:
