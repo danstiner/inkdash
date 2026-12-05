@@ -303,7 +303,7 @@ fn main() {
         let mut m = Model { memory, panel, clock: Duration::ZERO, busy_until: Duration::ZERO, fast: false };
 
         // Each button tapped (90 ms) 1.5 s apart, then B held for 800 ms, then A and D
-        // tapped quickly one after the other.
+        // tapped quickly one after the other, then C pressed twice.
         let centre = |i: usize| {
             let r = button_rect(i);
             (r.x + r.w / 2, r.y + r.h / 2)
@@ -314,7 +314,7 @@ fn main() {
             script.push((t, Some(i)));
             script.push((t + 90, None));
         }
-        script.extend([(11000, Some(1)), (11800, None), (14000, Some(0)), (14080, None), (14150, Some(3)), (14230, None)]);
+        script.extend([(11000, Some(1)), (11800, None), (14000, Some(0)), (14080, None), (14150, Some(3)), (14230, None), (20000, Some(2)), (20300, None), (21500, Some(2)), (21800, None)]);
         let mut script = script.into_iter().peekable();
         let mut held = None;
         let mut steps = 0;

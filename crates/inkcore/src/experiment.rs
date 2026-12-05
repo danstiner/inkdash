@@ -21,13 +21,19 @@ pub struct Variant {
     /// shorter, but it under-drives the ink.
     pub hot_press: bool,
     pub hot_release: bool,
+    /// How many times each change is driven. GC16 drives every pixel, changed or not, so
+    /// a second pass starts them all from the same level.
+    pub passes: u8,
+    /// Blanked to white first, with the black-and-white waveform, so the grey one starts
+    /// every pixel from white.
+    pub clear_first: bool,
 }
 
 impl Variant {
     fn hot(&self, look: Look) -> bool {
         match look {
             Look::Dark => self.hot_press,
-            Look::Light => self.hot_release,
+            _ => self.hot_release,
         }
     }
 }
@@ -40,6 +46,8 @@ pub const VARIANTS: [Variant; 6] = [
         greys: false,
         hot_press: false,
         hot_release: false,
+        passes: 1,
+        clear_first: false,
     },
     Variant {
         title: "B  Ready",
@@ -48,6 +56,8 @@ pub const VARIANTS: [Variant; 6] = [
         greys: false,
         hot_press: false,
         hot_release: false,
+        passes: 1,
+        clear_first: false,
     },
     Variant {
         title: "C  Fast press",
@@ -56,14 +66,18 @@ pub const VARIANTS: [Variant; 6] = [
         greys: false,
         hot_press: true,
         hot_release: false,
+        passes: 1,
+        clear_first: false,
     },
     Variant {
-        title: "D  Fast ink",
-        detail: "As B, the shorter waveform both ways: shows what it leaves behind.",
+        title: "D  Grey, twice",
+        detail: "As E, then the grey waveform again over the same image: two flashes.",
         prepared: true,
-        greys: false,
-        hot_press: true,
-        hot_release: true,
+        greys: true,
+        hot_press: false,
+        hot_release: false,
+        passes: 2,
+        clear_first: false,
     },
     Variant {
         title: "E  Grey waveform",
@@ -72,20 +86,25 @@ pub const VARIANTS: [Variant; 6] = [
         greys: true,
         hot_press: false,
         hot_release: false,
+        passes: 1,
+        clear_first: false,
     },
     Variant {
-        title: "F  Fast grey",
-        detail: "As E, the shorter waveform both ways: what it does to greys.",
+        title: "F  Blank, then grey",
+        detail: "As E, but first blanked to white with the black-and-white waveform.",
         prepared: true,
         greys: true,
-        hot_press: true,
-        hot_release: true,
+        hot_press: false,
+        hot_release: false,
+        passes: 1,
+        clear_first: true,
     },
 ];
 
 pub const NOTE: &str = "Each button changes while you hold it. Under it: its last press, timed \
-from when the touch was reported. C, D and F use waveforms meant for a much warmer panel: \
-shorter, but they under-drive the ink. Nothing is ever redrawn to tidy up.";
+from when the touch was reported. C presses with a waveform meant for a much warmer panel, \
+shorter but under-driven, and releases with the full one. D and F try to clear the ghost of \
+the text that E leaves under its greys.";
 
 /// The timing lines are redrawn once no one has touched the screen for this long.
 pub const LINES_AFTER: Duration = Duration::from_secs(3);
@@ -135,6 +154,8 @@ pub trait Controller {
 enum Look {
     Light,
     Dark,
+    /// The button's border only, on the way to another look.
+    Blank,
 }
 
 /// One press of a button. Times from [`Controller::now`].
@@ -155,7 +176,8 @@ struct Press {
 }
 
 enum Running {
-    Press { button: usize, id: u32, look: Look },
+    /// A step towards `look`; the last one finishes the change.
+    Press { button: usize, id: u32, look: Look, last: bool },
     Other,
 }
 
@@ -167,12 +189,16 @@ pub struct Bench {
     looks: Vec<Option<[Vec<u8>; 2]>>,
     /// What the controller's image memory holds at each button.
     memory: Vec<Look>,
-    /// What each button shows on the panel, or is being driven to.
+    /// What each button shows on the panel, or is being driven to, and how many times
+    /// that look has been driven.
     panel: Vec<Look>,
+    driven: Vec<u8>,
     presses: Vec<Option<Press>>,
     next_id: u32,
     held: Option<usize>,
     fast: bool,
+    /// The table to keep loaded between presses: the last pressed button's press table.
+    idle_hot: bool,
     running: Option<Running>,
     lines: Vec<Option<String>>,
     queue: VecDeque<Update>,
@@ -200,10 +226,12 @@ impl Bench {
             looks,
             memory: vec![Look::Light; n],
             panel: vec![Look::Light; n],
+            driven: vec![u8::MAX; n],
             presses: vec![None; n],
             next_id: 0,
             held: None,
             fast: false,
+            idle_hot: false,
             running: None,
             lines: vec![None; n],
             queue: VecDeque::new(),
@@ -225,6 +253,7 @@ impl Bench {
         }
         self.presses[i] = Some(p);
         self.held = Some(i);
+        self.idle_hot = VARIANTS[i].hot_press;
     }
 
     /// The finger lifted.
@@ -244,8 +273,8 @@ impl Bench {
             && self.lines.iter().all(Option::is_none)
             && self.queue.is_empty()
             && self.running.is_none()
-            && !self.fast
-            && (0..VARIANTS.len()).all(|i| self.looks[i].is_none() || self.memory[i] == Look::Dark)
+            && self.fast == self.idle_hot
+            && (0..VARIANTS.len()).all(|i| self.looks[i].is_none() || self.memory[i] == self.ready_look(i))
     }
 
     /// A button's dark look, as the panel should show it while held.
@@ -259,8 +288,8 @@ impl Bench {
 
     fn want(&self, i: usize) -> Look {
         match &self.presses[i] {
-            // The press is shown even if the finger lifted before the ink could start.
-            Some(p) if p.dark.is_none() || p.lift.is_none() => Look::Dark,
+            // The press is shown in full even if the finger lifted before it was.
+            Some(p) if p.dark_done.is_none() || p.lift.is_none() => Look::Dark,
             _ => Look::Light,
         }
     }
@@ -269,11 +298,45 @@ impl Bench {
         let Some(p) = &self.presses[i] else { return Duration::ZERO };
         match self.want(i) {
             Look::Dark => p.touch,
-            Look::Light => p.lift.unwrap_or(p.touch),
+            _ => p.lift.unwrap_or(p.touch),
+        }
+    }
+
+    /// The look button `i` should be driven to next, if any.
+    fn next_show(&self, i: usize) -> Option<Look> {
+        let v = &VARIANTS[i];
+        let want = self.want(i);
+        if self.panel[i] == want {
+            return (self.driven[i] < v.passes).then_some(want);
+        }
+        if v.clear_first && self.panel[i] != Look::Blank {
+            return Some(Look::Blank);
+        }
+        Some(want)
+    }
+
+    /// What a prepared button should have waiting in image memory.
+    fn ready_look(&self, i: usize) -> Look {
+        match self.panel[i] {
+            Look::Blank => self.want(i),
+            _ if VARIANTS[i].clear_first => Look::Blank,
+            Look::Light => Look::Dark,
+            Look::Dark => Look::Light,
         }
     }
 
     fn pixels(&mut self, i: usize, look: Look) -> Vec<u8> {
+        if look == Look::Blank {
+            // The light look with everything inside the border made white.
+            let (r, b) = (self.rects[i], button_rect(i));
+            let mut px = self.pixels(i, Look::Light);
+            const INSET: usize = 9;
+            for y in b.y + INSET..b.bottom() - INSET {
+                let row = (y - r.y) * r.w;
+                px[row + b.x + INSET - r.x..row + b.right() - INSET - r.x].fill(15);
+            }
+            return px;
+        }
         match &self.looks[i] {
             Some(l) => l[(look == Look::Dark) as usize].clone(),
             None => draw(&mut self.pipe, i, look == Look::Dark, self.rects[i]),
@@ -295,12 +358,13 @@ impl Bench {
         // 1. A button whose look should change: presses before releases, since the first
         // sign of a new touch matters most; then the one waiting longest.
         let order = |i: usize| (self.want(i) == Look::Light, self.due(i));
-        if let Some(i) = (0..n).filter(|&i| self.panel[i] != self.want(i)).min_by_key(|&i| order(i)) {
-            let look = self.want(i);
+        if let Some(i) = (0..n).filter(|&i| self.next_show(i).is_some()).min_by_key(|&i| order(i)) {
+            let look = self.next_show(i).unwrap();
+            let want = self.want(i);
             let v = &VARIANTS[i];
-            if self.fast != v.hot(look) {
-                c.fast_table(v.hot(look))?;
-                self.fast = v.hot(look);
+            if self.fast != v.hot(want) {
+                c.fast_table(v.hot(want))?;
+                self.fast = v.hot(want);
                 if let Some(p) = &mut self.presses[i] {
                     p.switching += c.now() - now;
                 }
@@ -312,15 +376,21 @@ impl Bench {
                 self.memory[i] = look;
                 return Ok(true);
             }
-            c.show(self.rects[i], v.greys)?;
+            c.show(self.rects[i], v.greys && look != Look::Blank)?;
             let at = c.now();
-            self.panel[i] = look;
+            if self.panel[i] == look {
+                self.driven[i] = self.driven[i].saturating_add(1);
+            } else {
+                self.panel[i] = look;
+                self.driven[i] = 1;
+            }
+            let last = look == want && self.driven[i] >= v.passes;
             if let Some(p) = &mut self.presses[i] {
-                match look {
-                    Look::Dark => p.dark = Some(at),
-                    Look::Light => p.light = Some(at),
-                }
-                self.running = Some(Running::Press { button: i, id: p.id, look });
+                match want {
+                    Look::Dark => p.dark.get_or_insert(at),
+                    _ => p.light.get_or_insert(at),
+                };
+                self.running = Some(Running::Press { button: i, id: p.id, look: want, last });
             }
             return Ok(true);
         }
@@ -335,23 +405,31 @@ impl Bench {
         }
         // Prepared buttons: the other look into image memory, the held button first.
         for i in self.held.into_iter().chain(0..n) {
-            if self.looks[i].is_some() && self.memory[i] == self.panel[i] {
-                let other = if self.panel[i] == Look::Dark { Look::Light } else { Look::Dark };
-                let px = self.pixels(i, other);
+            let ready = self.ready_look(i);
+            if self.looks[i].is_some() && self.memory[i] != ready {
+                let px = self.pixels(i, ready);
                 c.load(self.rects[i], &px)?;
-                self.memory[i] = other;
+                self.memory[i] = ready;
                 return Ok(true);
             }
         }
 
-        // 3. Once the screen has been left alone: the room table back, the timing lines.
-        if self.held.is_some() || self.presses.iter().any(Option::is_some) || now < self.last_input + LINES_AFTER {
+        // 3. Between presses: the timing lines once the screen has been left alone, with
+        // the table for the real temperature; otherwise the press table of the last button
+        // pressed, so pressing it again starts at once.
+        if self.held.is_some() || self.presses.iter().any(Option::is_some) {
             return Ok(false);
         }
-        if self.fast {
-            c.fast_table(false)?;
-            self.fast = false;
+        let lines_due = now >= self.last_input + LINES_AFTER
+            && (!self.queue.is_empty() || self.lines.iter().any(Option::is_some));
+        let table = !lines_due && self.idle_hot;
+        if self.fast != table {
+            c.fast_table(table)?;
+            self.fast = table;
             return Ok(true);
+        }
+        if !lines_due {
+            return Ok(false);
         }
         if let Some(u) = self.queue.pop_front() {
             c.load(u.rect, &u.pixels)?;
@@ -379,14 +457,14 @@ impl Bench {
 
     fn finished(&mut self, r: Running, now: Duration) {
         match r {
-            Running::Press { button: i, id, look } => {
+            Running::Press { button: i, id, look, last } => {
                 let Some(p) = &mut self.presses[i] else { return };
-                if p.id != id {
+                if p.id != id || !last {
                     return;
                 }
                 match look {
                     Look::Dark => p.dark_done = Some(now),
-                    Look::Light => p.light_done = Some(now),
+                    _ => p.light_done = Some(now),
                 }
                 if p.light_done.is_some() {
                     let line = line(p);

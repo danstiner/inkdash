@@ -1,0 +1,105 @@
+heap [boot]: internal free 209831 (lowest 177800), psram free 8386156 (lowest 8386068)
+IT8951 up in 2205 ms: 1872x1404, firmware 'Seeed_v.0.11', waveform '3M29T'
+touch: GT911 at 0x5d, reports every 10 ms
+temperature: 22.3 C, declared 22 C
+experiment page shown in 5291 ms (clear 1433 ms)
+buttons' looks drawn in 1590 ms
+heap [looks drawn]: internal free 134371 (lowest 68572), psram free 6198628 (lowest 6198628)
+button A  Plain: Simulated: Dark 243 ms after the touch (done 576). Light 586 ms after the lift (done 914).
+button B  Ready: Simulated: Dark 13 ms after the touch (done 341). Light 380 ms after the lift (done 708).
+button C  Fast press: Simulated: Dark 33 ms after the touch (done 206). Light 269 ms after the lift (done 602). Includes 40 ms switching tables.
+button D  Fast ink: Simulated: Dark 33 ms after the touch (done 211). Light 255 ms after the lift (done 429). Includes 20 ms switching tables.
+button E  Grey waveform: Simulated: Dark 33 ms after the touch (done 627). Light 666 ms after the lift (done 1255). Includes 20 ms switching tables.
+button F  Fast grey: Simulated: Dark 182 ms after the touch (done 679). Light 722 ms after the lift (done 1213). Includes 24 ms switching tables.
+button B  Ready: Simulated: Dark 34 ms after the touch (done 366). Light 12 ms after the lift (done 340). Includes 21 ms switching tables.
+heap [after simulated presses]: internal free 133459 (lowest 53104), psram free 6198628 (lowest 5909852)
+ready: press the buttons
+touch at (258, 557)
+button A  Plain: Dark 270 ms after the touch (done 597). Light 260 ms after the lift (done 589).
+touch at (759, 450)
+touch at (751, 455)
+button B  Ready: Dark 141 ms after the touch (done 468). Light 13 ms after the lift (done 340).
+touch at (1369, 435)
+button C  Fast press: Dark 34 ms after the touch (done 207). Light 13 ms after the lift (done 346). Includes 20 ms switching tables.
+touch at (919, 1023)
+button E  Grey waveform: Dark 13 ms after the touch (done 606). Light 13 ms after the lift (done 602).
+touch at (1326, 1062)
+button F  Fast grey: Dark 34 ms after the touch (done 530). Light 13 ms after the lift (done 504). Includes 20 ms switching tables.
+touch at (460, 1102)
+button D  Fast ink: Dark 13 ms after the touch (done 191). Light 13 ms after the lift (done 188).
+touch at (480, 1114)
+button D  Fast ink: Dark 13 ms after the touch (done 187). Light 13 ms after the lift (done 188).
+touch at (773, 1080)
+button E  Grey waveform: Dark 34 ms after the touch (done 627). Light 13 ms after the lift (done 602). Includes 20 ms switching tables.
+touch at (786, 1142)
+button E  Grey waveform: Dark 13 ms after the touch (done 601). Light 13 ms after the lift (done 602).
+touch at (787, 1114)
+button E  Grey waveform: Dark 13 ms after the touch (done 601). Light 22 ms after the lift (done 611).
+touch at (771, 1093)
+button E  Grey waveform: Dark 71 ms after the touch (done 659). Light 13 ms after the lift (done 602).
+touch at (773, 1106)
+button E  Grey waveform: Dark 13 ms after the touch (done 601). Light 33 ms after the lift (done 622).
+touch at (1450, 494)
+button C  Fast press: Dark 34 ms after the touch (done 207). Light 13 ms after the lift (done 346). Includes 20 ms switching tables.
+touch at (1416, 538)
+touch at (1390, 607)
+touch at (1387, 591)
+touch at (1385, 583)
+button C  Fast press: Still dark from the last press. Light 13 ms after the lift (done 346).
+touch at (1356, 569)
+button C  Fast press: Dark 64 ms after the touch (done 238). Light 32 ms after the lift (done 365). Includes 20 ms switching tables.
+touch at (1306, 483)
+touch at (1321, 500)
+touch at (1311, 510)
+button C  Fast press: Dark 209 ms after the touch (done 382). Light 49 ms after the lift (done 382). Includes 19 ms switching tables.
+touch at (818, 422)
+button B  Ready: Dark 13 ms after the touch (done 340). Light 40 ms after the lift (done 368).
+touch at (1349, 474)
+touch at (1348, 517)
+touch at (1339, 538)
+button C  Fast press: Dark 235 ms after the touch (done 408). Light 32 ms after the lift (done 365). Includes 20 ms switching tables.
+touch at (819, 519)
+touch at (850, 544)
+touch at (836, 553)
+button B  Ready: Dark 306 ms after the touch (done 633). Light 362 ms after the lift (done 690).
+touch at (762, 558)
+button B  Ready: Dark 13 ms after the touch (done 340). Light 137 ms after the lift (done 465).
+touch at (1363, 532)
+touch at (1369, 544)
+button C  Fast press: Dark 180 ms after the touch (done 353). Light 13 ms after the lift (done 346). Includes 20 ms switching tables.
+touch at (1340, 556)
+button C  Fast press: Dark 34 ms after the touch (done 207). Light 13 ms after the lift (done 346). Includes 20 ms switching tables.
+touch at (710, 533)
+button B  Ready: Dark 13 ms after the touch (done 340). Light 402 ms after the lift (done 730).
+touch at (732, 550)
+button B  Ready: Dark 13 ms after the touch (done 340). Light 40 ms after the lift (done 368).
+touch at (1399, 546)
+button C  Fast press: Dark 33 ms after the touch (done 206). Light 13 ms after the lift (done 346). Includes 19 ms switching tables.
+touch at (1394, 562)
+button C  Fast press: Dark 34 ms after the touch (done 207). Light 13 ms after the lift (done 346). Includes 20 ms switching tables.
+touch at (1646, 514)
+button C  Fast press: Dark 34 ms after the touch (done 207). Light 13 ms after the lift (done 346). Includes 20 ms switching tables.
+touch at (1654, 537)
+button C  Fast press: Dark 34 ms after the touch (done 207). Light 13 ms after the lift (done 346). Includes 20 ms switching tables.
+touch at (1651, 536)
+button C  Fast press: Dark 33 ms after the touch (done 206). Light 13 ms after the lift (done 346). Includes 19 ms switching tables.
+touch at (1613, 518)
+button C  Fast press: Dark 33 ms after the touch (done 206). Light 13 ms after the lift (done 346). Includes 19 ms switching tables.
+touch at (1614, 489)
+button C  Fast press: Dark 34 ms after the touch (done 207). Light 13 ms after the lift (done 346). Includes 20 ms switching tables.
+touch at (192, 1074)
+button D  Fast ink: Dark 34 ms after the touch (done 212). Light 13 ms after the lift (done 188). Includes 20 ms switching tables.
+touch at (202, 1146)
+button D  Fast ink: Dark 13 ms after the touch (done 188). Light 13 ms after the lift (done 188).
+touch at (843, 999)
+button E  Grey waveform: Dark 34 ms after the touch (done 629). Light 13 ms after the lift (done 602). Includes 20 ms switching tables.
+touch at (1432, 1003)
+button F  Fast grey: Dark 35 ms after the touch (done 530). Light 13 ms after the lift (done 504). Includes 21 ms switching tables.
+touch at (861, 1058)
+button E  Grey waveform: Dark 363 ms after the touch (done 958). Light 13 ms after the lift (done 602).
+touch at (1432, 1133)
+button F  Fast grey: Dark 85 ms after the touch (done 580). Light 13 ms after the lift (done 504). Includes 20 ms switching tables.
+touch at (198, 1076)
+button D  Fast ink: Dark 34 ms after the touch (done 212). Light 82 ms after the lift (done 257). Includes 20 ms switching tables.
+touch at (178, 1107)
+button D  Fast ink: Dark 30 ms after the touch (done 204). Light 43 ms after the lift (done 218).

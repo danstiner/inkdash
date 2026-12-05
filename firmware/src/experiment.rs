@@ -104,16 +104,17 @@ pub fn run(epd: &mut It8951, touch: &mut Touch, room: u16) -> Result<()> {
     let mut dev = Device { epd, touch, start, room, inputs: VecDeque::new(), last_poll: start };
 
     // Simulated presses first, through the same path as real ones: each button for 90 ms,
-    // 1.2 s apart, then B held for 800 ms. Real touches meanwhile are ignored.
+    // 2.5 s apart (a grey change takes about a second each way), then B held for 800 ms.
+    // Real touches meanwhile are ignored.
     bench.simulated = true;
     let mut script: VecDeque<(Duration, Option<usize>)> = VecDeque::new();
     let at = |t: u64| Duration::from_millis(t);
     for i in 0..VARIANTS.len() {
-        let t = 2000 + i as u64 * 1200;
+        let t = 2000 + i as u64 * 2500;
         script.push_back((at(t), Some(i)));
         script.push_back((at(t + 90), None));
     }
-    script.extend([(at(10000), Some(1)), (at(10800), None)]);
+    script.extend([(at(17500), Some(1)), (at(18300), None)]);
 
     let mut down = false;
     loop {

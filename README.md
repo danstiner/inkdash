@@ -118,15 +118,12 @@ starting to move and to the waveform ending, and the same for the release from t
 | A Plain | black | no: drawn and loaded on the touch | DU, real temperature | 244 ms | 576 ms |
 | B Ready | black | yes | DU, real temperature | 13 ms | 341 ms |
 | C Fast press | black | yes | DU: the press from the 45 °C table, the release at the real temperature | 33 ms (20 switching tables) | 206 ms |
-| D Fast ink | black | yes | DU, 45 °C table both ways | 13 ms | 187 ms |
-| E Grey waveform | all 16 greys, as columns | yes | GC16, real temperature | 33 ms (20 switching tables) | 627 ms |
-| F Fast grey | all 16 greys, as columns | yes | GC16, 45 °C table both ways | 182 ms, waiting for E's release; the waveform itself about 495 ms | 679 ms |
+| D Grey, twice | all 16 greys, as columns | yes | GC16, then GC16 again over the same image | 33 ms (20 switching tables) | 1228 ms |
+| E Grey waveform | all 16 greys, as columns | yes | GC16, real temperature | 66 ms (waited for D's release) | 654 ms |
+| F Blank, then grey | all 16 greys, as columns | yes | DU to blank (the text goes), then GC16 | 12 ms (the text goes) | 1077 ms |
 
-Simulated presses on the device (`evidence/device-experiment.log`); switching waveform
-tables adds 20 ms when the previous button used the other one. Real presses on an earlier
-build of the same buttons gave the same numbers (`evidence/device-momentary.log`): fast
-ink 13–15 ms to the ink moving and 186–190 ms done in 14 of 18 presses; the other four
-waited for a table switch (34, 35 ms) or for another redraw (64, 303 ms).
+Simulated presses on the device, 2.5 s apart (`evidence/device-experiment.log`). The
+release of every button is driven like its press, except C's.
 
 - **A press during another redraw waits for it.** Touches are read every 4 ms
   throughout, including while pixels are being loaded, but this controller takes no
@@ -134,31 +131,37 @@ waited for a table switch (34, 35 ms) or for another redraw (64, 303 ms).
 - **A quick tap goes light later than a held press.** The controller holds one image
   per area, so the light look is loaded back once the dark waveform ends. Held for half
   a second, B goes light 13 ms after the lift; tapped for 90 ms, 380 ms.
-- E and F show the 16 levels exactly: each column is one level, no dithering (desktop
-  check, `evidence/5-grey-columns.png`).
+- **Between presses the controller keeps the last button's press table**, so pressing it
+  again starts in 13 ms (desktop model; the simulated presses on the device each follow a
+  different button); a button that needs the other table pays 20 ms to switch. The
+  timing lines are drawn with the table for the real temperature.
+- D, E and F show the 16 levels exactly: each column is one level, no dithering
+  (desktop check, `evidence/5-grey-columns.png`).
 
 Nothing is ever redrawn to tidy up. An earlier build redrew fast-ink buttons with GC16
-5 s after the last touch, which flashes; C now tries the release as the clean-up instead:
-the short waveform only for the press, which is undone anyway, and the full one for the
-light look that stays.
+5 s after the last touch, which flashes. The black-and-white waveform cannot simply be
+run again instead: it moves only pixels whose value changes, and the controller believes
+an under-driven pixel is already right.
 
-**On the panel, by eye** (the build before this one, where C was fast ink both ways with
-the GC16 tidy-up):
+**On the panel, by eye**, across the last three builds:
 
 - A's delay is noticeable, as expected. B feels good.
-- Fast ink felt only marginally better than B. Once the ink starts moving within a few
-  tens of milliseconds, finishing 130 ms sooner hardly registers.
-- Fast ink never tidied (D) leaves a little grey behind, lighter than the lightest of
-  the 16 greys.
+- Fast ink both ways felt only marginally better than B, and left a little grey behind,
+  lighter than the lightest of the 16 greys.
+- **The fast press with a full release (C) feels really good**: the press, where you wait
+  for an answer, is as fast as it can be; by the release the interaction is over and it
+  can take longer. Its release is driven fully, so it should leave nothing behind.
 - GC16 at the real temperature (E) flashes before the greys settle, as GC16 does, and
-  the 16 greys look right.
-- GC16 from the warm table (F) leaves nothing behind but under-drives the darker greys:
-  the darkest columns cannot be told apart. Greys need the real temperature.
+  the 16 greys look right, but a ghost of the button's text stays under them after the
+  waveform ends. D and F try two ways to clear it.
+- GC16 from the warm table (an earlier F) left nothing behind but under-drove the darker
+  greys, so the darkest columns could not be told apart. Greys need the real temperature.
 
-So the approach to keep is B: the pressed look waiting in the controller, the waveform
-for the real temperature, no fast ink, no tidy-up. Grey changes need GC16 and flash.
+So the approach to keep is C: every pressed look waiting in the controller, the press
+from the short waveform, the release from the one for the real temperature, no tidy-up.
+Grey changes need GC16 and flash.
 
-To try it: power the device and wait about 25 s, for the page and the simulated
+To try it: power the device and wait about 35 s, for the page and the simulated
 presses (their lines start "Simulated:"), then press the buttons. The serial log
 (`./flash.sh` or `espflash monitor`) prints the same lines.
 
