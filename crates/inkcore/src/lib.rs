@@ -9,9 +9,11 @@ use slint::platform::software_renderer::{
     TargetPixel,
 };
 use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
-use slint::{ComponentHandle, Image, LogicalPosition, PhysicalSize, PlatformError};
+use slint::{ComponentHandle, Image, LogicalPosition, Model, ModelRc, PhysicalSize, PlatformError, VecModel};
 
 slint::include_modules!();
+
+pub mod experiment;
 
 pub const WIDTH: usize = 1872;
 pub const HEIGHT: usize = 1404;
@@ -89,10 +91,14 @@ impl Rect {
         self.y + self.h
     }
     fn of(z: Zone) -> Rect {
-        let x = (z.x * SCALE).floor().max(0.) as usize;
-        let y = (z.y * SCALE).floor().max(0.) as usize;
-        let r = (((z.x + z.w) * SCALE).ceil() as usize).min(WIDTH);
-        let b = (((z.y + z.h) * SCALE).ceil() as usize).min(HEIGHT);
+        Rect::from_layout(z.x, z.y, z.w, z.h)
+    }
+    /// The panel pixels a box in layout px touches.
+    pub fn from_layout(lx: f32, ly: f32, lw: f32, lh: f32) -> Rect {
+        let x = (lx * SCALE).floor().max(0.) as usize;
+        let y = (ly * SCALE).floor().max(0.) as usize;
+        let r = (((lx + lw) * SCALE).ceil() as usize).min(WIDTH);
+        let b = (((ly + lh) * SCALE).ceil() as usize).min(HEIGHT);
         Rect { x, y, w: r.saturating_sub(x), h: b.saturating_sub(y) }
     }
     pub fn contains(&self, o: &Rect) -> bool {
@@ -175,12 +181,32 @@ pub fn init_platform() {
 pub struct DashState {
     pub clock: String,
     pub light_on: bool,
+    /// 0: the rendering test screen; 1: the touch latency experiment.
+    pub page: i32,
+    /// The experiment's buttons: on, and the line of timings under each.
+    pub buttons: Vec<(bool, String)>,
+    /// Showing the square that lines touch up with the screen.
+    pub calibrate: bool,
+}
+
+impl DashState {
+    pub fn new(clock: &str) -> Self {
+        DashState {
+            clock: clock.into(),
+            light_on: false,
+            page: 0,
+            buttons: vec![(false, "Not tried yet.".into()); experiment::VARIANTS.len()],
+            calibrate: false,
+        }
+    }
 }
 
 /// One instance of the UI with its own window.
 pub struct Instance {
     pub ui: Screen,
     window: Rc<MinimalSoftwareWindow>,
+    buttons: Rc<VecModel<ExpButton>>,
+    stats: Rc<VecModel<ExpStats>>,
 }
 
 impl Instance {
@@ -193,15 +219,63 @@ impl Instance {
         window.set_size(PhysicalSize::new(WIDTH as u32, HEIGHT as u32));
         window.set_dirty_region_alignment_x();
         ui.show().unwrap();
-        Instance { ui, window }
+        let buttons = Rc::new(VecModel::from(
+            (0..experiment::VARIANTS.len())
+                .map(|i| {
+                    let v = &experiment::VARIANTS[i];
+                    let (x, y, w, h) = experiment::layout(i);
+                    ExpButton {
+                        x, y, w, h,
+                        title: v.title.into(),
+                        detail: v.detail.into(),
+                        on: false,
+                    }
+                })
+                .collect::<Vec<_>>(),
+        ));
+        ui.set_buttons(ModelRc::from(buttons.clone()));
+        let stats = Rc::new(VecModel::from(
+            (0..experiment::VARIANTS.len())
+                .map(|i| {
+                    let (x, y, w, _) = experiment::stats_layout(i);
+                    ExpStats { x, y, w, text: "Not tried yet.".into() }
+                })
+                .collect::<Vec<_>>(),
+        ));
+        ui.set_stats(ModelRc::from(stats.clone()));
+        ui.set_exp_note(experiment::NOTE.into());
+        Instance { ui, window, buttons, stats }
     }
 
     pub fn apply(&self, s: &DashState) {
         self.ui.set_clock(s.clock.as_str().into());
         self.ui.set_light_on(s.light_on);
+        if self.ui.get_page() != s.page {
+            self.ui.set_page(s.page);
+        }
+        if self.ui.get_calibrate() != s.calibrate {
+            self.ui.set_calibrate(s.calibrate);
+        }
+        // Only rows that changed, so only their buttons are redrawn.
+        for (i, (on, stats)) in s.buttons.iter().enumerate() {
+            let mut row = self.buttons.row_data(i).unwrap();
+            if row.on != *on {
+                row.on = *on;
+                self.buttons.set_row_data(i, row);
+            }
+            let mut line = self.stats.row_data(i).unwrap();
+            if line.text.as_str() != stats {
+                line.text = stats.as_str().into();
+                self.stats.set_row_data(i, line);
+            }
+        }
     }
 
     pub fn crisp_zones(&self) -> Vec<Rect> {
+        if self.ui.get_page() == 1 {
+            // The experiment page is black and white throughout.
+            return vec![Rect::SCREEN];
+        }
         [self.ui.get_clock_zone(), self.ui.get_toggle_zone()]
             .into_iter()
             .map(Rect::of)
@@ -264,10 +338,11 @@ impl Instance {
     /// Draw only what Slint says changed since the last call. Returns the changed
     /// rectangles (aligned) and their pixels as levels.
     pub fn render_dirty(&self, crisp: &[Rect]) -> Vec<(Rect, Vec<u8>)> {
-        let mut spans: Vec<(usize, usize, Vec<u8>)> = Vec::new();
+        let mut spans = Spans::default();
         let mut region = None;
         self.window.draw_if_needed(|r| {
-            region = Some(r.render_by_line(DirtyLines { spans: &mut spans, crisp }));
+            let line = vec![Grey(255); WIDTH];
+            region = Some(r.render_by_line(DirtyLines { spans: &mut spans, line, crisp }));
         });
         let Some(region) = region else { return Vec::new() };
         region
@@ -280,12 +355,13 @@ impl Instance {
                     h: size.height as usize,
                 };
                 let mut px = vec![15u8; rect.w * rect.h];
-                for (y, x0, data) in &spans {
-                    if *y < rect.y || *y >= rect.bottom() {
+                for &(y, x0, at, len) in &spans.index {
+                    let data = &spans.data[at..at + len];
+                    if y < rect.y || y >= rect.bottom() {
                         continue;
                     }
-                    let a = (*x0).max(rect.x);
-                    let b = (x0 + data.len()).min(rect.right());
+                    let a = x0.max(rect.x);
+                    let b = (x0 + len).min(rect.right());
                     if a < b {
                         let row = (y - rect.y) * rect.w;
                         px[row + a - rect.x..row + b - rect.x]
@@ -387,8 +463,18 @@ impl LineBufferProvider for SkipLines {
     fn process_line(&mut self, _: usize, _: core::ops::Range<usize>, _: impl FnOnce(&mut [Grey])) {}
 }
 
+/// Every drawn span, its levels end to end in one buffer: one allocation that grows
+/// (and on the device lands in PSRAM), not one per line in scarce internal RAM.
+#[derive(Default)]
+struct Spans {
+    /// y, x of the first pixel, offset into `data`, length.
+    index: Vec<(usize, usize, usize, usize)>,
+    data: Vec<u8>,
+}
+
 struct DirtyLines<'a> {
-    spans: &'a mut Vec<(usize, usize, Vec<u8>)>,
+    spans: &'a mut Spans,
+    line: Vec<Grey>,
     crisp: &'a [Rect],
 }
 impl LineBufferProvider for DirtyLines<'_> {
@@ -399,11 +485,13 @@ impl LineBufferProvider for DirtyLines<'_> {
         range: core::ops::Range<usize>,
         render_fn: impl FnOnce(&mut [Grey]),
     ) {
-        let mut line = vec![Grey(255); range.len()];
-        render_fn(&mut line);
-        let mut levels: Vec<u8> = line.iter().map(|g| g.0).collect();
-        to_levels(&mut levels, y, range.start, self.crisp);
-        self.spans.push((y, range.start, levels));
+        let line = &mut self.line[..range.len()];
+        line.fill(Grey(255));
+        render_fn(line);
+        let at = self.spans.data.len();
+        self.spans.data.extend(line.iter().map(|g| g.0));
+        to_levels(&mut self.spans.data[at..], y, range.start, self.crisp);
+        self.spans.index.push((y, range.start, at, range.len()));
     }
 }
 
@@ -513,10 +601,26 @@ impl Pipeline {
 /// An update prepared ahead of a touch: what `rect` will show if `state` becomes current.
 /// It can be loaded into the controller while idle, so a touch only has to start the
 /// waveform.
+/// A single change a touch can make.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    Light(bool),
+    Button(usize, bool),
+}
+
+impl Change {
+    pub fn apply(&self, s: &mut DashState) {
+        match *self {
+            Change::Light(on) => s.light_on = on,
+            Change::Button(i, on) => s.buttons[i].0 = on,
+        }
+    }
+}
+
 pub struct Speculation {
-    /// The change it guesses: the toggle's new value. Applied to whatever the state is
-    /// when the touch comes, so updates made in between are kept.
-    pub light_on: bool,
+    /// The change it guesses. Applied to whatever the state is when the touch comes, so
+    /// updates made in between are kept.
+    pub change: Change,
     pub rect: Rect,
     /// Levels 0..=15, one byte per pixel.
     pub pixels: Vec<u8>,
@@ -550,11 +654,29 @@ impl Pipeline {
 
     /// Prepare the toggle's next state.
     pub fn speculate_toggle(&mut self) -> Speculation {
-        let mut state = self.state.clone();
-        state.light_on = !state.light_on;
+        let change = Change::Light(!self.state.light_on);
         let rect = self.next.toggle_zone().aligned();
+        self.speculate(change, rect)
+    }
+
+    /// Prepare experiment button `i`'s next state.
+    pub fn speculate_button(&mut self, i: usize) -> Speculation {
+        let change = Change::Button(i, !self.state.buttons[i].0);
+        self.speculate(change, experiment::button_rect(i).aligned())
+    }
+
+    /// What `rect` shows once `change` is made.
+    pub fn speculate(&mut self, change: Change, rect: Rect) -> Speculation {
+        let mut state = self.state.clone();
+        change.apply(&mut state);
         let pixels = self.render_as_if(&state, rect);
-        Speculation { light_on: state.light_on, rect, pixels }
+        Speculation { change, rect, pixels }
+    }
+
+    /// What `rect` shows now.
+    pub fn render_current(&mut self, rect: Rect) -> Vec<u8> {
+        let crisp = self.shown.crisp_zones();
+        self.shown.render_rect(rect, &crisp)
     }
 
     /// Whether the speculation leaves the top row of its area as it is now. If so, a
@@ -571,7 +693,7 @@ impl Pipeline {
     /// speculation already put on screen (none when it guessed right).
     pub fn confirm(&mut self, spec: &Speculation) -> Vec<Update> {
         let mut state = self.state.clone();
-        state.light_on = spec.light_on;
+        spec.change.apply(&mut state);
         let updates = self.advance(state);
         updates.into_iter().filter(|u| !spec.covers(u)).collect()
     }

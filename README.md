@@ -61,7 +61,7 @@ The aim was touch to redraw under 200 ms. From the touch controller's report it 
   236; 35: 212; 40: 187; 45 and 50: 175; then longer again (55: 200, 60: 236). Those
   waveforms give the ink less drive than it needs at the real temperature.
 
-So touches run DU from the 45 °C table (`FAST_TOUCH_CELSIUS` in `firmware/src/main.rs`).
+So "fast ink" runs DU from the 45 °C table (`FAST_CELSIUS` in `firmware/src/experiment.rs`).
 Everything else uses the temperature the board's SHT40 measures, and once the screen has
 been left alone for 5 s, the touched area gets one GC16 at the real temperature to restore
 full contrast. The table is switched back for the next touch while idle (19 ms), never on
@@ -99,6 +99,89 @@ Not tried, and each needs eyes on the panel: loading black-and-white updates at 
 per pixel (4 times less data; ESPHome does this on this board); SPI writes at 20 MHz
 (reads fail at 20 MHz); keeping both toggle states in controller memory and switching
 between them with the display-from-address command, which would remove the reload.
+
+## The touch latency experiment
+
+The firmware now boots into a page of six toggle buttons, each updated a different way,
+so the approaches can be compared by feel (`evidence/5-experiment.png`):
+
+| Button | Acts on | Prepared in the controller | Waveform | Simulated: ink moves | Redraw done |
+|---|---|---|---|---|---|
+| A Plain | lift | no, drawn after the lift | DU, real temperature | 211 ms after the lift | 538 ms |
+| B Prepared | lift | yes, command armed while the finger is down | DU, real temperature | 0 ms after the lift | 327 ms |
+| C On touch | touch | yes | DU, real temperature | 13 ms after the touch | 341 ms |
+| D Fast ink | lift | yes, armed | DU, 45 °C table | 0 ms after the lift | 179 ms |
+| E Fast ink on touch | touch | yes | DU, 45 °C table | 32 ms after the touch (19 switching tables) | 211 ms |
+| F Grey waveform | lift | yes, armed | GC16, flashes | 0 ms after the lift | 594 ms |
+
+Times are from the touch controller's report; a real finger adds up to 10 ms (it reports
+every 10 ms), and a "lift" button also adds however long the finger stays down (90 ms in
+the simulation). D and E are redrawn properly (GC16, one flash) 5 s after the last tap.
+
+To try it: power the device and wait for the page, touch the black square in the top
+right corner once (it tells the firmware how touch lines up with the screen), then tap
+the buttons. Under each button its last tap's timings replace the simulated ones. The
+serial log (`./flash.sh` or `espflash monitor`) prints the same.
+
+To see when the change actually becomes visible, which matters more than when the ink
+starts moving, film a tap with a phone's slow-motion camera (240 fps is about 4 ms a
+frame) and count frames from the finger touching to the first visible change.
+
+## What feels responsive
+
+From published studies of tapping on touchscreens (all measured to the first visible
+change, with instant full-contrast feedback):
+
+- The smallest latency people notice when tapping averages 64 ms (range 20-100;
+  [Jota et al., CHI 2013](https://www.tactuallabs.com/papers/howFastIsFastEnoughCHI13.pdf))
+  and 69 ms ([Deber et al., CHI 2015](https://www.tactuallabs.com/papers/howMuchFasterIsFastEnoughCHI15.pdf)).
+- For virtual buttons, feedback felt simultaneous with the touch around 30-85 ms; rated
+  quality dropped between 100 and 150 ms, and 300 ms was rated worst
+  ([Kaaresoja et al., 2014](https://www.dcs.gla.ac.uk/~stephen/papers/TAP%20-%20kaaresoja.pdf)).
+- Guidelines agree on 0.1 s for a control's response
+  ([Nielsen](https://www.nngroup.com/articles/response-times-3-important-limits/), MIL-STD-1472F).
+- Platforms show the pressed state on touch and act on lift (Android's `View`, iOS
+  buttons), so a lift-triggered action also waits for the finger.
+- E Ink's own figures for Carta panels at 25 °C: A2 120 ms, DU 260, GC16 450, INIT 2000
+  ([E Ink mode declaration](https://web.archive.org/web/20261121161038/https://www.waveshare.com/w/upload/c/c4/E-paper-mode-declaration.pdf)).
+
+What that suggests here: aim for the first visible change within about 70 ms of the
+finger touching, and do not worry about when the waveform finishes. C and E start the
+ink well inside that; B and D wait for the lift. Whether the first frames of DU are
+visible soon enough is the open question the slow-motion video answers. None of these
+studies used e-paper's gradual change, so that last step is our inference.
+
+## Faster modes on this hardware
+
+Researched, not tried (sources in the commit message of this change):
+
+- This board's controller boots from a 4 MB SPI flash (U24) holding its firmware and the
+  `3M29T` waveform, which has only INIT, DU and GC16. Seeed's other IT8951 board runs the
+  same image; Seeed's own driver and ESPHome use only DU and GC16. No other Seeed image is
+  published.
+- The controller's USB pins and the flash's pins reach test points on the board (per the
+  E1003 schematic), not a connector. Over USB, ITE's vendor commands read and write that
+  flash; no documented SPI command from the ESP32 reaches it, and no command uploads a
+  custom waveform.
+- Waveshare's 10.3" IT8951 board carries a fuller waveform (`M841_TFA5210`, A2 as mode 6),
+  but waveforms are matched to panel lots, the image is not public, and cross-flashing
+  would bring that board's other settings too.
+- Driving the panel directly from an ESP32-S3 (EPDiy, FastEPD) is not possible on this
+  board: the ESP32 is not wired to the panel's 40-pin connector. On a separate driver
+  board (FastEPD has an ED103TC2 profile), black-and-white partial updates of roughly
+  100-150 ms are plausible, with weaker greys.
+
+Ranked for this device:
+
+1. DU from a warmer table for touches, GC16 at the real temperature to tidy up: what the
+   experiment's D and E do. Costs only image quality.
+2. Ask Seeed for a firmware image with the full waveform for this panel. No risk.
+3. Read the controller's flash through the test points, as a backup and to inspect.
+   Needs fine soldering; reading is safe.
+4. Write a fuller waveform image (e.g. from a Waveshare board) to that flash. Recoverable
+   from the backup, but the panel match and licensing are uncertain.
+5. Move the panel to a separate driver board for custom waveforms. Loses this board's
+   touch, battery and enclosure.
 
 ## What had to be worked around
 
@@ -170,5 +253,7 @@ Device (needs the `esp` Rust toolchain from `espup`, `ldproxy` and `espflash`):
 - `patches`: the Slint compiler patch and the script that applies it.
 - `scripts/make_1bit_fonts.py`: makes the "1bit" font copies (needs fontTools).
 - `desktop`: runs the pipeline and writes PNGs.
-- `firmware`: ESP-IDF binary for the E1003 with a minimal IT8951 driver.
+- `firmware`: ESP-IDF binary for the E1003: a minimal IT8951 driver and the touch latency
+  experiment (`src/experiment.rs`; its buttons are defined in
+  `crates/inkcore/src/experiment.rs`).
 - `evidence`: the PNGs and logs the tables above quote.

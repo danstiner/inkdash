@@ -3,10 +3,50 @@ import "fonts/ZenKakuGothicAntique-Medium.ttf";
 import "fonts/ShipporiMinchoB1-Medium.ttf";
 // Copies rendered without antialiasing by the patched compiler (see patches/).
 import "fonts/ZenKakuGothicAntique-Regular-1bit.ttf";
+import "fonts/ZenKakuGothicAntique-Medium-1bit.ttf";
 import "fonts/ShipporiMinchoB1-Medium-1bit.ttf";
 
 // A rectangle of the screen, in layout pixels, that is drawn in pure black and white.
 export struct Zone { x: length, y: length, w: length, h: length }
+
+// One button of the touch latency experiment. Position and size come from Rust, which
+// also hit-tests touches against them.
+export struct ExpButton {
+    x: length, y: length, w: length, h: length,
+    title: string, detail: string, on: bool,
+}
+
+// The line of timings under a button: a model of its own, so changing it does not
+// redraw the button.
+export struct ExpStats { x: length, y: length, w: length, text: string }
+
+// Square corners and 1-bit fonts: every pixel is black or white, so the fast waveform
+// can draw all of it.
+component Choice inherits Rectangle {
+    in property <ExpButton> b;
+    border-width: 3px;
+    border-color: black;
+    background: b.on ? black : white;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 6px;
+        alignment: start;
+        Text {
+            text: b.title;
+            font-family: "Zen Kaku Gothic Antique 1bit";
+            font-weight: 500;
+            font-size: 22px;
+            color: b.on ? white : black;
+        }
+        Text {
+            text: b.detail;
+            font-family: "Zen Kaku Gothic Antique 1bit";
+            font-size: 14px;
+            wrap: word-wrap;
+            color: b.on ? white : black;
+        }
+    }
+}
 
 component Toggle inherits Rectangle {
     in property <string> label;
@@ -36,6 +76,14 @@ export component Screen inherits Window {
     // A grey picture, one byte per pixel, at exactly the size it is shown.
     in property <image> picture;
     callback toggle-tapped();
+    // 0: the rendering test screen; 1: the touch latency experiment.
+    in property <int> page: 0;
+    in property <[ExpButton]> buttons;
+    in property <[ExpStats]> stats;
+    in property <string> exp-note;
+    // Until the first touch: a square to touch, which tells how touch lines up with the
+    // screen.
+    in property <bool> calibrate;
 
     // Zones the pipeline thresholds to 1-bit, so they can use the fast waveform.
     out property <Zone> clock-zone: { x: clock-text.absolute-position.x, y: clock-text.absolute-position.y, w: clock-text.width, h: clock-text.height };
@@ -48,65 +96,119 @@ export component Screen inherits Window {
     background: white;
     default-font-family: "Zen Kaku Gothic Antique";
 
-    clock-text := Text {
-        x: 40px; y: 28px;
-        text: root.clock;
-        font-size: 64px;
-        font-weight: 500;
-        color: black;
-    }
-    Text {
-        x: 250px; y: 62px;
-        text: root.date;
-        font-size: 24px;
-        color: #555;
-    }
+    // Page 0. Hidden elements cost nothing to draw.
+    Rectangle {
+        visible: root.page == 0;
+        clock-text := Text {
+            x: 40px; y: 28px;
+            text: root.clock;
+            font-size: 64px;
+            font-weight: 500;
+            color: black;
+        }
+        Text {
+            x: 250px; y: 62px;
+            text: root.date;
+            font-size: 24px;
+            color: #555;
+        }
 
-    Text {
-        x: 40px; y: 140px; width: 440px;
-        wrap: word-wrap;
-        font-family: "Shippori Mincho B1";
-        font-weight: 500;
-        font-size: 20px;
-        color: #333;
-        text: "Under the Wave off Kanagawa is a woodblock print by Katsushika Hokusai, made around 1831. Three boats ride beneath a great wave, and Mount Fuji sits small in the distance.";
-    }
-    // Grey fills: these need the 16-level path.
-    for level[i] in [#000, #333, #666, #999, #ccc, #eee]: Rectangle {
-        x: 40px + i * 72px; y: 300px; width: 64px; height: 40px;
-        background: level;
-    }
-    // 250 x 200 layout px is 585 x 468 panel px at this scale: shown 1:1.
-    Image {
-        x: 520px; y: 140px; width: 250px; height: 200px;
-        source: root.picture;
-        image-fit: fill;
-    }
+        Text {
+            x: 40px; y: 140px; width: 440px;
+            wrap: word-wrap;
+            font-family: "Shippori Mincho B1";
+            font-weight: 500;
+            font-size: 20px;
+            color: #333;
+            text: "Under the Wave off Kanagawa is a woodblock print by Katsushika Hokusai, made around 1831. Three boats ride beneath a great wave, and Mount Fuji sits small in the distance.";
+        }
+        // Grey fills: these need the 16-level path.
+        for level[i] in [#000, #333, #666, #999, #ccc, #eee]: Rectangle {
+            x: 40px + i * 72px; y: 300px; width: 64px; height: 40px;
+            background: level;
+        }
+        // 250 x 200 layout px is 585 x 468 panel px at this scale: shown 1:1.
+        Image {
+            x: 520px; y: 140px; width: 250px; height: 200px;
+            source: root.picture;
+            image-fit: fill;
+        }
 
-    toggle := Toggle {
-        x: 40px; y: 380px;
-        label: "Kitchen light";
-        on: root.light-on;
-        tapped => { root.toggle-tapped(); }
-    }
+        toggle := Toggle {
+            x: 40px; y: 380px;
+            label: "Kitchen light";
+            on: root.light-on;
+            tapped => { root.toggle-tapped(); }
+        }
 
-    // The same text twice: left antialiased in grey, right in the 1-bit font copies.
-    aa-col := Rectangle {
-        x: 40px; y: 480px; width: 350px; height: 100px;
-        VerticalLayout {
-            Text { text: root.sample; font-size: 22px; color: black; }
-            Text { text: root.sample; font-size: 16px; color: black; }
-            Text { text: root.sample; font-size: 12px; color: black; }
-            Text { text: root.sample; font-size: 16px; color: black; font-family: "Shippori Mincho B1"; font-weight: 500; }
+        // The same text twice: left antialiased in grey, right in the 1-bit font copies.
+        aa-col := Rectangle {
+            x: 40px; y: 480px; width: 350px; height: 100px;
+            VerticalLayout {
+                Text { text: root.sample; font-size: 22px; color: black; }
+                Text { text: root.sample; font-size: 16px; color: black; }
+                Text { text: root.sample; font-size: 12px; color: black; }
+                Text { text: root.sample; font-size: 16px; color: black; font-family: "Shippori Mincho B1"; font-weight: 500; }
+            }
+        }
+        crisp-col := Rectangle {
+            x: 410px; y: 480px; width: 350px; height: 100px;
+            VerticalLayout {
+                Text { text: root.sample; font-size: 22px; color: black; font-family: "Zen Kaku Gothic Antique 1bit"; }
+                Text { text: root.sample; font-size: 16px; color: black; font-family: "Zen Kaku Gothic Antique 1bit"; }
+                Text { text: root.sample; font-size: 12px; color: black; font-family: "Zen Kaku Gothic Antique 1bit"; }
+                Text { text: root.sample; font-size: 16px; color: black; font-family: "Shippori Mincho B1 1bit"; font-weight: 500; }
+            }
         }
     }
-    crisp-col := Rectangle {
-        x: 410px; y: 480px; width: 350px; height: 100px;
-        VerticalLayout {
-            Text { text: root.sample; font-size: 22px; color: black; font-family: "Zen Kaku Gothic Antique 1bit"; }
-            Text { text: root.sample; font-size: 16px; color: black; font-family: "Zen Kaku Gothic Antique 1bit"; }
-            Text { text: root.sample; font-size: 12px; color: black; font-family: "Zen Kaku Gothic Antique 1bit"; }
-            Text { text: root.sample; font-size: 16px; color: black; font-family: "Shippori Mincho B1 1bit"; font-weight: 500; }
+
+    // Page 1: the touch latency experiment.
+    Rectangle {
+        visible: root.page == 1;
+        background: white;
+        Text {
+            x: 40px; y: 22px;
+            text: "Touch latency: tap each and compare";
+            font-family: "Zen Kaku Gothic Antique 1bit";
+            font-weight: 500;
+            font-size: 26px;
+            color: black;
+        }
+        Text {
+            x: 40px; y: 62px; width: 720px;
+            text: root.exp-note;
+            wrap: word-wrap;
+            font-family: "Zen Kaku Gothic Antique 1bit";
+            font-size: 14px;
+            color: black;
+        }
+        // Hidden, not removed: removing an element redraws the whole window.
+        Text {
+            visible: root.calibrate;
+            x: 430px; y: 24px; width: 290px;
+            horizontal-alignment: right;
+            text: "Touch the black square first";
+            font-family: "Zen Kaku Gothic Antique 1bit";
+            font-weight: 500;
+            font-size: 16px;
+            color: black;
+        }
+        Rectangle {
+            visible: root.calibrate;
+            x: 730px; y: 14px; width: 40px; height: 40px;
+            background: black;
+        }
+        for b in root.buttons: Choice {
+            x: b.x; y: b.y; width: b.w; height: b.h;
+            b: b;
+        }
+        for t in root.stats: Text {
+            x: t.x; y: t.y; width: t.w;
+            text: t.text;
+            wrap: word-wrap;
+            font-family: "Zen Kaku Gothic Antique 1bit";
+            font-size: 13px;
+            color: black;
         }
     }
 }

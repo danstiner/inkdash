@@ -74,7 +74,7 @@ fn report(what: &str, updates: &[Update], took: std::time::Duration) {
 fn main() {
     std::fs::create_dir_all("out").unwrap();
     init_platform();
-    let mut state = DashState { clock: "10:42".into(), light_on: false };
+    let mut state = DashState::new("10:42");
     let mut p = Pipeline::new(state.clone());
     let crisp = p.next.crisp_zones();
 
@@ -215,6 +215,96 @@ fn main() {
         println!("  differs at ({}, {}): panel {b}, fresh {a}", i % WIDTH, i / WIDTH);
     }
     println!("speculative taps: {guessed} of 6 needed nothing more, {extra} extra updates; panel vs fresh render: {wrong} pixels differ; clock reads {}", p.state.clock);
+
+    // The touch latency experiment against the same controller model: prepared buttons
+    // have their next state in controller memory; a touch only displays it; the fast-ink
+    // clean-up first puts the current pixels back in memory, so it changes nothing.
+    {
+        use inkcore::experiment::{button_rect, Ink, VARIANTS};
+        let mut st = p.state.clone();
+        st.page = 1;
+        for u in p.advance(st) {
+            load(&mut memory, u.rect, &u.pixels);
+            display(&mut panel, &memory, u.rect);
+        }
+        panel.save("out/5-experiment.png");
+        // Showing and hiding the calibration square redraws only its corner.
+        for on in [true, false] {
+            let mut st = p.state.clone();
+            st.calibrate = on;
+            for u in p.advance(st) {
+                println!("calibration square {}: update {}x{} at ({}, {})", if on { "shown" } else { "hidden" }, u.rect.w, u.rect.h, u.rect.x, u.rect.y);
+                load(&mut memory, u.rect, &u.pixels);
+                display(&mut panel, &memory, u.rect);
+            }
+        }
+        let mut specs: Vec<Option<inkcore::Speculation>> = (0..VARIANTS.len())
+            .map(|i| VARIANTS[i].prepared.then(|| p.speculate_button(i)))
+            .collect();
+        for spec in specs.iter().flatten() {
+            load(&mut memory, spec.rect, &spec.pixels);
+            assert!(p.top_row_unchanged(spec), "top row changes for {:?}", spec.change);
+        }
+        let mut dirty = Vec::new();
+        let mut corrections = 0;
+        for round in 0..2 {
+            for i in 0..VARIANTS.len() {
+                if let Some(spec) = specs[i].take() {
+                    display(&mut panel, &memory, spec.rect);
+                    let rest = p.confirm(&spec);
+                    corrections += rest.len();
+                    for u in &rest {
+                        load(&mut memory, u.rect, &u.pixels);
+                        display(&mut panel, &memory, u.rect);
+                    }
+                } else {
+                    let mut st = p.state.clone();
+                    st.buttons[i].0 = !st.buttons[i].0;
+                    for u in p.advance(st) {
+                        load(&mut memory, u.rect, &u.pixels);
+                        display(&mut panel, &memory, u.rect);
+                    }
+                }
+                // The line of timings under it.
+                let mut st = p.state.clone();
+                st.buttons[i].1 = format!("Round {round}: started 1 ms after the lift, done 330 ms.");
+                for u in p.advance(st) {
+                    assert!(!u.rect.intersects(&button_rect(i).aligned()), "timings overlap the button");
+                    load(&mut memory, u.rect, &u.pixels);
+                    display(&mut panel, &memory, u.rect);
+                }
+                if VARIANTS[i].prepared {
+                    let spec = p.speculate_button(i);
+                    load(&mut memory, spec.rect, &spec.pixels);
+                    specs[i] = Some(spec);
+                }
+                if VARIANTS[i].ink == Ink::Fast {
+                    dirty.push(i);
+                }
+            }
+        }
+        // Clean-up of the fast-ink buttons.
+        for &i in &dirty {
+            let r = button_rect(i).aligned();
+            let now = p.render_current(r);
+            load(&mut memory, r, &now);
+            let before = panel.0.clone();
+            display(&mut panel, &memory, r);
+            assert!(before == panel.0, "clean-up changed the panel");
+            if let Some(spec) = &specs[i] {
+                load(&mut memory, spec.rect, &spec.pixels);
+            }
+        }
+        let fresh = p.shown.render_rect(Rect::SCREEN, &p.shown.crisp_zones());
+        let wrong = fresh.iter().zip(&panel.0).filter(|(a, b)| a != b).count();
+        let grey = panel.0.iter().filter(|&&v| v != 0 && v != 15).count();
+        println!(
+            "experiment: 12 taps, {corrections} corrections, clean-up of {} buttons changed nothing; \
+             panel vs fresh render: {wrong} pixels differ; grey pixels on the page: {grey}",
+            dirty.len()
+        );
+        panel.save("out/5-experiment-after.png");
+    }
 
     // The panel after the partial updates must equal a fresh full render.
     let fresh = p.shown.render_rect(Rect::SCREEN, &p.shown.crisp_zones());
