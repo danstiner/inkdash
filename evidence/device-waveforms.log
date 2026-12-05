@@ -16,3 +16,10 @@ DU at declared 35 C: busy 212 ms
 DU on 16x16: busy 323 ms
 DU on 624x169: busy 322 ms
 DU on 1872x1404: busy 376 ms
+probe: mode 8-15 busy 38-39 ms each (no waveform)
+probe: declared 23 C: DU busy 334 ms, GC16 busy 591 ms
+probe: declared 40 C: DU busy 187 ms, GC16 busy 493 ms
+probe: declared 45 C: DU busy 175 ms, GC16 busy 493 ms
+probe: declared 50 C: DU busy 175 ms, GC16 busy 493 ms
+probe: declared 55 C: DU busy 200 ms, GC16 busy 41 ms
+probe: declared 60 C: DU busy 236 ms, GC16 busy 40 ms

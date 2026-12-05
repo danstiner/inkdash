@@ -30,9 +30,10 @@ SPI at 10 MHz, room at 22 °C):
 | | |
 |---|---|
 | Touch report to waveform started, toggle 624 × 169 px | **13.6 ms**: the display command alone (the next state was drawn and loaded while idle) |
-| Finger to waveform started, estimated | about 15–25 ms: the touch controller reports every 10 ms, we poll every 1 ms, a read takes 0.4 ms |
-| Touch report to waveform finished | 343 ms; the panel's fast (DU) waveform takes 322–334 ms at 22 °C, whatever the area |
-| Next touch on the fast path | 395 ms after the last (next state drawn during the waveform, loaded after it) |
+| Touch report to redraw finished | **185–189 ms** with the fast touch waveform (below); 343 ms with the waveform for the real temperature |
+| Finger to redraw finished, estimated | about 190–205 ms: the touch controller reports every 10 ms, we poll every 1 ms, a read takes 0.4 ms |
+| Next touch on the fast path | 237 ms after the last (next state drawn during the waveform, loaded after it) |
+| Clean-up of touched areas | one GC16 at the real temperature, 616 ms with a flash, once the screen has been left alone for 5 s |
 | Without speculation | 93 ms to waveform start when only black and white changed; 185–205 ms when old pixels must be drawn and compared |
 | Clock digits change | 77 ms to waveform start, about 410 ms finished |
 | Draw one rectangle | 27 ms fixed + about 0.4 µs per pixel (16 × 16: 27 ms; 608 × 161: 65 ms; 1872 × 108: 95 ms; the 586 × 470 grey picture: 143 ms; the 1-bit text block: 105 ms) |
@@ -45,23 +46,31 @@ SPI at 10 MHz, room at 22 °C):
 
 ## Touch latency
 
-The aim was touch to redraw under 200 ms. Touch to the ink starting to move is now
-about 15–25 ms. Touch to the redraw being finished cannot go under about 325 ms on
-this panel at room temperature:
+The aim was touch to redraw under 200 ms. From the touch controller's report it is now
+185–189 ms to a finished redraw, and 13.6 ms to the ink starting to move. Getting under
+200 ms means under-driving the ink, because of what this panel offers:
 
 - **The waveform file holds three modes.** It is `3M29T`: INIT (0), DU (1) and GC16
   (2). Modes 3–7 (GL16, GLR16, GLD16, DU4, A2) return in 38 ms and drive nothing, so
   the faster A2 mode does not exist here, and grey updates must use GC16 (591 ms, with
   a flash). `evidence/device-waveforms.log`.
 - **DU is fixed by temperature, not area.** 323 ms for 16 × 16 px, 322 ms for the
-  toggle, 376 ms for the whole screen. Declaring a warmer panel shortens it (297 ms at
-  25 °C, 236 at 30, 212 at 35) by driving the ink with less energy than it needs at the
-  real temperature; the firmware declares the temperature the board's SHT40 measures.
+  toggle, 376 ms for the whole screen at 22 °C. Modes 8–15 drive nothing either.
+- **The controller's table for a warmer panel is shorter.** Declared 25 °C: 297 ms; 30:
+  236; 35: 212; 40: 187; 45 and 50: 175; then longer again (55: 200, 60: 236). Those
+  waveforms give the ink less drive than it needs at the real temperature.
+
+So touches run DU from the 45 °C table (`FAST_TOUCH_CELSIUS` in `firmware/src/main.rs`).
+Everything else uses the temperature the board's SHT40 measures, and once the screen has
+been left alone for 5 s, the touched area gets one GC16 at the real temperature to restore
+full contrast. The table is switched back for the next touch while idle (19 ms), never on
+a touch's path. Whether the fast waveform's blacks and ghosts are acceptable, and whether
+the clean-up flash is, needs eyes on the panel. `None` turns it off.
 - **The controller takes about 2 ms per command word.** It holds its ready line low
   that long after each word and rejects words sent before then: 0.14 ms of SPI, 12.4 ms
   of waiting for a 6-word display command.
 
-How the 13.6 ms is reached: while idle, the firmware draws what the toggle will look
+How the 13.6 ms to the ink moving is reached: while idle, the firmware draws what the toggle will look
 like after a tap and loads it into the controller's image memory without displaying it.
 A touch inside that area sends only the display command; Slint then processes the tap
 during the waveform and its result is checked against the guess (right 6 of 6 times on

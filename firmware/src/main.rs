@@ -210,6 +210,10 @@ fn run() -> Result<()> {
     epd.wait()?;
     println!("command cost: temperature command (3 words) {:.2} ms", ms(t.elapsed()));
 
+    if PROBE_WAVEFORMS {
+        probe_waveforms(&mut epd, pipe.next.toggle_zone().aligned(), room)?;
+    }
+
     let z = pipe.next.toggle_zone().aligned();
     epd.take_stats();
     let t = Instant::now();
@@ -242,11 +246,15 @@ fn run() -> Result<()> {
     let r = spec.rect;
     epd.load(r.x as u16, r.y as u16, r.w as u16, r.h as u16, &spec.pixels)?;
     println!("speculation: drawn {:.1} ms, loaded {:.1} ms (idle work)", ms(drawn), ms(t.elapsed() - drawn));
+    let mut temp = Temperature { room, fast_armed: false, dirty: None, last_touch: Instant::now() };
+    let t = Instant::now();
+    temp.for_touch(&mut epd)?;
+    epd.wait()?;
+    println!("fast touch table armed ({:?} C declared) in {:.0} ms", FAST_TOUCH_CELSIUS, ms(t.elapsed()));
 
     // Simulated touches. Each starts with a real touch-controller read (no finger, so it
     // reports nothing), then carries on as if it had reported the centre of the toggle.
     for i in 0..6 {
-        FreeRtos::delay_ms(700);
         if i == 3 {
             // A clock tick in between, through the normal path.
             let t = Instant::now();
@@ -255,22 +263,32 @@ fn run() -> Result<()> {
             s.clock = state.clock.clone();
             let updates = pipe.advance(s);
             let overlaps = updates.iter().any(|u| u.rect.intersects(&spec.rect));
+            temp.for_other(&mut epd)?;
             send(&mut epd, &pipe, &updates, t, "clock tick")?;
+            // Re-arm now, while idle, not when the next touch comes.
+            temp.for_touch(&mut epd)?;
             if overlaps {
                 spec = pipe.speculate_toggle();
                 let r = spec.rect;
                 epd.load(r.x as u16, r.y as u16, r.w as u16, r.h as u16, &spec.pixels)?;
             }
         }
+        // A pause between touches, as a person would leave (the clock tick above, when
+        // there is one, falls in it).
+        FreeRtos::delay_ms(700);
         let t0 = Instant::now();
         let _ = touch.point();
         let read = t0.elapsed();
         let z = pipe.next.toggle_zone();
         let (tx, ty) = (z.x + z.w / 2, z.y + z.h / 2);
-        spec = touched(&mut epd, &mut pipe, &tapped, spec, tx, ty, t0, read)?;
+        spec = touched(&mut epd, &mut pipe, &tapped, &mut temp, spec, tx, ty, t0, read)?;
         state.light_on = pipe.state.light_on;
     }
     heap("after simulated touches");
+    while temp.dirty.is_some() {
+        temp.idle(&mut epd)?;
+        FreeRtos::delay_ms(50);
+    }
     println!("ready: tap the toggle");
     let mut down = false;
     let mut minute = 43;
@@ -283,7 +301,7 @@ fn run() -> Result<()> {
                 down = true;
                 let t0 = Instant::now();
                 println!("touch at ({tx}, {ty})");
-                spec = touched(&mut epd, &mut pipe, &tapped, spec, tx as usize, ty as usize, t0, Duration::ZERO)?;
+                spec = touched(&mut epd, &mut pipe, &tapped, &mut temp, spec, tx as usize, ty as usize, t0, Duration::ZERO)?;
                 state.light_on = pipe.state.light_on;
             }
             Ok(Some(_)) => {}
@@ -299,14 +317,109 @@ fn run() -> Result<()> {
             s.clock = state.clock.clone();
             let updates = pipe.advance(s);
             let overlaps = updates.iter().any(|u| u.rect.intersects(&spec.rect));
+            temp.for_other(&mut epd)?;
             send(&mut epd, &pipe, &updates, t, "clock tick")?;
+            // Re-arm now, while idle, not when the next touch comes.
+            temp.for_touch(&mut epd)?;
             if overlaps {
                 spec = pipe.speculate_toggle();
                 let r = spec.rect;
                 epd.load(r.x as u16, r.y as u16, r.w as u16, r.h as u16, &spec.pixels)?;
             }
         }
+        temp.idle(&mut epd)?;
         FreeRtos::delay_ms(1);
+    }
+}
+
+/// Measure every waveform mode number the controller accepts, and DU against the
+/// declared temperature, on `r`. Declaring a temperature above the real one is done here
+/// only to measure; it under-drives the ink.
+const PROBE_WAVEFORMS: bool = false;
+
+fn probe_waveforms(epd: &mut It8951, r: Rect, room: u16) -> Result<()> {
+    let (x, y, w, h) = (r.x as u16, r.y as u16, r.w as u16, r.h as u16);
+    for mode in 0..16u16 {
+        FreeRtos::delay_ms(300);
+        let busy = epd.display_raw(x, y, w, h, mode)?;
+        println!("probe: mode {mode} busy {:.0} ms", ms(busy));
+    }
+    for temp in [room, 40, 45, 50, 55, 60] {
+        epd.set_temperature(temp)?;
+        FreeRtos::delay_ms(300);
+        let du = epd.display_raw(x, y, w, h, Mode::Du as u16)?;
+        FreeRtos::delay_ms(300);
+        let gc = epd.display_raw(x, y, w, h, Mode::Gc16 as u16)?;
+        println!("probe: declared {temp} C: DU busy {:.0} ms, GC16 busy {:.0} ms", ms(du), ms(gc));
+    }
+    // Back to the measured temperature, and leave the area clean.
+    epd.set_temperature(room)?;
+    FreeRtos::delay_ms(300);
+    epd.display_raw(x, y, w, h, Mode::Gc16 as u16)?;
+    Ok(())
+}
+
+/// Touch updates use the DU waveform the controller picks for a declared temperature of
+/// this many degrees, whatever the room is: about 175 ms instead of about 330 ms at
+/// 22 C. It under-drives the ink (blacks may be greyer, ghosts may stay), so once the
+/// screen has been left alone for `CLEANUP_AFTER`, the touched area gets one GC16 at the
+/// real temperature. `None` keeps the real temperature for everything.
+const FAST_TOUCH_CELSIUS: Option<u16> = Some(45);
+const CLEANUP_AFTER: Duration = Duration::from_secs(5);
+
+/// Which waveform table the controller has loaded, and what needs cleaning up.
+struct Temperature {
+    room: u16,
+    fast_armed: bool,
+    dirty: Option<Rect>,
+    last_touch: Instant,
+}
+
+impl Temperature {
+    /// Before a touch update: the fast table, if configured. Normally already loaded.
+    fn for_touch(&mut self, epd: &mut It8951) -> Result<()> {
+        if let (Some(fast), false) = (FAST_TOUCH_CELSIUS, self.fast_armed) {
+            epd.set_temperature(fast)?;
+            self.fast_armed = true;
+        }
+        Ok(())
+    }
+    /// Before any other update: the real table.
+    fn for_other(&mut self, epd: &mut It8951) -> Result<()> {
+        if self.fast_armed {
+            epd.set_temperature(self.room)?;
+            self.fast_armed = false;
+        }
+        Ok(())
+    }
+    fn touched(&mut self, r: Rect) {
+        if FAST_TOUCH_CELSIUS.is_some() {
+            self.dirty = Some(match self.dirty {
+                Some(d) => {
+                    let x = d.x.min(r.x);
+                    let y = d.y.min(r.y);
+                    Rect { x, y, w: d.right().max(r.right()) - x, h: d.bottom().max(r.bottom()) - y }
+                }
+                None => r,
+            });
+        }
+        self.last_touch = Instant::now();
+    }
+    /// When idle long enough: redo the touched area properly, then re-arm the fast table
+    /// so the next touch pays nothing for it.
+    fn idle(&mut self, epd: &mut It8951) -> Result<()> {
+        if let Some(d) = self.dirty {
+            if self.last_touch.elapsed() >= CLEANUP_AFTER {
+                self.for_other(epd)?;
+                let t = Instant::now();
+                epd.start(d.x as u16, d.y as u16, d.w as u16, d.h as u16, Mode::Gc16)?;
+                epd.wait()?;
+                println!("cleanup: GC16 at the real temperature on {}x{} took {:.0} ms", d.w, d.h, ms(t.elapsed()));
+                self.dirty = None;
+                self.for_touch(epd)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -319,6 +432,7 @@ fn touched(
     epd: &mut It8951,
     pipe: &mut Pipeline,
     tapped: &Cell<bool>,
+    temp: &mut Temperature,
     spec: Speculation,
     x: usize,
     y: usize,
@@ -330,6 +444,8 @@ fn touched(
         pipe.next.tap(x, y);
         return Ok(spec);
     }
+    temp.for_touch(epd)?;
+    temp.touched(r);
     epd.start(r.x as u16, r.y as u16, r.w as u16, r.h as u16, Mode::Du)?;
     let started = t0.elapsed();
     pipe.next.tap(x, y);
@@ -348,7 +464,9 @@ fn touched(
         ms(read), ms(started), ms(caught_up), rest.len(), ms(done)
     );
     if !rest.is_empty() {
+        temp.for_other(epd)?;
         send(epd, pipe, &rest, t0, "touch, correction")?;
+        temp.for_touch(epd)?;
     }
     let t = Instant::now();
     let n = next.rect;
