@@ -1,16 +1,16 @@
 heap [boot]: internal free 209831 (lowest 177800), psram free 8386156 (lowest 8386068)
 IT8951 up in 2204 ms: 1872x1404, firmware 'Seeed_v.0.11', waveform '3M29T'
 touch: GT911 at 0x5d, reports every 10 ms
-temperature: 22.3 C, declared 22 C
-experiment page shown in 5400 ms (clear 1433 ms)
-buttons' looks drawn in 1767 ms
-heap [looks drawn]: internal free 126643 (lowest 32376), psram free 6198628 (lowest 6198628)
-button A  Plain: Simulated: Dark 246 ms after the touch (done 578). Light 588 ms after the lift (done 916).
+temperature: 22.4 C, declared 22 C
+experiment page shown in 5427 ms (clear 1433 ms)
+buttons' looks drawn in 1792 ms
+heap [looks drawn]: internal free 126695 (lowest 68328), psram free 6198628 (lowest 6149468)
+button A  Plain: Simulated: Dark 248 ms after the touch (done 580). Light 591 ms after the lift (done 918).
 button B  Ready: Simulated: Dark 13 ms after the touch (done 341). Light 380 ms after the lift (done 708).
 button C  Fast press: Simulated: Dark 33 ms after the touch (done 206). Light 269 ms after the lift (done 602). Includes 40 ms switching tables.
 button D  Grey, twice: Simulated: Dark 33 ms after the touch (done 1228). Light 1272 ms after the lift (done 2461). Includes 20 ms switching tables.
-button E  Grey waveform: Simulated: Dark 66 ms after the touch (done 654). Light 693 ms after the lift (done 1282).
-button F  Blank, then grey: Simulated: Dark 12 ms after the touch (done 1077). Light 1130 ms after the lift (done 2194).
+button E  Grey waveform: Simulated: Dark 66 ms after the touch (done 655). Light 695 ms after the lift (done 1283).
+button F  Blank, then grey: Simulated: Dark 13 ms after the touch (done 1077). Light 1130 ms after the lift (done 2194).
 button B  Ready: Simulated: Dark 13 ms after the touch (done 345). Light 12 ms after the lift (done 340).
-heap [after simulated presses]: internal free 126063 (lowest 17408), psram free 6198628 (lowest 5909852)
+heap [after simulated presses]: internal free 126127 (lowest 68328), psram free 6198628 (lowest 5909852)
 ready: press the buttons

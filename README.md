@@ -153,13 +153,18 @@ an under-driven pixel is already right.
   can take longer. Its release is driven fully, so it should leave nothing behind.
 - GC16 at the real temperature (E) flashes before the greys settle, as GC16 does, and
   the 16 greys look right, but a ghost of the button's text stays under them after the
-  waveform ends. D and F try two ways to clear it.
+  waveform ends.
+- **Driving GC16 a second time over the same image (D) clears that ghost**, at the cost
+  of a second flash and about 1.2 s in all. Blanking to white with DU first (F) is no
+  better than E: the ghost survives the trip through white.
 - GC16 from the warm table (an earlier F) left nothing behind but under-drove the darker
   greys, so the darkest columns could not be told apart. Greys need the real temperature.
 
 So the approach to keep is C: every pressed look waiting in the controller, the press
-from the short waveform, the release from the one for the real temperature, no tidy-up.
-Grey changes need GC16 and flash.
+from the short waveform (its table kept loaded between presses), the release from the
+one for the real temperature, no tidy-up. Grey changes need GC16 and flash; where a
+ghost of the old content matters, such as a new picture over an old one, a second GC16
+pass clears it.
 
 To try it: power the device and wait about 35 s, for the page and the simulated
 presses (their lines start "Simulated:"), then press the buttons. The serial log
