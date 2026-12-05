@@ -1,0 +1,9 @@
+full screen render: 12.8 ms
+levels used: [61733, 18563, 18599, 52120, 19981, 22429, 33607, 19906, 20652, 34191, 20132, 19989, 34063, 20424, 35028, 2196871]
+clock 10:42 -> 10:43: 1 update(s), pipeline 0.25 ms
+  Fast at (80, 65) 336x216: 0 px changed, 36288 bytes at 4 bpp
+tap on toggle: 1 update(s), pipeline 0.36 ms
+  Fast at (80, 889) 624x169: 0 px changed, 52728 bytes at 4 bpp
+grey date line changes: 1 update(s), pipeline 0.69 ms
+  Grey at (576, 168) 544x54: 8187 px changed, 14688 bytes at 4 bpp
+panel vs fresh full render after 3 partial updates: 0 pixels differ
