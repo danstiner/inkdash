@@ -1,0 +1,67 @@
+--- a/passes/embed_glyphs.rs	2006-07-23 18:21:28
++++ b/passes/embed_glyphs.rs	2026-12-04 19:33:54
+@@ -401,11 +401,11 @@
+     let glyphs = if _compiler_config.use_sdf_fonts {
+         embed_sdf_glyphs(pixel_sizes, &character_map, &font, fallback_fonts, _variations)
+     } else {
+-        embed_alpha_map_glyphs(pixel_sizes, &character_map, &font, fallback_fonts, &coords_i16)
++        embed_alpha_map_glyphs(pixel_sizes, &character_map, &font, fallback_fonts, &coords_i16, one_bit_threshold(&family_name))
+     };
+     #[cfg(not(feature = "sdf-fonts"))]
+     let glyphs =
+-        embed_alpha_map_glyphs(pixel_sizes, &character_map, &font, fallback_fonts, &coords_i16);
++        embed_alpha_map_glyphs(pixel_sizes, &character_map, &font, fallback_fonts, &coords_i16, one_bit_threshold(&family_name));
+ 
+     let font_ref = skrifa::FontRef::from_index(font.font.blob.data(), font.font.index).unwrap();
+     let location = skrifa::instance::LocationRef::new(normalized_coords);
+@@ -428,7 +428,18 @@
+         sdf: _compiler_config.use_sdf_fonts,
+         #[cfg(not(feature = "sdf-fonts"))]
+         sdf: false,
++    }
++}
++
++/// Families listed in `SLINT_1BIT_FONTS` (comma-separated) are rendered without
++/// antialiasing: hinted to the pixel grid, then every pixel is either fully covered or
++/// empty. `SLINT_1BIT_THRESHOLD` (default 128) is the coverage that counts as covered.
++fn one_bit_threshold(family_name: &str) -> Option<u8> {
++    let families = std::env::var("SLINT_1BIT_FONTS").ok()?;
++    if !families.split(',').any(|f| f.trim() == family_name) {
++        return None;
+     }
++    Some(std::env::var("SLINT_1BIT_THRESHOLD").ok().and_then(|t| t.parse().ok()).unwrap_or(128))
+ }
+ 
+ #[cfg(not(target_arch = "wasm32"))]
+@@ -438,6 +449,7 @@
+     font: &Font,
+     fallback_fonts: &[Font],
+     normalized_coords: &[i16],
++    one_bit: Option<u8>,
+ ) -> Vec<BitmapGlyphs> {
+     use rayon::prelude::*;
+     use std::cell::RefCell;
+@@ -471,6 +483,7 @@
+                         let mut scaler = ctx
+                             .builder(font_ref)
+                             .size(*pixel_size as f32)
++                            .hint(one_bit.is_some())
+                             .normalized_coords(normalized_coords)
+                             .build();
+                         let image = swash::scale::Render::new(&[swash::scale::Source::Outline])
+@@ -489,7 +502,14 @@
+                                     height: i16::try_from(p.height).expect("large height"),
+                                     x_advance: i16::try_from((advance_width * 64.) as i64)
+                                         .expect("large advance width"),
+-                                    data: image.data,
++                                    data: match one_bit {
++                                        Some(t) => image
++                                            .data
++                                            .iter()
++                                            .map(|&a| if a >= t { 255 } else { 0 })
++                                            .collect(),
++                                        None => image.data,
++                                    },
+                                 }
+                             }
+                             None => BitmapGlyph {

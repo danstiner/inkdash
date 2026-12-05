@@ -92,8 +92,27 @@ fn main() {
     let sample = Rect { x: 80, y: 1110, w: 1712, h: 250 };
     save_levels("out/2-aa-left-grey-right-1bit.png", sample, &p.shown.render_rect(sample, &crisp), 3);
     save_levels("out/2-aa-all-hard-edges.png", sample, &p.shown.render_rect_hard(sample), 3);
-    let whole_1bit = [Rect::SCREEN];
-    save_levels("out/2-aa-all-1bit.png", sample, &p.shown.render_rect(sample, &whole_1bit), 3);
+
+    // The same text three ways, stacked at 3x: antialiased; antialiased then thresholded
+    // (a 1-bit zone); hinted 1-bit glyphs from the patched compiler, no zone.
+    let (aa, one_bit) = p.next.sample_zones();
+    let thresholded = p.shown.render_rect(aa, &[aa]);
+    let hinted = p.shown.render_rect(one_bit, &crisp);
+    let grey_in_hinted = hinted.iter().filter(|&&v| v != 0 && v != 15).count();
+    println!("1-bit font column: {grey_in_hinted} grey pixels of {} (no zone applied)", hinted.len());
+    let mut stack = p.shown.render_rect(aa, &crisp);
+    stack.extend(thresholded);
+    let w = aa.w.min(one_bit.w);
+    for row in hinted.chunks(one_bit.w) {
+        let mut r = row[..w].to_vec();
+        r.resize(aa.w, 15);
+        stack.extend(r);
+    }
+    save_levels("out/2-text-aa-threshold-hinted.png", Rect { h: aa.h * 3, ..aa }, &stack, 3);
+
+    // The grey picture, 1:1 and dithered to 16 levels, at 2x.
+    let pic = Rect { x: 1216, y: 327, w: 586, h: 470 };
+    save_levels("out/2-picture-16-levels.png", pic, &p.shown.render_rect(pic, &crisp), 2);
 
     // 3. State changes: re-render, diff, classify.
     state.clock = "10:43".into();

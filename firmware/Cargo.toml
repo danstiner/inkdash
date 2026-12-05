@@ -22,3 +22,6 @@ anyhow = "1"
 
 [build-dependencies]
 embuild = "0.33"
+
+[patch.crates-io]
+i-slint-compiler = { path = "../.patched/i-slint-compiler" }

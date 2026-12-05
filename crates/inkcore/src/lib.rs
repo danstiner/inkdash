@@ -9,7 +9,7 @@ use slint::platform::software_renderer::{
     TargetPixel,
 };
 use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
-use slint::{ComponentHandle, LogicalPosition, PhysicalSize, PlatformError};
+use slint::{ComponentHandle, Image, LogicalPosition, PhysicalSize, PlatformError};
 
 slint::include_modules!();
 
@@ -175,9 +175,10 @@ pub struct Instance {
 }
 
 impl Instance {
-    fn new(mode: RepaintBufferType) -> Self {
+    fn new(mode: RepaintBufferType, picture: &Image) -> Self {
         NEXT_MODE.with(|m| *m.borrow_mut() = mode);
         let ui = Screen::new().unwrap();
+        ui.set_picture(picture.clone());
         let window = LAST_WINDOW.with(|l| l.borrow_mut().take()).unwrap();
         window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: SCALE });
         window.set_size(PhysicalSize::new(WIDTH as u32, HEIGHT as u32));
@@ -192,10 +193,14 @@ impl Instance {
     }
 
     pub fn crisp_zones(&self) -> Vec<Rect> {
-        [self.ui.get_clock_zone(), self.ui.get_toggle_zone(), self.ui.get_crisp_sample_zone()]
+        [self.ui.get_clock_zone(), self.ui.get_toggle_zone()]
             .into_iter()
             .map(Rect::of)
             .collect()
+    }
+
+    pub fn sample_zones(&self) -> (Rect, Rect) {
+        (Rect::of(self.ui.get_aa_sample_zone()), Rect::of(self.ui.get_crisp_sample_zone()))
     }
 
     pub fn toggle_zone(&self) -> Rect {
@@ -393,6 +398,21 @@ impl LineBufferProvider for DirtyLines<'_> {
     }
 }
 
+// ---------------------------------------------------------------- picture
+
+/// "Under the Wave off Kanagawa", Hokusai (Met Museum Open Access, CC0), cut to
+/// 585 x 468 and converted to 8-bit grey.
+const PICTURE: &[u8] = include_bytes!("../assets/great-wave-585x468.gray");
+
+fn picture() -> Image {
+    let buffer = slint::SharedPixelBuffer::<slint::Gray8Pixel>::clone_from_slice(
+        PICTURE,
+        585,
+        468,
+    );
+    Image::from_gray8(buffer)
+}
+
 // ---------------------------------------------------------------- updates
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -437,8 +457,10 @@ pub struct Timing {
 impl Pipeline {
     pub fn new(state: DashState) -> Self {
         // `shown` is only ever asked for chosen rectangles; `next` tracks what changed.
-        let shown = Instance::new(RepaintBufferType::NewBuffer);
-        let next = Instance::new(RepaintBufferType::ReusedBuffer);
+        // One copy of the picture, shared by both instances.
+        let picture = picture();
+        let shown = Instance::new(RepaintBufferType::NewBuffer, &picture);
+        let next = Instance::new(RepaintBufferType::ReusedBuffer, &picture);
         shown.apply(&state);
         next.apply(&state);
         let crisp = next.crisp_zones();

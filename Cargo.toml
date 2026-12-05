@@ -5,3 +5,6 @@ exclude = ["firmware"]
 
 [profile.release]
 opt-level = 3
+
+[patch.crates-io]
+i-slint-compiler = { path = ".patched/i-slint-compiler" }

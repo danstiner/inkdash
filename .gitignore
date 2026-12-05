@@ -16,3 +16,4 @@ target/
 firmware/sdkconfig
 firmware/.embuild/
 firmware/target/
+/.patched/

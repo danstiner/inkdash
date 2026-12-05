@@ -1,27 +1,29 @@
 ESP-ROM:esp32s3-20210327
 rst:0x1 (POWERON),boot:0x29 (SPI_FAST_FLASH_BOOT)
-heap [boot]: internal free 209815 (lowest 177784), psram free 8386156 (lowest 8386068)
-IT8951 up in 2207 ms: 1872x1404, firmware 'Seeed_d_0.1', waveform '3M29T'
+heap [boot]: internal free 209831 (lowest 177800), psram free 8386156 (lowest 8386068)
+IT8951 up in 2206 ms: 1872x1404, firmware 'Seeed_v.0.1', waveform '3M29T'
 touch: GT911 at 0x5d, reports 1872x1404
-Slint: two UI instances ready in 46 ms
-heap [ui ready]: internal free 189059 (lowest 131288), psram free 8385936 (lowest 8385936)
-clear: busy 1433 ms, engine 0 ms, total 1445 ms
-full screen: render 1394 ms, load 1389 ms, display busy 638 ms, engine 0 ms
-heap [first frame shown]: internal free 186595 (lowest 126936), psram free 8385936 (lowest 8078728)
-render 16x16: 27.4 ms, of which walking the scene without drawing 27.0 ms (256 px)
-render toggle 608x161: 64.9 ms, of which walking the scene without drawing 26.6 ms (102921 px)
-render one band 1872x108: 103.8 ms, of which walking the scene without drawing 27.1 ms (202176 px)
-synthetic tap: pipeline 158.2 ms = draw new 52.9 + draw old 66.8 + diff 33.6
-synthetic tap: Fast (Du) at (96, 893) 608x161, 92040 px changed | load 46.6 ms | display command issued 205.5 ms after the event | command 13.5 ms, busy 334 ms, then engine 0 ms | done 553 ms after the event
-synthetic tap: pipeline 156.7 ms = draw new 52.7 + draw old 67.0 + diff 32.1
-synthetic tap: Fast (Du) at (96, 893) 608x161, 92040 px changed | load 46.6 ms | display command issued 204.0 ms after the event | command 13.0 ms, busy 329 ms, then engine 0 ms | done 546 ms after the event
-synthetic tap: pipeline 63.1 ms = draw new 52.4 + draw old 0.0 + diff 0.0
-synthetic tap: Fast (Du) at (80, 889) 624x169, 0 px changed | load 50.2 ms | display command issued 113.9 ms after the event | command 13.1 ms, busy 329 ms, then engine 0 ms | done 456 ms after the event
-synthetic tap: pipeline 63.1 ms = draw new 52.7 + draw old 0.0 + diff 0.0
-synthetic tap: Fast (Du) at (80, 889) 624x169, 0 px changed | load 50.2 ms | display command issued 113.9 ms after the event | command 13.1 ms, busy 329 ms, then engine 0 ms | done 456 ms after the event
-clock tick: pipeline 41.2 ms = draw new 37.1 + draw old 0.0 + diff 0.0
-clock tick: Fast (Du) at (80, 65) 336x216, 0 px changed | load 34.7 ms | display command issued 76.6 ms after the event | command 13.2 ms, busy 321 ms, then engine 0 ms | done 411 ms after the event
-heap [after updates]: internal free 186295 (lowest 41572), psram free 8312204 (lowest 8074628)
+Slint: two UI instances ready in 79 ms
+heap [ui ready]: internal free 188091 (lowest 130328), psram free 8107404 (lowest 8107404)
+clear: busy 1432 ms, engine 0 ms, total 1445 ms
+full screen: render 1245 ms, load 1394 ms, display busy 638 ms, engine 0 ms
+heap [first frame shown]: internal free 185603 (lowest 125948), psram free 8107404 (lowest 7800196)
+render 16x16: 27.4 ms, of which walking the scene without drawing 27.1 ms (256 px)
+render toggle 608x161: 65.1 ms, of which walking the scene without drawing 26.7 ms (102921 px)
+render one band 1872x108: 94.7 ms, of which walking the scene without drawing 27.4 ms (202176 px)
+render grey picture 586x470: 143.4 ms, of which walking the scene without drawing 27.3 ms (275420 px)
+render 1-bit text column: 104.8 ms, of which walking the scene without drawing 27.3 ms (192700 px)
+synthetic tap: pipeline 158.1 ms = draw new 52.7 + draw old 66.9 + diff 33.6
+synthetic tap: Fast (Du) at (96, 893) 608x161, 92040 px changed | load 46.6 ms | display command issued 205.4 ms after the event | command 13.6 ms, busy 334 ms, then engine 0 ms | done 553 ms after the event
+synthetic tap: pipeline 156.9 ms = draw new 52.6 + draw old 67.4 + diff 32.1
+synthetic tap: Fast (Du) at (96, 893) 608x161, 92040 px changed | load 46.6 ms | display command issued 204.5 ms after the event | command 13.5 ms, busy 329 ms, then engine 0 ms | done 547 ms after the event
+synthetic tap: pipeline 63.0 ms = draw new 52.3 + draw old 0.0 + diff 0.0
+synthetic tap: Fast (Du) at (80, 889) 624x169, 0 px changed | load 50.2 ms | display command issued 113.8 ms after the event | command 13.2 ms, busy 329 ms, then engine 0 ms | done 456 ms after the event
+synthetic tap: pipeline 62.9 ms = draw new 52.6 + draw old 0.0 + diff 0.0
+synthetic tap: Fast (Du) at (80, 889) 624x169, 0 px changed | load 50.2 ms | display command issued 113.7 ms after the event | command 13.3 ms, busy 329 ms, then engine 0 ms | done 456 ms after the event
+clock tick: pipeline 41.0 ms = draw new 36.8 + draw old 0.0 + diff 0.0
+clock tick: Fast (Du) at (80, 65) 336x216, 0 px changed | load 34.7 ms | display command issued 76.3 ms after the event | command 13.4 ms, busy 321 ms, then engine 0 ms | done 411 ms after the event
+heap [after updates]: internal free 185271 (lowest 41156), psram free 8033672 (lowest 7796096)
 bench round 0: A2 on 624x169: command 13.0 ms, busy 38 ms, engine 0 ms, total 51 ms
 bench round 0: Du on 624x169: command 13.0 ms, busy 334 ms, engine 0 ms, total 347 ms
 bench round 0: Du4 on 624x169: command 13.0 ms, busy 38 ms, engine 0 ms, total 51 ms

@@ -1,6 +1,9 @@
 import "fonts/ZenKakuGothicAntique-Regular.ttf";
 import "fonts/ZenKakuGothicAntique-Medium.ttf";
 import "fonts/ShipporiMinchoB1-Medium.ttf";
+// Copies rendered without antialiasing by the patched compiler (see patches/).
+import "fonts/ZenKakuGothicAntique-Regular-1bit.ttf";
+import "fonts/ShipporiMinchoB1-Medium-1bit.ttf";
 
 // A rectangle of the screen, in layout pixels, that is drawn in pure black and white.
 export struct Zone { x: length, y: length, w: length, h: length }
@@ -30,11 +33,14 @@ export component Screen inherits Window {
     in property <string> date: "Friday 4 December";
     in property <bool> light-on: false;
     in property <string> sample: "Hamburgefonstiv 0123456789";
+    // A grey picture, one byte per pixel, at exactly the size it is shown.
+    in property <image> picture;
     callback toggle-tapped();
 
     // Zones the pipeline thresholds to 1-bit, so they can use the fast waveform.
     out property <Zone> clock-zone: { x: clock-text.absolute-position.x, y: clock-text.absolute-position.y, w: clock-text.width, h: clock-text.height };
     out property <Zone> toggle-zone: { x: toggle.absolute-position.x, y: toggle.absolute-position.y, w: toggle.width, h: toggle.height };
+    out property <Zone> aa-sample-zone: { x: aa-col.absolute-position.x, y: aa-col.absolute-position.y, w: aa-col.width, h: aa-col.height };
     out property <Zone> crisp-sample-zone: { x: crisp-col.absolute-position.x, y: crisp-col.absolute-position.y, w: crisp-col.width, h: crisp-col.height };
 
     width: 800px;
@@ -70,9 +76,11 @@ export component Screen inherits Window {
         x: 40px + i * 72px; y: 300px; width: 64px; height: 40px;
         background: level;
     }
-    Rectangle {
-        x: 520px; y: 140px; width: 240px; height: 200px;
-        background: @linear-gradient(90deg, black 0%, white 100%);
+    // 250 x 200 layout px is 585 x 468 panel px at this scale: shown 1:1.
+    Image {
+        x: 520px; y: 140px; width: 250px; height: 200px;
+        source: root.picture;
+        image-fit: fill;
     }
 
     toggle := Toggle {
@@ -82,8 +90,8 @@ export component Screen inherits Window {
         tapped => { root.toggle-tapped(); }
     }
 
-    // The same text twice: left antialiased in grey, right inside a 1-bit zone.
-    Rectangle {
+    // The same text twice: left antialiased in grey, right in the 1-bit font copies.
+    aa-col := Rectangle {
         x: 40px; y: 480px; width: 350px; height: 100px;
         VerticalLayout {
             Text { text: root.sample; font-size: 22px; color: black; }
@@ -95,10 +103,10 @@ export component Screen inherits Window {
     crisp-col := Rectangle {
         x: 410px; y: 480px; width: 350px; height: 100px;
         VerticalLayout {
-            Text { text: root.sample; font-size: 22px; color: black; }
-            Text { text: root.sample; font-size: 16px; color: black; }
-            Text { text: root.sample; font-size: 12px; color: black; }
-            Text { text: root.sample; font-size: 16px; color: black; font-family: "Shippori Mincho B1"; font-weight: 500; }
+            Text { text: root.sample; font-size: 22px; color: black; font-family: "Zen Kaku Gothic Antique 1bit"; }
+            Text { text: root.sample; font-size: 16px; color: black; font-family: "Zen Kaku Gothic Antique 1bit"; }
+            Text { text: root.sample; font-size: 12px; color: black; font-family: "Zen Kaku Gothic Antique 1bit"; }
+            Text { text: root.sample; font-size: 16px; color: black; font-family: "Shippori Mincho B1 1bit"; font-weight: 500; }
         }
     }
 }

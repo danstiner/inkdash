@@ -191,6 +191,8 @@ fn run() -> Result<()> {
         ("16x16", Rect { x: 96, y: 896, w: 16, h: 16 }),
         ("toggle 608x161", pipe.next.toggle_zone()),
         ("one band 1872x108", Rect { x: 0, y: 324, w: 1872, h: 108 }),
+        ("grey picture 586x470", Rect { x: 1216, y: 327, w: 586, h: 470 }),
+        ("1-bit text column", pipe.next.sample_zones().1),
     ] {
         let t = Instant::now();
         pipe.shown.prepare_only();
