@@ -1,0 +1,24 @@
+[package]
+name = "firmware"
+version = "0.0.0"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[[bin]]
+name = "firmware"
+harness = false
+
+[profile.release]
+opt-level = 3
+debug = true
+
+[profile.dev]
+opt-level = 3
+
+[dependencies]
+inkcore = { path = "../crates/inkcore" }
+esp-idf-svc = "0.54"
+anyhow = "1"
+
+[build-dependencies]
+embuild = "0.33"

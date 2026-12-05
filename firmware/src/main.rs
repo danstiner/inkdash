@@ -1,0 +1,251 @@
+//! Spike, device half: the same pipeline as the desktop, driving the reTerminal E1003.
+
+mod it8951;
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use anyhow::Result;
+use esp_idf_svc::hal::delay::{FreeRtos, BLOCK};
+use esp_idf_svc::hal::gpio::{PinDriver, Pull};
+use esp_idf_svc::hal::i2c::{I2cConfig, I2cDriver};
+use esp_idf_svc::hal::peripherals::Peripherals;
+use esp_idf_svc::hal::spi::config::Config as SpiConfig;
+use esp_idf_svc::hal::spi::config::DriverConfig as SpiDriverConfig;
+use esp_idf_svc::hal::spi::{Dma, SpiBusDriver, SpiDriver};
+use esp_idf_svc::hal::units::FromValueType;
+use esp_idf_svc::sys;
+
+use inkcore::{DashState, Pipeline, Rect, Update, Waveform};
+use it8951::{It8951, Mode};
+
+fn ms(d: Duration) -> f64 {
+    d.as_secs_f64() * 1e3
+}
+
+fn heap(what: &str) {
+    unsafe {
+        println!(
+            "heap [{what}]: internal free {} (lowest {}), psram free {} (lowest {})",
+            sys::heap_caps_get_free_size(sys::MALLOC_CAP_INTERNAL),
+            sys::heap_caps_get_minimum_free_size(sys::MALLOC_CAP_INTERNAL),
+            sys::heap_caps_get_free_size(sys::MALLOC_CAP_SPIRAM),
+            sys::heap_caps_get_minimum_free_size(sys::MALLOC_CAP_SPIRAM),
+        );
+    }
+}
+
+/// GT911 touch controller: the first touch point, if a finger is down.
+struct Touch<'d> {
+    i2c: I2cDriver<'d>,
+    addr: u8,
+}
+
+impl Touch<'_> {
+    fn read(&mut self, reg: u16, out: &mut [u8]) -> Result<()> {
+        Ok(self.i2c.write_read(self.addr, &reg.to_be_bytes(), out, BLOCK)?)
+    }
+    fn point(&mut self) -> Result<Option<(u16, u16)>> {
+        let mut status = [0u8];
+        self.read(0x814E, &mut status)?;
+        if status[0] & 0x80 == 0 {
+            return Ok(None);
+        }
+        let mut p = [0u8; 4];
+        if status[0] & 0x0f > 0 {
+            self.read(0x8150, &mut p)?;
+        }
+        self.i2c.write(self.addr, &[0x81, 0x4E, 0], BLOCK)?;
+        if status[0] & 0x0f == 0 {
+            return Ok(None);
+        }
+        Ok(Some((u16::from_le_bytes([p[0], p[1]]), u16::from_le_bytes([p[2], p[3]]))))
+    }
+}
+
+fn send(epd: &mut It8951, updates: &[Update], since: Instant, what: &str) -> Result<()> {
+    for u in updates {
+        let r = u.rect;
+        let t = Instant::now();
+        epd.load(r.x as u16, r.y as u16, r.w as u16, r.h as u16, &u.pixels)?;
+        let loaded = t.elapsed();
+        let mode = match u.waveform {
+            Waveform::Fast => Mode::Du,
+            Waveform::Grey => Mode::Gl16,
+        };
+        epd.display(r.x as u16, r.y as u16, r.w as u16, r.h as u16, mode)?;
+        let started = since.elapsed();
+        let drove = epd.wait_idle()?;
+        println!(
+            "{what}: {:?} ({mode:?}) at ({}, {}) {}x{}, {} px changed | load {:.1} ms | \
+             ink starts moving {:.1} ms after the event | waveform {:.0} ms",
+            u.waveform, r.x, r.y, r.w, r.h, u.changed_pixels, ms(loaded), ms(started), ms(drove)
+        );
+    }
+    Ok(())
+}
+
+fn run() -> Result<()> {
+    let p = Peripherals::take()?;
+    heap("boot");
+
+    // Power: 1.8 V logic for the controller, then the panel supply.
+    let mut ite_enable = PinDriver::output(p.pins.gpio21)?;
+    let mut epd_enable = PinDriver::output(p.pins.gpio11)?;
+    ite_enable.set_high()?;
+    epd_enable.set_high()?;
+    // The SD card shares the bus: keep it deselected.
+    let mut sd_cs = PinDriver::output(p.pins.gpio14)?;
+    sd_cs.set_high()?;
+    FreeRtos::delay_ms(50);
+
+    let spi = SpiDriver::new(
+        p.spi2,
+        p.pins.gpio7,
+        p.pins.gpio9,
+        Some(p.pins.gpio8),
+        &SpiDriverConfig::new().dma(Dma::Auto(4096)),
+    )?;
+    let bus = SpiBusDriver::new(spi, &SpiConfig::new().baudrate(10.MHz().into()))?;
+    let cs = PinDriver::output(p.pins.gpio10)?;
+    let hrdy = PinDriver::input(p.pins.gpio13, Pull::Up)?;
+    let reset = PinDriver::output(p.pins.gpio12)?;
+    let mut epd = It8951::new(bus, cs, hrdy, reset);
+
+    let t = Instant::now();
+    let info = epd.init(1400)?;
+    println!(
+        "IT8951 up in {:.0} ms: {}x{}, firmware '{}', waveform '{}'",
+        ms(t.elapsed()), info.width, info.height, info.firmware.trim(), info.lut.trim()
+    );
+
+    let i2c = I2cDriver::new(
+        p.i2c0,
+        p.pins.gpio19,
+        p.pins.gpio20,
+        &I2cConfig::new().baudrate(400.kHz().into()),
+    )?;
+    let mut touch = Touch { i2c, addr: 0x5d };
+    let mut id = [0u8; 4];
+    if touch.read(0x8140, &mut id).is_err() {
+        touch.addr = 0x14;
+        touch.read(0x8140, &mut id)?;
+    }
+    let mut res = [0u8; 4];
+    touch.read(0x8048, &mut res)?;
+    println!(
+        "touch: GT{} at 0x{:02x}, reports {}x{}",
+        String::from_utf8_lossy(&id).trim_end_matches('\0'),
+        touch.addr,
+        u16::from_le_bytes([res[0], res[1]]),
+        u16::from_le_bytes([res[2], res[3]]),
+    );
+    let touch_int = PinDriver::input(p.pins.gpio2, Pull::Floating)?;
+
+    // The UI.
+    let t = Instant::now();
+    inkcore::init_platform();
+    let mut state = DashState { clock: "10:42".into(), light_on: false };
+    let mut pipe = Pipeline::new(state.clone());
+    println!("Slint: two UI instances ready in {:.0} ms", ms(t.elapsed()));
+    heap("ui ready");
+    let tapped = Rc::new(Cell::new(false));
+    let flag = tapped.clone();
+    pipe.next.ui.on_toggle_tapped(move || flag.set(true));
+
+    // First frame: clear, then the whole screen in bands so no full framebuffer exists.
+    let t = Instant::now();
+    epd.display(0, 0, it8951::WIDTH, it8951::HEIGHT, Mode::Init)?;
+    println!("clear: {:.0} ms", ms(epd.wait_idle()?) + ms(t.elapsed()));
+    let crisp = pipe.next.crisp_zones();
+    let (mut render, mut load) = (Duration::ZERO, Duration::ZERO);
+    const BAND: usize = 108;
+    for y in (0..inkcore::HEIGHT).step_by(BAND) {
+        let rect = Rect { x: 0, y, w: inkcore::WIDTH, h: BAND.min(inkcore::HEIGHT - y) };
+        let t = Instant::now();
+        let px = pipe.shown.render_rect(rect, &crisp);
+        render += t.elapsed();
+        let t = Instant::now();
+        epd.load(0, y as u16, rect.w as u16, rect.h as u16, &px)?;
+        load += t.elapsed();
+    }
+    epd.display(0, 0, it8951::WIDTH, it8951::HEIGHT, Mode::Gc16)?;
+    let drove = epd.wait_idle()?;
+    println!(
+        "full screen: render {:.0} ms, load {:.0} ms, waveform {:.0} ms",
+        ms(render), ms(load), ms(drove)
+    );
+    heap("first frame shown");
+
+    // Timing without a finger: toggle four times and tick the clock.
+    for i in 0..4 {
+        FreeRtos::delay_ms(1500);
+        let t = Instant::now();
+        let z = pipe.next.toggle_zone();
+        pipe.next.tap(z.x + z.w / 2, z.y + z.h / 2);
+        assert!(tapped.replace(false));
+        state.light_on = !state.light_on;
+        let updates = pipe.advance(state.clone());
+        println!("synthetic tap {i}: pipeline (tap, re-render both, diff) {:.1} ms", ms(t.elapsed()));
+        send(&mut epd, &updates, t, "synthetic tap")?;
+    }
+    let t = Instant::now();
+    state.clock = "10:43".into();
+    let updates = pipe.advance(state.clone());
+    println!("clock tick: pipeline {:.1} ms", ms(t.elapsed()));
+    send(&mut epd, &updates, t, "clock tick")?;
+    heap("after updates");
+
+    println!("ready: tap the toggle");
+    let mut down = false;
+    let mut minute = 43;
+    let mut last_tick = Instant::now();
+    loop {
+        // The GT911 pulls its interrupt line when it has a report.
+        let _ = touch_int.is_high();
+        match touch.point() {
+            Ok(Some((tx, ty))) if !down => {
+                down = true;
+                let t = Instant::now();
+                pipe.next.tap(tx as usize, ty as usize);
+                let hit = tapped.replace(false);
+                println!("touch at ({tx}, {ty}), toggle hit: {hit}");
+                if hit {
+                    state.light_on = !state.light_on;
+                    let updates = pipe.advance(state.clone());
+                    println!("touch: pipeline {:.1} ms", ms(t.elapsed()));
+                    send(&mut epd, &updates, t, "touch")?;
+                    heap("after touch");
+                }
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => down = false,
+            Err(e) => println!("touch read failed: {e}"),
+        }
+        if last_tick.elapsed() > Duration::from_secs(60) {
+            last_tick = Instant::now();
+            minute = (minute + 1) % 60;
+            state.clock = format!("10:{minute:02}");
+            let t = Instant::now();
+            let updates = pipe.advance(state.clone());
+            send(&mut epd, &updates, t, "clock tick")?;
+        }
+        FreeRtos::delay_ms(5);
+    }
+}
+
+fn main() {
+    sys::link_patches();
+    // Slint's layout and rendering want more stack than the main task has.
+    std::thread::Builder::new()
+        .stack_size(128 * 1024)
+        .spawn(|| {
+            if let Err(e) = run() {
+                println!("fatal: {e:?}");
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

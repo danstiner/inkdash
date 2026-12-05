@@ -1,0 +1,200 @@
+//! Minimal IT8951 driver over SPI for the reTerminal E1003 (spike quality).
+
+use std::time::{Duration, Instant};
+
+use anyhow::{bail, Result};
+use esp_idf_svc::hal::delay::FreeRtos;
+use esp_idf_svc::hal::gpio::{Input, Output, PinDriver};
+use esp_idf_svc::hal::spi::{SpiBusDriver, SpiDriver};
+
+pub const WIDTH: u16 = 1872;
+pub const HEIGHT: u16 = 1404;
+/// The panel is mounted mirrored left to right.
+const MIRROR_X: bool = true;
+
+/// Waveform mode numbers of this panel's firmware.
+#[derive(Clone, Copy, Debug)]
+#[repr(u16)]
+pub enum Mode {
+    Init = 0,
+    Du = 1,
+    Gc16 = 2,
+    Gl16 = 3,
+    A2 = 6,
+}
+
+pub struct Info {
+    pub width: u16,
+    pub height: u16,
+    pub firmware: String,
+    pub lut: String,
+}
+
+pub struct It8951<'d> {
+    spi: SpiBusDriver<'d, SpiDriver<'d>>,
+    cs: PinDriver<'d, Output>,
+    hrdy: PinDriver<'d, Input>,
+    reset: PinDriver<'d, Output>,
+    image_buffer: u32,
+}
+
+impl<'d> It8951<'d> {
+    pub fn new(
+        spi: SpiBusDriver<'d, SpiDriver<'d>>,
+        cs: PinDriver<'d, Output>,
+        hrdy: PinDriver<'d, Input>,
+        reset: PinDriver<'d, Output>,
+    ) -> Self {
+        It8951 { spi, cs, hrdy, reset, image_buffer: 0 }
+    }
+
+    fn wait_ready(&mut self) -> Result<()> {
+        let end = Instant::now() + Duration::from_secs(5);
+        while self.hrdy.is_low() {
+            if Instant::now() > end {
+                bail!("IT8951 not ready after 5 s");
+            }
+            std::thread::yield_now();
+        }
+        Ok(())
+    }
+
+    fn word(&mut self, preamble: u16, word: u16) -> Result<()> {
+        self.wait_ready()?;
+        self.cs.set_low()?;
+        let p = preamble.to_be_bytes();
+        let w = word.to_be_bytes();
+        let r = self.spi.write(&[p[0], p[1], w[0], w[1]]);
+        self.cs.set_high()?;
+        Ok(r?)
+    }
+
+    fn cmd(&mut self, cmd: u16, args: &[u16]) -> Result<()> {
+        self.word(0x6000, cmd)?;
+        for a in args {
+            self.word(0x0000, *a)?;
+        }
+        Ok(())
+    }
+
+    fn read(&mut self, out: &mut [u16]) -> Result<()> {
+        self.wait_ready()?;
+        self.cs.set_low()?;
+        let r = (|| -> Result<()> {
+            self.spi.write(&0x1000u16.to_be_bytes())?;
+            self.wait_ready()?;
+            let mut b = [0u8; 2];
+            self.spi.read(&mut b)?; // dummy word
+            self.wait_ready()?;
+            for o in out.iter_mut() {
+                self.spi.read(&mut b)?;
+                *o = u16::from_be_bytes(b);
+            }
+            Ok(())
+        })();
+        self.cs.set_high()?;
+        r
+    }
+
+    fn read_reg(&mut self, reg: u16) -> Result<u16> {
+        self.cmd(0x0010, &[reg])?;
+        let mut v = [0u16];
+        self.read(&mut v)?;
+        Ok(v[0])
+    }
+
+    fn write_reg(&mut self, reg: u16, value: u16) -> Result<()> {
+        self.cmd(0x0011, &[reg, value])
+    }
+
+    /// Hardware reset, run mode, VCOM, packed pixel writes.
+    pub fn init(&mut self, vcom_mv: u16) -> Result<Info> {
+        self.cs.set_high()?;
+        self.reset.set_high()?;
+        FreeRtos::delay_ms(5);
+        self.reset.set_low()?;
+        FreeRtos::delay_ms(20);
+        self.reset.set_high()?;
+        FreeRtos::delay_ms(200);
+        self.wait_ready()?;
+        self.run()?;
+        self.cmd(0x0039, &[0x0002, vcom_mv])?;
+        self.cmd(0x0302, &[])?;
+        let mut raw = [0u16; 20];
+        self.read(&mut raw)?;
+        self.image_buffer = raw[2] as u32 | (raw[3] as u32) << 16;
+        let text = |w: &[u16]| -> String {
+            w.iter()
+                .flat_map(|v| v.to_be_bytes())
+                .filter(|b| *b != 0)
+                .map(|b| b as char)
+                .collect()
+        };
+        self.write_reg(0x0004, 1)?; // I80CPCR: packed writes
+        Ok(Info { width: raw[0], height: raw[1], firmware: text(&raw[4..12]), lut: text(&raw[12..20]) })
+    }
+
+    pub fn run(&mut self) -> Result<()> {
+        self.cmd(0x0001, &[])?;
+        self.wait_ready()
+    }
+
+    /// Controller sleep: its memory keeps the image, its clocks stop.
+    pub fn sleep(&mut self) -> Result<()> {
+        self.cmd(0x0003, &[])
+    }
+
+    /// Load `levels` (0..=15, one byte per pixel) into the controller's image memory.
+    /// `x` and `w` must be multiples of 4.
+    pub fn load(&mut self, x: u16, y: u16, w: u16, h: u16, levels: &[u8]) -> Result<()> {
+        assert!(x % 4 == 0 && w % 4 == 0 && levels.len() == w as usize * h as usize);
+        let (w_, h_) = (w as usize, h as usize);
+        // Four pixels per 16-bit word, first pixel in the low nibble, word sent high byte first.
+        let mut packed = vec![0u8; w_ / 2 * h_];
+        for row in 0..h_ {
+            let src = &levels[row * w_..][..w_];
+            let dst = &mut packed[row * w_ / 2..][..w_ / 2];
+            for (i, d) in dst.chunks_exact_mut(2).enumerate() {
+                let p = |k: usize| if MIRROR_X { src[w_ - 1 - (i * 4 + k)] } else { src[i * 4 + k] };
+                d[0] = p(3) << 4 | p(2);
+                d[1] = p(1) << 4 | p(0);
+            }
+        }
+        let lx = if MIRROR_X { WIDTH - x - w } else { x };
+        self.write_reg(0x0208 + 2, (self.image_buffer >> 16) as u16)?;
+        self.write_reg(0x0208, self.image_buffer as u16)?;
+        self.cmd(0x0021, &[2 << 4, lx, y, w, h])?;
+        self.wait_ready()?;
+        self.cs.set_low()?;
+        let r = (|| -> Result<()> {
+            self.spi.write(&[0, 0])?;
+            self.wait_ready()?;
+            for chunk in packed.chunks(4092) {
+                self.spi.write(chunk)?;
+            }
+            Ok(())
+        })();
+        self.cs.set_high()?;
+        r?;
+        self.cmd(0x0022, &[])
+    }
+
+    /// Start driving an area with a waveform. Returns once the controller has accepted it.
+    pub fn display(&mut self, x: u16, y: u16, w: u16, h: u16, mode: Mode) -> Result<()> {
+        let lx = if MIRROR_X { WIDTH - x - w } else { x };
+        self.cmd(0x0034, &[lx, y, w, h, mode as u16])?;
+        self.wait_ready()
+    }
+
+    /// Wait until no waveform is running. Returns how long that took.
+    pub fn wait_idle(&mut self) -> Result<Duration> {
+        let start = Instant::now();
+        while self.read_reg(0x1224)? != 0 {
+            if start.elapsed() > Duration::from_secs(20) {
+                bail!("IT8951 still driving after 20 s");
+            }
+            FreeRtos::delay_ms(2);
+        }
+        Ok(start.elapsed())
+    }
+}

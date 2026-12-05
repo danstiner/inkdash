@@ -5,7 +5,7 @@ edition = "2021"
 license = "GPL-3.0-only"
 
 [dependencies]
-slint = { version = "1.19", default-features = false, features = ["compat-1-2", "std", "renderer-software", "image-pixel-format-gray8"] }
+slint = { version = "1.19", default-features = false, features = ["compat-1-2", "renderer-software", "libm", "unsafe-single-threaded"] }
 
 [build-dependencies]
 slint-build = "1.19"
