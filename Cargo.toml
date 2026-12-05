@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = ["crates/inkcore", "desktop"]
+exclude = ["firmware"]
+
+[profile.release]
+opt-level = 3

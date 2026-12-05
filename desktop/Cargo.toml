@@ -1,0 +1,9 @@
+[package]
+name = "desktop"
+version = "0.0.0"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[dependencies]
+inkcore = { path = "../crates/inkcore" }
+image = { version = "0.25", default-features = false, features = ["png"] }

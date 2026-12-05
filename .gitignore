@@ -1,0 +1,18 @@
+# Rust
+target/
+.embuild/
+# Spike output
+/out/
+# Leftovers from the vibed-prototype branch's ignored files
+/.cache/
+/.venv/
+/.superpowers/
+/addon/
+/build-desktop/
+/build-rm2/
+/tools/
+
+# ESP-IDF build output
+firmware/sdkconfig
+firmware/.embuild/
+firmware/target/

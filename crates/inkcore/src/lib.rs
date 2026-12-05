@@ -1,0 +1,472 @@
+//! Spike: Slint drawn straight into grey, reduced to the panel's 16 levels, with
+//! 1-bit zones, and updates found by re-rendering the old and new state.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use slint::platform::software_renderer::{
+    LineBufferProvider, MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType,
+    TargetPixel,
+};
+use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
+use slint::{ComponentHandle, LogicalPosition, PhysicalSize, PlatformError};
+
+slint::include_modules!();
+
+pub const WIDTH: usize = 1872;
+pub const HEIGHT: usize = 1404;
+pub const SCALE: f32 = 2.34;
+/// The IT8951 wants update areas to start and end on these pixel multiples.
+pub const ALIGN_X: u16 = 16;
+
+// ---------------------------------------------------------------- pixel type
+
+/// One 8-bit grey pixel (0 black, 255 white). Slint blends into this directly.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct Grey(pub u8);
+
+#[inline]
+fn luma(r: u8, g: u8, b: u8) -> u8 {
+    ((r as u32 * 77 + g as u32 * 150 + b as u32 * 29) >> 8) as u8
+}
+
+impl TargetPixel for Grey {
+    #[inline]
+    fn blend(&mut self, c: PremultipliedRgbaColor) {
+        let keep = (255 - c.alpha) as u32;
+        // The colour is premultiplied, so its luma is too.
+        self.0 = ((self.0 as u32 * keep + 127) / 255) as u8 + luma(c.red, c.green, c.blue);
+    }
+    #[inline]
+    fn from_rgb(r: u8, g: u8, b: u8) -> Self {
+        Grey(luma(r, g, b))
+    }
+    fn background() -> Self {
+        Grey(255)
+    }
+}
+
+/// Like [`Grey`], but with antialiasing off for everything: a pixel covered by half or
+/// more takes the full colour, any other is left alone. Fills keep their greys.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct HardGrey(pub u8);
+
+impl TargetPixel for HardGrey {
+    #[inline]
+    fn blend(&mut self, c: PremultipliedRgbaColor) {
+        if c.alpha >= 128 {
+            let l = luma(c.red, c.green, c.blue) as u32;
+            self.0 = (l * 255 / c.alpha as u32).min(255) as u8;
+        }
+    }
+    #[inline]
+    fn from_rgb(r: u8, g: u8, b: u8) -> Self {
+        HardGrey(luma(r, g, b))
+    }
+    fn background() -> Self {
+        HardGrey(255)
+    }
+}
+
+// ---------------------------------------------------------------- geometry
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rect {
+    pub x: usize,
+    pub y: usize,
+    pub w: usize,
+    pub h: usize,
+}
+
+impl Rect {
+    pub const SCREEN: Rect = Rect { x: 0, y: 0, w: WIDTH, h: HEIGHT };
+    pub fn right(&self) -> usize {
+        self.x + self.w
+    }
+    pub fn bottom(&self) -> usize {
+        self.y + self.h
+    }
+    fn of(z: Zone) -> Rect {
+        let x = (z.x * SCALE).floor().max(0.) as usize;
+        let y = (z.y * SCALE).floor().max(0.) as usize;
+        let r = (((z.x + z.w) * SCALE).ceil() as usize).min(WIDTH);
+        let b = (((z.y + z.h) * SCALE).ceil() as usize).min(HEIGHT);
+        Rect { x, y, w: r.saturating_sub(x), h: b.saturating_sub(y) }
+    }
+    /// Widened so x and width are multiples of [`ALIGN_X`].
+    pub fn aligned(&self) -> Rect {
+        let a = ALIGN_X as usize;
+        let x = self.x / a * a;
+        let r = (self.right().div_ceil(a) * a).min(WIDTH);
+        Rect { x, y: self.y, w: r - x, h: self.h }
+    }
+}
+
+// ---------------------------------------------------------------- 16 levels
+
+/// 4x4 Bayer matrix. Indexed by absolute screen position, so a pixel dithers the same
+/// way whichever rectangle it is rendered in.
+const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+
+/// Reduce one grey line to levels 0..=15. Pixels inside the `crisp` zones are thresholded
+/// to black or white; all others are dithered.
+fn to_levels(line: &mut [u8], y: usize, x0: usize, crisp: &[Rect]) {
+    let zoned = crisp.iter().any(|z| y >= z.y && y < z.bottom());
+    for (i, p) in line.iter_mut().enumerate() {
+        let x = x0 + i;
+        if zoned && in_zone(x, y, crisp) {
+            *p = if *p >= 128 { 15 } else { 0 };
+            continue;
+        }
+        // v*15/255 has a whole part and a remainder that the matrix rounds.
+        let v = *p as u32 * 15;
+        let (whole, rem) = (v / 255, v % 255);
+        let threshold = (BAYER[y & 3][x & 3] as u32 * 2 + 1) * 255 / 32;
+        *p = (whole + (rem > threshold) as u32) as u8;
+    }
+}
+
+fn in_zone(x: usize, y: usize, zones: &[Rect]) -> bool {
+    zones.iter().any(|z| x >= z.x && x < z.right() && y >= z.y && y < z.bottom())
+}
+
+// ---------------------------------------------------------------- platform
+
+thread_local! {
+    static NEXT_MODE: RefCell<RepaintBufferType> = const { RefCell::new(RepaintBufferType::NewBuffer) };
+    static LAST_WINDOW: RefCell<Option<Rc<MinimalSoftwareWindow>>> = const { RefCell::new(None) };
+}
+
+struct InkPlatform {
+    start: std::time::Instant,
+}
+
+impl Platform for InkPlatform {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
+        let w = MinimalSoftwareWindow::new(NEXT_MODE.with(|m| *m.borrow()));
+        LAST_WINDOW.with(|l| *l.borrow_mut() = Some(w.clone()));
+        Ok(w)
+    }
+    fn duration_since_start(&self) -> core::time::Duration {
+        self.start.elapsed()
+    }
+}
+
+pub fn init_platform() {
+    slint::platform::set_platform(Box::new(InkPlatform { start: std::time::Instant::now() }))
+        .expect("platform set twice");
+}
+
+// ---------------------------------------------------------------- state
+
+/// Everything the screen shows. The UI is a pure function of this.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DashState {
+    pub clock: String,
+    pub light_on: bool,
+}
+
+/// One instance of the UI with its own window.
+pub struct Instance {
+    pub ui: Screen,
+    window: Rc<MinimalSoftwareWindow>,
+}
+
+impl Instance {
+    fn new(mode: RepaintBufferType) -> Self {
+        NEXT_MODE.with(|m| *m.borrow_mut() = mode);
+        let ui = Screen::new().unwrap();
+        let window = LAST_WINDOW.with(|l| l.borrow_mut().take()).unwrap();
+        window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: SCALE });
+        window.set_size(PhysicalSize::new(WIDTH as u32, HEIGHT as u32));
+        window.set_dirty_region_alignment_x();
+        ui.show().unwrap();
+        Instance { ui, window }
+    }
+
+    pub fn apply(&self, s: &DashState) {
+        self.ui.set_clock(s.clock.as_str().into());
+        self.ui.set_light_on(s.light_on);
+    }
+
+    pub fn crisp_zones(&self) -> Vec<Rect> {
+        [self.ui.get_clock_zone(), self.ui.get_toggle_zone(), self.ui.get_crisp_sample_zone()]
+            .into_iter()
+            .map(Rect::of)
+            .collect()
+    }
+
+    pub fn toggle_zone(&self) -> Rect {
+        Rect::of(self.ui.get_toggle_zone())
+    }
+
+    /// Tap at a physical pixel.
+    pub fn tap(&self, x: usize, y: usize) {
+        let position = LogicalPosition::new(x as f32 / SCALE, y as f32 / SCALE);
+        let button = PointerEventButton::Left;
+        self.window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        self.window.dispatch_event(WindowEvent::PointerReleased { position, button });
+        self.window.dispatch_event(WindowEvent::PointerExited);
+    }
+
+    /// Draw `rect` and return its pixels as levels 0..=15, one byte each. Only the lines
+    /// of the rectangle are rasterised.
+    pub fn render_rect(&self, rect: Rect, crisp: &[Rect]) -> Vec<u8> {
+        let mut out = vec![0u8; rect.w * rect.h];
+        let mut line = vec![Grey(255); WIDTH];
+        self.window.request_redraw();
+        self.window.draw_if_needed(|r| {
+            r.render_by_line(RectLines { rect, out: &mut out, line: &mut line, crisp });
+        });
+        out
+    }
+
+    /// Same, with the all-hard-edges pixel type and no zones.
+    pub fn render_rect_hard(&self, rect: Rect) -> Vec<u8> {
+        let mut out = vec![0u8; rect.w * rect.h];
+        let mut line = vec![HardGrey(255); WIDTH];
+        self.window.request_redraw();
+        self.window.draw_if_needed(|r| {
+            r.render_by_line(HardLines { rect, out: &mut out, line: &mut line });
+        });
+        out
+    }
+
+    /// Draw only what Slint says changed since the last call. Returns the changed
+    /// rectangles (aligned) and their pixels as levels.
+    pub fn render_dirty(&self, crisp: &[Rect]) -> Vec<(Rect, Vec<u8>)> {
+        let mut spans: Vec<(usize, usize, Vec<u8>)> = Vec::new();
+        let mut region = None;
+        self.window.draw_if_needed(|r| {
+            region = Some(r.render_by_line(DirtyLines { spans: &mut spans, crisp }));
+        });
+        let Some(region) = region else { return Vec::new() };
+        region
+            .iter()
+            .map(|(pos, size)| {
+                let rect = Rect {
+                    x: pos.x as usize,
+                    y: pos.y as usize,
+                    w: size.width as usize,
+                    h: size.height as usize,
+                };
+                let mut px = vec![15u8; rect.w * rect.h];
+                for (y, x0, data) in &spans {
+                    if *y < rect.y || *y >= rect.bottom() {
+                        continue;
+                    }
+                    let a = (*x0).max(rect.x);
+                    let b = (x0 + data.len()).min(rect.right());
+                    if a < b {
+                        let row = (y - rect.y) * rect.w;
+                        px[row + a - rect.x..row + b - rect.x]
+                            .copy_from_slice(&data[a - x0..b - x0]);
+                    }
+                }
+                (rect, px)
+            })
+            .collect()
+    }
+}
+
+trait AlignExt {
+    fn set_dirty_region_alignment_x(&self);
+}
+impl AlignExt for MinimalSoftwareWindow {
+    fn set_dirty_region_alignment_x(&self) {
+        self.draw_if_needed(|_| {});
+        // The renderer is reached through the adapter.
+        let mut done = false;
+        self.request_redraw();
+        self.draw_if_needed(|r| {
+            r.set_dirty_region_alignment(ALIGN_X, 1);
+            done = true;
+        });
+        assert!(done);
+        self.request_redraw();
+    }
+}
+
+struct RectLines<'a> {
+    rect: Rect,
+    out: &'a mut [u8],
+    line: &'a mut [Grey],
+    crisp: &'a [Rect],
+}
+impl LineBufferProvider for RectLines<'_> {
+    type TargetPixel = Grey;
+    fn process_line(
+        &mut self,
+        y: usize,
+        range: core::ops::Range<usize>,
+        render_fn: impl FnOnce(&mut [Grey]),
+    ) {
+        let r = self.rect;
+        if y < r.y || y >= r.bottom() {
+            return;
+        }
+        render_fn(&mut self.line[range.clone()]);
+        let a = range.start.max(r.x);
+        let b = range.end.min(r.right());
+        if a >= b {
+            return;
+        }
+        let row = (y - r.y) * r.w;
+        let dst = &mut self.out[row + a - r.x..row + b - r.x];
+        for (d, s) in dst.iter_mut().zip(&self.line[a..b]) {
+            *d = s.0;
+        }
+        to_levels(dst, y, a, self.crisp);
+    }
+}
+
+struct HardLines<'a> {
+    rect: Rect,
+    out: &'a mut [u8],
+    line: &'a mut [HardGrey],
+}
+impl LineBufferProvider for HardLines<'_> {
+    type TargetPixel = HardGrey;
+    fn process_line(
+        &mut self,
+        y: usize,
+        range: core::ops::Range<usize>,
+        render_fn: impl FnOnce(&mut [HardGrey]),
+    ) {
+        let r = self.rect;
+        if y < r.y || y >= r.bottom() {
+            return;
+        }
+        render_fn(&mut self.line[range.clone()]);
+        let a = range.start.max(r.x);
+        let b = range.end.min(r.right());
+        if a >= b {
+            return;
+        }
+        let row = (y - r.y) * r.w;
+        let dst = &mut self.out[row + a - r.x..row + b - r.x];
+        for (d, s) in dst.iter_mut().zip(&self.line[a..b]) {
+            *d = s.0;
+        }
+        to_levels(dst, y, a, &[]);
+    }
+}
+
+struct DirtyLines<'a> {
+    spans: &'a mut Vec<(usize, usize, Vec<u8>)>,
+    crisp: &'a [Rect],
+}
+impl LineBufferProvider for DirtyLines<'_> {
+    type TargetPixel = Grey;
+    fn process_line(
+        &mut self,
+        y: usize,
+        range: core::ops::Range<usize>,
+        render_fn: impl FnOnce(&mut [Grey]),
+    ) {
+        let mut line = vec![Grey(255); range.len()];
+        render_fn(&mut line);
+        let mut levels: Vec<u8> = line.iter().map(|g| g.0).collect();
+        to_levels(&mut levels, y, range.start, self.crisp);
+        self.spans.push((y, range.start, levels));
+    }
+}
+
+// ---------------------------------------------------------------- updates
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Waveform {
+    /// Every changed pixel ends black or white: the fast, flash-free update.
+    Fast,
+    /// Some changed pixel ends grey: the 16-level update.
+    Grey,
+}
+
+/// One area to send to the panel.
+#[derive(Debug)]
+pub struct Update {
+    pub rect: Rect,
+    pub waveform: Waveform,
+    /// Levels 0..=15, one byte per pixel, `rect.w * rect.h` of them.
+    pub pixels: Vec<u8>,
+    pub changed_pixels: usize,
+}
+
+/// The two UI instances and the step from one state to the next.
+pub struct Pipeline {
+    pub shown: Instance,
+    pub next: Instance,
+    pub state: DashState,
+}
+
+impl Pipeline {
+    pub fn new(state: DashState) -> Self {
+        // `shown` is only ever asked for chosen rectangles; `next` tracks what changed.
+        let shown = Instance::new(RepaintBufferType::NewBuffer);
+        let next = Instance::new(RepaintBufferType::ReusedBuffer);
+        shown.apply(&state);
+        next.apply(&state);
+        let crisp = next.crisp_zones();
+        next.render_dirty(&crisp); // settle: the first frame is all dirty
+        Pipeline { shown, next, state }
+    }
+
+    /// Move to `state`. Returns what to send to the panel, already cut down to the
+    /// pixels that differ.
+    pub fn advance(&mut self, state: DashState) -> Vec<Update> {
+        self.next.apply(&state);
+        let crisp = self.next.crisp_zones();
+        let mut updates = Vec::new();
+        for (rect, new) in self.next.render_dirty(&crisp) {
+            let old = self.shown.render_rect(rect, &crisp);
+            if let Some(u) = diff(rect, &old, &new) {
+                updates.push(u);
+            }
+        }
+        self.shown.apply(&state);
+        self.state = state;
+        updates
+    }
+}
+
+/// Compare old and new levels of `rect`; return the tight changed area, if any.
+pub fn diff(rect: Rect, old: &[u8], new: &[u8]) -> Option<Update> {
+    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
+    let mut changed = 0;
+    let mut grey = false;
+    for y in 0..rect.h {
+        for x in 0..rect.w {
+            let i = y * rect.w + x;
+            if old[i] != new[i] {
+                changed += 1;
+                grey |= new[i] != 0 && new[i] != 15;
+                x0 = x0.min(x);
+                x1 = x1.max(x + 1);
+                y0 = y0.min(y);
+                y1 = y1.max(y + 1);
+            }
+        }
+    }
+    if changed == 0 {
+        return None;
+    }
+    let tight = Rect { x: rect.x + x0, y: rect.y + y0, w: x1 - x0, h: y1 - y0 }.aligned();
+    let tight = Rect {
+        x: tight.x.max(rect.x),
+        w: tight.right().min(rect.right()) - tight.x.max(rect.x),
+        ..tight
+    };
+    let mut pixels = Vec::with_capacity(tight.w * tight.h);
+    for y in tight.y..tight.bottom() {
+        let row = (y - rect.y) * rect.w + (tight.x - rect.x);
+        pixels.extend_from_slice(&new[row..row + tight.w]);
+    }
+    Some(Update {
+        rect: tight,
+        waveform: if grey { Waveform::Grey } else { Waveform::Fast },
+        pixels,
+        changed_pixels: changed,
+    })
+}

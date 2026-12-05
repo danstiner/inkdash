@@ -1,0 +1,104 @@
+import "fonts/ZenKakuGothicAntique-Regular.ttf";
+import "fonts/ZenKakuGothicAntique-Medium.ttf";
+import "fonts/ShipporiMinchoB1-Medium.ttf";
+
+// A rectangle of the screen, in layout pixels, that is drawn in pure black and white.
+export struct Zone { x: length, y: length, w: length, h: length }
+
+component Toggle inherits Rectangle {
+    in property <string> label;
+    in property <bool> on;
+    callback tapped();
+    width: 260px;
+    height: 72px;
+    border-radius: 12px;
+    border-width: 2px;
+    border-color: black;
+    background: on ? black : white;
+    Text {
+        text: root.label + (root.on ? "  on" : "  off");
+        color: root.on ? white : black;
+        font-family: "Zen Kaku Gothic Antique";
+        font-weight: 500;
+        font-size: 22px;
+    }
+    TouchArea { clicked => { root.tapped(); } }
+}
+
+export component Screen inherits Window {
+    in property <string> clock: "10:42";
+    in property <string> date: "Friday 4 December";
+    in property <bool> light-on: false;
+    in property <string> sample: "Hamburgefonstiv 0123456789";
+    callback toggle-tapped();
+
+    // Zones the pipeline thresholds to 1-bit, so they can use the fast waveform.
+    out property <Zone> clock-zone: { x: clock-text.absolute-position.x, y: clock-text.absolute-position.y, w: clock-text.width, h: clock-text.height };
+    out property <Zone> toggle-zone: { x: toggle.absolute-position.x, y: toggle.absolute-position.y, w: toggle.width, h: toggle.height };
+    out property <Zone> crisp-sample-zone: { x: crisp-col.absolute-position.x, y: crisp-col.absolute-position.y, w: crisp-col.width, h: crisp-col.height };
+
+    width: 800px;
+    height: 600px;
+    background: white;
+    default-font-family: "Zen Kaku Gothic Antique";
+
+    clock-text := Text {
+        x: 40px; y: 28px;
+        text: root.clock;
+        font-size: 64px;
+        font-weight: 500;
+        color: black;
+    }
+    Text {
+        x: 250px; y: 62px;
+        text: root.date;
+        font-size: 24px;
+        color: #555;
+    }
+
+    Text {
+        x: 40px; y: 140px; width: 440px;
+        wrap: word-wrap;
+        font-family: "Shippori Mincho B1";
+        font-weight: 500;
+        font-size: 20px;
+        color: #333;
+        text: "Under the Wave off Kanagawa is a woodblock print by Katsushika Hokusai, made around 1831. Three boats ride beneath a great wave, and Mount Fuji sits small in the distance.";
+    }
+    // Grey fills: these need the 16-level path.
+    for level[i] in [#000, #333, #666, #999, #ccc, #eee]: Rectangle {
+        x: 40px + i * 72px; y: 300px; width: 64px; height: 40px;
+        background: level;
+    }
+    Rectangle {
+        x: 520px; y: 140px; width: 240px; height: 200px;
+        background: @linear-gradient(90deg, black 0%, white 100%);
+    }
+
+    toggle := Toggle {
+        x: 40px; y: 380px;
+        label: "Kitchen light";
+        on: root.light-on;
+        tapped => { root.toggle-tapped(); }
+    }
+
+    // The same text twice: left antialiased in grey, right inside a 1-bit zone.
+    Rectangle {
+        x: 40px; y: 480px; width: 350px; height: 100px;
+        VerticalLayout {
+            Text { text: root.sample; font-size: 22px; color: black; }
+            Text { text: root.sample; font-size: 16px; color: black; }
+            Text { text: root.sample; font-size: 12px; color: black; }
+            Text { text: root.sample; font-size: 16px; color: black; font-family: "Shippori Mincho B1"; font-weight: 500; }
+        }
+    }
+    crisp-col := Rectangle {
+        x: 410px; y: 480px; width: 350px; height: 100px;
+        VerticalLayout {
+            Text { text: root.sample; font-size: 22px; color: black; }
+            Text { text: root.sample; font-size: 16px; color: black; }
+            Text { text: root.sample; font-size: 12px; color: black; }
+            Text { text: root.sample; font-size: 16px; color: black; font-family: "Shippori Mincho B1"; font-weight: 500; }
+        }
+    }
+}

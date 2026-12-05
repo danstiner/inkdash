@@ -1,0 +1,143 @@
+//! Spike, desktop half: run the pipeline and write what the panel would show as PNGs.
+
+use image::{GrayImage, Rgb, RgbImage};
+use inkcore::*;
+use std::time::Instant;
+
+/// The panel as the simulator sees it: one level (0..=15) per pixel.
+struct Panel(Vec<u8>);
+
+impl Panel {
+    fn apply(&mut self, u: &Update) {
+        for row in 0..u.rect.h {
+            let d = (u.rect.y + row) * WIDTH + u.rect.x;
+            self.0[d..d + u.rect.w].copy_from_slice(&u.pixels[row * u.rect.w..][..u.rect.w]);
+        }
+    }
+    fn save(&self, path: &str) {
+        GrayImage::from_fn(WIDTH as u32, HEIGHT as u32, |x, y| {
+            image::Luma([self.0[y as usize * WIDTH + x as usize] * 17])
+        })
+        .save(path)
+        .unwrap();
+    }
+    /// The panel with each update outlined: green for fast, red for grey.
+    fn save_marked(&self, path: &str, updates: &[Update]) {
+        let mut img = RgbImage::from_fn(WIDTH as u32, HEIGHT as u32, |x, y| {
+            let v = self.0[y as usize * WIDTH + x as usize] * 17;
+            Rgb([v, v, v])
+        });
+        for u in updates {
+            let c = match u.waveform {
+                Waveform::Fast => Rgb([0, 170, 0]),
+                Waveform::Grey => Rgb([220, 0, 0]),
+            };
+            let r = u.rect;
+            for t in 0..4 {
+                for x in r.x..r.right() {
+                    img.put_pixel(x as u32, (r.y + t).min(HEIGHT - 1) as u32, c);
+                    img.put_pixel(x as u32, (r.bottom() - 1).saturating_sub(t) as u32, c);
+                }
+                for y in r.y..r.bottom() {
+                    img.put_pixel((r.x + t).min(WIDTH - 1) as u32, y as u32, c);
+                    img.put_pixel((r.right() - 1).saturating_sub(t) as u32, y as u32, c);
+                }
+            }
+        }
+        img.save(path).unwrap();
+    }
+}
+
+fn save_levels(path: &str, rect: Rect, px: &[u8], zoom: u32) {
+    let img = GrayImage::from_fn(rect.w as u32 * zoom, rect.h as u32 * zoom, |x, y| {
+        image::Luma([px[(y / zoom) as usize * rect.w + (x / zoom) as usize] * 17])
+    });
+    img.save(path).unwrap();
+}
+
+fn report(what: &str, updates: &[Update], took: std::time::Duration) {
+    println!("{what}: {} update(s), pipeline {:.2} ms", updates.len(), took.as_secs_f64() * 1e3);
+    for u in updates {
+        println!(
+            "  {:?} at ({}, {}) {}x{}: {} px changed, {} bytes at 4 bpp",
+            u.waveform,
+            u.rect.x,
+            u.rect.y,
+            u.rect.w,
+            u.rect.h,
+            u.changed_pixels,
+            u.pixels.len().div_ceil(2)
+        );
+    }
+}
+
+fn main() {
+    std::fs::create_dir_all("out").unwrap();
+    init_platform();
+    let mut state = DashState { clock: "10:42".into(), light_on: false };
+    let mut p = Pipeline::new(state.clone());
+    let crisp = p.next.crisp_zones();
+
+    // 1. The whole screen, straight to grey, then 16 levels.
+    let t = Instant::now();
+    let full = p.shown.render_rect(Rect::SCREEN, &crisp);
+    println!("full screen render: {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
+    let mut histogram = [0usize; 16];
+    full.iter().for_each(|&v| histogram[v as usize] += 1);
+    println!("levels used: {histogram:?}");
+    let mut panel = Panel(full);
+    panel.save("out/1-full.png");
+
+    // 2. Antialiasing: the sample block three ways, at 3x.
+    let sample = Rect { x: 80, y: 1110, w: 1712, h: 250 };
+    save_levels("out/2-aa-left-grey-right-1bit.png", sample, &p.shown.render_rect(sample, &crisp), 3);
+    save_levels("out/2-aa-all-hard-edges.png", sample, &p.shown.render_rect_hard(sample), 3);
+    let whole_1bit = [Rect::SCREEN];
+    save_levels("out/2-aa-all-1bit.png", sample, &p.shown.render_rect(sample, &whole_1bit), 3);
+
+    // 3. State changes: re-render, diff, classify.
+    state.clock = "10:43".into();
+    let t = Instant::now();
+    let updates = p.advance(state.clone());
+    report("clock 10:42 -> 10:43", &updates, t.elapsed());
+    updates.iter().for_each(|u| panel.apply(u));
+    panel.save_marked("out/3-clock-update.png", &updates);
+
+    // A tap on the toggle goes through Slint's own touch handling.
+    let tapped = std::rc::Rc::new(std::cell::Cell::new(false));
+    let flag = tapped.clone();
+    p.next.ui.on_toggle_tapped(move || flag.set(true));
+    let z = p.next.toggle_zone();
+    let t = Instant::now();
+    p.next.tap(z.x + z.w / 2, z.y + z.h / 2);
+    assert!(tapped.get(), "the tap did not reach the toggle");
+    state.light_on = !state.light_on;
+    let updates = p.advance(state.clone());
+    report("tap on toggle", &updates, t.elapsed());
+    updates.iter().for_each(|u| panel.apply(u));
+    panel.save_marked("out/3-toggle-update.png", &updates);
+
+    // A change that touches grey: the simulator must pick the grey waveform.
+    p.next.ui.set_date("Saturday 5 December".into());
+    p.shown.ui.set_date("Friday 4 December".into());
+    let t = Instant::now();
+    let updates = {
+        let crisp = p.next.crisp_zones();
+        let mut out = Vec::new();
+        for (rect, new) in p.next.render_dirty(&crisp) {
+            let old = p.shown.render_rect(rect, &crisp);
+            out.extend(diff(rect, &old, &new));
+        }
+        p.shown.ui.set_date("Saturday 5 December".into());
+        out
+    };
+    report("grey date line changes", &updates, t.elapsed());
+    updates.iter().for_each(|u| panel.apply(u));
+    panel.save_marked("out/3-date-update.png", &updates);
+
+    // The panel after the partial updates must equal a fresh full render.
+    let fresh = p.shown.render_rect(Rect::SCREEN, &crisp);
+    let wrong = fresh.iter().zip(&panel.0).filter(|(a, b)| a != b).count();
+    println!("panel vs fresh full render after 3 partial updates: {wrong} pixels differ");
+    panel.save("out/4-final.png");
+}
