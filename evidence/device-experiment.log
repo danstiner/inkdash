@@ -1,20 +1,17 @@
 heap [boot]: internal free 209831 (lowest 177800), psram free 8386156 (lowest 8386068)
-experiment page shown in 5053 ms (clear 1433 ms)
-prepared buttons in 1381 ms; armable: ["B  Prepared", "C  On touch", "D  Fast ink", "E  Fast ink on touch", "F  Grey waveform"]
-heap [prepared]: internal free 149363 (lowest 64892), psram free 7153016 (lowest 7056756)
-button A  Plain: Simulated: Ink moved 211 ms after the lift, done 538 ms (627 ms after the touch).
-button B  Prepared: Simulated: Ink moved 0 ms after the lift, done 327 ms (416 ms after the touch).
-button C  On touch: Simulated: Ink moved 13 ms after the touch, done 341 ms.
-button D  Fast ink: Simulated: Ink moved 0 ms after the lift, done 179 ms (268 ms after the touch). Includes 19 ms switching waveform tables.
-button E  Fast ink on touch: Simulated: Ink moved 32 ms after the touch, done 211 ms. Includes 19 ms switching waveform tables.
-button F  Grey waveform: Simulated: Ink moved 0 ms after the lift, done 594 ms (683 ms after the touch).
-button A  Plain: Simulated: Ink moved 222 ms after the lift, done 549 ms (638 ms after the touch).
-button B  Prepared: Simulated: Ink moved 0 ms after the lift, done 327 ms (416 ms after the touch).
-button C  On touch: Simulated: Ink moved 13 ms after the touch, done 341 ms.
-button D  Fast ink: Simulated: Ink moved 0 ms after the lift, done 179 ms (268 ms after the touch). Includes 19 ms switching waveform tables.
-button E  Fast ink on touch: Simulated: Ink moved 32 ms after the touch, done 206 ms. Includes 19 ms switching waveform tables.
-button F  Grey waveform: Simulated: Ink moved 0 ms after the lift, done 594 ms (683 ms after the touch).
-clean-up: D  Fast ink redrawn with GC16 in 703 ms
-clean-up: E  Fast ink on touch redrawn with GC16 in 700 ms
-heap [after simulated taps]: internal free 147431 (lowest 32292), psram free 7153016 (lowest 6681968)
-ready: touch the black square, then the buttons
+IT8951 up in 2204 ms: 1872x1404, firmware 'Seeed_v.0.1', waveform '3M29T'
+touch: GT911 at 0x5d, reports every 10 ms
+temperature: 22.1 C, declared 22 C
+experiment page shown in 5319 ms (clear 1433 ms)
+buttons' looks drawn in 1609 ms
+heap [looks drawn]: internal free 115291 (lowest 28876), psram free 6198628 (lowest 6198628)
+button A  Plain: Simulated: Dark 244 ms after the touch (done 576). Light 587 ms after the lift (done 914).
+button B  Ready: Simulated: Dark 13 ms after the touch (done 341). Light 380 ms after the lift (done 708).
+button C  Fast ink: Simulated: Dark 33 ms after the touch (done 206). Light 249 ms after the lift (done 418). Includes 20 ms switching tables.
+button D  Fast, never tidied: Simulated: Dark 13 ms after the touch (done 187). Light 231 ms after the lift (done 405).
+button E  Grey waveform: Simulated: Dark 33 ms after the touch (done 627). Light 666 ms after the lift (done 1255). Includes 20 ms switching tables.
+button F  Fast grey: Simulated: Dark 182 ms after the touch (done 679). Light 722 ms after the lift (done 1213). Includes 24 ms switching tables.
+button B  Ready: Simulated: Dark 34 ms after the touch (done 366). Light 12 ms after the lift (done 340). Includes 21 ms switching tables.
+tidy-up: C  Fast ink redrawn with GC16 in 590 ms
+heap [after simulated presses]: internal free 114483 (lowest 27080), psram free 6198628 (lowest 5909852)
+ready: press the buttons

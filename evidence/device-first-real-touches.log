@@ -1,0 +1,217 @@
+ready: touch the black square, then the buttons
+calibration: touch at (376, 536), mirror x true, mirror y false
+touch at (312, 530) -> (1559, 530)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (248, 500) -> (1623, 500)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (210, 552) -> (1661, 552)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (223, 465) -> (1648, 465)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (202, 489) -> (1669, 489)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (243, 486) -> (1628, 486)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (244, 500) -> (1627, 500)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (245, 520) -> (1626, 520)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (248, 524) -> (1623, 524)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (273, 480) -> (1598, 480)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (262, 499) -> (1609, 499)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (931, 440) -> (940, 440)
+button B  Prepared: Ink moved 0 ms after the lift, done 328 ms (648 ms after the touch).
+touch at (902, 425) -> (969, 425)
+button B  Prepared: Ink moved 0 ms after the lift, done 328 ms (704 ms after the touch).
+touch at (848, 488) -> (1023, 488)
+button B  Prepared: Ink moved 0 ms after the lift, done 328 ms (368 ms after the touch).
+touch at (897, 489) -> (974, 489)
+button B  Prepared: Ink moved 0 ms after the lift, done 328 ms (760 ms after the touch).
+touch at (264, 1061) -> (1607, 1061)
+button F  Grey waveform: Ink moved 0 ms after the lift, done 594 ms (1040 ms after the touch).
+touch at (195, 1027) -> (1676, 1027)
+button F  Grey waveform: Ink moved 0 ms after the lift, done 594 ms (844 ms after the touch).
+touch at (234, 450) -> (1637, 450)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (1567, 991) -> (304, 991)
+button D  Fast ink: Ink moved 0 ms after the lift, done 179 ms (583 ms after the touch). Includes 20 ms switching waveform tables.
+touch at (1613, 1007) -> (258, 1007)
+button D  Fast ink: Ink moved 0 ms after the lift, done 179 ms (457 ms after the touch). Includes 20 ms switching waveform tables.
+touch at (1019, 997) -> (852, 997)
+button E  Fast ink on touch: Ink moved 33 ms after the touch, done 211 ms. Includes 20 ms switching waveform tables.
+touch at (1021, 991) -> (850, 991)
+button E  Fast ink on touch: Ink moved 33 ms after the touch, done 211 ms. Includes 20 ms switching waveform tables.
+touch at (1040, 1013) -> (831, 1013)
+button E  Fast ink on touch: Ink moved 33 ms after the touch, done 206 ms. Includes 20 ms switching waveform tables.
+touch at (987, 1058) -> (884, 1058)
+button E  Fast ink on touch: Ink moved 33 ms after the touch, done 211 ms. Includes 20 ms switching waveform tables.
+touch at (863, 1062) -> (1008, 1062)
+button E  Fast ink on touch: Ink moved 33 ms after the touch, done 211 ms. Includes 20 ms switching waveform tables.
+touch at (960, 1016) -> (911, 1016)
+button E  Fast ink on touch: Ink moved 33 ms after the touch, done 206 ms. Includes 20 ms switching waveform tables.
+clean-up: D  Fast ink redrawn with GC16 in 709 ms
+clean-up: E  Fast ink on touch redrawn with GC16 in 700 ms
+touch at (312, 417) -> (1559, 417)
+button C  On touch: Ink moved 13 ms after the touch, done 345 ms.
+touch at (937, 420) -> (934, 420)
+button B  Prepared: Ink moved 0 ms after the lift, done 328 ms (424 ms after the touch).
+touch at (284, 1076) -> (1587, 1076)
+button F  Grey waveform: Ink moved 0 ms after the lift, done 594 ms (914 ms after the touch).
+touch at (1535, 993) -> (336, 993)
+button D  Fast ink: Ink moved 0 ms after the lift, done 179 ms (556 ms after the touch). Includes 20 ms switching waveform tables.
+clean-up: D  Fast ink redrawn with GC16 in 709 ms
+touch at (964, 454) -> (907, 454)
+button B  Prepared: Ink moved 0 ms after the lift, done 333 ms (541 ms after the touch).
+touch at (1500, 442) -> (371, 442)
+button A  Plain: Ink moved 210 ms after the lift, done 538 ms (593 ms after the touch).
+touch at (137, 440) -> (1734, 440)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (205, 1019) -> (1666, 1019)
+button F  Grey waveform: Ink moved 0 ms after the lift, done 594 ms (760 ms after the touch).
+touch at (1607, 1065) -> (264, 1065)
+button D  Fast ink: Ink moved 0 ms after the lift, done 179 ms (416 ms after the touch). Includes 20 ms switching waveform tables.
+touch at (1690, 552) -> (181, 552)
+button A  Plain: Ink moved 209 ms after the lift, done 538 ms (802 ms after the touch).
+clean-up: D  Fast ink redrawn with GC16 in 709 ms
+touch at (277, 1043) -> (1594, 1043)
+button F  Grey waveform: Ink moved 0 ms after the lift, done 588 ms (727 ms after the touch).
+touch at (248, 1061) -> (1623, 1061)
+button F  Grey waveform: Ink moved 0 ms after the lift, done 594 ms (872 ms after the touch).
+touch at (258, 468) -> (1613, 468)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (263, 507) -> (1608, 507)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (259, 527) -> (1612, 527)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (235, 552) -> (1636, 552)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (210, 559) -> (1661, 559)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (226, 561) -> (1645, 561)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (223, 567) -> (1648, 567)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (221, 567) -> (1650, 567)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (218, 574) -> (1653, 574)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (212, 573) -> (1659, 573)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (831, 537) -> (1040, 537)
+button B  Prepared: Ink moved 0 ms after the lift, done 328 ms (928 ms after the touch).
+touch at (822, 554) -> (1049, 554)
+button B  Prepared: Ink moved 0 ms after the lift, done 328 ms (662 ms after the touch).
+touch at (338, 495) -> (1533, 495)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (312, 508) -> (1559, 508)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (1627, 484) -> (244, 484)
+button A  Plain: Ink moved 210 ms after the lift, done 538 ms (1572 ms after the touch).
+touch at (1626, 498) -> (245, 498)
+button A  Plain: Ink moved 210 ms after the lift, done 538 ms (970 ms after the touch).
+touch at (218, 486) -> (1653, 486)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (230, 534) -> (1641, 534)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (203, 528) -> (1668, 528)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (215, 552) -> (1656, 552)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (201, 560) -> (1670, 560)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (200, 560) -> (1671, 560)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (244, 1054) -> (1627, 1054)
+button F  Grey waveform: Ink moved 0 ms after the lift, done 594 ms (747 ms after the touch).
+touch at (254, 1059) -> (1617, 1059)
+button F  Grey waveform: Ink moved 0 ms after the lift, done 594 ms (887 ms after the touch).
+touch at (1558, 1057) -> (313, 1057)
+button D  Fast ink: Ink moved 0 ms after the lift, done 179 ms (443 ms after the touch). Includes 20 ms switching waveform tables.
+touch at (1587, 1056) -> (284, 1056)
+button D  Fast ink: Ink moved 0 ms after the lift, done 179 ms (248 ms after the touch). Includes 20 ms switching waveform tables.
+touch at (1577, 1070) -> (294, 1070)
+button D  Fast ink: Ink moved 0 ms after the lift, done 179 ms (331 ms after the touch). Includes 20 ms switching waveform tables.
+touch at (1571, 1054) -> (300, 1054)
+button D  Fast ink: Ink moved 0 ms after the lift, done 179 ms (373 ms after the touch). Includes 20 ms switching waveform tables.
+touch at (1566, 1071) -> (305, 1071)
+button D  Fast ink: Ink moved 0 ms after the lift, done 179 ms (388 ms after the touch). Includes 20 ms switching waveform tables.
+touch at (1554, 1067) -> (317, 1067)
+button D  Fast ink: Ink moved 0 ms after the lift, done 179 ms (261 ms after the touch). Includes 20 ms switching waveform tables.
+touch at (1613, 462) -> (258, 462)
+button A  Plain: Ink moved 210 ms after the lift, done 538 ms (649 ms after the touch).
+touch at (1586, 495) -> (285, 495)
+button A  Plain: Ink moved 210 ms after the lift, done 538 ms (1278 ms after the touch).
+touch at (1566, 998) -> (305, 998)
+button D  Fast ink: Ink moved 0 ms after the lift, done 179 ms (317 ms after the touch). Includes 20 ms switching waveform tables.
+touch at (1536, 1040) -> (335, 1040)
+button D  Fast ink: Ink moved 0 ms after the lift, done 179 ms (373 ms after the touch). Includes 20 ms switching waveform tables.
+touch at (1517, 1045) -> (354, 1045)
+button D  Fast ink: Ink moved 0 ms after the lift, done 179 ms (430 ms after the touch). Includes 20 ms switching waveform tables.
+touch at (1510, 1055) -> (361, 1055)
+button D  Fast ink: Ink moved 0 ms after the lift, done 179 ms (472 ms after the touch). Includes 20 ms switching waveform tables.
+clean-up: D  Fast ink redrawn with GC16 in 709 ms
+touch at (1605, 999) -> (266, 999)
+button D  Fast ink: Ink moved 0 ms after the lift, done 179 ms (331 ms after the touch). Includes 21 ms switching waveform tables.
+touch at (1585, 1047) -> (286, 1047)
+button D  Fast ink: Ink moved 0 ms after the lift, done 179 ms (373 ms after the touch). Includes 20 ms switching waveform tables.
+clean-up: D  Fast ink redrawn with GC16 in 709 ms
+touch at (1573, 1009) -> (298, 1009)
+button D  Fast ink: Ink moved 0 ms after the lift, done 179 ms (275 ms after the touch). Includes 21 ms switching waveform tables.
+touch at (1548, 1031) -> (323, 1031)
+button D  Fast ink: Ink moved 0 ms after the lift, done 179 ms (318 ms after the touch). Includes 20 ms switching waveform tables.
+touch at (1545, 1043) -> (326, 1043)
+button D  Fast ink: Ink moved 0 ms after the lift, done 179 ms (346 ms after the touch). Includes 20 ms switching waveform tables.
+touch at (1526, 1053) -> (345, 1053)
+button D  Fast ink: Ink moved 0 ms after the lift, done 179 ms (332 ms after the touch). Includes 20 ms switching waveform tables.
+touch at (1552, 1056) -> (319, 1056)
+button D  Fast ink: Ink moved 0 ms after the lift, done 179 ms (332 ms after the touch). Includes 20 ms switching waveform tables.
+touch at (1549, 1051) -> (322, 1051)
+button D  Fast ink: Ink moved 0 ms after the lift, done 174 ms (312 ms after the touch). Includes 20 ms switching waveform tables.
+touch at (1573, 442) -> (298, 442)
+button A  Plain: Ink moved 210 ms after the lift, done 538 ms (662 ms after the touch).
+touch at (1554, 505) -> (317, 505)
+button A  Plain: Ink moved 210 ms after the lift, done 538 ms (662 ms after the touch).
+touch at (1545, 539) -> (326, 539)
+button A  Plain: Ink moved 210 ms after the lift, done 538 ms (649 ms after the touch).
+touch at (1569, 489) -> (302, 489)
+button A  Plain: Ink moved 210 ms after the lift, done 538 ms (635 ms after the touch).
+touch at (1584, 468) -> (287, 468)
+button A  Plain: Ink moved 210 ms after the lift, done 538 ms (662 ms after the touch).
+touch at (1568, 501) -> (303, 501)
+button A  Plain: Ink moved 210 ms after the lift, done 538 ms (648 ms after the touch).
+touch at (1575, 528) -> (296, 528)
+button A  Plain: Ink moved 210 ms after the lift, done 538 ms (1488 ms after the touch).
+touch at (1558, 540) -> (313, 540)
+button A  Plain: Ink moved 210 ms after the lift, done 538 ms (676 ms after the touch).
+touch at (450, 419) -> (1421, 419)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (419, 446) -> (1452, 446)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (399, 442) -> (1472, 442)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (380, 460) -> (1491, 460)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (373, 447) -> (1498, 447)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (363, 451) -> (1508, 451)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (353, 441) -> (1518, 441)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (378, 466) -> (1493, 466)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (382, 472) -> (1489, 472)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (377, 472) -> (1494, 472)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (368, 476) -> (1503, 476)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (352, 476) -> (1519, 476)
+button C  On touch: Ink moved 13 ms after the touch, done 340 ms.
+touch at (442, 953) -> (1429, 953)
+button F  Grey waveform: Ink moved 0 ms after the lift, done 594 ms (789 ms after the touch).
+touch at (412, 1019) -> (1459, 1019)
+button F  Grey waveform: Ink moved 0 ms after the lift, done 594 ms (998 ms after the touch).
+clean-up: D  Fast ink redrawn with GC16 in 710 ms

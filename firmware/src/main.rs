@@ -16,8 +16,7 @@ use esp_idf_svc::hal::spi::{Dma, SpiBusDriver, SpiDriver};
 use esp_idf_svc::hal::units::FromValueType;
 use esp_idf_svc::sys;
 
-use inkcore::{Update, Waveform};
-use it8951::{It8951, Mode};
+use it8951::It8951;
 
 pub fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1e3
@@ -77,22 +76,6 @@ impl Touch<'_> {
             Report::Lifted
         })
     }
-}
-
-/// Send ordinary updates: load each, drive it, wait for the waveform to end.
-pub fn send(epd: &mut It8951, updates: &[Update]) -> Result<()> {
-    for u in updates {
-        let r = u.rect;
-        epd.load(r.x as u16, r.y as u16, r.w as u16, r.h as u16, &u.pixels)?;
-        let mode = match u.waveform {
-            Waveform::Fast => Mode::Du,
-            // This panel's waveform file holds only INIT, DU and GC16: GL16 does nothing.
-            Waveform::Grey => Mode::Gc16,
-        };
-        epd.start(r.x as u16, r.y as u16, r.w as u16, r.h as u16, mode)?;
-        epd.wait()?;
-    }
-    Ok(())
 }
 
 fn run() -> Result<()> {

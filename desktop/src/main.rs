@@ -2,7 +2,9 @@
 
 use image::{GrayImage, Rgb, RgbImage};
 use inkcore::*;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+use inkcore::experiment::Controller;
 
 /// The panel as the simulator sees it: one level (0..=15) per pixel.
 struct Panel(Vec<u8>);
@@ -45,6 +47,61 @@ impl Panel {
             }
         }
         img.save(path).unwrap();
+    }
+}
+
+/// The controller, for the experiment: image memory, the panel, and the measured costs
+/// of each operation on the E1003 (SPI at 10 MHz, about 2 ms per command word).
+struct Model {
+    memory: Vec<u8>,
+    panel: Panel,
+    clock: Duration,
+    busy_until: Duration,
+    fast: bool,
+}
+
+impl Model {
+    fn region(&self, r: Rect) -> Vec<u8> {
+        (r.y..r.bottom()).flat_map(|y| self.panel.0[y * WIDTH + r.x..][..r.w].iter().copied()).collect()
+    }
+}
+
+impl Controller for Model {
+    type Error = std::convert::Infallible;
+    fn now(&self) -> Duration {
+        self.clock
+    }
+    fn busy(&mut self) -> bool {
+        self.clock < self.busy_until
+    }
+    fn load(&mut self, r: Rect, px: &[u8]) -> Result<(), Self::Error> {
+        for row in 0..r.h {
+            let d = (r.y + row) * WIDTH + r.x;
+            self.memory[d..d + r.w].copy_from_slice(&px[row * r.w..][..r.w]);
+        }
+        // Image address and area: 13 words; then 4 bits a pixel at 10 MHz.
+        self.clock += Duration::from_millis(26) + Duration::from_secs_f64((r.w * r.h) as f64 * 4.0 / 10e6);
+        Ok(())
+    }
+    fn show(&mut self, r: Rect, grey: bool) -> Result<(), Self::Error> {
+        self.clock += Duration::from_millis(13);
+        for row in r.y..r.bottom() {
+            let d = row * WIDTH + r.x;
+            self.panel.0[d..d + r.w].copy_from_slice(&self.memory[d..d + r.w]);
+        }
+        // GC16 from the warm table is not measured yet; take it as long as at 22 C.
+        let ms = match (grey, self.fast) {
+            (true, _) => 590,
+            (false, true) => 175,
+            (false, false) => 330,
+        };
+        self.busy_until = self.clock + Duration::from_millis(ms);
+        Ok(())
+    }
+    fn fast_table(&mut self, on: bool) -> Result<(), Self::Error> {
+        self.fast = on;
+        self.clock += Duration::from_millis(19);
+        Ok(())
     }
 }
 
@@ -216,11 +273,16 @@ fn main() {
     }
     println!("speculative taps: {guessed} of 6 needed nothing more, {extra} extra updates; panel vs fresh render: {wrong} pixels differ; clock reads {}", p.state.clock);
 
-    // The touch latency experiment against the same controller model: prepared buttons
-    // have their next state in controller memory; a touch only displays it; the fast-ink
-    // clean-up first puts the current pixels back in memory, so it changes nothing.
+    // The panel after the partial updates must equal a fresh full render.
+    let fresh = p.shown.render_rect(Rect::SCREEN, &p.shown.crisp_zones());
+    let wrong = fresh.iter().zip(&panel.0).filter(|(a, b)| a != b).count();
+    println!("panel vs fresh full render after 3 partial updates: {wrong} pixels differ");
+    panel.save("out/4-final.png");
+
+    // The touch latency experiment: the scheduler the device runs, against a model of the
+    // controller with its measured costs.
     {
-        use inkcore::experiment::{button_rect, Ink, VARIANTS};
+        use inkcore::experiment::{button_rect, Bench, VARIANTS};
         let mut st = p.state.clone();
         st.page = 1;
         for u in p.advance(st) {
@@ -228,87 +290,72 @@ fn main() {
             display(&mut panel, &memory, u.rect);
         }
         panel.save("out/5-experiment.png");
-        // Showing and hiding the calibration square redraws only its corner.
-        for on in [true, false] {
-            let mut st = p.state.clone();
-            st.calibrate = on;
-            for u in p.advance(st) {
-                println!("calibration square {}: update {}x{} at ({}, {})", if on { "shown" } else { "hidden" }, u.rect.w, u.rect.h, u.rect.x, u.rect.y);
-                load(&mut memory, u.rect, &u.pixels);
-                display(&mut panel, &memory, u.rect);
-            }
-        }
-        let mut specs: Vec<Option<inkcore::Speculation>> = (0..VARIANTS.len())
-            .map(|i| VARIANTS[i].prepared.then(|| p.speculate_button(i)))
-            .collect();
-        for spec in specs.iter().flatten() {
-            load(&mut memory, spec.rect, &spec.pixels);
-            assert!(p.top_row_unchanged(spec), "top row changes for {:?}", spec.change);
-        }
-        let mut dirty = Vec::new();
-        let mut corrections = 0;
-        for round in 0..2 {
-            for i in 0..VARIANTS.len() {
-                if let Some(spec) = specs[i].take() {
-                    display(&mut panel, &memory, spec.rect);
-                    let rest = p.confirm(&spec);
-                    corrections += rest.len();
-                    for u in &rest {
-                        load(&mut memory, u.rect, &u.pixels);
-                        display(&mut panel, &memory, u.rect);
-                    }
-                } else {
-                    let mut st = p.state.clone();
-                    st.buttons[i].0 = !st.buttons[i].0;
-                    for u in p.advance(st) {
-                        load(&mut memory, u.rect, &u.pixels);
-                        display(&mut panel, &memory, u.rect);
-                    }
-                }
-                // The line of timings under it.
-                let mut st = p.state.clone();
-                st.buttons[i].1 = format!("Round {round}: started 1 ms after the lift, done 330 ms.");
-                for u in p.advance(st) {
-                    assert!(!u.rect.intersects(&button_rect(i).aligned()), "timings overlap the button");
-                    load(&mut memory, u.rect, &u.pixels);
-                    display(&mut panel, &memory, u.rect);
-                }
-                if VARIANTS[i].prepared {
-                    let spec = p.speculate_button(i);
-                    load(&mut memory, spec.rect, &spec.pixels);
-                    specs[i] = Some(spec);
-                }
-                if VARIANTS[i].ink == Ink::Fast {
-                    dirty.push(i);
-                }
-            }
-        }
-        // Clean-up of the fast-ink buttons.
-        for &i in &dirty {
-            let r = button_rect(i).aligned();
-            let now = p.render_current(r);
-            load(&mut memory, r, &now);
-            let before = panel.0.clone();
-            display(&mut panel, &memory, r);
-            assert!(before == panel.0, "clean-up changed the panel");
-            if let Some(spec) = &specs[i] {
-                load(&mut memory, spec.rect, &spec.pixels);
-            }
-        }
-        let fresh = p.shown.render_rect(Rect::SCREEN, &p.shown.crisp_zones());
-        let wrong = fresh.iter().zip(&panel.0).filter(|(a, b)| a != b).count();
-        let grey = panel.0.iter().filter(|&&v| v != 0 && v != 15).count();
-        println!(
-            "experiment: 12 taps, {corrections} corrections, clean-up of {} buttons changed nothing; \
-             panel vs fresh render: {wrong} pixels differ; grey pixels on the page: {grey}",
-            dirty.len()
-        );
-        panel.save("out/5-experiment-after.png");
-    }
+        let mut bench = Bench::new(p);
+        // E pressed: the sixteen levels as columns. One row across its middle, read back.
+        let f = 4;
+        let dark = bench.dark_look(f);
+        let r = bench.rect(f);
+        save_levels("out/5-grey-columns.png", r, &dark, 1);
+        let row = &dark[r.w * r.h / 2 / r.w * r.w..][..r.w];
+        let mut levels: Vec<u8> = row.to_vec();
+        levels.dedup();
+        println!("E pressed, levels across its middle: {levels:?}");
+        let mut m = Model { memory, panel, clock: Duration::ZERO, busy_until: Duration::ZERO, fast: false };
 
-    // The panel after the partial updates must equal a fresh full render.
-    let fresh = p.shown.render_rect(Rect::SCREEN, &p.shown.crisp_zones());
-    let wrong = fresh.iter().zip(&panel.0).filter(|(a, b)| a != b).count();
-    println!("panel vs fresh full render after 3 partial updates: {wrong} pixels differ");
-    panel.save("out/4-final.png");
+        // Each button tapped (90 ms) 1.5 s apart, then B held for 800 ms, then A and D
+        // tapped quickly one after the other.
+        let centre = |i: usize| {
+            let r = button_rect(i);
+            (r.x + r.w / 2, r.y + r.h / 2)
+        };
+        let mut script: Vec<(u64, Option<usize>)> = Vec::new();
+        for i in 0..VARIANTS.len() {
+            let t = 1000 + i as u64 * 1500;
+            script.push((t, Some(i)));
+            script.push((t + 90, None));
+        }
+        script.extend([(11000, Some(1)), (11800, None), (14000, Some(0)), (14080, None), (14150, Some(3)), (14230, None)]);
+        let mut script = script.into_iter().peekable();
+        let mut held = None;
+        let mut steps = 0;
+        loop {
+            while let Some(&(t, ev)) = script.peek() {
+                if m.clock < Duration::from_millis(t) {
+                    break;
+                }
+                script.next();
+                match ev {
+                    Some(i) => {
+                        let (x, y) = centre(i);
+                        bench.touch(x, y, m.clock);
+                        held = Some((i, m.clock));
+                    }
+                    None => {
+                        // B held for 800 ms must be showing its dark look by now.
+                        if matches!(held, Some((1, t)) if m.clock - t > Duration::from_millis(500)) {
+                            let dark = bench.dark_look(1);
+                            assert!(m.region(bench.rect(1)) == dark, "B is not dark while held");
+                        }
+                        bench.lift(m.clock);
+                        held = None;
+                    }
+                }
+            }
+            let Ok(did) = bench.step(&mut m);
+            steps += 1;
+            if !did {
+                m.clock += Duration::from_millis(1);
+            }
+            if script.peek().is_none() && bench.settled() {
+                break;
+            }
+            assert!(steps < 1_000_000, "the experiment never settled");
+        }
+        let p = &mut bench.pipe;
+        let fresh = p.shown.render_rect(Rect::SCREEN, &p.shown.crisp_zones());
+        let wrong = fresh.iter().zip(&m.panel.0).filter(|(a, b)| a != b).count();
+        println!("experiment settled at {:.1} s; panel vs fresh render: {wrong} pixels differ", m.clock.as_secs_f64());
+        assert!(wrong == 0, "the panel does not match the state");
+        m.panel.save("out/5-experiment-after.png");
+    }
 }

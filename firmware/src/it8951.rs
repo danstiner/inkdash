@@ -40,9 +40,6 @@ pub struct It8951<'d> {
     stats: (Duration, Duration, u32),
     /// Wait before each word since the last `take_stats`, for the first 16 words.
     pub per_word: Vec<Duration>,
-    armed: bool,
-    pub disarms: u32,
-    pub disarm_time: Duration,
 }
 
 impl<'d> It8951<'d> {
@@ -52,7 +49,7 @@ impl<'d> It8951<'d> {
         hrdy: PinDriver<'d, Input>,
         reset: PinDriver<'d, Output>,
     ) -> Self {
-        It8951 { spi, cs, hrdy, reset, image_buffer: 0, stats: Default::default(), per_word: Vec::new(), armed: false, disarms: 0, disarm_time: Duration::ZERO }
+        It8951 { spi, cs, hrdy, reset, image_buffer: 0, stats: Default::default(), per_word: Vec::new() }
     }
 
     fn wait_ready(&mut self) -> Result<()> {
@@ -96,7 +93,6 @@ impl<'d> It8951<'d> {
     }
 
     fn cmd(&mut self, cmd: u16, args: &[u16]) -> Result<()> {
-        self.disarm()?;
         // Each word in its own transaction, once the controller is ready. It holds its
         // ready line low for about 2 ms after every word (measured), and rejects words
         // sent before then, so nothing is gained by batching them.
@@ -194,6 +190,20 @@ impl<'d> It8951<'d> {
     /// Load `levels` (0..=15, one byte per pixel) into the controller's image memory.
     /// `x` and `w` must be multiples of 4.
     pub fn load(&mut self, x: u16, y: u16, w: u16, h: u16, levels: &[u8]) -> Result<()> {
+        self.load_with(x, y, w, h, levels, || {})
+    }
+
+    /// As [`load`](Self::load), calling `between` after each 4 KB of pixels (about 3 ms
+    /// at 10 MHz). The controller waits for the clock, so pausing the stream is harmless.
+    pub fn load_with(
+        &mut self,
+        x: u16,
+        y: u16,
+        w: u16,
+        h: u16,
+        levels: &[u8],
+        mut between: impl FnMut(),
+    ) -> Result<()> {
         assert!(x % 4 == 0 && w % 4 == 0 && levels.len() == w as usize * h as usize);
         let (w_, h_) = (w as usize, h as usize);
         // Four pixels per 16-bit word, first pixel in the low nibble, word sent high byte first.
@@ -218,6 +228,7 @@ impl<'d> It8951<'d> {
             self.wait_ready()?;
             for chunk in packed.chunks(4092) {
                 self.spi.write(chunk)?;
+                between();
             }
             Ok(())
         })();
@@ -226,51 +237,17 @@ impl<'d> It8951<'d> {
         self.cmd(0x0022, &[])
     }
 
-    /// Send a display command up to its width and leave it waiting for the height. The
-    /// controller spends about 2 ms digesting each word before it takes the next (5.7 ms
-    /// after the command word); arming pays those waits while idle.
-    pub fn arm(&mut self, x: u16, y: u16, w: u16) -> Result<()> {
-        self.disarm()?;
-        let lx = if MIRROR_X { WIDTH - x - w } else { x };
-        self.word(0x6000, 0x0034)?;
-        for a in [lx, y, w] {
-            self.word(0x0000, a)?;
-        }
-        self.armed = true;
-        Ok(())
-    }
-
-    /// Finish the armed command: drive `h` rows from its top with `mode`.
-    pub fn fire(&mut self, h: u16, mode: Mode) -> Result<()> {
-        assert!(self.armed, "fire without arm");
-        self.armed = false;
-        self.word(0x0000, h)?;
-        self.word(0x0000, mode as u16)
-    }
-
-    pub fn is_armed(&self) -> bool {
-        self.armed
-    }
-
-    /// Finish an armed command without changing the panel: drive only its top row, which
-    /// the caller made sure reads the same in the image memory as on the panel. Waits for
-    /// that waveform to end.
-    pub fn disarm(&mut self) -> Result<()> {
-        if self.armed {
-            let t = Instant::now();
-            self.fire(1, Mode::Du)?;
-            self.wait_ready()?;
-            self.disarms += 1;
-            self.disarm_time += t.elapsed();
-        }
-        Ok(())
-    }
-
     /// Start driving an area with a waveform and return at once; the controller holds its
     /// ready line busy until the waveform ends.
     pub fn start(&mut self, x: u16, y: u16, w: u16, h: u16, mode: Mode) -> Result<()> {
         let lx = if MIRROR_X { WIDTH - x - w } else { x };
         self.cmd(0x0034, &[lx, y, w, h, mode as u16])
+    }
+
+    /// Whether the controller is still busy: on this board's firmware, for the whole of a
+    /// running waveform.
+    pub fn busy(&self) -> bool {
+        self.hrdy.is_low()
     }
 
     /// Wait for the running waveform (or command) to finish.

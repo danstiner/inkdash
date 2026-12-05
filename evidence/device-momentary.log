@@ -1,0 +1,74 @@
+W (2232) i2c: This driver is an old driver, please migrate your application code to adapt `driver/i2c_master.h`
+heap [boot]: internal free 209831 (lowest 177800), psram free 8386156 (lowest 8386068)
+IT8951 up in 2207 ms: 1872x1404, firmware 'Seeed_v.0.1', waveform '3M29T'
+touch: GT911 at 0x5d, reports every 10 ms
+temperature: 22.2 C, declared 22 C
+experiment page shown in 5075 ms (clear 1433 ms)
+buttons' looks drawn in 1242 ms
+heap [looks drawn]: internal free 150579 (lowest 67964), psram free 6198628 (lowest 6198628)
+button A  Plain: Simulated: Dark 243 ms after the touch (done 575). Light 586 ms after the lift (done 913).
+button B  Ready: Simulated: Dark 13 ms after the touch (done 340). Light 379 ms after the lift (done 707).
+button C  Ready, 70 ms late: Simulated: Dark 82 ms after the touch (done 410). Light 453 ms after the lift (done 781).
+button D  Fast ink: Simulated: Dark 33 ms after the touch (done 211). Light 255 ms after the lift (done 429). Includes 20 ms switching tables.
+button E  Fast, never tidied: Simulated: Dark 13 ms after the touch (done 187). Light 226 ms after the lift (done 400).
+button F  Grey waveform: Simulated: Dark 33 ms after the touch (done 627). Light 670 ms after the lift (done 1258). Includes 20 ms switching tables.
+button B  Ready: Simulated: Dark 13 ms after the touch (done 345). Light 13 ms after the lift (done 340).
+tidy-up: D  Fast ink redrawn with GC16 in 595 ms
+heap [after simulated presses]: internal free 148151 (lowest 67740), psram free 6198628 (lowest 5909852)
+ready: press the buttons
+touch at (188, 439)
+button A  Plain: Dark 268 ms after the touch (done 600). Light 605 ms after the lift (done 933).
+touch at (167, 532)
+button A  Plain: Dark 263 ms after the touch (done 590). Light 259 ms after the lift (done 587).
+touch at (171, 555)
+button A  Plain: Dark 261 ms after the touch (done 588). Light 256 ms after the lift (done 584).
+touch at (760, 471)
+button B  Ready: Dark 13 ms after the touch (done 340). Light 79 ms after the lift (done 407).
+touch at (773, 526)
+touch at (772, 545)
+button B  Ready: Dark 186 ms after the touch (done 513). Light 172 ms after the lift (done 500).
+touch at (1434, 537)
+touch at (1396, 555)
+button C  Ready, 70 ms late: Dark 145 ms after the touch (done 472). Light 89 ms after the lift (done 417).
+touch at (210, 959)
+button D  Fast ink: Dark 34 ms after the touch (done 212). Light 13 ms after the lift (done 188). Includes 20 ms switching tables.
+touch at (150, 1000)
+button D  Fast ink: Dark 13 ms after the touch (done 187). Light 13 ms after the lift (done 188).
+touch at (225, 1061)
+button D  Fast ink: Dark 13 ms after the touch (done 187). Light 13 ms after the lift (done 188).
+touch at (215, 1067)
+button D  Fast ink: Dark 13 ms after the touch (done 187). Light 13 ms after the lift (done 188).
+touch at (202, 1074)
+button D  Fast ink: Dark 13 ms after the touch (done 187). Light 89 ms after the lift (done 264).
+touch at (215, 1080)
+button D  Fast ink: Dark 15 ms after the touch (done 190). Light 13 ms after the lift (done 188).
+touch at (215, 1112)
+button D  Fast ink: Dark 15 ms after the touch (done 190). Light 32 ms after the lift (done 206).
+touch at (220, 1104)
+button D  Fast ink: Dark 13 ms after the touch (done 187). Light 82 ms after the lift (done 257).
+touch at (842, 1011)
+button E  Fast, never tidied: Dark 13 ms after the touch (done 186). Light 13 ms after the lift (done 187).
+touch at (832, 1040)
+touch at (826, 1040)
+touch at (821, 1040)
+button E  Fast, never tidied: Still dark from the last press. Light 163 ms after the lift (done 337).
+touch at (826, 1039)
+button E  Fast, never tidied: Dark 64 ms after the touch (done 237). Light 51 ms after the lift (done 224).
+touch at (831, 1043)
+button E  Fast, never tidied: Dark 13 ms after the touch (done 186). Light 22 ms after the lift (done 195).
+touch at (810, 1053)
+button E  Fast, never tidied: Dark 13 ms after the touch (done 186). Light 13 ms after the lift (done 186).
+touch at (748, 916)
+button E  Fast, never tidied: Dark 13 ms after the touch (done 186). Light 40 ms after the lift (done 214).
+touch at (758, 931)
+button E  Fast, never tidied: Dark 13 ms after the touch (done 186). Light 13 ms after the lift (done 187).
+touch at (780, 947)
+button E  Fast, never tidied: Dark 13 ms after the touch (done 186). Light 13 ms after the lift (done 187).
+touch at (803, 964)
+button E  Fast, never tidied: Dark 13 ms after the touch (done 186). Light 13 ms after the lift (done 187).
+tidy-up: D  Fast ink redrawn with GC16 in 595 ms
+touch at (947, 989)
+button E  Fast, never tidied: Dark 35 ms after the touch (done 213). Light 13 ms after the lift (done 186). Includes 21 ms switching tables.
+touch at (904, 1013)
+touch at (907, 1024)
+button E  Fast, never tidied: Dark 303 ms after the touch (done 477). Light 389 ms after the lift (done 563).

@@ -107,6 +107,24 @@ impl Rect {
     pub fn intersects(&self, o: &Rect) -> bool {
         o.x < self.right() && self.x < o.right() && o.y < self.bottom() && self.y < o.bottom()
     }
+    /// What is left of `self` once `o` is cut out: up to four rectangles.
+    pub fn minus(&self, o: &Rect) -> Vec<Rect> {
+        if !self.intersects(o) {
+            return vec![*self];
+        }
+        let (top, bottom) = (o.y.max(self.y), o.bottom().min(self.bottom()));
+        let (left, right) = (o.x.max(self.x), o.right().min(self.right()));
+        [
+            Rect { x: self.x, y: self.y, w: self.w, h: top - self.y },
+            Rect { x: self.x, y: bottom, w: self.w, h: self.bottom() - bottom },
+            Rect { x: self.x, y: top, w: left - self.x, h: bottom - top },
+            Rect { x: right, y: top, w: self.right() - right, h: bottom - top },
+        ]
+        .into_iter()
+        .filter(|r| r.w > 0 && r.h > 0)
+        .collect()
+    }
+
     pub fn contains_point(&self, x: usize, y: usize) -> bool {
         x >= self.x && y >= self.y && x < self.right() && y < self.bottom()
     }
@@ -183,10 +201,8 @@ pub struct DashState {
     pub light_on: bool,
     /// 0: the rendering test screen; 1: the touch latency experiment.
     pub page: i32,
-    /// The experiment's buttons: on, and the line of timings under each.
+    /// The experiment's buttons: pressed, and the line of timings under each.
     pub buttons: Vec<(bool, String)>,
-    /// Showing the square that lines touch up with the screen.
-    pub calibrate: bool,
 }
 
 impl DashState {
@@ -196,7 +212,6 @@ impl DashState {
             light_on: false,
             page: 0,
             buttons: vec![(false, "Not tried yet.".into()); experiment::VARIANTS.len()],
-            calibrate: false,
         }
     }
 }
@@ -229,6 +244,7 @@ impl Instance {
                         title: v.title.into(),
                         detail: v.detail.into(),
                         on: false,
+                        greys: v.greys,
                     }
                 })
                 .collect::<Vec<_>>(),
@@ -253,9 +269,6 @@ impl Instance {
         if self.ui.get_page() != s.page {
             self.ui.set_page(s.page);
         }
-        if self.ui.get_calibrate() != s.calibrate {
-            self.ui.set_calibrate(s.calibrate);
-        }
         // Only rows that changed, so only their buttons are redrawn.
         for (i, (on, stats)) in s.buttons.iter().enumerate() {
             let mut row = self.buttons.row_data(i).unwrap();
@@ -273,8 +286,14 @@ impl Instance {
 
     pub fn crisp_zones(&self) -> Vec<Rect> {
         if self.ui.get_page() == 1 {
-            // The experiment page is black and white throughout.
-            return vec![Rect::SCREEN];
+            // The experiment page is black and white throughout, except the buttons that
+            // show the sixteen greys.
+            let mut zones = vec![Rect::SCREEN];
+            for i in (0..experiment::VARIANTS.len()).filter(|&i| experiment::VARIANTS[i].greys) {
+                let g = experiment::button_rect(i);
+                zones = zones.into_iter().flat_map(|z| z.minus(&g)).collect();
+            }
+            return zones;
         }
         [self.ui.get_clock_zone(), self.ui.get_toggle_zone()]
             .into_iter()
@@ -657,12 +676,6 @@ impl Pipeline {
         let change = Change::Light(!self.state.light_on);
         let rect = self.next.toggle_zone().aligned();
         self.speculate(change, rect)
-    }
-
-    /// Prepare experiment button `i`'s next state.
-    pub fn speculate_button(&mut self, i: usize) -> Speculation {
-        let change = Change::Button(i, !self.state.buttons[i].0);
-        self.speculate(change, experiment::button_rect(i).aligned())
     }
 
     /// What `rect` shows once `change` is made.

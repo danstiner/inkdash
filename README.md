@@ -95,36 +95,54 @@ panel shows, so that loading without displaying changes nothing visible, and on 
 driving pixels that do not change. That is how
 partial loads work in the reference drivers, but it needs eyes on the panel to confirm.
 
+The armed command was used while the buttons acted on the lift; the experiment's buttons
+now change on the touch, which can land on any of them, so there is nothing to arm in
+advance and it was removed (it is in commit `795faa7`).
+
 Not tried, and each needs eyes on the panel: loading black-and-white updates at 1 bit
 per pixel (4 times less data; ESPHome does this on this board); SPI writes at 20 MHz
-(reads fail at 20 MHz); keeping both toggle states in controller memory and switching
-between them with the display-from-address command, which would remove the reload.
+(reads fail at 20 MHz). Keeping both looks of a button in controller memory and choosing
+between them with the display-from-address command (0x0037) would remove the reload
+before a release, but ESPHome's driver notes that this board's controller firmware drops
+that command, so it was not tried.
 
 ## The touch latency experiment
 
-The firmware now boots into a page of six toggle buttons, each updated a different way,
-so the approaches can be compared by feel (`evidence/5-experiment.png`):
+The firmware boots into six buttons that change while you hold them, each driven a
+different way, so the approaches can be compared by feel (`evidence/5-experiment.png`).
+Under each button: its last press, timed from the touch controller's report to the ink
+starting to move and to the waveform ending, and the same for the release from the lift.
 
-| Button | Acts on | Prepared in the controller | Waveform | Simulated: ink moves | Redraw done |
+| Button | Pressed | Ready in the controller | Waveform | Ink moves after the touch | Done |
 |---|---|---|---|---|---|
-| A Plain | lift | no, drawn after the lift | DU, real temperature | 211 ms after the lift | 538 ms |
-| B Prepared | lift | yes, command armed while the finger is down | DU, real temperature | 0 ms after the lift | 327 ms |
-| C On touch | touch | yes | DU, real temperature | 13 ms after the touch | 341 ms |
-| D Fast ink | lift | yes, armed | DU, 45 °C table | 0 ms after the lift | 179 ms |
-| E Fast ink on touch | touch | yes | DU, 45 °C table | 32 ms after the touch (19 switching tables) | 211 ms |
-| F Grey waveform | lift | yes, armed | GC16, flashes | 0 ms after the lift | 594 ms |
+| A Plain | black | no: drawn and loaded on the touch | DU, real temperature | 244 ms | 576 ms |
+| B Ready | black | yes | DU, real temperature | 13 ms | 341 ms |
+| C Fast ink | black | yes | DU, 45 °C table; one GC16 5 s after the last touch | 33 ms (20 switching tables) | 206 ms |
+| D Fast, never tidied | black | yes | DU, 45 °C table | 13 ms | 187 ms |
+| E Grey waveform | all 16 greys, as columns | yes | GC16, real temperature | 33 ms (20 switching tables) | 627 ms |
+| F Fast grey | all 16 greys, as columns | yes | GC16, 45 °C table | 182 ms, waiting for E's release; the waveform itself about 495 ms | 679 ms |
 
-Times are from the touch controller's report; a real finger adds up to 10 ms (it reports
-every 10 ms), and a "lift" button also adds however long the finger stays down (90 ms in
-the simulation). D and E are redrawn properly (GC16, one flash) 5 s after the last tap.
+Simulated presses on the device (`evidence/device-experiment.log`); switching waveform
+tables adds 20 ms when the previous button used the other one. Real presses on an earlier
+build of the same buttons gave the same numbers (`evidence/device-momentary.log`): fast
+ink 13–15 ms to the ink moving and 186–190 ms done in 14 of 18 presses; the other four
+waited for a table switch (34, 35 ms) or for another redraw (64, 303 ms).
 
-To try it: power the device and wait for the page, touch the black square in the top
-right corner once (it tells the firmware how touch lines up with the screen), then tap
-the buttons. Under each button its last tap's timings replace the simulated ones. The
-serial log (`./flash.sh` or `espflash monitor`) prints the same.
+- **A press during another redraw waits for it.** Touches are read every 4 ms
+  throughout, including while pixels are being loaded, but this controller takes no
+  command while a waveform runs. B pressed during another button's redraw: 186 ms.
+- **A quick tap goes light later than a held press.** The controller holds one image
+  per area, so the light look is loaded back once the dark waveform ends. Held for half
+  a second, B goes light 13 ms after the lift; tapped for 90 ms, 380 ms.
+- E and F show the 16 levels exactly: each column is one level, no dithering (desktop
+  check, `evidence/5-grey-columns.png`).
+
+To try it: power the device and wait about 25 s, for the page and the simulated
+presses (their lines start "Simulated:"), then press the buttons. The serial log
+(`./flash.sh` or `espflash monitor`) prints the same lines.
 
 To see when the change actually becomes visible, which matters more than when the ink
-starts moving, film a tap with a phone's slow-motion camera (240 fps is about 4 ms a
+starts moving, film a press with a phone's slow-motion camera (240 fps is about 4 ms a
 frame) and count frames from the finger touching to the first visible change.
 
 ## What feels responsive
