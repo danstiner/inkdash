@@ -8,17 +8,71 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   host:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Install the pinned toolchain
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - name: Check formatting
         run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
+
+  firmware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ESP_TOOLCHAIN: 1.97.0.0
+      # ESP-IDF, its tools and the build: about 2.2 GB.
+      CACHE_PATHS: |
+        firmware/.embuild
+        firmware/target
+        ~/.cargo/registry
+        ~/.cargo/git
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: esp-rs/xtensa-toolchain@v1.7.0
+        # espup reads GITHUB_TOKEN for its GitHub API calls; anonymous calls
+        # share a low rate limit with every job on the runner's address.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          buildtargets: esp32s3
+          ldproxy: true
+          version: ${{ env.ESP_TOOLCHAIN }}
+      # Every run restores the cache; only the default branch saves it, so the
+      # 10 GB cache limit holds one shared entry rather than one per PR.
+      - name: Restore ESP-IDF and the build
+        id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CACHE_PATHS }}
+          key: ${{ runner.os }}-firmware-esp${{ env.ESP_TOOLCHAIN }}-${{ hashFiles('firmware/Cargo.lock', 'firmware/Cargo.toml', 'firmware/sdkconfig.defaults', 'firmware/.cargo/config.toml', 'firmware/rust-toolchain.toml') }}
+      - name: cargo fmt --check
+        working-directory: firmware
+        run: cargo fmt --check
+      - name: cargo clippy --release --locked -- -D warnings
+        working-directory: firmware
+        run: cargo clippy --release --locked -- -D warnings
+      - name: Build the firmware
+        working-directory: firmware
+        run: cargo build --release --locked
+      - name: Save ESP-IDF and the build
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.CACHE_PATHS }}
+          key: ${{ steps.cache.outputs.cache-primary-key }}
