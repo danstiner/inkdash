@@ -17,6 +17,10 @@ Designed to run for months on a battery, so you can put it wherever it's most us
 
 `cargo test` runs the tests for the shared crates.
 
+The firmware in `firmware/` builds with the `esp` Rust toolchain: `cargo install espup espflash@4 ldproxy`, then `espup install --toolchain-version 1.97.0.0`.
+
+`espup` writes `~/export-esp.sh`; source it in each shell that builds the firmware (or from your shell profile). The ESP-IDF build also needs git and Python 3.
+
 ## Licence
 
 GPL-3.0 ([`LICENSE`](LICENSE)), compatible with Slint's community licence.

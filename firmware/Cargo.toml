@@ -1,0 +1,20 @@
+[package]
+name = "firmware"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[dependencies]
+esp-idf-svc = "0.54"
+anyhow = "1"
+log = "0.4"
+
+[build-dependencies]
+embuild = "0.33"
+
+[package.metadata.esp-idf-sys]
+esp_idf_version = "v6.1.1"
+
+[profile.release]
+debug = true
+opt-level = "s"
