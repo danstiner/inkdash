@@ -13,6 +13,10 @@ Designed to run for months on a battery, so you can put it wherever it's most us
 - The initial prototype, a Qt app on the reMarkable 2 with a Python Home Assistant add-on, is on the `vibed-prototype` branch.
 - An experiment to measure Slint and panel properties is on the `slint-spike` branch (touch latency, text anti-aliasing, the controller's waveforms).
 
+## Develop
+
+`cargo test` runs the tests for the shared crates.
+
 ## Licence
 
 GPL-3.0 ([`LICENSE`](LICENSE)), compatible with Slint's community licence.
