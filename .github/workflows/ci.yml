@@ -39,11 +39,14 @@ jobs:
         with:
           persist-credentials: false
       - uses: esp-rs/xtensa-toolchain@v1.7.0
+        # espup reads GITHUB_TOKEN for its GitHub API calls; anonymous calls
+        # share a low rate limit with every job on the runner's address.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           buildtargets: esp32s3
           ldproxy: true
           version: ${{ env.ESP_TOOLCHAIN }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Cache ESP-IDF and the build
         uses: actions/cache@v6
         with:
