@@ -22,3 +22,28 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: esp-rs/xtensa-toolchain@v1.7.0
+        with:
+          buildtargets: esp32s3
+          ldproxy: true
+          version: 1.97.0.0
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Cache ESP-IDF and the build
+        uses: actions/cache@v6
+        with:
+          path: |
+            firmware/.embuild
+            firmware/target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-firmware-${{ hashFiles('firmware/Cargo.lock', 'firmware/Cargo.toml', 'firmware/sdkconfig.defaults', 'firmware/.cargo/config.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-firmware-
+      - name: Build the firmware
+        working-directory: firmware
+        run: cargo build --release
