@@ -2,9 +2,15 @@
 nvs,      data, nvs,       0x9000,    0x6000
 otadata,  data, ota,       0xf000,    0x2000
 phy_init, data, phy,       0x11000,   0x1000
-ota_0,    app,  ota_0,     0x20000,   0xC00000
-ota_1,    app,  ota_1,     0xC20000,  0xC00000
+# Code, crash dumps and anything memory-mapped must sit below 16 MB: the
+# ESP32-S3 cannot map quad flash above that.
+ota_0,    app,  ota_0,     0x20000,   0x400000
+ota_1,    app,  ota_1,     0x420000,  0x400000
 # ESP-IDF writes a crash dump here.
-coredump, data, coredump,  0x1820000, 0x10000
+coredump, data, coredump,  0x820000,  0x20000
 # The device's own log, kept across sleep and power loss.
-log,      data, undefined, 0x1830000, 0x100000
+log,      data, undefined, 0x840000,  0x100000
+# Fonts, icons and pictures, read in place.
+assets,   data, undefined, 0x940000,  0x6C0000
+# Above 16 MB, on boards that have it: data read through the partition API.
+storage,  data, undefined, 0x1000000, 0x1000000
