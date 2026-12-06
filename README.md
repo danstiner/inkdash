@@ -17,9 +17,19 @@ Designed to run for months on a battery, so you can put it wherever it's most us
 
 `cargo test` runs the tests for the shared crates.
 
-The firmware in `firmware/` builds with the `esp` Rust toolchain: `cargo install espup espflash@4 ldproxy`, then `espup install --toolchain-version 1.97.0.0`.
+The firmware in `firmware/` builds with `cd firmware && cargo build --release`, using the `esp` Rust toolchain: `cargo install espup espflash@4 ldproxy`, then `espup install --toolchain-version 1.97.0.0`.
 
 `espup` writes `~/export-esp.sh`; source it in each shell that builds the firmware (or from your shell profile). The ESP-IDF build also needs git and Python 3.
+
+The E1003's USB serial chip is a CH340, which macOS needs the WCH driver for; the device then appears as `/dev/cu.wchusbserial*`.
+
+macOS's built-in CH34x driver names the port `/dev/cu.usbserial-*` instead; set `ESPFLASH_PORT` to use it.
+
+`scripts/flash.sh --first` builds and flashes the firmware; the first flash needs `--first`, after that `scripts/flash.sh` is enough.
+
+Every flash resets the update slot to `ota_0`, and `--first` also clears the crash-dump and log partitions.
+
+The device's log goes to `out/device.log` (`scripts/flash.sh [--first] [SECONDS]` records SECONDS of it, 30 by default) and is printed when the script ends.
 
 ## Licence
 
