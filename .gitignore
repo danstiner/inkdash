@@ -1,3 +1,4 @@
 target/
 firmware/.embuild/
 firmware/sdkconfig
+out/

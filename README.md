@@ -21,6 +21,12 @@ The firmware in `firmware/` builds with the `esp` Rust toolchain: `cargo install
 
 `espup` writes `~/export-esp.sh`; source it in each shell that builds the firmware (or from your shell profile). The ESP-IDF build also needs git and Python 3.
 
+The E1003's USB serial chip is a CH340, which macOS needs the WCH driver for; the device then appears as `/dev/cu.wchusbserial*`.
+
+`scripts/flash.sh --first` builds and flashes the firmware and clears the OTA state, which the first flash needs; after that `scripts/flash.sh` is enough.
+
+The device's log goes to `out/device.log` (`scripts/flash.sh [--first] [SECONDS]` records SECONDS of it, 30 by default) and is printed when the script ends.
+
 ## Licence
 
 GPL-3.0 ([`LICENSE`](LICENSE)), compatible with Slint's community licence.
