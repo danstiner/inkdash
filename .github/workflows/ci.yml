@@ -8,31 +8,41 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   host:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Install the pinned toolchain
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - name: Check formatting
         run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
 
   firmware:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      ESP_TOOLCHAIN: 1.97.0.0
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: esp-rs/xtensa-toolchain@v1.7.0
         with:
           buildtargets: esp32s3
           ldproxy: true
-          version: 1.97.0.0
+          version: ${{ env.ESP_TOOLCHAIN }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Cache ESP-IDF and the build
         uses: actions/cache@v6
@@ -42,7 +52,13 @@ jobs:
             firmware/target
             ~/.cargo/registry
             ~/.cargo/git
-          key: ${{ runner.os }}-firmware-${{ hashFiles('firmware/Cargo.lock', 'firmware/Cargo.toml', 'firmware/sdkconfig.defaults', 'firmware/.cargo/config.toml', 'firmware/rust-toolchain.toml') }}
+          key: ${{ runner.os }}-firmware-esp${{ env.ESP_TOOLCHAIN }}-${{ hashFiles('firmware/Cargo.lock', 'firmware/Cargo.toml', 'firmware/sdkconfig.defaults', 'firmware/.cargo/config.toml', 'firmware/rust-toolchain.toml') }}
+      - name: cargo fmt --check
+        working-directory: firmware
+        run: cargo fmt --check
+      - name: cargo clippy --release --locked -- -D warnings
+        working-directory: firmware
+        run: cargo clippy --release --locked -- -D warnings
       - name: Build the firmware
         working-directory: firmware
-        run: cargo build --release
+        run: cargo build --release --locked
