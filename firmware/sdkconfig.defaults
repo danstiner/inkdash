@@ -7,3 +7,5 @@ CONFIG_SPIRAM_USE_MALLOC=y
 CONFIG_SPIRAM_MEMTEST=n
 # Rust needs more stack than ESP-IDF's 3.5 KB default for the main task.
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+# Save a crash dump to the coredump partition.
+CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
