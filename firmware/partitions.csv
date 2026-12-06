@@ -5,13 +5,14 @@ phy_init, data, phy,       0x11000,   0x1000
 # Code, crash dumps and anything memory-mapped must sit below 16 MB: the
 # ESP32-S3 cannot map quad flash above that. Fonts and icons are part of the
 # firmware, so they update and roll back with it.
-ota_0,    app,  ota_0,     0x20000,   0x700000
-ota_1,    app,  ota_1,     0x720000,  0x700000
-# ESP-IDF writes a crash dump here.
-coredump, data, coredump,  0xE20000,  0x20000
+ota_0,    app,  ota_0,     0x20000,   0x600000
+ota_1,    app,  ota_1,     0x620000,  0x600000
+# ESP-IDF writes a crash dump here, with room for RAM as well as task stacks.
+coredump, data, coredump,  0xC20000,  0x80000
 # The device's own log, kept across sleep and power loss until it is sent.
-log,      data, undefined, 0xE40000,  0x80000
+log,      data, undefined, 0xCA0000,  0x40000
+# (0xCE0000-0xD00000: 128 KB spare)
 # Pictures from the add-on, kept so a redraw needs no Wi-Fi; safe to lose.
-cache,    data, undefined, 0xEC0000,  0x140000
+cache,    data, undefined, 0xD00000,  0x300000
 # Above 16 MB, on boards that have it: data read through the partition API.
 storage,  data, undefined, 0x1000000, 0x1000000
