@@ -1,0 +1,57 @@
+#!/bin/sh
+# Build the firmware, flash it to the E1003 and record SECONDS of its log in out/device.log.
+# Usage: scripts/flash.sh [--first] [SECONDS]
+# --first also erases otadata, for a device last flashed with a different partition layout.
+set -eu
+
+first=
+seconds=30
+for arg in "$@"; do
+    case "$arg" in
+        --first) first=1 ;;
+        ''|*[!0-9]*) echo "usage: $0 [--first] [SECONDS]" >&2; exit 2 ;;
+        *) seconds=$arg ;;
+    esac
+done
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+
+(cd firmware && cargo build --release)
+elf=firmware/target/xtensa-esp32s3-espidf/release/firmware
+
+ports=$(ls /dev/cu.wchusbserial* 2>/dev/null || true)
+count=$(printf '%s' "$ports" | grep -c . || true)
+if [ "$count" -ne 1 ]; then
+    echo "error: expected exactly one /dev/cu.wchusbserial* port, found $count." >&2
+    echo "ports found: ${ports:-none matching /dev/cu.wchusbserial*}" >&2
+    echo "Is the E1003 plugged in, and the CH340 driver installed?" >&2
+    exit 1
+fi
+port=$ports
+
+# A monitor left running holds the port.
+for pid in $(lsof -t "$port" 2>/dev/null || true); do
+    case $(ps -o command= -p "$pid") in
+        *espflash*) kill "$pid" 2>/dev/null || true ;;
+    esac
+done
+sleep 1
+
+if [ -n "$first" ]; then
+    set -- --erase-parts otadata
+else
+    set --
+fi
+espflash flash -p "$port" -B 230400 --partition-table firmware/partitions.csv "$@" "$elf"
+
+mkdir -p out
+: > out/device.log
+espflash monitor -p "$port" --non-interactive --elf "$elf" > out/device.log 2>&1 &
+monitor=$!
+sleep "$seconds"
+kill "$monitor" 2>/dev/null || true
+wait "$monitor" 2>/dev/null || true
+
+# Leave out the ROM and ESP-IDF boot messages; keep our own lines, warnings and errors.
+grep -Ev '^(ESP-ROM|Build:|rst:|SPIU|load:|entry |Hash)|^I \([0-9]+\) (boot|cpu_start|esp_psram|spi_flash|heap_init|app_init|efuse_init|octal_psram|main_task|sleep_gpio|esp_image|clk|gpio|pp|net80211|phy_init|ota|boot_comm)' out/device.log || true
