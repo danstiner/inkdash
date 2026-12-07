@@ -1,10 +1,15 @@
+mod buttons;
 mod glyphs;
 mod icons;
 mod text;
 mod tokens;
 
-use golden::{Case, Image};
-use render::{E1003, Surface, Zones};
+use std::cell::RefCell;
+use std::path::Path;
+use std::rc::Rc;
+
+use golden::{Case, Image, eq};
+use render::{E1003, Rect, Surface, Zones};
 use slint::ComponentHandle;
 
 const GOLDENS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens");
@@ -18,6 +23,142 @@ fn show(view: ui::View) -> (Surface, ui::App) {
 
 fn page(surface: &Surface) -> Image {
     Image::of(&surface.render(&Zones::default()))
+}
+
+/// The names `App.tapped` was called with.
+fn taps_of(app: &ui::App) -> Rc<RefCell<Vec<String>>> {
+    let taps = Rc::new(RefCell::new(Vec::new()));
+    let log = taps.clone();
+    app.on_tapped(move |name| log.borrow_mut().push(name.to_string()));
+    taps
+}
+
+/// A press: the bounds of what it changed on the page, and `within` before it and during it.
+struct Press {
+    changed: Rect,
+    normal: Image,
+    look: Image,
+}
+
+/// Presses `at` on `view`: only pixels inside `within` may change, the pressed look drawn with
+/// `within` as a cut zone must be black and white, and the release must restore the frame and
+/// fire `tapped(name)` once. The look is no golden: the caller checks it, and it is written to
+/// target/tmp/pressed-<name>.png for people to look at.
+fn pressed(view: ui::View, name: &str, at: (u16, u16), within: Rect) -> Result<Press, String> {
+    let (surface, app) = show(view);
+    let (taps, before) = (taps_of(&app), page(&surface));
+    surface.press(at.0, at.1);
+    let cut = [within];
+    let down = Image::of(&surface.render(&Zones {
+        pictures: &[],
+        cut: &cut,
+    }));
+    let changed = down
+        .changed_from(&before)
+        .ok_or("the press changed nothing")?;
+    let look = down.crop(within);
+    eq(
+        (
+            within.holds(changed),
+            look.is_black_and_white(),
+            taps.borrow().len(),
+        ),
+        (true, true, 0),
+    )?;
+    let seen = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("pressed-{name}.png"));
+    golden::write_png(&seen, &look).map_err(|e| e.to_string())?;
+    surface.release(at.0, at.1);
+    eq(&page(&surface), &before)?;
+    eq(taps.borrow().clone(), vec![name.to_string()])?;
+    Ok(Press {
+        changed,
+        normal: before.crop(within),
+        look,
+    })
+}
+
+/// `part` of the pressed look is filled: its corners are ink, more than half of it is ink, and
+/// its paper has the bounds its ink had before the press, give or take 2 px.
+fn filled(press: &Press, part: Rect) -> Result<(), String> {
+    let look = press.look.crop(part);
+    let corners = [
+        (0, 0),
+        (part.w - 1, 0),
+        (0, part.h - 1),
+        (part.w - 1, part.h - 1),
+    ];
+    eq(corners.map(|(x, y)| look.at(x.into(), y.into())), [0; 4])?;
+    let inked = look.grey.iter().filter(|&&g| g == 0).count();
+    if inked * 2 <= look.grey.len() {
+        return Err("less than half of it is ink".into());
+    }
+    let inverse = Image {
+        grey: look.grey.iter().map(|g| 255 - g).collect(),
+        ..look
+    };
+    let paper = inverse.ink().ok_or("no paper in the pressed look")?;
+    let ink = press
+        .normal
+        .crop(part)
+        .ink()
+        .ok_or("no ink before the press")?;
+    let near = |a: u16, b: u16| a.abs_diff(b) <= 2;
+    if near(paper.x, ink.x) && near(paper.y, ink.y) && near(paper.w, ink.w) && near(paper.h, ink.h)
+    {
+        Ok(())
+    } else {
+        Err(format!("paper {paper:?}, ink was {ink:?}"))
+    }
+}
+
+/// `r` of `view`, not pressed, drawn with `r` as a cut zone.
+fn cut_look(view: ui::View, r: Rect) -> Image {
+    let (surface, _app) = show(view);
+    let cut = [r];
+    let zones = Zones {
+        pictures: &[],
+        cut: &cut,
+    };
+    Image::of(&surface.render(&zones)).crop(r)
+}
+
+/// Shows a `sized-*` view with `App.probe-width` and `probe-height` set to `size`.
+fn sized(view: ui::View, size: (u16, u16)) -> (Surface, ui::App) {
+    let (surface, app) = show(view);
+    app.set_probe_width(size.0.into());
+    app.set_probe_height(size.1.into());
+    (surface, app)
+}
+
+/// Box k of a `sized-*` view: the boxes are in a column, 54 apart.
+fn cell(size: (u16, u16), k: u16) -> Rect {
+    Rect::new(45, 45 + k * (size.1 + 54), size.0, size.1)
+}
+
+/// The ink in `b`, relative to it. An error when there is ink within 9 px outside `b`.
+fn ink_inside(p: &Image, b: Rect) -> Result<Rect, String> {
+    let wide = Rect::new(b.x - 9, b.y - 9, b.w + 18, b.h + 18);
+    let ink = p.crop(wide).ink().ok_or("nothing is drawn")?;
+    let at = Rect::new(wide.x + ink.x, wide.y + ink.y, ink.w, ink.h);
+    if !b.holds(at) {
+        return Err(format!("ink {at:?} leaves its box {b:?}"));
+    }
+    Ok(Rect::new(at.x - b.x, at.y - b.y, at.w, at.h))
+}
+
+/// Presses and releases the last pixel of `r`.
+fn tap_last(surface: &Surface, r: Rect) {
+    let (x, y) = (r.right() - 1, r.bottom() - 1);
+    surface.press(x, y);
+    surface.release(x, y);
+}
+
+fn centre(r: Rect) -> (u16, u16) {
+    (r.x + r.w / 2, r.y + r.h / 2)
+}
+
+fn whole(r: Rect) -> Rect {
+    Rect::new(0, 0, r.w, r.h)
 }
 
 fn main() {
@@ -108,6 +249,28 @@ fn main() {
                 icons::an_icon_is_antialiased_and_takes_its_colour,
             ),
             Case::new("icons_golden", icons::icons_golden),
+            Case::new("pressed_icon", buttons::pressed_icon),
+            Case::new("pressed_text", buttons::pressed_text),
+            Case::new("pressed_circle", buttons::pressed_circle),
+            Case::new("pressed_circle_on", buttons::pressed_circle_on),
+            Case::new(
+                "disabled_and_pending_buttons_ignore_presses",
+                buttons::disabled_and_pending_buttons_ignore_presses,
+            ),
+            Case::new(
+                "a_disabled_button_loses_its_outline",
+                buttons::a_disabled_button_loses_its_outline,
+            ),
+            Case::new(
+                "a_pending_button_looks_like_its_state",
+                buttons::a_pending_button_looks_like_its_state,
+            ),
+            Case::new("buttons_fit_any_size", buttons::buttons_fit_any_size),
+            Case::new(
+                "a_small_button_keeps_the_touch_minimum",
+                buttons::a_small_button_keeps_the_touch_minimum,
+            ),
+            Case::new("buttons_golden", buttons::buttons_golden),
         ],
     )
 }

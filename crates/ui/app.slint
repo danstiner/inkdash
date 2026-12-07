@@ -3,14 +3,19 @@ import { Fit, Tokens } from "gallery/tokens.slint";
 import { Glyphs } from "gallery/glyphs.slint";
 import { Text } from "gallery/text.slint";
 import { Icons as IconsPage } from "gallery/icons.slint";
+import { Buttons, SizedButtons } from "gallery/buttons.slint";
 
 export { Icons } from "design/icons.slint";
 export { Screen, Space, Size, Grid, Type, TextStyle } from "design/tokens.slint";
 
-export enum View { glyphs, tokens, fit, text, icons }
+export enum View { glyphs, tokens, fit, text, icons, buttons, sized-buttons }
 
 export component App inherits Window {
     in property <View> view;
+    // The boxes of View.sized-buttons.
+    in property <length> probe-width;
+    in property <length> probe-height;
+    callback tapped(string);
     width: Screen.width;
     height: Screen.height;
     background: white;
@@ -20,4 +25,10 @@ export component App inherits Window {
     if view == View.fit: Fit {}
     if view == View.text: Text {}
     if view == View.icons: IconsPage {}
+    if view == View.buttons: Buttons { tapped(n) => { root.tapped(n); } }
+    if view == View.sized-buttons: SizedButtons {
+        w: root.probe-width;
+        h: root.probe-height;
+        tapped(n) => { root.tapped(n); }
+    }
 }

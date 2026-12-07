@@ -1,0 +1,88 @@
+// Three columns of buttons: normal, disabled, pending. tests/slint/buttons.rs relies on their
+// places.
+import { Grid, Size, Space } from "../design/tokens.slint";
+import { IconButton, CircleButton, TextButton } from "../design/controls.slint";
+import { SectionLabel } from "../design/text.slint";
+
+component Column inherits Rectangle {
+    in property <string> title;
+    in property <bool> enabled: true;
+    in property <bool> pending;
+    // The name tapped reports for every button; empty for each button's own.
+    in property <string> only;
+    callback tapped(string);
+    function name(own: string) -> string { return root.only != "" ? root.only : own; }
+    width: Grid.span(4);
+    SectionLabel { y: Grid.margin; width: parent.width; text: root.title; }
+    IconButton {
+        x: 0;
+        y: Grid.margin + Size.touch;
+        width: Size.touch;
+        height: Size.touch;
+        icon: "plus";
+        enabled: root.enabled;
+        pending: root.pending;
+        tapped => { root.tapped(root.name("icon")); }
+    }
+    CircleButton {
+        x: Size.touch + Space.s;
+        y: Grid.margin + Size.touch;
+        width: Size.touch;
+        height: Size.touch;
+        icon: "bulb";
+        enabled: root.enabled;
+        pending: root.pending;
+        tapped => { root.tapped(root.name("circle")); }
+    }
+    CircleButton {
+        x: 2 * (Size.touch + Space.s);
+        y: Grid.margin + Size.touch;
+        width: Size.touch;
+        height: Size.touch;
+        icon: "bulb";
+        on: true;
+        enabled: root.enabled;
+        pending: root.pending;
+        tapped => { root.tapped(root.name("circle-on")); }
+    }
+    TextButton {
+        x: 0;
+        y: Grid.margin + 2 * Size.touch + Space.s;
+        width: parent.width;
+        height: Size.touch;
+        text: "Refresh";
+        enabled: root.enabled;
+        pending: root.pending;
+        tapped => { root.tapped(root.name("text")); }
+    }
+}
+
+export component Buttons inherits Rectangle {
+    callback tapped(string);
+    Column { x: Grid.left(0); title: "Normal"; tapped(n) => { root.tapped(n); } }
+    Column { x: Grid.left(4); title: "Disabled"; enabled: false; only: "disabled"; tapped(n) => { root.tapped(n); } }
+    Column { x: Grid.left(8); title: "Pending"; pending: true; only: "pending"; tapped(n) => { root.tapped(n); } }
+}
+
+component Box inherits HorizontalLayout {
+    in property <length> w;
+    in property <length> h;
+    width: w;
+    height: h;
+}
+
+// Four buttons in boxes of w x h, a column from the margins. The box is smaller than a
+// button's minimum when w or h is.
+export component SizedButtons inherits Rectangle {
+    in property <length> w;
+    in property <length> h;
+    callback tapped(string);
+    Box { x: Grid.margin; y: Grid.margin; w: root.w; h: root.h;
+        IconButton { icon: "plus"; tapped => { root.tapped("icon"); } } }
+    Box { x: Grid.margin; y: Grid.margin + root.h + Space.xl; w: root.w; h: root.h;
+        CircleButton { icon: "bulb"; tapped => { root.tapped("circle"); } } }
+    Box { x: Grid.margin; y: Grid.margin + 2 * (root.h + Space.xl); w: root.w; h: root.h;
+        CircleButton { icon: "bulb"; on: true; tapped => { root.tapped("circle-on"); } } }
+    Box { x: Grid.margin; y: Grid.margin + 3 * (root.h + Space.xl); w: root.w; h: root.h;
+        TextButton { text: "Water the ferns in the hall and the kitchen"; tapped => { root.tapped("text"); } } }
+}

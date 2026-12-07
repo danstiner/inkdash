@@ -6,13 +6,14 @@ pub use text::printable;
 
 slint::include_modules!();
 
-/// The gallery's pages by name.
+/// The gallery's pages by name. `fit` and `sized-buttons` are test fixtures with no golden.
 pub fn views() -> &'static [(&'static str, View)] {
     &[
         ("glyphs", View::Glyphs),
         ("tokens", View::Tokens),
         ("text", View::Text),
         ("icons", View::Icons),
+        ("buttons", View::Buttons),
     ]
 }
 
