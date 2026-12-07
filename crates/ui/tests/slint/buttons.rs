@@ -3,16 +3,16 @@ use render::Rect;
 use ui::View;
 
 use crate::{
-    cell, centre, cut_look, filled, ink_inside, page, pressed, show, sized, tap_last, taps_of,
-    whole,
+    MARGIN, SPAN, STEP, cell, centre, cut_look, filled, ink_inside, page, pressed, show, sized,
+    tap_last, taps_of, whole,
 };
 
-/// The page has three columns, 612 apart: normal, disabled, pending. Each button's hit area:
+/// The page has three columns, 624 apart: normal, disabled, pending. Each button's hit area:
 const BUTTONS: [(&str, Rect); 4] = [
-    ("icon", Rect::new(45, 153, 108, 108)),
-    ("circle", Rect::new(171, 153, 108, 108)),
-    ("circle-on", Rect::new(297, 153, 108, 108)),
-    ("text", Rect::new(45, 279, 558, 108)),
+    ("icon", Rect::new(MARGIN, 144, 108, 108)),
+    ("circle", Rect::new(MARGIN + 126, 144, 108, 108)),
+    ("circle-on", Rect::new(MARGIN + 252, 144, 108, 108)),
+    ("text", Rect::new(MARGIN, 270, SPAN, 108)),
 ];
 
 /// The order of the sized buttons' taps.
@@ -61,7 +61,7 @@ pub fn pressed_circle_on() -> Result<(), String> {
 pub fn disabled_and_pending_buttons_ignore_presses() -> Result<(), String> {
     let (surface, app) = show(View::Buttons);
     let (taps, before) = (taps_of(&app), page(&surface));
-    for dx in [612, 1224] {
+    for dx in [STEP, 2 * STEP] {
         for (_, r) in BUTTONS {
             let at = centre(moved(r, dx));
             surface.press(at.0, at.1);
@@ -76,10 +76,10 @@ pub fn a_disabled_button_loses_its_outline() -> Result<(), String> {
     let (surface, _app) = show(View::Buttons);
     let p = page(&surface);
     // A bare icon is not drawn.
-    eq(p.crop(moved(button("icon"), 612)).ink(), None)?;
+    eq(p.crop(moved(button("icon"), STEP)).ink(), None)?;
     for name in ["circle", "circle-on"] {
         let ink = p
-            .crop(moved(button(name), 612))
+            .crop(moved(button(name), STEP))
             .ink()
             .ok_or("no icon left")?;
         if ink.w > 54 || ink.h > 54 {
@@ -87,10 +87,10 @@ pub fn a_disabled_button_loses_its_outline() -> Result<(), String> {
         }
     }
     let text = p
-        .crop(moved(button("text"), 612))
+        .crop(moved(button("text"), STEP))
         .ink()
         .ok_or("no text left")?;
-    // The 558-wide outline is gone.
+    // The 552-wide outline is gone.
     eq(text.w < 400, true)
 }
 
@@ -98,7 +98,7 @@ pub fn a_pending_button_looks_like_its_state() -> Result<(), String> {
     let (surface, _app) = show(View::Buttons);
     let p = page(&surface);
     for (_, r) in BUTTONS {
-        eq(p.crop(moved(r, 1224)), p.crop(r))?;
+        eq(p.crop(moved(r, 2 * STEP)), p.crop(r))?;
     }
     Ok(())
 }
@@ -173,7 +173,7 @@ pub fn a_small_button_keeps_the_touch_minimum() -> Result<(), String> {
     let (surface, app) = sized(View::SizedButtons, (36, 36));
     let taps = taps_of(&app);
     for k in 0..4 {
-        tap_last(&surface, Rect::new(45, cell((36, 36), k).y, 72, 72));
+        tap_last(&surface, Rect::new(MARGIN, cell((36, 36), k).y, 72, 72));
     }
     eq(
         taps.borrow().iter().map(String::as_str).collect::<Vec<_>>(),

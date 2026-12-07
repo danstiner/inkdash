@@ -3,20 +3,23 @@ use render::Rect;
 use slint::ComponentHandle;
 use ui::View;
 
-use crate::{page, show};
+use crate::{MARGIN, SPAN, STEP, page, show};
 
-/// Column 1 is x 45..603; its rows start at y 45 and are 54 apart. Row 6 has the long title.
+/// Column 1 is x 36..588; its rows start at y 36 and are 54 apart. Row 6 has the long title.
 const ROW: u16 = 54;
 
 fn at(row: u16) -> Rect {
-    Rect::new(45, 45 + ROW * row, 558, ROW)
+    Rect::new(MARGIN, MARGIN + ROW * row, SPAN, ROW)
 }
 
 pub fn a_long_title_stays_in_its_row() -> Result<(), String> {
     let (surface, app) = show(View::Text);
     let p = page(&surface);
     // The gutter.
-    eq(p.crop(Rect::new(603, 45, 54, 1314)).ink(), None)?;
+    eq(
+        p.crop(Rect::new(MARGIN + SPAN, MARGIN, 72, 1332)).ink(),
+        None,
+    )?;
     // The title gives way before the detail: between them the row is blank for at least
     // Space.s. A title cut at the column's edge, with no detail drawn, leaves no such gap.
     let row = p.crop(at(6));
@@ -40,12 +43,15 @@ pub fn a_long_title_stays_in_its_row() -> Result<(), String> {
     }
 }
 
-/// "Today" in column 1's row 0 and "TODAY" at the same height in column 2 (x 657).
+/// "Today" in column 1's row 0 and "TODAY" at the same height in column 2 (x 660).
 pub fn a_section_label_is_capitals() -> Result<(), String> {
     let (surface, _app) = show(View::Text);
     let p = page(&surface);
     let label = p.drawing(at(0)).ok_or("no label")?;
-    eq(Some(label), p.drawing(Rect::new(657, 45, 558, ROW)))
+    eq(
+        Some(label),
+        p.drawing(Rect::new(MARGIN + STEP, MARGIN, SPAN, ROW)),
+    )
 }
 
 pub fn the_more_line_hides_at_zero() -> Result<(), String> {

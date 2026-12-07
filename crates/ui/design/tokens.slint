@@ -57,9 +57,10 @@ export struct Reach {
 }
 
 export global Grid {
-    out property <length> margin: 45px;   // all round
-    out property <length> gutter: 54px;
+    out property <length> margin: 36px;   // all round
+    out property <length> gutter: 72px;
     out property <int> columns: 12;
+    // 84: what 12 columns and 11 gutters leave of the screen inside the margins.
     out property <length> column: (Screen.width - 2 * self.margin - (self.columns - 1) * self.gutter) / self.columns;
     pure public function left(column: int) -> length {
         return self.margin + column * (self.column + self.gutter);
