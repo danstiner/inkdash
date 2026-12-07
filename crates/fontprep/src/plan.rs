@@ -16,6 +16,12 @@ use write_fonts::tables::vmtx::Vmtx;
 
 use crate::Error;
 
+/// Tables kept per glyph that `finish` leaves as they are.
+const PER_GLYPH: [&[u8; 4]; 11] = [
+    b"hdmx", b"LTSH", b"VDMX", b"gvar", b"HVAR", b"VVAR", b"CFF ", b"CFF2", b"EBLC", b"CBLC",
+    b"sbix",
+];
+
 /// A glyph to add at the end of the font.
 #[derive(Clone, Debug)]
 pub struct NewGlyph {
@@ -43,7 +49,7 @@ fn read<T>(r: Result<T, read_fonts::ReadError>) -> Result<T, Error> {
     r.map_err(|e| Error::Read(e.to_string()))
 }
 
-fn fit<T: TryFrom<i64>>(n: i64, what: &'static str) -> Result<T, Error> {
+pub(crate) fn fit<T: TryFrom<i64>>(n: i64, what: &'static str) -> Result<T, Error> {
     T::try_from(n).map_err(|_| Error::TooBig(what))
 }
 
@@ -72,6 +78,10 @@ impl<'a> Plan<'a> {
             new_glyphs: Vec::new(),
             advances: BTreeMap::new(),
         })
+    }
+
+    pub(crate) fn font(&self) -> &FontRef<'a> {
+        &self.font
     }
 
     pub fn units_per_em(&self) -> u16 {
@@ -114,6 +124,15 @@ impl<'a> Plan<'a> {
             "the glyph count",
         )?;
         if !self.new_glyphs.is_empty() {
+            // Tables with an entry per glyph that this does not rebuild would fall out of step.
+            for tag in PER_GLYPH {
+                if font.data_for_tag(Tag::new(tag)).is_some() {
+                    return Err(Error::Unsupported(format!(
+                        "a {} table: adding glyphs would leave it short",
+                        String::from_utf8_lossy(tag)
+                    )));
+                }
+            }
             let version = read(font.post())?.version().to_major_minor();
             if version != (3, 0) {
                 return Err(Error::Unsupported(format!(

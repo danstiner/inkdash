@@ -3,6 +3,7 @@
 //! `patch` applies the ready-made edits. Other edits build a `Plan` directly: it gathers new
 //! glyphs and metric changes, and `Plan::finish` rewrites every table that must agree.
 
+mod copy;
 mod plan;
 
 use std::fmt;
@@ -11,9 +12,23 @@ pub use plan::{NewGlyph, Plan};
 
 /// What to change in one font.
 #[derive(Clone, Debug, Default)]
-pub struct Edits {
+pub struct Edits<'a> {
     /// New advances in thousandths of an em, keeping each glyph's left side bearing.
     pub advances: Vec<(char, u16)>,
+    /// Characters to copy in from other fonts.
+    pub copies: Vec<GlyphCopy<'a>>,
+}
+
+/// Characters to copy from another font, at one point in its variation space. Each becomes a
+/// new glyph, scaled so the source's cap height equals the target's, and the character maps
+/// to it. The target's own glyph for it stays in the font.
+#[derive(Clone, Debug)]
+pub struct GlyphCopy<'a> {
+    /// The source font's file.
+    pub font: &'a [u8],
+    /// Axis values, such as `("wght", 413.0)`; an axis not named stays at its default.
+    pub location: &'a [(&'a str, f32)],
+    pub chars: &'a [char],
 }
 
 #[derive(Debug)]
@@ -49,10 +64,13 @@ impl std::error::Error for Error {}
 ///
 /// Every outline, side bearing, character mapping and layout table is kept. Fonts with
 /// cmap subtables other than Unicode ones are refused.
-pub fn patch(font: &[u8], edits: &Edits) -> Result<Vec<u8>, Error> {
+pub fn patch(font: &[u8], edits: &Edits<'_>) -> Result<Vec<u8>, Error> {
     let mut plan = Plan::new(font)?;
     for &(c, thousandths) in &edits.advances {
         plan.set_advance(c, thousandths)?;
+    }
+    for copy in &edits.copies {
+        plan.copy_glyphs(copy)?;
     }
     plan.finish()
 }

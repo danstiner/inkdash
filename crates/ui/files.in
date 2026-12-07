@@ -1,10 +1,19 @@
-// The font files: (family, weight, file, advances to set in thousandths of an em).
+// The font files: (family, weight, file, advances to set in thousandths of an em, glyphs to copy).
 // Read by build.rs, which patches each file, and by src/fonts.rs, which registers it.
+// A copy is (source file in fonts/source/, axis values, characters): the signs there are
+// drawn at those values, scaled to this font's cap height, and replace its own.
+// The weights match each font's stems: Source Sans 3 at 336 / 413 / 542 for Zen 400 / 500 / 700,
+// Source Serif 4 at 374 / 493 for Shippori 500 / 700, both at optical size 16.
 // Zen's degree sign is narrower than the font draws it.
 files! {
-    ("Zen Kaku Gothic Antique", 400, "ZenKakuGothicAntique-Regular.ttf", [('°', 439)]),
-    ("Zen Kaku Gothic Antique", 500, "ZenKakuGothicAntique-Medium.ttf", [('°', 424)]),
-    ("Zen Kaku Gothic Antique", 700, "ZenKakuGothicAntique-Bold.ttf", [('°', 412)]),
-    ("Shippori Mincho B1", 500, "ShipporiMinchoB1-Medium.ttf", []),
-    ("Shippori Mincho B1", 700, "ShipporiMinchoB1-Bold.ttf", []),
+    ("Zen Kaku Gothic Antique", 400, "ZenKakuGothicAntique-Regular.ttf", [('°', 439)],
+        [("SourceSans3[wght].ttf", [("wght", 336.0)], "+−=×÷±<>")]),
+    ("Zen Kaku Gothic Antique", 500, "ZenKakuGothicAntique-Medium.ttf", [('°', 424)],
+        [("SourceSans3[wght].ttf", [("wght", 413.0)], "+−=×÷±<>")]),
+    ("Zen Kaku Gothic Antique", 700, "ZenKakuGothicAntique-Bold.ttf", [('°', 412)],
+        [("SourceSans3[wght].ttf", [("wght", 542.0)], "+−=×÷±<>")]),
+    ("Shippori Mincho B1", 500, "ShipporiMinchoB1-Medium.ttf", [],
+        [("SourceSerif4[opsz,wght].ttf", [("opsz", 16.0), ("wght", 374.0)], "+−=×÷±<>")]),
+    ("Shippori Mincho B1", 700, "ShipporiMinchoB1-Bold.ttf", [],
+        [("SourceSerif4[opsz,wght].ttf", [("opsz", 16.0), ("wght", 493.0)], "+−=×÷±<>")]),
 }

@@ -38,3 +38,4 @@ The device's log goes to `out/device.log` (`scripts/flash.sh [--first] [SECONDS]
 GPL-3.0 ([`LICENSE`](LICENSE)), compatible with Slint's community licence.
 
 The fonts in `crates/ui/fonts/` are under the SIL Open Font License; their licence files sit beside them.
+The patched fonts include glyphs from Source Sans 3 and Source Serif 4 (SIL OFL 1.1, Reserved Font Name "Source").

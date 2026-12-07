@@ -9,7 +9,7 @@ use crate::{page, show};
 /// 1 serif 700/81, 2 serif 700/54, 3 serif 500/45, 4 sans 400/36, 5 sans 500/36, 6 sans 700/36,
 /// 7 sans 500/32; 8 "€Ж日" in sans 500/36; 9 "Ŵ" in serif 500/45. Below them,
 /// sans 500/36 text for the zero-width space: at x 40, "Water\u{200b}ferns" y 1000, "Waterferns"
-/// y 1060, the first again in a 150 px slot at y 1120; at x 700, "Water" y 1000 and "ferns" y 1060.
+/// y 1060, the first again in a 150 px slot at y 1120; at x 700, "Water" y 1000 and "ferns" y 1060. At y 1000, sans 500/36: "5+3" at x 1200 and "H" at x 1600.
 const ROWS: [(u16, u16); 10] = [
     (40, 270),
     (315, 125),
@@ -118,6 +118,33 @@ pub fn a_zero_width_space_lets_a_line_break() -> Result<(), String> {
         p.drawing(Rect::new(700, 1060, 400, 56)),
     );
     eq(lines, words)
+}
+
+pub fn the_plus_is_narrower_than_zens_own() -> Result<(), String> {
+    let (surface, _app) = show(View::Glyphs);
+    let p = page(&surface);
+    let cap = p
+        .crop(Rect::new(1600, 1000, 100, 56))
+        .ink()
+        .ok_or("no H")?
+        .h;
+    // "5+3" is three marks with blank columns between; the plus is the middle one.
+    let line = p.crop(Rect::new(1200, 1000, 300, 56));
+    let inked: Vec<bool> = (0..line.width)
+        .map(|x| (0..line.height).any(|y| line.at(x, y) < 255))
+        .collect();
+    let marks: Vec<usize> = inked
+        .split(|&i| !i)
+        .map(<[bool]>::len)
+        .filter(|&n| n > 0)
+        .collect();
+    let [_, plus, _] = marks[..] else {
+        return Err(format!("marks {marks:?}, not three"));
+    };
+    // Zen's own plus was about 0.95 of the cap height wide.
+    (plus as f32 / (cap as f32) < 0.75)
+        .then_some(())
+        .ok_or(format!("plus {plus} px wide, cap {cap} px"))
 }
 
 pub fn glyphs_golden() -> Result<(), String> {
