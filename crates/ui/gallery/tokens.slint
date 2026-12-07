@@ -1,0 +1,112 @@
+// The tokens and text styles on one page. tests/slint/tokens.rs relies on the rule and the
+// stroke at the foot of the third column.
+import { Grid, Palette, Screen, Size, Space, Type } from "../design/tokens.slint";
+import { Body, Caption, Display, Heading, Label, Reading, ReadingSmall, Secondary, Strong, Title } from "../design/type.slint";
+
+// A style's name over its sample.
+component Sample inherits VerticalLayout {
+    in property <string> name;
+    spacing: Space.xs;
+    Caption { text: name; }
+    @children
+}
+
+component Swatch inherits Rectangle {
+    in property <string> name;
+    in property <color> role;
+    in property <color> backdrop;
+    height: Size.row;
+    Rectangle {
+        x: 0;
+        width: Size.touch;
+        background: backdrop;
+        Rectangle {
+            x: Space.xs;
+            y: Space.xs;
+            width: parent.width - 2 * Space.xs;
+            height: parent.height - 2 * Space.xs;
+            background: role;
+            border-width: Size.rule;
+            border-color: backdrop == Palette.paper ? Palette.ink : Palette.paper;
+        }
+    }
+    Caption { x: Size.touch + Space.s; text: name; vertical-alignment: center; }
+}
+
+export component Tokens inherits Rectangle {
+    width: Screen.width;
+    height: Screen.height;
+
+    VerticalLayout {
+        x: Grid.left(0);
+        y: Grid.margin;
+        width: Grid.span(4);
+        spacing: Space.s;
+        alignment: start;
+        Sample { name: Type.display.name; Display { text: "12"; } }
+        Sample { name: Type.title.name; Title { text: "Water ferns"; } }
+        Sample { name: Type.heading.name; Heading { text: "Water the ferns 123"; } }
+        Sample { name: Type.reading.name; Reading { text: "Water the ferns 123"; } }
+        Sample { name: Type.reading-small.name; ReadingSmall { text: "Water the ferns 123"; } }
+    }
+
+    VerticalLayout {
+        x: Grid.left(4);
+        y: Grid.margin;
+        width: Grid.span(4);
+        spacing: Space.s;
+        alignment: start;
+        Sample { name: Type.body.name; Body { text: "Water the ferns 123"; } }
+        Sample { name: Type.strong.name; Strong { text: "Water the ferns 123"; } }
+        Sample { name: Type.secondary.name; Secondary { text: "Water the ferns 123"; } }
+        Sample { name: Type.label.name; Label { text: Type.label.caps ? "WATER THE FERNS 123" : "Water the ferns 123"; } }
+        Sample { name: Type.caption.name; Caption { text: "Water the ferns 123"; } }
+        Sample {
+            name: "Secondary by weight";
+            Body { text: "Water the ferns"; }
+            Secondary { text: "Every other day"; }
+        }
+        Sample {
+            name: "Secondary by size";
+            Body { text: "Water the ferns"; }
+            Caption { text: "Every other day"; }
+        }
+    }
+
+    VerticalLayout {
+        x: Grid.left(8);
+        y: Grid.margin;
+        width: Grid.span(4);
+        spacing: Space.xs;
+        alignment: start;
+        for space[i] in [Space.xs, Space.s, Space.m, Space.l, Space.xl, Space.xxl]: Rectangle {
+            height: Size.row;
+            Rectangle {
+                x: 0;
+                width: space;
+                height: Size.rule * 4;
+                background: Palette.ink;
+            }
+        }
+        Swatch { name: "ink"; role: Palette.ink; backdrop: Palette.paper; }
+        Swatch { name: "paper"; role: Palette.paper; backdrop: Palette.ink; }
+        Swatch { name: "secondary"; role: Palette.secondary; backdrop: Palette.paper; }
+        Swatch { name: "rule"; role: Palette.rule; backdrop: Palette.paper; }
+        Swatch { name: "fill"; role: Palette.fill; backdrop: Palette.ink; }
+    }
+
+    Rectangle {
+        x: Grid.left(8);
+        y: Screen.height - Grid.margin - 2 * Size.row;
+        width: Grid.span(4);
+        height: Size.rule;
+        background: Palette.ink;
+    }
+    Rectangle {
+        x: Grid.left(8);
+        y: Screen.height - Grid.margin - Size.row;
+        width: Grid.span(4);
+        height: Size.stroke;
+        background: Palette.ink;
+    }
+}

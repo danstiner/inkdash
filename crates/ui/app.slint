@@ -1,12 +1,17 @@
+import { Screen, Type } from "design/tokens.slint";
+import { Tokens } from "gallery/tokens.slint";
 import { Glyphs } from "gallery/glyphs.slint";
 
-export enum View { glyphs }
+export { Screen, Space, Size, Grid, Type, TextStyle } from "design/tokens.slint";
+
+export enum View { glyphs, tokens }
 
 export component App inherits Window {
     in property <View> view;
-    width: 1872px;
-    height: 1404px;
+    width: Screen.width;
+    height: Screen.height;
     background: white;
-    default-font-family: "Zen Kaku Gothic Antique";
+    default-font-family: Type.sans;
     if view == View.glyphs: Glyphs {}
+    if view == View.tokens: Tokens {}
 }
