@@ -11,10 +11,12 @@ slint = { version = "=1.19.1", default-features = false, features = ["std", "com
 
 [build-dependencies]
 slint-build = "=1.19.1"
+fontprep = { path = "../fontprep" }
 
 [dev-dependencies]
 render = { path = "../render" }
 golden = { path = "../golden" }
+read-fonts = "0.47.0"
 
 [[test]]
 name = "slint"

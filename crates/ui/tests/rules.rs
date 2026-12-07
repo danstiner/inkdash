@@ -41,21 +41,36 @@ fn no_slint_file_imports_a_font() {
 }
 
 #[test]
-fn the_five_font_files_are_the_ones_registered() {
-    let files: Vec<_> = FILES
-        .iter()
-        .map(|f| (f.file, f.family, f.weight, f.bytes.len()))
-        .collect();
+fn the_five_font_files_are_the_patched_ones_registered() {
+    use read_fonts::{FontRef, TableProvider};
+    let files: Vec<_> = FILES.iter().map(|f| (f.file, f.family, f.weight)).collect();
     assert_eq!(
         files,
         [
-            ("ZenKakuGothicAntique-Regular.ttf", SANS, 400, 30564),
-            ("ZenKakuGothicAntique-Medium.ttf", SANS, 500, 30356),
-            ("ZenKakuGothicAntique-Bold.ttf", SANS, 700, 30268),
-            ("ShipporiMinchoB1-Medium.ttf", SERIF, 500, 136116),
-            ("ShipporiMinchoB1-Bold.ttf", SERIF, 700, 136004),
+            ("ZenKakuGothicAntique-Regular.ttf", SANS, 400),
+            ("ZenKakuGothicAntique-Medium.ttf", SANS, 500),
+            ("ZenKakuGothicAntique-Bold.ttf", SANS, 700),
+            ("ShipporiMinchoB1-Medium.ttf", SERIF, 500),
+            ("ShipporiMinchoB1-Bold.ttf", SERIF, 700),
         ]
     );
+    // The bytes are the patched fonts, not the files in fonts/.
+    for f in &FILES {
+        let original = std::fs::read(format!("{}/fonts/{}", env!("CARGO_MANIFEST_DIR"), f.file));
+        let original = original.unwrap();
+        let (old, new) = (
+            FontRef::new(&original).unwrap(),
+            FontRef::new(f.bytes).unwrap(),
+        );
+        let degree = |font: &FontRef| {
+            let g = font.cmap().unwrap().map_codepoint('°' as u32).unwrap();
+            font.hmtx().unwrap().advance(g).unwrap()
+        };
+        let (old, new) = (degree(&old), degree(&new));
+        // Zen's degree sign is narrower; Shippori's is as it was.
+        assert_eq!(new < old, f.family == SANS, "{}: {old} then {new}", f.file);
+        assert!(new <= old, "{}", f.file);
+    }
     // What fontique made of them: (family, weights), sorted. Nothing else is in the collection.
     assert_eq!(
         ui::fonts::registered(),
