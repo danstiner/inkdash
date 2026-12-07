@@ -1,4 +1,5 @@
 mod glyphs;
+mod text;
 mod tokens;
 
 use golden::{Case, Image};
@@ -78,6 +79,19 @@ fn main() {
                 tokens::every_style_holds_its_ink,
             ),
             Case::new("tokens_golden", tokens::tokens_golden),
+            Case::new(
+                "a_long_title_stays_in_its_row",
+                text::a_long_title_stays_in_its_row,
+            ),
+            Case::new(
+                "a_section_label_is_capitals",
+                text::a_section_label_is_capitals,
+            ),
+            Case::new(
+                "the_more_line_hides_at_zero",
+                text::the_more_line_hides_at_zero,
+            ),
+            Case::new("text_golden", text::text_golden),
         ],
     )
 }

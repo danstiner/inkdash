@@ -1,0 +1,60 @@
+import { Size, Space, Type } from "tokens.slint";
+import { Body, BodyEmphasized, BodySecondary, Label } from "type.slint";
+
+// A small heading over a group. Capitals are the style's choice and do nothing to a script
+// without case.
+export component SectionLabel inherits Rectangle {
+    in property <string> text;
+    height: Size.row;
+    Label {
+        x: 0;
+        width: parent.width;
+        height: parent.height;
+        text: Type.label.caps ? root.text.to-uppercase() : root.text;
+        vertical-alignment: center;
+    }
+}
+
+// One line in a list. The detail keeps its width; the text gives way and ends in an ellipsis.
+export component ListRow inherits HorizontalLayout {
+    in property <string> lead;
+    in property <string> text;
+    in property <string> detail;
+    in property <bool> strong;
+    height: Size.row;
+    spacing: Space.s;
+    if lead != "": BodySecondary {
+        width: Size.lead;
+        text: lead;
+        vertical-alignment: center;
+    }
+    if !strong: Body {
+        horizontal-stretch: 1;
+        min-width: 0;
+        text: root.text;
+        vertical-alignment: center;
+    }
+    if strong: BodyEmphasized {
+        horizontal-stretch: 1;
+        min-width: 0;
+        text: root.text;
+        vertical-alignment: center;
+    }
+    if detail != "": BodySecondary {
+        horizontal-stretch: 0;
+        text: detail;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+}
+
+// "+3 more" under a list that was cut short. Nothing when there is nothing more.
+export component MoreLine inherits Rectangle {
+    in property <int> count;
+    height: Size.row;
+    if count > 0: BodySecondary {
+        x: 0;
+        text: "+" + count + " more";
+        vertical-alignment: center;
+    }
+}
