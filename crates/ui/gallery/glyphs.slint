@@ -1,0 +1,26 @@
+// Large numerals, then one sample per family, weight and size. tests/slint/glyphs.rs lists
+// the same rows.
+component Row inherits Text {
+    x: 40px;
+    width: 1792px;
+    color: black;
+    vertical-alignment: top;
+    text: "Hamburgefonstiv 0123456789 éßø –…";
+}
+
+export component Glyphs inherits Rectangle {
+    Row { y: 40px; height: 280px; font-family: "Shippori Mincho B1"; font-weight: 800; font-size: 187px; text: "0123456789:%°"; }
+    Row { y: 320px; height: 130px; font-family: "Shippori Mincho B1"; font-weight: 700; font-size: 84px; }
+    Row { y: 450px; height: 90px; font-family: "Shippori Mincho B1"; font-weight: 700; font-size: 56px; }
+    Row { y: 540px; height: 70px; font-family: "Shippori Mincho B1"; font-weight: 500; font-size: 42px; }
+    Row { y: 610px; height: 60px; font-family: "Shippori Mincho B1"; font-weight: 500; font-size: 37px; }
+    Row { y: 670px; height: 60px; font-family: "Zen Kaku Gothic Antique"; font-weight: 400; font-size: 37px; }
+    Row { y: 730px; height: 60px; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 37px; }
+    Row { y: 790px; height: 60px; font-family: "Zen Kaku Gothic Antique"; font-weight: 700; font-size: 37px; }
+    Row { y: 850px; height: 56px; font-family: "Zen Kaku Gothic Antique"; font-weight: 400; font-size: 33px; }
+    Row { y: 906px; height: 56px; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 33px; }
+    // No file has these: nothing is drawn.
+    Row { y: 980px; height: 60px; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 37px; text: "€Ж日"; }
+    // Only the sans has this.
+    Row { y: 1050px; height: 70px; font-family: "Shippori Mincho B1"; font-weight: 500; font-size: 42px; text: "Ŵ"; }
+}
