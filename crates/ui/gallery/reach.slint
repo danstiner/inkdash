@@ -1,0 +1,85 @@
+// Fixtures for touch reach; tests/slint/reach.rs relies on their places. No widget clips.
+import { Grid, Reach, Size, Space } from "../design/tokens.slint";
+import { IconButton } from "../design/controls.slint";
+
+// The pattern for a widget: a control on each edge gets the reach given for that side.
+component Edges inherits Rectangle {
+    in property <Reach> reach;
+    callback tapped(string);
+    IconButton {
+        x: 0;
+        y: (parent.height - Size.control) / 2;
+        width: Size.control;
+        height: Size.control;
+        icon: "plus";
+        reach: { left: root.reach.left, top: 0, right: 0, bottom: 0 };
+        tapped => { root.tapped("left"); }
+    }
+    IconButton {
+        x: (parent.width - Size.control) / 2;
+        y: 0;
+        width: Size.control;
+        height: Size.control;
+        icon: "plus";
+        reach: { left: 0, top: root.reach.top, right: 0, bottom: 0 };
+        tapped => { root.tapped("top"); }
+    }
+    IconButton {
+        x: parent.width - Size.control;
+        y: (parent.height - Size.control) / 2;
+        width: Size.control;
+        height: Size.control;
+        icon: "plus";
+        reach: { left: 0, top: 0, right: root.reach.right, bottom: 0 };
+        tapped => { root.tapped("right"); }
+    }
+    IconButton {
+        x: (parent.width - Size.control) / 2;
+        y: parent.height - Size.control;
+        width: Size.control;
+        height: Size.control;
+        icon: "plus";
+        reach: { left: 0, top: 0, right: 0, bottom: root.reach.bottom };
+        tapped => { root.tapped("bottom"); }
+    }
+}
+
+// Edges at (270, 270) 540 x 540; two neighbours 54 apart, each reaching 27; a 36 x 36 button at (1503, 297)
+// placed by x and width.
+export component Reaching inherits Rectangle {
+    callback tapped(string);
+    Edges {
+        x: 5 * Space.xl;
+        y: 5 * Space.xl;
+        width: 10 * Space.xl;
+        height: 10 * Space.xl;
+        reach: { left: Space.m, top: Space.s, right: Space.l, bottom: 5 * Space.xs };
+        tapped(n) => { root.tapped(n); }
+    }
+    IconButton {
+        x: Grid.margin;
+        y: 50 * Space.s;
+        width: Size.control;
+        height: Size.control;
+        icon: "plus";
+        reach: { left: 0, top: 0, right: Space.m, bottom: 0 };
+        tapped => { root.tapped("a"); }
+    }
+    IconButton {
+        x: Grid.margin + Size.control + Space.xl;
+        y: 50 * Space.s;
+        width: Size.control;
+        height: Size.control;
+        icon: "plus";
+        reach: { left: Space.m, top: 0, right: 0, bottom: 0 };
+        tapped => { root.tapped("b"); }
+    }
+    IconButton {
+        x: 167 * Space.xs;
+        y: 11 * Space.m;
+        width: Space.l;
+        height: Space.l;
+        icon: "plus";
+        tapped => { root.tapped("small"); }
+    }
+}

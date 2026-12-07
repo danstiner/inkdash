@@ -6,12 +6,13 @@ import { Text } from "gallery/text.slint";
 import { Icons as IconsPage, SizedIcon } from "gallery/icons.slint";
 import { Buttons, SizedButtons } from "gallery/buttons.slint";
 import { Checkbox, SizedCheckbox } from "gallery/checkbox.slint";
+import { Reaching } from "gallery/reach.slint";
 import { Navigation, SizedNavigation, SizedPage } from "gallery/navigation.slint";
 
 export { Icons } from "design/icons.slint";
 export { Screen, Space, Size, Grid, Type, TextStyle } from "design/tokens.slint";
 
-export enum View { glyphs, tokens, fit, text, icons, buttons, sized-buttons, checkbox, sized-checkbox, sized-icon, navigation, sized-navigation, sized-page }
+export enum View { glyphs, tokens, fit, text, icons, buttons, sized-buttons, checkbox, sized-checkbox, sized-icon, navigation, sized-navigation, sized-page, reach }
 
 export component App inherits Window {
     in property <View> view;
@@ -52,6 +53,7 @@ export component App inherits Window {
         h: root.probe-height;
         tapped(n) => { root.tapped(n); }
     }
+    if view == View.reach: Reaching { tapped(n) => { root.tapped(n); } }
     if view == View.sized-page: SizedPage {
         w: root.probe-width;
         h: root.probe-height;
