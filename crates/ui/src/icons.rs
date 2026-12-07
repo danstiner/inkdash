@@ -1,0 +1,244 @@
+//! The prototype's icons, which follow Lucide's conventions (LICENSE-lucide.txt), in the
+//! normalised form: `v1 <w> <h>`, then layers separated by `;`. A layer is `f` (a fill), `e`
+//! (an even-odd fill) or `s<width>` (a stroke with round caps and joins), a space, and absolute
+//! `M L Q C Z` commands whose numbers have at most two decimals.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
+use zeno::{Cap, Fill, Join, Mask, Point, Scratch, Stroke, Verb};
+
+pub const ICONS: [(&str, &str); 4] = [
+    ("plus", "v1 24 24;s2 M5 12L19 12M12 5L12 19"),
+    ("minus", "v1 24 24;s2 M5 12L19 12"),
+    (
+        "bulb",
+        "v1 24 24;s2 M9 18L15 18M10 21L14 21M12 3C9.5 2.99 7.25 4.53 6.36 6.86C5.47 9.2 6.12 11.85 8 13.5C8.8 14.3 9 15 9 16L15 16C15 15 15.2 14.3 16 13.5C17.88 11.85 18.53 9.2 17.64 6.86C16.75 4.53 14.5 2.99 12 3Z",
+    ),
+    ("check", "v1 24 24;s2 M5 12.5L9.5 17L19 7.5"),
+];
+
+#[derive(Clone, Copy)]
+enum Style {
+    Fill,
+    EvenOdd,
+    /// Drawn as wide as the caller says, whatever the icon's own width.
+    Stroke,
+}
+
+struct Layer {
+    style: Style,
+    points: Vec<Point>,
+    verbs: Vec<Verb>,
+}
+
+struct Icon {
+    w: f32,
+    h: f32,
+    layers: Vec<Layer>,
+}
+
+/// A number of the form `-?digits[.digits]`, at most two decimals.
+fn number(text: &mut &str) -> Result<f32, String> {
+    let s = text.trim_start_matches([' ', ',']);
+    let end = s
+        .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+        .unwrap_or(s.len());
+    let (word, rest) = s.split_at(end);
+    let digits = word.strip_prefix('-').unwrap_or(word);
+    let (whole, frac) = digits.split_once('.').unwrap_or((digits, ""));
+    let plain = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    if whole.len() + frac.len() == 0 || !plain(whole) || !plain(frac) || frac.len() > 2 {
+        return Err(format!("bad number {word:?}"));
+    }
+    *text = rest;
+    word.parse().map_err(|_| format!("bad number {word:?}"))
+}
+
+/// The layers of `text`, each a style with zeno's points and verbs.
+fn parse(text: &str) -> Result<Icon, String> {
+    let mut parts = text.trim().split(';');
+    let mut head = parts.next().unwrap_or("").split_ascii_whitespace();
+    if head.next() != Some("v1") {
+        return Err("not version 1".into());
+    }
+    let mut side = || {
+        head.next()
+            .and_then(|s| s.parse::<u8>().ok())
+            .filter(|&s| s > 0)
+            .map(f32::from)
+            .ok_or("bad view box")
+    };
+    let (w, h) = (side()?, side()?);
+    let mut layers = Vec::new();
+    for part in parts {
+        let (style, mut data) = part.trim().split_once(' ').ok_or("a layer ends early")?;
+        let style = match style {
+            "f" => Style::Fill,
+            "e" => Style::EvenOdd,
+            s if s.starts_with('s') => {
+                number(&mut &s[1..])?;
+                Style::Stroke
+            }
+            s => return Err(format!("unknown style {s:?}")),
+        };
+        let (mut points, mut verbs) = (Vec::new(), Vec::new());
+        while let Some(letter) = data.trim_start().chars().next() {
+            data = &data.trim_start()[letter.len_utf8()..];
+            let (verb, n) = match letter {
+                'M' => (Verb::MoveTo, 1),
+                'L' => (Verb::LineTo, 1),
+                'Q' => (Verb::QuadTo, 2),
+                'C' => (Verb::CurveTo, 3),
+                'Z' => (Verb::Close, 0),
+                c => return Err(format!("unknown command {c:?}")),
+            };
+            for _ in 0..n {
+                points.push(Point::new(number(&mut data)?, number(&mut data)?));
+            }
+            verbs.push(verb);
+        }
+        if verbs.first() != Some(&Verb::MoveTo) {
+            return Err("a layer must start with M".into());
+        }
+        layers.push(Layer {
+            style,
+            points,
+            verbs,
+        });
+    }
+    if layers.is_empty() {
+        return Err("no layers".into());
+    }
+    Ok(Icon { w, h, layers })
+}
+
+/// The icon scaled to a `size` px square, its strokes `stroke` px wide.
+fn render(icon: &Icon, size: u32, stroke: f32, scratch: &mut Scratch) -> Vec<u8> {
+    let n = (size * size) as usize;
+    let mut out = vec![0u8; n];
+    let mut layer = vec![0u8; n];
+    for (i, l) in icon.layers.iter().enumerate() {
+        let points: Vec<Point> = l
+            .points
+            .iter()
+            .map(|p| Point::new(p.x * size as f32 / icon.w, p.y * size as f32 / icon.h))
+            .collect();
+        let mut mask = Mask::with_scratch((&points[..], &l.verbs[..]), scratch);
+        let mut line = Stroke::new(stroke);
+        line.cap(Cap::Round).join(Join::Round);
+        match l.style {
+            Style::Fill => mask.style(Fill::NonZero),
+            Style::EvenOdd => mask.style(Fill::EvenOdd),
+            Style::Stroke => mask.style(line),
+        };
+        mask.size(size, size);
+        // The first layer goes straight to the output; the others are laid over it.
+        let target = if i == 0 { &mut out } else { &mut layer };
+        target.fill(0);
+        mask.render_into(target, None);
+        if i > 0 {
+            for (o, &b) in out.iter_mut().zip(&layer) {
+                let a = u32::from(*o);
+                *o = (a + u32::from(b) - (a * u32::from(b) + 127) / 255) as u8;
+            }
+        }
+    }
+    out
+}
+
+/// `text` scaled to a `size` px square, its strokes `stroke` px wide: one coverage byte per pixel.
+#[cfg(test)]
+fn alpha(text: &str, size: u32, stroke: f32) -> Result<Vec<u8>, String> {
+    Ok(render(&parse(text)?, size, stroke, &mut Scratch::new()))
+}
+
+/// The icons drawn so far, by (name, size, stroke) in px.
+#[derive(Default)]
+struct Cache {
+    drawn: HashMap<(String, u32, u32), Image>,
+    scratch: Scratch,
+}
+
+impl Cache {
+    /// Black with the coverage as its alpha, for Slint's `colorize`. Empty for an unknown name.
+    fn image(&mut self, name: &str, size: u32, stroke: u32) -> Image {
+        let key = (name.to_string(), size, stroke);
+        if let Some(image) = self.drawn.get(&key) {
+            return image.clone();
+        }
+        let Some((_, text)) = ICONS.iter().find(|(n, _)| *n == name) else {
+            return Image::default();
+        };
+        let Ok(icon) = parse(text) else {
+            return Image::default();
+        };
+        if size == 0 {
+            return Image::default();
+        }
+        let coverage = render(&icon, size, stroke as f32, &mut self.scratch);
+        let mut pixels = SharedPixelBuffer::<Rgba8Pixel>::new(size, size);
+        for (p, &a) in pixels.make_mut_slice().iter_mut().zip(&coverage) {
+            *p = Rgba8Pixel::new(0, 0, 0, a);
+        }
+        let image = Image::from_rgba8_premultiplied(pixels);
+        self.drawn.insert(key, image.clone());
+        image
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.drawn.len()
+    }
+}
+
+/// Answers the app's `Icons.image` from a cache of its own.
+pub(crate) fn install(app: &crate::App) {
+    let cache = RefCell::new(Cache::default());
+    app.global::<crate::Icons>()
+        .on_image(move |name, size, stroke| {
+            let px = |v: f32| v.round().max(0.0) as u32;
+            cache.borrow_mut().image(&name, px(size), px(stroke))
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_icon_mask_is_square_and_inked() {
+        let mask = alpha("v1 24 24;s2 M5 12L19 12", 54, 4.0).unwrap(); // the minus: a line across the middle
+        assert_eq!(mask.len(), 54 * 54);
+        assert_eq!(
+            (mask[27 * 54 + 27], mask[0], mask[53 * 54 + 27]),
+            (255, 0, 0)
+        );
+    }
+
+    #[test]
+    fn only_the_normalised_form_parses() {
+        assert!(parse("v1 24 24;s2 M5 12L19 12;f M4 4L20 4L12 20Z").is_ok());
+        for (name, text) in ICONS {
+            assert!(parse(text).is_ok(), "{name}");
+        }
+        // A relative command, an arc, no header, a malformed number.
+        for bad in [
+            "v1 24 24;s2 M5 12h14",
+            "v1 24 24;s2 M12 3A6 6 0 0 0 8 13.5",
+            "s2 M5 12L19 12",
+            "v1 24 24;s2 M5 1.2.3L19 12",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_icon_is_drawn_once_and_an_unknown_one_is_empty() {
+        let mut cache = Cache::default();
+        let (first, _again) = (cache.image("plus", 54, 4), cache.image("plus", 54, 4));
+        assert_eq!((first.size().width, cache.len()), (54, 1));
+        assert_eq!(cache.image("no-such-icon", 54, 4).size().width, 0);
+    }
+}

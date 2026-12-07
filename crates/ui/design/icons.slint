@@ -1,0 +1,18 @@
+import { Palette, Size } from "tokens.slint";
+
+// Answered by src/icons.rs.
+export global Icons {
+    pure callback image(name: string, size: length, stroke: length) -> image;
+}
+
+// An icon in the colour `ink`. The image is as large as it is drawn, so it is never resampled.
+export component Icon inherits Image {
+    in property <string> name;
+    in property <length> size: Size.icon;
+    in property <length> stroke: Size.icon-stroke;
+    in property <color> ink: Palette.ink;
+    width: size;
+    height: size;
+    source: Icons.image(name, size, stroke);
+    colorize: ink;
+}

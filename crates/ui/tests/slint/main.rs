@@ -1,4 +1,5 @@
 mod glyphs;
+mod icons;
 mod text;
 mod tokens;
 
@@ -96,6 +97,16 @@ fn main() {
                 text::the_more_line_hides_at_zero,
             ),
             Case::new("text_golden", text::text_golden),
+            Case::new("every_icon_draws", icons::every_icon_draws),
+            Case::new(
+                "an_icon_is_its_token_size",
+                icons::an_icon_is_its_token_size,
+            ),
+            Case::new(
+                "an_icon_is_antialiased_and_takes_its_colour",
+                icons::an_icon_is_antialiased_and_takes_its_colour,
+            ),
+            Case::new("icons_golden", icons::icons_golden),
         ],
     )
 }

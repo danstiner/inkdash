@@ -4090,6 +4090,7 @@ dependencies = [
  "render",
  "slint",
  "slint-build",
+ "zeno",
 ]
 
 [[package]]
