@@ -1,0 +1,91 @@
+import { Palette, Size, Space } from "tokens.slint";
+import { Icon } from "icons.slint";
+import { BodyEmphasized } from "type.slint";
+
+// Controls fill the rectangle they are given, and all of it takes a press. Offered less than
+// Size.touch, they keep that. They hold no state: `on` comes from the caller. A disabled or
+// pending control shows no pressed look and fires nothing; a pending one looks as it normally
+// does.
+
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <bool> enabled: true;
+    in property <bool> pending;
+    callback tapped();
+    min-width: Size.touch;
+    min-height: Size.touch;
+    property <bool> down: touch.pressed;
+    if root.enabled: Rectangle {
+        background: root.down ? Palette.ink : Palette.paper;
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            name: root.icon;
+            ink: root.down ? Palette.paper : Palette.ink;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled && !root.pending;
+        clicked => { root.tapped(); }
+    }
+}
+
+export component CircleButton inherits Rectangle {
+    in property <string> icon;
+    in property <bool> on;
+    in property <bool> enabled: true;
+    in property <bool> pending;
+    callback tapped();
+    min-width: Size.touch;
+    min-height: Size.touch;
+    // Pressed shows the other state.
+    property <bool> filled: touch.pressed ? !on : on;
+    if root.enabled: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: Size.circle;
+        height: Size.circle;
+        border-radius: Size.circle / 2;
+        border-width: Size.stroke;
+        border-color: Palette.ink;
+        background: root.filled ? Palette.ink : Palette.paper;
+    }
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        name: root.icon;
+        ink: root.enabled && root.filled ? Palette.paper : Palette.ink;
+    }
+    touch := TouchArea {
+        enabled: root.enabled && !root.pending;
+        clicked => { root.tapped(); }
+    }
+}
+
+export component TextButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> pending;
+    callback tapped();
+    min-width: Size.touch;
+    min-height: Size.touch;
+    property <bool> down: touch.pressed;
+    if root.enabled: Rectangle {
+        background: root.down ? Palette.ink : Palette.paper;
+        border-width: Size.stroke;
+        border-color: Palette.ink;
+    }
+    BodyEmphasized {
+        x: Size.stroke + Space.s;
+        y: (parent.height - self.height) / 2;
+        width: parent.width - 2 * (Size.stroke + Space.s);
+        text: root.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        color: root.down ? Palette.paper : Palette.ink;
+    }
+    touch := TouchArea {
+        enabled: root.enabled && !root.pending;
+        clicked => { root.tapped(); }
+    }
+}

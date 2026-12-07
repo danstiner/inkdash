@@ -13,6 +13,7 @@ pub fn views() -> &'static [(&'static str, View)] {
         ("tokens", View::Tokens),
         ("text", View::Text),
         ("icons", View::Icons),
+        ("buttons", View::Buttons),
     ]
 }
 
