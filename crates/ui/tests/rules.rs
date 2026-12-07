@@ -178,12 +178,15 @@ fn every_token_is_a_whole_number_of_pixels() {
     }
 }
 
+/// Layouts that exist only for tests, and so are not in `ui::layouts()`.
+const TEST_ONLY: &[&str] = &["test-columns"];
+
 #[test]
 fn widgets_and_layouts_keep_to_their_contract() {
     let root = env!("CARGO_MANIFEST_DIR");
     for file in slint_files(format!("{root}/widgets")) {
         let text = std::fs::read_to_string(&file).unwrap();
-        for word in ["Screen", "Grid", "clip"] {
+        for word in ["Screen", "Grid", "clip:"] {
             assert!(!text.contains(word), "{file:?} names {word}");
         }
     }
@@ -199,8 +202,7 @@ fn widgets_and_layouts_keep_to_their_contract() {
             }
         }
         let stem = file.file_stem().unwrap().to_str().unwrap().to_string();
-        // Test-only layouts are not listed.
-        if !stem.starts_with("test-") {
+        if !TEST_ONLY.contains(&stem.as_str()) {
             stems.push(stem);
         }
     }

@@ -25,6 +25,14 @@ pub fn layouts() -> &'static [&'static str] {
     &["grid"]
 }
 
+impl App {
+    /// Shows the layout `name`; a name `layouts()` does not list shows the first.
+    pub fn show_layout(&self, name: &str) {
+        let known = layouts().contains(&name) || name == "test-columns";
+        self.set_layout(if known { name } else { layouts()[0] }.into());
+    }
+}
+
 /// Makes the app. Panics unless `fonts::install()` ran on this thread before Slint started:
 /// Slint would otherwise find and use the machine's fonts.
 pub fn app() -> App {

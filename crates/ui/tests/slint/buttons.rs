@@ -106,7 +106,7 @@ pub fn a_pending_button_looks_like_its_state() -> Result<(), String> {
 /// The text button in box `b` is never narrower than its label: it starts at the box, is as
 /// tall, at least as wide, and has paper between its outline and its label.
 fn text_button_keeps_its_label(p: &Image, b: Rect) -> Result<(), String> {
-    let row = Rect::new(b.x - 9, b.y - 9, 1872 - b.x + 9, b.h + 18);
+    let row = Rect::new(b.x - 9, b.y - 9, p.width as u16 - b.x + 9, b.h + 18);
     let outline = p.crop(row).ink().ok_or("no button")?;
     eq((outline.x, outline.y, outline.h), (9, 9, b.h))?;
     if outline.w < b.w {
@@ -211,7 +211,7 @@ pub fn a_text_button_keeps_its_label() -> Result<(), String> {
     let label = |w: u16| -> Result<Rect, String> {
         let (surface, _app) = sized(View::SizedButtons, (w, 108));
         let (p, b) = (page(&surface), cell((w, 108), 3));
-        let row = Rect::new(b.x - 9, b.y, 1872 - b.x, b.h);
+        let row = Rect::new(b.x - 9, b.y, p.width as u16 - b.x, b.h);
         let outline = p.crop(row).ink().ok_or("no button")?;
         let inner = Rect::new(b.x + 13, b.y + 4, outline.w - 17, b.h - 8);
         p.crop(inner).ink().ok_or("no label".to_string())

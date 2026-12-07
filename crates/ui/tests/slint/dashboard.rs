@@ -64,7 +64,7 @@ pub fn a_layout_is_picked_by_name() -> Result<(), String> {
     eq(ui::layouts(), &["grid"][..])?;
     let (surface, app) = show(View::Dashboard);
     let grid = page(&surface);
-    app.set_layout("no-such-layout".into());
+    app.show_layout("no-such-layout");
     // An unknown name shows the first.
     eq(&page(&surface), &grid)?;
     app.set_layout("test-columns".into());

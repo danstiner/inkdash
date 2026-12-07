@@ -1,9 +1,9 @@
-// One line for each layout, by its name. The first also takes every name no other line has.
+// One line for each layout, by its exact name; `App::show_layout` maps unknown names to the first.
 import { GridColumns } from "../layouts/grid.slint";
 import { TestColumns } from "../layouts/test-columns.slint";
 
 export component Dashboard inherits Rectangle {
     in property <string> layout;
-    if root.layout == "grid" || root.layout != "test-columns": GridColumns {}
+    if root.layout == "grid": GridColumns {}
     if root.layout == "test-columns": TestColumns {}
 }
