@@ -5,8 +5,12 @@ use read_fonts::tables::glyf::Glyph;
 use read_fonts::types::{FWord, GlyphId, GlyphId16, Tag, UfWord};
 use read_fonts::{FontData, FontRead, FontRef, TableProvider};
 use write_fonts::FontBuilder;
+use write_fonts::dump_table;
 use write_fonts::from_obj::ToOwnedTable;
 use write_fonts::tables::cmap::Cmap;
+use write_fonts::tables::glyf::{
+    Anchor, Bbox, Component, ComponentFlags, CompositeGlyph, Transform,
+};
 use write_fonts::tables::head::Head;
 use write_fonts::tables::hhea::Hhea;
 use write_fonts::tables::hmtx::{Hmtx, LongMetric};
@@ -101,8 +105,83 @@ impl<'a> Plan<'a> {
         Ok(self.metrics[g.to_u32() as usize].0)
     }
 
-    pub fn add(&mut self, glyph: NewGlyph) {
+    /// Adds a glyph, and gives its id.
+    pub fn add(&mut self, glyph: NewGlyph) -> GlyphId {
         self.new_glyphs.push(glyph);
+        GlyphId::new((self.metrics.len() + self.new_glyphs.len() - 1) as u32)
+    }
+
+    /// The `glyf` bytes of a glyph of the font or one added to this plan.
+    fn outline_of(&self, g: GlyphId) -> Result<&[u8], Error> {
+        let at = g.to_u32() as usize;
+        let old = self.metrics.len();
+        if at >= old {
+            let new = self
+                .new_glyphs
+                .get(at - old)
+                .ok_or(Error::Read("no such glyph".into()))?;
+            return Ok(new.outline.as_deref().unwrap_or(&[]));
+        }
+        let head = read(self.font.head())?;
+        let loca = read(self.font.loca(head.index_to_loc_format() == 1))?;
+        let (start, end) = (loca.get_raw(at), loca.get_raw(at + 1));
+        let (start, end) = start.zip(end).ok_or(Error::Read("short loca".into()))?;
+        read(self.font.glyf())?
+            .offset_data()
+            .as_bytes()
+            .get(start as usize..end as usize)
+            .ok_or(Error::Read("loca runs past glyf".into()))
+    }
+
+    /// Adds a glyph made of other glyphs of the font or this plan, each shifted by (x, y) font
+    /// units: a composite in `glyf`. Its advance is the first part's, and `codes` map to it.
+    pub fn add_composite(
+        &mut self,
+        codes: Vec<char>,
+        parts: &[(GlyphId, i16, i16)],
+    ) -> Result<GlyphId, Error> {
+        let mut composite: Option<CompositeGlyph> = None;
+        for (k, &(glyph, x, y)) in parts.iter().enumerate() {
+            let own = bounds(self.outline_of(glyph)?).map(|b| [b[0], b[1], b[2], b[3]]);
+            let shifted = own.map(|b| Bbox {
+                x_min: b[0].saturating_add(x),
+                y_min: b[1].saturating_add(y),
+                x_max: b[2].saturating_add(x),
+                y_max: b[3].saturating_add(y),
+            });
+            let flags = ComponentFlags {
+                use_my_metrics: k == 0,
+                ..ComponentFlags::default()
+            };
+            let component =
+                Component::new(glyph, Anchor::Offset { x, y }, Transform::default(), flags);
+            let bbox = shifted.unwrap_or_default();
+            match &mut composite {
+                None => composite = Some(CompositeGlyph::new(component, bbox)),
+                // An empty part (a space) adds a component but no ink.
+                Some(c) => match shifted {
+                    Some(b) => c.add_component(component, b),
+                    None => c.add_component(component, c.bbox),
+                },
+            }
+        }
+        let composite = composite.ok_or(Error::Unsupported("a composite with no parts".into()))?;
+        let first = parts[0].0.to_u32() as usize;
+        let old = self.metrics.len();
+        let (advance, _) = if first < old {
+            self.metrics[first]
+        } else {
+            let g = &self.new_glyphs[first - old];
+            (g.advance, g.lsb)
+        };
+        let lsb = composite.bbox.x_min;
+        let outline = dump_table(&composite).map_err(|e| Error::Write(e.to_string()))?;
+        Ok(self.add(NewGlyph {
+            advance,
+            lsb,
+            outline: Some(outline),
+            codes,
+        }))
     }
 
     /// Gives the glyph of `c` an advance of `thousandths` of an em; its left side bearing stays.
@@ -227,20 +306,48 @@ impl<'a> Plan<'a> {
                 continue;
             };
             added_outline = true;
-            if let Ok(Glyph::Simple(simple)) = Glyph::read(FontData::new(outline)) {
-                let points = u16::try_from(simple.num_points())
-                    .map_err(|_| Error::TooBig("points in a glyph"))?;
-                let contours = u16::try_from(simple.number_of_contours())
-                    .map_err(|_| Error::TooBig("contours in a glyph"))?;
-                let size = simple.instruction_length();
-                let raise = |field: &mut Option<u16>, to: u16| {
-                    if let Some(v) = field {
-                        *v = (*v).max(to);
+            let raise = |field: &mut Option<u16>, to: u16| {
+                if let Some(v) = field {
+                    *v = (*v).max(to);
+                }
+            };
+            match Glyph::read(FontData::new(outline)) {
+                Ok(Glyph::Simple(simple)) => {
+                    let points = u16::try_from(simple.num_points())
+                        .map_err(|_| Error::TooBig("points in a glyph"))?;
+                    let contours = u16::try_from(simple.number_of_contours())
+                        .map_err(|_| Error::TooBig("contours in a glyph"))?;
+                    raise(&mut maxp.max_points, points);
+                    raise(&mut maxp.max_contours, contours);
+                    raise(
+                        &mut maxp.max_size_of_instructions,
+                        simple.instruction_length(),
+                    );
+                }
+                Ok(Glyph::Composite(composite)) => {
+                    // The totals over the simple glyphs it refers to (a part that is itself a
+                    // composite counts as depth, not points).
+                    let (mut parts, mut points, mut contours) = (0u16, 0usize, 0usize);
+                    for part in composite.components() {
+                        parts += 1;
+                        let g = part.glyph.to_u32() as usize;
+                        let bytes = glyf.get(offsets[g] as usize..offsets[g + 1] as usize);
+                        if let Some(Ok(Glyph::Simple(s))) =
+                            bytes.map(|b| Glyph::read(FontData::new(b)))
+                        {
+                            points += s.num_points();
+                            contours += s.number_of_contours() as usize;
+                        }
                     }
-                };
-                raise(&mut maxp.max_points, points);
-                raise(&mut maxp.max_contours, contours);
-                raise(&mut maxp.max_size_of_instructions, size);
+                    let fit16 = |n: usize| {
+                        u16::try_from(n).map_err(|_| Error::TooBig("points in a composite"))
+                    };
+                    raise(&mut maxp.max_component_elements, parts);
+                    raise(&mut maxp.max_component_depth, 2);
+                    raise(&mut maxp.max_composite_points, fit16(points)?);
+                    raise(&mut maxp.max_composite_contours, fit16(contours)?);
+                }
+                Err(_) => {}
             }
         }
         if added_outline {
