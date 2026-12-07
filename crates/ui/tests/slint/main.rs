@@ -227,6 +227,10 @@ fn main() {
                 "every_style_holds_its_ink",
                 tokens::every_style_holds_its_ink,
             ),
+            Case::new(
+                "tokens_keep_their_relations",
+                tokens::tokens_keep_their_relations,
+            ),
             Case::new("tokens_golden", tokens::tokens_golden),
             Case::new(
                 "a_long_title_stays_in_its_row",
@@ -275,6 +279,10 @@ fn main() {
             Case::new(
                 "a_small_button_keeps_the_touch_minimum",
                 buttons::a_small_button_keeps_the_touch_minimum,
+            ),
+            Case::new(
+                "a_small_circle_shrinks_to_its_box",
+                buttons::a_small_circle_shrinks_to_its_box,
             ),
             Case::new("buttons_golden", buttons::buttons_golden),
             Case::new("pressed_checkbox", checkbox::pressed_checkbox),

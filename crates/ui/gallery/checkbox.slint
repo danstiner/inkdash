@@ -15,16 +15,16 @@ component Column inherits Rectangle {
     CheckboxRow {
         y: 0;
         width: parent.width;
-        height: Size.touch;
+        height: Size.tap-row;
         text: "Water the ferns";
         enabled: root.enabled;
         pending: root.pending;
         tapped => { root.tapped(root.name("checkbox")); }
     }
     CheckboxRow {
-        y: Size.touch;
+        y: Size.tap-row;
         width: parent.width;
-        height: Size.touch;
+        height: Size.tap-row;
         text: "Standup notes";
         checked: true;
         enabled: root.enabled;
@@ -32,17 +32,17 @@ component Column inherits Rectangle {
         tapped => { root.tapped(root.name("checkbox-checked")); }
     }
     if root.all: CheckboxRow {
-        y: 2 * Size.touch;
+        y: 2 * Size.tap-row;
         width: parent.width;
-        height: Size.touch;
+        height: Size.tap-row;
         text: "Pay the plumber";
         detail: "25 Nov";
         tapped => { root.tapped("detail"); }
     }
     if root.all: CheckboxRow {
-        y: 3 * Size.touch;
+        y: 3 * Size.tap-row;
         width: parent.width;
-        height: Size.touch;
+        height: Size.tap-row;
         text: "Water the ferns, pay the plumber, post the parcel, pick up the bread, call Ines about lunch on Thursday, and then take the old lamp to the repair cafe before it closes at five o'clock, and remember the receipt for the lamp's new cord, the spare keys for the shed, and the seeds for the window box";
         detail: "25 Nov";
         tapped => { root.tapped("long"); }

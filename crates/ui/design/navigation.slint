@@ -17,6 +17,7 @@ export component BackButton inherits Rectangle {
     callback tapped();
     min-width: Size.touch;
     min-height: Size.touch;
+    preferred-height: Size.control;
     preferred-width: max(Size.control, 3 * Space.s + Size.icon + label.preferred-width);
     property <bool> down: touch.pressed;
     background: root.down ? Palette.ink : Palette.paper;
