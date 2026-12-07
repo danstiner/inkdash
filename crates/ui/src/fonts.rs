@@ -22,19 +22,20 @@ macro_rules! latin {
             family: $family,
             weight: $weight,
             scripts: &[*b"Latn"],
-            bytes: include_bytes!(concat!("../fonts/", $file)),
+            // The patched file build.rs wrote.
+            bytes: include_bytes!(concat!(env!("OUT_DIR"), "/", $file)),
         }
     };
 }
 
-/// In fallback order. A font for another script is one more entry: no component changes.
-pub static FILES: [FontFile; 5] = [
-    latin!(SANS, 400, "ZenKakuGothicAntique-Regular.ttf"),
-    latin!(SANS, 500, "ZenKakuGothicAntique-Medium.ttf"),
-    latin!(SANS, 700, "ZenKakuGothicAntique-Bold.ttf"),
-    latin!(SERIF, 500, "ShipporiMinchoB1-Medium.ttf"),
-    latin!(SERIF, 700, "ShipporiMinchoB1-Bold.ttf"),
-];
+macro_rules! files {
+    ($(($family:expr, $weight:expr, $file:literal, $edits:tt)),* $(,)?) => {
+        [$(latin!($family, $weight, $file)),*]
+    };
+}
+
+/// In fallback order, from files.in. A font for another script is one more entry there.
+pub static FILES: [FontFile; 5] = include!("../files.in");
 
 /// The collection Slint draws text from: system fonts off, FILES registered where they lie.
 pub fn collection() -> fontique::Collection {

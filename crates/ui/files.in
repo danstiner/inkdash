@@ -1,0 +1,10 @@
+// The font files: (family, weight, file, advances to set in thousandths of an em).
+// Read by build.rs, which patches each file, and by src/fonts.rs, which registers it.
+// Zen's degree sign is narrower than the font draws it.
+files! {
+    ("Zen Kaku Gothic Antique", 400, "ZenKakuGothicAntique-Regular.ttf", [('°', 439)]),
+    ("Zen Kaku Gothic Antique", 500, "ZenKakuGothicAntique-Medium.ttf", [('°', 424)]),
+    ("Zen Kaku Gothic Antique", 700, "ZenKakuGothicAntique-Bold.ttf", [('°', 412)]),
+    ("Shippori Mincho B1", 500, "ShipporiMinchoB1-Medium.ttf", []),
+    ("Shippori Mincho B1", 700, "ShipporiMinchoB1-Bold.ttf", []),
+}
