@@ -9,8 +9,8 @@ component Cell inherits Rectangle {
     in property <string> name;
     in property <color> ink: Palette.ink;
     in property <color> ground: Palette.paper;
-    width: Size.touch;
-    height: Size.touch;
+    width: Size.control;
+    height: Size.control;
     background: ground;
     Icon {
         x: (parent.width - self.width) / 2;
@@ -22,10 +22,10 @@ component Cell inherits Rectangle {
 
 component Named inherits Rectangle {
     in property <string> name;
-    height: Size.touch;
+    height: Size.control;
     Cell { x: 0; name: root.name; }
     Body {
-        x: Size.touch + Space.s;
+        x: Size.control + Space.s;
         y: (parent.height - self.height) / 2;
         text: root.name;
         vertical-alignment: center;
@@ -36,8 +36,8 @@ export component Icons inherits Rectangle {
     width: Screen.width;
     height: Screen.height;
     Named { x: Grid.margin; y: Grid.margin; name: "plus"; }
-    Named { x: Grid.margin; y: Grid.margin + Size.touch; name: "minus"; }
-    Named { x: Grid.margin; y: Grid.margin + 2 * Size.touch; name: "bulb"; }
-    Named { x: Grid.margin; y: Grid.margin + 3 * Size.touch; name: "check"; }
+    Named { x: Grid.margin; y: Grid.margin + Size.control; name: "minus"; }
+    Named { x: Grid.margin; y: Grid.margin + 2 * Size.control; name: "bulb"; }
+    Named { x: Grid.margin; y: Grid.margin + 3 * Size.control; name: "check"; }
     Cell { x: Grid.left(4); y: Grid.margin; name: "plus"; ink: Palette.paper; ground: Palette.ink; }
 }

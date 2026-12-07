@@ -167,12 +167,13 @@ pub fn buttons_fit_any_size() -> Result<(), String> {
     Ok(())
 }
 
-/// Offered less than the touch minimum, a button keeps it.
+/// Offered less than the touch minimum (72 px), a button keeps it: the press at the far corner
+/// of a 72-px square lands.
 pub fn a_small_button_keeps_the_touch_minimum() -> Result<(), String> {
-    let (surface, app) = sized(View::SizedButtons, (54, 54));
+    let (surface, app) = sized(View::SizedButtons, (36, 36));
     let taps = taps_of(&app);
     for k in 0..4 {
-        tap_last(&surface, Rect::new(45, cell((54, 54), k).y, 108, 108));
+        tap_last(&surface, Rect::new(45, cell((36, 36), k).y, 72, 72));
     }
     eq(
         taps.borrow().iter().map(String::as_str).collect::<Vec<_>>(),

@@ -18,7 +18,7 @@ component Swatch inherits Rectangle {
     height: Size.row;
     Rectangle {
         x: 0;
-        width: Size.touch;
+        width: Size.control;
         background: backdrop;
         Rectangle {
             x: Space.xs;
@@ -30,7 +30,7 @@ component Swatch inherits Rectangle {
             border-color: backdrop == Palette.paper ? Palette.ink : Palette.paper;
         }
     }
-    Body { x: Size.touch + Space.s; text: name; y: (parent.height - self.height) / 2; }
+    Body { x: Size.control + Space.s; text: name; y: (parent.height - self.height) / 2; }
 }
 
 export component Tokens inherits Rectangle {
