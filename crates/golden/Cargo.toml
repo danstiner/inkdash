@@ -9,3 +9,8 @@ publish = false
 [dependencies]
 render = { path = "../render" }
 png = "0.18.1"
+libtest-mimic = "0.8.2"
+
+[[test]]
+name = "runner"
+harness = false

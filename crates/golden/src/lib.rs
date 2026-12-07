@@ -1,9 +1,11 @@
 //! Host-only test harness: compare renders with golden PNGs.
 
-use render::Frame;
+use libtest_mimic::{Arguments, Failed, Trial};
+use render::{Frame, Rect};
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter};
 use std::path::{Path, PathBuf};
+use std::process;
 use std::sync::Mutex;
 
 /// One byte per pixel, 0 black ..= 255 white. PNGs are 8-bit greyscale.
@@ -12,6 +14,10 @@ pub struct Image {
     pub width: u32,
     pub height: u32,
     pub grey: Vec<u8>,
+}
+
+fn small(v: u32) -> u16 {
+    u16::try_from(v).expect("image too large for a Rect")
 }
 
 impl Image {
@@ -33,6 +39,77 @@ impl Image {
 
     pub fn at(&self, x: u32, y: u32) -> u8 {
         self.grey[(y * self.width + x) as usize]
+    }
+
+    /// The part of `r` inside the image.
+    pub fn crop(&self, r: Rect) -> Image {
+        let x0 = u32::from(r.x).min(self.width);
+        let y0 = u32::from(r.y).min(self.height);
+        let x1 = u32::from(r.right()).min(self.width);
+        let y1 = u32::from(r.bottom()).min(self.height);
+        let mut grey = Vec::new();
+        for y in y0..y1 {
+            let row = (y * self.width) as usize;
+            grey.extend_from_slice(&self.grey[row + x0 as usize..row + x1 as usize]);
+        }
+        Image {
+            width: x1 - x0,
+            height: y1 - y0,
+            grey,
+        }
+    }
+
+    /// Bounds of the pixels where `hit` is true.
+    fn bounds(&self, hit: impl Fn(u32, u32) -> bool) -> Option<Rect> {
+        let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+        for y in 0..self.height {
+            for x in 0..self.width {
+                if hit(x, y) {
+                    x0 = x0.min(x);
+                    y0 = y0.min(y);
+                    x1 = x1.max(x + 1);
+                    y1 = y1.max(y + 1);
+                }
+            }
+        }
+        (x1 > 0).then(|| Rect::new(small(x0), small(y0), small(x1 - x0), small(y1 - y0)))
+    }
+
+    /// Bounds of every pixel below white.
+    pub fn ink(&self) -> Option<Rect> {
+        self.bounds(|x, y| self.at(x, y) < 255)
+    }
+
+    /// `r` cropped to its ink: what is drawn there, wherever it sits.
+    pub fn drawing(&self, r: Rect) -> Option<Image> {
+        let area = self.crop(r);
+        let ink = area.ink()?;
+        Some(area.crop(ink))
+    }
+
+    /// Bounds of the pixels that differ from `before`, which must be the same size.
+    pub fn changed_from(&self, before: &Image) -> Option<Rect> {
+        assert_eq!(
+            (self.width, self.height),
+            (before.width, before.height),
+            "images differ in size"
+        );
+        self.bounds(|x, y| self.at(x, y) != before.at(x, y))
+    }
+
+    /// Every pixel is 0 or 255.
+    pub fn is_black_and_white(&self) -> bool {
+        self.greys() == 0
+    }
+
+    /// Pixels that are neither black nor white.
+    pub fn greys(&self) -> usize {
+        self.grey.iter().filter(|&&g| g != 0 && g != 255).count()
+    }
+
+    /// Sum of 255 - grey.
+    pub fn darkness(&self) -> u64 {
+        self.grey.iter().map(|&g| u64::from(255 - g)).sum()
     }
 }
 
@@ -250,4 +327,65 @@ pub fn unused(goldens_dir: &Path, used: &[PathBuf]) -> Vec<PathBuf> {
     all.retain(|p| !used.contains(p));
     all.sort();
     all
+}
+
+pub struct Case {
+    name: &'static str,
+    body: fn() -> Result<(), String>,
+}
+
+impl Case {
+    pub fn new(name: &'static str, body: fn() -> Result<(), String>) -> Case {
+        Case { name, body }
+    }
+}
+
+/// Runs the cases through libtest-mimic with `test_threads = Some(1)`, which runs them on
+/// the calling thread, then exits. Without a filter it also fails on a golden no case checked.
+pub fn run(goldens_dir: &Path, cases: Vec<Case>) -> ! {
+    let mut args = Arguments::from_args();
+    args.test_threads = Some(1);
+    let unfiltered = args.filter.is_none() && args.skip.is_empty() && !args.list;
+    let trials = cases
+        .into_iter()
+        .map(|c| Trial::test(c.name, move || (c.body)().map_err(Failed::from)))
+        .collect();
+    let conclusion = libtest_mimic::run(&args, trials);
+    if unfiltered && !conclusion.has_failed() {
+        let orphans = unused(goldens_dir, &USED.lock().unwrap());
+        if !orphans.is_empty() {
+            eprintln!("goldens that no case checked:");
+            for p in &orphans {
+                eprintln!("  {}", p.display());
+            }
+            process::exit(101);
+        }
+    }
+    conclusion.exit()
+}
+
+/// golden!(image, name) checks tests/goldens/<name>.png of the calling crate, with Mode::from_env().
+/// `name` is any string expression. Gives Result<(), String>.
+#[macro_export]
+macro_rules! golden {
+    ($image:expr, $name:expr) => {{
+        let name = ::std::string::ToString::to_string(&$name);
+        let golden = ::std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/goldens")
+            .join(format!("{name}.png"));
+        let out = ::std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("mismatches");
+        match $crate::Mode::from_env() {
+            Ok(mode) => $crate::check(&$image, &golden, &out, mode),
+            Err(e) => Err(e),
+        }
+    }};
+}
+
+/// Ok when equal; else an error showing both.
+pub fn eq<T: PartialEq + std::fmt::Debug>(actual: T, expected: T) -> Result<(), String> {
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(format!("actual:   {actual:?}\nexpected: {expected:?}"))
+    }
 }
