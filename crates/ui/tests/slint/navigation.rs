@@ -37,8 +37,8 @@ pub fn a_page_keeps_its_bounds_at_any_size() -> Result<(), String> {
             .crop(Rect::new(0, 0, 1872, 171))
             .ink()
             .ok_or("no header")?;
-        // The close icon's box ends on the right margin; its strokes end a few px inside.
-        if !(header.x >= 45 && header.y >= 45 && (w - 57..=w - 45).contains(&header.right())) {
+        // The close icon's box ends on the right margin; its strokes end 9 px inside, give or take 1.
+        if !(header.x >= 45 && header.y >= 45 && (w - 55..=w - 53).contains(&header.right())) {
             return Err(format!("{w} x {h}: header {header:?}"));
         }
     }
@@ -157,8 +157,8 @@ pub fn pressed_next() -> Result<(), String> {
     filled(&press, whole(r))
 }
 
-/// Back is as wide as its word, so the press is checked within the header's first column,
-/// and what changed must be a full-height block starting at the margin.
+/// Back is as wide as its word, so the press is checked within Back's own maximum rectangle,
+/// four columns (558 px), and what changed must be a full-height block starting at the margin.
 pub fn pressed_back() -> Result<(), String> {
     let press = pressed(View::Navigation, "back", BACK, Rect::new(45, 54, 558, 108))?;
     let changed = press.changed;

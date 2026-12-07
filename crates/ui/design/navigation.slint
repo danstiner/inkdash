@@ -77,7 +77,8 @@ export component Pager inherits Rectangle {
 }
 
 // The frame of a full-screen page: margins, a header with Back, the title and Close, then the
-// children below it. Back has the first four columns; the title starts in the fifth.
+// children below it. Back has the first four columns. The title starts at the margin without
+// Back, and at Grid.left(4) with it.
 export component Page inherits Rectangle {
     in property <string> title;
     in property <string> back;
@@ -88,8 +89,9 @@ export component Page inherits Rectangle {
     property <length> reach: (Size.control - Size.icon) / 2;
     property <length> middle: Grid.margin + Size.header / 2;
     // The children's area: inside the margins, below the header and its gap.
+    out property <length> content-y: Grid.margin + Size.header + Space.m;
     out property <length> content-width: self.width - 2 * Grid.margin;
-    out property <length> content-height: self.height - 2 * Grid.margin - Size.header - Space.m;
+    out property <length> content-height: self.height - self.content-y - Grid.margin;
     background: Palette.paper;
     BackButton {
         visible: root.back != "";
@@ -116,7 +118,7 @@ export component Page inherits Rectangle {
     }
     Rectangle {
         x: Grid.margin;
-        y: Grid.margin + Size.header + Space.m;
+        y: root.content-y;
         width: root.content-width;
         height: root.content-height;
         @children
