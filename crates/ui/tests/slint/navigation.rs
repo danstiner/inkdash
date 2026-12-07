@@ -78,10 +78,10 @@ pub fn navigation_controls_fit_any_size() -> Result<(), String> {
                 .to_vec(),
         )?;
     }
-    let (surface, app) = sized(View::SizedNavigation, (54, 54)); // less than the minimum
+    let (surface, app) = sized(View::SizedNavigation, (36, 36)); // less than the 72 px minimum
     let taps = taps_of(&app);
     for k in 0..3 {
-        tap_last(&surface, Rect::new(45, cell((54, 54), k).y, 108, 108));
+        tap_last(&surface, Rect::new(45, cell((36, 36), k).y, 72, 72));
     }
     eq(taps.borrow().len(), 3)
 }
