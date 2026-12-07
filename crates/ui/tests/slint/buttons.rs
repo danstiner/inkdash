@@ -181,6 +181,21 @@ pub fn a_small_button_keeps_the_touch_minimum() -> Result<(), String> {
     )
 }
 
+/// Offered 72, the circle is 72 across, inside its box, with its icon centred and whole.
+pub fn a_small_circle_shrinks_to_its_box() -> Result<(), String> {
+    let size = (72, 72);
+    let (surface, _app) = sized(View::SizedButtons, size);
+    let (p, b) = (page(&surface), cell(size, 1));
+    eq(ink_inside(&p, b)?, whole(b))?;
+    let inside = Rect::new(b.x + 9, b.y + 9, 54, 54);
+    let bulb = p.crop(inside).ink().ok_or("no bulb")?;
+    let (cx, cy) = (2 * bulb.x + bulb.w, 2 * bulb.y + bulb.h);
+    if cx.abs_diff(54) > 2 || cy.abs_diff(54) > 2 {
+        return Err(format!("the bulb is off centre, at {bulb:?}"));
+    }
+    Ok(())
+}
+
 pub fn buttons_golden() -> Result<(), String> {
     let (surface, _app) = show(View::Buttons);
     golden!(page(&surface), "buttons")

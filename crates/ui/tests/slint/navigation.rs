@@ -83,7 +83,10 @@ pub fn navigation_controls_fit_any_size() -> Result<(), String> {
     for k in 0..3 {
         tap_last(&surface, Rect::new(45, cell((36, 36), k).y, 72, 72));
     }
-    eq(taps.borrow().len(), 3)
+    eq(
+        taps.borrow().clone(),
+        ["previous", "back", "close"].map(String::from).to_vec(),
+    )
 }
 
 pub fn a_pager_hides_the_way_it_cannot_go() -> Result<(), String> {

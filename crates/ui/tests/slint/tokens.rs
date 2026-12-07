@@ -99,6 +99,66 @@ pub fn every_style_holds_its_ink() -> Result<(), String> {
     Ok(())
 }
 
+/// The tokens hold the relations their roles need.
+pub fn tokens_keep_their_relations() -> Result<(), String> {
+    let (_surface, app) = show(View::Tokens);
+    let (sp, sz, g) = (
+        app.global::<ui::Space>(),
+        app.global::<ui::Size>(),
+        app.global::<ui::Grid>(),
+    );
+    // Multiples of 9, except the hairlines and outlines (set by looks, not the grid), the
+    // checkbox square (as tall as body text) and its tick (derived from the square).
+    let grid = [
+        ("Space.xs", sp.get_xs()),
+        ("Space.s", sp.get_s()),
+        ("Space.m", sp.get_m()),
+        ("Space.l", sp.get_l()),
+        ("Space.xl", sp.get_xl()),
+        ("Space.xxl", sp.get_xxl()),
+        ("Size.touch", sz.get_touch()),
+        ("Size.control", sz.get_control()),
+        ("Size.tap-row", sz.get_tap_row()),
+        ("Size.row", sz.get_row()),
+        ("Size.lead", sz.get_lead()),
+        ("Size.circle", sz.get_circle()),
+        ("Size.icon", sz.get_icon()),
+        ("Size.header", sz.get_header()),
+        ("Size.pager-number", sz.get_pager_number()),
+        ("Grid.margin", g.get_margin()),
+        ("Grid.gutter", g.get_gutter()),
+        ("Grid.column", g.get_column()),
+    ];
+    let off: Vec<_> = grid.iter().filter(|(_, v)| v % 9.0 != 0.0).collect();
+    if !off.is_empty() {
+        return Err(format!("off the 9 px grid: {off:?}"));
+    }
+    let (touch, control, circle) = (sz.get_touch(), sz.get_control(), sz.get_circle());
+    let headline = app.global::<ui::Type>().get_headline().box_height;
+    eq(
+        [
+            ("control >= touch", control >= touch),
+            ("circle <= control", circle <= control),
+            ("circle >= touch", circle >= touch),
+            ("tap-row >= touch", sz.get_tap_row() >= touch),
+            ("box <= tap-row", sz.get_box() <= sz.get_tap_row()),
+            ("header >= Headline", sz.get_header() >= headline),
+            (
+                "lead fits 00:00",
+                sz.get_lead() >= app.get_lead_text_width(),
+            ),
+            (
+                "pager-number fits 12 / 12",
+                sz.get_pager_number() >= app.get_pager_text_width(),
+            ),
+        ]
+        .into_iter()
+        .filter(|(_, ok)| !ok)
+        .collect::<Vec<_>>(),
+        vec![],
+    )
+}
+
 pub fn tokens_golden() -> Result<(), String> {
     let (surface, _app) = show(View::Tokens);
     golden!(page(&surface), "tokens")

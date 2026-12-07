@@ -1,4 +1,5 @@
 import { Screen, Type } from "design/tokens.slint";
+import { Body, BodySecondary } from "design/type.slint";
 import { Fit, Tokens } from "gallery/tokens.slint";
 import { Glyphs } from "gallery/glyphs.slint";
 import { Text } from "gallery/text.slint";
@@ -17,11 +18,16 @@ export component App inherits Window {
     // The boxes of View.sized-buttons, -checkbox and -navigation, the size of View.sized-page, and the width of View.sized-icon.
     in property <length> probe-width;
     in property <length> probe-height;
+    // The widths of the texts Size.lead and Size.pager-number must hold; tests/slint/tokens.rs reads them.
+    out property <length> lead-text-width: lead-probe.preferred-width;
+    out property <length> pager-text-width: pager-probe.preferred-width;
     callback tapped(string);
     width: Screen.width;
     height: Screen.height;
     background: white;
     default-font-family: Type.sans;
+    lead-probe := BodySecondary { visible: false; text: "00:00"; }
+    pager-probe := Body { visible: false; text: "12 / 12"; }
     if view == View.glyphs: Glyphs {}
     if view == View.tokens: Tokens {}
     if view == View.fit: Fit {}

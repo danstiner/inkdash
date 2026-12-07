@@ -47,10 +47,10 @@ pub fn an_icon_is_antialiased_and_takes_its_colour() -> Result<(), String> {
     eq((on_ink.grey[0], on_ink.grey[54 * 108 + 54]), (0, 255))
 }
 
-/// A plus's bar is as many pixels thick as its icon's stroke: 3 at 54, 6 at 108.
+/// A plus's bar is as many pixels thick as its icon's stroke: 2 at 18 and 36, 3 at 45 and 54, 6 at 108.
 pub fn an_icon_stroke_scales_with_its_size() -> Result<(), String> {
     let mut bars = Vec::new();
-    for w in [54, 108] {
+    for w in [18, 36, 45, 54, 108] {
         let (surface, _app) = sized(View::SizedIcon, (w, 0));
         let p = page(&surface).crop(Rect::new(45, 45, w, w));
         let ink = p.ink().ok_or("no plus")?;
@@ -61,7 +61,7 @@ pub fn an_icon_stroke_scales_with_its_size() -> Result<(), String> {
             .sum();
         bars.push((cover + 127) / 255);
     }
-    eq(bars, vec![3, 6])
+    eq(bars, vec![2, 2, 3, 3, 6])
 }
 
 pub fn icons_golden() -> Result<(), String> {

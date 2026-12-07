@@ -3,9 +3,9 @@ import { Icon } from "icons.slint";
 import { Body, BodyEmphasized, BodySecondary } from "type.slint";
 
 // Controls fill the rectangle they are given, and all of it takes a press. Offered less than
-// Size.touch, they keep that. They hold no state: `on` comes from the caller. A disabled or
-// pending control shows no pressed look and fires nothing; a pending one looks as it normally
-// does.
+// Size.touch, they keep that; in a layout with no say, a button is Size.control. They hold no
+// state: `on` comes from the caller. A disabled or pending control shows no pressed look and
+// fires nothing; a pending one looks as it normally does.
 
 export component IconButton inherits Rectangle {
     in property <string> icon;
@@ -14,6 +14,8 @@ export component IconButton inherits Rectangle {
     callback tapped();
     min-width: Size.touch;
     min-height: Size.touch;
+    preferred-width: Size.control;
+    preferred-height: Size.control;
     property <bool> down: touch.pressed;
     if root.enabled: Rectangle {
         background: root.down ? Palette.ink : Palette.paper;
@@ -38,14 +40,18 @@ export component CircleButton inherits Rectangle {
     callback tapped();
     min-width: Size.touch;
     min-height: Size.touch;
+    preferred-width: Size.control;
+    preferred-height: Size.control;
+    // The circle shrinks to fit its box; the icon keeps 9 px of ring margin or shrinks.
+    property <length> diameter: min(Size.circle, min(self.width, self.height));
     // Pressed shows the other state.
     property <bool> filled: touch.pressed ? !on : on;
     if root.enabled: Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        width: Size.circle;
-        height: Size.circle;
-        border-radius: Size.circle / 2;
+        width: root.diameter;
+        height: root.diameter;
+        border-radius: root.diameter / 2;
         border-width: Size.stroke;
         border-color: Palette.ink;
         background: root.filled ? Palette.ink : Palette.paper;
@@ -54,6 +60,7 @@ export component CircleButton inherits Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         name: root.icon;
+        size: min(Size.icon, root.diameter - 2 * Space.xs);
         ink: root.enabled && root.filled ? Palette.paper : Palette.ink;
     }
     touch := TouchArea {
@@ -69,6 +76,8 @@ export component TextButton inherits Rectangle {
     callback tapped();
     min-width: Size.touch;
     min-height: Size.touch;
+    preferred-width: Size.control;
+    preferred-height: Size.control;
     property <bool> down: touch.pressed;
     if root.enabled: Rectangle {
         background: root.down ? Palette.ink : Palette.paper;
@@ -102,6 +111,7 @@ export component CheckboxRow inherits Rectangle {
     callback tapped();
     min-width: Size.touch;
     min-height: Size.touch;
+    preferred-height: Size.tap-row;
     property <bool> down: touch.pressed;
     Rectangle {
         x: 0;
