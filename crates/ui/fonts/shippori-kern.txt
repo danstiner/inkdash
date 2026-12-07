@@ -1,0 +1,14 @@
+# Shippori's Latin has no kerning. These values are starting points, to be tuned on the
+# panel. Thousandths of an em; each line kerns every left character before every right one.
+
+T     | a e o u y à á â ã ä å è é ê ë ò ó ô õ ö ù ú û ü ý ÿ | -60
+W V Y | a e o | -45
+F     | r | -25
+P     | . , | -80
+A     | T V W Y | -50
+T V W Y | A | -50
+L     | T V W Y | -60
+L     | ’ ” | -70
+r     | . , | -40
+‘ “   | A | -50
+A     | ’ ” | -50

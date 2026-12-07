@@ -4,17 +4,19 @@ use std::{env, fs};
 use fontprep::{Edits, GlyphCopy};
 use slint_build::{CompilerConfiguration, EmbedResourcesKind};
 
-/// A font's patches: advances, then (source file, axis values, characters) to copy.
+/// A font's patches: advances, a kerning file, then (source file, axis values, characters) to copy.
 type Patches = (
     &'static [(char, u16)],
+    Option<&'static str>,
     &'static [(&'static str, &'static [(&'static str, f32)], &'static str)],
 );
 
 macro_rules! files {
     ($(($family:expr, $weight:expr, $file:literal, [$(($c:expr, $a:expr)),*],
-        [$(($src:literal, [$(($axis:literal, $at:expr)),*], $chars:literal)),*])),* $(,)?) => {
+        $kern:expr, [$(($src:literal, [$(($axis:literal, $at:expr)),*], $chars:literal)),*])),* $(,)?) => {
         &[$(($file, (
             &[$(($c, $a as u16)),*] as &[(char, u16)],
+            $kern as Option<&str>,
             &[$(($src, &[$(($axis, $at as f32)),*] as &[(&str, f32)], $chars)),*] as &[(&str, &[(&str, f32)], &str)],
         ))),*]
     };
@@ -32,14 +34,19 @@ fn patch_fonts() {
     println!("cargo:rerun-if-changed=fonts");
     let read =
         |path: PathBuf| fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    for &(file, (advances, copies)) in FILES {
+    for &(file, (advances, kern, copies)) in FILES {
         let original = read(from.join(file));
         let sources: Vec<Vec<u8>> = copies
             .iter()
             .map(|&(src, ..)| read(from.join("source").join(src)))
             .collect();
         let chars: Vec<Vec<char>> = copies.iter().map(|c| c.2.chars().collect()).collect();
+        let kerning = kern.map(|k| {
+            let path = from.join(k);
+            String::from_utf8(read(path)).unwrap_or_else(|e| panic!("{k}: {e}"))
+        });
         let edits = Edits {
+            kerning: kerning.as_deref(),
             advances: advances.to_vec(),
             copies: copies
                 .iter()

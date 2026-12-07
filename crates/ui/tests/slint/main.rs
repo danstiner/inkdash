@@ -61,6 +61,7 @@ fn main() {
                 "the_plus_is_narrower_than_zens_own",
                 glyphs::the_plus_is_narrower_than_zens_own,
             ),
+            Case::new("shippori_kerns_to", glyphs::shippori_kerns_to),
             Case::new("glyphs_golden", glyphs::glyphs_golden),
             Case::new(
                 "the_tokens_are_for_this_panel",

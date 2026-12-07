@@ -9,7 +9,8 @@ use crate::{page, show};
 /// 1 serif 700/81, 2 serif 700/54, 3 serif 500/45, 4 sans 400/36, 5 sans 500/36, 6 sans 700/36,
 /// 7 sans 500/32; 8 "€Ж日" in sans 500/36; 9 "Ŵ" in serif 500/45. Below them,
 /// sans 500/36 text for the zero-width space: at x 40, "Water\u{200b}ferns" y 1000, "Waterferns"
-/// y 1060, the first again in a 150 px slot at y 1120; at x 700, "Water" y 1000 and "ferns" y 1060. At y 1000, sans 500/36: "5+3" at x 1200 and "H" at x 1600.
+/// y 1060, the first again in a 150 px slot at y 1120; at x 700, "Water" y 1000 and "ferns" y 1060.
+/// At y 1140, serif 700/81: "To" at x 400, and "T" with "o" after it at x 700. At y 1000, sans 500/36: "5+3" at x 1200 and "H" at x 1600.
 const ROWS: [(u16, u16); 10] = [
     (40, 270),
     (315, 125),
@@ -145,6 +146,22 @@ pub fn the_plus_is_narrower_than_zens_own() -> Result<(), String> {
     (plus as f32 / (cap as f32) < 0.75)
         .then_some(())
         .ok_or(format!("plus {plus} px wide, cap {cap} px"))
+}
+
+pub fn shippori_kerns_to() -> Result<(), String> {
+    let (surface, _app) = show(View::Glyphs);
+    let p = page(&surface);
+    let width = |x| {
+        p.crop(Rect::new(x, 1140, 300, 125))
+            .ink()
+            .map(|r| r.w)
+            .ok_or("nothing drawn")
+    };
+    let (kerned, apart) = (width(400)?, width(700)?);
+    // 60/1000 of 81 px is 5 px.
+    (kerned + 3 <= apart)
+        .then_some(())
+        .ok_or(format!("\"To\" {kerned} px, T and o apart {apart} px"))
 }
 
 pub fn glyphs_golden() -> Result<(), String> {

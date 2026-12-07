@@ -4,6 +4,7 @@
 //! glyphs and metric changes, and `Plan::finish` rewrites every table that must agree.
 
 mod copy;
+mod kern;
 mod plan;
 
 use std::fmt;
@@ -17,6 +18,9 @@ pub struct Edits<'a> {
     pub advances: Vec<(char, u16)>,
     /// Characters to copy in from other fonts.
     pub copies: Vec<GlyphCopy<'a>>,
+    /// Kerning text, added to the font as a `kern` feature: a line is `left | right | value`,
+    /// two lists of characters and a value in thousandths of an em; `#` starts a comment.
+    pub kerning: Option<&'a str>,
 }
 
 /// Characters to copy from another font, at one point in its variation space. Each becomes a
@@ -71,6 +75,9 @@ pub fn patch(font: &[u8], edits: &Edits<'_>) -> Result<Vec<u8>, Error> {
     }
     for copy in &edits.copies {
         plan.copy_glyphs(copy)?;
+    }
+    if let Some(text) = edits.kerning {
+        plan.add_kerning(text)?;
     }
     plan.finish()
 }

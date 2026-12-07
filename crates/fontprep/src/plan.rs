@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use read_fonts::tables::cmap::{CmapSubtable, PlatformId};
 use read_fonts::tables::glyf::Glyph;
-use read_fonts::types::{FWord, GlyphId, Tag, UfWord};
+use read_fonts::types::{FWord, GlyphId, GlyphId16, Tag, UfWord};
 use read_fonts::{FontData, FontRead, FontRef, TableProvider};
 use write_fonts::FontBuilder;
 use write_fonts::from_obj::ToOwnedTable;
@@ -14,7 +14,7 @@ use write_fonts::tables::maxp::Maxp;
 use write_fonts::tables::vhea::Vhea;
 use write_fonts::tables::vmtx::Vmtx;
 
-use crate::Error;
+use crate::{Error, kern};
 
 /// Tables kept per glyph that `finish` leaves as they are.
 const PER_GLYPH: [&[u8; 4]; 11] = [
@@ -43,6 +43,7 @@ pub struct Plan<'a> {
     metrics: Vec<(u16, i16)>,
     new_glyphs: Vec<NewGlyph>,
     advances: BTreeMap<GlyphId, u16>,
+    kerning: Vec<kern::Pair>,
 }
 
 fn read<T>(r: Result<T, read_fonts::ReadError>) -> Result<T, Error> {
@@ -77,6 +78,7 @@ impl<'a> Plan<'a> {
             metrics,
             new_glyphs: Vec::new(),
             advances: BTreeMap::new(),
+            kerning: Vec::new(),
         })
     }
 
@@ -111,10 +113,31 @@ impl<'a> Plan<'a> {
         Ok(())
     }
 
+    /// Adds the kerning in `text` (see `Edits::kerning`) to the font's GPOS as a `kern` feature,
+    /// next to the features it has. A character the font doesn't map is an error.
+    pub fn add_kerning(&mut self, text: &str) -> Result<(), Error> {
+        let glyph = |c: char| -> Result<GlyphId16, Error> {
+            let g = self.map.get(&c).ok_or(Error::Missing(c))?;
+            u16::try_from(g.to_u32())
+                .map(GlyphId16::new)
+                .map_err(|_| Error::TooBig("a glyph id"))
+        };
+        for (left, right, thousandths) in kern::parse(text)? {
+            let units = (f64::from(thousandths) * f64::from(self.upem) / 1000.0).round();
+            let units: i16 = fit(units as i64, "a kerning value")?;
+            for &l in &left {
+                for &r in &right {
+                    self.kerning.push(((glyph(l)?, glyph(r)?), units));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The patched font. Rewrites glyf, loca, hmtx, hhea, maxp, cmap and head (and vmtx and
-    /// vhea where there are any); every other table is copied as it is.
+    /// vhea where there are any, and gpos with kerning); every other table is copied as it is.
     pub fn finish(self) -> Result<Vec<u8>, Error> {
-        if self.new_glyphs.is_empty() && self.advances.is_empty() {
+        if self.new_glyphs.is_empty() && self.advances.is_empty() && self.kerning.is_empty() {
             return Ok(self.data.to_vec());
         }
         let font = &self.font;
@@ -298,6 +321,11 @@ impl<'a> Plan<'a> {
             );
             out.add_table(&vhea).map_err(built)?;
             out.add_table(&Vmtx::new(long(&vertical), Vec::new()))
+                .map_err(built)?;
+        }
+
+        if !self.kerning.is_empty() {
+            out.add_table(&kern::add_kern(font, &self.kerning)?)
                 .map_err(built)?;
         }
 
