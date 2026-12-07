@@ -5,22 +5,21 @@ use ui::fonts::{SANS, SERIF};
 
 use crate::{page, show};
 
-/// The page's rows as (y, height), all at x 40 and 1792 wide: 0 numerals, serif 800/187;
-/// 1 serif 700/84, 2 serif 700/56, 3 serif 500/42, 4 serif 500/37, 5 sans 400/37, 6 sans 500/37,
-/// 7 sans 700/37, 8 sans 400/33, 9 sans 500/33; 10 "€Ж日" in sans 500/37; 11 "Ŵ" in serif 500/42.
-const ROWS: [(u16, u16); 12] = [
-    (40, 280),
-    (320, 130),
-    (450, 90),
-    (540, 70),
-    (610, 60),
-    (670, 60),
-    (730, 60),
-    (790, 60),
-    (850, 56),
-    (906, 56),
-    (980, 60),
-    (1050, 70),
+/// The page's rows as (y, height), all at x 40 and 1792 wide: 0 numerals, serif 700/180;
+/// 1 serif 700/81, 2 serif 800/81, 3 serif 700/54, 4 serif 500/45, 5 sans 400/36, 6 sans 500/36,
+/// 7 sans 700/36, 8 sans 500/32; 9 "€Ж日" in sans 500/36; 10 "Ŵ" in serif 500/45.
+const ROWS: [(u16, u16); 11] = [
+    (40, 270),
+    (315, 125),
+    (445, 125),
+    (575, 85),
+    (665, 70),
+    (740, 56),
+    (800, 56),
+    (860, 56),
+    (920, 52),
+    (976, 56),
+    (1036, 70),
 ];
 
 fn row(p: &Image, k: usize) -> Image {
@@ -37,12 +36,12 @@ pub fn only_our_two_families_are_known() -> Result<(), String> {
 
 pub fn a_character_no_font_has_draws_nothing() -> Result<(), String> {
     let (surface, _app) = show(View::Glyphs);
-    eq(row(&page(&surface), 10).ink(), None)
+    eq(row(&page(&surface), 9).ink(), None)
 }
 
 pub fn a_character_one_family_lacks_comes_from_the_other() -> Result<(), String> {
     let (surface, _app) = show(View::Glyphs);
-    row(&page(&surface), 11)
+    row(&page(&surface), 10)
         .ink()
         .map(|_| ())
         .ok_or("no fallback within our fonts".into())
@@ -77,7 +76,7 @@ pub fn each_size_is_drawn_at_its_own_size() -> Result<(), String> {
     let (surface, _app) = show(View::Glyphs);
     let p = page(&surface);
     let h = |k| row(&p, k).ink().map_or(0, |r| r.h);
-    (h(1) > h(2) && h(2) > h(3) && h(3) > h(4) && h(5) > h(8) && h(8) > 0)
+    (h(1) > h(3) && h(3) > h(4) && h(6) > h(8) && h(8) > 0)
         .then_some(())
         .ok_or("sizes".into())
 }
