@@ -1,0 +1,116 @@
+use golden::{eq, golden};
+use render::Rect;
+use ui::View;
+
+use crate::{
+    Press, cell, centre, cut_look, filled, ink_inside, page, pressed, show, sized, tap_last,
+    taps_of,
+};
+
+/// Column 1's rows start at y 45 and are 108 apart: 0 unchecked, 1 checked, 2 with a detail, 3 a
+/// 200-character task with a detail. Column 2 (612 px right) has disabled copies of rows 0 and 1,
+/// column 3 (1224 px right) pending copies.
+fn row(k: u16) -> Rect {
+    Rect::new(45, 45 + 108 * k, 558, 108)
+}
+
+/// The box in a 108-px row, and the box without its outline.
+const BOX: Rect = Rect::new(0, 36, 36, 36);
+const INSIDE: Rect = Rect::new(4, 40, 28, 28);
+
+fn moved(r: Rect, dx: u16) -> Rect {
+    Rect::new(r.x + dx, r.y, r.w, r.h)
+}
+
+/// Under a cut zone the text is black and white too, so the press is compared with the row
+/// drawn the same way, not pressed: only the box differs.
+fn only_the_box_changes(press: &Press, k: u16) -> Result<(), String> {
+    let calm = cut_look(View::Checkbox, row(k));
+    eq(
+        press.look.changed_from(&calm).is_some_and(|c| BOX.holds(c)),
+        true,
+    )
+}
+
+pub fn pressed_checkbox() -> Result<(), String> {
+    let press = pressed(View::Checkbox, "checkbox", centre(row(0)), row(0))?;
+    only_the_box_changes(&press, 0)?;
+    // The box turns solid ink.
+    eq(press.look.crop(BOX).darkness(), 36 * 36 * 255)
+}
+
+pub fn pressed_checkbox_checked() -> Result<(), String> {
+    let press = pressed(View::Checkbox, "checkbox-checked", centre(row(1)), row(1))?;
+    only_the_box_changes(&press, 1)?;
+    // The tick stays, in paper.
+    filled(&press, INSIDE)
+}
+
+pub fn the_whole_row_takes_the_press() -> Result<(), String> {
+    let (surface, app) = show(View::Checkbox);
+    let taps = taps_of(&app);
+    tap_last(&surface, row(0));
+    eq(taps.borrow().clone(), vec!["checkbox".to_string()])
+}
+
+pub fn the_box_is_smaller_than_the_row() -> Result<(), String> {
+    let (surface, _app) = show(View::Checkbox);
+    // The unchecked row's left end; its text starts at x 99.
+    let left = page(&surface).crop(Rect::new(45, 45, 45, 108));
+    eq((left.ink(), left.is_black_and_white()), (Some(BOX), true))
+}
+
+pub fn disabled_and_pending_rows_ignore_presses() -> Result<(), String> {
+    let (surface, app) = show(View::Checkbox);
+    let (taps, before) = (taps_of(&app), page(&surface));
+    for dx in [612, 1224] {
+        for k in 0..2 {
+            let at = centre(moved(row(k), dx));
+            surface.press(at.0, at.1);
+            eq(&page(&surface), &before)?;
+            surface.release(at.0, at.1);
+        }
+    }
+    eq(taps.borrow().len(), 0)
+}
+
+pub fn a_long_task_stays_in_its_row() -> Result<(), String> {
+    let (surface, _app) = show(View::Checkbox);
+    let p = page(&surface);
+    // The gutter beside the four rows.
+    eq(p.crop(Rect::new(603, 45, 54, 432)).ink(), None)?;
+    p.crop(Rect::new(441, row(3).y, 162, 108))
+        .ink()
+        .map(|_| ())
+        .ok_or("the detail is gone".into())
+}
+
+/// Box 0 of View::SizedCheckbox is an unchecked row with a long task and a detail; box 1 a
+/// checked row.
+pub fn a_checkbox_row_fits_any_size() -> Result<(), String> {
+    for size in [(270, 108), (558, 108), (954, 216)] {
+        let (surface, app) = sized(View::SizedCheckbox, size);
+        let (taps, p) = (taps_of(&app), page(&surface));
+        for k in 0..2 {
+            let b = cell(size, k);
+            let ink = ink_inside(&p, b)?;
+            // The box at the left; the detail at the right.
+            eq((ink.x, k == 1 || ink.right() + 4 >= b.w), (0, true))?;
+            tap_last(&surface, b);
+        }
+        // The box, centred in any height.
+        let left = p.crop(Rect::new(45, 45, 45, size.1));
+        eq(left.ink(), Some(Rect::new(0, (size.1 - 36) / 2, 36, 36)))?;
+        eq(taps.borrow().len(), 2)?;
+    }
+    // Less than the minimum.
+    let (surface, app) = sized(View::SizedCheckbox, (54, 54));
+    let taps = taps_of(&app);
+    tap_last(&surface, Rect::new(45, 45, 108, 108));
+    eq(taps.borrow().len(), 1)
+}
+
+pub fn checkbox_golden() -> Result<(), String> {
+    let (surface, _app) = show(View::Checkbox);
+    golden!(page(&surface), "checkbox")
+}

@@ -1,4 +1,5 @@
 mod buttons;
+mod checkbox;
 mod glyphs;
 mod icons;
 mod text;
@@ -248,6 +249,10 @@ fn main() {
                 "an_icon_is_antialiased_and_takes_its_colour",
                 icons::an_icon_is_antialiased_and_takes_its_colour,
             ),
+            Case::new(
+                "an_icon_stroke_scales_with_its_size",
+                icons::an_icon_stroke_scales_with_its_size,
+            ),
             Case::new("icons_golden", icons::icons_golden),
             Case::new("pressed_icon", buttons::pressed_icon),
             Case::new("pressed_text", buttons::pressed_text),
@@ -271,6 +276,32 @@ fn main() {
                 buttons::a_small_button_keeps_the_touch_minimum,
             ),
             Case::new("buttons_golden", buttons::buttons_golden),
+            Case::new("pressed_checkbox", checkbox::pressed_checkbox),
+            Case::new(
+                "pressed_checkbox_checked",
+                checkbox::pressed_checkbox_checked,
+            ),
+            Case::new(
+                "the_whole_row_takes_the_press",
+                checkbox::the_whole_row_takes_the_press,
+            ),
+            Case::new(
+                "the_box_is_smaller_than_the_row",
+                checkbox::the_box_is_smaller_than_the_row,
+            ),
+            Case::new(
+                "disabled_and_pending_rows_ignore_presses",
+                checkbox::disabled_and_pending_rows_ignore_presses,
+            ),
+            Case::new(
+                "a_long_task_stays_in_its_row",
+                checkbox::a_long_task_stays_in_its_row,
+            ),
+            Case::new(
+                "a_checkbox_row_fits_any_size",
+                checkbox::a_checkbox_row_fits_any_size,
+            ),
+            Case::new("checkbox_golden", checkbox::checkbox_golden),
         ],
     )
 }

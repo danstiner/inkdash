@@ -1,6 +1,6 @@
 import { Palette, Size, Space } from "tokens.slint";
 import { Icon } from "icons.slint";
-import { BodyEmphasized } from "type.slint";
+import { Body, BodyEmphasized, BodySecondary } from "type.slint";
 
 // Controls fill the rectangle they are given, and all of it takes a press. Offered less than
 // Size.touch, they keep that. They hold no state: `on` comes from the caller. A disabled or
@@ -83,6 +83,55 @@ export component TextButton inherits Rectangle {
         horizontal-alignment: center;
         vertical-alignment: center;
         color: root.down ? Palette.paper : Palette.ink;
+    }
+    touch := TouchArea {
+        enabled: root.enabled && !root.pending;
+        clicked => { root.tapped(); }
+    }
+}
+
+// A box at the left, centred in the height, then the task and, at the right, its detail. The
+// detail keeps its width; the task elides. `checked` is the state shown: a pending row is given
+// the one it is heading for.
+export component CheckboxRow inherits Rectangle {
+    in property <string> text;
+    in property <string> detail;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    in property <bool> pending;
+    callback tapped();
+    min-width: Size.touch;
+    min-height: Size.touch;
+    property <bool> down: touch.pressed;
+    Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: Size.box;
+        height: Size.box;
+        border-width: root.enabled ? Size.stroke : 0;
+        border-color: Palette.ink;
+        background: root.enabled && root.down ? Palette.ink : Palette.paper;
+        if root.checked: Icon {
+            x: 0;
+            y: 0;
+            name: "check";
+            size: Size.box;
+            stroke: Size.check-stroke;
+            ink: root.enabled && root.down ? Palette.paper : Palette.ink;
+        }
+    }
+    Body {
+        x: Size.box + Space.s;
+        y: (parent.height - self.height) / 2;
+        // A gap is kept beside the detail even when there is none.
+        width: parent.width - self.x - detail-text.width - Space.s;
+        text: root.text;
+    }
+    detail-text := BodySecondary {
+        x: parent.width - self.width;
+        y: (parent.height - self.height) / 2;
+        width: self.preferred-width;
+        text: root.detail;
     }
     touch := TouchArea {
         enabled: root.enabled && !root.pending;
