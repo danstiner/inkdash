@@ -1,5 +1,6 @@
 mod buttons;
 mod checkbox;
+mod dashboard;
 mod glyphs;
 mod icons;
 mod navigation;
@@ -304,6 +305,10 @@ fn main() {
                 "a_small_circle_shrinks_to_its_box",
                 buttons::a_small_circle_shrinks_to_its_box,
             ),
+            Case::new(
+                "a_text_button_keeps_its_label",
+                buttons::a_text_button_keeps_its_label,
+            ),
             Case::new("buttons_golden", buttons::buttons_golden),
             Case::new("pressed_checkbox", checkbox::pressed_checkbox),
             Case::new(
@@ -380,6 +385,27 @@ fn main() {
                 reach::a_press_in_the_reach_looks_pressed_only_in_the_box,
             ),
             Case::new("navigation_golden", navigation::navigation_golden),
+            Case::new(
+                "the_slots_sit_on_the_grid",
+                dashboard::the_slots_sit_on_the_grid,
+            ),
+            Case::new(
+                "the_blocks_fill_the_screen",
+                dashboard::the_blocks_fill_the_screen,
+            ),
+            Case::new(
+                "a_layout_is_picked_by_name",
+                dashboard::a_layout_is_picked_by_name,
+            ),
+            Case::new(
+                "a_slots_reach_reaches_the_edge_control",
+                dashboard::a_slots_reach_reaches_the_edge_control,
+            ),
+            Case::new(
+                "a_widget_fills_any_slot",
+                dashboard::a_widget_fills_any_slot,
+            ),
+            Case::new("dashboard_golden", dashboard::dashboard_golden),
         ],
     )
 }

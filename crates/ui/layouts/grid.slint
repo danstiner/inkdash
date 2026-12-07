@@ -1,0 +1,60 @@
+// Three slots over four cards. A layout only places slots and gives each its reach: half the
+// gap toward a neighbour, the margin toward a screen edge.
+import { Grid, Screen } from "../design/tokens.slint";
+import { Placeholder } from "../widgets/placeholder.slint";
+
+component Top inherits Placeholder {
+    in property <int> column;
+    x: Grid.left(column);
+    width: Grid.span(4);
+    y: Grid.top-y;
+    height: Grid.top-height;
+}
+
+component Card inherits Placeholder {
+    in property <int> column;
+    x: Grid.left(column);
+    width: Grid.span(3);
+    y: Grid.cards-y;
+    height: Grid.card-height;
+}
+
+export component GridColumns inherits Rectangle {
+    width: Screen.width;
+    height: Screen.height;
+    Top {
+        column: 0;
+        name: "Left";
+        reach: { left: Grid.margin, top: Grid.margin, right: Grid.gutter / 2, bottom: Grid.block-gap / 2 };
+    }
+    Top {
+        column: 4;
+        name: "Middle";
+        reach: { left: Grid.gutter / 2, top: Grid.margin, right: Grid.gutter / 2, bottom: Grid.block-gap / 2 };
+    }
+    Top {
+        column: 8;
+        name: "Right";
+        reach: { left: Grid.gutter / 2, top: Grid.margin, right: Grid.margin, bottom: Grid.block-gap / 2 };
+    }
+    Card {
+        column: 0;
+        name: "Heat";
+        reach: { left: Grid.margin, top: Grid.block-gap / 2, right: Grid.gutter / 2, bottom: Grid.margin };
+    }
+    Card {
+        column: 3;
+        name: "Actions";
+        reach: { left: Grid.gutter / 2, top: Grid.block-gap / 2, right: Grid.gutter / 2, bottom: Grid.margin };
+    }
+    Card {
+        column: 6;
+        name: "EV";
+        reach: { left: Grid.gutter / 2, top: Grid.block-gap / 2, right: Grid.gutter / 2, bottom: Grid.margin };
+    }
+    Card {
+        column: 9;
+        name: "Home";
+        reach: { left: Grid.gutter / 2, top: Grid.block-gap / 2, right: Grid.margin, bottom: Grid.margin };
+    }
+}

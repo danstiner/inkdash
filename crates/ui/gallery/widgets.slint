@@ -1,0 +1,46 @@
+// Fixtures for the widget contract; tests/slint/dashboard.rs relies on their places.
+import { Grid, Reach, Size, Space } from "../design/tokens.slint";
+import { IconButton } from "../design/controls.slint";
+import { Placeholder } from "../widgets/placeholder.slint";
+
+// A stand-in with a 200-character name, in a box of w x h at the margins.
+export component SizedWidgets inherits Rectangle {
+    in property <length> w;
+    in property <length> h;
+    HorizontalLayout {
+        x: Grid.margin;
+        y: Grid.margin;
+        width: root.w;
+        height: root.h;
+        Placeholder {
+            name: "Water the ferns, pay the plumber, post the parcel, pick up the bread, call Ines about lunch on Thursday, and then take the old lamp to the repair cafe before it closes at five o'clock, and more, or so";
+        }
+    }
+}
+
+component EdgeWidget inherits Rectangle {
+    in property <Reach> reach;
+    callback tapped(string);
+    IconButton {
+        x: 0;
+        y: (parent.height - Size.control) / 2;
+        width: Size.control;
+        height: Size.control;
+        icon: "plus";
+        reach: { left: root.reach.left, top: 0, right: 0, bottom: 0 };
+        tapped => { root.tapped("edge"); }
+    }
+}
+
+// An EdgeWidget in the top-left slot of the grid, with a reach of 27 on every side.
+export component ReachWidget inherits Rectangle {
+    callback tapped(string);
+    EdgeWidget {
+        x: Grid.margin;
+        y: Grid.margin;
+        width: Grid.span(4);
+        height: Grid.top-height;
+        reach: { left: Space.m, top: Space.m, right: Space.m, bottom: Space.m };
+        tapped(n) => { root.tapped(n); }
+    }
+}

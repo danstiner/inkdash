@@ -16,7 +16,13 @@ pub fn views() -> &'static [(&'static str, View)] {
         ("buttons", View::Buttons),
         ("checkbox", View::Checkbox),
         ("navigation", View::Navigation),
+        ("dashboard", View::Dashboard),
     ]
+}
+
+/// The dashboard's layouts, one for each file in `layouts/` (but the test-only ones).
+pub fn layouts() -> &'static [&'static str] {
+    &["grid"]
 }
 
 /// Makes the app. Panics unless `fonts::install()` ran on this thread before Slint started:

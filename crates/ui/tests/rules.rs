@@ -177,3 +177,37 @@ fn every_token_is_a_whole_number_of_pixels() {
         );
     }
 }
+
+#[test]
+fn widgets_and_layouts_keep_to_their_contract() {
+    let root = env!("CARGO_MANIFEST_DIR");
+    for file in slint_files(format!("{root}/widgets")) {
+        let text = std::fs::read_to_string(&file).unwrap();
+        for word in ["Screen", "Grid", "clip"] {
+            assert!(!text.contains(word), "{file:?} names {word}");
+        }
+    }
+    let mut stems = Vec::new();
+    for file in slint_files(format!("{root}/layouts")) {
+        for line in std::fs::read_to_string(&file).unwrap().lines() {
+            if line.starts_with("import") {
+                let from = line.split('"').nth(1).unwrap_or_default();
+                assert!(
+                    from == "../design/tokens.slint" || from.starts_with("../widgets/"),
+                    "{file:?}: {line}"
+                );
+            }
+        }
+        let stem = file.file_stem().unwrap().to_str().unwrap().to_string();
+        // Test-only layouts are not listed.
+        if !stem.starts_with("test-") {
+            stems.push(stem);
+        }
+    }
+    stems.sort();
+    assert_eq!(stems, ui::layouts());
+    let dashboard = std::fs::read_to_string(format!("{root}/screens/dashboard.slint")).unwrap();
+    for name in ui::layouts() {
+        assert!(dashboard.contains(&format!("\"{name}\"")), "{name}");
+    }
+}
