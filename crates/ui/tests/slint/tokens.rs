@@ -46,26 +46,57 @@ pub fn every_text_style_names_a_registered_font() -> Result<(), String> {
     Ok(())
 }
 
-/// Column 3 starts at x 1272 and is 560 wide. The page draws the rule there at y 1260 and
-/// the stroke at y 1312.
+/// Column 3 starts at x 1269 and is 558 wide. The page draws the rule there at y 1251 and
+/// the stroke at y 1305.
 pub fn rules_are_exact_and_have_no_grey_edge() -> Result<(), String> {
     let (surface, _app) = show(View::Tokens);
     let p = page(&surface);
     let (rule, stroke) = (
-        p.crop(Rect::new(1272, 1240, 560, 40)),
-        p.crop(Rect::new(1272, 1292, 560, 40)),
+        p.crop(Rect::new(1269, 1231, 558, 40)),
+        p.crop(Rect::new(1269, 1285, 558, 40)),
     );
     eq(
         (rule.ink(), stroke.ink()),
         (
-            Some(Rect::new(0, 20, 560, 2)),
-            Some(Rect::new(0, 20, 560, 4)),
+            Some(Rect::new(0, 20, 558, 2)),
+            Some(Rect::new(0, 20, 558, 4)),
         ),
     )?;
     eq(
         (rule.is_black_and_white(), stroke.is_black_and_white()),
         (true, true),
     )
+}
+
+/// Slint clips text to its element. Each style's sample must leave 1 px clear above and below.
+pub fn every_style_holds_its_ink() -> Result<(), String> {
+    let (surface, app) = show(View::Fit);
+    let p = page(&surface);
+    let (g, t) = (app.global::<ui::Grid>(), app.global::<ui::Type>());
+    let gap = app.global::<ui::Space>().get_xxl();
+    let mut y = g.get_margin();
+    for s in t.get_all().iter() {
+        let h = s.box_height;
+        let ink = p
+            .crop(Rect::new(
+                g.get_margin() as u16,
+                y as u16,
+                g.get_column() as u16 * 4,
+                h as u16,
+            ))
+            .ink()
+            .ok_or(format!("{}: blank", s.name))?;
+        if ink.y < 1 || ink.y + ink.h + 1 > h as u16 {
+            return Err(format!(
+                "{}: ink y {}..{} in a box of {h}",
+                s.name,
+                ink.y,
+                ink.y + ink.h
+            ));
+        }
+        y += h + gap;
+    }
+    Ok(())
 }
 
 pub fn tokens_golden() -> Result<(), String> {

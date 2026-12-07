@@ -1,13 +1,13 @@
 // The tokens and text styles on one page. tests/slint/tokens.rs relies on the rule and the
 // stroke at the foot of the third column.
 import { Grid, Palette, Screen, Size, Space, Type } from "../design/tokens.slint";
-import { Body, Caption, Display, Heading, Label, Reading, ReadingSmall, Secondary, Strong, Title } from "../design/type.slint";
+import { Body, BodyEmphasized, BodyLarge, BodySecondary, Display, Headline, Label, Title } from "../design/type.slint";
 
 // A style's name over its sample.
 component Sample inherits VerticalLayout {
     in property <string> name;
     spacing: Space.xs;
-    Caption { text: name; }
+    Label { text: Type.label.caps ? name.to-uppercase() : name; }
     @children
 }
 
@@ -30,7 +30,7 @@ component Swatch inherits Rectangle {
             border-color: backdrop == Palette.paper ? Palette.ink : Palette.paper;
         }
     }
-    Caption { x: Size.touch + Space.s; text: name; vertical-alignment: center; }
+    Body { x: Size.touch + Space.s; text: name; y: (parent.height - self.height) / 2; }
 }
 
 export component Tokens inherits Rectangle {
@@ -43,11 +43,10 @@ export component Tokens inherits Rectangle {
         width: Grid.span(4);
         spacing: Space.s;
         alignment: start;
-        Sample { name: Type.display.name; Display { text: "12"; } }
-        Sample { name: Type.title.name; Title { text: "Wednesday"; } }
-        Sample { name: Type.heading.name; Heading { text: "Water the ferns 123"; } }
-        Sample { name: Type.reading.name; Reading { text: "Water the ferns 123"; } }
-        Sample { name: Type.reading-small.name; ReadingSmall { text: "Water the ferns 123"; } }
+        Sample { name: Type.display.name; Display { text: "23"; } }
+        Sample { name: Type.headline.name; Headline { text: "Wednesday"; } }
+        Sample { name: Type.title.name; Title { text: "Water the ferns 123"; } }
+        Sample { name: Type.body-large.name; BodyLarge { text: "Water the ferns 123"; } }
     }
 
     VerticalLayout {
@@ -57,19 +56,13 @@ export component Tokens inherits Rectangle {
         spacing: Space.s;
         alignment: start;
         Sample { name: Type.body.name; Body { text: "Water the ferns 123"; } }
-        Sample { name: Type.strong.name; Strong { text: "Water the ferns 123"; } }
-        Sample { name: Type.secondary.name; Secondary { text: "Water the ferns 123"; } }
+        Sample { name: Type.body-emphasized.name; BodyEmphasized { text: "Water the ferns 123"; } }
+        Sample { name: Type.body-secondary.name; BodySecondary { text: "Water the ferns 123"; } }
         Sample { name: Type.label.name; Label { text: Type.label.caps ? "WATER THE FERNS 123" : "Water the ferns 123"; } }
-        Sample { name: Type.caption.name; Caption { text: "Water the ferns 123"; } }
         Sample {
             name: "Secondary by weight";
             Body { text: "Water the ferns"; }
-            Secondary { text: "Every other day"; }
-        }
-        Sample {
-            name: "Secondary by size";
-            Body { text: "Water the ferns"; }
-            Caption { text: "Every other day"; }
+            BodySecondary { text: "Every other day"; }
         }
     }
 
@@ -108,5 +101,28 @@ export component Tokens inherits Rectangle {
         width: Grid.span(4);
         height: Size.stroke;
         background: Palette.ink;
+    }
+}
+
+// Each style over a sample with a capital accent, a descender and figures, to check that its
+// element holds the ink. tests/slint/tokens.rs relies on the order, the column and the gap.
+export component Fit inherits Rectangle {
+    width: Screen.width;
+    height: Screen.height;
+
+    VerticalLayout {
+        x: Grid.left(0);
+        y: Grid.margin;
+        width: Grid.span(4);
+        spacing: Space.xxl;
+        alignment: start;
+        Display { text: "23"; }
+        Headline { text: "Égy"; }
+        Title { text: "Égy"; }
+        BodyLarge { text: "Égy"; }
+        Body { text: "Égy"; }
+        BodyEmphasized { text: "Égy"; }
+        BodySecondary { text: "Égy"; }
+        Label { text: "ÉGY"; }
     }
 }

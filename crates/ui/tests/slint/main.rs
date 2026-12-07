@@ -73,6 +73,10 @@ fn main() {
                 "rules_are_exact_and_have_no_grey_edge",
                 tokens::rules_are_exact_and_have_no_grey_edge,
             ),
+            Case::new(
+                "every_style_holds_its_ink",
+                tokens::every_style_holds_its_ink,
+            ),
             Case::new("tokens_golden", tokens::tokens_golden),
         ],
     )
