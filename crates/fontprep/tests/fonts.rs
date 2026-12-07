@@ -463,3 +463,148 @@ fn adding_glyphs_is_refused_when_a_per_glyph_table_would_fall_short() {
     };
     assert!(what.contains("hdmx"), "{what}");
 }
+
+const KERN: &[(&str, &str, i16)] = &[
+    ("T", "aeouyé", -60),
+    ("WVY", "aeo", -45),
+    ("P", ".,", -80),
+    ("A", "TVWY", -50),
+    ("TVWY", "A", -50),
+    ("L", "’”", -70),
+];
+
+fn kerned(file: &str) -> Vec<u8> {
+    let edits = Edits {
+        kerning: KERN,
+        ..Edits::default()
+    };
+    patch(&load(file), &edits).unwrap()
+}
+
+/// The x advance change the font's `kern` feature gives `left` followed by `right`.
+fn kern_of(font: &FontRef, left: char, right: char) -> i16 {
+    use read_fonts::tables::gpos::PairPos;
+    let (l, r) = (gid(font, left).unwrap(), gid(font, right).unwrap());
+    let gpos = font.gpos().unwrap();
+    let list = gpos.lookup_list().unwrap();
+    let mut found = 0;
+    for rec in gpos.feature_list().unwrap().feature_records() {
+        if rec.feature_tag() != Tag::new(b"kern") {
+            continue;
+        }
+        let feature = rec
+            .feature(gpos.feature_list().unwrap().offset_data())
+            .unwrap();
+        for index in feature.lookup_list_indices() {
+            let lookup = list.lookups().get(index.get() as usize).unwrap();
+            let read_fonts::tables::gpos::PositionLookup::Pair(lookup) = lookup else {
+                continue;
+            };
+            for sub in lookup.subtables().iter() {
+                let PairPos::Format2(sub) = sub.unwrap() else {
+                    continue;
+                };
+                if sub.coverage().unwrap().get(l).is_none() {
+                    continue;
+                }
+                let c1 = sub.class_def1().unwrap().get(l);
+                let c2 = sub.class_def2().unwrap().get(r);
+                let record = sub.class1_records().get(c1 as usize).unwrap();
+                let record = record.class2_records().get(c2 as usize).unwrap();
+                found += record.value_record1().x_advance().unwrap_or(0);
+            }
+        }
+    }
+    found
+}
+
+fn tag_list(font: &FontRef) -> Vec<String> {
+    let gpos = font.gpos().unwrap();
+    gpos.feature_list()
+        .unwrap()
+        .feature_records()
+        .iter()
+        .map(|r| r.feature_tag().to_string())
+        .collect()
+}
+
+#[test]
+fn kerning_pairs_are_in_the_new_gpos() {
+    for file in ["ShipporiMinchoB1-Medium.ttf", "ShipporiMinchoB1-Bold.ttf"] {
+        let data = kerned(file);
+        let font = FontRef::new(&data).unwrap();
+        assert_eq!(kern_of(&font, 'T', 'o'), -60, "{file}");
+        assert_eq!(kern_of(&font, 'T', 'é'), -60, "{file}");
+        assert_eq!(kern_of(&font, 'W', 'a'), -45, "{file}");
+        assert_eq!(kern_of(&font, 'A', 'V'), -50, "{file}");
+        assert_eq!(kern_of(&font, 'V', 'A'), -50, "{file}");
+        assert_eq!(kern_of(&font, 'L', '’'), -70, "{file}");
+        assert_eq!(kern_of(&font, 'P', ','), -80, "{file}");
+        assert_eq!(kern_of(&font, 'H', 'o'), 0, "{file}");
+        assert_eq!(kern_of(&font, 'o', 'T'), 0, "{file}");
+        assert_eq!(kern_of(&font, 'T', 'A'), -50, "{file}");
+    }
+}
+
+#[test]
+fn kerning_keeps_the_other_features_and_tables() {
+    let file = "ShipporiMinchoB1-Medium.ttf";
+    let before = load(file);
+    let after = kerned(file);
+    let (old, new) = (
+        FontRef::new(&before).unwrap(),
+        FontRef::new(&after).unwrap(),
+    );
+    let features = tag_list(&new);
+    for kept in tag_list(&old) {
+        assert!(features.contains(&kept), "{kept}");
+    }
+    assert_eq!(features.len(), tag_list(&old).len() + 1);
+    assert!(features.contains(&"kern".to_string()));
+    assert_eq!(count(&old), count(&new));
+    assert_eq!(entries(&old), entries(&new));
+    for t in tags(&old) {
+        if [
+            b"GPOS", b"head", b"maxp", b"hhea", b"hmtx", b"loca", b"cmap",
+        ]
+        .contains(&&t.to_be_bytes())
+        {
+            continue;
+        }
+        assert_eq!(
+            old.data_for_tag(t).unwrap().as_bytes(),
+            new.data_for_tag(t).unwrap().as_bytes(),
+            "{t}"
+        );
+    }
+    assert_eq!(tags(&old), tags(&new));
+    assert!(new.data_for_tag(Tag::new(b"GSUB")).is_some());
+}
+
+#[test]
+fn kerning_is_deterministic() {
+    let file = "ShipporiMinchoB1-Bold.ttf";
+    let a = kerned(file);
+    assert_eq!(a, kerned(file));
+}
+
+#[test]
+fn kerning_applies_with_added_glyphs() {
+    let data = with_glyphs("ShipporiMinchoB1-Medium.ttf");
+    let mut plan = Plan::new(&data).unwrap();
+    plan.add_kerning(&[("T", "o", -60)]).unwrap();
+    let out = plan.finish().unwrap();
+    let font = FontRef::new(&out).unwrap();
+    assert_eq!(kern_of(&font, 'T', 'o'), -60);
+    assert_eq!(gid(&font, COPY).unwrap().to_u32(), count(&font) as u32 - 1);
+}
+
+#[test]
+fn an_unknown_kerning_character_is_an_error() {
+    let data = load("ShipporiMinchoB1-Medium.ttf");
+    let mut plan = Plan::new(&data).unwrap();
+    assert!(matches!(
+        plan.add_kerning(&[("T", "o\u{E123}", -60)]),
+        Err(fontprep::Error::Missing('\u{E123}'))
+    ));
+}

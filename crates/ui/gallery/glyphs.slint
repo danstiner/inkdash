@@ -30,4 +30,8 @@ export component Glyphs inherits Rectangle {
     // The plus is Source Sans's, narrower than Zen's: its width against the cap height of the H beside it.
     Text { x: 1200px; y: 1000px; width: 300px; height: 56px; color: black; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "5+3"; }
     Text { x: 1600px; y: 1000px; width: 100px; height: 56px; color: black; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "H"; }
+    // Shippori kerns "To"; the same letters as two texts, the second where the first ends, are not kerned.
+    Text { x: 400px; y: 1140px; width: 300px; height: 125px; color: black; font-family: "Shippori Mincho B1"; font-weight: 700; font-size: 81px; text: "To"; }
+    first := Text { x: 700px; y: 1140px; height: 125px; color: black; font-family: "Shippori Mincho B1"; font-weight: 700; font-size: 81px; text: "T"; }
+    Text { x: first.x + first.preferred-width; y: 1140px; height: 125px; color: black; font-family: "Shippori Mincho B1"; font-weight: 700; font-size: 81px; text: "o"; }
 }

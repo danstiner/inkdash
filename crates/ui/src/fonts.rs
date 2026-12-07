@@ -29,7 +29,7 @@ macro_rules! latin {
 }
 
 macro_rules! files {
-    ($(($family:expr, $weight:expr, $file:literal, $advances:tt, $copies:tt)),* $(,)?) => {
+    ($(($family:expr, $weight:expr, $file:literal, $advances:tt, $kern:expr, $copies:tt)),* $(,)?) => {
         [$(latin!($family, $weight, $file)),*]
     };
 }
