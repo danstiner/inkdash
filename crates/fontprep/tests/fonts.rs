@@ -464,12 +464,18 @@ fn adding_glyphs_is_refused_when_a_per_glyph_table_would_fall_short() {
     assert!(what.contains("hdmx"), "{what}");
 }
 
-const KERN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../ui/fonts/shippori-kern.txt");
+const KERN: &[(&str, &str, i16)] = &[
+    ("T", "aeouyé", -60),
+    ("WVY", "aeo", -45),
+    ("P", ".,", -80),
+    ("A", "TVWY", -50),
+    ("TVWY", "A", -50),
+    ("L", "’”", -70),
+];
 
 fn kerned(file: &str) -> Vec<u8> {
-    let text = std::fs::read_to_string(KERN).unwrap();
     let edits = Edits {
-        kerning: Some(&text),
+        kerning: KERN,
         ..Edits::default()
     };
     patch(&load(file), &edits).unwrap()
@@ -586,7 +592,7 @@ fn kerning_is_deterministic() {
 fn kerning_applies_with_added_glyphs() {
     let data = with_glyphs("ShipporiMinchoB1-Medium.ttf");
     let mut plan = Plan::new(&data).unwrap();
-    plan.add_kerning("T | o | -60").unwrap();
+    plan.add_kerning(&[("T", "o", -60)]).unwrap();
     let out = plan.finish().unwrap();
     let font = FontRef::new(&out).unwrap();
     assert_eq!(kern_of(&font, 'T', 'o'), -60);
@@ -598,8 +604,7 @@ fn an_unknown_kerning_character_is_an_error() {
     let data = load("ShipporiMinchoB1-Medium.ttf");
     let mut plan = Plan::new(&data).unwrap();
     assert!(matches!(
-        plan.add_kerning("T | \u{E123} | -60"),
+        plan.add_kerning(&[("T", "o\u{E123}", -60)]),
         Err(fontprep::Error::Missing('\u{E123}'))
     ));
-    assert!(plan.add_kerning("T | o").is_err());
 }

@@ -4,10 +4,13 @@ use std::{env, fs};
 use fontprep::{Edits, GlyphCopy};
 use slint_build::{CompilerConfiguration, EmbedResourcesKind};
 
-/// A font's patches: advances, a kerning file, then (source file, axis values, characters) to copy.
+/// Kerning: (left characters, right characters, thousandths of an em).
+type Pair = (&'static str, &'static str, i16);
+
+/// A font's patches: advances, kerning pairs, then (source file, axis values, characters) to copy.
 type Patches = (
     &'static [(char, u16)],
-    Option<&'static str>,
+    Option<&'static [Pair]>,
     &'static [(&'static str, &'static [(&'static str, f32)], &'static str)],
 );
 
@@ -16,11 +19,14 @@ macro_rules! files {
         $kern:expr, [$(($src:literal, [$(($axis:literal, $at:expr)),*], $chars:literal)),*])),* $(,)?) => {
         &[$(($file, (
             &[$(($c, $a as u16)),*] as &[(char, u16)],
-            $kern as Option<&str>,
+            $kern as Option<&[Pair]>,
             &[$(($src, &[$(($axis, $at as f32)),*] as &[(&str, f32)], $chars)),*] as &[(&str, &[(&str, f32)], &str)],
         ))),*]
     };
 }
+
+/// Shippori's kerning, from kern.in.
+const SHIPPORI_KERNING: &[Pair] = include!("kern.in");
 
 /// (file, patches) of each registered font, from files.in.
 const FILES: &[(&str, Patches)] = include!("files.in");
@@ -41,12 +47,8 @@ fn patch_fonts() {
             .map(|&(src, ..)| read(from.join("source").join(src)))
             .collect();
         let chars: Vec<Vec<char>> = copies.iter().map(|c| c.2.chars().collect()).collect();
-        let kerning = kern.map(|k| {
-            let path = from.join(k);
-            String::from_utf8(read(path)).unwrap_or_else(|e| panic!("{k}: {e}"))
-        });
         let edits = Edits {
-            kerning: kerning.as_deref(),
+            kerning: kern.unwrap_or(&[]),
             advances: advances.to_vec(),
             copies: copies
                 .iter()

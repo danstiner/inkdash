@@ -18,9 +18,9 @@ pub struct Edits<'a> {
     pub advances: Vec<(char, u16)>,
     /// Characters to copy in from other fonts.
     pub copies: Vec<GlyphCopy<'a>>,
-    /// Kerning text, added to the font as a `kern` feature: a line is `left | right | value`,
-    /// two lists of characters and a value in thousandths of an em; `#` starts a comment.
-    pub kerning: Option<&'a str>,
+    /// Kerning added to the font as a `kern` feature: (left characters, right characters, value
+    /// in thousandths of an em), each pair of one left and one right character.
+    pub kerning: &'a [(&'a str, &'a str, i16)],
 }
 
 /// Characters to copy from another font, at one point in its variation space. Each becomes a
@@ -76,8 +76,6 @@ pub fn patch(font: &[u8], edits: &Edits<'_>) -> Result<Vec<u8>, Error> {
     for copy in &edits.copies {
         plan.copy_glyphs(copy)?;
     }
-    if let Some(text) = edits.kerning {
-        plan.add_kerning(text)?;
-    }
+    plan.add_kerning(edits.kerning)?;
     plan.finish()
 }

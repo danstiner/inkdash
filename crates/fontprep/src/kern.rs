@@ -1,7 +1,4 @@
-//! Kerning from a text file, as a `kern` feature merged into the font's GPOS.
-//!
-//! Each line is `left | right | value`: two lists of characters and a value in thousandths of
-//! an em, applied to every pair of one left and one right character. `#` starts a comment.
+//! Kerning pairs as a `kern` feature merged into the font's GPOS.
 
 use std::collections::BTreeMap;
 
@@ -19,43 +16,6 @@ use crate::Error;
 
 /// One pair adjustment in font units.
 pub(crate) type Pair = ((GlyphId16, GlyphId16), i16);
-
-/// One line of kerning text: left characters, right characters, value.
-type Rule = (Vec<char>, Vec<char>, i16);
-
-/// The text's lines.
-pub(crate) fn parse(text: &str) -> Result<Vec<Rule>, Error> {
-    let bad = |line: &str| {
-        Error::Unsupported(format!(
-            "kerning line {line:?}: want `left | right | value`"
-        ))
-    };
-    let mut rules = Vec::new();
-    for line in text.lines() {
-        let line = line.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
-            continue;
-        }
-        let parts: Vec<&str> = line.split('|').collect();
-        let [left, right, value] = parts[..] else {
-            return Err(bad(line));
-        };
-        let chars = |s: &str| -> Result<Vec<char>, Error> {
-            s.split_whitespace()
-                .map(|w| {
-                    let mut it = w.chars();
-                    match (it.next(), it.next()) {
-                        (Some(c), None) => Ok(c),
-                        _ => Err(bad(line)),
-                    }
-                })
-                .collect()
-        };
-        let value = value.trim().parse().map_err(|_| bad(line))?;
-        rules.push((chars(left)?, chars(right)?, value));
-    }
-    Ok(rules)
-}
 
 /// The font's GPOS with a `kern` feature added to every script, and the pairs in a class-based
 /// pair adjustment lookup. The existing features and lookups stay.

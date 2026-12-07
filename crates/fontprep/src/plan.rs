@@ -113,20 +113,20 @@ impl<'a> Plan<'a> {
         Ok(())
     }
 
-    /// Adds the kerning in `text` (see `Edits::kerning`) to the font's GPOS as a `kern` feature,
+    /// Adds `pairs` (see `Edits::kerning`) to the font's GPOS as a `kern` feature,
     /// next to the features it has. A character the font doesn't map is an error.
-    pub fn add_kerning(&mut self, text: &str) -> Result<(), Error> {
+    pub fn add_kerning(&mut self, pairs: &[(&str, &str, i16)]) -> Result<(), Error> {
         let glyph = |c: char| -> Result<GlyphId16, Error> {
             let g = self.map.get(&c).ok_or(Error::Missing(c))?;
             u16::try_from(g.to_u32())
                 .map(GlyphId16::new)
                 .map_err(|_| Error::TooBig("a glyph id"))
         };
-        for (left, right, thousandths) in kern::parse(text)? {
+        for &(left, right, thousandths) in pairs {
             let units = (f64::from(thousandths) * f64::from(self.upem) / 1000.0).round();
             let units: i16 = fit(units as i64, "a kerning value")?;
-            for &l in &left {
-                for &r in &right {
+            for l in left.chars() {
+                for r in right.chars() {
                     self.kerning.push(((glyph(l)?, glyph(r)?), units));
                 }
             }
