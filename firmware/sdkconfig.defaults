@@ -3,6 +3,9 @@ CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_USE_MALLOC=y
+# Run at 240 MHz (default 160): drawing and text rasterising are CPU-bound, so
+# finishing sooner and sleeping again uses less energy per wake.
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 # Skip the PSRAM test at boot: every wake from deep sleep is a boot.
 CONFIG_SPIRAM_MEMTEST=n
 # Rust needs more stack than ESP-IDF's 3.5 KB default for the main task.
