@@ -15,6 +15,9 @@ const BUTTONS: [(&str, Rect); 4] = [
     ("text", Rect::new(45, 279, 558, 108)),
 ];
 
+/// The order of the sized buttons' taps.
+const ORDER: [&str; 4] = ["icon", "circle", "circle-on", "text"];
+
 fn button(name: &str) -> Rect {
     BUTTONS.iter().find(|b| b.0 == name).unwrap().1
 }
@@ -113,7 +116,20 @@ pub fn buttons_fit_any_size() -> Result<(), String> {
                 // The plus is centred.
                 0 => eq((ink.x + ink.right(), ink.y + ink.bottom()), (b.w, b.h))?,
                 // The circle keeps its size.
-                1 | 2 => eq(ink, Rect::new((b.w - 90) / 2, (b.h - 90) / 2, 90, 90))?,
+                1 | 2 => {
+                    eq(ink, Rect::new((b.w - 90) / 2, (b.h - 90) / 2, 90, 90))?;
+                    // The bulb is centred in the circle: ink on paper, or paper on ink.
+                    let inside = Rect::new(b.x + (b.w - 54) / 2, b.y + (b.h - 54) / 2, 54, 54);
+                    let mut area = p.crop(inside);
+                    if k == 2 {
+                        area.grey = area.grey.iter().map(|g| 255 - g).collect();
+                    }
+                    let bulb = area.ink().ok_or("no bulb")?;
+                    let (cx, cy) = (2 * bulb.x + bulb.w, 2 * bulb.y + bulb.h);
+                    if cx.abs_diff(54) > 2 || cy.abs_diff(54) > 2 {
+                        return Err(format!("circle {k}: the bulb is off centre, at {bulb:?}"));
+                    }
+                }
                 _ => {
                     // The outline is the box.
                     eq(ink, whole(b))?;
@@ -125,12 +141,28 @@ pub fn buttons_fit_any_size() -> Result<(), String> {
                     p.crop(Rect::new(b.x + 13, b.y + 4, b.w - 26, b.h - 8))
                         .ink()
                         .ok_or("no label")?;
+                    // The label is centred in the outline; it elides, so it starts at the
+                    // left padding and ends before the right one.
+                    let label = p
+                        .crop(Rect::new(b.x + 4, b.y + 4, b.w - 8, b.h - 8))
+                        .ink()
+                        .ok_or("no label")?;
+                    let (left, right) = (label.x, b.w - 8 - label.right());
+                    // This label has no descenders, so its ink sits about 3 px above the centre
+                    // of its line: its ink centre may be 5 px off.
+                    let (top, bottom) = (label.y, b.h - 8 - label.bottom());
+                    if left < 18 || right < 18 || top.abs_diff(bottom) > 10 {
+                        return Err(format!("the label is off centre: {label:?} in {b:?}"));
+                    }
                 }
             }
             tap_last(&surface, b);
         }
         // Each whole box takes the press.
-        eq(taps.borrow().len(), 4)?;
+        eq(
+            taps.borrow().iter().map(String::as_str).collect::<Vec<_>>(),
+            ORDER.to_vec(),
+        )?;
     }
     Ok(())
 }
@@ -142,7 +174,10 @@ pub fn a_small_button_keeps_the_touch_minimum() -> Result<(), String> {
     for k in 0..4 {
         tap_last(&surface, Rect::new(45, cell((54, 54), k).y, 108, 108));
     }
-    eq(taps.borrow().len(), 4)
+    eq(
+        taps.borrow().iter().map(String::as_str).collect::<Vec<_>>(),
+        ORDER.to_vec(),
+    )
 }
 
 pub fn buttons_golden() -> Result<(), String> {

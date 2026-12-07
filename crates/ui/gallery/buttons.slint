@@ -12,7 +12,6 @@ component Column inherits Rectangle {
     in property <string> only;
     callback tapped(string);
     function name(own: string) -> string { return root.only != "" ? root.only : own; }
-    y: 0;
     width: Grid.span(4);
     SectionLabel { y: Grid.margin; width: parent.width; text: root.title; }
     IconButton {
