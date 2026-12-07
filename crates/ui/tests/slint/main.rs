@@ -301,6 +301,10 @@ fn main() {
                 "a_checkbox_row_fits_any_size",
                 checkbox::a_checkbox_row_fits_any_size,
             ),
+            Case::new(
+                "the_tick_is_centred_in_its_box",
+                checkbox::the_tick_is_centred_in_its_box,
+            ),
             Case::new("checkbox_golden", checkbox::checkbox_golden),
         ],
     )

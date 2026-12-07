@@ -63,7 +63,8 @@ component Box inherits HorizontalLayout {
     height: h;
 }
 
-// An unchecked row with a long task and a detail, and a checked row, in boxes of w x h.
+// An unchecked row with a long task and a detail, a checked row, and a long task with no
+// detail, in boxes of w x h.
 export component SizedCheckbox inherits Rectangle {
     in property <length> w;
     in property <length> h;
@@ -76,4 +77,9 @@ export component SizedCheckbox inherits Rectangle {
         } }
     Box { x: Grid.margin; y: Grid.margin + root.h + Space.xl; w: root.w; h: root.h;
         CheckboxRow { text: "Standup notes"; checked: true; tapped => { root.tapped("checked"); } } }
+    Box { x: Grid.margin; y: Grid.margin + 2 * (root.h + Space.xl); w: root.w; h: root.h;
+        CheckboxRow {
+            text: "Water the ferns, pay the plumber, post the parcel, pick up the bread and call Ines";
+            tapped => { root.tapped("plain"); }
+        } }
 }

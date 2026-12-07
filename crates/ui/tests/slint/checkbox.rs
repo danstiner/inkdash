@@ -86,28 +86,44 @@ pub fn a_long_task_stays_in_its_row() -> Result<(), String> {
 }
 
 /// Box 0 of View::SizedCheckbox is an unchecked row with a long task and a detail; box 1 a
-/// checked row.
+/// checked row; box 2 a long task with no detail, which elides at the row's right edge.
 pub fn a_checkbox_row_fits_any_size() -> Result<(), String> {
     for size in [(270, 108), (558, 108), (954, 216)] {
         let (surface, app) = sized(View::SizedCheckbox, size);
         let (taps, p) = (taps_of(&app), page(&surface));
-        for k in 0..2 {
+        for k in 0..3 {
             let b = cell(size, k);
             let ink = ink_inside(&p, b)?;
-            // The box at the left; the detail at the right.
-            eq((ink.x, k == 1 || ink.right() + 4 >= b.w), (0, true))?;
+            // The box at the left; the detail at the right, or for a task with none, the
+            // elision within 36 px of the edge.
+            let reach = [4, 0, 36][usize::from(k)];
+            eq((ink.x, k == 1 || ink.right() + reach >= b.w), (0, true))?;
             tap_last(&surface, b);
         }
         // The box, centred in any height.
         let left = p.crop(Rect::new(45, 45, 45, size.1));
         eq(left.ink(), Some(Rect::new(0, (size.1 - 36) / 2, 36, 36)))?;
-        eq(taps.borrow().len(), 2)?;
+        eq(taps.borrow().len(), 3)?;
     }
     // Less than the minimum.
     let (surface, app) = sized(View::SizedCheckbox, (54, 54));
     let taps = taps_of(&app);
     tap_last(&surface, Rect::new(45, 45, 108, 108));
     eq(taps.borrow().len(), 1)
+}
+
+/// The tick is centred in the box inside its outline.
+pub fn the_tick_is_centred_in_its_box() -> Result<(), String> {
+    let (surface, _app) = show(View::Checkbox);
+    let r = row(1);
+    let inside = Rect::new(r.x + INSIDE.x, r.y + INSIDE.y, INSIDE.w, INSIDE.h);
+    let tick = page(&surface).crop(inside).ink().ok_or("no tick")?;
+    // Twice the tick's centre, against twice the interior's, give or take 2 px.
+    let (cx, cy) = (2 * tick.x + tick.w, 2 * tick.y + tick.h);
+    if cx.abs_diff(INSIDE.w) > 4 || cy.abs_diff(INSIDE.h) > 4 {
+        return Err(format!("the tick is off centre, at {tick:?}"));
+    }
+    Ok(())
 }
 
 pub fn checkbox_golden() -> Result<(), String> {

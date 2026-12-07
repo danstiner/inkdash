@@ -123,8 +123,7 @@ export component CheckboxRow inherits Rectangle {
     Body {
         x: Size.box + Space.s;
         y: (parent.height - self.height) / 2;
-        // A gap is kept beside the detail even when there is none.
-        width: parent.width - self.x - detail-text.width - Space.s;
+        width: parent.width - self.x - detail-text.width - (root.detail == "" ? 0 : Space.s);
         text: root.text;
     }
     detail-text := BodySecondary {

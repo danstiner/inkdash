@@ -34,11 +34,11 @@ export global Size {
     out property <length> circle: 90px;   // a circle button's diameter, 10 mm
     out property <length> icon: 54px;     // an icon's square
     out property <length> box: 36px;      // a checkbox's square, as tall as body text
-    // An icon's line: a eighteenth of its size, to a whole pixel, at least 2 px.
+    // An icon's line: an eighteenth of its size, to a whole pixel, at least 2 px.
     pure public function stroke-for(size: length) -> length {
         return max(2px, round(size / 18px) * 1px);
     }
-    out property <length> check-stroke: 2px; // a tick's line
+    out property <length> check-stroke: self.stroke-for(self.box); // a tick's line
 }
 
 export global Grid {
