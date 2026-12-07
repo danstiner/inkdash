@@ -1,4 +1,4 @@
-use fontprep::{Edits, patch};
+use fontprep::{Edits, NewGlyph, Plan, patch};
 use read_fonts::types::{GlyphId, Tag};
 use read_fonts::{FontRef, TableProvider};
 
@@ -72,8 +72,42 @@ fn tags(font: &FontRef) -> Vec<Tag> {
 }
 
 /// The tables a patch rewrites; every other one is copied.
-/// The tables a patch rewrites (head only for its checksum adjustment); the rest are copied.
-const REWRITTEN: [&[u8; 4]; 3] = [b"head", b"hhea", b"hmtx"];
+const REWRITTEN: [&[u8; 4]; 8] = [
+    b"cmap", b"maxp", b"head", b"loca", b"hhea", b"hmtx", b"vhea", b"vmtx",
+];
+
+const EMPTY: char = '\u{E000}';
+const COPY: char = '\u{E001}';
+
+/// The font with two glyphs added through a plan: an empty one, and a copy of "a".
+fn with_glyphs(file: &str) -> Vec<u8> {
+    let data = load(file);
+    let font = FontRef::new(&data).unwrap();
+    let a = gid(&font, 'a').unwrap().to_u32() as usize;
+    let loca = font
+        .loca(false)
+        .ok()
+        .filter(|_| font.head().unwrap().index_to_loc_format() == 0);
+    let loca = loca.unwrap_or_else(|| font.loca(true).unwrap());
+    let (start, end) = (loca.get_raw(a).unwrap(), loca.get_raw(a + 1).unwrap());
+    let outline =
+        font.glyf().unwrap().offset_data().as_bytes()[start as usize..end as usize].to_vec();
+    let (advance, lsb, _) = glyph(&font, GlyphId::new(a as u32));
+    let mut plan = Plan::new(&data).unwrap();
+    plan.add(NewGlyph {
+        advance: 300,
+        lsb: 0,
+        outline: None,
+        codes: vec![EMPTY],
+    });
+    plan.add(NewGlyph {
+        advance,
+        lsb,
+        outline: Some(outline),
+        codes: vec![COPY],
+    });
+    plan.finish().unwrap()
+}
 
 #[test]
 fn zens_degree_sign_gets_its_advance_and_keeps_its_left_bearing() {
@@ -133,6 +167,7 @@ fn the_same_input_gives_the_same_bytes() {
     let font = load(ALL[1].0);
     let edits = degree(Some(424));
     assert_eq!(patch(&font, &edits).unwrap(), patch(&font, &edits).unwrap());
+    assert_eq!(with_glyphs(ALL[1].0), with_glyphs(ALL[1].0));
 }
 
 #[test]
@@ -141,6 +176,64 @@ fn an_edit_for_a_missing_character_is_an_error() {
         advances: vec![('€', 500)],
     };
     assert!(patch(&load(ALL[3].0), &edits).is_err());
+}
+
+#[test]
+fn added_glyphs_are_mapped_and_drawn_as_given() {
+    for (file, _) in ALL {
+        let before = load(file);
+        let after = with_glyphs(file);
+        let (old, new) = (
+            FontRef::new(&before).unwrap(),
+            FontRef::new(&after).unwrap(),
+        );
+        let n = count(&old);
+        assert_eq!(count(&new), n + 2, "{file}");
+        assert_eq!(gid(&new, EMPTY), Some(GlyphId::new(n.into())));
+        assert_eq!(gid(&new, COPY), Some(GlyphId::new(u32::from(n) + 1)));
+        assert_eq!(
+            glyph(&new, GlyphId::new(n.into())),
+            (300, 0, None),
+            "{file}"
+        );
+        let a = glyph(&old, gid(&old, 'a').unwrap());
+        assert_eq!(glyph(&new, GlyphId::new(u32::from(n) + 1)), a, "{file}");
+        // The cmap is the old entries plus the two.
+        let mut want = entries(&old);
+        want.push((EMPTY as u32, GlyphId::new(n.into())));
+        want.push((COPY as u32, GlyphId::new(u32::from(n) + 1)));
+        want.sort();
+        assert_eq!(entries(&new), want, "{file}");
+        // Old glyphs are as they were.
+        for g in (0..n).map(|g| GlyphId::new(g.into())) {
+            assert_eq!(glyph(&old, g), glyph(&new, g), "{file} {g}");
+        }
+        // The new vertical rows: the space's height, no top bearing for the empty glyph.
+        let (vo, vn) = (old.vmtx().unwrap(), new.vmtx().unwrap());
+        let space = gid(&old, ' ').unwrap();
+        for g in [n, n + 1] {
+            assert_eq!(vn.advance(GlyphId::new(g.into())), vo.advance(space));
+        }
+        assert_eq!(vn.side_bearing(GlyphId::new(n.into())), Some(0));
+        // Every table but these is as it was.
+        assert_eq!(tags(&old), tags(&new), "{file}");
+        for tag in tags(&old) {
+            if !REWRITTEN.iter().any(|t| Tag::new(t) == tag) && tag != Tag::new(b"glyf") {
+                assert_eq!(
+                    old.data_for_tag(tag).map(|d| d.as_bytes()),
+                    new.data_for_tag(tag).map(|d| d.as_bytes()),
+                    "{file} {tag}"
+                );
+            }
+        }
+        // The old glyphs' bytes are the start of the new glyf.
+        let (go, gn) = (old.glyf().unwrap(), new.glyf().unwrap());
+        assert!(
+            gn.offset_data()
+                .as_bytes()
+                .starts_with(go.offset_data().as_bytes())
+        );
+    }
 }
 
 fn sum(bytes: &[u8]) -> u32 {
@@ -157,8 +250,11 @@ fn sum(bytes: &[u8]) -> u32 {
 #[test]
 fn checksums_are_valid() {
     for (file, advance) in ALL {
-        {
-            let after = patch(&load(file), &degree(advance)).unwrap();
+        let outputs = [
+            with_glyphs(file),
+            patch(&load(file), &degree(advance)).unwrap(),
+        ];
+        for after in outputs {
             let font = FontRef::new(&after).unwrap();
             for r in font.table_directory.table_records() {
                 let mut data = font.data_for_tag(r.tag()).unwrap().as_bytes().to_vec();
@@ -175,8 +271,11 @@ fn checksums_are_valid() {
 #[test]
 fn the_aggregates_equal_a_recompute() {
     for (file, advance) in ALL {
-        {
-            let after = patch(&load(file), &degree(advance)).unwrap();
+        let outputs = [
+            with_glyphs(file),
+            patch(&load(file), &degree(advance)).unwrap(),
+        ];
+        for after in outputs {
             if after == load(file) {
                 continue; // nothing edited
             }
