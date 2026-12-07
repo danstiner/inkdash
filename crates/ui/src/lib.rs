@@ -1,4 +1,7 @@
 pub mod fonts;
+mod text;
+
+pub use text::printable;
 
 slint::include_modules!();
 

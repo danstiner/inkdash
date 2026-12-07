@@ -21,4 +21,10 @@ export component Glyphs inherits Rectangle {
     Row { y: 846px; height: 56px; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "€Ж日"; }
     // Only the sans has this.
     Row { y: 906px; height: 70px; font-family: "Shippori Mincho B1"; font-weight: 500; font-size: 45px; text: "Ŵ"; }
+    // A zero-width space draws nothing and moves nothing; in a narrow slot it is where the line breaks.
+    Text { x: 40px; y: 1000px; width: 600px; height: 56px; color: black; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "Water\u{200b}ferns"; }
+    Text { x: 40px; y: 1060px; width: 600px; height: 56px; color: black; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "Waterferns"; }
+    Text { x: 40px; y: 1120px; width: 150px; height: 150px; color: black; vertical-alignment: top; wrap: word-wrap; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "Water\u{200b}ferns"; }
+    Text { x: 700px; y: 1000px; width: 400px; height: 56px; color: black; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "Water"; }
+    Text { x: 700px; y: 1060px; width: 400px; height: 56px; color: black; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "ferns"; }
 }
