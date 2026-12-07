@@ -28,13 +28,12 @@ macro_rules! latin {
 }
 
 /// In fallback order. A font for another script is one more entry: no component changes.
-pub static FILES: [FontFile; 6] = [
+pub static FILES: [FontFile; 5] = [
     latin!(SANS, 400, "ZenKakuGothicAntique-Regular.ttf"),
     latin!(SANS, 500, "ZenKakuGothicAntique-Medium.ttf"),
     latin!(SANS, 700, "ZenKakuGothicAntique-Bold.ttf"),
     latin!(SERIF, 500, "ShipporiMinchoB1-Medium.ttf"),
     latin!(SERIF, 700, "ShipporiMinchoB1-Bold.ttf"),
-    latin!(SERIF, 800, "ShipporiMinchoB1-ExtraBold.ttf"),
 ];
 
 /// The collection Slint draws text from: system fonts off, FILES registered where they lie.

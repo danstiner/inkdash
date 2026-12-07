@@ -41,7 +41,7 @@ fn no_slint_file_imports_a_font() {
 }
 
 #[test]
-fn the_six_font_files_are_the_ones_registered() {
+fn the_five_font_files_are_the_ones_registered() {
     let files: Vec<_> = FILES
         .iter()
         .map(|f| (f.file, f.family, f.weight, f.bytes.len()))
@@ -54,14 +54,13 @@ fn the_six_font_files_are_the_ones_registered() {
             ("ZenKakuGothicAntique-Bold.ttf", SANS, 700, 30268),
             ("ShipporiMinchoB1-Medium.ttf", SERIF, 500, 136116),
             ("ShipporiMinchoB1-Bold.ttf", SERIF, 700, 136004),
-            ("ShipporiMinchoB1-ExtraBold.ttf", SERIF, 800, 135708),
         ]
     );
     // What fontique made of them: (family, weights), sorted. Nothing else is in the collection.
     assert_eq!(
         ui::fonts::registered(),
         [
-            (SERIF.to_string(), vec![500, 700, 800]),
+            (SERIF.to_string(), vec![500, 700]),
             (SANS.to_string(), vec![400, 500, 700])
         ]
     );
