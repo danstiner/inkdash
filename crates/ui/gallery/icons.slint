@@ -41,3 +41,9 @@ export component Icons inherits Rectangle {
     Named { x: Grid.margin; y: Grid.margin + 3 * Size.control; name: "check"; }
     Cell { x: Grid.left(4); y: Grid.margin; name: "plus"; ink: Palette.paper; ground: Palette.ink; }
 }
+
+// One plus, `w` square, in the margin corner.
+export component SizedIcon inherits Rectangle {
+    in property <length> w;
+    Icon { x: Grid.margin; y: Grid.margin; name: "plus"; size: root.w; }
+}

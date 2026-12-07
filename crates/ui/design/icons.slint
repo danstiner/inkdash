@@ -9,7 +9,7 @@ export global Icons {
 export component Icon inherits Image {
     in property <string> name;
     in property <length> size: Size.icon;
-    in property <length> stroke: Size.icon-stroke;
+    in property <length> stroke: Size.stroke-for(self.size);
     in property <color> ink: Palette.ink;
     width: size;
     height: size;
