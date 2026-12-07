@@ -1,0 +1,126 @@
+import { Grid, Palette, Size, Space } from "tokens.slint";
+import { Icon } from "icons.slint";
+import { IconButton } from "controls.slint";
+import { Body, Headline } from "type.slint";
+
+// Navigation fills the rectangle it is given and holds no state. Like the controls, it keeps
+// Size.touch as its smallest, and a disabled chevron is not drawn but keeps its place.
+
+// The only close.
+export component CloseButton inherits IconButton {
+    icon: "close";
+}
+
+// The only back: a chevron and a word, as wide as they are unless given a width.
+export component BackButton inherits Rectangle {
+    in property <string> text;
+    callback tapped();
+    min-width: Size.touch;
+    min-height: Size.touch;
+    preferred-width: max(Size.control, 3 * Space.s + Size.icon + label.preferred-width);
+    property <bool> down: touch.pressed;
+    background: root.down ? Palette.ink : Palette.paper;
+    Icon {
+        x: Space.s;
+        y: (parent.height - self.height) / 2;
+        name: "chevron-left";
+        ink: root.down ? Palette.paper : Palette.ink;
+    }
+    label := Body {
+        x: 2 * Space.s + Size.icon;
+        y: (parent.height - self.height) / 2;
+        width: parent.width - self.x - Space.s;
+        text: root.text;
+        color: root.down ? Palette.paper : Palette.ink;
+    }
+    touch := TouchArea {
+        clicked => { root.tapped(); }
+    }
+}
+
+// Up, "page / pages", down: together, centred, and not drawn when there is nowhere to go.
+export component Pager inherits Rectangle {
+    in property <int> page;
+    in property <int> pages;
+    callback previous();
+    callback next();
+    min-width: 2 * Size.control + Size.pager-number;
+    min-height: Size.touch;
+    if root.pages > 1: Rectangle {
+        x: (parent.width - self.width) / 2;
+        width: 2 * Size.control + Size.pager-number;
+        height: parent.height;
+        IconButton {
+            x: 0;
+            width: Size.control;
+            height: parent.height;
+            icon: "chevron-up";
+            enabled: root.page > 1;
+            tapped => { root.previous(); }
+        }
+        Body {
+            x: Size.control;
+            y: (parent.height - self.height) / 2;
+            width: Size.pager-number;
+            text: root.page + " / " + root.pages;
+            horizontal-alignment: center;
+        }
+        IconButton {
+            x: Size.control + Size.pager-number;
+            width: Size.control;
+            height: parent.height;
+            icon: "chevron-down";
+            enabled: root.page < root.pages;
+            tapped => { root.next(); }
+        }
+    }
+}
+
+// The frame of a full-screen page: margins, a header with Back, the title and Close, then the
+// children below it. Back has the first four columns. The title starts at the margin without
+// Back, and at Grid.left(4) with it.
+export component Page inherits Rectangle {
+    in property <string> title;
+    in property <string> back;
+    in property <bool> closable: true;
+    callback closed();
+    callback went-back();
+    // Close's hit area reaches this far past the margin, so that its icon ends on it.
+    property <length> reach: (Size.control - Size.icon) / 2;
+    property <length> middle: Grid.margin + Size.header / 2;
+    // The children's area: inside the margins, below the header and its gap.
+    out property <length> content-y: Grid.margin + Size.header + Space.m;
+    out property <length> content-width: self.width - 2 * Grid.margin;
+    out property <length> content-height: self.height - self.content-y - Grid.margin;
+    background: Palette.paper;
+    BackButton {
+        visible: root.back != "";
+        x: Grid.margin;
+        y: root.middle - self.height / 2;
+        width: min(self.preferred-width, Grid.span(4));
+        height: Size.control;
+        text: root.back;
+        tapped => { root.went-back(); }
+    }
+    Headline {
+        x: root.back == "" ? Grid.margin : Grid.left(4);
+        y: root.middle - self.height / 2;
+        // To the margin, or to Space.s before Close's hit area.
+        width: (root.closable ? root.width - Grid.margin + root.reach - Size.control - Space.s : root.width - Grid.margin) - self.x;
+        text: root.title;
+    }
+    if root.closable: CloseButton {
+        x: root.width - Grid.margin + root.reach - Size.control;
+        y: root.middle - self.height / 2;
+        width: Size.control;
+        height: Size.control;
+        tapped => { root.closed(); }
+    }
+    Rectangle {
+        x: Grid.margin;
+        y: root.content-y;
+        width: root.content-width;
+        height: root.content-height;
+        @children
+    }
+}

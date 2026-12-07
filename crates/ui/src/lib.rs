@@ -15,6 +15,7 @@ pub fn views() -> &'static [(&'static str, View)] {
         ("icons", View::Icons),
         ("buttons", View::Buttons),
         ("checkbox", View::Checkbox),
+        ("navigation", View::Navigation),
     ]
 }
 

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 use zeno::{Cap, Fill, Join, Mask, Point, Scratch, Stroke, Verb};
 
-pub const ICONS: [(&str, &str); 4] = [
+pub const ICONS: [(&str, &str); 8] = [
     ("plus", "v1 24 24;s2 M5 12L19 12M12 5L12 19"),
     ("minus", "v1 24 24;s2 M5 12L19 12"),
     (
@@ -17,6 +17,14 @@ pub const ICONS: [(&str, &str); 4] = [
         "v1 24 24;s2 M9 18L15 18M10 21L14 21M12 3C9.5 2.99 7.25 4.53 6.36 6.86C5.47 9.2 6.12 11.85 8 13.5C8.8 14.3 9 15 9 16L15 16C15 15 15.2 14.3 16 13.5C17.88 11.85 18.53 9.2 17.64 6.86C16.75 4.53 14.5 2.99 12 3Z",
     ),
     ("check", "v1 24 24;s2 M5 12.5L9.5 17L19 7.5"),
+    ("chevron-up", "v1 24 24;s2 M4 17L12 7L20 17"),
+    ("chevron-down", "v1 24 24;s2 M4 7L12 17L20 7"),
+    // The up chevron with x and y swapped.
+    ("chevron-left", "v1 24 24;s2 M17 4L7 12L17 20"),
+    (
+        "close",
+        "v1 24 24;s2 M4.63 4.63L19.38 19.38M19.38 4.63L4.63 19.38",
+    ),
 ];
 
 #[derive(Clone, Copy)]
@@ -232,6 +240,27 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_left_chevron_is_the_up_chevron_turned() {
+        let text = |name| ICONS.iter().find(|i| i.0 == name).unwrap().1;
+        let (up, left) = (
+            parse(text("chevron-up")).unwrap(),
+            parse(text("chevron-left")).unwrap(),
+        );
+        let swapped: Vec<_> = up.layers[0]
+            .points
+            .iter()
+            .map(|p| Point::new(p.y, p.x))
+            .collect();
+        assert_eq!(left.layers[0].points, swapped);
+        assert_eq!(left.layers[0].verbs, up.layers[0].verbs);
+        assert_eq!(
+            text("chevron-left").split(' ').next(),
+            text("chevron-up").split(' ').next()
+        );
+        assert_eq!((left.layers.len(), left.w, left.h), (1, up.w, up.h));
     }
 
     #[test]
