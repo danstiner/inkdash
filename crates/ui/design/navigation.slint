@@ -1,6 +1,6 @@
-import { Grid, Palette, Size, Space } from "tokens.slint";
+import { Grid, Palette, Reach, Size, Space } from "tokens.slint";
 import { Icon } from "icons.slint";
-import { IconButton } from "controls.slint";
+import { Hit, IconButton } from "controls.slint";
 import { Body, Headline } from "type.slint";
 
 // Navigation fills the rectangle it is given and holds no state. Like the controls, it keeps
@@ -14,6 +14,7 @@ export component CloseButton inherits IconButton {
 // The only back: a chevron and a word, as wide as they are unless given a width.
 export component BackButton inherits Rectangle {
     in property <string> text;
+    in property <Reach> reach;
     callback tapped();
     min-width: Size.touch;
     min-height: Size.touch;
@@ -34,7 +35,10 @@ export component BackButton inherits Rectangle {
         text: root.text;
         color: root.down ? Palette.paper : Palette.ink;
     }
-    touch := TouchArea {
+    touch := Hit {
+        reach: root.reach;
+        box-width: root.width;
+        box-height: root.height;
         clicked => { root.tapped(); }
     }
 }
@@ -43,6 +47,8 @@ export component BackButton inherits Rectangle {
 export component Pager inherits Rectangle {
     in property <int> page;
     in property <int> pages;
+    // From the 360 px it draws; only the outer sides reach, the number being between.
+    in property <Reach> reach;
     callback previous();
     callback next();
     min-width: 2 * Size.control + Size.pager-number;
@@ -56,6 +62,7 @@ export component Pager inherits Rectangle {
             width: Size.control;
             height: parent.height;
             icon: "chevron-up";
+            reach: { left: root.reach.left, top: root.reach.top, right: 0, bottom: root.reach.bottom };
             enabled: root.page > 1;
             tapped => { root.previous(); }
         }
@@ -71,6 +78,7 @@ export component Pager inherits Rectangle {
             width: Size.control;
             height: parent.height;
             icon: "chevron-down";
+            reach: { left: 0, top: root.reach.top, right: root.reach.right, bottom: root.reach.bottom };
             enabled: root.page < root.pages;
             tapped => { root.next(); }
         }
@@ -86,8 +94,10 @@ export component Page inherits Rectangle {
     in property <bool> closable: true;
     callback closed();
     callback went-back();
-    // Close's hit area reaches this far past the margin, so that its icon ends on it.
-    property <length> reach: (Size.control - Size.icon) / 2;
+    // Close's box reaches this far past the margin, so that its icon ends on it.
+    property <length> close-overhang: (Size.control - Size.icon) / 2;
+    // Header controls reach the screen edge outward, half the gap to a neighbour elsewhere.
+    property <length> below: (self.content-y - Grid.margin - Size.header / 2 - Size.control / 2) / 2;
     property <length> middle: Grid.margin + Size.header / 2;
     // The children's area: inside the margins, below the header and its gap.
     out property <length> content-y: Grid.margin + Size.header + Space.m;
@@ -100,6 +110,7 @@ export component Page inherits Rectangle {
         y: root.middle - self.height / 2;
         width: min(self.preferred-width, Grid.span(4));
         height: Size.control;
+        reach: { left: self.x, top: self.y, right: (Grid.left(4) - self.x - self.width) / 2, bottom: root.below };
         text: root.back;
         tapped => { root.went-back(); }
     }
@@ -107,14 +118,15 @@ export component Page inherits Rectangle {
         x: root.back == "" ? Grid.margin : Grid.left(4);
         y: root.middle - self.height / 2;
         // To the margin, or to Space.s before Close's hit area.
-        width: (root.closable ? root.width - Grid.margin + root.reach - Size.control - Space.s : root.width - Grid.margin) - self.x;
+        width: (root.closable ? root.width - Grid.margin + root.close-overhang - Size.control - Space.s : root.width - Grid.margin) - self.x;
         text: root.title;
     }
     if root.closable: CloseButton {
-        x: root.width - Grid.margin + root.reach - Size.control;
+        x: root.width - Grid.margin + root.close-overhang - Size.control;
         y: root.middle - self.height / 2;
         width: Size.control;
         height: Size.control;
+        reach: { left: Space.s / 2, top: self.y, right: root.width - self.x - self.width, bottom: root.below };
         tapped => { root.closed(); }
     }
     Rectangle {

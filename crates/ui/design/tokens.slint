@@ -44,6 +44,18 @@ export global Size {
     out property <length> check-stroke: self.stroke-for(self.box); // a tick's line
 }
 
+// How far a control's tap area reaches past its drawn box on each side, into empty space.
+// Whoever places neighbours gives each the half of the gap between them, so no two areas
+// overlap; stacked rows with no gap get 0 top and bottom. A widget passes the reach it is given
+// to the controls on its edges. Widgets must not use `clip`: Slint delivers a press to a child
+// outside its parent's box only while no ancestor clips.
+export struct Reach {
+    left: length,
+    top: length,
+    right: length,
+    bottom: length,
+}
+
 export global Grid {
     out property <length> margin: 45px;   // all round
     out property <length> gutter: 54px;

@@ -3,6 +3,7 @@ mod checkbox;
 mod glyphs;
 mod icons;
 mod navigation;
+mod reach;
 mod text;
 mod tokens;
 
@@ -339,6 +340,26 @@ fn main() {
             Case::new("pressed_previous", navigation::pressed_previous),
             Case::new("pressed_next", navigation::pressed_next),
             Case::new("pressed_back", navigation::pressed_back),
+            Case::new(
+                "a_press_in_the_reach_fires",
+                reach::a_press_in_the_reach_fires,
+            ),
+            Case::new(
+                "a_press_beyond_the_reach_does_not",
+                reach::a_press_beyond_the_reach_does_not,
+            ),
+            Case::new(
+                "a_small_control_outside_a_layout_keeps_the_touch_square",
+                reach::a_small_control_outside_a_layout_keeps_the_touch_square,
+            ),
+            Case::new(
+                "neighbours_split_their_gap",
+                reach::neighbours_split_their_gap,
+            ),
+            Case::new(
+                "a_press_in_the_reach_looks_pressed_only_in_the_box",
+                reach::a_press_in_the_reach_looks_pressed_only_in_the_box,
+            ),
             Case::new("navigation_golden", navigation::navigation_golden),
         ],
     )

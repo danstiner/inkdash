@@ -1,16 +1,39 @@
-import { Palette, Size, Space } from "tokens.slint";
+import { Palette, Reach, Size, Space } from "tokens.slint";
 import { Icon } from "icons.slint";
 import { Body, BodyEmphasized, BodySecondary } from "type.slint";
 
-// Controls fill the rectangle they are given, and all of it takes a press. Offered less than
-// Size.touch, they keep that; in a layout with no say, a button is Size.control. They hold no
-// state: `on` comes from the caller. A disabled or pending control shows no pressed look and
-// fires nothing; a pending one looks as it normally does.
+// Controls draw in the rectangle they are given. The tap area is that box grown by `reach`, and
+// at least Size.touch each way, centred, even with an explicit smaller size. In a layout with no
+// say, a button is Size.control. They hold no state: `on` comes from the caller. A disabled or
+// pending control shows no pressed look and fires nothing; a pending one looks as it normally
+// does.
+
+global Tap {
+    pure public function lo(reach: length, size: length) -> length {
+        return min(-reach, (size - Size.touch) / 2);
+    }
+    pure public function hi(reach: length, size: length) -> length {
+        return max(size + reach, (size + Size.touch) / 2);
+    }
+}
+
+// The tap area of a control `box-width` x `box-height`: the box grown by `reach`, and at least
+// Size.touch each way, centred on the box. Drawing stays in the box.
+export component Hit inherits TouchArea {
+    in property <Reach> reach;
+    in property <length> box-width;
+    in property <length> box-height;
+    x: Tap.lo(self.reach.left, self.box-width);
+    y: Tap.lo(self.reach.top, self.box-height);
+    width: Tap.hi(self.reach.right, self.box-width) - self.x;
+    height: Tap.hi(self.reach.bottom, self.box-height) - self.y;
+}
 
 export component IconButton inherits Rectangle {
     in property <string> icon;
     in property <bool> enabled: true;
     in property <bool> pending;
+    in property <Reach> reach;
     callback tapped();
     min-width: Size.touch;
     min-height: Size.touch;
@@ -26,7 +49,10 @@ export component IconButton inherits Rectangle {
             ink: root.down ? Palette.paper : Palette.ink;
         }
     }
-    touch := TouchArea {
+    touch := Hit {
+        reach: root.reach;
+        box-width: root.width;
+        box-height: root.height;
         enabled: root.enabled && !root.pending;
         clicked => { root.tapped(); }
     }
@@ -37,6 +63,7 @@ export component CircleButton inherits Rectangle {
     in property <bool> on;
     in property <bool> enabled: true;
     in property <bool> pending;
+    in property <Reach> reach;
     callback tapped();
     min-width: Size.touch;
     min-height: Size.touch;
@@ -63,7 +90,10 @@ export component CircleButton inherits Rectangle {
         size: min(Size.icon, root.diameter - 2 * Space.xs);
         ink: root.enabled && root.filled ? Palette.paper : Palette.ink;
     }
-    touch := TouchArea {
+    touch := Hit {
+        reach: root.reach;
+        box-width: root.width;
+        box-height: root.height;
         enabled: root.enabled && !root.pending;
         clicked => { root.tapped(); }
     }
@@ -73,6 +103,7 @@ export component TextButton inherits Rectangle {
     in property <string> text;
     in property <bool> enabled: true;
     in property <bool> pending;
+    in property <Reach> reach;
     callback tapped();
     min-width: Size.touch;
     min-height: Size.touch;
@@ -93,7 +124,10 @@ export component TextButton inherits Rectangle {
         vertical-alignment: center;
         color: root.down ? Palette.paper : Palette.ink;
     }
-    touch := TouchArea {
+    touch := Hit {
+        reach: root.reach;
+        box-width: root.width;
+        box-height: root.height;
         enabled: root.enabled && !root.pending;
         clicked => { root.tapped(); }
     }
@@ -108,6 +142,7 @@ export component CheckboxRow inherits Rectangle {
     in property <bool> checked;
     in property <bool> enabled: true;
     in property <bool> pending;
+    in property <Reach> reach;
     callback tapped();
     min-width: Size.touch;
     min-height: Size.touch;
@@ -142,7 +177,10 @@ export component CheckboxRow inherits Rectangle {
         width: self.preferred-width;
         text: root.detail;
     }
-    touch := TouchArea {
+    touch := Hit {
+        reach: root.reach;
+        box-width: root.width;
+        box-height: root.height;
         enabled: root.enabled && !root.pending;
         clicked => { root.tapped(); }
     }
