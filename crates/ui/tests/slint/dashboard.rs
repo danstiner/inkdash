@@ -3,7 +3,7 @@ use render::Rect;
 use slint::ComponentHandle;
 use ui::View;
 
-use crate::{cell, ink_inside, page, show, sized, taps_of, whole};
+use crate::{MARGIN, SPAN, STEP, cell, ink_inside, page, show, sized, taps_of, whole};
 
 /// The seven slots of the grid layout, from the app's own `Grid`: three on top, four cards.
 fn slots(app: &ui::App) -> Vec<Rect> {
@@ -29,6 +29,17 @@ pub fn the_slots_sit_on_the_grid() -> Result<(), String> {
         eq(ink_inside(&p, s)?, whole(s))?;
     }
     Ok(())
+}
+
+/// The slots in pixels: three of 552 x 1035 at y 36, four of 396 x 225 at y 1143.
+pub fn the_slots_have_these_places() -> Result<(), String> {
+    let (_surface, app) = show(View::Dashboard);
+    let top = |k: u16| Rect::new(MARGIN + k * STEP, MARGIN, SPAN, 1035);
+    let card = |k: u16| Rect::new(MARGIN + k * 468, 1143, 396, 225);
+    eq(
+        slots(&app),
+        vec![top(0), top(1), top(2), card(0), card(1), card(2), card(3)],
+    )
 }
 
 pub fn the_blocks_fill_the_screen() -> Result<(), String> {
@@ -80,7 +91,7 @@ pub fn a_layout_is_picked_by_name() -> Result<(), String> {
 pub fn a_slots_reach_reaches_the_edge_control() -> Result<(), String> {
     let (surface, app) = show(View::ReachWidget);
     let taps = taps_of(&app);
-    let b = cell((558, 1017), 0);
+    let b = cell((SPAN, 1035), 0);
     // Outside the widget, inside its slot's reach.
     surface.press(b.x - 13, b.y + b.h / 2);
     surface.release(b.x - 13, b.y + b.h / 2);
@@ -89,7 +100,7 @@ pub fn a_slots_reach_reaches_the_edge_control() -> Result<(), String> {
 
 /// View::SizedWidgets is one stand-in with a 200-character name, in box 0.
 pub fn a_widget_fills_any_slot() -> Result<(), String> {
-    for size in [(270, 162), (405, 225), (558, 1017)] {
+    for size in [(270, 162), (396, 225), (SPAN, 1035)] {
         let (surface, _app) = sized(View::SizedWidgets, size);
         let (p, b) = (page(&surface), cell(size, 0));
         // The outline is the box, with nothing outside it.

@@ -390,6 +390,10 @@ fn main() {
                 dashboard::the_slots_sit_on_the_grid,
             ),
             Case::new(
+                "the_slots_have_these_places",
+                dashboard::the_slots_have_these_places,
+            ),
+            Case::new(
                 "the_blocks_fill_the_screen",
                 dashboard::the_blocks_fill_the_screen,
             ),

@@ -74,7 +74,7 @@ export global Grid {
     }
     // The grid layout's two blocks: the top slots over the card row.
     out property <length> card-height: 225px;  // the card row: 25 units
-    out property <length> block-gap: 72px;     // between the blocks: its own number, not the spacing scale
+    out property <length> block-gap: self.gutter;  // the blocks are apart as slots are
     out property <length> top-y: self.margin;
     out property <length> cards-y: Screen.height - self.margin - self.card-height;
     out property <length> top-height: self.cards-y - self.block-gap - self.top-y;
