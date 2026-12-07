@@ -1,5 +1,5 @@
 import { Screen, Type } from "design/tokens.slint";
-import { Body, BodySecondary } from "design/type.slint";
+import { Body } from "design/type.slint";
 import { Fit, Tokens } from "gallery/tokens.slint";
 import { Glyphs } from "gallery/glyphs.slint";
 import { Text } from "gallery/text.slint";
@@ -26,7 +26,7 @@ export component App inherits Window {
     height: Screen.height;
     background: white;
     default-font-family: Type.sans;
-    lead-probe := BodySecondary { visible: false; text: "00:00"; }
+    lead-probe := Body { visible: false; text: "00:00"; }
     pager-probe := Body { visible: false; text: "12 / 12"; }
     if view == View.glyphs: Glyphs {}
     if view == View.tokens: Tokens {}
