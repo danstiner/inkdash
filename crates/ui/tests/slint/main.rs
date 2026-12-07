@@ -1,0 +1,53 @@
+mod glyphs;
+
+use golden::{Case, Image};
+use render::{E1003, Surface, Zones};
+use slint::ComponentHandle;
+
+const GOLDENS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens");
+
+fn show(view: ui::View) -> (Surface, ui::App) {
+    let (surface, app) = Surface::new(E1003, ui::app);
+    app.set_view(view);
+    app.show().unwrap();
+    (surface, app)
+}
+
+fn page(surface: &Surface) -> Image {
+    Image::of(&surface.render(&Zones::default()))
+}
+
+fn main() {
+    ui::fonts::install().expect("before the first Surface");
+    golden::run(
+        GOLDENS.as_ref(),
+        vec![
+            Case::new(
+                "only_our_two_families_are_known",
+                glyphs::only_our_two_families_are_known,
+            ),
+            Case::new(
+                "a_character_no_font_has_draws_nothing",
+                glyphs::a_character_no_font_has_draws_nothing,
+            ),
+            Case::new(
+                "a_character_one_family_lacks_comes_from_the_other",
+                glyphs::a_character_one_family_lacks_comes_from_the_other,
+            ),
+            Case::new("text_is_antialiased", glyphs::text_is_antialiased),
+            Case::new(
+                "the_three_sans_weights_differ",
+                glyphs::the_three_sans_weights_differ,
+            ),
+            Case::new(
+                "each_size_is_drawn_at_its_own_size",
+                glyphs::each_size_is_drawn_at_its_own_size,
+            ),
+            Case::new(
+                "the_numerals_are_drawn_large",
+                glyphs::the_numerals_are_drawn_large,
+            ),
+            Case::new("glyphs_golden", glyphs::glyphs_golden),
+        ],
+    )
+}

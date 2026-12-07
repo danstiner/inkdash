@@ -1,3 +1,24 @@
 pub mod fonts;
 
 slint::include_modules!();
+
+/// The gallery's pages by name.
+pub fn views() -> &'static [(&'static str, View)] {
+    &[("glyphs", View::Glyphs)]
+}
+
+/// Makes the app. Panics unless `fonts::install()` ran on this thread before Slint started:
+/// Slint would otherwise find and use the machine's fonts.
+pub fn app() -> App {
+    let mut ours: Vec<&str> = fonts::FILES.iter().map(|f| f.family).collect();
+    ours.sort_unstable();
+    ours.dedup();
+    let known = fonts::families();
+    assert!(
+        known == ours,
+        "call ui::fonts::install() on this thread before Slint starts: \
+         Slint knows {} font families, not just ours",
+        known.len()
+    );
+    App::new().expect("Slint's platform is set")
+}

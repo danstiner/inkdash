@@ -1,1 +1,12 @@
-export component App inherits Window {}
+import { Glyphs } from "gallery/glyphs.slint";
+
+export enum View { glyphs }
+
+export component App inherits Window {
+    in property <View> view;
+    width: 1872px;
+    height: 1404px;
+    background: white;
+    default-font-family: "Zen Kaku Gothic Antique";
+    if view == View.glyphs: Glyphs {}
+}

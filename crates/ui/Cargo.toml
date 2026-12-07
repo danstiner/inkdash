@@ -11,3 +11,16 @@ slint = { version = "=1.19.1", default-features = false, features = ["std", "com
 
 [build-dependencies]
 slint-build = "=1.19.1"
+
+[dev-dependencies]
+render = { path = "../render" }
+golden = { path = "../golden" }
+
+[[test]]
+name = "slint"
+path = "tests/slint/main.rs"
+harness = false
+
+[[test]]
+name = "refuses"
+harness = false
