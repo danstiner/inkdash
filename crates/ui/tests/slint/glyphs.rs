@@ -6,20 +6,19 @@ use ui::fonts::{SANS, SERIF};
 use crate::{page, show};
 
 /// The page's rows as (y, height), all at x 40 and 1792 wide: 0 numerals, serif 700/180;
-/// 1 serif 700/81, 2 serif 800/81, 3 serif 700/54, 4 serif 500/45, 5 sans 400/36, 6 sans 500/36,
-/// 7 sans 700/36, 8 sans 500/32; 9 "€Ж日" in sans 500/36; 10 "Ŵ" in serif 500/45.
-const ROWS: [(u16, u16); 11] = [
+/// 1 serif 700/81, 2 serif 700/54, 3 serif 500/45, 4 sans 400/36, 5 sans 500/36, 6 sans 700/36,
+/// 7 sans 500/32; 8 "€Ж日" in sans 500/36; 9 "Ŵ" in serif 500/45.
+const ROWS: [(u16, u16); 10] = [
     (40, 270),
     (315, 125),
-    (445, 125),
-    (575, 85),
-    (665, 70),
-    (740, 56),
-    (800, 56),
-    (860, 56),
-    (920, 52),
-    (976, 56),
-    (1036, 70),
+    (445, 85),
+    (535, 70),
+    (610, 56),
+    (670, 56),
+    (730, 56),
+    (790, 52),
+    (846, 56),
+    (906, 70),
 ];
 
 fn row(p: &Image, k: usize) -> Image {
@@ -36,12 +35,12 @@ pub fn only_our_two_families_are_known() -> Result<(), String> {
 
 pub fn a_character_no_font_has_draws_nothing() -> Result<(), String> {
     let (surface, _app) = show(View::Glyphs);
-    eq(row(&page(&surface), 9).ink(), None)
+    eq(row(&page(&surface), 8).ink(), None)
 }
 
 pub fn a_character_one_family_lacks_comes_from_the_other() -> Result<(), String> {
     let (surface, _app) = show(View::Glyphs);
-    row(&page(&surface), 10)
+    row(&page(&surface), 9)
         .ink()
         .map(|_| ())
         .ok_or("no fallback within our fonts".into())
@@ -49,7 +48,7 @@ pub fn a_character_one_family_lacks_comes_from_the_other() -> Result<(), String>
 
 pub fn text_is_antialiased() -> Result<(), String> {
     let (surface, _app) = show(View::Glyphs);
-    if row(&page(&surface), 5).greys() == 0 {
+    if row(&page(&surface), 4).greys() == 0 {
         return Err("no grey in a row of text".into());
     }
     let cut = Image::of(&surface.render(&Zones {
@@ -63,9 +62,9 @@ pub fn the_three_sans_weights_differ() -> Result<(), String> {
     let (surface, _app) = show(View::Glyphs);
     let p = page(&surface);
     let (regular, medium, bold) = (
+        row(&p, 4).darkness(),
         row(&p, 5).darkness(),
         row(&p, 6).darkness(),
-        row(&p, 7).darkness(),
     );
     (0 < regular && regular < medium && medium < bold)
         .then_some(())
@@ -76,7 +75,7 @@ pub fn each_size_is_drawn_at_its_own_size() -> Result<(), String> {
     let (surface, _app) = show(View::Glyphs);
     let p = page(&surface);
     let h = |k| row(&p, k).ink().map_or(0, |r| r.h);
-    (h(1) > h(3) && h(3) > h(4) && h(6) > h(8) && h(8) > 0)
+    (h(1) > h(2) && h(2) > h(3) && h(5) > h(7) && h(7) > 0)
         .then_some(())
         .ok_or("sizes".into())
 }
