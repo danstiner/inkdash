@@ -1,3 +1,4 @@
+/// 4 x 4 ordered-dither matrix.
 const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
 /// One pixel as Slint draws it: 0 black ..= 255 white.
@@ -20,11 +21,11 @@ impl Rect {
     }
 
     pub fn right(&self) -> u16 {
-        self.x + self.w
+        self.x.saturating_add(self.w)
     }
 
     pub fn bottom(&self) -> u16 {
-        self.y + self.h
+        self.y.saturating_add(self.h)
     }
 
     pub fn contains(&self, x: u16, y: u16) -> bool {
@@ -56,8 +57,7 @@ pub const E1003: Panel = Panel {
 
 /// Where a pixel is not simply rounded to the nearest level.
 ///
-/// M2 builds on this: an update whose changed pixels all end black or white
-/// can use DU; one that changes any grey needs GC16.
+/// An update whose changed pixels all end black or white can use DU; any grey needs GC16.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Zones<'a> {
     /// Pictures: ordered dither, so smooth tones don't band.
@@ -74,6 +74,7 @@ impl Panel {
 
     /// Reduces `line`, whose first pixel is at (`x0`, `y`), to levels in `out`.
     pub fn reduce(&self, line: &[Grey], x0: u16, y: u16, zones: &Zones, out: &mut [u8]) {
+        debug_assert!(out.len() >= line.len());
         let top = u32::from(self.levels) - 1;
         for (i, (px, o)) in line.iter().zip(out.iter_mut()).enumerate() {
             let x = x0 + i as u16;
@@ -142,6 +143,7 @@ mod tests {
             cut: &[],
         }
     }
+
     #[test]
     fn greys_round_to_the_nearest_level() {
         assert_eq!(
@@ -149,6 +151,7 @@ mod tests {
             [0, 0, 1, 7, 8, 14, 15, 15]
         );
     }
+
     #[test]
     fn rounding_is_the_same_at_every_position() {
         for v in 0..=255u8 {
@@ -166,6 +169,7 @@ mod tests {
             }
         }
     }
+
     #[test]
     fn exact_levels_are_never_dithered() {
         for n in 0..16u8 {
@@ -174,6 +178,7 @@ mod tests {
             }
         }
     }
+
     #[test]
     fn dither_keeps_the_mean() {
         for v in 0..=255u8 {
@@ -184,6 +189,7 @@ mod tests {
             assert!((sum * 17 / 16).abs_diff(v as u32) <= 1, "grey {v}");
         }
     }
+
     #[test]
     fn dither_is_anchored_to_the_screen() {
         let z = [PICTURE];
@@ -194,6 +200,7 @@ mod tests {
         );
         assert_eq!(whole, [a, b].concat());
     }
+
     #[test]
     fn a_picture_zone_ends_exactly_at_its_edge() {
         // Grey 110 lies between levels 6 and 7: rounded it is 6, dithered it alternates.
@@ -202,6 +209,7 @@ mod tests {
             [6, 6, 7, 6, 7, 6, 6, 6]
         );
     }
+
     #[test]
     fn a_cut_zone_is_black_or_white() {
         let cut = [Rect::new(0, 0, 4, 1)];
@@ -230,6 +238,7 @@ mod tests {
             [0; 4]
         );
     }
+
     #[test]
     fn rects_know_their_edges() {
         let r = Rect::new(2, 3, 4, 5);
@@ -241,6 +250,7 @@ mod tests {
             (Rect::new(0, 0, 1872, 1404), 16)
         );
     }
+
     #[test]
     fn a_frame_starts_white_and_gives_grey_bytes() {
         let mut f = Frame::new(Panel {
