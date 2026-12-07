@@ -106,8 +106,9 @@ fn extent(bytes: &[u8], chars: impl Iterator<Item = char>) -> (f32, f32, f32) {
 
 /// Styles whose box is shorter than the tallest glyph of their file, and by how many px that
 /// glyph (an accented capital in Shippori 700) reaches above it and the 1 px clear, rounded up.
-/// Slint clips it. The check lets each style overhang by no more than this. The boxes are the design's to raise.
-const OVERHANG: [(&str, f32); 3] = [("Display", 22.0), ("Headline", 1.0), ("Title", 1.0)];
+/// Slint clips it. The check lets each style overhang by no more than this. The boxes are the
+/// design's to raise.
+const OVERHANG: [(&str, f32); 3] = [("Display", 24.0), ("Headline", 2.0), ("Title", 2.0)];
 
 /// Slint clips text to its element. Each style's sample must leave 1 px clear above and below,
 /// and so must the tallest and the deepest glyph its file maps, placed on the sample's baseline.

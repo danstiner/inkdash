@@ -196,7 +196,11 @@ impl<'a> Plan<'a> {
     /// next to the features it has. A character the font doesn't map is an error.
     pub fn add_kerning(&mut self, pairs: &[(&str, &str, i16)]) -> Result<(), Error> {
         let glyph = |c: char| -> Result<GlyphId16, Error> {
-            let g = self.map.get(&c).ok_or(Error::Missing(c))?;
+            // A glyph added to the plan wins over the font's own, as in the finished cmap.
+            let g = match self.new_glyphs.iter().rposition(|g| g.codes.contains(&c)) {
+                Some(k) => GlyphId::new((self.metrics.len() + k) as u32),
+                None => *self.map.get(&c).ok_or(Error::Missing(c))?,
+            };
             u16::try_from(g.to_u32())
                 .map(GlyphId16::new)
                 .map_err(|_| Error::TooBig("a glyph id"))

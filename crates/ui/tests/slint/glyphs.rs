@@ -7,7 +7,7 @@ use crate::{page, show};
 
 /// The page's rows as (y, height), all at x 40 and 1792 wide: 0 numerals, serif 700/180;
 /// 1 serif 700/81, 2 serif 700/54, 3 serif 500/45, 4 sans 400/36, 5 sans 500/36, 6 sans 700/36,
-/// 7 sans 500/32; 8 "€ Ж Ω" in sans 500/36; 9 "Ŵ" in serif 500/45. Below them,
+/// 7 sans 500/32 (and, at x 700 on row 9's y, the sans composed-letter row, 56 px tall); 8 "€ Ж Ω" in sans 500/36; 9 the mixed words in serif 500/45. Below them,
 /// sans 500/36 text for the zero-width space: at x 40, "Water\u{200b}ferns" y 1000, "Waterferns"
 /// y 1060, the first again in a 150 px slot at y 1120; at x 700, "Water" y 1000 and "ferns" y 1060.
 /// At y 1140, serif 700/81: "To" at x 400, and "T" with "o" after it at x 700. At y 1000, sans 500/36: "5+3" at x 1200 and "H" at x 1600.
@@ -44,7 +44,7 @@ pub fn a_character_no_font_has_draws_nothing() -> Result<(), String> {
     )
 }
 
-pub fn merged_symbols_draw() -> Result<(), String> {
+pub fn merged_symbols_and_letters_draw() -> Result<(), String> {
     let (surface, _app) = show(View::Glyphs);
     let p = page(&surface);
     // "€ Ж Ω" is three marks.
@@ -58,15 +58,21 @@ pub fn merged_symbols_draw() -> Result<(), String> {
             inked.split(|&i| !i).filter(|m| !m.is_empty()).count()
         })
         .ok_or("nothing drawn")?;
-    eq(marks, 3)
-}
-
-pub fn a_character_one_family_lacks_comes_from_the_other() -> Result<(), String> {
-    let (surface, _app) = show(View::Glyphs);
-    row(&page(&surface), 9)
+    eq(marks, 3)?;
+    row(&p, 9)
         .ink()
         .map(|_| ())
-        .ok_or("no fallback within our fonts".into())
+        .ok_or("no merged letters in the serif".into())
+}
+
+pub fn composed_letters_draw_in_the_sans() -> Result<(), String> {
+    let (surface, _app) = show(View::Glyphs);
+    let line = page(&surface).crop(Rect::new(700, 906, 1100, 56));
+    let ink = line.ink().ok_or("nothing drawn")?;
+    // Accents on capitals rise above the x-height, and ogoneks and commas hang below: all in the box.
+    (ink.y >= 1 && ink.y + ink.h < 56)
+        .then_some(())
+        .ok_or(format!("ink y {}..{} in a box of 56", ink.y, ink.y + ink.h))
 }
 
 /// The ink width of the text at (x, y) on the page, from the pair of words at y 1120 and on.

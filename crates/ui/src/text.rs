@@ -66,7 +66,7 @@ mod tests {
     }
     #[test]
     fn merged_letters_and_symbols_are_kept() {
-        assert_eq!(printable("5 € Ж ω"), "5 € Ж ω");
+        assert_eq!(printable("5 € Ŵ Ж ω ș"), "5 € Ŵ Ж ω ș");
     }
     #[test]
     fn a_character_one_family_has_is_kept() {

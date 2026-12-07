@@ -31,10 +31,11 @@ const SHIPPORI_KERNING: &[Pair] = include!("kern.in");
 
 /// The blocks whose characters a source font has and the target lacks are copied in too, bar
 /// the spaces, combining marks, format characters and controls (`fontprep::excluded`):
-/// Latin-1, Greek (not Coptic), Cyrillic,
+/// Latin-1, Latin Extended-A, the Romanian comma-below letters, Greek (not Coptic), Cyrillic,
 /// general punctuation, currency, letterlike symbols, arrows and mathematical operators.
 const MERGED: &[RangeInclusive<char>] = &[
-    '\u{80}'..='\u{ff}',
+    '\u{80}'..='\u{17f}',
+    '\u{218}'..='\u{21b}',
     '\u{370}'..='\u{3e1}',
     '\u{3f0}'..='\u{4ff}',
     '\u{2000}'..='\u{206f}',
@@ -42,6 +43,10 @@ const MERGED: &[RangeInclusive<char>] = &[
     '\u{2100}'..='\u{214f}',
     '\u{2190}'..='\u{22ff}',
 ];
+
+/// Of those, the letters built from our base letter and Source's accent where that can be done
+/// (Latin Extended-A and the Romanian comma-below letters); the rest are copied whole.
+const COMPOSED: &[RangeInclusive<char>] = &['\u{100}'..='\u{17f}', '\u{218}'..='\u{21b}'];
 
 /// (file, patches) of each registered font, from files.in.
 const FILES: &[(&str, Patches)] = include!("files.in");
@@ -61,16 +66,17 @@ fn patch_fonts() {
             .iter()
             .map(|&(src, ..)| read(from.join("source").join(src)))
             .collect();
-        let chars: Vec<Vec<char>> = copies
+        // Per copy: the characters copied whole, and the ones to build from our own letters.
+        let chars: Vec<(Vec<char>, Vec<char>)> = copies
             .iter()
             .zip(&sources)
             .map(|(c, source)| {
-                let mut chars: Vec<char> = c.2.chars().collect();
-                chars.extend(
-                    fontprep::lacking(&original, source, MERGED)
-                        .unwrap_or_else(|e| panic!("{file}: {e}")),
-                );
-                chars
+                let lacking = fontprep::lacking(&original, source, MERGED)
+                    .unwrap_or_else(|e| panic!("{file}: {e}"));
+                let (composed, whole): (Vec<char>, Vec<char>) = lacking
+                    .into_iter()
+                    .partition(|c| COMPOSED.iter().any(|r| r.contains(c)));
+                (c.2.chars().chain(whole).collect(), composed)
             })
             .collect();
         let edits = Edits {
@@ -79,10 +85,19 @@ fn patch_fonts() {
             copies: copies
                 .iter()
                 .zip(sources.iter().zip(&chars))
-                .map(|(&(_, location, _), (font, chars))| GlyphCopy {
+                .map(|(&(_, location, _), (font, (whole, _)))| GlyphCopy {
                     font,
                     location,
-                    chars,
+                    chars: whole,
+                })
+                .collect(),
+            composes: copies
+                .iter()
+                .zip(sources.iter().zip(&chars))
+                .map(|(&(_, location, _), (font, (_, composed)))| GlyphCopy {
+                    font,
+                    location,
+                    chars: composed,
                 })
                 .collect(),
         };

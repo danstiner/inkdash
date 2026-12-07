@@ -642,6 +642,24 @@ fn lacking_is_what_the_source_has_and_the_font_does_not() {
 }
 
 #[test]
+fn kerning_reaches_a_glyph_copied_in_the_same_patch() {
+    let source = std::fs::read(format!("{FONTS}source/SourceSerif4[opsz,wght].ttf")).unwrap();
+    let location = [("opsz", 16.0), ("wght", 374.0)];
+    let edits = Edits {
+        copies: vec![GlyphCopy {
+            font: &source,
+            location: &location,
+            chars: &['Ŵ'],
+        }],
+        kerning: &[("Ŵ", "o", -60)],
+        ..Edits::default()
+    };
+    let out = patch(&load("ShipporiMinchoB1-Medium.ttf"), &edits).unwrap();
+    let font = FontRef::new(&out).unwrap();
+    assert_eq!(kern_of(&font, 'Ŵ', 'o'), -60);
+}
+
+#[test]
 fn kerning_is_in_the_default_script_so_greek_and_cyrillic_are_not_shut_out() {
     for file in ["ShipporiMinchoB1-Medium.ttf", "ShipporiMinchoB1-Bold.ttf"] {
         let data = kerned(file);
@@ -709,4 +727,107 @@ fn bbox(font: &FontRef, g: GlyphId) -> [i16; 4] {
     let b = &font.glyf().unwrap().offset_data().as_bytes()[start as usize..end as usize];
     let at = |i: usize| i16::from_be_bytes([b[i], b[i + 1]]);
     [at(2), at(4), at(6), at(8)]
+}
+
+/// The letters `compose_glyphs` copies whole, and how many it was asked for.
+fn composed(file: &str, source: &str, location: &[(&str, f32)]) -> (Vec<u8>, usize, String) {
+    let own = load(file);
+    let source = std::fs::read(format!("{FONTS}source/{source}")).unwrap();
+    let ranges = ['\u{100}'..='\u{17f}', '\u{218}'..='\u{21b}'];
+    let chars = fontprep::lacking(&own, &source, &ranges).unwrap();
+    let mut plan = Plan::new(&own).unwrap();
+    let copy = GlyphCopy {
+        font: &source,
+        location,
+        chars: &chars,
+    };
+    let whole = plan.compose_glyphs(&copy).unwrap();
+    (
+        plan.finish().unwrap(),
+        chars.len(),
+        whole.into_iter().collect(),
+    )
+}
+
+#[test]
+fn accented_letters_are_our_base_plus_a_mark_where_source_builds_them_so() {
+    let sans = composed(
+        "ZenKakuGothicAntique-Medium.ttf",
+        "SourceSans3[wght].ttf",
+        &[("wght", 413.0)],
+    );
+    let serif = composed(
+        "ShipporiMinchoB1-Bold.ttf",
+        "SourceSerif4[opsz,wght].ttf",
+        &[("opsz", 16.0), ("wght", 493.0)],
+    );
+    // Whole: no base to build on, or the accent drawn into the letter.
+    assert_eq!((sans.1, sans.2.as_str()), (124, "ĐđĦħĲĳĵĸĿŀŁłŉŊŋŦŧſ"));
+    assert_eq!((serif.1, serif.2.as_str()), (123, "ďĐđģĦħĵĸĽľĿŀŁłŉŊŋťſ"));
+    for (data, whole) in [(&sans.0, &sans.2), (&serif.0, &serif.2)] {
+        let font = FontRef::new(data).unwrap();
+        for c in "ťžŠěřůąŁ".chars() {
+            let g = gid(&font, c).unwrap();
+            assert_eq!(contour_count(&font, g) < 0, !whole.contains(c), "{c}");
+        }
+        // The accent of ž rises above the base letter.
+        let (z, plain) = (gid(&font, 'ž').unwrap(), gid(&font, 'z').unwrap());
+        assert!(bbox(&font, z)[3] > bbox(&font, plain)[3]);
+    }
+    // The marks have no character: only the letters were added to the map.
+    let font = FontRef::new(&sans.0).unwrap();
+    assert!(gid(&font, '\u{301}').is_none());
+}
+
+#[test]
+fn kerning_reaches_a_composed_letter_and_its_outline_matches_its_box() {
+    use skrifa::MetadataProvider;
+    use skrifa::instance::{LocationRef, Size};
+    use skrifa::outline::{DrawSettings, OutlinePen};
+    #[derive(Default)]
+    struct Top(f32);
+    impl OutlinePen for Top {
+        fn move_to(&mut self, _: f32, y: f32) {
+            self.0 = self.0.max(y);
+        }
+        fn line_to(&mut self, _: f32, y: f32) {
+            self.0 = self.0.max(y);
+        }
+        fn quad_to(&mut self, _: f32, _: f32, _: f32, y: f32) {
+            self.0 = self.0.max(y);
+        }
+        fn curve_to(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, y: f32) {
+            self.0 = self.0.max(y);
+        }
+        fn close(&mut self) {}
+    }
+    let source = std::fs::read(format!("{FONTS}source/SourceSerif4[opsz,wght].ttf")).unwrap();
+    let location = [("opsz", 16.0), ("wght", 374.0)];
+    let edits = Edits {
+        composes: vec![GlyphCopy {
+            font: &source,
+            location: &location,
+            chars: &['ě'],
+        }],
+        kerning: &[("T", "ě", -60)],
+        ..Edits::default()
+    };
+    let data = patch(&load("ShipporiMinchoB1-Medium.ttf"), &edits).unwrap();
+    let font = FontRef::new(&data).unwrap();
+    assert_eq!(kern_of(&font, 'T', 'ě'), -60);
+    let g = gid(&font, 'ě').unwrap();
+    assert!(contour_count(&font, g) < 0);
+    let skrifa_font = skrifa::FontRef::new(&data).unwrap();
+    let outline = skrifa_font
+        .outline_glyphs()
+        .get(skrifa::GlyphId::new(g.to_u32()))
+        .unwrap();
+    let mut top = Top::default();
+    outline
+        .draw(
+            DrawSettings::unhinted(Size::unscaled(), LocationRef::default()),
+            &mut top,
+        )
+        .unwrap();
+    assert!((top.0 - f32::from(bbox(&font, g)[3])).abs() <= 1.0);
 }
