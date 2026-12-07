@@ -1,16 +1,16 @@
-// Shippori's Latin has no kerning. These values are starting points, to be tuned on the panel.
+// Shippori's Latin has no kerning. Chosen on the panel: the starting values × 1.5.
 // (left characters, right characters, value in thousandths of an em); every left character
 // is kerned before every right one.
 &[
-    ("T", "aeouyàáâãäåèéêëòóôõöùúûüýÿ", -60),
-    ("WVY", "aeo", -45),
-    ("F", "r", -25),
-    ("P", ".,", -80),
-    ("A", "TVWY", -50),
-    ("TVWY", "A", -50),
-    ("L", "TVWY", -60),
-    ("L", "’”", -70),
-    ("r", ".,", -40),
-    ("‘“", "A", -50),
-    ("A", "’”", -50),
+    ("T", "aeouyàáâãäåèéêëòóôõöùúûüýÿ", -90),
+    ("WVY", "aeo", -68),
+    ("F", "r", -38),
+    ("P", ".,", -120),
+    ("A", "TVWY", -75),
+    ("TVWY", "A", -75),
+    ("L", "TVWY", -90),
+    ("L", "’”", -105),
+    ("r", ".,", -60),
+    ("‘“", "A", -75),
+    ("A", "’”", -75),
 ]
