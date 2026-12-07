@@ -7,7 +7,9 @@ use crate::{page, show};
 
 /// The page's rows as (y, height), all at x 40 and 1792 wide: 0 numerals, serif 700/180;
 /// 1 serif 700/81, 2 serif 700/54, 3 serif 500/45, 4 sans 400/36, 5 sans 500/36, 6 sans 700/36,
-/// 7 sans 500/32; 8 "€Ж日" in sans 500/36; 9 "Ŵ" in serif 500/45.
+/// 7 sans 500/32; 8 "€Ж日" in sans 500/36; 9 "Ŵ" in serif 500/45. Below them,
+/// sans 500/36 text for the zero-width space: at x 40, "Water\u{200b}ferns" y 1000, "Waterferns"
+/// y 1060, the first again in a 150 px slot at y 1120; at x 700, "Water" y 1000 and "ferns" y 1060.
 const ROWS: [(u16, u16); 10] = [
     (40, 270),
     (315, 125),
@@ -86,6 +88,36 @@ pub fn the_numerals_are_drawn_large() -> Result<(), String> {
     (h > 120)
         .then_some(())
         .ok_or(format!("numerals {h} px tall"))
+}
+
+pub fn a_zero_width_space_draws_nothing() -> Result<(), String> {
+    let (surface, _app) = show(View::Glyphs);
+    let p = page(&surface);
+    let with = p
+        .drawing(Rect::new(40, 1000, 600, 56))
+        .ok_or("nothing drawn")?;
+    eq(Some(with), p.drawing(Rect::new(40, 1060, 600, 56)))
+}
+
+pub fn a_zero_width_space_lets_a_line_break() -> Result<(), String> {
+    let (surface, _app) = show(View::Glyphs);
+    let p = page(&surface);
+    let slot = p.crop(Rect::new(40, 1120, 150, 150));
+    let ink = slot.ink().ok_or("nothing drawn")?;
+    // The first blank row below the first line's ink ends that line.
+    let gap = (ink.y..ink.bottom())
+        .find(|&y| (0..slot.width).all(|x| slot.at(x, y.into()) == 255))
+        .ok_or("one line")?;
+    let (w, h) = (slot.width as u16, slot.height as u16);
+    let lines = (
+        slot.drawing(Rect::new(0, 0, w, gap)),
+        slot.drawing(Rect::new(0, gap, w, h - gap)),
+    );
+    let words = (
+        p.drawing(Rect::new(700, 1000, 400, 56)),
+        p.drawing(Rect::new(700, 1060, 400, 56)),
+    );
+    eq(lines, words)
 }
 
 pub fn glyphs_golden() -> Result<(), String> {

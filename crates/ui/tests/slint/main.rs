@@ -47,6 +47,14 @@ fn main() {
                 "the_numerals_are_drawn_large",
                 glyphs::the_numerals_are_drawn_large,
             ),
+            Case::new(
+                "a_zero_width_space_draws_nothing",
+                glyphs::a_zero_width_space_draws_nothing,
+            ),
+            Case::new(
+                "a_zero_width_space_lets_a_line_break",
+                glyphs::a_zero_width_space_lets_a_line_break,
+            ),
             Case::new("glyphs_golden", glyphs::glyphs_golden),
         ],
     )

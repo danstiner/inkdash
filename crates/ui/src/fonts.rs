@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use slint::fontique_012::{self, fontique};
 
@@ -37,14 +37,36 @@ macro_rules! files {
 /// In fallback order, from files.in. A font for another script is one more entry there.
 pub static FILES: [FontFile; 5] = include!("../files.in");
 
+impl FontFile {
+    /// Whether this file has a glyph for `c`.
+    pub fn covers(&self, c: char) -> bool {
+        static MAPS: OnceLock<Vec<fontique::CharmapIndex>> = OnceLock::new();
+        let at = FILES.iter().position(|f| std::ptr::eq(f, self));
+        let maps = MAPS.get_or_init(|| build().1);
+        at.and_then(|k| maps[k].charmap(self.bytes))
+            .is_some_and(|map| map.map(c).is_some())
+    }
+}
+
+/// Whether any file in FILES has a glyph for `c`.
+pub fn covers(c: char) -> bool {
+    FILES.iter().any(|f| f.covers(c))
+}
+
 /// The collection Slint draws text from: system fonts off, FILES registered where they lie.
 pub fn collection() -> fontique::Collection {
+    build().0
+}
+
+/// The collection, and each file's character map, in FILES order.
+fn build() -> (fontique::Collection, Vec<fontique::CharmapIndex>) {
     let mut collection = fontique::Collection::new(fontique::CollectionOptions {
         shared: false,
         system_fonts: false,
     });
     // Each family once, in FILES order.
     let mut families: Vec<(&FontFile, fontique::FamilyId)> = Vec::new();
+    let mut maps = Vec::new();
     for file in &FILES {
         // The Arc holds the `&'static [u8]` itself: the blob points at the bytes, uncopied.
         let blob = fontique::Blob::new(Arc::new(file.bytes));
@@ -54,7 +76,10 @@ pub fn collection() -> fontique::Collection {
         };
         let added = collection.register_fonts(blob, Some(named));
         let id = match added.as_slice() {
-            [(id, fonts)] if weights(fonts) == [file.weight] => *id,
+            [(id, fonts)] if weights(fonts) == [file.weight] => {
+                maps.push(fonts[0].charmap_index());
+                *id
+            }
             _ => panic!("{}: not one font of weight {}", file.file, file.weight),
         };
         match families.iter().find(|(_, known)| *known == id) {
@@ -93,7 +118,7 @@ pub fn collection() -> fontique::Collection {
     ] {
         collection.set_generic_families(generic, family(name).map(|(_, id)| *id));
     }
-    collection
+    (collection, maps)
 }
 
 fn weights(fonts: &[fontique::FontInfo]) -> Vec<u16> {
