@@ -1,0 +1,69 @@
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use golden::read_png;
+
+fn run(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_desktop"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+/// A folder under the test's target dir, emptied.
+fn empty(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("desktop-{name}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// The folder's file names, sorted.
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn all_writes_every_view_as_its_golden_shows_it() {
+    let out = empty("all");
+    assert!(run(&["all", out.to_str().unwrap()]).status.success());
+    let mut expected: Vec<String> = ui::views()
+        .iter()
+        .map(|(name, _)| format!("{name}.png"))
+        .collect();
+    expected.sort();
+    assert_eq!(names(&out), expected);
+    let goldens = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../crates/ui/tests/goldens"
+    ));
+    for file in expected {
+        assert_eq!(
+            read_png(&out.join(&file)).unwrap(),
+            read_png(&goldens.join(&file)).unwrap(),
+            "{file}"
+        );
+    }
+}
+
+#[test]
+fn one_view_writes_one_file() {
+    let out = empty("one");
+    assert!(run(&["glyphs", out.to_str().unwrap()]).status.success());
+    assert_eq!(names(&out), ["glyphs.png"]);
+}
+
+#[test]
+fn an_unknown_view_lists_the_views() {
+    let o = run(&["nonsense", empty("unknown").to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(2));
+    let said = String::from_utf8_lossy(&o.stderr);
+    for (name, _) in ui::views() {
+        assert!(said.contains(name), "{name} not in: {said}");
+    }
+}
