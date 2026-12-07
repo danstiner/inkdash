@@ -68,7 +68,36 @@ pub fn rules_are_exact_and_have_no_grey_edge() -> Result<(), String> {
     )
 }
 
-/// Slint clips text to its element. Each style's sample must leave 1 px clear above and below.
+/// The unscaled ink of `chars` in a font file: the highest and lowest points (y up, in font
+/// units), and the units per em.
+fn extent(bytes: &[u8], chars: impl Iterator<Item = char>) -> (f32, f32, f32) {
+    use skrifa::instance::{LocationRef, Size};
+    use skrifa::{FontRef, MetadataProvider};
+    let font = FontRef::new(bytes).unwrap();
+    let (map, metrics) = (
+        font.charmap(),
+        font.glyph_metrics(Size::unscaled(), LocationRef::default()),
+    );
+    let (top, bottom) = chars
+        .filter_map(|c| metrics.bounds(map.map(c)?))
+        .fold((f32::MIN, f32::MAX), |(t, b), r| {
+            (t.max(r.y_max), b.min(r.y_min))
+        });
+    (
+        top,
+        bottom,
+        font.metrics(Size::unscaled(), LocationRef::default())
+            .units_per_em as f32,
+    )
+}
+
+/// Styles whose box is shorter than the tallest glyph of their file, and by how many px that
+/// glyph (an accented capital in Shippori 700) reaches above it and the 1 px clear, rounded up.
+/// Slint clips it. The check lets each style overhang by no more than this. The boxes are the design's to raise.
+const OVERHANG: [(&str, f32); 3] = [("Display", 22.0), ("Headline", 1.0), ("Title", 1.0)];
+
+/// Slint clips text to its element. Each style's sample must leave 1 px clear above and below,
+/// and so must the tallest and the deepest glyph its file maps, placed on the sample's baseline.
 pub fn every_style_holds_its_ink() -> Result<(), String> {
     let (surface, app) = show(View::Fit);
     let p = page(&surface);
@@ -92,6 +121,32 @@ pub fn every_style_holds_its_ink() -> Result<(), String> {
                 s.name,
                 ink.y,
                 ink.y + ink.h
+            ));
+        }
+        // The sample's lowest ink sits that far below the baseline, which puts the baseline in
+        // the box; the file's extremes then hang from it.
+        let file = FILES
+            .iter()
+            .find(|f| f.family == s.family.as_str() && f.weight as i32 == s.weight)
+            .ok_or(format!("{}: no file", s.name))?;
+        let sample = match s.name.as_str() {
+            "Display" => "23",
+            "Label" => "ÉGY",
+            _ => "Égy",
+        };
+        let (_, sample_depth, upem) = extent(file.bytes, sample.chars());
+        let scale = s.size / upem;
+        let baseline = f32::from(ink.y + ink.h) + sample_depth * scale;
+        let (top, bottom, _) = extent(file.bytes, (0..=0x10ffff).filter_map(char::from_u32));
+        let (tallest, deepest) = (baseline - top * scale, baseline - bottom * scale);
+        let over = OVERHANG
+            .iter()
+            .find(|(name, _)| s.name == *name)
+            .map_or(0.0, |o| o.1);
+        if tallest + over < 1.0 || deepest + 1.0 > h {
+            return Err(format!(
+                "{}: {} holds glyphs reaching {tallest:.1}..{deepest:.1} in a box of {h}",
+                s.name, file.file
             ));
         }
         y += h + gap;

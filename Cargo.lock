@@ -1114,6 +1114,7 @@ dependencies = [
 name = "fontprep"
 version = "0.1.0"
 dependencies = [
+ "icu_properties",
  "kurbo",
  "read-fonts 0.47.0",
  "skrifa 0.50.0",
@@ -4088,6 +4089,7 @@ dependencies = [
  "golden",
  "read-fonts 0.47.0",
  "render",
+ "skrifa 0.50.0",
  "slint",
  "slint-build",
  "zeno",

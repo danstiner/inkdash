@@ -7,7 +7,7 @@ use crate::{page, show};
 
 /// The page's rows as (y, height), all at x 40 and 1792 wide: 0 numerals, serif 700/180;
 /// 1 serif 700/81, 2 serif 700/54, 3 serif 500/45, 4 sans 400/36, 5 sans 500/36, 6 sans 700/36,
-/// 7 sans 500/32; 8 "€Ж日" in sans 500/36; 9 "Ŵ" in serif 500/45. Below them,
+/// 7 sans 500/32; 8 "€ Ж Ω" in sans 500/36; 9 "Ŵ" in serif 500/45. Below them,
 /// sans 500/36 text for the zero-width space: at x 40, "Water\u{200b}ferns" y 1000, "Waterferns"
 /// y 1060, the first again in a 150 px slot at y 1120; at x 700, "Water" y 1000 and "ferns" y 1060.
 /// At y 1140, serif 700/81: "To" at x 400, and "T" with "o" after it at x 700. At y 1000, sans 500/36: "5+3" at x 1200 and "H" at x 1600.
@@ -38,7 +38,27 @@ pub fn only_our_two_families_are_known() -> Result<(), String> {
 
 pub fn a_character_no_font_has_draws_nothing() -> Result<(), String> {
     let (surface, _app) = show(View::Glyphs);
-    eq(row(&page(&surface), 8).ink(), None)
+    eq(
+        page(&surface).crop(Rect::new(1700, 1060, 100, 56)).ink(),
+        None,
+    )
+}
+
+pub fn merged_symbols_draw() -> Result<(), String> {
+    let (surface, _app) = show(View::Glyphs);
+    let p = page(&surface);
+    // "€ Ж Ω" is three marks.
+    let line = row(&p, 8);
+    let marks = line
+        .ink()
+        .map(|_| {
+            let inked: Vec<bool> = (0..line.width)
+                .map(|x| (0..line.height).any(|y| line.at(x, y) < 255))
+                .collect();
+            inked.split(|&i| !i).filter(|m| !m.is_empty()).count()
+        })
+        .ok_or("nothing drawn")?;
+    eq(marks, 3)
 }
 
 pub fn a_character_one_family_lacks_comes_from_the_other() -> Result<(), String> {
@@ -47,6 +67,47 @@ pub fn a_character_one_family_lacks_comes_from_the_other() -> Result<(), String>
         .ink()
         .map(|_| ())
         .ok_or("no fallback within our fonts".into())
+}
+
+/// The ink width of the text at (x, y) on the page, from the pair of words at y 1120 and on.
+fn width_at(p: &Image, x: u16, y: u16) -> Result<u16, String> {
+    p.crop(Rect::new(x, y, 280, 56))
+        .ink()
+        .map(|r| r.w)
+        .ok_or(format!("nothing at {x},{y}"))
+}
+
+/// Greek and Cyrillic text takes a character only the other family has from that family.
+pub fn the_other_family_is_the_fallback_in_greek_and_cyrillic() -> Result<(), String> {
+    let (surface, _app) = show(View::Glyphs);
+    let p = page(&surface);
+    for (k, what) in [
+        "sans, Greek",
+        "sans, Cyrillic",
+        "serif, Greek",
+        "serif, Cyrillic",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let y = 1120 + 60 * k as u16;
+        let (word, with) = (width_at(&p, 1200, y)?, width_at(&p, 1500, y)?);
+        if with <= word + 10 {
+            return Err(format!("{what}: word {word} px, with the symbol {with} px"));
+        }
+    }
+    Ok(())
+}
+
+pub fn a_hair_space_is_narrower_than_a_space_and_not_nothing() -> Result<(), String> {
+    let (surface, _app) = show(View::Glyphs);
+    let p = page(&surface);
+    let w = |x| p.crop(Rect::new(x, 1060, 140, 56)).ink().map(|r| r.w);
+    let (space, hair, none) = (w(1200), w(1350), w(1500));
+    match (space, hair, none) {
+        (Some(s), Some(h), Some(n)) if n < h && h < s => Ok(()),
+        _ => Err(format!("space {space:?}, hair {hair:?}, none {none:?}")),
+    }
 }
 
 pub fn text_is_antialiased() -> Result<(), String> {

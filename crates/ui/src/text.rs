@@ -51,7 +51,7 @@ mod tests {
     #[test]
     fn what_no_font_has_is_dropped() {
         assert_eq!(printable("Dinner 🍝 with 健太"), "Dinner with");
-        assert_eq!(printable("5 €"), "5");
+        assert_eq!(printable("5 🍝"), "5");
     }
     #[test]
     fn a_no_break_hyphen_becomes_a_hyphen() {
@@ -65,9 +65,17 @@ mod tests {
         );
     }
     #[test]
+    fn merged_letters_and_symbols_are_kept() {
+        assert_eq!(printable("5 € Ж ω"), "5 € Ж ω");
+    }
+    #[test]
     fn a_character_one_family_has_is_kept() {
-        // Ŵ is only in the sans files, ™ only in the serif files.
-        assert_eq!(printable("Ŵ ™"), "Ŵ ™");
+        // ‽ is only in the sans files, ₿ only in the serif files.
+        assert_eq!(printable("‽ ₿"), "‽ ₿");
+    }
+    #[test]
+    fn combining_marks_are_dropped() {
+        assert_eq!(printable("e\u{301}"), "e");
     }
     #[test]
     fn every_font_file_has_the_ellipsis() {

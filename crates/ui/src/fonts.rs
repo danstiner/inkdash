@@ -15,13 +15,17 @@ pub struct FontFile {
     pub bytes: &'static [u8],
 }
 
+/// The scripts both families are the fallback for. Fontique falls back per script, and a symbol
+/// beside Greek or Cyrillic takes that script, so each lists both families.
+const SCRIPTS: &[[u8; 4]] = &[*b"Latn", *b"Grek", *b"Cyrl"];
+
 macro_rules! latin {
     ($family:expr, $weight:expr, $file:literal) => {
         FontFile {
             file: $file,
             family: $family,
             weight: $weight,
-            scripts: &[*b"Latn"],
+            scripts: SCRIPTS,
             // The patched file build.rs wrote.
             bytes: include_bytes!(concat!(env!("OUT_DIR"), "/", $file)),
         }
@@ -155,4 +159,19 @@ pub fn registered() -> Vec<(String, Vec<u16>)> {
             (name, weights)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FILES;
+
+    /// What the patched fonts may add up to, in bytes: the size after the merge, rounded up to
+    /// the next 100 kB. They are embedded in the app image, which has a 7 MB slot.
+    const CEILING: usize = 700_000;
+
+    #[test]
+    fn the_patched_fonts_fit_their_byte_budget() {
+        let total: usize = FILES.iter().map(|f| f.bytes.len()).sum();
+        assert!(total <= CEILING, "{total} bytes of fonts, over {CEILING}");
+    }
 }

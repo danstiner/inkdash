@@ -1,3 +1,4 @@
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::{env, fs};
 
@@ -28,6 +29,20 @@ macro_rules! files {
 /// Shippori's kerning, from kern.in.
 const SHIPPORI_KERNING: &[Pair] = include!("kern.in");
 
+/// The blocks whose characters a source font has and the target lacks are copied in too, bar
+/// the spaces, combining marks, format characters and controls (`fontprep::excluded`):
+/// Latin-1, Greek (not Coptic), Cyrillic,
+/// general punctuation, currency, letterlike symbols, arrows and mathematical operators.
+const MERGED: &[RangeInclusive<char>] = &[
+    '\u{80}'..='\u{ff}',
+    '\u{370}'..='\u{3e1}',
+    '\u{3f0}'..='\u{4ff}',
+    '\u{2000}'..='\u{206f}',
+    '\u{20a0}'..='\u{20cf}',
+    '\u{2100}'..='\u{214f}',
+    '\u{2190}'..='\u{22ff}',
+];
+
 /// (file, patches) of each registered font, from files.in.
 const FILES: &[(&str, Patches)] = include!("files.in");
 
@@ -46,7 +61,18 @@ fn patch_fonts() {
             .iter()
             .map(|&(src, ..)| read(from.join("source").join(src)))
             .collect();
-        let chars: Vec<Vec<char>> = copies.iter().map(|c| c.2.chars().collect()).collect();
+        let chars: Vec<Vec<char>> = copies
+            .iter()
+            .zip(&sources)
+            .map(|(c, source)| {
+                let mut chars: Vec<char> = c.2.chars().collect();
+                chars.extend(
+                    fontprep::lacking(&original, source, MERGED)
+                        .unwrap_or_else(|e| panic!("{file}: {e}")),
+                );
+                chars
+            })
+            .collect();
         let edits = Edits {
             kerning: kern.unwrap_or(&[]),
             advances: advances.to_vec(),

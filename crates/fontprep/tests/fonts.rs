@@ -608,3 +608,56 @@ fn an_unknown_kerning_character_is_an_error() {
         Err(fontprep::Error::Missing('\u{E123}'))
     ));
 }
+
+#[test]
+fn a_merge_leaves_out_spaces_marks_format_characters_and_controls() {
+    for c in [
+        '\u{200a}', '\u{2009}', '\u{202f}', '\u{205f}', '\u{a0}', '\u{2028}', '\u{300}', '\u{488}',
+        '\u{ad}', '\u{200b}', '\u{2060}', '\u{85}',
+    ] {
+        assert!(fontprep::excluded(c), "U+{:04X}", c as u32);
+    }
+    for c in ['a', 'é', 'Ж', 'ω', '€', '–', '…', '→', '₿'] {
+        assert!(!fontprep::excluded(c), "{c}");
+    }
+}
+
+#[test]
+fn lacking_is_what_the_source_has_and_the_font_does_not() {
+    let own = load("ZenKakuGothicAntique-Medium.ttf");
+    let source = std::fs::read(format!("{FONTS}source/SourceSans3[wght].ttf")).unwrap();
+    let all = ['\u{80}'..='\u{4ff}', '\u{2000}'..='\u{22ff}'];
+    let lacking = fontprep::lacking(&own, &source, &all).unwrap();
+    let (own, source) = (FontRef::new(&own).unwrap(), FontRef::new(&source).unwrap());
+    for c in ['Ж', 'ω', '€'] {
+        assert!(lacking.contains(&c), "{c}");
+    }
+    for c in ['é', 'a', '\u{200a}', '\u{300}', '\u{ad}'] {
+        assert!(!lacking.contains(&c), "{c}");
+    }
+    for &c in &lacking {
+        assert!(gid(&own, c).is_none(), "{c} is the font's own");
+        assert!(gid(&source, c).is_some(), "{c} is not the source's");
+    }
+}
+
+#[test]
+fn kerning_is_in_the_default_script_so_greek_and_cyrillic_are_not_shut_out() {
+    for file in ["ShipporiMinchoB1-Medium.ttf", "ShipporiMinchoB1-Bold.ttf"] {
+        let data = kerned(file);
+        let font = FontRef::new(&data).unwrap();
+        let gpos = font.gpos().unwrap();
+        let (scripts, features) = (gpos.script_list().unwrap(), gpos.feature_list().unwrap());
+        let record = scripts
+            .script_records()
+            .iter()
+            .find(|r| r.script_tag() == Tag::new(b"DFLT"))
+            .expect("a DFLT script");
+        let script = record.script(scripts.offset_data()).unwrap();
+        let default = script.default_lang_sys().unwrap().unwrap();
+        let has_kern = default.feature_indices().iter().any(|i| {
+            features.feature_records()[i.get() as usize].feature_tag() == Tag::new(b"kern")
+        });
+        assert!(has_kern, "{file}");
+    }
+}
