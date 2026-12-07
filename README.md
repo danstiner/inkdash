@@ -39,3 +39,5 @@ GPL-3.0 ([`LICENSE`](LICENSE)), compatible with Slint's community licence.
 
 The fonts in `crates/ui/fonts/` are under the SIL Open Font License; their licence files sit beside them.
 The patched fonts include glyphs from Source Sans 3 and Source Serif 4 (SIL OFL 1.1, Reserved Font Name "Source").
+
+The icons in `crates/ui/src/icons.rs` follow Lucide's (ISC); its licence is `crates/ui/LICENSE-lucide.txt`.

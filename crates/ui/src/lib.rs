@@ -1,4 +1,5 @@
 pub mod fonts;
+pub mod icons;
 mod text;
 
 pub use text::printable;
@@ -11,6 +12,7 @@ pub fn views() -> &'static [(&'static str, View)] {
         ("glyphs", View::Glyphs),
         ("tokens", View::Tokens),
         ("text", View::Text),
+        ("icons", View::Icons),
     ]
 }
 
@@ -27,5 +29,7 @@ pub fn app() -> App {
          Slint knows {} font families, not just ours",
         known.len()
     );
-    App::new().expect("Slint's platform is set")
+    let app = App::new().expect("Slint's platform is set");
+    icons::install(&app);
+    app
 }
