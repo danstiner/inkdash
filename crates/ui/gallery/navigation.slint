@@ -1,0 +1,76 @@
+// A page with four pagers, 1 / 3, 2 / 3, 3 / 3 and 1 / 1, in its children; tests/slint/
+// navigation.rs relies on their places.
+import { Grid, Palette, Screen, Size, Space } from "../design/tokens.slint";
+import { Page, Pager, BackButton, CloseButton } from "../design/navigation.slint";
+
+component Row inherits Rectangle {
+    in property <int> page;
+    in property <int> pages;
+    callback tapped(string);
+    Pager {
+        page: root.page;
+        pages: root.pages;
+        previous => { root.tapped("previous"); }
+        next => { root.tapped("next"); }
+    }
+}
+
+export component Navigation inherits Rectangle {
+    callback tapped(string);
+    Page {
+        width: Screen.width;
+        height: Screen.height;
+        title: "Navigation";
+        back: "Gallery";
+        closed => { root.tapped("close"); }
+        went-back => { root.tapped("back"); }
+        Row { x: 0; width: 2 * Size.control + Size.pager-number; height: Size.control; y: 0; page: 1; pages: 3; tapped(n) => { root.tapped(n); } }
+        Row { x: 0; width: 2 * Size.control + Size.pager-number; height: Size.control; y: Size.control + Space.s; page: 2; pages: 3; tapped(n) => { root.tapped(n); } }
+        Row { x: 0; width: 2 * Size.control + Size.pager-number; height: Size.control; y: 2 * (Size.control + Space.s); page: 3; pages: 3; tapped(n) => { root.tapped(n); } }
+        Row { x: 0; width: 2 * Size.control + Size.pager-number; height: Size.control; y: 3 * (Size.control + Space.s); page: 1; pages: 1; tapped(n) => { root.tapped(n); } }
+    }
+}
+
+component Box inherits HorizontalLayout {
+    in property <length> w;
+    in property <length> h;
+    width: w;
+    height: h;
+}
+
+// A pager on 2 / 3, Back with a long word and Close, in boxes of w x h in a column from the
+// margins.
+export component SizedNavigation inherits Rectangle {
+    in property <length> w;
+    in property <length> h;
+    callback tapped(string);
+    Box { x: Grid.margin; y: Grid.margin; w: root.w; h: root.h;
+        Pager { page: 2; pages: 3;
+            previous => { root.tapped("previous"); } next => { root.tapped("next"); } } }
+    Box { x: Grid.margin; y: Grid.margin + root.h + Space.xl; w: root.w; h: root.h;
+        BackButton { text: "Back to the gallery and the long list of every page that was ever made there, and then on again to the pages that came before them and the pages that came before those, and all the way to the very first page of all"; tapped => { root.tapped("back"); } } }
+    Box { x: Grid.margin; y: Grid.margin + 2 * (root.h + Space.xl); w: root.w; h: root.h;
+        CloseButton { tapped => { root.tapped("close"); } } }
+}
+
+// A page w x h at the origin with Back, a 200-character title and, as its one child, a bar along
+// the bottom of its children's area.
+export component SizedPage inherits Rectangle {
+    in property <length> w;
+    in property <length> h;
+    frame := Page {
+        x: 0;
+        y: 0;
+        width: root.w;
+        height: root.h;
+        back: "Gallery";
+        title: "Water the ferns, pay the plumber, post the parcel, pick up the bread, call Ines about lunch on Thursday, and then take the old lamp to the repair cafe before it closes at five o'clock, and more, or so";
+        Rectangle {
+            x: 0;
+            y: frame.content-height - Size.rule;
+            width: frame.content-width;
+            height: Size.rule;
+            background: Palette.rule;
+        }
+    }
+}

@@ -2,6 +2,7 @@ mod buttons;
 mod checkbox;
 mod glyphs;
 mod icons;
+mod navigation;
 mod text;
 mod tokens;
 
@@ -306,6 +307,31 @@ fn main() {
                 checkbox::the_tick_is_centred_in_its_box,
             ),
             Case::new("checkbox_golden", checkbox::checkbox_golden),
+            Case::new(
+                "a_page_keeps_its_bounds_at_any_size",
+                navigation::a_page_keeps_its_bounds_at_any_size,
+            ),
+            Case::new(
+                "navigation_controls_fit_any_size",
+                navigation::navigation_controls_fit_any_size,
+            ),
+            Case::new(
+                "a_pager_hides_the_way_it_cannot_go",
+                navigation::a_pager_hides_the_way_it_cannot_go,
+            ),
+            Case::new(
+                "close_back_and_the_chevrons_fire",
+                navigation::close_back_and_the_chevrons_fire,
+            ),
+            Case::new(
+                "a_pager_at_its_end_does_not_fire",
+                navigation::a_pager_at_its_end_does_not_fire,
+            ),
+            Case::new("pressed_close", navigation::pressed_close),
+            Case::new("pressed_previous", navigation::pressed_previous),
+            Case::new("pressed_next", navigation::pressed_next),
+            Case::new("pressed_back", navigation::pressed_back),
+            Case::new("navigation_golden", navigation::navigation_golden),
         ],
     )
 }

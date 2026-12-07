@@ -5,15 +5,16 @@ import { Text } from "gallery/text.slint";
 import { Icons as IconsPage, SizedIcon } from "gallery/icons.slint";
 import { Buttons, SizedButtons } from "gallery/buttons.slint";
 import { Checkbox, SizedCheckbox } from "gallery/checkbox.slint";
+import { Navigation, SizedNavigation, SizedPage } from "gallery/navigation.slint";
 
 export { Icons } from "design/icons.slint";
 export { Screen, Space, Size, Grid, Type, TextStyle } from "design/tokens.slint";
 
-export enum View { glyphs, tokens, fit, text, icons, buttons, sized-buttons, checkbox, sized-checkbox, sized-icon }
+export enum View { glyphs, tokens, fit, text, icons, buttons, sized-buttons, checkbox, sized-checkbox, sized-icon, navigation, sized-navigation, sized-page }
 
 export component App inherits Window {
     in property <View> view;
-    // The boxes of View.sized-buttons and View.sized-checkbox, and the width of View.sized-icon.
+    // The boxes of View.sized-buttons, -checkbox and -navigation, the size of View.sized-page, and the width of View.sized-icon.
     in property <length> probe-width;
     in property <length> probe-height;
     callback tapped(string);
@@ -38,5 +39,15 @@ export component App inherits Window {
         w: root.probe-width;
         h: root.probe-height;
         tapped(n) => { root.tapped(n); }
+    }
+    if view == View.navigation: Navigation { tapped(n) => { root.tapped(n); } }
+    if view == View.sized-navigation: SizedNavigation {
+        w: root.probe-width;
+        h: root.probe-height;
+        tapped(n) => { root.tapped(n); }
+    }
+    if view == View.sized-page: SizedPage {
+        w: root.probe-width;
+        h: root.probe-height;
     }
 }

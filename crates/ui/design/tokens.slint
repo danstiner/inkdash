@@ -33,6 +33,8 @@ export global Size {
     out property <length> lead: 108px;    // a row's time column: fits "00:00" in Body, whatever the touch size
     out property <length> circle: 90px;   // a circle button's diameter, 10 mm
     out property <length> icon: 54px;     // an icon's square
+    out property <length> header: 126px;  // a page's header: its title's line and a touch target with 9 px over
+    out property <length> pager-number: 144px; // the slot for "12 / 12" between a pager's chevrons
     out property <length> box: 36px;      // a checkbox's square, as tall as body text
     // An icon's line: an eighteenth of its size, to a whole pixel, at least 2 px.
     pure public function stroke-for(size: length) -> length {
