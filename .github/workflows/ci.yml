@@ -28,6 +28,13 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+      - name: Upload the renders that differ from their goldens
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mismatches
+          path: target/tmp/mismatches
+          if-no-files-found: ignore
 
   firmware:
     runs-on: ubuntu-latest

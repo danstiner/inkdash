@@ -1,5 +1,5 @@
 use golden::{Image, Mismatch, Mode, check, compare, read_png, unused, write_png};
-use render::{Frame, Panel};
+use render::{Frame, Panel, Rect};
 use std::path::PathBuf;
 
 /// An empty folder of its own under the target directory.
@@ -104,6 +104,46 @@ fn update_must_be_asked_for_and_is_refused_in_ci() {
             .unwrap_err()
             .contains("UPDATE_GOLDENS")
     );
+}
+/// 8 x 4, white, with a black pixel at (3, 2) and a grey one at (5, 3).
+fn marked() -> Image {
+    let mut i = Image::white(8, 4);
+    i.grey[2 * 8 + 3] = 0;
+    i.grey[3 * 8 + 5] = 119;
+    i
+}
+#[test]
+fn an_image_crops_and_finds_its_ink() {
+    assert_eq!(marked().ink(), Some(Rect::new(3, 2, 3, 2)));
+    assert_eq!(
+        marked().crop(Rect::new(3, 2, 3, 2)).grey,
+        [0, 255, 255, 255, 255, 119]
+    );
+    assert_eq!(
+        marked().drawing(Rect::new(1, 1, 7, 3)),
+        Some(marked().crop(Rect::new(3, 2, 3, 2)))
+    );
+    assert_eq!(
+        (
+            Image::white(2, 2).ink(),
+            Image::white(2, 2).drawing(Rect::new(0, 0, 2, 2))
+        ),
+        (None, None)
+    );
+}
+#[test]
+fn what_changed_is_bounded() {
+    assert_eq!(
+        marked().changed_from(&Image::white(8, 4)),
+        Some(Rect::new(3, 2, 3, 2))
+    );
+    assert_eq!(marked().changed_from(&marked()), None);
+}
+#[test]
+fn black_and_white_or_grey() {
+    assert!(img(&[0, 255, 0, 255, 255, 255]).is_black_and_white());
+    assert!(!marked().is_black_and_white());
+    assert_eq!((marked().greys(), marked().darkness()), (1, 255 + 136));
 }
 #[test]
 fn an_image_of_a_frame() {
