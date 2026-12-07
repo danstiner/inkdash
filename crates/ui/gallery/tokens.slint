@@ -44,7 +44,7 @@ export component Tokens inherits Rectangle {
         spacing: Space.s;
         alignment: start;
         Sample { name: Type.display.name; Display { text: "12"; } }
-        Sample { name: Type.title.name; Title { text: "Water ferns"; } }
+        Sample { name: Type.title.name; Title { text: "Wednesday"; } }
         Sample { name: Type.heading.name; Heading { text: "Water the ferns 123"; } }
         Sample { name: Type.reading.name; Reading { text: "Water the ferns 123"; } }
         Sample { name: Type.reading-small.name; ReadingSmall { text: "Water the ferns 123"; } }
@@ -77,7 +77,7 @@ export component Tokens inherits Rectangle {
         x: Grid.left(8);
         y: Grid.margin;
         width: Grid.span(4);
-        spacing: Space.xs;
+        spacing: 0;
         alignment: start;
         for space[i] in [Space.xs, Space.s, Space.m, Space.l, Space.xl, Space.xxl]: Rectangle {
             height: Size.row;

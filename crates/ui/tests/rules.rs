@@ -109,7 +109,9 @@ fn lengths(text: &str) -> Vec<String> {
     let mut i = 0;
     while i < chars.len() {
         let before_ok = i == 0 || !(chars[i - 1].is_alphanumeric() || chars[i - 1] == '_');
-        if chars[i].is_ascii_digit() && before_ok {
+        let starts = chars[i].is_ascii_digit()
+            || (chars[i] == '.' && chars.get(i + 1).is_some_and(char::is_ascii_digit));
+        if starts && before_ok {
             let start = i;
             while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.') {
                 i += 1;
@@ -118,7 +120,7 @@ fn lengths(text: &str) -> Vec<String> {
                 .iter()
                 .take_while(|c| c.is_ascii_alphabetic())
                 .collect();
-            if ["px", "pt", "phx", "rem"].contains(&unit.as_str()) {
+            if ["px", "pt", "phx", "rem", "cm", "mm", "in"].contains(&unit.as_str()) {
                 found.push(format!(
                     "{}{unit}",
                     chars[start..i].iter().collect::<String>()
@@ -129,6 +131,18 @@ fn lengths(text: &str) -> Vec<String> {
         }
     }
     found
+}
+
+#[test]
+fn lengths_finds_every_unit_and_only_units() {
+    assert_eq!(
+        lengths("a: 12px; b: 0.5px; c: .5px; d: 1rem; e: 2mm; f: 1cm; g: 1in; h: 3phx; i: 4pt"),
+        [
+            "12px", "0.5px", ".5px", "1rem", "2mm", "1cm", "1in", "3phx", "4pt"
+        ]
+    );
+    let words = "min inset margin in 12 0.5 x.y a2in; border-width: 2 in the rule";
+    assert_eq!(lengths(words), Vec::<String>::new());
 }
 
 #[test]
