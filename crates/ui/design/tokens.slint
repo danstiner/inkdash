@@ -27,9 +27,10 @@ export global Space {
 export global Size {
     out property <length> rule: 2px;      // hairlines
     out property <length> stroke: 4px;    // outlines
-    out property <length> touch: 108px;   // the smallest hit area, 12 mm
+    out property <length> touch: 72px;    // the smallest hit area, 8 mm: a floor for controls
+    out property <length> control: 108px; // a button's default box; at least Size.touch
     out property <length> row: 54px;      // a list row
-    out property <length> lead: 108px;    // a row's time column
+    out property <length> lead: 108px;    // a row's time column: fits "00:00" in Body, whatever the touch size
     out property <length> circle: 90px;   // a circle button's diameter, 10 mm
     out property <length> icon: 54px;     // an icon's square
     out property <length> icon-stroke: 3px; // an icon's line

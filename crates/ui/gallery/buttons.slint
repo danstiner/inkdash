@@ -16,29 +16,29 @@ component Column inherits Rectangle {
     SectionLabel { y: Grid.margin; width: parent.width; text: root.title; }
     IconButton {
         x: 0;
-        y: Grid.margin + Size.touch;
-        width: Size.touch;
-        height: Size.touch;
+        y: Grid.margin + Size.control;
+        width: Size.control;
+        height: Size.control;
         icon: "plus";
         enabled: root.enabled;
         pending: root.pending;
         tapped => { root.tapped(root.name("icon")); }
     }
     CircleButton {
-        x: Size.touch + Space.s;
-        y: Grid.margin + Size.touch;
-        width: Size.touch;
-        height: Size.touch;
+        x: Size.control + Space.s;
+        y: Grid.margin + Size.control;
+        width: Size.control;
+        height: Size.control;
         icon: "bulb";
         enabled: root.enabled;
         pending: root.pending;
         tapped => { root.tapped(root.name("circle")); }
     }
     CircleButton {
-        x: 2 * (Size.touch + Space.s);
-        y: Grid.margin + Size.touch;
-        width: Size.touch;
-        height: Size.touch;
+        x: 2 * (Size.control + Space.s);
+        y: Grid.margin + Size.control;
+        width: Size.control;
+        height: Size.control;
         icon: "bulb";
         on: true;
         enabled: root.enabled;
@@ -47,9 +47,9 @@ component Column inherits Rectangle {
     }
     TextButton {
         x: 0;
-        y: Grid.margin + 2 * Size.touch + Space.s;
+        y: Grid.margin + 2 * Size.control + Space.s;
         width: parent.width;
-        height: Size.touch;
+        height: Size.control;
         text: "Refresh";
         enabled: root.enabled;
         pending: root.pending;
