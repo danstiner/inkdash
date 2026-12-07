@@ -1,10 +1,11 @@
 import { Screen, Type } from "design/tokens.slint";
 import { Fit, Tokens } from "gallery/tokens.slint";
 import { Glyphs } from "gallery/glyphs.slint";
+import { Text } from "gallery/text.slint";
 
 export { Screen, Space, Size, Grid, Type, TextStyle } from "design/tokens.slint";
 
-export enum View { glyphs, tokens, fit }
+export enum View { glyphs, tokens, fit, text }
 
 export component App inherits Window {
     in property <View> view;
@@ -15,4 +16,5 @@ export component App inherits Window {
     if view == View.glyphs: Glyphs {}
     if view == View.tokens: Tokens {}
     if view == View.fit: Fit {}
+    if view == View.text: Text {}
 }
