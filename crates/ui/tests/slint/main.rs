@@ -125,6 +125,12 @@ fn cut_look(view: ui::View, r: Rect) -> Image {
     Image::of(&surface.render(&zones)).crop(r)
 }
 
+/// The grid, as `Grid` has it: the margin, a column of four spans, and the step to the next.
+/// `the_grid_is_what_the_tests_assume` holds them to the tokens.
+const MARGIN: u16 = 36;
+const SPAN: u16 = 552;
+const STEP: u16 = 624;
+
 /// Shows a `sized-*` view with `App.probe-width` and `probe-height` set to `size`.
 fn sized(view: ui::View, size: (u16, u16)) -> (Surface, ui::App) {
     let (surface, app) = show(view);
@@ -135,7 +141,7 @@ fn sized(view: ui::View, size: (u16, u16)) -> (Surface, ui::App) {
 
 /// Box k of a `sized-*` view: the boxes are in a column, 54 apart.
 fn cell(size: (u16, u16), k: u16) -> Rect {
-    Rect::new(45, 45 + k * (size.1 + 54), size.0, size.1)
+    Rect::new(MARGIN, MARGIN + k * (size.1 + 54), size.0, size.1)
 }
 
 /// The ink in `b`, relative to it. An error when there is ink within 9 px outside `b`.
@@ -215,6 +221,10 @@ fn main() {
             Case::new(
                 "the_grid_divides_the_screen_evenly",
                 tokens::the_grid_divides_the_screen_evenly,
+            ),
+            Case::new(
+                "the_grid_is_what_the_tests_assume",
+                tokens::the_grid_is_what_the_tests_assume,
             ),
             Case::new(
                 "every_text_style_names_a_registered_font",

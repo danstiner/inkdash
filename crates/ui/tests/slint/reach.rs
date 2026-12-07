@@ -86,10 +86,10 @@ pub fn a_small_control_outside_a_layout_keeps_the_touch_square() -> Result<(), S
 }
 
 pub fn neighbours_split_their_gap() -> Result<(), String> {
-    // Boxes end at 153 and start at 207; each reaches 27, so the areas meet at x = 180.
+    // Boxes end at 144 and start at 198; each reaches 27, so the areas meet at x = 171.
     let (surface, app) = show(View::Reach);
     let taps = taps_of(&app);
-    for (x, who) in [(178, "a"), (179, "a"), (180, "b"), (181, "b")] {
+    for (x, who) in [(169, "a"), (170, "a"), (171, "b"), (172, "b")] {
         eq(tap(&surface, &taps, (x, 954)), names(&[who]))?;
     }
     Ok(())

@@ -2,12 +2,12 @@ use golden::{eq, golden};
 use render::Rect;
 use ui::View;
 
-use crate::{page, show, sized};
+use crate::{MARGIN, STEP, page, show, sized};
 
-/// Icon k of ICONS is centred in a cell 108 square at (45, 45 + 108 k), with its name beside it.
-/// In column 2, at (657, 45): the first icon again in paper, on a 108-square ink cell.
+/// Icon k of ICONS is centred in a cell 108 square at (36, 36 + 108 k), with its name beside it.
+/// In column 2, at (660, 36): the first icon again in paper, on a 108-square ink cell.
 fn cell(k: u16) -> Rect {
-    Rect::new(45, 45 + 108 * k, 108, 108)
+    Rect::new(MARGIN, MARGIN + 108 * k, 108, 108)
 }
 
 pub fn every_icon_draws() -> Result<(), String> {
@@ -43,7 +43,7 @@ pub fn an_icon_is_antialiased_and_takes_its_colour() -> Result<(), String> {
         return Err("the plus has hard edges".into());
     }
     // An ink corner, a paper centre.
-    let on_ink = p.crop(Rect::new(657, 45, 108, 108));
+    let on_ink = p.crop(Rect::new(MARGIN + STEP, MARGIN, 108, 108));
     eq((on_ink.grey[0], on_ink.grey[54 * 108 + 54]), (0, 255))
 }
 
@@ -52,7 +52,7 @@ pub fn an_icon_stroke_scales_with_its_size() -> Result<(), String> {
     let mut bars = Vec::new();
     for w in [18, 36, 45, 54, 108] {
         let (surface, _app) = sized(View::SizedIcon, (w, 0));
-        let p = page(&surface).crop(Rect::new(45, 45, w, w));
+        let p = page(&surface).crop(Rect::new(MARGIN, MARGIN, w, w));
         let ink = p.ink().ok_or("no plus")?;
         // A row just inside the top end of the plus crosses only the upright bar.
         let y = ink.y + ink.h / 8;

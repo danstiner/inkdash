@@ -4,7 +4,7 @@ use slint::{ComponentHandle, Model};
 use ui::View;
 use ui::fonts::FILES;
 
-use crate::{page, show};
+use crate::{MARGIN, SPAN, STEP, page, show};
 
 pub fn the_tokens_are_for_this_panel() -> Result<(), String> {
     let (_surface, app) = show(View::Tokens);
@@ -23,6 +23,19 @@ pub fn the_grid_divides_the_screen_evenly() -> Result<(), String> {
     eq(
         2.0 * g.get_margin() + n * g.get_column() + (n - 1.0) * g.get_gutter(),
         s.get_width(),
+    )
+}
+
+pub fn the_grid_is_what_the_tests_assume() -> Result<(), String> {
+    let (_surface, app) = show(View::Tokens);
+    let g = app.global::<ui::Grid>();
+    eq(
+        (
+            g.get_margin(),
+            g.invoke_span(4),
+            g.invoke_left(4) - g.get_margin(),
+        ),
+        (MARGIN as f32, SPAN as f32, STEP as f32),
     )
 }
 
@@ -46,20 +59,20 @@ pub fn every_text_style_names_a_registered_font() -> Result<(), String> {
     Ok(())
 }
 
-/// Column 3 starts at x 1269 and is 558 wide. The page draws the rule there at y 1251 and
-/// the stroke at y 1305.
+/// Column 3 starts at x 1284 and is 552 wide. The page draws the rule there at y 1260 and
+/// the stroke at y 1314.
 pub fn rules_are_exact_and_have_no_grey_edge() -> Result<(), String> {
     let (surface, _app) = show(View::Tokens);
     let p = page(&surface);
     let (rule, stroke) = (
-        p.crop(Rect::new(1269, 1231, 558, 40)),
-        p.crop(Rect::new(1269, 1285, 558, 40)),
+        p.crop(Rect::new(MARGIN + 2 * STEP, 1240, SPAN, 40)),
+        p.crop(Rect::new(MARGIN + 2 * STEP, 1294, SPAN, 40)),
     );
     eq(
         (rule.ink(), stroke.ink()),
         (
-            Some(Rect::new(0, 20, 558, 2)),
-            Some(Rect::new(0, 20, 558, 4)),
+            Some(Rect::new(0, 20, SPAN, 2)),
+            Some(Rect::new(0, 20, SPAN, 4)),
         ),
     )?;
     eq(
@@ -108,7 +121,8 @@ pub fn tokens_keep_their_relations() -> Result<(), String> {
         app.global::<ui::Grid>(),
     );
     // Multiples of 9, except the hairlines and outlines (set by looks, not the grid), the
-    // checkbox square (as tall as body text) and its tick (derived from the square).
+    // checkbox square (as tall as body text) and its tick (derived from the square), and
+    // Grid.column (derived from margin and gutter).
     let grid = [
         ("Space.xs", sp.get_xs()),
         ("Space.s", sp.get_s()),
@@ -127,7 +141,6 @@ pub fn tokens_keep_their_relations() -> Result<(), String> {
         ("Size.pager-number", sz.get_pager_number()),
         ("Grid.margin", g.get_margin()),
         ("Grid.gutter", g.get_gutter()),
-        ("Grid.column", g.get_column()),
     ];
     let off: Vec<_> = grid.iter().filter(|(_, v)| v % 9.0 != 0.0).collect();
     if !off.is_empty() {
