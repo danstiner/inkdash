@@ -101,3 +101,79 @@ fn a_missing_glyph_or_family_falls_back_to_our_families() {
         assert_eq!(names(&mut fonts, ids), [family], "{generic:?}");
     }
 }
+
+/// The numbers in `text` written with a length unit, such as "98px".
+fn lengths(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut found = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let before_ok = i == 0 || !(chars[i - 1].is_alphanumeric() || chars[i - 1] == '_');
+        let starts = chars[i].is_ascii_digit()
+            || (chars[i] == '.' && chars.get(i + 1).is_some_and(char::is_ascii_digit));
+        if starts && before_ok {
+            let start = i;
+            while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.') {
+                i += 1;
+            }
+            let unit: String = chars[i..]
+                .iter()
+                .take_while(|c| c.is_ascii_alphabetic())
+                .collect();
+            if ["px", "pt", "phx", "rem", "cm", "mm", "in"].contains(&unit.as_str()) {
+                found.push(format!(
+                    "{}{unit}",
+                    chars[start..i].iter().collect::<String>()
+                ));
+            }
+        } else {
+            i += 1;
+        }
+    }
+    found
+}
+
+#[test]
+fn lengths_finds_every_unit_and_only_units() {
+    assert_eq!(
+        lengths("a: 12px; b: 0.5px; c: .5px; d: 1rem; e: 2mm; f: 1cm; g: 1in; h: 3phx; i: 4pt"),
+        [
+            "12px", "0.5px", ".5px", "1rem", "2mm", "1cm", "1in", "3phx", "4pt"
+        ]
+    );
+    let words = "min inset margin in 12 0.5 x.y a2in; border-width: 2 in the rule";
+    assert_eq!(lengths(words), Vec::<String>::new());
+}
+
+#[test]
+fn only_the_tokens_hold_sizes_and_fonts() {
+    for file in slint_files(env!("CARGO_MANIFEST_DIR")) {
+        // The font test page sets raw fonts and sizes.
+        if file.ends_with("gallery/glyphs.slint") {
+            continue;
+        }
+        // App's default family comes from Type.sans.
+        let text = std::fs::read_to_string(&file)
+            .unwrap()
+            .replace("default-font-family", "");
+        if !file.ends_with("design/tokens.slint") {
+            assert_eq!(lengths(&text), Vec::<String>::new(), "{file:?}");
+        }
+        if !file.ends_with("design/type.slint") {
+            let sets = ["font-family", "font-weight", "font-size"];
+            assert!(!sets.iter().any(|p| text.contains(p)), "{file:?}");
+        }
+    }
+}
+
+#[test]
+fn every_token_is_a_whole_number_of_pixels() {
+    let tokens = lengths(include_str!("../design/tokens.slint"));
+    assert!(!tokens.is_empty());
+    for t in tokens {
+        assert!(
+            t.ends_with("px") && !t.contains('.') && !t.ends_with("phx"),
+            "{t}"
+        );
+    }
+}

@@ -1,0 +1,23 @@
+import { Palette, TextStyle, Type } from "tokens.slint";
+
+component Styled inherits Text {
+    in property <TextStyle> style;
+    font-family: style.family;
+    font-weight: style.weight;
+    font-size: style.size;
+    // The factor scales the font's natural line height, so the pitch is divided by it.
+    line-height-factor: style.line-pitch / (Type.natural-line * style.size);
+    letter-spacing: style.tracking;
+    height: style.box-height;
+    color: Palette.ink;
+    overflow: elide;
+}
+
+export component Display inherits Styled { style: Type.display; }
+export component Headline inherits Styled { style: Type.headline; }
+export component Title inherits Styled { style: Type.title; }
+export component BodyLarge inherits Styled { style: Type.body-large; wrap: word-wrap; }
+export component Body inherits Styled { style: Type.body; }
+export component BodyEmphasized inherits Styled { style: Type.body-emphasized; }
+export component BodySecondary inherits Styled { style: Type.body-secondary; color: Palette.secondary; }
+export component Label inherits Styled { style: Type.label; }

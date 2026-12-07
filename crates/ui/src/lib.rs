@@ -7,7 +7,7 @@ slint::include_modules!();
 
 /// The gallery's pages by name.
 pub fn views() -> &'static [(&'static str, View)] {
-    &[("glyphs", View::Glyphs)]
+    &[("glyphs", View::Glyphs), ("tokens", View::Tokens)]
 }
 
 /// Makes the app. Panics unless `fonts::install()` ran on this thread before Slint started:

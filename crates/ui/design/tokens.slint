@@ -1,0 +1,77 @@
+// The E1003's tokens, in its pixels (1872 x 1404, 226 ppi). Another panel gets its own
+// copy of this file, aimed at the same physical sizes.
+
+export global Screen {
+    out property <length> width: 1872px;
+    out property <length> height: 1404px;
+}
+
+// Roles: ink or paper unless a grey is approved.
+export global Palette {
+    out property <color> ink: #000;
+    out property <color> paper: #fff;
+    out property <color> secondary: #000;
+    out property <color> rule: #000;
+    out property <color> fill: #fff;
+}
+
+export global Space {
+    out property <length> xs: 9px;
+    out property <length> s: 18px;
+    out property <length> m: 27px;
+    out property <length> l: 36px;
+    out property <length> xl: 54px;
+    out property <length> xxl: 72px;
+}
+
+export global Size {
+    out property <length> rule: 2px;      // hairlines
+    out property <length> stroke: 4px;    // outlines
+    out property <length> touch: 108px;   // the smallest hit area, 12 mm
+    out property <length> row: 54px;      // a list row
+    out property <length> lead: 108px;    // a row's time column
+}
+
+export global Grid {
+    out property <length> margin: 45px;   // all round
+    out property <length> gutter: 54px;
+    out property <int> columns: 12;
+    out property <length> column: (Screen.width - 2 * self.margin - (self.columns - 1) * self.gutter) / self.columns;
+    pure public function left(column: int) -> length {
+        return self.margin + column * (self.column + self.gutter);
+    }
+    pure public function span(columns: int) -> length {
+        return columns * self.column + (columns - 1) * self.gutter;
+    }
+}
+
+export struct TextStyle {
+    name: string,
+    family: string,
+    weight: int,
+    size: length,
+    // Distance from one baseline to the next.
+    line-pitch: length,
+    // The element's height. Slint clips text to it, so it holds the ink.
+    box-height: length,
+    tracking: length,
+    caps: bool,
+}
+
+// Line pitch, tracking and capitals are tokens so that a locale whose script needs taller
+// lines, or has no capitals, changes them here.
+export global Type {
+    out property <string> serif: "Shippori Mincho B1";
+    out property <string> sans: "Zen Kaku Gothic Antique";
+    // Both families' natural line height, in ems. Slint's line height factor multiplies it.
+    out property <float> natural-line: 1.448;
+    out property <TextStyle> display: { name: "Display", family: self.serif, weight: 700, size: 180px, line-pitch: 157px, box-height: 261px, tracking: 0, caps: false };
+    out property <TextStyle> headline: { name: "Headline", family: self.serif, weight: 700, size: 81px, line-pitch: 89px, box-height: 118px, tracking: 0, caps: false };
+    out property <TextStyle> title: { name: "Title", family: self.serif, weight: 700, size: 54px, line-pitch: 59px, box-height: 79px, tracking: 0, caps: false };
+    out property <TextStyle> body-large: { name: "Body Large", family: self.serif, weight: 500, size: 45px, line-pitch: 63px, box-height: 66px, tracking: 0, caps: false };
+    out property <TextStyle> body: { name: "Body", family: self.sans, weight: 500, size: 36px, line-pitch: 47px, box-height: 53px, tracking: 0, caps: false };
+    out property <TextStyle> body-emphasized: { name: "Body Emphasized", family: self.sans, weight: 700, size: 36px, line-pitch: 47px, box-height: 53px, tracking: 0, caps: false };
+    out property <TextStyle> body-secondary: { name: "Body Secondary", family: self.sans, weight: 400, size: 36px, line-pitch: 47px, box-height: 53px, tracking: 0, caps: false };
+    out property <TextStyle> label: { name: "Label", family: self.sans, weight: 500, size: 32px, line-pitch: 41px, box-height: 47px, tracking: 1px, caps: true };
+    out property <[TextStyle]> all: [self.display, self.headline, self.title, self.body-large, self.body, self.body-emphasized, self.body-secondary, self.label];
+}

@@ -1,4 +1,5 @@
 mod glyphs;
+mod tokens;
 
 use golden::{Case, Image};
 use render::{E1003, Surface, Zones};
@@ -56,6 +57,27 @@ fn main() {
                 glyphs::a_zero_width_space_lets_a_line_break,
             ),
             Case::new("glyphs_golden", glyphs::glyphs_golden),
+            Case::new(
+                "the_tokens_are_for_this_panel",
+                tokens::the_tokens_are_for_this_panel,
+            ),
+            Case::new(
+                "the_grid_divides_the_screen_evenly",
+                tokens::the_grid_divides_the_screen_evenly,
+            ),
+            Case::new(
+                "every_text_style_names_a_registered_font",
+                tokens::every_text_style_names_a_registered_font,
+            ),
+            Case::new(
+                "rules_are_exact_and_have_no_grey_edge",
+                tokens::rules_are_exact_and_have_no_grey_edge,
+            ),
+            Case::new(
+                "every_style_holds_its_ink",
+                tokens::every_style_holds_its_ink,
+            ),
+            Case::new("tokens_golden", tokens::tokens_golden),
         ],
     )
 }
