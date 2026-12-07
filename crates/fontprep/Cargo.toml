@@ -9,3 +9,5 @@ publish = false
 [dependencies]
 read-fonts = "0.47.0"
 write-fonts = "0.56.0"
+skrifa = "0.50.0"
+kurbo = "0.13.0"

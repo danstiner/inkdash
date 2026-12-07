@@ -1,31 +1,55 @@
 use std::path::PathBuf;
 use std::{env, fs};
 
-use fontprep::Edits;
+use fontprep::{Edits, GlyphCopy};
 use slint_build::{CompilerConfiguration, EmbedResourcesKind};
 
+/// A font's patches: advances, then (source file, axis values, characters) to copy.
+type Patches = (
+    &'static [(char, u16)],
+    &'static [(&'static str, &'static [(&'static str, f32)], &'static str)],
+);
+
 macro_rules! files {
-    ($(($family:expr, $weight:expr, $file:literal, [$(($c:expr, $a:expr)),*])),* $(,)?) => {
-        &[$(($file, &[$(($c, $a as u16)),*] as &[(char, u16)])),*]
+    ($(($family:expr, $weight:expr, $file:literal, [$(($c:expr, $a:expr)),*],
+        [$(($src:literal, [$(($axis:literal, $at:expr)),*], $chars:literal)),*])),* $(,)?) => {
+        &[$(($file, (
+            &[$(($c, $a as u16)),*] as &[(char, u16)],
+            &[$(($src, &[$(($axis, $at as f32)),*] as &[(&str, f32)], $chars)),*] as &[(&str, &[(&str, f32)], &str)],
+        ))),*]
     };
 }
 
-/// (file, advances) of each registered font, from files.in.
-const FILES: &[(&str, &[(char, u16)])] = include!("files.in");
+/// (file, patches) of each registered font, from files.in.
+const FILES: &[(&str, Patches)] = include!("files.in");
 
-/// Zen's degree sign is set too wide. Each
-/// registered file is patched into OUT_DIR; the originals in fonts/ stay as they are.
+/// Patches each registered file into OUT_DIR; the originals in fonts/ stay as they are, and
+/// the sources in fonts/source/ are read here and never embedded.
 fn patch_fonts() {
     let from = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("fonts");
     let to = PathBuf::from(env::var("OUT_DIR").unwrap());
     println!("cargo:rerun-if-changed=files.in");
     println!("cargo:rerun-if-changed=fonts");
-    for &(file, advances) in FILES {
-        let path = from.join(file);
-        println!("cargo:rerun-if-changed={}", path.display());
-        let original = fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let read =
+        |path: PathBuf| fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    for &(file, (advances, copies)) in FILES {
+        let original = read(from.join(file));
+        let sources: Vec<Vec<u8>> = copies
+            .iter()
+            .map(|&(src, ..)| read(from.join("source").join(src)))
+            .collect();
+        let chars: Vec<Vec<char>> = copies.iter().map(|c| c.2.chars().collect()).collect();
         let edits = Edits {
             advances: advances.to_vec(),
+            copies: copies
+                .iter()
+                .zip(sources.iter().zip(&chars))
+                .map(|(&(_, location, _), (font, chars))| GlyphCopy {
+                    font,
+                    location,
+                    chars,
+                })
+                .collect(),
         };
         let patched = fontprep::patch(&original, &edits).unwrap_or_else(|e| panic!("{file}: {e}"));
         fs::write(to.join(file), patched).unwrap_or_else(|e| panic!("{file}: {e}"));

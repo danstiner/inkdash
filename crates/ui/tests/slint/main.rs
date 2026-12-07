@@ -57,6 +57,10 @@ fn main() {
                 "a_zero_width_space_lets_a_line_break",
                 glyphs::a_zero_width_space_lets_a_line_break,
             ),
+            Case::new(
+                "the_plus_is_narrower_than_zens_own",
+                glyphs::the_plus_is_narrower_than_zens_own,
+            ),
             Case::new("glyphs_golden", glyphs::glyphs_golden),
             Case::new(
                 "the_tokens_are_for_this_panel",

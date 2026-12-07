@@ -1,4 +1,4 @@
-use fontprep::{Edits, NewGlyph, Plan, patch};
+use fontprep::{Edits, GlyphCopy, NewGlyph, Plan, patch};
 use read_fonts::types::{GlyphId, Tag};
 use read_fonts::{FontRef, TableProvider};
 
@@ -17,9 +17,10 @@ fn load(file: &str) -> Vec<u8> {
     std::fs::read(format!("{FONTS}{file}")).unwrap()
 }
 
-fn degree(advance: Option<u16>) -> Edits {
+fn degree<'a>(advance: Option<u16>) -> Edits<'a> {
     Edits {
         advances: advance.map(|a| ('°', a)).into_iter().collect(),
+        ..Edits::default()
     }
 }
 
@@ -174,6 +175,7 @@ fn the_same_input_gives_the_same_bytes() {
 fn an_edit_for_a_missing_character_is_an_error() {
     let edits = Edits {
         advances: vec![('€', 500)],
+        ..Edits::default()
     };
     assert!(patch(&load(ALL[3].0), &edits).is_err());
 }
@@ -304,4 +306,160 @@ fn the_aggregates_equal_a_recompute() {
             assert_eq!(h.number_of_h_metrics(), count(&font));
         }
     }
+}
+
+/// The ink width and cap height of `+` and `H` in the Source Sans file at `location`, from
+/// skrifa's outlines (so independent of the code under test), in the source's own units.
+fn source_proportion(source: &[u8], location: &[(&str, f32)]) -> f64 {
+    use skrifa::instance::{LocationRef, Size};
+    use skrifa::outline::{DrawSettings, OutlinePen};
+    use skrifa::{MetadataProvider, raw};
+
+    #[derive(Default)]
+    struct Extent(Option<[f32; 4]>);
+    impl Extent {
+        fn add(&mut self, x: f32, y: f32) {
+            let b = self.0.get_or_insert([x, y, x, y]);
+            *b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+        }
+    }
+    impl OutlinePen for Extent {
+        fn move_to(&mut self, x: f32, y: f32) {
+            self.add(x, y);
+        }
+        fn line_to(&mut self, x: f32, y: f32) {
+            self.add(x, y);
+        }
+        fn quad_to(&mut self, _: f32, _: f32, x: f32, y: f32) {
+            self.add(x, y);
+        }
+        fn curve_to(&mut self, _: f32, _: f32, _: f32, _: f32, x: f32, y: f32) {
+            self.add(x, y);
+        }
+        fn close(&mut self) {}
+    }
+
+    let font = raw::FontRef::new(source).unwrap();
+    let location = font.axes().location(location.iter().copied());
+    let extent = |c: char| {
+        let outline = font
+            .outline_glyphs()
+            .get(font.charmap().map(c).unwrap())
+            .unwrap();
+        let mut pen = Extent::default();
+        let settings = DrawSettings::unhinted(Size::unscaled(), LocationRef::from(&location));
+        outline.draw(settings, &mut pen).unwrap();
+        pen.0.unwrap()
+    };
+    let (plus, cap) = (extent('+'), extent('H'));
+    f64::from(plus[2] - plus[0]) / f64::from(cap[3])
+}
+
+#[test]
+fn a_copied_plus_is_a_new_glyph_in_the_sources_proportion() {
+    let source = std::fs::read(format!("{FONTS}source/SourceSans3[wght].ttf")).unwrap();
+    let location = [("wght", 413.0)];
+    let before = load("ZenKakuGothicAntique-Medium.ttf");
+    let edits = Edits {
+        copies: vec![GlyphCopy {
+            font: &source,
+            location: &location,
+            chars: &['+'],
+        }],
+        ..Edits::default()
+    };
+    let after = patch(&before, &edits).unwrap();
+    let (old, new) = (
+        FontRef::new(&before).unwrap(),
+        FontRef::new(&after).unwrap(),
+    );
+
+    // One glyph more, at the end, which `+` now maps to; the old one is still there.
+    let (was, now) = (gid(&old, '+').unwrap(), gid(&new, '+').unwrap());
+    assert_eq!(now.to_u32(), u32::from(count(&old)));
+    assert_eq!(count(&new), count(&old) + 1);
+    assert_eq!(glyph(&old, was), glyph(&new, was));
+
+    let ink = |font: &FontRef, c: char| glyph(font, gid(font, c).unwrap()).2.unwrap().1;
+    let cap_height = {
+        let loca = new
+            .loca(new.head().unwrap().index_to_loc_format() == 1)
+            .unwrap();
+        let h = loca
+            .get(gid(&new, 'H').unwrap(), &new.glyf().unwrap())
+            .unwrap();
+        f64::from(h.into_glyph().unwrap().y_max())
+    };
+    let got = f64::from(ink(&new, '+')) / cap_height;
+    let want = source_proportion(&source, &location);
+    assert!(
+        (got / want - 1.0).abs() < 0.03,
+        "ink width / cap height {got:.3}, Source's {want:.3}"
+    );
+    assert!(
+        f64::from(ink(&old, '+')) / cap_height > 0.9,
+        "stock Zen's was wider"
+    );
+
+    // Everything else is as it was.
+    for g in (0..count(&old)).map(|g| GlyphId::new(g.into())) {
+        assert_eq!(glyph(&old, g), glyph(&new, g), "{g}");
+    }
+    let mut mapped = entries(&old);
+    mapped.retain(|&(c, _)| c != '+' as u32);
+    let mut kept = entries(&new);
+    kept.retain(|&(c, _)| c != '+' as u32);
+    assert_eq!(mapped, kept);
+    for tag in tags(&old) {
+        if REWRITTEN
+            .iter()
+            .chain(&[b"glyf"])
+            .any(|t| Tag::new(t) == tag)
+        {
+            continue;
+        }
+        assert_eq!(
+            old.data_for_tag(tag).map(|d| d.as_bytes()),
+            new.data_for_tag(tag).map(|d| d.as_bytes()),
+            "{tag}"
+        );
+    }
+}
+
+#[test]
+fn a_character_the_source_lacks_is_an_error() {
+    let source = std::fs::read(format!("{FONTS}source/SourceSans3[wght].ttf")).unwrap();
+    let edits = Edits {
+        copies: vec![GlyphCopy {
+            font: &source,
+            location: &[],
+            chars: &['\u{E000}'],
+        }],
+        ..Edits::default()
+    };
+    assert!(matches!(
+        patch(&load("ZenKakuGothicAntique-Medium.ttf"), &edits),
+        Err(fontprep::Error::Missing('\u{E000}'))
+    ));
+}
+
+#[test]
+fn adding_glyphs_is_refused_when_a_per_glyph_table_would_fall_short() {
+    let data = load("ZenKakuGothicAntique-Medium.ttf");
+    let font = FontRef::new(&data).unwrap();
+    let mut builder = write_fonts::FontBuilder::new();
+    builder.add_raw(Tag::new(b"hdmx"), vec![0u8; 8]);
+    builder.copy_missing_tables(font);
+    let with_hdmx = builder.build();
+    let mut plan = Plan::new(&with_hdmx).unwrap();
+    plan.add(NewGlyph {
+        advance: 300,
+        lsb: 0,
+        outline: None,
+        codes: vec![EMPTY],
+    });
+    let Err(fontprep::Error::Unsupported(what)) = plan.finish() else {
+        panic!("not refused");
+    };
+    assert!(what.contains("hdmx"), "{what}");
 }
