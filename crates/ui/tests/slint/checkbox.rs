@@ -7,16 +7,16 @@ use crate::{
     taps_of,
 };
 
-/// Column 1's rows start at y 45 and are 108 apart: 0 unchecked, 1 checked, 2 with a detail, 3 a
+/// Column 1's rows start at y 45 and are 72 apart: 0 unchecked, 1 checked, 2 with a detail, 3 a
 /// 200-character task with a detail. Column 2 (612 px right) has disabled copies of rows 0 and 1,
 /// column 3 (1224 px right) pending copies.
 fn row(k: u16) -> Rect {
-    Rect::new(45, 45 + 108 * k, 558, 108)
+    Rect::new(45, 45 + 72 * k, 558, 72)
 }
 
-/// The box in a 108-px row, and the box without its outline.
-const BOX: Rect = Rect::new(0, 36, 36, 36);
-const INSIDE: Rect = Rect::new(4, 40, 28, 28);
+/// The box in a 72-px row, and the box without its outline.
+const BOX: Rect = Rect::new(0, 18, 36, 36);
+const INSIDE: Rect = Rect::new(4, 22, 28, 28);
 
 fn moved(r: Rect, dx: u16) -> Rect {
     Rect::new(r.x + dx, r.y, r.w, r.h)
@@ -56,7 +56,7 @@ pub fn the_whole_row_takes_the_press() -> Result<(), String> {
 pub fn the_box_is_smaller_than_the_row() -> Result<(), String> {
     let (surface, _app) = show(View::Checkbox);
     // The unchecked row's left end; its text starts at x 99.
-    let left = page(&surface).crop(Rect::new(45, 45, 45, 108));
+    let left = page(&surface).crop(Rect::new(45, 45, 45, 72));
     eq((left.ink(), left.is_black_and_white()), (Some(BOX), true))
 }
 
@@ -79,7 +79,7 @@ pub fn a_long_task_stays_in_its_row() -> Result<(), String> {
     let p = page(&surface);
     // The gutter beside the four rows.
     eq(p.crop(Rect::new(603, 45, 54, 432)).ink(), None)?;
-    p.crop(Rect::new(441, row(3).y, 162, 108))
+    p.crop(Rect::new(441, row(3).y, 162, 72))
         .ink()
         .map(|_| ())
         .ok_or("the detail is gone".into())
@@ -88,7 +88,7 @@ pub fn a_long_task_stays_in_its_row() -> Result<(), String> {
 /// Box 0 of View::SizedCheckbox is an unchecked row with a long task and a detail; box 1 a
 /// checked row; box 2 a long task with no detail, which elides at the row's right edge.
 pub fn a_checkbox_row_fits_any_size() -> Result<(), String> {
-    for size in [(270, 108), (558, 108), (954, 216)] {
+    for size in [(270, 72), (558, 72), (954, 216)] {
         let (surface, app) = sized(View::SizedCheckbox, size);
         let (taps, p) = (taps_of(&app), page(&surface));
         for k in 0..3 {
@@ -106,9 +106,9 @@ pub fn a_checkbox_row_fits_any_size() -> Result<(), String> {
         eq(taps.borrow().len(), 3)?;
     }
     // Less than the minimum.
-    let (surface, app) = sized(View::SizedCheckbox, (54, 54));
+    let (surface, app) = sized(View::SizedCheckbox, (36, 36));
     let taps = taps_of(&app);
-    tap_last(&surface, Rect::new(45, 45, 108, 108));
+    tap_last(&surface, Rect::new(45, 45, 72, 72));
     eq(taps.borrow().len(), 1)
 }
 
