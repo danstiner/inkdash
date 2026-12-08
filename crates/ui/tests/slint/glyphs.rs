@@ -30,6 +30,16 @@ fn row(p: &Image, k: usize) -> Image {
     p.crop(Rect::new(40, ROWS[k].0, width, ROWS[k].1))
 }
 
+pub fn the_collection_is_built_once() -> Result<(), String> {
+    let before = ui::fonts::builds();
+    eq(ui::printable("Cr\u{e8}me"), "Cr\u{e8}me".to_string())?;
+    eq(
+        ['a', '\u{e8}', '\u{1f382}', '\u{e000}'].map(ui::fonts::covers),
+        [true, true, true, false],
+    )?;
+    eq(ui::fonts::builds(), before)
+}
+
 pub fn only_our_families_are_known() -> Result<(), String> {
     let (_surface, _app) = show(View::Glyphs);
     eq(
