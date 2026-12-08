@@ -45,6 +45,7 @@ impl State {
         let Some((bytes, ready)) = self.frame.take() else {
             return;
         };
+        self.unflushed_frames += u32::from(!self.flushed);
         if bytes == [0x60, 0x00, 0x03, 0x02] {
             self.read_queue = self.info.iter().flat_map(|w| w.to_be_bytes()).collect();
         }
