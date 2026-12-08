@@ -1,5 +1,9 @@
+mod board;
+mod heap;
+
 use std::time::Instant;
 
+use esp_idf_svc::hal::delay::{Delay, FreeRtos};
 use esp_idf_svc::log::EspLogger;
 use esp_idf_svc::sys;
 use render::{E1003, Surface, Zones};
@@ -19,16 +23,74 @@ fn main() -> anyhow::Result<()> {
         unsafe { sys::esp_psram_get_size() } / (1024 * 1024),
         running_slot()
     );
-    std::thread::Builder::new()
+    let drawn = std::thread::Builder::new()
         .stack_size(SLINT_STACK)
         .spawn(draw)?
         .join()
-        .map_err(|_| anyhow::anyhow!("the Slint thread panicked"))?
+        .map_err(|_| anyhow::anyhow!("the Slint thread panicked"))?;
+    if let Err(e) = drawn {
+        log::error!("draw: {e:?}");
+    }
+    // Dropping the board would release the power rails and the buses, so main holds it.
+    let (_board, _touch) = bring_up()?;
+    loop {
+        FreeRtos::delay_ms(1000);
+    }
+}
+
+/// Powers the board and logs what the temperature sensor, panel controller and touch controller report.
+fn bring_up() -> anyhow::Result<(board::Board, Option<gt911::Gt911>)> {
+    let mut board = board::power_up()?;
+    let mut delay = Delay::new_default();
+
+    let celsius = match sht4x::celsius(&mut board.i2c, &mut delay) {
+        Ok(c) => {
+            log::info!("temperature: {c:.1} C");
+            c
+        }
+        Err(e) => {
+            log::error!("temperature: {e:?}; declaring the 20 C fallback");
+            20.0
+        }
+    };
+    let declared = celsius.clamp(0.0, 50.0).round() as u16;
+
+    let t = Instant::now();
+    match board.panel.init(1400, declared) {
+        Ok(info) => log::info!(
+            "panel: up in {} ms, {}x{}, firmware {}, waveform {}, {declared} C declared",
+            t.elapsed().as_millis(),
+            info.width,
+            info.height,
+            info.firmware.as_str(),
+            info.waveform.as_str(),
+        ),
+        Err(e) => log::error!("panel: {e:?}"),
+    }
+
+    let touch = match gt911::Gt911::find(&mut board.i2c) {
+        Ok(touch) => {
+            match touch.report_ms(&mut board.i2c) {
+                Ok(ms) => log::info!(
+                    "touch: GT911 at 0x{:02x}, reports every {ms} ms",
+                    touch.address
+                ),
+                Err(e) => log::error!("touch: report rate {e:?}"),
+            }
+            Some(touch)
+        }
+        Err(e) => {
+            log::error!("touch: {e:?}");
+            None
+        }
+    };
+    heap::log("panel up");
+    Ok((board, touch))
 }
 
 /// Draws the first gallery page into memory, logging the time and the RAM left after each step.
 fn draw() -> anyhow::Result<()> {
-    heap("start");
+    heap::log("start");
 
     let t = Instant::now();
     ui::fonts::install()?;
@@ -38,7 +100,7 @@ fn draw() -> anyhow::Result<()> {
         ui::fonts::FILES.len(),
         t.elapsed().as_millis()
     );
-    heap("fonts");
+    heap::log("fonts");
 
     let (name, view) = ui::views()[0];
     let t = Instant::now();
@@ -53,25 +115,8 @@ fn draw() -> anyhow::Result<()> {
         E1003.height
     );
     drop(frame);
-    heap("drawn");
+    heap::log("drawn");
     Ok(())
-}
-
-/// Logs the free and lowest-ever free bytes of internal RAM and PSRAM.
-fn heap(when: &str) {
-    let (internal, psram) = (sys::MALLOC_CAP_INTERNAL, sys::MALLOC_CAP_SPIRAM);
-    // SAFETY: the heap_caps_get_* calls only read allocator counters and take any capability mask.
-    let (i_free, i_low, p_free, p_low) = unsafe {
-        (
-            sys::heap_caps_get_free_size(internal),
-            sys::heap_caps_get_minimum_free_size(internal),
-            sys::heap_caps_get_free_size(psram),
-            sys::heap_caps_get_minimum_free_size(psram),
-        )
-    };
-    log::info!(
-        "heap [{when}]: internal free {i_free} (lowest {i_low}), psram free {p_free} (lowest {p_low})"
-    );
 }
 
 /// The label of the OTA slot this image runs from.
