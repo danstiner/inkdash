@@ -64,6 +64,7 @@ pub struct Surface {
     window: Rc<MinimalSoftwareWindow>,
     panel: Panel,
     tracking: bool,
+    renders: Cell<usize>,
 }
 
 impl Surface {
@@ -101,6 +102,7 @@ impl Surface {
             window,
             panel,
             tracking,
+            renders: Cell::new(0),
         };
         if tracking {
             surface.window.request_redraw();
@@ -119,8 +121,15 @@ impl Surface {
         });
     }
 
+    /// How many times `render` or `render_area` has drawn.
+    #[doc(hidden)]
+    pub fn renders(&self) -> usize {
+        self.renders.get()
+    }
+
     /// The whole screen.
     pub fn render(&self, zones: &Zones) -> Frame {
+        self.renders.set(self.renders.get() + 1);
         let mut frame = Frame::new(self.panel);
         let mut line = vec![Grey(255); usize::from(self.panel.width)];
         self.window.request_redraw();
@@ -137,6 +146,7 @@ impl Surface {
 
     /// The levels of `area` alone: only its lines are blended.
     pub fn render_area(&self, area: Rect, zones: &Zones) -> Vec<u8> {
+        self.renders.set(self.renders.get() + 1);
         let mut out = vec![0; usize::from(area.w) * usize::from(area.h)];
         let mut line = vec![Grey(255); usize::from(self.panel.width)];
         self.window.request_redraw();

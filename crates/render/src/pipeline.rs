@@ -62,6 +62,10 @@ fn grown(r: &Rect, by: u16, panel: &Panel) -> Rect {
     Rect::new(x, y, right - x, bottom - y).aligned(panel)
 }
 
+/// A change over at least this share of the screen is sent whole, in GC16: nearly every pixel
+/// moves anyway, and the old copy and the comparison cost two more whole draws.
+const WHOLE_SHARE: (u32, u32) = (1, 2);
+
 /// Two copies of one component: `next` redraws only what a change touched, `shown` is
 /// asked for the same areas as they were.
 pub struct Pipeline<T> {
@@ -107,6 +111,9 @@ impl<T> Pipeline<T> {
 
     /// Applies `change` to both copies and returns what differs on screen.
     ///
+    /// When the changed areas cover `WHOLE_SHARE` of the screen, that is one GC16 update of
+    /// the whole screen drawn from the live copy; the old copy is not drawn.
+    ///
     /// An area Slint redraws whose pixels all end black or white is sent as DU without being
     /// compared, so a repaint that moves no such pixel still gives one update (it drives
     /// nothing visible). A tap changes `next` only: `shown` learns it by the next `change`.
@@ -114,8 +121,31 @@ impl<T> Pipeline<T> {
         change(&self.next.1);
         let top = self.panel.levels - 1;
         let mut updates = Vec::new();
+        let mut areas: Vec<Rect> = Vec::new();
         for (dirty, _) in self.next.0.render_changed(zones) {
-            let area = grown(&dirty, self.bleed, &self.panel);
+            areas.push(grown(&dirty, self.bleed, &self.panel));
+        }
+        // Grown areas may overlap: merge them, so no pixel is counted or sent twice.
+        while let Some((i, j)) = (0..areas.len())
+            .flat_map(|i| (i + 1..areas.len()).map(move |j| (i, j)))
+            .find(|&(i, j)| areas[i].intersects(&areas[j]))
+        {
+            areas[i] = areas[i].union(&areas[j]);
+            areas.swap_remove(j);
+        }
+        let covered: u32 = areas.iter().map(|a| u32::from(a.w) * u32::from(a.h)).sum();
+        let screen = self.panel.screen();
+        if covered * WHOLE_SHARE.1 >= u32::from(screen.w) * u32::from(screen.h) * WHOLE_SHARE.0 {
+            let levels = self.next.0.render_area(screen, zones);
+            change(&self.shown.1);
+            return vec![Update {
+                area: screen,
+                levels,
+                waveform: Waveform::Gc16,
+                clear_ghost: false,
+            }];
+        }
+        for area in areas {
             let new = self.next.0.render_area(area, zones);
             if new.iter().all(|&l| l == 0 || l == top) {
                 // Every pixel ends black or white: DU, and the old ones need not be drawn.
@@ -132,6 +162,12 @@ impl<T> Pipeline<T> {
         }
         change(&self.shown.1);
         updates
+    }
+
+    /// How many times the old copy has been drawn.
+    #[doc(hidden)]
+    pub fn shown_renders(&self) -> usize {
+        self.shown.0.renders()
     }
 
     /// A touch on the live copy only.

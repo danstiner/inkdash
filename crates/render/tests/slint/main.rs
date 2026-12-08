@@ -36,17 +36,20 @@ slint::slint! {
     import "../../../ui/fonts/ZenKakuGothicAntique-Bold.ttf";
     import "../../../ui/fonts/ShipporiMinchoB1-Bold.ttf";
     export component Pipe inherits Window {
-        background: white;
+        background: wash ? rgb(200, 200, 200) : white;
         width: 1872px;
         height: 1404px;
         default-font-family: "Zen Kaku Gothic Antique";
         in property <bool> lit;
         in property <bool> grey;
+        in property <bool> wash;
+        in property <bool> lit2;
         in property <string> note;
         in property <string> accent: "Å";
         in-out property <bool> toggled;
         Text { x: 800px; y: 100px; height: 40px; font-size: 32px; text: "Hello Hello Hello"; }
         Rectangle { x: 884px; y: 100px; width: 40px; height: 40px; background: lit ? black : white; }
+        Rectangle { x: 910px; y: 130px; width: 40px; height: 40px; background: lit2 ? black : white; }
         Rectangle { x: 1000px; y: 300px; width: 64px; height: 64px; background: grey ? rgb(110, 110, 110) : white; }
         Text { x: 1200px; y: 300px; font-size: 32px; text: note; }
         // Styled as the design's Display: 180 px, a 157 px line pitch, a 261 px box.
@@ -333,6 +336,38 @@ fn shown_follows_next() -> Result<(), String> {
     eq(u[0].area.w <= 64 && u[0].area.h <= 40, true)
 }
 
+fn a_change_over_most_of_the_screen_is_one_gc16_of_the_whole() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    let u = p.advance(|c| c.set_wash(true), &Zones::default());
+    eq(u.len(), 1)?;
+    eq((u[0].area, u[0].waveform), (E1003.screen(), Waveform::Gc16))?;
+    eq(u[0].levels == fresh(|c| c.set_wash(true)), true)?;
+    eq(p.shown_renders(), 1)?;
+    // The old copy still follows: the next change is measured from the wash.
+    let u = p.advance(|c| c.set_lit(true), &Zones::default());
+    eq((u.len(), u[0].waveform), (1, Waveform::Du))?;
+    eq(u[0].area.w <= 64 && u[0].area.h <= 40, true)
+}
+
+fn a_small_change_still_diffs() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    let u = p.advance(|c| c.set_lit(true), &Zones::default());
+    eq((u.len(), u[0].waveform), (1, Waveform::Du))?;
+    eq(u[0].area.w <= 64 && u[0].area.h <= 40, true)?;
+    eq(p.shown_renders() > 1, true)?;
+    // Two changes whose grown areas overlap are one update, not two.
+    let u = p.advance(
+        |c| {
+            c.set_lit(false);
+            c.set_lit2(true);
+        },
+        &Zones::default(),
+    );
+    eq(u.len(), 1)
+}
+
 fn a_tap_reaches_only_the_live_copy() -> Result<(), String> {
     let mut p = pipe();
     p.first(&Zones::default());
@@ -415,6 +450,11 @@ fn main() {
                 "updates_sent_through_the_model_equal_a_fresh_render",
                 updates_sent_through_the_model_equal_a_fresh_render,
             ),
+            Case::new(
+                "a_change_over_most_of_the_screen_is_one_gc16_of_the_whole",
+                a_change_over_most_of_the_screen_is_one_gc16_of_the_whole,
+            ),
+            Case::new("a_small_change_still_diffs", a_small_change_still_diffs),
             Case::new(
                 "a_black_and_white_change_is_du",
                 a_black_and_white_change_is_du,
