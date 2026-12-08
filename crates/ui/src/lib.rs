@@ -8,14 +8,12 @@ use std::rc::Rc;
 
 use render::{ControlBox, Rect};
 use slint::platform::WindowEvent;
-use slint::{ComponentHandle, LogicalPosition, PhysicalSize};
+use slint::{ComponentHandle, LogicalPosition, Model, ModelRc, PhysicalSize, VecModel};
 
 pub use gallery::Gallery;
 pub use text::printable;
 
 slint::include_modules!();
-
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 /// How far, in px, any style's ink reaches outside its box: the margin a pipeline redraws around a change.
 pub const INK_BLEED: u16 = 24;
