@@ -51,6 +51,11 @@ const COMPOSED: &[RangeInclusive<char>] = &['\u{100}'..='\u{17f}', '\u{218}'..='
 /// (file, patches) of each registered font, from files.in.
 const FILES: &[(&str, Patches)] = include!("files.in");
 
+/// The file built from scratch as an emoji font rather than patched, and the file whose
+/// vertical metrics it takes.
+const EMOJI_FILE: &str = "NotoEmoji-Medium.ttf";
+const METRICS_FROM: &str = "ZenKakuGothicAntique-Medium.ttf";
+
 /// Patches each registered file into OUT_DIR; the originals in fonts/ stay as they are, and
 /// the sources in fonts/source/ are read here and never embedded.
 fn patch_fonts() {
@@ -60,7 +65,22 @@ fn patch_fonts() {
     println!("cargo:rerun-if-changed=fonts");
     let read =
         |path: PathBuf| fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    // The patched text fonts, which the emoji font leaves out of its set.
+    let mut text: Vec<Vec<u8>> = Vec::new();
     for &(file, (advances, kern, copies)) in FILES {
+        if let Some(&(src, location, _)) = copies.first().filter(|_| file == EMOJI_FILE) {
+            let noto = read(from.join("source").join(src));
+            let all: Vec<&[u8]> = text.iter().map(Vec::as_slice).collect();
+            let chars = fontprep::emoji_set(&noto, &all).unwrap_or_else(|e| panic!("{file}: {e}"));
+            let wght = location
+                .iter()
+                .find(|a| a.0 == "wght")
+                .map_or(400.0, |a| a.1);
+            let font = fontprep::emoji_font(&noto, &read(from.join(METRICS_FROM)), wght, &chars)
+                .unwrap_or_else(|e| panic!("{file}: {e}"));
+            fs::write(to.join(file), font).unwrap_or_else(|e| panic!("{file}: {e}"));
+            continue;
+        }
         let original = read(from.join(file));
         let sources: Vec<Vec<u8>> = copies
             .iter()
@@ -102,7 +122,8 @@ fn patch_fonts() {
                 .collect(),
         };
         let patched = fontprep::patch(&original, &edits).unwrap_or_else(|e| panic!("{file}: {e}"));
-        fs::write(to.join(file), patched).unwrap_or_else(|e| panic!("{file}: {e}"));
+        fs::write(to.join(file), &patched).unwrap_or_else(|e| panic!("{file}: {e}"));
+        text.push(patched);
     }
 }
 
