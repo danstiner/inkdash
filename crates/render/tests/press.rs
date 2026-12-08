@@ -214,6 +214,8 @@ fn a_quick_tap_still_shows_its_press_in_full() {
     r.m.log.clear();
     r.run(&[(2000, ON_A), (2030, Cancel)]);
     assert_eq!((r.said().as_str(), r.m.log[1].0), (TAP, r.start + ms(2188)));
+    let t = r.s.timings();
+    assert!(t[0].tapped && !t[1].tapped && t[1].lift < t[1].shown);
 }
 
 #[test]
@@ -287,6 +289,42 @@ fn cancel_releases_without_a_tap() {
     r.run(&[(1500, ON_A), (1800, BY_B), (3000, Lift)]);
     let all = "A:Du real A:load fast B:Du real A:Gc16 B:load A:load B:Du B:load fast";
     assert_eq!((r.said().as_str(), r.m.panel.hash()), (all, r.began));
+    let t = r.s.timings();
+    let lifts: Vec<_> = t.iter().map(|t| (t.control, t.lift, t.tapped)).collect();
+    let at = |n| r.start + ms(n);
+    assert_eq!(
+        lifts,
+        [
+            (0, at(300), false),
+            (0, at(1800), false),
+            (1, at(3000), true)
+        ]
+    );
+    assert!(r.s.timings().is_empty());
+}
+
+#[test]
+fn timings_run_from_the_touch_report() {
+    let mut r = Rig::new();
+    // B is touched while A's release runs, with the real table on.
+    r.run(&[(0, ON_A), (400, Lift), (500, BY_B), (1600, Lift)]);
+    let (t, at) = (r.s.timings(), |n| r.start + ms(n));
+    let (a, b) = (t[0], t[1]);
+    assert_eq!(
+        (a.touch, a.ink, a.shown, a.switching),
+        (at(0), at(13), at(188), ms(0))
+    );
+    assert_eq!(
+        (a.lift, a.release_ink, a.released),
+        (at(400), at(413), at(1003))
+    );
+    // B's ink waits for that waveform, then for the fast table.
+    assert_eq!((b.touch, b.switching, b.ink), (at(500), ms(20), at(1036)));
+    assert_eq!(
+        (b.shown, b.lift, b.release_ink),
+        (at(1211), at(1600), at(1613))
+    );
+    assert_eq!((b.released, b.tapped, t.len()), (at(1943), true, 2));
 }
 
 #[test]
@@ -320,4 +358,6 @@ fn after_200_random_touches_the_panel_is_as_it_began() {
     assert!(r.said().ends_with("fast") && r.waits(0) && r.waits(1));
     // Of C and D, one waits.
     assert!(r.waits(2) != r.waits(3) && r.s.settled());
+    // Only the newest timings are kept.
+    assert_eq!(r.s.timings().len(), 32);
 }
