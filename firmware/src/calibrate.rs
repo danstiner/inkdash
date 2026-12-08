@@ -17,6 +17,7 @@ const POLL_MS: u32 = 4;
 /// Reports older than the frame must not count: the controller has to stay quiet this long first.
 const QUIET_MS: u32 = 50;
 const DRAIN_LIMIT_MS: u32 = 5_000;
+const LIFT_AFTER: Duration = Duration::from_millis(100);
 const HEARTBEAT: Duration = Duration::from_secs(5);
 const ERROR_EVERY: Duration = Duration::from_secs(1);
 
@@ -44,20 +45,23 @@ pub fn run(board: &mut Board, touch: &Gt911) -> anyhow::Result<()> {
     log::info!("show [DU]: {} ms", t.elapsed().as_millis());
 
     // A finger still down, or a report from before the frame, must not count as a tap.
-    let (mut quiet, mut waited) = (0, 0);
+    let (mut quiet, mut waited, mut held) = (0, 0, false);
     while quiet < QUIET_MS && waited < DRAIN_LIMIT_MS {
         FreeRtos::delay_ms(POLL_MS);
         waited += POLL_MS;
         match touch.poll(&mut board.i2c) {
-            Ok(Report::Touching { .. }) => quiet = 0,
-            _ => quiet += POLL_MS,
+            Ok(Report::Touching { .. }) => (quiet, held) = (0, true),
+            Ok(Report::Nothing | Report::Lifted) => (quiet, held) = (quiet + POLL_MS, false),
+            Err(_) => quiet = 0,
         }
     }
     log::info!("touch: quiet after {waited} ms");
 
     let mut taps = [(0u16, 0u16); TAPS];
     let mut n = 0;
-    let mut down = false;
+    // A finger held through the drain is not a tap.
+    let mut down = held;
+    let mut last_touching = Instant::now();
     let mut last_beat = Instant::now();
     let mut last_error: Option<Instant> = None;
     while n < TAPS {
@@ -66,15 +70,23 @@ pub fn run(board: &mut Board, touch: &Gt911) -> anyhow::Result<()> {
             last_beat = Instant::now();
             heap::log(&format!("calibrate: waiting for tap {}", n + 1));
         }
+        // A lift report can be lost; no touch report for this long means the finger is up.
+        if down && last_touching.elapsed() >= LIFT_AFTER {
+            down = false;
+        }
         match touch.poll(&mut board.i2c) {
-            Ok(Report::Touching { x, y, .. }) if !down => {
+            Ok(Report::Touching { .. }) if down => last_touching = Instant::now(),
+            Ok(Report::Touching { x, y, .. }) => {
                 down = true;
+                last_touching = Instant::now();
                 taps[n] = (x, y);
                 n += 1;
                 match panel.touch.to_screen(&panel, (x, y)) {
                     Some(at) => {
                         log::info!("tap {n}: raw ({x}, {y}) -> ({}, {})", at.0, at.1);
-                        mark(board, &mut frame, at)?;
+                        if let Err(e) = mark(board, &mut frame, at) {
+                            log::error!("mark: {e:?}");
+                        }
                     }
                     None => log::info!("tap {n}: raw ({x}, {y}) -> off the screen"),
                 }
