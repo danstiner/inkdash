@@ -59,6 +59,16 @@ pub fn covers(c: char) -> bool {
     FILES.iter().any(|f| f.covers(c))
 }
 
+/// Whether `c` is only in the emoji font: a text font's glyph for it wins, so it is not emoji.
+pub fn is_emoji(c: char) -> bool {
+    let owners: Vec<&str> = FILES
+        .iter()
+        .filter(|f| f.covers(c))
+        .map(|f| f.family)
+        .collect();
+    !owners.is_empty() && owners.iter().all(|&family| family == EMOJI)
+}
+
 /// The collection Slint draws text from: system fonts off, FILES registered where they lie.
 pub fn collection() -> fontique::Collection {
     build().0
