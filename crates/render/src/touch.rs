@@ -35,7 +35,7 @@ pub mod calibration {
     const DOT: u16 = 8;
     const PITCH: u16 = 12;
 
-    /// The four corners in order (top-left, top-right, bottom-right, bottom-left), then one off centre.
+    /// The four corners in order (top-left, top-right, bottom-right, bottom-left), then one off both diagonals, so no swap or mirror leaves its centre in place.
     pub fn targets(panel: &Panel) -> [Rect; 5] {
         let right = panel.width - INSET - SIZE;
         let bottom = panel.height - INSET - SIZE;
@@ -44,7 +44,7 @@ pub mod calibration {
             Rect::new(right, INSET, SIZE, SIZE),
             Rect::new(right, bottom, SIZE, SIZE),
             Rect::new(INSET, bottom, SIZE, SIZE),
-            Rect::new(468, 468, SIZE, SIZE),
+            Rect::new(468, 684, SIZE, SIZE),
         ]
     }
 
@@ -192,9 +192,8 @@ mod tests {
         assert_eq!((t[1].right(), t[1].y), (1872 - 108, 108));
         assert_eq!((t[2].right(), t[2].bottom()), (1872 - 108, 1404 - 108));
         assert_eq!((t[3].x, t[3].bottom()), (108, 1404 - 108));
-        assert_eq!((t[4].x, t[4].y), (468, 468));
-        // Swapping alone keeps a point on the diagonal; the mirrors move it.
-        for i in (0..8).filter(|i| i & 6 != 0) {
+        assert_eq!((t[4].x, t[4].y), (468, 684));
+        for i in 1..8 {
             let c = centre(t[4]);
             let back = map(i).to_screen(&E1003, c);
             assert_ne!(back, Some(c), "map {i} fixes the fifth target");
