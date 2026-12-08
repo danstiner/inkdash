@@ -1,3 +1,4 @@
+mod coverage;
 pub mod fonts;
 mod gallery;
 pub mod icons;

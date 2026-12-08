@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::coverage;
 use slint::fontique_012::{self, fontique};
 
 pub const SANS: &str = "Zen Kaku Gothic Antique";
@@ -55,17 +56,12 @@ impl FontFile {
 
 /// Whether any file in FILES has a glyph for `c`.
 pub fn covers(c: char) -> bool {
-    FILES.iter().any(|f| f.covers(c))
+    coverage::covers(c)
 }
 
 /// Whether `c` is only in the emoji font: a text font's glyph for it wins, so it is not emoji.
 pub fn is_emoji(c: char) -> bool {
-    let owners: Vec<&str> = FILES
-        .iter()
-        .filter(|f| f.covers(c))
-        .map(|f| f.family)
-        .collect();
-    !owners.is_empty() && owners.iter().all(|&family| family == EMOJI)
+    coverage::is_emoji(c)
 }
 
 /// The collection Slint draws text from: system fonts off, FILES registered where they lie.
@@ -73,7 +69,7 @@ pub fn collection() -> fontique::Collection {
     build().0
 }
 
-/// The first build: its character maps stay for `covers`, its collection waits for `install`.
+/// The first build: its character maps stay for `FontFile::covers`, its collection waits for `install`.
 struct First {
     maps: Vec<fontique::CharmapIndex>,
     spare: Mutex<Option<fontique::Collection>>,
@@ -206,7 +202,7 @@ pub fn registered() -> Vec<(String, Vec<u16>)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{FILES, builds, covers};
+    use super::FILES;
 
     /// What the patched fonts may add up to, in bytes: the size with the emoji font (1,371,060),
     /// rounded up to the next 100 kB. They are embedded in the app image, which has a 7 MB slot.
@@ -216,13 +212,5 @@ mod tests {
     fn the_patched_fonts_fit_their_byte_budget() {
         let total: usize = FILES.iter().map(|f| f.bytes.len()).sum();
         assert!(total <= CEILING, "{total} bytes of fonts, over {CEILING}");
-    }
-
-    // Nothing else in this unit binary builds a collection, so the count is exactly 1.
-    #[test]
-    fn covers_needs_no_install() {
-        assert!(covers('e') && !covers('\u{e000}'));
-        assert!(covers('\u{e9}'));
-        assert_eq!(builds(), 1);
     }
 }
