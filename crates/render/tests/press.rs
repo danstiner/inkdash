@@ -8,10 +8,13 @@ use render::{Control, ControlBox, Controller, E1003, Frame, Look, Rect, Schedule
 use Do::{Cancel, Lift, Touch};
 
 /// Each control's drawn box and the level of its top row. A's is a grey, as antialiased ink
-/// is; B is black and white.
-const BOXES: [(Rect, u8); 2] = [
+/// is; B is black and white. C and D are 4 px apart: on the grid, each one's area takes in a
+/// column of the other.
+const BOXES: [(Rect, u8); 4] = [
     (Rect::new(100, 100, 200, 80), 7),
     (Rect::new(400, 100, 200, 80), 0),
+    (Rect::new(100, 300, 100, 80), 7),
+    (Rect::new(204, 300, 100, 80), 0),
 ];
 /// On A, and in B's reach: outside its drawn box, inside its tap box.
 const ON_A: Do = Touch(200, 140);
@@ -93,9 +96,9 @@ impl Rig {
             start,
             began,
         };
-        // Idle: every pressed look into memory, then the fast table.
+        // Idle: every pressed look into memory, then the fast table. D's can't wait with C's.
         rig.steps(None);
-        assert_eq!(rig.said(), "A:load B:load fast");
+        assert_eq!(rig.said(), "A:load B:load C:load fast");
         rig.m.log.clear();
         rig.start = rig.m.now();
         rig
@@ -144,7 +147,7 @@ impl Rig {
     fn said(&self) -> String {
         let name = |area| {
             let control = self.looks.iter().position(|l| l.area == area);
-            ["A", "B"][control.unwrap()]
+            ["A", "B", "C", "D"][control.unwrap()]
         };
         let word = |&(_, command): &(Duration, Command)| match command {
             Command::Table(fast) => if fast { "fast" } else { "real" }.to_string(),
@@ -253,6 +256,27 @@ fn a_held_control_has_its_release_ready() {
 }
 
 #[test]
+fn overlapping_areas_are_prepared_again() {
+    let mut r = Rig::new();
+    // Each one's look holds the other's normal ink, so only one of the two can wait.
+    assert!(r.looks[2].area.intersects(&r.looks[3].area) && r.waits(2) && !r.waits(3));
+    r.run(&[(0, Touch(250, 340)), (400, Lift)]);
+    // D is loaded at the touch. Its loads go over C's area, so C is loaded again.
+    assert_eq!(r.said(), "D:load D:Du real D:load D:Du C:load fast");
+    assert!(r.waits(2) && !r.waits(3) && r.m.panel.hash() == r.began);
+    // C is pressed while D still is: D's release goes first, or C's press would undo part of it.
+    r.m.log.clear();
+    r.run(&[
+        (1000, Touch(250, 340)),
+        (1010, Lift),
+        (1020, Touch(150, 340)),
+        (1400, Lift),
+    ]);
+    let all = "D:load D:Du real D:load D:Du fast C:load C:Du real C:load C:Gc16 C:load fast";
+    assert_eq!((r.said().as_str(), r.m.panel.hash()), (all, r.began));
+}
+
+#[test]
 fn cancel_releases_without_a_tap() {
     let mut r = Rig::new();
     r.run(&[(0, ON_A), (300, Cancel)]);
@@ -294,4 +318,6 @@ fn after_200_random_touches_the_panel_is_as_it_began() {
     r.run(&script);
     assert_eq!((r.m.panel.hash(), r.m.under_driven()), (r.began, 0));
     assert!(r.said().ends_with("fast") && r.waits(0) && r.waits(1));
+    // Of C and D, one waits.
+    assert!(r.waits(2) != r.waits(3) && r.s.settled());
 }
