@@ -33,6 +33,18 @@ pub enum Error<S> {
     NotReady,
 }
 
+impl<S: core::fmt::Debug> core::fmt::Display for Error<S> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Error::Spi(e) => write!(f, "IT8951 SPI error: {e:?}"),
+            Error::Pin(kind) => write!(f, "IT8951 pin error: {kind:?}"),
+            Error::NotReady => f.write_str("IT8951 not ready after 5 s"),
+        }
+    }
+}
+
+impl<S: core::fmt::Debug> core::error::Error for Error<S> {}
+
 /// Text from the device info block: its non-zero ASCII bytes, up to 16.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Text {

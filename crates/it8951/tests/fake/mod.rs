@@ -1,7 +1,6 @@
 //! A hand-written IT8951 behind the embedded-hal traits. Every handle shares one state.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::convert::Infallible;
 use std::rc::Rc;
 
@@ -20,25 +19,15 @@ pub enum Event {
     },
 }
 
-/// One 16-bit word sent to the controller.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Word {
-    pub preamble: u16,
-    pub value: u16,
-    pub ready: bool,
-}
-
 #[derive(Default)]
 struct State {
     events: Vec<Event>,
-    registers: HashMap<u16, u16>,
     info: [u16; 20],
     /// Polls of the ready line that answer low after each word.
     busy_after_word: u32,
     stuck_busy: bool,
     busy: u32,
     frame: Option<(Vec<u8>, bool)>,
-    command: Option<(u16, Vec<u16>)>,
     read_queue: Vec<u8>,
     read_pos: usize,
 }
@@ -52,42 +41,11 @@ impl State {
         let Some((bytes, ready)) = self.frame.take() else {
             return;
         };
-        if bytes.len() == 4 {
-            let preamble = u16::from_be_bytes([bytes[0], bytes[1]]);
-            let value = u16::from_be_bytes([bytes[2], bytes[3]]);
-            match preamble {
-                0x6000 => self.command = Some((value, Vec::new())),
-                0x0000 => {
-                    if let Some((_, args)) = &mut self.command {
-                        args.push(value);
-                    }
-                }
-                _ => {}
-            }
-            self.apply();
+        if bytes == [0x60, 0x00, 0x03, 0x02] {
+            self.read_queue = self.info.iter().flat_map(|w| w.to_be_bytes()).collect();
         }
         self.events.push(Event::Frame { bytes, ready });
         self.busy = self.busy_after_word;
-    }
-
-    /// Effects of the command as far as its arguments have arrived.
-    fn apply(&mut self) {
-        let Some((cmd, args)) = &self.command else {
-            return;
-        };
-        match (*cmd, args.as_slice()) {
-            (0x0011, [reg, value]) => {
-                self.registers.insert(*reg, *value);
-            }
-            (0x0010, [reg]) => {
-                let v = self.registers.get(reg).copied().unwrap_or(0);
-                self.read_queue = v.to_be_bytes().to_vec();
-            }
-            (0x0302, []) => {
-                self.read_queue = self.info.iter().flat_map(|w| w.to_be_bytes()).collect();
-            }
-            _ => {}
-        }
     }
 }
 
@@ -148,22 +106,18 @@ impl Fake {
         self.0.borrow().events.clone()
     }
 
-    pub fn register(&self, reg: u16) -> u16 {
-        self.0.borrow().registers.get(&reg).copied().unwrap_or(0)
-    }
-
-    /// Every word sent, in order.
-    pub fn words(&self) -> Vec<Word> {
+    /// Every word sent, in order, as `(preamble, value, ready)`.
+    pub fn words(&self) -> Vec<(u16, u16, bool)> {
         self.0
             .borrow()
             .events
             .iter()
             .filter_map(|e| match e {
-                Event::Frame { bytes, ready } if bytes.len() == 4 => Some(Word {
-                    preamble: u16::from_be_bytes([bytes[0], bytes[1]]),
-                    value: u16::from_be_bytes([bytes[2], bytes[3]]),
-                    ready: *ready,
-                }),
+                Event::Frame { bytes, ready } if bytes.len() == 4 => Some((
+                    u16::from_be_bytes([bytes[0], bytes[1]]),
+                    u16::from_be_bytes([bytes[2], bytes[3]]),
+                    *ready,
+                )),
                 _ => None,
             })
             .collect()
@@ -171,7 +125,16 @@ impl Fake {
 
     /// Words as `(preamble, value)`, for comparing sequences.
     pub fn pairs(&self) -> Vec<(u16, u16)> {
-        self.words().iter().map(|w| (w.preamble, w.value)).collect()
+        self.words().iter().map(|&(p, v, _)| (p, v)).collect()
+    }
+
+    /// Whether every frame, reads included, opened with the ready line high.
+    pub fn every_frame_opened_ready(&self) -> bool {
+        self.0
+            .borrow()
+            .events
+            .iter()
+            .all(|e| !matches!(e, Event::Frame { ready: false, .. }))
     }
 
     pub fn total_delay_ns(&self) -> u64 {
@@ -282,18 +245,10 @@ impl InputPin for Rdy {
 
 impl DelayNs for Delay {
     fn delay_ns(&mut self, ns: u32) {
-        (self.0).0.borrow_mut().events.push(Event::Delay(ns.into()));
-    }
-
-    fn delay_us(&mut self, us: u32) {
-        self.delay_ns(us * 1_000);
-    }
-
-    fn delay_ms(&mut self, ms: u32) {
-        (self.0)
-            .0
-            .borrow_mut()
-            .events
-            .push(Event::Delay(u64::from(ms) * 1_000_000));
+        let mut s = (self.0).0.borrow_mut();
+        match s.events.last_mut() {
+            Some(Event::Delay(total)) => *total += u64::from(ns),
+            _ => s.events.push(Event::Delay(ns.into())),
+        }
     }
 }
