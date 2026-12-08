@@ -135,6 +135,9 @@ impl Scheduler {
     /// The controls on screen once every update given so far is shown. One that is unchanged,
     /// with no update over its area, stays as it is, prepared or pressed. Any other is
     /// loaded again, after the updates over it; one that was pressed is released as it was.
+    ///
+    /// Give a change's updates first, then its controls. A pressed control that is gone with
+    /// no update over it would be released, in its old look, over the new one.
     pub fn set_controls(&mut self, controls: Vec<Control>) {
         let old = std::mem::take(&mut self.slots).into_iter().map(Some);
         let mut old: Vec<Option<Slot>> = old.collect();
@@ -179,8 +182,9 @@ impl Scheduler {
 
     /// Queues `update`: it is shown on the real table once no press or release waits, and
     /// again in GC16 for `clear_ghost`. It waits for the release of a pressed control it
-    /// goes over. Every control it goes over is out of date until the next `set_controls`,
-    /// and a press there whose ink has not started is forgotten.
+    /// goes over. Every control it goes over is out of date and takes no touch until the
+    /// next `set_controls`, which must follow. A press there whose ink has not started is
+    /// forgotten.
     pub fn update(&mut self, update: Update) {
         for (i, s) in self.slots.iter_mut().enumerate() {
             if s.under(&update.area) {

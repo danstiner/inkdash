@@ -129,7 +129,9 @@ impl Rig {
     /// Steps until `to` ms after the start, or until settled. Time passes only when there is
     /// nothing to do. A step is one command, and the model faults on none.
     fn steps(&mut self, to: Option<u64>) {
-        loop {
+        for n in 0.. {
+            // Each turn is a command or a ms of the model's time.
+            assert!(to.is_some() || n < 100_000, "never settled");
             let left = to.map(|t| (self.start + ms(t)).saturating_sub(self.m.now()));
             if left.is_some_and(|l| l.is_zero()) {
                 return;
@@ -416,6 +418,8 @@ fn an_update_waits_for_presses() {
 fn an_update_over_a_prepared_control_reloads_it() {
     let mut r = Rig::new();
     let update = r.flip(OVER_A);
+    // A touch whose ink has not started is forgotten.
+    r.s.touch((200, 140), r.start);
     r.s.update(update);
     r.steps(None);
     // A's looks are out of date: it is not loaded, and takes no touch.
