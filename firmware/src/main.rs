@@ -4,6 +4,7 @@ mod device;
 mod heap;
 mod touch;
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::hal::delay::{Delay, FreeRtos};
@@ -232,6 +233,10 @@ impl Page {
 
 /// Whether a page change is followed by a second GC16 to clear ghosts: `--features clear-ghost`.
 const CLEAR_GHOST: bool = cfg!(feature = "clear-ghost");
+/// Failed steps in a row that still send the whole screen again.
+const REFRESHES: u32 = 3;
+/// The presses the running median covers.
+const RECENT: usize = 33;
 /// How long to listen for touch while the runner still has work waiting for the panel.
 const BRIEFLY: Duration = Duration::from_millis(3);
 /// And once it is settled.
@@ -256,6 +261,7 @@ fn gallery(
         app.show().expect("the window shows");
         app
     };
+    let before = 0;
     let mut runner = Runner::new(E1003, ui::INK_BLEED, make, ui::controls, dev)?;
     log::info!(
         "page [start -> {}]: {} ms",
@@ -264,18 +270,26 @@ fn gallery(
     );
     runner.controller().settle();
     let mut looks = Looks::default();
-    looks.page(&runner, page);
-    let mut inks = Vec::new();
+    looks.page(before, page);
+    let mut inks = VecDeque::new();
+    let mut unlogged = Vec::new();
+    let mut failures = 0u32;
 
     loop {
         let step = match runner.step() {
-            Ok(step) => step,
+            Ok(step) => {
+                failures = 0;
+                step
+            }
             Err(e) => {
-                log::error!("step: {e:?}; sending the whole screen");
-                if let Err(e) = runner.refresh() {
+                // Back off on every failure, longer as they repeat, and send the whole
+                // screen only for the first few.
+                failures += 1;
+                log::error!("step: {e:?} ({failures} in a row)");
+                if let (true, Err(e)) = (failures <= REFRESHES, runner.refresh()) {
                     log::error!("refresh: {e:?}");
-                    std::thread::sleep(Duration::from_secs(1));
                 }
+                std::thread::sleep(Duration::from_millis(100) * failures.min(10));
                 continue;
             }
         };
@@ -283,10 +297,12 @@ fn gallery(
         while let Some((fingers, raw, at)) = runner.controller().reads.pop_front() {
             runner.report(fingers, raw, at);
         }
-        for timing in runner.timings() {
-            log_press(&timing, &mut inks);
-        }
+        unlogged.extend(runner.timings());
         if runner.settled() {
+            // Logging takes time the touch controller is not listened to.
+            for timing in unlogged.drain(..) {
+                log_press(&timing, &mut inks);
+            }
             looks.settled(&runner);
         }
         if let Some(event) = step.event {
@@ -296,6 +312,7 @@ fn gallery(
             let from = page.name();
             if page.turn(event) {
                 let t = Instant::now();
+                let before = runner.looks();
                 runner.controller().refresh_temperature();
                 if CLEAR_GHOST {
                     runner.change_clearing(|app| page.apply(app));
@@ -308,7 +325,7 @@ fn gallery(
                     t.elapsed().as_millis(),
                     if CLEAR_GHOST { ", clearing ghosts" } else { "" }
                 );
-                looks.page(&runner, page);
+                looks.page(before, page);
                 if page == Page::TouchSizes {
                     log::info!(
                         "touch-sizes: columns {:?} px, each with rows 1-5 then squares 1-3; \
@@ -345,8 +362,9 @@ struct Looks {
 }
 
 impl Looks {
-    fn page(&mut self, runner: &Runner<ui::App, Device>, page: Page) {
-        self.waiting = Some((page.name(), runner.looks(), Instant::now()));
+    /// `before`: the runner's looks before the page's change.
+    fn page(&mut self, before: usize, page: Page) {
+        self.waiting = Some((page.name(), before, Instant::now()));
     }
 
     fn settled(&mut self, runner: &Runner<ui::App, Device>) {
@@ -366,14 +384,17 @@ impl Looks {
 }
 
 /// Logs one press, with times from the touch report, and the median `ink` so far.
-fn log_press(t: &PressTiming, inks: &mut Vec<Duration>) {
+fn log_press(t: &PressTiming, inks: &mut VecDeque<Duration>) {
     let ms = |later: Duration, earlier: Duration| later.saturating_sub(earlier).as_millis();
-    inks.push(t.ink.saturating_sub(t.touch));
-    let mut sorted = inks.clone();
+    if inks.len() == RECENT {
+        inks.pop_front();
+    }
+    inks.push_back(t.ink.saturating_sub(t.touch));
+    let mut sorted: Vec<Duration> = inks.iter().copied().collect();
     sorted.sort();
     log::info!(
         "press [{}]: ink {} ms, shown {} ms, held {} ms, release ink {} ms, released {} ms{}{} \
-         (median ink {} ms over {})",
+         (median ink {} ms over the last {})",
         t.control,
         ms(t.ink, t.touch),
         ms(t.shown, t.touch),
