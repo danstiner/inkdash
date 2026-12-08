@@ -18,6 +18,15 @@ pub enum Report {
     Lifted,
 }
 
+/// How the controller drives its INT line when a report is ready.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trigger {
+    Rising,
+    Falling,
+    LowLevel,
+    HighLevel,
+}
+
 /// A GT911 found on the bus, at `address` (0x5d or 0x14).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Gt911 {
@@ -25,6 +34,7 @@ pub struct Gt911 {
 }
 
 const ID: u16 = 0x8140;
+const MODE: u16 = 0x804D;
 const REPORT_RATE: u16 = 0x8056;
 const POINT: u16 = 0x8150;
 const STATUS: u16 = 0x814E;
@@ -64,6 +74,18 @@ impl Gt911 {
             }
         } else {
             Report::Lifted
+        })
+    }
+
+    /// The INT trigger mode from the controller's configuration (register 0x804D, bits 1:0).
+    pub fn trigger<B: I2c>(&self, bus: &mut B) -> Result<Trigger, B::Error> {
+        let mut mode = [0u8];
+        read(bus, self.address, MODE, &mut mode)?;
+        Ok(match mode[0] & 0b11 {
+            0 => Trigger::Rising,
+            1 => Trigger::Falling,
+            2 => Trigger::LowLevel,
+            _ => Trigger::HighLevel,
         })
     }
 
@@ -267,5 +289,20 @@ mod tests {
         let gt = Gt911 { address: 0x5d };
         assert_eq!(gt.report_ms(&mut bus), Ok(8));
         assert_eq!(bus.log.last(), Some(&get(0x8056, 1)));
+    }
+
+    #[test]
+    fn the_trigger_mode_is_the_low_two_bits() {
+        let gt = Gt911 { address: 0x5d };
+        for (byte, want) in [
+            (0x00, Trigger::Rising),
+            (0xa1, Trigger::Falling),
+            (0x02, Trigger::LowLevel),
+            (0xfb, Trigger::HighLevel),
+        ] {
+            let mut bus = FakeBus::at(0x5d).with(0x804D, &[byte]);
+            assert_eq!(gt.trigger(&mut bus), Ok(want));
+            assert_eq!(bus.log.last(), Some(&get(0x804D, 1)));
+        }
     }
 }

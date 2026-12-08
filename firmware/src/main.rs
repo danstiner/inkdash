@@ -1,6 +1,7 @@
 mod board;
 mod calibrate;
 mod heap;
+mod touch;
 
 use std::time::Instant;
 
@@ -35,7 +36,7 @@ fn main() -> anyhow::Result<()> {
     // Dropping the board would release the power rails and the buses, so main holds it.
     let (mut board, touch) = bring_up()?;
     match touch {
-        Some(touch) => match calibrate::run(&mut board, &touch) {
+        Some(mut touch) => match calibrate::run(&mut board, &mut touch) {
             Ok(()) => log::info!("calibrate: done"),
             Err(e) => log::error!("calibrate: {e:?}"),
         },
@@ -47,7 +48,7 @@ fn main() -> anyhow::Result<()> {
 }
 
 /// Powers the board and logs what the temperature sensor, panel controller and touch controller report.
-fn bring_up() -> anyhow::Result<(board::Board, Option<gt911::Gt911>)> {
+fn bring_up() -> anyhow::Result<(board::Board, Option<touch::Touch>)> {
     let mut board = board::power_up()?;
     let mut delay = Delay::new_default();
 
@@ -77,16 +78,13 @@ fn bring_up() -> anyhow::Result<(board::Board, Option<gt911::Gt911>)> {
     }
 
     let touch = match gt911::Gt911::find(&mut board.i2c) {
-        Ok(touch) => {
-            match touch.report_ms(&mut board.i2c) {
-                Ok(ms) => log::info!(
-                    "touch: GT911 at 0x{:02x}, reports every {ms} ms",
-                    touch.address
-                ),
-                Err(e) => log::error!("touch: report rate {e:?}"),
-            }
-            Some(touch)
-        }
+        Ok(gt) => board
+            .touch_int
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("touch INT pin already taken"))
+            .and_then(|pin| touch::Touch::new(&mut board.i2c, pin, gt))
+            .map_err(|e| log::error!("touch: {e:?}"))
+            .ok(),
         Err(e) => {
             log::error!("touch: {e:?}");
             None
