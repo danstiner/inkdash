@@ -3,6 +3,7 @@
 //! `patch` applies the ready-made edits. Other edits build a `Plan` directly: it gathers new
 //! glyphs and metric changes, and `Plan::finish` rewrites every table that must agree.
 
+mod compose;
 mod copy;
 mod kern;
 mod merge;
@@ -23,6 +24,9 @@ pub struct Edits<'a> {
     /// Kerning added to the font as a `kern` feature: (left characters, right characters, value
     /// in thousandths of an em), each pair of one left and one right character.
     pub kerning: &'a [(&'a str, &'a str, i16)],
+    /// Accented letters to build from our base letter and a source's mark where that can be
+    /// done (`Plan::compose_glyphs`), and to copy whole where it can't.
+    pub composes: Vec<GlyphCopy<'a>>,
 }
 
 /// Characters to copy from another font, at one point in its variation space. Each becomes a
@@ -77,6 +81,9 @@ pub fn patch(font: &[u8], edits: &Edits<'_>) -> Result<Vec<u8>, Error> {
     }
     for copy in &edits.copies {
         plan.copy_glyphs(copy)?;
+    }
+    for compose in &edits.composes {
+        plan.compose_glyphs(compose)?;
     }
     plan.add_kerning(edits.kerning)?;
     plan.finish()

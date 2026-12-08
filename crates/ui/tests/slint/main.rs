@@ -184,10 +184,9 @@ fn main() {
                 "a_character_no_font_has_draws_nothing",
                 glyphs::a_character_no_font_has_draws_nothing,
             ),
-            Case::new("merged_symbols_draw", glyphs::merged_symbols_draw),
             Case::new(
-                "a_character_one_family_lacks_comes_from_the_other",
-                glyphs::a_character_one_family_lacks_comes_from_the_other,
+                "merged_symbols_and_letters_draw",
+                glyphs::merged_symbols_and_letters_draw,
             ),
             Case::new("text_is_antialiased", glyphs::text_is_antialiased),
             Case::new(
@@ -215,6 +214,10 @@ fn main() {
                 glyphs::the_plus_is_narrower_than_zens_own,
             ),
             Case::new("shippori_kerns_to", glyphs::shippori_kerns_to),
+            Case::new(
+                "composed_letters_draw_in_the_sans",
+                glyphs::composed_letters_draw_in_the_sans,
+            ),
             Case::new(
                 "a_hair_space_is_narrower_than_a_space_and_not_nothing",
                 glyphs::a_hair_space_is_narrower_than_a_space_and_not_nothing,

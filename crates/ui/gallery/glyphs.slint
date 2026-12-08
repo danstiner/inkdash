@@ -19,8 +19,10 @@ export component Glyphs inherits Rectangle {
     Row { y: 790px; height: 52px; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 32px; }
     // Merged from Source Sans: the euro, a Cyrillic and a Greek capital.
     Row { y: 846px; height: 56px; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "€ Ж Ω"; }
-    // Only the sans has this.
-    Row { y: 906px; height: 70px; font-family: "Shippori Mincho B1"; font-weight: 500; font-size: 45px; text: "Ŵ"; }
+    // Merged letters inside our own words, from Source Serif.
+    Row { y: 906px; height: 70px; font-family: "Shippori Mincho B1"; font-weight: 500; font-size: 45px; text: "Dvořák Łódź Tě Ŵ ΑΩ Жук"; }
+    // The same kind of words in the sans: accents are Source's marks on our own letters (ťď ľ keep their tick beside the stem), Ł is Source's whole letter.
+    Row { x: 700px; y: 906px; width: 1100px; height: 56px; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "Dvořák Žluťoučký kůň ĚŠČŘŽ ěščřž Łódź"; }
     // A zero-width space draws nothing and moves nothing; in a narrow slot it is where the line breaks.
     Text { x: 40px; y: 1000px; width: 600px; height: 56px; color: black; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "Water\u{200b}ferns"; }
     Text { x: 40px; y: 1060px; width: 600px; height: 56px; color: black; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "Waterferns"; }
