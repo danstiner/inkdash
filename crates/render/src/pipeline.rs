@@ -18,6 +18,64 @@ pub struct Update {
     pub clear_ghost: bool,
 }
 
+/// The first and the last index at which `old` and `new` differ.
+fn differing(old: &[u8], new: &[u8]) -> Option<(usize, usize)> {
+    // Equal pixels are passed sixteen at a time, from each end.
+    const GROUP: usize = 16;
+    let same = |(o, n): (&[u8; GROUP], &[u8; GROUP])| o == n;
+    let (o, n) = (old.as_chunks().0, new.as_chunks().0);
+    let from = o.iter().zip(n).take_while(|&g| same(g)).count() * GROUP;
+    let first = from
+        + old[from..]
+            .iter()
+            .zip(&new[from..])
+            .position(|(o, n)| o != n)?;
+    let (o, n) = (old.as_rchunks().1, new.as_rchunks().1);
+    let to = old.len() - o.iter().zip(n).rev().take_while(|&g| same(g)).count() * GROUP;
+    let last = old[..to]
+        .iter()
+        .zip(&new[..to])
+        .rposition(|(o, n)| o != n)?;
+    Some((first, last))
+}
+
+/// The pixels that differ from what was there, of the rows it was given.
+#[derive(Clone, Copy, Default)]
+struct Changed {
+    /// The smallest rect holding them.
+    tight: Option<Rect>,
+    /// Some of them end grey.
+    grey: bool,
+}
+
+impl Changed {
+    /// Compares a row of pixels whose first is at (`x`, `y`).
+    fn row(&mut self, x: u16, y: u16, old: &[u8], new: &[u8], top: u8) {
+        let Some((first, last)) = differing(old, new) else {
+            return;
+        };
+        let run = Rect::new(x + first as u16, y, (last - first + 1) as u16, 1);
+        self.tight = Some(self.tight.map_or(run, |t| t.union(&run)));
+        let pairs = old[first..=last].iter().zip(&new[first..=last]);
+        self.grey = self.grey
+            || pairs.fold(false, |grey, (o, n)| {
+                grey | ((o != n) & (*n != 0) & (*n != top))
+            });
+    }
+
+    /// What to send of `area`, on the grid, and how; `None` when nothing differs.
+    fn update(&self, panel: &Panel, area: Rect) -> Option<(Rect, Waveform)> {
+        let tight = self.tight?.aligned(panel);
+        let (x, right) = (tight.x.max(area.x), tight.right().min(area.right()));
+        let waveform = if self.grey {
+            Waveform::Gc16
+        } else {
+            Waveform::Du
+        };
+        Some((Rect::new(x, tight.y, right - x, tight.h), waveform))
+    }
+}
+
 /// The tight changed part of `area`, widened to the grid; `None` when nothing differs.
 ///
 /// `old` and `new` are the levels of `area`. The waveform follows the changed pixels alone.
@@ -26,20 +84,11 @@ pub fn diff(panel: &Panel, area: Rect, old: &[u8], new: &[u8]) -> Option<Update>
         return None;
     }
     let w = usize::from(area.w);
-    let top = panel.levels - 1;
-    let mut changed: Option<Rect> = None;
-    let mut grey = false;
-    for (i, (o, n)) in old.iter().zip(new).enumerate() {
-        if o != n {
-            let (x, y) = ((i % w) as u16, (i / w) as u16);
-            let px = Rect::new(area.x + x, area.y + y, 1, 1);
-            changed = Some(changed.map_or(px, |c| c.union(&px)));
-            grey |= *n != 0 && *n != top;
-        }
+    let mut changed = Changed::default();
+    for (y, (o, n)) in (area.y..).zip(old.chunks(w).zip(new.chunks(w))) {
+        changed.row(area.x, y, o, n, panel.levels - 1);
     }
-    let tight = changed?.aligned(panel);
-    let (x, right) = (tight.x.max(area.x), tight.right().min(area.right()));
-    let tight = Rect::new(x, tight.y, right - x, tight.h);
+    let (tight, waveform) = changed.update(panel, area)?;
     let mut levels = Vec::with_capacity(usize::from(tight.w) * usize::from(tight.h));
     for y in tight.y..tight.bottom() {
         let row = usize::from(y - area.y) * w + usize::from(tight.x - area.x);
@@ -48,7 +97,7 @@ pub fn diff(panel: &Panel, area: Rect, old: &[u8], new: &[u8]) -> Option<Update>
     Some(Update {
         area: tight,
         levels,
-        waveform: if grey { Waveform::Gc16 } else { Waveform::Du },
+        waveform,
         clear_ghost: false,
     })
 }
@@ -275,6 +324,33 @@ mod tests {
         assert_eq!(
             (u.area, u.waveform),
             (Rect::new(32, 11, 16, 1), Waveform::Du)
+        );
+    }
+
+    #[test]
+    fn a_row_is_measured_from_its_first_changed_pixel_to_its_last() {
+        let mut changed = Changed::default();
+        changed.row(
+            100,
+            7,
+            &[15, 15, 15, 15, 15, 15],
+            &[15, 0, 15, 15, 0, 15],
+            15,
+        );
+        assert_eq!(
+            (changed.tight, changed.grey),
+            (Some(Rect::new(101, 7, 4, 1)), false)
+        );
+        // A grey that stays is not a change; one that arrives is.
+        changed.row(100, 8, &[7, 15, 15], &[7, 15, 0], 15);
+        assert_eq!(
+            (changed.tight, changed.grey),
+            (Some(Rect::new(101, 7, 4, 2)), false)
+        );
+        changed.row(100, 9, &[7, 15, 15], &[8, 15, 15], 15);
+        assert_eq!(
+            (changed.tight, changed.grey),
+            (Some(Rect::new(100, 7, 5, 3)), true)
         );
     }
 
