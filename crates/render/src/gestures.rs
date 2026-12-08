@@ -45,23 +45,19 @@ impl Gestures {
         }
     }
 
-    /// One report, already in screen px. A touching report is `fingers > 0`
-    /// with `at` set. `fingers == 0` is a lift (repeats after the first are
-    /// ignored). For "no new report" pass `(0, None, now)` or `(1, None, now)`:
-    /// the touch ends as a lift once 100 ms pass without a touching report.
-    /// A second finger makes the touch `Strayed` at once (if it has not
-    /// already), so a pressed control is cancelled before `TwoFingers`.
+    /// A report the controller sent, already in screen px. `fingers == 0` is
+    /// a lift (repeats after the first are ignored); otherwise `at` is the
+    /// position, and without one the call counts as `quiet`. A second finger
+    /// makes the touch `Strayed` at once (if it has not already), so a pressed
+    /// control is cancelled before `TwoFingers`.
     pub fn report(&mut self, fingers: u8, at: Option<(u16, u16)>, now: Duration) -> Option<Event> {
-        let touching = fingers > 0 && at.is_some();
-        let expired = self
-            .touch
-            .as_ref()
-            .is_some_and(|t| now.saturating_sub(t.seen) >= LIFT_AFTER);
-        if fingers == 0 || (expired && !touching) {
+        if fingers == 0 {
             return self.touch.take().map(|t| self.lift(&t));
         }
+        let Some(at) = at else {
+            return self.quiet(now);
+        };
         let Some(touch) = &mut self.touch else {
-            let at = at?;
             self.touch = Some(Touch {
                 start: at,
                 last: at,
@@ -71,17 +67,28 @@ impl Gestures {
             });
             return Some(Event::Down(at));
         };
-        if let Some(at) = at {
-            touch.last = at;
-            touch.seen = now;
-        }
-        let (dx, dy) = delta(touch.start, touch.last);
+        touch.last = at;
+        touch.seen = now;
+        let (dx, dy) = delta(touch.start, at);
         let slop = i64::from(self.slop);
         let moved = dx * dx + dy * dy > slop * slop;
         touch.two |= fingers > 1;
         if !touch.strayed && (moved || touch.two) {
             touch.strayed = true;
             return Some(Event::Strayed);
+        }
+        None
+    }
+
+    /// Call when the controller sent nothing new. Ends a touch as a lift once
+    /// 100 ms pass without a touching report; otherwise `None`.
+    pub fn quiet(&mut self, now: Duration) -> Option<Event> {
+        let expired = self
+            .touch
+            .as_ref()
+            .is_some_and(|t| now.saturating_sub(t.seen) >= LIFT_AFTER);
+        if expired {
+            return self.touch.take().map(|t| self.lift(&t));
         }
         None
     }
@@ -178,9 +185,9 @@ mod tests {
     fn quiet_reports_do_not_end_a_touch() {
         let mut g = gestures();
         g.report(1, Some((100, 100)), ms(0));
-        assert_eq!(g.report(1, None, ms(50)), None);
+        assert_eq!(g.quiet(ms(50)), None);
         assert_eq!(g.report(1, Some((105, 100)), ms(60)), None);
-        assert_eq!(g.report(1, None, ms(150)), None);
+        assert_eq!(g.quiet(ms(150)), None);
         assert_eq!(g.report(0, None, ms(160)), Some(Event::Tap((100, 100))));
     }
 
@@ -188,15 +195,13 @@ mod tests {
     fn silence_for_100_ms_is_a_lift() {
         let mut g = gestures();
         g.report(1, Some((100, 100)), ms(0));
-        assert_eq!(g.report(1, None, ms(99)), None);
-        assert_eq!(g.report(0, None, ms(100)), Some(Event::Tap((100, 100))));
+        assert_eq!(g.quiet(ms(99)), None);
+        assert_eq!(g.quiet(ms(100)), Some(Event::Tap((100, 100))));
+        assert_eq!(g.quiet(ms(110)), None);
         g.report(1, Some((500, 500)), ms(200));
         g.report(1, Some((700, 500)), ms(210));
-        assert_eq!(
-            g.report(1, None, ms(310)),
-            Some(Event::Swipe(Direction::Right))
-        );
-        assert_eq!(g.report(1, None, ms(320)), None);
+        assert_eq!(g.quiet(ms(310)), Some(Event::Swipe(Direction::Right)));
+        assert_eq!(g.quiet(ms(320)), None);
     }
 
     #[test]
