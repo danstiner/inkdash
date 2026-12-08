@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::{env, fs};
@@ -59,6 +60,9 @@ const METRICS_FROM: &str = "ZenKakuGothicAntique-Medium.ttf";
 /// Patches each registered file into OUT_DIR; the originals in fonts/ stay as they are, and
 /// the sources in fonts/source/ are read here and never embedded.
 fn patch_fonts() {
+    // The code points the text fonts have, and the ones only the emoji font has.
+    let mut text = BTreeSet::new();
+    let mut emoji = BTreeSet::new();
     let from = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("fonts");
     let to = PathBuf::from(env::var("OUT_DIR").unwrap());
     println!("cargo:rerun-if-changed=files.in");
@@ -66,11 +70,11 @@ fn patch_fonts() {
     let read =
         |path: PathBuf| fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     // The patched text fonts, which the emoji font leaves out of its set.
-    let mut text: Vec<Vec<u8>> = Vec::new();
+    let mut patched_text: Vec<Vec<u8>> = Vec::new();
     for &(file, (advances, kern, copies)) in FILES {
         if let Some(&(src, location, _)) = copies.first().filter(|_| file == EMOJI_FILE) {
             let noto = read(from.join("source").join(src));
-            let all: Vec<&[u8]> = text.iter().map(Vec::as_slice).collect();
+            let all: Vec<&[u8]> = patched_text.iter().map(Vec::as_slice).collect();
             let chars = fontprep::emoji_set(&noto, &all).unwrap_or_else(|e| panic!("{file}: {e}"));
             let wght = location
                 .iter()
@@ -78,7 +82,8 @@ fn patch_fonts() {
                 .map_or(400.0, |a| a.1);
             let font = fontprep::emoji_font(&noto, &read(from.join(METRICS_FROM)), wght, &chars)
                 .unwrap_or_else(|e| panic!("{file}: {e}"));
-            fs::write(to.join(file), font).unwrap_or_else(|e| panic!("{file}: {e}"));
+            fs::write(to.join(file), &font).unwrap_or_else(|e| panic!("{file}: {e}"));
+            emoji.extend(fontprep::chars(&font).unwrap_or_else(|e| panic!("{file}: {e}")));
             continue;
         }
         let original = read(from.join(file));
@@ -123,8 +128,34 @@ fn patch_fonts() {
         };
         let patched = fontprep::patch(&original, &edits).unwrap_or_else(|e| panic!("{file}: {e}"));
         fs::write(to.join(file), &patched).unwrap_or_else(|e| panic!("{file}: {e}"));
-        text.push(patched);
+        text.extend(fontprep::chars(&patched).unwrap_or_else(|e| panic!("{file}: {e}")));
+        patched_text.push(patched);
     }
+    emoji.retain(|c| !text.contains(c));
+    let table = coverage(&text, &emoji);
+    fs::write(to.join("coverage.in"), table).unwrap();
+}
+
+/// The table `src/coverage.rs` searches: one `start << 2 | kind` per run of code points of the
+/// same kind (0 none, 1 a text font, 2 only the emoji font), in order from U+0000.
+fn coverage(text: &BTreeSet<char>, emoji: &BTreeSet<char>) -> String {
+    let mut runs: Vec<u32> = Vec::new();
+    let mut kind = 0;
+    for c in (0..=0x10ffff).filter_map(char::from_u32) {
+        let now = if text.contains(&c) {
+            1
+        } else if emoji.contains(&c) {
+            2
+        } else {
+            0
+        };
+        if now != kind || runs.is_empty() {
+            runs.push((c as u32) << 2 | now);
+            kind = now;
+        }
+    }
+    let list: Vec<String> = runs.iter().map(u32::to_string).collect();
+    format!("&[{}]", list.join(","))
 }
 
 fn main() {

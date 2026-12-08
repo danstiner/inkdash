@@ -13,7 +13,7 @@ mod plan;
 use std::fmt;
 
 pub use emoji::{emoji_font, emoji_set};
-pub use merge::{excluded, lacking};
+pub use merge::{chars, excluded, lacking};
 pub use plan::{NewGlyph, Plan};
 
 /// What to change in one font.
