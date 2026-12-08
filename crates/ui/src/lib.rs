@@ -105,36 +105,50 @@ pub fn app() -> App {
     app
 }
 
-/// The controls that take a press now, in screen px, sorted top-down, then left.
+/// The controls that take a press now, each with its drawn box and its tap box in screen px,
+/// sorted by the drawn box's top, then its left.
 ///
-/// A control inside a hidden element is still listed, so only a control itself is hidden.
+/// Slint has no public way to walk its elements, so every control reports itself when asked:
+/// see `Controls` and `Hit` in design/controls.slint.
+///
+/// Listed: a control that exists (one under a false `if` does not), is visible, enabled and not
+/// pending, and has some of its tap box on the screen. Boxes are cut to the screen.
+///
+/// Only a control's own state counts. One inside a hidden element is still listed, so
+/// tests/rules.rs lets only a control be hidden.
 pub fn controls(app: &App) -> Vec<ControlBox> {
     let found = Rc::new(RefCell::new(Vec::new()));
     let (list, screen) = (found.clone(), app.window().size());
     let controls = app.global::<Controls>();
+    // Takes the place of the last call's handler: every call fills its own list.
     controls.on_report(move |drawn, tap| {
-        // A press at x hits from the first whole px at or after the left edge.
+        // The tap box holds the px a press lands on: a press at x hits from the first whole px
+        // at or after the left edge. The drawn box holds every px drawn into.
         let tap = on_screen(tap, screen, f32::ceil);
+        // No press reaches a control whose tap box is all off the screen.
         if tap.w > 0 && tap.h > 0 {
             let drawn = on_screen(drawn, screen, f32::floor);
             list.borrow_mut().push(ControlBox { drawn, tap });
         }
     });
-    // Slint makes and drops what is under an `if` when it draws or takes a pointer event. This
-    // one is off the screen: it reaches no control, and a held press stays held.
+    // Slint makes and drops what is under an `if` when it draws or takes an event, not when a
+    // property is set. So after a change of view with no draw since, the old view's controls
+    // would report. A pointer move brings the tree up to date.
+    // This move is off the screen: it is over no control, and a held press stays held.
     app.window().dispatch_event(WindowEvent::PointerMoved {
         position: LogicalPosition::new(-1.0, -1.0),
     });
-    // Each control's `changed epoch` handler is queued; Slint runs them here.
-    controls.set_epoch(controls.get_epoch().wrapping_add(1));
+    // The ask: any new value will do. It only queues each Hit's `changed generation` handler.
+    controls.set_generation(controls.get_generation().wrapping_add(1));
+    // Slint runs the queued handlers here, so the list is whole on the next line.
     slint::platform::update_timers_and_animations();
     let mut found = found.take();
     found.sort_by_key(|c| (c.drawn.y, c.drawn.x));
     found
 }
 
-/// `area` in whole px, kept on the screen: its left and top edges go through `near`, its right
-/// and bottom edges up.
+/// `area` in whole px, cut to the screen. `near` rounds its left and top edges; its right and
+/// bottom edges round up.
 fn on_screen(area: Area, screen: PhysicalSize, near: fn(f32) -> f32) -> Rect {
     let px = |at: f32, end: u32| at.clamp(0.0, end as f32) as u16;
     let (x, y) = (

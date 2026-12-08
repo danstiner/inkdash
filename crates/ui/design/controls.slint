@@ -20,26 +20,33 @@ global Tap {
 // A box in window px.
 export struct Area { x: length, y: length, width: length, height: length }
 
-// How Rust lists the controls: it moves `epoch` on, and every Hit that takes a press reports
-// its control's box and its own, the tap area. The number means nothing; a new one is the ask.
+// How Rust lists the controls on screen (ui::controls, in src/lib.rs). Slint has no public way
+// to walk its elements, so the controls report themselves when asked.
+// The ask is a change of `generation`. Its value means nothing.
+// Each enabled Hit then calls `report` once: its control's drawn box, and its own, the tap box.
+// Only ui::controls changes `generation`, so nothing reports while Slint draws or takes a press.
 export global Controls {
-    in property <int> epoch;
+    in property <int> generation;
     callback report(drawn: Area, tap: Area);
 }
 
 // The tap area of a control `box-width` x `box-height`: the box grown by `reach`, and at least
 // Size.touch each way, centred on the box. Drawing stays in the box. Every control takes its
-// presses through one, enabled only while it is visible and takes a press.
+// presses through one, a direct child, enabled only while the control is visible and takes a
+// press. So `enabled` also decides what is listed: a hidden, disabled or pending control is not.
 export component Hit inherits TouchArea {
     in property <Reach> reach;
     in property <length> box-width;
     in property <length> box-height;
-    property <int> epoch: Controls.epoch;
+    // `changed` watches only an element's own property, so this one follows the global.
+    property <int> generation: Controls.generation;
     x: Tap.lo(self.reach.left, self.box-width);
     y: Tap.lo(self.reach.top, self.box-height);
     width: Tap.hi(self.reach.right, self.box-width) - self.x;
     height: Tap.hi(self.reach.bottom, self.box-height) - self.y;
-    changed epoch => {
+    // Runs once for each change, and not when the Hit is made. `absolute-position` is the Hit's
+    // corner in the window; less the Hit's place in its control, it is the control's corner.
+    changed generation => {
         if self.enabled {
             Controls.report(
                 { x: self.absolute-position.x - self.x, y: self.absolute-position.y - self.y, width: self.box-width, height: self.box-height },

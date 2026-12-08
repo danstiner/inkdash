@@ -77,7 +77,8 @@ impl Rect {
     }
 }
 
-/// A control that takes a press: the box it draws in, and the wider one a tap may land in.
+/// A control that takes a press, in screen px: the box it draws in, and the box a tap may land
+/// in, which is that box and its reach.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ControlBox {
     pub drawn: Rect,

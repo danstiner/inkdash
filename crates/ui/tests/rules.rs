@@ -257,12 +257,14 @@ fn every_control_reports_itself() {
     let mut hits = 0;
     for file in slint_files(env!("CARGO_MANIFEST_DIR")) {
         let text = std::fs::read_to_string(&file).unwrap();
-        // Only Hit takes presses.
+        // Only Hit takes presses, so whatever can be pressed can report. The word is counted
+        // wherever it is, a comment included.
         let hit = "component Hit inherits TouchArea {";
         let allowed = usize::from(file.ends_with("design/controls.slint"));
         assert_eq!(text.matches("TouchArea").count(), allowed, "{file:?}");
         assert_eq!(text.matches(hit).count(), allowed, "{file:?}");
-        // A control passes Hit its own `visible`: Hit cannot see it, and reports while enabled.
+        // Hit reports while it is enabled, and cannot read its control's `visible`: every use
+        // puts that into `enabled`, or a hidden control would be listed.
         for (at, _) in text.match_indices("Hit {") {
             let uses = block(&text[at..]);
             assert!(uses.contains("enabled: root.visible"), "{file:?}: {uses}");
@@ -270,18 +272,20 @@ fn every_control_reports_itself() {
         }
     }
     assert!(hits >= 5, "{hits}");
+    // Hit itself: it reports when `generation` changes, and only while enabled.
     let hit = include_str!("../design/controls.slint");
     let hit = block(
         hit.split("component Hit inherits TouchArea")
             .nth(1)
             .unwrap(),
     );
-    assert!(hit.contains("changed epoch") && hit.contains("if self.enabled"));
+    assert!(hit.contains("changed generation") && hit.contains("if self.enabled"));
 }
 
 #[test]
 fn only_a_control_or_a_probe_is_hidden() {
-    // The components that hold a Hit, and those that inherit one. Twice, for any file order.
+    // The controls: the components that hold a Hit, and those that inherit one. The files are
+    // read twice, so a control read before its base still counts.
     let files = slint_files(env!("CARGO_MANIFEST_DIR"));
     let texts: Vec<_> = files
         .iter()
@@ -299,8 +303,9 @@ fn only_a_control_or_a_probe_is_hidden() {
         }
     }
     assert!(controls.iter().any(|c| c == "CloseButton"), "{controls:?}");
-    // Hit sees its own control's `visible`, not a parent's: the controls in a hidden parent
-    // would still be listed.
+    // A Hit knows its own control's `visible`, not a parent's: a control in a hidden parent
+    // would still be listed, though no press reaches it. So nothing that could hold a control
+    // sets `visible`: only a control does, or one of app.slint's text probes.
     for (file, text) in files.iter().zip(&texts) {
         for (at, _) in text.match_indices("visible:") {
             let element = element_at(text, at);
