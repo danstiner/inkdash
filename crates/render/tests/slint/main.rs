@@ -1,6 +1,6 @@
 use golden::{Case, Image, eq, golden};
 use render::model::Model;
-use render::{E1003, Pipeline, Rect, Surface, Update, Waveform, Zones, send};
+use render::{ControlBox, E1003, Pipeline, Rect, Surface, Update, Waveform, Zones, send};
 
 slint::slint! {
     #[edition = "1.19"]
@@ -64,6 +64,12 @@ slint::slint! {
             x: 100px; y: 800px; width: 96px; height: 96px;
             background: toggled ? black : white;
             TouchArea { clicked => { toggled = !toggled; } }
+        }
+        Rectangle {
+            x: 400px; y: 800px; width: 104px; height: 104px;
+            border-radius: 52px; border-width: 4px; border-color: black;
+            background: pad.pressed ? black : white;
+            pad := TouchArea {}
         }
     }
 }
@@ -380,6 +386,42 @@ fn a_tap_reaches_only_the_live_copy() -> Result<(), String> {
     eq(u[0].area.holds(TAPPED), true)
 }
 
+const PAD: Rect = Rect::new(400, 800, 104, 104);
+
+fn a_look_is_what_a_press_redraws_through_the_cut() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    let pad = ControlBox {
+        drawn: PAD,
+        tap: Rect::new(380, 780, 144, 144),
+    };
+    let looks = p.looks(&[pad]);
+    let look = looks[0].as_ref().ok_or("no look")?;
+    eq(
+        look.area == look.area.aligned(&E1003) && PAD.aligned(&E1003).holds(look.area),
+        true,
+    )?;
+    let n = usize::from(look.area.w) * usize::from(look.area.h);
+    eq((look.normal.len(), look.pressed.len()), (n, n))?;
+    eq(look.pressed.iter().all(|&l| l == 0 || l == 15), true)?;
+    eq(look.normal.iter().any(|&l| l != 0 && l != 15), true)?;
+    // Asking again gives the same look: the copy was let go.
+    eq(p.looks(&[pad])[0].as_ref() == Some(look), true)
+}
+
+fn a_place_where_a_press_redraws_nothing_has_no_look() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    let blank = Rect::new(1500, 1000, 64, 64);
+    eq(
+        p.looks(&[ControlBox {
+            drawn: blank,
+            tap: blank,
+        }]),
+        vec![None],
+    )
+}
+
 fn the_first_change_after_an_empty_frame_is_only_its_area() -> Result<(), String> {
     let mut p = pipe();
     let u = p.advance(|c| c.set_lit(true), &Zones::default());
@@ -479,6 +521,14 @@ fn main() {
             Case::new(
                 "a_tap_reaches_only_the_live_copy",
                 a_tap_reaches_only_the_live_copy,
+            ),
+            Case::new(
+                "a_look_is_what_a_press_redraws_through_the_cut",
+                a_look_is_what_a_press_redraws_through_the_cut,
+            ),
+            Case::new(
+                "a_place_where_a_press_redraws_nothing_has_no_look",
+                a_place_where_a_press_redraws_nothing_has_no_look,
             ),
             Case::new(
                 "the_first_change_after_an_empty_frame_is_only_its_area",
