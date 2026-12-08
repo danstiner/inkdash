@@ -37,6 +37,31 @@ impl Rect {
         x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
     }
 
+    /// Widened to the panel's grid (`align_x` columns) and kept on the screen.
+    pub fn aligned(&self, panel: &Panel) -> Rect {
+        let a = u32::from(panel.align_x.max(1));
+        let x = (u32::from(self.x) / a * a).min(u32::from(panel.width));
+        let right = (u32::from(self.right()).div_ceil(a) * a).min(u32::from(panel.width));
+        let y = self.y.min(panel.height);
+        let bottom = self.bottom().min(panel.height);
+        Rect::new(x as u16, y, (right - x) as u16, bottom - y)
+    }
+
+    pub fn intersects(&self, o: &Rect) -> bool {
+        self.x < o.right() && o.x < self.right() && self.y < o.bottom() && o.y < self.bottom()
+    }
+
+    /// The smallest rect holding both.
+    pub fn union(&self, o: &Rect) -> Rect {
+        let (x, y) = (self.x.min(o.x), self.y.min(o.y));
+        Rect::new(
+            x,
+            y,
+            self.right().max(o.right()) - x,
+            self.bottom().max(o.bottom()) - y,
+        )
+    }
+
     /// True when `inner` lies wholly inside.
     pub fn holds(&self, inner: Rect) -> bool {
         inner.x >= self.x
@@ -260,6 +285,25 @@ mod tests {
             ),
             [0; 4]
         );
+    }
+
+    #[test]
+    fn an_aligned_rect_stays_on_the_screen() {
+        assert_eq!(
+            Rect::new(17, 3, 2, 4).aligned(&E1003),
+            Rect::new(16, 3, 16, 4)
+        );
+        assert_eq!(
+            Rect::new(1860, 1400, 40, 40).aligned(&E1003),
+            Rect::new(1856, 1400, 16, 4)
+        );
+        assert_eq!(
+            Rect::new(32, 0, 16, 1).aligned(&E1003),
+            Rect::new(32, 0, 16, 1)
+        );
+        let (a, b) = (Rect::new(0, 0, 4, 4), Rect::new(3, 5, 4, 1));
+        assert!(a.intersects(&Rect::new(3, 3, 4, 4)) && !a.intersects(&b));
+        assert_eq!(a.union(&b), Rect::new(0, 0, 7, 6));
     }
 
     #[test]
