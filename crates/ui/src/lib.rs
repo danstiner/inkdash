@@ -1,7 +1,9 @@
 pub mod fonts;
+mod gallery;
 pub mod icons;
 mod text;
 
+pub use gallery::Gallery;
 pub use text::printable;
 
 slint::include_modules!();

@@ -67,3 +67,19 @@ fn an_unknown_view_lists_the_views() {
         assert!(said.contains(name), "{name} not in: {said}");
     }
 }
+
+#[test]
+fn hashes_prints_each_view_with_its_levels_hash() {
+    let o = run(&["hashes"]);
+    assert!(o.status.success());
+    let said = String::from_utf8_lossy(&o.stdout);
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines.len(), ui::views().len());
+    for ((name, _), line) in ui::views().iter().zip(&lines) {
+        let (said_name, hash) = line.split_once(' ').unwrap();
+        assert_eq!(said_name, *name);
+        assert_eq!(hash.len(), 8, "{line}");
+        assert!(u32::from_str_radix(hash, 16).is_ok(), "{line}");
+    }
+    assert_eq!(said, String::from_utf8_lossy(&run(&["hashes"]).stdout));
+}
