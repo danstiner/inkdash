@@ -8,6 +8,8 @@ pub use text::printable;
 
 slint::include_modules!();
 
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
+
 /// How far, in px, any style's ink reaches outside its box: the margin a pipeline redraws around a change.
 pub const INK_BLEED: u16 = 24;
 
@@ -36,7 +38,31 @@ impl App {
         let known = layouts().contains(&name) || name == "test-columns";
         self.set_layout(if known { name } else { layouts()[0] }.into());
     }
+
+    /// Shows View::TouchSizes with every target paper, and makes a tap on one flip it.
+    pub fn show_touch_sizes(&self) {
+        let sizes: Vec<f32> = TOUCH_SIZES.iter().map(|&s| s.into()).collect();
+        self.set_touch_sizes(ModelRc::new(VecModel::from(sizes)));
+        let lit = vec![false; TOUCH_SIZES.len() * TARGETS_PER_COLUMN];
+        self.set_lit(ModelRc::new(VecModel::from(lit)));
+        let weak = self.as_weak();
+        self.on_target_tapped(move |i| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut lit: Vec<bool> = app.get_lit().iter().collect();
+            if let Some(on) = lit.get_mut(i as usize) {
+                *on = !*on;
+            }
+            app.set_lit(ModelRc::new(VecModel::from(lit)));
+        });
+        self.set_view(View::TouchSizes);
+    }
 }
+
+/// The sizes, in px, of View::TouchSizes' columns.
+pub const TOUCH_SIZES: [u16; 4] = [63, 72, 81, 108];
+
+/// The targets in each column of View::TouchSizes: five rows, then three squares.
+pub const TARGETS_PER_COLUMN: usize = 8;
 
 /// Makes the app. Panics unless `fonts::install()` ran on this thread before Slint started:
 /// Slint would otherwise find and use the machine's fonts.
