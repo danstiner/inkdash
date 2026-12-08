@@ -514,6 +514,26 @@ fn main() {
                 "a_press_that_strays_fires_nothing",
                 runner::a_press_that_strays_fires_nothing,
             ),
+            Case::new(
+                "a_touch_during_a_long_load_is_stamped_when_it_happened",
+                runner::a_touch_during_a_long_load_is_stamped_when_it_happened,
+            ),
+            Case::new(
+                "a_page_change_prepares_the_new_page_s_controls",
+                runner::a_page_change_prepares_the_new_page_s_controls,
+            ),
+            Case::new(
+                "a_touch_read_before_the_tap_ahead_of_it_is_given_out_presses_the_old_page",
+                runner::a_touch_read_before_the_tap_ahead_of_it_is_given_out_presses_the_old_page,
+            ),
+            Case::new(
+                "a_change_retakes_only_the_looks_it_goes_over",
+                runner::a_change_retakes_only_the_looks_it_goes_over,
+            ),
+            Case::new(
+                "a_finger_held_through_a_page_load_is_one_touch",
+                runner::a_finger_held_through_a_page_load_is_one_touch,
+            ),
         ],
     )
 }
