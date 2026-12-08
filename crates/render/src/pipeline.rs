@@ -1,4 +1,4 @@
-use crate::{Panel, Rect, Surface, Zones};
+use crate::{ControlBox, Panel, Rect, Surface, Zones};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Waveform {
@@ -66,13 +66,24 @@ fn grown(r: &Rect, by: u16, panel: &Panel) -> Rect {
 /// moves anyway, and the old copy and the comparison cost two more whole draws.
 const WHOLE_SHARE: (u32, u32) = (1, 2);
 
-/// Two copies of one component: `next` redraws only what a change touched, `shown` is
-/// asked for the same areas as they were.
+/// A control's look: the `area` it covers on the grid, drawn as it is and as it is while pressed.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Look {
+    pub area: Rect,
+    /// `area.w * area.h` levels.
+    pub normal: Vec<u8>,
+    /// Black and white inside the control's drawn box; the same as `normal` outside it.
+    pub pressed: Vec<u8>,
+}
+
+/// Three copies of one component: `next` redraws only what a change touched, `shown` is
+/// asked for the same areas as they were, and `press` is pressed to learn a control's look.
 pub struct Pipeline<T> {
     panel: Panel,
     bleed: u16,
     next: (Surface, T),
     shown: (Surface, T),
+    press: (Surface, T),
 }
 
 impl<T> Pipeline<T> {
@@ -85,11 +96,14 @@ impl<T> Pipeline<T> {
         let next = Surface::tracking(panel, &make);
         let shown = Surface::new(panel, &make);
         next.0.settle();
+        let press = Surface::tracking(panel, &make);
+        press.0.settle();
         Self {
             panel,
             bleed,
             next,
             shown,
+            press,
         }
     }
 
@@ -109,14 +123,14 @@ impl<T> Pipeline<T> {
         }
     }
 
-    /// Applies `change` to both copies and returns what differs on screen.
+    /// Applies `change` to all three copies and returns what differs on screen.
     ///
     /// When the changed areas cover `WHOLE_SHARE` of the screen, that is one GC16 update of
     /// the whole screen drawn from the live copy; the old copy is not drawn.
     ///
     /// An area Slint redraws whose pixels all end black or white is sent as DU without being
     /// compared, so a repaint that moves no such pixel still gives one update (it drives
-    /// nothing visible). A tap changes `next` only: `shown` learns it by the next `change`.
+    /// nothing visible). A tap changes `next` only: `shown` and `press` learn it by the next `change`.
     pub fn advance(&mut self, change: impl Fn(&T), zones: &Zones) -> Vec<Update> {
         change(&self.next.1);
         let top = self.panel.levels - 1;
@@ -137,6 +151,7 @@ impl<T> Pipeline<T> {
         if covered * WHOLE_SHARE.1 >= u32::from(screen.w) * u32::from(screen.h) * WHOLE_SHARE.0 {
             let levels = self.next.0.render_area(screen, zones);
             change(&self.shown.1);
+            change(&self.press.1);
             return vec![Update {
                 area: screen,
                 levels,
@@ -160,6 +175,7 @@ impl<T> Pipeline<T> {
             updates.extend(diff(&self.panel, area, &old, &new));
         }
         change(&self.shown.1);
+        change(&self.press.1);
         updates
     }
 
@@ -167,6 +183,57 @@ impl<T> Pipeline<T> {
     #[doc(hidden)]
     pub fn shown_renders(&self) -> usize {
         self.shown.0.renders()
+    }
+
+    /// One entry for each control; `None` where a press redraws nothing.
+    ///
+    /// The `press` copy has no callbacks. It is pressed at the centre of the control's tap box and
+    /// what Slint redraws, within the drawn box, is the area. `pressed` is that area with the
+    /// drawn box as the cut zone; `normal` is the same area after letting go. Neither uses picture
+    /// zones, so a control over a picture gets no dither.
+    ///
+    /// Call it after `advance`: a tap's change reaches this copy only through `advance(change)`,
+    /// so looks taken between a tap and that `advance` are the old ones.
+    pub fn looks(&mut self, controls: &[ControlBox]) -> Vec<Option<Look>> {
+        // Take in what `advance` changed, so a press shows only itself.
+        self.press.0.render_changed(&Zones::default());
+        controls.iter().map(|c| self.look(c)).collect()
+    }
+
+    fn look(&self, c: &ControlBox) -> Option<Look> {
+        let none = Zones::default();
+        let (x, y) = (c.tap.x + c.tap.w / 2, c.tap.y + c.tap.h / 2);
+        let cut = [c.drawn];
+        let zones = Zones {
+            pictures: &[],
+            cut: &cut,
+        };
+        let s = &self.press.0;
+        s.press(x, y);
+        let held = c.drawn.aligned(&self.panel);
+        let area = s
+            .render_changed(&zones)
+            .into_iter()
+            .map(|(r, _)| r)
+            .reduce(|a, b| a.union(&b))
+            .and_then(|r| {
+                let (x, y) = (r.x.max(held.x), r.y.max(held.y));
+                let (right, bottom) = (r.right().min(held.right()), r.bottom().min(held.bottom()));
+                (x < right && y < bottom).then(|| Rect::new(x, y, right - x, bottom - y))
+            });
+        let pressed = area.map(|a| s.render_area(a, &zones));
+        // Cancelled, not released: no click, so no state in the copy can flip.
+        s.cancel();
+        // Drawing the area leaves Slint knowing the look; with none, take in the release.
+        let normal = area.map(|a| s.render_area(a, &none));
+        if area.is_none() {
+            s.render_changed(&none);
+        }
+        Some(Look {
+            area: area?,
+            normal: normal?,
+            pressed: pressed?,
+        })
     }
 
     /// A touch on the live copy only.

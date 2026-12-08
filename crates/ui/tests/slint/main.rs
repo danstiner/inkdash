@@ -4,6 +4,7 @@ mod controls;
 mod dashboard;
 mod glyphs;
 mod icons;
+mod looks;
 mod navigation;
 mod reach;
 mod text;
@@ -471,6 +472,27 @@ fn main() {
                 "a_hidden_or_absent_control_is_not_listed",
                 controls::a_hidden_or_absent_control_is_not_listed,
             ),
+            Case::new(
+                "each_pressed_look_is_the_one_m1_drew",
+                looks::each_pressed_look_is_the_one_m1_drew,
+            ),
+            Case::new(
+                "a_look_stays_in_its_drawn_box_on_the_grid",
+                looks::a_look_stays_in_its_drawn_box_on_the_grid,
+            ),
+            Case::new(
+                "a_checkbox_row_s_look_is_its_box",
+                looks::a_checkbox_row_s_look_is_its_box,
+            ),
+            Case::new(
+                "normal_is_the_frame_before_the_press",
+                looks::normal_is_the_frame_before_the_press,
+            ),
+            Case::new(
+                "pressing_the_copy_fires_nothing_and_changes_no_other_copy",
+                looks::pressing_the_copy_fires_nothing_and_changes_no_other_copy,
+            ),
+            Case::new("a_look_follows_an_update", looks::a_look_follows_an_update),
         ],
     )
 }

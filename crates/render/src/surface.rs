@@ -250,6 +250,11 @@ impl Surface {
         });
     }
 
+    /// The pointer leaves while down: the press ends and nothing is clicked.
+    pub fn cancel(&self) {
+        self.window.dispatch_event(WindowEvent::PointerExited);
+    }
+
     /// The pointer goes up, then leaves.
     pub fn release(&self, x: u16, y: u16) {
         self.window.dispatch_event(WindowEvent::PointerReleased {

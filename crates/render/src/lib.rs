@@ -5,7 +5,7 @@ mod surface;
 mod touch;
 pub use gestures::{Direction, Event, Gestures};
 pub use model::{Controller, send};
-pub use pipeline::{Pipeline, Update, Waveform, diff};
+pub use pipeline::{Look, Pipeline, Update, Waveform, diff};
 pub use surface::Surface;
 pub use touch::{TouchMap, calibration};
 
