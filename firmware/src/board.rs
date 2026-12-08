@@ -56,7 +56,8 @@ pub fn power_up() -> anyhow::Result<Board> {
         &I2cConfig::new().baudrate(400.kHz().into()),
     )?;
     Ok(Board {
-        panel: it8951::It8951::new(bus, cs, ready, reset, Delay::new_default()),
+        panel: it8951::It8951::new(bus, cs, ready, reset, Delay::new_default())
+            .mirror_x(render::E1003.mirror_x),
         i2c,
         _held: [controller_power, panel_power, sd_cs],
     })

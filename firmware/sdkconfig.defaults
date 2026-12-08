@@ -16,3 +16,5 @@ CONFIG_SPIRAM_MEMTEST=n
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 # Save a crash dump to the coredump partition.
 CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
+# A 1 ms tick lets the touch poll wait 4 ms.
+CONFIG_FREERTOS_HZ=1000
