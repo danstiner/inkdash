@@ -181,6 +181,10 @@ fn main() {
                 glyphs::only_our_families_are_known,
             ),
             Case::new(
+                "the_collection_is_built_once",
+                glyphs::the_collection_is_built_once,
+            ),
+            Case::new(
                 "a_character_no_font_has_draws_nothing",
                 glyphs::a_character_no_font_has_draws_nothing,
             ),

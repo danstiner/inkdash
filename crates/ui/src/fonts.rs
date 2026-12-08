@@ -1,4 +1,5 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use slint::fontique_012::{self, fontique};
 
@@ -46,10 +47,8 @@ pub static FILES: [FontFile; 6] = include!("../files.in");
 impl FontFile {
     /// Whether this file has a glyph for `c`.
     pub fn covers(&self, c: char) -> bool {
-        static MAPS: OnceLock<Vec<fontique::CharmapIndex>> = OnceLock::new();
         let at = FILES.iter().position(|f| std::ptr::eq(f, self));
-        let maps = MAPS.get_or_init(|| build().1);
-        at.and_then(|k| maps[k].charmap(self.bytes))
+        at.and_then(|k| first().maps[k].charmap(self.bytes))
             .is_some_and(|map| map.map(c).is_some())
     }
 }
@@ -74,8 +73,34 @@ pub fn collection() -> fontique::Collection {
     build().0
 }
 
+/// The first build: its character maps stay for `covers`, its collection waits for `install`.
+struct First {
+    maps: Vec<fontique::CharmapIndex>,
+    spare: Mutex<Option<fontique::Collection>>,
+}
+
+static FIRST: OnceLock<First> = OnceLock::new();
+static BUILDS: AtomicUsize = AtomicUsize::new(0);
+
+fn first() -> &'static First {
+    FIRST.get_or_init(|| {
+        let (collection, maps) = build();
+        First {
+            maps,
+            spare: Mutex::new(Some(collection)),
+        }
+    })
+}
+
+/// How many collections `build` has made, for tests.
+#[doc(hidden)]
+pub fn builds() -> usize {
+    BUILDS.load(Ordering::Relaxed)
+}
+
 /// The collection, and each file's character map, in FILES order.
 fn build() -> (fontique::Collection, Vec<fontique::CharmapIndex>) {
+    BUILDS.fetch_add(1, Ordering::Relaxed);
     let mut collection = fontique::Collection::new(fontique::CollectionOptions {
         shared: false,
         system_fonts: false,
@@ -148,7 +173,8 @@ fn weights(fonts: &[fontique::FontInfo]) -> Vec<u16> {
 
 /// Gives `collection()` to Slint on this thread. Errors once Slint's platform is set.
 pub fn install() -> Result<(), slint::PlatformError> {
-    fontique_012::set_shared_collection(collection())
+    let spare = first().spare.lock().unwrap().take();
+    fontique_012::set_shared_collection(spare.unwrap_or_else(collection))
 }
 
 /// The families Slint can draw from on this thread, sorted. Needs the platform set.
@@ -180,7 +206,7 @@ pub fn registered() -> Vec<(String, Vec<u16>)> {
 
 #[cfg(test)]
 mod tests {
-    use super::FILES;
+    use super::{FILES, builds, covers};
 
     /// What the patched fonts may add up to, in bytes: the size with the emoji font (1,371,060),
     /// rounded up to the next 100 kB. They are embedded in the app image, which has a 7 MB slot.
@@ -190,5 +216,12 @@ mod tests {
     fn the_patched_fonts_fit_their_byte_budget() {
         let total: usize = FILES.iter().map(|f| f.bytes.len()).sum();
         assert!(total <= CEILING, "{total} bytes of fonts, over {CEILING}");
+    }
+
+    #[test]
+    fn covers_needs_no_install() {
+        assert!(covers('e') && !covers('\u{e000}'));
+        assert!(covers('\u{e9}'));
+        assert_eq!(builds(), 1);
     }
 }
