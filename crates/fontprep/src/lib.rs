@@ -5,12 +5,14 @@
 
 mod compose;
 mod copy;
+mod emoji;
 mod kern;
 mod merge;
 mod plan;
 
 use std::fmt;
 
+pub use emoji::{emoji_font, emoji_set};
 pub use merge::{excluded, lacking};
 pub use plan::{NewGlyph, Plan};
 

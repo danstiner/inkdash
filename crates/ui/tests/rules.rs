@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use ui::fonts::{FILES, SANS, SERIF};
+use ui::fonts::{EMOJI, FILES, SANS, SERIF};
 
 /// Every .slint file under `dir`.
 fn slint_files(dir: impl AsRef<Path>) -> Vec<PathBuf> {
@@ -41,7 +41,7 @@ fn no_slint_file_imports_a_font() {
 }
 
 #[test]
-fn the_five_font_files_are_the_patched_ones_registered() {
+fn the_six_font_files_are_the_patched_ones_registered() {
     use read_fonts::{FontRef, TableProvider};
     let files: Vec<_> = FILES.iter().map(|f| (f.file, f.family, f.weight)).collect();
     assert_eq!(
@@ -52,10 +52,12 @@ fn the_five_font_files_are_the_patched_ones_registered() {
             ("ZenKakuGothicAntique-Bold.ttf", SANS, 700),
             ("ShipporiMinchoB1-Medium.ttf", SERIF, 500),
             ("ShipporiMinchoB1-Bold.ttf", SERIF, 700),
+            ("NotoEmoji-Medium.ttf", EMOJI, 500),
         ]
     );
     // The bytes are the patched fonts, not the files in fonts/.
-    for f in &FILES {
+    // The emoji font is written from Noto Emoji, so it has no original to compare.
+    for f in FILES.iter().filter(|f| f.family != EMOJI) {
         let original = std::fs::read(format!("{}/fonts/{}", env!("CARGO_MANIFEST_DIR"), f.file));
         let original = original.unwrap();
         let (old, new) = (
@@ -75,6 +77,7 @@ fn the_five_font_files_are_the_patched_ones_registered() {
     assert_eq!(
         ui::fonts::registered(),
         [
+            (EMOJI.to_string(), vec![500]),
             (SERIF.to_string(), vec![500, 700]),
             (SANS.to_string(), vec![400, 500, 700])
         ]
@@ -89,10 +92,14 @@ fn a_missing_glyph_or_family_falls_back_to_our_families() {
         ids.into_iter().map(name).collect()
     }
     let mut fonts = ui::fonts::collection();
-    let latin = FallbackKey::new(Script::from_bytes(*b"Latn"), None);
-    let ids = fonts.fallback_families(latin).collect();
-    assert_eq!(names(&mut fonts, ids), [SANS, SERIF]);
+    // Emoji come last in each script's fallbacks.
+    for script in [b"Latn", b"Grek", b"Cyrl"] {
+        let key = FallbackKey::new(Script::from_bytes(*script), None);
+        let ids = fonts.fallback_families(key).collect();
+        assert_eq!(names(&mut fonts, ids), [SANS, SERIF, EMOJI], "{script:?}");
+    }
     for (generic, family) in [
+        (GenericFamily::Emoji, EMOJI),
         (GenericFamily::SansSerif, SANS),
         (GenericFamily::SystemUi, SANS),
         (GenericFamily::Serif, SERIF),

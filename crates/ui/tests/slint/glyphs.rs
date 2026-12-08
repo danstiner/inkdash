@@ -1,7 +1,7 @@
 use golden::{Image, eq, golden};
 use render::{E1003, Rect, Zones};
 use ui::View;
-use ui::fonts::{SANS, SERIF};
+use ui::fonts::{EMOJI, SANS, SERIF};
 
 use crate::{page, show};
 
@@ -24,15 +24,17 @@ const ROWS: [(u16, u16); 10] = [
     (906, 70),
 ];
 
+/// Row `k`: the rows from the fourth on stop short of x 900, where the emoji lines begin.
 fn row(p: &Image, k: usize) -> Image {
-    p.crop(Rect::new(40, ROWS[k].0, 1792, ROWS[k].1))
+    let width = if (3..8).contains(&k) { 850 } else { 1792 };
+    p.crop(Rect::new(40, ROWS[k].0, width, ROWS[k].1))
 }
 
-pub fn only_our_two_families_are_known() -> Result<(), String> {
+pub fn only_our_families_are_known() -> Result<(), String> {
     let (_surface, _app) = show(View::Glyphs);
     eq(
         ui::fonts::families(),
-        vec![SERIF.to_string(), SANS.to_string()], // sorted
+        vec![EMOJI.to_string(), SERIF.to_string(), SANS.to_string()], // sorted
     )
 }
 
@@ -114,6 +116,24 @@ pub fn a_hair_space_is_narrower_than_a_space_and_not_nothing() -> Result<(), Str
         (Some(s), Some(h), Some(n)) if n < h && h < s => Ok(()),
         _ => Err(format!("space {space:?}, hair {hair:?}, none {none:?}")),
     }
+}
+
+/// Emoji with nothing around them: the page's lone ☀, ☀ with U+FE0F and 🎂, in the sans at x 900
+/// and in the serif at x 1370, 70 px apart.
+pub fn a_cake_and_a_sun_with_a_selector_draw_in_both_families() -> Result<(), String> {
+    let (surface, _app) = show(View::Glyphs);
+    let p = page(&surface);
+    for (family, x) in [("sans", 900), ("serif", 1370)] {
+        for (what, k) in [("sun with U+FE0F", 1), ("cake", 2)] {
+            let ink = p.crop(Rect::new(x + 70 * k, 703, 64, 56)).ink();
+            // An emoji fills most of its 1.27 em box.
+            match ink {
+                Some(r) if r.w > 20 && r.h > 20 => {}
+                other => return Err(format!("{family} {what}: ink {other:?}")),
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn text_is_antialiased() -> Result<(), String> {

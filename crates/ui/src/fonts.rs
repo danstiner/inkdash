@@ -4,6 +4,8 @@ use slint::fontique_012::{self, fontique};
 
 pub const SANS: &str = "Zen Kaku Gothic Antique";
 pub const SERIF: &str = "Shippori Mincho B1";
+/// The emoji family: the last fallback in every script, and the generic emoji family.
+pub const EMOJI: &str = "Noto Emoji";
 
 /// One font file compiled into the image.
 pub struct FontFile {
@@ -15,8 +17,8 @@ pub struct FontFile {
     pub bytes: &'static [u8],
 }
 
-/// The scripts both families are the fallback for. Fontique falls back per script, and a symbol
-/// beside Greek or Cyrillic takes that script, so each lists both families.
+/// The scripts our families are the fallback for. Fontique falls back per script, and a symbol
+/// beside Greek or Cyrillic takes that script, so each lists every family.
 const SCRIPTS: &[[u8; 4]] = &[*b"Latn", *b"Grek", *b"Cyrl"];
 
 macro_rules! latin {
@@ -39,7 +41,7 @@ macro_rules! files {
 }
 
 /// In fallback order, from files.in. A font for another script is one more entry there.
-pub static FILES: [FontFile; 5] = include!("../files.in");
+pub static FILES: [FontFile; 6] = include!("../files.in");
 
 impl FontFile {
     /// Whether this file has a glyph for `c`.
@@ -122,6 +124,11 @@ fn build() -> (fontique::Collection, Vec<fontique::CharmapIndex>) {
     ] {
         collection.set_generic_families(generic, family(name).map(|(_, id)| *id));
     }
+    // Parley sends only clusters with emoji presentation here; the rest go by script.
+    collection.set_generic_families(
+        fontique::GenericFamily::Emoji,
+        family(EMOJI).map(|(_, id)| *id),
+    );
     (collection, maps)
 }
 
@@ -165,9 +172,9 @@ pub fn registered() -> Vec<(String, Vec<u16>)> {
 mod tests {
     use super::FILES;
 
-    /// What the patched fonts may add up to, in bytes: the size after the merge, rounded up to
-    /// the next 100 kB. They are embedded in the app image, which has a 7 MB slot.
-    const CEILING: usize = 700_000;
+    /// What the patched fonts may add up to, in bytes: the size with the emoji font (1,371,060),
+    /// rounded up to the next 100 kB. They are embedded in the app image, which has a 7 MB slot.
+    const CEILING: usize = 1_400_000;
 
     #[test]
     fn the_patched_fonts_fit_their_byte_budget() {

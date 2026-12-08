@@ -177,8 +177,8 @@ fn main() {
         GOLDENS.as_ref(),
         vec![
             Case::new(
-                "only_our_two_families_are_known",
-                glyphs::only_our_two_families_are_known,
+                "only_our_families_are_known",
+                glyphs::only_our_families_are_known,
             ),
             Case::new(
                 "a_character_no_font_has_draws_nothing",
@@ -187,6 +187,10 @@ fn main() {
             Case::new(
                 "merged_symbols_and_letters_draw",
                 glyphs::merged_symbols_and_letters_draw,
+            ),
+            Case::new(
+                "a_cake_and_a_sun_with_a_selector_draw_in_both_families",
+                glyphs::a_cake_and_a_sun_with_a_selector_draw_in_both_families,
             ),
             Case::new("text_is_antialiased", glyphs::text_is_antialiased),
             Case::new(

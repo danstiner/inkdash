@@ -7,6 +7,9 @@
 // build.rs, bar spaces, combining marks, format characters and controls.
 // The weights match each font's stems: Source Sans 3 at 336 / 413 / 542 for Zen 400 / 500 / 700,
 // Source Serif 4 at 374 / 493 for Shippori 500 / 700, both at optical size 16.
+// The emoji file is built from its source (fontprep::emoji_font) at the axis value given there:
+// the single-code-point emoji no text file has, with Zen Medium's vertical metrics. It is last, so
+// text families come first in every fallback list.
 // Zen's degree sign is narrower than the font draws it.
 files! {
     ("Zen Kaku Gothic Antique", 400, "ZenKakuGothicAntique-Regular.ttf", [('°', 439)], None,
@@ -19,4 +22,6 @@ files! {
         [("SourceSerif4[opsz,wght].ttf", [("opsz", 16.0), ("wght", 374.0)], "+−=×÷±<>")]),
     ("Shippori Mincho B1", 700, "ShipporiMinchoB1-Bold.ttf", [], Some(SHIPPORI_KERNING),
         [("SourceSerif4[opsz,wght].ttf", [("opsz", 16.0), ("wght", 493.0)], "+−=×÷±<>")]),
+    ("Noto Emoji", 500, "NotoEmoji-Medium.ttf", [], None,
+        [("NotoEmoji[wght].ttf", [("wght", 500.0)], "")]),
 }

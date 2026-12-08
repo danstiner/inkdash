@@ -36,6 +36,13 @@ pub fn printable(text: &str) -> String {
 mod tests {
     use super::printable;
 
+    /// The font files of the text families, not the emoji font.
+    fn text_files() -> impl Iterator<Item = &'static crate::fonts::FontFile> {
+        crate::fonts::FILES
+            .iter()
+            .filter(|f| f.family != crate::fonts::EMOJI)
+    }
+
     #[test]
     fn narrow_no_break_and_thin_spaces_are_kept() {
         assert_eq!(printable("9\u{202f}am"), "9\u{202f}am");
@@ -50,8 +57,12 @@ mod tests {
     }
     #[test]
     fn what_no_font_has_is_dropped() {
-        assert_eq!(printable("Dinner 🍝 with 健太"), "Dinner with");
-        assert_eq!(printable("5 🍝"), "5");
+        assert_eq!(printable("Dinner with 健太"), "Dinner with");
+        assert_eq!(printable("5 健"), "5");
+    }
+    #[test]
+    fn an_emoji_the_emoji_font_has_is_kept() {
+        assert_eq!(printable("Dinner 🍝"), "Dinner 🍝");
     }
     #[test]
     fn a_no_break_hyphen_becomes_a_hyphen() {
@@ -79,7 +90,7 @@ mod tests {
     }
     #[test]
     fn every_font_file_has_the_ellipsis() {
-        assert!(crate::fonts::FILES.iter().all(|f| f.covers('…')));
+        assert!(text_files().all(|f| f.covers('…')));
     }
     #[test]
     fn other_whitespace_becomes_a_space() {
@@ -97,7 +108,7 @@ mod tests {
     }
     #[test]
     fn every_font_file_has_what_printable_relies_on() {
-        for f in &crate::fonts::FILES {
+        for f in text_files() {
             for c in [' ', '\u{a0}', '-'] {
                 assert!(f.covers(c), "{} lacks {c:?}", f.file);
             }
