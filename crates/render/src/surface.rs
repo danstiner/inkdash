@@ -144,6 +144,8 @@ impl Surface {
             if self.tracking {
                 // Changing the type makes Slint forget what it drew, so the whole scene is
                 // drawn, not just what changed; afterwards it knows the current look.
+                // Slint then walks every line of the scene but blends only the area's lines:
+                // about 4 ms per call for a 1872 x 1404 scene on the desktop.
                 renderer.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
                 renderer.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
             }
