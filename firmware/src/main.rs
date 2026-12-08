@@ -270,26 +270,27 @@ fn gallery(
     );
     runner.controller().settle();
     let mut looks = Looks::default();
-    looks.page(before, page);
+    looks.page(before, page.name());
     let mut inks = VecDeque::new();
     let mut unlogged = Vec::new();
     let mut failures = 0u32;
 
     loop {
         let step = match runner.step() {
-            Ok(step) => {
-                failures = 0;
-                step
-            }
+            Ok(step) => step,
             Err(e) => {
                 // Back off on every failure, longer as they repeat, and send the whole
                 // screen only for the first few.
                 failures += 1;
                 log::error!("step: {e:?} ({failures} in a row)");
+                let before = runner.looks();
                 if let (true, Err(e)) = (failures <= REFRESHES, runner.refresh()) {
                     log::error!("refresh: {e:?}");
+                } else if failures <= REFRESHES && looks.waiting.is_none() {
+                    looks.page(before, "refresh");
                 }
-                std::thread::sleep(Duration::from_millis(100) * failures.min(10));
+                // Listening is the wait, so touch is still read.
+                listen(&mut runner, Duration::from_millis(100) * failures.min(10));
                 continue;
             }
         };
@@ -299,6 +300,7 @@ fn gallery(
         }
         unlogged.extend(runner.timings());
         if runner.settled() {
+            failures = 0;
             // Logging takes time the touch controller is not listened to.
             for timing in unlogged.drain(..) {
                 log_press(&timing, &mut inks);
@@ -325,7 +327,7 @@ fn gallery(
                     t.elapsed().as_millis(),
                     if CLEAR_GHOST { ", clearing ghosts" } else { "" }
                 );
-                looks.page(before, page);
+                looks.page(before, page.name());
                 if page == Page::TouchSizes {
                     log::info!(
                         "touch-sizes: columns {:?} px, each with rows 1-5 then squares 1-3; \
@@ -339,15 +341,20 @@ fn gallery(
             continue;
         }
         let timeout = if runner.settled() { LONG } else { BRIEFLY };
-        let t = Instant::now();
-        match runner.controller().listen(timeout) {
-            Ok(Some((fingers, raw, at))) => runner.report(fingers, raw, at),
-            Ok(None) => runner.quiet(t.elapsed()),
-            Err(e) => {
-                log::error!("touch: {e:?}");
-                std::thread::sleep(Duration::from_millis(10));
-                runner.quiet(t.elapsed());
-            }
+        listen(&mut runner, timeout);
+    }
+}
+
+/// Waits up to `timeout` for a touch report and gives it, or the time spent, to the runner.
+fn listen(runner: &mut Runner<ui::App, Device>, timeout: Duration) {
+    let t = Instant::now();
+    match runner.controller().listen(timeout) {
+        Ok(Some((fingers, raw, at))) => runner.report(fingers, raw, at),
+        Ok(None) => runner.quiet(t.elapsed()),
+        Err(e) => {
+            log::error!("touch: {e:?}");
+            std::thread::sleep(Duration::from_millis(10));
+            runner.quiet(t.elapsed());
         }
     }
 }
@@ -363,8 +370,8 @@ struct Looks {
 
 impl Looks {
     /// `before`: the runner's looks before the page's change.
-    fn page(&mut self, before: usize, page: Page) {
-        self.waiting = Some((page.name(), before, Instant::now()));
+    fn page(&mut self, before: usize, name: &'static str) {
+        self.waiting = Some((name, before, Instant::now()));
     }
 
     fn settled(&mut self, runner: &Runner<ui::App, Device>) {
