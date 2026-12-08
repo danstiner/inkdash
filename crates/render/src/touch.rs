@@ -32,8 +32,9 @@ pub mod calibration {
 
     const SIZE: u16 = 72;
     const INSET: u16 = 108;
-    const DOT: u16 = 8;
-    const PITCH: u16 = 12;
+    pub(super) const STROKE: u16 = 6;
+    const DOT: u16 = 6;
+    const PITCH: u16 = 10;
 
     /// The four corners in order (top-left, top-right, bottom-right, bottom-left),
     /// then one off both diagonals, so no swap or mirror leaves its centre in place.
@@ -49,13 +50,19 @@ pub mod calibration {
         ]
     }
 
-    /// Paper with an ink square per target, a row of paper dots in it: one for the first, five for the last.
+    /// Paper with an ink outline per target, a row of ink dots inside it: one for the first, five for the last.
     pub fn frame(panel: &Panel) -> Frame {
         let mut f = Frame::new(*panel);
-        let paper = panel.levels - 1;
         for (n, r) in targets(panel).iter().enumerate() {
             for y in r.y..r.bottom() {
-                f.row_mut(y)[usize::from(r.x)..usize::from(r.right())].fill(0);
+                let edge_y = y < r.y + STROKE || y >= r.bottom() - STROKE;
+                let row = &mut f.row_mut(y)[usize::from(r.x)..usize::from(r.right())];
+                if edge_y {
+                    row.fill(0);
+                } else {
+                    row[..usize::from(STROKE)].fill(0);
+                    row[usize::from(SIZE - STROKE)..].fill(0);
+                }
             }
             let dots = n as u16 + 1;
             let x0 = r.x + (SIZE - (dots * PITCH - (PITCH - DOT))) / 2;
@@ -63,7 +70,7 @@ pub mod calibration {
             for d in 0..dots {
                 let x = usize::from(x0 + d * PITCH);
                 for y in y0..y0 + DOT {
-                    f.row_mut(y)[x..x + usize::from(DOT)].fill(paper);
+                    f.row_mut(y)[x..x + usize::from(DOT)].fill(0);
                 }
             }
         }
@@ -209,13 +216,15 @@ mod tests {
         for (n, r) in targets(&E1003).iter().enumerate() {
             let at = |x: u16, y: u16| f.levels[usize::from(y) * w + usize::from(x)];
             assert_eq!(at(r.x, r.y), 0);
+            assert_eq!(at(r.x + 3, r.y + r.h / 2), 0);
+            assert_eq!(at(r.right() - 1, r.y + r.h / 2), 0);
             let mut dots = 0;
-            for y in r.y..r.bottom() {
-                let mut prev = 0;
+            for y in r.y + STROKE..r.bottom() - STROKE {
+                let mut prev = 15;
                 let mut runs = 0;
-                for x in r.x..r.right() {
+                for x in r.x + STROKE..r.right() - STROKE {
                     let l = at(x, y);
-                    runs += u32::from(l == 15 && prev == 0);
+                    runs += u32::from(l == 0 && prev == 15);
                     prev = l;
                 }
                 dots = dots.max(runs);
