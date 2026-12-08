@@ -47,6 +47,7 @@ jobs:
       CACHE_PATHS: |
         firmware/.embuild
         firmware/target
+        .patched
         ~/.cargo/registry
         ~/.cargo/git
     steps:
@@ -69,7 +70,13 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.CACHE_PATHS }}
-          key: ${{ runner.os }}-firmware-esp${{ env.ESP_TOOLCHAIN }}-${{ hashFiles('firmware/Cargo.lock', 'firmware/Cargo.toml', 'firmware/sdkconfig.defaults', 'firmware/.cargo/config.toml', 'firmware/rust-toolchain.toml') }}
+          key: ${{ runner.os }}-firmware-esp${{ env.ESP_TOOLCHAIN }}-${{ hashFiles('firmware/Cargo.lock', 'firmware/Cargo.toml', 'firmware/sdkconfig.defaults', 'firmware/.cargo/config.toml', 'firmware/rust-toolchain.toml', 'patches/**') }}
+          # An older build still saves ESP-IDF and most crates; cargo rebuilds what changed.
+          restore-keys: ${{ runner.os }}-firmware-esp${{ env.ESP_TOOLCHAIN }}-
+      # A restored .patched/ is kept while its stamp matches, so its files keep
+      # their times and cargo doesn't rebuild Slint.
+      - name: Patch the crates the device build needs
+        run: scripts/patch-crates.sh --check || scripts/patch-crates.sh
       - name: cargo fmt --check
         working-directory: firmware
         run: cargo fmt --check

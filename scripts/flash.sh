@@ -18,6 +18,7 @@ done
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
+scripts/patch-crates.sh --check || scripts/patch-crates.sh
 (cd firmware && cargo build --release)
 elf=firmware/target/xtensa-esp32s3-espidf/release/firmware
 
