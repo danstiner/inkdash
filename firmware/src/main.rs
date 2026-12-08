@@ -35,11 +35,10 @@ fn main() -> anyhow::Result<()> {
     // Dropping the board would release the power rails and the buses, so main holds it.
     let (mut board, touch) = bring_up()?;
     match touch {
-        Some(touch) => {
-            if let Err(e) = calibrate::run(&mut board, &touch) {
-                log::error!("calibrate: {e:?}");
-            }
-        }
+        Some(touch) => match calibrate::run(&mut board, &touch) {
+            Ok(()) => log::info!("calibrate: done"),
+            Err(e) => log::error!("calibrate: {e:?}"),
+        },
         None => log::error!("calibrate: no touch controller"),
     }
     loop {

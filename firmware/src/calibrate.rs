@@ -1,6 +1,6 @@
 //! The calibration page: five targets, tapped in order, each tap marked and the touch map fitted.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use esp_idf_svc::hal::delay::FreeRtos;
 use gt911::{Gt911, Report};
@@ -8,11 +8,17 @@ use it8951::{Area, Mode};
 use render::{E1003, Frame, calibration};
 
 use crate::board::Board;
+use crate::heap;
 
 /// Side of the ink square drawn on each tap.
 const MARK: u16 = 36;
 const TAPS: usize = 5;
 const POLL_MS: u32 = 4;
+/// Reports older than the frame must not count: the controller has to stay quiet this long first.
+const QUIET_MS: u32 = 50;
+const DRAIN_LIMIT_MS: u32 = 5_000;
+const HEARTBEAT: Duration = Duration::from_secs(5);
+const ERROR_EVERY: Duration = Duration::from_secs(1);
 
 pub fn run(board: &mut Board, touch: &Gt911) -> anyhow::Result<()> {
     let panel = E1003;
@@ -37,11 +43,29 @@ pub fn run(board: &mut Board, touch: &Gt911) -> anyhow::Result<()> {
     board.panel.wait()?;
     log::info!("show [DU]: {} ms", t.elapsed().as_millis());
 
+    // A finger still down, or a report from before the frame, must not count as a tap.
+    let (mut quiet, mut waited) = (0, 0);
+    while quiet < QUIET_MS && waited < DRAIN_LIMIT_MS {
+        FreeRtos::delay_ms(POLL_MS);
+        waited += POLL_MS;
+        match touch.poll(&mut board.i2c) {
+            Ok(Report::Touching { .. }) => quiet = 0,
+            _ => quiet += POLL_MS,
+        }
+    }
+    log::info!("touch: quiet after {waited} ms");
+
     let mut taps = [(0u16, 0u16); TAPS];
     let mut n = 0;
     let mut down = false;
+    let mut last_beat = Instant::now();
+    let mut last_error: Option<Instant> = None;
     while n < TAPS {
         FreeRtos::delay_ms(POLL_MS);
+        if last_beat.elapsed() >= HEARTBEAT {
+            last_beat = Instant::now();
+            heap::log(&format!("calibrate: waiting for tap {}", n + 1));
+        }
         match touch.poll(&mut board.i2c) {
             Ok(Report::Touching { x, y, .. }) if !down => {
                 down = true;
@@ -57,7 +81,12 @@ pub fn run(board: &mut Board, touch: &Gt911) -> anyhow::Result<()> {
             }
             Ok(Report::Lifted) => down = false,
             Ok(_) => {}
-            Err(e) => log::error!("touch: {e:?}"),
+            Err(e) => {
+                if last_error.is_none_or(|t| t.elapsed() >= ERROR_EVERY) {
+                    last_error = Some(Instant::now());
+                    log::error!("touch: {e:?}");
+                }
+            }
         }
     }
 
@@ -96,8 +125,19 @@ fn mark(board: &mut Board, frame: &mut Frame, at: (u16, u16)) -> anyhow::Result<
         let row = &frame.levels[usize::from(y) * usize::from(p.width)..][..usize::from(p.width)];
         levels.extend_from_slice(&row[usize::from(area.x)..usize::from(area.x + area.w)]);
     }
+    let t = Instant::now();
     board.panel.wait()?;
+    let waited = t.elapsed().as_millis();
+    let t = Instant::now();
     board.panel.load(area, &levels, || {})?;
+    let loaded = t.elapsed().as_millis();
     board.panel.start(area, Mode::Du)?;
+    log::info!(
+        "mark [{},{} {}x{}]: waited {waited} ms, load {loaded} ms, show started",
+        area.x,
+        area.y,
+        area.w,
+        area.h
+    );
     Ok(())
 }
