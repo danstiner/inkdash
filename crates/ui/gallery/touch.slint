@@ -1,0 +1,83 @@
+// A test page for the smallest tap: four columns, each of one size, with five rows as wide as
+// the column and three squares, all exactly as tall as the size. A target takes a press on its
+// own box and nowhere else: no reach, no Size.touch floor. Below them, two real buttons a
+// gutter apart. tests/slint/touch.rs relies on their places.
+import { Grid, Palette, Size, Space } from "../design/tokens.slint";
+import { IconButton } from "../design/controls.slint";
+import { SectionLabel } from "../design/text.slint";
+
+component Target inherits Rectangle {
+    in property <bool> lit;
+    callback tapped();
+    background: root.lit ? Palette.ink : Palette.paper;
+    border-width: Size.stroke;
+    border-color: Palette.ink;
+    TouchArea { clicked => { root.tapped(); } }
+}
+
+// Targets 0 to 4 are the rows, 5 to 7 the squares. `first` is the index of the column's first.
+component Column inherits Rectangle {
+    in property <length> size;
+    in property <int> first;
+    in property <[bool]> lit;
+    callback tapped(int);
+    width: Grid.span(3);
+    SectionLabel { x: 0; y: 0; width: parent.width; text: "\{Size.pixels(root.size)} px"; }
+    for k in 5: Target {
+        x: 0;
+        y: Size.row + Space.s + k * (root.size + Space.s);
+        width: parent.width;
+        height: root.size;
+        lit: root.lit[root.first + k];
+        tapped => { root.tapped(root.first + k); }
+    }
+    for k in 3: Target {
+        x: k * (root.size + Space.s);
+        y: Size.row + Space.s + 5 * root.size + 4 * Space.s + Space.xl;
+        width: root.size;
+        height: root.size;
+        lit: root.lit[root.first + 5 + k];
+        tapped => { root.tapped(root.first + 5 + k); }
+    }
+}
+
+export component TouchSizes inherits Rectangle {
+    in property <[length]> sizes;
+    in property <[bool]> lit;
+    // The index of a target: eight to each column, in the order of `Column`.
+    callback target-tapped(int);
+    // The names of the two buttons' taps: "reach-left" and "reach-right".
+    callback tapped(string);
+    for size[c] in root.sizes: Column {
+        x: Grid.left(3 * c);
+        y: Grid.margin;
+        size: size;
+        first: 8 * c;
+        lit: root.lit;
+        tapped(n) => { root.target-tapped(n); }
+    }
+    SectionLabel {
+        x: Grid.margin;
+        y: parent.height - Grid.margin - Size.control - Size.row;
+        width: Grid.span(6);
+        text: "Buttons a gutter apart";
+    }
+    IconButton {
+        x: Grid.margin;
+        y: parent.height - Grid.margin - Size.control;
+        width: Size.control;
+        height: Size.control;
+        icon: "plus";
+        reach: { left: 0, top: 0, right: Grid.gutter / 2, bottom: 0 };
+        tapped => { root.tapped("reach-left"); }
+    }
+    IconButton {
+        x: Grid.margin + Size.control + Grid.gutter;
+        y: parent.height - Grid.margin - Size.control;
+        width: Size.control;
+        height: Size.control;
+        icon: "plus";
+        reach: { left: Grid.gutter / 2, top: 0, right: 0, bottom: 0 };
+        tapped => { root.tapped("reach-right"); }
+    }
+}

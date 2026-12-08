@@ -8,6 +8,8 @@ pub use text::printable;
 
 slint::include_modules!();
 
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
+
 /// How far, in px, any style's ink reaches outside its box: the margin a pipeline redraws around a change.
 pub const INK_BLEED: u16 = 24;
 
@@ -35,6 +37,46 @@ impl App {
     pub fn show_layout(&self, name: &str) {
         let known = layouts().contains(&name) || name == "test-columns";
         self.set_layout(if known { name } else { layouts()[0] }.into());
+    }
+
+    /// Shows View::TouchSizes with every target paper, and makes a tap on one flip it (replacing
+    /// any `target-tapped` handler). A target flips on release, so release where the press was.
+    pub fn show_touch_sizes(&self) {
+        let sizes: Vec<f32> = TOUCH_SIZES.iter().map(|&s| s.into()).collect();
+        self.set_touch_sizes(ModelRc::new(VecModel::from(sizes)));
+        let lit = vec![false; TOUCH_SIZES.len() * TARGETS_PER_COLUMN];
+        self.set_lit(ModelRc::new(VecModel::from(lit)));
+        let weak = self.as_weak();
+        self.on_target_tapped(move |i| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut lit: Vec<bool> = app.get_lit().iter().collect();
+            if let Some(on) = lit.get_mut(i as usize) {
+                *on = !*on;
+            }
+            app.set_lit(ModelRc::new(VecModel::from(lit)));
+        });
+        self.set_view(View::TouchSizes);
+    }
+}
+
+/// The sizes, in px, of View::TouchSizes' columns.
+pub const TOUCH_SIZES: [u16; 4] = [63, 72, 81, 108];
+
+/// The targets in each column of View::TouchSizes: five rows, then three squares.
+pub const TARGETS_PER_COLUMN: usize = 8;
+
+/// The box of target `i` of View::TouchSizes, as (x, y, w, h) in px. The column is
+/// `i / TARGETS_PER_COLUMN`; within it, 0 to 4 are the rows top to bottom and 5 to 7 the squares
+/// left to right. The arithmetic is gallery/touch.slint's, on the tokens' values (a margin of 36,
+/// a gutter of 72, 18 between targets, 54 above the squares), and tests/slint/touch.rs checks it.
+pub fn target_rect(i: usize) -> (u16, u16, u16, u16) {
+    let (column, k) = (i / TARGETS_PER_COLUMN, (i % TARGETS_PER_COLUMN) as u16);
+    let size = TOUCH_SIZES[column];
+    let x = 36 + 468 * column as u16;
+    if k < 5 {
+        (x, 108 + k * (size + 18), 396, size)
+    } else {
+        (x + (k - 5) * (size + 18), 234 + 5 * size, size, size)
     }
 }
 

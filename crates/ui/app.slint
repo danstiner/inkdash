@@ -9,12 +9,13 @@ import { Checkbox, SizedCheckbox } from "gallery/checkbox.slint";
 import { SizedWidgets, ReachWidget } from "gallery/widgets.slint";
 import { Dashboard } from "screens/dashboard.slint";
 import { Reaching } from "gallery/reach.slint";
+import { TouchSizes } from "gallery/touch.slint";
 import { Navigation, SizedNavigation, SizedPage } from "gallery/navigation.slint";
 
 export { Icons } from "design/icons.slint";
 export { Screen, Space, Size, Grid, Type, TextStyle } from "design/tokens.slint";
 
-export enum View { glyphs, tokens, fit, text, icons, buttons, sized-buttons, checkbox, sized-checkbox, sized-icon, navigation, sized-navigation, sized-page, reach, dashboard, sized-widgets, reach-widget }
+export enum View { glyphs, tokens, fit, text, icons, buttons, sized-buttons, checkbox, sized-checkbox, sized-icon, navigation, sized-navigation, sized-page, reach, dashboard, sized-widgets, reach-widget, touch-sizes }
 
 export component App inherits Window {
     in property <View> view;
@@ -26,7 +27,12 @@ export component App inherits Window {
     // The widths of the texts Size.lead and Size.pager-number must hold; tests/slint/tokens.rs reads them.
     out property <length> lead-text-width: lead-probe.preferred-width;
     out property <length> pager-text-width: pager-probe.preferred-width;
+    // View.touch-sizes: the size of each column, and which of its targets (eight to a column) are inked.
+    in property <[length]> touch-sizes;
+    in property <[bool]> lit;
     callback tapped(string);
+    // The index of a View.touch-sizes target that was tapped.
+    callback target-tapped(int);
     width: Screen.width;
     height: Screen.height;
     background: white;
@@ -64,6 +70,12 @@ export component App inherits Window {
         h: root.probe-height;
     }
     if view == View.reach-widget: ReachWidget { tapped(n) => { root.tapped(n); } }
+    if view == View.touch-sizes: TouchSizes {
+        sizes: root.touch-sizes;
+        lit: root.lit;
+        target-tapped(i) => { root.target-tapped(i); }
+        tapped(n) => { root.tapped(n); }
+    }
     if view == View.sized-page: SizedPage {
         w: root.probe-width;
         h: root.probe-height;

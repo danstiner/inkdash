@@ -7,6 +7,7 @@ mod navigation;
 mod reach;
 mod text;
 mod tokens;
+mod touch;
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -428,6 +429,22 @@ fn main() {
                 dashboard::a_widget_fills_any_slot,
             ),
             Case::new("dashboard_golden", dashboard::dashboard_golden),
+            Case::new(
+                "each_column_s_targets_are_exactly_its_size",
+                touch::each_column_s_targets_are_exactly_its_size,
+            ),
+            Case::new(
+                "a_target_takes_its_last_pixel_and_nothing_outside",
+                touch::a_target_takes_its_last_pixel_and_nothing_outside,
+            ),
+            Case::new(
+                "a_tap_flips_one_target_in_black_and_white",
+                touch::a_tap_flips_one_target_in_black_and_white,
+            ),
+            Case::new(
+                "a_tap_in_the_gutter_lands_on_the_nearer_button",
+                touch::a_tap_in_the_gutter_lands_on_the_nearer_button,
+            ),
         ],
     )
 }
