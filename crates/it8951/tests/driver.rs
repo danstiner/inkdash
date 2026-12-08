@@ -1,7 +1,7 @@
 mod fake;
 
 use fake::{Event, Fake};
-use it8951::{Error, It8951};
+use it8951::{Area, Error, It8951, Mode};
 
 type Driver = It8951<fake::Spi, fake::Cs, fake::Rdy, fake::Rst, fake::Delay>;
 
@@ -113,4 +113,154 @@ fn a_controller_that_stays_busy_is_an_error() {
         (5_000_000_000..5_100_000_000).contains(&waited),
         "waited {waited} ns"
     );
+}
+
+fn ready_driver(fake: &Fake) -> Driver {
+    let mut d = driver(fake);
+    d.init(1400, 22).unwrap();
+    fake.clear_events();
+    d
+}
+
+fn levels(n: usize) -> Vec<u8> {
+    (0..n).map(|i| (i * 7 % 16) as u8).collect()
+}
+
+fn area(x: u16, y: u16, w: u16, h: u16) -> Area {
+    Area { x, y, w, h }
+}
+
+#[test]
+fn a_load_lands_pixel_for_pixel() {
+    let fake = Fake::new();
+    let mut d = ready_driver(&fake);
+    let px = levels(8 * 3);
+    d.load(area(16, 5, 8, 3), &px, || {}).unwrap();
+    assert_eq!(fake.load_address(), 0x0011_36E0);
+    assert_eq!(fake.pixel_frames(), 1);
+    let memory = fake.memory();
+    for (i, level) in px.iter().enumerate() {
+        assert_eq!(memory[(5 + i / 8) * 1872 + 16 + i % 8], *level);
+    }
+    assert_eq!(
+        memory.iter().filter(|&&l| l != 0).count(),
+        px.iter().filter(|&&l| l != 0).count()
+    );
+    let pairs = fake.pairs();
+    assert_eq!(
+        pairs[..4],
+        [(0x6000, 0x0011), (0, 0x0208), (0, 0x36E0), (0x6000, 0x0011)]
+    );
+    assert_eq!(pairs[4..6], [(0, 0x020A), (0, 0x0011)]);
+    assert_eq!(
+        pairs[6..],
+        [
+            (0x6000, 0x0021),
+            (0, 0x20),
+            (0, 16),
+            (0, 5),
+            (0, 8),
+            (0, 3),
+            (0x6000, 0x0022)
+        ]
+    );
+    assert!(fake.every_frame_opened_ready());
+    assert!(fake.every_frame_flushed());
+}
+
+#[test]
+fn a_mirrored_panel_loads_and_shows_flipped() {
+    let fake = Fake::new();
+    let mut d = ready_driver(&fake).mirror_x(true);
+    let px = levels(8 * 2);
+    d.load(area(16, 0, 8, 2), &px, || {}).unwrap();
+    let memory = fake.memory();
+    for (i, level) in px.iter().enumerate() {
+        let (row, col) = (i / 8, i % 8);
+        assert_eq!(memory[row * 1872 + 1872 - 1 - (16 + col)], *level);
+    }
+    assert_eq!(fake.pairs()[8], (0, 1872 - 16 - 8));
+    fake.clear_events();
+    d.start(area(16, 0, 8, 2), Mode::Du).unwrap();
+    assert_eq!(fake.pairs()[1], (0, 1872 - 16 - 8));
+}
+
+#[test]
+fn an_area_off_the_grid_or_the_screen_is_refused() {
+    let fake = Fake::new();
+    let mut d = ready_driver(&fake);
+    for a in [
+        area(2, 0, 4, 1),
+        area(0, 0, 6, 1),
+        area(1868, 0, 8, 1),
+        area(0, 1404, 4, 1),
+        area(0, 0, 0, 1),
+        area(0, 0, 4, 0),
+    ] {
+        let px = levels(usize::from(a.w) * usize::from(a.h));
+        assert!(matches!(d.load(a, &px, || {}), Err(Error::Area)), "{a:?}");
+        assert!(matches!(d.start(a, Mode::Gc16), Err(Error::Area)), "{a:?}");
+    }
+    assert!(matches!(
+        d.load(area(0, 0, 4, 2), &[0; 7], || {}),
+        Err(Error::Area)
+    ));
+    assert!(fake.words().is_empty());
+}
+
+#[test]
+fn between_runs_after_every_chunk() {
+    let fake = Fake::new();
+    let mut d = ready_driver(&fake).mirror_x(true);
+    // 400 x 100 pixels are 20,000 bytes: five chunks.
+    let (mut calls, px) = (0, levels(400 * 100));
+    d.load(area(8, 0, 400, 100), &px, || calls += 1).unwrap();
+    assert_eq!(calls, (400usize * 100 / 2).div_ceil(4092));
+    assert_eq!(fake.pixel_frames(), 1);
+    let memory = fake.memory();
+    for (i, level) in px.iter().enumerate() {
+        assert_eq!(memory[i / 400 * 1872 + 1872 - 1 - (8 + i % 400)], *level);
+    }
+}
+
+#[test]
+fn start_is_six_words_and_returns_while_the_waveform_runs() {
+    let fake = Fake::new();
+    let mut d = ready_driver(&fake);
+    assert!(!d.busy().unwrap());
+    d.start(area(8, 4, 16, 2), Mode::Gc16).unwrap();
+    assert_eq!(
+        fake.pairs(),
+        [(0x6000, 0x0034), (0, 8), (0, 4), (0, 16), (0, 2), (0, 2)]
+    );
+    assert!(d.busy().unwrap());
+    fake.end_waveform();
+    assert!(!d.busy().unwrap());
+    d.wait().unwrap();
+}
+
+#[test]
+fn nothing_is_sent_while_a_waveform_runs() {
+    let fake = Fake::new();
+    let mut d = ready_driver(&fake);
+    d.start(area(0, 0, 4, 1), Mode::Du).unwrap();
+    let sent = fake.words().len();
+    assert!(matches!(
+        d.load(area(0, 0, 4, 1), &[1; 4], || {}),
+        Err(Error::NotReady)
+    ));
+    assert_eq!(fake.words().len(), sent);
+    fake.end_waveform();
+    d.load(area(0, 0, 4, 1), &[1; 4], || {}).unwrap();
+    assert!(fake.every_frame_opened_ready());
+}
+
+#[test]
+fn modes_are_init_du_and_gc16() {
+    for (mode, number) in [(Mode::Init, 0), (Mode::Du, 1), (Mode::Gc16, 2)] {
+        let fake = Fake::new();
+        let mut d = ready_driver(&fake);
+        d.start(area(0, 0, 4, 1), mode).unwrap();
+        assert_eq!(fake.pairs()[5], (0, number));
+    }
 }
