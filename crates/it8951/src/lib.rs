@@ -13,13 +13,23 @@ const PREAMBLE_READ: u16 = 0x1000;
 
 const CMD_RUN: u16 = 0x0001;
 const CMD_SLEEP: u16 = 0x0003;
+const CMD_LOAD_AREA: u16 = 0x0021;
 const CMD_WRITE_REG: u16 = 0x0011;
+const CMD_LOAD_END: u16 = 0x0022;
+const CMD_DISPLAY_AREA: u16 = 0x0034;
 const CMD_VCOM: u16 = 0x0039;
 const CMD_TEMPERATURE: u16 = 0x0040;
 const CMD_DEVICE_INFO: u16 = 0x0302;
 
 /// I80CPCR: packed pixel writes.
 const REG_PACKED_WRITES: u16 = 0x0004;
+
+/// LISAR: the image address, low half then high half.
+const REG_IMAGE_ADDRESS: u16 = 0x0208;
+/// Pixel format word of a load: 4 bits a pixel, no rotation.
+const FORMAT_4_BIT: u16 = 2 << 4;
+/// Longest run of packed bytes sent in one write.
+const CHUNK: usize = 4092;
 
 const READY_TIMEOUT_NS: u64 = 5_000_000_000;
 const SHORT_WAIT_NS: u64 = 5_000_000;
@@ -31,6 +41,25 @@ pub enum Error<S> {
     Pin(ErrorKind),
     /// The ready line stayed low for 5 s.
     NotReady,
+    /// The area is off the 4 px grid or the screen, or `levels` is not `w * h` long.
+    Area,
+}
+
+/// Waveform numbers of this panel's firmware.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Init = 0,
+    Du = 1,
+    Gc16 = 2,
+}
+
+/// A rectangle in screen pixels. `x` and `w` are multiples of 4.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Area {
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
 }
 
 impl<S: core::fmt::Debug> core::fmt::Display for Error<S> {
@@ -39,6 +68,7 @@ impl<S: core::fmt::Debug> core::fmt::Display for Error<S> {
             Error::Spi(e) => write!(f, "IT8951 SPI error: {e:?}"),
             Error::Pin(kind) => write!(f, "IT8951 pin error: {kind:?}"),
             Error::NotReady => f.write_str("IT8951 not ready after 5 s"),
+            Error::Area => f.write_str("IT8951 area off the grid or the screen"),
         }
     }
 }
@@ -88,6 +118,11 @@ pub struct It8951<SPI, CS, RDY, RST, D> {
     rdy: RDY,
     rst: RST,
     delay: D,
+    mirror_x: bool,
+    /// Set by `init`; zero before, so every area is off the screen.
+    width: u16,
+    height: u16,
+    image_buffer: u32,
 }
 
 impl<SPI, CS, RDY, RST, D> It8951<SPI, CS, RDY, RST, D>
@@ -105,7 +140,17 @@ where
             rdy,
             rst,
             delay,
+            mirror_x: false,
+            width: 0,
+            height: 0,
+            image_buffer: 0,
         }
+    }
+
+    /// For a panel mounted mirrored left to right.
+    pub fn mirror_x(mut self, on: bool) -> Self {
+        self.mirror_x = on;
+        self
     }
 
     /// Waits for the ready line: short steps for the first 5 ms, then 1 ms steps.
@@ -201,10 +246,13 @@ where
         let mut raw = [0u16; 20];
         self.read(&mut raw)?;
         self.write_register(REG_PACKED_WRITES, 1)?;
+        self.width = raw[0];
+        self.height = raw[1];
+        self.image_buffer = u32::from(raw[2]) | u32::from(raw[3]) << 16;
         Ok(Info {
-            width: raw[0],
-            height: raw[1],
-            image_buffer: u32::from(raw[2]) | u32::from(raw[3]) << 16,
+            width: self.width,
+            height: self.height,
+            image_buffer: self.image_buffer,
             firmware: Text::from_words(&raw[4..12]),
             waveform: Text::from_words(&raw[12..20]),
         })
@@ -223,5 +271,108 @@ where
     /// Sleep: the image memory is kept, the clocks stop.
     pub fn sleep(&mut self) -> Result<(), Error<SPI::Error>> {
         self.command(CMD_SLEEP, &[])
+    }
+
+    /// The area as the controller sees it, or `Error::Area`.
+    fn controller_area(&self, a: Area, levels: Option<usize>) -> Result<Area, Error<SPI::Error>> {
+        let (x, y, w, h) = (
+            u32::from(a.x),
+            u32::from(a.y),
+            u32::from(a.w),
+            u32::from(a.h),
+        );
+        let width = u32::from(self.width);
+        let sized = levels.is_none_or(|n| n == (w * h) as usize);
+        if !a.x.is_multiple_of(4)
+            || !a.w.is_multiple_of(4)
+            || x + w > width
+            || y + h > u32::from(self.height)
+            || !sized
+        {
+            return Err(Error::Area);
+        }
+        let x = if self.mirror_x { width - x - w } else { x };
+        Ok(Area { x: x as u16, ..a })
+    }
+
+    /// Loads levels 0..=15, one byte a pixel, into the image memory. `between` runs
+    /// after each chunk of pixels, inside the chip-select frame.
+    pub fn load(
+        &mut self,
+        area: Area,
+        levels: &[u8],
+        between: impl FnMut(),
+    ) -> Result<(), Error<SPI::Error>> {
+        let sent = self.controller_area(area, Some(levels.len()))?;
+        let address = self.image_buffer;
+        self.write_register(REG_IMAGE_ADDRESS, address as u16)?;
+        self.write_register(REG_IMAGE_ADDRESS + 2, (address >> 16) as u16)?;
+        self.command(
+            CMD_LOAD_AREA,
+            &[FORMAT_4_BIT, sent.x, sent.y, sent.w, sent.h],
+        )?;
+        self.wait_ready()?;
+        self.select()?;
+        let pixels = self.pixels(area.w, levels, between);
+        let flushed = self.spi.flush().map_err(Error::Spi);
+        self.deselect()?;
+        pixels.and(flushed)?;
+        self.command(CMD_LOAD_END, &[])
+    }
+
+    /// The 0x0000 preamble, then the levels packed four to a word, in chunks.
+    fn pixels(
+        &mut self,
+        w: u16,
+        levels: &[u8],
+        mut between: impl FnMut(),
+    ) -> Result<(), Error<SPI::Error>> {
+        self.spi
+            .write(&PREAMBLE_DATA.to_be_bytes())
+            .map_err(Error::Spi)?;
+        self.wait_ready()?;
+        // Pixel `q` in sending order; a mirrored panel takes each row backwards.
+        let pixel = |q: usize| {
+            let (row, col) = (q / usize::from(w), q % usize::from(w));
+            let col = if self.mirror_x {
+                usize::from(w) - 1 - col
+            } else {
+                col
+            };
+            levels[row * usize::from(w) + col] & 0xF
+        };
+        let total = levels.len() / 2;
+        let mut buf = [0u8; CHUNK];
+        let mut done = 0;
+        while done < total {
+            let n = CHUNK.min(total - done);
+            for (i, byte) in buf[..n].iter_mut().enumerate() {
+                let j = done + i;
+                // Each word goes high byte first: pixels 3 and 2, then 1 and 0.
+                let (hi, lo) = if j % 2 == 0 { (3, 2) } else { (1, 0) };
+                let first = j / 2 * 4;
+                *byte = pixel(first + hi) << 4 | pixel(first + lo);
+            }
+            self.spi.write(&buf[..n]).map_err(Error::Spi)?;
+            between();
+            done += n;
+        }
+        Ok(())
+    }
+
+    /// Starts a waveform on the area and returns; ready stays low until it ends.
+    pub fn start(&mut self, area: Area, mode: Mode) -> Result<(), Error<SPI::Error>> {
+        let a = self.controller_area(area, None)?;
+        self.command(CMD_DISPLAY_AREA, &[a.x, a.y, a.w, a.h, mode as u16])
+    }
+
+    /// Whether a waveform (or a command) is still running: the ready line is low.
+    pub fn busy(&mut self) -> Result<bool, Error<SPI::Error>> {
+        self.rdy.is_low().map_err(|e| Error::Pin(e.kind()))
+    }
+
+    /// Waits for the running waveform to end, up to 5 s.
+    pub fn wait(&mut self) -> Result<(), Error<SPI::Error>> {
+        self.wait_ready()
     }
 }

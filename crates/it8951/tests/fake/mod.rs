@@ -1,6 +1,7 @@
 //! A hand-written IT8951 behind the embedded-hal traits. Every handle shares one state.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::rc::Rc;
 
@@ -17,7 +18,12 @@ pub enum Event {
         bytes: Vec<u8>,
         ready: bool,
     },
+    /// The chip-select frame of a load's pixels.
+    Pixels,
 }
+
+const WIDTH: usize = 1872;
+const HEIGHT: usize = 1404;
 
 #[derive(Default)]
 struct State {
@@ -34,11 +40,21 @@ struct State {
     flushed: bool,
     /// Frames closed without a flush after their last write.
     unflushed_frames: u32,
+    /// The command in progress and its data words so far.
+    command: u16,
+    args: Vec<u16>,
+    registers: HashMap<u16, u16>,
+    /// Levels as the controller holds them, `WIDTH` by `HEIGHT`.
+    memory: Vec<u8>,
+    /// Image address of the last load.
+    load_address: u32,
+    /// A waveform is running until the test ends it.
+    waveform: bool,
 }
 
 impl State {
     fn is_ready(&self) -> bool {
-        !self.stuck_busy && self.busy == 0
+        !self.stuck_busy && !self.waveform && self.busy == 0
     }
 
     fn end_frame(&mut self) {
@@ -46,11 +62,63 @@ impl State {
             return;
         };
         self.unflushed_frames += u32::from(!self.flushed);
+        if self.command == 0x0021 && self.args.len() == 5 {
+            self.load_pixels(&bytes);
+            self.events.push(Event::Pixels);
+            self.command = 0;
+            self.busy = self.busy_after_word;
+            return;
+        }
+        if let [p0, p1, w0, w1] = bytes[..] {
+            self.word(u16::from_be_bytes([p0, p1]), u16::from_be_bytes([w0, w1]));
+        }
         if bytes == [0x60, 0x00, 0x03, 0x02] {
             self.read_queue = self.info.iter().flat_map(|w| w.to_be_bytes()).collect();
         }
         self.events.push(Event::Frame { bytes, ready });
         self.busy = self.busy_after_word;
+    }
+}
+
+impl State {
+    /// Tracks commands and their arguments; a started display command runs a waveform.
+    fn word(&mut self, preamble: u16, word: u16) {
+        if preamble == 0x6000 {
+            (self.command, self.args) = (word, Vec::new());
+            return;
+        }
+        self.args.push(word);
+        match (self.command, self.args[..].len()) {
+            (0x0011, 2) => {
+                self.registers.insert(self.args[0], self.args[1]);
+            }
+            (0x0021, 5) => {
+                let low = self.registers.get(&0x0208).copied().unwrap_or(0);
+                let high = self.registers.get(&0x020A).copied().unwrap_or(0);
+                self.load_address = u32::from(low) | u32::from(high) << 16;
+            }
+            (0x0034, 5) => self.waveform = true,
+            _ => {}
+        }
+    }
+
+    /// Decodes a load's frame: a preamble, then 4-bit pixels, four to a word, low nibble first.
+    fn load_pixels(&mut self, bytes: &[u8]) {
+        let [_, x, y, w, h] = self.args[..] else {
+            unreachable!()
+        };
+        let (x, y, w, h) = (
+            usize::from(x),
+            usize::from(y),
+            usize::from(w),
+            usize::from(h),
+        );
+        let nibbles = bytes[2..].chunks(2).flat_map(|b| {
+            (0..4).map(move |k| (u16::from_be_bytes([b[0], b[1]]) >> (4 * k)) as u8 & 0xF)
+        });
+        for (i, level) in nibbles.take(w * h).enumerate() {
+            self.memory[(y + i / w) * WIDTH + x + i % w] = level;
+        }
     }
 }
 
@@ -84,6 +152,7 @@ impl Fake {
         info[12..20].copy_from_slice(&text_words("3M29T", 8));
         Fake(Rc::new(RefCell::new(State {
             info,
+            memory: vec![0; WIDTH * HEIGHT],
             ..State::default()
         })))
     }
@@ -105,6 +174,30 @@ impl Fake {
 
     pub fn stuck_busy(&self) {
         self.0.borrow_mut().stuck_busy = true;
+    }
+
+    /// The controller's image memory: `HEIGHT` rows of `WIDTH` levels.
+    pub fn memory(&self) -> Vec<u8> {
+        self.0.borrow().memory.clone()
+    }
+
+    pub fn load_address(&self) -> u32 {
+        self.0.borrow().load_address
+    }
+
+    /// How many load frames of pixels were sent.
+    pub fn pixel_frames(&self) -> usize {
+        let events = self.0.borrow().events.clone();
+        events.iter().filter(|e| **e == Event::Pixels).count()
+    }
+
+    /// Forgets what was sent so far.
+    pub fn clear_events(&self) {
+        self.0.borrow_mut().events.clear();
+    }
+
+    pub fn end_waveform(&self) {
+        self.0.borrow_mut().waveform = false;
     }
 
     pub fn events(&self) -> Vec<Event> {
