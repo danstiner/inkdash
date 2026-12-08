@@ -40,9 +40,9 @@ pub fn run(board: &mut Board, touch: &Gt911) -> anyhow::Result<()> {
     board.panel.load(whole, &frame.levels, || {})?;
     log::info!("load [calibration frame]: {} ms", t.elapsed().as_millis());
     let t = Instant::now();
-    board.panel.start(whole, Mode::Du)?;
+    board.panel.start(whole, Mode::Gc16)?;
     board.panel.wait()?;
-    log::info!("show [DU]: {} ms", t.elapsed().as_millis());
+    log::info!("show [GC16]: {} ms", t.elapsed().as_millis());
 
     // A finger still down, or a report from before the frame, must not count as a tap.
     let (mut quiet, mut waited, mut held) = (0, 0, false);
