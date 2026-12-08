@@ -121,7 +121,7 @@ impl Surface {
         });
     }
 
-    /// How many times `render` or `render_area` has drawn.
+    /// How many times `render`, `render_area` or `draw` has drawn.
     #[doc(hidden)]
     pub fn renders(&self) -> usize {
         self.renders.get()
@@ -129,45 +129,45 @@ impl Surface {
 
     /// The whole screen.
     pub fn render(&self, zones: &Zones) -> Frame {
-        self.renders.set(self.renders.get() + 1);
         let mut frame = Frame::new(self.panel);
-        let mut line = vec![Grey(255); usize::from(self.panel.width)];
-        self.window.request_redraw();
-        self.window.draw_if_needed(|renderer| {
-            renderer.render_by_line(Lines {
-                panel: self.panel,
-                zones,
-                frame: &mut frame,
-                line: &mut line,
-            });
+        self.draw(&[self.panel.screen()], zones, |x, y, levels| {
+            frame.row_mut(y)[usize::from(x)..][..levels.len()].copy_from_slice(levels);
         });
         frame
     }
 
-    /// The levels of `area` alone: only its lines are blended.
+    /// The levels of `area` alone.
     pub fn render_area(&self, area: Rect, zones: &Zones) -> Vec<u8> {
+        let mut out = Vec::with_capacity(usize::from(area.w) * usize::from(area.h));
+        self.draw(&[area], zones, |_, _, levels| out.extend_from_slice(levels));
+        out
+    }
+
+    /// Draws `areas`, which must not overlap: `row` gets the levels of each of their rows, with
+    /// the screen px of the first. Only their lines are blended.
+    ///
+    /// Afterwards Slint has nothing left to redraw.
+    pub fn draw(&self, areas: &[Rect], zones: &Zones, row: impl FnMut(u16, u16, &[u8])) {
         self.renders.set(self.renders.get() + 1);
-        let mut out = vec![0; usize::from(area.w) * usize::from(area.h)];
-        let mut line = vec![Grey(255); usize::from(self.panel.width)];
+        let width = usize::from(self.panel.width);
         self.window.request_redraw();
         self.window.draw_if_needed(|renderer| {
             if self.tracking {
                 // Changing the type makes Slint forget what it drew, so the whole scene is
                 // drawn, not just what changed; afterwards it knows the current look.
-                // Slint then walks every line of the scene but blends only the area's lines:
-                // about 4 ms per call for a 1872 x 1404 scene on the desktop.
+                // Slint then walks every line of the scene, whichever lines are blended.
                 renderer.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
                 renderer.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
             }
             renderer.render_by_line(AreaLines {
                 panel: self.panel,
                 zones,
-                area,
-                out: &mut out,
-                line: &mut line,
+                areas,
+                row,
+                line: vec![Grey(255); width],
+                levels: vec![0; width],
             });
         });
-        out
     }
 
     /// The areas that changed since the last draw, on the grid, without drawing any pixel.
@@ -269,41 +269,6 @@ fn position(x: u16, y: u16) -> LogicalPosition {
     LogicalPosition::new(f32::from(x), f32::from(y))
 }
 
-struct Lines<'a> {
-    panel: Panel,
-    zones: &'a Zones<'a>,
-    frame: &'a mut Frame,
-    line: &'a mut [Grey],
-}
-
-impl LineBufferProvider for Lines<'_> {
-    type TargetPixel = Grey;
-
-    fn process_line(
-        &mut self,
-        y: usize,
-        range: core::ops::Range<usize>,
-        render_fn: impl FnOnce(&mut [Grey]),
-    ) {
-        let Self {
-            panel,
-            zones,
-            frame,
-            line,
-        } = self;
-        let pixels = &mut line[range.clone()];
-        render_fn(pixels);
-        let y = y as u16;
-        panel.reduce(
-            pixels,
-            range.start as u16,
-            y,
-            zones,
-            &mut frame.row_mut(y)[range],
-        );
-    }
-}
-
 struct Skip;
 
 impl LineBufferProvider for Skip {
@@ -312,15 +277,16 @@ impl LineBufferProvider for Skip {
     fn process_line(&mut self, _: usize, _: core::ops::Range<usize>, _: impl FnOnce(&mut [Grey])) {}
 }
 
-struct AreaLines<'a> {
+struct AreaLines<'a, F> {
     panel: Panel,
     zones: &'a Zones<'a>,
-    area: Rect,
-    out: &'a mut [u8],
-    line: &'a mut [Grey],
+    areas: &'a [Rect],
+    row: F,
+    line: Vec<Grey>,
+    levels: Vec<u8>,
 }
 
-impl LineBufferProvider for AreaLines<'_> {
+impl<F: FnMut(u16, u16, &[u8])> LineBufferProvider for AreaLines<'_, F> {
     type TargetPixel = Grey;
 
     fn process_line(
@@ -329,27 +295,28 @@ impl LineBufferProvider for AreaLines<'_> {
         range: core::ops::Range<usize>,
         render_fn: impl FnOnce(&mut [Grey]),
     ) {
-        let area = self.area;
-        if y < usize::from(area.y) || y >= usize::from(area.bottom()) {
-            return;
-        }
-        let (a, b) = (
-            range.start.max(usize::from(area.x)),
-            range.end.min(usize::from(area.right())),
-        );
-        if a >= b {
+        let y = y as u16;
+        // The part of each area on this line and in `range`.
+        let runs = |a: &Rect| {
+            let run = range.start.max(usize::from(a.x))..range.end.min(usize::from(a.right()));
+            (a.y <= y && y < a.bottom() && run.start < run.end).then_some(run)
+        };
+        if !self.areas.iter().any(|a| runs(a).is_some()) {
             return;
         }
         self.line[range.clone()].fill(Grey(255));
         render_fn(&mut self.line[range.clone()]);
-        let row = (y - usize::from(area.y)) * usize::from(area.w);
-        self.panel.reduce(
-            &self.line[a..b],
-            a as u16,
-            y as u16,
-            self.zones,
-            &mut self.out[row + a - usize::from(area.x)..row + b - usize::from(area.x)],
-        );
+        for run in self.areas.iter().filter_map(runs) {
+            let levels = &mut self.levels[..run.len()];
+            self.panel.reduce(
+                &self.line[run.clone()],
+                run.start as u16,
+                y,
+                self.zones,
+                levels,
+            );
+            (self.row)(run.start as u16, y, levels);
+        }
     }
 }
 

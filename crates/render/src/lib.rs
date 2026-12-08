@@ -180,6 +180,20 @@ impl Frame {
         &mut self.levels[start..start + w]
     }
 
+    /// The levels of `area`, row by row.
+    pub fn area(&self, area: Rect) -> Vec<u8> {
+        let (w, x, n) = (
+            usize::from(self.panel.width),
+            usize::from(area.x),
+            usize::from(area.w),
+        );
+        let mut levels = Vec::with_capacity(n * usize::from(area.h));
+        for y in usize::from(area.y)..usize::from(area.bottom()) {
+            levels.extend_from_slice(&self.levels[y * w + x..][..n]);
+        }
+        levels
+    }
+
     /// FNV-1a (32-bit) over every level, row by row.
     pub fn hash(&self) -> u32 {
         fnv1a(&self.levels)
@@ -377,6 +391,7 @@ mod tests {
         });
         f.row_mut(1)[2] = 7;
         assert_eq!(f.levels, [15, 15, 15, 15, 15, 7]);
+        assert_eq!(f.area(Rect::new(1, 0, 2, 2)), [15, 15, 15, 7]);
         assert_eq!(f.grey8(), [255, 255, 255, 255, 255, 119]);
     }
 }
