@@ -8,6 +8,9 @@ license = "GPL-3.0-only"
 esp-idf-svc = "0.54"
 anyhow = "1"
 log = "0.4"
+ui = { path = "../crates/ui" }
+render = { path = "../crates/render" }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software"] }
 
 [build-dependencies]
 embuild = "0.33"
@@ -18,3 +21,10 @@ esp_idf_version = "v6.1.1"
 [profile.release]
 debug = true
 opt-level = "s"
+
+# scripts/patch-crates.sh makes these.
+[patch.crates-io]
+# fontique maps font files with memmap2, whose unix code needs mmap; ESP-IDF has none.
+memmap2 = { path = "../.patched/memmap2" }
+# Drops parley's complex-scripts, whose ICU word dictionaries cost 3 MB.
+i-slint-core = { path = "../.patched/i-slint-core" }
