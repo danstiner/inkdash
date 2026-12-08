@@ -47,44 +47,37 @@ jobs:
     timeout-minutes: 45
     env:
       ESP_TOOLCHAIN: 1.97.0.0
-      # Three caches, each saved only by main:
-      #   toolchain: the Xtensa Rust, LLVM and GCC. Restoring it keeps the
-      #     installed std sources' file times, so cargo reuses its builds
-      #     instead of recompiling std and every crate above it.
-      #   idf: ESP-IDF, its tools and the downloaded crates.
-      #   target: the build output and .patched/, whose file times must match
-      #     the build output. Main saves a new one per commit and starts its own
-      #     build from scratch; PRs restore main's newest.
-      TOOLCHAIN_PATHS: |
+      # Two caches, saved only by main.
+      # deps: the Xtensa toolchain, ESP-IDF and the downloaded crates. Restoring
+      #   the toolchain keeps std's file times, so cargo doesn't rebuild std.
+      # build: the build output and .patched/ (their file times go together).
+      #   Main builds from scratch and saves one per commit; PRs start from the
+      #   newest, and GitHub evicts the old ones, which nothing restores.
+      DEPS_PATHS: |
         ~/.rustup/toolchains/esp
         ~/.espup
         ~/exports
         ~/.cargo/bin/ldproxy
-      IDF_PATHS: |
-        firmware/.embuild
         ~/.cargo/registry
         ~/.cargo/git
-      TARGET_PATHS: |
+        firmware/.embuild
+      BUILD_PATHS: |
         firmware/target
         .patched
-      IS_MAIN: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Name the caches
-        run: |
-          echo "IDF_KEY=${{ runner.os }}-firmware-idf-esp${{ env.ESP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'firmware/Cargo.lock', 'firmware/Cargo.toml', 'firmware/sdkconfig.defaults', 'firmware/.cargo/config.toml', 'firmware/rust-toolchain.toml') }}" >> "$GITHUB_ENV"
-          echo "TARGET_KEY_PREFIX=${{ runner.os }}-firmware-target-esp${{ env.ESP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'patches/**', 'firmware/Cargo.lock', 'firmware/Cargo.toml', 'firmware/sdkconfig.defaults', 'firmware/.cargo/config.toml') }}-" >> "$GITHUB_ENV"
-          echo "TARGET_KEY=${{ runner.os }}-firmware-target-esp${{ env.ESP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'patches/**', 'firmware/Cargo.lock', 'firmware/Cargo.toml', 'firmware/sdkconfig.defaults', 'firmware/.cargo/config.toml') }}-${{ github.sha }}" >> "$GITHUB_ENV"
-      - name: Restore the Xtensa toolchain
-        id: toolchain
+      - name: Restore the toolchain, ESP-IDF and the crates
+        id: deps
         uses: actions/cache/restore@v6
         with:
-          path: ${{ env.TOOLCHAIN_PATHS }}
-          key: ${{ runner.os }}-esp-toolchain-${{ env.ESP_TOOLCHAIN }}-v1
+          path: ${{ env.DEPS_PATHS }}
+          key: ${{ runner.os }}-firmware-deps-esp${{ env.ESP_TOOLCHAIN }}-${{ hashFiles('firmware/Cargo.lock', 'firmware/Cargo.toml', 'firmware/sdkconfig.defaults', 'firmware/.cargo/config.toml', 'firmware/rust-toolchain.toml') }}
+          restore-keys: ${{ runner.os }}-firmware-deps-esp${{ env.ESP_TOOLCHAIN }}-
+      # Skipped on an exact hit; otherwise it installs over what was restored.
       - uses: esp-rs/xtensa-toolchain@v1.7.0
-        if: steps.toolchain.outputs.cache-hit != 'true'
+        if: steps.deps.outputs.cache-hit != 'true'
         # espup reads GITHUB_TOKEN for its GitHub API calls; anonymous calls
         # share a low rate limit with every job on the runner's address.
         env:
@@ -93,41 +86,13 @@ jobs:
           buildtargets: esp32s3
           ldproxy: true
           version: ${{ env.ESP_TOOLCHAIN }}
-      - name: Use the restored Xtensa toolchain
-        if: steps.toolchain.outputs.cache-hit == 'true'
-        run: |
-          before=$PATH
-          . "$HOME/exports"
-          echo "LIBCLANG_PATH=$LIBCLANG_PATH" >> "$GITHUB_ENV"
-          # exports puts the toolchain's directories in front of PATH.
-          echo "${PATH%"$before"}" | tr ':' '\n' | grep . >> "$GITHUB_PATH"
-      - name: Save the Xtensa toolchain
-        if: env.IS_MAIN == 'true' && steps.toolchain.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ env.TOOLCHAIN_PATHS }}
-          key: ${{ steps.toolchain.outputs.cache-primary-key }}
-      - name: Restore ESP-IDF and the crates
-        id: idf
+      - name: Restore the newest build from main
+        if: github.ref != 'refs/heads/main'
         uses: actions/cache/restore@v6
         with:
-          path: ${{ env.IDF_PATHS }}
-          key: ${{ env.IDF_KEY }}
-          # An older ESP-IDF checkout is close enough; embuild brings it up to date.
-          restore-keys: ${{ runner.os }}-firmware-idf-esp${{ env.ESP_TOOLCHAIN }}-
-      # Main builds from scratch so nothing stale can hide a problem; PRs
-      # start from the newest build main saved.
-      - name: Restore the build from main
-        id: target
-        if: env.IS_MAIN != 'true'
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ env.TARGET_PATHS }}
-          key: ${{ env.TARGET_KEY }}
-          # Newest first: the same inputs, then any build main made.
-          restore-keys: |
-            ${{ env.TARGET_KEY_PREFIX }}
-            ${{ runner.os }}-firmware-target-esp${{ env.ESP_TOOLCHAIN }}-
+          path: ${{ env.BUILD_PATHS }}
+          key: ${{ runner.os }}-firmware-build-esp${{ env.ESP_TOOLCHAIN }}-${{ github.sha }}
+          restore-keys: ${{ runner.os }}-firmware-build-esp${{ env.ESP_TOOLCHAIN }}-
       - uses: taiki-e/install-action@v2
         with:
           tool: espflash@4.7.0
@@ -137,31 +102,29 @@ jobs:
         run: scripts/patch-crates.sh --check || scripts/patch-crates.sh
       - name: cargo fmt --check
         working-directory: firmware
-        run: cargo fmt --check
+        run: . ~/exports && cargo fmt --check
       - name: cargo clippy --release --locked -- -D warnings
         working-directory: firmware
-        run: cargo clippy --release --locked -- -D warnings
+        run: . ~/exports && cargo clippy --release --locked -- -D warnings
       - name: Build the firmware
         working-directory: firmware
-        run: cargo build --release --locked
+        run: . ~/exports && cargo build --release --locked
       - name: Check the image's size
         shell: bash
         run: scripts/image-size.sh 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
-      # Saved after the checks so a failed build never becomes the PRs' start.
-      - name: Save ESP-IDF and the crates
-        if: env.IS_MAIN == 'true' && steps.idf.outputs.cache-hit != 'true'
+      # Saved after the checks, so a failed build never becomes a PR's start.
+      - name: Save the toolchain, ESP-IDF and the crates
+        if: github.ref == 'refs/heads/main' && steps.deps.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
-          path: ${{ env.IDF_PATHS }}
-          key: ${{ steps.idf.outputs.cache-primary-key }}
-      # GitHub evicts the least recently used caches past 10 GB, so main's
-      # older builds, which no run restores any more, go first.
+          path: ${{ env.DEPS_PATHS }}
+          key: ${{ steps.deps.outputs.cache-primary-key }}
       - name: Save the build
-        if: env.IS_MAIN == 'true'
+        if: github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
-          path: ${{ env.TARGET_PATHS }}
-          key: ${{ env.TARGET_KEY }}
+          path: ${{ env.BUILD_PATHS }}
+          key: ${{ runner.os }}-firmware-build-esp${{ env.ESP_TOOLCHAIN }}-${{ github.sha }}
 
   # The firmware builds render and ui with 1.97, so prove the declared
   # rust-version holds on that compiler rather than on host CI's 1.100.
