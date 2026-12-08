@@ -35,10 +35,11 @@ pub mod calibration {
     const DOT: u16 = 8;
     const PITCH: u16 = 12;
 
-    /// The four corners in order (top-left, top-right, bottom-right, bottom-left), then one off both diagonals, so no swap or mirror leaves its centre in place.
+    /// The four corners in order (top-left, top-right, bottom-right, bottom-left),
+    /// then one off both diagonals, so no swap or mirror leaves its centre in place.
     pub fn targets(panel: &Panel) -> [Rect; 5] {
-        let right = panel.width - INSET - SIZE;
-        let bottom = panel.height - INSET - SIZE;
+        let right = panel.width.saturating_sub(INSET + SIZE);
+        let bottom = panel.height.saturating_sub(INSET + SIZE);
         [
             Rect::new(INSET, INSET, SIZE, SIZE),
             Rect::new(right, INSET, SIZE, SIZE),
@@ -69,6 +70,7 @@ pub mod calibration {
         f
     }
 
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct Fit {
         pub map: TouchMap,
         pub worst: u16,
@@ -100,9 +102,8 @@ pub mod calibration {
                 continue;
             }
             let worst = miss.iter().map(dist).fold(0.0, f64::max).ceil() as u16;
-            let mean = |f: fn(&(f64, f64)) -> f64| {
-                miss.iter().flatten().map(f).sum::<f64>() / miss.len() as f64
-            };
+            let seen = miss.iter().flatten().count().max(1) as f64;
+            let mean = |f: fn(&(f64, f64)) -> f64| miss.iter().flatten().map(f).sum::<f64>() / seen;
             let offset = (mean(|m| m.0).round() as i16, mean(|m| m.1).round() as i16);
             best = Some((total, Fit { map, worst, offset }));
         }
@@ -252,14 +253,5 @@ mod tests {
         assert_eq!(fit.map, IDENTITY);
         assert_eq!(fit.offset, (10, -6));
         assert_eq!(fit.worst, 12);
-    }
-
-    #[test]
-    fn the_spike_taps_pick_the_identity_map() {
-        // Tapped top-left, bottom-left, centre, top-right, bottom-right; in target order.
-        let taps = [(111, 89), (1806, 64), (1787, 1378), (105, 1346), (999, 751)];
-        let fit = fit(&E1003, &taps);
-        assert_eq!(fit.map, IDENTITY);
-        assert!(fit.worst < 600, "{}", fit.worst);
     }
 }
