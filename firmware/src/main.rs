@@ -3,7 +3,7 @@ mod heap;
 
 use std::time::Instant;
 
-use esp_idf_svc::hal::delay::Delay;
+use esp_idf_svc::hal::delay::{Delay, FreeRtos};
 use esp_idf_svc::log::EspLogger;
 use esp_idf_svc::sys;
 use render::{E1003, Surface, Zones};
@@ -23,16 +23,23 @@ fn main() -> anyhow::Result<()> {
         unsafe { sys::esp_psram_get_size() } / (1024 * 1024),
         running_slot()
     );
-    std::thread::Builder::new()
+    let drawn = std::thread::Builder::new()
         .stack_size(SLINT_STACK)
         .spawn(draw)?
         .join()
-        .map_err(|_| anyhow::anyhow!("the Slint thread panicked"))??;
-    bring_up()
+        .map_err(|_| anyhow::anyhow!("the Slint thread panicked"))?;
+    if let Err(e) = drawn {
+        log::error!("draw: {e:?}");
+    }
+    // Dropping the board would release the power rails and the buses, so main holds it.
+    let (_board, _touch) = bring_up()?;
+    loop {
+        FreeRtos::delay_ms(1000);
+    }
 }
 
 /// Powers the board and logs what the temperature sensor, panel controller and touch controller report.
-fn bring_up() -> anyhow::Result<()> {
+fn bring_up() -> anyhow::Result<(board::Board, Option<gt911::Gt911>)> {
     let mut board = board::power_up()?;
     let mut delay = Delay::new_default();
 
@@ -42,11 +49,11 @@ fn bring_up() -> anyhow::Result<()> {
             c
         }
         Err(e) => {
-            log::error!("temperature: {e:?}");
+            log::error!("temperature: {e:?}; declaring the 20 C fallback");
             20.0
         }
     };
-    let declared = celsius.round().max(0.0) as u16;
+    let declared = celsius.clamp(0.0, 50.0).round() as u16;
 
     let t = Instant::now();
     match board.panel.init(1400, declared) {
@@ -61,18 +68,24 @@ fn bring_up() -> anyhow::Result<()> {
         Err(e) => log::error!("panel: {e:?}"),
     }
 
-    match gt911::Gt911::find(&mut board.i2c) {
-        Ok(touch) => match touch.report_ms(&mut board.i2c) {
-            Ok(ms) => log::info!(
-                "touch: GT911 at 0x{:02x}, reports every {ms} ms",
-                touch.address
-            ),
-            Err(e) => log::error!("touch: report rate {e:?}"),
-        },
-        Err(e) => log::error!("touch: {e:?}"),
-    }
+    let touch = match gt911::Gt911::find(&mut board.i2c) {
+        Ok(touch) => {
+            match touch.report_ms(&mut board.i2c) {
+                Ok(ms) => log::info!(
+                    "touch: GT911 at 0x{:02x}, reports every {ms} ms",
+                    touch.address
+                ),
+                Err(e) => log::error!("touch: report rate {e:?}"),
+            }
+            Some(touch)
+        }
+        Err(e) => {
+            log::error!("touch: {e:?}");
+            None
+        }
+    };
     heap::log("panel up");
-    Ok(())
+    Ok((board, touch))
 }
 
 /// Draws the first gallery page into memory, logging the time and the RAM left after each step.
