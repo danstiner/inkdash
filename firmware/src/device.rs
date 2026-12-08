@@ -31,6 +31,22 @@ pub struct Device<'a> {
     read_at: Instant,
     /// A waveform started by `show`: when, and what.
     running: Option<(Instant, String)>,
+    /// When the first waveform since `clear_marks` started and when the last one ended.
+    pub marks: Marks,
+    /// When the finger last went down and when it was last read touching.
+    pub touched: Touched,
+}
+
+#[derive(Clone, Copy)]
+pub struct Touched {
+    pub down: Instant,
+    pub last: Instant,
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct Marks {
+    pub started: Option<Instant>,
+    pub ended: Option<Instant>,
 }
 
 impl<'a> Device<'a> {
@@ -44,6 +60,11 @@ impl<'a> Device<'a> {
             declared,
             read_at: Instant::now(),
             running: None,
+            marks: Marks::default(),
+            touched: Touched {
+                down: Instant::now(),
+                last: Instant::now(),
+            },
         }
     }
 
@@ -113,7 +134,13 @@ impl<'a> Device<'a> {
     /// Reads touch once and turns what it finds into events, for the loop between pages.
     pub fn poll(&mut self, timeout: Duration) {
         if let Ok(Some(stamped)) = self.touch.next(&mut self.board.i2c, timeout) {
-            feed(&mut self.gestures, &mut self.events, self.start, stamped);
+            feed(
+                &mut self.gestures,
+                &mut self.events,
+                &mut self.touched,
+                self.start,
+                stamped,
+            );
         }
         if let Some(event) = self.gestures.quiet(self.start.elapsed()) {
             self.events.push_back(event);
@@ -122,6 +149,7 @@ impl<'a> Device<'a> {
 
     fn end_run(&mut self) {
         if let Some((at, what)) = self.running.take() {
+            self.marks.ended = Some(Instant::now());
             log::info!("show [{what}]: {} ms", at.elapsed().as_millis());
         }
     }
@@ -131,6 +159,7 @@ impl<'a> Device<'a> {
 fn feed(
     gestures: &mut Gestures,
     events: &mut VecDeque<Event>,
+    touched: &mut Touched,
     start: Instant,
     (report, at): Stamped,
 ) {
@@ -142,6 +171,12 @@ fn feed(
             gestures.report(fingers, E1003.touch.to_screen(&E1003, (x, y)), now)
         }
     };
+    if matches!(report, Report::Touching { .. }) {
+        touched.last = at;
+    }
+    if matches!(event, Some(Event::Down(_))) {
+        touched.down = at;
+    }
     events.extend(event);
 }
 
@@ -174,6 +209,7 @@ impl render::Controller for Device<'_> {
             touch,
             gestures,
             events,
+            touched,
             start,
             ..
         } = self;
@@ -186,7 +222,7 @@ impl render::Controller for Device<'_> {
         };
         panel.load(area_, levels, || {
             if let Ok(Some(stamped)) = touch.try_next(i2c) {
-                feed(gestures, events, *start, stamped);
+                feed(gestures, events, touched, *start, stamped);
             }
         })?;
         log::info!(
@@ -214,7 +250,9 @@ impl render::Controller for Device<'_> {
             },
             mode,
         )?;
-        self.running = Some((Instant::now(), format!("{name} {}x{}", area.w, area.h)));
+        let now = Instant::now();
+        self.marks.started.get_or_insert(now);
+        self.running = Some((now, format!("{name} {}x{}", area.w, area.h)));
         Ok(())
     }
 
