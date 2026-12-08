@@ -13,7 +13,8 @@ use crate::heap;
 /// Side of the ink square drawn on each tap.
 const MARK: u16 = 36;
 const TAPS: usize = 5;
-const POLL_MS: u32 = 4;
+/// One FreeRTOS tick at the default 100 Hz; the GT911 reports every 10 ms.
+const POLL_MS: u32 = 10;
 /// Reports older than the frame must not count: the controller has to stay quiet this long first.
 const QUIET_MS: u32 = 50;
 const DRAIN_LIMIT_MS: u32 = 5_000;
