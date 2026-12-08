@@ -3,9 +3,14 @@
 
 use std::time::Duration;
 
-use crate::{ControlBox, Controller, Look, Panel, Waveform};
+use crate::{ControlBox, Controller, Look, Panel, Rect, Waveform};
 
 /// A control that shows a press: where a touch lands, and its two looks.
+///
+/// Two looks' areas can overlap only where the controls sit side by side with less than 15 px
+/// between their drawn boxes. If the looks differ in the shared part, only one of the two
+/// waits in memory: the other is loaded at its touch, so its ink starts a load later, and
+/// neither is pressed until the other's release has started.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Control {
     pub boxes: ControlBox,
@@ -16,9 +21,13 @@ struct Slot {
     control: Control,
     /// GC16 when a pixel the press changed ends grey.
     release: Waveform,
-    /// Whether it is the pressed look, not the normal one, that the controller's memory holds,
-    /// and that the panel shows or is being driven to.
-    memory: bool,
+    /// The controls whose looks differ from this one's where their areas meet. Of such a
+    /// pair only one can wait in memory, or be pressed, at a time.
+    clash: Vec<usize>,
+    /// Whether it is the pressed look, not the normal one, that the controller's memory
+    /// holds; `None` once a load for a control it clashes with has gone over the area.
+    memory: Option<bool>,
+    /// The pressed look, not the normal one, is on the panel or on its way there.
     panel: bool,
     press: Option<Press>,
 }
@@ -61,8 +70,18 @@ impl Scheduler {
     /// What is on screen now. The controller's memory holds every normal look and the real
     /// table is on, as `send` leaves them. A press still on its way is forgotten.
     pub fn set_controls(&mut self, controls: Vec<Control>) {
+        // Two controls clash unless each one's looks leave the other's area as it is.
+        let clash = |a: &Look, b: &Look| {
+            let same = |la: &[u8], lb: &[u8]| agree(a.area, la, b.area, lb);
+            let pressed = same(&a.pressed, &b.normal) && same(&a.normal, &b.pressed);
+            !(pressed && same(&a.normal, &b.normal))
+        };
+        let looks: Vec<&Look> = controls.iter().map(|c| &c.look).collect();
+        let others = |i: usize| (0..looks.len()).filter(move |&j| j != i);
+        let clashes = |i: usize| others(i).filter(|&j| clash(looks[i], looks[j])).collect();
+        let clashes: Vec<Vec<usize>> = (0..looks.len()).map(clashes).collect();
         let top = self.top;
-        let slot = |control: Control| {
+        let slot = |(control, clash): (Control, Vec<usize>)| {
             let look = &control.look;
             let mut changed = look
                 .normal
@@ -71,16 +90,17 @@ impl Scheduler {
                 .filter(|(n, p)| n != p);
             let grey = changed.any(|(n, _)| *n != 0 && *n != top);
             let release = if grey { Waveform::Gc16 } else { Waveform::Du };
-            let (memory, panel, press) = (false, false, None);
+            let (memory, panel, press) = (Some(false), false, None);
             Slot {
                 control,
                 release,
+                clash,
                 memory,
                 panel,
                 press,
             }
         };
-        self.slots = controls.into_iter().map(slot).collect();
+        self.slots = controls.into_iter().zip(clashes).map(slot).collect();
         (self.held, self.fast, self.running) = (None, false, None);
     }
 
@@ -117,27 +137,33 @@ impl Scheduler {
     }
 
     /// The control to show next: a press before a release, then whichever has waited longest.
+    /// A press waits while a control it clashes with is pressed.
     fn next_show(&self) -> Option<usize> {
         let waiting = (0..self.slots.len()).filter_map(|i| {
             let (s, press) = (&self.slots[i], self.wants(i));
             let p = s.press.as_ref()?;
             let since = if press { p.touch } else { p.lift };
-            (s.panel != press).then_some((!press, since, i))
+            let free = !press || !s.clash.iter().any(|&j| self.slots[j].panel);
+            (s.panel != press && free).then_some((!press, since, i))
         });
         waiting.min().map(|(.., i)| i)
     }
 
-    /// A control whose next look is not in memory, the held control first.
+    /// A control whose next look is not in memory and can go there without spoiling one
+    /// that is, the held control first.
     fn to_prepare(&self) -> Option<usize> {
+        let waits = |i: usize| self.slots[i].memory == Some(!self.slots[i].panel);
         let mut all = self.held.into_iter().chain(0..self.slots.len());
-        all.find(|&i| self.slots[i].memory == self.slots[i].panel)
+        all.find(|&i| !waits(i) && !self.slots[i].clash.iter().any(|&j| waits(j)))
     }
 
     fn load<C: Controller>(&mut self, c: &mut C, i: usize, press: bool) -> Result<bool, C::Error> {
-        let s = &mut self.slots[i];
-        let look = &s.control.look;
+        let look = &self.slots[i].control.look;
         c.load(look.area, if press { &look.pressed } else { &look.normal })?;
-        s.memory = press;
+        for j in self.slots[i].clash.clone() {
+            self.slots[j].memory = None;
+        }
+        self.slots[i].memory = Some(press);
         Ok(true)
     }
 
@@ -165,7 +191,7 @@ impl Scheduler {
             if self.fast != press {
                 return self.table(c, press);
             }
-            if self.slots[i].memory != press {
+            if self.slots[i].memory != Some(press) {
                 return self.load(c, i, press);
             }
             let s = &mut self.slots[i];
@@ -195,10 +221,20 @@ impl Scheduler {
         Ok(false)
     }
 
-    /// Nothing is pressed or on its way, every pressed look waits in memory and the fast
-    /// table is on.
+    /// Nothing is pressed or on its way, every pressed look that can wait in memory does,
+    /// and the fast table is on.
     pub fn settled(&self) -> bool {
         let idle = self.running.is_none() && self.slots.iter().all(|s| s.press.is_none());
         idle && self.fast && self.to_prepare().is_none()
     }
+}
+
+/// Whether the levels of two areas are the same where the areas meet.
+fn agree(a: Rect, la: &[u8], b: Rect, lb: &[u8]) -> bool {
+    let (x, right) = (a.x.max(b.x), a.right().min(b.right()));
+    let n = usize::from(right.saturating_sub(x));
+    (a.y.max(b.y)..a.bottom().min(b.bottom())).all(|y| {
+        let start = |r: Rect| usize::from(y - r.y) * usize::from(r.w) + usize::from(x - r.x);
+        n == 0 || la[start(a)..start(a) + n] == lb[start(b)..start(b) + n]
+    })
 }
