@@ -106,8 +106,8 @@ fn extent(bytes: &[u8], chars: impl Iterator<Item = char>) -> (f32, f32, f32) {
 
 /// Styles whose box is shorter than the tallest glyph of their file, and by how many px that
 /// glyph (an accented capital in Shippori 700) reaches above it and the 1 px clear, rounded up.
-/// Slint clips it. The check lets each style overhang by no more than this. The boxes are the
-/// design's to raise.
+/// The check lets each style overhang by no more than this, and never by more than
+/// `ui::INK_BLEED`, which the pipeline redraws around every change.
 const OVERHANG: [(&str, f32); 3] = [("Display", 24.0), ("Headline", 2.0), ("Title", 2.0)];
 
 /// Slint clips text to its element. Each style's sample must leave 1 px clear above and below,
@@ -157,6 +157,9 @@ pub fn every_style_holds_its_ink() -> Result<(), String> {
             .iter()
             .find(|(name, _)| s.name == *name)
             .map_or(0.0, |o| o.1);
+        if over > f32::from(ui::INK_BLEED) {
+            return Err(format!("{}: overhang {over} exceeds INK_BLEED", s.name));
+        }
         if tallest + over < 1.0 || deepest + 1.0 > h {
             return Err(format!(
                 "{}: {} holds glyphs reaching {tallest:.1}..{deepest:.1} in a box of {h}",

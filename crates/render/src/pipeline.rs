@@ -1,0 +1,184 @@
+use crate::{Panel, Rect, Surface, Zones};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Waveform {
+    /// Every changed pixel ends black or white: fast, no flash.
+    Du,
+    /// Some changed pixel ends grey.
+    Gc16,
+}
+
+/// One area to send to the panel.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Update {
+    pub area: Rect,
+    /// `area.w * area.h` levels, row by row.
+    pub levels: Vec<u8>,
+    pub waveform: Waveform,
+    pub clear_ghost: bool,
+}
+
+/// The tight changed part of `area`, widened to the grid; `None` when nothing differs.
+///
+/// `old` and `new` are the levels of `area`. The waveform follows the changed pixels alone.
+pub fn diff(panel: &Panel, area: Rect, old: &[u8], new: &[u8]) -> Option<Update> {
+    if area.w == 0 || area.h == 0 {
+        return None;
+    }
+    let w = usize::from(area.w);
+    let top = panel.levels - 1;
+    let mut changed: Option<Rect> = None;
+    let mut grey = false;
+    for (i, (o, n)) in old.iter().zip(new).enumerate() {
+        if o != n {
+            let (x, y) = ((i % w) as u16, (i / w) as u16);
+            let px = Rect::new(area.x + x, area.y + y, 1, 1);
+            changed = Some(changed.map_or(px, |c| c.union(&px)));
+            grey |= *n != 0 && *n != top;
+        }
+    }
+    let tight = changed?.aligned(panel);
+    let (x, right) = (tight.x.max(area.x), tight.right().min(area.right()));
+    let tight = Rect::new(x, tight.y, right - x, tight.h);
+    let mut levels = Vec::with_capacity(usize::from(tight.w) * usize::from(tight.h));
+    for y in tight.y..tight.bottom() {
+        let row = usize::from(y - area.y) * w + usize::from(tight.x - area.x);
+        levels.extend_from_slice(&new[row..row + usize::from(tight.w)]);
+    }
+    Some(Update {
+        area: tight,
+        levels,
+        waveform: if grey { Waveform::Gc16 } else { Waveform::Du },
+        clear_ghost: false,
+    })
+}
+
+/// `r` widened by `by` on every side, kept on the screen, then put on the grid.
+fn grown(r: &Rect, by: u16, panel: &Panel) -> Rect {
+    let x = r.x.saturating_sub(by);
+    let y = r.y.saturating_sub(by);
+    let right = r.right().saturating_add(by).min(panel.width);
+    let bottom = r.bottom().saturating_add(by).min(panel.height);
+    Rect::new(x, y, right - x, bottom - y).aligned(panel)
+}
+
+/// Two copies of one component: `next` redraws only what a change touched, `shown` is
+/// asked for the same areas as they were.
+pub struct Pipeline<T> {
+    panel: Panel,
+    bleed: u16,
+    next: (Surface, T),
+    shown: (Surface, T),
+}
+
+impl<T> Pipeline<T> {
+    /// `make` creates one component, shown, in its first state. Nothing is drawn yet.
+    ///
+    /// `bleed` is how far, in px, ink may reach outside an element's box (Slint marks only the
+    /// box dirty). Every dirty area is grown by it on all sides before it is drawn and compared;
+    /// each update still holds only the pixels that changed.
+    pub fn new(panel: Panel, bleed: u16, make: impl Fn() -> T) -> Self {
+        let next = Surface::tracking(panel, &make);
+        let shown = Surface::new(panel, &make);
+        next.0.settle();
+        Self {
+            panel,
+            bleed,
+            next,
+            shown,
+        }
+    }
+
+    /// The component `advance` changes.
+    pub fn next(&self) -> &T {
+        &self.next.1
+    }
+
+    /// The whole screen, GC16.
+    pub fn first(&mut self, zones: &Zones) -> Update {
+        let frame = self.shown.0.render(zones);
+        Update {
+            area: self.panel.screen(),
+            levels: frame.levels,
+            waveform: Waveform::Gc16,
+            clear_ghost: false,
+        }
+    }
+
+    /// Applies `change` to both copies and returns what differs on screen.
+    ///
+    /// An area Slint redraws whose pixels all end black or white is sent as DU without being
+    /// compared, so a repaint that moves no such pixel still gives one update (it drives
+    /// nothing visible). A tap changes `next` only: `shown` learns it by the next `change`.
+    pub fn advance(&mut self, change: impl Fn(&T), zones: &Zones) -> Vec<Update> {
+        change(&self.next.1);
+        let top = self.panel.levels - 1;
+        let mut updates = Vec::new();
+        for (dirty, _) in self.next.0.render_changed(zones) {
+            let area = grown(&dirty, self.bleed, &self.panel);
+            let new = self.next.0.render_area(area, zones);
+            if new.iter().all(|&l| l == 0 || l == top) {
+                // Every pixel ends black or white: DU, and the old ones need not be drawn.
+                updates.push(Update {
+                    area,
+                    levels: new,
+                    waveform: Waveform::Du,
+                    clear_ghost: false,
+                });
+                continue;
+            }
+            let old = self.shown.0.render_area(area, zones);
+            updates.extend(diff(&self.panel, area, &old, &new));
+        }
+        change(&self.shown.1);
+        updates
+    }
+
+    /// A touch on the live copy only.
+    pub fn tap(&mut self, x: u16, y: u16) {
+        self.next.0.tap(x, y);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::E1003;
+
+    const AREA: Rect = Rect::new(32, 10, 32, 4);
+
+    fn frame(f: impl Fn(u16, u16) -> u8) -> Vec<u8> {
+        (0..AREA.h)
+            .flat_map(|y| (0..AREA.w).map(move |x| (x, y)))
+            .map(|(x, y)| f(x, y))
+            .collect()
+    }
+
+    #[test]
+    fn diff_is_tight_and_on_the_grid() {
+        let old = frame(|_, _| 15);
+        // Two pixels change, to black and to grey: x 35 and 41, y 11 and 12.
+        let new = frame(|x, y| match (x, y) {
+            (3, 1) => 0,
+            (9, 2) => 7,
+            _ => 15,
+        });
+        let u = diff(&E1003, AREA, &old, &new).unwrap();
+        assert_eq!(u.area, Rect::new(32, 11, 16, 2));
+        assert_eq!(u.waveform, Waveform::Gc16);
+        assert_eq!(u.levels.len(), 32);
+        assert_eq!((u.levels[3], u.levels[16 + 9]), (0, 7));
+        let black = frame(|x, y| if (x, y) == (3, 1) { 0 } else { 15 });
+        let u = diff(&E1003, AREA, &old, &black).unwrap();
+        assert_eq!(
+            (u.area, u.waveform),
+            (Rect::new(32, 11, 16, 1), Waveform::Du)
+        );
+    }
+
+    #[test]
+    fn diff_of_equal_pixels_is_none() {
+        let px = frame(|x, _| (x % 16) as u8);
+        assert_eq!(diff(&E1003, AREA, &px, &px), None);
+    }
+}

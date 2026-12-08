@@ -1,5 +1,5 @@
 use golden::{Case, Image, eq, golden};
-use render::{E1003, Rect, Surface, Zones};
+use render::{E1003, Pipeline, Rect, Surface, Update, Waveform, Zones};
 
 slint::slint! {
     #[edition = "1.19"]
@@ -26,6 +26,40 @@ slint::slint! {
             border-width: 4px;
             border-color: black;
             t := TouchArea {}
+        }
+    }
+}
+
+slint::slint! {
+    #[edition = "1.19"]
+    import "../../../ui/fonts/ZenKakuGothicAntique-Bold.ttf";
+    import "../../../ui/fonts/ShipporiMinchoB1-Bold.ttf";
+    export component Pipe inherits Window {
+        background: white;
+        width: 1872px;
+        height: 1404px;
+        default-font-family: "Zen Kaku Gothic Antique";
+        in property <bool> lit;
+        in property <bool> grey;
+        in property <string> note;
+        in property <string> accent: "Å";
+        in-out property <bool> toggled;
+        Text { x: 800px; y: 100px; height: 40px; font-size: 32px; text: "Hello Hello Hello"; }
+        Rectangle { x: 884px; y: 100px; width: 40px; height: 40px; background: lit ? black : white; }
+        Rectangle { x: 1000px; y: 300px; width: 64px; height: 64px; background: grey ? rgb(110, 110, 110) : white; }
+        Text { x: 1200px; y: 300px; font-size: 32px; text: note; }
+        // Styled as the design's Display: 180 px, a 157 px line pitch, a 261 px box.
+        Text {
+            x: 1200px; y: 600px; height: 261px;
+            font-family: "Shippori Mincho B1"; font-weight: 700; font-size: 180px;
+            line-height-factor: 157 / (1.448 * 180);
+            overflow: elide;
+            text: accent;
+        }
+        Rectangle {
+            x: 100px; y: 800px; width: 96px; height: 96px;
+            background: toggled ? black : white;
+            TouchArea { clicked => { toggled = !toggled; } }
         }
     }
 }
@@ -140,6 +174,191 @@ fn zones_golden() -> Result<(), String> {
     )
 }
 
+/// The most ink reaches outside a box: `ui::INK_BLEED`.
+const BLEED: u16 = 24;
+const LIT: Rect = Rect::new(884, 100, 40, 40);
+const TAPPED: Rect = Rect::new(100, 800, 96, 96);
+
+fn pipe() -> Pipeline<Pipe> {
+    pipe_with(BLEED)
+}
+
+fn pipe_with(bleed: u16) -> Pipeline<Pipe> {
+    Pipeline::new(E1003, bleed, || {
+        let p = Pipe::new().unwrap();
+        slint::ComponentHandle::show(&p).unwrap();
+        p
+    })
+}
+
+/// Pastes `updates` onto `frame`, a whole screen of levels.
+fn paste(frame: &mut [u8], updates: &[Update]) {
+    let w = usize::from(E1003.width);
+    for u in updates {
+        for (row, y) in (u.area.y..u.area.bottom()).enumerate() {
+            let at = usize::from(y) * w + usize::from(u.area.x);
+            let n = usize::from(u.area.w);
+            frame[at..at + n].copy_from_slice(&u.levels[row * n..(row + 1) * n]);
+        }
+    }
+}
+
+fn on_the_grid(u: &Update) -> bool {
+    u.area == u.area.aligned(&E1003)
+}
+
+fn a_change_gives_one_update_on_the_grid() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    let u = p.advance(|c| c.set_note("Hi".into()), &Zones::default());
+    eq(u.len(), 1)?;
+    eq(on_the_grid(&u[0]), true)?;
+    eq(
+        u[0].levels.len(),
+        usize::from(u[0].area.w) * usize::from(u[0].area.h),
+    )?;
+    eq(u[0].levels.iter().any(|&l| l != 15), true)?;
+    eq(u[0].area.x >= 1184 && u[0].area.right() <= 1232 + 16, true)
+}
+
+fn a_black_and_white_change_is_du() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    let u = p.advance(|c| c.set_lit(true), &Zones::default());
+    eq(u.len(), 1)?;
+    eq(u[0].waveform, Waveform::Du)?;
+    eq(u[0].area.holds(LIT) && LIT.x - u[0].area.x < 16, true)
+}
+
+fn a_change_that_ends_grey_is_gc16() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    let u = p.advance(|c| c.set_grey(true), &Zones::default());
+    eq(u.len(), 1)?;
+    eq(u[0].waveform, Waveform::Gc16)
+}
+
+fn only_changed_pixels_choose_the_waveform() -> Result<(), String> {
+    let mut p = pipe();
+    let first = p.first(&Zones::default());
+    // The box's area is widened to the grid and takes in antialiased text that stays.
+    let w = usize::from(E1003.width);
+    let beside = (100..140).any(|y| (880..884).any(|x| !matches!(first.levels[y * w + x], 0 | 15)));
+    eq(beside, true)?;
+    let u = p.advance(|c| c.set_lit(true), &Zones::default());
+    eq(u.len(), 1)?;
+    eq(u[0].waveform, Waveform::Du)
+}
+
+/// Covers changes Slint does not mark dirty: the same value again, and none at all.
+fn an_unchanged_redraw_gives_nothing() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    p.advance(|c| c.set_note("Hi".into()), &Zones::default());
+    eq(
+        p.advance(|c| c.set_note("Hi".into()), &Zones::default()),
+        vec![],
+    )?;
+    // A change that Slint redraws but that moves no pixel: the same grey, from another source.
+    eq(p.advance(|_| {}, &Zones::default()), vec![])
+}
+
+fn fresh(set: impl Fn(&Pipe)) -> Vec<u8> {
+    let (surface, pipe) = Surface::new(E1003, || {
+        let p = Pipe::new().unwrap();
+        slint::ComponentHandle::show(&p).unwrap();
+        p
+    });
+    set(&pipe);
+    surface.render(&Zones::default()).levels
+}
+
+fn three_updates_equal_a_fresh_render() -> Result<(), String> {
+    let mut p = pipe();
+    let mut frame = p.first(&Zones::default()).levels;
+    for change in [
+        (|c: &Pipe| c.set_lit(true)) as fn(&Pipe),
+        |c| c.set_note("Hi".into()),
+        |c| c.set_grey(true),
+    ] {
+        paste(&mut frame, &p.advance(change, &Zones::default()));
+    }
+    eq(
+        frame
+            == fresh(|c| {
+                c.set_lit(true);
+                c.set_note("Hi".into());
+                c.set_grey(true);
+            }),
+        true,
+    )
+}
+
+fn shown_follows_next() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    p.advance(|c| c.set_lit(true), &Zones::default());
+    let again = p.first(&Zones::default());
+    let w = usize::from(E1003.width);
+    eq(again.levels[110 * w + 900], 0)?;
+    // And a second change is measured from there.
+    let u = p.advance(|c| c.set_lit(false), &Zones::default());
+    eq((u.len(), u[0].waveform), (1, Waveform::Du))?;
+    // Drawing the grown area left Slint knowing only what changed, not a whole redraw.
+    eq(u[0].area.w <= 64 && u[0].area.h <= 40, true)
+}
+
+fn a_tap_reaches_only_the_live_copy() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    p.tap(140, 850);
+    eq(p.next().get_toggled(), true)?;
+    let w = usize::from(E1003.width);
+    eq(p.first(&Zones::default()).levels[850 * w + 140], 15)?;
+    let u = p.advance(|_| {}, &Zones::default());
+    eq(u.len(), 1)?;
+    eq(u[0].area.holds(TAPPED), true)
+}
+
+fn the_first_change_after_an_empty_frame_is_only_its_area() -> Result<(), String> {
+    let mut p = pipe();
+    let u = p.advance(|c| c.set_lit(true), &Zones::default());
+    eq(u.len(), 1)?;
+    eq(u[0].area.w <= 64 && u[0].area.h <= 40, true)
+}
+
+/// Slint cuts text at its box only when the box is no taller than the line; in the design's
+/// Display box an accent's ring is drawn above it. Those rows must be redrawn too.
+fn a_spilled_accent_is_redrawn() -> Result<(), String> {
+    const TOP: usize = 600;
+    let w = usize::from(E1003.width);
+    let above = |l: &[u8]| (400..TOP).any(|y| (1100..1700).any(|x| l[y * w + x] != 15));
+    let (with, without) = (fresh(|_| {}), fresh(|c| c.set_accent("A".into())));
+    eq(above(&with), true)?;
+    eq(above(&without), false)?;
+    let mut p = pipe();
+    let mut frame = p.first(&Zones::default()).levels;
+    paste(
+        &mut frame,
+        &p.advance(|c| c.set_accent("A".into()), &Zones::default()),
+    );
+    eq(frame == without, true)?;
+    eq(above(&frame), false)
+}
+
+/// Why the bleed exists: without it only the element's box is redrawn and the ring stays.
+fn without_a_bleed_the_ring_stays() -> Result<(), String> {
+    let w = usize::from(E1003.width);
+    let mut p = pipe_with(0);
+    let mut frame = p.first(&Zones::default()).levels;
+    paste(
+        &mut frame,
+        &p.advance(|c| c.set_accent("A".into()), &Zones::default()),
+    );
+    let fresh = fresh(|c| c.set_accent("A".into()));
+    eq(frame[579 * w..600 * w] != fresh[579 * w..600 * w], true)
+}
+
 fn main() {
     golden::run(
         GOLDENS.as_ref(),
@@ -163,6 +382,44 @@ fn main() {
                 a_press_stays_in_its_control_and_release_restores_it,
             ),
             Case::new("zones_golden", zones_golden),
+            Case::new(
+                "a_change_gives_one_update_on_the_grid",
+                a_change_gives_one_update_on_the_grid,
+            ),
+            Case::new(
+                "a_black_and_white_change_is_du",
+                a_black_and_white_change_is_du,
+            ),
+            Case::new(
+                "a_change_that_ends_grey_is_gc16",
+                a_change_that_ends_grey_is_gc16,
+            ),
+            Case::new(
+                "only_changed_pixels_choose_the_waveform",
+                only_changed_pixels_choose_the_waveform,
+            ),
+            Case::new(
+                "an_unchanged_redraw_gives_nothing",
+                an_unchanged_redraw_gives_nothing,
+            ),
+            Case::new(
+                "three_updates_equal_a_fresh_render",
+                three_updates_equal_a_fresh_render,
+            ),
+            Case::new("shown_follows_next", shown_follows_next),
+            Case::new(
+                "a_tap_reaches_only_the_live_copy",
+                a_tap_reaches_only_the_live_copy,
+            ),
+            Case::new(
+                "the_first_change_after_an_empty_frame_is_only_its_area",
+                the_first_change_after_an_empty_frame_is_only_its_area,
+            ),
+            Case::new("a_spilled_accent_is_redrawn", a_spilled_accent_is_redrawn),
+            Case::new(
+                "without_a_bleed_the_ring_stays",
+                without_a_bleed_the_ring_stays,
+            ),
         ],
     )
 }

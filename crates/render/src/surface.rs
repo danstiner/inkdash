@@ -63,6 +63,7 @@ impl Platform for InkPlatform {
 pub struct Surface {
     window: Rc<MinimalSoftwareWindow>,
     panel: Panel,
+    tracking: bool,
 }
 
 impl Surface {
@@ -96,7 +97,11 @@ impl Surface {
             u32::from(panel.width),
             u32::from(panel.height),
         ));
-        let surface = Surface { window, panel };
+        let surface = Surface {
+            window,
+            panel,
+            tracking,
+        };
         if tracking {
             surface.window.request_redraw();
             surface.window.draw_if_needed(|renderer| {
@@ -136,6 +141,14 @@ impl Surface {
         let mut line = vec![Grey(255); usize::from(self.panel.width)];
         self.window.request_redraw();
         self.window.draw_if_needed(|renderer| {
+            if self.tracking {
+                // Changing the type makes Slint forget what it drew, so the whole scene is
+                // drawn, not just what changed; afterwards it knows the current look.
+                // Slint then walks every line of the scene but blends only the area's lines:
+                // about 4 ms per call for a 1872 x 1404 scene on the desktop.
+                renderer.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+                renderer.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
+            }
             renderer.render_by_line(AreaLines {
                 panel: self.panel,
                 zones,
@@ -291,6 +304,7 @@ impl LineBufferProvider for AreaLines<'_> {
         if a >= b {
             return;
         }
+        self.line[range.clone()].fill(Grey(255));
         render_fn(&mut self.line[range.clone()]);
         let row = (y - usize::from(area.y)) * usize::from(area.w);
         self.panel.reduce(
