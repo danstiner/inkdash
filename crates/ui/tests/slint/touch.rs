@@ -7,7 +7,7 @@ use ui::{TARGETS_PER_COLUMN, TOUCH_SIZES};
 
 use crate::{eq, ink_inside, page, taps_of, whole};
 
-// View::TouchSizes: column c is at x = 36 + 468 c and 396 wide. Under its label (54 tall, then
+// View::TouchSizes, kept literal on purpose so it checks `ui::target_rect`: column c is at x = 36 + 468 c and 396 wide. Under its label (54 tall, then
 // 18) the five rows are `size` tall, 18 apart; the three squares are 54 under the last row,
 // 18 apart. The two buttons are 108 square at y 1260, x 36 and 216.
 fn target(column: usize, k: usize) -> Rect {
@@ -47,6 +47,9 @@ fn indices(app: &ui::App) -> Rc<RefCell<Vec<i32>>> {
 }
 
 pub fn each_column_s_targets_are_exactly_its_size() -> Result<(), String> {
+    for (i, r) in targets() {
+        eq((i, ui::target_rect(i)), (i, (r.x, r.y, r.w, r.h)))?;
+    }
     let (surface, app) = show();
     app.set_lit(ModelRc::new(VecModel::from(vec![true; 32])));
     let p = page(&surface);
@@ -114,6 +117,7 @@ pub fn a_tap_in_the_gutter_lands_on_the_nearer_button() -> Result<(), String> {
     // The boxes end at 144 and start at 216; each reaches 36, so the areas meet at x = 180.
     for (x, who) in [
         (143, "reach-left"),
+        (144, "reach-left"),
         (179, "reach-left"),
         (180, "reach-right"),
         (215, "reach-right"),
@@ -121,6 +125,12 @@ pub fn a_tap_in_the_gutter_lands_on_the_nearer_button() -> Result<(), String> {
         taps.borrow_mut().clear();
         tap(&surface, (x, 1314));
         eq((x, taps.borrow().clone()), (x, vec![who.to_string()]))?;
+    }
+    // Beyond the reach, either side of the pair: nothing.
+    for x in [35, 325] {
+        taps.borrow_mut().clear();
+        tap(&surface, (x, 1314));
+        eq((x, taps.borrow().clone()), (x, vec![]))?;
     }
     Ok(())
 }

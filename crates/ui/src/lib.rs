@@ -39,7 +39,8 @@ impl App {
         self.set_layout(if known { name } else { layouts()[0] }.into());
     }
 
-    /// Shows View::TouchSizes with every target paper, and makes a tap on one flip it.
+    /// Shows View::TouchSizes with every target paper, and makes a tap on one flip it (replacing
+    /// any `target-tapped` handler). A target flips on release, so release where the press was.
     pub fn show_touch_sizes(&self) {
         let sizes: Vec<f32> = TOUCH_SIZES.iter().map(|&s| s.into()).collect();
         self.set_touch_sizes(ModelRc::new(VecModel::from(sizes)));
@@ -63,6 +64,21 @@ pub const TOUCH_SIZES: [u16; 4] = [63, 72, 81, 108];
 
 /// The targets in each column of View::TouchSizes: five rows, then three squares.
 pub const TARGETS_PER_COLUMN: usize = 8;
+
+/// The box of target `i` of View::TouchSizes, as (x, y, w, h) in px. The column is
+/// `i / TARGETS_PER_COLUMN`; within it, 0 to 4 are the rows top to bottom and 5 to 7 the squares
+/// left to right. The arithmetic is gallery/touch.slint's, on the tokens' values (a margin of 36,
+/// a gutter of 72, 18 between targets, 54 above the squares), and tests/slint/touch.rs checks it.
+pub fn target_rect(i: usize) -> (u16, u16, u16, u16) {
+    let (column, k) = (i / TARGETS_PER_COLUMN, (i % TARGETS_PER_COLUMN) as u16);
+    let size = TOUCH_SIZES[column];
+    let x = 36 + 468 * column as u16;
+    if k < 5 {
+        (x, 108 + k * (size + 18), 396, size)
+    } else {
+        (x + (k - 5) * (size + 18), 234 + 5 * size, size, size)
+    }
+}
 
 /// Makes the app. Panics unless `fonts::install()` ran on this thread before Slint started:
 /// Slint would otherwise find and use the machine's fonts.
