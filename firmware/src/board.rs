@@ -1,7 +1,7 @@
 //! The E1003's pins, power-up and buses.
 
 use esp_idf_svc::hal::delay::{Delay, FreeRtos};
-use esp_idf_svc::hal::gpio::{Input, Output, PinDriver, Pull};
+use esp_idf_svc::hal::gpio::{Gpio2, Input, Output, PinDriver, Pull};
 use esp_idf_svc::hal::i2c::{I2cConfig, I2cDriver};
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::hal::spi::config::{Config as SpiConfig, DriverConfig as SpiDriverConfig};
@@ -20,6 +20,9 @@ pub type Panel = it8951::It8951<
 pub struct Board {
     pub panel: Panel,
     pub i2c: I2cDriver<'static>,
+    /// The touch controller's INT line, taken by `touch::Touch`. It must stay an input: the
+    /// controller reads its I2C address from this pin's level while it resets.
+    pub touch_int: Option<Gpio2<'static>>,
     /// Dropping a pin driver releases the pin, so the power and SD card select pins live here.
     _held: [PinDriver<'static, Output>; 3],
 }
@@ -59,6 +62,7 @@ pub fn power_up() -> anyhow::Result<Board> {
         panel: it8951::It8951::new(bus, cs, ready, reset, Delay::new_default())
             .mirror_x(render::E1003.mirror_x),
         i2c,
+        touch_int: Some(p.pins.gpio2),
         _held: [controller_power, panel_power, sd_cs],
     })
 }
