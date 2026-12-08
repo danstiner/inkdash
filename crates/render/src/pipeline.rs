@@ -189,7 +189,11 @@ impl<T> Pipeline<T> {
     ///
     /// The `press` copy has no callbacks. It is pressed at the centre of the control's tap box and
     /// what Slint redraws, within the drawn box, is the area. `pressed` is that area with the
-    /// drawn box as the cut zone; `normal` is the same area after letting go.
+    /// drawn box as the cut zone; `normal` is the same area after letting go. Neither uses picture
+    /// zones, so a control over a picture gets no dither.
+    ///
+    /// Call it after `advance`: a tap's change reaches this copy only through `advance(change)`,
+    /// so looks taken between a tap and that `advance` are the old ones.
     pub fn looks(&mut self, controls: &[ControlBox]) -> Vec<Option<Look>> {
         // Take in what `advance` changed, so a press shows only itself.
         self.press.0.render_changed(&Zones::default());
@@ -218,7 +222,8 @@ impl<T> Pipeline<T> {
                 (x < right && y < bottom).then(|| Rect::new(x, y, right - x, bottom - y))
             });
         let pressed = area.map(|a| s.render_area(a, &zones));
-        s.release(x, y);
+        // Cancelled, not released: no click, so no state in the copy can flip.
+        s.cancel();
         // Drawing the area leaves Slint knowing the look; with none, take in the release.
         let normal = area.map(|a| s.render_area(a, &none));
         if area.is_none() {

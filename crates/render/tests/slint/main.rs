@@ -409,6 +409,23 @@ fn a_look_is_what_a_press_redraws_through_the_cut() -> Result<(), String> {
     eq(p.looks(&[pad])[0].as_ref() == Some(look), true)
 }
 
+fn a_look_never_clicks_the_copy() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    let toggle = ControlBox {
+        drawn: TAPPED,
+        tap: TAPPED,
+    };
+    p.looks(&[toggle]);
+    eq(p.advance(|_| {}, &Zones::default()), vec![])?;
+    // The copy's toggle is untouched: the same change on `next` still draws the same.
+    let w = usize::from(E1003.width);
+    eq(p.first(&Zones::default()).levels[850 * w + 140], 15)?;
+    let u = p.advance(|c| c.set_toggled(true), &Zones::default());
+    eq(u.len(), 1)?;
+    eq(p.looks(&[toggle]).len(), 1)
+}
+
 fn a_place_where_a_press_redraws_nothing_has_no_look() -> Result<(), String> {
     let mut p = pipe();
     p.first(&Zones::default());
@@ -526,6 +543,7 @@ fn main() {
                 "a_look_is_what_a_press_redraws_through_the_cut",
                 a_look_is_what_a_press_redraws_through_the_cut,
             ),
+            Case::new("a_look_never_clicks_the_copy", a_look_never_clicks_the_copy),
             Case::new(
                 "a_place_where_a_press_redraws_nothing_has_no_look",
                 a_place_where_a_press_redraws_nothing_has_no_look,

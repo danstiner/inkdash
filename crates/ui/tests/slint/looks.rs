@@ -1,4 +1,4 @@
-use golden::eq;
+use golden::{Image, eq};
 use render::{ControlBox, E1003, Look, Pipeline, Rect, Zones};
 use slint::ComponentHandle;
 use ui::View;
@@ -62,11 +62,21 @@ pub fn each_pressed_look_is_the_one_m1_drew() -> Result<(), String> {
                 cut: &cut,
             });
             eq(crop(&down.levels, look.area), look.pressed)?;
+            // The rect M1 saw change is inside the area.
+            let (calm, _app) = show(view);
+            let before = Image::of(&calm.render(&Zones {
+                pictures: &[],
+                cut: &cut,
+            }));
+            let changed = Image::of(&down)
+                .changed_from(&before)
+                .ok_or("the press changed nothing")?;
+            eq(look.area.holds(changed), true)?;
             seen += 1;
         }
     }
     // Icon, circle, circle on, text, checkbox, checkbox checked, close, back, previous, next.
-    eq(seen >= 10, true)
+    eq(seen, 14)
 }
 
 pub fn a_look_stays_in_its_drawn_box_on_the_grid() -> Result<(), String> {
