@@ -534,6 +534,14 @@ fn main() {
                 "a_finger_held_through_a_page_load_is_one_touch",
                 runner::a_finger_held_through_a_page_load_is_one_touch,
             ),
+            Case::new(
+                "paging_through_every_view_ends_on_a_fresh_render",
+                runner::paging_through_every_view_ends_on_a_fresh_render,
+            ),
+            Case::new(
+                "a_swipe_turns_the_page_and_taps_nothing",
+                runner::a_swipe_turns_the_page_and_taps_nothing,
+            ),
         ],
     )
 }
