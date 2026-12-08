@@ -483,11 +483,67 @@ fn a_look_is_what_a_press_redraws_through_the_cut() -> Result<(), String> {
     eq((look.normal.len(), look.pressed.len()), (n, n))?;
     eq(look.pressed.iter().all(|&l| l == 0 || l == 15), true)?;
     eq(look.normal.iter().any(|&l| l != 0 && l != 15), true)?;
-    // Asking again gives the same look: the copy was let go.
+    eq(look.normal == p.shown().area(look.area), true)?;
+    // Asking again gives the same look: the press was let go.
     eq(p.looks(&[pad])[0].as_ref() == Some(look), true)
 }
 
-fn a_look_never_clicks_the_copy() -> Result<(), String> {
+fn looks_walk_no_scene_and_keep_what_is_not_yet_drawn() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    p.tap(140, 850);
+    let pad = ControlBox {
+        drawn: PAD,
+        tap: PAD,
+    };
+    eq(p.looks(&[pad, pad]).iter().all(Option::is_some), true)?;
+    eq(p.looks(&[pad]).iter().all(Option::is_some), true)?;
+    eq(p.draws(), 1)?;
+    // The tap made before the looks is still drawn, and only it.
+    let u = p.advance(|_| {}, &Zones::default());
+    eq((u.len(), u[0].waveform), (1, Waveform::Du))?;
+    eq(u[0].area.holds(TAPPED) && u[0].area.w <= 112, true)?;
+    eq(p.shown().levels == fresh(|c| c.set_toggled(true)), true)
+}
+
+/// A wash between two levels, dithered by a picture zone that holds the pad and its surround.
+fn a_look_over_a_picture_is_drawn_through_the_frame_s_zones() -> Result<(), String> {
+    let picture = [Rect::new(384, 784, 144, 144)];
+    let zones = Zones {
+        pictures: &picture,
+        cut: &[],
+    };
+    let mut p = pipe();
+    p.next().set_wash(true);
+    p.first(&zones);
+    let pad = ControlBox {
+        drawn: PAD,
+        tap: PAD,
+    };
+    let looks = p.looks(&[pad]);
+    let look = looks[0].as_ref().ok_or("no look")?;
+    // Beside the drawn box the look is the frame's dither, pressed or not.
+    let beside: Vec<usize> = (0..look.normal.len())
+        .filter(|i| {
+            let (x, y) = (
+                (i % usize::from(look.area.w)),
+                (i / usize::from(look.area.w)),
+            );
+            !PAD.contains(look.area.x + x as u16, look.area.y + y as u16)
+        })
+        .collect();
+    let levels: Vec<u8> = beside.iter().map(|&i| look.normal[i]).collect();
+    eq(levels.contains(&11) && levels.contains(&12), true)?;
+    eq(
+        beside.iter().all(|&i| look.pressed[i] == look.normal[i]),
+        true,
+    )?;
+    // Letting go drew the frame shown again, so nothing is left for `advance`.
+    eq(p.advance(|_| {}, &zones), vec![])?;
+    eq(p.draws(), 1)
+}
+
+fn a_look_never_clicks() -> Result<(), String> {
     let mut p = pipe();
     p.first(&Zones::default());
     let toggle = ControlBox {
@@ -496,7 +552,9 @@ fn a_look_never_clicks_the_copy() -> Result<(), String> {
     };
     p.looks(&[toggle]);
     eq(p.advance(|_| {}, &Zones::default()), vec![])?;
-    // The copy's toggle is untouched: the same change on `next` still draws the same.
+    // Letting go brought the frame shown back, so nothing was left to draw.
+    eq(p.draws(), 1)?;
+    // The toggle is untouched: setting it still draws.
     let w = usize::from(E1003.width);
     eq(p.first(&Zones::default()).levels[850 * w + 140], 15)?;
     let u = p.advance(|c| c.set_toggled(true), &Zones::default());
@@ -633,7 +691,15 @@ fn main() {
                 "a_look_is_what_a_press_redraws_through_the_cut",
                 a_look_is_what_a_press_redraws_through_the_cut,
             ),
-            Case::new("a_look_never_clicks_the_copy", a_look_never_clicks_the_copy),
+            Case::new(
+                "a_look_over_a_picture_is_drawn_through_the_frame_s_zones",
+                a_look_over_a_picture_is_drawn_through_the_frame_s_zones,
+            ),
+            Case::new("a_look_never_clicks", a_look_never_clicks),
+            Case::new(
+                "looks_walk_no_scene_and_keep_what_is_not_yet_drawn",
+                looks_walk_no_scene_and_keep_what_is_not_yet_drawn,
+            ),
             Case::new(
                 "a_place_where_a_press_redraws_nothing_has_no_look",
                 a_place_where_a_press_redraws_nothing_has_no_look,

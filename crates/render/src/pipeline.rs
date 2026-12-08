@@ -126,8 +126,7 @@ pub struct Look {
 }
 
 /// One component and the frame the panel shows. What Slint redraws after a change is compared
-/// with that frame as it is drawn, and only the pixels that differ are sent. A second copy,
-/// `press`, is pressed to learn a control's look.
+/// with that frame as it is drawn, and only the pixels that differ are sent.
 pub struct Pipeline<T> {
     panel: Panel,
     bleed: u16,
@@ -135,27 +134,36 @@ pub struct Pipeline<T> {
     shown: Frame,
     /// `shown` has been drawn.
     drawn: bool,
-    press: (Surface, T),
+    /// Areas Slint marked dirty that `looks` took in without drawing them into `shown`.
+    pending: Vec<Rect>,
+    /// The picture zones of the last draw into `shown`, and its cut zones.
+    zones: (Vec<Rect>, Vec<Rect>),
+}
+
+/// Adds `area` to `pending` unless an area there holds it already.
+fn note(pending: &mut Vec<Rect>, area: Rect) {
+    if !pending.iter().any(|held| held.holds(area)) {
+        pending.push(area);
+    }
 }
 
 impl<T> Pipeline<T> {
-    /// `make` creates one component, shown, in its first state. Nothing is drawn yet.
+    /// `make` creates the component, shown, in its first state. Nothing is drawn yet.
     ///
     /// `bleed` is how far, in px, ink may reach outside an element's box (Slint marks only the
     /// box dirty). Every dirty area is grown by it on all sides before it is drawn and compared;
     /// each update still holds only the pixels that changed.
-    pub fn new(panel: Panel, bleed: u16, make: impl Fn() -> T) -> Self {
-        let live = Surface::tracking(panel, &make);
+    pub fn new(panel: Panel, bleed: u16, make: impl FnOnce() -> T) -> Self {
+        let live = Surface::tracking(panel, make);
         live.0.settle();
-        let press = Surface::tracking(panel, &make);
-        press.0.settle();
         Self {
             panel,
             bleed,
             live,
             shown: Frame::new(panel),
             drawn: false,
-            press,
+            pending: Vec::new(),
+            zones: Default::default(),
         }
     }
 
@@ -177,6 +185,7 @@ impl<T> Pipeline<T> {
     }
 
     fn draw_whole(&mut self, zones: &Zones) {
+        self.zones = (zones.pictures.to_vec(), zones.cut.to_vec());
         let shown = &mut self.shown;
         self.live
             .0
@@ -184,6 +193,7 @@ impl<T> Pipeline<T> {
                 shown.row_mut(y)[usize::from(x)..][..new.len()].copy_from_slice(new);
             });
         self.drawn = true;
+        self.pending.clear();
     }
 
     fn whole(&self) -> Update {
@@ -195,23 +205,22 @@ impl<T> Pipeline<T> {
         }
     }
 
-    /// Applies `change` to both copies and returns what differs from the frame shown, which then
-    /// holds it.
+    /// Applies `change` and returns what differs from the frame shown, which then holds it.
     ///
-    /// Everything not yet drawn counts, a tap's effect too (`press` learns of one only by
-    /// `change`). The areas Slint marks dirty are drawn once, in one pass, and only pixels that
-    /// differ are sent: a redraw that moves no pixel gives nothing. When the updates cover
-    /// `WHOLE_SHARE` of the screen, the whole screen is sent as one GC16 update instead.
+    /// Everything not yet drawn counts, a tap's effect too. The areas Slint marks dirty are
+    /// drawn once, in one pass, and only pixels that differ are sent: a redraw that moves no
+    /// pixel gives nothing. When the updates cover `WHOLE_SHARE` of the screen, the whole
+    /// screen is sent as one GC16 update instead.
     ///
     /// Before `first`, the look before `change` is drawn and taken as shown.
-    pub fn advance(&mut self, change: impl Fn(&T), zones: &Zones) -> Vec<Update> {
+    pub fn advance(&mut self, change: impl FnOnce(&T), zones: &Zones) -> Vec<Update> {
         if !self.drawn {
             self.draw_whole(zones);
         }
         change(&self.live.1);
-        change(&self.press.1);
-        let mut areas: Vec<Rect> = (self.live.0.changed_areas().iter())
-            .map(|dirty| grown(dirty, self.bleed, &self.panel))
+        self.pending.extend(self.live.0.changed_areas());
+        let mut areas: Vec<Rect> = (self.pending.drain(..))
+            .map(|dirty| grown(&dirty, self.bleed, &self.panel))
             .collect();
         // Grown areas may overlap: merge them, so no pixel is drawn or sent twice.
         while let Some((i, j)) = (0..areas.len())
@@ -224,6 +233,7 @@ impl<T> Pipeline<T> {
         if areas.is_empty() {
             return Vec::new();
         }
+        self.zones = (zones.pictures.to_vec(), zones.cut.to_vec());
         let mut changed = vec![Changed::default(); areas.len()];
         let (shown, top) = (&mut self.shown, self.panel.levels - 1);
         self.live.0.draw(&areas, zones, |x, y, new| {
@@ -263,52 +273,71 @@ impl<T> Pipeline<T> {
 
     /// One entry for each control; `None` where a press redraws nothing.
     ///
-    /// The `press` copy has no callbacks. It is pressed at the centre of the control's tap box and
-    /// what Slint redraws, within the drawn box, is the area. `pressed` is that area with the
-    /// drawn box as the cut zone; `normal` is the same area after letting go. Neither uses picture
-    /// zones, so a control over a picture gets no dither.
+    /// The component is pressed at the centre of the control's tap box, and what Slint redraws,
+    /// within the drawn box, is the area. `pressed` is that redraw through the zones of the last
+    /// `advance` with the drawn box as one more cut zone; `normal` is the same area of the frame
+    /// shown. The press is then cancelled, not released, so nothing is clicked.
     ///
-    /// Call it after `advance`: a tap's change reaches this copy only through `advance(change)`,
-    /// so looks taken between a tap and that `advance` are the old ones.
+    /// Call it after `advance`: the frame shown holds a change only once `advance` has drawn it.
     pub fn looks(&mut self, controls: &[ControlBox]) -> Vec<Option<Look>> {
-        // Take in what `advance` changed, so a press shows only itself.
-        self.press.0.render_changed(&Zones::default());
+        if !self.drawn {
+            self.draw_whole(&Zones::default());
+        }
+        // What is not yet drawn stays for `advance`, so a press shows only itself.
+        for area in self.live.0.changed_areas() {
+            note(&mut self.pending, area);
+        }
         controls.iter().map(|c| self.look(c)).collect()
     }
 
-    fn look(&self, c: &ControlBox) -> Option<Look> {
-        let none = Zones::default();
-        let (x, y) = (c.tap.x + c.tap.w / 2, c.tap.y + c.tap.h / 2);
-        let cut = [c.drawn];
-        let zones = Zones {
-            pictures: &[],
+    fn look(&mut self, c: &ControlBox) -> Option<Look> {
+        // The zones the frame shown was drawn through, and the same with the control cut.
+        let (pictures, cut) = (&self.zones.0, &self.zones.1);
+        let as_shown = Zones { pictures, cut };
+        let cut: Vec<Rect> = cut.iter().copied().chain([c.drawn]).collect();
+        let as_held = Zones {
+            pictures,
             cut: &cut,
         };
-        let s = &self.press.0;
-        s.press(x, y);
-        let held = c.drawn.aligned(&self.panel);
-        let area = s
-            .render_changed(&zones)
-            .into_iter()
-            .map(|(r, _)| r)
-            .reduce(|a, b| a.union(&b))
-            .and_then(|r| {
-                let (x, y) = (r.x.max(held.x), r.y.max(held.y));
-                let (right, bottom) = (r.right().min(held.right()), r.bottom().min(held.bottom()));
-                (x < right && y < bottom).then(|| Rect::new(x, y, right - x, bottom - y))
-            });
-        let pressed = area.map(|a| s.render_area(a, &zones));
-        // Cancelled, not released: no click, so no state in the copy can flip.
-        s.cancel();
-        // Drawing the area leaves Slint knowing the look; with none, take in the release.
-        let normal = area.map(|a| s.render_area(a, &none));
-        if area.is_none() {
-            s.render_changed(&none);
+        let live = &self.live.0;
+        live.press(c.tap.x + c.tap.w / 2, c.tap.y + c.tap.h / 2);
+        // Only what the press dirtied is drawn: no other line of the scene is walked.
+        let redrawn = live.render_changed(&as_held);
+        live.cancel();
+        // Letting go is drawn too. Where that is not the frame shown, `advance` draws again.
+        for (r, levels) in live.render_changed(&as_shown) {
+            if self.shown.area(r) != levels {
+                note(&mut self.pending, r);
+            }
+        }
+        let all = redrawn.iter().map(|(r, _)| *r).reduce(|a, b| a.union(&b))?;
+        let area = all.overlap(&c.drawn.aligned(&self.panel))?;
+        let normal = self.shown.area(area);
+        let (w, top) = (usize::from(area.w), self.panel.levels - 1);
+        // Where Slint redrew nothing, the cut alone makes the pressed look.
+        let mut pressed = normal.clone();
+        for (i, level) in pressed.iter_mut().enumerate() {
+            if c.drawn
+                .contains(area.x + (i % w) as u16, area.y + (i / w) as u16)
+            {
+                *level = if *level > top / 2 { top } else { 0 };
+            }
+        }
+        for (r, levels) in &redrawn {
+            let Some(part) = r.overlap(&area) else {
+                continue;
+            };
+            let n = usize::from(part.w);
+            for y in part.y..part.bottom() {
+                let from = usize::from(y - r.y) * usize::from(r.w) + usize::from(part.x - r.x);
+                let to = usize::from(y - area.y) * w + usize::from(part.x - area.x);
+                pressed[to..to + n].copy_from_slice(&levels[from..from + n]);
+            }
         }
         Some(Look {
-            area: area?,
-            normal: normal?,
-            pressed: pressed?,
+            area,
+            normal,
+            pressed,
         })
     }
 

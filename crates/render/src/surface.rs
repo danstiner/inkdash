@@ -121,7 +121,7 @@ impl Surface {
         });
     }
 
-    /// How many times `render`, `render_area` or `draw` has drawn.
+    /// How many times `render` or `draw` has drawn.
     #[doc(hidden)]
     pub fn renders(&self) -> usize {
         self.renders.get()
@@ -134,13 +134,6 @@ impl Surface {
             frame.row_mut(y)[usize::from(x)..][..levels.len()].copy_from_slice(levels);
         });
         frame
-    }
-
-    /// The levels of `area` alone.
-    pub fn render_area(&self, area: Rect, zones: &Zones) -> Vec<u8> {
-        let mut out = Vec::with_capacity(usize::from(area.w) * usize::from(area.h));
-        self.draw(&[area], zones, |_, _, levels| out.extend_from_slice(levels));
-        out
     }
 
     /// Draws `areas`, which must not overlap: `row` gets the levels of each of their rows, with

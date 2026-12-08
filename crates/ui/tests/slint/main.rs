@@ -489,10 +489,14 @@ fn main() {
                 looks::normal_is_the_frame_before_the_press,
             ),
             Case::new(
-                "pressing_the_copy_fires_nothing_and_changes_no_other_copy",
-                looks::pressing_the_copy_fires_nothing_and_changes_no_other_copy,
+                "taking_looks_fires_nothing_and_leaves_the_frame",
+                looks::taking_looks_fires_nothing_and_leaves_the_frame,
             ),
             Case::new("a_look_follows_an_update", looks::a_look_follows_an_update),
+            Case::new(
+                "on_every_view_looks_repeat_and_leave_nothing_to_draw",
+                looks::on_every_view_looks_repeat_and_leave_nothing_to_draw,
+            ),
         ],
     )
 }

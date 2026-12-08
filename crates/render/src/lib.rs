@@ -59,6 +59,13 @@ impl Rect {
         self.x < o.right() && o.x < self.right() && self.y < o.bottom() && o.y < self.bottom()
     }
 
+    /// The part in both; `None` when they do not intersect.
+    pub fn overlap(&self, o: &Rect) -> Option<Rect> {
+        let (x, y) = (self.x.max(o.x), self.y.max(o.y));
+        let (right, bottom) = (self.right().min(o.right()), self.bottom().min(o.bottom()));
+        (x < right && y < bottom).then(|| Rect::new(x, y, right - x, bottom - y))
+    }
+
     /// The smallest rect holding both.
     pub fn union(&self, o: &Rect) -> Rect {
         let (x, y) = (self.x.min(o.x), self.y.min(o.y));
@@ -367,6 +374,10 @@ mod tests {
         let (a, b) = (Rect::new(0, 0, 4, 4), Rect::new(3, 5, 4, 1));
         assert!(a.intersects(&Rect::new(3, 3, 4, 4)) && !a.intersects(&b));
         assert_eq!(a.union(&b), Rect::new(0, 0, 7, 6));
+        assert_eq!(
+            (a.overlap(&Rect::new(3, 3, 4, 4)), a.overlap(&b)),
+            (Some(Rect::new(3, 3, 1, 1)), None)
+        );
     }
 
     #[test]

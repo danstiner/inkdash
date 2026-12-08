@@ -220,7 +220,7 @@ impl Page {
 }
 
 /// Shows the gallery's first page, then changes page on a two-finger tap or a swipe. On the
-/// touch-sizes page a tap goes to the live copy and the change is sent on the plain path.
+/// touch-sizes page a tap goes to the app and the change is sent on the plain path.
 fn gallery(
     board: &mut board::Board,
     touch: &mut touch::Touch,
@@ -322,7 +322,7 @@ fn log_tap(x: u16, y: u16) {
     }
 }
 
-/// Taps the live copy at `at`, lets the other copies learn the change, and sends it.
+/// Taps the app at `at` and sends what that changed.
 /// Times are from the last touching report before the lift.
 fn tapped(
     pipe: &mut Pipeline<ui::App>,
@@ -332,8 +332,7 @@ fn tapped(
     behind: &mut bool,
 ) -> anyhow::Result<()> {
     pipe.tap(at.0, at.1);
-    let lit = pipe.next().get_lit();
-    let updates = pipe.advance(|app| app.set_lit(lit.clone()), zones);
+    let updates = pipe.advance(|_| {}, zones);
     let touched = dev.touched;
     dev.marks = Marks::default();
     send_all(pipe, dev, zones, updates, behind)?;
