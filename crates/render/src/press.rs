@@ -22,7 +22,7 @@ pub struct Control {
 /// One press, on the controller's clock.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PressTiming {
-    /// Its place in the controls when it was touched.
+    /// Its place, when it was touched, among the controls that have a look.
     pub control: usize,
     /// When the touch was reported.
     pub touch: Duration,
@@ -132,27 +132,32 @@ impl Scheduler {
         }
     }
 
-    /// The controls on screen once every update given so far is shown. One that is unchanged,
-    /// with no update over its area, stays as it is, prepared or pressed. Any other is
-    /// loaded again, after the updates over it; one that was pressed is released as it was.
+    /// The controls on screen once every update given so far is shown, by their boxes. One
+    /// whose boxes are as before, with no update over its area, stays as it is, prepared or
+    /// pressed. `look` is asked for any other: with a look it is loaded, after the updates
+    /// over it; with none it takes no press. One that was pressed is released as it was.
     ///
     /// Give a change's updates first, then its controls. A pressed control that is gone with
     /// no update over it would be released, in its old look, over the new one.
-    pub fn set_controls(&mut self, controls: Vec<Control>) {
+    pub fn set_controls(
+        &mut self,
+        boxes: &[ControlBox],
+        mut look: impl FnMut(&ControlBox) -> Option<Look>,
+    ) {
         let old = std::mem::take(&mut self.slots).into_iter().map(Some);
         let mut old: Vec<Option<Slot>> = old.collect();
         // Where each slot that stays has gone.
         let mut moved = vec![None; old.len()];
-        for control in controls {
-            let same =
-                |s: &Option<Slot>| s.as_ref().is_some_and(|s| !s.stale && s.control == control);
-            let kept = old.iter().position(same);
-            if let Some(i) = kept {
-                moved[i] = Some(self.slots.len());
-            }
-            let kept = kept.and_then(|i| old[i].take());
-            let slot = kept.unwrap_or_else(|| Slot::new(control, self.top));
-            self.slots.push(slot);
+        for &boxes in boxes {
+            let same = |s: &Slot| !s.stale && s.control.boxes == boxes;
+            let slot = match old.iter().position(|s| s.as_ref().is_some_and(same)) {
+                Some(i) => {
+                    moved[i] = Some(self.slots.len());
+                    old[i].take()
+                }
+                None => look(&boxes).map(|look| Slot::new(Control { boxes, look }, self.top)),
+            };
+            self.slots.extend(slot);
         }
         // One that is gone while pressed stays until its release, out of date.
         for (i, s) in old.into_iter().enumerate() {
