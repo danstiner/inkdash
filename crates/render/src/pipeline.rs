@@ -22,6 +22,9 @@ pub struct Update {
 ///
 /// `old` and `new` are the levels of `area`. The waveform follows the changed pixels alone.
 pub fn diff(panel: &Panel, area: Rect, old: &[u8], new: &[u8]) -> Option<Update> {
+    if area.w == 0 || area.h == 0 {
+        return None;
+    }
     let w = usize::from(area.w);
     let top = panel.levels - 1;
     let mut changed: Option<Rect> = None;
@@ -84,6 +87,10 @@ impl<T> Pipeline<T> {
     }
 
     /// Applies `change` to both copies and returns what differs on screen.
+    ///
+    /// An area Slint redraws whose pixels all end black or white is sent as DU without being
+    /// compared, so a repaint that moves no such pixel still gives one update (it drives
+    /// nothing visible). A tap changes `next` only: `shown` learns it by the next `change`.
     pub fn advance(&mut self, change: impl Fn(&T), zones: &Zones) -> Vec<Update> {
         change(&self.next.1);
         let top = self.panel.levels - 1;

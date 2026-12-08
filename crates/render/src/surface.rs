@@ -291,6 +291,7 @@ impl LineBufferProvider for AreaLines<'_> {
         if a >= b {
             return;
         }
+        self.line[range.clone()].fill(Grey(255));
         render_fn(&mut self.line[range.clone()]);
         let row = (y - usize::from(area.y)) * usize::from(area.w);
         self.panel.reduce(
