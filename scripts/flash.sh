@@ -20,6 +20,7 @@ cd "$root"
 
 scripts/patch-crates.sh --check || scripts/patch-crates.sh
 (cd firmware && cargo build --release)
+scripts/image-size.sh
 elf=firmware/target/xtensa-esp32s3-espidf/release/firmware
 
 if [ -n "${ESPFLASH_PORT:-}" ]; then
