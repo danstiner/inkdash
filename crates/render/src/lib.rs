@@ -1,11 +1,13 @@
 mod gestures;
 pub mod model;
 mod pipeline;
+mod press;
 mod surface;
 mod touch;
 pub use gestures::{Direction, Event, Gestures};
 pub use model::{Controller, send};
 pub use pipeline::{Look, Pipeline, Update, Waveform, diff};
+pub use press::{Control, Scheduler};
 pub use surface::Surface;
 pub use touch::{TouchMap, calibration};
 
