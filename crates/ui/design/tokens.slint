@@ -34,7 +34,7 @@ export global Size {
     out property <length> lead: 108px;    // a row's time column: fits "00:00" in Body, whatever the touch size
     out property <length> circle: 90px;   // a circle button's diameter, 10 mm
     out property <length> icon: 54px;     // an icon's square
-    out property <length> header: 126px;  // a page's header: holds Headline's 118 px box, and a control with 9 px over
+    out property <length> header: 126px;  // a page's header: holds Headline's 120 px box, and a control with 9 px over
     out property <length> pager-number: 144px; // the slot for "12 / 12" between a pager's chevrons
     out property <length> box: 36px;      // a checkbox's square, as tall as body text
     // An icon's line: an eighteenth of its size, to a whole pixel, at least 2 px.
@@ -87,8 +87,13 @@ export struct TextStyle {
     size: length,
     // Distance from one baseline to the next.
     line-pitch: length,
-    // The element's height. Slint clips text to it, so it holds the ink.
+    // The element's height. It holds every glyph's ink in the style's font file, with the
+    // inset above it, so an accent never spills out of it.
     box-height: length,
+    // How far the text sits below the top of the box, for the tallest accented capital.
+    // Slint lays text out from the box top and offers no padding, so the line is made taller
+    // by twice the inset: single-line styles only, as it also spreads wrapped lines.
+    inset: length,
     tracking: length,
     caps: bool,
 }
@@ -100,13 +105,13 @@ export global Type {
     out property <string> sans: "Zen Kaku Gothic Antique";
     // Both families' natural line height, in ems. Slint's line height factor multiplies it.
     out property <float> natural-line: 1.448;
-    out property <TextStyle> display: { name: "Display", family: self.serif, weight: 700, size: 180px, line-pitch: 157px, box-height: 261px, tracking: 0, caps: false };
-    out property <TextStyle> headline: { name: "Headline", family: self.serif, weight: 700, size: 81px, line-pitch: 89px, box-height: 118px, tracking: 0, caps: false };
-    out property <TextStyle> title: { name: "Title", family: self.serif, weight: 700, size: 54px, line-pitch: 59px, box-height: 79px, tracking: 0, caps: false };
-    out property <TextStyle> body-large: { name: "Body Large", family: self.serif, weight: 500, size: 45px, line-pitch: 63px, box-height: 66px, tracking: 0, caps: false };
-    out property <TextStyle> body: { name: "Body", family: self.sans, weight: 500, size: 36px, line-pitch: 47px, box-height: 53px, tracking: 0, caps: false };
-    out property <TextStyle> body-emphasized: { name: "Body Emphasized", family: self.sans, weight: 700, size: 36px, line-pitch: 47px, box-height: 53px, tracking: 0, caps: false };
-    out property <TextStyle> body-secondary: { name: "Body Secondary", family: self.sans, weight: 400, size: 36px, line-pitch: 47px, box-height: 53px, tracking: 0, caps: false };
-    out property <TextStyle> label: { name: "Label", family: self.sans, weight: 500, size: 32px, line-pitch: 41px, box-height: 47px, tracking: 1px, caps: true };
+    out property <TextStyle> display: { name: "Display", family: self.serif, weight: 700, size: 180px, line-pitch: 157px, box-height: 285px, inset: 24px, tracking: 0, caps: false };
+    out property <TextStyle> headline: { name: "Headline", family: self.serif, weight: 700, size: 81px, line-pitch: 89px, box-height: 120px, inset: 2px, tracking: 0, caps: false };
+    out property <TextStyle> title: { name: "Title", family: self.serif, weight: 700, size: 54px, line-pitch: 59px, box-height: 81px, inset: 2px, tracking: 0, caps: false };
+    out property <TextStyle> body-large: { name: "Body Large", family: self.serif, weight: 500, size: 45px, line-pitch: 63px, box-height: 66px, inset: 0px, tracking: 0, caps: false };
+    out property <TextStyle> body: { name: "Body", family: self.sans, weight: 500, size: 36px, line-pitch: 47px, box-height: 53px, inset: 0px, tracking: 0, caps: false };
+    out property <TextStyle> body-emphasized: { name: "Body Emphasized", family: self.sans, weight: 700, size: 36px, line-pitch: 47px, box-height: 53px, inset: 0px, tracking: 0, caps: false };
+    out property <TextStyle> body-secondary: { name: "Body Secondary", family: self.sans, weight: 400, size: 36px, line-pitch: 47px, box-height: 53px, inset: 0px, tracking: 0, caps: false };
+    out property <TextStyle> label: { name: "Label", family: self.sans, weight: 500, size: 32px, line-pitch: 41px, box-height: 47px, inset: 0px, tracking: 1px, caps: true };
     out property <[TextStyle]> all: [self.display, self.headline, self.title, self.body-large, self.body, self.body-emphasized, self.body-secondary, self.label];
 }

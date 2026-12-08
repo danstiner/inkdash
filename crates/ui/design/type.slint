@@ -5,8 +5,9 @@ component Styled inherits Text {
     font-family: style.family;
     font-weight: style.weight;
     font-size: style.size;
-    // The factor scales the font's natural line height, so the pitch is divided by it.
-    line-height-factor: style.line-pitch / (Type.natural-line * style.size);
+    // The factor scales the font's natural line height, so the pitch is divided by it. The
+    // extra line height splits above and below the text, which puts the inset above it.
+    line-height-factor: (style.line-pitch + 2 * style.inset) / (Type.natural-line * style.size);
     letter-spacing: style.tracking;
     height: style.box-height;
     color: Palette.ink;

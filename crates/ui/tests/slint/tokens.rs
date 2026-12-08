@@ -104,13 +104,8 @@ fn extent(bytes: &[u8], chars: impl Iterator<Item = char>) -> (f32, f32, f32) {
     )
 }
 
-/// Styles whose box is shorter than the tallest glyph of their file, and by how many px that
-/// glyph (an accented capital in Shippori 700) reaches above it and the 1 px clear, rounded up.
-/// Slint clips it. The check lets each style overhang by no more than this. The boxes are the design's to raise.
-const OVERHANG: [(&str, f32); 3] = [("Display", 22.0), ("Headline", 1.0), ("Title", 1.0)];
-
-/// Slint clips text to its element. Each style's sample must leave 1 px clear above and below,
-/// and so must the tallest and the deepest glyph its file maps, placed on the sample's baseline.
+/// Each style's box must hold its sample with 1 px clear above and below, and so must the
+/// tallest and the deepest glyph its file maps, placed on the sample's baseline.
 pub fn every_style_holds_its_ink() -> Result<(), String> {
     let (surface, app) = show(View::Fit);
     let p = page(&surface);
@@ -152,11 +147,7 @@ pub fn every_style_holds_its_ink() -> Result<(), String> {
         let baseline = f32::from(ink.y + ink.h) + sample_depth * scale;
         let (top, bottom, _) = extent(file.bytes, (0..=0x10ffff).filter_map(char::from_u32));
         let (tallest, deepest) = (baseline - top * scale, baseline - bottom * scale);
-        let over = OVERHANG
-            .iter()
-            .find(|(name, _)| s.name == *name)
-            .map_or(0.0, |o| o.1);
-        if tallest + over < 1.0 || deepest + 1.0 > h {
+        if tallest < 1.0 || deepest + 1.0 > h {
             return Err(format!(
                 "{}: {} holds glyphs reaching {tallest:.1}..{deepest:.1} in a box of {h}",
                 s.name, file.file
