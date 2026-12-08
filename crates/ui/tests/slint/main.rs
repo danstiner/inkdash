@@ -7,6 +7,7 @@ mod icons;
 mod looks;
 mod navigation;
 mod reach;
+mod runner;
 mod text;
 mod tokens;
 mod touch;
@@ -500,6 +501,18 @@ fn main() {
             Case::new(
                 "on_every_view_looks_repeat_and_leave_nothing_to_draw",
                 looks::on_every_view_looks_repeat_and_leave_nothing_to_draw,
+            ),
+            Case::new(
+                "every_gallery_control_presses_and_taps_on_the_model",
+                runner::every_gallery_control_presses_and_taps_on_the_model,
+            ),
+            Case::new(
+                "a_tap_in_a_gutter_goes_to_the_nearer_control",
+                runner::a_tap_in_a_gutter_goes_to_the_nearer_control,
+            ),
+            Case::new(
+                "a_press_that_strays_fires_nothing",
+                runner::a_press_that_strays_fires_nothing,
             ),
         ],
     )
