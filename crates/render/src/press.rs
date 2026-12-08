@@ -1,6 +1,7 @@
 //! Presses: every control's pressed look waits in the controller's memory, so a touch only
 //! starts the ink. A press uses the fast table; its release is driven in full on the real one.
 
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use crate::{ControlBox, Controller, Look, Panel, Rect, Waveform};
@@ -15,6 +16,27 @@ use crate::{ControlBox, Controller, Look, Panel, Rect, Waveform};
 pub struct Control {
     pub boxes: ControlBox,
     pub look: Look,
+}
+
+/// One press, on the controller's clock.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PressTiming {
+    pub control: usize,
+    /// When the touch was reported.
+    pub touch: Duration,
+    /// When the pressed look's waveform started, and when `step` first found it had run:
+    /// later than the waveform's end if `step` is called late.
+    pub ink: Duration,
+    pub shown: Duration,
+    pub lift: Duration,
+    /// The same for the release.
+    pub release_ink: Duration,
+    pub released: Duration,
+    /// Spent switching tables once one of its looks was the next to show. A switch made
+    /// ahead, while it was held or between presses, is not counted.
+    pub switching: Duration,
+    /// Lifted as a tap, not cancelled.
+    pub tapped: bool,
 }
 
 struct Slot {
@@ -34,8 +56,7 @@ struct Slot {
 
 /// From the touch until the release starts.
 struct Press {
-    touch: Duration,
-    lift: Duration,
+    timing: PressTiming,
     /// The pressed look's waveform has run in full.
     shown: bool,
 }
@@ -43,7 +64,7 @@ struct Press {
 /// The waveform that is running.
 enum Running {
     Press(usize),
-    Release,
+    Release(PressTiming),
 }
 
 /// Decides what the controller does next, one command at a time and never while it is busy.
@@ -54,7 +75,11 @@ pub struct Scheduler {
     /// The table the controller has on.
     fast: bool,
     running: Option<Running>,
+    done: VecDeque<PressTiming>,
 }
+
+/// `timings` keeps the newest presses, this many.
+const KEPT: usize = 32;
 
 impl Scheduler {
     pub fn new(panel: Panel) -> Self {
@@ -64,6 +89,7 @@ impl Scheduler {
             held: None,
             fast: false,
             running: None,
+            done: VecDeque::new(),
         }
     }
 
@@ -109,24 +135,33 @@ impl Scheduler {
         self.cancel(now);
         let holds = |s: &Slot| s.control.boxes.tap.contains(at.0, at.1);
         let i = self.slots.iter().position(holds)?;
-        let (touch, lift, shown) = (now, now, false);
-        let press = Press { touch, lift, shown };
+        let (control, touch) = (i, now);
+        let timing = PressTiming {
+            control,
+            touch,
+            ..Default::default()
+        };
         // Touched again before its release starts, a control stays pressed: one press.
-        self.slots[i].press.get_or_insert(press);
+        let shown = false;
+        self.slots[i].press.get_or_insert(Press { timing, shown });
         self.held = Some(i);
         Some(i)
     }
 
     /// The finger lifted: a tap.
     pub fn lift(&mut self, now: Duration) {
-        if let Some(p) = self.held.take().and_then(|i| self.slots[i].press.as_mut()) {
-            p.lift = now;
-        }
+        self.let_go(now, true);
     }
 
     /// Released with no tap. The ink is the same.
     pub fn cancel(&mut self, now: Duration) {
-        self.lift(now);
+        self.let_go(now, false);
+    }
+
+    fn let_go(&mut self, now: Duration, tapped: bool) {
+        if let Some(p) = self.held.take().and_then(|i| self.slots[i].press.as_mut()) {
+            (p.timing.lift, p.timing.tapped) = (now, tapped);
+        }
     }
 
     /// Whether control `i` should look pressed. A press is shown in full even after the
@@ -142,7 +177,7 @@ impl Scheduler {
         let waiting = (0..self.slots.len()).filter_map(|i| {
             let (s, press) = (&self.slots[i], self.wants(i));
             let p = s.press.as_ref()?;
-            let since = if press { p.touch } else { p.lift };
+            let since = if press { p.timing.touch } else { p.timing.lift };
             let free = !press || !s.clash.iter().any(|&j| self.slots[j].panel);
             (s.panel != press && free).then_some((!press, since, i))
         });
@@ -179,31 +214,52 @@ impl Scheduler {
         if c.busy() {
             return Ok(false);
         }
-        if let Some(Running::Press(i)) = self.running.take()
-            && let Some(p) = &mut self.slots[i].press
-        {
-            p.shown = true;
+        let now = c.now();
+        match self.running.take() {
+            Some(Running::Press(i)) => {
+                if let Some(p) = &mut self.slots[i].press {
+                    (p.timing.shown, p.shown) = (now, true);
+                }
+            }
+            Some(Running::Release(timing)) => {
+                self.done.truncate(KEPT - 1);
+                self.done.push_front(PressTiming {
+                    released: now,
+                    ..timing
+                });
+            }
+            None => {}
         }
 
         if let Some(i) = self.next_show() {
             // A press is on the fast table, a release on the real one.
             let press = self.wants(i);
             if self.fast != press {
-                return self.table(c, press);
+                self.table(c, press)?;
+                if let Some(p) = &mut self.slots[i].press {
+                    p.timing.switching += c.now() - now;
+                }
+                return Ok(true);
             }
             if self.slots[i].memory != Some(press) {
                 return self.load(c, i, press);
             }
             let s = &mut self.slots[i];
+            // `next_show` gives only a control with a press.
+            let Some(p) = &mut s.press else {
+                return Ok(false);
+            };
             let waveform = if press { Waveform::Du } else { s.release };
             c.show(s.control.look.area, waveform)?;
             s.panel = press;
-            self.running = Some(if press {
-                Running::Press(i)
+            if press {
+                p.timing.ink = c.now();
+                self.running = Some(Running::Press(i));
             } else {
-                s.press = None;
-                Running::Release
-            });
+                // The release ends the press: its timing goes with the waveform.
+                p.timing.release_ink = c.now();
+                self.running = s.press.take().map(|p| Running::Release(p.timing));
+            }
             return Ok(true);
         }
 
@@ -226,6 +282,11 @@ impl Scheduler {
     pub fn settled(&self) -> bool {
         let idle = self.running.is_none() && self.slots.iter().all(|s| s.press.is_none());
         idle && self.fast && self.to_prepare().is_none()
+    }
+
+    /// The presses that have finished since the last call, oldest first.
+    pub fn timings(&mut self) -> Vec<PressTiming> {
+        std::mem::take(&mut self.done).into_iter().rev().collect()
     }
 }
 
