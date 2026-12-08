@@ -73,6 +73,9 @@ jobs:
           key: ${{ runner.os }}-firmware-esp${{ env.ESP_TOOLCHAIN }}-${{ hashFiles('firmware/Cargo.lock', 'firmware/Cargo.toml', 'firmware/sdkconfig.defaults', 'firmware/.cargo/config.toml', 'firmware/rust-toolchain.toml', 'patches/**') }}
           # An older build still saves ESP-IDF and most crates; cargo rebuilds what changed.
           restore-keys: ${{ runner.os }}-firmware-esp${{ env.ESP_TOOLCHAIN }}-
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: espflash@4.7.0
       # A restored .patched/ is kept while its stamp matches, so its files keep
       # their times and cargo doesn't rebuild Slint.
       - name: Patch the crates the device build needs
@@ -86,6 +89,9 @@ jobs:
       - name: Build the firmware
         working-directory: firmware
         run: cargo build --release --locked
+      - name: Check the image's size
+        shell: bash
+        run: scripts/image-size.sh 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Save ESP-IDF and the build
         if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
