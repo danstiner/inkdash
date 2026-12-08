@@ -43,11 +43,13 @@ slint::slint! {
         in property <bool> lit;
         in property <bool> grey;
         in property <bool> wash;
+        in property <bool> lit2;
         in property <string> note;
         in property <string> accent: "Å";
         in-out property <bool> toggled;
         Text { x: 800px; y: 100px; height: 40px; font-size: 32px; text: "Hello Hello Hello"; }
         Rectangle { x: 884px; y: 100px; width: 40px; height: 40px; background: lit ? black : white; }
+        Rectangle { x: 910px; y: 130px; width: 40px; height: 40px; background: lit2 ? black : white; }
         Rectangle { x: 1000px; y: 300px; width: 64px; height: 64px; background: grey ? rgb(110, 110, 110) : white; }
         Text { x: 1200px; y: 300px; font-size: 32px; text: note; }
         // Styled as the design's Display: 180 px, a 157 px line pitch, a 261 px box.
@@ -354,7 +356,16 @@ fn a_small_change_still_diffs() -> Result<(), String> {
     let u = p.advance(|c| c.set_lit(true), &Zones::default());
     eq((u.len(), u[0].waveform), (1, Waveform::Du))?;
     eq(u[0].area.w <= 64 && u[0].area.h <= 40, true)?;
-    eq(p.shown_renders() > 1, true)
+    eq(p.shown_renders() > 1, true)?;
+    // Two changes whose grown areas overlap are one update, not two.
+    let u = p.advance(
+        |c| {
+            c.set_lit(false);
+            c.set_lit2(true);
+        },
+        &Zones::default(),
+    );
+    eq(u.len(), 1)
 }
 
 fn a_tap_reaches_only_the_live_copy() -> Result<(), String> {

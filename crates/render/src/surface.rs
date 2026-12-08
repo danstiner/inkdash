@@ -122,6 +122,7 @@ impl Surface {
     }
 
     /// How many times `render` or `render_area` has drawn.
+    #[doc(hidden)]
     pub fn renders(&self) -> usize {
         self.renders.get()
     }

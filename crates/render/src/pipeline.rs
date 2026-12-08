@@ -121,9 +121,18 @@ impl<T> Pipeline<T> {
         change(&self.next.1);
         let top = self.panel.levels - 1;
         let mut updates = Vec::new();
-        let areas: Vec<Rect> = (self.next.0.render_changed(zones).iter())
-            .map(|(dirty, _)| grown(dirty, self.bleed, &self.panel))
-            .collect();
+        let mut areas: Vec<Rect> = Vec::new();
+        for (dirty, _) in self.next.0.render_changed(zones) {
+            areas.push(grown(&dirty, self.bleed, &self.panel));
+        }
+        // Grown areas may overlap: merge them, so no pixel is counted or sent twice.
+        while let Some((i, j)) = (0..areas.len())
+            .flat_map(|i| (i + 1..areas.len()).map(move |j| (i, j)))
+            .find(|&(i, j)| areas[i].intersects(&areas[j]))
+        {
+            areas[i] = areas[i].union(&areas[j]);
+            areas.swap_remove(j);
+        }
         let covered: u32 = areas.iter().map(|a| u32::from(a.w) * u32::from(a.h)).sum();
         let screen = self.panel.screen();
         if covered * WHOLE_SHARE.1 >= u32::from(screen.w) * u32::from(screen.h) * WHOLE_SHARE.0 {
@@ -156,6 +165,7 @@ impl<T> Pipeline<T> {
     }
 
     /// How many times the old copy has been drawn.
+    #[doc(hidden)]
     pub fn shown_renders(&self) -> usize {
         self.shown.0.renders()
     }
