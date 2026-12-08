@@ -3,9 +3,10 @@
 use std::time::Duration;
 
 use render::model::{Command, Model};
-use render::{Control, ControlBox, Controller, E1003, Frame, Look, Rect, Scheduler, Waveform};
+use render::{Control, ControlBox, Controller, E1003, Frame, Look, Rect, Scheduler};
+use render::{Update, Waveform, diff};
 
-use Do::{Cancel, Lift, Touch};
+use Do::{Cancel, Flip, Lift, Touch};
 
 /// Each control's drawn box and the level of its top row. A's is a grey, as antialiased ink
 /// is; B is black and white. C and D are 4 px apart: on the grid, each one's area takes in a
@@ -19,28 +20,45 @@ const BOXES: [(Rect, u8); 4] = [
 /// On A, and in B's reach: outside its drawn box, inside its tap box.
 const ON_A: Do = Touch(200, 140);
 const BY_B: Do = Touch(390, 190);
+/// The page is 16 cells of 208 by 100 px, four to a row, and a flipped cell is inverted. A is
+/// in cell 4 and B across 5 and 6; cell 0 is beside every control's area.
+const GRID: Rect = Rect::new(96, 0, 832, 400);
+const OVER_A: u16 = 1 << 4;
+const BESIDE: u16 = 1;
 
 fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
 }
 
-/// The screen's levels over `area` while control `pressed` is pressed: a box is white under
-/// its top row, and black while pressed.
-fn levels(area: Rect, pressed: usize) -> Vec<u8> {
+/// The screen's levels over `area` while control `pressed` is pressed and the cells in
+/// `flips` are flipped: a box is white under its top row, and black while pressed.
+fn levels(area: Rect, pressed: usize, flips: u16) -> Vec<u8> {
     let points = (area.y..area.bottom()).flat_map(|y| (area.x..area.right()).map(move |x| (x, y)));
-    let level = |(x, y)| match BOXES.iter().position(|(r, _)| r.contains(x, y)) {
-        Some(i) if i == pressed => 0,
-        Some(i) if y == BOXES[i].0.y => BOXES[i].1,
-        _ => 15,
+    let level = |(x, y): (u16, u16)| {
+        let level = match BOXES.iter().position(|(r, _)| r.contains(x, y)) {
+            Some(i) if i == pressed => 0,
+            Some(i) if y == BOXES[i].0.y => BOXES[i].1,
+            _ => 15,
+        };
+        let flipped = GRID.contains(x, y) && (flips >> ((x - 96) / 208 + y / 100 * 4)) & 1 == 1;
+        if flipped { 15 - level } else { level }
     };
     points.map(level).collect()
 }
 
+/// Xorshift: the same numbers on every run.
+fn rand(seed: &mut u32, n: u16) -> u16 {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 17;
+    *seed ^= *seed << 5;
+    (*seed % u32::from(n)) as u16
+}
+
 /// Each look is its area of that screen, and each tap box is 16 px wider all round.
-fn controls() -> Vec<Control> {
+fn controls(flips: u16) -> Vec<Control> {
     let control = |(i, &(drawn, _)): (usize, &(Rect, u8))| {
         let area = drawn.aligned(&E1003);
-        let (normal, pressed) = (levels(area, usize::MAX), levels(area, i));
+        let (normal, pressed) = (levels(area, usize::MAX, flips), levels(area, i, flips));
         let look = Look {
             area,
             normal,
@@ -65,6 +83,8 @@ enum Do {
     Touch(u16, u16),
     Lift,
     Cancel,
+    /// An update that flips these cells, then the controls as they now look.
+    Flip(u16),
 }
 
 /// A model showing every control, and a scheduler that has settled on it.
@@ -72,6 +92,7 @@ struct Rig {
     m: Model,
     s: Scheduler,
     looks: Vec<Look>,
+    flips: u16,
     /// When the scheduler first settled, and the panel's hash then.
     start: Duration,
     began: u32,
@@ -80,19 +101,20 @@ struct Rig {
 impl Rig {
     fn new() -> Self {
         let (mut m, mut s, mut looks) = (Model::new(E1003), Scheduler::new(E1003), Vec::new());
-        for Control { look, .. } in controls() {
+        for Control { look, .. } in controls(0) {
             m.load(look.area, &look.normal).unwrap();
             m.show(look.area, Waveform::Gc16).unwrap();
             Controller::wait(&mut m).unwrap();
             looks.push(look);
         }
         m.log.clear();
-        s.set_controls(controls());
-        let (start, began) = (Duration::ZERO, m.panel.hash());
+        s.set_controls(controls(0));
+        let (flips, start, began) = (0, Duration::ZERO, m.panel.hash());
         let mut rig = Self {
             m,
             s,
             looks,
+            flips,
             start,
             began,
         };
@@ -132,8 +154,30 @@ impl Rig {
                 Touch(x, y) => drop(self.s.touch((x, y), now)),
                 Lift => self.s.lift(now),
                 Cancel => self.s.cancel(now),
+                Flip(cells) => {
+                    let update = self.flip(cells);
+                    self.s.update(update);
+                    self.s.set_controls(controls(self.flips));
+                }
             }
         }
+    }
+
+    /// Flips `cells`: the update that draws it. The looks are as they will then be.
+    fn flip(&mut self, cells: u16) -> Update {
+        let cell = |i: u16| Rect::new(96 + i % 4 * 208, i / 4 * 100, 208, 100);
+        let flipped = (0..16).filter(|i| (cells >> i) & 1 == 1).map(cell);
+        let area = flipped.reduce(|a, b| a.union(&b)).unwrap();
+        let old = levels(area, usize::MAX, self.flips);
+        self.flips ^= cells;
+        self.looks = controls(self.flips).into_iter().map(|c| c.look).collect();
+        diff(&E1003, area, &old, &levels(area, usize::MAX, self.flips)).unwrap()
+    }
+
+    /// The panel shows the page with nothing pressed, driven in full.
+    fn is_as_expected(&self) -> bool {
+        let page = levels(E1003.screen(), usize::MAX, self.flips);
+        self.m.panel.levels == page && self.m.under_driven() == 0
     }
 
     /// The script, then on until settled.
@@ -143,11 +187,11 @@ impl Rig {
     }
 
     /// The commands in the log: a table as `fast` or `real`, a load or a show as its
-    /// control and `load` or the waveform.
+    /// control, or `U` for an update, and `load` or the waveform.
     fn said(&self) -> String {
         let name = |area| {
             let control = self.looks.iter().position(|l| l.area == area);
-            ["A", "B", "C", "D"][control.unwrap()]
+            control.map_or("U", |i| ["A", "B", "C", "D"][i])
         };
         let word = |&(_, command): &(Duration, Command)| match command {
             Command::Table(fast) => if fast { "fast" } else { "real" }.to_string(),
@@ -331,12 +375,7 @@ fn timings_run_from_the_touch_report() {
 fn after_200_random_touches_the_panel_is_as_it_began() {
     let mut r = Rig::new();
     let mut seed = 0x2545_f491_u32;
-    let mut rand = |n: u16| {
-        seed ^= seed << 13;
-        seed ^= seed >> 17;
-        seed ^= seed << 5;
-        (seed % u32::from(n)) as u16
-    };
+    let mut rand = |n: u16| rand(&mut seed, n);
     let (mut time, mut script) = (0, Vec::new());
     for _ in 0..200 {
         // On a control, in its reach, or just past it.
@@ -360,4 +399,131 @@ fn after_200_random_touches_the_panel_is_as_it_began() {
     assert!(r.waits(2) != r.waits(3) && r.s.settled());
     // Only the newest timings are kept.
     assert_eq!(r.s.timings().len(), 32);
+}
+
+#[test]
+fn an_update_waits_for_presses() {
+    let mut r = Rig::new();
+    // Given over A while B's press runs. B's release goes first and leaves the real table on.
+    // A's press is forgotten: its ink has not started, and its look is out of date.
+    r.run(&[(0, BY_B), (30, Lift), (50, ON_A), (60, Flip(OVER_A))]);
+    let all = "B:Du real B:load B:Du U:load U:Gc16 A:load B:load fast";
+    assert_eq!((r.said().as_str(), r.s.timings().len()), (all, 1));
+    assert!(r.m.log[4].0 >= r.m.log[3].0 + ms(13 + 330) && r.is_as_expected());
+}
+
+#[test]
+fn an_update_over_a_prepared_control_reloads_it() {
+    let mut r = Rig::new();
+    let update = r.flip(OVER_A);
+    r.s.update(update);
+    r.steps(None);
+    // A's looks are out of date: it is not loaded, and takes no touch.
+    assert_eq!(r.said(), "real U:load U:Gc16 fast");
+    assert_eq!(r.s.touch((200, 140), r.m.now()), None);
+    r.s.set_controls(controls(r.flips));
+    r.steps(None);
+    assert!(r.said().ends_with("fast A:load") && r.waits(0));
+    r.m.log.clear();
+    r.play(&[(2000, ON_A)]);
+    assert_eq!(r.s.step(&mut r.m), Ok(true));
+    let area = r.looks[0].area;
+    let press = (r.start + ms(2000), Command::Show(area, Waveform::Du));
+    assert_eq!(
+        (r.m.log.as_slice(), r.m.now()),
+        (&[press][..], r.start + ms(2013))
+    );
+    assert_eq!(at(&r.m.panel, area), r.looks[0].pressed);
+    r.run(&[(2300, Lift)]);
+    assert!(r.said() == TAP && r.is_as_expected());
+}
+
+#[test]
+fn an_update_beside_a_control_leaves_it_prepared() {
+    let mut r = Rig::new();
+    r.run(&[(0, Flip(BESIDE))]);
+    // No load but the update's, and the fast table comes back.
+    assert_eq!(r.said(), "real U:load U:Du fast");
+    assert!(r.waits(0) && r.waits(1) && r.waits(2) && r.is_as_expected());
+    r.m.log.clear();
+    r.play(&[(1000, ON_A)]);
+    assert_eq!(r.s.step(&mut r.m), Ok(true));
+    assert_eq!(
+        (r.said().as_str(), r.m.log[0].0),
+        ("A:Du", r.start + ms(1000))
+    );
+}
+
+#[test]
+fn an_update_over_a_held_control_waits_for_its_release() {
+    let mut r = Rig::new();
+    // The update is over A and half of B. Until it is shown, B's new look is not loaded.
+    r.play(&[(0, ON_A), (300, Flip(OVER_A | 1 << 5)), (1500, Lift)]);
+    assert_eq!(r.said(), "A:Du real A:load");
+    r.steps(None);
+    // The release shows A as it was. After the update, both are prepared as they now look.
+    let all = "A:Du real A:load A:Gc16 U:load U:Gc16 A:load B:load fast";
+    assert_eq!((r.said().as_str(), r.m.log[3].0), (all, r.start + ms(1500)));
+    assert!(r.waits(0) && r.waits(1) && r.is_as_expected());
+    let t = r.s.timings();
+    assert!(t.len() == 1 && t[0].tapped && t[0].lift == r.start + ms(1500));
+}
+
+#[test]
+fn clear_ghost_runs_gc16_twice() {
+    let mut r = Rig::new();
+    let update = Update {
+        waveform: Waveform::Gc16,
+        clear_ghost: true,
+        ..r.flip(BESIDE)
+    };
+    r.s.update(update);
+    // A touch during the first does not come between them.
+    r.run(&[(200, ON_A), (250, Lift)]);
+    assert_eq!(r.said(), format!("real U:load U:Gc16 U:Gc16 fast {TAP}"));
+    // The second starts when the first ends, at the next step.
+    let between = r.m.log[3].0 - r.m.log[2].0;
+    assert!(between < ms(13 + 590 + 1) && r.is_as_expected());
+}
+
+#[test]
+fn a_press_during_an_update_waits_and_says_so() {
+    let mut r = Rig::new();
+    r.run(&[(0, Flip(BESIDE)), (100, ON_A), (1000, Lift)]);
+    assert_eq!(r.said(), format!("real U:load U:Du fast {TAP}"));
+    // The ink waits for the update's waveform, then for the fast table.
+    let (t, sent) = (r.s.timings()[0], |i: usize| r.m.log[i].0);
+    assert!(sent(3) >= sent(2) + ms(13 + 330) && t.ink - t.touch > ms(300));
+    assert_eq!(
+        (t.touch, t.switching, t.ink),
+        (r.start + ms(100), ms(20), sent(4) + ms(13))
+    );
+}
+
+#[test]
+fn after_random_presses_and_updates_the_panel_is_the_expected_frame() {
+    let mut r = Rig::new();
+    let mut seed = 0x9e37_79b9_u32;
+    let mut rand = |n: u16| rand(&mut seed, n);
+    let (mut time, mut script) = (0, Vec::new());
+    for _ in 0..400 {
+        script.push((
+            time,
+            match rand(6) {
+                0 | 1 => {
+                    let (on, _) = BOXES[usize::from(rand(BOXES.len() as u16))];
+                    Touch(on.x - 30 + rand(on.w + 60), on.y - 30 + rand(on.h + 60))
+                }
+                2 | 3 => Lift,
+                4 => Cancel,
+                _ => Flip(1 << rand(16) | 1 << rand(16)),
+            },
+        ));
+        time += u64::from(rand(500));
+    }
+    script.push((time, Lift));
+    r.run(&script);
+    assert!(r.is_as_expected() && r.s.settled() && r.said().ends_with("fast"));
+    // Every pressed look that can wait does, as it now is.
+    assert!(r.waits(0) && r.waits(1) && r.waits(2) != r.waits(3));
 }

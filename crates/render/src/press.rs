@@ -1,10 +1,11 @@
 //! Presses: every control's pressed look waits in the controller's memory, so a touch only
 //! starts the ink. A press uses the fast table; its release is driven in full on the real one.
+//! Page updates take their turn between them.
 
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use crate::{ControlBox, Controller, Look, Panel, Rect, Waveform};
+use crate::{ControlBox, Controller, Look, Panel, Rect, Update, Waveform};
 
 /// A control that shows a press: where a touch lands, and its two looks.
 ///
@@ -21,6 +22,7 @@ pub struct Control {
 /// One press, on the controller's clock.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PressTiming {
+    /// Its place in the controls when it was touched.
     pub control: usize,
     /// When the touch was reported.
     pub touch: Duration,
@@ -47,11 +49,42 @@ struct Slot {
     /// pair only one can wait in memory, or be pressed, at a time.
     clash: Vec<usize>,
     /// Whether it is the pressed look, not the normal one, that the controller's memory
-    /// holds; `None` once a load for a control it clashes with has gone over the area.
+    /// holds; `None` at first, and once a load for a control it clashes with has gone over
+    /// the area.
     memory: Option<bool>,
+    /// An update goes over its area, so its looks are out of date: it takes no touch and is
+    /// not prepared.
+    stale: bool,
     /// The pressed look, not the normal one, is on the panel or on its way there.
     panel: bool,
     press: Option<Press>,
+}
+
+impl Slot {
+    fn new(control: Control, top: u8) -> Self {
+        let look = &control.look;
+        let mut changed = look
+            .normal
+            .iter()
+            .zip(&look.pressed)
+            .filter(|(n, p)| n != p);
+        let grey = changed.any(|(n, _)| *n != 0 && *n != top);
+        let release = if grey { Waveform::Gc16 } else { Waveform::Du };
+        let (clash, memory, stale, panel, press) = (Vec::new(), None, false, false, None);
+        Slot {
+            control,
+            release,
+            clash,
+            memory,
+            stale,
+            panel,
+            press,
+        }
+    }
+
+    fn under(&self, area: &Rect) -> bool {
+        self.control.look.area.intersects(area)
+    }
 }
 
 /// From the touch until the release starts.
@@ -75,6 +108,10 @@ pub struct Scheduler {
     /// The table the controller has on.
     fast: bool,
     running: Option<Running>,
+    /// Waiting for their turn, oldest first.
+    updates: VecDeque<Update>,
+    /// The shows still to send for the update whose levels are in memory.
+    shows: VecDeque<(Rect, Waveform)>,
     done: VecDeque<PressTiming>,
 }
 
@@ -89,51 +126,77 @@ impl Scheduler {
             held: None,
             fast: false,
             running: None,
+            updates: VecDeque::new(),
+            shows: VecDeque::new(),
             done: VecDeque::new(),
         }
     }
 
-    /// What is on screen now. The controller's memory holds every normal look and the real
-    /// table is on, as `send` leaves them. A press still on its way is forgotten.
+    /// The controls on screen once every update given so far is shown. One that is unchanged,
+    /// with no update over its area, stays as it is, prepared or pressed. Any other is
+    /// loaded again, after the updates over it; one that was pressed is released as it was.
     pub fn set_controls(&mut self, controls: Vec<Control>) {
+        let old = std::mem::take(&mut self.slots).into_iter().map(Some);
+        let mut old: Vec<Option<Slot>> = old.collect();
+        // Where each slot that stays has gone.
+        let mut moved = vec![None; old.len()];
+        for control in controls {
+            let same =
+                |s: &Option<Slot>| s.as_ref().is_some_and(|s| !s.stale && s.control == control);
+            let kept = old.iter().position(same);
+            if let Some(i) = kept {
+                moved[i] = Some(self.slots.len());
+            }
+            let kept = kept.and_then(|i| old[i].take());
+            let slot = kept.unwrap_or_else(|| Slot::new(control, self.top));
+            self.slots.push(slot);
+        }
+        // One that is gone while pressed stays until its release, out of date.
+        for (i, s) in old.into_iter().enumerate() {
+            if let Some(s) = s.filter(|s| s.panel) {
+                moved[i] = Some(self.slots.len());
+                self.slots.push(Slot { stale: true, ..s });
+            }
+        }
+        self.held = self.held.and_then(|i| moved[i]);
+        if let Some(Running::Press(i)) = self.running {
+            self.running = moved[i].map(Running::Press);
+        }
         // Two controls clash unless each one's looks leave the other's area as it is.
         let clash = |a: &Look, b: &Look| {
             let same = |la: &[u8], lb: &[u8]| agree(a.area, la, b.area, lb);
             let pressed = same(&a.pressed, &b.normal) && same(&a.normal, &b.pressed);
             !(pressed && same(&a.normal, &b.normal))
         };
-        let looks: Vec<&Look> = controls.iter().map(|c| &c.look).collect();
+        let looks: Vec<&Look> = self.slots.iter().map(|s| &s.control.look).collect();
         let others = |i: usize| (0..looks.len()).filter(move |&j| j != i);
         let clashes = |i: usize| others(i).filter(|&j| clash(looks[i], looks[j])).collect();
         let clashes: Vec<Vec<usize>> = (0..looks.len()).map(clashes).collect();
-        let top = self.top;
-        let slot = |(control, clash): (Control, Vec<usize>)| {
-            let look = &control.look;
-            let mut changed = look
-                .normal
-                .iter()
-                .zip(&look.pressed)
-                .filter(|(n, p)| n != p);
-            let grey = changed.any(|(n, _)| *n != 0 && *n != top);
-            let release = if grey { Waveform::Gc16 } else { Waveform::Du };
-            let (memory, panel, press) = (Some(false), false, None);
-            Slot {
-                control,
-                release,
-                clash,
-                memory,
-                panel,
-                press,
+        for (s, clash) in self.slots.iter_mut().zip(clashes) {
+            s.clash = clash;
+        }
+    }
+
+    /// Queues `update`: it is shown on the real table once no press or release waits, and
+    /// again in GC16 for `clear_ghost`. It waits for the release of a pressed control it
+    /// goes over. Every control it goes over is out of date until the next `set_controls`,
+    /// and a press there whose ink has not started is forgotten.
+    pub fn update(&mut self, update: Update) {
+        for (i, s) in self.slots.iter_mut().enumerate() {
+            if s.under(&update.area) {
+                s.stale = true;
+                if !s.panel && s.press.take().is_some() && self.held == Some(i) {
+                    self.held = None;
+                }
             }
-        };
-        self.slots = controls.into_iter().zip(clashes).map(slot).collect();
-        (self.held, self.fast, self.running) = (None, false, None);
+        }
+        self.updates.push_back(update);
     }
 
     /// The first control whose tap box holds `at`, now pressed. One still held is cancelled.
     pub fn touch(&mut self, at: (u16, u16), now: Duration) -> Option<usize> {
         self.cancel(now);
-        let holds = |s: &Slot| s.control.boxes.tap.contains(at.0, at.1);
+        let holds = |s: &Slot| !s.stale && s.control.boxes.tap.contains(at.0, at.1);
         let i = self.slots.iter().position(holds)?;
         let (control, touch) = (i, now);
         let timing = PressTiming {
@@ -171,25 +234,37 @@ impl Scheduler {
         press.is_some_and(|p| self.held == Some(i) || !p.shown)
     }
 
+    /// Whether an update still to be shown goes over control `i`'s area.
+    fn under_update(&self, i: usize) -> bool {
+        self.updates.iter().any(|u| self.slots[i].under(&u.area))
+    }
+
     /// The control to show next: a press before a release, then whichever has waited longest.
-    /// A press waits while a control it clashes with is pressed.
+    /// A press waits while a control it clashes with is pressed, and for an update over it.
     fn next_show(&self) -> Option<usize> {
         let waiting = (0..self.slots.len()).filter_map(|i| {
             let (s, press) = (&self.slots[i], self.wants(i));
             let p = s.press.as_ref()?;
             let since = if press { p.timing.touch } else { p.timing.lift };
-            let free = !press || !s.clash.iter().any(|&j| self.slots[j].panel);
+            let clash = s.clash.iter().any(|&j| self.slots[j].panel);
+            let free = !press || !(clash || self.under_update(i));
             (s.panel != press && free).then_some((!press, since, i))
         });
         waiting.min().map(|(.., i)| i)
     }
 
     /// A control whose next look is not in memory and can go there without spoiling one
-    /// that is, the held control first.
+    /// that is, the held control first. A pressed look is not loaded while it is out of date
+    /// or an update is still to be shown over it.
     fn to_prepare(&self) -> Option<usize> {
         let waits = |i: usize| self.slots[i].memory == Some(!self.slots[i].panel);
+        let may = |i: usize| {
+            let s = &self.slots[i];
+            s.panel || !(s.stale || self.under_update(i))
+        };
+        let free = |i: usize| !self.slots[i].clash.iter().any(|&j| waits(j));
         let mut all = self.held.into_iter().chain(0..self.slots.len());
-        all.find(|&i| !waits(i) && !self.slots[i].clash.iter().any(|&j| waits(j)))
+        all.find(|&i| may(i) && !waits(i) && free(i))
     }
 
     fn load<C: Controller>(&mut self, c: &mut C, i: usize, press: bool) -> Result<bool, C::Error> {
@@ -213,6 +288,10 @@ impl Scheduler {
     pub fn step<C: Controller>(&mut self, c: &mut C) -> Result<bool, C::Error> {
         if c.busy() {
             return Ok(false);
+        }
+        if let Some((area, waveform)) = self.shows.pop_front() {
+            c.show(area, waveform)?;
+            return Ok(true);
         }
         let now = c.now();
         match self.running.take() {
@@ -267,6 +346,20 @@ impl Scheduler {
         if self.fast && self.held.is_some_and(|i| self.slots[i].panel) {
             return self.table(c, false);
         }
+        // The oldest update, once no control under it is pressed. Nothing comes between its
+        // load and its shows.
+        let pressed = |u: &Update| self.slots.iter().any(|s| s.panel && s.under(&u.area));
+        if let Some(u) = self.updates.front().filter(|u| !pressed(u)) {
+            if self.fast {
+                return self.table(c, false);
+            }
+            c.load(u.area, &u.levels)?;
+            let ghost = u.clear_ghost.then_some(Waveform::Gc16);
+            let shows = [Some(u.waveform), ghost].into_iter().flatten();
+            self.shows.extend(shows.map(|waveform| (u.area, waveform)));
+            self.updates.pop_front();
+            return Ok(true);
+        }
         if let Some(i) = self.to_prepare() {
             return self.load(c, i, !self.slots[i].panel);
         }
@@ -277,11 +370,11 @@ impl Scheduler {
         Ok(false)
     }
 
-    /// Nothing is pressed or on its way, every pressed look that can wait in memory does,
-    /// and the fast table is on.
+    /// Nothing is pressed or on its way, every update is shown, every pressed look that can
+    /// wait in memory does, and the fast table is on.
     pub fn settled(&self) -> bool {
         let idle = self.running.is_none() && self.slots.iter().all(|s| s.press.is_none());
-        idle && self.fast && self.to_prepare().is_none()
+        idle && self.updates.is_empty() && self.fast && self.to_prepare().is_none()
     }
 
     /// The presses that have finished since the last call, oldest first.
