@@ -33,6 +33,7 @@ slint::slint! {
 slint::slint! {
     #[edition = "1.19"]
     import "../../../ui/fonts/ZenKakuGothicAntique-Bold.ttf";
+    import "../../../ui/fonts/ShipporiMinchoB1-Bold.ttf";
     export component Pipe inherits Window {
         background: white;
         width: 1872px;
@@ -47,7 +48,14 @@ slint::slint! {
         Rectangle { x: 884px; y: 100px; width: 40px; height: 40px; background: lit ? black : white; }
         Rectangle { x: 1000px; y: 300px; width: 64px; height: 64px; background: grey ? rgb(110, 110, 110) : white; }
         Text { x: 1200px; y: 300px; font-size: 32px; text: note; }
-        Text { x: 1200px; y: 600px; height: 60px; font-size: 120px; vertical-alignment: top; text: accent; }
+        // Styled as the design's Display: 180 px, a 157 px line pitch, a 261 px box.
+        Text {
+            x: 1200px; y: 600px; height: 261px;
+            font-family: "Shippori Mincho B1"; font-weight: 700; font-size: 180px;
+            line-height-factor: 157 / (1.448 * 180);
+            overflow: elide;
+            text: accent;
+        }
         Rectangle {
             x: 100px; y: 800px; width: 96px; height: 96px;
             background: toggled ? black : white;
@@ -311,29 +319,23 @@ fn the_first_change_after_an_empty_frame_is_only_its_area() -> Result<(), String
     eq(u[0].area.w <= 64 && u[0].area.h <= 40, true)
 }
 
-/// Slint clips text to its element, so an accent taller than its box is cut, never spilled:
-/// the ink stays inside the box, and a change of text is redrawn within it.
-fn an_accent_cut_by_its_box_is_redrawn() -> Result<(), String> {
+/// Slint cuts text at its box only when the box is no taller than the line; in the design's
+/// Display box an accent's ring is drawn above it. Those rows must be redrawn too.
+fn a_spilled_accent_is_redrawn() -> Result<(), String> {
+    const TOP: usize = 600;
     let w = usize::from(E1003.width);
-    let ink_rows = |l: &[u8]| -> Vec<usize> {
-        (400..900)
-            .filter(|&y| (1100..1600).any(|x| l[y * w + x] != 15))
-            .collect()
-    };
+    let above = |l: &[u8]| (400..TOP).any(|y| (1100..1700).any(|x| l[y * w + x] != 15));
     let (with, without) = (fresh(|_| {}), fresh(|c| c.set_accent("A".into())));
-    let rows = ink_rows(&with);
-    // The glyph is taller than the 60 px box (600..660) and is cut at its edge.
-    eq(
-        (rows.first().copied(), rows.last().copied()),
-        (Some(624), Some(659)),
-    )?;
-    eq(ink_rows(&without).first().copied() > Some(624), true)?;
+    eq(above(&with), true)?;
+    eq(above(&without), false)?;
     let mut p = pipe();
     let mut frame = p.first(&Zones::default()).levels;
-    let updates = p.advance(|c| c.set_accent("A".into()), &Zones::default());
-    eq(updates.is_empty(), false)?;
-    paste(&mut frame, &updates);
-    eq(frame == without, true)
+    paste(
+        &mut frame,
+        &p.advance(|c| c.set_accent("A".into()), &Zones::default()),
+    );
+    eq(frame == without, true)?;
+    eq(above(&frame), false)
 }
 
 fn main() {
@@ -392,10 +394,7 @@ fn main() {
                 "the_first_change_after_an_empty_frame_is_only_its_area",
                 the_first_change_after_an_empty_frame_is_only_its_area,
             ),
-            Case::new(
-                "an_accent_cut_by_its_box_is_redrawn",
-                an_accent_cut_by_its_box_is_redrawn,
-            ),
+            Case::new("a_spilled_accent_is_redrawn", a_spilled_accent_is_redrawn),
         ],
     )
 }
