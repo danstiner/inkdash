@@ -16,6 +16,10 @@ sht4x = { path = "../crates/sht4x" }
 embedded-hal = "1.0.0"
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software"] }
 
+[features]
+# A second GC16 after each page change, to clear ghosts.
+clear-ghost = []
+
 [build-dependencies]
 embuild = "0.33"
 
