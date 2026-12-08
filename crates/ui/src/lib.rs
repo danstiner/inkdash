@@ -131,10 +131,9 @@ pub fn controls(app: &App) -> Vec<ControlBox> {
             list.borrow_mut().push(ControlBox { drawn, tap });
         }
     });
-    // Slint makes and drops what is under an `if` when it draws or takes an event, not when a
-    // property is set. So after a change of view with no draw since, the old view's controls
-    // would report. A pointer move brings the tree up to date.
-    // This move is off the screen: it is over no control, and a held press stays held.
+    // Slint makes and drops what is under an `if` on draw or event, not on property set — so
+    // after a view change with no draw, the old controls would report. An off-screen move
+    // brings the tree up to date; it reaches no control, and a held press stays held.
     app.window().dispatch_event(WindowEvent::PointerMoved {
         position: LogicalPosition::new(-1.0, -1.0),
     });

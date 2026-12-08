@@ -303,9 +303,8 @@ fn only_a_control_or_a_probe_is_hidden() {
         }
     }
     assert!(controls.iter().any(|c| c == "CloseButton"), "{controls:?}");
-    // A Hit knows its own control's `visible`, not a parent's: a control in a hidden parent
-    // would still be listed, though no press reaches it. So nothing that could hold a control
-    // sets `visible`: only a control does, or one of app.slint's text probes.
+    // Hit can't see a parent's `visible` — a hidden parent's control would still be listed.
+    // So only a control or one of app.slint's test probes may set `visible:`.
     for (file, text) in files.iter().zip(&texts) {
         for (at, _) in text.match_indices("visible:") {
             let element = element_at(text, at);
