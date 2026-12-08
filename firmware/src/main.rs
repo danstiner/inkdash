@@ -284,10 +284,14 @@ fn gallery(
                 failures += 1;
                 log::error!("step: {e:?} ({failures} in a row)");
                 let before = runner.looks();
-                if let (true, Err(e)) = (failures <= REFRESHES, runner.refresh()) {
-                    log::error!("refresh: {e:?}");
-                } else if failures <= REFRESHES && looks.waiting.is_none() {
-                    looks.page(before, "refresh");
+                if failures <= REFRESHES {
+                    match runner.refresh() {
+                        Err(e) => log::error!("refresh: {e:?}"),
+                        Ok(()) if looks.waiting.is_none() => looks.page(before, "refresh"),
+                        Ok(()) => {}
+                    }
+                } else if failures == REFRESHES + 1 {
+                    log::error!("step: no more whole-screen refreshes until the panel settles");
                 }
                 // Listening is the wait, so touch is still read.
                 listen(&mut runner, Duration::from_millis(100) * failures.min(10));
