@@ -1,6 +1,8 @@
+pub mod model;
 mod pipeline;
 mod surface;
 mod touch;
+pub use model::{Controller, send};
 pub use pipeline::{Pipeline, Update, Waveform, diff};
 pub use surface::Surface;
 pub use touch::{TouchMap, calibration};
