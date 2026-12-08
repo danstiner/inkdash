@@ -87,6 +87,17 @@ enum Do {
     Flip(u16),
 }
 
+/// Gives `s` the controls as they look with `flips`.
+fn set_controls(s: &mut Scheduler, flips: u16) {
+    let controls = controls(flips);
+    let boxes: Vec<ControlBox> = controls.iter().map(|c| c.boxes).collect();
+    let mut looks = controls.into_iter().map(|c| (c.boxes, c.look));
+    // Asked in order, and not for every control.
+    s.set_controls(&boxes, |b| {
+        looks.find(|(boxes, _)| boxes == b).map(|(_, l)| l)
+    });
+}
+
 /// A model showing every control, and a scheduler that has settled on it.
 struct Rig {
     m: Model,
@@ -108,7 +119,7 @@ impl Rig {
             looks.push(look);
         }
         m.log.clear();
-        s.set_controls(controls(0));
+        set_controls(&mut s, 0);
         let (flips, start, began) = (0, Duration::ZERO, m.panel.hash());
         let mut rig = Self {
             m,
@@ -159,7 +170,7 @@ impl Rig {
                 Flip(cells) => {
                     let update = self.flip(cells);
                     self.s.update(update);
-                    self.s.set_controls(controls(self.flips));
+                    set_controls(&mut self.s, self.flips);
                 }
             }
         }
@@ -425,7 +436,7 @@ fn an_update_over_a_prepared_control_reloads_it() {
     // A's looks are out of date: it is not loaded, and takes no touch.
     assert_eq!(r.said(), "real U:load U:Gc16 fast");
     assert_eq!(r.s.touch((200, 140), r.m.now()), None);
-    r.s.set_controls(controls(r.flips));
+    set_controls(&mut r.s, r.flips);
     r.steps(None);
     assert!(r.said().ends_with("fast A:load") && r.waits(0));
     r.m.log.clear();
