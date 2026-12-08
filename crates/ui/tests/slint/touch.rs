@@ -134,3 +134,24 @@ pub fn a_tap_in_the_gutter_lands_on_the_nearer_button() -> Result<(), String> {
     }
     Ok(())
 }
+
+pub fn a_tap_redraws_only_around_its_target() -> Result<(), String> {
+    let (surface, _app) = Surface::tracking(E1003, || {
+        let app = ui::app();
+        app.show_touch_sizes();
+        app.show().unwrap();
+        app
+    });
+    surface.settle();
+    let r = target(1, 6);
+    tap(&surface, (r.x + r.w / 2, r.y + r.h / 2));
+    let areas = surface.changed_areas();
+    // Slint marks the box; a style's ink reaches INK_BLEED outside it.
+    let b = ui::INK_BLEED;
+    let near = Rect::new(r.x - b, r.y - b, r.w + 2 * b, r.h + 2 * b).aligned(&E1003);
+    eq(areas.is_empty(), false)?;
+    for a in areas {
+        eq((a, near.holds(a)), (a, true))?;
+    }
+    Ok(())
+}
