@@ -170,6 +170,17 @@ impl Frame {
         &mut self.levels[start..start + w]
     }
 
+    /// FNV-1a (32-bit) over every level, row by row.
+    pub fn hash(&self) -> u32 {
+        fnv1a(&self.levels)
+    }
+
+    /// The hash of each band of `rows` rows, top to bottom; the last band may be shorter.
+    pub fn band_hashes(&self, rows: u16) -> Vec<u32> {
+        let band = usize::from(rows.max(1)) * usize::from(self.panel.width);
+        self.levels.chunks(band).map(fnv1a).collect()
+    }
+
     /// Each level as a grey on 0-255.
     pub fn grey8(&self) -> Vec<u8> {
         let top = u32::from(self.panel.levels) - 1;
@@ -180,9 +191,31 @@ impl Frame {
     }
 }
 
+fn fnv1a(bytes: &[u8]) -> u32 {
+    bytes.iter().fold(0x811c_9dc5, |h, &b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hash_follows_every_pixel() {
+        // FNV-1a of "a" is a known vector.
+        assert_eq!(fnv1a(b"a"), 0xe40c_292c);
+        let mut frame = Frame::new(E1003);
+        let white = frame.hash();
+        let bands = frame.band_hashes(108);
+        assert_eq!(bands.len(), 13);
+        let last = usize::from(E1003.width) * usize::from(E1003.height) - 1;
+        frame.levels[last] = 0;
+        assert_ne!(frame.hash(), white);
+        let changed = frame.band_hashes(108);
+        assert_eq!(changed[..12], bands[..12]);
+        assert_ne!(changed[12], bands[12]);
+    }
 
     const PICTURE: Rect = Rect::new(0, 0, 16, 4);
     fn reduce(grey: &[u8], x0: u16, y: u16, zones: &Zones) -> Vec<u8> {

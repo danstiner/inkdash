@@ -10,6 +10,7 @@ use slint::ComponentHandle;
 fn usage(problem: &str) -> ExitCode {
     eprintln!("desktop: {problem}");
     eprintln!("usage: desktop <view>|all <folder>");
+    eprintln!("       desktop hashes");
     let names: Vec<&str> = ui::views().iter().map(|(name, _)| *name).collect();
     eprintln!("views: {}", names.join(", "));
     ExitCode::from(2)
@@ -17,6 +18,9 @@ fn usage(problem: &str) -> ExitCode {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args == ["hashes"] {
+        return hashes();
+    }
     let [which, folder] = args.as_slice() else {
         return usage("expected a view and a folder");
     };
@@ -30,21 +34,43 @@ fn main() -> ExitCode {
         }
     };
 
-    // Before Slint starts on this thread.
-    if let Err(e) = ui::fonts::install() {
-        eprintln!("desktop: fonts: {e}");
+    if !install_fonts() {
         return ExitCode::FAILURE;
     }
     for (name, view) in chosen {
-        let (surface, app) = Surface::new(E1003, ui::app);
-        app.set_view(*view);
-        app.show().expect("the window shows");
-        let image = Image::of(&surface.render(&Zones::default()));
+        let image = Image::of(&draw(*view));
         let path = Path::new(folder).join(format!("{name}.png"));
         if let Err(e) = write_png(&path, &image) {
             eprintln!("desktop: {}: {e}", path.display());
             return ExitCode::FAILURE;
         }
+    }
+    ExitCode::SUCCESS
+}
+
+/// Before Slint starts on this thread.
+fn install_fonts() -> bool {
+    let result = ui::fonts::install();
+    if let Err(e) = &result {
+        eprintln!("desktop: fonts: {e}");
+    }
+    result.is_ok()
+}
+
+fn draw(view: ui::View) -> render::Frame {
+    let (surface, app) = Surface::new(E1003, ui::app);
+    app.set_view(view);
+    app.show().expect("the window shows");
+    surface.render(&Zones::default())
+}
+
+/// Prints each view's name and the FNV-1a hash of its levels.
+fn hashes() -> ExitCode {
+    if !install_fonts() {
+        return ExitCode::FAILURE;
+    }
+    for (name, view) in ui::views() {
+        println!("{name} {:08x}", draw(*view).hash());
     }
     ExitCode::SUCCESS
 }
