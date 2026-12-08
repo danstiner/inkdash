@@ -143,8 +143,9 @@ where
             .spi
             .write(&[p[0], p[1], w[0], w[1]])
             .map_err(Error::Spi);
+        let flushed = self.spi.flush().map_err(Error::Spi);
         self.deselect()?;
-        sent
+        sent.and(flushed)
     }
 
     fn command(&mut self, command: u16, args: &[u16]) -> Result<(), Error<SPI::Error>> {
@@ -160,8 +161,9 @@ where
         self.wait_ready()?;
         self.select()?;
         let read = self.read_frame(out);
+        let flushed = self.spi.flush().map_err(Error::Spi);
         self.deselect()?;
-        read
+        read.and(flushed)
     }
 
     fn read_frame(&mut self, out: &mut [u16]) -> Result<(), Error<SPI::Error>> {

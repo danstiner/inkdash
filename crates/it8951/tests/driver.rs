@@ -19,6 +19,10 @@ fn a_command_goes_out_word_by_word_each_after_ready() {
     d.set_temperature(22).unwrap();
     let words = fake.words();
     assert_eq!(words.len(), 4);
+    assert!(
+        fake.every_frame_flushed(),
+        "chip select rose before a flush"
+    );
     assert!(words.iter().all(|w| w.2), "a word went out while busy");
     assert_eq!(
         fake.pairs(),
@@ -68,6 +72,7 @@ fn init_resets_runs_and_declares_vcom_and_temperature() {
         ]
     );
     assert!(fake.every_frame_opened_ready());
+    assert!(fake.every_frame_flushed());
 }
 
 #[test]

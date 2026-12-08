@@ -30,6 +30,10 @@ struct State {
     frame: Option<(Vec<u8>, bool)>,
     read_queue: Vec<u8>,
     read_pos: usize,
+    /// Whether the bus was flushed since the last write.
+    flushed: bool,
+    /// Frames closed without a flush after their last write.
+    unflushed_frames: u32,
 }
 
 impl State {
@@ -128,6 +132,11 @@ impl Fake {
         self.words().iter().map(|&(p, v, _)| (p, v)).collect()
     }
 
+    /// Whether every chip-select rise came after a flush of the frame's last write.
+    pub fn every_frame_flushed(&self) -> bool {
+        self.0.borrow().unflushed_frames == 0
+    }
+
     /// Whether every frame, reads included, opened with the ready line high.
     pub fn every_frame_opened_ready(&self) -> bool {
         self.0
@@ -168,6 +177,7 @@ impl SpiBus for Spi {
 
     fn write(&mut self, words: &[u8]) -> Result<(), Infallible> {
         let mut s = (self.0).0.borrow_mut();
+        s.flushed = false;
         if words == [0x10, 0x00] {
             s.read_pos = 0;
         }
@@ -186,6 +196,7 @@ impl SpiBus for Spi {
     }
 
     fn flush(&mut self) -> Result<(), Infallible> {
+        (self.0).0.borrow_mut().flushed = true;
         Ok(())
     }
 }
