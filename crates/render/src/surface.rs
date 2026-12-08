@@ -63,6 +63,7 @@ impl Platform for InkPlatform {
 pub struct Surface {
     window: Rc<MinimalSoftwareWindow>,
     panel: Panel,
+    tracking: bool,
 }
 
 impl Surface {
@@ -96,7 +97,11 @@ impl Surface {
             u32::from(panel.width),
             u32::from(panel.height),
         ));
-        let surface = Surface { window, panel };
+        let surface = Surface {
+            window,
+            panel,
+            tracking,
+        };
         if tracking {
             surface.window.request_redraw();
             surface.window.draw_if_needed(|renderer| {
@@ -136,6 +141,12 @@ impl Surface {
         let mut line = vec![Grey(255); usize::from(self.panel.width)];
         self.window.request_redraw();
         self.window.draw_if_needed(|renderer| {
+            if self.tracking {
+                // Changing the type makes Slint forget what it drew, so the whole scene is
+                // drawn, not just what changed; afterwards it knows the current look.
+                renderer.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+                renderer.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
+            }
             renderer.render_by_line(AreaLines {
                 panel: self.panel,
                 zones,

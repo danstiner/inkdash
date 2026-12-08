@@ -6,6 +6,9 @@ pub use text::printable;
 
 slint::include_modules!();
 
+/// How far, in px, any style's ink reaches outside its box: the margin a pipeline redraws around a change.
+pub const INK_BLEED: u16 = 24;
+
 /// The gallery's pages by name. `fit` and the `sized-*` views are test fixtures with no golden.
 pub fn views() -> &'static [(&'static str, View)] {
     &[

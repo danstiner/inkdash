@@ -53,21 +53,40 @@ pub fn diff(panel: &Panel, area: Rect, old: &[u8], new: &[u8]) -> Option<Update>
     })
 }
 
+/// `r` widened by `by` on every side, kept on the screen, then put on the grid.
+fn grown(r: &Rect, by: u16, panel: &Panel) -> Rect {
+    let x = r.x.saturating_sub(by);
+    let y = r.y.saturating_sub(by);
+    let right = r.right().saturating_add(by).min(panel.width);
+    let bottom = r.bottom().saturating_add(by).min(panel.height);
+    Rect::new(x, y, right - x, bottom - y).aligned(panel)
+}
+
 /// Two copies of one component: `next` redraws only what a change touched, `shown` is
 /// asked for the same areas as they were.
 pub struct Pipeline<T> {
     panel: Panel,
+    bleed: u16,
     next: (Surface, T),
     shown: (Surface, T),
 }
 
 impl<T> Pipeline<T> {
     /// `make` creates one component, shown, in its first state. Nothing is drawn yet.
-    pub fn new(panel: Panel, make: impl Fn() -> T) -> Self {
+    ///
+    /// `bleed` is how far, in px, ink may reach outside an element's box (Slint marks only the
+    /// box dirty). Every dirty area is grown by it on all sides before it is drawn and compared;
+    /// each update still holds only the pixels that changed.
+    pub fn new(panel: Panel, bleed: u16, make: impl Fn() -> T) -> Self {
         let next = Surface::tracking(panel, &make);
         let shown = Surface::new(panel, &make);
         next.0.settle();
-        Self { panel, next, shown }
+        Self {
+            panel,
+            bleed,
+            next,
+            shown,
+        }
     }
 
     /// The component `advance` changes.
@@ -95,7 +114,9 @@ impl<T> Pipeline<T> {
         change(&self.next.1);
         let top = self.panel.levels - 1;
         let mut updates = Vec::new();
-        for (area, new) in self.next.0.render_changed(zones) {
+        for (dirty, _) in self.next.0.render_changed(zones) {
+            let area = grown(&dirty, self.bleed, &self.panel);
+            let new = self.next.0.render_area(area, zones);
             if new.iter().all(|&l| l == 0 || l == top) {
                 // Every pixel ends black or white: DU, and the old ones need not be drawn.
                 updates.push(Update {

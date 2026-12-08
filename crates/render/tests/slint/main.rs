@@ -174,11 +174,17 @@ fn zones_golden() -> Result<(), String> {
     )
 }
 
+/// The most ink reaches outside a box: `ui::INK_BLEED`.
+const BLEED: u16 = 24;
 const LIT: Rect = Rect::new(884, 100, 40, 40);
 const TAPPED: Rect = Rect::new(100, 800, 96, 96);
 
 fn pipe() -> Pipeline<Pipe> {
-    Pipeline::new(E1003, || {
+    pipe_with(BLEED)
+}
+
+fn pipe_with(bleed: u16) -> Pipeline<Pipe> {
+    Pipeline::new(E1003, bleed, || {
         let p = Pipe::new().unwrap();
         slint::ComponentHandle::show(&p).unwrap();
         p
@@ -297,7 +303,9 @@ fn shown_follows_next() -> Result<(), String> {
     eq(again.levels[110 * w + 900], 0)?;
     // And a second change is measured from there.
     let u = p.advance(|c| c.set_lit(false), &Zones::default());
-    eq((u.len(), u[0].waveform), (1, Waveform::Du))
+    eq((u.len(), u[0].waveform), (1, Waveform::Du))?;
+    // Drawing the grown area left Slint knowing only what changed, not a whole redraw.
+    eq(u[0].area.w <= 64 && u[0].area.h <= 40, true)
 }
 
 fn a_tap_reaches_only_the_live_copy() -> Result<(), String> {
@@ -336,6 +344,19 @@ fn a_spilled_accent_is_redrawn() -> Result<(), String> {
     );
     eq(frame == without, true)?;
     eq(above(&frame), false)
+}
+
+/// Why the bleed exists: without it only the element's box is redrawn and the ring stays.
+fn without_a_bleed_the_ring_stays() -> Result<(), String> {
+    let w = usize::from(E1003.width);
+    let mut p = pipe_with(0);
+    let mut frame = p.first(&Zones::default()).levels;
+    paste(
+        &mut frame,
+        &p.advance(|c| c.set_accent("A".into()), &Zones::default()),
+    );
+    let fresh = fresh(|c| c.set_accent("A".into()));
+    eq(frame[579 * w..600 * w] != fresh[579 * w..600 * w], true)
 }
 
 fn main() {
@@ -395,6 +416,10 @@ fn main() {
                 the_first_change_after_an_empty_frame_is_only_its_area,
             ),
             Case::new("a_spilled_accent_is_redrawn", a_spilled_accent_is_redrawn),
+            Case::new(
+                "without_a_bleed_the_ring_stays",
+                without_a_bleed_the_ring_stays,
+            ),
         ],
     )
 }
