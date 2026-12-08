@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 const RUNS: u32 = 20;
 
 fn main() {
