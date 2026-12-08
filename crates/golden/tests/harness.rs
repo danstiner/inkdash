@@ -1,5 +1,5 @@
 use golden::{Image, Mismatch, Mode, check, compare, read_png, unused, write_png};
-use render::{Frame, Panel, Rect};
+use render::{E1003, Frame, Panel, Rect};
 use std::path::PathBuf;
 
 /// An empty folder of its own under the target directory.
@@ -151,6 +151,7 @@ fn an_image_of_a_frame() {
         width: 3,
         height: 2,
         levels: 16,
+        ..E1003
     });
     f.row_mut(1)[2] = 7;
     assert_eq!(Image::of(&f), img(&[255, 255, 255, 255, 255, 119]));
