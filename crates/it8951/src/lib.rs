@@ -282,7 +282,7 @@ where
             u32::from(a.h),
         );
         let width = u32::from(self.width);
-        let sized = levels.is_none_or(|n| n == (w * h) as usize);
+        let sized = w > 0 && h > 0 && levels.is_none_or(|n| n == (w * h) as usize);
         if !a.x.is_multiple_of(4)
             || !a.w.is_multiple_of(4)
             || x + w > width

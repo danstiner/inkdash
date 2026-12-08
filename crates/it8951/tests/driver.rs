@@ -194,6 +194,8 @@ fn an_area_off_the_grid_or_the_screen_is_refused() {
         area(0, 0, 6, 1),
         area(1868, 0, 8, 1),
         area(0, 1404, 4, 1),
+        area(0, 0, 0, 1),
+        area(0, 0, 4, 0),
     ] {
         let px = levels(usize::from(a.w) * usize::from(a.h));
         assert!(matches!(d.load(a, &px, || {}), Err(Error::Area)), "{a:?}");
@@ -209,13 +211,16 @@ fn an_area_off_the_grid_or_the_screen_is_refused() {
 #[test]
 fn between_runs_after_every_chunk() {
     let fake = Fake::new();
-    let mut d = ready_driver(&fake);
+    let mut d = ready_driver(&fake).mirror_x(true);
     // 400 x 100 pixels are 20,000 bytes: five chunks.
-    let mut calls = 0;
-    d.load(area(0, 0, 400, 100), &levels(400 * 100), || calls += 1)
-        .unwrap();
+    let (mut calls, px) = (0, levels(400 * 100));
+    d.load(area(8, 0, 400, 100), &px, || calls += 1).unwrap();
     assert_eq!(calls, (400usize * 100 / 2).div_ceil(4092));
     assert_eq!(fake.pixel_frames(), 1);
+    let memory = fake.memory();
+    for (i, level) in px.iter().enumerate() {
+        assert_eq!(memory[i / 400 * 1872 + 1872 - 1 - (8 + i % 400)], *level);
+    }
 }
 
 #[test]
