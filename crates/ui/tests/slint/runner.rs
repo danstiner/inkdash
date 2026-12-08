@@ -8,7 +8,7 @@ use golden::{Image, eq};
 use render::model::{Command, Model};
 use render::{Controller, E1003, Event, Frame, Rect, Runner, Surface, Waveform, Zones};
 use slint::ComponentHandle;
-use ui::View;
+use ui::{Gallery, View};
 
 use crate::buttons::BUTTONS;
 use crate::{centre, taps_of};
@@ -118,6 +118,19 @@ impl Rig {
         self.lift();
         self.settle()?;
         Ok((sent, pressed))
+    }
+
+    /// Lifts, lets `gallery` turn the page for what the touch was, and goes on until settled.
+    fn lift_on(&mut self, gallery: &mut Gallery) -> Result<(), String> {
+        let seen = self.events.len();
+        self.lift();
+        self.turn()?;
+        for event in self.events[seen..].iter().copied() {
+            if gallery.turn(event) {
+                self.r.change(|app| gallery.apply(app));
+            }
+        }
+        self.settle()
     }
 
     /// The panel shows `calm`, driven in full.
@@ -362,4 +375,38 @@ pub fn a_finger_held_through_a_page_load_is_one_touch() -> Result<(), String> {
     let events = vec![Event::Down((900, 1300)), Event::Tap((900, 1300))];
     eq(&rig.events, &events)?;
     rig.shows(&fresh(|app| app.set_view(View::Buttons)))
+}
+
+pub fn paging_through_every_view_ends_on_a_fresh_render() -> Result<(), String> {
+    let mut gallery = Gallery::default();
+    let mut rig = rig(|app| gallery.apply(app))?;
+    for _ in ui::views() {
+        // Two fingers, down and up.
+        let now = rig.now();
+        rig.r.report(2, Some((900, 700)), now);
+        rig.lift_on(&mut gallery)?;
+        rig.shows(&fresh(|app| gallery.apply(app)))?;
+    }
+    eq(gallery, Gallery::default())
+}
+
+pub fn a_swipe_turns_the_page_and_taps_nothing() -> Result<(), String> {
+    let mut gallery = Gallery::default();
+    while gallery.view() != View::Buttons {
+        gallery.next();
+    }
+    let mut rig = rig(|app| gallery.apply(app))?;
+    let taps = taps_of(rig.r.next());
+    // From the middle of the text button: it is pressed, and released as the finger strays.
+    let (x, y) = centre(BUTTONS[3].1);
+    for (to, page) in [(x - 200, View::Checkbox), (x + 200, View::Buttons)] {
+        rig.touch((x, y));
+        rig.run(100)?;
+        rig.touch((to, y));
+        rig.run(100)?;
+        rig.lift_on(&mut gallery)?;
+        eq((gallery.view(), taps.borrow().len()), (page, 0))?;
+        rig.shows(&fresh(|app| gallery.apply(app)))?;
+    }
+    Ok(())
 }
