@@ -72,6 +72,8 @@ mod tests {
             assert!(BLOCKS[..i].iter().all(|b| b.0 != a.0), "block {i} repeats");
         }
         assert_eq!(std::mem::align_of::<Block>(), 32);
-        assert!(!covers(char::from_u32(TOP).unwrap()) && !covers(char::MAX));
+        assert_eq!(std::mem::size_of::<Block>(), 32);
+        let past = (TOP..=char::MAX as u32).filter_map(char::from_u32);
+        assert!(past.into_iter().all(|c| !covers(c) && !is_emoji(c)));
     }
 }
