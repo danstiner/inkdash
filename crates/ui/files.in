@@ -3,6 +3,8 @@
 // A font's kerning is None, or a table from kern.in.
 // A copy is (source file in fonts/source/, axis values, characters): the signs there are
 // drawn at those values, scaled to this font's cap height, and replace its own.
+// Each copy also takes whatever its source has and this font lacks, within the blocks listed in
+// build.rs, bar spaces, combining marks, format characters and controls.
 // The weights match each font's stems: Source Sans 3 at 336 / 413 / 542 for Zen 400 / 500 / 700,
 // Source Serif 4 at 374 / 493 for Shippori 500 / 700, both at optical size 16.
 // Zen's degree sign is narrower than the font draws it.

@@ -183,6 +183,7 @@ fn main() {
                 "a_character_no_font_has_draws_nothing",
                 glyphs::a_character_no_font_has_draws_nothing,
             ),
+            Case::new("merged_symbols_draw", glyphs::merged_symbols_draw),
             Case::new(
                 "a_character_one_family_lacks_comes_from_the_other",
                 glyphs::a_character_one_family_lacks_comes_from_the_other,
@@ -213,6 +214,14 @@ fn main() {
                 glyphs::the_plus_is_narrower_than_zens_own,
             ),
             Case::new("shippori_kerns_to", glyphs::shippori_kerns_to),
+            Case::new(
+                "a_hair_space_is_narrower_than_a_space_and_not_nothing",
+                glyphs::a_hair_space_is_narrower_than_a_space_and_not_nothing,
+            ),
+            Case::new(
+                "the_other_family_is_the_fallback_in_greek_and_cyrillic",
+                glyphs::the_other_family_is_the_fallback_in_greek_and_cyrillic,
+            ),
             Case::new("glyphs_golden", glyphs::glyphs_golden),
             Case::new(
                 "the_tokens_are_for_this_panel",

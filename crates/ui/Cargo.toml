@@ -18,6 +18,7 @@ fontprep = { path = "../fontprep" }
 render = { path = "../render" }
 golden = { path = "../golden" }
 read-fonts = "0.47.0"
+skrifa = "0.50.0"
 
 [[test]]
 name = "slint"
