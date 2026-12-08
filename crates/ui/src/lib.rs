@@ -49,16 +49,16 @@ impl App {
     pub fn show_touch_sizes(&self) {
         let sizes: Vec<f32> = TOUCH_SIZES.iter().map(|&s| s.into()).collect();
         self.set_touch_sizes(ModelRc::new(VecModel::from(sizes)));
-        let lit = vec![false; TOUCH_SIZES.len() * TARGETS_PER_COLUMN];
-        self.set_lit(ModelRc::new(VecModel::from(lit)));
-        let weak = self.as_weak();
+        let lit = Rc::new(VecModel::from(vec![
+            false;
+            TOUCH_SIZES.len() * TARGETS_PER_COLUMN
+        ]));
+        self.set_lit(ModelRc::from(lit.clone()));
+        // One model, one entry flipped: Slint redraws that target and nothing else.
         self.on_target_tapped(move |i| {
-            let Some(app) = weak.upgrade() else { return };
-            let mut lit: Vec<bool> = app.get_lit().iter().collect();
-            if let Some(on) = lit.get_mut(i as usize) {
-                *on = !*on;
+            if let Some(on) = lit.row_data(i as usize) {
+                lit.set_row_data(i as usize, !on);
             }
-            app.set_lit(ModelRc::new(VecModel::from(lit)));
         });
         self.set_view(View::TouchSizes);
     }

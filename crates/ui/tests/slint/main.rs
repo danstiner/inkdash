@@ -444,6 +444,10 @@ fn main() {
                 touch::a_tap_flips_one_target_in_black_and_white,
             ),
             Case::new(
+                "a_tap_redraws_only_around_its_target",
+                touch::a_tap_redraws_only_around_its_target,
+            ),
+            Case::new(
                 "a_tap_in_the_gutter_lands_on_the_nearer_button",
                 touch::a_tap_in_the_gutter_lands_on_the_nearer_button,
             ),

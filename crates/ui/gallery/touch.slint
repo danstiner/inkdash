@@ -15,46 +15,30 @@ component Target inherits Rectangle {
     TouchArea { clicked => { root.tapped(); } }
 }
 
-// Targets 0 to 4 are the rows, 5 to 7 the squares. `first` is the index of the column's first.
-component Column inherits Rectangle {
-    in property <length> size;
-    in property <int> first;
-    in property <[bool]> lit;
-    callback tapped(int);
-    width: Grid.span(3);
-    SectionLabel { x: 0; y: 0; width: parent.width; text: "\{Size.pixels(root.size)} px"; }
-    for k in 5: Target {
-        x: 0;
-        y: Size.row + Space.s + k * (root.size + Space.s);
-        width: parent.width;
-        height: root.size;
-        lit: root.lit[root.first + k];
-        tapped => { root.tapped(root.first + k); }
-    }
-    for k in 3: Target {
-        x: k * (root.size + Space.s);
-        y: Size.row + Space.s + 5 * root.size + 4 * Space.s + Space.xl;
-        width: root.size;
-        height: root.size;
-        lit: root.lit[root.first + 5 + k];
-        tapped => { root.tapped(root.first + 5 + k); }
-    }
-}
-
 export component TouchSizes inherits Rectangle {
     in property <[length]> sizes;
     in property <[bool]> lit;
-    // The index of a target: eight to each column, in the order of `Column`.
+    // The index of a target: eight to each column; 0 to 4 are its rows, 5 to 7 its squares.
     callback target-tapped(int);
     // The names of the two buttons' taps: "reach-left" and "reach-right".
     callback tapped(string);
-    for size[c] in root.sizes: Column {
+    for size[c] in root.sizes: SectionLabel {
         x: Grid.left(3 * c);
         y: Grid.margin;
-        size: size;
-        first: 8 * c;
-        lit: root.lit;
-        tapped(n) => { root.target-tapped(n); }
+        width: Grid.span(3);
+        text: "\{Size.pixels(size)} px";
+    }
+    // One repeater over `lit`: flipping one entry of the model updates only its target.
+    for on[i] in root.lit: Target {
+        property <int> c: Math.floor(i / 8);
+        property <int> k: Math.mod(i, 8);
+        property <length> size: root.sizes[c];
+        x: Grid.left(3 * c) + (k < 5 ? 0 : k - 5) * (size + Space.s);
+        y: Grid.margin + Size.row + Space.s + (k < 5 ? k * (size + Space.s) : 5 * size + 4 * Space.s + Space.xl);
+        width: k < 5 ? Grid.span(3) : size;
+        height: size;
+        lit: on;
+        tapped => { root.target-tapped(i); }
     }
     SectionLabel {
         x: Grid.margin;
