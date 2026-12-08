@@ -45,11 +45,9 @@ jobs:
   firmware:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    outputs:
-      target-key: ${{ steps.names.outputs.target-key }}
     env:
       ESP_TOOLCHAIN: 1.97.0.0
-      # Four caches, each saved only by main:
+      # Three caches, each saved only by main:
       #   toolchain: the Xtensa Rust, LLVM and GCC. Restoring it keeps the
       #     installed std sources' file times, so cargo reuses its builds
       #     instead of recompiling std and every crate above it.
@@ -75,9 +73,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Name the caches
-        id: names
         run: |
-          echo "target-key=${{ runner.os }}-firmware-target-esp${{ env.ESP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'patches/**', 'firmware/Cargo.lock', 'firmware/Cargo.toml', 'firmware/sdkconfig.defaults', 'firmware/.cargo/config.toml') }}-${{ github.sha }}" >> "$GITHUB_OUTPUT"
           echo "IDF_KEY=${{ runner.os }}-firmware-idf-esp${{ env.ESP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'firmware/Cargo.lock', 'firmware/Cargo.toml', 'firmware/sdkconfig.defaults', 'firmware/.cargo/config.toml', 'firmware/rust-toolchain.toml') }}" >> "$GITHUB_ENV"
           echo "TARGET_KEY_PREFIX=${{ runner.os }}-firmware-target-esp${{ env.ESP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'patches/**', 'firmware/Cargo.lock', 'firmware/Cargo.toml', 'firmware/sdkconfig.defaults', 'firmware/.cargo/config.toml') }}-" >> "$GITHUB_ENV"
           echo "TARGET_KEY=${{ runner.os }}-firmware-target-esp${{ env.ESP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'patches/**', 'firmware/Cargo.lock', 'firmware/Cargo.toml', 'firmware/sdkconfig.defaults', 'firmware/.cargo/config.toml') }}-${{ github.sha }}" >> "$GITHUB_ENV"
@@ -151,39 +147,21 @@ jobs:
       - name: Check the image's size
         shell: bash
         run: scripts/image-size.sh 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
-      # Saved after the checks so a failed build never becomes the PRs' start,
-      # and before the cleanup so a failed save never costs the old one.
+      # Saved after the checks so a failed build never becomes the PRs' start.
       - name: Save ESP-IDF and the crates
         if: env.IS_MAIN == 'true' && steps.idf.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ env.IDF_PATHS }}
           key: ${{ steps.idf.outputs.cache-primary-key }}
+      # GitHub evicts the least recently used caches past 10 GB, so main's
+      # older builds, which no run restores any more, go first.
       - name: Save the build
-        id: save-target
         if: env.IS_MAIN == 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ env.TARGET_PATHS }}
           key: ${{ env.TARGET_KEY }}
-
-  # Its own job so the token that can delete caches never runs PR code.
-  prune-caches:
-    needs: firmware
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    steps:
-      # Keeps the 10 GB cache limit for the entries PRs use.
-      - name: Delete the builds the latest one supersedes
-        env:
-          GH_TOKEN: ${{ github.token }}
-          KEEP: ${{ needs.firmware.outputs.target-key }}
-        run: |
-          gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "${RUNNER_OS}-firmware-target-" --limit 100 --json key --jq '.[].key' |
-            grep -vxF "$KEEP" |
-            xargs -r -n1 gh cache delete --repo "$GITHUB_REPOSITORY" || true
 
   # The firmware builds render and ui with 1.97, so prove the declared
   # rust-version holds on that compiler rather than on host CI's 1.100.
