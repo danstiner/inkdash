@@ -3,10 +3,12 @@ CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_USE_MALLOC=y
-# Allocations up to 256 bytes stay in internal RAM; larger ones go to PSRAM. Drawing
-# allocates far more than internal RAM holds, and the SPI driver still needs internal
-# RAM for its DMA buffer.
-CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=256
+# Every allocation goes to PSRAM: 96 KB of internal RAM must stay free at its lowest while the
+# eight gallery pages are shown, whole-screen page changes included. Measured lowest, by
+# threshold: 256 -> 67,768 bytes (fails; the low point is the first draw), 0 -> 192,860,
+# 16384 -> 16 (starved: the idle task's watchdog fires). The SPI driver's DMA buffer is
+# its own internal allocation.
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0
 # Run at 240 MHz (default 160): drawing and text rasterising are CPU-bound, so
 # finishing sooner and sleeping again uses less energy per wake.
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
