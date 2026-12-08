@@ -14,7 +14,7 @@ use render::{Direction, E1003, Event, Frame, Pipeline, Update, Zones, send};
 use slint::ComponentHandle;
 use ui::Gallery;
 
-use device::Device;
+use device::{Device, Marks};
 
 /// Slint's layout and rendering want more stack than the main task has.
 const SLINT_STACK: usize = 128 * 1024;
@@ -167,14 +167,67 @@ fn bring_up() -> anyhow::Result<(board::Board, Option<touch::Touch>, u16)> {
     Ok((board, touch, declared))
 }
 
-/// Shows the gallery's first page, then changes page on a two-finger tap or a swipe.
+/// A page of the loop: one of the gallery's, or the touch-sizes page after the last of them.
+#[derive(Clone, Copy, PartialEq)]
+enum Page {
+    Gallery(Gallery),
+    TouchSizes,
+}
+
+impl Page {
+    fn name(self) -> &'static str {
+        match self {
+            Page::Gallery(g) => g.name(),
+            Page::TouchSizes => "touch-sizes",
+        }
+    }
+
+    fn next(&mut self) {
+        *self = match *self {
+            Page::Gallery(mut g) => {
+                g.next();
+                if g == Gallery::default() {
+                    Page::TouchSizes
+                } else {
+                    Page::Gallery(g)
+                }
+            }
+            Page::TouchSizes => Page::Gallery(Gallery::default()),
+        };
+    }
+
+    fn previous(&mut self) {
+        *self = match *self {
+            Page::Gallery(mut g) if g != Gallery::default() => {
+                g.previous();
+                Page::Gallery(g)
+            }
+            Page::Gallery(_) => Page::TouchSizes,
+            Page::TouchSizes => {
+                let mut g = Gallery::default();
+                g.previous();
+                Page::Gallery(g)
+            }
+        };
+    }
+
+    fn apply(self, app: &ui::App) {
+        match self {
+            Page::Gallery(g) => g.apply(app),
+            Page::TouchSizes => app.show_touch_sizes(),
+        }
+    }
+}
+
+/// Shows the gallery's first page, then changes page on a two-finger tap or a swipe. On the
+/// touch-sizes page a tap goes to the live copy and the change is sent on the plain path.
 fn gallery(
     board: &mut board::Board,
     touch: &mut touch::Touch,
     declared: u16,
 ) -> anyhow::Result<()> {
     let zones = Zones::default();
-    let mut page = Gallery::default();
+    let mut page = Page::Gallery(Gallery::default());
     let first = page;
     let mut dev = Device::new(board, touch, declared);
 
@@ -182,6 +235,7 @@ fn gallery(
     let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, move || {
         let app = ui::app();
         first.apply(&app);
+        app.on_tapped(|name| log::info!("tap hit button {name}"));
         app.show().expect("the window shows");
         app
     });
@@ -203,11 +257,13 @@ fn gallery(
 
     loop {
         dev.poll(Duration::from_millis(50));
-        let mut turn: Option<fn(&mut Gallery)> = None;
+        let mut turn: Option<fn(&mut Page)> = None;
+        let mut tap = None;
         while let Some(event) = dev.events.pop_front() {
             match event {
-                Event::TwoFingers | Event::Swipe(Direction::Left) => turn = Some(Gallery::next),
-                Event::Swipe(Direction::Right) => turn = Some(Gallery::previous),
+                Event::TwoFingers | Event::Swipe(Direction::Left) => turn = Some(Page::next),
+                Event::Swipe(Direction::Right) => turn = Some(Page::previous),
+                Event::Tap(at) if page == Page::TouchSizes && tap.is_none() => tap = Some(at),
                 _ => {}
             }
         }
@@ -217,10 +273,86 @@ fn gallery(
             if let Err(e) = change(&mut pipe, &mut dev, &zones, page, from) {
                 log::error!("page [{from} -> {}]: {e:?}", page.name());
             }
+            if page == Page::TouchSizes {
+                log::info!(
+                    "touch-sizes: columns {:?} px, each with rows 1-5 then squares 1-3; \
+                     press and release at one point; swipe or two fingers to leave",
+                    ui::TOUCH_SIZES
+                );
+            }
             // Touches during the flash are not page changes.
+            dev.settle();
+        } else if let Some((x, y)) = tap {
+            log_tap(x, y);
+            if let Err(e) = tapped(&mut pipe, &mut dev, &zones, (x, y)) {
+                log::error!("tap ({x}, {y}): {e:?}");
+            }
             dev.settle();
         }
     }
+}
+
+/// Logs what a tap at (x, y) hit on the touch-sizes page, or how far it missed.
+fn log_tap(x: u16, y: u16) {
+    let count = ui::TOUCH_SIZES.len() * ui::TARGETS_PER_COLUMN;
+    let mut nearest = (u32::MAX, 0);
+    for i in 0..count {
+        let (tx, ty, w, h) = ui::target_rect(i);
+        let dx = i32::from(tx.saturating_sub(x).max(x.saturating_sub(tx + w - 1)));
+        let dy = i32::from(ty.saturating_sub(y).max(y.saturating_sub(ty + h - 1)));
+        let d2 = (dx * dx + dy * dy) as u32;
+        if d2 < nearest.0 {
+            nearest = (d2, i);
+        }
+    }
+    let i = nearest.1;
+    let size = ui::TOUCH_SIZES[i / ui::TARGETS_PER_COLUMN];
+    let k = i % ui::TARGETS_PER_COLUMN;
+    let (kind, n) = if k < 5 {
+        ("row", k + 1)
+    } else {
+        ("square", k - 4)
+    };
+    if nearest.0 == 0 {
+        log::info!("tap ({x}, {y}): {size} {kind} {n}");
+    } else {
+        let d = f64::from(nearest.0).sqrt().round();
+        log::info!("tap ({x}, {y}): nothing, {d} px from {size} {kind} {n}");
+    }
+}
+
+/// Taps the live copy at `at`, lets the other copies learn the change, and sends it.
+/// Times are from the last touching report before the lift.
+fn tapped(
+    pipe: &mut Pipeline<ui::App>,
+    dev: &mut Device,
+    zones: &Zones,
+    at: (u16, u16),
+) -> anyhow::Result<()> {
+    pipe.tap(at.0, at.1);
+    let lit = pipe.next().get_lit();
+    let updates = pipe.advance(|app| app.set_lit(lit.clone()), zones);
+    let touched = dev.touched;
+    dev.marks = Marks::default();
+    for update in &updates {
+        send(dev, update)?;
+    }
+    match dev.marks {
+        Marks {
+            started: Some(started),
+            ended: Some(ended),
+        } => log::info!(
+            "tap shown: ink {} ms after the lift, done {} ms (held {} ms)",
+            started.saturating_duration_since(touched.last).as_millis(),
+            ended.saturating_duration_since(touched.last).as_millis(),
+            touched
+                .last
+                .saturating_duration_since(touched.down)
+                .as_millis()
+        ),
+        _ => log::info!("tap shown: nothing to send"),
+    }
+    Ok(())
 }
 
 /// Draws `page` through the pipeline and sends what changed.
@@ -228,7 +360,7 @@ fn change(
     pipe: &mut Pipeline<ui::App>,
     dev: &mut Device,
     zones: &Zones,
-    page: Gallery,
+    page: Page,
     from: &str,
 ) -> anyhow::Result<()> {
     dev.refresh_temperature();
