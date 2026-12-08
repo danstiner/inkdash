@@ -1,5 +1,7 @@
 //! The whole loop on the model controller: touch reports in, the panel's commands out.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use golden::{Image, eq};
@@ -8,6 +10,7 @@ use render::{Controller, E1003, Event, Frame, Rect, Runner, Surface, Waveform, Z
 use slint::ComponentHandle;
 use ui::View;
 
+use crate::buttons::BUTTONS;
 use crate::{centre, taps_of};
 
 fn ms(n: u64) -> Duration {
@@ -210,4 +213,153 @@ pub fn a_press_that_strays_fires_nothing() -> Result<(), String> {
     let (first, second) = (Event::Down((x, y)), Event::Down((x, edge)));
     let events = vec![first, Event::Strayed, Event::Up, second, Event::Up];
     eq((rig.events, taps.borrow().len()), (events, 0))
+}
+
+pub fn a_touch_during_a_long_load_is_stamped_when_it_happened() -> Result<(), String> {
+    let mut rig = rig(|app| app.set_view(View::Glyphs))?;
+    // The finger goes down 500 ms from now, on a button of the page that is then loading. A
+    // device reads touch between a load's chunks, and stamps the report then.
+    let drawn = BUTTONS[3].1;
+    let on = centre(drawn);
+    let down = rig.now() + ms(500);
+    let read = Rc::new(RefCell::new(None));
+    let seen = read.clone();
+    rig.r.controller().between = Some(Box::new(move |now| {
+        if now >= down {
+            seen.borrow_mut().get_or_insert(now);
+        }
+    }));
+    rig.r.controller().log.clear();
+    rig.r.change(|app| app.set_view(View::Buttons));
+    while read.borrow().is_none() {
+        rig.turn()?;
+    }
+    let at = read.borrow().ok_or("no report")?;
+    eq(at - down < ms(4), true)?;
+    (rig.finger, rig.reported) = (Some(on), at);
+    rig.r.report(1, Some(on), at);
+    rig.run(1500)?;
+    rig.lift();
+    rig.settle()?;
+    let log = &rig.r.controller().log;
+    let (shown, press) = (log[2], log[5]);
+    eq(shown.1, Command::Show(E1003.screen(), Waveform::Gc16))?;
+    // No look can wait under an update, so the press is the fast table, a load and a show,
+    // the first commands after the update's waveform: the model faults on one sent during it.
+    let Command::Show(area, Waveform::Du) = press.1 else {
+        return Err(format!("{log:?}"));
+    };
+    eq(
+        (log[3].1, log[4].1),
+        (Command::Table(true), Command::Load(area)),
+    )?;
+    eq(drawn.aligned(&E1003).holds(area), true)?;
+    let t = rig.r.timings();
+    eq((t.len(), t[0].touch, t[0].ink), (1, at, press.0 + ms(13)))?;
+    rig.shows(&fresh(|app| app.set_view(View::Buttons)))
+}
+
+pub fn a_page_change_prepares_the_new_page_s_controls() -> Result<(), String> {
+    let mut rig = rig(|app| app.set_view(View::Glyphs))?;
+    eq((ui::controls(rig.r.next()).len(), rig.r.looks()), (0, 0))?;
+    rig.r.change(|app| app.set_view(View::Checkbox));
+    rig.settle()?;
+    let (taps, calm) = (
+        taps_of(rig.r.next()),
+        fresh(|app| app.set_view(View::Checkbox)),
+    );
+    rig.shows(&calm)?;
+    let controls = ui::controls(rig.r.next());
+    eq(rig.r.looks(), controls.len())?;
+    for c in &controls {
+        let (sent, _) = rig.tap(centre(c.tap), &calm)?;
+        eq(sent.len(), 1)?;
+    }
+    eq(
+        (taps.borrow().len(), rig.r.looks()),
+        (controls.len(), controls.len()),
+    )
+}
+
+pub fn a_touch_read_before_the_tap_ahead_of_it_is_given_out_presses_the_old_page()
+-> Result<(), String> {
+    let mut rig = rig(|app| app.set_view(View::Buttons))?;
+    let buttons = fresh(|app| app.set_view(View::Buttons));
+    // Any tap turns the page.
+    let app = rig.r.next().as_weak();
+    rig.r
+        .next()
+        .on_tapped(move |_| app.unwrap().set_view(View::Checkbox));
+    let (drawn, on) = (BUTTONS[3].1, centre(BUTTONS[3].1));
+    rig.touch(on);
+    rig.run(300)?;
+    // The lift and the next touch are read together, with no step between.
+    rig.lift();
+    rig.touch(on);
+    rig.run(300)?;
+    // The button is still pressed, as it was, and the new page waits for its release.
+    let pressed = Image::of(&rig.r.controller().panel).changed_from(&Image::of(&buttons));
+    eq(pressed.is_some_and(|p| drawn.holds(p)), true)?;
+    rig.lift();
+    rig.settle()?;
+    let events = [Event::Down(on), Event::Tap(on)].repeat(2);
+    eq(&rig.events, &events)?;
+    rig.shows(&fresh(|app| app.set_view(View::Checkbox)))
+}
+
+pub fn a_change_retakes_only_the_looks_it_goes_over() -> Result<(), String> {
+    let page = |app: &ui::App| {
+        app.set_view(View::SizedPage);
+        app.set_probe_width(1872.0);
+        app.set_probe_height(1404.0);
+    };
+    let mut rig = rig(page)?;
+    let (back, close) = (ui::controls(rig.r.next())[0], ui::controls(rig.r.next())[1]);
+    eq(rig.r.looks(), 2)?;
+    // A shorter word for Back: the update is over Back alone.
+    rig.r.controller().log.clear();
+    rig.r.change(|app| app.set_probe_back("Home".into()));
+    rig.settle()?;
+    let now = ui::controls(rig.r.next());
+    eq(
+        (now[0] == back, now[1] == close, rig.r.looks()),
+        (false, true, 3),
+    )?;
+    // Back is loaded again; Close still waits, so its press is one command.
+    let loads = |c: &Command| matches!(c, Command::Load(_));
+    eq(
+        rig.r
+            .controller()
+            .log
+            .iter()
+            .filter(|(_, c)| loads(c))
+            .count(),
+        2,
+    )?;
+    let calm = fresh(|app| {
+        page(app);
+        app.set_probe_back("Home".into());
+    });
+    let (sent, _) = rig.tap(centre(close.tap), &calm)?;
+    eq(sent.len(), 1)?;
+    rig.shows(&calm)
+}
+
+pub fn a_finger_held_through_a_page_load_is_one_touch() -> Result<(), String> {
+    let mut rig = rig(|app| app.set_view(View::Glyphs))?;
+    // Nothing reads touch during this load: over a second with no report, of which only the
+    // ms after it was spent listening.
+    rig.touch((900, 1300));
+    let start = rig.now();
+    rig.r.change(|app| app.set_view(View::Buttons));
+    while rig.now() < start + ms(1000) {
+        rig.turn()?;
+    }
+    rig.r.quiet(ms(1));
+    rig.run(1500)?;
+    rig.lift();
+    rig.settle()?;
+    let events = vec![Event::Down((900, 1300)), Event::Tap((900, 1300))];
+    eq(&rig.events, &events)?;
+    rig.shows(&fresh(|app| app.set_view(View::Buttons)))
 }

@@ -54,6 +54,8 @@ pub enum Fault {
 const SEND: Duration = Duration::from_millis(13);
 const SWITCH: Duration = Duration::from_millis(20);
 const LOAD: Duration = Duration::from_millis(26);
+/// A load goes in chunks of this many pixels: 3.3 ms each.
+const CHUNK: u64 = 8192;
 
 /// The chip's image memory and the panel, on a simulated clock.
 pub struct Model {
@@ -63,6 +65,8 @@ pub struct Model {
     pub memory: Frame,
     /// Every command, and when it was sent.
     pub log: Vec<(Duration, Command)>,
+    /// Called after each chunk of a load with the time, as a device reads touch there.
+    pub between: Option<Box<dyn FnMut(Duration)>>,
     clock: Duration,
     busy_until: Duration,
     fast: bool,
@@ -76,6 +80,7 @@ impl Model {
             panel: Frame::new(panel),
             memory: Frame::new(panel),
             log: Vec::new(),
+            between: None,
             clock: Duration::ZERO,
             busy_until: Duration::ZERO,
             fast: false,
@@ -139,7 +144,13 @@ impl Controller for Model {
             self.memory.levels[r].copy_from_slice(&levels[i * n..(i + 1) * n]);
         }
         let px = u64::from(area.w) * u64::from(area.h);
-        self.clock += LOAD + Duration::from_nanos(px * 400);
+        self.clock += LOAD;
+        for chunk in (0..px).step_by(CHUNK as usize) {
+            self.clock += Duration::from_nanos((px - chunk).min(CHUNK) * 400);
+            if let Some(between) = &mut self.between {
+                between(self.clock);
+            }
+        }
         Ok(())
     }
 
