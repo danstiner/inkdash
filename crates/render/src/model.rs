@@ -7,20 +7,25 @@ pub trait Controller {
     type Error;
     fn now(&self) -> Duration;
     fn busy(&mut self) -> bool;
+    /// Blocks until the waveform has run.
+    fn wait(&mut self) -> Result<(), Self::Error>;
     fn load(&mut self, area: Rect, levels: &[u8]) -> Result<(), Self::Error>;
     fn show(&mut self, area: Rect, waveform: Waveform) -> Result<(), Self::Error>;
     fn fast_table(&mut self, on: bool) -> Result<(), Self::Error>;
 }
 
 /// The plain path: the real table, load, show, wait; GC16 once more for `clear_ghost`.
+///
+/// A `Controller` may leave the fast table on, so `send` switches it off first.
 pub fn send<C: Controller>(c: &mut C, update: &Update) -> Result<(), C::Error> {
+    c.wait()?;
     c.fast_table(false)?;
     c.load(update.area, &update.levels)?;
     c.show(update.area, update.waveform)?;
-    while c.busy() {}
+    c.wait()?;
     if update.clear_ghost {
         c.show(update.area, Waveform::Gc16)?;
-        while c.busy() {}
+        c.wait()?;
     }
     Ok(())
 }
@@ -40,6 +45,8 @@ pub enum Fault {
     OffGrid(Rect),
     /// DU asked to drive a pixel to a grey.
     GreyUnderDu(Rect),
+    /// `load` got other than `w * h` levels.
+    Length,
     /// GC16 on the fast table.
     GreyOnFastTable,
 }
@@ -47,12 +54,10 @@ pub enum Fault {
 const SEND: Duration = Duration::from_millis(13);
 const SWITCH: Duration = Duration::from_millis(20);
 const LOAD: Duration = Duration::from_millis(26);
-/// A poll of a running waveform.
-const POLL: Duration = Duration::from_millis(1);
 
 /// The chip's image memory and the panel, on a simulated clock.
 pub struct Model {
-    /// What the panel shows.
+    /// What the panel shows. It changes when `show` is sent, not when the waveform ends.
     pub panel: Frame,
     /// What the controller will drive the panel to.
     pub memory: Frame,
@@ -113,17 +118,20 @@ impl Controller for Model {
         self.clock
     }
 
-    /// A poll of a running waveform takes 1 ms.
     fn busy(&mut self) -> bool {
-        let busy = self.clock < self.busy_until;
-        if busy {
-            self.clock += POLL;
-        }
-        busy
+        self.clock < self.busy_until
+    }
+
+    fn wait(&mut self) -> Result<(), Fault> {
+        self.clock = self.clock.max(self.busy_until);
+        Ok(())
     }
 
     fn load(&mut self, area: Rect, levels: &[u8]) -> Result<(), Fault> {
         self.check(area)?;
+        if levels.len() != usize::from(area.w) * usize::from(area.h) {
+            return Err(Fault::Length);
+        }
         self.log.push((self.clock, Command::Load(area)));
         let rows: Vec<_> = self.rows(area).collect();
         let n = usize::from(area.w);
@@ -131,7 +139,7 @@ impl Controller for Model {
             self.memory.levels[r].copy_from_slice(&levels[i * n..(i + 1) * n]);
         }
         let px = u64::from(area.w) * u64::from(area.h);
-        self.clock += LOAD + Duration::from_nanos(px * 4 / 10);
+        self.clock += LOAD + Duration::from_nanos(px * 400);
         Ok(())
     }
 
@@ -170,6 +178,9 @@ impl Controller for Model {
 
     fn fast_table(&mut self, on: bool) -> Result<(), Fault> {
         self.check(Rect::new(0, 0, 0, 0))?;
+        if self.fast == on {
+            return Ok(());
+        }
         self.log.push((self.clock, Command::Table(on)));
         self.fast = on;
         self.clock += SWITCH;
@@ -247,7 +258,9 @@ mod tests {
         assert_eq!(m.load(A, &px(A, 0)), Err(Fault::Busy));
         assert_eq!(m.fast_table(true), Err(Fault::Busy));
         assert_eq!(m.show(A, Waveform::Du), Err(Fault::Busy));
-        while m.busy() {}
+        assert!(m.busy());
+        Controller::wait(&mut m).unwrap();
+        assert!(!m.busy());
         assert_eq!(m.fast_table(true), Ok(()));
     }
 
@@ -272,10 +285,10 @@ mod tests {
         let mut m = Model::new(E1003);
         m.load(A, &px(A, 0)).unwrap();
         let t = m.now();
-        assert_eq!(t, ms(26) + Duration::from_nanos(128 * 4 / 10));
+        assert_eq!(t, ms(26) + Duration::from_nanos(128 * 400));
         m.show(A, Waveform::Du).unwrap();
         assert_eq!(m.now(), t + ms(13));
-        while m.busy() {}
+        Controller::wait(&mut m).unwrap();
         assert_eq!(m.now(), t + ms(13 + 330));
         assert_eq!(m.under_driven(), 0);
 
@@ -284,7 +297,7 @@ mod tests {
         m.load(A, &px(A, 15)).unwrap();
         let t = m.now();
         m.show(A, Waveform::Du).unwrap();
-        while m.busy() {}
+        Controller::wait(&mut m).unwrap();
         assert_eq!(m.now(), t + ms(13 + 175));
         assert_eq!(m.under_driven(), 128);
 
@@ -293,6 +306,41 @@ mod tests {
         m.show(A, Waveform::Du).unwrap();
         assert_eq!(m.under_driven(), 0);
         assert!(matches!(m.log[0], (_, Command::Load(_))));
+    }
+
+    #[test]
+    fn a_real_table_du_skips_unchanged_pixels_and_gc16_clears_under_driven() {
+        let mut m = Model::new(E1003);
+        m.fast_table(true).unwrap();
+        m.load(A, &px(A, 0)).unwrap();
+        m.show(A, Waveform::Du).unwrap();
+        Controller::wait(&mut m).unwrap();
+        assert_eq!(m.under_driven(), 128);
+        // Memory equals the panel: the real table drives nothing.
+        m.fast_table(false).unwrap();
+        m.show(A, Waveform::Du).unwrap();
+        Controller::wait(&mut m).unwrap();
+        assert_eq!(m.under_driven(), 128);
+        m.show(A, Waveform::Gc16).unwrap();
+        assert_eq!(m.under_driven(), 0);
+    }
+
+    #[test]
+    fn a_table_already_set_is_free_and_a_wrong_length_is_a_fault() {
+        let mut m = Model::new(E1003);
+        m.fast_table(false).unwrap();
+        assert_eq!((m.now(), m.log.len()), (Duration::ZERO, 0));
+        assert_eq!(m.load(A, &px(A, 0)[1..]), Err(Fault::Length));
+        assert!(m.log.is_empty());
+    }
+
+    #[test]
+    fn a_whole_frame_load_takes_about_a_second() {
+        let mut m = Model::new(E1003);
+        let all = E1003.screen();
+        m.load(all, &px(all, 0)).unwrap();
+        let ms = m.now().as_millis();
+        assert!((1070..1090).contains(&ms), "{ms}");
     }
 
     #[test]
@@ -307,6 +355,7 @@ mod tests {
         send(&mut m, &u).unwrap();
         assert_eq!(at(&m, 20, 9), (0, 0));
         assert!(!m.busy());
+        assert_eq!(m.log.len(), 2);
         let shows = |m: &Model| {
             m.log
                 .iter()
