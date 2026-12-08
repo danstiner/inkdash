@@ -218,6 +218,7 @@ mod tests {
         assert!(total <= CEILING, "{total} bytes of fonts, over {CEILING}");
     }
 
+    // Nothing else in this unit binary builds a collection, so the count is exactly 1.
     #[test]
     fn covers_needs_no_install() {
         assert!(covers('e') && !covers('\u{e000}'));
