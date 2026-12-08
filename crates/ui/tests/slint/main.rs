@@ -1,5 +1,6 @@
 mod buttons;
 mod checkbox;
+mod controls;
 mod dashboard;
 mod glyphs;
 mod icons;
@@ -444,6 +445,31 @@ fn main() {
             Case::new(
                 "a_tap_in_the_gutter_lands_on_the_nearer_button",
                 touch::a_tap_in_the_gutter_lands_on_the_nearer_button,
+            ),
+            Case::new(
+                "the_buttons_page_lists_its_four_live_buttons",
+                controls::the_buttons_page_lists_its_four_live_buttons,
+            ),
+            Case::new(
+                "a_tap_box_is_the_drawn_box_and_its_reach_and_never_under_72",
+                controls::a_tap_box_is_the_drawn_box_and_its_reach_and_never_under_72,
+            ),
+            Case::new("tap_boxes_never_overlap", controls::tap_boxes_never_overlap),
+            Case::new(
+                "a_tap_anywhere_in_a_tap_box_fires_that_control",
+                controls::a_tap_anywhere_in_a_tap_box_fires_that_control,
+            ),
+            Case::new(
+                "the_list_follows_the_view",
+                controls::the_list_follows_the_view,
+            ),
+            Case::new(
+                "listing_disturbs_no_press_and_draws_nothing",
+                controls::listing_disturbs_no_press_and_draws_nothing,
+            ),
+            Case::new(
+                "a_hidden_or_absent_control_is_not_listed",
+                controls::a_hidden_or_absent_control_is_not_listed,
             ),
         ],
     )

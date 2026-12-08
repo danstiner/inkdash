@@ -220,3 +220,104 @@ fn widgets_and_layouts_keep_to_their_contract() {
         assert!(dashboard.contains(&format!("\"{name}\"")), "{name}");
     }
 }
+
+/// The block that opens at the first `{` of `text`, to its matching `}`.
+fn block(text: &str) -> &str {
+    let mut depth = 0;
+    for (i, c) in text.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth == 1 => return &text[..i],
+            '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    text
+}
+
+/// What is written before the `{` of the element whose block holds byte `at`.
+fn element_at(text: &str, at: usize) -> &str {
+    let mut depth = 0;
+    for (i, c) in text[..at].char_indices().rev() {
+        match c {
+            '}' => depth += 1,
+            '{' if depth > 0 => depth -= 1,
+            '{' => {
+                let start = text[..i].rfind(['{', '}', ';', '\n']).map_or(0, |s| s + 1);
+                return text[start..i].trim();
+            }
+            _ => {}
+        }
+    }
+    ""
+}
+
+#[test]
+fn every_control_reports_itself() {
+    let mut hits = 0;
+    for file in slint_files(env!("CARGO_MANIFEST_DIR")) {
+        let text = std::fs::read_to_string(&file).unwrap();
+        // Only Hit takes presses, so whatever can be pressed can report. The word is counted
+        // wherever it is, a comment included.
+        // The touch-sizes test page's targets take presses on exactly their own box, with no
+        // reach and no floor, so they use a plain TouchArea; they are test targets, not controls.
+        if file.ends_with("gallery/touch.slint") {
+            continue;
+        }
+        let hit = "component Hit inherits TouchArea {";
+        let allowed = usize::from(file.ends_with("design/controls.slint"));
+        assert_eq!(text.matches("TouchArea").count(), allowed, "{file:?}");
+        assert_eq!(text.matches(hit).count(), allowed, "{file:?}");
+        // Hit reports while it is enabled, and cannot read its control's `visible`: every use
+        // puts that into `enabled`, or a hidden control would be listed.
+        for (at, _) in text.match_indices("Hit {") {
+            let uses = block(&text[at..]);
+            assert!(uses.contains("enabled: root.visible"), "{file:?}: {uses}");
+            hits += 1;
+        }
+    }
+    assert!(hits >= 5, "{hits}");
+    // Hit itself: it reports when `generation` changes, and only while enabled.
+    let hit = include_str!("../design/controls.slint");
+    let hit = block(
+        hit.split("component Hit inherits TouchArea")
+            .nth(1)
+            .unwrap(),
+    );
+    assert!(hit.contains("changed generation") && hit.contains("if self.enabled"));
+}
+
+#[test]
+fn only_a_control_or_a_probe_is_hidden() {
+    // The controls: the components that hold a Hit, and those that inherit one. The files are
+    // read twice, so a control read before its base still counts.
+    let files = slint_files(env!("CARGO_MANIFEST_DIR"));
+    let texts: Vec<_> = files
+        .iter()
+        .map(|f| std::fs::read_to_string(f).unwrap())
+        .collect();
+    let mut controls: Vec<String> = Vec::new();
+    for text in texts.iter().chain(&texts) {
+        let text = text.replace("export component ", "component ");
+        for part in text.split("\ncomponent ").skip(1) {
+            let mut words = part.split_whitespace();
+            let (name, base) = (words.next().unwrap(), words.nth(1).unwrap_or_default());
+            if part.contains("Hit {") || controls.iter().any(|c| c == base) {
+                controls.push(name.to_string());
+            }
+        }
+    }
+    assert!(controls.iter().any(|c| c == "CloseButton"), "{controls:?}");
+    // Hit can't see a parent's `visible` — a hidden parent's control would still be listed.
+    // So only a control or one of app.slint's test probes may set `visible:`.
+    for (file, text) in files.iter().zip(&texts) {
+        for (at, _) in text.match_indices("visible:") {
+            let element = element_at(text, at);
+            let kind = element.split_whitespace().last().unwrap_or_default();
+            assert!(
+                controls.iter().any(|c| c == kind) || element.contains("-probe :="),
+                "{file:?}: `visible` on {element}"
+            );
+        }
+    }
+}

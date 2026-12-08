@@ -7,15 +7,15 @@ use crate::{
     whole,
 };
 
-const CLOSE: Rect = Rect::new(1755, 45, 108, 108); // the hit area; the icon's box is (1782, 72) 54 x 54
+pub const CLOSE: Rect = Rect::new(1755, 45, 108, 108); // the hit area; the icon's box is (1782, 72) 54 x 54
 const BACK: (u16, u16) = (90, 99); // on Back's chevron, at the header's middle
-const PAGER_Y: [u16; 4] = [189, 315, 441, 567];
+pub const PAGER_Y: [u16; 4] = [189, 315, 441, 567];
 
-fn up(y: u16) -> Rect {
+pub fn up(y: u16) -> Rect {
     Rect::new(MARGIN, y, 108, 108)
 }
 
-fn down(y: u16) -> Rect {
+pub fn down(y: u16) -> Rect {
     Rect::new(288, y, 108, 108) // after the 144 px number
 }
 

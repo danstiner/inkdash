@@ -25,10 +25,10 @@ fn at(name: &str, along: u16) -> (u16, u16) {
     }
 }
 
-type Taps = Rc<RefCell<Vec<String>>>;
+pub type Taps = Rc<RefCell<Vec<String>>>;
 
 /// Presses and releases `p`, and returns the names tapped.
-fn tap(surface: &Surface, taps: &Taps, p: (u16, u16)) -> Vec<String> {
+pub fn tap(surface: &Surface, taps: &Taps, p: (u16, u16)) -> Vec<String> {
     taps.borrow_mut().clear();
     surface.press(p.0, p.1);
     surface.release(p.0, p.1);
