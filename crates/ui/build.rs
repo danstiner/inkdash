@@ -136,26 +136,46 @@ fn patch_fonts() {
     fs::write(to.join("coverage.in"), table).unwrap();
 }
 
-/// The table `src/coverage.rs` searches: one `start << 2 | kind` per run of code points of the
-/// same kind (0 none, 1 a text font, 2 only the emoji font), in order from U+0000.
+/// The items `src/coverage.rs` includes: `INDEX`, one entry per page of 128 code points up to
+/// the last one a font has, naming a block in `BLOCKS`; each block is 2 bits a code point (0 none,
+/// 1 a text font, 2 only the emoji font), and equal pages share one.
 fn coverage(text: &BTreeSet<char>, emoji: &BTreeSet<char>) -> String {
-    let mut runs: Vec<u32> = Vec::new();
-    let mut kind = 0;
-    for c in (0..=0x10ffff).filter_map(char::from_u32) {
-        let now = if text.contains(&c) {
-            1
-        } else if emoji.contains(&c) {
-            2
-        } else {
-            0
-        };
-        if now != kind || runs.is_empty() {
-            runs.push((c as u32) << 2 | now);
-            kind = now;
+    let kind = |c: u32| match char::from_u32(c) {
+        Some(c) if text.contains(&c) => 1u8,
+        Some(c) if emoji.contains(&c) => 2,
+        _ => 0,
+    };
+    let top = text
+        .iter()
+        .chain(emoji)
+        .map(|&c| c as u32)
+        .max()
+        .unwrap_or(0)
+        / 128
+        + 1;
+    let mut blocks: Vec<[u8; 32]> = Vec::new();
+    let mut index: Vec<usize> = Vec::new();
+    for page in 0..top {
+        let mut block = [0u8; 32];
+        for i in 0..128 {
+            block[i / 4] |= kind(page * 128 + i as u32) << (i % 4 * 2);
         }
+        let at = blocks.iter().position(|b| *b == block).unwrap_or_else(|| {
+            blocks.push(block);
+            blocks.len() - 1
+        });
+        index.push(at);
     }
-    let list: Vec<String> = runs.iter().map(u32::to_string).collect();
-    format!("&[{}]", list.join(","))
+    let wide = if blocks.len() > 256 { "u16" } else { "u8" };
+    let list = |v: Vec<String>| v.join(",");
+    let index = list(index.iter().map(usize::to_string).collect());
+    let blocks = list(
+        blocks
+            .iter()
+            .map(|b| format!("Block([{}])", list(b.iter().map(u8::to_string).collect())))
+            .collect(),
+    );
+    format!("static INDEX: &[{wide}] = &[{index}];\nstatic BLOCKS: &[Block] = &[{blocks}];\n")
 }
 
 fn main() {

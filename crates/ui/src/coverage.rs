@@ -1,50 +1,24 @@
 //! Which code points the fonts have, from a table build.rs made from the patched files.
 
-/// One entry per run of code points of a kind, `start << 2 | kind`, in order from U+0000:
-/// kind 0 no font has it, 1 a text font has it, 2 only the emoji font has it.
-static RUNS: &[u32] = include!(concat!(env!("OUT_DIR"), "/coverage.in"));
+const NONE: u8 = 0;
+const EMOJI: u8 = 2;
 
-const NONE: u32 = 0;
-const TEXT: u32 = 1;
-const EMOJI: u32 = 2;
+/// 128 code points at 2 bits each: 0 no font has it, 1 a text font has it, 2 only the emoji
+/// font has it. One 32-byte cache line.
+#[repr(align(32))]
+struct Block([u8; 32]);
 
-/// Bit `c` is set when a text font has the ASCII character `c`.
-const ASCII: u128 = ascii();
+// INDEX (a block for each page of 128 code points, up to the last one a font has) and BLOCKS,
+// written by build.rs.
+include!(concat!(env!("OUT_DIR"), "/coverage.in"));
 
-const fn ascii() -> u128 {
-    let (mut mask, mut i) = (0u128, 0);
-    while i + 1 < RUNS.len() && RUNS[i] >> 2 < 128 {
-        let end = if RUNS[i + 1] >> 2 < 128 {
-            RUNS[i + 1] >> 2
-        } else {
-            128
-        };
-        if RUNS[i] & 3 == TEXT {
-            let mut c = RUNS[i] >> 2;
-            while c < end {
-                mask |= 1 << c;
-                c += 1;
-            }
-        }
-        i += 1;
-    }
-    mask
-}
-
-#[cfg(test)]
-thread_local!(static SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
-
-/// The kind of `c`'s run.
-fn kind(c: char) -> u32 {
+/// The kind of `c`.
+fn kind(c: char) -> u8 {
     let c = c as u32;
-    if c < 128 {
-        return if ASCII >> c & 1 == 1 { TEXT } else { NONE };
-    }
-    #[cfg(test)]
-    SEARCHES.with(|n| n.set(n.get() + 1));
-    // The last run starting at or before c; RUNS starts at 0, so there is one.
-    let at = RUNS.partition_point(|&run| run >> 2 <= c);
-    RUNS[at - 1] & 3
+    let Some(&block) = INDEX.get((c >> 7) as usize) else {
+        return NONE;
+    };
+    (BLOCKS[block as usize].0[((c >> 2) & 31) as usize] >> ((c & 3) * 2)) & 3
 }
 
 /// Whether any font has a glyph for `c`.
@@ -61,6 +35,9 @@ pub fn is_emoji(c: char) -> bool {
 mod tests {
     use super::*;
     use crate::fonts::{EMOJI as EMOJI_FAMILY, FILES};
+
+    /// The first code point past the index: none of those is in a font.
+    const TOP: u32 = INDEX.len() as u32 * 128;
 
     /// The answers from the fonts' own character maps.
     fn reference(c: char) -> (bool, bool) {
@@ -90,14 +67,11 @@ mod tests {
     }
 
     #[test]
-    fn ascii_never_reaches_the_search() {
-        let before = SEARCHES.with(|n| n.get());
-        for c in (0..128u8).map(char::from) {
-            covers(c);
-            is_emoji(c);
+    fn blocks_are_unique_and_nothing_past_the_top_is_covered() {
+        for (i, a) in BLOCKS.iter().enumerate() {
+            assert!(BLOCKS[..i].iter().all(|b| b.0 != a.0), "block {i} repeats");
         }
-        assert_eq!(SEARCHES.with(|n| n.get()), before);
-        covers('\u{e9}');
-        assert_eq!(SEARCHES.with(|n| n.get()), before + 1);
+        assert_eq!(std::mem::align_of::<Block>(), 32);
+        assert!(!covers(char::from_u32(TOP).unwrap()) && !covers(char::MAX));
     }
 }
