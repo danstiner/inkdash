@@ -36,6 +36,16 @@ locked() {
     ' Cargo.lock
 }
 
+# Whether firmware/Cargo.lock builds NAME at VERSION (a patched crate has no checksum there).
+built() {
+    awk -v n="$1" -v v="$2" '
+        /^\[\[package\]\]/ { name = "" }
+        $1 == "name" { name = $3; gsub(/"/, "", name) }
+        $1 == "version" && name == n { ver = $3; gsub(/"/, "", ver); if (ver == v) found = 1 }
+        END { exit !found }
+    ' firmware/Cargo.lock
+}
+
 rm -rf .patched
 mkdir -p .patched
 found=
@@ -58,7 +68,15 @@ for patch in patches/*.patch; do
         echo "error: $patch is for $name $version, which Cargo.lock does not hold." >&2
         exit 1
     fi
+    if ! built "$name" "$version"; then
+        echo "error: $patch is for $name $version, which firmware/Cargo.lock does not build." >&2
+        exit 1
+    fi
     dir=.patched/$name
+    if [ -f "$dir.version" ] && [ "$(cat "$dir.version")" != "$version" ]; then
+        echo "error: patches/ holds $name at two versions; [patch] can only point at one." >&2
+        exit 1
+    fi
     # .patched/ starts empty, so a crate is unpacked once and each of its patches then applies.
     if [ ! -d "$dir" ]; then
         crate=.patched/$name-$version.crate
@@ -73,6 +91,7 @@ for patch in patches/*.patch; do
         tar -xzf "$crate" -C .patched
         mv ".patched/$name-$version" "$dir"
         rm "$crate"
+        printf '%s\n' "$version" > "$dir.version"
     fi
     patch -s -p1 -d "$dir" < "$patch"
     echo "patched $dir with $base"

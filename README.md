@@ -21,6 +21,8 @@ Designed to run for months on a battery, so you can put it wherever it's most us
 
 The firmware in `firmware/` builds with `cd firmware && cargo build --release` after `scripts/patch-crates.sh` (run once) has made the patched crates in `.patched/`, using the `esp` Rust toolchain: `cargo install espup espflash@4 ldproxy`, then `espup install --toolchain-version 1.97.0.0`.
 
+After changing `firmware/sdkconfig.defaults`, delete the generated `firmware/sdkconfig` so the build picks the change up.
+
 `espup` writes `~/export-esp.sh`; source it in each shell that builds the firmware (or from your shell profile). The ESP-IDF build also needs git and Python 3.
 
 The E1003's USB serial chip is a CH340, which macOS needs the WCH driver for; the device then appears as `/dev/cu.wchusbserial*`.
