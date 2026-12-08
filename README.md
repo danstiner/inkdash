@@ -35,6 +35,12 @@ Every flash resets the update slot to `ota_0`, and `--first` also clears the cra
 
 The device's log goes to `out/device.log` (`scripts/flash.sh [--first] [SECONDS]` records SECONDS of it, 30 by default) and is printed when the script ends.
 
+## On the panel
+
+The firmware shows the design gallery's first page at start. Tap with two fingers, or swipe left, to show the next page; swipe right to show the previous one. A finger held on the screen at start shows the touch calibration page instead.
+
+Each page's draw time, send time, memory and pixel hash go to the log; `cargo run -p desktop -- hashes` prints the hashes the desktop draws.
+
 ## Licence
 
 GPL-3.0 ([`LICENSE`](LICENSE)), compatible with Slint's community licence.

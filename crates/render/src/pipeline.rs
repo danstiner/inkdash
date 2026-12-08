@@ -121,10 +121,9 @@ impl<T> Pipeline<T> {
         change(&self.next.1);
         let top = self.panel.levels - 1;
         let mut updates = Vec::new();
-        let mut areas: Vec<Rect> = Vec::new();
-        for (dirty, _) in self.next.0.render_changed(zones) {
-            areas.push(grown(&dirty, self.bleed, &self.panel));
-        }
+        let mut areas: Vec<Rect> = (self.next.0.changed_areas().iter())
+            .map(|dirty| grown(dirty, self.bleed, &self.panel))
+            .collect();
         // Grown areas may overlap: merge them, so no pixel is counted or sent twice.
         while let Some((i, j)) = (0..areas.len())
             .flat_map(|i| (i + 1..areas.len()).map(move |j| (i, j)))

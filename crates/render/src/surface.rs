@@ -170,6 +170,27 @@ impl Surface {
         out
     }
 
+    /// The areas that changed since the last draw, on the grid, without drawing any pixel.
+    pub fn changed_areas(&self) -> Vec<Rect> {
+        let mut region = None;
+        self.window.draw_if_needed(|renderer| {
+            region = Some(renderer.render_by_line(Skip));
+        });
+        region.map_or_else(Vec::new, |region| {
+            region
+                .iter()
+                .map(|(pos, size)| {
+                    Rect::new(
+                        pos.x as u16,
+                        pos.y as u16,
+                        size.width as u16,
+                        size.height as u16,
+                    )
+                })
+                .collect()
+        })
+    }
+
     /// Draws what changed since the last draw: each area on the grid, with its levels.
     pub fn render_changed(&self, zones: &Zones) -> Vec<(Rect, Vec<u8>)> {
         let mut spans = Spans::default();

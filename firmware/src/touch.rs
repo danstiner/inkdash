@@ -5,7 +5,7 @@ use std::pin::pin;
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
-use esp_idf_svc::hal::gpio::{Gpio2, Input, InterruptType, PinDriver, Pull};
+use esp_idf_svc::hal::gpio::{AnyInputPin, Input, InterruptType, Pin, PinDriver, Pull};
 use esp_idf_svc::hal::i2c::I2cDriver;
 use esp_idf_svc::hal::task::block_on;
 use esp_idf_svc::sys::EspError;
@@ -20,10 +20,10 @@ pub struct Touch {
 }
 
 impl Touch {
-    /// Reads the controller's INT mode, logs it, and listens on GPIO 2 for that edge.
+    /// Reads the controller's INT mode, logs it, and listens on `pin` for that edge.
     pub fn new(
         i2c: &mut I2cDriver<'static>,
-        pin: Gpio2<'static>,
+        pin: AnyInputPin<'static>,
         gt: Gt911,
     ) -> anyhow::Result<Self> {
         let mode = gt
@@ -37,12 +37,13 @@ impl Touch {
             Trigger::LowLevel => (InterruptType::LowLevel, Pull::Up, "low level"),
             Trigger::HighLevel => (InterruptType::HighLevel, Pull::Down, "high level"),
         };
+        let number = pin.pin();
         let int = PinDriver::input(pin, pull)?;
         let ms = gt
             .report_ms(i2c)
             .map_err(|e| anyhow::anyhow!("report rate: {e:?}"))?;
         log::info!(
-            "touch: GT911 at 0x{:02x}, reports every {ms} ms, INT on GPIO 2 ({name})",
+            "touch: GT911 at 0x{:02x}, reports every {ms} ms, INT on GPIO {number} ({name})",
             gt.address
         );
         Ok(Touch {
@@ -55,7 +56,6 @@ impl Touch {
 
     /// Reads the controller once, without waiting, and stamps a report with the time of the read.
     /// For reads between the chunks of a panel load.
-    #[expect(dead_code, reason = "no caller reads between load chunks yet")]
     pub fn try_next(&self, i2c: &mut I2cDriver<'static>) -> Result<Option<Stamped>, TouchError> {
         read(&self.gt, i2c)
     }
