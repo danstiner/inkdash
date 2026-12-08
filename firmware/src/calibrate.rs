@@ -93,6 +93,8 @@ pub fn run(board: &mut Board, touch: &mut Touch) -> anyhow::Result<()> {
                         if let Err(e) = mark(board, &mut frame, at, read_at) {
                             log::error!("mark: {e:?}");
                         }
+                        // No reports were read during the mark, so that silence says nothing.
+                        last_touching = Instant::now();
                     }
                     None => log::info!("tap {n}: raw ({x}, {y}) -> off the screen"),
                 }
