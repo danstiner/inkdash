@@ -41,6 +41,7 @@ pub fn run(board: &mut Board, touch: &Gt911) -> anyhow::Result<()> {
     board.panel.load(whole, &frame.levels, || {})?;
     log::info!("load [calibration frame]: {} ms", t.elapsed().as_millis());
     let t = Instant::now();
+    // DU straight after the INIT clear leaves thin lines grey; GC16 draws them solid.
     board.panel.start(whole, Mode::Gc16)?;
     board.panel.wait()?;
     log::info!("show [GC16]: {} ms", t.elapsed().as_millis());
