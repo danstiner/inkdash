@@ -1,4 +1,4 @@
-use golden::{eq, golden};
+use golden::{Image, eq, golden};
 use render::Rect;
 use ui::View;
 
@@ -103,14 +103,42 @@ pub fn a_pending_button_looks_like_its_state() -> Result<(), String> {
     Ok(())
 }
 
+/// The text button in box `b` is never narrower than its label: it starts at the box, is as
+/// tall, at least as wide, and has paper between its outline and its label.
+fn text_button_keeps_its_label(p: &Image, b: Rect) -> Result<(), String> {
+    let row = Rect::new(b.x - 9, b.y - 9, p.width as u16 - b.x + 9, b.h + 18);
+    let outline = p.crop(row).ink().ok_or("no button")?;
+    eq((outline.x, outline.y, outline.h), (9, 9, b.h))?;
+    if outline.w < b.w {
+        return Err(format!("the button {outline:?} is narrower than {b:?}"));
+    }
+    // The label is centred, 18 px or more from each side of the outline.
+    let label = p
+        .crop(Rect::new(b.x + 4, b.y + 4, outline.w - 8, b.h - 8))
+        .ink()
+        .ok_or("no label")?;
+    let (left, right) = (label.x, outline.w - 8 - label.right());
+    // This label has no descenders, so its ink may be 5 px off the centre.
+    let (top, bottom) = (label.y, b.h - 8 - label.bottom());
+    if left < 18 || right < 18 || top.abs_diff(bottom) > 10 {
+        return Err(format!("the label is off centre: {label:?} in {outline:?}"));
+    }
+    Ok(())
+}
+
 /// Boxes 0 to 3 of View::SizedButtons: the icon button, the circle, the circle on, and a text
-/// button whose label is too long for the narrowest box.
+/// button whose label is too long for the narrowest box: it grows to its label's width.
 pub fn buttons_fit_any_size() -> Result<(), String> {
     for size in [(108, 108), (216, 108), (396, 216)] {
         let (surface, app) = sized(View::SizedButtons, size);
         let (taps, p) = (taps_of(&app), page(&surface));
         for k in 0..4 {
             let b = cell(size, k);
+            if k == 3 {
+                text_button_keeps_its_label(&p, b)?;
+                tap_last(&surface, b);
+                continue;
+            }
             let ink = ink_inside(&p, b)?;
             match k {
                 // The plus is centred.
@@ -130,31 +158,7 @@ pub fn buttons_fit_any_size() -> Result<(), String> {
                         return Err(format!("circle {k}: the bulb is off centre, at {bulb:?}"));
                     }
                 }
-                _ => {
-                    // The outline is the box.
-                    eq(ink, whole(b))?;
-                    // The label elides: 9 px inside each end of the outline is paper, and
-                    // there is text between.
-                    for x in [b.x + 4, b.right() - 13] {
-                        eq(p.crop(Rect::new(x, b.y + 4, 9, b.h - 8)).ink(), None)?;
-                    }
-                    p.crop(Rect::new(b.x + 13, b.y + 4, b.w - 26, b.h - 8))
-                        .ink()
-                        .ok_or("no label")?;
-                    // The label is centred in the outline; it elides, so it starts at the
-                    // left padding and ends before the right one.
-                    let label = p
-                        .crop(Rect::new(b.x + 4, b.y + 4, b.w - 8, b.h - 8))
-                        .ink()
-                        .ok_or("no label")?;
-                    let (left, right) = (label.x, b.w - 8 - label.right());
-                    // This label has no descenders, so its ink sits about 3 px above the centre
-                    // of its line: its ink centre may be 5 px off.
-                    let (top, bottom) = (label.y, b.h - 8 - label.bottom());
-                    if left < 18 || right < 18 || top.abs_diff(bottom) > 10 {
-                        return Err(format!("the label is off centre: {label:?} in {b:?}"));
-                    }
-                }
+                _ => {}
             }
             tap_last(&surface, b);
         }
@@ -199,4 +203,19 @@ pub fn a_small_circle_shrinks_to_its_box() -> Result<(), String> {
 pub fn buttons_golden() -> Result<(), String> {
     let (surface, _app) = show(View::Buttons);
     golden!(page(&surface), "buttons")
+}
+
+/// A text button squeezed to its minimum width keeps its whole label: the label ink is as wide
+/// as in a box wide enough for it. The label is box 3 of View::SizedButtons.
+pub fn a_text_button_keeps_its_label() -> Result<(), String> {
+    let label = |w: u16| -> Result<Rect, String> {
+        let (surface, _app) = sized(View::SizedButtons, (w, 108));
+        let (p, b) = (page(&surface), cell((w, 108), 3));
+        let row = Rect::new(b.x - 9, b.y, p.width as u16 - b.x, b.h);
+        let outline = p.crop(row).ink().ok_or("no button")?;
+        let inner = Rect::new(b.x + 13, b.y + 4, outline.w - 17, b.h - 8);
+        p.crop(inner).ink().ok_or("no label".to_string())
+    };
+    let (squeezed, roomy) = (label(108)?, label(1500)?);
+    eq((squeezed.w, squeezed.h), (roomy.w, roomy.h))
 }

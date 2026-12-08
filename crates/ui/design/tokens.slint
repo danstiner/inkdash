@@ -42,6 +42,10 @@ export global Size {
         return max(2px, round(size / 18px) * 1px);
     }
     out property <length> check-stroke: self.stroke-for(self.box); // a tick's line
+    // A length as a whole number of pixels, for text.
+    pure public function pixels(l: length) -> int {
+        return round(l / 1px);
+    }
 }
 
 // How far a control's tap area reaches past its drawn box on each side, into empty space.
@@ -68,6 +72,12 @@ export global Grid {
     pure public function span(columns: int) -> length {
         return columns * self.column + (columns - 1) * self.gutter;
     }
+    // The grid layout's two blocks: the top slots over the card row.
+    out property <length> card-height: 225px;  // the card row: 25 units
+    out property <length> block-gap: self.gutter;  // the blocks are apart as slots are
+    out property <length> top-y: self.margin;
+    out property <length> cards-y: Screen.height - self.margin - self.card-height;
+    out property <length> top-height: self.cards-y - self.block-gap - self.top-y;
 }
 
 export struct TextStyle {

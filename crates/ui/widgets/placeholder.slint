@@ -1,0 +1,28 @@
+// The stand-in for a slot's widget until it exists: an outline on its rectangle, and a card
+// that names the slot and gives its size.
+import { Palette, Reach, Size, Space } from "../design/tokens.slint";
+import { BodySecondary } from "../design/type.slint";
+import { Card } from "../design/card.slint";
+
+export component Placeholder inherits Rectangle {
+    in property <string> name;
+    // The reach its slot gives; a stand-in has no controls to pass it to.
+    in property <Reach> reach;
+    Rectangle {
+        border-width: Size.rule;
+        border-color: Palette.rule;
+    }
+    Card {
+        x: Space.xs;
+        y: Space.xs;
+        width: parent.width - 2 * Space.xs;
+        height: parent.height - 2 * Space.xs;
+        title: root.name;
+        BodySecondary {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            text: Size.pixels(root.width) + " × " + Size.pixels(root.height);
+        }
+    }
+}

@@ -105,9 +105,10 @@ export component TextButton inherits Rectangle {
     in property <bool> pending;
     in property <Reach> reach;
     callback tapped();
-    min-width: Size.touch;
+    // The label's width and its padding: no narrower, or the label would be cut.
+    min-width: max(Size.touch, label.preferred-width + 2 * (Size.stroke + Space.s));
     min-height: Size.touch;
-    preferred-width: Size.control;
+    preferred-width: max(Size.control, self.min-width);
     preferred-height: Size.control;
     property <bool> down: touch.pressed;
     if root.enabled: Rectangle {
@@ -115,7 +116,7 @@ export component TextButton inherits Rectangle {
         border-width: Size.stroke;
         border-color: Palette.ink;
     }
-    BodyEmphasized {
+    label := BodyEmphasized {
         x: Size.stroke + Space.s;
         y: (parent.height - self.height) / 2;
         width: parent.width - 2 * (Size.stroke + Space.s);
