@@ -661,3 +661,52 @@ fn kerning_is_in_the_default_script_so_greek_and_cyrillic_are_not_shut_out() {
         assert!(has_kern, "{file}");
     }
 }
+
+/// The contour count in a glyph's header: negative for a composite.
+fn contour_count(font: &FontRef, g: GlyphId) -> i16 {
+    let head = font.head().unwrap();
+    let loca = font.loca(head.index_to_loc_format() == 1).unwrap();
+    let at = g.to_u32() as usize;
+    let (start, end) = (loca.get_raw(at).unwrap(), loca.get_raw(at + 1).unwrap());
+    let bytes = &font.glyf().unwrap().offset_data().as_bytes()[start as usize..end as usize];
+    if bytes.is_empty() {
+        0
+    } else {
+        i16::from_be_bytes([bytes[0], bytes[1]])
+    }
+}
+
+#[test]
+fn a_composite_refers_to_other_glyphs_and_takes_the_first_ones_advance() {
+    let data = load("ShipporiMinchoB1-Medium.ttf");
+    let font = FontRef::new(&data).unwrap();
+    let (a, e) = (gid(&font, 'a').unwrap(), gid(&font, 'e').unwrap());
+    let mut plan = Plan::new(&data).unwrap();
+    plan.add_composite(vec![COPY], &[(a, 0, 0), (e, 300, 150)])
+        .unwrap();
+    let out = plan.finish().unwrap();
+    let font = FontRef::new(&out).unwrap();
+    let g = gid(&font, COPY).unwrap();
+    assert_eq!(contour_count(&font, g), -1);
+    let (advance, lsb, _) = glyph(&font, g);
+    assert_eq!(advance, glyph(&font, a).0);
+    // The box is the union of both parts, the second moved by (300, 150).
+    let (first, second) = (bbox(&font, a), bbox(&font, e));
+    let (x0, y1) = (first[0].min(second[0] + 300), first[3].max(second[3] + 150));
+    assert_eq!(lsb, x0);
+    assert_eq!(bbox(&font, g)[3], y1);
+    let maxp = font.maxp().unwrap();
+    assert!(maxp.max_component_elements().unwrap() >= 2);
+    assert!(maxp.max_component_depth().unwrap() >= 1);
+    assert!(maxp.max_composite_points().unwrap() > 0);
+}
+
+fn bbox(font: &FontRef, g: GlyphId) -> [i16; 4] {
+    let head = font.head().unwrap();
+    let loca = font.loca(head.index_to_loc_format() == 1).unwrap();
+    let at = g.to_u32() as usize;
+    let (start, end) = (loca.get_raw(at).unwrap(), loca.get_raw(at + 1).unwrap());
+    let b = &font.glyf().unwrap().offset_data().as_bytes()[start as usize..end as usize];
+    let at = |i: usize| i16::from_be_bytes([b[i], b[i + 1]]);
+    [at(2), at(4), at(6), at(8)]
+}
