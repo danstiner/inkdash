@@ -1,0 +1,376 @@
+use std::time::Duration;
+
+use crate::{Frame, Panel, Rect, Update, Waveform};
+
+/// What the panel's controller can do. `show` returns at once; `busy` says the waveform runs.
+pub trait Controller {
+    type Error;
+    fn now(&self) -> Duration;
+    fn busy(&mut self) -> bool;
+    /// Blocks until the waveform has run.
+    fn wait(&mut self) -> Result<(), Self::Error>;
+    fn load(&mut self, area: Rect, levels: &[u8]) -> Result<(), Self::Error>;
+    fn show(&mut self, area: Rect, waveform: Waveform) -> Result<(), Self::Error>;
+    fn fast_table(&mut self, on: bool) -> Result<(), Self::Error>;
+}
+
+/// The plain path: the real table, load, show, wait; GC16 once more for `clear_ghost`.
+///
+/// A `Controller` may leave the fast table on, so `send` switches it off first.
+pub fn send<C: Controller>(c: &mut C, update: &Update) -> Result<(), C::Error> {
+    c.wait()?;
+    c.fast_table(false)?;
+    c.load(update.area, &update.levels)?;
+    c.show(update.area, update.waveform)?;
+    c.wait()?;
+    if update.clear_ghost {
+        c.show(update.area, Waveform::Gc16)?;
+        c.wait()?;
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    Load(Rect),
+    Show(Rect, Waveform),
+    Table(bool),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// A command while a waveform runs.
+    Busy,
+    /// An area off the grid or the screen.
+    OffGrid(Rect),
+    /// DU asked to drive a pixel to a grey.
+    GreyUnderDu(Rect),
+    /// `load` got other than `w * h` levels.
+    Length,
+    /// GC16 on the fast table.
+    GreyOnFastTable,
+}
+
+const SEND: Duration = Duration::from_millis(13);
+const SWITCH: Duration = Duration::from_millis(20);
+const LOAD: Duration = Duration::from_millis(26);
+
+/// The chip's image memory and the panel, on a simulated clock.
+pub struct Model {
+    /// What the panel shows. It changes when `show` is sent, not when the waveform ends.
+    pub panel: Frame,
+    /// What the controller will drive the panel to.
+    pub memory: Frame,
+    /// Every command, and when it was sent.
+    pub log: Vec<(Duration, Command)>,
+    clock: Duration,
+    busy_until: Duration,
+    fast: bool,
+    under: Vec<bool>,
+}
+
+impl Model {
+    pub fn new(panel: Panel) -> Self {
+        let n = usize::from(panel.width) * usize::from(panel.height);
+        Self {
+            panel: Frame::new(panel),
+            memory: Frame::new(panel),
+            log: Vec::new(),
+            clock: Duration::ZERO,
+            busy_until: Duration::ZERO,
+            fast: false,
+            under: vec![false; n],
+        }
+    }
+
+    /// Lets `by` pass.
+    pub fn wait(&mut self, by: Duration) {
+        self.clock += by;
+    }
+
+    /// Pixels driven on the fast table and not yet on the real one.
+    pub fn under_driven(&self) -> usize {
+        self.under.iter().filter(|&&u| u).count()
+    }
+
+    fn check(&self, area: Rect) -> Result<(), Fault> {
+        if self.clock < self.busy_until {
+            return Err(Fault::Busy);
+        }
+        let p = &self.panel.panel;
+        if area != area.aligned(p) {
+            return Err(Fault::OffGrid(area));
+        }
+        Ok(())
+    }
+
+    fn rows(&self, area: Rect) -> impl Iterator<Item = std::ops::Range<usize>> {
+        let w = usize::from(self.panel.panel.width);
+        let (x, n) = (usize::from(area.x), usize::from(area.w));
+        (area.y..area.bottom()).map(move |y| usize::from(y) * w + x..usize::from(y) * w + x + n)
+    }
+}
+
+impl Controller for Model {
+    type Error = Fault;
+
+    fn now(&self) -> Duration {
+        self.clock
+    }
+
+    fn busy(&mut self) -> bool {
+        self.clock < self.busy_until
+    }
+
+    fn wait(&mut self) -> Result<(), Fault> {
+        self.clock = self.clock.max(self.busy_until);
+        Ok(())
+    }
+
+    fn load(&mut self, area: Rect, levels: &[u8]) -> Result<(), Fault> {
+        self.check(area)?;
+        if levels.len() != usize::from(area.w) * usize::from(area.h) {
+            return Err(Fault::Length);
+        }
+        self.log.push((self.clock, Command::Load(area)));
+        let rows: Vec<_> = self.rows(area).collect();
+        let n = usize::from(area.w);
+        for (i, r) in rows.into_iter().enumerate() {
+            self.memory.levels[r].copy_from_slice(&levels[i * n..(i + 1) * n]);
+        }
+        let px = u64::from(area.w) * u64::from(area.h);
+        self.clock += LOAD + Duration::from_nanos(px * 400);
+        Ok(())
+    }
+
+    fn show(&mut self, area: Rect, waveform: Waveform) -> Result<(), Fault> {
+        self.check(area)?;
+        if waveform == Waveform::Gc16 && self.fast {
+            return Err(Fault::GreyOnFastTable);
+        }
+        let top = self.panel.panel.levels - 1;
+        let rows: Vec<_> = self.rows(area).collect();
+        if waveform == Waveform::Du {
+            let grey = rows.iter().flat_map(|r| r.clone()).any(|i| {
+                let m = self.memory.levels[i];
+                m != self.panel.levels[i] && m != 0 && m != top
+            });
+            if grey {
+                return Err(Fault::GreyUnderDu(area));
+            }
+        }
+        self.log.push((self.clock, Command::Show(area, waveform)));
+        for i in rows.into_iter().flatten() {
+            if waveform == Waveform::Gc16 || self.memory.levels[i] != self.panel.levels[i] {
+                self.panel.levels[i] = self.memory.levels[i];
+                self.under[i] = self.fast;
+            }
+        }
+        self.clock += SEND;
+        let ms = match (waveform, self.fast) {
+            (Waveform::Gc16, _) => 590,
+            (Waveform::Du, false) => 330,
+            (Waveform::Du, true) => 175,
+        };
+        self.busy_until = self.clock + Duration::from_millis(ms);
+        Ok(())
+    }
+
+    fn fast_table(&mut self, on: bool) -> Result<(), Fault> {
+        self.check(Rect::new(0, 0, 0, 0))?;
+        if self.fast == on {
+            return Ok(());
+        }
+        self.log.push((self.clock, Command::Table(on)));
+        self.fast = on;
+        self.clock += SWITCH;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::E1003;
+
+    const A: Rect = Rect::new(16, 8, 32, 4);
+
+    fn px(area: Rect, level: u8) -> Vec<u8> {
+        vec![level; usize::from(area.w) * usize::from(area.h)]
+    }
+
+    fn at(m: &Model, x: u16, y: u16) -> (u8, u8) {
+        let i = usize::from(y) * 1872 + usize::from(x);
+        (m.memory.levels[i], m.panel.levels[i])
+    }
+
+    fn settle(m: &mut Model) {
+        m.wait(Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_load_changes_memory_not_the_panel() {
+        let mut m = Model::new(E1003);
+        m.load(A, &px(A, 0)).unwrap();
+        assert_eq!(at(&m, 20, 9), (0, 15));
+        assert_eq!(at(&m, 50, 9), (15, 15));
+    }
+
+    #[test]
+    fn du_drives_only_pixels_that_differ() {
+        let mut m = Model::new(E1003);
+        m.load(A, &px(A, 15)).unwrap();
+        let mut one = px(A, 15);
+        one[0] = 0;
+        m.load(A, &one).unwrap();
+        m.show(A, Waveform::Du).unwrap();
+        assert_eq!(at(&m, 16, 8), (0, 0));
+        assert_eq!(at(&m, 17, 8), (15, 15));
+    }
+
+    #[test]
+    fn du_asked_for_a_grey_is_a_fault() {
+        let mut m = Model::new(E1003);
+        m.load(A, &px(A, 7)).unwrap();
+        assert_eq!(m.show(A, Waveform::Du), Err(Fault::GreyUnderDu(A)));
+        assert_eq!(at(&m, 16, 8), (7, 15));
+        // A grey already on the panel is not driven.
+        m.show(A, Waveform::Gc16).unwrap();
+        settle(&mut m);
+        assert_eq!(m.show(A, Waveform::Du), Ok(()));
+    }
+
+    #[test]
+    fn gc16_drives_the_whole_area_and_never_on_the_fast_table() {
+        let mut m = Model::new(E1003);
+        m.load(A, &px(A, 7)).unwrap();
+        m.show(A, Waveform::Gc16).unwrap();
+        assert_eq!(at(&m, 47, 11), (7, 7));
+        settle(&mut m);
+        m.fast_table(true).unwrap();
+        assert_eq!(m.show(A, Waveform::Gc16), Err(Fault::GreyOnFastTable));
+    }
+
+    #[test]
+    fn a_command_during_a_waveform_is_a_fault() {
+        let mut m = Model::new(E1003);
+        m.show(A, Waveform::Gc16).unwrap();
+        assert_eq!(m.load(A, &px(A, 0)), Err(Fault::Busy));
+        assert_eq!(m.fast_table(true), Err(Fault::Busy));
+        assert_eq!(m.show(A, Waveform::Du), Err(Fault::Busy));
+        assert!(m.busy());
+        Controller::wait(&mut m).unwrap();
+        assert!(!m.busy());
+        assert_eq!(m.fast_table(true), Ok(()));
+    }
+
+    #[test]
+    fn an_area_off_the_grid_is_a_fault() {
+        let mut m = Model::new(E1003);
+        for r in [
+            Rect::new(8, 0, 32, 4),
+            Rect::new(16, 0, 20, 4),
+            Rect::new(1856, 0, 32, 4),
+            Rect::new(0, 1400, 16, 8),
+        ] {
+            assert_eq!(m.load(r, &px(r, 0)), Err(Fault::OffGrid(r)));
+            assert_eq!(m.show(r, Waveform::Du), Err(Fault::OffGrid(r)));
+        }
+        assert!(m.log.is_empty());
+    }
+
+    #[test]
+    fn the_fast_table_is_shorter_and_leaves_pixels_under_driven() {
+        let ms = Duration::from_millis;
+        let mut m = Model::new(E1003);
+        m.load(A, &px(A, 0)).unwrap();
+        let t = m.now();
+        assert_eq!(t, ms(26) + Duration::from_nanos(128 * 400));
+        m.show(A, Waveform::Du).unwrap();
+        assert_eq!(m.now(), t + ms(13));
+        Controller::wait(&mut m).unwrap();
+        assert_eq!(m.now(), t + ms(13 + 330));
+        assert_eq!(m.under_driven(), 0);
+
+        m.fast_table(true).unwrap();
+        assert_eq!(m.now(), t + ms(13 + 330 + 20));
+        m.load(A, &px(A, 15)).unwrap();
+        let t = m.now();
+        m.show(A, Waveform::Du).unwrap();
+        Controller::wait(&mut m).unwrap();
+        assert_eq!(m.now(), t + ms(13 + 175));
+        assert_eq!(m.under_driven(), 128);
+
+        m.fast_table(false).unwrap();
+        m.load(A, &px(A, 0)).unwrap();
+        m.show(A, Waveform::Du).unwrap();
+        assert_eq!(m.under_driven(), 0);
+        assert!(matches!(m.log[0], (_, Command::Load(_))));
+    }
+
+    #[test]
+    fn a_real_table_du_skips_unchanged_pixels_and_gc16_clears_under_driven() {
+        let mut m = Model::new(E1003);
+        m.fast_table(true).unwrap();
+        m.load(A, &px(A, 0)).unwrap();
+        m.show(A, Waveform::Du).unwrap();
+        Controller::wait(&mut m).unwrap();
+        assert_eq!(m.under_driven(), 128);
+        // Memory equals the panel: the real table drives nothing.
+        m.fast_table(false).unwrap();
+        m.show(A, Waveform::Du).unwrap();
+        Controller::wait(&mut m).unwrap();
+        assert_eq!(m.under_driven(), 128);
+        m.show(A, Waveform::Gc16).unwrap();
+        assert_eq!(m.under_driven(), 0);
+    }
+
+    #[test]
+    fn a_table_already_set_is_free_and_a_wrong_length_is_a_fault() {
+        let mut m = Model::new(E1003);
+        m.fast_table(false).unwrap();
+        assert_eq!((m.now(), m.log.len()), (Duration::ZERO, 0));
+        assert_eq!(m.load(A, &px(A, 0)[1..]), Err(Fault::Length));
+        assert!(m.log.is_empty());
+    }
+
+    #[test]
+    fn a_whole_frame_load_takes_about_a_second() {
+        let mut m = Model::new(E1003);
+        let all = E1003.screen();
+        m.load(all, &px(all, 0)).unwrap();
+        let ms = m.now().as_millis();
+        assert!((1070..1090).contains(&ms), "{ms}");
+    }
+
+    #[test]
+    fn send_shows_an_update_and_clears_a_ghost_with_a_second_gc16() {
+        let mut m = Model::new(E1003);
+        let mut u = Update {
+            area: A,
+            levels: px(A, 0),
+            waveform: Waveform::Du,
+            clear_ghost: false,
+        };
+        send(&mut m, &u).unwrap();
+        assert_eq!(at(&m, 20, 9), (0, 0));
+        assert!(!m.busy());
+        assert_eq!(m.log.len(), 2);
+        let shows = |m: &Model| {
+            m.log
+                .iter()
+                .filter(|(_, c)| matches!(c, Command::Show(..)))
+                .count()
+        };
+        assert_eq!(shows(&m), 1);
+        u.clear_ghost = true;
+        u.levels = px(A, 15);
+        send(&mut m, &u).unwrap();
+        assert_eq!(shows(&m), 3);
+        assert!(matches!(
+            m.log.last(),
+            Some((_, Command::Show(_, Waveform::Gc16)))
+        ));
+        assert_eq!(at(&m, 20, 9), (15, 15));
+    }
+}

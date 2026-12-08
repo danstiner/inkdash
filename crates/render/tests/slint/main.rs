@@ -1,5 +1,6 @@
 use golden::{Case, Image, eq, golden};
-use render::{E1003, Pipeline, Rect, Surface, Update, Waveform, Zones};
+use render::model::Model;
+use render::{E1003, Pipeline, Rect, Surface, Update, Waveform, Zones, send};
 
 slint::slint! {
     #[edition = "1.19"]
@@ -294,6 +295,30 @@ fn three_updates_equal_a_fresh_render() -> Result<(), String> {
     )
 }
 
+fn updates_sent_through_the_model_equal_a_fresh_render() -> Result<(), String> {
+    let mut p = pipe();
+    let mut m = Model::new(E1003);
+    send(&mut m, &p.first(&Zones::default())).map_err(|f| format!("{f:?}"))?;
+    for change in [
+        (|c: &Pipe| c.set_lit(true)) as fn(&Pipe),
+        |c| c.set_note("Hi".into()),
+        |c| c.set_grey(true),
+    ] {
+        for u in p.advance(change, &Zones::default()) {
+            send(&mut m, &u).map_err(|f| format!("{f:?}"))?;
+        }
+    }
+    eq(
+        m.panel.levels
+            == fresh(|c| {
+                c.set_lit(true);
+                c.set_note("Hi".into());
+                c.set_grey(true);
+            }),
+        true,
+    )
+}
+
 fn shown_follows_next() -> Result<(), String> {
     let mut p = pipe();
     p.first(&Zones::default());
@@ -385,6 +410,10 @@ fn main() {
             Case::new(
                 "a_change_gives_one_update_on_the_grid",
                 a_change_gives_one_update_on_the_grid,
+            ),
+            Case::new(
+                "updates_sent_through_the_model_equal_a_fresh_render",
+                updates_sent_through_the_model_equal_a_fresh_render,
             ),
             Case::new(
                 "a_black_and_white_change_is_du",
