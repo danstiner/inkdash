@@ -1,0 +1,187 @@
+use render::{ControlBox, E1003, Rect, Surface};
+use ui::View;
+
+use crate::buttons::BUTTONS;
+use crate::navigation::{CLOSE, PAGER_Y, down, up};
+use crate::reach::tap;
+use crate::{MARGIN, SPAN, centre, eq, show, sized, taps_of};
+
+/// The `sized-*` fixtures, each at the sizes its own tests use.
+const SIZED: [(View, [(u16, u16); 3]); 6] = [
+    (View::SizedButtons, [(108, 108), (216, 108), (396, 216)]),
+    (View::SizedCheckbox, [(270, 72), (SPAN, 72), (954, 216)]),
+    (View::SizedIcon, [(36, 0), (54, 0), (108, 0)]),
+    (View::SizedNavigation, [(360, 108), (558, 108), (954, 216)]),
+    (View::SizedPage, [(936, 702), (1404, 1053), (1872, 1404)]),
+    (View::SizedWidgets, [(270, 162), (396, 225), (SPAN, 1035)]),
+];
+
+/// Every page: the gallery's views, the reach fixtures and the sized ones.
+fn every_page() -> Vec<(Surface, ui::App)> {
+    let mut pages: Vec<_> = ui::views().iter().map(|(_, v)| show(*v)).collect();
+    pages.extend([View::Reach, View::ReachWidget].map(show));
+    for (view, sizes) in SIZED {
+        pages.extend(sizes.map(|size| sized(view, size)));
+    }
+    pages
+}
+
+/// A control whose tap box is its drawn box: at least 72 px each way, reaching nowhere.
+fn plain(r: Rect) -> ControlBox {
+    ControlBox { drawn: r, tap: r }
+}
+
+pub fn the_buttons_page_lists_its_four_live_buttons() -> Result<(), String> {
+    let (_surface, app) = show(View::Buttons);
+    // The disabled and the pending column hold the same four, and none is listed.
+    eq(ui::controls(&app), BUTTONS.map(|(_, r)| plain(r)).to_vec())
+}
+
+pub fn a_tap_box_is_the_drawn_box_and_its_reach_and_never_under_72() -> Result<(), String> {
+    // View::Reach, as reach.rs has it: 108 px boxes that reach (left, top, right, bottom), and
+    // a 36 px box that reaches nowhere.
+    let (_surface, app) = show(View::Reach);
+    let reaching = |x: u16, y: u16, (left, top, right, bottom): (u16, u16, u16, u16)| ControlBox {
+        drawn: Rect::new(x, y, 108, 108),
+        tap: Rect::new(x - left, y - top, 108 + left + right, 108 + top + bottom),
+    };
+    let small = ControlBox {
+        drawn: Rect::new(1503, 297, 36, 36),
+        tap: Rect::new(1485, 279, 72, 72),
+    };
+    eq(
+        ui::controls(&app),
+        vec![
+            reaching(486, 270, (0, 18, 0, 0)),
+            small,
+            reaching(270, 486, (27, 0, 0, 0)),
+            reaching(702, 486, (0, 0, 36, 0)),
+            reaching(486, 702, (0, 0, 0, 45)),
+            reaching(36, 900, (0, 0, 27, 0)),
+            reaching(198, 900, (27, 0, 0, 0)),
+        ],
+    )?;
+    for (_surface, app) in every_page() {
+        for c in ui::controls(&app) {
+            eq(
+                (c.tap.holds(c.drawn), c.tap.w >= 72, c.tap.h >= 72),
+                (true, true, true),
+            )
+            .map_err(|e| format!("{:?} {c:?}: {e}", app.get_view()))?;
+        }
+    }
+    Ok(())
+}
+
+pub fn tap_boxes_never_overlap() -> Result<(), String> {
+    let mut seen = 0;
+    for (_surface, app) in every_page() {
+        let list = ui::controls(&app);
+        seen += list.len();
+        for (i, a) in list.iter().enumerate() {
+            if let Some(b) = list[i + 1..].iter().find(|b| a.tap.intersects(&b.tap)) {
+                return Err(format!("{:?}: {a:?} and {b:?}", app.get_view()));
+            }
+        }
+    }
+    eq(seen > 0, true)
+}
+
+pub fn a_tap_anywhere_in_a_tap_box_fires_that_control() -> Result<(), String> {
+    let mut seen = 0;
+    for (surface, app) in every_page() {
+        // This page's Back and Close call nothing; the navigation page has them too.
+        if app.get_view() == View::SizedPage {
+            continue;
+        }
+        let (taps, list) = (taps_of(&app), ui::controls(&app));
+        // What each control fires, from the middle of its drawn box.
+        let fires: Vec<_> = list
+            .iter()
+            .map(|c| tap(&surface, &taps, centre(c.drawn)))
+            .collect();
+        for (c, own) in list.iter().zip(&fires) {
+            eq(own.len(), 1)?;
+            seen += 1;
+            let (x, y) = (i32::from(c.tap.x), i32::from(c.tap.y));
+            let (r, b) = (i32::from(c.tap.right()) - 1, i32::from(c.tap.bottom()) - 1);
+            let corners = [(x, y), (r, y), (x, b), (r, b)];
+            // One pixel out from each corner, both ways.
+            let outside = [
+                (x - 1, y),
+                (x, y - 1),
+                (r + 1, y),
+                (r, y - 1),
+                (x - 1, b),
+                (x, b + 1),
+                (r + 1, b),
+                (r, b + 1),
+            ];
+            for (px, py) in corners.into_iter().chain(outside) {
+                let (Ok(px), Ok(py)) = (u16::try_from(px), u16::try_from(py)) else {
+                    continue;
+                };
+                if !E1003.screen().contains(px, py) {
+                    continue;
+                }
+                // The list says whose pixel this is: a neighbour's, when two tap boxes meet.
+                let owner = list.iter().position(|o| o.tap.contains(px, py));
+                let expected = owner.map(|i| fires[i].clone()).unwrap_or_default();
+                eq(tap(&surface, &taps, (px, py)), expected)
+                    .map_err(|e| format!("{:?} {c:?} at ({px}, {py}): {e}", app.get_view()))?;
+            }
+        }
+    }
+    eq(seen > 0, true)
+}
+
+pub fn the_list_follows_the_view() -> Result<(), String> {
+    let (_surface, checkbox) = show(View::Checkbox);
+    let rows = ui::controls(&checkbox);
+    let (surface, app) = show(View::Buttons);
+    eq((rows.len(), ui::controls(&app) == rows), (4, false))?;
+    // Slint swaps what is under an `if` when it next draws.
+    app.set_view(View::Checkbox);
+    surface.settle();
+    eq(ui::controls(&app), rows)?;
+    app.set_view(View::Text);
+    surface.settle();
+    eq(ui::controls(&app), Vec::new())
+}
+
+pub fn a_hidden_or_absent_control_is_not_listed() -> Result<(), String> {
+    // Back and Close, then pagers on 1 / 3, 2 / 3, 3 / 3 and 1 / 1: a chevron with nowhere to
+    // go is disabled, and a pager of one page has none.
+    let (_surface, app) = show(View::Navigation);
+    let list = ui::controls(&app);
+    let back = list.first().ok_or("no controls")?;
+    eq(
+        (back.drawn.x, back.drawn.y, back.drawn.h),
+        (MARGIN, 45, 108),
+    )?;
+    // Back reaches the screen's corner, half way to the title at x = 660, and 18 px down.
+    eq(
+        back.tap,
+        Rect::new(0, 0, (back.drawn.right() + 660) / 2, 171),
+    )?;
+    let close = ControlBox {
+        drawn: CLOSE,
+        tap: Rect::new(1746, 0, 126, 171),
+    };
+    let chevrons = [
+        down(PAGER_Y[0]),
+        up(PAGER_Y[1]),
+        down(PAGER_Y[1]),
+        up(PAGER_Y[2]),
+    ];
+    let mut rest = vec![close];
+    rest.extend(chevrons.map(plain));
+    eq(list[1..].to_vec(), rest)?;
+    // A page with no Back hides it and keeps Close.
+    let (_surface, app) = sized(View::SizedPage, (1872, 1404));
+    eq(ui::controls(&app), vec![*back, close])?;
+    app.set_probe_back("".into());
+    eq(ui::controls(&app), vec![close])?;
+    app.set_probe_back("Gallery".into());
+    eq(ui::controls(&app), vec![*back, close])
+}

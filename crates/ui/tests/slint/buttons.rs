@@ -8,7 +8,7 @@ use crate::{
 };
 
 /// The page has three columns, 624 apart: normal, disabled, pending. Each button's hit area:
-const BUTTONS: [(&str, Rect); 4] = [
+pub const BUTTONS: [(&str, Rect); 4] = [
     ("icon", Rect::new(MARGIN, 144, 108, 108)),
     ("circle", Rect::new(MARGIN + 126, 144, 108, 108)),
     ("circle-on", Rect::new(MARGIN + 252, 144, 108, 108)),

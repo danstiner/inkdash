@@ -17,16 +17,35 @@ global Tap {
     }
 }
 
+// A box in window px.
+export struct Area { x: length, y: length, width: length, height: length }
+
+// How Rust lists the controls: it raises `census`, and every Hit that takes a press answers
+// with its control's box and its own, the tap area.
+export global Controls {
+    in property <int> census;
+    callback found(drawn: Area, tap: Area);
+}
+
 // The tap area of a control `box-width` x `box-height`: the box grown by `reach`, and at least
-// Size.touch each way, centred on the box. Drawing stays in the box.
+// Size.touch each way, centred on the box. Drawing stays in the box. Every control takes its
+// presses through one, enabled only while it is visible and takes a press.
 export component Hit inherits TouchArea {
     in property <Reach> reach;
     in property <length> box-width;
     in property <length> box-height;
+    property <int> census: Controls.census;
     x: Tap.lo(self.reach.left, self.box-width);
     y: Tap.lo(self.reach.top, self.box-height);
     width: Tap.hi(self.reach.right, self.box-width) - self.x;
     height: Tap.hi(self.reach.bottom, self.box-height) - self.y;
+    changed census => {
+        if self.enabled {
+            Controls.found(
+                { x: self.absolute-position.x - self.x, y: self.absolute-position.y - self.y, width: self.box-width, height: self.box-height },
+                { x: self.absolute-position.x, y: self.absolute-position.y, width: self.width, height: self.height });
+        }
+    }
 }
 
 export component IconButton inherits Rectangle {
@@ -53,7 +72,7 @@ export component IconButton inherits Rectangle {
         reach: root.reach;
         box-width: root.width;
         box-height: root.height;
-        enabled: root.enabled && !root.pending;
+        enabled: root.visible && root.enabled && !root.pending;
         clicked => { root.tapped(); }
     }
 }
@@ -94,7 +113,7 @@ export component CircleButton inherits Rectangle {
         reach: root.reach;
         box-width: root.width;
         box-height: root.height;
-        enabled: root.enabled && !root.pending;
+        enabled: root.visible && root.enabled && !root.pending;
         clicked => { root.tapped(); }
     }
 }
@@ -129,7 +148,7 @@ export component TextButton inherits Rectangle {
         reach: root.reach;
         box-width: root.width;
         box-height: root.height;
-        enabled: root.enabled && !root.pending;
+        enabled: root.visible && root.enabled && !root.pending;
         clicked => { root.tapped(); }
     }
 }
@@ -182,7 +201,7 @@ export component CheckboxRow inherits Rectangle {
         reach: root.reach;
         box-width: root.width;
         box-height: root.height;
-        enabled: root.enabled && !root.pending;
+        enabled: root.visible && root.enabled && !root.pending;
         clicked => { root.tapped(); }
     }
 }

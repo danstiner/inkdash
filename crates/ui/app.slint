@@ -13,6 +13,7 @@ import { TouchSizes } from "gallery/touch.slint";
 import { Navigation, SizedNavigation, SizedPage } from "gallery/navigation.slint";
 
 export { Icons } from "design/icons.slint";
+export { Controls } from "design/controls.slint";
 export { Screen, Space, Size, Grid, Type, TextStyle } from "design/tokens.slint";
 
 export enum View { glyphs, tokens, fit, text, icons, buttons, sized-buttons, checkbox, sized-checkbox, sized-icon, navigation, sized-navigation, sized-page, reach, dashboard, sized-widgets, reach-widget, touch-sizes }
@@ -24,6 +25,8 @@ export component App inherits Window {
     // The boxes of View.sized-buttons, -checkbox and -navigation, the size of View.sized-page, and the width of View.sized-icon.
     in property <length> probe-width;
     in property <length> probe-height;
+    // Back's word on View.sized-page; empty for a page with no Back.
+    in property <string> probe-back: "Gallery";
     // The widths of the texts Size.lead and Size.pager-number must hold; tests/slint/tokens.rs reads them.
     out property <length> lead-text-width: lead-probe.preferred-width;
     out property <length> pager-text-width: pager-probe.preferred-width;
@@ -79,5 +82,6 @@ export component App inherits Window {
     if view == View.sized-page: SizedPage {
         w: root.probe-width;
         h: root.probe-height;
+        back: root.probe-back;
     }
 }

@@ -7,6 +7,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+render = { path = "../render" }
 zeno = "0.3.3"
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software", "unstable-fontique-012"] }
 
@@ -15,7 +16,6 @@ slint-build = "=1.19.1"
 fontprep = { path = "../fontprep" }
 
 [dev-dependencies]
-render = { path = "../render" }
 golden = { path = "../golden" }
 read-fonts = "0.47.0"
 skrifa = "0.50.0"

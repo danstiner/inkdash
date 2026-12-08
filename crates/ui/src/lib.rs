@@ -3,6 +3,12 @@ mod gallery;
 pub mod icons;
 mod text;
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use render::{ControlBox, Rect};
+use slint::{ComponentHandle, PhysicalSize};
+
 pub use gallery::Gallery;
 pub use text::printable;
 
@@ -96,4 +102,38 @@ pub fn app() -> App {
     let app = App::new().expect("Slint's platform is set");
     icons::install(&app);
     app
+}
+
+/// The controls that take a press, in screen px, from the top down and then from the left.
+///
+/// Slint makes and drops what is under an `if` when it draws or takes a touch, so after a change
+/// the list is the old one until then. A control inside a hidden element is still listed: hide
+/// the control itself.
+pub fn controls(app: &App) -> Vec<ControlBox> {
+    let found = Rc::new(RefCell::new(Vec::new()));
+    let (list, screen) = (found.clone(), app.window().size());
+    let census = app.global::<Controls>();
+    census.on_found(move |drawn, tap| {
+        let tap = on_screen(tap, screen);
+        if tap.w > 0 && tap.h > 0 {
+            let drawn = on_screen(drawn, screen);
+            list.borrow_mut().push(ControlBox { drawn, tap });
+        }
+    });
+    // Each control's `changed census` handler is queued; Slint runs them here.
+    census.set_census(census.get_census().wrapping_add(1));
+    slint::platform::update_timers_and_animations();
+    let mut found = found.take();
+    found.sort_by_key(|c| (c.drawn.y, c.drawn.x));
+    found
+}
+
+/// `area` in whole px, kept on the screen. A press at x is in it from `area.x` up to, but not
+/// at, `area.x + area.width`.
+fn on_screen(area: Area, screen: PhysicalSize) -> Rect {
+    let px = |at: f32, end: u32| at.ceil().clamp(0.0, end as f32) as u16;
+    let (x, y) = (px(area.x, screen.width), px(area.y, screen.height));
+    let right = px(area.x + area.width, screen.width);
+    let bottom = px(area.y + area.height, screen.height);
+    Rect::new(x, y, right - x, bottom - y)
 }

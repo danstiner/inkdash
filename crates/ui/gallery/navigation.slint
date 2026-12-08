@@ -53,17 +53,18 @@ export component SizedNavigation inherits Rectangle {
         CloseButton { tapped => { root.tapped("close"); } } }
 }
 
-// A page w x h at the origin with Back, a 200-character title and, as its one child, a bar along
-// the bottom of its children's area.
+// A page w x h at the origin with Back (none when `back` is empty), a 200-character title and, as
+// its one child, a bar along the bottom of its children's area.
 export component SizedPage inherits Rectangle {
     in property <length> w;
     in property <length> h;
+    in property <string> back;
     frame := Page {
         x: 0;
         y: 0;
         width: root.w;
         height: root.h;
-        back: "Gallery";
+        back: root.back;
         title: "Water the ferns, pay the plumber, post the parcel, pick up the bread, call Ines about lunch on Thursday, and then take the old lamp to the repair cafe before it closes at five o'clock, and more, or so";
         Rectangle {
             x: 0;

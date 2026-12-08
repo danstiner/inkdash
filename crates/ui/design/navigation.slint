@@ -39,6 +39,7 @@ export component BackButton inherits Rectangle {
         reach: root.reach;
         box-width: root.width;
         box-height: root.height;
+        enabled: root.visible;
         clicked => { root.tapped(); }
     }
 }

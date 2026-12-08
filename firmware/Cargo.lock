@@ -4692,6 +4692,7 @@ name = "ui"
 version = "0.1.0"
 dependencies = [
  "fontprep",
+ "render",
  "slint",
  "slint-build",
  "zeno",

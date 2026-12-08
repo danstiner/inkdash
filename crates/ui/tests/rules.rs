@@ -220,3 +220,30 @@ fn widgets_and_layouts_keep_to_their_contract() {
         assert!(dashboard.contains(&format!("\"{name}\"")), "{name}");
     }
 }
+
+#[test]
+fn every_control_reports_itself() {
+    let mut hits = 0;
+    for file in slint_files(env!("CARGO_MANIFEST_DIR")) {
+        let text = std::fs::read_to_string(&file).unwrap();
+        // Only Hit takes presses.
+        let hit = "component Hit inherits TouchArea {";
+        let allowed = usize::from(file.ends_with("design/controls.slint"));
+        assert_eq!(text.matches("TouchArea").count(), allowed, "{file:?}");
+        assert_eq!(text.matches(hit).count(), allowed, "{file:?}");
+        // A control passes Hit its own `visible`: Hit cannot see it, and reports while enabled.
+        for (at, _) in text.match_indices("Hit {") {
+            let block = text[at..].split_inclusive('}').next().unwrap();
+            assert!(block.contains("enabled: root.visible"), "{file:?}: {block}");
+            hits += 1;
+        }
+    }
+    assert!(hits >= 5, "{hits}");
+    let hit = include_str!("../design/controls.slint");
+    let hit = hit
+        .split("component Hit inherits TouchArea {")
+        .nth(1)
+        .unwrap();
+    let hit = hit.split("\n}").next().unwrap();
+    assert!(hit.contains("changed census") && hit.contains("if self.enabled"));
+}
