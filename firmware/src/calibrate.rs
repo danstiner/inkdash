@@ -50,7 +50,7 @@ pub fn run(board: &mut Board, touch: &mut Touch) -> anyhow::Result<()> {
     let mut held = false;
     while last_report.elapsed() < QUIET && start.elapsed() < DRAIN_LIMIT {
         match touch.next(&mut board.i2c, QUIET.saturating_sub(last_report.elapsed())) {
-            Ok(Some(Report::Touching { .. })) => (last_report, held) = (Instant::now(), true),
+            Ok(Some((Report::Touching { .. }, _))) => (last_report, held) = (Instant::now(), true),
             Ok(Some(_)) => held = false,
             Ok(None) => {}
             Err(_) => last_report = Instant::now(),
@@ -81,8 +81,8 @@ pub fn run(board: &mut Board, touch: &mut Touch) -> anyhow::Result<()> {
             down = false;
         }
         match report {
-            Ok(Some(Report::Touching { .. })) if down => last_touching = Instant::now(),
-            Ok(Some(Report::Touching { x, y, .. })) => {
+            Ok(Some((Report::Touching { .. }, _))) if down => last_touching = Instant::now(),
+            Ok(Some((Report::Touching { x, y, .. }, read_at))) => {
                 down = true;
                 last_touching = Instant::now();
                 taps[n] = (x, y);
@@ -90,14 +90,14 @@ pub fn run(board: &mut Board, touch: &mut Touch) -> anyhow::Result<()> {
                 match panel.touch.to_screen(&panel, (x, y)) {
                     Some(at) => {
                         log::info!("tap {n}: raw ({x}, {y}) -> ({}, {})", at.0, at.1);
-                        if let Err(e) = mark(board, &mut frame, at, touch.woke) {
+                        if let Err(e) = mark(board, &mut frame, at, read_at) {
                             log::error!("mark: {e:?}");
                         }
                     }
                     None => log::info!("tap {n}: raw ({x}, {y}) -> off the screen"),
                 }
             }
-            Ok(Some(Report::Lifted)) => down = false,
+            Ok(Some((Report::Lifted, _))) => down = false,
             Ok(_) => {}
             Err(e) => {
                 if last_error.is_none_or(|t| t.elapsed() >= ERROR_EVERY) {

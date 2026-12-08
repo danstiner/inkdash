@@ -21,7 +21,8 @@ pub struct Board {
     pub panel: Panel,
     pub i2c: I2cDriver<'static>,
     /// The touch controller's INT line, taken by `touch::Touch`. It must stay an input: the
-    /// controller reads its I2C address from this pin's level while it resets.
+    /// controller reads its I2C address from this pin's level while it resets, and `Touch` leaves
+    /// a pull on it, so a later controller reset must reconfigure GPIO 2 first.
     pub touch_int: Option<Gpio2<'static>>,
     /// Dropping a pin driver releases the pin, so the power and SD card select pins live here.
     _held: [PinDriver<'static, Output>; 3],

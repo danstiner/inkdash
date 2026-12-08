@@ -302,6 +302,7 @@ mod tests {
         ] {
             let mut bus = FakeBus::at(0x5d).with(0x804D, &[byte]);
             assert_eq!(gt.trigger(&mut bus), Ok(want));
+            assert_eq!(bus.log.last(), Some(&get(0x804D, 1)));
         }
     }
 }
