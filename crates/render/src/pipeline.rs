@@ -1,4 +1,4 @@
-use crate::{ControlBox, Panel, Rect, Surface, Zones};
+use crate::{ControlBox, Frame, Panel, Rect, Surface, Zones};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Waveform {
@@ -111,8 +111,8 @@ fn grown(r: &Rect, by: u16, panel: &Panel) -> Rect {
     Rect::new(x, y, right - x, bottom - y).aligned(panel)
 }
 
-/// A change over at least this share of the screen is sent whole, in GC16: nearly every pixel
-/// moves anyway, and the old copy and the comparison cost two more whole draws.
+/// When the updates of a change cover at least this share of the screen, the whole screen is
+/// sent instead, in GC16: one clean flash for what is nearly a new page.
 const WHOLE_SHARE: (u32, u32) = (1, 2);
 
 /// A control's look: the `area` it covers on the grid, drawn as it is and as it is while pressed.
@@ -125,13 +125,16 @@ pub struct Look {
     pub pressed: Vec<u8>,
 }
 
-/// Three copies of one component: `next` redraws only what a change touched, `shown` is
-/// asked for the same areas as they were, and `press` is pressed to learn a control's look.
+/// One component and the frame the panel shows. What Slint redraws after a change is compared
+/// with that frame as it is drawn, and only the pixels that differ are sent. A second copy,
+/// `press`, is pressed to learn a control's look.
 pub struct Pipeline<T> {
     panel: Panel,
     bleed: u16,
-    next: (Surface, T),
-    shown: (Surface, T),
+    live: (Surface, T),
+    shown: Frame,
+    /// `shown` has been drawn.
+    drawn: bool,
     press: (Surface, T),
 }
 
@@ -142,52 +145,75 @@ impl<T> Pipeline<T> {
     /// box dirty). Every dirty area is grown by it on all sides before it is drawn and compared;
     /// each update still holds only the pixels that changed.
     pub fn new(panel: Panel, bleed: u16, make: impl Fn() -> T) -> Self {
-        let next = Surface::tracking(panel, &make);
-        let shown = Surface::new(panel, &make);
-        next.0.settle();
+        let live = Surface::tracking(panel, &make);
+        live.0.settle();
         let press = Surface::tracking(panel, &make);
         press.0.settle();
         Self {
             panel,
             bleed,
-            next,
-            shown,
+            live,
+            shown: Frame::new(panel),
+            drawn: false,
             press,
         }
     }
 
     /// The component `advance` changes.
     pub fn next(&self) -> &T {
-        &self.next.1
+        &self.live.1
     }
 
-    /// The whole screen, GC16.
+    /// What the panel shows once every update given out has been sent. White until the first
+    /// draw.
+    pub fn shown(&self) -> &Frame {
+        &self.shown
+    }
+
+    /// The whole screen as the component looks now, GC16.
     pub fn first(&mut self, zones: &Zones) -> Update {
-        let frame = self.shown.0.render(zones);
+        self.draw_whole(zones);
+        self.whole()
+    }
+
+    fn draw_whole(&mut self, zones: &Zones) {
+        let shown = &mut self.shown;
+        self.live
+            .0
+            .draw(&[self.panel.screen()], zones, |x, y, new| {
+                shown.row_mut(y)[usize::from(x)..][..new.len()].copy_from_slice(new);
+            });
+        self.drawn = true;
+    }
+
+    fn whole(&self) -> Update {
         Update {
             area: self.panel.screen(),
-            levels: frame.levels,
+            levels: self.shown.levels.clone(),
             waveform: Waveform::Gc16,
             clear_ghost: false,
         }
     }
 
-    /// Applies `change` to all three copies and returns what differs on screen.
+    /// Applies `change` to both copies and returns what differs from the frame shown, which then
+    /// holds it.
     ///
-    /// When the changed areas cover `WHOLE_SHARE` of the screen, that is one GC16 update of
-    /// the whole screen drawn from the live copy; the old copy is not drawn.
+    /// Everything not yet drawn counts, a tap's effect too (`press` learns of one only by
+    /// `change`). The areas Slint marks dirty are drawn once, in one pass, and only pixels that
+    /// differ are sent: a redraw that moves no pixel gives nothing. When the updates cover
+    /// `WHOLE_SHARE` of the screen, the whole screen is sent as one GC16 update instead.
     ///
-    /// An area Slint redraws whose pixels all end black or white is sent as DU without being
-    /// compared, so a repaint that moves no such pixel still gives one update (it drives
-    /// nothing visible). A tap changes `next` only: `shown` and `press` learn it by the next `change`.
+    /// Before `first`, the look before `change` is drawn and taken as shown.
     pub fn advance(&mut self, change: impl Fn(&T), zones: &Zones) -> Vec<Update> {
-        change(&self.next.1);
-        let top = self.panel.levels - 1;
-        let mut updates = Vec::new();
-        let mut areas: Vec<Rect> = (self.next.0.changed_areas().iter())
+        if !self.drawn {
+            self.draw_whole(zones);
+        }
+        change(&self.live.1);
+        change(&self.press.1);
+        let mut areas: Vec<Rect> = (self.live.0.changed_areas().iter())
             .map(|dirty| grown(dirty, self.bleed, &self.panel))
             .collect();
-        // Grown areas may overlap: merge them, so no pixel is counted or sent twice.
+        // Grown areas may overlap: merge them, so no pixel is drawn or sent twice.
         while let Some((i, j)) = (0..areas.len())
             .flat_map(|i| (i + 1..areas.len()).map(move |j| (i, j)))
             .find(|&(i, j)| areas[i].intersects(&areas[j]))
@@ -195,43 +221,44 @@ impl<T> Pipeline<T> {
             areas[i] = areas[i].union(&areas[j]);
             areas.swap_remove(j);
         }
-        let covered: u32 = areas.iter().map(|a| u32::from(a.w) * u32::from(a.h)).sum();
+        if areas.is_empty() {
+            return Vec::new();
+        }
+        let mut changed = vec![Changed::default(); areas.len()];
+        let (shown, top) = (&mut self.shown, self.panel.levels - 1);
+        self.live.0.draw(&areas, zones, |x, y, new| {
+            let old = &mut shown.row_mut(y)[usize::from(x)..][..new.len()];
+            let area = areas.iter().position(|a| a.contains(x, y));
+            debug_assert!(area.is_some(), "a row at ({x}, {y}), outside every area");
+            if let Some(i) = area {
+                changed[i].row(x, y, old, new, top);
+            }
+            old.copy_from_slice(new);
+        });
+        let sent: Vec<(Rect, Waveform)> = (areas.iter().zip(&changed))
+            .filter_map(|(area, changed)| changed.update(&self.panel, *area))
+            .collect();
+        let covered: u32 = (sent.iter())
+            .map(|(a, _)| u32::from(a.w) * u32::from(a.h))
+            .sum();
         let screen = self.panel.screen();
         if covered * WHOLE_SHARE.1 >= u32::from(screen.w) * u32::from(screen.h) * WHOLE_SHARE.0 {
-            let levels = self.next.0.render_area(screen, zones);
-            change(&self.shown.1);
-            change(&self.press.1);
-            return vec![Update {
-                area: screen,
-                levels,
-                waveform: Waveform::Gc16,
+            return vec![self.whole()];
+        }
+        sent.into_iter()
+            .map(|(area, waveform)| Update {
+                area,
+                levels: self.shown.area(area),
+                waveform,
                 clear_ghost: false,
-            }];
-        }
-        for area in areas {
-            let new = self.next.0.render_area(area, zones);
-            if new.iter().all(|&l| l == 0 || l == top) {
-                // Every pixel ends black or white: DU, and the old ones need not be drawn.
-                updates.push(Update {
-                    area,
-                    levels: new,
-                    waveform: Waveform::Du,
-                    clear_ghost: false,
-                });
-                continue;
-            }
-            let old = self.shown.0.render_area(area, zones);
-            updates.extend(diff(&self.panel, area, &old, &new));
-        }
-        change(&self.shown.1);
-        change(&self.press.1);
-        updates
+            })
+            .collect()
     }
 
-    /// How many times the old copy has been drawn.
+    /// How many times the component has been drawn.
     #[doc(hidden)]
-    pub fn shown_renders(&self) -> usize {
-        self.shown.0.renders()
+    pub fn draws(&self) -> usize {
+        self.live.0.renders()
     }
 
     /// One entry for each control; `None` where a press redraws nothing.
@@ -285,9 +312,9 @@ impl<T> Pipeline<T> {
         })
     }
 
-    /// A touch on the live copy only.
+    /// A touch on the component. What it changes is drawn by the next `advance`.
     pub fn tap(&mut self, x: u16, y: u16) {
-        self.next.0.tap(x, y);
+        self.live.0.tap(x, y);
     }
 }
 

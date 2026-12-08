@@ -255,6 +255,7 @@ fn gallery(
     heap::log(page.name());
     dev.settle();
 
+    let mut behind = false;
     loop {
         dev.poll(Duration::from_millis(50));
         let mut turn: Option<fn(&mut Page)> = None;
@@ -270,7 +271,7 @@ fn gallery(
         if let Some(turn) = turn {
             let from = page.name();
             turn(&mut page);
-            if let Err(e) = change(&mut pipe, &mut dev, &zones, page, from) {
+            if let Err(e) = change(&mut pipe, &mut dev, &zones, page, from, &mut behind) {
                 log::error!("page [{from} -> {}]: {e:?}", page.name());
             }
             if page == Page::TouchSizes {
@@ -284,7 +285,7 @@ fn gallery(
             dev.settle();
         } else if let Some((x, y)) = tap {
             log_tap(x, y);
-            if let Err(e) = tapped(&mut pipe, &mut dev, &zones, (x, y)) {
+            if let Err(e) = tapped(&mut pipe, &mut dev, &zones, (x, y), &mut behind) {
                 log::error!("tap ({x}, {y}): {e:?}");
             }
             dev.settle();
@@ -328,15 +329,14 @@ fn tapped(
     dev: &mut Device,
     zones: &Zones,
     at: (u16, u16),
+    behind: &mut bool,
 ) -> anyhow::Result<()> {
     pipe.tap(at.0, at.1);
     let lit = pipe.next().get_lit();
     let updates = pipe.advance(|app| app.set_lit(lit.clone()), zones);
     let touched = dev.touched;
     dev.marks = Marks::default();
-    for update in &updates {
-        send(dev, update)?;
-    }
+    send_all(pipe, dev, zones, updates, behind)?;
     match dev.marks {
         Marks {
             started: Some(started),
@@ -362,6 +362,7 @@ fn change(
     zones: &Zones,
     page: Page,
     from: &str,
+    behind: &mut bool,
 ) -> anyhow::Result<()> {
     dev.refresh_temperature();
     let t = Instant::now();
@@ -376,20 +377,40 @@ fn change(
             advance.as_millis()
         ),
     }
-    let t = Instant::now();
-    for update in &updates {
-        send(dev, update)?;
-    }
+    let (t, count) = (Instant::now(), updates.len());
+    send_all(pipe, dev, zones, updates, behind)?;
     log::info!(
-        "page [{from} -> {}]: advance {} ms ({}, {} updates), send {} ms",
+        "page [{from} -> {}]: advance {} ms ({}, {count} updates), send {} ms",
         page.name(),
         advance.as_millis(),
         if whole { "whole" } else { "diff" },
-        updates.len(),
         t.elapsed().as_millis()
     );
-    drop(updates);
     heap::log(page.name());
+    Ok(())
+}
+
+/// Sends what `advance` gave. The pipeline's frame already holds it, so when a send fails the
+/// panel is `behind` the frame, and stays so until a whole screen arrives: one is sent at once,
+/// and again in place of the next updates if that fails too.
+fn send_all(
+    pipe: &mut Pipeline<ui::App>,
+    dev: &mut Device,
+    zones: &Zones,
+    updates: Vec<Update>,
+    behind: &mut bool,
+) -> anyhow::Result<()> {
+    if !*behind {
+        let Some(e) = updates.iter().find_map(|u| send(dev, u).err()) else {
+            return Ok(());
+        };
+        log::error!("send: {e:?}; sending the whole screen");
+    }
+    *behind = true;
+    // Before the whole screen is drawn: there is not room for both.
+    drop(updates);
+    send(dev, &pipe.first(zones))?;
+    *behind = false;
     Ok(())
 }
 

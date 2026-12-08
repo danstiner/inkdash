@@ -349,8 +349,9 @@ fn a_change_over_most_of_the_screen_is_one_gc16_of_the_whole() -> Result<(), Str
     eq(u.len(), 1)?;
     eq((u[0].area, u[0].waveform), (E1003.screen(), Waveform::Gc16))?;
     eq(u[0].levels == fresh(|c| c.set_wash(true)), true)?;
-    eq(p.shown_renders(), 1)?;
-    // The old copy still follows: the next change is measured from the wash.
+    // Drawn twice: the first frame, then the change, once.
+    eq(p.draws(), 2)?;
+    // The frame holds the wash: the next change is measured from it.
     let u = p.advance(|c| c.set_lit(true), &Zones::default());
     eq((u.len(), u[0].waveform), (1, Waveform::Du))?;
     eq(u[0].area.w <= 64 && u[0].area.h <= 40, true)
@@ -362,7 +363,7 @@ fn a_small_change_still_diffs() -> Result<(), String> {
     let u = p.advance(|c| c.set_lit(true), &Zones::default());
     eq((u.len(), u[0].waveform), (1, Waveform::Du))?;
     eq(u[0].area.w <= 64 && u[0].area.h <= 40, true)?;
-    eq(p.shown_renders() > 1, true)?;
+    eq(p.draws(), 2)?;
     // Two changes whose grown areas overlap are one update, not two.
     let u = p.advance(
         |c| {
@@ -374,16 +375,93 @@ fn a_small_change_still_diffs() -> Result<(), String> {
     eq(u.len(), 1)
 }
 
-fn a_tap_reaches_only_the_live_copy() -> Result<(), String> {
+fn a_tap_alone_is_drawn_by_the_next_advance() -> Result<(), String> {
     let mut p = pipe();
     p.first(&Zones::default());
     p.tap(140, 850);
     eq(p.next().get_toggled(), true)?;
-    let w = usize::from(E1003.width);
-    eq(p.first(&Zones::default()).levels[850 * w + 140], 15)?;
+    let at = 850 * usize::from(E1003.width) + 140;
+    eq(p.shown().levels[at], 15)?;
     let u = p.advance(|_| {}, &Zones::default());
-    eq(u.len(), 1)?;
-    eq(u[0].area.holds(TAPPED), true)
+    eq((u.len(), u[0].waveform), (1, Waveform::Du))?;
+    eq(u[0].area.holds(TAPPED) && u[0].area.w <= 112, true)?;
+    eq(p.shown().levels[at], 0)?;
+    // A second tap is measured from the first: back to paper.
+    p.tap(140, 850);
+    let u = p.advance(|_| {}, &Zones::default());
+    eq((u.len(), u[0].waveform), (1, Waveform::Du))?;
+    eq(p.shown().levels == fresh(|_| {}), true)
+}
+
+/// Two taps leave the box as it was, but Slint draws it again.
+fn a_redraw_that_moves_no_pixel_gives_nothing() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    p.tap(140, 850);
+    p.tap(140, 850);
+    eq(p.advance(|_| {}, &Zones::default()), vec![])?;
+    eq(p.draws(), 2)
+}
+
+fn a_redraw_of_the_whole_screen_sends_only_what_changed() -> Result<(), String> {
+    let change = |c: &Pipe| {
+        c.set_wash(true);
+        c.set_wash(false);
+        c.set_lit(true);
+    };
+    // Slint marks the whole window dirty.
+    let (surface, scene) = Surface::tracking(E1003, || {
+        let p = Pipe::new().unwrap();
+        slint::ComponentHandle::show(&p).unwrap();
+        p
+    });
+    surface.settle();
+    change(&scene);
+    eq(surface.changed_areas(), vec![E1003.screen()])?;
+    let mut p = pipe();
+    p.first(&Zones::default());
+    let u = p.advance(change, &Zones::default());
+    eq((u.len(), u[0].waveform), (1, Waveform::Du))?;
+    eq(
+        u[0].area.holds(LIT) && u[0].area.w <= 64 && u[0].area.h <= 40,
+        true,
+    )
+}
+
+/// After changes by property and by tap, small and whole, each sent as it is given out.
+fn shown_is_what_the_panel_shows() -> Result<(), String> {
+    let mut p = pipe();
+    let mut m = Model::new(E1003);
+    send(&mut m, &p.first(&Zones::default())).map_err(|f| format!("{f:?}"))?;
+    eq(p.shown().levels == m.panel.levels, true)?;
+    for (n, change) in [
+        (|c: &Pipe| c.set_grey(true)) as fn(&Pipe),
+        |c| c.set_accent("A".into()),
+        |c| c.set_wash(true),
+        |c| c.set_note("Hi".into()),
+        |c| c.set_wash(false),
+        |_| {},
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        p.tap(140, 850);
+        for u in p.advance(change, &Zones::default()) {
+            send(&mut m, &u).map_err(|f| format!("{f:?}"))?;
+        }
+        if p.shown().levels != m.panel.levels {
+            return Err(format!("after change {n}"));
+        }
+    }
+    eq(
+        m.panel.levels
+            == fresh(|c| {
+                c.set_grey(true);
+                c.set_accent("A".into());
+                c.set_note("Hi".into());
+            }),
+        true,
+    )
 }
 
 const PAD: Rect = Rect::new(400, 800, 104, 104);
@@ -536,8 +614,20 @@ fn main() {
             ),
             Case::new("shown_follows_next", shown_follows_next),
             Case::new(
-                "a_tap_reaches_only_the_live_copy",
-                a_tap_reaches_only_the_live_copy,
+                "a_tap_alone_is_drawn_by_the_next_advance",
+                a_tap_alone_is_drawn_by_the_next_advance,
+            ),
+            Case::new(
+                "a_redraw_that_moves_no_pixel_gives_nothing",
+                a_redraw_that_moves_no_pixel_gives_nothing,
+            ),
+            Case::new(
+                "a_redraw_of_the_whole_screen_sends_only_what_changed",
+                a_redraw_of_the_whole_screen_sends_only_what_changed,
+            ),
+            Case::new(
+                "shown_is_what_the_panel_shows",
+                shown_is_what_the_panel_shows,
             ),
             Case::new(
                 "a_look_is_what_a_press_redraws_through_the_cut",
