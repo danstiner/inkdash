@@ -1,4 +1,5 @@
 mod board;
+mod calibrate;
 mod heap;
 
 use std::time::Instant;
@@ -32,7 +33,14 @@ fn main() -> anyhow::Result<()> {
         log::error!("draw: {e:?}");
     }
     // Dropping the board would release the power rails and the buses, so main holds it.
-    let (_board, _touch) = bring_up()?;
+    let (mut board, touch) = bring_up()?;
+    match touch {
+        Some(touch) => match calibrate::run(&mut board, &touch) {
+            Ok(()) => log::info!("calibrate: done"),
+            Err(e) => log::error!("calibrate: {e:?}"),
+        },
+        None => log::error!("calibrate: no touch controller"),
+    }
     loop {
         FreeRtos::delay_ms(1000);
     }
