@@ -41,7 +41,7 @@ export global Size {
     pure public function stroke-for(size: length) -> length {
         return max(2px, round(size / 18px) * 1px);
     }
-    out property <length> check-stroke: self.stroke-for(self.box); // a tick's line
+    out property <length> check-stroke: self.stroke; // a tick's line: as heavy as its box, which a thinner tick reads lighter than on the panel
     // A length as a whole number of pixels, for text.
     pure public function pixels(l: length) -> int {
         return round(l / 1px);
