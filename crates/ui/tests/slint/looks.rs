@@ -140,14 +140,14 @@ pub fn normal_is_the_frame_before_the_press() -> Result<(), String> {
     Ok(())
 }
 
-pub fn pressing_the_copy_fires_nothing_and_changes_no_other_copy() -> Result<(), String> {
+pub fn taking_looks_fires_nothing_and_leaves_the_frame() -> Result<(), String> {
     let mut p = pipeline(View::Buttons);
     let first = p.first(&Zones::default()).levels;
     let taps = taps_of(p.next());
     let boxes = ui::controls(p.next());
     eq(p.looks(&boxes).iter().all(Option::is_some), true)?;
     eq(taps.borrow().len(), 0)?;
-    // `next` has nothing to redraw, and `shown` still draws the first frame.
+    // Nothing is left to redraw, and the whole screen is still the first frame.
     eq(p.advance(|_| {}, &Zones::default()), vec![])?;
     eq(p.first(&Zones::default()).levels == first, true)
 }
@@ -164,4 +164,54 @@ pub fn a_look_follows_an_update() -> Result<(), String> {
     let now = p.looks(&boxes);
     eq(now.iter().all(Option::is_some), true)?;
     eq(now, fresh.into_iter().map(|(_, l)| l).collect::<Vec<_>>())
+}
+
+/// A handler on press, or a focus a press leaves behind, would show here on any page.
+pub fn on_every_view_looks_repeat_and_leave_nothing_to_draw() -> Result<(), String> {
+    use View::*;
+    for view in [
+        Glyphs,
+        Tokens,
+        Fit,
+        Text,
+        Icons,
+        Buttons,
+        SizedButtons,
+        Checkbox,
+        SizedCheckbox,
+        SizedIcon,
+        Navigation,
+        SizedNavigation,
+        SizedPage,
+        Reach,
+        Dashboard,
+        SizedWidgets,
+        ReachWidget,
+        TouchSizes,
+    ] {
+        let mut p = pipeline(view);
+        let first = p.first(&Zones::default()).levels;
+        let taps = taps_of(p.next());
+        let boxes = ui::controls(p.next());
+        let looks = p.looks(&boxes);
+        let again = p.looks(&boxes);
+        let sent = p.advance(|_| {}, &Zones::default());
+        let problem = if again != looks {
+            "the looks differ on the second ask"
+        } else if !sent.is_empty() {
+            "the next advance sent an update"
+        } else if p.draws() != 1 {
+            "the next advance had something to draw"
+        } else if p.shown().levels != first {
+            "the frame shown changed"
+        } else if !taps.borrow().is_empty() {
+            "a tap fired"
+        } else if p.first(&Zones::default()).levels != first {
+            "the component no longer draws the first frame"
+        } else {
+            continue;
+        };
+        return Err(format!("{view:?}: {problem}"));
+    }
+    Ok(())
 }
