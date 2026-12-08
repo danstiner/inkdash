@@ -1,5 +1,7 @@
 mod surface;
+mod touch;
 pub use surface::Surface;
+pub use touch::{TouchMap, calibration};
 
 /// 4 x 4 ordered-dither matrix.
 const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
@@ -50,12 +52,30 @@ pub struct Panel {
     pub width: u16,
     pub height: u16,
     pub levels: u8,
+    /// Pixels the controller's rows start before the first visible column.
+    pub align_x: u16,
+    /// The controller's columns run right to left.
+    pub mirror_x: bool,
+    /// Common-electrode voltage, in millivolts.
+    pub vcom_mv: u16,
+    /// Up to this temperature the fast waveform (DU) is allowed.
+    pub fast_celsius: u16,
+    pub touch: TouchMap,
 }
 
 pub const E1003: Panel = Panel {
     width: 1872,
     height: 1404,
     levels: 16,
+    align_x: 16,
+    mirror_x: true,
+    vcom_mv: 1400,
+    fast_celsius: 45,
+    touch: TouchMap {
+        swap: false,
+        mirror_x: false,
+        mirror_y: false,
+    },
 };
 
 /// Where a pixel is not simply rounded to the nearest level.
@@ -260,6 +280,7 @@ mod tests {
             width: 3,
             height: 2,
             levels: 16,
+            ..E1003
         });
         f.row_mut(1)[2] = 7;
         assert_eq!(f.levels, [15, 15, 15, 15, 15, 7]);
