@@ -7,7 +7,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use render::{ControlBox, Rect};
-use slint::{ComponentHandle, PhysicalSize};
+use slint::platform::WindowEvent;
+use slint::{ComponentHandle, LogicalPosition, PhysicalSize};
 
 pub use gallery::Gallery;
 pub use text::printable;
@@ -104,21 +105,25 @@ pub fn app() -> App {
     app
 }
 
-/// The controls that take a press, in screen px, from the top down and then from the left.
+/// The controls that take a press now, in screen px, sorted top-down, then left.
 ///
-/// Slint makes and drops what is under an `if` when it draws or takes a touch, so after a change
-/// the list is the old one until then. A control inside a hidden element is still listed: hide
-/// the control itself.
+/// A control inside a hidden element is still listed, so only a control itself is hidden.
 pub fn controls(app: &App) -> Vec<ControlBox> {
     let found = Rc::new(RefCell::new(Vec::new()));
     let (list, screen) = (found.clone(), app.window().size());
     let census = app.global::<Controls>();
     census.on_found(move |drawn, tap| {
-        let tap = on_screen(tap, screen);
+        // A press at x hits from the first whole px at or after the left edge.
+        let tap = on_screen(tap, screen, f32::ceil);
         if tap.w > 0 && tap.h > 0 {
-            let drawn = on_screen(drawn, screen);
+            let drawn = on_screen(drawn, screen, f32::floor);
             list.borrow_mut().push(ControlBox { drawn, tap });
         }
+    });
+    // Slint makes and drops what is under an `if` when it draws or takes a pointer event. This
+    // one is off the screen: it reaches no control, and a held press stays held.
+    app.window().dispatch_event(WindowEvent::PointerMoved {
+        position: LogicalPosition::new(-1.0, -1.0),
     });
     // Each control's `changed census` handler is queued; Slint runs them here.
     census.set_census(census.get_census().wrapping_add(1));
@@ -128,12 +133,15 @@ pub fn controls(app: &App) -> Vec<ControlBox> {
     found
 }
 
-/// `area` in whole px, kept on the screen. A press at x is in it from `area.x` up to, but not
-/// at, `area.x + area.width`.
-fn on_screen(area: Area, screen: PhysicalSize) -> Rect {
-    let px = |at: f32, end: u32| at.ceil().clamp(0.0, end as f32) as u16;
-    let (x, y) = (px(area.x, screen.width), px(area.y, screen.height));
-    let right = px(area.x + area.width, screen.width);
-    let bottom = px(area.y + area.height, screen.height);
+/// `area` in whole px, kept on the screen: its left and top edges go through `near`, its right
+/// and bottom edges up.
+fn on_screen(area: Area, screen: PhysicalSize, near: fn(f32) -> f32) -> Rect {
+    let px = |at: f32, end: u32| at.clamp(0.0, end as f32) as u16;
+    let (x, y) = (
+        px(near(area.x), screen.width),
+        px(near(area.y), screen.height),
+    );
+    let right = px((area.x + area.width).ceil(), screen.width);
+    let bottom = px((area.y + area.height).ceil(), screen.height);
     Rect::new(x, y, right - x, bottom - y)
 }

@@ -221,6 +221,37 @@ fn widgets_and_layouts_keep_to_their_contract() {
     }
 }
 
+/// The block that opens at the first `{` of `text`, to its matching `}`.
+fn block(text: &str) -> &str {
+    let mut depth = 0;
+    for (i, c) in text.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth == 1 => return &text[..i],
+            '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    text
+}
+
+/// What is written before the `{` of the element whose block holds byte `at`.
+fn element_at(text: &str, at: usize) -> &str {
+    let mut depth = 0;
+    for (i, c) in text[..at].char_indices().rev() {
+        match c {
+            '}' => depth += 1,
+            '{' if depth > 0 => depth -= 1,
+            '{' => {
+                let start = text[..i].rfind(['{', '}', ';', '\n']).map_or(0, |s| s + 1);
+                return text[start..i].trim();
+            }
+            _ => {}
+        }
+    }
+    ""
+}
+
 #[test]
 fn every_control_reports_itself() {
     let mut hits = 0;
@@ -233,17 +264,51 @@ fn every_control_reports_itself() {
         assert_eq!(text.matches(hit).count(), allowed, "{file:?}");
         // A control passes Hit its own `visible`: Hit cannot see it, and reports while enabled.
         for (at, _) in text.match_indices("Hit {") {
-            let block = text[at..].split_inclusive('}').next().unwrap();
-            assert!(block.contains("enabled: root.visible"), "{file:?}: {block}");
+            let uses = block(&text[at..]);
+            assert!(uses.contains("enabled: root.visible"), "{file:?}: {uses}");
             hits += 1;
         }
     }
     assert!(hits >= 5, "{hits}");
     let hit = include_str!("../design/controls.slint");
-    let hit = hit
-        .split("component Hit inherits TouchArea {")
-        .nth(1)
-        .unwrap();
-    let hit = hit.split("\n}").next().unwrap();
+    let hit = block(
+        hit.split("component Hit inherits TouchArea")
+            .nth(1)
+            .unwrap(),
+    );
     assert!(hit.contains("changed census") && hit.contains("if self.enabled"));
+}
+
+#[test]
+fn only_a_control_or_a_probe_is_hidden() {
+    // The components that hold a Hit, and those that inherit one. Twice, for any file order.
+    let files = slint_files(env!("CARGO_MANIFEST_DIR"));
+    let texts: Vec<_> = files
+        .iter()
+        .map(|f| std::fs::read_to_string(f).unwrap())
+        .collect();
+    let mut controls: Vec<String> = Vec::new();
+    for text in texts.iter().chain(&texts) {
+        let text = text.replace("export component ", "component ");
+        for part in text.split("\ncomponent ").skip(1) {
+            let mut words = part.split_whitespace();
+            let (name, base) = (words.next().unwrap(), words.nth(1).unwrap_or_default());
+            if part.contains("Hit {") || controls.iter().any(|c| c == base) {
+                controls.push(name.to_string());
+            }
+        }
+    }
+    assert!(controls.iter().any(|c| c == "CloseButton"), "{controls:?}");
+    // Hit sees its own control's `visible`, not a parent's: the controls in a hidden parent
+    // would still be listed.
+    for (file, text) in files.iter().zip(&texts) {
+        for (at, _) in text.match_indices("visible:") {
+            let element = element_at(text, at);
+            let kind = element.split_whitespace().last().unwrap_or_default();
+            assert!(
+                controls.iter().any(|c| c == kind) || element.contains("-probe :="),
+                "{file:?}: `visible` on {element}"
+            );
+        }
+    }
 }

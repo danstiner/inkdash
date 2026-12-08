@@ -1,10 +1,11 @@
-use render::{ControlBox, E1003, Rect, Surface};
+use render::{ControlBox, E1003, Rect, Surface, Zones};
+use slint::ComponentHandle;
 use ui::View;
 
 use crate::buttons::BUTTONS;
 use crate::navigation::{CLOSE, PAGER_Y, down, up};
 use crate::reach::tap;
-use crate::{MARGIN, SPAN, centre, eq, show, sized, taps_of};
+use crate::{MARGIN, SPAN, centre, eq, page, show, sized, taps_of};
 
 /// The `sized-*` fixtures, each at the sizes its own tests use.
 const SIZED: [(View, [(u16, u16); 3]); 6] = [
@@ -63,8 +64,12 @@ pub fn a_tap_box_is_the_drawn_box_and_its_reach_and_never_under_72() -> Result<(
     )?;
     for (_surface, app) in every_page() {
         for c in ui::controls(&app) {
+            // A box that starts on a half pixel (the reach widget's, at y = 499.5) draws into
+            // one pixel no press lands on: `drawn` has it, `tap` does not.
+            let d = c.drawn;
+            let pressable = Rect::new(d.x + 1, d.y + 1, d.w - 1, d.h - 1);
             eq(
-                (c.tap.holds(c.drawn), c.tap.w >= 72, c.tap.h >= 72),
+                (c.tap.holds(pressable), c.tap.w >= 72, c.tap.h >= 72),
                 (true, true, true),
             )
             .map_err(|e| format!("{:?} {c:?}: {e}", app.get_view()))?;
@@ -138,15 +143,35 @@ pub fn a_tap_anywhere_in_a_tap_box_fires_that_control() -> Result<(), String> {
 pub fn the_list_follows_the_view() -> Result<(), String> {
     let (_surface, checkbox) = show(View::Checkbox);
     let rows = ui::controls(&checkbox);
-    let (surface, app) = show(View::Buttons);
+    let (_surface, app) = show(View::Buttons);
     eq((rows.len(), ui::controls(&app) == rows), (4, false))?;
-    // Slint swaps what is under an `if` when it next draws.
+    // With no draw between: listing makes Slint swap what is under an `if`.
     app.set_view(View::Checkbox);
-    surface.settle();
     eq(ui::controls(&app), rows)?;
     app.set_view(View::Text);
-    surface.settle();
     eq(ui::controls(&app), Vec::new())
+}
+
+pub fn listing_disturbs_no_press_and_draws_nothing() -> Result<(), String> {
+    let (surface, app) = show(View::Buttons);
+    let (taps, idle) = (taps_of(&app), page(&surface));
+    let list = ui::controls(&app);
+    eq(&page(&surface), &idle)?;
+    // A press held while the list is made keeps its look and fires on the lift.
+    let at = centre(BUTTONS[0].1);
+    surface.press(at.0, at.1);
+    let held = page(&surface);
+    eq((ui::controls(&app), held != idle), (list, true))?;
+    eq(&page(&surface), &held)?;
+    surface.release(at.0, at.1);
+    eq(taps.borrow().clone(), vec!["icon".to_string()])?;
+    // Slint is left with nothing to redraw.
+    let (tracking, app) = Surface::tracking(E1003, ui::app);
+    app.set_view(View::Buttons);
+    app.show().unwrap();
+    tracking.settle();
+    eq(ui::controls(&app).len(), 4)?;
+    eq(tracking.render_changed(&Zones::default()).len(), 0)
 }
 
 pub fn a_hidden_or_absent_control_is_not_listed() -> Result<(), String> {

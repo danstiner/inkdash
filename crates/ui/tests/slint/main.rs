@@ -464,6 +464,10 @@ fn main() {
                 controls::the_list_follows_the_view,
             ),
             Case::new(
+                "listing_disturbs_no_press_and_draws_nothing",
+                controls::listing_disturbs_no_press_and_draws_nothing,
+            ),
+            Case::new(
                 "a_hidden_or_absent_control_is_not_listed",
                 controls::a_hidden_or_absent_control_is_not_listed,
             ),
