@@ -111,8 +111,8 @@ pub fn app() -> App {
 pub fn controls(app: &App) -> Vec<ControlBox> {
     let found = Rc::new(RefCell::new(Vec::new()));
     let (list, screen) = (found.clone(), app.window().size());
-    let census = app.global::<Controls>();
-    census.on_found(move |drawn, tap| {
+    let controls = app.global::<Controls>();
+    controls.on_report(move |drawn, tap| {
         // A press at x hits from the first whole px at or after the left edge.
         let tap = on_screen(tap, screen, f32::ceil);
         if tap.w > 0 && tap.h > 0 {
@@ -125,8 +125,8 @@ pub fn controls(app: &App) -> Vec<ControlBox> {
     app.window().dispatch_event(WindowEvent::PointerMoved {
         position: LogicalPosition::new(-1.0, -1.0),
     });
-    // Each control's `changed census` handler is queued; Slint runs them here.
-    census.set_census(census.get_census().wrapping_add(1));
+    // Each control's `changed epoch` handler is queued; Slint runs them here.
+    controls.set_epoch(controls.get_epoch().wrapping_add(1));
     slint::platform::update_timers_and_animations();
     let mut found = found.take();
     found.sort_by_key(|c| (c.drawn.y, c.drawn.x));

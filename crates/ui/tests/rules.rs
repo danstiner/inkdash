@@ -276,7 +276,7 @@ fn every_control_reports_itself() {
             .nth(1)
             .unwrap(),
     );
-    assert!(hit.contains("changed census") && hit.contains("if self.enabled"));
+    assert!(hit.contains("changed epoch") && hit.contains("if self.enabled"));
 }
 
 #[test]
