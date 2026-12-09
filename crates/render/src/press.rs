@@ -294,7 +294,9 @@ impl Scheduler {
 
     /// The next thing for the controller, if it is free: one table switch, load or show.
     /// Returns whether it did anything.
-    pub fn step<C: Controller>(&mut self, c: &mut C) -> Result<bool, C::Error> {
+    ///
+    /// `shown` is the kept frame's levels, which an update of the whole screen loads.
+    pub fn step<C: Controller>(&mut self, c: &mut C, shown: &[u8]) -> Result<bool, C::Error> {
         if c.busy() {
             return Ok(false);
         }
@@ -362,7 +364,7 @@ impl Scheduler {
             if self.fast {
                 return self.table(c, false);
             }
-            c.load(u.area, &u.levels)?;
+            c.load(u.area, u.levels_in(shown))?;
             let ghost = u.clear_ghost.then_some(Waveform::Gc16);
             let shows = [Some(u.waveform), ghost].into_iter().flatten();
             self.shows.extend(shows.map(|waveform| (u.area, waveform)));

@@ -131,7 +131,8 @@ pub fn a_checkbox_row_s_look_is_its_box() -> Result<(), String> {
 pub fn normal_is_the_frame_before_the_press() -> Result<(), String> {
     for view in VIEWS {
         let mut p = pipeline(view);
-        let before = p.first(&Zones::default()).levels;
+        p.first(&Zones::default());
+        let before = p.shown().levels.clone();
         let boxes = ui::controls(p.next());
         for look in p.looks(&boxes).into_iter().flatten() {
             eq(crop(&before, look.area), look.normal)?;
@@ -142,14 +143,16 @@ pub fn normal_is_the_frame_before_the_press() -> Result<(), String> {
 
 pub fn taking_looks_fires_nothing_and_leaves_the_frame() -> Result<(), String> {
     let mut p = pipeline(View::Buttons);
-    let first = p.first(&Zones::default()).levels;
+    p.first(&Zones::default());
+    let first = p.shown().levels.clone();
     let taps = taps_of(p.next());
     let boxes = ui::controls(p.next());
     eq(p.looks(&boxes).iter().all(Option::is_some), true)?;
     eq(taps.borrow().len(), 0)?;
     // Nothing is left to redraw, and the whole screen is still the first frame.
     eq(p.advance(|_| {}, &Zones::default()), vec![])?;
-    eq(p.first(&Zones::default()).levels == first, true)
+    p.first(&Zones::default());
+    eq(p.shown().levels == first, true)
 }
 
 pub fn a_look_follows_an_update() -> Result<(), String> {
@@ -190,7 +193,8 @@ pub fn on_every_view_looks_repeat_and_leave_nothing_to_draw() -> Result<(), Stri
         TouchSizes,
     ] {
         let mut p = pipeline(view);
-        let first = p.first(&Zones::default()).levels;
+        p.first(&Zones::default());
+        let first = p.shown().levels.clone();
         let taps = taps_of(p.next());
         let boxes = ui::controls(p.next());
         let looks = p.looks(&boxes);
@@ -206,7 +210,7 @@ pub fn on_every_view_looks_repeat_and_leave_nothing_to_draw() -> Result<(), Stri
             "the frame shown changed"
         } else if !taps.borrow().is_empty() {
             "a tap fired"
-        } else if p.first(&Zones::default()).levels != first {
+        } else if redrawn(&mut p) != first {
             "the component no longer draws the first frame"
         } else {
             continue;
@@ -214,4 +218,10 @@ pub fn on_every_view_looks_repeat_and_leave_nothing_to_draw() -> Result<(), Stri
         return Err(format!("{view:?}: {problem}"));
     }
     Ok(())
+}
+
+/// The frame shown after the whole screen is drawn again.
+fn redrawn<T>(p: &mut Pipeline<T>) -> Vec<u8> {
+    p.first(&Zones::default());
+    p.shown().levels.clone()
 }

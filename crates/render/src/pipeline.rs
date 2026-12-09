@@ -13,10 +13,26 @@ pub enum Waveform {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Update {
     pub area: Rect,
-    /// `area.w * area.h` levels, row by row.
+    /// `area.w * area.h` levels, row by row. Empty for the whole screen: those are the kept
+    /// frame's, read when the update is loaded, so no second screen is held.
     pub levels: Vec<u8>,
     pub waveform: Waveform,
     pub clear_ghost: bool,
+}
+
+impl Update {
+    /// The levels to load: its own, or, for the whole screen, `shown`, the kept frame's.
+    ///
+    /// A whole update has no levels of its own and reads the kept frame when it is loaded, so
+    /// it may be newer than when the update was given out; later area updates, built from their
+    /// own diffs, converge on that frame.
+    pub fn levels_in<'a>(&'a self, shown: &'a [u8]) -> &'a [u8] {
+        if self.levels.is_empty() {
+            shown
+        } else {
+            &self.levels
+        }
+    }
 }
 
 /// The first and the last index at which `old` and `new` differ.
@@ -179,7 +195,7 @@ impl<T> Pipeline<T> {
         &self.shown
     }
 
-    /// The whole screen as the component looks now, GC16.
+    /// The whole screen as the component looks now, GC16. Its levels are `shown`'s.
     pub fn first(&mut self, zones: &Zones) -> Update {
         self.draw_whole(zones);
         self.whole()
@@ -200,7 +216,7 @@ impl<T> Pipeline<T> {
     fn whole(&self) -> Update {
         Update {
             area: self.panel.screen(),
-            levels: self.shown.levels.clone(),
+            levels: Vec::new(),
             waveform: Waveform::Gc16,
             clear_ghost: false,
         }
