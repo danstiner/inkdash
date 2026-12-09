@@ -143,15 +143,17 @@ fn draws(
         || {},
         || surface.probe_blend(),
     );
-    let parts = prep.best_us
-        + (blended.best_us - prep.best_us.min(blended.best_us))
-        + (warm.best_us - blended.best_us.min(warm.best_us));
-    let share = parts as f64 * 100.0 / warm.best_us.max(1) as f64;
+    // Within 10 %: the walk is part of the blend probe, which is part of a draw.
+    let within = |part: u64, whole: u64| part * 10 <= whole * 11;
+    let verdict = if within(prep.best_us, blended.best_us) && within(blended.best_us, warm.best_us)
+    {
+        "consistent"
+    } else {
+        "inconsistent"
+    };
     count(format!(
-        "bench [draw/{page}/parts]: prep {} us, blend {} us, reduce {} us, {share:.0} % of warm",
-        prep.best_us,
-        blended.best_us.saturating_sub(prep.best_us),
-        warm.best_us.saturating_sub(blended.best_us),
+        "bench [draw/{page}/parts]: {verdict}: walk {} us, walk+blend {} us, warm {} us",
+        prep.best_us, blended.best_us, warm.best_us,
     ));
     for s in [warm, prep, blended] {
         report(s);
@@ -224,10 +226,23 @@ fn change(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(Strin
         runs,
         || {},
         || {
-            surface.tap(at_x, at_y);
-            black_box(surface.render_changed(&zones));
+            tracked_draw(&surface, at_x, at_y, &zones);
         },
     ));
+    let start = surface.work();
+    tracked_draw(&surface, at_x, at_y, &zones);
+    count(counted("area/tracking", start, surface.work(), 1));
+}
+
+/// A tap, then the changed areas drawn as `Pipeline::advance` does: on the grid, in one pass.
+fn tracked_draw(surface: &Surface, x: u16, y: u16, zones: &Zones) {
+    surface.tap(x, y);
+    let areas: Vec<_> = (surface.changed_areas().iter())
+        .map(|a| a.aligned(&E1003))
+        .collect();
+    surface.draw(&areas, zones, |_, _, levels| {
+        black_box(levels);
+    });
 }
 
 /// Every control's looks on `view`.
