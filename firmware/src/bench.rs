@@ -7,10 +7,11 @@ use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::task::get_idle_task;
 use esp_idf_svc::hal::task::watchdog::{TWDTConfig as Config, TWDTDriver};
 use esp_idf_svc::sys;
-use render::{Controller, E1003, Frame, Pipeline, Rect, Waveform, Zones, send};
-use slint::ComponentHandle;
+use render::{Controller, E1003, Frame, Pipeline, Rect, Runner, Waveform, Zones, send};
+use slint::{ComponentHandle, Model};
 use ui::Gallery;
 
+use crate::alloc;
 use crate::board::Board;
 use crate::device::Device;
 use crate::heap;
@@ -22,39 +23,49 @@ const PURE_RUNS: u32 = 5;
 const LOAD_RUNS: u32 = 3;
 /// Times round the gallery.
 const ROUNDS: usize = 2;
-
 /// Runs every case, then puts the gallery's first page back on the panel.
 pub fn run(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow::Result<()> {
     let _watchdog = unwatch_idle_tasks(board)?;
     log::info!(
         "bench [setup]: {declared} C declared, {PURE_RUNS} runs of each pure case, {LOAD_RUNS} of each load"
     );
+    heap::window();
+    alloc::reset();
     pure_cases();
+    alloc::mark("pure cases");
+    // The runner's phases come first, so its first draw is the cold one.
+    runner_phases(board, touch, declared)?;
+    alloc::reset();
     let zones = Zones::default();
-    let first = Gallery::default();
+    let mut pipe = first_page();
+    let mut dev = Device::new(board, touch, declared);
+    dev.clear()?;
+    send(&mut dev, &pipe.first(&zones))?;
+    log_hash(Gallery::default().name(), pipe.shown());
+    alloc::mark("pipeline first draw");
 
-    // The UI and the frames it keeps come after the shared cases, which need the memory.
-    let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, move || {
+    loads(&mut dev, pipe.shown())?;
+    alloc::mark("loads");
+    turns(&mut pipe, &mut dev, &zones)?;
+    at_rest();
+    stack("slint thread");
+
+    send(&mut dev, &pipe.first(&zones))?;
+    pipe.next().hide()?;
+    log::info!("bench: done");
+    Ok(())
+}
+
+/// The UI and the frames it keeps, on the gallery's first page. They come after the shared
+/// cases, which need the memory.
+fn first_page() -> Pipeline<ui::App> {
+    let first = Gallery::default();
+    Pipeline::new(E1003, ui::INK_BLEED, move || {
         let app = ui::app();
         first.apply(&app);
         app.show().expect("the window shows");
         app
-    });
-    let update = pipe.first(&zones);
-    let mut dev = Device::new(board, touch, declared);
-    dev.clear()?;
-    send(&mut dev, &update)?;
-    drop(update);
-    log_hash(first.name(), pipe.shown());
-    heap::log("bench device cases");
-
-    loads(&mut dev, pipe.shown())?;
-    turns(&mut pipe, &mut dev, &zones)?;
-    at_rest();
-
-    send(&mut dev, &pipe.first(&zones))?;
-    log::info!("bench: done");
-    Ok(())
+    })
 }
 
 /// The cases keep a core busy for seconds; a starved idle task would trip the task watchdog,
@@ -137,12 +148,13 @@ fn loads(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
 /// the loads and `show` the rest: waveforms, waits and table switches.
 fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyhow::Result<()> {
     let mut page = Gallery::default();
-    for _ in 0..ROUNDS * ui::views().len() {
+    for turn in 0..ROUNDS * ui::views().len() {
         let from = page.name();
         page.next();
         let walks = pipe.draws();
         let mut loaded = Duration::ZERO;
         let mut waits = Vec::new();
+        alloc::reset();
         let (updates, draw, total) = cores(&format!("turn {}", page.name()), || {
             let t = Instant::now();
             let updates = pipe.advance(|app| page.apply(app), zones);
@@ -157,6 +169,14 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
             }
             (updates, draw, t.elapsed())
         });
+        // The first turn of each round: cold, then warm.
+        if turn % ui::views().len() == 0 {
+            alloc::mark(if turn == 0 {
+                "page turn, cold"
+            } else {
+                "page turn, warm"
+            });
+        }
         for line in waits {
             log::info!("{line}");
         }
@@ -291,4 +311,137 @@ fn idle_times() -> Option<IdleTimes> {
         idle: [idle[0]?, idle[1]?],
         total,
     })
+}
+
+/// How long the press has to ink before the release.
+const PRESSED: Duration = Duration::from_secs(2);
+/// How long a runner may take to settle.
+const SETTLE_STEPS: u32 = 10_000;
+
+/// Steps the runner until the panel shows the component with every control prepared.
+fn settle(runner: &mut Runner<ui::App, Device>) -> anyhow::Result<()> {
+    for _ in 0..SETTLE_STEPS {
+        let step = runner.step()?;
+        if runner.settled() {
+            return Ok(());
+        }
+        if !step.sent {
+            runner.controller().wait()?;
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    anyhow::bail!("the runner did not settle")
+}
+
+/// Steps the runner for `span` and returns how many steps sent a command to the panel: a press
+/// is not settled until it lifts, so it cannot wait for that.
+fn drive(runner: &mut Runner<ui::App, Device>, span: Duration) -> anyhow::Result<u32> {
+    let start = Instant::now();
+    let mut sent = 0;
+    while start.elapsed() < span {
+        let step = runner.step()?;
+        sent += u32::from(step.sent);
+        if !step.sent {
+            runner.controller().wait()?;
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    Ok(sent)
+}
+
+/// The raw touch report that lands on screen pixel `(x, y)`: the inverse of `to_screen`.
+fn raw_for((x, y): (u16, u16)) -> (u16, u16) {
+    let map = E1003.touch;
+    let x = if map.mirror_x { E1003.width - 1 - x } else { x };
+    let y = if map.mirror_y {
+        E1003.height - 1 - y
+    } else {
+        y
+    };
+    if map.swap { (y, x) } else { (x, y) }
+}
+
+/// The product loop's own work, on the runner: a page change with its looks, then a press and
+/// a release with the tap's change, on the first page with a control.
+fn runner_phases(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow::Result<()> {
+    let mut dev = Device::new(board, touch, declared);
+    dev.clear()?;
+    let mut page = Gallery::default();
+    let first = page;
+    let make = move || {
+        let app = ui::app();
+        first.apply(&app);
+        app.show().expect("the window shows");
+        app
+    };
+    let mut runner = Runner::new(E1003, ui::INK_BLEED, make, ui::controls, dev)?;
+    runner.controller().settle();
+    alloc::mark("first draw");
+
+    let mut pressed = None;
+    for turn in 0..ui::views().len() {
+        page.next();
+        alloc::reset();
+        runner.change(|app| page.apply(app));
+        settle(&mut runner)?;
+        // The runner takes a page's looks inside the change, so the two are one phase.
+        if turn == 0 {
+            alloc::mark("page's looks");
+        }
+        if let Some(control) = ui::controls(runner.next()).first() {
+            pressed = Some(control.tap);
+            break;
+        }
+    }
+    let Some(tap) = pressed else {
+        log::warn!("allocs: no page has a control; no press measured");
+        runner.next().hide()?;
+        return Ok(());
+    };
+    let at = (tap.x + tap.w / 2, tap.y + tap.h / 2);
+    alloc::reset();
+    let now = runner.controller().now();
+    runner.report(1, Some(raw_for(at)), now);
+    anyhow::ensure!(
+        drive(&mut runner, PRESSED)? > 0,
+        "the press sent nothing to the panel"
+    );
+    alloc::mark("press");
+    let now = runner.controller().now();
+    runner.report(0, None, now);
+    settle(&mut runner)?;
+    anyhow::ensure!(
+        !runner.timings().is_empty(),
+        "the release left no press timing"
+    );
+    alloc::mark("release and tap");
+
+    // A small change: one touch-sizes target flips, and Slint redraws that target alone.
+    runner.change(|app| app.show_touch_sizes());
+    settle(&mut runner)?;
+    alloc::reset();
+    runner.change(|app| app.get_lit().set_row_data(0, true));
+    settle(&mut runner)?;
+    alloc::mark("small change");
+    // A shown component lives until its window is hidden.
+    runner.next().hide()?;
+    Ok(())
+}
+
+/// Where this thread's stack is, by an address on it, and the most of it used so far.
+fn stack(whose: &str) {
+    let marker = 0u8;
+    let at = std::ptr::from_ref(&marker) as usize;
+    // SAFETY: a null handle asks for the calling task's own high-water mark.
+    let free = unsafe { sys::uxTaskGetStackHighWaterMark(std::ptr::null_mut()) } as usize;
+    log::info!(
+        "stack: {whose}, {} bytes in {} (at {at:#x}), high-water {} bytes used, {free} free",
+        crate::SLINT_STACK,
+        if alloc::in_psram(at) {
+            "psram"
+        } else {
+            "internal"
+        },
+        crate::SLINT_STACK.saturating_sub(free),
+    );
 }

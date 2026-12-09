@@ -9,7 +9,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
 FEATURES=bench LOG=out/bench.log UNTIL='bench: (done|failed)|task_wdt' scripts/flash.sh "${1:-600}" > /dev/null
-grep -aE 'firmware::bench: (bench|turn|load|hash|cores) \[|bench: done' out/bench.log | sed 's/^I ([0-9]*) firmware::bench: //'
+grep -aE 'firmware::(bench|alloc|heap): (bench|turn|load|hash|cores|allocs|heap) \[|firmware::bench: stack:|bench: done' out/bench.log | sed 's/^I ([0-9]*) firmware::[a-z]*: //'
 
 if grep -aq 'task_wdt' out/bench.log; then
     echo "error: the task watchdog fired during the run; see out/bench.log." >&2

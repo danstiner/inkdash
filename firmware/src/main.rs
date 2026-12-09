@@ -2,6 +2,8 @@
 #![cfg_attr(feature = "bench", allow(dead_code))]
 
 #[cfg(feature = "bench")]
+mod alloc;
+#[cfg(feature = "bench")]
 mod bench;
 mod board;
 mod calibrate;
@@ -21,6 +23,10 @@ use slint::ComponentHandle;
 use ui::Gallery;
 
 use device::Device;
+
+#[cfg(feature = "bench")]
+#[global_allocator]
+static ALLOCATOR: alloc::Counting = alloc::Counting;
 
 /// Slint's layout and rendering want more stack than the main task has.
 const SLINT_STACK: usize = 128 * 1024;
@@ -58,7 +64,11 @@ const HELD_REPORTS: u32 = 5;
 
 fn run() -> anyhow::Result<()> {
     heap::log("start");
+    #[cfg(feature = "bench")]
+    alloc::mark("start");
     install_fonts()?;
+    #[cfg(feature = "bench")]
+    alloc::mark("fonts");
     time_printable();
 
     let (board, touch, declared) = bring_up()?;
