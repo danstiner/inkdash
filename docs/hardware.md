@@ -2,18 +2,18 @@
 
 ## Board
 
-| Part | |
+| Part | Notes |
 |---|---|
 | MCU | ESP32-S3 |
 | PSRAM | 8 MB, octal |
 | Flash | 32 MB |
 | Panel controller | IT8951, firmware `Seeed_d_0.1`, waveform file `3M29T` |
-| Panel | 1872 × 1404 px, 16 greys, mounted mirrored left to right |
+| Panel | 1872 × 1404 px, 16 greys, mirrored left-to-right |
 | USB | CH340 serial bridge to the ESP32's UART |
 
-## Pins and buses
+## ESP32 Pinout
 
-As set in `firmware/src/board.rs`.
+Configured in `firmware/src/board.rs`.
 
 | GPIO | Use |
 |---|---|
@@ -33,16 +33,15 @@ As set in `firmware/src/board.rs`.
 
 ## Panel controller (IT8951)
 
-The driver is `crates/it8951/src/lib.rs`. What it and its callers work around, all measured on the board:
+The driver is `crates/it8951/src/lib.rs`. Measured on the board:
 
 - Start-up takes about 2.2 s.
-- Each command word costs about 2 ms: the controller holds ready low that long after it. A 6-word display command costs 12–14 ms.
-- The temperature must be declared; without it DU took a fixed 1.07 s.
+- Each command word holds ready low for about 2 ms. A 6-word display command costs 12–14 ms.
 - One waveform runs at a time. Ready goes low within about 20 µs of a display command and rises when the waveform ends.
-- A display command sent while a waveform runs, without waiting for ready, is ignored: its area stayed white.
-- Starting a second area at once gains nothing: its command is taken only when the first waveform ends. Two DUs took 631 ms that way, against 617 ms one after the other; two GC16s 1,029 ms against 1,017 ms.
-- Register reads do work during a waveform: register `0x1224` reads 1 while one runs and 0 after. The driver watches the ready line instead.
-- A load can be rotated by 0, 90, 180 or 270° (the low two bits of its format word), which turns the area's frame too. None of these is a plain mirror, so the driver mirrors in software.
+- The temperature must be set for fast updates; without it DU took a fixed 1.07 s.
+- Display commands are ignored during a waveform, you must wait for ready to go high.
+- Register reads do work during a waveform.
+- A load can be rotated by 0, 90, 180 or 270° using the low two bits of its format word. Mirroring is done by the driver in software.
 
 ## Update areas
 
