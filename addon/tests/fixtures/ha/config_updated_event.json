@@ -1,0 +1,11 @@
+{
+  "id": 2,
+  "type": "event",
+  "event": {
+    "event_type": "core_config_updated",
+    "data": {"time_zone": "America/New_York"},
+    "origin": "LOCAL",
+    "time_fired": "2026-01-01T12:00:00.000000+00:00",
+    "context": {"id": "01EXAMPLE0000000000000000", "parent_id": null, "user_id": null}
+  }
+}
