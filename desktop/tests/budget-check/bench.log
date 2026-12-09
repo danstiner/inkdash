@@ -1,0 +1,5 @@
+I (100) firmware::bench: bench [reduce/cut]: 6990 us best, 7000 us median of 5 (2.7 ns/px)
+I (200) firmware::bench: turn [buttons -> text]: draw 500 ms, load 400 ms, show 99 ms, total 999 ms (diff, 1 updates, 1 walks)
+I (300) firmware::bench: turn [icons -> text]: draw 501 ms, load 400 ms, show 100 ms, total 1001 ms (diff, 1 updates, 1 walks)
+I (400) firmware::heap: heap [boot]: internal free 200000, lowest in phase 145723, psram free 3000000, lowest in phase 2000000
+I (500) firmware::heap: heap [text]: internal free 100000, lowest in phase 65055, psram free 2500000, lowest in phase 999999
