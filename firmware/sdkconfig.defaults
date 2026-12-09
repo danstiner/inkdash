@@ -19,3 +19,14 @@ CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
 # FreeRTOS run-time statistics: the bench build reads each core's idle task time.
 CONFIG_FREERTOS_USE_TRACE_FACILITY=y
 CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+# Memory speed. Each setting alone against the base bench run; M4 re-measures them with the
+# PPK2, since a faster memory clock draws more while awake.
+# PSRAM at 80 MHz (default 40): draws 9-18 % faster, diff 20-30 %, hash 15 %; costs 3 KB of internal RAM.
+CONFIG_SPIRAM_SPEED_80M=y
+# Instruction cache 32 KB (default 16): draws 8-14 % faster, turns 5-11 %; costs 16 KB of internal RAM.
+CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
+# Data cache lines of 64 bytes (default 32): draws up to 11 % faster (diff 22-24 %, hash 16 %); no RAM cost.
+CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
+# Flash in QIO at 80 MHz (default DIO; scripts/flash.sh writes the same into the image header):
+# draws 13-29 % faster on top of 80 MHz alone, turns 5-13 %.
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
