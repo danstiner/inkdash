@@ -537,7 +537,7 @@ fn sweep_draws(limit: usize) -> anyhow::Result<()> {
         for _ in 0..ui::views().len() {
             page.next();
             let t = Instant::now();
-            pipe.advance(|app| page.apply(app), &zones);
+            pipe.turn(|app| page.apply(app), &zones);
             round.push((page.name(), t.elapsed().as_millis()));
             // The idle tasks feed the watchdog only when this thread lets them run.
             std::thread::sleep(Duration::from_millis(10));

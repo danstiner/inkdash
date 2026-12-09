@@ -152,7 +152,7 @@ pub fn same_pixels_at_four_bits() -> Result<(), String> {
         // A change of page.
         let mut p = pipeline(view);
         p.first(&zones);
-        let updates = p.advance(|app| app.set_view(next), &zones);
+        let updates = p.turn(|app| app.set_view(next), &zones);
         let (surface, app) = show(view);
         app.set_view(next);
         let turned = bytes(&surface, &zones);

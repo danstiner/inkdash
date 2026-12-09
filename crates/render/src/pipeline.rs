@@ -239,7 +239,7 @@ impl<T> Pipeline<T> {
         }
     }
 
-    /// The component `advance` changes.
+    /// The component `advance` and `turn` change.
     pub fn next(&self) -> &T {
         &self.live.1
     }
@@ -375,10 +375,10 @@ impl<T> Pipeline<T> {
     ///
     /// The component is pressed at the centre of the control's tap box, and what Slint redraws,
     /// within the drawn box, is the area. `pressed` is that redraw through the zones of the last
-    /// `advance` with the drawn box as one more cut zone; `normal` is the same area of the frame
+    /// `advance` or `turn` with the drawn box as one more cut zone; `normal` is the same area of the frame
     /// shown. The press is then cancelled, not released, so nothing is clicked.
     ///
-    /// Call it after `advance`: the frame shown holds a change only once `advance` has drawn it.
+    /// Call it after `advance` or `turn`: the frame shown holds a change only once one has drawn it.
     pub fn looks(&mut self, controls: &[ControlBox]) -> Vec<Option<Look>> {
         if !self.drawn {
             self.draw_whole(&Zones::default());
@@ -435,7 +435,7 @@ impl<T> Pipeline<T> {
         })
     }
 
-    /// A touch on the component. What it changes is drawn by the next `advance`.
+    /// A touch on the component. What it changes is drawn by the next `advance` or `turn`.
     pub fn tap(&mut self, x: u16, y: u16) {
         self.live.0.tap(x, y);
     }
