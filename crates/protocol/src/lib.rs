@@ -9,7 +9,7 @@ mod wire;
 pub use secret::Secret;
 pub use state::{
     Clock, Context, DashState, Day, LayoutId, Slot, SlotId, Slots, TimeZone, TimeZoneChange,
-    UtcMillis, Widget,
+    UtcMillis, Widget, home,
 };
 pub use wire::{HEARTBEAT_S, Hello};
 

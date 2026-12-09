@@ -1,6 +1,6 @@
 use protocol::{
-    CURRENT, Clock, Context, DashState, Day, Hello, LayoutId, Secret, Slot, SlotId, Slots,
-    TimeZone, UtcMillis, Widget,
+    CURRENT, Clock, Context, DashState, Day, Hello, LayoutId, Secret, Slot, Slots, TimeZone,
+    UtcMillis, Widget, home,
 };
 
 fn day<'a>(starts: i64, weekday: &'a str, date: &'a str) -> Day<'a> {
@@ -51,17 +51,17 @@ fn a_state_lists_its_slots_in_order() {
         layout: LayoutId::HOME,
         slots: Slots::from(vec![
             Slot {
-                id: SlotId::Top1,
+                id: home::TOP_1,
                 widget: Widget::Clock(clock()),
             },
             Slot {
-                id: SlotId::Card2,
+                id: home::CARD_2,
                 widget: Widget::Unknown,
             },
         ]),
     };
     let ids: Vec<_> = state.slots.iter().map(|s| s.id).collect();
-    assert_eq!(ids, [SlotId::Top1, SlotId::Card2]);
+    assert_eq!(ids, [home::TOP_1, home::CARD_2]);
     assert_eq!(
         state.slots.iter().next().unwrap().widget,
         Widget::Clock(clock())

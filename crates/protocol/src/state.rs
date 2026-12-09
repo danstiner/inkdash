@@ -52,16 +52,23 @@ pub enum Widget<'a> {
     Unknown,
 }
 
-/// A position in a layout.
+/// A position in the state's layout. The layout gives the number its meaning; this crate
+/// does not know which numbers are real positions, so it never filters them. A device's
+/// layout code ignores the numbers its layout lacks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SlotId {
-    Top1,
-    Top2,
-    Top3,
-    Card1,
-    Card2,
-    Card3,
-    Card4,
+pub struct SlotId(pub u8);
+
+/// The positions of [`LayoutId::HOME`].
+pub mod home {
+    use super::SlotId;
+
+    pub const TOP_1: SlotId = SlotId(0);
+    pub const TOP_2: SlotId = SlotId(1);
+    pub const TOP_3: SlotId = SlotId(2);
+    pub const CARD_1: SlotId = SlotId(3);
+    pub const CARD_2: SlotId = SlotId(4);
+    pub const CARD_3: SlotId = SlotId(5);
+    pub const CARD_4: SlotId = SlotId(6);
 }
 
 /// One slot's widget.
