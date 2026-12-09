@@ -187,7 +187,7 @@ fn turn(
     let mut pipe = pipe.into_inner();
     pipe.turn(|app| app.set_view(before), &zones);
     let (start, draws) = (pipe.work(), pipe.draws());
-    pipe.turn(|app| app.set_view(view), &zones);
+    let updates = pipe.turn(|app| app.set_view(view), &zones).len();
     count(counted(&format!("turn/{page}"), start, pipe.work(), 1));
     assert_eq!(pipe.draws(), draws + 1);
 }

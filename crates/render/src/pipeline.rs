@@ -256,13 +256,19 @@ impl<T> Pipeline<T> {
         self.whole()
     }
 
-    /// Applies `change`, a new page, and draws the whole screen from the component once: one
-    /// scene walk, each pixel blended and reduced once, into the kept frame. What Slint drew
-    /// before is not drawn, and nothing is compared. The update is `first`'s, GC16.
-    pub fn turn(&mut self, change: impl FnOnce(&T), zones: &Zones) -> Update {
+    /// Applies `change`, a new page, and draws the whole screen from the component in one
+    /// scene walk, comparing each row with the frame shown as it is written. What is sent is
+    /// chosen as `advance` does: the changed areas, or the whole screen in GC16 when they cover
+    /// `WHOLE_SHARE` of it; nothing when no pixel differs.
+    pub fn turn(&mut self, change: impl FnOnce(&T), zones: &Zones) -> Vec<Update> {
+        if !self.drawn {
+            change(&self.live.1);
+            self.draw_whole(zones);
+            return vec![self.whole()];
+        }
         change(&self.live.1);
-        self.draw_whole(zones);
-        self.whole()
+        self.pending.clear();
+        self.send(vec![self.panel.screen()], zones)
     }
 
     fn draw_whole(&mut self, zones: &Zones) {
@@ -311,6 +317,12 @@ impl<T> Pipeline<T> {
             areas[i] = areas[i].union(&areas[j]);
             areas.swap_remove(j);
         }
+        self.send(areas, zones)
+    }
+
+    /// Draws `areas`, which are on the grid and do not overlap, into the frame shown, and
+    /// returns what differs from it.
+    fn send(&mut self, areas: Vec<Rect>, zones: &Zones) -> Vec<Update> {
         if areas.is_empty() {
             return Vec::new();
         }

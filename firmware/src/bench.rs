@@ -250,7 +250,7 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
         alloc::reset();
         let (updates, draw, total) = cores(&format!("turn {}", page.name()), || {
             let t = Instant::now();
-            let updates = [pipe.turn(|app| page.apply(app), zones)];
+            let updates = pipe.turn(|app| page.apply(app), zones);
             let draw = t.elapsed();
             let mut timed = Timed {
                 dev: &mut *dev,

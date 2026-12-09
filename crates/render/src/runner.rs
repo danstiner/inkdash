@@ -173,8 +173,9 @@ impl<T, C: Controller> Runner<T, C> {
     }
 
     fn apply_turn(&mut self, change: impl FnOnce(&T), clear_ghost: bool) {
-        let update = self.pipeline.turn(change, &Zones::default());
-        self.send(update, clear_ghost);
+        for update in self.pipeline.turn(change, &Zones::default()) {
+            self.send(update, clear_ghost);
+        }
         self.prepare();
     }
 

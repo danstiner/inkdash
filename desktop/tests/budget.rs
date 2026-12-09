@@ -63,7 +63,7 @@ fn turns(seen: &mut BTreeMap<String, u64>, zones: &Zones) {
     to_panel(&mut model, &[first], &pipe.shown().levels);
     for &(_, view) in views[1..].iter().chain(&views[..1]) {
         let before = pipe.work();
-        let updates = [pipe.turn(|app| app.set_view(view), zones)];
+        let updates = pipe.turn(|app| app.set_view(view), zones);
         let done = since(before, pipe.work());
         worst(seen, "ci.screen_redraw.scene_walks", done.walks);
         worst(seen, "ci.screen_redraw.pixels_reduced", done.pixels);
