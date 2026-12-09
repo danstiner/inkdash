@@ -127,7 +127,7 @@ impl Rig {
         self.turn()?;
         for event in self.events[seen..].iter().copied() {
             if gallery.turn(event) {
-                self.r.change(|app| gallery.apply(app));
+                self.r.redraw(|app| gallery.apply(app));
             }
         }
         self.settle()
@@ -243,7 +243,7 @@ pub fn a_touch_during_a_long_load_is_stamped_when_it_happened() -> Result<(), St
         }
     }));
     rig.r.controller().log.clear();
-    rig.r.change(|app| app.set_view(View::Buttons));
+    rig.r.redraw(|app| app.set_view(View::Buttons));
     while read.borrow().is_none() {
         rig.turn()?;
     }
@@ -275,7 +275,7 @@ pub fn a_touch_during_a_long_load_is_stamped_when_it_happened() -> Result<(), St
 pub fn a_page_change_prepares_the_new_page_s_controls() -> Result<(), String> {
     let mut rig = rig(|app| app.set_view(View::Glyphs))?;
     eq((ui::controls(rig.r.next()).len(), rig.r.looks()), (0, 0))?;
-    rig.r.change(|app| app.set_view(View::Checkbox));
+    rig.r.redraw(|app| app.set_view(View::Checkbox));
     rig.settle()?;
     let (taps, calm) = (
         taps_of(rig.r.next()),
@@ -364,7 +364,7 @@ pub fn a_finger_held_through_a_page_load_is_one_touch() -> Result<(), String> {
     // ms after it was spent listening.
     rig.touch((900, 1300));
     let start = rig.now();
-    rig.r.change(|app| app.set_view(View::Buttons));
+    rig.r.redraw(|app| app.set_view(View::Buttons));
     while rig.now() < start + ms(1000) {
         rig.turn()?;
     }
@@ -434,7 +434,7 @@ pub fn a_refresh_sends_the_whole_screen_and_prepares_the_controls_again() -> Res
 pub fn a_change_can_clear_ghosts() -> Result<(), String> {
     let mut rig = rig(|app| app.set_view(View::Glyphs))?;
     rig.r.controller().log.clear();
-    rig.r.change_clearing(|app| app.set_view(View::Buttons));
+    rig.r.redraw_clearing(|app| app.set_view(View::Buttons));
     rig.settle()?;
     let whole = Command::Show(E1003.screen(), Waveform::Gc16);
     let shows = rig.r.controller().log.iter().filter(|(_, c)| *c == whole);

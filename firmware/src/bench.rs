@@ -438,7 +438,7 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
         alloc::reset();
         let (updates, draw, total) = cores(&format!("turn {}", page.name()), || {
             let t = Instant::now();
-            let updates = pipe.advance(|app| page.apply(app), zones);
+            let updates = pipe.redraw(|app| page.apply(app), zones);
             let draw = t.elapsed();
             let mut timed = Timed {
                 dev: &mut *dev,
@@ -663,7 +663,7 @@ fn runner_phases(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow:
     for turn in 0..ui::views().len() {
         page.next();
         alloc::reset();
-        runner.change(|app| page.apply(app));
+        runner.redraw(|app| page.apply(app));
         settle(&mut runner)?;
         // The runner takes a page's looks inside the change, so the two are one phase.
         if turn == 0 {
@@ -725,7 +725,7 @@ fn sweep_draws(limit: usize) -> anyhow::Result<()> {
         for _ in 0..ui::views().len() {
             page.next();
             let t = Instant::now();
-            pipe.advance(|app| page.apply(app), &zones);
+            pipe.redraw(|app| page.apply(app), &zones);
             round.push((page.name(), t.elapsed().as_millis()));
             // The idle tasks feed the watchdog only when this thread lets them run.
             std::thread::sleep(Duration::from_millis(10));

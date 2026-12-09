@@ -687,6 +687,51 @@ fn a_probe_walk_blends_nothing() -> Result<(), String> {
     eq(surface.work().pixels, before.pixels)
 }
 
+/// A redraw draws the screen once: one walk, one screen of pixels, one whole update.
+fn a_redraw_walks_the_scene_once() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    let before = p.work();
+    let u = p.redraw(|c| c.set_note("Hi".into()), &Zones::default());
+    let (work, screen) = (
+        p.work(),
+        usize::from(E1003.width) * usize::from(E1003.height),
+    );
+    eq(
+        (work.walks - before.walks, work.pixels - before.pixels),
+        (1, screen),
+    )?;
+    eq(u.is_empty(), false)?;
+    let fresh = fresh(|c| c.set_note("Hi".into()));
+    eq(p.shown().levels == fresh.levels, true)
+}
+
+/// A redraw between views that differ in a small part sends that part, not the screen; one that
+/// changes nothing sends nothing; one that changes most of the screen sends it whole.
+fn a_small_view_change_is_sent_as_areas() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    let u = p.redraw(|c| c.set_lit(true), &Zones::default());
+    eq((u.len(), u[0].waveform), (1, Waveform::Du))?;
+    eq(
+        u[0].area.holds(LIT) && u[0].area.w <= 64 && u[0].area.h <= 40,
+        true,
+    )?;
+    eq(p.redraw(|_| {}, &Zones::default()), vec![])?;
+    let u = p.redraw(|c| c.set_wash(true), &Zones::default());
+    eq((u.len(), u[0].area), (1, E1003.screen()))
+}
+
+/// The whole-screen buffer is the kept frame: a second redraw draws into the same allocation.
+fn a_second_redraw_reuses_its_buffer() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    p.redraw(|c| c.set_note("Hi".into()), &Zones::default());
+    let at = p.shown().levels.as_ptr();
+    p.redraw(|c| c.set_grey(true), &Zones::default());
+    eq(p.shown().levels.as_ptr() == at, true)
+}
+
 fn main() {
     golden::run(
         GOLDENS.as_ref(),
@@ -791,6 +836,18 @@ fn main() {
                 the_first_change_after_an_empty_frame_is_only_its_area,
             ),
             Case::new("a_spilled_accent_is_redrawn", a_spilled_accent_is_redrawn),
+            Case::new(
+                "a_redraw_walks_the_scene_once",
+                a_redraw_walks_the_scene_once,
+            ),
+            Case::new(
+                "a_small_view_change_is_sent_as_areas",
+                a_small_view_change_is_sent_as_areas,
+            ),
+            Case::new(
+                "a_second_redraw_reuses_its_buffer",
+                a_second_redraw_reuses_its_buffer,
+            ),
             Case::new(
                 "without_a_bleed_the_ring_stays",
                 without_a_bleed_the_ring_stays,
