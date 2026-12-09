@@ -2,6 +2,7 @@
 # Hold a bench log's device numbers to the `device.` lines of firmware/perf-budget.
 # Usage: scripts/budget-check.sh LOG            check LOG, exit 1 on any line exceeded
 #        scripts/budget-check.sh --measure LOG  print what LOG measured, as `name value` lines
+# BUDGET=FILE checks against FILE in place of firmware/perf-budget (the test uses it).
 # A page turn takes the slower of its rounds. The `.lowest_free_bytes` lines are floors: the
 # lowest free bytes in any phase.
 set -eu
@@ -11,8 +12,9 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 measure() {
     grep -a 'firmware::' "$1" | awk '
         function put(name, n) { if (!(name in got)) { order[++count] = name } got[name] = n }
-        function more(name, n) { if (!(name in got) || n > got[name]) put(name, n) }
-        function less(name, n) { if (!(name in got) || n < got[name]) put(name, n) }
+        # Fields cut from a line are strings; + 0 makes the comparisons numeric.
+        function more(name, n) { if (!(name in got) || n + 0 > got[name] + 0) put(name, n) }
+        function less(name, n) { if (!(name in got) || n + 0 < got[name] + 0) put(name, n) }
         /bench: bench \[[a-z_\/]+\]: .* us median of/ {
             name = $0; sub(/^.*bench: bench \[/, "", name); sub(/\].*$/, "", name)
             n = $0; sub(/ us median of.*$/, "", n); sub(/^.* /, "", n)
@@ -45,7 +47,7 @@ if [ "${1:-}" = "--measure" ]; then
 fi
 
 log="${1:?usage: scripts/budget-check.sh LOG}"
-budget="$root/firmware/perf-budget"
+budget="${BUDGET:-$root/firmware/perf-budget}"
 seen=$(measure "$log")
 
 # The budget and the measurements are joined in one awk run; a name on one side only fails.

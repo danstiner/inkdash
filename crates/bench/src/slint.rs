@@ -4,10 +4,13 @@
 //! Call `ui::fonts::install()` on the calling thread first, and run these on it, not on a test
 //! harness's thread.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::hint::black_box;
+use std::io;
+use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use render::{E1003, Pipeline, Surface, Work, Zones};
 use slint::ComponentHandle;
@@ -19,8 +22,8 @@ const SCREEN: u64 = E1003.width as u64 * E1003.height as u64;
 /// The fourth square of the touch sizes' first column: one box to tick.
 const BOX: usize = 5;
 
-fn name(parts: &[&str]) -> &'static str {
-    Box::leak(parts.join("/").into_boxed_str())
+fn name(parts: &[&str]) -> String {
+    parts.join("/")
 }
 
 fn show(view: View) -> App {
@@ -30,6 +33,11 @@ fn show(view: View) -> App {
     app
 }
 
+/// Hides `app`: a shown component lives until its window is hidden, however it is dropped.
+fn hide(app: &App) {
+    app.hide().expect("the window hides");
+}
+
 fn boxes() -> App {
     let app = ui::app();
     app.show_touch_sizes();
@@ -37,10 +45,10 @@ fn boxes() -> App {
     app
 }
 
-fn sample(name: &'static str, units: u64, mut us: Vec<u64>) -> Sample {
+fn sample(name: impl Into<Cow<'static, str>>, units: u64, mut us: Vec<u64>) -> Sample {
     us.sort_unstable();
     Sample {
-        name,
+        name: name.into(),
         best_us: us[0],
         median_us: us[us.len() / 2],
         runs: us.len() as u32,
@@ -50,7 +58,12 @@ fn sample(name: &'static str, units: u64, mut us: Vec<u64>) -> Sample {
 }
 
 /// Runs `setup`, then times `f`, `runs` times after one unmeasured round.
-fn timed(name: &'static str, runs: u32, mut setup: impl FnMut(), mut f: impl FnMut()) -> Sample {
+fn timed(
+    name: impl Into<Cow<'static, str>>,
+    runs: u32,
+    mut setup: impl FnMut(),
+    mut f: impl FnMut(),
+) -> Sample {
     let us = (0..=runs.max(1))
         .map(|_| {
             setup();
@@ -72,13 +85,23 @@ fn counted(what: &str, before: Work, after: Work, updates: usize) -> String {
     )
 }
 
-/// Every case that needs Slint. `report` gets each timing; `count` the work behind a page
-/// turn, a small change and a page's looks.
-pub fn slint(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(String)) {
+/// Every case that needs Slint. `stack` is the stack, in bytes, of the fresh threads the cold
+/// draws run on, and `cold_done` runs at the end of each, on its thread. `report` gets each
+/// timing; `count` the work behind a page turn, a small change and a page's looks. Returns how
+/// many times a spawn had to wait to be tried again, and fails only if a thread can't be spawned.
+///
+/// The cases that hold a pipeline's frames come before the draws, whose leftovers would break
+/// up a small heap.
+pub fn slint(
+    runs: u32,
+    stack: usize,
+    cold_done: fn(),
+    report: &mut dyn FnMut(Sample),
+    count: &mut dyn FnMut(String),
+) -> io::Result<u32> {
     let views = ui::views();
-    for &(page, view) in views {
-        draws(page, view, runs, report, count);
-    }
+    let mut waits = 0;
+    warm_caches(views);
     for (i, &(page, view)) in views.iter().enumerate() {
         let before = views[(i + views.len() - 1) % views.len()].1;
         turn(page, before, view, runs, report, count);
@@ -86,6 +109,58 @@ pub fn slint(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(St
     change(runs, report, count);
     for &(page, view) in views {
         looks(page, view, runs, report, count);
+    }
+    for &(page, view) in views {
+        draws(
+            page,
+            view,
+            runs,
+            (stack, cold_done),
+            &mut waits,
+            report,
+            count,
+        )?;
+    }
+    Ok(waits)
+}
+
+/// Draws every page once, to nowhere. What Slint and the renderer keep for the text lands in
+/// the heap now, in one place, while no frame is held: on a device with little memory the
+/// screen-sized frames then find the room in one piece.
+fn warm_caches(views: &[(&str, View)]) {
+    let zones = Zones::default();
+    for &(_, view) in views {
+        let (surface, app) = Surface::new(E1003, || show(view));
+        surface.draw(&[E1003.screen()], &zones, |_, _, levels| {
+            black_box(levels);
+        });
+        hide(&app);
+    }
+}
+
+/// Spawns `f` on a thread of `stack` bytes. A finished thread's stack goes back to a small
+/// heap only once the idle task has run, so a spawn that fails is tried again for a second.
+fn spawn<T: Send + 'static>(
+    stack: usize,
+    waits: &mut u32,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> io::Result<thread::JoinHandle<T>> {
+    let f = Arc::new(Mutex::new(Some(f)));
+    let mut tries = 0;
+    loop {
+        let f = Arc::clone(&f);
+        let spawned = thread::Builder::new().stack_size(stack).spawn(move || {
+            let f = f.lock().expect("the closure is not shared").take();
+            f.expect("a thread that did not spawn did not run")()
+        });
+        match spawned {
+            Err(_) if tries < 100 => {
+                tries += 1;
+                *waits += 1;
+                thread::sleep(Duration::from_millis(10));
+            }
+            spawned => return spawned,
+        }
     }
 }
 
@@ -95,34 +170,39 @@ fn draws(
     page: &str,
     view: View,
     runs: u32,
+    (stack, cold_done): (usize, fn()),
+    waits: &mut u32,
     report: &mut dyn FnMut(Sample),
     count: &mut dyn FnMut(String),
-) {
+) -> io::Result<()> {
     let zones = Zones::default();
     let cold = (0..runs.clamp(1, 5))
         .map(|_| {
-            thread::spawn(move || {
+            spawn(stack, waits, move || {
                 ui::fonts::install().expect("fonts install on a new thread");
-                let (surface, _app) = Surface::new(E1003, || show(view));
+                let (surface, app) = Surface::new(E1003, || show(view));
                 let start = Instant::now();
                 black_box(surface.render(&zones));
-                start.elapsed().as_micros() as u64
+                let us = start.elapsed().as_micros() as u64;
+                hide(&app);
+                cold_done();
+                us
             })
-            .join()
-            .expect("the cold draw finished")
+            .map(|cold| cold.join().expect("the cold draw finished"))
         })
-        .collect();
+        .collect::<io::Result<_>>()?;
     report(sample(name(&["draw", page, "cold"]), SCREEN, cold));
     report(timed(
         name(&["draw", page, "layout"]),
         runs,
         || {},
         || {
-            let (surface, _app) = Surface::new(E1003, || show(view));
+            let (surface, app) = Surface::new(E1003, || show(view));
             black_box(surface.render(&zones));
+            hide(&app);
         },
     ));
-    let (surface, _app) = Surface::new(E1003, || show(view));
+    let (surface, app) = Surface::new(E1003, || show(view));
     let warm = timed(
         name(&["draw", page, "warm"]),
         runs,
@@ -155,9 +235,11 @@ fn draws(
         "bench [draw/{page}/parts]: {verdict}: walk {} us, walk+blend {} us, warm {} us",
         prep.best_us, blended.best_us, warm.best_us,
     ));
+    hide(&app);
     for s in [warm, prep, blended] {
         report(s);
     }
+    Ok(())
 }
 
 /// `turn` to `view` from the page before it.
@@ -195,6 +277,7 @@ fn turn(
         updates,
     ));
     assert_eq!(pipe.draws(), draws + 1);
+    hide(pipe.next());
 }
 
 /// One box ticked: through the pipeline, and as one tracked area on a surface.
@@ -217,8 +300,11 @@ fn change(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(Strin
     pipe.tap(at_x, at_y);
     let updates = pipe.advance(|_| {}, &zones).len();
     count(counted("change/checkbox", start, pipe.work(), updates));
+    // One frame at a time on the device: the pipeline goes before the surface comes.
+    hide(pipe.next());
+    drop(pipe);
 
-    let (surface, _app) = Surface::tracking(E1003, boxes);
+    let (surface, app) = Surface::tracking(E1003, boxes);
     surface.settle();
     report(timed(
         "area/tracking",
@@ -231,6 +317,7 @@ fn change(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(Strin
     let start = surface.work();
     tracked_draw(&surface, at_x, at_y, &zones);
     count(counted("area/tracking", start, surface.work(), 1));
+    hide(&app);
 }
 
 /// A tap, then the changed areas drawn as `Pipeline::advance` does: on the grid, in one pass.
@@ -257,6 +344,7 @@ fn looks(
     pipe.first(&zones);
     let controls = ui::controls(pipe.next());
     if controls.is_empty() {
+        hide(pipe.next());
         return;
     }
     report(timed(
@@ -270,4 +358,5 @@ fn looks(
     let start = pipe.work();
     let made = pipe.looks(&controls).iter().flatten().count();
     count(counted(&format!("looks/{page}"), start, pipe.work(), made));
+    hide(pipe.next());
 }
