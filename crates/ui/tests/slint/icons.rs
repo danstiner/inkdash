@@ -4,10 +4,10 @@ use ui::View;
 
 use crate::{MARGIN, STEP, page, show, sized};
 
-/// Icon k of ICONS is centred in a cell 108 square at (36, 36 + 108 k), with its name beside it.
-/// In column 2, at (660, 36): the first icon again in paper, on a 108-square ink cell.
+/// Icon k of ICONS is centred in a cell 112 square at (32, 32 + 112 k), with its name beside it.
+/// In column 2, at (660, 36): the first icon again in paper, on a 112-square ink cell.
 fn cell(k: u16) -> Rect {
-    Rect::new(MARGIN, MARGIN + 108 * k, 108, 108)
+    Rect::new(MARGIN, MARGIN + 112 * k, 112, 112)
 }
 
 pub fn every_icon_draws() -> Result<(), String> {
@@ -32,7 +32,7 @@ pub fn an_icon_is_its_token_size() -> Result<(), String> {
             ink.x + ink.right(),
             ink.y + ink.bottom(),
         ),
-        (true, true, 108, 108),
+        (true, true, 112, 112),
     )
 }
 
@@ -43,8 +43,8 @@ pub fn an_icon_is_antialiased_and_takes_its_colour() -> Result<(), String> {
         return Err("the plus has hard edges".into());
     }
     // An ink corner, a paper centre.
-    let on_ink = p.crop(Rect::new(MARGIN + STEP, MARGIN, 108, 108));
-    eq((on_ink.grey[0], on_ink.grey[54 * 108 + 54]), (0, 255))
+    let on_ink = p.crop(Rect::new(MARGIN + STEP, MARGIN, 112, 112));
+    eq((on_ink.grey[0], on_ink.grey[56 * 112 + 56]), (0, 255))
 }
 
 /// A plus's bar is as many pixels thick as its icon's stroke: 2 at 18 and 36, 3 at 45 and 54, 6 at 108.

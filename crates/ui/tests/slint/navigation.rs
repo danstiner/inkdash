@@ -7,16 +7,16 @@ use crate::{
     whole,
 };
 
-pub const CLOSE: Rect = Rect::new(1755, 45, 108, 108); // the hit area; the icon's box is (1782, 72) 54 x 54
-const BACK: (u16, u16) = (90, 99); // on Back's chevron, at the header's middle
-pub const PAGER_Y: [u16; 4] = [189, 315, 441, 567];
+pub const CLOSE: Rect = Rect::new(1756, 40, 112, 112); // the hit area; the icon's box is (1784, 68) 56 x 56
+const BACK: (u16, u16) = (76, 96); // on Back's chevron, at the header's middle
+pub const PAGER_Y: [u16; 4] = [184, 312, 440, 568];
 
 pub fn up(y: u16) -> Rect {
-    Rect::new(MARGIN, y, 108, 108)
+    Rect::new(MARGIN, y, 112, 112)
 }
 
 pub fn down(y: u16) -> Rect {
-    Rect::new(288, y, 108, 108) // after the 144 px number
+    Rect::new(288, y, 112, 112) // after the 144 px number
 }
 
 /// View::SizedPage is a Page `probe-width` x `probe-height` at (0, 0), with Back, a 200-character
@@ -27,21 +27,21 @@ pub fn a_page_keeps_its_bounds_at_any_size() -> Result<(), String> {
         let p = page(&surface);
         eq(p.crop(Rect::new(0, h - MARGIN, 1872, 1440 - h)).ink(), None)?; // the bottom margin and below
         eq(p.crop(Rect::new(w - MARGIN, 0, 1908 - w, 1404)).ink(), None)?; // the right margin and beyond
-        eq(p.crop(Rect::new(0, 162, 1872, 27)).ink(), None)?; // header to children
+        eq(p.crop(Rect::new(0, 160, 1872, 24)).ink(), None)?; // header to children
         // The children's area runs from margin to margin and ends on the bottom margin: the bar.
         eq(
-            p.crop(Rect::new(0, h - 90, 1872, 54)).ink(),
-            Some(Rect::new(MARGIN, 52, w - 2 * MARGIN, 2)),
+            p.crop(Rect::new(0, h - 88, 1872, 56)).ink(),
+            Some(Rect::new(MARGIN, 54, w - 2 * MARGIN, 2)),
         )?;
-        eq(p.crop(Rect::new(w - 126, MARGIN, 9, 126)).ink(), None)?; // the title stops before Close's hit area
+        eq(p.crop(Rect::new(w - 132, MARGIN, 8, 128)).ink(), None)?; // the title stops before Close's hit area
         let header = p
-            .crop(Rect::new(0, 0, 1872, 162))
+            .crop(Rect::new(0, 0, 1872, 160))
             .ink()
             .ok_or("no header")?;
         // The close icon's box ends on the right margin; its strokes end 9 px inside, give or take 1.
         if !(header.x >= MARGIN
             && header.y >= MARGIN
-            && (w - 46..=w - 44).contains(&header.right()))
+            && (w - 42..=w - 40).contains(&header.right()))
         {
             return Err(format!("{w} x {h}: header {header:?}"));
         }
@@ -51,24 +51,24 @@ pub fn a_page_keeps_its_bounds_at_any_size() -> Result<(), String> {
 
 /// Boxes 0 to 2 of View::SizedNavigation: a pager on 2 / 3, Back with a 200-character word, Close.
 pub fn navigation_controls_fit_any_size() -> Result<(), String> {
-    for size in [(360, 108), (558, 108), (954, 216)] {
+    for size in [(368, 112), (560, 112), (952, 224)] {
         let (surface, app) = sized(View::SizedNavigation, size);
         let (taps, p) = (taps_of(&app), page(&surface));
         let [pager, back, close] = [0, 1, 2].map(|k| cell(size, k));
-        // The pager's 360 px stay together, centred: its up chevron is centred in their first 108.
-        let first = Rect::new(pager.x + (pager.w - 360) / 2, pager.y, 108, pager.h);
+        // The pager's 368 px stay together, centred: its up chevron is centred in their first 112.
+        let first = Rect::new(pager.x + (pager.w - 368) / 2, pager.y, 112, pager.h);
         let chevron =
             ink_inside(&p, pager).and(p.crop(first).ink().ok_or("no up chevron".to_string()))?;
         eq(
             (chevron.x + chevron.right(), chevron.y + chevron.bottom()),
-            (108, pager.h),
+            (112, pager.h),
         )?;
         eq(ink_inside(&p, back)?.right() + 9 <= back.w, true)?; // the word elides, clear of the edge
         let x = ink_inside(&p, close)?;
         eq((x.x + x.right(), x.y + x.bottom()), (close.w, close.h))?; // the cross is centred
         for at in [
             centre(first),
-            centre(Rect::new(first.x + 252, first.y, 108, first.h)),
+            centre(Rect::new(first.x + 256, first.y, 112, first.h)),
         ] {
             surface.press(at.0, at.1);
             surface.release(at.0, at.1);
@@ -110,7 +110,7 @@ pub fn a_pager_hides_the_way_it_cannot_go() -> Result<(), String> {
         ),
         (true, true, None),
     )?;
-    eq(p.crop(Rect::new(MARGIN, PAGER_Y[3], SPAN, 108)).ink(), None) // one page: nothing
+    eq(p.crop(Rect::new(MARGIN, PAGER_Y[3], SPAN, 112)).ink(), None) // one page: nothing
 }
 
 pub fn close_back_and_the_chevrons_fire() -> Result<(), String> {
@@ -165,20 +165,20 @@ pub fn pressed_next() -> Result<(), String> {
 }
 
 /// Back is as wide as its word, so the press is checked within Back's own maximum rectangle,
-/// four columns (552 px), and what changed must be a full-height block starting at the margin.
+/// four columns (560 px), and what changed must be a full-height block starting at the margin.
 pub fn pressed_back() -> Result<(), String> {
     let press = pressed(
         View::Navigation,
         "back",
         BACK,
-        Rect::new(MARGIN, 45, SPAN, 108),
+        Rect::new(MARGIN, 40, SPAN, 112),
     )?;
     let changed = press.changed;
     eq(
-        (changed.x, changed.y, changed.h, changed.w >= 108),
-        (MARGIN, 45, 108, true),
+        (changed.x, changed.y, changed.h, changed.w >= 112),
+        (MARGIN, 40, 112, true),
     )?;
-    filled(&press, Rect::new(0, 0, changed.w, 108))
+    filled(&press, Rect::new(0, 0, changed.w, 112))
 }
 
 pub fn navigation_golden() -> Result<(), String> {

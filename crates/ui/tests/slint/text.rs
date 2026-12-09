@@ -5,8 +5,8 @@ use ui::View;
 
 use crate::{MARGIN, SPAN, STEP, page, show};
 
-/// Column 1 is x 36..588; its rows start at y 36 and are 54 apart. Row 6 has the long title.
-const ROW: u16 = 54;
+/// Column 1 is x 32..592; its rows start at y 32 and are 56 apart. Row 6 has the long title.
+const ROW: u16 = 56;
 
 fn at(row: u16) -> Rect {
     Rect::new(MARGIN, MARGIN + ROW * row, SPAN, ROW)
@@ -17,7 +17,7 @@ pub fn a_long_title_stays_in_its_row() -> Result<(), String> {
     let p = page(&surface);
     // The gutter.
     eq(
-        p.crop(Rect::new(MARGIN + SPAN, MARGIN, 72, 1332)).ink(),
+        p.crop(Rect::new(MARGIN + SPAN, MARGIN, 64, 1340)).ink(),
         None,
     )?;
     // The title gives way before the detail: between them the row is blank for at least
@@ -43,7 +43,7 @@ pub fn a_long_title_stays_in_its_row() -> Result<(), String> {
     }
 }
 
-/// "Today" in column 1's row 0 and "TODAY" at the same height in column 2 (x 660).
+/// "Today" in column 1's row 0 and "TODAY" at the same height in column 2 (x 656).
 pub fn a_section_label_is_capitals() -> Result<(), String> {
     let (surface, _app) = show(View::Text);
     let p = page(&surface);

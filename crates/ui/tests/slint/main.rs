@@ -132,8 +132,8 @@ fn cut_look(view: ui::View, r: Rect) -> Image {
 
 /// The grid, as `Grid` has it: the margin, a column of four spans, and the step to the next.
 /// `the_grid_is_what_the_tests_assume` holds them to the tokens.
-const MARGIN: u16 = 36;
-const SPAN: u16 = 552;
+const MARGIN: u16 = 32;
+const SPAN: u16 = 560;
 const STEP: u16 = 624;
 
 /// Shows a `sized-*` view with `App.probe-width` and `probe-height` set to `size`.
@@ -144,9 +144,9 @@ fn sized(view: ui::View, size: (u16, u16)) -> (Surface, ui::App) {
     (surface, app)
 }
 
-/// Box k of a `sized-*` view: the boxes are in a column, 54 apart.
+/// Box k of a `sized-*` view: the boxes are in a column, 48 apart.
 fn cell(size: (u16, u16), k: u16) -> Rect {
-    Rect::new(MARGIN, MARGIN + k * (size.1 + 54), size.0, size.1)
+    Rect::new(MARGIN, MARGIN + k * (size.1 + 48), size.0, size.1)
 }
 
 /// The ink in `b`, relative to it. An error when there is ink within 9 px outside `b`.
@@ -459,6 +459,10 @@ fn main() {
             Case::new(
                 "a_tap_box_is_the_drawn_box_and_its_reach_and_never_under_72",
                 controls::a_tap_box_is_the_drawn_box_and_its_reach_and_never_under_72,
+            ),
+            Case::new(
+                "every_control_is_drawn_on_the_panels_columns",
+                controls::every_control_is_drawn_on_the_panels_columns,
             ),
             Case::new("tap_boxes_never_overlap", controls::tap_boxes_never_overlap),
             Case::new(

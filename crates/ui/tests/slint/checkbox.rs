@@ -7,7 +7,7 @@ use crate::{
     sized, tap_last, taps_of,
 };
 
-/// Column 1's rows start at y 36 and are 72 apart: 0 unchecked, 1 checked, 2 with a detail, 3 a
+/// Column 1's rows start at y 32 and are 72 apart: 0 unchecked, 1 checked, 2 with a detail, 3 a
 /// 200-character task with a detail. Column 2 (624 px right) has disabled copies of rows 0 and 1,
 /// column 3 (1248 px right) pending copies.
 fn row(k: u16) -> Rect {
@@ -55,7 +55,7 @@ pub fn the_whole_row_takes_the_press() -> Result<(), String> {
 
 pub fn the_box_is_smaller_than_the_row() -> Result<(), String> {
     let (surface, _app) = show(View::Checkbox);
-    // The unchecked row's left end; its text starts at x 90.
+    // The unchecked row's left end; its text starts at x 84.
     let left = page(&surface).crop(Rect::new(MARGIN, MARGIN, 45, 72));
     eq((left.ink(), left.is_black_and_white()), (Some(BOX), true))
 }
@@ -79,7 +79,7 @@ pub fn a_long_task_stays_in_its_row() -> Result<(), String> {
     let p = page(&surface);
     // The gutter beside the four rows.
     eq(
-        p.crop(Rect::new(MARGIN + SPAN, MARGIN, 72, 432)).ink(),
+        p.crop(Rect::new(MARGIN + SPAN, MARGIN, 64, 432)).ink(),
         None,
     )?;
     p.crop(Rect::new(MARGIN + SPAN - 162, row(3).y, 162, 72))

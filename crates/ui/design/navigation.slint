@@ -19,7 +19,8 @@ export component BackButton inherits Rectangle {
     min-width: Size.touch;
     min-height: Size.touch;
     preferred-height: Size.control;
-    preferred-width: max(Size.control, 3 * Space.s + Size.icon + label.preferred-width);
+    // Up to a multiple of 4 (the panel's columns).
+    preferred-width: max(Size.control, Grid.wide(3 * Space.s + Size.icon + label.preferred-width));
     property <bool> down: touch.pressed;
     background: root.down ? Palette.ink : Palette.paper;
     Icon {
@@ -48,14 +49,14 @@ export component BackButton inherits Rectangle {
 export component Pager inherits Rectangle {
     in property <int> page;
     in property <int> pages;
-    // From the 360 px it draws; only the outer sides reach, the number being between.
+    // From the 368 px it draws; only the outer sides reach, the number being between.
     in property <Reach> reach;
     callback previous();
     callback next();
     min-width: 2 * Size.control + Size.pager-number;
     min-height: Size.touch;
     if root.pages > 1: Rectangle {
-        x: (parent.width - self.width) / 2;
+        x: Grid.centred(parent.width, self.width);
         width: 2 * Size.control + Size.pager-number;
         height: parent.height;
         IconButton {

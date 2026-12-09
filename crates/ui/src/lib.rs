@@ -73,16 +73,16 @@ pub const TARGETS_PER_COLUMN: usize = 8;
 
 /// The box of target `i` of View::TouchSizes, as (x, y, w, h) in px. The column is
 /// `i / TARGETS_PER_COLUMN`; within it, 0 to 4 are the rows top to bottom and 5 to 7 the squares
-/// left to right. The arithmetic is gallery/touch.slint's, on the tokens' values (a margin of 36,
-/// a gutter of 72, 18 between targets, 54 above the squares), and tests/slint/touch.rs checks it.
+/// left to right. The arithmetic is gallery/touch.slint's, on the tokens' values (a margin of 32,
+/// a gutter of 64, 16 between targets, 48 above the squares), and tests/slint/touch.rs checks it.
 pub fn target_rect(i: usize) -> (u16, u16, u16, u16) {
     let (column, k) = (i / TARGETS_PER_COLUMN, (i % TARGETS_PER_COLUMN) as u16);
     let size = TOUCH_SIZES[column];
-    let x = 36 + 468 * column as u16;
+    let x = 32 + 468 * column as u16;
     if k < 5 {
-        (x, 108 + k * (size + 18), 396, size)
+        (x, 104 + k * (size + 16), 404, size)
     } else {
-        (x + (k - 5) * (size + 18), 234 + 5 * size, size, size)
+        (x + (k - 5) * (size + 16), 216 + 5 * size, size, size)
     }
 }
 
