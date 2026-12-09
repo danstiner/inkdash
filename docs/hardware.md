@@ -28,9 +28,9 @@ From `firmware/src/board.rs` (code); the panel, touch and sensor work with them 
 | 19, 20 | I²C SDA, SCL |
 | 2 | GT911 INT |
 
-- SPI runs at 10 MHz (code); reads from the IT8951 are corrupt at 20 MHz (measured).
+- Reads from the IT8951 are corrupt at 20 MHz and fine at 10 MHz; faster writes have not been tried (measured).
 - A whole screen is 1,314,144 bytes at 4 bits a pixel, so it spends about 1.05 s on the wire at 10 MHz (measured: 1.03 s in the SPI driver).
-- I²C runs at 400 kHz and carries the GT911 and the SHT40 (code).
+- I²C carries the GT911 and the SHT40 (code).
 - An ESP32 reset does not reset the IT8951 (measured), which is why GPIO 21 and 11 go low at start.
 
 ## Panel controller (IT8951)
