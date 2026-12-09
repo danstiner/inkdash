@@ -27,6 +27,8 @@ pub struct Day<'a> {
 /// instant it takes over.
 ///
 /// The device is assumed offline for at most an hour, so it never needs a third day.
+/// The add-on must send `tomorrow.starts > today.starts`; nothing checks it, and a wrong
+/// value only shows wrong labels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Clock<'a> {
     pub today: Day<'a>,
