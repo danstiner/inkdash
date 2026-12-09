@@ -1,0 +1,108 @@
+use std::path::Path;
+
+/// The shortest `device_token` the add-on accepts.
+pub const MIN_TOKEN_LEN: usize = 32;
+
+/// The options the add-on reads from `/data/options.json`.
+///
+/// `NAMES` lists them; a test holds `config.yaml`'s schema to the same list.
+pub struct Options {
+    pub device_token: protocol::Secret,
+}
+
+impl Options {
+    pub const NAMES: &'static [&'static str] = &["device_token"];
+
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| format!("cannot read the options at {}: {e}", path.display()))?;
+        Self::parse(&text)
+    }
+
+    pub fn parse(text: &str) -> Result<Self, String> {
+        // serde_json's message can quote the input, so it is not passed on.
+        let json: serde_json::Value =
+            serde_json::from_str(text).map_err(|_| "the options are not valid JSON".to_string())?;
+        let token = json
+            .get("device_token")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if token.is_empty() {
+            return Err("the option device_token is not set".into());
+        }
+        if token.chars().count() < MIN_TOKEN_LEN {
+            return Err(format!(
+                "the option device_token is too short: it needs at least {MIN_TOKEN_LEN} characters"
+            ));
+        }
+        Ok(Self {
+            device_token: protocol::Secret::new(token),
+        })
+    }
+}
+
+impl std::fmt::Debug for Options {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Options")
+            .field("device_token", &self.device_token)
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // An invented value, not a real token.
+    const TOKEN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    #[test]
+    fn options_are_read() {
+        let dir = std::env::temp_dir().join(format!("addon-options-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("options.json");
+        std::fs::write(&path, format!(r#"{{"device_token":"{TOKEN}"}}"#)).unwrap();
+        let options = Options::read(&path).unwrap();
+        assert_eq!(options.device_token.expose(), TOKEN);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_missing_token_stops_the_start_without_printing_it() {
+        for text in ["{}", r#"{"device_token":""}"#, r#"{"device_token":7}"#] {
+            let message = Options::parse(text).err().unwrap();
+            assert!(message.contains("device_token"), "{message}");
+        }
+        let gone = Options::read(Path::new("/nonexistent/options.json")).err();
+        assert!(gone.is_some_and(|m| m.contains("cannot read")));
+    }
+
+    #[test]
+    fn a_short_token_is_refused() {
+        let short = "b".repeat(MIN_TOKEN_LEN - 1);
+        let message = Options::parse(&format!(r#"{{"device_token":"{short}"}}"#))
+            .err()
+            .unwrap();
+        assert!(message.contains("device_token"), "{message}");
+        assert!(!message.contains(&short), "{message}");
+        assert!(
+            Options::parse(&format!(
+                r#"{{"device_token":"{}"}}"#,
+                "b".repeat(MIN_TOKEN_LEN)
+            ))
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn options_never_print_the_token() {
+        let options = Options::parse(&format!(r#"{{"device_token":"{TOKEN}"}}"#)).unwrap();
+        assert!(!format!("{options:?}").contains(TOKEN));
+        assert!(!format!("{options:#?}").contains(TOKEN));
+        // A parse error from a malformed file doesn't quote the file either.
+        let message = Options::parse(&format!(r#"{{"device_token":"{TOKEN}""#))
+            .err()
+            .unwrap();
+        assert!(!message.contains(TOKEN));
+    }
+}

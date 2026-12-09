@@ -1,0 +1,22 @@
+[package]
+name = "addon"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+protocol = { path = "../crates/protocol" }
+# Reads the options file, as a `Value`: one key doesn't need serde's derive.
+serde_json = "1.0.157"
+# Sets a flag on SIGTERM, so the wait ends without unsafe code or an async runtime.
+signal-hook = "0.4.6"
+log = "0.4.35"
+tokio = { version = "1.54.1", default-features = false, features = ["rt", "time", "sync"] }
+# No TLS: the Supervisor's proxy speaks plain `ws://`.
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["macros", "net", "rt", "test-util", "time"] }

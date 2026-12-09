@@ -1,0 +1,15 @@
+name: inkDash
+version: 0.1.0
+slug: inkdash
+description: Gathers what the inkDash e-paper screen shows and carries out what you tap.
+arch:
+  - amd64
+startup: services
+boot: auto
+homeassistant_api: true
+ports:
+  8766/tcp: 8766
+options:
+  device_token: ""
+schema:
+  device_token: password

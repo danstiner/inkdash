@@ -329,6 +329,12 @@ impl Panel {
                 level as u16
             };
             match kind {
+                // Words start at the line's first pixel: only a line on the 4-px grid has its
+                // column phases at the words' places.
+                Zone::Picture if self.levels == 16 && x0 & 3 == 0 => {
+                    let tables = &DITHER_WORDS[usize::from(self.mirror_x)][usize::from(y & 3)];
+                    self.picture(tables, line, out, run, &level)
+                }
                 Zone::Plain if self.levels == 16 => self.lookup(&LEVELS_16, line, out, run, &level),
                 Zone::Cut if self.levels == 16 => self.lookup(&CUT_16, line, out, run, &level),
                 _ => self.write(out, line.len(), run, &level),
@@ -364,6 +370,40 @@ impl Panel {
             } else {
                 self.word([level(a), level(b), level(c), level(d)])
             };
+        };
+        if self.mirror_x {
+            groups.iter().zip(words.iter_mut().rev()).for_each(put);
+        } else {
+            groups.iter().zip(words).for_each(put);
+        }
+        self.write(out, line.len(), to..run.end, single);
+    }
+}
+
+impl Panel {
+    /// Writes the dithered levels of `run` four pixels a word, each from its place's table, and
+    /// the pixels before and after the whole words through `single`, which gives the same levels.
+    fn picture(
+        &self,
+        tables: &RowTables,
+        line: &[Grey],
+        out: &mut [u16],
+        run: Range<usize>,
+        single: &impl Fn(usize) -> u16,
+    ) {
+        let from = run.start.div_ceil(PER_WORD) * PER_WORD;
+        let to = run.end / PER_WORD * PER_WORD;
+        if from >= to {
+            return self.write(out, line.len(), run, single);
+        }
+        self.write(out, line.len(), run.start..from, single);
+        let words = &mut out[self.span(from, to - from, line.len())];
+        let groups = line[from..to].as_chunks::<PER_WORD>().0;
+        let put = |(group, word): (&[Grey; PER_WORD], &mut u16)| {
+            *word = tables[0][usize::from(group[0].0)]
+                | tables[1][usize::from(group[1].0)]
+                | tables[2][usize::from(group[2].0)]
+                | tables[3][usize::from(group[3].0)];
         };
         if self.mirror_x {
             groups.iter().zip(words.iter_mut().rev()).for_each(put);
@@ -420,6 +460,35 @@ const DITHER: [[[u8; 256]; 4]; 4] = {
             x += 1;
         }
         y += 1;
+    }
+    t
+};
+
+/// One row phase's dither as words: `[place in the word][grey]` is the level, already in the
+/// nibble of that place.
+type RowTables = [[u16; 256]; PER_WORD];
+
+/// `DITHER` as words, indexed `[mirror][y & 3]`: a pixel's level in its nibble, for the column
+/// phase that its place in the word has when a line starts on the 4-px grid.
+const DITHER_WORDS: [[RowTables; 4]; 2] = {
+    let mut t = [[[[0; 256]; PER_WORD]; 4]; 2];
+    let (mut m, mut y, mut j, mut v) = (0, 0, 0, 0);
+    while m < 2 {
+        while y < 4 {
+            while j < PER_WORD {
+                while v < 256 {
+                    let shift = 4 * if m == 1 { PER_WORD - 1 - j } else { j };
+                    t[m][y][j][v] = (DITHER[y][j][v] as u16) << shift;
+                    v += 1;
+                }
+                v = 0;
+                j += 1;
+            }
+            j = 0;
+            y += 1;
+        }
+        y = 0;
+        m += 1;
     }
     t
 };
@@ -740,6 +809,43 @@ mod tests {
                             panel.unpack(512, &out),
                             reduce_per_pixel(&panel, &ramp, x0, y, zones)
                         );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_picture_word_equals_its_four_pixels_dithered_one_by_one() {
+        // A picture zone from every start to every end within and across words, on both panels,
+        // every row phase, every grey, and lines starting on and off the 4-px grid.
+        for panel in [E1003, UNMIRRORED] {
+            for (start, len) in (0..8).flat_map(|s| (1..14).map(move |l| (s, l))) {
+                let rect = [Rect::new(start, 0, len, 16)];
+                let zones = Zones {
+                    cut: &[],
+                    pictures: &rect,
+                };
+                for y in 0..4 {
+                    for x0 in [0, 4, 8, 1, 3] {
+                        for v in 0..=255u8 {
+                            let line: Vec<Grey> =
+                                (0..24).map(|i| Grey(v ^ (i * 37) as u8)).collect();
+                            let mut got = [0; 6];
+                            panel.reduce(&line, x0, y, &zones, &mut got);
+                            let want: Vec<u8> = (0..24)
+                                .map(|i| {
+                                    let x = x0 + i;
+                                    if x >= start && x < start + len {
+                                        DITHER[usize::from(y)][usize::from(x & 3)]
+                                            [usize::from(line[usize::from(i)].0)]
+                                    } else {
+                                        LEVELS_16[usize::from(line[usize::from(i)].0)]
+                                    }
+                                })
+                                .collect();
+                            assert_eq!(panel.unpack(24, &got), want, "{start} {len} {y} {x0} {v}");
+                        }
                     }
                 }
             }
