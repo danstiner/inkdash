@@ -188,7 +188,12 @@ fn turn(
     pipe.turn(|app| app.set_view(before), &zones);
     let (start, draws) = (pipe.work(), pipe.draws());
     let updates = pipe.turn(|app| app.set_view(view), &zones).len();
-    count(counted(&format!("turn/{page}"), start, pipe.work(), 1));
+    count(counted(
+        &format!("turn/{page}"),
+        start,
+        pipe.work(),
+        updates,
+    ));
     assert_eq!(pipe.draws(), draws + 1);
 }
 
