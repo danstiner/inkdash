@@ -33,7 +33,8 @@ measure() {
             n = $0; sub(/^.*psram free [0-9]+, lowest in phase /, "", n); sub(/[^0-9].*$/, "", n)
             less("device.heap.psram_lowest", n)
         }
-        END { for (i = 1; i <= count; i++) print order[i], got[order[i]] }'
+        BEGIN { bad = 0 }
+    END { for (i = 1; i <= count; i++) print order[i], got[order[i]] }'
 }
 
 if [ "${1:-}" = "--measure" ]; then
@@ -50,10 +51,12 @@ seen=$(measure "$log")
     grep '^device\.' "$budget" | sed 's/^/B /'
     printf '%s\n' "$seen" | sed 's/^/M /'
 } | awk '
-    $1 == "B" { want[$2] = $3; next }
+    $1 == "B" {
+        if ($2 in want) { print "error: " $2 " is in firmware/perf-budget twice." > "/dev/stderr"; bad = 1 }
+        want[$2] = $3; next
+    }
     $1 == "M" { got[$2] = $3 }
     END {
-        bad = 0
         for (name in want) {
             if (!(name in got)) { print "error: " name " is in firmware/perf-budget and the log has no such line." > "/dev/stderr"; bad = 1; continue }
             floor = (name ~ /^device\.heap\./)

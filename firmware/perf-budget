@@ -6,15 +6,18 @@
 
 # ci.update.commands counts the model's controller commands, not IT8951 words.
 # ci.touch_to_show.ms is 0: the look is prepared in advance, so no load comes before the show.
+# ci.turn.walks counts two walks a turn: one that finds what changed, one that draws it.
 ci.turn.walks 2
 ci.turn.pixels_reduced 2628288
 ci.change.walks 2
 ci.looks.walks 2
-ci.update.bytes_loaded 2628288
+ci.update.pixels_loaded 2628288
 ci.update.commands 2
 ci.update.touch_reads 321
 ci.touch_to_show.ms 0
 ci.update.ms 1681
+# The device. lines are a first baseline from one run of main's code (plus 15 %, floors minus 15 %),
+# to be reset from the median of three runs at the M2.5 baseline.
 device.pure.covers 627
 device.pure.diff/changed 211845
 device.pure.diff/same 124246

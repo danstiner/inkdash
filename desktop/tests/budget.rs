@@ -118,7 +118,7 @@ fn whole_update(seen: &mut BTreeMap<String, u64>) {
             _ => None,
         })
         .sum();
-    seen.insert("ci.update.bytes_loaded".into(), loaded);
+    seen.insert("ci.update.pixels_loaded".into(), loaded);
     // The model's controller commands, not IT8951 words.
     seen.insert("ci.update.commands".into(), model.log.len() as u64);
     seen.insert("ci.update.touch_reads".into(), reads.get());
@@ -181,16 +181,15 @@ fn budget() -> BTreeMap<String, u64> {
         let (name, value) = line
             .split_once(' ')
             .unwrap_or_else(|| panic!("firmware/perf-budget: no value in {line:?}"));
-        let prior = if name.starts_with("ci.") {
-            let n = value
-                .trim()
-                .parse()
-                .unwrap_or_else(|_| panic!("firmware/perf-budget: {name} is not a number"));
-            lines.insert(name.to_string(), n)
-        } else {
-            assert!(name.starts_with("device."), "unknown line {name}");
-            None
-        };
+        let n: u64 = value
+            .trim()
+            .parse()
+            .unwrap_or_else(|_| panic!("firmware/perf-budget: {name} is not a number"));
+        assert!(
+            name.starts_with("ci.") || name.starts_with("device."),
+            "unknown line {name}"
+        );
+        let prior = lines.insert(name.to_string(), n);
         assert!(prior.is_none(), "firmware/perf-budget: {name} twice");
     }
     lines
@@ -209,7 +208,7 @@ fn the_script_stays_within_the_budget() {
 
     let budget = budget();
     let mut problems = Vec::new();
-    for name in budget.keys().filter(|n| !seen.contains_key(*n)) {
+    for name in (budget.keys()).filter(|n| n.starts_with("ci.") && !seen.contains_key(*n)) {
         problems.push(format!(
             "{name} is in firmware/perf-budget and has no check"
         ));
