@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build the firmware with its benchmark cases, flash it, record its log in out/bench.log until
 # "bench: done" (or SECONDS, 600 by default), print the result lines and check each page's
-# hash against `cargo run -p desktop -- hashes`.
+# hash against `cargo run -p desktop -- hashes`, then hold the device numbers to firmware/perf-budget.
 # Usage: scripts/bench.sh [SECONDS]
 set -eu
 
@@ -36,3 +36,5 @@ printf '%s\n' "$seen" | while read -r name hash; do
         exit 1
     fi
 done
+
+scripts/budget-check.sh out/bench.log

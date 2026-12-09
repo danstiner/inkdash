@@ -1,0 +1,40 @@
+# One `name value` a line. `ci.` lines are checked by desktop/tests/budget.rs on the model, and
+# only counts and the model's own milliseconds, so they never flake. `device.` lines are checked
+# by scripts/budget-check.sh against a bench log (scripts/bench.sh runs it): ceilings, in
+# microseconds for device.pure and milliseconds otherwise, except device.heap, which are floors.
+# Lowering a line belongs to the PR that fixes it; raising one is a reviewed change.
+
+# ci.update.commands counts the model's controller commands, not IT8951 words.
+# ci.touch_to_show.ms is 0: the look is prepared in advance, so no load comes before the show.
+ci.turn.walks 2
+ci.turn.pixels_reduced 2628288
+ci.change.walks 2
+ci.looks.walks 2
+ci.update.bytes_loaded 2628288
+ci.update.commands 2
+ci.update.touch_reads 321
+ci.touch_to_show.ms 0
+ci.update.ms 1681
+device.pure.covers 627
+device.pure.diff/changed 211845
+device.pure.diff/same 124246
+device.pure.hash/frame 168947
+device.pure.is_emoji 627
+device.pure.pack/band 123309
+device.pure.pack/whole 566494
+device.pure.printable/ascii 2688
+device.pure.printable/calendar 2874
+device.pure.reduce/cut 691995
+device.pure.reduce/picture 808460
+device.pure.reduce/plain 416458
+device.turn.buttons 3546
+device.turn.checkbox 2027
+device.turn.dashboard 3981
+device.turn.glyphs 4901
+device.turn.icons 1924
+device.turn.navigation 2245
+device.turn.text 4063
+device.turn.tokens 4522
+device.load.screen 1907
+device.heap.internal_lowest 123929
+device.heap.psram_lowest 1587776
