@@ -33,26 +33,23 @@ pub fn run(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow::Resul
     alloc::reset();
     pure_cases();
     alloc::mark("pure cases");
+    // The runner's phases come first: a second pipeline built after the gallery's turns ran out
+    // of PSRAM for its second whole frame.
+    runner_phases(board, touch, declared)?;
     let zones = Zones::default();
     let mut pipe = first_page();
     let mut dev = Device::new(board, touch, declared);
     dev.clear()?;
     send(&mut dev, &pipe.first(&zones))?;
     log_hash(Gallery::default().name(), pipe.shown());
-    alloc::mark("first draw");
+    alloc::mark("pipeline first draw");
 
     loads(&mut dev, pipe.shown())?;
     alloc::mark("loads");
     turns(&mut pipe, &mut dev, &zones)?;
     at_rest();
-    drop((pipe, dev));
-
-    runner_phases(board, touch, declared)?;
     stack("slint thread");
 
-    // The runner left the panel on its own page; put the first page back as the cases began.
-    let mut pipe = first_page();
-    let mut dev = Device::new(board, touch, declared);
     send(&mut dev, &pipe.first(&zones))?;
     log::info!("bench: done");
     Ok(())
@@ -360,7 +357,7 @@ fn runner_phases(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow:
     };
     let mut runner = Runner::new(E1003, ui::INK_BLEED, make, ui::controls, dev)?;
     runner.controller().settle();
-    alloc::mark("runner first draw");
+    alloc::mark("first draw");
 
     let mut pressed = None;
     for turn in 0..ui::views().len() {
