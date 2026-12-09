@@ -1,7 +1,8 @@
 #!/bin/sh
 # Build the firmware with its benchmark cases, flash it, record its log in out/bench.log until
 # "bench: done" (or SECONDS, 600 by default), print the result lines and check each page's
-# hash against `cargo run -p desktop -- hashes`.
+# hash against `cargo run -p desktop -- hashes`, then, for a plain bench build, hold the device
+# numbers to firmware/perf-budget.
 # Usage: [FEATURES=bench,sweep] scripts/bench.sh [SECONDS]
 # With sweep, the device restarts between thresholds; the log runs on to "bench: done".
 set -eu
@@ -56,3 +57,8 @@ printf '%s\n' "$seen" | while read -r name hash; do
         exit 1
     fi
 done
+
+# A sweep build runs other thresholds and holds memory differently by design.
+if [ "$FEATURES" = bench ]; then
+    scripts/budget-check.sh out/bench.log
+fi
