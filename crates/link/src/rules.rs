@@ -103,16 +103,23 @@ impl Link {
                     return changes;
                 }
                 self.oversize_logged = false;
-                // A repeat of the stored frame tells nothing new about the time.
-                let changed = self.state != frame;
-                if changed {
+                // Only the layout and slots count as a change: every state carries a
+                // fresh context.
+                let (changed, newer) = match self.state() {
+                    Some(old) => (
+                        old.layout != state.layout || old.slots != state.slots,
+                        state.context.now >= old.context.now,
+                    ),
+                    None => (true, true),
+                };
+                if changed || newer {
                     self.state.clear();
                     self.state.extend_from_slice(frame);
                 }
+                self.hear_context(state.context, now);
                 self.go_online(&mut changes);
                 if changed {
                     changes.push(Change::State);
-                    self.context = Some((state.context, now));
                 }
                 return changes;
             }
@@ -123,9 +130,17 @@ impl Link {
             }
             Ok(Read::Unknown) | Err(_) => return changes,
         };
-        self.context = Some((context, now));
+        self.hear_context(context, now);
         self.go_online(&mut changes);
         changes
+    }
+
+    /// Moves the time anchor, unless the message is older than the anchor's: a repeat or a
+    /// reordered message must not step the clock back.
+    fn hear_context(&mut self, context: Context, now: Instant) {
+        if self.context.is_none_or(|(held, _)| context.now >= held.now) {
+            self.context = Some((context, now));
+        }
     }
 
     fn go_online(&mut self, changes: &mut Changes) {
@@ -276,9 +291,45 @@ mod tests {
         let (mut link, t) = (link(), Instant::now());
         link.heard(&state(1), t);
         assert!(link.heard(&state(1), t + s(1)).is_empty());
-        assert_eq!(link.utc(t + s(2)), Some(UtcMillis(2_001)));
-        assert!(link.heard(&state(2), t + s(2)).contains(Change::State));
+        assert_eq!(link.utc(t + s(2)), Some(UtcMillis(1_001)));
+    }
+
+    #[test]
+    fn a_state_with_only_a_newer_now_is_no_change() {
+        let (mut link, t) = (link(), Instant::now());
+        link.heard(&state(1), t);
+        assert!(link.heard(&state(2), t + s(1)).is_empty());
         assert_eq!(link.state().unwrap().context, context(2));
+        assert_eq!(link.context(), Some(context(2)));
+        assert_eq!(link.utc(t + s(2)), Some(UtcMillis(1_002)));
+    }
+
+    #[test]
+    fn a_changed_slot_is_a_change() {
+        let (mut link, t) = (link(), Instant::now());
+        link.heard(&state(1), t);
+        let other = encode(&ToDevice::State(DashState {
+            context: context(1),
+            layout: LayoutId::HOME,
+            slots: Slots::from(vec![Slot {
+                id: home::TOP_1,
+                widget: Widget::Clock(Clock {
+                    today: day(0),
+                    tomorrow: day(1),
+                }),
+            }]),
+        }));
+        assert!(link.heard(&other, t).contains(Change::State));
+    }
+
+    #[test]
+    fn an_older_now_never_steps_the_clock_back() {
+        let (mut link, t) = (link(), Instant::now());
+        link.heard(&heartbeat(5_000), t);
+        link.heard(&heartbeat(1_000), t + s(1));
+        link.heard(&state(2_000), t + s(2));
+        assert_eq!(link.context(), Some(context(5_000)));
+        assert_eq!(link.utc(t + s(3)), Some(UtcMillis(8_000)));
     }
 
     #[test]

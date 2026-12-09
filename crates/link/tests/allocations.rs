@@ -54,7 +54,7 @@ fn context(at: i64) -> Context {
     }
 }
 
-fn state(at: i64) -> Vec<u8> {
+fn state(at: i64, tomorrow: i64) -> Vec<u8> {
     let day = |starts| Day {
         starts: UtcMillis(starts),
         weekday: "Tuesday",
@@ -67,7 +67,7 @@ fn state(at: i64) -> Vec<u8> {
             id: home::TOP_1,
             widget: Widget::Clock(Clock {
                 today: day(0),
-                tomorrow: day(86_400_000),
+                tomorrow: day(tomorrow),
             }),
         }]),
     }))
@@ -80,18 +80,19 @@ fn hearing_frames_allocates_nothing() {
     drop(black_box(Box::new(1_u8)));
     assert!(CALLS.load(Relaxed) > probe);
 
-    let first = state(1);
-    let second = state(2);
+    let first = state(1, 100);
+    let second = state(2, 100);
+    let third = state(3, 200);
     let heartbeat = encode(&ToDevice::Heartbeat(context(3)));
     let mut link = Link::new(first.len());
     // One byte too many for the buffer.
-    let mut long = second.clone();
+    let mut long = third.clone();
     long.push(0);
     let t = Instant::now();
 
     let before = CALLS.load(Relaxed);
     let mut changed = 0;
-    for frame in [&first, &second, &second, &heartbeat, &long, &long] {
+    for frame in [&first, &second, &third, &third, &heartbeat, &long, &long] {
         changed += black_box(&mut link)
             .heard(black_box(frame), t)
             .iter()
@@ -102,7 +103,7 @@ fn hearing_frames_allocates_nothing() {
     let state_seen = link.state().is_some();
     let allocations = CALLS.load(Relaxed) - before;
 
-    // First state: Online + State; second: State; the rest: nothing.
+    // First state: Online + State; same slots with a newer now: nothing; third: State.
     assert_eq!(black_box(changed), 3);
     assert!(lost.contains(Change::Status(Status::Lost)));
     assert!(state_seen);
