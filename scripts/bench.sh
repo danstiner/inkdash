@@ -2,14 +2,19 @@
 # Build the firmware with its benchmark cases, flash it, record its log in out/bench.log until
 # "bench: done" (or SECONDS, 600 by default), print the result lines and check each page's
 # hash against `cargo run -p desktop -- hashes`.
-# Usage: scripts/bench.sh [SECONDS]
+# Usage: [FEATURES=bench,sweep] scripts/bench.sh [SECONDS]
+# With sweep, the device restarts between thresholds; the log runs on to "bench: done".
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
-FEATURES=bench LOG=out/bench.log UNTIL='bench: (done|failed)|task_wdt' scripts/flash.sh "${1:-600}" > /dev/null
-grep -aE 'firmware::(bench|alloc|heap): (bench|turn|load|hash|cores|allocs|heap) \[|firmware::bench: stack:|bench: done' out/bench.log | sed 's/^I ([0-9]*) firmware::[a-z]*: //'
+FEATURES="${FEATURES:-bench}"
+# A new id makes the firmware start the sweep again at the first threshold.
+BENCH_RUN=$(date +%s)
+export FEATURES BENCH_RUN
+LOG=out/bench.log UNTIL='bench: (done|failed)|task_wdt' scripts/flash.sh "${1:-600}" > /dev/null
+grep -aE 'firmware::(bench|alloc|heap): (bench|turn|load|hash|cores|allocs|heap|sweep) \[|firmware::bench: stack:|bench: done' out/bench.log | sed 's/^I ([0-9]*) firmware::[a-z]*: //'
 
 if grep -aq 'task_wdt' out/bench.log; then
     echo "error: the task watchdog fired during the run; see out/bench.log." >&2
@@ -20,6 +25,21 @@ if grep -aq 'bench: failed' out/bench.log; then
     exit 1
 fi
 grep -aq 'bench: done' out/bench.log || { echo "error: no 'bench: done' in out/bench.log." >&2; exit 1; }
+
+case ",$FEATURES," in
+    *,sweep,*)
+        if grep -aqE 'sweep \[[0-9]+\]: failed' out/bench.log; then
+            grep -aE 'sweep \[[0-9]+\]: failed' out/bench.log >&2
+            echo "error: a sweep threshold failed; see out/bench.log." >&2
+            exit 1
+        fi
+        pages=$(grep -acE 'sweep \[[0-9]+\]: all 8 pages' out/bench.log || true)
+        if [ "$pages" -ne 5 ]; then
+            echo "error: expected 5 'sweep [n]: all 8 pages' lines in out/bench.log, found $pages." >&2
+            exit 1
+        fi
+        ;;
+esac
 
 expected=$(cargo run -q -p desktop -- hashes)
 seen=$(grep -aE 'firmware::bench: hash \[' out/bench.log | sed 's/^.*hash \[\([a-z-]*\)\]: \([0-9a-f]*\).*$/\1 \2/')

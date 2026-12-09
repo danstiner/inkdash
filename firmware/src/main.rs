@@ -34,6 +34,11 @@ const SLINT_STACK: usize = 128 * 1024;
 fn main() -> anyhow::Result<()> {
     sys::link_patches();
     EspLogger::initialize_default();
+    // The sweep's threshold goes in before anything else allocates.
+    #[cfg(feature = "sweep")]
+    if let Err(e) = bench::begin_sweep() {
+        log::error!("sweep: {e:?}");
+    }
 
     log::info!(
         "inkDash firmware {}: ESP32-S3, PSRAM {} MB, running from {}",
