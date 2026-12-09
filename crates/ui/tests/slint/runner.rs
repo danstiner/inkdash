@@ -127,7 +127,7 @@ impl Rig {
         self.turn()?;
         for event in self.events[seen..].iter().copied() {
             if gallery.turn(event) {
-                self.r.change(|app| gallery.apply(app));
+                self.r.turn(|app| gallery.apply(app));
             }
         }
         self.settle()

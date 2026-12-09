@@ -6,9 +6,9 @@
 
 # ci.screen_update.controller_commands counts the model's controller commands, not IT8951 words.
 # ci.press.touch_to_show_model_ms is 0: the look is prepared in advance, so no load comes before the show.
-# ci.screen_redraw.scene_walks counts two walks a screen redraw (a whole new page): one that finds what changed, one that draws it.
+# ci.screen_redraw.scene_walks counts one walk a screen redraw (a whole new page): it is drawn whole, with nothing compared.
 # A screen update sends the whole screen to the panel.
-ci.screen_redraw.scene_walks 2
+ci.screen_redraw.scene_walks 1
 ci.screen_redraw.pixels_reduced 2628288
 ci.checkbox_tick.scene_walks 2
 ci.control_looks.scene_walks 2

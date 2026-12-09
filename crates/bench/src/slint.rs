@@ -160,7 +160,7 @@ fn draws(
     }
 }
 
-/// `advance` to `view` from the page before it.
+/// `turn` to `view` from the page before it.
 fn turn(
     page: &str,
     before: View,
@@ -177,24 +177,18 @@ fn turn(
         name(&["turn", page]),
         runs,
         || {
-            pipe.borrow_mut()
-                .advance(|app| app.set_view(before), &zones);
+            pipe.borrow_mut().turn(|app| app.set_view(before), &zones);
         },
         || {
-            black_box(pipe.borrow_mut().advance(|app| app.set_view(view), &zones));
+            black_box(pipe.borrow_mut().turn(|app| app.set_view(view), &zones));
         },
     );
     report(sample);
     let mut pipe = pipe.into_inner();
-    pipe.advance(|app| app.set_view(before), &zones);
+    pipe.turn(|app| app.set_view(before), &zones);
     let (start, draws) = (pipe.work(), pipe.draws());
-    let updates = pipe.advance(|app| app.set_view(view), &zones).len();
-    count(counted(
-        &format!("turn/{page}"),
-        start,
-        pipe.work(),
-        updates,
-    ));
+    pipe.turn(|app| app.set_view(view), &zones);
+    count(counted(&format!("turn/{page}"), start, pipe.work(), 1));
     assert_eq!(pipe.draws(), draws + 1);
 }
 

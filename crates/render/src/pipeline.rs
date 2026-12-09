@@ -256,6 +256,15 @@ impl<T> Pipeline<T> {
         self.whole()
     }
 
+    /// Applies `change`, a new page, and draws the whole screen from the component once: one
+    /// scene walk, each pixel blended and reduced once, into the kept frame. What Slint drew
+    /// before is not drawn, and nothing is compared. The update is `first`'s, GC16.
+    pub fn turn(&mut self, change: impl FnOnce(&T), zones: &Zones) -> Update {
+        change(&self.live.1);
+        self.draw_whole(zones);
+        self.whole()
+    }
+
     fn draw_whole(&mut self, zones: &Zones) {
         self.zones = (zones.pictures.to_vec(), zones.cut.to_vec());
         let shown = &mut self.shown;

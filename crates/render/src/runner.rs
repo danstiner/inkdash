@@ -155,14 +155,34 @@ impl<T, C: Controller> Runner<T, C> {
         self.apply(change, true);
     }
 
+    /// `change` for a page change: the whole screen is drawn once and sent as one GC16 update.
+    pub fn turn(&mut self, change: impl FnOnce(&T)) {
+        self.apply_turn(change, false);
+    }
+
+    /// `turn`, cleared of ghosts by a second GC16.
+    pub fn turn_clearing(&mut self, change: impl FnOnce(&T)) {
+        self.apply_turn(change, true);
+    }
+
     fn apply(&mut self, change: impl FnOnce(&T), clear_ghost: bool) {
         for update in self.pipeline.advance(change, &Zones::default()) {
-            self.scheduler.update(Update {
-                clear_ghost,
-                ..update
-            });
+            self.send(update, clear_ghost);
         }
         self.prepare();
+    }
+
+    fn apply_turn(&mut self, change: impl FnOnce(&T), clear_ghost: bool) {
+        let update = self.pipeline.turn(change, &Zones::default());
+        self.send(update, clear_ghost);
+        self.prepare();
+    }
+
+    fn send(&mut self, update: Update, clear_ghost: bool) {
+        self.scheduler.update(Update {
+            clear_ghost,
+            ..update
+        });
     }
 
     /// The panel may be out of step with the component, after a command failed: the whole
