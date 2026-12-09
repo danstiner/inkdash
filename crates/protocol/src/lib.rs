@@ -1,5 +1,15 @@
 //! The messages exchanged between the Home Assistant add-on and the firmware.
 
+#![forbid(unsafe_code)]
+
+mod secret;
+mod state;
+mod wire;
+
+pub use secret::Secret;
+pub use state::{DashState, Day, Days, Masthead, UtcMillis, Zone, ZoneChange};
+pub use wire::{HEARTBEAT_S, Hello, Stamp};
+
 /// The protocol version.
 ///
 /// A minor change only adds things an older reader can ignore.
