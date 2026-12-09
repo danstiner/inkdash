@@ -180,6 +180,6 @@ From `firmware/partitions.csv`; the boot log lists the same table (measured).
 | `storage` | `0x1000000` | 16 MB |
 
 - Code, crash dumps and anything memory-mapped sit below 16 MB (code: `firmware/partitions.csv`).
-- The image may be up to 4,653,056 bytes (code: `firmware/image-budget`); `scripts/image-size.sh` checks it and keeps at least 1 MB of the slot free.
+- The image may be up to 4,665,344 bytes (code: `firmware/image-budget`); `scripts/image-size.sh` checks it and keeps at least 1 MB of the slot free.
 - `scripts/flash.sh` flashes with `espflash` at 230,400 baud and records the log in `out/device.log`. Above that rate the CH340 drops bytes (measured: spike README).
 - The script looks for the port at `/dev/cu.wchusbserial*` (a Mac with the WCH driver); `ESPFLASH_PORT` names another. Every flash erases `otadata`, so the image just flashed, in `ota_0`, is the one that boots.
