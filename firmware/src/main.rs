@@ -356,9 +356,9 @@ fn gallery(
                 let before = runner.looks();
                 runner.controller().refresh_temperature();
                 if CLEAR_GHOST {
-                    runner.turn_clearing(|app| page.apply(app));
+                    runner.redraw_clearing(|app| page.apply(app));
                 } else {
-                    runner.turn(|app| page.apply(app));
+                    runner.redraw(|app| page.apply(app));
                 }
                 log::info!(
                     "page [{from} -> {}]: drawn {} ms{}",

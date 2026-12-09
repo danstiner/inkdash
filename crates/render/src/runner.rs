@@ -155,14 +155,14 @@ impl<T, C: Controller> Runner<T, C> {
         self.apply(change, true);
     }
 
-    /// `change` for a page change: the whole screen is drawn once and sent as one GC16 update.
-    pub fn turn(&mut self, change: impl FnOnce(&T)) {
-        self.apply_turn(change, false);
+    /// `change` for a redraw: the whole screen is drawn once and sent as one GC16 update.
+    pub fn redraw(&mut self, change: impl FnOnce(&T)) {
+        self.apply_redraw(change, false);
     }
 
-    /// `turn`, cleared of ghosts by a second GC16.
-    pub fn turn_clearing(&mut self, change: impl FnOnce(&T)) {
-        self.apply_turn(change, true);
+    /// `redraw`, cleared of ghosts by a second GC16.
+    pub fn redraw_clearing(&mut self, change: impl FnOnce(&T)) {
+        self.apply_redraw(change, true);
     }
 
     fn apply(&mut self, change: impl FnOnce(&T), clear_ghost: bool) {
@@ -172,8 +172,8 @@ impl<T, C: Controller> Runner<T, C> {
         self.prepare();
     }
 
-    fn apply_turn(&mut self, change: impl FnOnce(&T), clear_ghost: bool) {
-        for update in self.pipeline.turn(change, &Zones::default()) {
+    fn apply_redraw(&mut self, change: impl FnOnce(&T), clear_ghost: bool) {
+        for update in self.pipeline.redraw(change, &Zones::default()) {
             self.send(update, clear_ghost);
         }
         self.prepare();
