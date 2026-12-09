@@ -5,7 +5,7 @@ use ui::View;
 use crate::{MARGIN, STEP, page, show, sized};
 
 /// Icon k of ICONS is centred in a cell 112 square at (32, 32 + 112 k), with its name beside it.
-/// In column 2, at (660, 36): the first icon again in paper, on a 112-square ink cell.
+/// In column 2, at (656, 32): the first icon again in paper, on a 112-square ink cell.
 fn cell(k: u16) -> Rect {
     Rect::new(MARGIN, MARGIN + 112 * k, 112, 112)
 }

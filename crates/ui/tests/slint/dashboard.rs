@@ -109,7 +109,7 @@ pub fn a_widget_fills_any_slot() -> Result<(), String> {
             p.crop(Rect::new(b.right() - 11, b.y + 2, 9, b.h - 4)).ink(),
             None,
         )?;
-        p.crop(Rect::new(b.x + 2, b.y + 2, b.w - 13, 54))
+        p.crop(Rect::new(b.x + 2, b.y + 2, b.w - 13, 56))
             .ink()
             .map(|_| ())
             .ok_or("no name")?;
