@@ -71,11 +71,29 @@ const KIND_CLOCK: u64 = 0;
 /// What `Unknown` is written as. No reader knows it, so it reads back as `Unknown`.
 const KIND_UNKNOWN: u64 = u16::MAX as u64;
 
+/// Whether the array of length `len` has an item left after `read` items.
+fn has_item(d: &mut Decoder<'_>, len: Option<u64>, read: u64) -> Result<bool, decode::Error> {
+    match len {
+        Some(n) => Ok(read < n),
+        None => Ok(d.datatype()? != minicbor::data::Type::Break),
+    }
+}
+
 /// On the wire: `[kind, body]`. A kind this build does not know has its body skipped.
+///
+/// A known kind with a bad body is an error that fails the whole state, on purpose: an
+/// add-on bug should show up, not hide behind a placeholder. An array too short to hold
+/// a kind and a body is an error too, so it cannot read into the item after it.
 impl<'b, C> Decode<'b, C> for Widget<'b> {
     fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
         let len = d.array()?;
+        if !has_item(d, len, 0)? {
+            return Err(decode::Error::message("widget has no kind"));
+        }
         let kind = d.u64()?;
+        if !has_item(d, len, 1)? {
+            return Err(decode::Error::message("widget has no body"));
+        }
         let widget = if kind == KIND_CLOCK {
             Widget::Clock(d.decode()?)
         } else {
@@ -202,6 +220,8 @@ enum Repr<'a> {
 }
 
 impl<'a> Slots<'a> {
+    /// A position filled twice is yielded twice; a reader that keeps the last one for each
+    /// position lets the later slot win.
     pub fn iter(&self) -> SlotsIter<'a, '_> {
         match &self.0 {
             Repr::List(slots) => SlotsIter::List(slots.iter()),
@@ -296,6 +316,8 @@ impl<C> Encode<C> for Slots<'_> {
         e: &mut Encoder<W>,
         _: &mut C,
     ) -> Result<(), encode::Error<W::Error>> {
+        // The length comes first, so the slots are walked twice, once to count and once to
+        // write. Walking is free: it allocates nothing.
         e.array(self.iter().count() as u64)?;
         for slot in self.iter() {
             e.encode(slot)?;

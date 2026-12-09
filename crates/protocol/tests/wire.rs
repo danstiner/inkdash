@@ -320,6 +320,36 @@ fn a_widget_of_no_set_length_reads() {
 }
 
 #[test]
+fn a_widget_too_short_is_an_error_and_does_not_eat_the_next_slot() {
+    // `[]`, `[kind]`, and the same with no set length, each followed by a good slot.
+    let shorts: [fn(&mut Encoder<&mut Vec<u8>>); 4] = [
+        |e| {
+            e.array(0).unwrap();
+        },
+        |e| {
+            e.array(1).unwrap().u8(0).unwrap();
+        },
+        |e| {
+            e.begin_array().unwrap().end().unwrap();
+        },
+        |e| {
+            e.begin_array().unwrap().u8(0).unwrap().end().unwrap();
+        },
+    ];
+    for short in shorts {
+        let bytes = state_with_slots(|e| {
+            e.array(2).unwrap();
+            e.array(2).unwrap().u8(0).unwrap();
+            short(e);
+            e.array(2).unwrap().u8(1).unwrap();
+            e.array(2).unwrap().u8(0).unwrap();
+            put_clock(e);
+        });
+        assert!(decode::<ToDevice>(&bytes).is_err());
+    }
+}
+
+#[test]
 fn a_clock_with_a_bad_body_is_an_error() {
     // A known kind must be well formed; only unknown kinds are let through.
     let bytes = state_with_slots(|e| {
