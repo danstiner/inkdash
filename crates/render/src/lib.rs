@@ -314,6 +314,10 @@ impl Panel {
                 let level = match kind {
                     Zone::Cut if grey >= 128 => top,
                     Zone::Cut => 0,
+                    Zone::Picture if self.levels == 16 => {
+                        let phase = (usize::from(x0) + i) & 3;
+                        u32::from(DITHER[usize::from(y & 3)][phase][usize::from(line[i].0)])
+                    }
                     Zone::Picture => {
                         let (whole, rem) = (grey * top / 255, grey * top % 255);
                         let cell = BAYER[usize::from(y & 3)][(usize::from(x0) + i) & 3];
@@ -395,6 +399,27 @@ const CUT_16: [u8; 256] = {
     while v < 256 {
         t[v] = 15;
         v += 1;
+    }
+    t
+};
+
+/// Each grey dithered to one of 16 levels, indexed `[y & 3][x & 3][grey]`.
+const DITHER: [[[u8; 256]; 4]; 4] = {
+    let mut t = [[[0; 256]; 4]; 4];
+    let mut y = 0;
+    while y < 4 {
+        let mut x = 0;
+        while x < 4 {
+            let threshold = (BAYER[y][x] as u32 * 2 + 1) * 255 / 32;
+            let mut v = 0;
+            while v < 256 {
+                let (whole, rem) = (v * 15 / 255, v * 15 % 255);
+                t[y][x][v as usize] = (whole + (rem > threshold) as u32) as u8;
+                v += 1;
+            }
+            x += 1;
+        }
+        y += 1;
     }
     t
 };
@@ -651,6 +676,20 @@ mod tests {
                 level as u8
             })
             .collect()
+    }
+
+    #[test]
+    fn the_dither_table_equals_the_arithmetic() {
+        for y in 0..4 {
+            for x in 0..4 {
+                for v in 0..=255u32 {
+                    let (whole, rem) = (v * 15 / 255, v * 15 % 255);
+                    let threshold = (u32::from(BAYER[y][x]) * 2 + 1) * 255 / 32;
+                    let want = whole + u32::from(rem > threshold);
+                    assert_eq!(u32::from(DITHER[y][x][v as usize]), want, "{y} {x} {v}");
+                }
+            }
+        }
     }
 
     #[test]

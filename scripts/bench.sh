@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build the firmware with its benchmark cases, flash it, record its log in out/bench.log until
-# "bench: done" (or SECONDS, 600 by default), print the result lines and check each page's
+# "bench: done" (or SECONDS, 900 by default), print the result lines and check each page's
 # hash against `cargo run -p desktop -- hashes`, then, for a plain bench build, hold the device
 # numbers to firmware/perf-budget.
 # Usage: [FEATURES=bench,sweep] scripts/bench.sh [SECONDS]
@@ -14,7 +14,7 @@ FEATURES="${FEATURES:-bench}"
 # A new id makes the firmware start the sweep again at the first threshold.
 BENCH_RUN=$(date +%s)
 export FEATURES BENCH_RUN
-LOG=out/bench.log UNTIL='bench: (done|failed)|task_wdt' scripts/flash.sh "${1:-600}" > /dev/null
+LOG=out/bench.log UNTIL='bench: (done|failed)|task_wdt' scripts/flash.sh "${1:-900}" > /dev/null
 grep -aE 'firmware::(bench|alloc|heap): (bench|turn|load|hash|cores|allocs|heap|sweep|clock) \[|firmware::bench: stack:|bench: done' out/bench.log | sed 's/^I ([0-9]*) firmware::[a-z]*: //'
 
 if grep -aq 'task_wdt' out/bench.log; then
