@@ -2,6 +2,7 @@ mod buttons;
 mod checkbox;
 mod controls;
 mod dashboard;
+mod four_bits;
 mod glyphs;
 mod icons;
 mod looks;
@@ -502,6 +503,10 @@ fn main() {
                 looks::taking_looks_fires_nothing_and_leaves_the_frame,
             ),
             Case::new("a_look_follows_an_update", looks::a_look_follows_an_update),
+            Case::new(
+                "same_pixels_at_four_bits",
+                four_bits::same_pixels_at_four_bits,
+            ),
             Case::new(
                 "on_every_view_looks_repeat_and_leave_nothing_to_draw",
                 looks::on_every_view_looks_repeat_and_leave_nothing_to_draw,
