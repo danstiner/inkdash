@@ -167,15 +167,17 @@ impl Surface {
         });
     }
 
-    /// A draw of the whole scene that blends every line and reduces none.
+    /// A draw of the whole scene that blends every line and reduces none. `each` gets a
+    /// line's row, the column of its first pixel, and its greys.
     #[doc(hidden)]
-    pub fn probe_blend(&self) {
+    pub fn probe_blend(&self, each: impl FnMut(usize, usize, &[Grey])) {
         self.window.request_redraw();
         self.window.draw_if_needed(|renderer| {
             Counts::add(&self.counts.walks, 1);
             renderer.render_by_line(BlendLines {
                 counts: &self.counts,
                 line: vec![Grey(255); usize::from(self.panel.width)],
+                each,
             });
         });
     }
@@ -334,24 +336,26 @@ impl LineBufferProvider for Skip {
     fn process_line(&mut self, _: usize, _: core::ops::Range<usize>, _: impl FnOnce(&mut [Grey])) {}
 }
 
-struct BlendLines<'a> {
+struct BlendLines<'a, F> {
     counts: &'a Counts,
     line: Vec<Grey>,
+    each: F,
 }
 
-impl LineBufferProvider for BlendLines<'_> {
+impl<F: FnMut(usize, usize, &[Grey])> LineBufferProvider for BlendLines<'_, F> {
     type TargetPixel = Grey;
 
     fn process_line(
         &mut self,
-        _: usize,
+        y: usize,
         range: core::ops::Range<usize>,
         render_fn: impl FnOnce(&mut [Grey]),
     ) {
         Counts::add(&self.counts.lines, 1);
-        let line = &mut self.line[range];
+        let line = &mut self.line[range.clone()];
         line.fill(Grey(255));
         render_fn(line);
+        (self.each)(y, range.start, line);
     }
 }
 

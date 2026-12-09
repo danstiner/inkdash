@@ -7,7 +7,7 @@ use crate::{centre, show, taps_of};
 
 const VIEWS: [View; 3] = [View::Buttons, View::Checkbox, View::Navigation];
 
-fn pipeline(view: View) -> Pipeline<ui::App> {
+pub fn pipeline(view: View) -> Pipeline<ui::App> {
     Pipeline::new(E1003, ui::INK_BLEED, move || {
         let app = ui::app();
         app.set_view(view);

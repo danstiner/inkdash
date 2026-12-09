@@ -672,7 +672,7 @@ fn a_probe_walk_blends_nothing() -> Result<(), String> {
     surface.probe_walk();
     eq(surface.work().lines, before.lines)?;
     eq(surface.work().walks, before.walks + 1)?;
-    surface.probe_blend();
+    surface.probe_blend(|_, _, _| {});
     eq(
         surface.work().lines - before.lines,
         usize::from(E1003.height),

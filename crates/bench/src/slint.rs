@@ -141,7 +141,7 @@ fn draws(
         name(&["draw", page, "blend+prep"]),
         runs,
         || {},
-        || surface.probe_blend(),
+        || surface.probe_blend(|_, _, _| {}),
     );
     // Within 10 %: the walk is part of the blend probe, which is part of a draw.
     let within = |part: u64, whole: u64| part * 10 <= whole * 11;
