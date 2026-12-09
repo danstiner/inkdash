@@ -42,7 +42,7 @@ fn ms(d: Duration) -> u64 {
 
 /// Sends what `updates` hold to the model, which faults on a command the panel would refuse.
 /// A whole-screen update loads `shown`, the pipeline's kept frame.
-fn to_panel(model: &mut Model, updates: &[Update], shown: &[u8]) {
+fn to_panel(model: &mut Model, updates: &[Update], shown: &[u16]) {
     for update in updates {
         send(model, update, shown).expect("the model takes the update");
     }
@@ -113,7 +113,7 @@ fn whole_update(seen: &mut BTreeMap<String, u64>) {
     let screen = E1003.screen();
     let update = Update {
         area: screen,
-        levels: vec![7; usize::from(screen.w) * usize::from(screen.h)],
+        levels: vec![0x7777; screen.words() * usize::from(screen.h)],
         waveform: Waveform::Gc16,
         clear_ghost: false,
     };

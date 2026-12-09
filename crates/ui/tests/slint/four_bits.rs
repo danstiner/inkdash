@@ -67,10 +67,10 @@ fn compared(area: Rect, old: &[u8], new: &[u8]) -> Option<(Rect, Waveform)> {
 }
 
 /// `updates` take the screen from `old` to `new`, as a byte a pixel had them.
-fn same(updates: &[Update], shown: &[u8], old: &[u8], new: &[u8]) -> Result<(), String> {
+fn same(updates: &[Update], shown: &[u16], old: &[u8], new: &[u8]) -> Result<(), String> {
     let mut pasted = old.to_vec();
     for u in updates {
-        let levels = u.levels_in(shown);
+        let levels = E1003.unpack(u.area.w, u.levels_in(shown));
         eq(levels == crop(new, u.area), true)?;
         if u.area != E1003.screen() {
             eq(compared(u.area, old, new), Some((u.area, u.waveform)))?;
@@ -105,7 +105,8 @@ pub fn same_pixels_at_four_bits() -> Result<(), String> {
         )?;
         let shown = &p.shown().levels;
         same(std::slice::from_ref(&first), shown, &page, &page).map_err(|e| fail("first", e))?;
-        eq(p.shown().levels == page, true)?;
+        eq(p.shown().unpacked() == page, true)?;
+        eq(p.shown().level(700, 300), page[300 * W + 700])?;
 
         // Each control's looks.
         for c in ui::controls(p.next()) {
@@ -114,7 +115,10 @@ pub fn same_pixels_at_four_bits() -> Result<(), String> {
                 .pop()
                 .flatten()
                 .ok_or("a control has no look")?;
-            eq(look.normal == crop(&page, look.area), true)?;
+            eq(
+                E1003.unpack(look.area.w, &look.normal) == crop(&page, look.area),
+                true,
+            )?;
             let (held, _app) = show(view);
             let (x, y) = centre(c.tap);
             held.press(x, y);
@@ -126,7 +130,11 @@ pub fn same_pixels_at_four_bits() -> Result<(), String> {
                     cut: &cut,
                 },
             );
-            eq(look.pressed == crop(&down, look.area), true).map_err(|e| fail("pressed", e))?;
+            eq(
+                E1003.unpack(look.area.w, &look.pressed) == crop(&down, look.area),
+                true,
+            )
+            .map_err(|e| fail("pressed", e))?;
             looks += 1;
         }
 
@@ -150,7 +158,7 @@ pub fn same_pixels_at_four_bits() -> Result<(), String> {
         let turned = bytes(&surface, &zones);
         parts += updates.iter().filter(|u| u.area != E1003.screen()).count();
         same(&updates, &p.shown().levels, &page, &turned).map_err(|e| fail("turn", e))?;
-        eq(p.shown().levels == turned, true)?;
+        eq(p.shown().unpacked() == turned, true)?;
     }
     // A black-and-white change: one touch target lit.
     let lit = |app: &ui::App| app.get_lit().set_row_data(0, true);

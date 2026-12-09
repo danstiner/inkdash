@@ -54,24 +54,15 @@ pub mod calibration {
     pub fn frame(panel: &Panel) -> Frame {
         let mut f = Frame::new(*panel);
         for (n, r) in targets(panel).iter().enumerate() {
-            for y in r.y..r.bottom() {
-                let edge_y = y < r.y + STROKE || y >= r.bottom() - STROKE;
-                let row = &mut f.row_mut(y)[usize::from(r.x)..usize::from(r.right())];
-                if edge_y {
-                    row.fill(0);
-                } else {
-                    row[..usize::from(STROKE)].fill(0);
-                    row[usize::from(SIZE - STROKE)..].fill(0);
-                }
-            }
+            f.fill(Rect::new(r.x, r.y, SIZE, STROKE), 0);
+            f.fill(Rect::new(r.x, r.bottom() - STROKE, SIZE, STROKE), 0);
+            f.fill(Rect::new(r.x, r.y, STROKE, SIZE), 0);
+            f.fill(Rect::new(r.right() - STROKE, r.y, STROKE, SIZE), 0);
             let dots = n as u16 + 1;
             let x0 = r.x + (SIZE - (dots * PITCH - (PITCH - DOT))) / 2;
             let y0 = r.y + (SIZE - DOT) / 2;
             for d in 0..dots {
-                let x = usize::from(x0 + d * PITCH);
-                for y in y0..y0 + DOT {
-                    f.row_mut(y)[x..x + usize::from(DOT)].fill(0);
-                }
+                f.fill(Rect::new(x0 + d * PITCH, y0, DOT, DOT), 0);
             }
         }
         f
@@ -211,10 +202,9 @@ mod tests {
     #[test]
     fn the_calibration_frame_is_black_and_white_and_numbers_its_targets() {
         let f = frame(&E1003);
-        assert!(f.levels.iter().all(|&l| l == 0 || l == 15));
-        let w = usize::from(E1003.width);
+        assert!(f.unpacked().iter().all(|&l| l == 0 || l == 15));
         for (n, r) in targets(&E1003).iter().enumerate() {
-            let at = |x: u16, y: u16| f.levels[usize::from(y) * w + usize::from(x)];
+            let at = |x: u16, y: u16| f.level(x, y);
             assert_eq!(at(r.x, r.y), 0);
             assert_eq!(at(r.x + 3, r.y + r.h / 2), 0);
             assert_eq!(at(r.right() - 1, r.y + r.h / 2), 0);
