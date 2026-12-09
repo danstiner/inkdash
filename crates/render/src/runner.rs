@@ -216,7 +216,13 @@ impl<T, C: Controller> Runner<T, C> {
         let unprepared = self.boxes.iter().filter(|b| !self.scheduler.has(b));
         self.new.extend(unprepared);
         let (pipeline, looks) = (&mut self.pipeline, &mut self.looks);
-        let mut taken = self.new.iter().zip(pipeline.looks(&self.new)).peekable();
+        // With no look to take, the component is not asked what it has left to draw.
+        let taken = if self.new.is_empty() {
+            Vec::new()
+        } else {
+            pipeline.looks(&self.new)
+        };
+        let mut taken = self.new.iter().zip(taken).peekable();
         self.scheduler.set_controls(&self.boxes, |boxes| {
             *looks += 1;
             match taken.next_if(|(new, _)| *new == boxes) {
