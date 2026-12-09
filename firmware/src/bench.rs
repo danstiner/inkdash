@@ -30,6 +30,7 @@ pub fn run(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow::Resul
         "bench [setup]: {declared} C declared, {PURE_RUNS} runs of each pure case, {LOAD_RUNS} of each load"
     );
     heap::window();
+    alloc::reset();
     pure_cases();
     alloc::mark("pure cases");
     let zones = Zones::default();
