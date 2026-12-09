@@ -7,8 +7,8 @@ mod state;
 mod wire;
 
 pub use secret::Secret;
-pub use state::{DashState, Day, Days, Masthead, UtcMillis, Zone, ZoneChange};
-pub use wire::{HEARTBEAT_S, Hello, Stamp};
+pub use state::{DashState, Day, Days, DaysIter, Masthead, UtcMillis, Zone, ZoneChange};
+pub use wire::{Error, HEARTBEAT_S, Hello, Message, Read, Stamp, ToDevice, decode, encode};
 
 /// The protocol version.
 ///
