@@ -6,9 +6,9 @@
 
 # ci.screen_update.controller_commands counts the model's controller commands, not IT8951 words.
 # ci.press.touch_to_show_model_ms is 0: the look is prepared in advance, so no load comes before the show.
-# ci.screen_redraw.scene_walks counts two walks a screen redraw (a whole new page): one that finds what changed, one that draws it.
+# ci.screen_redraw.scene_walks counts one walk a screen redraw (a whole new page): it is drawn whole, with nothing compared.
 # A screen update sends the whole screen to the panel.
-ci.screen_redraw.scene_walks 2
+ci.screen_redraw.scene_walks 1
 ci.screen_redraw.pixels_reduced 2628288
 ci.checkbox_tick.scene_walks 2
 ci.control_looks.scene_walks 2
@@ -76,14 +76,14 @@ device.loop.turn/icons.median_us 799386
 device.loop.turn/navigation.median_us 971501
 device.loop.turn/text.median_us 1466119
 device.loop.turn/tokens.median_us 1899567
-device.page_turn.buttons.ms 2549
+device.page_turn.buttons.ms 2538
 device.page_turn.checkbox.ms 1846
-device.page_turn.dashboard.ms 2834
-device.page_turn.glyphs.ms 3731
+device.page_turn.dashboard.ms 2731
+device.page_turn.glyphs.ms 3398
 device.page_turn.icons.ms 1662
-device.page_turn.navigation.ms 1685
-device.page_turn.text.ms 2939
-device.page_turn.tokens.ms 3353
+device.page_turn.navigation.ms 1628
+device.page_turn.text.ms 2847
+device.page_turn.tokens.ms 3182
 device.screen_update.load_ms 1359
 device.internal_ram.lowest_free_bytes 123929
 device.psram.lowest_free_bytes 4100260

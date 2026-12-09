@@ -239,7 +239,7 @@ impl<T> Pipeline<T> {
         }
     }
 
-    /// The component `advance` changes.
+    /// The component `advance` and `redraw` change.
     pub fn next(&self) -> &T {
         &self.live.1
     }
@@ -254,6 +254,21 @@ impl<T> Pipeline<T> {
     pub fn first(&mut self, zones: &Zones) -> Update {
         self.draw_whole(zones);
         self.whole()
+    }
+
+    /// Applies `change`, a new view, and draws the whole screen from the component in one
+    /// scene walk, comparing each row with the frame shown as it is written. What is sent is
+    /// chosen as `advance` does: the changed areas, or the whole screen in GC16 when they cover
+    /// `WHOLE_SHARE` of it; nothing when no pixel differs.
+    pub fn redraw(&mut self, change: impl FnOnce(&T), zones: &Zones) -> Vec<Update> {
+        if !self.drawn {
+            change(&self.live.1);
+            self.draw_whole(zones);
+            return vec![self.whole()];
+        }
+        change(&self.live.1);
+        self.pending.clear();
+        self.send(vec![self.panel.screen()], zones)
     }
 
     fn draw_whole(&mut self, zones: &Zones) {
@@ -302,6 +317,12 @@ impl<T> Pipeline<T> {
             areas[i] = areas[i].union(&areas[j]);
             areas.swap_remove(j);
         }
+        self.send(areas, zones)
+    }
+
+    /// Draws `areas`, which are on the grid and do not overlap, into the frame shown, and
+    /// returns what differs from it.
+    fn send(&mut self, areas: Vec<Rect>, zones: &Zones) -> Vec<Update> {
         if areas.is_empty() {
             return Vec::new();
         }
@@ -354,10 +375,10 @@ impl<T> Pipeline<T> {
     ///
     /// The component is pressed at the centre of the control's tap box, and what Slint redraws,
     /// within the drawn box, is the area. `pressed` is that redraw through the zones of the last
-    /// `advance` with the drawn box as one more cut zone; `normal` is the same area of the frame
+    /// `advance` or `redraw` with the drawn box as one more cut zone; `normal` is the same area of the frame
     /// shown. The press is then cancelled, not released, so nothing is clicked.
     ///
-    /// Call it after `advance`: the frame shown holds a change only once `advance` has drawn it.
+    /// Call it after `advance` or `redraw`: the frame shown holds a change only once one has drawn it.
     pub fn looks(&mut self, controls: &[ControlBox]) -> Vec<Option<Look>> {
         if !self.drawn {
             self.draw_whole(&Zones::default());
@@ -414,7 +435,7 @@ impl<T> Pipeline<T> {
         })
     }
 
-    /// A touch on the component. What it changes is drawn by the next `advance`.
+    /// A touch on the component. What it changes is drawn by the next `advance` or `redraw`.
     pub fn tap(&mut self, x: u16, y: u16) {
         self.live.0.tap(x, y);
     }
