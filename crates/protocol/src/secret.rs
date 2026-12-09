@@ -1,4 +1,4 @@
-/// A token that never prints: no `Display`, no `Encode`, and `Debug` hides it.
+/// A token that never prints: no `Display`, and `Debug` hides it.
 pub struct Secret(String);
 
 impl Secret {
