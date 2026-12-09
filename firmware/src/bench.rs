@@ -144,6 +144,12 @@ pub fn run(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow::Resul
         send(&mut dev, &first, &pipe.shown().levels)?;
     }
     pipe.next().hide()?;
+    drop(pipe);
+    // Slint's cases come last: they leave the heap too broken up for another pipeline, and
+    // each holds its own frames, so no pipeline may be alive while they run.
+    alloc::reset();
+    slint_cases()?;
+    alloc::mark("slint cases");
     log::info!("bench: done");
     Ok(())
 }
@@ -184,6 +190,47 @@ fn pure_cases() {
     for sample in samples {
         log::info!("{sample}");
     }
+}
+
+/// The stack of a cold draw's thread, internal like the Slint thread's. The Slint thread
+/// has used under 40 KB of its 128 KB, and a whole 128 KB block is not to be had in internal
+/// RAM once the first draws have fragmented it.
+const COLD_STACK: usize = 64 * 1024;
+
+/// The shared cases that need Slint, on this thread, which has the fonts. The count lines
+/// carry the work behind each case.
+fn slint_cases() -> anyhow::Result<()> {
+    heap::log("bench slint cases");
+    let mut samples = Vec::new();
+    let mut counts = Vec::new();
+    let ran = cores("slint", || {
+        bench::slint(
+            PURE_RUNS,
+            COLD_STACK,
+            &mut |sample| samples.push(sample),
+            &mut |line| {
+                counts.push(line);
+                heap_after_case();
+            },
+        )
+    });
+    for sample in samples {
+        log::info!("{sample}");
+    }
+    for line in counts {
+        log::info!("{line}");
+    }
+    heap::log("slint cases done");
+    stack("slint thread, after the slint cases");
+    ran.context("a cold draw's thread did not spawn")
+}
+
+/// The heap after a case's counts, and the largest block PSRAM could still give.
+fn heap_after_case() {
+    heap::log("slint case");
+    // SAFETY: the call only reads allocator counters.
+    let big = unsafe { sys::heap_caps_get_largest_free_block(sys::MALLOC_CAP_SPIRAM) };
+    log::info!("heap [slint case]: largest psram block {big}");
 }
 
 /// The areas `loads` times: the whole screen, and the sizes M2's pictures and bands load.
