@@ -65,7 +65,7 @@ The waveform file holds three modes; numbers 3–15 drive nothing. Measured on t
 - Time follows the declared temperature, not the area. A whole screen takes about 50 ms longer than a small area.
 - A warmer table is faster but under-drives the ink at room temperature: DU with 45 °C declared takes about 180 ms.
 - Declaring a temperature picks the table and takes about 20 ms, whether or not the value changes. The next update is no slower.
-- The declared temperature can be read back.
+- The declared temperature can be read back: command `0x0040` with argument 0, then read one word.
 - Declare at most 50 °C. At 55 °C GC16 does not run.
 - The first frame after INIT must be GC16. DU straight after the clear leaves black outlines grey.
 - On a page GC16 has drawn, DU and GC16 look the same for black-and-white content. A 1 px line looks slightly grey under either.
