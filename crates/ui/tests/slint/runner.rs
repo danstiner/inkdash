@@ -442,9 +442,8 @@ pub fn a_change_can_clear_ghosts() -> Result<(), String> {
     rig.shows(&fresh(|app| app.set_view(View::Buttons)))
 }
 
-/// A fixed-seed script: page changes, taps that flip a target or press a control, presses that
-/// stray, and a change made while a finger is down. A twin app gets every change and tap and is
-/// drawn whole: the kept frame is its look after each step, and so is the panel once settled.
+/// A seeded script of page changes, taps, strayed presses and changes under a finger, checked
+/// against a twin app drawn whole.
 pub fn the_kept_frame_equals_a_fresh_render_after_every_step() -> Result<(), String> {
     let mut seed = 0x2545_f491_u32;
     let mut rand = move |n: usize| {
@@ -467,7 +466,6 @@ pub fn the_kept_frame_equals_a_fresh_render_after_every_step() -> Result<(), Str
         same.then_some(()).ok_or(format!("step {step}"))
     };
     for step in 0..48 {
-        // A control of the page, or a target, which only the touch sizes show.
         let controls = ui::controls(rig.r.next());
         let (x, y, w, h) = ui::target_rect(rand(32));
         let at = match controls.get(rand(controls.len() + 2)) {
@@ -476,7 +474,7 @@ pub fn the_kept_frame_equals_a_fresh_render_after_every_step() -> Result<(), Str
         };
         match rand(4) {
             0 => {
-                // Every other page is the touch sizes: there a tap and a flip move pixels.
+                // Alternates with the touch sizes, where a tap or a flip moves pixels.
                 let touch_sizes = twin_app.get_view() != View::TouchSizes;
                 let view = [pages[rand(pages.len())], View::TouchSizes][usize::from(touch_sizes)];
                 rig.r.redraw(|app| app.set_view(view));
@@ -520,11 +518,8 @@ pub fn the_kept_frame_equals_a_fresh_render_after_every_step() -> Result<(), Str
     Ok(())
 }
 
-/// The pages of large glyphs and bleeding ink, moved between with `advance`, the path that
-/// draws only the scene near what changed. None of them has a property to flip: Glyphs,
-/// Tokens, Text and Icons are static, and the dashboard has only its layout. So a change here
-/// is a page or layout swap; the swapped-in ink lands beside what stays. After every step the
-/// kept frame equals a fresh render, and so does the panel once settled.
+/// The pages of large glyphs and bleeding ink are static, so each change is a page or layout
+/// swap through `advance`.
 pub fn the_kept_frame_equals_a_fresh_render_across_the_ink_heavy_pages() -> Result<(), String> {
     let states = [
         (View::Glyphs, "grid"),
@@ -547,7 +542,7 @@ pub fn the_kept_frame_equals_a_fresh_render_across_the_ink_heavy_pages() -> Resu
     let (twin, twin_app) = Surface::new(E1003, ui::app);
     twin_app.show_touch_sizes();
     twin_app.show().unwrap();
-    // Every state in turn, then a seeded walk; a flip on the touch sizes is a small change.
+    // Every state in turn, then a seeded walk.
     let mut walk: Vec<usize> = (0..states.len()).collect();
     walk.extend((0..40).map(|_| rand(states.len())));
     for (step, i) in walk.into_iter().enumerate() {

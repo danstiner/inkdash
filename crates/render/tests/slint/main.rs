@@ -692,8 +692,7 @@ fn a_probe_walk_blends_nothing() -> Result<(), String> {
     eq(surface.work().pixels, before.pixels)
 }
 
-/// A small change is found with nothing blended, then drawn once, and neither walk prepares
-/// the whole scene: only the lines of the grown area are blended.
+/// One walk finds a small change and one draws it, neither of the whole scene.
 fn a_small_change_walks_the_scene_at_most_once() -> Result<(), String> {
     let mut p = pipe();
     p.first(&Zones::default());
@@ -726,8 +725,7 @@ fn a_small_change_walks_the_scene_at_most_once() -> Result<(), String> {
     eq(p.shown().levels == fresh.levels, true)
 }
 
-/// A part is drawn with the ink of every item that reaches it: the ring of the Display's
-/// accent is above its box, and stays when a change beside it redraws those rows.
+/// The ring of the Display's accent is above its box, and stays when a change redraws its rows.
 fn a_part_is_drawn_with_the_ink_that_reaches_it() -> Result<(), String> {
     let w = usize::from(E1003.width);
     let mut p = pipe();
@@ -735,7 +733,7 @@ fn a_part_is_drawn_with_the_ink_that_reaches_it() -> Result<(), String> {
     let u = p.advance(|c| c.set_lit3(true), &Zones::default());
     eq(u.len(), 1)?;
     let frame = p.shown().unpacked();
-    // The rows redrawn below the change hold the ring, and no row of the Display's box.
+    // The redrawn rows above the Display's box, where only the ring inks.
     let ring = (579..596).any(|y| (1208..1320).any(|x| frame[y * w + x] != 15));
     eq(ring, true)?;
     eq(p.shown().levels == fresh(|c| c.set_lit3(true)).levels, true)

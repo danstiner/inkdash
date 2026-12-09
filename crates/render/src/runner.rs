@@ -93,7 +93,7 @@ impl<T, C: Controller> Runner<T, C> {
         &mut self.controller
     }
 
-    /// The pipeline's kept frame: the component as last drawn, with no control pressed.
+    /// The pipeline's kept frame, with no control pressed.
     pub fn shown(&self) -> &Frame {
         self.pipeline.shown()
     }

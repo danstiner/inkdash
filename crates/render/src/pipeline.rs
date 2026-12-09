@@ -317,13 +317,12 @@ impl<T> Pipeline<T> {
             areas[i] = areas[i].union(&areas[j]);
             areas.swap_remove(j);
         }
-        // Ink reaches `bleed` px from its item, so the items that far from an area are drawn.
+        // Ink lands up to `bleed` px outside its item, so items that near an area ink it too.
         self.send(areas, zones, Some(self.bleed))
     }
 
     /// Draws `areas`, which are on the grid and do not overlap, into the frame shown, and
-    /// returns what differs from it. With `near`, only the scene that far from them is
-    /// prepared; without, the whole of it.
+    /// returns what differs from it. `near` prepares only the scene that many px from them.
     fn send(&mut self, areas: Vec<Rect>, zones: &Zones, near: Option<u16>) -> Vec<Update> {
         if areas.is_empty() {
             return Vec::new();

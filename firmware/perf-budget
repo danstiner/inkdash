@@ -6,9 +6,8 @@
 
 # ci.screen_update.controller_commands counts the model's controller commands, not IT8951 words.
 # ci.press.touch_to_show_model_ms is 0: the look is prepared in advance, so no load comes before the show.
-# A `scene_walks` line counts the walks for which Slint prepares the whole scene: one a screen redraw (a whole new page).
-# A `part_walks` line counts those that prepare only what changed, or the items near an area: one to find a change and
-# one to draw it; one for a control's pressed look and one to let it go.
+# A `scene_walks` line counts the walks whose region spans the screen: one a screen redraw (a whole new page).
+# A `part_walks` line counts the others: one to find a change and one to draw it; one to press a control and one to let it go.
 # A screen update sends the whole screen to the panel.
 ci.screen_redraw.scene_walks 1
 ci.screen_redraw.pixels_reduced 2628288
