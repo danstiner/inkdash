@@ -26,14 +26,14 @@ As set in `firmware/src/board.rs`.
 | 19, 20 | I²C SDA, SCL |
 | 2 | GT911 INT |
 
-- Reads from the IT8951 are corrupt at 20 MHz and fine at 10 MHz; faster writes have not been tried.
+- Reads from the IT8951 are corrupt at 20 MHz and fine at 10 MHz (measured); faster writes have not been tried.
 - A whole screen is 1,314,144 bytes at 4 bits a pixel, so it spends about 1.05 s on the wire at 10 MHz.
 - I²C carries the GT911 and the SHT40.
-- An ESP32 reset does not reset the IT8951, which is why GPIO 21 and 11 go low at start.
+- An ESP32 reset does not reset the IT8951 (measured), which is why GPIO 21 and 11 go low at start.
 
 ## Panel controller (IT8951)
 
-The driver is `crates/it8951/src/lib.rs`. What it and its callers work around:
+The driver is `crates/it8951/src/lib.rs`. What it and its callers work around, all measured on the board:
 
 - Start-up takes about 2.2 s.
 - Each command word costs about 2 ms: the controller holds ready low that long after it. A 6-word display command costs 12–14 ms.
@@ -46,8 +46,8 @@ The driver is `crates/it8951/src/lib.rs`. What it and its callers work around:
 
 ## Update areas
 
-- x must be a multiple of 4 px. Areas 1, 2, 3 and 5 px off that grid came out as diagonal hatching.
-- Widths are kept to multiples of 4 px too. Widths of 101–103 px drew straight only with each row padded to a whole word, and where the padding lands is not known.
+- x must be a multiple of 4 px (measured): areas 1, 2, 3 and 5 px off that grid came out as diagonal hatching.
+- Widths are kept to multiples of 4 px too. Widths of 101–103 px drew straight only with each row padded to a whole word, and where the padding lands is not known (measured).
 - The driver returns `Error::Area` for either, and puts no rule on y or height.
 - `render` widens every area to the grid.
 
@@ -55,11 +55,13 @@ The driver is `crates/it8951/src/lib.rs`. What it and its callers work around:
 
 The waveform file holds three modes; numbers 3–15 return in 38 ms and drive nothing.
 
-| Mode | Number | Time at 22–25 °C | Seen on the panel |
+| Mode | Number | Time at 22–25 °C (measured) | Seen on the panel |
 |---|---|---|---|
 | INIT | 0 | 1.38 s | clears the whole screen to white |
 | DU | 1 | 0.30–0.33 s | drives only the pixels that change |
 | GC16 | 2 | 0.49–0.59 s | drives every pixel in its area, so white margins flash |
+
+All measured on the board:
 
 - The time follows the declared temperature and hardly the area. A whole screen takes about 50 ms longer than a small area: DU 376 against 322 ms at 22 °C, GC16 544 against 493–503 ms at 25 °C.
 - A warmer table is faster: DU with 45 °C declared takes 175–189 ms, and under-drives the ink at room temperature.
@@ -72,17 +74,17 @@ The waveform file holds three modes; numbers 3–15 return in 38 ms and drive no
 
 ## Touch (GT911)
 
-- I²C address `0x5d`; a report every 10 ms while touched.
+- I²C address `0x5d`; a report every 10 ms while touched (measured).
 - INT is on GPIO 2 and falls when a report is ready. The firmware keeps it an input with the ESP32's pull-up on.
 - Coordinates are screen pixels, with no swap or mirror. Measured by tapping five targets in three runs: worst miss 19–34 px, mean offset 3–8 px in x.
 
 ## Temperature (SHT40)
 
-- I²C address `0x44`. It reads 22–25 °C in a room at that temperature.
+- I²C address `0x44`. It reads 22–25 °C in a room at that temperature (measured).
 - Its reading is what the firmware declares to the IT8951.
 
 ## Flashing
 
 - `scripts/flash.sh` builds, flashes with `espflash` and records the log in `out/device.log`.
-- It flashes at 230,400 baud: above that rate the CH340 drops bytes.
+- It flashes at 230,400 baud: above that rate the CH340 drops bytes (measured).
 - On a Mac with the WCH driver the port is `/dev/cu.wchusbserial*`; `ESPFLASH_PORT` names another.
