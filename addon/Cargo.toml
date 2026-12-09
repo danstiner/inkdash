@@ -12,3 +12,15 @@ protocol = { path = "../crates/protocol" }
 serde_json = "1.0.157"
 # Sets a flag on SIGTERM, so the wait ends without unsafe code or an async runtime.
 signal-hook = "0.4.6"
+# Log lines through a facade, so a test can capture them and look for the token.
+log = "0.4.35"
+# The Home Assistant client's runtime: one thread, timers and the watch channel.
+tokio = { version = "1.54.1", default-features = false, features = ["rt", "time", "sync"] }
+# The WebSocket to Home Assistant; plain `ws://` only, which the Supervisor's proxy speaks.
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect"] }
+# Splits the socket into a reader and a writer.
+futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
+
+[dev-dependencies]
+# The paused clock, and the fake server's listener and tasks.
+tokio = { version = "1.54.1", features = ["macros", "net", "rt", "test-util", "time"] }
