@@ -13,8 +13,6 @@
 
 ## ESP32 Pinout
 
-Configured in `firmware/src/board.rs`.
-
 | GPIO | Use |
 |---|---|
 | 7, 9, 8 | SPI clock, MOSI, MISO |
@@ -33,7 +31,7 @@ Configured in `firmware/src/board.rs`.
 
 ## Panel controller (IT8951)
 
-The driver is `crates/it8951/src/lib.rs`. Measured on the board:
+Measured on the board:
 
 - Start-up takes about 2.2 s.
 - Each command word holds ready low for about 2 ms. A 6-word display command costs 12–14 ms.
@@ -41,16 +39,15 @@ The driver is `crates/it8951/src/lib.rs`. Measured on the board:
 - One waveform runs at a time. Display commands are ignored during a waveform, you must wait for ready to go high.
 - The temperature must be declared for fast updates; without it DU took a fixed 1.07 s.
 - Register reads do work during a waveform.
-- A load can be rotated by 0, 90, 180 or 270° using the low two bits of its format word. Mirroring is done by the driver in software.
+- A load can be rotated by 0, 90, 180 or 270° using the low two bits of its format word. There is no mirror setting, so the left-to-right mirror has to be done in software.
 
 ## Update areas
 
 Measured on the board:
 
 - x must be a multiple of 4 px. Off that grid an area comes out as diagonal hatching.
-- Widths are kept to multiples of 4 px too. Other widths need each row padded to a whole word, and where the padding lands is not known.
-
-The driver returns `Error::Area` for either and puts no rule on y or height. `render` widens every area to the grid.
+- Widths should be multiples of 4 px too. Other widths need each row padded to a whole word, and where the padding lands is not known.
+- y and height can be any value.
 
 ## Waveforms
 
@@ -69,11 +66,10 @@ The waveform file holds three modes; numbers 3–15 drive nothing. Measured on t
 - Declare at most 50 °C. At 55 °C GC16 does not run.
 - The first frame after INIT must be GC16. DU straight after the clear leaves black outlines grey.
 - On a page GC16 has drawn, DU and GC16 look the same for black-and-white content. A 1 px line looks slightly grey under either.
-- Times at other temperatures are in `evidence/device-waveforms.log` on the `slint-spike` branch.
 
 ## Touch (GT911)
 
-I²C address `0x5d`. INT falls when a report is ready; inkDash keeps it an input with the ESP32's pull-up on. Measured on the board:
+I²C address `0x5d`. INT falls when a report is ready. Measured on the board:
 
 - A report arrives every 10 ms while touched.
 - Coordinates are screen pixels, with no swap or mirror.
@@ -86,6 +82,5 @@ I²C address `0x5d`. INT falls when a report is ready; inkDash keeps it an input
 
 ## Flashing
 
-- `scripts/flash.sh` builds, flashes with `espflash` and records the log in `out/device.log`.
-- It flashes at 230,400 baud; above that the CH340 drops bytes (measured).
-- On a Mac with the WCH driver the port is `/dev/cu.wchusbserial*`; `ESPFLASH_PORT` names another.
+- Flash at 230,400 baud or less; above that the CH340 drops bytes (measured).
+- On a Mac with the WCH driver the serial port is `/dev/cu.wchusbserial*`.
