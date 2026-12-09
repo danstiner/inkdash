@@ -137,24 +137,24 @@ fn the_home_layout_has_its_numbers() {
 #[test]
 fn the_offset_changes_exactly_at_the_next_change() {
     let at = 1_772_000_000_000;
-    let zone = TimeZone {
+    let tz = TimeZone {
         offset_s: 0,
         next: Some(TimeZoneChange {
             at: UtcMillis(at),
             offset_s: 3_600,
         }),
     };
-    assert_eq!(zone.offset_s_at(UtcMillis(at - 1)), 0);
-    assert_eq!(zone.offset_s_at(UtcMillis(at)), 3_600);
-    assert_eq!(zone.offset_s_at(UtcMillis(at + 1)), 3_600);
+    assert_eq!(tz.offset_s_at(UtcMillis(at - 1)), 0);
+    assert_eq!(tz.offset_s_at(UtcMillis(at)), 3_600);
+    assert_eq!(tz.offset_s_at(UtcMillis(at + 1)), 3_600);
 }
 
 #[test]
 fn a_zone_with_no_change_keeps_its_offset() {
-    let zone = TimeZone {
+    let tz = TimeZone {
         offset_s: -18_000,
         next: None,
     };
-    assert_eq!(zone.offset_s_at(UtcMillis(0)), -18_000);
-    assert_eq!(zone.offset_s_at(UtcMillis(i64::MAX)), -18_000);
+    assert_eq!(tz.offset_s_at(UtcMillis(0)), -18_000);
+    assert_eq!(tz.offset_s_at(UtcMillis(i64::MAX)), -18_000);
 }
