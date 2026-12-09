@@ -376,6 +376,18 @@ fn the_clock_rolls_over_exactly_at_tomorrows_start() {
 }
 
 #[test]
+fn the_clock_has_no_end_so_long_after_it_still_shows_tomorrow() {
+    // A known limit, not a promise: the caller must stop showing stale labels.
+    let c = clock();
+    assert_eq!(c.showing(UtcMillis(0)).date, "9 December");
+    assert_eq!(
+        c.showing(UtcMillis(c.tomorrow.starts.0 + 10_000_000_000))
+            .date,
+        "10 December"
+    );
+}
+
+#[test]
 fn a_clock_read_from_the_wire_answers_the_same() {
     let bytes = encode(&ToDevice::State(state()));
     let Read::Message(ToDevice::State(read)) = decode::<ToDevice>(&bytes).unwrap() else {
@@ -390,6 +402,132 @@ fn a_clock_read_from_the_wire_answers_the_same() {
     };
     assert_eq!(c.showing(UtcMillis(1_765_330_000_000)).weekday, "Wednesday");
     assert_eq!(read.slots, state().slots);
+}
+
+#[test]
+fn a_state_lists_its_slots_in_order() {
+    let state = DashState {
+        context: Context {
+            now: UtcMillis(1_765_272_900_000),
+            tz: TimeZone {
+                offset_s: 0,
+                next: None,
+            },
+        },
+        layout: LayoutId::HOME,
+        slots: Slots::from(vec![
+            Slot {
+                id: home::TOP_1,
+                widget: Widget::Clock(clock()),
+            },
+            Slot {
+                id: home::CARD_2,
+                widget: Widget::Unknown,
+            },
+        ]),
+    };
+    let ids: Vec<_> = state.slots.iter().map(|s| s.id).collect();
+    assert_eq!(ids, [home::TOP_1, home::CARD_2]);
+    assert_eq!(
+        state.slots.iter().next().unwrap().widget,
+        Widget::Clock(clock())
+    );
+}
+
+#[test]
+fn a_short_envelope_does_not_read_its_body_from_after_it() {
+    // `[major, minor, type]` and then a valid-looking context outside the array.
+    let mut out = Vec::new();
+    let mut e = Encoder::new(&mut out);
+    e.array(3)
+        .unwrap()
+        .u16(1)
+        .unwrap()
+        .u16(0)
+        .unwrap()
+        .u8(1)
+        .unwrap();
+    e.encode(context()).unwrap();
+    assert!(decode::<ToDevice>(&out).is_err());
+    // The same with no set length.
+    let mut out = Vec::new();
+    let mut e = Encoder::new(&mut out);
+    e.begin_array()
+        .unwrap()
+        .u16(1)
+        .unwrap()
+        .u16(0)
+        .unwrap()
+        .u8(1)
+        .unwrap()
+        .end()
+        .unwrap();
+    e.encode(context()).unwrap();
+    assert!(decode::<ToDevice>(&out).is_err());
+}
+
+#[test]
+fn version_numbers_are_read_as_any_unsigned_integer() {
+    let with_version = |major: u32, minor: u32| {
+        let mut out = Vec::new();
+        let mut e = Encoder::new(&mut out);
+        e.array(4)
+            .unwrap()
+            .u32(major)
+            .unwrap()
+            .u32(minor)
+            .unwrap()
+            .u8(1)
+            .unwrap();
+        e.encode(context()).unwrap();
+        out
+    };
+    // A minor too wide for u16 within our major still reads.
+    assert_eq!(
+        decode::<ToDevice>(&with_version(1, 70_000)).unwrap(),
+        Read::Message(heartbeat())
+    );
+    // A major too wide for u16 is another major.
+    assert_eq!(
+        decode::<ToDevice>(&with_version(70_000, 0)).unwrap(),
+        Read::UpdateNeeded(Version {
+            major: u16::MAX,
+            minor: 0
+        })
+    );
+}
+
+#[test]
+fn a_negative_slot_id_is_skipped_and_the_rest_still_reads() {
+    let bytes = state_with_slots(|e| {
+        e.array(2).unwrap();
+        e.array(2).unwrap().i8(-1).unwrap();
+        e.array(2).unwrap().u8(0).unwrap();
+        put_clock(e);
+        e.array(2).unwrap().u8(6).unwrap();
+        e.array(2).unwrap().u8(0).unwrap();
+        put_clock(e);
+    });
+    let Read::Message(ToDevice::State(state)) = decode::<ToDevice>(&bytes).unwrap() else {
+        panic!("not a state");
+    };
+    let ids: Vec<_> = state.slots.iter().map(|s| s.id).collect();
+    assert_eq!(ids, [home::CARD_4]);
+}
+
+#[test]
+fn a_negative_widget_kind_is_a_placeholder() {
+    let bytes = state_with_slots(|e| {
+        e.array(1).unwrap();
+        e.array(2).unwrap().u8(0).unwrap();
+        e.array(2).unwrap().i8(-5).unwrap();
+        e.map(1).unwrap().str("temp").unwrap().i32(3).unwrap();
+    });
+    let Read::Message(ToDevice::State(state)) = decode::<ToDevice>(&bytes).unwrap() else {
+        panic!("not a state");
+    };
+    let widgets: Vec<_> = state.slots.iter().map(|s| s.widget).collect();
+    assert_eq!(widgets, [Widget::Unknown]);
 }
 
 #[test]

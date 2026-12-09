@@ -139,26 +139,50 @@ pub fn encode<'b>(message: &impl Message<'b>) -> Vec<u8> {
     out
 }
 
+/// Whether an envelope of length `len` has an item left after `read` items.
+fn has_item(
+    d: &mut Decoder<'_>,
+    len: Option<u64>,
+    read: u64,
+) -> Result<bool, minicbor::decode::Error> {
+    match len {
+        Some(n) => Ok(read < n),
+        None => Ok(d.datatype()? != minicbor::data::Type::Break),
+    }
+}
+
 /// Reads the version first, so another major never needs the rest to parse.
 /// Strings in the message borrow from `bytes`.
 /// Bytes after the message are ignored: one message is one frame.
+///
+/// A version number is read as any unsigned integer and kept in a `u16`, saturating at
+/// `u16::MAX`. A major that does not fit is another major, so it gives `UpdateNeeded`; a
+/// minor that does not fit within our major still reads.
 pub fn decode<'b, T: Message<'b>>(bytes: &'b [u8]) -> Result<Read<T>, Error> {
     let mut d = Decoder::new(bytes);
     let len = d.array().map_err(Error::Cbor)?;
     if len.is_some_and(|n| n < 2) {
         return Err(Error::NoVersion);
     }
-    let (Ok(major), Ok(minor)) = (d.u16(), d.u16()) else {
+    let (Ok(major), Ok(minor)) = (d.u64(), d.u64()) else {
         return Err(Error::NoVersion);
     };
-    let written = Version { major, minor };
+    let narrow = |n: u64| u16::try_from(n).unwrap_or(u16::MAX);
+    let written = Version {
+        major: narrow(major),
+        minor: narrow(minor),
+    };
     if !CURRENT.can_read(written) {
         return Ok(Read::UpdateNeeded(written));
     }
-    if len.is_some_and(|n| n < 3) {
+    // A short array must not read its type or body from the bytes after it.
+    if !has_item(&mut d, len, 2).map_err(Error::Cbor)? {
         return Err(Error::Cbor(minicbor::decode::Error::message("no type")));
     }
     let type_id = d.u64().map_err(Error::Cbor)?;
+    if !has_item(&mut d, len, 3).map_err(Error::Cbor)? {
+        return Err(Error::Cbor(minicbor::decode::Error::message("no body")));
+    }
     match T::decode_body(type_id, &mut d).map_err(Error::Cbor)? {
         Some(message) => Ok(Read::Message(message)),
         None => Ok(Read::Unknown),
