@@ -1,0 +1,38 @@
+#!/bin/sh
+# Build the firmware with its benchmark cases, flash it, record its log in out/bench.log until
+# "bench: done" (or SECONDS, 600 by default), print the result lines and check each page's
+# hash against `cargo run -p desktop -- hashes`.
+# Usage: scripts/bench.sh [SECONDS]
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+
+FEATURES=bench LOG=out/bench.log UNTIL='bench: (done|failed)|task_wdt' scripts/flash.sh "${1:-600}" > /dev/null
+grep -aE 'firmware::bench: (bench|turn|load|hash|cores) \[|bench: done' out/bench.log | sed 's/^I ([0-9]*) firmware::bench: //'
+
+if grep -aq 'task_wdt' out/bench.log; then
+    echo "error: the task watchdog fired during the run; see out/bench.log." >&2
+    exit 1
+fi
+if grep -aq 'bench: failed' out/bench.log; then
+    grep -a 'bench: failed' out/bench.log >&2
+    exit 1
+fi
+grep -aq 'bench: done' out/bench.log || { echo "error: no 'bench: done' in out/bench.log." >&2; exit 1; }
+
+expected=$(cargo run -q -p desktop -- hashes)
+seen=$(grep -aE 'firmware::bench: hash \[' out/bench.log | sed 's/^.*hash \[\([a-z-]*\)\]: \([0-9a-f]*\).*$/\1 \2/')
+printf '%s\n' "$expected" | while read -r name want; do
+    printf '%s\n' "$seen" | awk -v n="$name" '$1 == n { found = 1 } END { exit !found }' || {
+        echo "error: no hash for $name in out/bench.log." >&2
+        exit 1
+    }
+done
+printf '%s\n' "$seen" | while read -r name hash; do
+    want=$(printf '%s\n' "$expected" | awk -v n="$name" '$1 == n { print $2 }')
+    if [ "$hash" != "$want" ]; then
+        echo "error: hash of $name is $hash on the device, ${want:-missing} on the desktop." >&2
+        exit 1
+    fi
+done

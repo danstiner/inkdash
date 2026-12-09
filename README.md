@@ -35,6 +35,8 @@ Every flash resets the update slot to `ota_0`, and `--first` also clears the cra
 
 The device's log goes to `out/device.log` (`scripts/flash.sh [--first] [SECONDS]` records SECONDS of it, 30 by default) and is printed when the script ends.
 
+`scripts/bench.sh [SECONDS]` flashes a build with the benchmark cases, which run without a finger, records `out/bench.log` until `bench: done`, prints the `bench`, `turn`, `load`, `hash` and `cores` lines and fails if a page's hash differs from the desktop's.
+
 ## On the panel
 
 The firmware shows the design gallery's first page at start. Tap with two fingers, or swipe left, to show the next page; swipe right to show the previous one. Every control on a page looks pressed within about 15 ms of the touch and fires when the finger lifts; the log has a `press` line for each (build with `--features clear-ghost` to clear ghosts after each page change). A finger held on the screen at start shows the touch calibration page instead.

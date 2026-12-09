@@ -16,3 +16,6 @@ CONFIG_SPIRAM_MEMTEST=n
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 # Save a crash dump to the coredump partition.
 CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
+# FreeRTOS run-time statistics: the bench build reads each core's idle task time.
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y

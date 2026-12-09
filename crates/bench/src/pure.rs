@@ -156,10 +156,11 @@ fn noise(seed: u32) -> Vec<u8> {
         .collect()
 }
 
-type Chip = It8951<Bus, Pin, Pin, Pin, NoDelay>;
+/// A controller whose bus drops what it is sent: the cost of packing alone.
+pub type Chip = It8951<Bus, Pin, Pin, Pin, NoDelay>;
 
 /// A controller on the E1003's mirrored bus, started up; its bus drops every byte written.
-fn chip() -> (Chip, Rc<Cell<u64>>) {
+pub fn chip() -> (Chip, Rc<Cell<u64>>) {
     let bus = Bus::answering();
     let sent = Rc::clone(&bus.sent);
     let mut chip = It8951::new(bus, Pin, Pin, Pin, NoDelay).mirror_x(E1003.mirror_x);
@@ -169,7 +170,7 @@ fn chip() -> (Chip, Rc<Cell<u64>>) {
 }
 
 /// Writes go nowhere; the one read, of the device info, answers with the screen's size.
-struct Bus {
+pub struct Bus {
     answer: Vec<u8>,
     at: usize,
     /// Bytes written so far.
@@ -221,7 +222,7 @@ impl SpiBus for Bus {
 }
 
 /// Every line is high and every set works.
-struct Pin;
+pub struct Pin;
 
 impl PinError for Pin {
     type Error = Infallible;
@@ -247,7 +248,7 @@ impl InputPin for Pin {
     }
 }
 
-struct NoDelay;
+pub struct NoDelay;
 
 impl DelayNs for NoDelay {
     fn delay_ns(&mut self, _: u32) {}

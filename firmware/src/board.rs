@@ -20,6 +20,9 @@ pub type Panel = it8951::It8951<
 pub struct Board {
     pub panel: Panel,
     pub i2c: I2cDriver<'static>,
+    /// The task watchdog, which the bench build reconfigures.
+    #[cfg(feature = "bench")]
+    pub twdt: Option<esp_idf_svc::hal::task::watchdog::TWDT<'static>>,
     /// The touch controller's INT line, taken by `touch::Touch`. It must stay an input: the
     /// controller reads its I2C address from this pin's level while it resets, and `Touch` leaves
     /// a pull on it, so a later controller reset must reconfigure this pin first.
@@ -63,6 +66,8 @@ pub fn power_up() -> anyhow::Result<Board> {
         panel: it8951::It8951::new(bus, cs, ready, reset, Delay::new_default())
             .mirror_x(render::E1003.mirror_x),
         i2c,
+        #[cfg(feature = "bench")]
+        twdt: Some(p.twdt),
         touch_int: Some(p.pins.gpio2.degrade_input()),
         _held: [controller_power, panel_power, sd_cs],
     })
