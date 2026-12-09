@@ -9,15 +9,15 @@ pub struct UtcMillis(#[n(0)] pub i64);
 
 /// The house's offset from UTC, and the next time it changes.
 #[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
-pub struct Zone {
+pub struct TimeZone {
     #[n(0)]
     pub offset_s: i32,
     #[n(1)]
-    pub next: Option<ZoneChange>,
+    pub next: Option<TimeZoneChange>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
-pub struct ZoneChange {
+pub struct TimeZoneChange {
     #[n(0)]
     pub at: UtcMillis,
     #[n(1)]
@@ -39,6 +39,8 @@ pub struct Day<'a> {
 /// instant it takes over.
 ///
 /// The device is assumed offline for at most an hour, so it never needs a third day.
+/// The add-on must send `tomorrow.starts > today.starts`; nothing checks it, and a wrong
+/// value only shows wrong labels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Clock<'a> {
     #[b(0)]
@@ -318,7 +320,7 @@ pub struct Context {
     #[n(0)]
     pub now: UtcMillis,
     #[n(1)]
-    pub tz: Zone,
+    pub tz: TimeZone,
 }
 
 /// Everything the screen shows, as the add-on last saw it.

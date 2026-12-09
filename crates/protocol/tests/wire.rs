@@ -1,7 +1,7 @@
 use minicbor::Encoder;
 use protocol::{
     CURRENT, Clock, Context, DashState, Day, Hello, LayoutId, Read, Secret, Slot, SlotId, Slots,
-    Stamp, ToDevice, UtcMillis, Version, Widget, Zone, ZoneChange, decode, encode,
+    Stamp, TimeZone, TimeZoneChange, ToDevice, UtcMillis, Version, Widget, decode, encode,
 };
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/state-v1.cbor");
@@ -32,9 +32,9 @@ fn stamp() -> Stamp<'static> {
 fn context() -> Context {
     Context {
         now: UtcMillis(1_765_272_900_000),
-        tz: Zone {
+        tz: TimeZone {
             offset_s: 0,
-            next: Some(ZoneChange {
+            next: Some(TimeZoneChange {
                 at: UtcMillis(1_772_000_000_000),
                 offset_s: 3_600,
             }),
