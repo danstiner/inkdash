@@ -1,4 +1,7 @@
-use protocol::{CURRENT, Day, Days, Hello, Masthead, Secret, UtcMillis};
+use protocol::{
+    CURRENT, Clock, Context, DashState, Day, Hello, LayoutId, Secret, Slot, SlotId, Slots,
+    UtcMillis, Widget, Zone,
+};
 
 fn day<'a>(starts: i64, weekday: &'a str, date: &'a str) -> Day<'a> {
     Day {
@@ -8,40 +11,61 @@ fn day<'a>(starts: i64, weekday: &'a str, date: &'a str) -> Day<'a> {
     }
 }
 
-fn masthead() -> Masthead<'static> {
-    Masthead {
-        days: Days::from(vec![
-            day(1_765_238_400_000, "Tuesday", "9 December"),
-            day(1_765_324_800_000, "Wednesday", "10 December"),
-            day(1_765_411_200_000, "Thursday", "11 December"),
-        ]),
+fn clock() -> Clock<'static> {
+    Clock {
+        today: day(1_765_238_400_000, "Tuesday", "9 December"),
+        tomorrow: day(1_765_324_800_000, "Wednesday", "10 December"),
     }
 }
 
 #[test]
-fn the_day_changes_exactly_at_its_start() {
-    let m = masthead();
-    let starts: Vec<_> = m.days.iter().map(|d| d.starts).collect();
-    let second = starts[1];
-    let before = UtcMillis(second.0 - 1);
-    assert_eq!(m.day_at(before).unwrap().weekday, "Tuesday");
-    assert_eq!(m.day_at(second).unwrap().weekday, "Wednesday");
-    assert_eq!(m.next_start(before), Some(second));
-    assert_eq!(m.next_start(second), Some(starts[2]));
-    assert_eq!(m.day_at(UtcMillis(0)).unwrap().weekday, "Tuesday");
+fn the_clock_rolls_over_exactly_at_tomorrows_start() {
+    let c = clock();
+    let start = c.tomorrow.starts;
+    assert_eq!(c.showing(UtcMillis(start.0 - 1)).weekday, "Tuesday");
+    assert_eq!(c.showing(start).weekday, "Wednesday");
+    assert_eq!(c.showing(UtcMillis(start.0 + 1)).weekday, "Wednesday");
 }
 
 #[test]
-fn past_the_last_day_is_the_last_day() {
-    let m = masthead();
-    let last = m.days.iter().last().unwrap().starts;
-    let late = UtcMillis(last.0 + 10_000_000_000);
-    assert_eq!(m.day_at(late).unwrap().weekday, "Thursday");
-    assert_eq!(m.next_start(late), None);
-    let empty = Masthead {
-        days: Days::from(vec![]),
+fn the_clock_before_today_shows_today_and_long_after_shows_tomorrow() {
+    let c = clock();
+    assert_eq!(c.showing(UtcMillis(0)).date, "9 December");
+    assert_eq!(
+        c.showing(UtcMillis(c.tomorrow.starts.0 + 10_000_000_000))
+            .date,
+        "10 December"
+    );
+}
+
+#[test]
+fn a_state_lists_its_slots_in_order() {
+    let state = DashState {
+        context: Context {
+            now: UtcMillis(1_765_272_900_000),
+            tz: Zone {
+                offset_s: 0,
+                next: None,
+            },
+        },
+        layout: LayoutId::HOME,
+        slots: Slots::from(vec![
+            Slot {
+                id: SlotId::Top1,
+                widget: Widget::Clock(clock()),
+            },
+            Slot {
+                id: SlotId::Card2,
+                widget: Widget::Unknown,
+            },
+        ]),
     };
-    assert!(empty.day_at(late).is_none());
+    let ids: Vec<_> = state.slots.iter().map(|s| s.id).collect();
+    assert_eq!(ids, [SlotId::Top1, SlotId::Card2]);
+    assert_eq!(
+        state.slots.iter().next().unwrap().widget,
+        Widget::Clock(clock())
+    );
 }
 
 #[test]

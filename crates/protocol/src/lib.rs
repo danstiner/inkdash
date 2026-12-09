@@ -7,7 +7,10 @@ mod state;
 mod wire;
 
 pub use secret::Secret;
-pub use state::{DashState, Day, Days, Masthead, UtcMillis, Zone, ZoneChange};
+pub use state::{
+    Clock, Context, DashState, Day, LayoutId, Slot, SlotId, Slots, UtcMillis, Widget, Zone,
+    ZoneChange,
+};
 pub use wire::{HEARTBEAT_S, Hello, Stamp};
 
 /// The protocol version.

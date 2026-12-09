@@ -1,12 +1,12 @@
-use crate::{UtcMillis, Version};
+use crate::Version;
 
 /// Seconds between heartbeats when nothing else is sent.
 pub const HEARTBEAT_S: u64 = 60;
 
-/// The add-on's clock when it sent a message, and that moment as it reads locally.
+/// The add-on's clock when it sent a message, as it reads locally. The instant itself is
+/// `Context::now`, which every message carries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stamp<'a> {
-    pub at: UtcMillis,
     pub time: &'a str,
     pub day: &'a str,
 }

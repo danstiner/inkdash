@@ -23,53 +23,89 @@ pub struct Day<'a> {
     pub date: &'a str,
 }
 
-/// A list of days.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Days<'a>(Vec<Day<'a>>);
+/// The labels a clock needs for the next day or so: today's, and tomorrow's with the
+/// instant it takes over.
+///
+/// The device is assumed offline for at most an hour, so it never needs a third day.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Clock<'a> {
+    pub today: Day<'a>,
+    pub tomorrow: Day<'a>,
+}
 
-impl<'a> Days<'a> {
-    pub fn iter(&self) -> std::iter::Copied<std::slice::Iter<'_, Day<'a>>> {
+impl<'a> Clock<'a> {
+    /// The labels to show at `now`: today's before tomorrow's start, tomorrow's from then on.
+    pub fn showing(&self, now: UtcMillis) -> Day<'a> {
+        if now < self.tomorrow.starts {
+            self.today
+        } else {
+            self.tomorrow
+        }
+    }
+}
+
+/// What a slot shows. A kind this build does not know reads as `Unknown`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Widget<'a> {
+    Clock(Clock<'a>),
+    Unknown,
+}
+
+/// A position in a layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SlotId {
+    Top1,
+    Top2,
+    Top3,
+    Card1,
+    Card2,
+    Card3,
+    Card4,
+}
+
+/// One slot's widget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Slot<'a> {
+    pub id: SlotId,
+    pub widget: Widget<'a>,
+}
+
+/// The slots a state fills.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Slots<'a>(Vec<Slot<'a>>);
+
+impl<'a> Slots<'a> {
+    pub fn iter(&self) -> std::iter::Copied<std::slice::Iter<'_, Slot<'a>>> {
         self.0.iter().copied()
     }
 }
 
-impl<'a> From<Vec<Day<'a>>> for Days<'a> {
-    fn from(days: Vec<Day<'a>>) -> Self {
-        Days(days)
+impl<'a> From<Vec<Slot<'a>>> for Slots<'a> {
+    fn from(slots: Vec<Slot<'a>>) -> Self {
+        Slots(slots)
     }
 }
 
-/// The days the device can show without hearing from the add-on, today first.
+/// A compiled-in layout, by number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayoutId(pub u16);
+
+impl LayoutId {
+    /// The only layout so far.
+    pub const HOME: LayoutId = LayoutId(0);
+}
+
+/// What every message knows: the add-on's clock and the house's zone.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Masthead<'a> {
-    pub days: Days<'a>,
-}
-
-impl<'a> Masthead<'a> {
-    /// Expects `days` sorted by start.
-    /// The day holding `now`: the first before the list, the last after it.
-    pub fn day_at(&self, now: UtcMillis) -> Option<Day<'a>> {
-        let mut days = self.days.iter();
-        let first = days.next()?;
-        Some(
-            std::iter::once(first)
-                .chain(days)
-                .take_while(|d| d.starts <= now)
-                .last()
-                .unwrap_or(first),
-        )
-    }
-
-    /// Expects `days` sorted by start.
-    /// The first day start after `now`.
-    pub fn next_start(&self, now: UtcMillis) -> Option<UtcMillis> {
-        self.days.iter().map(|d| d.starts).find(|&s| s > now)
-    }
+pub struct Context {
+    pub now: UtcMillis,
+    pub tz: Zone,
 }
 
 /// Everything the screen shows, as the add-on last saw it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DashState<'a> {
-    pub zone: Zone,
-    pub masthead: Masthead<'a>,
+    pub context: Context,
+    pub layout: LayoutId,
+    pub slots: Slots<'a>,
 }
