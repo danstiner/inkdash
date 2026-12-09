@@ -48,11 +48,13 @@ for pid in $(lsof -t "$port" 2>/dev/null || true); do
 done
 sleep 1
 
-if [ -n "$first" ]; then
-    set -- --erase-parts otadata,coredump,log
-else
-    set -- --erase-parts otadata
-fi
+parts=otadata
+[ -z "$first" ] || parts=$parts,coredump,log
+# The sweep keeps its place in NVS: a new run starts from the first threshold.
+case ",${FEATURES:-}," in
+    *,sweep,*) parts=$parts,nvs ;;
+esac
+set -- --erase-parts "$parts"
 espflash flash -p "$port" -B 230400 --partition-table firmware/partitions.csv "$@" "$elf"
 
 log=${LOG:-out/device.log}

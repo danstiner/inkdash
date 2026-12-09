@@ -2,14 +2,15 @@
 # Build the firmware with its benchmark cases, flash it, record its log in out/bench.log until
 # "bench: done" (or SECONDS, 600 by default), print the result lines and check each page's
 # hash against `cargo run -p desktop -- hashes`.
-# Usage: scripts/bench.sh [SECONDS]
+# Usage: [FEATURES=bench,sweep] scripts/bench.sh [SECONDS]
+# With sweep, the device restarts between thresholds; the log runs on to "bench: done".
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
-FEATURES=bench LOG=out/bench.log UNTIL='bench: (done|failed)|task_wdt' scripts/flash.sh "${1:-600}" > /dev/null
-grep -aE 'firmware::(bench|alloc|heap): (bench|turn|load|hash|cores|allocs|heap) \[|firmware::bench: stack:|bench: done' out/bench.log | sed 's/^I ([0-9]*) firmware::[a-z]*: //'
+FEATURES="${FEATURES:-bench}" LOG=out/bench.log UNTIL='bench: (done|failed)|task_wdt' scripts/flash.sh "${1:-600}" > /dev/null
+grep -aE 'firmware::(bench|alloc|heap): (bench|turn|load|hash|cores|allocs|heap|sweep) \[|firmware::bench: stack:|bench: done' out/bench.log | sed 's/^I ([0-9]*) firmware::[a-z]*: //'
 
 if grep -aq 'task_wdt' out/bench.log; then
     echo "error: the task watchdog fired during the run; see out/bench.log." >&2

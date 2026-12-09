@@ -6,6 +6,8 @@ use anyhow::Context;
 use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::task::get_idle_task;
 use esp_idf_svc::hal::task::watchdog::{TWDTConfig as Config, TWDTDriver};
+#[cfg(feature = "sweep")]
+use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs};
 use esp_idf_svc::sys;
 use render::{Controller, E1003, Frame, Pipeline, Rect, Runner, Waveform, Zones, send};
 use slint::{ComponentHandle, Model};
@@ -23,9 +25,49 @@ const PURE_RUNS: u32 = 5;
 const LOAD_RUNS: u32 = 3;
 /// Times round the gallery.
 const ROUNDS: usize = 2;
+/// The PSRAM thresholds the sweep tries, one to a boot, the one that ran out of internal RAM
+/// in M2 last.
+#[cfg(feature = "sweep")]
+const THRESHOLDS: [usize; 5] = [0, 256, 1024, 4096, 16384];
+/// The NVS key, in namespace `bench`, of the threshold the next boot tries.
+#[cfg(feature = "sweep")]
+const NEXT: &str = "sweep";
+/// The threshold this boot measures; unset when the cases run.
+#[cfg(feature = "sweep")]
+static THRESHOLD: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+
+/// Picks this boot's threshold and sets it, before anything else allocates: the index kept in
+/// NVS is stepped first, so a boot that crashes is followed by the next threshold. After the
+/// last, the key goes and the cases run with the threshold the firmware is built with.
+#[cfg(feature = "sweep")]
+pub fn begin_sweep() -> anyhow::Result<()> {
+    let nvs = EspNvs::new(EspDefaultNvsPartition::take()?, "bench", true)?;
+    let next = nvs.get_u32(NEXT)?.unwrap_or(0) as usize;
+    let Some(&limit) = THRESHOLDS.get(next) else {
+        nvs.remove(NEXT)?;
+        log::info!("sweep: every threshold has run; the cases follow");
+        return Ok(());
+    };
+    nvs.set_u32(NEXT, next as u32 + 1)?;
+    // SAFETY: the call only sets the size below which malloc prefers internal RAM.
+    unsafe { sys::heap_caps_malloc_extmem_enable(limit) };
+    let _ = THRESHOLD.set(limit);
+    log::info!("sweep [{limit}]: running");
+    Ok(())
+}
+
 /// Runs every case, then puts the gallery's first page back on the panel.
 pub fn run(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow::Result<()> {
     let _watchdog = unwatch_idle_tasks(board)?;
+    #[cfg(feature = "sweep")]
+    if let Some(&limit) = THRESHOLD.get() {
+        if let Err(e) = sweep_draws(limit) {
+            log::error!("sweep [{limit}]: failed: {e:?}");
+        }
+        // The next boot takes the next threshold.
+        esp_idf_svc::hal::delay::FreeRtos::delay_ms(200);
+        esp_idf_svc::hal::reset::restart();
+    }
     log::info!(
         "bench [setup]: {declared} C declared, {PURE_RUNS} runs of each pure case, {LOAD_RUNS} of each load"
     );
@@ -425,6 +467,50 @@ fn runner_phases(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow:
     alloc::mark("small change");
     // A shown component lives until its window is hidden.
     runner.next().hide()?;
+    Ok(())
+}
+
+/// Draws every gallery page, cold then warm, on this boot's threshold, and says how long it
+/// took and how low internal RAM and PSRAM went meanwhile.
+#[cfg(feature = "sweep")]
+fn sweep_draws(limit: usize) -> anyhow::Result<()> {
+    let zones = Zones::default();
+    heap::phase(&format!("sweep {limit} start"));
+    let t = Instant::now();
+    let mut pipe = first_page();
+    pipe.first(&zones);
+    let first = t.elapsed();
+    let mut page = Gallery::default();
+    let mut rounds = [Vec::new(), Vec::new()];
+    for round in &mut rounds {
+        for _ in 0..ui::views().len() {
+            page.next();
+            let t = Instant::now();
+            pipe.advance(|app| page.apply(app), &zones);
+            round.push((page.name(), t.elapsed().as_millis()));
+            // The idle tasks feed the watchdog only when this thread lets them run.
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    let total = |round: &Vec<(&str, u128)>| round.iter().map(|p| p.1).sum::<u128>();
+    let pages: Vec<String> = rounds[0]
+        .iter()
+        .zip(&rounds[1])
+        .map(|(cold, warm)| format!("{} {}/{}", cold.0, cold.1, warm.1))
+        .collect();
+    let (internal, psram) = heap::lowest();
+    log::info!(
+        "sweep [{limit}]: all {} pages: first draw {} ms, cold {} ms, warm {} ms, \
+         internal lowest during the draws {internal}, psram lowest during the draws {psram}; \
+         cold/warm ms by page: {}",
+        ui::views().len(),
+        first.as_millis(),
+        total(&rounds[0]),
+        total(&rounds[1]),
+        pages.join(", ")
+    );
+    stack("slint thread");
+    pipe.next().hide()?;
     Ok(())
 }
 
