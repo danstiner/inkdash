@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use crate::{ControlBox, Controller, Event, Gestures, Panel, Pipeline, PressTiming, Rect};
+use crate::{ControlBox, Controller, Event, Gestures, Panel, Pipeline, PressTiming, Rect, Update};
 use crate::{Scheduler, Zones};
 
 /// A finger that moves this far, in px, no longer taps; this far along one axis, it swipes.
@@ -144,9 +144,39 @@ impl<T, C: Controller> Runner<T, C> {
     /// A state change: its updates take their turn on the panel, and the looks of the
     /// controls they go over, or that are new, are taken again.
     pub fn change(&mut self, change: impl FnOnce(&T)) {
+        self.apply(change, false);
+    }
+
+    /// `change`, with each of its updates cleared of ghosts by a second GC16.
+    pub fn change_clearing(&mut self, change: impl FnOnce(&T)) {
+        self.apply(change, true);
+    }
+
+    fn apply(&mut self, change: impl FnOnce(&T), clear_ghost: bool) {
         for update in self.pipeline.advance(change, &Zones::default()) {
-            self.scheduler.update(update);
+            self.scheduler.update(Update {
+                clear_ghost,
+                ..update
+            });
         }
+        self.prepare();
+    }
+
+    /// The panel may be out of step with the component, after a command failed: the whole
+    /// screen is drawn and sent again as GC16, and the controls are prepared again. A press
+    /// in progress is dropped.
+    pub fn refresh(&mut self) -> Result<(), C::Error> {
+        self.controller.wait()?;
+        self.controller.fast_table(false)?;
+        self.scheduler = Scheduler::new(self.panel);
+        self.scheduler
+            .update(self.pipeline.first(&Zones::default()));
+        (self.within, self.left) = (None, false);
+        self.prepare();
+        Ok(())
+    }
+
+    fn prepare(&mut self) {
         self.boxes = (self.controls)(self.pipeline.next());
         let (pipeline, looks) = (&mut self.pipeline, &mut self.looks);
         self.scheduler.set_controls(&self.boxes, |boxes| {

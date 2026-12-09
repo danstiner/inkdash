@@ -4,17 +4,18 @@ mod device;
 mod heap;
 mod touch;
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::hal::delay::{Delay, FreeRtos};
 use esp_idf_svc::hal::i2c::I2cDriver;
 use esp_idf_svc::log::EspLogger;
 use esp_idf_svc::sys;
-use render::{Direction, E1003, Event, Frame, Pipeline, Update, Zones, send};
+use render::{Direction, E1003, Event, PressTiming, Runner};
 use slint::ComponentHandle;
 use ui::Gallery;
 
-use device::{Device, Marks};
+use device::Device;
 
 /// Slint's layout and rendering want more stack than the main task has.
 const SLINT_STACK: usize = 128 * 1024;
@@ -211,6 +212,17 @@ impl Page {
         };
     }
 
+    /// Turns the page for two fingers or a swipe, as `Gallery::turn` does, with the
+    /// touch-sizes page after the gallery's last. Returns whether it did.
+    fn turn(&mut self, event: Event) -> bool {
+        match event {
+            Event::TwoFingers | Event::Swipe(Direction::Left) => self.next(),
+            Event::Swipe(Direction::Right) => self.previous(),
+            _ => return false,
+        }
+        true
+    }
+
     fn apply(self, app: &ui::App) {
         match self {
             Page::Gallery(g) => g.apply(app),
@@ -219,78 +231,196 @@ impl Page {
     }
 }
 
-/// Shows the gallery's first page, then changes page on a two-finger tap or a swipe. On the
-/// touch-sizes page a tap goes to the app and the change is sent on the plain path.
+/// Whether a page change is followed by a second GC16 to clear ghosts: `--features clear-ghost`.
+const CLEAR_GHOST: bool = cfg!(feature = "clear-ghost");
+/// Failed steps in a row that still send the whole screen again.
+const REFRESHES: u32 = 3;
+/// The presses the running median covers.
+const RECENT: usize = 33;
+/// How long to listen for touch while the runner still has work waiting for the panel.
+const BRIEFLY: Duration = Duration::from_millis(3);
+/// And once it is settled.
+const LONG: Duration = Duration::from_secs(1);
+
+/// Runs the gallery on the runner: every control presses, a tap reaches the app, and two
+/// fingers or a swipe turn the page.
 fn gallery(
     board: &mut board::Board,
     touch: &mut touch::Touch,
     declared: u16,
 ) -> anyhow::Result<()> {
-    let zones = Zones::default();
     let mut page = Page::Gallery(Gallery::default());
     let first = page;
     let mut dev = Device::new(board, touch, declared);
-
+    dev.clear()?;
     let t = Instant::now();
-    let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, move || {
+    let make = move || {
         let app = ui::app();
         first.apply(&app);
         app.on_tapped(|name| log::info!("tap hit button {name}"));
         app.show().expect("the window shows");
         app
-    });
-    let mut update = pipe.first(&zones);
-    log_draw(page.name(), t.elapsed(), &mut update);
-    heap::log("drawn");
-
-    dev.clear()?;
-    let t = Instant::now();
-    send(&mut dev, &update)?;
+    };
+    let before = 0;
+    let mut runner = Runner::new(E1003, ui::INK_BLEED, make, ui::controls, dev)?;
     log::info!(
-        "page [start -> {}]: send {} ms",
+        "page [start -> {}]: {} ms",
         page.name(),
         t.elapsed().as_millis()
     );
-    drop(update);
-    heap::log(page.name());
-    dev.settle();
+    runner.controller().settle();
+    let mut looks = Looks::default();
+    looks.page(before, page.name());
+    let mut inks = VecDeque::new();
+    let mut unlogged = Vec::new();
+    let mut failures = 0u32;
 
-    let mut behind = false;
     loop {
-        dev.poll(Duration::from_millis(50));
-        let mut turn: Option<fn(&mut Page)> = None;
-        let mut tap = None;
-        while let Some(event) = dev.events.pop_front() {
-            match event {
-                Event::TwoFingers | Event::Swipe(Direction::Left) => turn = Some(Page::next),
-                Event::Swipe(Direction::Right) => turn = Some(Page::previous),
-                Event::Tap(at) if page == Page::TouchSizes && tap.is_none() => tap = Some(at),
-                _ => {}
+        let step = match runner.step() {
+            Ok(step) => step,
+            Err(e) => {
+                // Back off on every failure, longer as they repeat, and send the whole
+                // screen only for the first few.
+                failures += 1;
+                log::error!("step: {e:?} ({failures} in a row)");
+                let before = runner.looks();
+                if failures <= REFRESHES {
+                    match runner.refresh() {
+                        Err(e) => log::error!("refresh: {e:?}"),
+                        Ok(()) if looks.waiting.is_none() => looks.page(before, "refresh"),
+                        Ok(()) => {}
+                    }
+                } else if failures == REFRESHES + 1 {
+                    log::error!("step: no more whole-screen refreshes until the panel settles");
+                }
+                // Listening is the wait, so touch is still read.
+                listen(&mut runner, Duration::from_millis(100) * failures.min(10));
+                continue;
+            }
+        };
+        // Reports read during a load go in after the step that loaded, in order.
+        while let Some((fingers, raw, at)) = runner.controller().reads.pop_front() {
+            runner.report(fingers, raw, at);
+        }
+        unlogged.extend(runner.timings());
+        if runner.settled() {
+            failures = 0;
+            // Logging takes time the touch controller is not listened to.
+            for timing in unlogged.drain(..) {
+                log_press(&timing, &mut inks);
+            }
+            looks.settled(&runner);
+        }
+        if let Some(event) = step.event {
+            if let (Event::Tap((x, y)), Page::TouchSizes) = (event, page) {
+                log_tap(x, y);
+            }
+            let from = page.name();
+            if page.turn(event) {
+                let t = Instant::now();
+                let before = runner.looks();
+                runner.controller().refresh_temperature();
+                if CLEAR_GHOST {
+                    runner.change_clearing(|app| page.apply(app));
+                } else {
+                    runner.change(|app| page.apply(app));
+                }
+                log::info!(
+                    "page [{from} -> {}]: drawn {} ms{}",
+                    page.name(),
+                    t.elapsed().as_millis(),
+                    if CLEAR_GHOST { ", clearing ghosts" } else { "" }
+                );
+                looks.page(before, page.name());
+                if page == Page::TouchSizes {
+                    log::info!(
+                        "touch-sizes: columns {:?} px, each with rows 1-5 then squares 1-3; \
+                         press and release at one point; swipe or two fingers to leave",
+                        ui::TOUCH_SIZES
+                    );
+                }
             }
         }
-        if let Some(turn) = turn {
-            let from = page.name();
-            turn(&mut page);
-            if let Err(e) = change(&mut pipe, &mut dev, &zones, page, from, &mut behind) {
-                log::error!("page [{from} -> {}]: {e:?}", page.name());
-            }
-            if page == Page::TouchSizes {
-                log::info!(
-                    "touch-sizes: columns {:?} px, each with rows 1-5 then squares 1-3; \
-                     press and release at one point; swipe or two fingers to leave",
-                    ui::TOUCH_SIZES
-                );
-            }
-            // Touches during the flash are not page changes.
-            dev.settle();
-        } else if let Some((x, y)) = tap {
-            log_tap(x, y);
-            if let Err(e) = tapped(&mut pipe, &mut dev, &zones, (x, y), &mut behind) {
-                log::error!("tap ({x}, {y}): {e:?}");
-            }
-            dev.settle();
+        if step.sent || step.event.is_some() {
+            continue;
+        }
+        let timeout = if runner.settled() { LONG } else { BRIEFLY };
+        listen(&mut runner, timeout);
+    }
+}
+
+/// Waits up to `timeout` for a touch report and gives it, or the time spent, to the runner.
+fn listen(runner: &mut Runner<ui::App, Device>, timeout: Duration) {
+    let t = Instant::now();
+    match runner.controller().listen(timeout) {
+        Ok(Some((fingers, raw, at))) => runner.report(fingers, raw, at),
+        Ok(None) => runner.quiet(t.elapsed()),
+        Err(e) => {
+            log::error!("touch: {e:?}");
+            std::thread::sleep(Duration::from_millis(10));
+            runner.quiet(t.elapsed());
         }
     }
+}
+
+/// What a page's looks cost: logged once the page has settled, with the heap for the page
+/// with the most controls so far.
+#[derive(Default)]
+struct Looks {
+    /// The page being waited for, and the looks taken before it.
+    waiting: Option<(&'static str, usize, Instant)>,
+    most: usize,
+}
+
+impl Looks {
+    /// `before`: the runner's looks before the page's change.
+    fn page(&mut self, before: usize, name: &'static str) {
+        self.waiting = Some((name, before, Instant::now()));
+    }
+
+    fn settled(&mut self, runner: &Runner<ui::App, Device>) {
+        let Some((name, before, at)) = self.waiting.take() else {
+            return;
+        };
+        let taken = runner.looks() - before;
+        log::info!(
+            "looks [{name}]: {taken} prepared, settled after {} ms",
+            at.elapsed().as_millis()
+        );
+        if taken > self.most {
+            self.most = taken;
+            heap::log("looks ready");
+        }
+    }
+}
+
+/// Logs one press, with times from the touch report, and the median `ink` so far.
+fn log_press(t: &PressTiming, inks: &mut VecDeque<Duration>) {
+    let ms = |later: Duration, earlier: Duration| later.saturating_sub(earlier).as_millis();
+    if inks.len() == RECENT {
+        inks.pop_front();
+    }
+    inks.push_back(t.ink.saturating_sub(t.touch));
+    let mut sorted: Vec<Duration> = inks.iter().copied().collect();
+    sorted.sort();
+    log::info!(
+        "press [{}]: ink {} ms, shown {} ms, held {} ms, release ink {} ms, released {} ms{}{} \
+         (median ink {} ms over the last {})",
+        t.control,
+        ms(t.ink, t.touch),
+        ms(t.shown, t.touch),
+        ms(t.lift, t.touch),
+        ms(t.release_ink, t.lift),
+        ms(t.released, t.lift),
+        if t.switching.is_zero() {
+            String::new()
+        } else {
+            format!(", switching {} ms", t.switching.as_millis())
+        },
+        if t.tapped { ", tapped" } else { ", cancelled" },
+        sorted[sorted.len() / 2].as_millis(),
+        sorted.len()
+    );
 }
 
 /// Logs what a tap at (x, y) hit on the touch-sizes page, or how far it missed.
@@ -320,117 +450,6 @@ fn log_tap(x: u16, y: u16) {
         let d = f64::from(nearest.0).sqrt().round();
         log::info!("tap ({x}, {y}): nothing, {d} px from {size} {kind} {n}");
     }
-}
-
-/// Taps the app at `at` and sends what that changed.
-/// Times are from the last touching report before the lift.
-fn tapped(
-    pipe: &mut Pipeline<ui::App>,
-    dev: &mut Device,
-    zones: &Zones,
-    at: (u16, u16),
-    behind: &mut bool,
-) -> anyhow::Result<()> {
-    pipe.tap(at.0, at.1);
-    let updates = pipe.advance(|_| {}, zones);
-    let touched = dev.touched;
-    dev.marks = Marks::default();
-    send_all(pipe, dev, zones, updates, behind)?;
-    match dev.marks {
-        Marks {
-            started: Some(started),
-            ended: Some(ended),
-        } => log::info!(
-            "tap shown: ink {} ms after the lift, done {} ms (held {} ms)",
-            started.saturating_duration_since(touched.last).as_millis(),
-            ended.saturating_duration_since(touched.last).as_millis(),
-            touched
-                .last
-                .saturating_duration_since(touched.down)
-                .as_millis()
-        ),
-        _ => log::info!("tap shown: nothing to send"),
-    }
-    Ok(())
-}
-
-/// Draws `page` through the pipeline and sends what changed.
-fn change(
-    pipe: &mut Pipeline<ui::App>,
-    dev: &mut Device,
-    zones: &Zones,
-    page: Page,
-    from: &str,
-    behind: &mut bool,
-) -> anyhow::Result<()> {
-    dev.refresh_temperature();
-    let t = Instant::now();
-    let mut updates = pipe.advance(|app| page.apply(app), zones);
-    let advance = t.elapsed();
-    let whole = updates.iter().any(|u| u.area == E1003.screen());
-    match updates.iter_mut().find(|u| u.area == E1003.screen()) {
-        Some(update) => log_draw(page.name(), advance, update),
-        None => log::info!(
-            "draw [{}]: {} ms, no hash (not drawn whole)",
-            page.name(),
-            advance.as_millis()
-        ),
-    }
-    let (t, count) = (Instant::now(), updates.len());
-    send_all(pipe, dev, zones, updates, behind)?;
-    log::info!(
-        "page [{from} -> {}]: advance {} ms ({}, {count} updates), send {} ms",
-        page.name(),
-        advance.as_millis(),
-        if whole { "whole" } else { "diff" },
-        t.elapsed().as_millis()
-    );
-    heap::log(page.name());
-    Ok(())
-}
-
-/// Sends what `advance` gave. The pipeline's frame already holds it, so when a send fails the
-/// panel is `behind` the frame, and stays so until a whole screen arrives: one is sent at once,
-/// and again in place of the next updates if that fails too.
-fn send_all(
-    pipe: &mut Pipeline<ui::App>,
-    dev: &mut Device,
-    zones: &Zones,
-    updates: Vec<Update>,
-    behind: &mut bool,
-) -> anyhow::Result<()> {
-    if !*behind {
-        let Some(e) = updates.iter().find_map(|u| send(dev, u).err()) else {
-            return Ok(());
-        };
-        log::error!("send: {e:?}; sending the whole screen");
-    }
-    *behind = true;
-    // Before the whole screen is drawn: there is not room for both.
-    drop(updates);
-    send(dev, &pipe.first(zones))?;
-    *behind = false;
-    Ok(())
-}
-
-/// Logs the draw time and the pixel hash of a whole-screen update.
-fn log_draw(name: &str, took: Duration, update: &mut Update) {
-    let frame = Frame {
-        panel: E1003,
-        levels: std::mem::take(&mut update.levels),
-    };
-    log::info!(
-        "draw [{name}]: {} ms, hash {:08x}",
-        took.as_millis(),
-        frame.hash()
-    );
-    let bands: Vec<String> = frame
-        .band_hashes(108)
-        .iter()
-        .map(|h| format!("{h:08x}"))
-        .collect();
-    log::info!("bands [{name}]: {}", bands.join(" "));
-    update.levels = frame.levels;
 }
 
 /// The label of the OTA slot this image runs from.

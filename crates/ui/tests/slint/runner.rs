@@ -410,3 +410,34 @@ pub fn a_swipe_turns_the_page_and_taps_nothing() -> Result<(), String> {
     }
     Ok(())
 }
+
+pub fn a_refresh_sends_the_whole_screen_and_prepares_the_controls_again() -> Result<(), String> {
+    let mut rig = rig(|app| app.set_view(View::Buttons))?;
+    let calm = fresh(|app| app.set_view(View::Buttons));
+    // A panel that has lost its place, and a press that was on its way.
+    rig.r.controller().panel.levels.fill(0);
+    rig.touch(centre(BUTTONS[3].1));
+    rig.run(20)?;
+    rig.r.controller().log.clear();
+    rig.r.refresh().map_err(|e| format!("{e:?}"))?;
+    rig.lift();
+    rig.settle()?;
+    let log = &rig.r.controller().log;
+    let whole = Command::Show(E1003.screen(), Waveform::Gc16);
+    eq(log.iter().filter(|(_, c)| *c == whole).count(), 1)?;
+    rig.shows(&calm)?;
+    let looks = rig.r.looks();
+    let (sent, _) = rig.tap(centre(BUTTONS[3].1), &calm)?;
+    eq((sent.len(), rig.r.looks() >= looks), (1, true))
+}
+
+pub fn a_change_can_clear_ghosts() -> Result<(), String> {
+    let mut rig = rig(|app| app.set_view(View::Glyphs))?;
+    rig.r.controller().log.clear();
+    rig.r.change_clearing(|app| app.set_view(View::Buttons));
+    rig.settle()?;
+    let whole = Command::Show(E1003.screen(), Waveform::Gc16);
+    let shows = rig.r.controller().log.iter().filter(|(_, c)| *c == whole);
+    eq(shows.count(), 2)?;
+    rig.shows(&fresh(|app| app.set_view(View::Buttons)))
+}
