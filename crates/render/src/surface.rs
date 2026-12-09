@@ -59,12 +59,36 @@ impl Platform for InkPlatform {
     }
 }
 
+/// What a surface has done: calls into Slint's line renderer, lines Slint blended, and pixels
+/// reduced to levels.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Work {
+    pub walks: usize,
+    pub lines: usize,
+    pub pixels: usize,
+}
+
+#[derive(Default)]
+struct Counts {
+    walks: Cell<usize>,
+    lines: Cell<usize>,
+    pixels: Cell<usize>,
+}
+
+impl Counts {
+    fn add(cell: &Cell<usize>, n: usize) {
+        cell.set(cell.get() + n);
+    }
+}
+
 /// The window of one Slint component, drawn into a panel's levels.
 pub struct Surface {
     window: Rc<MinimalSoftwareWindow>,
     panel: Panel,
     tracking: bool,
     renders: Cell<usize>,
+    counts: Counts,
 }
 
 impl Surface {
@@ -103,6 +127,7 @@ impl Surface {
             panel,
             tracking,
             renders: Cell::new(0),
+            counts: Counts::default(),
         };
         if tracking {
             surface.window.request_redraw();
@@ -117,7 +142,41 @@ impl Surface {
     pub fn settle(&self) {
         self.window.request_redraw();
         self.window.draw_if_needed(|renderer| {
+            Counts::add(&self.counts.walks, 1);
             renderer.render_by_line(Skip);
+        });
+    }
+
+    /// What this surface has done so far.
+    #[doc(hidden)]
+    pub fn work(&self) -> Work {
+        Work {
+            walks: self.counts.walks.get(),
+            lines: self.counts.lines.get(),
+            pixels: self.counts.pixels.get(),
+        }
+    }
+
+    /// A walk of the whole scene that blends nothing: what Slint spends before the first line.
+    #[doc(hidden)]
+    pub fn probe_walk(&self) {
+        self.window.request_redraw();
+        self.window.draw_if_needed(|renderer| {
+            Counts::add(&self.counts.walks, 1);
+            renderer.render_by_line(Skip);
+        });
+    }
+
+    /// A draw of the whole scene that blends every line and reduces none.
+    #[doc(hidden)]
+    pub fn probe_blend(&self) {
+        self.window.request_redraw();
+        self.window.draw_if_needed(|renderer| {
+            Counts::add(&self.counts.walks, 1);
+            renderer.render_by_line(BlendLines {
+                counts: &self.counts,
+                line: vec![Grey(255); usize::from(self.panel.width)],
+            });
         });
     }
 
@@ -145,6 +204,7 @@ impl Surface {
         let width = usize::from(self.panel.width);
         self.window.request_redraw();
         self.window.draw_if_needed(|renderer| {
+            Counts::add(&self.counts.walks, 1);
             if self.tracking {
                 // Changing the type makes Slint forget what it drew, so the whole scene is
                 // drawn, not just what changed; afterwards it knows the current look.
@@ -153,6 +213,7 @@ impl Surface {
                 renderer.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
             }
             renderer.render_by_line(AreaLines {
+                counts: &self.counts,
                 panel: self.panel,
                 zones,
                 areas,
@@ -167,6 +228,7 @@ impl Surface {
     pub fn changed_areas(&self) -> Vec<Rect> {
         let mut region = None;
         self.window.draw_if_needed(|renderer| {
+            Counts::add(&self.counts.walks, 1);
             region = Some(renderer.render_by_line(Skip));
         });
         region.map_or_else(Vec::new, |region| {
@@ -189,7 +251,9 @@ impl Surface {
         let mut spans = Spans::default();
         let mut region = None;
         self.window.draw_if_needed(|renderer| {
+            Counts::add(&self.counts.walks, 1);
             region = Some(renderer.render_by_line(ChangedLines {
+                counts: &self.counts,
                 panel: self.panel,
                 zones,
                 spans: &mut spans,
@@ -270,7 +334,29 @@ impl LineBufferProvider for Skip {
     fn process_line(&mut self, _: usize, _: core::ops::Range<usize>, _: impl FnOnce(&mut [Grey])) {}
 }
 
+struct BlendLines<'a> {
+    counts: &'a Counts,
+    line: Vec<Grey>,
+}
+
+impl LineBufferProvider for BlendLines<'_> {
+    type TargetPixel = Grey;
+
+    fn process_line(
+        &mut self,
+        _: usize,
+        range: core::ops::Range<usize>,
+        render_fn: impl FnOnce(&mut [Grey]),
+    ) {
+        Counts::add(&self.counts.lines, 1);
+        let line = &mut self.line[range];
+        line.fill(Grey(255));
+        render_fn(line);
+    }
+}
+
 struct AreaLines<'a, F> {
+    counts: &'a Counts,
     panel: Panel,
     zones: &'a Zones<'a>,
     areas: &'a [Rect],
@@ -297,9 +383,11 @@ impl<F: FnMut(u16, u16, &[u8])> LineBufferProvider for AreaLines<'_, F> {
         if !self.areas.iter().any(|a| runs(a).is_some()) {
             return;
         }
+        Counts::add(&self.counts.lines, 1);
         self.line[range.clone()].fill(Grey(255));
         render_fn(&mut self.line[range.clone()]);
         for run in self.areas.iter().filter_map(runs) {
+            Counts::add(&self.counts.pixels, run.len());
             let levels = &mut self.levels[..run.len()];
             self.panel.reduce(
                 &self.line[run.clone()],
@@ -335,6 +423,7 @@ impl Span {
 }
 
 struct ChangedLines<'a> {
+    counts: &'a Counts,
     panel: Panel,
     zones: &'a Zones<'a>,
     spans: &'a mut Spans,
@@ -350,6 +439,8 @@ impl LineBufferProvider for ChangedLines<'_> {
         range: core::ops::Range<usize>,
         render_fn: impl FnOnce(&mut [Grey]),
     ) {
+        Counts::add(&self.counts.lines, 1);
+        Counts::add(&self.counts.pixels, range.len());
         let line = &mut self.line[..range.len()];
         line.fill(Grey(255));
         render_fn(line);

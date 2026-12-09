@@ -11,6 +11,8 @@ pub use pipeline::{Look, Pipeline, Update, Waveform, diff};
 pub use press::{Control, PressTiming, Scheduler};
 pub use runner::{Runner, Step};
 pub use surface::Surface;
+#[doc(hidden)]
+pub use surface::Work;
 pub use touch::{TouchMap, calibration};
 
 /// 4 x 4 ordered-dither matrix.

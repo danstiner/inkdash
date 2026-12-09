@@ -292,6 +292,7 @@ dependencies = [
  "embedded-hal 1.0.0",
  "it8951",
  "render",
+ "slint",
  "ui",
 ]
 
