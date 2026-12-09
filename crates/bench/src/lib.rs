@@ -5,6 +5,7 @@
 mod pure;
 mod slint;
 
+use std::borrow::Cow;
 use std::fmt;
 use std::hint::black_box;
 use std::time::Instant;
@@ -14,7 +15,7 @@ pub use slint::slint;
 
 /// What `measure` found for one case.
 pub struct Sample {
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     pub best_us: u64,
     pub median_us: u64,
     pub runs: u32,
@@ -41,7 +42,7 @@ pub fn measure(
         .collect();
     us.sort_unstable();
     Sample {
-        name,
+        name: name.into(),
         best_us: us[0],
         median_us: us[us.len() / 2],
         runs: us.len() as u32,

@@ -40,9 +40,9 @@ pub fn window() {
     }
 }
 
-/// Logs the free bytes and the lowest since the last window began, then begins the next.
+/// The line `phase` logs, and begins the next window.
 #[cfg(feature = "bench")]
-pub fn phase(when: &str) {
+pub fn phase_text(when: &str) -> String {
     let (i_low, p_low) = lowest();
     // SAFETY: the heap_caps_get_free_size calls only read allocator counters.
     let (i_free, p_free) = unsafe {
@@ -51,9 +51,15 @@ pub fn phase(when: &str) {
             sys::heap_caps_get_free_size(sys::MALLOC_CAP_SPIRAM),
         )
     };
-    log::info!(
+    window();
+    format!(
         "heap [{when}]: internal free {i_free}, lowest in phase {i_low}, \
          psram free {p_free}, lowest in phase {p_low}"
-    );
-    window();
+    )
+}
+
+/// Logs the free bytes and the lowest since the last window began, then begins the next.
+#[cfg(feature = "bench")]
+pub fn phase(when: &str) {
+    log::info!("{}", phase_text(when));
 }
