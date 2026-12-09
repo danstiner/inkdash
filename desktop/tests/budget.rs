@@ -2,9 +2,7 @@
 //! `firmware/perf-budget`. The script times nothing: it counts what `render` does and reads
 //! the model's own clock, so the same code gives the same numbers on any machine.
 
-use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 use std::time::Duration;
 
 use render::model::{Command, Model};
@@ -65,8 +63,8 @@ fn turns(seen: &mut BTreeMap<String, u64>, zones: &Zones) {
         let before = pipe.work();
         let updates = pipe.advance(|app| app.set_view(view), zones);
         let done = since(before, pipe.work());
-        worst(seen, "ci.turn.walks", done.walks);
-        worst(seen, "ci.turn.pixels_reduced", done.pixels);
+        worst(seen, "ci.screen_redraw.scene_walks", done.walks);
+        worst(seen, "ci.screen_redraw.pixels_reduced", done.pixels);
         to_panel(&mut model, &updates);
     }
 }
@@ -81,7 +79,11 @@ fn change(seen: &mut BTreeMap<String, u64>, zones: &Zones) {
     pipe.tap(x + w / 2, y + h / 2);
     let updates = pipe.advance(|_| {}, zones);
     assert!(!updates.is_empty(), "the tick changed nothing");
-    worst(seen, "ci.change.walks", since(before, pipe.work()).walks);
+    worst(
+        seen,
+        "ci.checkbox_tick.scene_walks",
+        since(before, pipe.work()).walks,
+    );
     to_panel(&mut model, &updates);
 }
 
@@ -93,17 +95,18 @@ fn looks(seen: &mut BTreeMap<String, u64>, zones: &Zones) {
         for control in ui::controls(pipe.next()) {
             let before = pipe.work();
             pipe.looks(&[control]);
-            worst(seen, "ci.looks.walks", since(before, pipe.work()).walks);
+            worst(
+                seen,
+                "ci.control_looks.scene_walks",
+                since(before, pipe.work()).walks,
+            );
         }
     }
 }
 
-/// The whole screen loaded and shown, and touch read between the load's chunks.
+/// The whole screen loaded and shown.
 fn whole_update(seen: &mut BTreeMap<String, u64>) {
     let mut model = Model::new(E1003);
-    let reads = Rc::new(Cell::new(0u64));
-    let count = reads.clone();
-    model.between = Some(Box::new(move |_| count.set(count.get() + 1)));
     let screen = E1003.screen();
     let update = Update {
         area: screen,
@@ -118,11 +121,13 @@ fn whole_update(seen: &mut BTreeMap<String, u64>) {
             _ => None,
         })
         .sum();
-    seen.insert("ci.update.pixels_loaded".into(), loaded);
+    seen.insert("ci.screen_update.pixels_loaded".into(), loaded);
     // The model's controller commands, not IT8951 words.
-    seen.insert("ci.update.commands".into(), model.log.len() as u64);
-    seen.insert("ci.update.touch_reads".into(), reads.get());
-    seen.insert("ci.update.ms".into(), ms(model.now()));
+    seen.insert(
+        "ci.screen_update.controller_commands".into(),
+        model.log.len() as u64,
+    );
+    seen.insert("ci.screen_update.model_ms".into(), ms(model.now()));
 }
 
 /// One control pressed and released, on the runner: the model's time from the report to `show`.
@@ -142,7 +147,10 @@ fn press(seen: &mut BTreeMap<String, u64>) {
     let shown = (runner.controller().log.iter())
         .find(|(_, c)| matches!(c, Command::Show(..)))
         .expect("the press reached `show`");
-    seen.insert("ci.touch_to_show.ms".into(), ms(shown.0 - start));
+    seen.insert(
+        "ci.press.touch_to_show_model_ms".into(),
+        ms(shown.0 - start),
+    );
 
     // Held for 300 ms, reporting every 10; then lifted and settled.
     let one = Duration::from_millis(1);

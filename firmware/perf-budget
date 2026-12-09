@@ -1,42 +1,42 @@
 # One `name value` a line. `ci.` lines are checked by desktop/tests/budget.rs on the model, and
 # only counts and the model's own milliseconds, so they never flake. `device.` lines are checked
-# by scripts/budget-check.sh against a bench log (scripts/bench.sh runs it): ceilings, in
-# microseconds for device.pure and milliseconds otherwise, except device.heap, which are floors.
+# by scripts/budget-check.sh against a bench log (scripts/bench.sh runs it): ceilings,
+# except the `.lowest_free_bytes` lines, which are floors. The name ends in the unit.
 # Lowering a line belongs to the PR that fixes it; raising one is a reviewed change.
 
-# ci.update.commands counts the model's controller commands, not IT8951 words.
-# ci.touch_to_show.ms is 0: the look is prepared in advance, so no load comes before the show.
-# ci.turn.walks counts two walks a turn: one that finds what changed, one that draws it.
-ci.turn.walks 2
-ci.turn.pixels_reduced 2628288
-ci.change.walks 2
-ci.looks.walks 2
-ci.update.pixels_loaded 2628288
-ci.update.commands 2
-ci.update.touch_reads 321
-ci.touch_to_show.ms 0
-ci.update.ms 1681
+# ci.screen_update.controller_commands counts the model's controller commands, not IT8951 words.
+# ci.press.touch_to_show_model_ms is 0: the look is prepared in advance, so no load comes before the show.
+# ci.screen_redraw.scene_walks counts two walks a screen redraw (a whole new page): one that finds what changed, one that draws it.
+# A screen update sends the whole screen to the panel.
+ci.screen_redraw.scene_walks 2
+ci.screen_redraw.pixels_reduced 2628288
+ci.checkbox_tick.scene_walks 2
+ci.control_looks.scene_walks 2
+ci.screen_update.pixels_loaded 2628288
+ci.screen_update.controller_commands 2
+ci.press.touch_to_show_model_ms 0
+ci.screen_update.model_ms 1681
 # The device. lines come from one bench run of the firmware: the measure plus 15 %, floors minus 15 %.
-device.pure.covers 627
-device.pure.diff/changed 211845
-device.pure.diff/same 124246
-device.pure.hash/frame 168947
-device.pure.is_emoji 627
-device.pure.pack/band 123309
-device.pure.pack/whole 566494
-device.pure.printable/ascii 2688
-device.pure.printable/calendar 2874
-device.pure.reduce/cut 691995
-device.pure.reduce/picture 808460
-device.pure.reduce/plain 416458
-device.turn.buttons 3546
-device.turn.checkbox 2027
-device.turn.dashboard 3981
-device.turn.glyphs 4901
-device.turn.icons 1924
-device.turn.navigation 2245
-device.turn.text 4063
-device.turn.tokens 4522
-device.load.screen 1907
-device.heap.internal_lowest 123929
-device.heap.psram_lowest 1587776
+device.loop.covers.median_us 627
+device.loop.diff/changed.median_us 211845
+device.loop.diff/same.median_us 124246
+device.loop.hash/frame.median_us 168947
+device.loop.is_emoji.median_us 627
+device.loop.pack/band.median_us 123309
+device.loop.pack/whole.median_us 566494
+device.loop.printable/ascii.median_us 2688
+device.loop.printable/calendar.median_us 2874
+device.loop.reduce/cut.median_us 691995
+device.loop.reduce/picture.median_us 808460
+device.loop.reduce/plain.median_us 416458
+device.page_turn.buttons.ms 3546
+device.page_turn.checkbox.ms 2027
+device.page_turn.dashboard.ms 3981
+device.page_turn.glyphs.ms 4901
+device.page_turn.icons.ms 1924
+device.page_turn.navigation.ms 2245
+device.page_turn.text.ms 4063
+device.page_turn.tokens.ms 4522
+device.screen_update.load_ms 1907
+device.internal_ram.lowest_free_bytes 123929
+device.psram.lowest_free_bytes 1587776

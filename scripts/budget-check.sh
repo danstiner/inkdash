@@ -2,8 +2,8 @@
 # Hold a bench log's device numbers to the `device.` lines of firmware/perf-budget.
 # Usage: scripts/budget-check.sh LOG            check LOG, exit 1 on any line exceeded
 #        scripts/budget-check.sh --measure LOG  print what LOG measured, as `name value` lines
-# Times are microseconds for device.pure, milliseconds otherwise; a turn takes the slower of
-# its rounds. The heap lines are floors: the lowest free bytes in any phase.
+# A page turn takes the slower of its rounds. The `.lowest_free_bytes` lines are floors: the
+# lowest free bytes in any phase.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -16,22 +16,22 @@ measure() {
         /bench: bench \[[a-z_\/]+\]: .* us median of/ {
             name = $0; sub(/^.*bench: bench \[/, "", name); sub(/\].*$/, "", name)
             n = $0; sub(/ us median of.*$/, "", n); sub(/^.* /, "", n)
-            put("device.pure." name, n)
+            put("device.loop." name ".median_us", n)
         }
         /bench: turn \[.* -> .*\]:/ {
             name = $0; sub(/^.* -> /, "", name); sub(/\].*$/, "", name)
             n = $0; sub(/^.*total /, "", n); sub(/ ms.*$/, "", n)
-            more("device.turn." name, n)
+            more("device.page_turn." name ".ms", n)
         }
         /bench: load \[1872x1404\]:/ {
             n = $0; sub(/^.*touch /, "", n); sub(/ ms.*$/, "", n)
-            put("device.load.screen", n)
+            put("device.screen_update.load_ms", n)
         }
         /heap: heap \[.*\]: internal free [0-9]+, lowest in phase/ {
             n = $0; sub(/^.*internal free [0-9]+, lowest in phase /, "", n); sub(/,.*$/, "", n)
-            less("device.heap.internal_lowest", n)
+            less("device.internal_ram.lowest_free_bytes", n)
             n = $0; sub(/^.*psram free [0-9]+, lowest in phase /, "", n); sub(/[^0-9].*$/, "", n)
-            less("device.heap.psram_lowest", n)
+            less("device.psram.lowest_free_bytes", n)
         }
         BEGIN { bad = 0 }
     END { for (i = 1; i <= count; i++) print order[i], got[order[i]] }'
@@ -59,7 +59,7 @@ seen=$(measure "$log")
     END {
         for (name in want) {
             if (!(name in got)) { print "error: " name " is in firmware/perf-budget and the log has no such line." > "/dev/stderr"; bad = 1; continue }
-            floor = (name ~ /^device\.heap\./)
+            floor = (name ~ /\.lowest_free_bytes$/)
             if (floor ? got[name] + 0 < want[name] + 0 : got[name] + 0 > want[name] + 0) {
                 printf "error: %s: budget %s, measured %s.\n", name, (floor ? "at least " : "at most ") want[name], got[name] > "/dev/stderr"
                 bad = 1
