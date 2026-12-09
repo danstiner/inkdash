@@ -535,6 +535,14 @@ fn main() {
                 runner::a_finger_held_through_a_page_load_is_one_touch,
             ),
             Case::new(
+                "a_refresh_sends_the_whole_screen_and_prepares_the_controls_again",
+                runner::a_refresh_sends_the_whole_screen_and_prepares_the_controls_again,
+            ),
+            Case::new(
+                "a_change_can_clear_ghosts",
+                runner::a_change_can_clear_ghosts,
+            ),
+            Case::new(
                 "paging_through_every_view_ends_on_a_fresh_render",
                 runner::paging_through_every_view_ends_on_a_fresh_render,
             ),

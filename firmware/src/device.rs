@@ -6,47 +6,33 @@ use std::time::{Duration, Instant};
 use esp_idf_svc::hal::delay::Delay;
 use gt911::Report;
 use it8951::{Area, Mode};
-use render::{E1003, Event, Gestures, Rect, Waveform};
+use render::{E1003, Rect, Waveform};
 
 use crate::board::Board;
-use crate::touch::{Stamped, Touch};
+use crate::touch::{self, Stamped, Touch};
 
 /// A reading older than this is taken again before the next update.
 const TEMPERATURE_AGE: Duration = Duration::from_secs(60);
-/// A finger moves this far (px) and it is no longer a tap; this far along and it is a swipe.
-const SLOP: u16 = 36;
-const SWIPE: u16 = 144;
 /// `settle` waits for this long without a touching report, for at most `SETTLE_LIMIT`.
 const QUIET: Duration = Duration::from_millis(150);
+/// A load of more pixels than this is logged.
+const BIG: usize = 100_000;
 const SETTLE_LIMIT: Duration = Duration::from_secs(5);
+
+/// A touch report for `Runner::report`: fingers, the first one's raw place, and when it was read.
+pub type Read = (u8, Option<(u16, u16)>, Duration);
 
 pub struct Device<'a> {
     board: &'a mut Board,
     touch: &'a mut Touch,
     start: Instant,
-    gestures: Gestures,
-    pub events: VecDeque<Event>,
+    /// Reports read during a load, which the runner takes after the step, in order.
+    pub reads: VecDeque<Read>,
     /// The temperature declared for the real waveform tables.
     declared: u16,
     read_at: Instant,
     /// A waveform started by `show`: when, and what.
-    running: Option<(Instant, String)>,
-    /// When the first waveform since `clear_marks` started and when the last one ended.
-    pub marks: Marks,
-    /// When the finger last went down and when it was last read touching.
-    pub touched: Touched,
-}
-
-#[derive(Clone, Copy)]
-pub struct Touched {
-    pub down: Instant,
-    pub last: Instant,
-}
-
-#[derive(Default, Clone, Copy)]
-pub struct Marks {
-    pub started: Option<Instant>,
-    pub ended: Option<Instant>,
+    running: Option<(Instant, &'static str, Rect)>,
 }
 
 impl<'a> Device<'a> {
@@ -55,16 +41,10 @@ impl<'a> Device<'a> {
             board,
             touch,
             start: Instant::now(),
-            gestures: Gestures::new(SLOP, SWIPE),
-            events: VecDeque::new(),
+            reads: VecDeque::new(),
             declared,
             read_at: Instant::now(),
             running: None,
-            marks: Marks::default(),
-            touched: Touched {
-                down: Instant::now(),
-                last: Instant::now(),
-            },
         }
     }
 
@@ -111,11 +91,9 @@ impl<'a> Device<'a> {
         }
     }
 
-    /// After a flash: forgets the touch in progress, waits until the screen has been quiet
-    /// for `QUIET` (so a finger that began during the load is not read as a gesture), then
-    /// drops the events queued meanwhile.
+    /// Waits until the screen has been quiet for `QUIET` (so a finger that began during the
+    /// load is not read as a gesture), then drops the reports queued meanwhile.
     pub fn settle(&mut self) {
-        self.gestures = Gestures::new(SLOP, SWIPE);
         let start = Instant::now();
         let mut last = Instant::now();
         while last.elapsed() < QUIET && start.elapsed() < SETTLE_LIMIT {
@@ -128,56 +106,66 @@ impl<'a> Device<'a> {
                 Err(_) => std::thread::sleep(Duration::from_millis(10)),
             }
         }
-        self.events.clear();
+        self.reads.clear();
     }
 
-    /// Reads touch once and turns what it finds into events, for the loop between pages.
-    pub fn poll(&mut self, timeout: Duration) {
-        if let Ok(Some(stamped)) = self.touch.next(&mut self.board.i2c, timeout) {
-            feed(
-                &mut self.gestures,
-                &mut self.events,
-                &mut self.touched,
-                self.start,
-                stamped,
-            );
-        }
-        if let Some(event) = self.gestures.quiet(self.start.elapsed()) {
-            self.events.push_back(event);
-        }
+    /// Waits up to `timeout` for a touch report.
+    pub fn listen(&mut self, timeout: Duration) -> Result<Option<Read>, touch::TouchError> {
+        let stamped = self.touch.next(&mut self.board.i2c, timeout)?;
+        Ok(stamped.and_then(|s| read(self.start, s)))
     }
 
-    fn end_run(&mut self) {
-        if let Some((at, what)) = self.running.take() {
-            self.marks.ended = Some(Instant::now());
-            log::info!("show [{what}]: {} ms", at.elapsed().as_millis());
+    /// Loads `levels` into the area; with `listen`, reads touch between the chunks.
+    pub fn load_run(&mut self, area: Rect, levels: &[u8], listen: bool) -> anyhow::Result<()> {
+        let Device {
+            board,
+            touch,
+            reads,
+            start,
+            ..
+        } = self;
+        let Board { panel, i2c, .. } = &mut **board;
+        let area = Area {
+            x: area.x,
+            y: area.y,
+            w: area.w,
+            h: area.h,
+        };
+        if listen {
+            panel.load(area, levels, || {
+                if let Ok(Some(stamped)) = touch.try_next(i2c) {
+                    reads.extend(read(*start, stamped));
+                }
+            })?;
+        } else {
+            panel.load(area, levels, || {})?;
         }
+        Ok(())
+    }
+
+    /// Waits for the waveform and returns the line that says how long it ran, to be logged
+    /// by the caller.
+    pub fn wait_quiet(&mut self) -> anyhow::Result<Option<String>> {
+        self.board.panel.wait()?;
+        Ok(self.running.take().map(|(at, what, area)| {
+            format!(
+                "show [{what} {}x{}]: {} ms",
+                area.w,
+                area.h,
+                at.elapsed().as_millis()
+            )
+        }))
     }
 }
 
-/// A report in screen px to the recogniser; a finger off the screen counts as quiet.
-fn feed(
-    gestures: &mut Gestures,
-    events: &mut VecDeque<Event>,
-    touched: &mut Touched,
-    start: Instant,
-    (report, at): Stamped,
-) {
-    let now = at.saturating_duration_since(start);
-    let event = match report {
+/// A stamped report as the runner takes it; `None` for no news.
+fn read(start: Instant, (report, at): Stamped) -> Option<Read> {
+    let at = at.saturating_duration_since(start);
+    match report {
         Report::Nothing => None,
-        Report::Lifted => gestures.report(0, None, now),
-        Report::Touching { fingers, x, y } => {
-            gestures.report(fingers, E1003.touch.to_screen(&E1003, (x, y)), now)
-        }
-    };
-    if matches!(report, Report::Touching { .. }) {
-        touched.last = at;
+        Report::Lifted => Some((0, None, at)),
+        Report::Touching { fingers, x, y } => Some((fingers, Some((x, y)), at)),
     }
-    if matches!(event, Some(Event::Down(_))) {
-        touched.down = at;
-    }
-    events.extend(event);
 }
 
 impl render::Controller for Device<'_> {
@@ -196,43 +184,27 @@ impl render::Controller for Device<'_> {
     }
 
     fn wait(&mut self) -> anyhow::Result<()> {
-        self.board.panel.wait()?;
-        self.end_run();
+        if let Some(line) = self.wait_quiet()? {
+            log::info!("{line}");
+        }
         Ok(())
     }
 
     /// Reads touch between the chunks, so a report is stamped when it was read.
     fn load(&mut self, area: Rect, levels: &[u8]) -> anyhow::Result<()> {
         let t = Instant::now();
-        let Device {
-            board,
-            touch,
-            gestures,
-            events,
-            touched,
-            start,
-            ..
-        } = self;
-        let Board { panel, i2c, .. } = &mut **board;
-        let area_ = Area {
-            x: area.x,
-            y: area.y,
-            w: area.w,
-            h: area.h,
-        };
-        panel.load(area_, levels, || {
-            if let Ok(Some(stamped)) = touch.try_next(i2c) {
-                feed(gestures, events, touched, *start, stamped);
-            }
-        })?;
-        log::info!(
-            "load [{},{} {}x{}]: {} ms",
-            area.x,
-            area.y,
-            area.w,
-            area.h,
-            t.elapsed().as_millis()
-        );
+        self.load_run(area, levels, true)?;
+        // A control's look is small and must not wait on the log.
+        if levels.len() > BIG {
+            log::info!(
+                "load [{},{} {}x{}]: {} ms",
+                area.x,
+                area.y,
+                area.w,
+                area.h,
+                t.elapsed().as_millis()
+            );
+        }
         Ok(())
     }
 
@@ -250,9 +222,7 @@ impl render::Controller for Device<'_> {
             },
             mode,
         )?;
-        let now = Instant::now();
-        self.marks.started.get_or_insert(now);
-        self.running = Some((now, format!("{name} {}x{}", area.w, area.h)));
+        self.running = Some((Instant::now(), name, area));
         Ok(())
     }
 
