@@ -17,6 +17,10 @@ Designed to run for months on a battery, so you can put it wherever it's most us
 
 `cargo test` runs the tests for the shared crates.
 
+`cargo test -p addon` runs the add-on's tests.
+
+`scripts/addon-bundle.sh` writes the add-on to `out/inkdash-addon/`, a static `x86_64-unknown-linux-musl` binary beside its app files; it needs `rustup target add x86_64-unknown-linux-musl`. Copy the folder into Home Assistant's `addons` share to install it.
+
 `cargo run -p desktop -- all out/gallery` draws every gallery page as the panel will show it, one PNG each.
 
 The firmware in `firmware/` builds with `cd firmware && cargo build --release` after `scripts/patch-crates.sh` (run once) has made the patched crates in `.patched/`, using the `esp` Rust toolchain: `cargo install espup espflash@4 ldproxy`, then `espup install --toolchain-version 1.97.0.0`.
