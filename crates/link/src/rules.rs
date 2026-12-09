@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use protocol::{Context, DashState, Read, ToDevice, UtcMillis, decode};
 
 /// How long after a connection ends the add-on may stay unheard before it is `Lost`.
-pub const GRACE: Duration = Duration::from_secs(30);
+pub const GRACE: Duration = Duration::from_secs(5 * 60);
 
 const RETRY_MAX: Duration = Duration::from_secs(60);
 /// Failures after which the retry has reached `RETRY_MAX`.
@@ -357,15 +357,16 @@ mod tests {
     fn a_closed_connection_is_lost_after_the_grace_once() {
         let (mut link, t) = (link(), Instant::now());
         link.heard(&heartbeat(1), t);
-        link.closed(t + s(10));
-        assert_eq!(link.next_tick(), Some(t + s(10) + GRACE));
-        assert!(link.tick(t + s(39)).is_empty());
-        let lost = link.tick(t + s(40));
+        let closed = t + s(10);
+        link.closed(closed);
+        assert_eq!(link.next_tick(), Some(closed + GRACE));
+        assert!(link.tick(closed + GRACE - s(1)).is_empty());
+        let lost = link.tick(closed + GRACE);
         assert_eq!(
             lost.iter().collect::<Vec<_>>(),
             [Change::Status(Status::Lost)]
         );
-        assert!(link.tick(t + s(41)).is_empty());
+        assert!(link.tick(closed + GRACE + s(1)).is_empty());
         assert_eq!(link.next_tick(), None);
     }
 

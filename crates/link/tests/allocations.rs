@@ -6,7 +6,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use link::{Change, Link, Status};
 use protocol::{
@@ -99,7 +99,7 @@ fn hearing_frames_allocates_nothing() {
             .count();
     }
     link.closed(t);
-    let lost = black_box(&mut link).tick(black_box(t + Duration::from_secs(60)));
+    let lost = black_box(&mut link).tick(black_box(t + link::GRACE));
     let state_seen = link.state().is_some();
     let allocations = CALLS.load(Relaxed) - before;
 
