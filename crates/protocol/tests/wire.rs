@@ -167,7 +167,7 @@ fn state_with_slots(slots: impl FnOnce(&mut Encoder<&mut Vec<u8>>)) -> Vec<u8> {
 #[test]
 fn an_unknown_field_is_ignored() {
     // A v1.7 state: one more field in the envelope, the state, the
-    // context, the zone, every slot, the widget, the clock and its days.
+    // context, the time zone, every slot, the widget, the clock and its days.
     let mut out = Vec::new();
     let mut e = Encoder::new(&mut out);
     e.array(5)
@@ -181,7 +181,7 @@ fn an_unknown_field_is_ignored() {
     e.array(4).unwrap(); // state
     e.array(3).unwrap(); // context
     e.i64(1_765_272_900_000).unwrap();
-    e.array(3).unwrap(); // zone
+    e.array(3).unwrap(); // time zone
     e.i32(0).unwrap().null().unwrap().str("dst").unwrap();
     e.str("context extra").unwrap();
     e.u16(0).unwrap(); // layout
