@@ -23,8 +23,8 @@ ci.screen_update.model_ms 1024
 # The device. lines come from one bench run of the firmware: the measure plus 15 %, floors minus 15 %.
 # The `draw/*/cold` lines take 30 %: a cold draw depends on the state of the heap.
 # Names with a `+`, such as `blend+prep`, are logged but not budgeted.
-device.loop.area/tracking.median_us 118631
-device.loop.change/checkbox.median_us 123440
+device.loop.area/tracking.median_us 43083
+device.loop.change/checkbox.median_us 46166
 device.loop.covers.median_us 627
 device.loop.diff/changed.median_us 107746
 device.loop.diff/same.median_us 66282

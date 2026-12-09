@@ -60,8 +60,8 @@ impl Platform for InkPlatform {
     }
 }
 
-/// What a surface has done: calls into Slint's line renderer, those of them that prepared the
-/// whole scene, lines Slint blended, and pixels reduced to levels.
+/// What a surface has done: calls into Slint's line renderer, those of them for which Slint
+/// prepared the whole screen, lines Slint blended, and pixels reduced to levels.
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Work {
@@ -265,8 +265,8 @@ impl Surface {
         });
     }
 
-    /// One call into Slint's line renderer, counted; as a whole one when Slint prepared the
-    /// whole screen for it.
+    /// One call into Slint's line renderer, counted; as a whole one when what Slint prepared
+    /// spans the screen.
     fn walk(
         &self,
         renderer: &SoftwareRenderer,
@@ -275,7 +275,7 @@ impl Surface {
         let region = renderer.render_by_line(lines);
         Counts::add(&self.counts.walks, 1);
         let screen = PhysicalSize::new(u32::from(self.panel.width), u32::from(self.panel.height));
-        if region.iter().any(|(_, size)| size == screen) {
+        if region.bounding_box_size() == screen {
             Counts::add(&self.counts.whole, 1);
         }
         region
