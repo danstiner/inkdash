@@ -85,5 +85,5 @@ device.page_turn.navigation.ms 1444
 device.page_turn.text.ms 2180
 device.page_turn.tokens.ms 2595
 device.screen_update.load_ms 615
-device.internal_ram.lowest_free_bytes 123929
+device.internal_ram.lowest_free_bytes 127880
 device.psram.lowest_free_bytes 4100260
