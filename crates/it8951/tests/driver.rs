@@ -69,6 +69,12 @@ fn init_resets_runs_and_declares_vcom_and_temperature() {
             (0x6000, 0x0011),
             (0x0000, 0x0004),
             (0x0000, 1),
+            (0x6000, 0x0011),
+            (0x0000, 0x0208),
+            (0x0000, 0x36E0),
+            (0x6000, 0x0011),
+            (0x0000, 0x020A),
+            (0x0000, 0x0011),
         ]
     );
     assert!(fake.every_frame_opened_ready());
@@ -130,12 +136,55 @@ fn area(x: u16, y: u16, w: u16, h: u16) -> Area {
     Area { x, y, w, h }
 }
 
+/// Rows of `w` levels packed as a load takes them: four to a word, the first of the
+/// controller's columns in the low nibble. Mirrored, its columns run right to left.
+fn pack(levels: &[u8], w: usize, mirror: bool) -> Vec<u16> {
+    let word = |four: &[u8]| four.iter().rev().fold(0, |w, &l| w << 4 | u16::from(l));
+    let row = |row: &[u8]| {
+        let mut row = row.to_vec();
+        if mirror {
+            row.reverse();
+        }
+        row.chunks(4).map(word).collect::<Vec<u16>>()
+    };
+    levels.chunks(w).flat_map(row).collect()
+}
+
+#[test]
+fn the_load_is_the_frames_bytes() {
+    // Rows of 200 bytes, so a chunk ends inside a row.
+    let words: Vec<u16> = (0..100 * 50u32)
+        .map(|i| (i.wrapping_mul(0x9e37_79b9) >> 13) as u16)
+        .collect();
+    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_be_bytes()).collect();
+    for mirror in [false, true] {
+        let fake = Fake::new();
+        let mut d = ready_driver(&fake).mirror_x(mirror);
+        d.load(area(8, 0, 400, 50), &words, || {}).unwrap();
+        assert_eq!(fake.pixel_bytes(), bytes, "mirror {mirror}");
+        assert_eq!(fake.pixel_writes(), [4092, 4092, 1816]);
+    }
+    // The words a mirrored frame keeps for levels 0 to 7 at x 16 to 23, as render's
+    // `a_frame_is_packed_as_the_controller_takes_it` has them.
+    let frame = [0x4567, 0x0123];
+    assert_eq!(pack(&[0, 1, 2, 3, 4, 5, 6, 7], 8, true), frame);
+    let fake = Fake::new();
+    let mut d = ready_driver(&fake).mirror_x(true);
+    d.load(area(16, 5, 8, 1), &frame, || {}).unwrap();
+    assert_eq!(fake.pixel_bytes(), [0x45, 0x67, 0x01, 0x23]);
+    let memory = fake.memory();
+    for x in 0..8 {
+        assert_eq!(memory[5 * 1872 + 1872 - 1 - (16 + x)], x as u8);
+    }
+}
+
 #[test]
 fn a_load_lands_pixel_for_pixel() {
     let fake = Fake::new();
     let mut d = ready_driver(&fake);
     let px = levels(8 * 3);
-    d.load(area(16, 5, 8, 3), &px, || {}).unwrap();
+    d.load(area(16, 5, 8, 3), &pack(&px, 8, false), || {})
+        .unwrap();
     assert_eq!(fake.load_address(), 0x0011_36E0);
     assert_eq!(fake.pixel_frames(), 1);
     let memory = fake.memory();
@@ -147,13 +196,9 @@ fn a_load_lands_pixel_for_pixel() {
         px.iter().filter(|&&l| l != 0).count()
     );
     let pairs = fake.pairs();
+    // The image address was written at init and is not written again.
     assert_eq!(
-        pairs[..4],
-        [(0x6000, 0x0011), (0, 0x0208), (0, 0x36E0), (0x6000, 0x0011)]
-    );
-    assert_eq!(pairs[4..6], [(0, 0x020A), (0, 0x0011)]);
-    assert_eq!(
-        pairs[6..],
+        pairs,
         [
             (0x6000, 0x0021),
             (0, 0x20),
@@ -166,6 +211,36 @@ fn a_load_lands_pixel_for_pixel() {
     );
     assert!(fake.every_frame_opened_ready());
     assert!(fake.every_frame_flushed());
+    assert!(fake.pixels_went_fast());
+    assert!(!fake.read_went_fast());
+}
+
+#[test]
+fn memory_reads_back_what_was_loaded() {
+    let fake = Fake::new();
+    let mut d = ready_driver(&fake);
+    // Whole rows, so the area is a run of words in the memory: 1872 / 4 words a row.
+    let words: Vec<u16> = (0..468 * 10u32)
+        .map(|i| (i.wrapping_mul(0x9e37_79b9) >> 11) as u16)
+        .collect();
+    d.load(area(0, 7, 1872, 10), &words, || {}).unwrap();
+    // More than one burst, and a start that is not the first word.
+    let mut back = vec![0u16; 468 * 10 - 5];
+    d.read_memory(468 * 7 + 5, &mut back).unwrap();
+    assert!(back == words[5..]);
+    assert!(!fake.read_went_fast());
+}
+
+#[test]
+fn a_read_back_waits_for_ready() {
+    let fake = Fake::new();
+    let mut d = ready_driver(&fake);
+    fake.busy_polls_after_word(3);
+    let mut back = [0u16; 8];
+    d.read_memory(0, &mut back).unwrap();
+    assert!(fake.every_frame_opened_ready());
+    fake.stuck_busy();
+    assert!(matches!(d.read_memory(0, &mut back), Err(Error::NotReady)));
 }
 
 #[test]
@@ -173,13 +248,14 @@ fn a_mirrored_panel_loads_and_shows_flipped() {
     let fake = Fake::new();
     let mut d = ready_driver(&fake).mirror_x(true);
     let px = levels(8 * 2);
-    d.load(area(16, 0, 8, 2), &px, || {}).unwrap();
+    d.load(area(16, 0, 8, 2), &pack(&px, 8, true), || {})
+        .unwrap();
     let memory = fake.memory();
     for (i, level) in px.iter().enumerate() {
         let (row, col) = (i / 8, i % 8);
         assert_eq!(memory[row * 1872 + 1872 - 1 - (16 + col)], *level);
     }
-    assert_eq!(fake.pairs()[8], (0, 1872 - 16 - 8));
+    assert_eq!(fake.pairs()[2], (0, 1872 - 16 - 8));
     fake.clear_events();
     d.start(area(16, 0, 8, 2), Mode::Du).unwrap();
     assert_eq!(fake.pairs()[1], (0, 1872 - 16 - 8));
@@ -197,12 +273,12 @@ fn an_area_off_the_grid_or_the_screen_is_refused() {
         area(0, 0, 0, 1),
         area(0, 0, 4, 0),
     ] {
-        let px = levels(usize::from(a.w) * usize::from(a.h));
+        let px = vec![0; usize::from(a.w / 4) * usize::from(a.h)];
         assert!(matches!(d.load(a, &px, || {}), Err(Error::Area)), "{a:?}");
         assert!(matches!(d.start(a, Mode::Gc16), Err(Error::Area)), "{a:?}");
     }
     assert!(matches!(
-        d.load(area(0, 0, 4, 2), &[0; 7], || {}),
+        d.load(area(0, 0, 4, 2), &[0; 3], || {}),
         Err(Error::Area)
     ));
     assert!(fake.words().is_empty());
@@ -214,7 +290,8 @@ fn between_runs_after_every_chunk() {
     let mut d = ready_driver(&fake).mirror_x(true);
     // 400 x 100 pixels are 20,000 bytes: five chunks.
     let (mut calls, px) = (0, levels(400 * 100));
-    d.load(area(8, 0, 400, 100), &px, || calls += 1).unwrap();
+    d.load(area(8, 0, 400, 100), &pack(&px, 400, true), || calls += 1)
+        .unwrap();
     assert_eq!(calls, (400usize * 100 / 2).div_ceil(4092));
     assert_eq!(fake.pixel_frames(), 1);
     let memory = fake.memory();
@@ -246,12 +323,12 @@ fn nothing_is_sent_while_a_waveform_runs() {
     d.start(area(0, 0, 4, 1), Mode::Du).unwrap();
     let sent = fake.words().len();
     assert!(matches!(
-        d.load(area(0, 0, 4, 1), &[1; 4], || {}),
+        d.load(area(0, 0, 4, 1), &[0x1111], || {}),
         Err(Error::NotReady)
     ));
     assert_eq!(fake.words().len(), sent);
     fake.end_waveform();
-    d.load(area(0, 0, 4, 1), &[1; 4], || {}).unwrap();
+    d.load(area(0, 0, 4, 1), &[0x1111], || {}).unwrap();
     assert!(fake.every_frame_opened_ready());
 }
 

@@ -1,5 +1,8 @@
 //! The bench build: the shared cases, then the device's own, in lines scripts/bench.sh reads.
 
+#[cfg(feature = "clock")]
+use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
@@ -138,12 +141,23 @@ pub fn run(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow::Resul
     turns(&mut pipe, &mut dev, &zones)?;
     at_rest();
     stack("slint thread");
+    #[cfg(feature = "clock")]
+    clock_test(&mut dev, pipe.shown())?;
 
     {
         let first = pipe.first(&zones);
         send(&mut dev, &first, &pipe.shown().levels)?;
     }
     pipe.next().hide()?;
+    drop(pipe);
+    // Slint's cases come last: they leave the heap too broken up for another pipeline, and
+    // each holds its own frames, so no pipeline may be alive while they run.
+    alloc::reset();
+    slint_cases()?;
+    // The threads of the cold draws exist only here, so this phase's heap line is logged
+    // as the bench's own and does not count toward the budget's floors.
+    alloc::log_allocs("slint cases");
+    log::info!("{}", heap::phase_text("slint cases"));
     log::info!("bench: done");
     Ok(())
 }
@@ -186,6 +200,65 @@ fn pure_cases() {
     }
 }
 
+/// The stack of a cold draw's thread, internal like the Slint thread's. The Slint thread
+/// has used under 40 KB of its 128 KB, and a whole 128 KB block is not to be had in internal
+/// RAM once the first draws have fragmented it.
+const COLD_STACK: usize = 64 * 1024;
+
+/// The shared cases that need Slint, on this thread, which has the fonts. The count lines
+/// carry the work behind each case.
+fn slint_cases() -> anyhow::Result<()> {
+    heap::log("bench slint cases");
+    let mut samples = Vec::new();
+    let mut counts = Vec::new();
+    let ran = cores("slint", || {
+        bench::slint(
+            PURE_RUNS,
+            COLD_STACK,
+            note_cold_stack,
+            &mut |sample| samples.push(sample),
+            &mut |line| {
+                counts.push(line);
+                heap_after_case();
+            },
+        )
+    });
+    for sample in samples {
+        log::info!("{sample}");
+    }
+    for line in counts {
+        log::info!("{line}");
+    }
+    heap::log("slint cases done");
+    stack("slint thread, after the slint cases");
+    let used = COLD_USED.load(Ordering::Relaxed);
+    log::info!(
+        "stack: cold draw thread, {COLD_STACK} bytes, worst high-water {used} bytes used, {} free",
+        COLD_STACK.saturating_sub(used)
+    );
+    let waits = ran.context("a cold draw's thread did not spawn")?;
+    log::info!("bench: spawn retries: {waits} waits of 10 ms");
+    Ok(())
+}
+
+/// The most of its stack any cold draw's thread has used.
+static COLD_USED: AtomicUsize = AtomicUsize::new(0);
+
+/// Runs at the end of a cold draw, on its thread: keeps the worst stack use.
+fn note_cold_stack() {
+    // SAFETY: a null handle asks for the calling task's own high-water mark.
+    let free = unsafe { sys::uxTaskGetStackHighWaterMark(std::ptr::null_mut()) } as usize;
+    COLD_USED.fetch_max(COLD_STACK.saturating_sub(free), Ordering::Relaxed);
+}
+
+/// The heap after a case's counts, and the largest block PSRAM could still give.
+fn heap_after_case() {
+    heap::log("slint case");
+    // SAFETY: the call only reads allocator counters.
+    let big = unsafe { sys::heap_caps_get_largest_free_block(sys::MALLOC_CAP_SPIRAM) };
+    log::info!("heap [slint case]: largest psram block {big}");
+}
+
 /// The areas `loads` times: the whole screen, and the sizes M2's pictures and bands load.
 const LOADS: [Rect; 3] = [
     Rect::new(0, 0, 1872, 1404),
@@ -197,11 +270,12 @@ const LOADS: [Rect; 3] = [
 ///
 /// `pack` is the bus that drops what it is sent; `wire` the real bus with nothing between
 /// the chunks; `touch` the real bus with a touch read after each, as the firmware loads. The
-/// CPU packs a chunk, then spins in the SPI driver until the bus has taken it, so the time
-/// in the driver beyond packing is `wire` less `pack`.
+/// CPU copies a chunk out of the packed levels, then spins in the SPI driver until the bus has
+/// taken it, so the time in the driver beyond the copy is `wire` less `pack`.
 fn loads(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
     for area in LOADS {
         let levels = shown.area(area);
+        let px = u64::from(area.w) * u64::from(area.h);
         let (mut chip, _) = bench::null_chip();
         let chip_area = it8951::Area {
             x: area.x,
@@ -209,16 +283,16 @@ fn loads(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
             w: area.w,
             h: area.h,
         };
-        let pack = bench::measure("pack", "px", levels.len() as u64, LOAD_RUNS, || {
+        let pack = bench::measure("pack", "px", px, LOAD_RUNS, || {
             chip.load(chip_area, &levels, || {})
                 .expect("the null bus takes the load");
         });
         let wire = cores(&format!("load {}x{}", area.w, area.h), || {
-            bench::measure("wire", "px", levels.len() as u64, LOAD_RUNS, || {
+            bench::measure("wire", "px", px, LOAD_RUNS, || {
                 dev.load_run(area, &levels, false).expect("the panel loads");
             })
         });
-        let touch = bench::measure("touch", "px", levels.len() as u64, LOAD_RUNS, || {
+        let touch = bench::measure("touch", "px", px, LOAD_RUNS, || {
             dev.load_run(area, &levels, true).expect("the panel loads");
         });
         let (pack, wire, touch) = (pack.median_us, wire.median_us, touch.median_us);
@@ -236,6 +310,121 @@ fn loads(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "clock")]
+/// The clocks the SPI divider gives from the 80 MHz source up to 40 MHz, in Hz, and the 10 MHz
+/// base they are compared with.
+const CLOCKS: [u32; 7] = [
+    10_000_000, 11_428_571, 13_333_333, 16_000_000, 20_000_000, 26_666_667, 40_000_000,
+];
+#[cfg(feature = "clock")]
+/// Loads of each pattern at each clock, whole screen and band by turns.
+const CLOCK_LOADS: u32 = 20;
+#[cfg(feature = "clock")]
+const BAND: Rect = Rect::new(32, 540, 1808, 324);
+#[cfg(feature = "clock")]
+/// Words read back at a time.
+const READ_WORDS: usize = 16384;
+
+#[cfg(feature = "clock")]
+/// The words of a pattern for an area: alternating nibbles, a page, or noise from a fixed seed.
+fn pattern(name: &str, area: Rect, shown: &Frame) -> Vec<u16> {
+    let words = area.words() * usize::from(area.h);
+    match name {
+        "nibbles" => vec![0xF0F0; words],
+        "page" => shown.area(area),
+        _ => {
+            let mut x = 0x2545_F491u32 ^ words as u32;
+            (0..words)
+                .map(|_| {
+                    x ^= x << 13;
+                    x ^= x >> 17;
+                    x ^= x << 5;
+                    (x >> 8) as u16
+                })
+                .collect()
+        }
+    }
+}
+
+#[cfg(feature = "clock")]
+/// A hash of the words of image memory `rows` rows from the top, read back at the base clock.
+fn read_back(dev: &mut Device, rows: Range<u16>) -> anyhow::Result<u64> {
+    let per_row = u32::from(E1003.screen().w) / 4;
+    let (first, last) = (
+        u32::from(rows.start) * per_row,
+        u32::from(rows.end) * per_row,
+    );
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    let mut buf = vec![0u16; READ_WORDS];
+    for at in (first..last).step_by(READ_WORDS) {
+        let n = READ_WORDS.min((last - at) as usize);
+        dev.read_memory(at, &mut buf[..n])?;
+        for w in &buf[..n] {
+            hash = (hash ^ u64::from(*w)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    Ok(hash)
+}
+
+#[cfg(feature = "clock")]
+/// Loads the area's words and reads its rows back.
+fn load_and_read(dev: &mut Device, area: Rect, words: &[u16]) -> anyhow::Result<(u64, Duration)> {
+    let t = Instant::now();
+    dev.load_run(area, words, false)?;
+    let took = t.elapsed();
+    Ok((read_back(dev, area.y..area.bottom())?, took))
+}
+
+#[cfg(feature = "clock")]
+/// Loads three patterns at each clock the SPI divider gives, whole screen and band by turns,
+/// and compares each read-back (at 10 MHz) with the one taken after the same loads at 10 MHz.
+fn clock_test(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
+    let screen = E1003.screen();
+    let names = ["nibbles", "page", "noise"];
+    let mut reference = Vec::new();
+    let mut words = Vec::new();
+    for name in names {
+        let (whole, band) = (pattern(name, screen, shown), pattern(name, BAND, shown));
+        dev.set_load_clock(CLOCKS[0])?;
+        let w = load_and_read(dev, screen, &whole)?.0;
+        let b = load_and_read(dev, BAND, &band)?.0;
+        log::info!("clock [ref {name}]: whole {w:016x}, band {b:016x}");
+        reference.push((w, b));
+        words.push((whole, band));
+    }
+    for hz in CLOCKS {
+        dev.set_load_clock(hz)?;
+        let (mut clean, mut loads, mut whole_ms) = (0, 0, Vec::new());
+        for (&(want_whole, want_band), (whole, band)) in reference.iter().zip(&words) {
+            for i in 0..CLOCK_LOADS {
+                let (area, words, want) = if i % 2 == 0 {
+                    (screen, whole, want_whole)
+                } else {
+                    (BAND, band, want_band)
+                };
+                loads += 1;
+                match load_and_read(dev, area, words) {
+                    Ok((got, took)) => {
+                        clean += u32::from(got == want);
+                        if i % 2 == 0 {
+                            whole_ms.push(took.as_millis());
+                        }
+                    }
+                    Err(e) => log::warn!("clock [{hz}]: {e:?}"),
+                }
+            }
+        }
+        whole_ms.sort_unstable();
+        log::info!(
+            "clock [{:.1}]: {clean} of {loads} clean, load {} ms",
+            f64::from(hz) / 1e6,
+            whole_ms.get(whole_ms.len() / 2).copied().unwrap_or(0)
+        );
+    }
+    dev.set_load_clock(crate::board::LOAD_HZ)?;
+    Ok(())
+}
+
 /// A page change: from the call to `advance` to the last wait. `draw` is `advance`, `load` is
 /// the loads and `show` the rest: waveforms, waits and table switches.
 fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyhow::Result<()> {
@@ -249,7 +438,7 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
         alloc::reset();
         let (updates, draw, total) = cores(&format!("turn {}", page.name()), || {
             let t = Instant::now();
-            let updates = pipe.advance(|app| page.apply(app), zones);
+            let updates = pipe.redraw(|app| page.apply(app), zones);
             let draw = t.elapsed();
             let mut timed = Timed {
                 dev: &mut *dev,
@@ -333,7 +522,7 @@ impl Controller for Timed<'_, '_> {
         Ok(())
     }
 
-    fn load(&mut self, area: Rect, levels: &[u8]) -> anyhow::Result<()> {
+    fn load(&mut self, area: Rect, levels: &[u16]) -> anyhow::Result<()> {
         let t = Instant::now();
         let loaded = self.dev.load_run(area, levels, true);
         *self.loaded += t.elapsed();
@@ -474,7 +663,7 @@ fn runner_phases(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow:
     for turn in 0..ui::views().len() {
         page.next();
         alloc::reset();
-        runner.change(|app| page.apply(app));
+        runner.redraw(|app| page.apply(app));
         settle(&mut runner)?;
         // The runner takes a page's looks inside the change, so the two are one phase.
         if turn == 0 {
@@ -536,7 +725,7 @@ fn sweep_draws(limit: usize) -> anyhow::Result<()> {
         for _ in 0..ui::views().len() {
             page.next();
             let t = Instant::now();
-            pipe.advance(|app| page.apply(app), &zones);
+            pipe.redraw(|app| page.apply(app), &zones);
             round.push((page.name(), t.elapsed().as_millis()));
             // The idle tasks feed the watchdog only when this thread lets them run.
             std::thread::sleep(Duration::from_millis(10));

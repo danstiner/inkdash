@@ -148,13 +148,14 @@ fn black_and_white_or_grey() {
 #[test]
 fn an_image_of_a_frame() {
     let mut f = Frame::new(Panel {
-        width: 3,
-        height: 2,
+        width: 8,
+        height: 4,
         levels: 16,
         ..E1003
     });
-    f.row_mut(1)[2] = 7;
-    assert_eq!(Image::of(&f), img(&[255, 255, 255, 255, 255, 119]));
+    f.fill(Rect::new(3, 2, 1, 1), 0);
+    f.fill(Rect::new(5, 3, 1, 1), 7);
+    assert_eq!(Image::of(&f), marked());
 }
 
 #[test]

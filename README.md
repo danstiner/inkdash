@@ -17,6 +17,10 @@ Designed to run for months on a battery, so you can put it wherever it's most us
 
 `cargo test` runs the tests for the shared crates.
 
+`cargo test -p addon` runs the add-on's tests.
+
+`scripts/addon-bundle.sh` writes the add-on to `out/inkdash-addon/`, a static `x86_64-unknown-linux-musl` binary beside its app files; it needs `rustup target add x86_64-unknown-linux-musl`. Copy the folder into Home Assistant's `addons` share to install it.
+
 `cargo run -p desktop -- all out/gallery` draws every gallery page as the panel will show it, one PNG each.
 
 The firmware in `firmware/` builds with `cd firmware && cargo build --release` after `scripts/patch-crates.sh` (run once) has made the patched crates in `.patched/`, using the `esp` Rust toolchain: `cargo install espup espflash@4 ldproxy`, then `espup install --toolchain-version 1.97.0.0`.
@@ -35,7 +39,7 @@ Every flash resets the update slot to `ota_0`, and `--first` also clears the cra
 
 The device's log goes to `out/device.log` (`scripts/flash.sh [--first] [SECONDS]` records SECONDS of it, 30 by default) and is printed when the script ends.
 
-`scripts/bench.sh [SECONDS]` flashes a build with the benchmark cases, which run without a finger, records `out/bench.log` until `bench: done`, prints the `bench`, `turn`, `load`, `hash` and `cores` lines and fails if a page's hash differs from the desktop's.
+`scripts/bench.sh [SECONDS]` flashes a build with the benchmark cases, which run without a finger, records `out/bench.log` until `bench: done`, prints the `bench`, `turn`, `load`, `hash` and `cores` lines and fails if a page's hash differs from the desktop's. `FEATURES=bench,clock scripts/bench.sh 1500` adds the SPI clock test, which reads loads back at each clock and takes about ten minutes.
 
 [`docs/hardware.md`](docs/hardware.md) lists the E1003's pins and buses and what we measured of its panel controller.
 

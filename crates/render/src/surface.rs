@@ -106,6 +106,7 @@ impl Surface {
     }
 
     fn make<T>(panel: Panel, tracking: bool, make: impl FnOnce() -> T) -> (Surface, T) {
+        panel.check();
         // Slint's platform is per thread: set it the first time this thread gets here.
         // A second `set_platform` fails, which only means it is already set.
         let _ = slint::platform::set_platform(Box::new(InkPlatform {
@@ -167,15 +168,17 @@ impl Surface {
         });
     }
 
-    /// A draw of the whole scene that blends every line and reduces none.
+    /// A draw of the whole scene that blends every line and reduces none. `each` gets a
+    /// line's row, the column of its first pixel, and its greys.
     #[doc(hidden)]
-    pub fn probe_blend(&self) {
+    pub fn probe_blend(&self, each: impl FnMut(usize, usize, &[Grey])) {
         self.window.request_redraw();
         self.window.draw_if_needed(|renderer| {
             Counts::add(&self.counts.walks, 1);
             renderer.render_by_line(BlendLines {
                 counts: &self.counts,
                 line: vec![Grey(255); usize::from(self.panel.width)],
+                each,
             });
         });
     }
@@ -190,16 +193,17 @@ impl Surface {
     pub fn render(&self, zones: &Zones) -> Frame {
         let mut frame = Frame::new(self.panel);
         self.draw(&[self.panel.screen()], zones, |x, y, levels| {
-            frame.row_mut(y)[usize::from(x)..][..levels.len()].copy_from_slice(levels);
+            let w = (levels.len() * 4) as u16;
+            frame.span_mut(x, y, w).copy_from_slice(levels);
         });
         frame
     }
 
-    /// Draws `areas`, which must not overlap: `row` gets the levels of each of their rows, with
-    /// the screen px of the first. Only their lines are blended.
+    /// Draws `areas`, which are on the grid and must not overlap: `row` gets the packed levels
+    /// of each of their rows, with the screen px of the first. Only their lines are blended.
     ///
     /// Afterwards Slint has nothing left to redraw.
-    pub fn draw(&self, areas: &[Rect], zones: &Zones, row: impl FnMut(u16, u16, &[u8])) {
+    pub fn draw(&self, areas: &[Rect], zones: &Zones, row: impl FnMut(u16, u16, &[u16])) {
         self.renders.set(self.renders.get() + 1);
         let width = usize::from(self.panel.width);
         self.window.request_redraw();
@@ -219,7 +223,7 @@ impl Surface {
                 areas,
                 row,
                 line: vec![Grey(255); width],
-                levels: vec![0; width],
+                levels: vec![Panel::flat(self.panel.levels - 1); width.div_ceil(4)],
             });
         });
     }
@@ -246,8 +250,8 @@ impl Surface {
         })
     }
 
-    /// Draws what changed since the last draw: each area on the grid, with its levels.
-    pub fn render_changed(&self, zones: &Zones) -> Vec<(Rect, Vec<u8>)> {
+    /// Draws what changed since the last draw: each area on the grid, with its packed levels.
+    pub fn render_changed(&self, zones: &Zones) -> Vec<(Rect, Vec<u16>)> {
         let mut spans = Spans::default();
         let mut region = None;
         self.window.draw_if_needed(|renderer| {
@@ -263,7 +267,7 @@ impl Surface {
         let Some(region) = region else {
             return Vec::new();
         };
-        let white = self.panel.levels - 1;
+        let (panel, white) = (self.panel, Panel::flat(self.panel.levels - 1));
         region
             .iter()
             .map(|(pos, size)| {
@@ -273,8 +277,7 @@ impl Surface {
                     size.width as u16,
                     size.height as u16,
                 );
-                let w = usize::from(area.w);
-                let mut levels = vec![white; w * usize::from(area.h)];
+                let mut levels = vec![white; area.words() * usize::from(area.h)];
                 for span in spans
                     .spans
                     .iter()
@@ -282,10 +285,9 @@ impl Surface {
                 {
                     let (a, b) = (span.x.max(area.x), span.right().min(area.right()));
                     if a < b {
-                        let row = usize::from(span.y - area.y) * w + usize::from(a - area.x);
-                        let from = span.at + usize::from(a - span.x);
-                        levels[row..row + usize::from(b - a)]
-                            .copy_from_slice(&spans.data[from..from + usize::from(b - a)]);
+                        let line = Rect::new(span.x, span.y, span.len, 1);
+                        let from = &spans.data[span.at..][panel.words_at(line, a, span.y, b - a)];
+                        levels[panel.words_at(area, a, span.y, b - a)].copy_from_slice(from);
                     }
                 }
                 (area, levels)
@@ -334,24 +336,26 @@ impl LineBufferProvider for Skip {
     fn process_line(&mut self, _: usize, _: core::ops::Range<usize>, _: impl FnOnce(&mut [Grey])) {}
 }
 
-struct BlendLines<'a> {
+struct BlendLines<'a, F> {
     counts: &'a Counts,
     line: Vec<Grey>,
+    each: F,
 }
 
-impl LineBufferProvider for BlendLines<'_> {
+impl<F: FnMut(usize, usize, &[Grey])> LineBufferProvider for BlendLines<'_, F> {
     type TargetPixel = Grey;
 
     fn process_line(
         &mut self,
-        _: usize,
+        y: usize,
         range: core::ops::Range<usize>,
         render_fn: impl FnOnce(&mut [Grey]),
     ) {
         Counts::add(&self.counts.lines, 1);
-        let line = &mut self.line[range];
+        let line = &mut self.line[range.clone()];
         line.fill(Grey(255));
         render_fn(line);
+        (self.each)(y, range.start, line);
     }
 }
 
@@ -362,10 +366,11 @@ struct AreaLines<'a, F> {
     areas: &'a [Rect],
     row: F,
     line: Vec<Grey>,
-    levels: Vec<u8>,
+    /// One run's packed levels.
+    levels: Vec<u16>,
 }
 
-impl<F: FnMut(u16, u16, &[u8])> LineBufferProvider for AreaLines<'_, F> {
+impl<F: FnMut(u16, u16, &[u16])> LineBufferProvider for AreaLines<'_, F> {
     type TargetPixel = Grey;
 
     fn process_line(
@@ -388,7 +393,10 @@ impl<F: FnMut(u16, u16, &[u8])> LineBufferProvider for AreaLines<'_, F> {
         render_fn(&mut self.line[range.clone()]);
         for run in self.areas.iter().filter_map(runs) {
             Counts::add(&self.counts.pixels, run.len());
-            let levels = &mut self.levels[..run.len()];
+            // Areas and the lines Slint gives are on the grid, so a run is whole words. One
+            // that was not would land up to 3 px to the side.
+            assert!(run.start.is_multiple_of(4), "a run from {}", run.start);
+            let levels = &mut self.levels[..run.len().div_ceil(4)];
             self.panel.reduce(
                 &self.line[run.clone()],
                 run.start as u16,
@@ -401,18 +409,18 @@ impl<F: FnMut(u16, u16, &[u8])> LineBufferProvider for AreaLines<'_, F> {
     }
 }
 
-/// The lines Slint drew, end to end in one buffer.
+/// The lines Slint drew, packed, end to end in one buffer.
 #[derive(Default)]
 struct Spans {
     spans: Vec<Span>,
-    data: Vec<u8>,
+    data: Vec<u16>,
 }
 
 struct Span {
     y: u16,
     x: u16,
     len: u16,
-    /// Where its levels start in `Spans::data`.
+    /// Where its words start in `Spans::data`.
     at: usize,
 }
 
@@ -444,8 +452,11 @@ impl LineBufferProvider for ChangedLines<'_> {
         let line = &mut self.line[..range.len()];
         line.fill(Grey(255));
         render_fn(line);
+        // Slint's dirty areas are on the grid, so a line is whole words from its start.
+        assert!(range.start.is_multiple_of(4), "a line from {}", range.start);
         let at = self.spans.data.len();
-        self.spans.data.resize(at + range.len(), 0);
+        let white = Panel::flat(self.panel.levels - 1);
+        (self.spans.data).resize(at + range.len().div_ceil(4), white);
         self.panel.reduce(
             line,
             range.start as u16,

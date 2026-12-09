@@ -1,5 +1,5 @@
 use golden::{Image, eq};
-use render::{ControlBox, E1003, Look, Pipeline, Rect, Zones};
+use render::{ControlBox, E1003, Frame, Look, Pipeline, Rect, Zones};
 use slint::ComponentHandle;
 use ui::View;
 
@@ -7,7 +7,7 @@ use crate::{centre, show, taps_of};
 
 const VIEWS: [View; 3] = [View::Buttons, View::Checkbox, View::Navigation];
 
-fn pipeline(view: View) -> Pipeline<ui::App> {
+pub fn pipeline(view: View) -> Pipeline<ui::App> {
     Pipeline::new(E1003, ui::INK_BLEED, move || {
         let app = ui::app();
         app.set_view(view);
@@ -24,20 +24,12 @@ fn looks(view: View) -> Vec<(ControlBox, Option<Look>)> {
     boxes.into_iter().zip(looks).collect()
 }
 
-fn crop(levels: &[u8], area: Rect) -> Vec<u8> {
-    let w = usize::from(E1003.width);
-    (area.y..area.bottom())
-        .flat_map(|y| {
-            let at = usize::from(y) * w + usize::from(area.x);
-            levels[at..at + usize::from(area.w)].iter().copied()
-        })
-        .collect()
-}
-
 /// The pixels of `look` inside `r`, as `(x, y, pressed, normal)`.
 fn inside(look: &Look, r: Rect) -> Vec<(u16, u16, u8, u8)> {
+    let pressed = E1003.unpack(look.area.w, &look.pressed);
+    let normal = E1003.unpack(look.area.w, &look.normal);
     let mut found = Vec::new();
-    for (i, (&p, &n)) in look.pressed.iter().zip(&look.normal).enumerate() {
+    for (i, (&p, &n)) in pressed.iter().zip(&normal).enumerate() {
         let x = look.area.x + (i % usize::from(look.area.w)) as u16;
         let y = look.area.y + (i / usize::from(look.area.w)) as u16;
         if r.contains(x, y) {
@@ -61,7 +53,7 @@ pub fn each_pressed_look_is_the_one_m1_drew() -> Result<(), String> {
                 pictures: &[],
                 cut: &cut,
             });
-            eq(crop(&down.levels, look.area), look.pressed)?;
+            eq(down.area(look.area), look.pressed)?;
             // The rect M1 saw change is inside the area.
             let (calm, _app) = show(view);
             let before = Image::of(&calm.render(&Zones {
@@ -88,29 +80,17 @@ pub fn a_look_stays_in_its_drawn_box_on_the_grid() -> Result<(), String> {
                 look.area == look.area.aligned(&E1003) && wide.holds(look.area),
                 true,
             )?;
-            let n = usize::from(look.area.w) * usize::from(look.area.h);
+            let n = look.area.words() * usize::from(look.area.h);
             eq((look.normal.len(), look.pressed.len()), (n, n))?;
+            let all = inside(&look, look.area);
             let drawn = inside(&look, c.drawn);
             eq(drawn.iter().all(|&(_, _, p, _)| p == 0 || p == 15), true)?;
             eq(drawn.iter().any(|&(_, _, p, n)| p != n), true)?;
-            let outside = look.pressed.len() - drawn.len();
-            let same = look
-                .pressed
-                .iter()
-                .zip(&look.normal)
-                .filter(|(p, n)| p == n)
-                .count();
+            let outside = all.len() - drawn.len();
+            let same = all.iter().filter(|(_, _, p, n)| p == n).count();
             eq(same >= outside, true)?;
-            eq(
-                (0..look.area.h).all(|j| {
-                    (0..look.area.w).all(|i| {
-                        let (x, y) = (look.area.x + i, look.area.y + j);
-                        let k = usize::from(j) * usize::from(look.area.w) + usize::from(i);
-                        c.drawn.contains(x, y) || look.pressed[k] == look.normal[k]
-                    })
-                }),
-                true,
-            )?;
+            let stays = |&(x, y, p, n): &(u16, u16, u8, u8)| c.drawn.contains(x, y) || p == n;
+            eq(all.iter().all(stays), true)?;
         }
     }
     Ok(())
@@ -132,10 +112,13 @@ pub fn normal_is_the_frame_before_the_press() -> Result<(), String> {
     for view in VIEWS {
         let mut p = pipeline(view);
         p.first(&Zones::default());
-        let before = p.shown().levels.clone();
+        let before = Frame {
+            panel: E1003,
+            levels: p.shown().levels.clone(),
+        };
         let boxes = ui::controls(p.next());
         for look in p.looks(&boxes).into_iter().flatten() {
-            eq(crop(&before, look.area), look.normal)?;
+            eq(before.area(look.area), look.normal)?;
         }
     }
     Ok(())
@@ -221,7 +204,7 @@ pub fn on_every_view_looks_repeat_and_leave_nothing_to_draw() -> Result<(), Stri
 }
 
 /// The frame shown after the whole screen is drawn again.
-fn redrawn<T>(p: &mut Pipeline<T>) -> Vec<u8> {
+fn redrawn<T>(p: &mut Pipeline<T>) -> Vec<u16> {
     p.first(&Zones::default());
     p.shown().levels.clone()
 }

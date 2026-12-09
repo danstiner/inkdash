@@ -8,6 +8,7 @@ use std::rc::Rc;
 use embedded_hal::delay::DelayNs;
 use embedded_hal::digital::{ErrorType as PinErrorType, InputPin, OutputPin};
 use embedded_hal::spi::{ErrorType as SpiErrorType, SpiBus};
+use it8951::LoadClock;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -48,8 +49,17 @@ struct State {
     memory: Vec<u8>,
     /// Image address of the last load.
     load_address: u32,
+    /// The last load's pixel bytes, after the preamble, and the length of each write of them.
+    pixels: Vec<u8>,
+    writes: Vec<usize>,
     /// A waveform is running until the test ends it.
     waveform: bool,
+    /// The bus is at its load clock.
+    fast: bool,
+    /// Whether the last load's pixels went at the load clock.
+    pixels_fast: bool,
+    /// A read at the load clock, which the controller would corrupt.
+    fast_read: bool,
 }
 
 impl State {
@@ -64,6 +74,7 @@ impl State {
         self.unflushed_frames += u32::from(!self.flushed);
         if self.command == 0x0021 && self.args.len() == 5 {
             self.load_pixels(&bytes);
+            self.pixels = bytes[2..].to_vec();
             self.events.push(Event::Pixels);
             self.command = 0;
             self.busy = self.busy_after_word;
@@ -84,6 +95,9 @@ impl State {
     /// Tracks commands and their arguments; a started display command runs a waveform.
     fn word(&mut self, preamble: u16, word: u16) {
         if preamble == 0x6000 {
+            if word == 0x0013 {
+                self.read_queue = self.burst();
+            }
             (self.command, self.args) = (word, Vec::new());
             return;
         }
@@ -93,6 +107,7 @@ impl State {
                 self.registers.insert(self.args[0], self.args[1]);
             }
             (0x0021, 5) => {
+                self.writes.clear();
                 let low = self.registers.get(&0x0208).copied().unwrap_or(0);
                 let high = self.registers.get(&0x020A).copied().unwrap_or(0);
                 self.load_address = u32::from(low) | u32::from(high) << 16;
@@ -100,6 +115,23 @@ impl State {
             (0x0034, 5) => self.waveform = true,
             _ => {}
         }
+    }
+
+    /// The words of the memory burst the last 0x0012 asked for, packed as a load's are.
+    fn burst(&self) -> Vec<u8> {
+        let [lo, hi, len_lo, len_hi] = self.args[..] else {
+            return Vec::new();
+        };
+        let address = u32::from(lo) | u32::from(hi) << 16;
+        let first = (address - 0x0011_36E0) as usize * 2;
+        let len = usize::from(len_lo) | usize::from(len_hi) << 16;
+        (first..first + len * 4)
+            .step_by(4)
+            .flat_map(|i| {
+                let word = (0..4).fold(0u16, |w, k| w | u16::from(self.memory[i + k]) << (4 * k));
+                word.to_be_bytes()
+            })
+            .collect()
     }
 
     /// Decodes a load's frame: a preamble, then 4-bit pixels, four to a word, low nibble first.
@@ -181,8 +213,28 @@ impl Fake {
         self.0.borrow().memory.clone()
     }
 
+    /// Whether the last load's pixels went at the load clock.
+    pub fn pixels_went_fast(&self) -> bool {
+        self.0.borrow().pixels_fast
+    }
+
+    /// Whether any read came while the bus ran at the load clock.
+    pub fn read_went_fast(&self) -> bool {
+        self.0.borrow().fast_read
+    }
+
     pub fn load_address(&self) -> u32 {
         self.0.borrow().load_address
+    }
+
+    /// The bytes of the last load's pixels, as the bus got them.
+    pub fn pixel_bytes(&self) -> Vec<u8> {
+        self.0.borrow().pixels.clone()
+    }
+
+    /// How long each write of the last load's pixels was, in bytes.
+    pub fn pixel_writes(&self) -> Vec<usize> {
+        self.0.borrow().writes.clone()
     }
 
     /// How many load frames of pixels were sent.
@@ -250,6 +302,12 @@ impl Fake {
     }
 }
 
+impl LoadClock for Spi {
+    fn load_clock(&mut self, fast: bool) {
+        (self.0).0.borrow_mut().fast = fast;
+    }
+}
+
 impl SpiErrorType for Spi {
     type Error = Infallible;
 }
@@ -257,6 +315,7 @@ impl SpiErrorType for Spi {
 impl SpiBus for Spi {
     fn read(&mut self, words: &mut [u8]) -> Result<(), Infallible> {
         let mut s = (self.0).0.borrow_mut();
+        s.fast_read |= s.fast;
         for w in words {
             // The first two bytes of a read are the dummy word.
             *w = if s.read_pos < 2 {
@@ -277,6 +336,12 @@ impl SpiBus for Spi {
         }
         if let Some((bytes, _)) = &mut s.frame {
             bytes.extend_from_slice(words);
+        }
+        // In a load's frame, every write after the preamble is pixels.
+        let pixels = s.command == 0x0021 && s.args.len() == 5 && words != [0, 0];
+        if pixels && s.frame.is_some() {
+            s.writes.push(words.len());
+            s.pixels_fast = s.fast;
         }
         Ok(())
     }

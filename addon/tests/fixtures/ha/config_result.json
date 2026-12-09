@@ -1,0 +1,17 @@
+{
+  "id": 0,
+  "type": "result",
+  "success": true,
+  "result": {
+    "latitude": 52.5,
+    "longitude": 13.4,
+    "elevation": 34,
+    "unit_system": {"length": "km", "temperature": "°C"},
+    "location_name": "Example Home",
+    "time_zone": "Europe/Berlin",
+    "components": ["sun", "weather"],
+    "config_dir": "/config",
+    "version": "2026.1.0",
+    "state": "RUNNING"
+  }
+}

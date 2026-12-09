@@ -1,0 +1,71 @@
+//! Reading a state message allocates nothing.
+//!
+//! This binary holds one test: a counting allocator is global, so a second test running
+//! beside it would be counted too.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+use protocol::{Read, ToDevice, UtcMillis, Widget, decode, home};
+
+static CALLS: AtomicUsize = AtomicUsize::new(0);
+
+struct Counting;
+
+// SAFETY: every method forwards to `System` with the same arguments, so `System`'s
+// guarantees hold unchanged; the only addition is a relaxed counter bump.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        CALLS.fetch_add(1, Relaxed);
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        CALLS.fetch_add(1, Relaxed);
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        CALLS.fetch_add(1, Relaxed);
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+const STATE: &[u8] = include_bytes!("fixtures/state-v1.cbor");
+
+#[test]
+fn reading_a_state_allocates_nothing() {
+    // The counter is live: a plain allocation moves it.
+    let probe = CALLS.load(Relaxed);
+    drop(std::hint::black_box(Box::new(1_u8)));
+    assert!(CALLS.load(Relaxed) > probe);
+
+    let before = CALLS.load(Relaxed);
+    let read = std::hint::black_box(decode::<ToDevice>(std::hint::black_box(STATE)));
+    let mut starts = UtcMillis(0);
+    let mut weekdays = 0;
+    let mut clocks = 0;
+    if let Ok(Read::Message(ToDevice::State(state))) = &read {
+        for slot in state.slots.iter() {
+            if let Widget::Clock(clock) = slot.widget {
+                let showing = clock.showing(state.context.now);
+                starts = starts.max(clock.tomorrow.starts);
+                weekdays += showing.weekday.len() + showing.date.len();
+                clocks += usize::from(slot.id == home::TOP_1);
+            }
+        }
+    }
+    let allocations = CALLS.load(Relaxed) - before;
+    // Use the values so nothing is optimised away, then assert.
+    let (weekdays, starts) = std::hint::black_box((weekdays, starts));
+    assert!(weekdays > 0 && starts > UtcMillis(0) && clocks == 1);
+    assert!(matches!(read, Ok(Read::Message(ToDevice::State(_)))));
+    assert_eq!(allocations, 0, "a state read must not touch the heap");
+}

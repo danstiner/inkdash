@@ -14,6 +14,9 @@ const PREAMBLE_READ: u16 = 0x1000;
 const CMD_RUN: u16 = 0x0001;
 const CMD_SLEEP: u16 = 0x0003;
 const CMD_LOAD_AREA: u16 = 0x0021;
+const CMD_READ_MEMORY: u16 = 0x0012;
+const CMD_READ_MEMORY_START: u16 = 0x0013;
+const CMD_READ_MEMORY_END: u16 = 0x0015;
 const CMD_WRITE_REG: u16 = 0x0011;
 const CMD_LOAD_END: u16 = 0x0022;
 const CMD_DISPLAY_AREA: u16 = 0x0034;
@@ -28,12 +31,24 @@ const REG_PACKED_WRITES: u16 = 0x0004;
 const REG_IMAGE_ADDRESS: u16 = 0x0208;
 /// Pixel format word of a load: 4 bits a pixel, no rotation.
 const FORMAT_4_BIT: u16 = 2 << 4;
-/// Longest run of packed bytes sent in one write.
+/// Longest run of pixel bytes sent in one write.
 const CHUNK: usize = 4092;
+
+/// Longest run of words read back in one burst.
+const READ_BURST: usize = 4096;
+/// Words copied out of the bus at a time in a read.
+const READ_CHUNK: usize = 256;
 
 const READY_TIMEOUT_NS: u64 = 5_000_000_000;
 const SHORT_WAIT_NS: u64 = 5_000_000;
 const SHORT_STEP_US: u32 = 10;
+
+/// A bus with a second, faster clock for the pixels of a load. Everything else runs at the
+/// bus's own clock.
+pub trait LoadClock {
+    /// Switches to the load clock when `fast`, back to the bus's own clock when not.
+    fn load_clock(&mut self, fast: bool);
+}
 
 #[derive(Debug)]
 pub enum Error<S> {
@@ -41,7 +56,7 @@ pub enum Error<S> {
     Pin(ErrorKind),
     /// The ready line stayed low for 5 s.
     NotReady,
-    /// The area is off the 4 px grid or the screen, or `levels` is not `w * h` long.
+    /// The area is off the 4 px grid or the screen, or its words are not `w / 4 * h`.
     Area,
 }
 
@@ -53,7 +68,7 @@ pub enum Mode {
     Gc16 = 2,
 }
 
-/// A rectangle in screen pixels. `x` and `w` are multiples of 4.
+/// A rectangle in screen pixels. `x` and `w` are multiples of 4: whole words of a load.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Area {
     pub x: u16,
@@ -127,7 +142,7 @@ pub struct It8951<SPI, CS, RDY, RST, D> {
 
 impl<SPI, CS, RDY, RST, D> It8951<SPI, CS, RDY, RST, D>
 where
-    SPI: SpiBus,
+    SPI: SpiBus + LoadClock,
     CS: OutputPin,
     RDY: InputPin,
     RST: OutputPin,
@@ -147,7 +162,14 @@ where
         }
     }
 
-    /// For a panel mounted mirrored left to right.
+    /// The bus, for settings the driver does not know. For the bench.
+    #[doc(hidden)]
+    pub fn bus(&mut self) -> &mut SPI {
+        &mut self.spi
+    }
+
+    /// For a panel mounted mirrored left to right: an area's x is counted from the other
+    /// edge. What a load sends is not reordered, so its words run the controller's way.
     pub fn mirror_x(mut self, on: bool) -> Self {
         self.mirror_x = on;
         self
@@ -216,12 +238,15 @@ where
             .write(&PREAMBLE_READ.to_be_bytes())
             .map_err(Error::Spi)?;
         self.wait_ready()?;
-        let mut word = [0u8; 2];
-        self.spi.read(&mut word).map_err(Error::Spi)?;
+        self.spi.read(&mut [0u8; 2]).map_err(Error::Spi)?;
         self.wait_ready()?;
-        for slot in out {
-            self.spi.read(&mut word).map_err(Error::Spi)?;
-            *slot = u16::from_be_bytes(word);
+        let mut bytes = [0u8; 2 * READ_CHUNK];
+        for chunk in out.chunks_mut(READ_CHUNK) {
+            let bytes = &mut bytes[..chunk.len() * 2];
+            self.spi.read(bytes).map_err(Error::Spi)?;
+            for (slot, pair) in chunk.iter_mut().zip(bytes.as_chunks::<2>().0) {
+                *slot = u16::from_be_bytes(*pair);
+            }
         }
         Ok(())
     }
@@ -249,6 +274,7 @@ where
         self.width = raw[0];
         self.height = raw[1];
         self.image_buffer = u32::from(raw[2]) | u32::from(raw[3]) << 16;
+        self.set_image_address()?;
         Ok(Info {
             width: self.width,
             height: self.height,
@@ -256,6 +282,33 @@ where
             firmware: Text::from_words(&raw[4..12]),
             waveform: Text::from_words(&raw[12..20]),
         })
+    }
+
+    /// Points loads at the image buffer.
+    fn set_image_address(&mut self) -> Result<(), Error<SPI::Error>> {
+        let address = self.image_buffer;
+        self.write_register(REG_IMAGE_ADDRESS, address as u16)?;
+        self.write_register(REG_IMAGE_ADDRESS + 2, (address >> 16) as u16)
+    }
+
+    /// Reads `out.len()` words of the image memory back, from `offset` words past the image
+    /// buffer, at the bus's own clock. The words are only meant to be compared with other reads.
+    /// For tests and the bench.
+    #[doc(hidden)]
+    pub fn read_memory(&mut self, offset: u32, out: &mut [u16]) -> Result<(), Error<SPI::Error>> {
+        let mut at = self.image_buffer + 2 * offset;
+        for chunk in out.chunks_mut(READ_BURST) {
+            let len = chunk.len() as u32;
+            self.command(
+                CMD_READ_MEMORY,
+                &[at as u16, (at >> 16) as u16, len as u16, (len >> 16) as u16],
+            )?;
+            self.command(CMD_READ_MEMORY_START, &[])?;
+            self.read(chunk)?;
+            self.command(CMD_READ_MEMORY_END, &[])?;
+            at += 2 * len;
+        }
+        Ok(())
     }
 
     /// Declares the panel temperature, which picks the waveform table.
@@ -268,13 +321,14 @@ where
         self.command(CMD_RUN, &[])
     }
 
-    /// Sleep: the image memory is kept, the clocks stop.
+    /// Sleep: the image memory is kept, the clocks stop. The image address is only proven to
+    /// hold across loads, reads, temperature writes and waveforms: write it again after a wake.
     pub fn sleep(&mut self) -> Result<(), Error<SPI::Error>> {
         self.command(CMD_SLEEP, &[])
     }
 
     /// The area as the controller sees it, or `Error::Area`.
-    fn controller_area(&self, a: Area, levels: Option<usize>) -> Result<Area, Error<SPI::Error>> {
+    fn controller_area(&self, a: Area, words: Option<usize>) -> Result<Area, Error<SPI::Error>> {
         let (x, y, w, h) = (
             u32::from(a.x),
             u32::from(a.y),
@@ -282,7 +336,7 @@ where
             u32::from(a.h),
         );
         let width = u32::from(self.width);
-        let sized = w > 0 && h > 0 && levels.is_none_or(|n| n == (w * h) as usize);
+        let sized = w > 0 && h > 0 && words.is_none_or(|n| n == (w / 4 * h) as usize);
         if !a.x.is_multiple_of(4)
             || !a.w.is_multiple_of(4)
             || x + w > width
@@ -295,67 +349,51 @@ where
         Ok(Area { x: x as u16, ..a })
     }
 
-    /// Loads levels 0..=15, one byte a pixel, into the image memory. `between` runs
-    /// after each chunk of pixels, inside the chip-select frame.
+    /// Loads the area's levels into the image memory. `words` hold them packed, four pixels to
+    /// a word, row after row, and go to the controller as they are: a word's low nibble is the
+    /// first of its four columns in the controller's order, which on a mirrored panel runs
+    /// right to left. `between` runs after each chunk, inside the chip-select frame.
     pub fn load(
         &mut self,
         area: Area,
-        levels: &[u8],
+        words: &[u16],
         between: impl FnMut(),
     ) -> Result<(), Error<SPI::Error>> {
-        let sent = self.controller_area(area, Some(levels.len()))?;
-        let address = self.image_buffer;
-        self.write_register(REG_IMAGE_ADDRESS, address as u16)?;
-        self.write_register(REG_IMAGE_ADDRESS + 2, (address >> 16) as u16)?;
+        let sent = self.controller_area(area, Some(words.len()))?;
         self.command(
             CMD_LOAD_AREA,
             &[FORMAT_4_BIT, sent.x, sent.y, sent.w, sent.h],
         )?;
         self.wait_ready()?;
         self.select()?;
-        let pixels = self.pixels(area.w, levels, between);
+        self.spi.load_clock(true);
+        let pixels = self.pixels(words, between);
+        self.spi.load_clock(false);
         let flushed = self.spi.flush().map_err(Error::Spi);
         self.deselect()?;
         pixels.and(flushed)?;
         self.command(CMD_LOAD_END, &[])
     }
 
-    /// The 0x0000 preamble, then the levels packed four to a word, in chunks.
+    /// The 0x0000 preamble, then the words, high byte first, in chunks.
     fn pixels(
         &mut self,
-        w: u16,
-        levels: &[u8],
+        words: &[u16],
         mut between: impl FnMut(),
     ) -> Result<(), Error<SPI::Error>> {
         self.spi
             .write(&PREAMBLE_DATA.to_be_bytes())
             .map_err(Error::Spi)?;
         self.wait_ready()?;
-        // Pixel `q` in sending order; a mirrored panel takes each row backwards.
-        let pixel = |q: usize| {
-            let (row, col) = (q / usize::from(w), q % usize::from(w));
-            let col = if self.mirror_x {
-                usize::from(w) - 1 - col
-            } else {
-                col
-            };
-            levels[row * usize::from(w) + col] & 0xF
-        };
-        let total = levels.len() / 2;
+        // The bus takes bytes, so each chunk is copied out of the words.
         let mut buf = [0u8; CHUNK];
-        let mut done = 0;
-        while done < total {
-            let n = CHUNK.min(total - done);
-            for (i, byte) in buf[..n].iter_mut().enumerate() {
-                let j = done + i;
-                // Each word goes high byte first: pixels 3 and 2, then 1 and 0.
-                let (hi, lo) = if j % 2 == 0 { (3, 2) } else { (1, 0) };
-                let first = j / 2 * 4;
-                *byte = pixel(first + hi) << 4 | pixel(first + lo);
+        for chunk in words.chunks(CHUNK / 2) {
+            let bytes = &mut buf[..chunk.len() * 2];
+            for (pair, word) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(chunk) {
+                *pair = word.to_be_bytes();
             }
-            self.spi.write(&buf[..n]).map_err(Error::Spi)?;
+            self.spi.write(bytes).map_err(Error::Spi)?;
             between();
-            done += n;
         }
         Ok(())
     }
