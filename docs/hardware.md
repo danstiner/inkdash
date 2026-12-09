@@ -37,9 +37,9 @@ The driver is `crates/it8951/src/lib.rs`. Measured on the board:
 
 - Start-up takes about 2.2 s.
 - Each command word holds ready low for about 2 ms. A 6-word display command costs 12–14 ms.
-- One waveform runs at a time. Ready goes low within about 20 µs of a display command and rises when the waveform ends.
-- The temperature must be set for fast updates; without it DU took a fixed 1.07 s.
-- Display commands are ignored during a waveform, you must wait for ready to go high.
+- Ready goes low within about 20 µs of a display command and rises when the waveform ends.
+- One waveform runs at a time. Display commands are ignored during a waveform, you must wait for ready to go high.
+- The temperature must be declared for fast updates; without it DU took a fixed 1.07 s.
 - Register reads do work during a waveform.
 - A load can be rotated by 0, 90, 180 or 270° using the low two bits of its format word. Mirroring is done by the driver in software.
 
