@@ -26,7 +26,6 @@ pub struct Day<'a> {
 /// The labels a clock needs for the next day or so: today's, and tomorrow's with the
 /// instant it takes over.
 ///
-/// The add-on reaches the device at least once a day, so it never needs a third day.
 /// The add-on must send `tomorrow.starts > today.starts`; nothing checks it, and a wrong
 /// value only shows wrong labels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
