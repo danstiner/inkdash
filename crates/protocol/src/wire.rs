@@ -20,9 +20,9 @@ pub struct Hello {
     pub firmware: String,
 }
 
-const H_PROTOCOL: &str = "X-Inkdash-Protocol";
-const H_DEVICE: &str = "X-Inkdash-Device";
-const H_FIRMWARE: &str = "X-Inkdash-Firmware";
+const H_PROTOCOL: &str = "Protocol";
+const H_DEVICE: &str = "Device";
+const H_FIRMWARE: &str = "Firmware";
 
 impl Hello {
     pub fn headers(&self) -> [(&'static str, String); 3] {
