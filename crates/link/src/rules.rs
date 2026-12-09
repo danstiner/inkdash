@@ -1,0 +1,421 @@
+use std::time::{Duration, Instant};
+
+use protocol::{Context, DashState, Read, ToDevice, UtcMillis, decode};
+
+/// How long after a connection ends the add-on may stay unheard before it is `Lost`.
+pub const GRACE: Duration = Duration::from_secs(30);
+
+const RETRY_MAX: Duration = Duration::from_secs(60);
+/// Failures after which the retry has reached `RETRY_MAX`.
+const FAILURES_AT_MAX: u32 = 7;
+
+/// What the device knows of the add-on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    NeverHeard,
+    Online,
+    /// The connection ended and nothing readable arrived within `GRACE`.
+    Lost,
+    /// The add-on speaks another major version.
+    UpdateNeeded,
+}
+
+/// Something the caller should act on. Read the new state with `Link::state`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    State,
+    Status(Status),
+}
+
+/// The changes one event caused: at most two, held without allocating.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Changes([Option<Change>; 2]);
+
+impl Changes {
+    fn push(&mut self, change: Change) {
+        if let Some(slot) = self.0.iter_mut().find(|slot| slot.is_none()) {
+            *slot = Some(change);
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0[0].is_none()
+    }
+
+    pub fn contains(&self, change: Change) -> bool {
+        self.0.contains(&Some(change))
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = Change> + '_ {
+        self.0.iter().copied().flatten()
+    }
+}
+
+impl IntoIterator for Changes {
+    type Item = Change;
+    type IntoIter = std::iter::Flatten<std::array::IntoIter<Option<Change>, 2>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter().flatten()
+    }
+}
+
+/// The rules. It keeps the last state as bytes, in a buffer made once by `new`.
+pub struct Link {
+    status: Status,
+    state: Vec<u8>,
+    oversize_logged: bool,
+    /// The last context heard, and when.
+    context: Option<(Context, Instant)>,
+    failures: u32,
+    /// When the connection ended, while that is not yet answered by a readable message.
+    closed_at: Option<Instant>,
+}
+
+impl Link {
+    /// `capacity` is the most bytes one state frame may take.
+    pub fn new(capacity: usize) -> Link {
+        Link {
+            status: Status::NeverHeard,
+            state: Vec::with_capacity(capacity),
+            oversize_logged: false,
+            context: None,
+            failures: 0,
+            closed_at: None,
+        }
+    }
+
+    /// A frame arrived. Unreadable bytes and unknown types change nothing, and neither
+    /// does a state frame larger than the buffer.
+    pub fn heard(&mut self, frame: &[u8], now: Instant) -> Changes {
+        let mut changes = Changes::default();
+        let context = match decode::<ToDevice>(frame) {
+            Ok(Read::Message(ToDevice::State(state))) => {
+                if frame.len() > self.state.capacity() {
+                    if !self.oversize_logged {
+                        self.oversize_logged = true;
+                        log::warn!(
+                            "state frame of {} bytes is over the {} byte buffer; ignoring it",
+                            frame.len(),
+                            self.state.capacity()
+                        );
+                    }
+                    return changes;
+                }
+                self.oversize_logged = false;
+                // A repeat of the stored frame tells nothing new about the time.
+                let changed = self.state != frame;
+                if changed {
+                    self.state.clear();
+                    self.state.extend_from_slice(frame);
+                }
+                self.go_online(&mut changes);
+                if changed {
+                    changes.push(Change::State);
+                    self.context = Some((state.context, now));
+                }
+                return changes;
+            }
+            Ok(Read::Message(ToDevice::Heartbeat(context))) => context,
+            Ok(Read::UpdateNeeded(_)) => {
+                self.set_status(Status::UpdateNeeded, &mut changes);
+                return changes;
+            }
+            Ok(Read::Unknown) | Err(_) => return changes,
+        };
+        self.context = Some((context, now));
+        self.go_online(&mut changes);
+        changes
+    }
+
+    fn go_online(&mut self, changes: &mut Changes) {
+        self.failures = 0;
+        self.closed_at = None;
+        self.set_status(Status::Online, changes);
+    }
+
+    fn set_status(&mut self, status: Status, changes: &mut Changes) {
+        if self.status != status {
+            self.status = status;
+            changes.push(Change::Status(status));
+        }
+    }
+
+    /// The add-on refused the token: wait the longest retry.
+    pub fn refused(&mut self, now: Instant) {
+        self.failures = FAILURES_AT_MAX;
+        self.ended(now);
+    }
+
+    /// A connection ended, or could not be made, for any other reason.
+    pub fn closed(&mut self, now: Instant) {
+        self.failures = (self.failures + 1).min(FAILURES_AT_MAX);
+        self.ended(now);
+    }
+
+    fn ended(&mut self, now: Instant) {
+        // The grace runs from the first end, so failed retries do not extend it.
+        self.closed_at.get_or_insert(now);
+    }
+
+    /// Call when `next_tick` has come.
+    pub fn tick(&mut self, now: Instant) -> Changes {
+        let mut changes = Changes::default();
+        if self.next_tick().is_some_and(|at| now >= at) {
+            self.set_status(Status::Lost, &mut changes);
+        }
+        changes
+    }
+
+    /// How long to wait before connecting again.
+    pub fn retry_in(&self) -> Duration {
+        let shift = self.failures.saturating_sub(1);
+        Duration::from_secs(1 << shift).min(RETRY_MAX)
+    }
+
+    /// When `tick` would next change something.
+    pub fn next_tick(&self) -> Option<Instant> {
+        match self.status {
+            Status::NeverHeard | Status::Online => self.closed_at.map(|at| at + GRACE),
+            Status::Lost | Status::UpdateNeeded => None,
+        }
+    }
+
+    pub fn status(&self) -> Status {
+        self.status
+    }
+
+    /// The last state heard, read from the stored bytes.
+    pub fn state(&self) -> Option<DashState<'_>> {
+        match decode::<ToDevice>(&self.state) {
+            Ok(Read::Message(ToDevice::State(state))) => Some(state),
+            _ => None,
+        }
+    }
+
+    /// The last context heard: where the time zone comes from.
+    pub fn context(&self) -> Option<Context> {
+        self.context.map(|(context, _)| context)
+    }
+
+    /// The last time heard, carried forward by the monotonic time since.
+    pub fn utc(&self, now: Instant) -> Option<UtcMillis> {
+        let (context, heard) = self.context?;
+        let passed = now.saturating_duration_since(heard).as_millis();
+        Some(UtcMillis(
+            context
+                .now
+                .0
+                .saturating_add(i64::try_from(passed).unwrap_or(i64::MAX)),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use protocol::{Clock, DashState, Day, LayoutId, Slot, Slots, TimeZone, Widget, encode, home};
+
+    use super::*;
+
+    fn context(at: i64) -> Context {
+        Context {
+            now: UtcMillis(at),
+            tz: TimeZone {
+                offset_s: 3_600,
+                next: None,
+            },
+        }
+    }
+
+    fn day(starts: i64) -> Day<'static> {
+        Day {
+            starts: UtcMillis(starts),
+            weekday: "Tuesday",
+            date: "9 December",
+        }
+    }
+
+    fn state(at: i64) -> Vec<u8> {
+        encode(&ToDevice::State(DashState {
+            context: context(at),
+            layout: LayoutId::HOME,
+            slots: Slots::from(vec![Slot {
+                id: home::TOP_1,
+                widget: Widget::Clock(Clock {
+                    today: day(0),
+                    tomorrow: day(86_400_000),
+                }),
+            }]),
+        }))
+    }
+
+    fn heartbeat(at: i64) -> Vec<u8> {
+        encode(&ToDevice::Heartbeat(context(at)))
+    }
+
+    fn link() -> Link {
+        Link::new(1024)
+    }
+
+    fn s(n: u64) -> Duration {
+        Duration::from_secs(n)
+    }
+
+    #[test]
+    fn the_first_state_is_a_change() {
+        let (mut link, t) = (link(), Instant::now());
+        let changes = link.heard(&state(1), t);
+        assert!(changes.contains(Change::State));
+        assert!(changes.contains(Change::Status(Status::Online)));
+        assert_eq!(link.status(), Status::Online);
+        assert_eq!(link.state().unwrap().context, context(1));
+    }
+
+    #[test]
+    fn the_same_state_twice_is_one_change() {
+        let (mut link, t) = (link(), Instant::now());
+        link.heard(&state(1), t);
+        assert!(link.heard(&state(1), t + s(1)).is_empty());
+        assert_eq!(link.utc(t + s(2)), Some(UtcMillis(2_001)));
+        assert!(link.heard(&state(2), t + s(2)).contains(Change::State));
+        assert_eq!(link.state().unwrap().context, context(2));
+    }
+
+    #[test]
+    fn a_heartbeat_is_online_without_a_state() {
+        let (mut link, t) = (link(), Instant::now());
+        let changes = link.heard(&heartbeat(5), t);
+        assert_eq!(
+            changes.iter().collect::<Vec<_>>(),
+            [Change::Status(Status::Online)]
+        );
+        assert!(link.state().is_none());
+        assert_eq!(link.context(), Some(context(5)));
+    }
+
+    #[test]
+    fn silence_on_an_open_connection_is_never_lost() {
+        let (mut link, t) = (link(), Instant::now());
+        link.heard(&heartbeat(1), t);
+        assert_eq!(link.next_tick(), None);
+        assert!(link.tick(t + s(86_400)).is_empty());
+        assert_eq!(link.status(), Status::Online);
+    }
+
+    #[test]
+    fn a_closed_connection_is_lost_after_the_grace_once() {
+        let (mut link, t) = (link(), Instant::now());
+        link.heard(&heartbeat(1), t);
+        link.closed(t + s(10));
+        assert_eq!(link.next_tick(), Some(t + s(10) + GRACE));
+        assert!(link.tick(t + s(39)).is_empty());
+        let lost = link.tick(t + s(40));
+        assert_eq!(
+            lost.iter().collect::<Vec<_>>(),
+            [Change::Status(Status::Lost)]
+        );
+        assert!(link.tick(t + s(41)).is_empty());
+        assert_eq!(link.next_tick(), None);
+    }
+
+    #[test]
+    fn a_reconnect_within_the_grace_never_shows_lost() {
+        let (mut link, t) = (link(), Instant::now());
+        link.heard(&heartbeat(1), t);
+        link.closed(t + s(1));
+        link.closed(t + s(5));
+        // The grace runs from the first end.
+        assert_eq!(link.next_tick(), Some(t + s(1) + GRACE));
+        assert!(link.heard(&heartbeat(2), t + s(20)).is_empty());
+        assert_eq!(link.next_tick(), None);
+        assert!(link.tick(t + s(100)).is_empty());
+        assert_eq!(link.status(), Status::Online);
+    }
+
+    #[test]
+    fn a_frame_after_lost_is_online_again() {
+        let (mut link, t) = (link(), Instant::now());
+        link.heard(&heartbeat(1), t);
+        link.refused(t);
+        link.tick(t + GRACE);
+        assert_eq!(link.status(), Status::Lost);
+        let back = link.heard(&heartbeat(2), t + s(100));
+        assert_eq!(
+            back.iter().collect::<Vec<_>>(),
+            [Change::Status(Status::Online)]
+        );
+        assert_eq!(link.retry_in(), s(1));
+    }
+
+    #[test]
+    fn another_major_is_update_needed_once() {
+        let (mut link, t) = (link(), Instant::now());
+        let other = [0x84, 2, 0, 0, 0];
+        let first = link.heard(&other, t);
+        assert_eq!(
+            first.iter().collect::<Vec<_>>(),
+            [Change::Status(Status::UpdateNeeded)]
+        );
+        assert!(link.heard(&other, t).is_empty());
+        link.closed(t);
+        assert_eq!(link.next_tick(), None);
+    }
+
+    #[test]
+    fn garbage_changes_nothing() {
+        let (mut link, t) = (link(), Instant::now());
+        link.heard(&heartbeat(1), t);
+        assert!(link.heard(&[0xff, 0x00, 0x13], t).is_empty());
+        assert!(link.heard(&[], t).is_empty());
+        // `[1, 0, 99, 0]`: a type this build does not know.
+        assert!(link.heard(&[0x84, 1, 0, 0x18, 99, 0], t).is_empty());
+        assert_eq!(link.status(), Status::Online);
+        assert_eq!(link.context(), Some(context(1)));
+    }
+
+    #[test]
+    fn retries_go_1_2_4_to_60_s() {
+        let (mut link, t) = (link(), Instant::now());
+        let mut seen = vec![];
+        for _ in 0..9 {
+            link.closed(t);
+            seen.push(link.retry_in().as_secs());
+        }
+        assert_eq!(seen, [1, 2, 4, 8, 16, 32, 60, 60, 60]);
+        link.heard(&heartbeat(1), t);
+        assert_eq!(link.retry_in(), s(1));
+    }
+
+    #[test]
+    fn a_refused_token_waits_the_full_minute() {
+        let (mut link, t) = (link(), Instant::now());
+        link.refused(t);
+        assert_eq!(link.retry_in(), s(60));
+        link.closed(t);
+        assert_eq!(link.retry_in(), s(60));
+    }
+
+    #[test]
+    fn utc_runs_on_from_the_last_context() {
+        let (mut link, t) = (link(), Instant::now());
+        assert_eq!(link.utc(t), None);
+        link.heard(&heartbeat(1_000), t);
+        assert_eq!(
+            link.utc(t + Duration::from_millis(2_500)),
+            Some(UtcMillis(3_500))
+        );
+        link.heard(&heartbeat(9_000), t + s(10));
+        assert_eq!(link.utc(t + s(11)), Some(UtcMillis(10_000)));
+    }
+
+    #[test]
+    fn a_frame_over_capacity_is_refused() {
+        let frame = state(1);
+        let mut link = Link::new(frame.len() - 1);
+        assert!(link.heard(&frame, Instant::now()).is_empty());
+        assert_eq!(link.status(), Status::NeverHeard);
+        assert!(link.state().is_none());
+        let mut link = Link::new(frame.len());
+        assert!(link.heard(&frame, Instant::now()).contains(Change::State));
+    }
+}
