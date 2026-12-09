@@ -10,7 +10,9 @@ use esp_idf_svc::hal::units::{FromValueType, Hertz};
 
 /// The clock of every transfer but a load's pixels: reads are corrupt at 20 MHz.
 const BASE_HZ: u32 = 10_000_000;
-/// The clock of a load's pixels: one step below the fastest the clock test found clean, 40 MHz.
+/// The clock of a load's pixels: 80 MHz over three. This overdrives the IT8951 past its advertised
+/// 24 MHz limit, which the ESP32-S3 cannot make; the clock test found every clock up to 40 MHz
+/// clean (measured, 22 C). If loads ever go wrong, fall back to 20 MHz, 80 MHz over four.
 pub const LOAD_HZ: u32 = 26_666_667;
 
 type Device = SpiDeviceDriver<'static, &'static SpiDriver<'static>>;
