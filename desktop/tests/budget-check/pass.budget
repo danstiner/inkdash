@@ -1,0 +1,5 @@
+# Every line has room over the log.
+device.loop.reduce/cut.median_us 8000
+device.page_turn.text.ms 1200
+device.internal_ram.lowest_free_bytes 60000
+device.psram.lowest_free_bytes 900000

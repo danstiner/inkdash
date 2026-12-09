@@ -183,6 +183,13 @@ impl Panel {
                         *o = if px.0 >= 128 { top as u8 } else { 0 };
                     }
                 }
+                Zone::Picture if self.levels == 16 => {
+                    let row = &DITHER[usize::from(y & 3)];
+                    for (i, (px, o)) in src.iter().zip(dst).enumerate() {
+                        let phase = usize::from((pos as usize + i) as u8 & 3);
+                        *o = row[phase][usize::from(px.0)];
+                    }
+                }
                 Zone::Picture => {
                     let row = &BAYER[usize::from(y & 3)];
                     for (i, (px, o)) in src.iter().zip(dst).enumerate() {
@@ -236,6 +243,27 @@ const LEVELS_16: [u8; 256] = {
     while v < 256 {
         t[v] = ((v * 15 + 127) / 255) as u8;
         v += 1;
+    }
+    t
+};
+
+/// Each grey dithered to one of 16 levels, indexed `[y & 3][x & 3][grey]`.
+const DITHER: [[[u8; 256]; 4]; 4] = {
+    let mut t = [[[0; 256]; 4]; 4];
+    let mut y = 0;
+    while y < 4 {
+        let mut x = 0;
+        while x < 4 {
+            let threshold = (BAYER[y][x] as u32 * 2 + 1) * 255 / 32;
+            let mut v = 0;
+            while v < 256 {
+                let (whole, rem) = (v * 15 / 255, v * 15 % 255);
+                t[y][x][v as usize] = (whole + (rem > threshold) as u32) as u8;
+                v += 1;
+            }
+            x += 1;
+        }
+        y += 1;
     }
     t
 };
@@ -344,6 +372,20 @@ mod tests {
                 level as u8
             })
             .collect()
+    }
+
+    #[test]
+    fn the_dither_table_equals_the_arithmetic() {
+        for y in 0..4 {
+            for x in 0..4 {
+                for v in 0..=255u32 {
+                    let (whole, rem) = (v * 15 / 255, v * 15 % 255);
+                    let threshold = (u32::from(BAYER[y][x]) * 2 + 1) * 255 / 32;
+                    let want = whole + u32::from(rem > threshold);
+                    assert_eq!(u32::from(DITHER[y][x][v as usize]), want, "{y} {x} {v}");
+                }
+            }
+        }
     }
 
     #[test]
