@@ -24,8 +24,8 @@
 | 19, 20 | I²C SDA, SCL |
 | 2 | GT911 INT |
 
-- IT8951 reads are corrupt at 20 MHz and fine at 10 MHz (measured). Faster writes are untried.
-- A whole screen at 4 bits a pixel takes about 1.05 s to send at 10 MHz.
+- IT8951 reads are corrupt at 20 MHz and fine at 10 MHz (measured). A load's pixels read back right at every clock the divider gives up to 40 MHz (measured, 22 C); the firmware sends them at 26.7 MHz, one step below, and does everything else at 10 MHz.
+- A whole screen at 4 bits a pixel takes about 1.05 s to send at 10 MHz and 0.4 s at 26.7 MHz (measured).
 - I²C carries the GT911 and the SHT40.
 - An ESP32 reset does not reset the IT8951 (measured), so GPIO 21 and 11 go low at start.
 
@@ -35,6 +35,7 @@ Measured on the board:
 
 - Start-up takes about 2.2 s.
 - Each command word holds ready low for about 2 ms. A 6-word display command costs 12–14 ms.
+- The image address, written once at start-up, holds through loads, reads, temperature writes and waveforms (measured).
 - Ready goes low within about 20 µs of a display command and rises when the waveform ends.
 - One waveform runs at a time. Display commands are ignored during a waveform, you must wait for ready to go high.
 - The temperature must be declared for fast updates; without it DU took a fixed 1.07 s.

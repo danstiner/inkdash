@@ -69,6 +69,12 @@ fn init_resets_runs_and_declares_vcom_and_temperature() {
             (0x6000, 0x0011),
             (0x0000, 0x0004),
             (0x0000, 1),
+            (0x6000, 0x0011),
+            (0x0000, 0x0208),
+            (0x0000, 0x36E0),
+            (0x6000, 0x0011),
+            (0x0000, 0x020A),
+            (0x0000, 0x0011),
         ]
     );
     assert!(fake.every_frame_opened_ready());
@@ -190,13 +196,9 @@ fn a_load_lands_pixel_for_pixel() {
         px.iter().filter(|&&l| l != 0).count()
     );
     let pairs = fake.pairs();
+    // The image address was written at init and is not written again.
     assert_eq!(
-        pairs[..4],
-        [(0x6000, 0x0011), (0, 0x0208), (0, 0x36E0), (0x6000, 0x0011)]
-    );
-    assert_eq!(pairs[4..6], [(0, 0x020A), (0, 0x0011)]);
-    assert_eq!(
-        pairs[6..],
+        pairs,
         [
             (0x6000, 0x0021),
             (0, 0x20),
@@ -209,6 +211,36 @@ fn a_load_lands_pixel_for_pixel() {
     );
     assert!(fake.every_frame_opened_ready());
     assert!(fake.every_frame_flushed());
+    assert!(fake.pixels_went_fast());
+    assert!(!fake.read_went_fast());
+}
+
+#[test]
+fn memory_reads_back_what_was_loaded() {
+    let fake = Fake::new();
+    let mut d = ready_driver(&fake);
+    // Whole rows, so the area is a run of words in the memory: 1872 / 4 words a row.
+    let words: Vec<u16> = (0..468 * 10u32)
+        .map(|i| (i.wrapping_mul(0x9e37_79b9) >> 11) as u16)
+        .collect();
+    d.load(area(0, 7, 1872, 10), &words, || {}).unwrap();
+    // More than one burst, and a start that is not the first word.
+    let mut back = vec![0u16; 468 * 10 - 5];
+    d.read_memory(468 * 7 + 5, &mut back).unwrap();
+    assert!(back == words[5..]);
+    assert!(!fake.read_went_fast());
+}
+
+#[test]
+fn a_read_back_waits_for_ready() {
+    let fake = Fake::new();
+    let mut d = ready_driver(&fake);
+    fake.busy_polls_after_word(3);
+    let mut back = [0u16; 8];
+    d.read_memory(0, &mut back).unwrap();
+    assert!(fake.every_frame_opened_ready());
+    fake.stuck_busy();
+    assert!(matches!(d.read_memory(0, &mut back), Err(Error::NotReady)));
 }
 
 #[test]
@@ -223,7 +255,7 @@ fn a_mirrored_panel_loads_and_shows_flipped() {
         let (row, col) = (i / 8, i % 8);
         assert_eq!(memory[row * 1872 + 1872 - 1 - (16 + col)], *level);
     }
-    assert_eq!(fake.pairs()[8], (0, 1872 - 16 - 8));
+    assert_eq!(fake.pairs()[2], (0, 1872 - 16 - 8));
     fake.clear_events();
     d.start(area(16, 0, 8, 2), Mode::Du).unwrap();
     assert_eq!(fake.pairs()[1], (0, 1872 - 16 - 8));

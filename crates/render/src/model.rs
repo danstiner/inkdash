@@ -56,7 +56,7 @@ pub enum Fault {
 const SEND: Duration = Duration::from_millis(13);
 const SWITCH: Duration = Duration::from_millis(20);
 const LOAD: Duration = Duration::from_millis(26);
-/// A load goes in chunks of this many pixels: 3.3 ms each.
+/// A load goes in chunks of this many pixels: 1.2 ms each.
 const CHUNK: u64 = 8192;
 
 /// The chip's image memory and the panel, on a simulated clock.
@@ -148,7 +148,7 @@ impl Controller for Model {
         let px = u64::from(area.w) * u64::from(area.h);
         self.clock += LOAD;
         for chunk in (0..px).step_by(CHUNK as usize) {
-            self.clock += Duration::from_nanos((px - chunk).min(CHUNK) * 400);
+            self.clock += Duration::from_nanos((px - chunk).min(CHUNK) * 150);
             if let Some(between) = &mut self.between {
                 between(self.clock);
             }
@@ -307,7 +307,7 @@ mod tests {
         let mut m = Model::new(E1003);
         m.load(A, &px(A, 0)).unwrap();
         let t = m.now();
-        assert_eq!(t, ms(26) + Duration::from_nanos(128 * 400));
+        assert_eq!(t, ms(26) + Duration::from_nanos(128 * 150));
         m.show(A, Waveform::Du).unwrap();
         assert_eq!(m.now(), t + ms(13));
         Controller::wait(&mut m).unwrap();
@@ -357,12 +357,12 @@ mod tests {
     }
 
     #[test]
-    fn a_whole_frame_load_takes_about_a_second() {
+    fn a_whole_frame_load_takes_about_four_tenths_of_a_second() {
         let mut m = Model::new(E1003);
         let all = E1003.screen();
         m.load(all, &px(all, 0)).unwrap();
         let ms = m.now().as_millis();
-        assert!((1070..1090).contains(&ms), "{ms}");
+        assert!((415..430).contains(&ms), "{ms}");
     }
 
     #[test]

@@ -230,11 +230,11 @@ pub fn a_press_that_strays_fires_nothing() -> Result<(), String> {
 
 pub fn a_touch_during_a_long_load_is_stamped_when_it_happened() -> Result<(), String> {
     let mut rig = rig(|app| app.set_view(View::Glyphs))?;
-    // The finger goes down 500 ms from now, on a button of the page that is then loading. A
+    // The finger goes down 200 ms from now, on a button of the page that is then loading. A
     // device reads touch between a load's chunks, and stamps the report then.
     let drawn = BUTTONS[3].1;
     let on = centre(drawn);
-    let down = rig.now() + ms(500);
+    let down = rig.now() + ms(200);
     let read = Rc::new(RefCell::new(None));
     let seen = read.clone();
     rig.r.controller().between = Some(Box::new(move |now| {

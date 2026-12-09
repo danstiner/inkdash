@@ -193,6 +193,10 @@ impl SpiError for Bus {
     type Error = Infallible;
 }
 
+impl it8951::LoadClock for Bus {
+    fn load_clock(&mut self, _: bool) {}
+}
+
 impl SpiBus for Bus {
     fn read(&mut self, words: &mut [u8]) -> Result<(), Infallible> {
         for byte in words {
