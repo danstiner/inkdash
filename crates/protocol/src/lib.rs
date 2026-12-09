@@ -12,7 +12,7 @@ pub use state::{
     Clock, Context, DashState, Day, LayoutId, Slot, SlotId, Slots, TimeZone, TimeZoneChange,
     UtcMillis, Widget, home,
 };
-pub use wire::Hello;
+pub use wire::{Error, Hello, Message, Read, ToDevice, decode, encode};
 
 /// The protocol version.
 ///

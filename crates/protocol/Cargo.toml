@@ -7,3 +7,8 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+minicbor = { version = "2.3.1", features = ["derive", "std"] }
+
+[dev-dependencies]
+# `half` turns on `minicbor::display`, which the fixture's text golden uses.
+minicbor = { version = "2.3.1", features = ["derive", "std", "half"] }
