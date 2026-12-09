@@ -32,22 +32,66 @@ const THRESHOLDS: [usize; 5] = [0, 256, 1024, 4096, 16384];
 /// The NVS key, in namespace `bench`, of the threshold the next boot tries.
 #[cfg(feature = "sweep")]
 const NEXT: &str = "sweep";
+/// The NVS key, in namespace `bench`, of the run that index belongs to.
+#[cfg(feature = "sweep")]
+const RUN: &str = "run";
+/// This run's id, set by scripts/bench.sh when it builds; 0 when the build was not.
+#[cfg(feature = "sweep")]
+const THIS_RUN: u64 = match option_env!("BENCH_RUN") {
+    Some(s) => parse_run(s),
+    None => 0,
+};
 /// The threshold this boot measures; unset when the cases run.
 #[cfg(feature = "sweep")]
 static THRESHOLD: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
 
+/// Reads a decimal run id; anything else is 0.
+#[cfg(feature = "sweep")]
+const fn parse_run(s: &str) -> u64 {
+    let bytes = s.as_bytes();
+    let mut n = 0u64;
+    let mut i = 0;
+    while i < bytes.len() {
+        let d = bytes[i];
+        if !d.is_ascii_digit() {
+            return 0;
+        }
+        n = match n.checked_mul(10) {
+            Some(m) => match m.checked_add((d - b'0') as u64) {
+                Some(m) => m,
+                None => return 0,
+            },
+            None => return 0,
+        };
+        i += 1;
+    }
+    n
+}
+
 /// Picks this boot's threshold and sets it, before anything else allocates: the index kept in
-/// NVS is stepped first, so a boot that crashes is followed by the next threshold. After the
-/// last, the key goes and the cases run with the threshold the firmware is built with.
+/// NVS is stepped first, so a boot that crashes is followed by the next threshold. An index
+/// left by another run, or a missing or unreadable key, starts again at 0. After the last
+/// threshold the keys go and the cases run with the threshold the firmware is built with.
 #[cfg(feature = "sweep")]
 pub fn begin_sweep() -> anyhow::Result<()> {
+    // Opening NVS allocates a little before the threshold is set; that cannot be avoided,
+    // because the index has to be read first.
     let nvs = EspNvs::new(EspDefaultNvsPartition::take()?, "bench", true)?;
-    let next = nvs.get_u32(NEXT)?.unwrap_or(0) as usize;
+    let same_run = nvs.get_u64(RUN).ok().flatten() == Some(THIS_RUN);
+    let next = if same_run {
+        nvs.get_u32(NEXT).ok().flatten().unwrap_or(0) as usize
+    } else {
+        0
+    };
     let Some(&limit) = THRESHOLDS.get(next) else {
         nvs.remove(NEXT)?;
+        nvs.remove(RUN)?;
         log::info!("sweep: every threshold has run; the cases follow");
         return Ok(());
     };
+    if !same_run {
+        nvs.set_u64(RUN, THIS_RUN)?;
+    }
     nvs.set_u32(NEXT, next as u32 + 1)?;
     // SAFETY: the call only sets the size below which malloc prefers internal RAM.
     unsafe { sys::heap_caps_malloc_extmem_enable(limit) };
