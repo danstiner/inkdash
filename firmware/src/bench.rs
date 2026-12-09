@@ -312,6 +312,8 @@ fn idle_times() -> Option<IdleTimes> {
     })
 }
 
+/// How long the press has to ink before the release.
+const PRESSED: Duration = Duration::from_secs(2);
 /// How long a runner may take to settle.
 const SETTLE_STEPS: u32 = 10_000;
 
@@ -328,6 +330,19 @@ fn settle(runner: &mut Runner<ui::App, Device>) -> anyhow::Result<()> {
         }
     }
     anyhow::bail!("the runner did not settle")
+}
+
+/// Steps the runner for `span`: a press is not settled until it lifts, so it cannot wait for that.
+fn drive(runner: &mut Runner<ui::App, Device>, span: Duration) -> anyhow::Result<()> {
+    let start = Instant::now();
+    while start.elapsed() < span {
+        let step = runner.step()?;
+        if !step.sent {
+            runner.controller().wait()?;
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    Ok(())
 }
 
 /// The raw touch report that lands on screen pixel `(x, y)`: the inverse of `to_screen`.
@@ -382,7 +397,7 @@ fn runner_phases(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow:
     alloc::reset();
     let now = runner.controller().now();
     runner.report(1, Some(raw_for(at)), now);
-    settle(&mut runner)?;
+    drive(&mut runner, PRESSED)?;
     alloc::mark("press");
     let now = runner.controller().now();
     runner.report(0, None, now);
