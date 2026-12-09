@@ -7,7 +7,7 @@
 | MCU | ESP32-S3 |
 | PSRAM | 8 MB, octal |
 | Flash | 32 MB |
-| Panel controller | IT8951, its own firmware `Seeed_d_0.1`, waveform file `3M29T` |
+| Panel controller | IT8951; it reports firmware version `Seeed_d_0.1` and waveform file `3M29T` |
 | Panel | 1872 × 1404 px, 16 greys, mirrored left-to-right |
 | USB | CH340 serial bridge to the ESP32's UART |
 
