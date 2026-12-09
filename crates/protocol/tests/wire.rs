@@ -1,7 +1,7 @@
 use minicbor::Encoder;
 use protocol::{
     CURRENT, Clock, Context, DashState, Day, Hello, LayoutId, Read, Secret, Slot, SlotId, Slots,
-    Stamp, TimeZone, TimeZoneChange, ToDevice, UtcMillis, Version, Widget, decode, encode,
+    TimeZone, TimeZoneChange, ToDevice, UtcMillis, Version, Widget, decode, encode, home,
 };
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/state-v1.cbor");
@@ -19,13 +19,6 @@ fn clock() -> Clock<'static> {
     Clock {
         today: day(1_765_238_400_000, "Tuesday", "9 December"),
         tomorrow: day(1_765_324_800_000, "Wednesday", "10 December"),
-    }
-}
-
-fn stamp() -> Stamp<'static> {
-    Stamp {
-        time: "09:35",
-        day: "Tuesday",
     }
 }
 
@@ -47,17 +40,14 @@ fn state() -> DashState<'static> {
         context: context(),
         layout: LayoutId::HOME,
         slots: Slots::from(vec![Slot {
-            id: SlotId::Top1,
+            id: home::TOP_1,
             widget: Widget::Clock(clock()),
         }]),
     }
 }
 
 fn heartbeat() -> ToDevice<'static> {
-    ToDevice::Heartbeat {
-        stamp: stamp(),
-        context: context(),
-    }
+    ToDevice::Heartbeat(context())
 }
 
 /// `[major, minor, type, body]` with whatever body bytes the test needs.
@@ -83,10 +73,7 @@ fn envelope(
 
 #[test]
 fn a_state_matches_its_fixture() {
-    let want = ToDevice::State {
-        stamp: stamp(),
-        state: state(),
-    };
+    let want = ToDevice::State(state());
     assert_eq!(
         decode::<ToDevice>(FIXTURE).unwrap(),
         Read::Message(want.clone())
@@ -100,14 +87,8 @@ fn every_message_round_trips() {
     let mut no_change = state();
     no_change.context.tz.next = None;
     let messages = [
-        ToDevice::State {
-            stamp: stamp(),
-            state: state(),
-        },
-        ToDevice::State {
-            stamp: stamp(),
-            state: no_change,
-        },
+        ToDevice::State(state()),
+        ToDevice::State(no_change),
         heartbeat(),
     ];
     for message in messages {
@@ -169,13 +150,6 @@ fn put_clock(e: &mut Encoder<&mut Vec<u8>>) {
 /// A state message whose context and layout are `state()`'s, with the slots `slots` writes.
 fn state_with_slots(slots: impl FnOnce(&mut Encoder<&mut Vec<u8>>)) -> Vec<u8> {
     envelope(1, 0, 0, |e| {
-        e.array(2).unwrap();
-        e.array(2)
-            .unwrap()
-            .str("09:35")
-            .unwrap()
-            .str("Tuesday")
-            .unwrap();
         e.array(3).unwrap();
         e.array(2).unwrap().i64(1_765_272_900_000).unwrap();
         e.array(2).unwrap().i32(0).unwrap();
@@ -192,7 +166,7 @@ fn state_with_slots(slots: impl FnOnce(&mut Encoder<&mut Vec<u8>>)) -> Vec<u8> {
 
 #[test]
 fn an_unknown_field_is_ignored() {
-    // A v1.7 state: one more field in the envelope, the body, the stamp, the state, the
+    // A v1.7 state: one more field in the envelope, the state, the
     // context, the zone, every slot, the widget, the clock and its days.
     let mut out = Vec::new();
     let mut e = Encoder::new(&mut out);
@@ -203,14 +177,6 @@ fn an_unknown_field_is_ignored() {
         .u16(7)
         .unwrap()
         .u8(0)
-        .unwrap();
-    e.array(3).unwrap(); // body
-    e.array(3).unwrap(); // stamp
-    e.str("09:35")
-        .unwrap()
-        .str("Tuesday")
-        .unwrap()
-        .bool(true)
         .unwrap();
     e.array(4).unwrap(); // state
     e.array(3).unwrap(); // context
@@ -231,13 +197,11 @@ fn an_unknown_field_is_ignored() {
     e.str("widget extra").unwrap();
     e.str("slot extra").unwrap();
     e.str("state extra").unwrap();
-    e.str("body extra").unwrap();
     e.str("message extra").unwrap();
     let read = decode::<ToDevice>(&out).unwrap();
-    let Read::Message(ToDevice::State { stamp, state }) = read else {
+    let Read::Message(ToDevice::State(state)) = read else {
         panic!("not a state: {read:?}");
     };
-    assert_eq!(stamp.time, "09:35");
     assert_eq!(state.context.tz.next, None);
     assert_eq!(
         state.slots.iter().collect::<Vec<_>>(),
@@ -259,7 +223,7 @@ fn an_unknown_widget_kind_is_a_placeholder_and_the_rest_still_reads() {
         e.array(2).unwrap().u8(0).unwrap();
         put_clock(e);
     });
-    let Read::Message(ToDevice::State { state, .. }) = decode::<ToDevice>(&bytes).unwrap() else {
+    let Read::Message(ToDevice::State(state)) = decode::<ToDevice>(&bytes).unwrap() else {
         panic!("not a state");
     };
     assert_eq!(state.context, context());
@@ -268,15 +232,15 @@ fn an_unknown_widget_kind_is_a_placeholder_and_the_rest_still_reads() {
         slots,
         [
             Slot {
-                id: SlotId::Top1,
+                id: home::TOP_1,
                 widget: Widget::Clock(clock())
             },
             Slot {
-                id: SlotId::Card1,
+                id: home::CARD_1,
                 widget: Widget::Unknown
             },
             Slot {
-                id: SlotId::Top2,
+                id: home::TOP_2,
                 widget: Widget::Clock(clock())
             },
         ]
@@ -284,24 +248,29 @@ fn an_unknown_widget_kind_is_a_placeholder_and_the_rest_still_reads() {
 }
 
 #[test]
-fn an_unknown_slot_id_is_ignored_and_the_rest_still_reads() {
+fn a_slot_id_over_255_is_skipped_and_the_rest_still_reads() {
     let bytes = state_with_slots(|e| {
-        e.array(3).unwrap();
+        e.array(4).unwrap();
         e.array(2).unwrap().u8(0).unwrap();
         e.array(2).unwrap().u8(0).unwrap();
         put_clock(e);
-        e.array(2).unwrap().u16(99).unwrap();
+        // Does not fit a `u8`: skipped, and the slot after it still reads.
+        e.array(2).unwrap().u16(300).unwrap();
+        e.array(2).unwrap().u8(0).unwrap();
+        put_clock(e);
+        // Fits, though the home layout has no such position: yielded, for the layout to ignore.
+        e.array(2).unwrap().u8(99).unwrap();
         e.array(2).unwrap().u8(0).unwrap();
         put_clock(e);
         e.array(2).unwrap().u8(6).unwrap();
         e.array(2).unwrap().u8(0).unwrap();
         put_clock(e);
     });
-    let Read::Message(ToDevice::State { state, .. }) = decode::<ToDevice>(&bytes).unwrap() else {
+    let Read::Message(ToDevice::State(state)) = decode::<ToDevice>(&bytes).unwrap() else {
         panic!("not a state");
     };
     let ids: Vec<_> = state.slots.iter().map(|s| s.id).collect();
-    assert_eq!(ids, [SlotId::Top1, SlotId::Card4]);
+    assert_eq!(ids, [home::TOP_1, SlotId(99), home::CARD_4]);
 }
 
 #[test]
@@ -313,7 +282,7 @@ fn a_widget_of_no_set_length_reads() {
         put_clock(e);
         e.str("extra").unwrap().end().unwrap();
     });
-    let Read::Message(ToDevice::State { state, .. }) = decode::<ToDevice>(&bytes).unwrap() else {
+    let Read::Message(ToDevice::State(state)) = decode::<ToDevice>(&bytes).unwrap() else {
         panic!("not a state");
     };
     assert_eq!(state.slots, self::state().slots);
@@ -369,13 +338,10 @@ fn a_clock_with_a_bad_body_is_an_error() {
 fn an_unknown_widget_round_trips_as_a_placeholder() {
     let mut s = state();
     s.slots = Slots::from(vec![Slot {
-        id: SlotId::Card3,
+        id: home::CARD_3,
         widget: Widget::Unknown,
     }]);
-    let message = ToDevice::State {
-        stamp: stamp(),
-        state: s,
-    };
+    let message = ToDevice::State(s);
     assert_eq!(decode(&encode(&message)).unwrap(), Read::Message(message));
 }
 
@@ -411,12 +377,8 @@ fn the_clock_rolls_over_exactly_at_tomorrows_start() {
 
 #[test]
 fn a_clock_read_from_the_wire_answers_the_same() {
-    let bytes = encode(&ToDevice::State {
-        stamp: stamp(),
-        state: state(),
-    });
-    let Read::Message(ToDevice::State { state: read, .. }) = decode::<ToDevice>(&bytes).unwrap()
-    else {
+    let bytes = encode(&ToDevice::State(state()));
+    let Read::Message(ToDevice::State(read)) = decode::<ToDevice>(&bytes).unwrap() else {
         panic!("not a state");
     };
     let Some(Slot {

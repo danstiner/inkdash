@@ -9,9 +9,9 @@ mod wire;
 pub use secret::Secret;
 pub use state::{
     Clock, Context, DashState, Day, LayoutId, Slot, SlotId, Slots, SlotsIter, TimeZone,
-    TimeZoneChange, UtcMillis, Widget,
+    TimeZoneChange, UtcMillis, Widget, home,
 };
-pub use wire::{Error, HEARTBEAT_S, Hello, Message, Read, Stamp, ToDevice, decode, encode};
+pub use wire::{Error, HEARTBEAT_S, Hello, Message, Read, ToDevice, decode, encode};
 
 /// The protocol version.
 ///

@@ -6,7 +6,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-use protocol::{Read, SlotId, ToDevice, UtcMillis, Widget, decode};
+use protocol::{Read, ToDevice, UtcMillis, Widget, decode, home};
 
 static CALLS: AtomicUsize = AtomicUsize::new(0);
 
@@ -52,14 +52,13 @@ fn reading_a_state_allocates_nothing() {
     let mut starts = UtcMillis(0);
     let mut weekdays = 0;
     let mut clocks = 0;
-    if let Ok(Read::Message(ToDevice::State { stamp, state })) = &read {
-        weekdays += stamp.day.len();
+    if let Ok(Read::Message(ToDevice::State(state))) = &read {
         for slot in state.slots.iter() {
             if let Widget::Clock(clock) = slot.widget {
                 let showing = clock.showing(state.context.now);
                 starts = starts.max(clock.tomorrow.starts);
                 weekdays += showing.weekday.len() + showing.date.len();
-                clocks += usize::from(slot.id == SlotId::Top1);
+                clocks += usize::from(slot.id == home::TOP_1);
             }
         }
     }
@@ -67,6 +66,6 @@ fn reading_a_state_allocates_nothing() {
     // Use the values so nothing is optimised away, then assert.
     let (weekdays, starts) = std::hint::black_box((weekdays, starts));
     assert!(weekdays > 0 && starts > UtcMillis(0) && clocks == 1);
-    assert!(matches!(read, Ok(Read::Message(ToDevice::State { .. }))));
+    assert!(matches!(read, Ok(Read::Message(ToDevice::State(_)))));
     assert_eq!(allocations, 0, "a state read must not touch the heap");
 }

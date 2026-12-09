@@ -132,35 +132,23 @@ impl<C> Encode<C> for Widget<'_> {
     }
 }
 
-/// A position in a layout.
+/// A position in the state's layout. The layout gives the number its meaning; this crate
+/// does not know which numbers are real positions, so it never filters them. A device's
+/// layout code ignores the numbers its layout lacks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SlotId {
-    Top1,
-    Top2,
-    Top3,
-    Card1,
-    Card2,
-    Card3,
-    Card4,
-}
+pub struct SlotId(pub u8);
 
-impl SlotId {
-    const fn number(self) -> u64 {
-        self as u64
-    }
+/// The positions of [`LayoutId::HOME`].
+pub mod home {
+    use super::SlotId;
 
-    fn from_number(n: u64) -> Option<SlotId> {
-        Some(match n {
-            0 => SlotId::Top1,
-            1 => SlotId::Top2,
-            2 => SlotId::Top3,
-            3 => SlotId::Card1,
-            4 => SlotId::Card2,
-            5 => SlotId::Card3,
-            6 => SlotId::Card4,
-            _ => return None,
-        })
-    }
+    pub const TOP_1: SlotId = SlotId(0);
+    pub const TOP_2: SlotId = SlotId(1);
+    pub const TOP_3: SlotId = SlotId(2);
+    pub const CARD_1: SlotId = SlotId(3);
+    pub const CARD_2: SlotId = SlotId(4);
+    pub const CARD_3: SlotId = SlotId(5);
+    pub const CARD_4: SlotId = SlotId(6);
 }
 
 impl<C> Encode<C> for SlotId {
@@ -169,7 +157,7 @@ impl<C> Encode<C> for SlotId {
         e: &mut Encoder<W>,
         _: &mut C,
     ) -> Result<(), encode::Error<W::Error>> {
-        e.u64(self.number())?;
+        e.u8(self.0)?;
         Ok(())
     }
 }
@@ -183,7 +171,7 @@ pub struct Slot<'a> {
     pub widget: Widget<'a>,
 }
 
-/// A slot as read: its id is a number until it is known to name a position.
+/// A slot as read: its id is wide until it is known to fit a `u8`.
 #[derive(Decode)]
 struct RawSlot<'a> {
     #[n(0)]
@@ -195,7 +183,7 @@ struct RawSlot<'a> {
 impl<'a> RawSlot<'a> {
     fn known(self) -> Option<Slot<'a>> {
         Some(Slot {
-            id: SlotId::from_number(self.id)?,
+            id: SlotId(u8::try_from(self.id).ok()?),
             widget: self.widget,
         })
     }
@@ -204,8 +192,9 @@ impl<'a> RawSlot<'a> {
 /// The slots a state fills: built in memory to send, or left encoded in the received bytes.
 ///
 /// Reading checks every slot once, then walks the bytes again on demand, so a received
-/// state allocates nothing. A slot whose id this build does not know is passed over:
-/// `iter` never yields it, and a newer add-on may fill positions an older device lacks.
+/// state allocates nothing. A slot whose id does not fit a `u8` is passed over: `iter`
+/// never yields it. Every id that fits is yielded, whether or not the layout has that
+/// position; the layout ignores the ones it lacks.
 ///
 /// The encoded form can only come from `decode`, which checks every slot, so walking it
 /// never meets a fault.

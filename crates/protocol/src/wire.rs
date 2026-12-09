@@ -1,53 +1,21 @@
 use std::convert::Infallible;
 
-use minicbor::{Decode, Decoder, Encode, Encoder};
+use minicbor::{Decoder, Encoder};
 
 use crate::{CURRENT, Context, DashState, Version};
 
 /// Seconds between heartbeats when nothing else is sent.
 pub const HEARTBEAT_S: u64 = 60;
 
-/// The add-on's clock when it sent a message, as it reads locally. The instant itself is
-/// `Context::now`, which every message carries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
-pub struct Stamp<'a> {
-    #[n(0)]
-    pub time: &'a str,
-    #[n(1)]
-    pub day: &'a str,
-}
-
 /// What the add-on sends the device. Reading borrows from the received bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ToDevice<'a> {
-    State {
-        stamp: Stamp<'a>,
-        state: DashState<'a>,
-    },
-    Heartbeat {
-        stamp: Stamp<'a>,
-        context: Context,
-    },
+    State(DashState<'a>),
+    Heartbeat(Context),
 }
 
 const T_STATE: u64 = 0;
 const T_HEARTBEAT: u64 = 1;
-
-#[derive(Decode)]
-struct StateBody<'a> {
-    #[b(0)]
-    stamp: Stamp<'a>,
-    #[b(1)]
-    state: DashState<'a>,
-}
-
-#[derive(Decode)]
-struct HeartbeatBody<'a> {
-    #[b(0)]
-    stamp: Stamp<'a>,
-    #[n(1)]
-    context: Context,
-}
 
 /// What a device says about itself when it connects, as request headers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -133,15 +101,15 @@ pub trait Message<'b>: Sized {
 impl<'b> Message<'b> for ToDevice<'b> {
     fn type_id(&self) -> u64 {
         match self {
-            ToDevice::State { .. } => T_STATE,
-            ToDevice::Heartbeat { .. } => T_HEARTBEAT,
+            ToDevice::State(_) => T_STATE,
+            ToDevice::Heartbeat(_) => T_HEARTBEAT,
         }
     }
 
     fn encode_body(&self, e: &mut Out) -> Result<(), minicbor::encode::Error<Infallible>> {
         match self {
-            ToDevice::State { stamp, state } => e.array(2)?.encode(stamp)?.encode(state)?,
-            ToDevice::Heartbeat { stamp, context } => e.array(2)?.encode(stamp)?.encode(context)?,
+            ToDevice::State(state) => e.encode(state)?,
+            ToDevice::Heartbeat(context) => e.encode(context)?,
         };
         Ok(())
     }
@@ -151,14 +119,8 @@ impl<'b> Message<'b> for ToDevice<'b> {
         d: &mut Decoder<'b>,
     ) -> Result<Option<Self>, minicbor::decode::Error> {
         Ok(Some(match type_id {
-            T_STATE => {
-                let StateBody { stamp, state } = d.decode()?;
-                ToDevice::State { stamp, state }
-            }
-            T_HEARTBEAT => {
-                let HeartbeatBody { stamp, context } = d.decode()?;
-                ToDevice::Heartbeat { stamp, context }
-            }
+            T_STATE => ToDevice::State(d.decode()?),
+            T_HEARTBEAT => ToDevice::Heartbeat(d.decode()?),
             _ => return Ok(None),
         }))
     }
