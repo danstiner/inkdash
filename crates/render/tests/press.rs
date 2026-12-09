@@ -148,7 +148,7 @@ impl Rig {
                 return;
             }
             let sent = self.m.log.len();
-            let did = self.s.step(&mut self.m).expect("the model faulted");
+            let did = self.s.step(&mut self.m, &[]).expect("the model faulted");
             assert_eq!(self.m.log.len(), sent + usize::from(did));
             if !did && to.is_none() && self.s.settled() {
                 return;
@@ -226,7 +226,7 @@ const TAP: &str = "A:Du real A:load A:Gc16 A:load fast";
 fn a_prepared_press_is_one_command_13_ms_after_the_touch() {
     let mut r = Rig::new();
     r.play(&[(100, ON_A)]);
-    assert_eq!(r.s.step(&mut r.m), Ok(true));
+    assert_eq!(r.s.step(&mut r.m, &[]), Ok(true));
     assert_eq!(
         (r.said().as_str(), r.m.log[0].0),
         ("A:Du", r.start + ms(100))
@@ -306,7 +306,7 @@ fn a_held_control_has_its_release_ready() {
     assert_eq!(r.said(), "A:Du real A:load");
     assert_eq!(at(&r.m.memory, r.looks[0].area), r.looks[0].normal);
     // So the lift, too, is one command.
-    assert_eq!(r.s.step(&mut r.m), Ok(true));
+    assert_eq!(r.s.step(&mut r.m, &[]), Ok(true));
     assert!(r.said().ends_with("A:load A:Gc16"));
     assert_eq!(
         (r.m.log[3].0, r.m.now()),
@@ -441,7 +441,7 @@ fn an_update_over_a_prepared_control_reloads_it() {
     assert!(r.said().ends_with("fast A:load") && r.waits(0));
     r.m.log.clear();
     r.play(&[(2000, ON_A)]);
-    assert_eq!(r.s.step(&mut r.m), Ok(true));
+    assert_eq!(r.s.step(&mut r.m, &[]), Ok(true));
     let area = r.looks[0].area;
     let press = (r.start + ms(2000), Command::Show(area, Waveform::Du));
     assert_eq!(
@@ -462,7 +462,7 @@ fn an_update_beside_a_control_leaves_it_prepared() {
     assert!(r.waits(0) && r.waits(1) && r.waits(2) && r.is_as_expected());
     r.m.log.clear();
     r.play(&[(1000, ON_A)]);
-    assert_eq!(r.s.step(&mut r.m), Ok(true));
+    assert_eq!(r.s.step(&mut r.m, &[]), Ok(true));
     assert_eq!(
         (r.said().as_str(), r.m.log[0].0),
         ("A:Du", r.start + ms(1000))

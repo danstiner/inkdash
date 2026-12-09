@@ -201,14 +201,14 @@ fn pipe_with(bleed: u16) -> Pipeline<Pipe> {
     })
 }
 
-/// Pastes `updates` onto `frame`, a whole screen of levels.
-fn paste(frame: &mut [u8], updates: &[Update]) {
+/// Pastes `updates` onto `frame`, a whole screen of levels; `shown` is the kept frame's.
+fn paste(frame: &mut [u8], updates: &[Update], shown: &[u8]) {
     let w = usize::from(E1003.width);
     for u in updates {
         for (row, y) in (u.area.y..u.area.bottom()).enumerate() {
             let at = usize::from(y) * w + usize::from(u.area.x);
             let n = usize::from(u.area.w);
-            frame[at..at + n].copy_from_slice(&u.levels[row * n..(row + 1) * n]);
+            frame[at..at + n].copy_from_slice(&u.levels_in(shown)[row * n..(row + 1) * n]);
         }
     }
 }
@@ -250,7 +250,8 @@ fn a_change_that_ends_grey_is_gc16() -> Result<(), String> {
 
 fn only_changed_pixels_choose_the_waveform() -> Result<(), String> {
     let mut p = pipe();
-    let first = p.first(&Zones::default());
+    p.first(&Zones::default());
+    let first = p.shown();
     // The box's area is widened to the grid and takes in antialiased text that stays.
     let w = usize::from(E1003.width);
     let beside = (100..140).any(|y| (880..884).any(|x| !matches!(first.levels[y * w + x], 0 | 15)));
@@ -285,13 +286,15 @@ fn fresh(set: impl Fn(&Pipe)) -> Vec<u8> {
 
 fn three_updates_equal_a_fresh_render() -> Result<(), String> {
     let mut p = pipe();
-    let mut frame = p.first(&Zones::default()).levels;
+    p.first(&Zones::default());
+    let mut frame = p.shown().levels.clone();
     for change in [
         (|c: &Pipe| c.set_lit(true)) as fn(&Pipe),
         |c| c.set_note("Hi".into()),
         |c| c.set_grey(true),
     ] {
-        paste(&mut frame, &p.advance(change, &Zones::default()));
+        let updates = p.advance(change, &Zones::default());
+        paste(&mut frame, &updates, &p.shown().levels);
     }
     eq(
         frame
@@ -307,14 +310,18 @@ fn three_updates_equal_a_fresh_render() -> Result<(), String> {
 fn updates_sent_through_the_model_equal_a_fresh_render() -> Result<(), String> {
     let mut p = pipe();
     let mut m = Model::new(E1003);
-    send(&mut m, &p.first(&Zones::default())).map_err(|f| format!("{f:?}"))?;
+    {
+        let first = p.first(&Zones::default());
+        send(&mut m, &first, &p.shown().levels)
+    }
+    .map_err(|f| format!("{f:?}"))?;
     for change in [
         (|c: &Pipe| c.set_lit(true)) as fn(&Pipe),
         |c| c.set_note("Hi".into()),
         |c| c.set_grey(true),
     ] {
         for u in p.advance(change, &Zones::default()) {
-            send(&mut m, &u).map_err(|f| format!("{f:?}"))?;
+            send(&mut m, &u, &p.shown().levels).map_err(|f| format!("{f:?}"))?;
         }
     }
     eq(
@@ -332,7 +339,8 @@ fn shown_follows_next() -> Result<(), String> {
     let mut p = pipe();
     p.first(&Zones::default());
     p.advance(|c| c.set_lit(true), &Zones::default());
-    let again = p.first(&Zones::default());
+    p.first(&Zones::default());
+    let again = p.shown();
     let w = usize::from(E1003.width);
     eq(again.levels[110 * w + 900], 0)?;
     // And a second change is measured from there.
@@ -348,13 +356,36 @@ fn a_change_over_most_of_the_screen_is_one_gc16_of_the_whole() -> Result<(), Str
     let u = p.advance(|c| c.set_wash(true), &Zones::default());
     eq(u.len(), 1)?;
     eq((u[0].area, u[0].waveform), (E1003.screen(), Waveform::Gc16))?;
-    eq(u[0].levels == fresh(|c| c.set_wash(true)), true)?;
+    eq(p.shown().levels == fresh(|c| c.set_wash(true)), true)?;
     // Drawn twice: the first frame, then the change, once.
     eq(p.draws(), 2)?;
     // The frame holds the wash: the next change is measured from it.
     let u = p.advance(|c| c.set_lit(true), &Zones::default());
     eq((u.len(), u[0].waveform), (1, Waveform::Du))?;
     eq(u[0].area.w <= 64 && u[0].area.h <= 40, true)
+}
+
+/// A whole-screen update holds no levels of its own: it reads the kept frame, so the load
+/// needs no second screen.
+fn a_whole_update_copies_nothing() -> Result<(), String> {
+    let mut p = pipe();
+    let first = p.first(&Zones::default());
+    eq((first.area, first.levels.capacity()), (E1003.screen(), 0))?;
+    let u = p.advance(|c| c.set_wash(true), &Zones::default());
+    eq(u.len(), 1)?;
+    eq((u[0].area, u[0].levels.capacity()), (E1003.screen(), 0))?;
+    // What it loads is the frame itself, and it is the page.
+    eq(
+        u[0].levels_in(&p.shown().levels).as_ptr(),
+        p.shown().levels.as_ptr(),
+    )?;
+    eq(p.shown().levels == fresh(|c| c.set_wash(true)), true)?;
+    // An area update still carries its own levels.
+    let u = p.advance(|c| c.set_lit(true), &Zones::default());
+    eq(
+        u[0].levels.len(),
+        usize::from(u[0].area.w) * usize::from(u[0].area.h),
+    )
 }
 
 fn a_small_change_still_diffs() -> Result<(), String> {
@@ -432,7 +463,11 @@ fn a_redraw_of_the_whole_screen_sends_only_what_changed() -> Result<(), String> 
 fn shown_is_what_the_panel_shows() -> Result<(), String> {
     let mut p = pipe();
     let mut m = Model::new(E1003);
-    send(&mut m, &p.first(&Zones::default())).map_err(|f| format!("{f:?}"))?;
+    {
+        let first = p.first(&Zones::default());
+        send(&mut m, &first, &p.shown().levels)
+    }
+    .map_err(|f| format!("{f:?}"))?;
     eq(p.shown().levels == m.panel.levels, true)?;
     for (n, change) in [
         (|c: &Pipe| c.set_grey(true)) as fn(&Pipe),
@@ -447,7 +482,7 @@ fn shown_is_what_the_panel_shows() -> Result<(), String> {
     {
         p.tap(140, 850);
         for u in p.advance(change, &Zones::default()) {
-            send(&mut m, &u).map_err(|f| format!("{f:?}"))?;
+            send(&mut m, &u, &p.shown().levels).map_err(|f| format!("{f:?}"))?;
         }
         if p.shown().levels != m.panel.levels {
             return Err(format!("after change {n}"));
@@ -555,7 +590,8 @@ fn a_look_never_clicks() -> Result<(), String> {
     eq(p.draws(), 1)?;
     // The toggle is untouched: setting it still draws.
     let w = usize::from(E1003.width);
-    eq(p.first(&Zones::default()).levels[850 * w + 140], 15)?;
+    p.first(&Zones::default());
+    eq(p.shown().levels[850 * w + 140], 15)?;
     let u = p.advance(|c| c.set_toggled(true), &Zones::default());
     eq(u.len(), 1)?;
     eq(p.looks(&[toggle]).len(), 1)
@@ -591,11 +627,10 @@ fn a_spilled_accent_is_redrawn() -> Result<(), String> {
     eq(above(&with), true)?;
     eq(above(&without), false)?;
     let mut p = pipe();
-    let mut frame = p.first(&Zones::default()).levels;
-    paste(
-        &mut frame,
-        &p.advance(|c| c.set_accent("A".into()), &Zones::default()),
-    );
+    p.first(&Zones::default());
+    let mut frame = p.shown().levels.clone();
+    let updates = p.advance(|c| c.set_accent("A".into()), &Zones::default());
+    paste(&mut frame, &updates, &p.shown().levels);
     eq(frame == without, true)?;
     eq(above(&frame), false)
 }
@@ -604,11 +639,10 @@ fn a_spilled_accent_is_redrawn() -> Result<(), String> {
 fn without_a_bleed_the_ring_stays() -> Result<(), String> {
     let w = usize::from(E1003.width);
     let mut p = pipe_with(0);
-    let mut frame = p.first(&Zones::default()).levels;
-    paste(
-        &mut frame,
-        &p.advance(|c| c.set_accent("A".into()), &Zones::default()),
-    );
+    p.first(&Zones::default());
+    let mut frame = p.shown().levels.clone();
+    let updates = p.advance(|c| c.set_accent("A".into()), &Zones::default());
+    paste(&mut frame, &updates, &p.shown().levels);
     let fresh = fresh(|c| c.set_accent("A".into()));
     eq(frame[579 * w..600 * w] != fresh[579 * w..600 * w], true)
 }
@@ -685,6 +719,10 @@ fn main() {
             Case::new(
                 "a_change_over_most_of_the_screen_is_one_gc16_of_the_whole",
                 a_change_over_most_of_the_screen_is_one_gc16_of_the_whole,
+            ),
+            Case::new(
+                "a_whole_update_copies_nothing",
+                a_whole_update_copies_nothing,
             ),
             Case::new("a_small_change_still_diffs", a_small_change_still_diffs),
             Case::new(

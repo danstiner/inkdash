@@ -126,7 +126,7 @@ pub fn run(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow::Resul
     let mut pipe = first_page();
     let mut dev = Device::new(board, touch, declared);
     dev.clear()?;
-    send(&mut dev, &pipe.first(&zones))?;
+    { let first = pipe.first(&zones); send(&mut dev, &first, &pipe.shown().levels)?; }
     log_hash(Gallery::default().name(), pipe.shown());
     alloc::mark("pipeline first draw");
 
@@ -136,7 +136,7 @@ pub fn run(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow::Resul
     at_rest();
     stack("slint thread");
 
-    send(&mut dev, &pipe.first(&zones))?;
+    { let first = pipe.first(&zones); send(&mut dev, &first, &pipe.shown().levels)?; }
     pipe.next().hide()?;
     log::info!("bench: done");
     Ok(())
@@ -251,7 +251,7 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
                 waits: &mut waits,
             };
             for update in &updates {
-                send(&mut timed, update).expect("the panel takes the update");
+                send(&mut timed, update, &pipe.shown().levels).expect("the panel takes the update");
             }
             (updates, draw, t.elapsed())
         });

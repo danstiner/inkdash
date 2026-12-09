@@ -74,7 +74,10 @@ impl<T, C: Controller> Runner<T, C> {
         };
         runner.change(|_| {});
         while !runner.settled() {
-            if !runner.scheduler.step(&mut runner.controller)? {
+            if !runner
+                .scheduler
+                .step(&mut runner.controller, &runner.pipeline.shown().levels)?
+            {
                 runner.controller.wait()?;
             }
         }
@@ -190,7 +193,9 @@ impl<T, C: Controller> Runner<T, C> {
     /// is on its way, by the time it is returned.
     pub fn step(&mut self) -> Result<Step, C::Error> {
         // The ink first: a press or a release starts before anything is drawn.
-        let sent = self.scheduler.step(&mut self.controller)?;
+        let sent = self
+            .scheduler
+            .step(&mut self.controller, &self.pipeline.shown().levels)?;
         let event = self.events.pop_front();
         if let Some(Event::Tap((x, y))) = event {
             self.pipeline.tap(x, y);
