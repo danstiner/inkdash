@@ -16,3 +16,44 @@ pub fn log(when: &str) {
         "heap [{when}]: internal free {i_free} (lowest {i_low}), psram free {p_free} (lowest {p_low})"
     );
 }
+
+/// The lowest free bytes of internal RAM and PSRAM since the window began (the first
+/// time: since boot).
+#[cfg(feature = "bench")]
+pub fn lowest() -> (usize, usize) {
+    // SAFETY: the heap_caps_get_* calls only read allocator counters and take any capability mask.
+    unsafe {
+        (
+            sys::heap_caps_get_minimum_free_size(sys::MALLOC_CAP_INTERNAL),
+            sys::heap_caps_get_minimum_free_size(sys::MALLOC_CAP_SPIRAM),
+        )
+    }
+}
+
+/// Starts a window for `lowest`, and for `log`'s lowest.
+#[cfg(feature = "bench")]
+pub fn window() {
+    // SAFETY: the monitor calls take no arguments. Stopping one that is not running only fails.
+    unsafe {
+        sys::heap_caps_monitor_local_minimum_free_size_stop();
+        sys::heap_caps_monitor_local_minimum_free_size_start();
+    }
+}
+
+/// Logs the free bytes and the lowest since the last window began, then begins the next.
+#[cfg(feature = "bench")]
+pub fn phase(when: &str) {
+    let (i_low, p_low) = lowest();
+    // SAFETY: the heap_caps_get_free_size calls only read allocator counters.
+    let (i_free, p_free) = unsafe {
+        (
+            sys::heap_caps_get_free_size(sys::MALLOC_CAP_INTERNAL),
+            sys::heap_caps_get_free_size(sys::MALLOC_CAP_SPIRAM),
+        )
+    };
+    log::info!(
+        "heap [{when}]: internal free {i_free}, lowest in phase {i_low}, \
+         psram free {p_free}, lowest in phase {p_low}"
+    );
+    window();
+}
