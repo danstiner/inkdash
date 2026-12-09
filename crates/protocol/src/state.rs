@@ -8,23 +8,40 @@ use minicbor::{Decode, Encode};
 pub struct UtcMillis(#[n(0)] pub i64);
 
 /// The house's offset from UTC, and the next time it changes.
-#[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct TimeZone {
+    /// Seconds to add to UTC for local time.
     #[n(0)]
     pub offset_s: i32,
+    /// `None` when the add-on knows of no change. Otherwise its offset holds from `at` on,
+    /// and nothing is known past it.
     #[n(1)]
     pub next: Option<TimeZoneChange>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
+impl TimeZone {
+    /// The offset in force at `now`: the change's from its `at` on, else `offset_s`.
+    pub fn offset_s_at(&self, now: UtcMillis) -> i32 {
+        match self.next {
+            Some(change) if now >= change.at => change.offset_s,
+            _ => self.offset_s,
+        }
+    }
+}
+
+/// A change of offset, such as the clocks going forward.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct TimeZoneChange {
+    /// When it takes effect.
     #[n(0)]
     pub at: UtcMillis,
+    /// The offset from then on, in seconds to add to UTC.
     #[n(1)]
     pub offset_s: i32,
 }
 
-/// One local day: when it starts and how to write it.
+/// One local day: when it starts and how the clock writes it. The add-on writes the labels
+/// in full; the device never computes a date.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Day<'a> {
     #[n(0)]
@@ -35,11 +52,11 @@ pub struct Day<'a> {
     pub date: &'a str,
 }
 
-/// The labels a clock needs for the next day or so: today's, and tomorrow's with the
-/// instant it takes over.
+/// Today's labels, and tomorrow's with the instant they take over.
 ///
 /// The add-on must send `tomorrow.starts > today.starts`; nothing checks it, and a wrong
-/// value only shows wrong labels.
+/// value only shows wrong labels. `today.starts` is when today's labels start to apply;
+/// `showing` does not need it, but a reader may.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Clock<'a> {
     #[b(0)]
@@ -50,6 +67,9 @@ pub struct Clock<'a> {
 
 impl<'a> Clock<'a> {
     /// The labels to show at `now`: today's before tomorrow's start, tomorrow's from then on.
+    ///
+    /// It does not know when tomorrow ends. Past that the labels are stale, and the caller
+    /// must stop showing them.
     pub fn showing(&self, now: UtcMillis) -> Day<'a> {
         if now < self.tomorrow.starts {
             self.today
@@ -132,9 +152,9 @@ impl<C> Encode<C> for Widget<'_> {
     }
 }
 
-/// A position in the state's layout. The layout gives the number its meaning; this crate
-/// does not know which numbers are real positions, so it never filters them. A device's
-/// layout code ignores the numbers its layout lacks.
+/// A position in the state's layout. The layout gives the number its meaning. This crate
+/// names each layout's positions (see [`home`]) but never checks an id against them; a
+/// device's layout code ignores the numbers its layout lacks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SlotId(pub u8);
 
@@ -189,7 +209,8 @@ impl<'a> RawSlot<'a> {
     }
 }
 
-/// The slots a state fills: built in memory to send, or left encoded in the received bytes.
+/// The slots a state fills. A state is complete: a position with no slot shows nothing.
+/// Built in memory to send, or left encoded in the received bytes.
 ///
 /// Reading checks every slot once, then walks the bytes again on demand, so a received
 /// state allocates nothing. A slot whose id does not fit a `u8` is passed over: `iter`
@@ -210,7 +231,7 @@ enum Repr<'a> {
 impl<'a> Slots<'a> {
     /// A position filled twice is yielded twice; a reader that keeps the last one for each
     /// position lets the later slot win.
-    pub fn iter(&self) -> SlotsIter<'a, '_> {
+    pub fn iter(&self) -> impl Iterator<Item = Slot<'a>> + '_ {
         match &self.0 {
             Repr::List(slots) => SlotsIter::List(slots.iter()),
             Repr::Wire(bytes) => {
@@ -226,7 +247,7 @@ impl<'a> Slots<'a> {
 
 /// Walks a [`Slots`]. Reading checked the bytes already, so it stops at the first fault
 /// rather than reporting one.
-pub enum SlotsIter<'a, 'l> {
+enum SlotsIter<'a, 'l> {
     List(std::slice::Iter<'l, Slot<'a>>),
     Wire {
         d: Decoder<'a>,
@@ -314,18 +335,18 @@ impl<C> Encode<C> for Slots<'_> {
     }
 }
 
-/// A compiled-in layout, by number.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+/// A compiled-in layout, by number. A device that lacks the number shows `HOME`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Encode, Decode)]
 #[cbor(transparent)]
-pub struct LayoutId(#[n(0)] pub u16);
+pub struct LayoutId(#[n(0)] pub u8);
 
 impl LayoutId {
     /// The only layout so far.
     pub const HOME: LayoutId = LayoutId(0);
 }
 
-/// What every message knows: the add-on's clock and the house's zone.
-#[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
+/// What every message knows: the add-on's clock and the house's time zone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Context {
     #[n(0)]
     pub now: UtcMillis,
@@ -333,7 +354,8 @@ pub struct Context {
     pub tz: TimeZone,
 }
 
-/// Everything the screen shows, as the add-on last saw it.
+/// Everything the screen shows, as the add-on last saw it: the whole state, not a change to
+/// one.
 #[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct DashState<'a> {
     #[n(0)]

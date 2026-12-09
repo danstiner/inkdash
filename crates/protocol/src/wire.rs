@@ -4,9 +4,6 @@ use minicbor::{Decoder, Encoder};
 
 use crate::{CURRENT, Context, DashState, Version};
 
-/// Seconds between heartbeats when nothing else is sent.
-pub const HEARTBEAT_S: u64 = 60;
-
 /// What the add-on sends the device. Reading borrows from the received bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ToDevice<'a> {
@@ -21,7 +18,8 @@ const T_HEARTBEAT: u64 = 1;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hello {
     pub protocol: Version,
-    /// An id that stays the same for one device.
+    /// The last six hex digits of the device's MAC. It stays the same for one device;
+    /// `from_headers` only checks that it is not empty.
     pub device: String,
     pub firmware: String,
 }

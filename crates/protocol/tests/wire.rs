@@ -396,7 +396,7 @@ fn a_clock_read_from_the_wire_answers_the_same() {
 fn a_hello_round_trips_through_headers() {
     let hello = Hello {
         protocol: CURRENT,
-        device: "e1003-0042".into(),
+        device: "0a1b2c".into(),
         firmware: "0.3.1".into(),
     };
     let headers = hello.headers();
@@ -409,10 +409,18 @@ fn a_hello_round_trips_through_headers() {
             .map(|(_, v)| v.as_str())
     };
     assert_eq!(Hello::from_headers(find), Some(hello));
-    let missing = |name: &str| {
-        if name == "Device" { None } else { find(name) }
+    for gone in ["Protocol", "Device", "Firmware"] {
+        let missing = |name: &str| if name == gone { None } else { find(name) };
+        assert_eq!(Hello::from_headers(missing), None, "without {gone}");
+    }
+    let empty = |name: &str| {
+        if name == "Device" {
+            Some("")
+        } else {
+            find(name)
+        }
     };
-    assert_eq!(Hello::from_headers(missing), None);
+    assert_eq!(Hello::from_headers(empty), None);
     let bad = |name: &str| {
         if name == "Protocol" {
             Some("one")
@@ -451,4 +459,44 @@ fn a_known_type_with_a_bad_body_is_an_error() {
         }))
         .is_err()
     );
+}
+
+#[test]
+fn the_home_layout_has_its_numbers() {
+    assert_eq!(LayoutId::HOME, LayoutId(0));
+    let numbers = [
+        home::TOP_1,
+        home::TOP_2,
+        home::TOP_3,
+        home::CARD_1,
+        home::CARD_2,
+        home::CARD_3,
+        home::CARD_4,
+    ];
+    assert_eq!(numbers.map(|id| id.0), [0, 1, 2, 3, 4, 5, 6]);
+}
+
+#[test]
+fn the_offset_changes_exactly_at_the_next_change() {
+    let at = 1_772_000_000_000;
+    let zone = TimeZone {
+        offset_s: 0,
+        next: Some(TimeZoneChange {
+            at: UtcMillis(at),
+            offset_s: 3_600,
+        }),
+    };
+    assert_eq!(zone.offset_s_at(UtcMillis(at - 1)), 0);
+    assert_eq!(zone.offset_s_at(UtcMillis(at)), 3_600);
+    assert_eq!(zone.offset_s_at(UtcMillis(at + 1)), 3_600);
+}
+
+#[test]
+fn a_zone_with_no_change_keeps_its_offset() {
+    let zone = TimeZone {
+        offset_s: -18_000,
+        next: None,
+    };
+    assert_eq!(zone.offset_s_at(UtcMillis(0)), -18_000);
+    assert_eq!(zone.offset_s_at(UtcMillis(i64::MAX)), -18_000);
 }
