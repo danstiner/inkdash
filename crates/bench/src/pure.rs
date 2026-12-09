@@ -23,9 +23,8 @@ const ASCII: &str = "Team stand-up, room 4, bring the quarterly numbers. ";
 
 /// Every case that needs no Slint; `runs` is 1 in tests.
 ///
-/// A whole screen is 1.31 MB packed and 2.63 MB a byte a pixel. The peak is 3.9 MB: the two
-/// frames of the diff cases, then one of each kind for the pack cases, then one for the hash,
-/// each freed before the next.
+/// Each whole-screen buffer is 1.31 MB. The peak is 2.6 MB: the two frames of the diff cases,
+/// then one for the pack cases, then one for the hash, each freed before the next.
 pub fn pure(runs: u32, report: &mut dyn FnMut(Sample)) {
     let calendar = cycled(CALENDAR);
     let ascii = cycled(ASCII);
@@ -116,16 +115,17 @@ pub fn pure(runs: u32, report: &mut dyn FnMut(Sample)) {
         w: 1808,
         h: 324,
     };
-    let levels = E1003.unpack(W, &noise(1));
+    let levels = noise(1);
     for (name, area) in [("pack/whole", whole), ("pack/band", band)] {
-        let levels = &levels[..usize::from(area.w) * usize::from(area.h)];
+        let levels = &levels[..usize::from(area.w / 4) * usize::from(area.h)];
+        let px = u64::from(area.w) * u64::from(area.h);
         let (mut chip, sent) = chip();
-        report(measure(name, "px", levels.len() as u64, runs, || {
+        report(measure(name, "px", px, runs, || {
             chip.load(area, black_box(levels), || {})
                 .expect("the null bus takes the load");
         }));
         // Four pixels to a word: two bytes for every four, in each of the runs.
-        assert!(sent.get() >= levels.len() as u64 / 2 * (u64::from(runs) + 1));
+        assert!(sent.get() >= px / 2 * (u64::from(runs) + 1));
     }
     drop(levels);
 
@@ -156,7 +156,7 @@ fn noise(seed: u32) -> Vec<u16> {
         .collect()
 }
 
-/// A controller whose bus drops what it is sent: the cost of packing alone.
+/// A controller whose bus drops what it is sent: the cost of a load's copy alone.
 pub type Chip = It8951<Bus, Pin, Pin, Pin, NoDelay>;
 
 /// A controller on the E1003's mirrored bus, started up; its bus drops every byte written.

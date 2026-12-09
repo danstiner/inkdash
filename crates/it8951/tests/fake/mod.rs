@@ -48,6 +48,9 @@ struct State {
     memory: Vec<u8>,
     /// Image address of the last load.
     load_address: u32,
+    /// The last load's pixel bytes, after the preamble, and the length of each write of them.
+    pixels: Vec<u8>,
+    writes: Vec<usize>,
     /// A waveform is running until the test ends it.
     waveform: bool,
 }
@@ -64,6 +67,7 @@ impl State {
         self.unflushed_frames += u32::from(!self.flushed);
         if self.command == 0x0021 && self.args.len() == 5 {
             self.load_pixels(&bytes);
+            self.pixels = bytes[2..].to_vec();
             self.events.push(Event::Pixels);
             self.command = 0;
             self.busy = self.busy_after_word;
@@ -93,6 +97,7 @@ impl State {
                 self.registers.insert(self.args[0], self.args[1]);
             }
             (0x0021, 5) => {
+                self.writes.clear();
                 let low = self.registers.get(&0x0208).copied().unwrap_or(0);
                 let high = self.registers.get(&0x020A).copied().unwrap_or(0);
                 self.load_address = u32::from(low) | u32::from(high) << 16;
@@ -183,6 +188,16 @@ impl Fake {
 
     pub fn load_address(&self) -> u32 {
         self.0.borrow().load_address
+    }
+
+    /// The bytes of the last load's pixels, as the bus got them.
+    pub fn pixel_bytes(&self) -> Vec<u8> {
+        self.0.borrow().pixels.clone()
+    }
+
+    /// How long each write of the last load's pixels was, in bytes.
+    pub fn pixel_writes(&self) -> Vec<usize> {
+        self.0.borrow().writes.clone()
     }
 
     /// How many load frames of pixels were sent.
@@ -277,6 +292,11 @@ impl SpiBus for Spi {
         }
         if let Some((bytes, _)) = &mut s.frame {
             bytes.extend_from_slice(words);
+        }
+        // In a load's frame, every write after the preamble is pixels.
+        let pixels = s.command == 0x0021 && s.args.len() == 5 && words != [0, 0];
+        if pixels && s.frame.is_some() {
+            s.writes.push(words.len());
         }
         Ok(())
     }

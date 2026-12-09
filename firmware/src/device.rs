@@ -118,8 +118,6 @@ impl<'a> Device<'a> {
     /// Loads `levels`, packed as a frame's, into the area; with `listen`, reads touch between
     /// the chunks.
     pub fn load_run(&mut self, area: Rect, levels: &[u16], listen: bool) -> anyhow::Result<()> {
-        // The controller's driver still takes a level a byte.
-        let levels = &E1003.unpack(area.w, levels);
         let Device {
             board,
             touch,

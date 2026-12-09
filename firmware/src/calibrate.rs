@@ -36,7 +36,7 @@ pub fn run(board: &mut Board, touch: &mut Touch) -> anyhow::Result<()> {
 
     let mut frame = calibration::frame(&panel);
     let t = Instant::now();
-    board.panel.load(whole, &frame.unpacked(), || {})?;
+    board.panel.load(whole, &frame.levels, || {})?;
     log::info!("load [calibration frame]: {} ms", t.elapsed().as_millis());
     let t = Instant::now();
     // DU straight after the INIT clear leaves thin lines grey; GC16 draws them solid.
@@ -145,10 +145,7 @@ fn mark(
         w: right.min(p.width) - ax,
         h: MARK,
     };
-    let levels = p.unpack(
-        area.w,
-        &frame.area(Rect::new(area.x, area.y, area.w, area.h)),
-    );
+    let levels = frame.area(Rect::new(area.x, area.y, area.w, area.h));
     let t = Instant::now();
     board.panel.wait()?;
     let waited = t.elapsed().as_millis();

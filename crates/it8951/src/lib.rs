@@ -28,7 +28,7 @@ const REG_PACKED_WRITES: u16 = 0x0004;
 const REG_IMAGE_ADDRESS: u16 = 0x0208;
 /// Pixel format word of a load: 4 bits a pixel, no rotation.
 const FORMAT_4_BIT: u16 = 2 << 4;
-/// Longest run of packed bytes sent in one write.
+/// Longest run of pixel bytes sent in one write.
 const CHUNK: usize = 4092;
 
 const READY_TIMEOUT_NS: u64 = 5_000_000_000;
@@ -41,7 +41,7 @@ pub enum Error<S> {
     Pin(ErrorKind),
     /// The ready line stayed low for 5 s.
     NotReady,
-    /// The area is off the 4 px grid or the screen, or `levels` is not `w * h` long.
+    /// The area is off the 4 px grid or the screen, or its words are not `w / 4 * h`.
     Area,
 }
 
@@ -53,7 +53,7 @@ pub enum Mode {
     Gc16 = 2,
 }
 
-/// A rectangle in screen pixels. `x` and `w` are multiples of 4.
+/// A rectangle in screen pixels. `x` and `w` are multiples of 4: whole words of a load.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Area {
     pub x: u16,
@@ -147,7 +147,8 @@ where
         }
     }
 
-    /// For a panel mounted mirrored left to right.
+    /// For a panel mounted mirrored left to right: an area's x is counted from the other
+    /// edge. What a load sends is not reordered, so its words run the controller's way.
     pub fn mirror_x(mut self, on: bool) -> Self {
         self.mirror_x = on;
         self
@@ -274,7 +275,7 @@ where
     }
 
     /// The area as the controller sees it, or `Error::Area`.
-    fn controller_area(&self, a: Area, levels: Option<usize>) -> Result<Area, Error<SPI::Error>> {
+    fn controller_area(&self, a: Area, words: Option<usize>) -> Result<Area, Error<SPI::Error>> {
         let (x, y, w, h) = (
             u32::from(a.x),
             u32::from(a.y),
@@ -282,7 +283,7 @@ where
             u32::from(a.h),
         );
         let width = u32::from(self.width);
-        let sized = w > 0 && h > 0 && levels.is_none_or(|n| n == (w * h) as usize);
+        let sized = w > 0 && h > 0 && words.is_none_or(|n| n == (w / 4 * h) as usize);
         if !a.x.is_multiple_of(4)
             || !a.w.is_multiple_of(4)
             || x + w > width
@@ -295,15 +296,17 @@ where
         Ok(Area { x: x as u16, ..a })
     }
 
-    /// Loads levels 0..=15, one byte a pixel, into the image memory. `between` runs
-    /// after each chunk of pixels, inside the chip-select frame.
+    /// Loads the area's levels into the image memory. `words` hold them packed, four pixels to
+    /// a word, row after row, and go to the controller as they are: a word's low nibble is the
+    /// first of its four columns in the controller's order, which on a mirrored panel runs
+    /// right to left. `between` runs after each chunk, inside the chip-select frame.
     pub fn load(
         &mut self,
         area: Area,
-        levels: &[u8],
+        words: &[u16],
         between: impl FnMut(),
     ) -> Result<(), Error<SPI::Error>> {
-        let sent = self.controller_area(area, Some(levels.len()))?;
+        let sent = self.controller_area(area, Some(words.len()))?;
         let address = self.image_buffer;
         self.write_register(REG_IMAGE_ADDRESS, address as u16)?;
         self.write_register(REG_IMAGE_ADDRESS + 2, (address >> 16) as u16)?;
@@ -313,49 +316,32 @@ where
         )?;
         self.wait_ready()?;
         self.select()?;
-        let pixels = self.pixels(area.w, levels, between);
+        let pixels = self.pixels(words, between);
         let flushed = self.spi.flush().map_err(Error::Spi);
         self.deselect()?;
         pixels.and(flushed)?;
         self.command(CMD_LOAD_END, &[])
     }
 
-    /// The 0x0000 preamble, then the levels packed four to a word, in chunks.
+    /// The 0x0000 preamble, then the words, high byte first, in chunks.
     fn pixels(
         &mut self,
-        w: u16,
-        levels: &[u8],
+        words: &[u16],
         mut between: impl FnMut(),
     ) -> Result<(), Error<SPI::Error>> {
         self.spi
             .write(&PREAMBLE_DATA.to_be_bytes())
             .map_err(Error::Spi)?;
         self.wait_ready()?;
-        // Pixel `q` in sending order; a mirrored panel takes each row backwards.
-        let pixel = |q: usize| {
-            let (row, col) = (q / usize::from(w), q % usize::from(w));
-            let col = if self.mirror_x {
-                usize::from(w) - 1 - col
-            } else {
-                col
-            };
-            levels[row * usize::from(w) + col] & 0xF
-        };
-        let total = levels.len() / 2;
+        // The bus takes bytes, so each chunk is copied out of the words.
         let mut buf = [0u8; CHUNK];
-        let mut done = 0;
-        while done < total {
-            let n = CHUNK.min(total - done);
-            for (i, byte) in buf[..n].iter_mut().enumerate() {
-                let j = done + i;
-                // Each word goes high byte first: pixels 3 and 2, then 1 and 0.
-                let (hi, lo) = if j % 2 == 0 { (3, 2) } else { (1, 0) };
-                let first = j / 2 * 4;
-                *byte = pixel(first + hi) << 4 | pixel(first + lo);
+        for chunk in words.chunks(CHUNK / 2) {
+            let bytes = &mut buf[..chunk.len() * 2];
+            for (pair, word) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(chunk) {
+                *pair = word.to_be_bytes();
             }
-            self.spi.write(&buf[..n]).map_err(Error::Spi)?;
+            self.spi.write(bytes).map_err(Error::Spi)?;
             between();
-            done += n;
         }
         Ok(())
     }
