@@ -1,6 +1,6 @@
 use golden::{Case, Image, eq, golden};
 use render::model::Model;
-use render::{ControlBox, E1003, Pipeline, Rect, Surface, Update, Waveform, Zones, send};
+use render::{ControlBox, E1003, Pipeline, Rect, Surface, Update, Waveform, Work, Zones, send};
 
 slint::slint! {
     #[edition = "1.19"]
@@ -613,11 +613,49 @@ fn without_a_bleed_the_ring_stays() -> Result<(), String> {
     eq(frame[579 * w..600 * w] != fresh[579 * w..600 * w], true)
 }
 
+fn a_draw_is_counted_as_one_walk_and_a_screen_of_pixels() -> Result<(), String> {
+    let (surface, _scene) = scene();
+    let before = surface.work();
+    surface.render(&Zones::default());
+    let (w, h) = (usize::from(E1003.width), usize::from(E1003.height));
+    eq(
+        Work {
+            walks: surface.work().walks - before.walks,
+            lines: surface.work().lines - before.lines,
+            pixels: surface.work().pixels - before.pixels,
+        },
+        Work {
+            walks: 1,
+            lines: h,
+            pixels: w * h,
+        },
+    )
+}
+
+fn a_probe_walk_blends_nothing() -> Result<(), String> {
+    let (surface, _scene) = scene();
+    let before = surface.work();
+    surface.probe_walk();
+    eq(surface.work().lines, before.lines)?;
+    eq(surface.work().walks, before.walks + 1)?;
+    surface.probe_blend();
+    eq(
+        surface.work().lines - before.lines,
+        usize::from(E1003.height),
+    )?;
+    eq(surface.work().pixels, before.pixels)
+}
+
 fn main() {
     golden::run(
         GOLDENS.as_ref(),
         vec![
             Case::new("on_the_main_thread", on_the_main_thread),
+            Case::new(
+                "a_draw_is_counted_as_one_walk_and_a_screen_of_pixels",
+                a_draw_is_counted_as_one_walk_and_a_screen_of_pixels,
+            ),
+            Case::new("a_probe_walk_blends_nothing", a_probe_walk_blends_nothing),
             Case::new("a_rect_lands_on_its_pixels", a_rect_lands_on_its_pixels),
             Case::new(
                 "the_ramp_is_sixteen_exact_levels",

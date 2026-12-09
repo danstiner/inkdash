@@ -1,3 +1,4 @@
+use crate::surface::Work;
 use crate::{ControlBox, Frame, Panel, Rect, Surface, Zones};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -269,6 +270,12 @@ impl<T> Pipeline<T> {
     #[doc(hidden)]
     pub fn draws(&self) -> usize {
         self.live.0.renders()
+    }
+
+    /// What the component's surface has done so far.
+    #[doc(hidden)]
+    pub fn work(&self) -> Work {
+        self.live.0.work()
     }
 
     /// One entry for each control; `None` where a press redraws nothing.

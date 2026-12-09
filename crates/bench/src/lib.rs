@@ -3,12 +3,14 @@
 #![forbid(unsafe_code)]
 
 mod pure;
+mod slint;
 
 use std::fmt;
 use std::hint::black_box;
 use std::time::Instant;
 
 pub use pure::{Chip as NullChip, chip as null_chip, pure};
+pub use slint::slint;
 
 /// What `measure` found for one case.
 pub struct Sample {

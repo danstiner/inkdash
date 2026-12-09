@@ -1,0 +1,259 @@
+//! The cases that need Slint: a draw split into its parts, a page turn, a small change, a
+//! page's looks.
+//!
+//! Call `ui::fonts::install()` on the calling thread first, and run these on it, not on a test
+//! harness's thread.
+
+use std::cell::RefCell;
+use std::hint::black_box;
+use std::thread;
+use std::time::Instant;
+
+use render::{E1003, Pipeline, Surface, Work, Zones};
+use slint::ComponentHandle;
+use ui::{App, View};
+
+use crate::Sample;
+
+const SCREEN: u64 = E1003.width as u64 * E1003.height as u64;
+/// The fourth square of the touch sizes' first column: one box to tick.
+const BOX: usize = 5;
+
+fn name(parts: &[&str]) -> &'static str {
+    Box::leak(parts.join("/").into_boxed_str())
+}
+
+fn show(view: View) -> App {
+    let app = ui::app();
+    app.set_view(view);
+    app.show().expect("the window shows");
+    app
+}
+
+fn boxes() -> App {
+    let app = ui::app();
+    app.show_touch_sizes();
+    app.show().expect("the window shows");
+    app
+}
+
+fn sample(name: &'static str, units: u64, mut us: Vec<u64>) -> Sample {
+    us.sort_unstable();
+    Sample {
+        name,
+        best_us: us[0],
+        median_us: us[us.len() / 2],
+        runs: us.len() as u32,
+        units,
+        unit: "px",
+    }
+}
+
+/// Runs `setup`, then times `f`, `runs` times after one unmeasured round.
+fn timed(name: &'static str, runs: u32, mut setup: impl FnMut(), mut f: impl FnMut()) -> Sample {
+    let us = (0..=runs.max(1))
+        .map(|_| {
+            setup();
+            let start = Instant::now();
+            black_box(&mut f)();
+            start.elapsed().as_micros() as u64
+        })
+        .skip(1)
+        .collect();
+    sample(name, SCREEN, us)
+}
+
+fn counted(what: &str, before: Work, after: Work, updates: usize) -> String {
+    format!(
+        "bench [{what} counts]: {} walks, {} lines blended, {} px reduced, {updates} results",
+        after.walks - before.walks,
+        after.lines - before.lines,
+        after.pixels - before.pixels,
+    )
+}
+
+/// Every case that needs Slint. `report` gets each timing; `count` the work behind a page
+/// turn, a small change and a page's looks.
+pub fn slint(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(String)) {
+    let views = ui::views();
+    for &(page, view) in views {
+        draws(page, view, runs, report, count);
+    }
+    for (i, &(page, view)) in views.iter().enumerate() {
+        let before = views[(i + views.len() - 1) % views.len()].1;
+        turn(page, before, view, runs, report, count);
+    }
+    change(runs, report, count);
+    for &(page, view) in views {
+        looks(page, view, runs, report, count);
+    }
+}
+
+/// A draw of `view` on a fresh thread, a new component, and the same component; and the parts
+/// of the last: the walk, the blending, and the rest.
+fn draws(
+    page: &str,
+    view: View,
+    runs: u32,
+    report: &mut dyn FnMut(Sample),
+    count: &mut dyn FnMut(String),
+) {
+    let zones = Zones::default();
+    let cold = (0..runs.clamp(1, 5))
+        .map(|_| {
+            thread::spawn(move || {
+                ui::fonts::install().expect("fonts install on a new thread");
+                let (surface, _app) = Surface::new(E1003, || show(view));
+                let start = Instant::now();
+                black_box(surface.render(&zones));
+                start.elapsed().as_micros() as u64
+            })
+            .join()
+            .expect("the cold draw finished")
+        })
+        .collect();
+    report(sample(name(&["draw", page, "cold"]), SCREEN, cold));
+    report(timed(
+        name(&["draw", page, "layout"]),
+        runs,
+        || {},
+        || {
+            let (surface, _app) = Surface::new(E1003, || show(view));
+            black_box(surface.render(&zones));
+        },
+    ));
+    let (surface, _app) = Surface::new(E1003, || show(view));
+    let warm = timed(
+        name(&["draw", page, "warm"]),
+        runs,
+        || {},
+        || {
+            black_box(surface.render(&zones));
+        },
+    );
+    let prep = timed(
+        name(&["draw", page, "prep"]),
+        runs,
+        || {},
+        || surface.probe_walk(),
+    );
+    let blended = timed(
+        name(&["draw", page, "blend+prep"]),
+        runs,
+        || {},
+        || surface.probe_blend(),
+    );
+    let parts = prep.best_us
+        + (blended.best_us - prep.best_us.min(blended.best_us))
+        + (warm.best_us - blended.best_us.min(warm.best_us));
+    let share = parts as f64 * 100.0 / warm.best_us.max(1) as f64;
+    count(format!(
+        "bench [draw/{page}/parts]: prep {} us, blend {} us, reduce {} us, {share:.0} % of warm",
+        prep.best_us,
+        blended.best_us.saturating_sub(prep.best_us),
+        warm.best_us.saturating_sub(blended.best_us),
+    ));
+    for s in [warm, prep, blended] {
+        report(s);
+    }
+}
+
+/// `advance` to `view` from the page before it.
+fn turn(
+    page: &str,
+    before: View,
+    view: View,
+    runs: u32,
+    report: &mut dyn FnMut(Sample),
+    count: &mut dyn FnMut(String),
+) {
+    let zones = Zones::default();
+    let mut first = Pipeline::new(E1003, ui::INK_BLEED, move || show(before));
+    first.first(&zones);
+    let pipe = RefCell::new(first);
+    let sample = timed(
+        name(&["turn", page]),
+        runs,
+        || {
+            pipe.borrow_mut()
+                .advance(|app| app.set_view(before), &zones);
+        },
+        || {
+            black_box(pipe.borrow_mut().advance(|app| app.set_view(view), &zones));
+        },
+    );
+    report(sample);
+    let mut pipe = pipe.into_inner();
+    pipe.advance(|app| app.set_view(before), &zones);
+    let (start, draws) = (pipe.work(), pipe.draws());
+    let updates = pipe.advance(|app| app.set_view(view), &zones).len();
+    count(counted(
+        &format!("turn/{page}"),
+        start,
+        pipe.work(),
+        updates,
+    ));
+    assert_eq!(pipe.draws(), draws + 1);
+}
+
+/// One box ticked: through the pipeline, and as one tracked area on a surface.
+fn change(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(String)) {
+    let zones = Zones::default();
+    let (x, y, w, h) = ui::target_rect(BOX);
+    let (at_x, at_y) = (x + w / 2, y + h / 2);
+    let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, boxes);
+    pipe.first(&zones);
+    report(timed(
+        "change/checkbox",
+        runs,
+        || {},
+        || {
+            pipe.tap(at_x, at_y);
+            black_box(pipe.advance(|_| {}, &zones));
+        },
+    ));
+    let start = pipe.work();
+    pipe.tap(at_x, at_y);
+    let updates = pipe.advance(|_| {}, &zones).len();
+    count(counted("change/checkbox", start, pipe.work(), updates));
+
+    let (surface, _app) = Surface::tracking(E1003, boxes);
+    surface.settle();
+    report(timed(
+        "area/tracking",
+        runs,
+        || {},
+        || {
+            surface.tap(at_x, at_y);
+            black_box(surface.render_changed(&zones));
+        },
+    ));
+}
+
+/// Every control's looks on `view`.
+fn looks(
+    page: &str,
+    view: View,
+    runs: u32,
+    report: &mut dyn FnMut(Sample),
+    count: &mut dyn FnMut(String),
+) {
+    let zones = Zones::default();
+    let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, move || show(view));
+    pipe.first(&zones);
+    let controls = ui::controls(pipe.next());
+    if controls.is_empty() {
+        return;
+    }
+    report(timed(
+        name(&["looks", page]),
+        runs,
+        || {},
+        || {
+            black_box(pipe.looks(&controls));
+        },
+    ));
+    let start = pipe.work();
+    let made = pipe.looks(&controls).iter().flatten().count();
+    count(counted(&format!("looks/{page}"), start, pipe.work(), made));
+}
