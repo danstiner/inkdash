@@ -9,12 +9,12 @@ use crate::{MARGIN, SPAN, centre, eq, page, show, sized, taps_of};
 
 /// The `sized-*` fixtures, each at the sizes its own tests use.
 const SIZED: [(View, [(u16, u16); 3]); 6] = [
-    (View::SizedButtons, [(108, 108), (216, 108), (396, 216)]),
-    (View::SizedCheckbox, [(270, 72), (SPAN, 72), (954, 216)]),
+    (View::SizedButtons, [(112, 112), (224, 112), (404, 224)]),
+    (View::SizedCheckbox, [(272, 72), (SPAN, 72), (952, 216)]),
     (View::SizedIcon, [(36, 0), (54, 0), (108, 0)]),
-    (View::SizedNavigation, [(360, 108), (558, 108), (954, 216)]),
+    (View::SizedNavigation, [(368, 112), (560, 112), (952, 224)]),
     (View::SizedPage, [(936, 702), (1404, 1053), (1872, 1404)]),
-    (View::SizedWidgets, [(270, 162), (396, 225), (SPAN, 1035)]),
+    (View::SizedWidgets, [(272, 168), (404, 224), (SPAN, 1052)]),
 ];
 
 /// Every page: the gallery's views, the reach fixtures and the sized ones.
@@ -39,27 +39,27 @@ pub fn the_buttons_page_lists_its_four_live_buttons() -> Result<(), String> {
 }
 
 pub fn a_tap_box_is_the_drawn_box_and_its_reach_and_never_under_72() -> Result<(), String> {
-    // View::Reach, as reach.rs has it: 108 px boxes that reach (left, top, right, bottom), and
+    // View::Reach, as reach.rs has it: 112 px boxes that reach (left, top, right, bottom), and
     // a 36 px box that reaches nowhere.
     let (_surface, app) = show(View::Reach);
     let reaching = |x: u16, y: u16, (left, top, right, bottom): (u16, u16, u16, u16)| ControlBox {
-        drawn: Rect::new(x, y, 108, 108),
-        tap: Rect::new(x - left, y - top, 108 + left + right, 108 + top + bottom),
+        drawn: Rect::new(x, y, 112, 112),
+        tap: Rect::new(x - left, y - top, 112 + left + right, 112 + top + bottom),
     };
     let small = ControlBox {
-        drawn: Rect::new(1503, 297, 36, 36),
-        tap: Rect::new(1485, 279, 72, 72),
+        drawn: Rect::new(1504, 264, 36, 36),
+        tap: Rect::new(1486, 246, 72, 72),
     };
     eq(
         ui::controls(&app),
         vec![
-            reaching(486, 270, (0, 18, 0, 0)),
+            reaching(424, 240, (0, 16, 0, 0)),
             small,
-            reaching(270, 486, (27, 0, 0, 0)),
-            reaching(702, 486, (0, 0, 36, 0)),
-            reaching(486, 702, (0, 0, 0, 45)),
-            reaching(36, 900, (0, 0, 27, 0)),
-            reaching(198, 900, (27, 0, 0, 0)),
+            reaching(240, 424, (24, 0, 0, 0)),
+            reaching(608, 424, (0, 0, 32, 0)),
+            reaching(424, 608, (0, 0, 0, 40)),
+            reaching(32, 800, (0, 0, 24, 0)),
+            reaching(192, 800, (24, 0, 0, 0)),
         ],
     )?;
     for (_surface, app) in every_page() {
@@ -76,6 +76,26 @@ pub fn a_tap_box_is_the_drawn_box_and_its_reach_and_never_under_72() -> Result<(
         }
     }
     Ok(())
+}
+
+/// The panel updates areas on its 4-px columns, and a press draws in the control's box widened
+/// to them, so a box off them flashes paper beside it on release: every drawn box is its own
+/// aligned box (x and width multiples of `E1003.align_x`).
+pub fn every_control_is_drawn_on_the_panels_columns() -> Result<(), String> {
+    let (surface, touch) = Surface::new(E1003, ui::app);
+    touch.show_touch_sizes();
+    touch.show().unwrap();
+    let mut pages = every_page();
+    pages.push((surface, touch));
+    let mut seen = 0;
+    for (_surface, app) in pages {
+        for c in ui::controls(&app) {
+            seen += 1;
+            eq(c.drawn.aligned(&E1003), c.drawn)
+                .map_err(|e| format!("{:?} {c:?}: {e}", app.get_view()))?;
+        }
+    }
+    eq(seen > 0, true)
 }
 
 pub fn tap_boxes_never_overlap() -> Result<(), String> {
@@ -182,16 +202,16 @@ pub fn a_hidden_or_absent_control_is_not_listed() -> Result<(), String> {
     let back = list.first().ok_or("no controls")?;
     eq(
         (back.drawn.x, back.drawn.y, back.drawn.h),
-        (MARGIN, 45, 108),
+        (MARGIN, 40, 112),
     )?;
-    // Back reaches the screen's corner, half way to the title at x = 660, and 18 px down.
+    // Back reaches the screen's corner, half way to the title at x = 656, and 16 px down.
     eq(
         back.tap,
-        Rect::new(0, 0, (back.drawn.right() + 660) / 2, 171),
+        Rect::new(0, 0, (back.drawn.right() + 656) / 2, 168),
     )?;
     let close = ControlBox {
         drawn: CLOSE,
-        tap: Rect::new(1746, 0, 126, 171),
+        tap: Rect::new(1748, 0, 124, 168),
     };
     let chevrons = [
         down(PAGER_Y[0]),

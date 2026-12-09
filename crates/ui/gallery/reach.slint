@@ -16,7 +16,7 @@ component Edges inherits Rectangle {
         tapped => { root.tapped("left"); }
     }
     IconButton {
-        x: (parent.width - Size.control) / 2;
+        x: Grid.centred(parent.width, Size.control);
         y: 0;
         width: Size.control;
         height: Size.control;
@@ -34,7 +34,7 @@ component Edges inherits Rectangle {
         tapped => { root.tapped("right"); }
     }
     IconButton {
-        x: (parent.width - Size.control) / 2;
+        x: Grid.centred(parent.width, Size.control);
         y: parent.height - Size.control;
         width: Size.control;
         height: Size.control;
@@ -44,7 +44,7 @@ component Edges inherits Rectangle {
     }
 }
 
-// Edges at (270, 270) 540 x 540; two neighbours 54 apart, each reaching 27; a 36 x 36 button at (1503, 297)
+// Edges at (240, 240) 480 x 480; two neighbours 48 apart, each reaching 24; a 36 x 36 button at (1504, 264)
 // placed by x and width.
 export component Reaching inherits Rectangle {
     callback tapped(string);
@@ -75,10 +75,10 @@ export component Reaching inherits Rectangle {
         tapped => { root.tapped("b"); }
     }
     IconButton {
-        x: 167 * Space.xs;
+        x: 188 * Space.xs;
         y: 11 * Space.m;
-        width: Space.l;
-        height: Space.l;
+        width: Size.box;
+        height: Size.box;
         icon: "plus";
         tapped => { root.tapped("small"); }
     }

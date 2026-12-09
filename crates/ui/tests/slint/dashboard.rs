@@ -31,11 +31,11 @@ pub fn the_slots_sit_on_the_grid() -> Result<(), String> {
     Ok(())
 }
 
-/// The slots in pixels: three of 552 x 1035 at y 36, four of 396 x 225 at y 1143.
+/// The slots in pixels: three of 560 x 1052 at y 32, four of 404 x 224 at y 1148.
 pub fn the_slots_have_these_places() -> Result<(), String> {
     let (_surface, app) = show(View::Dashboard);
-    let top = |k: u16| Rect::new(MARGIN + k * STEP, MARGIN, SPAN, 1035);
-    let card = |k: u16| Rect::new(MARGIN + k * 468, 1143, 396, 225);
+    let top = |k: u16| Rect::new(MARGIN + k * STEP, MARGIN, SPAN, 1052);
+    let card = |k: u16| Rect::new(MARGIN + k * 468, 1148, 404, 224);
     eq(
         slots(&app),
         vec![top(0), top(1), top(2), card(0), card(1), card(2), card(3)],
@@ -53,14 +53,13 @@ pub fn the_blocks_fill_the_screen() -> Result<(), String> {
         g.get_cards_y() + g.get_card_height() + g.get_margin(),
         s.get_height(),
     )?;
-    for v in [
-        g.get_top_y(),
-        g.get_top_height(),
-        g.get_cards_y(),
-        g.get_card_height(),
-        g.get_block_gap(),
-    ] {
-        eq(v % 9.0, 0.0)?;
+    // Multiples of 8, but the two heights the card row leaves over: only x and width are
+    // constrained, so these are on the panel's 4.
+    for v in [g.get_top_y(), g.get_card_height(), g.get_block_gap()] {
+        eq(v % 8.0, 0.0)?;
+    }
+    for v in [g.get_top_height(), g.get_cards_y()] {
+        eq(v % 4.0, 0.0)?;
     }
     let slots = slots(&app);
     let edge = s.get_width() - g.get_margin();
@@ -87,20 +86,20 @@ pub fn a_layout_is_picked_by_name() -> Result<(), String> {
 }
 
 /// View::ReachWidget is a fixture widget with a control at its left edge, in a slot whose reach
-/// is 27 on every side.
+/// is 24 on every side.
 pub fn a_slots_reach_reaches_the_edge_control() -> Result<(), String> {
     let (surface, app) = show(View::ReachWidget);
     let taps = taps_of(&app);
-    let b = cell((SPAN, 1035), 0);
+    let b = cell((SPAN, 1052), 0);
     // Outside the widget, inside its slot's reach.
-    surface.press(b.x - 13, b.y + b.h / 2);
-    surface.release(b.x - 13, b.y + b.h / 2);
+    surface.press(b.x - 12, b.y + b.h / 2);
+    surface.release(b.x - 12, b.y + b.h / 2);
     eq(taps.borrow().clone(), vec!["edge".to_string()])
 }
 
 /// View::SizedWidgets is one stand-in with a 200-character name, in box 0.
 pub fn a_widget_fills_any_slot() -> Result<(), String> {
-    for size in [(270, 162), (396, 225), (SPAN, 1035)] {
+    for size in [(272, 168), (404, 224), (SPAN, 1052)] {
         let (surface, _app) = sized(View::SizedWidgets, size);
         let (p, b) = (page(&surface), cell(size, 0));
         // The outline is the box, with nothing outside it.
@@ -110,7 +109,7 @@ pub fn a_widget_fills_any_slot() -> Result<(), String> {
             p.crop(Rect::new(b.right() - 11, b.y + 2, 9, b.h - 4)).ink(),
             None,
         )?;
-        p.crop(Rect::new(b.x + 2, b.y + 2, b.w - 13, 54))
+        p.crop(Rect::new(b.x + 2, b.y + 2, b.w - 13, 56))
             .ink()
             .map(|_| ())
             .ok_or("no name")?;

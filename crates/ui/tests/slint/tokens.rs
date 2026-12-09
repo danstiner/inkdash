@@ -59,14 +59,14 @@ pub fn every_text_style_names_a_registered_font() -> Result<(), String> {
     Ok(())
 }
 
-/// Column 3 starts at x 1284 and is 552 wide. The page draws the rule there at y 1260 and
-/// the stroke at y 1314.
+/// Column 3 starts at x 1280 and is 560 wide. The page draws the rule there at y 1260 and
+/// the stroke at y 1316.
 pub fn rules_are_exact_and_have_no_grey_edge() -> Result<(), String> {
     let (surface, _app) = show(View::Tokens);
     let p = page(&surface);
     let (rule, stroke) = (
         p.crop(Rect::new(MARGIN + 2 * STEP, 1240, SPAN, 40)),
-        p.crop(Rect::new(MARGIN + 2 * STEP, 1294, SPAN, 40)),
+        p.crop(Rect::new(MARGIN + 2 * STEP, 1296, SPAN, 40)),
     );
     eq(
         (rule.ink(), stroke.ink()),
@@ -179,9 +179,10 @@ pub fn tokens_keep_their_relations() -> Result<(), String> {
         app.global::<ui::Size>(),
         app.global::<ui::Grid>(),
     );
-    // Multiples of 9, except the hairlines and outlines (set by looks, not the grid), the
-    // checkbox square (as tall as body text) and its tick (derived from the square), and
-    // Grid.column (derived from margin and gutter).
+    // Multiples of 8, so that every half is a multiple of 4 (the panel's columns); not the
+    // hairlines and outlines (set by looks, not the grid), the checkbox square (as tall as body
+    // text) and its tick (derived from the square), Grid.column (derived from margin and
+    // gutter) and the two heights derived from the card row, which only x and width constrain.
     let grid = [
         ("Space.xs", sp.get_xs()),
         ("Space.s", sp.get_s()),
@@ -203,12 +204,21 @@ pub fn tokens_keep_their_relations() -> Result<(), String> {
         ("Grid.card-height", g.get_card_height()),
         ("Grid.block-gap", g.get_block_gap()),
         ("Grid.top-y", g.get_top_y()),
+    ];
+    let off: Vec<_> = grid.iter().filter(|(_, v)| v % 8.0 != 0.0).collect();
+    if !off.is_empty() {
+        return Err(format!("off the 8 px grid: {off:?}"));
+    }
+    let off: Vec<_> = [
+        ("Grid.column", g.get_column()),
         ("Grid.cards-y", g.get_cards_y()),
         ("Grid.top-height", g.get_top_height()),
-    ];
-    let off: Vec<_> = grid.iter().filter(|(_, v)| v % 9.0 != 0.0).collect();
+    ]
+    .into_iter()
+    .filter(|(_, v)| v % 4.0 != 0.0)
+    .collect();
     if !off.is_empty() {
-        return Err(format!("off the 9 px grid: {off:?}"));
+        return Err(format!("off the 4 px grid: {off:?}"));
     }
     let (touch, control, circle) = (sz.get_touch(), sz.get_control(), sz.get_circle());
     let headline = app.global::<ui::Type>().get_headline().box_height;

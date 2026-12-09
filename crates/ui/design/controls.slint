@@ -1,4 +1,4 @@
-import { Palette, Reach, Size, Space } from "tokens.slint";
+import { Grid, Palette, Reach, Size, Space } from "tokens.slint";
 import { Icon } from "icons.slint";
 import { Body, BodyEmphasized, BodySecondary } from "type.slint";
 
@@ -95,7 +95,7 @@ export component CircleButton inherits Rectangle {
     min-height: Size.touch;
     preferred-width: Size.control;
     preferred-height: Size.control;
-    // The circle shrinks to fit its box; the icon keeps 9 px of ring margin or shrinks.
+    // The circle shrinks to fit its box; the icon keeps Space.xs of ring margin or shrinks.
     property <length> diameter: min(Size.circle, min(self.width, self.height));
     // Pressed shows the other state.
     property <bool> filled: touch.pressed ? !on : on;
@@ -131,8 +131,9 @@ export component TextButton inherits Rectangle {
     in property <bool> pending;
     in property <Reach> reach;
     callback tapped();
-    // The label's width and its padding: no narrower, or the label would be cut.
-    min-width: max(Size.touch, label.preferred-width + 2 * (Size.stroke + Space.s));
+    // The label's width and its padding, up to a multiple of 4 (the panel's columns): no
+    // narrower, or the label would be cut.
+    min-width: max(Size.touch, Grid.wide(label.preferred-width + 2 * (Size.stroke + Space.s)));
     min-height: Size.touch;
     preferred-width: max(Size.control, self.min-width);
     preferred-height: Size.control;

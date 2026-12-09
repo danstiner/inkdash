@@ -176,13 +176,13 @@ pub fn every_gallery_control_presses_and_taps_on_the_model() -> Result<(), Strin
 pub fn a_tap_in_a_gutter_goes_to_the_nearer_control() -> Result<(), String> {
     let mut rig = rig(|app| app.show_touch_sizes())?;
     let (taps, calm) = (taps_of(rig.r.next()), fresh(|app| app.show_touch_sizes()));
-    // The two buttons end at 144 and start at 216, and their tap boxes meet at 180.
+    // The two buttons end at 144 and start at 208, and their tap boxes meet at 176.
     for (x, who, drawn) in [
-        (179, "reach-left", Rect::new(36, 1260, 108, 108)),
-        (180, "reach-right", Rect::new(216, 1260, 108, 108)),
+        (175, "reach-left", Rect::new(32, 1260, 112, 112)),
+        (176, "reach-right", Rect::new(208, 1260, 112, 112)),
     ] {
         taps.borrow_mut().clear();
-        let (sent, pressed) = rig.tap((x, 1314), &calm)?;
+        let (sent, pressed) = rig.tap((x, 1316), &calm)?;
         let inside = pressed.is_some_and(|p| drawn.holds(p));
         eq(
             (sent.len(), inside, taps.borrow().clone()),

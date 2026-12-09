@@ -16,25 +16,25 @@ export global Palette {
 }
 
 export global Space {
-    out property <length> xs: 9px;
-    out property <length> s: 18px;
-    out property <length> m: 27px;
-    out property <length> l: 36px;
-    out property <length> xl: 54px;
-    out property <length> xxl: 72px;
+    out property <length> xs: 8px;
+    out property <length> s: 16px;
+    out property <length> m: 24px;
+    out property <length> l: 32px;
+    out property <length> xl: 48px;
+    out property <length> xxl: 64px;
 }
 
 export global Size {
     out property <length> rule: 2px;      // hairlines
     out property <length> stroke: 4px;    // outlines
     out property <length> touch: 72px;    // the smallest hit area, 8 mm: a minimum only
-    out property <length> control: 108px; // a button's default box
+    out property <length> control: 112px; // a button's default box
     out property <length> tap-row: 72px;  // a row that takes a press
-    out property <length> row: 54px;      // a list row
-    out property <length> lead: 108px;    // a row's time column: fits "00:00" in Body, whatever the touch size
-    out property <length> circle: 90px;   // a circle button's diameter, 10 mm
-    out property <length> icon: 54px;     // an icon's square
-    out property <length> header: 126px;  // a page's header: holds Headline's 118 px box, and a control with 9 px over
+    out property <length> row: 56px;      // a list row
+    out property <length> lead: 112px;    // a row's time column: fits "00:00" in Body, whatever the touch size
+    out property <length> circle: 88px;   // a circle button's diameter, 10 mm
+    out property <length> icon: 56px;     // an icon's square
+    out property <length> header: 128px;  // a page's header: holds Headline's 118 px box, and a control with 8 px over
     out property <length> pager-number: 144px; // the slot for "12 / 12" between a pager's chevrons
     out property <length> box: 36px;      // a checkbox's square, as tall as body text
     // An icon's line: an eighteenth of its size, to a whole pixel, at least 2 px.
@@ -61,19 +61,28 @@ export struct Reach {
 }
 
 export global Grid {
-    out property <length> margin: 36px;   // all round
-    out property <length> gutter: 72px;
+    out property <length> margin: 32px;   // all round
+    out property <length> gutter: 64px;
     out property <int> columns: 12;
-    // 84: what 12 columns and 11 gutters leave of the screen inside the margins.
+    // 92: what 12 columns and 11 gutters leave of the screen inside the margins.
     out property <length> column: (Screen.width - 2 * self.margin - (self.columns - 1) * self.gutter) / self.columns;
     pure public function left(column: int) -> length {
         return self.margin + column * (self.column + self.gutter);
+    }
+    // The x of a box `inner` wide centred in `outer`, rounded down to the panel's 4-px columns:
+    // a plain half is off them when the difference is not a multiple of 8.
+    pure public function centred(outer: length, inner: length) -> length {
+        return floor((outer - inner) / 8px) * 4px;
+    }
+    // A width up to a multiple of 4, for a box whose width comes from its content.
+    pure public function wide(width: length) -> length {
+        return ceil(width / 4px) * 4px;
     }
     pure public function span(columns: int) -> length {
         return columns * self.column + (columns - 1) * self.gutter;
     }
     // The grid layout's two blocks: the top slots over the card row.
-    out property <length> card-height: 225px;  // the card row: 25 units
+    out property <length> card-height: 224px;  // the card row: two controls
     out property <length> block-gap: self.gutter;  // the blocks are apart as slots are
     out property <length> top-y: self.margin;
     out property <length> cards-y: Screen.height - self.margin - self.card-height;
