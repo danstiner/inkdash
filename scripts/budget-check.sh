@@ -11,8 +11,9 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 measure() {
     grep -a 'firmware::' "$1" | awk '
         function put(name, n) { if (!(name in got)) { order[++count] = name } got[name] = n }
-        function more(name, n) { if (!(name in got) || n > got[name]) put(name, n) }
-        function less(name, n) { if (!(name in got) || n < got[name]) put(name, n) }
+        # Fields cut from a line are strings; + 0 makes the comparisons numeric.
+        function more(name, n) { if (!(name in got) || n + 0 > got[name] + 0) put(name, n) }
+        function less(name, n) { if (!(name in got) || n + 0 < got[name] + 0) put(name, n) }
         /bench: bench \[[a-z_\/]+\]: .* us median of/ {
             name = $0; sub(/^.*bench: bench \[/, "", name); sub(/\].*$/, "", name)
             n = $0; sub(/ us median of.*$/, "", n); sub(/^.* /, "", n)
