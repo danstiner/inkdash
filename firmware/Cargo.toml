@@ -20,6 +20,9 @@ slint = { version = "=1.19.1", default-features = false, features = ["std", "com
 [features]
 # The benchmark build: scripts/bench.sh.
 bench = ["dep:bench"]
+# With bench, the PSRAM threshold sweep, a threshold to a boot, then the cases:
+# FEATURES=bench,sweep scripts/bench.sh.
+sweep = ["bench"]
 # A second GC16 after each page change, to clear ghosts.
 clear-ghost = []
 
