@@ -149,26 +149,96 @@ impl Panel {
     }
 
     /// Reduces `line`, whose first pixel is at (`x0`, `y`), to levels in `out`.
+    ///
+    /// The zones crossing the line are found once; between them a run of pixels is one pass
+    /// through a table, and a run of paper is filled.
     pub fn reduce(&self, line: &[Grey], x0: u16, y: u16, zones: &Zones, out: &mut [u8]) {
         debug_assert!(out.len() >= line.len());
         let top = u32::from(self.levels) - 1;
-        for (i, (px, o)) in line.iter().zip(out.iter_mut()).enumerate() {
-            let x = x0 + i as u16;
-            let v = u32::from(px.0);
-            let level: u32 = if zones.cut.iter().any(|r| r.contains(x, y)) {
-                if v >= 128 { top } else { 0 }
-            } else if zones.pictures.iter().any(|r| r.contains(x, y)) {
-                let (whole, rem) = (v * top / 255, v * top % 255);
-                let cell = BAYER[usize::from(y & 3)][usize::from(x & 3)];
-                let threshold = (u32::from(cell) * 2 + 1) * 255 / 32;
-                whole + u32::from(rem > threshold)
+        let (first, end) = (u32::from(x0), u32::from(x0) + line.len() as u32);
+        let crosses = |r: &&Rect| {
+            r.y <= y && y < r.bottom() && u32::from(r.x) < end && first < u32::from(r.right())
+        };
+        let mut pos = first;
+        while pos < end {
+            let at = |r: &&Rect| u32::from(r.x) <= pos && pos < u32::from(r.right());
+            let kind = if zones.cut.iter().filter(crosses).any(|r| at(&r)) {
+                Zone::Cut
+            } else if zones.pictures.iter().filter(crosses).any(|r| at(&r)) {
+                Zone::Picture
             } else {
-                (v * top + 127) / 255
+                Zone::Plain
             };
-            *o = level as u8;
+            // The next place a crossing zone starts or ends.
+            let next = (zones.cut.iter().chain(zones.pictures))
+                .filter(crosses)
+                .flat_map(|r| [u32::from(r.x), u32::from(r.right())])
+                .filter(|&e| e > pos)
+                .fold(end, u32::min);
+            let (from, to) = ((pos - first) as usize, (next - first) as usize);
+            let (src, dst) = (&line[from..to], &mut out[from..to]);
+            match kind {
+                Zone::Cut => {
+                    for (px, o) in src.iter().zip(dst) {
+                        *o = if px.0 >= 128 { top as u8 } else { 0 };
+                    }
+                }
+                Zone::Picture => {
+                    let row = &BAYER[usize::from(y & 3)];
+                    for (i, (px, o)) in src.iter().zip(dst).enumerate() {
+                        let v = u32::from(px.0);
+                        let (whole, rem) = (v * top / 255, v * top % 255);
+                        let cell = row[usize::from((pos as usize + i) as u8 & 3)];
+                        let threshold = (u32::from(cell) * 2 + 1) * 255 / 32;
+                        *o = (whole + u32::from(rem > threshold)) as u8;
+                    }
+                }
+                Zone::Plain => self.plain(src, dst),
+            }
+            pos = next;
+        }
+    }
+
+    /// Rounds each grey to the nearest level.
+    fn plain(&self, src: &[Grey], dst: &mut [u8]) {
+        let top = self.levels - 1;
+        if self.levels != 16 {
+            for (px, o) in src.iter().zip(dst) {
+                *o = ((u32::from(px.0) * u32::from(top) + 127) / 255) as u8;
+            }
+            return;
+        }
+        let (mut src, mut dst) = (src, dst);
+        while !src.is_empty() {
+            let paper = src.iter().take_while(|p| p.0 == 255).count();
+            dst[..paper].fill(top);
+            let ink = src[paper..].iter().take_while(|p| p.0 != 255).count();
+            let end = paper + ink;
+            for (px, o) in src[paper..end].iter().zip(&mut dst[paper..end]) {
+                *o = LEVELS_16[usize::from(px.0)];
+            }
+            (src, dst) = (&src[end..], &mut dst[end..]);
         }
     }
 }
+
+#[derive(Clone, Copy)]
+enum Zone {
+    Cut,
+    Picture,
+    Plain,
+}
+
+/// Each grey rounded to the nearest of 16 levels.
+const LEVELS_16: [u8; 256] = {
+    let mut t = [0; 256];
+    let mut v = 0;
+    while v < 256 {
+        t[v] = ((v * 15 + 127) / 255) as u8;
+        v += 1;
+    }
+    t
+};
 
 /// A whole screen of levels, row by row.
 pub struct Frame {
@@ -251,6 +321,75 @@ mod tests {
         let changed = frame.band_hashes(108);
         assert_eq!(changed[..12], bands[..12]);
         assert_ne!(changed[12], bands[12]);
+    }
+
+    /// The per-pixel `reduce` the line-wise one replaced.
+    fn reduce_per_pixel(panel: &Panel, line: &[Grey], x0: u16, y: u16, zones: &Zones) -> Vec<u8> {
+        let top = u32::from(panel.levels) - 1;
+        line.iter()
+            .enumerate()
+            .map(|(i, px)| {
+                let x = x0 + i as u16;
+                let v = u32::from(px.0);
+                let level: u32 = if zones.cut.iter().any(|r| r.contains(x, y)) {
+                    if v >= 128 { top } else { 0 }
+                } else if zones.pictures.iter().any(|r| r.contains(x, y)) {
+                    let (whole, rem) = (v * top / 255, v * top % 255);
+                    let cell = BAYER[usize::from(y & 3)][usize::from(x & 3)];
+                    let threshold = (u32::from(cell) * 2 + 1) * 255 / 32;
+                    whole + u32::from(rem > threshold)
+                } else {
+                    (v * top + 127) / 255
+                };
+                level as u8
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_new_reduce_equals_the_old_everywhere() {
+        let cut = [Rect::new(5, 3, 9, 9)];
+        let picture = [Rect::new(2, 0, 8, 16)];
+        let inside = [Rect::new(4, 2, 6, 5)];
+        let layouts = [
+            Zones::default(),
+            Zones {
+                cut: &cut,
+                pictures: &[],
+            },
+            Zones {
+                cut: &[],
+                pictures: &picture,
+            },
+            Zones {
+                cut: &cut,
+                pictures: &picture,
+            },
+            Zones {
+                cut: &[],
+                pictures: &inside,
+            },
+            Zones {
+                cut: &inside,
+                pictures: &picture,
+            },
+        ];
+        let ramp: Vec<Grey> = (0..=255u8).chain((0..=255).rev()).map(Grey).collect();
+        let mut out = vec![0; ramp.len()];
+        for zones in &layouts {
+            for y in 0..16 {
+                for x0 in 0..16 {
+                    for v in 0..=255u8 {
+                        let line = [Grey(v); 24];
+                        let mut got = [0; 24];
+                        E1003.reduce(&line, x0, y, zones, &mut got);
+                        assert_eq!(got[..], reduce_per_pixel(&E1003, &line, x0, y, zones));
+                    }
+                    E1003.reduce(&ramp, x0, y, zones, &mut out);
+                    assert_eq!(out, reduce_per_pixel(&E1003, &ramp, x0, y, zones));
+                }
+            }
+        }
     }
 
     const PICTURE: Rect = Rect::new(0, 0, 16, 4);
