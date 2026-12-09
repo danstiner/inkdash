@@ -5,7 +5,7 @@ fn every_pure_case_runs_and_reports() {
     let mut seen = Vec::new();
     pure(1, &mut |s: Sample| {
         assert!(s.units > 0, "{} works on nothing", s.name);
-        seen.push(s.name);
+        seen.push(s.name.clone());
     });
     assert_eq!(
         seen,
@@ -29,7 +29,7 @@ fn every_pure_case_runs_and_reports() {
 #[test]
 fn a_sample_prints_the_shared_line() {
     let s = Sample {
-        name: "x/y",
+        name: "x/y".into(),
         best_us: 1500,
         median_us: 1700,
         runs: 20,
