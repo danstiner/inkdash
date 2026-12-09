@@ -1,8 +1,6 @@
-# inkDash (next)
+# inkDash
 
 The add-on for the inkDash e-paper screen. It gathers what the screen shows and carries out what you tap.
-
-It runs beside the original inkdash add-on and doesn't touch it.
 
 ## Options
 

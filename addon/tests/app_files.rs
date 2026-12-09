@@ -17,10 +17,8 @@ fn block(text: &str, key: &str) -> Vec<String> {
 #[test]
 fn the_app_files_name_this_addon() {
     let text = config();
-    assert!(
-        text.contains("\nname: inkDash (next)\n") || text.starts_with("name: inkDash (next)\n")
-    );
-    assert!(text.contains("\nslug: inkdash_next\n"));
+    assert!(text.contains("\nname: inkDash\n") || text.starts_with("name: inkDash\n"));
+    assert!(text.contains("\nslug: inkdash\n"));
     assert_eq!(block(&text, "arch"), ["- amd64"]);
     assert_eq!(block(&text, "ports"), ["8766/tcp: 8766"]);
     assert!(text.contains("\nhomeassistant_api: true\n"));

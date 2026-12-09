@@ -1,4 +1,4 @@
-//! The inkDash (next) add-on.
+//! The inkDash add-on.
 
 #![forbid(unsafe_code)]
 
