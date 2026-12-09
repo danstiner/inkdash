@@ -7,7 +7,7 @@
 | MCU | ESP32-S3 |
 | PSRAM | 8 MB, octal |
 | Flash | 32 MB |
-| Panel controller | IT8951, firmware `Seeed_d_0.1`, waveform file `3M29T` |
+| Panel controller | IT8951, its own firmware `Seeed_d_0.1`, waveform file `3M29T` |
 | Panel | 1872 × 1404 px, 16 greys, mirrored left-to-right |
 | USB | CH340 serial bridge to the ESP32's UART |
 
@@ -73,7 +73,7 @@ The waveform file holds three modes; numbers 3–15 drive nothing. Measured on t
 
 ## Touch (GT911)
 
-I²C address `0x5d`. INT falls when a report is ready; the firmware keeps it an input with the ESP32's pull-up on. Measured on the board:
+I²C address `0x5d`. INT falls when a report is ready; inkDash keeps it an input with the ESP32's pull-up on. Measured on the board:
 
 - A report arrives every 10 ms while touched.
 - Coordinates are screen pixels, with no swap or mirror.
@@ -81,8 +81,8 @@ I²C address `0x5d`. INT falls when a report is ready; the firmware keeps it an 
 
 ## Temperature (SHT40)
 
-- I²C address `0x44`. Its reading matches the room (measured).
-- The firmware declares its reading to the IT8951.
+- I²C address `0x44`.
+- It should be read periodically and the temperature declared to the IT8951.
 
 ## Flashing
 
