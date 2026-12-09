@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use gt911::Report;
 use it8951::{Area, Mode};
-use render::{E1003, Frame, calibration};
+use render::{E1003, Frame, Rect, calibration};
 
 use crate::board::Board;
 use crate::heap;
@@ -36,7 +36,7 @@ pub fn run(board: &mut Board, touch: &mut Touch) -> anyhow::Result<()> {
 
     let mut frame = calibration::frame(&panel);
     let t = Instant::now();
-    board.panel.load(whole, &frame.levels, || {})?;
+    board.panel.load(whole, &frame.unpacked(), || {})?;
     log::info!("load [calibration frame]: {} ms", t.elapsed().as_millis());
     let t = Instant::now();
     // DU straight after the INIT clear leaves thin lines grey; GC16 draws them solid.
@@ -136,9 +136,7 @@ fn mark(
     let half = MARK / 2;
     let x0 = at.0.saturating_sub(half).min(p.width - MARK);
     let y0 = at.1.saturating_sub(half).min(p.height - MARK);
-    for y in y0..y0 + MARK {
-        frame.row_mut(y)[usize::from(x0)..usize::from(x0 + MARK)].fill(0);
-    }
+    frame.fill(Rect::new(x0, y0, MARK, MARK), 0);
     let ax = x0 / p.align_x * p.align_x;
     let right = (x0 + MARK).div_ceil(p.align_x) * p.align_x;
     let area = Area {
@@ -147,11 +145,10 @@ fn mark(
         w: right.min(p.width) - ax,
         h: MARK,
     };
-    let mut levels = Vec::with_capacity(usize::from(area.w * area.h));
-    for y in area.y..area.y + area.h {
-        let row = &frame.levels[usize::from(y) * usize::from(p.width)..][..usize::from(p.width)];
-        levels.extend_from_slice(&row[usize::from(area.x)..usize::from(area.x + area.w)]);
-    }
+    let levels = p.unpack(
+        area.w,
+        &frame.area(Rect::new(area.x, area.y, area.w, area.h)),
+    );
     let t = Instant::now();
     board.panel.wait()?;
     let waited = t.elapsed().as_millis();

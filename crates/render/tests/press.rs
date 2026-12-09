@@ -32,7 +32,7 @@ fn ms(n: u64) -> Duration {
 
 /// The screen's levels over `area` while control `pressed` is pressed and the cells in
 /// `flips` are flipped: a box is white under its top row, and black while pressed.
-fn levels(area: Rect, pressed: usize, flips: u16) -> Vec<u8> {
+fn levels(area: Rect, pressed: usize, flips: u16) -> Vec<u16> {
     let points = (area.y..area.bottom()).flat_map(|y| (area.x..area.right()).map(move |x| (x, y)));
     let level = |(x, y): (u16, u16)| {
         let level = match BOXES.iter().position(|(r, _)| r.contains(x, y)) {
@@ -43,7 +43,7 @@ fn levels(area: Rect, pressed: usize, flips: u16) -> Vec<u8> {
         let flipped = GRID.contains(x, y) && (flips >> ((x - 96) / 208 + y / 100 * 4)) & 1 == 1;
         if flipped { 15 - level } else { level }
     };
-    points.map(level).collect()
+    E1003.pack(area.w, &points.map(level).collect::<Vec<u8>>())
 }
 
 /// Xorshift: the same numbers on every run.
@@ -71,11 +71,8 @@ fn controls(flips: u16) -> Vec<Control> {
     BOXES.iter().enumerate().map(control).collect()
 }
 
-fn at(frame: &Frame, r: Rect) -> Vec<u8> {
-    let w = usize::from(frame.panel.width);
-    let rows = (r.y..r.bottom()).map(|y| usize::from(y) * w + usize::from(r.x));
-    let levels = rows.flat_map(|s| &frame.levels[s..s + usize::from(r.w)]);
-    levels.copied().collect()
+fn at(frame: &Frame, r: Rect) -> Vec<u16> {
+    frame.area(r)
 }
 
 #[derive(Clone, Copy)]

@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use crate::{ControlBox, Controller, Look, Panel, Rect, Update, Waveform};
+use crate::{ControlBox, Controller, Look, Panel, Rect, Update, Waveform, ends_grey};
 
 /// A control that shows a press: where a touch lands, and its two looks.
 ///
@@ -63,12 +63,9 @@ struct Slot {
 impl Slot {
     fn new(control: Control, top: u8) -> Self {
         let look = &control.look;
-        let mut changed = look
-            .normal
-            .iter()
-            .zip(&look.pressed)
-            .filter(|(n, p)| n != p);
-        let grey = changed.any(|(n, _)| *n != 0 && *n != top);
+        let tops = Panel::flat(top);
+        let mut pairs = look.normal.iter().zip(&look.pressed);
+        let grey = pairs.any(|(n, p)| ends_grey(n ^ p, *n, tops) != 0);
         let release = if grey { Waveform::Gc16 } else { Waveform::Du };
         let (clash, memory, stale, panel, press) = (Vec::new(), None, false, false, None);
         Slot {
@@ -102,7 +99,7 @@ enum Running {
 
 /// Decides what the controller does next, one command at a time and never while it is busy.
 pub struct Scheduler {
-    top: u8,
+    panel: Panel,
     slots: Vec<Slot>,
     held: Option<usize>,
     /// The table the controller has on.
@@ -121,7 +118,7 @@ const KEPT: usize = 32;
 impl Scheduler {
     pub fn new(panel: Panel) -> Self {
         Self {
-            top: panel.levels - 1,
+            panel,
             slots: Vec::new(),
             held: None,
             fast: false,
@@ -155,7 +152,10 @@ impl Scheduler {
                     moved[i] = Some(self.slots.len());
                     old[i].take()
                 }
-                None => look(&boxes).map(|look| Slot::new(Control { boxes, look }, self.top)),
+                None => {
+                    let top = self.panel.levels - 1;
+                    look(&boxes).map(|look| Slot::new(Control { boxes, look }, top))
+                }
             };
             self.slots.extend(slot);
         }
@@ -171,8 +171,9 @@ impl Scheduler {
             self.running = moved[i].map(Running::Press);
         }
         // Two controls clash unless each one's looks leave the other's area as it is.
+        let panel = self.panel;
         let clash = |a: &Look, b: &Look| {
-            let same = |la: &[u8], lb: &[u8]| agree(a.area, la, b.area, lb);
+            let same = |la: &[u16], lb: &[u16]| agree(&panel, (a.area, la), (b.area, lb));
             let pressed = same(&a.pressed, &b.normal) && same(&a.normal, &b.pressed);
             !(pressed && same(&a.normal, &b.normal))
         };
@@ -296,7 +297,7 @@ impl Scheduler {
     /// Returns whether it did anything.
     ///
     /// `shown` is the kept frame's levels, which an update of the whole screen loads.
-    pub fn step<C: Controller>(&mut self, c: &mut C, shown: &[u8]) -> Result<bool, C::Error> {
+    pub fn step<C: Controller>(&mut self, c: &mut C, shown: &[u16]) -> Result<bool, C::Error> {
         if c.busy() {
             return Ok(false);
         }
@@ -394,12 +395,11 @@ impl Scheduler {
     }
 }
 
-/// Whether the levels of two areas are the same where the areas meet.
-fn agree(a: Rect, la: &[u8], b: Rect, lb: &[u8]) -> bool {
-    let (x, right) = (a.x.max(b.x), a.right().min(b.right()));
-    let n = usize::from(right.saturating_sub(x));
-    (a.y.max(b.y)..a.bottom().min(b.bottom())).all(|y| {
-        let start = |r: Rect| usize::from(y - r.y) * usize::from(r.w) + usize::from(x - r.x);
-        n == 0 || la[start(a)..start(a) + n] == lb[start(b)..start(b) + n]
-    })
+/// Whether the packed levels of two areas are the same where the areas meet.
+fn agree(panel: &Panel, (a, la): (Rect, &[u16]), (b, lb): (Rect, &[u16])) -> bool {
+    let Some(both) = a.overlap(&b) else {
+        return true;
+    };
+    let row = |area: Rect, y: u16| panel.words_at(area, both.x, y, both.w);
+    (both.y..both.bottom()).all(|y| la[row(a, y)] == lb[row(b, y)])
 }

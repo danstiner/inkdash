@@ -202,6 +202,8 @@ const LOADS: [Rect; 3] = [
 fn loads(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
     for area in LOADS {
         let levels = shown.area(area);
+        let px = u64::from(area.w) * u64::from(area.h);
+        let bytes = E1003.unpack(area.w, &levels);
         let (mut chip, _) = bench::null_chip();
         let chip_area = it8951::Area {
             x: area.x,
@@ -209,16 +211,17 @@ fn loads(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
             w: area.w,
             h: area.h,
         };
-        let pack = bench::measure("pack", "px", levels.len() as u64, LOAD_RUNS, || {
-            chip.load(chip_area, &levels, || {})
+        let pack = bench::measure("pack", "px", px, LOAD_RUNS, || {
+            chip.load(chip_area, &bytes, || {})
                 .expect("the null bus takes the load");
         });
+        drop(bytes);
         let wire = cores(&format!("load {}x{}", area.w, area.h), || {
-            bench::measure("wire", "px", levels.len() as u64, LOAD_RUNS, || {
+            bench::measure("wire", "px", px, LOAD_RUNS, || {
                 dev.load_run(area, &levels, false).expect("the panel loads");
             })
         });
-        let touch = bench::measure("touch", "px", levels.len() as u64, LOAD_RUNS, || {
+        let touch = bench::measure("touch", "px", px, LOAD_RUNS, || {
             dev.load_run(area, &levels, true).expect("the panel loads");
         });
         let (pack, wire, touch) = (pack.median_us, wire.median_us, touch.median_us);
@@ -333,7 +336,7 @@ impl Controller for Timed<'_, '_> {
         Ok(())
     }
 
-    fn load(&mut self, area: Rect, levels: &[u8]) -> anyhow::Result<()> {
+    fn load(&mut self, area: Rect, levels: &[u16]) -> anyhow::Result<()> {
         let t = Instant::now();
         let loaded = self.dev.load_run(area, levels, true);
         *self.loaded += t.elapsed();
