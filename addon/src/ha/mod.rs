@@ -1,4 +1,4 @@
-//! The Home Assistant client: signs in, reads the config and follows its changes.
+//! The Home Assistant client.
 
 pub mod session;
 
@@ -12,7 +12,6 @@ use tokio_tungstenite::tungstenite::Message;
 
 use session::{Backoff, Event, Fail, Session};
 
-/// The Supervisor's proxy to Home Assistant's WebSocket API.
 pub const DEFAULT_URL: &str = "ws://supervisor/core/websocket";
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -21,13 +20,12 @@ pub struct House {
     pub time_zone: Option<String>,
 }
 
-/// Why `run` ended.
 #[derive(Debug, PartialEq)]
 pub enum Fatal {
     TokenRefused,
 }
 
-/// Runs until the token is refused. Publishes what it learns; reconnects by itself.
+/// Reconnects by itself; returns only when the token is refused.
 pub async fn run(url: &str, token: Secret, house: watch::Sender<House>) -> Fatal {
     let mut backoff = Backoff::new();
     loop {
@@ -47,12 +45,11 @@ pub async fn run(url: &str, token: Secret, house: watch::Sender<House>) -> Fatal
     }
 }
 
-/// The session's deadline on tokio's clock, which a test can pause.
 fn deadline(session: &Session) -> Instant {
     Instant::from_std(session.deadline())
 }
 
-/// One connection, until it ends; `read_config` says whether it read the config.
+/// One connection, until it fails.
 async fn converse(
     url: &str,
     token: &Secret,
@@ -93,7 +90,7 @@ async fn converse(
     }
 }
 
-/// Publishes the events; whether one was the config.
+/// True when the events include the config.
 fn publish(events: Vec<Event>, house: &watch::Sender<House>) -> bool {
     let mut read_config = false;
     for event in events {

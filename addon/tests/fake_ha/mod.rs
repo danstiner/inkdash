@@ -1,4 +1,4 @@
-//! A Home Assistant that replays `fixtures/ha/*.json`, whose values are invented.
+//! A fake Home Assistant that replays `fixtures/ha/*.json`.
 
 #![allow(dead_code)]
 
@@ -13,31 +13,26 @@ use tokio::sync::broadcast;
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::Message;
 
-/// What the fake does with one connection.
 #[derive(Clone, Copy)]
 pub enum Behaviour {
-    /// Accepts the connection and drops it before the handshake.
+    /// Closes before the WebSocket handshake.
     Drop,
-    /// Answers the token with `auth_invalid`.
     Refuse,
-    /// Signs in and answers everything.
     Serve,
-    /// Signs in, then answers every command with an error.
+    /// Signs in, then fails every command.
     Fail,
 }
 
 pub struct Fake {
     pub url: String,
-    /// Every message the client sent, in order.
     pub seen: Arc<Mutex<Vec<Value>>>,
-    /// When each connection arrived.
     pub connects: Arc<Mutex<Vec<Instant>>>,
     zone: Arc<Mutex<String>>,
     change: broadcast::Sender<()>,
 }
 
 impl Fake {
-    /// Serves connection n as `script[n]`; the last entry covers the rest.
+    /// Connection n gets `script[n]`; the last entry covers the rest.
     pub async fn start(script: Vec<Behaviour>) -> Fake {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let fake = Fake {
@@ -73,12 +68,10 @@ impl Fake {
         fake
     }
 
-    /// The time zone the next `get_config` reports.
     pub fn set_time_zone(&self, zone: &str) {
         *self.zone.lock().unwrap() = zone.into();
     }
 
-    /// Sends the `core_config_updated` event to every served connection.
     pub fn push_config_change(&self) {
         let _ = self.change.send(());
     }
@@ -114,7 +107,7 @@ async fn receive(ws: &mut Ws, seen: &Mutex<Vec<Value>>) -> Option<Value> {
     None
 }
 
-/// Closes, and reads until the client has too: a dropped socket with unread data resets the connection.
+/// Drains after closing: dropping a socket with unread data resets the connection.
 async fn finish(ws: &mut Ws) {
     let _ = ws.close(None).await;
     while let Some(Ok(_)) = ws.next().await {}
