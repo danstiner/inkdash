@@ -41,9 +41,10 @@ fn ms(d: Duration) -> u64 {
 }
 
 /// Sends what `updates` hold to the model, which faults on a command the panel would refuse.
-fn to_panel(model: &mut Model, updates: &[Update]) {
+/// A whole-screen update loads `shown`, the pipeline's kept frame.
+fn to_panel(model: &mut Model, updates: &[Update], shown: &[u8]) {
     for update in updates {
-        send(model, update).expect("the model takes the update");
+        send(model, update, shown).expect("the model takes the update");
     }
 }
 
@@ -58,14 +59,15 @@ fn turns(seen: &mut BTreeMap<String, u64>, zones: &Zones) {
     let views = ui::views();
     let mut model = Model::new(E1003);
     let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, || show(views[0].1));
-    to_panel(&mut model, &[pipe.first(zones)]);
+    let first = pipe.first(zones);
+    to_panel(&mut model, &[first], &pipe.shown().levels);
     for &(_, view) in views[1..].iter().chain(&views[..1]) {
         let before = pipe.work();
         let updates = pipe.advance(|app| app.set_view(view), zones);
         let done = since(before, pipe.work());
         worst(seen, "ci.screen_redraw.scene_walks", done.walks);
         worst(seen, "ci.screen_redraw.pixels_reduced", done.pixels);
-        to_panel(&mut model, &updates);
+        to_panel(&mut model, &updates, &pipe.shown().levels);
     }
 }
 
@@ -74,7 +76,8 @@ fn change(seen: &mut BTreeMap<String, u64>, zones: &Zones) {
     let (x, y, w, h) = ui::target_rect(BOX);
     let mut model = Model::new(E1003);
     let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, boxes);
-    to_panel(&mut model, &[pipe.first(zones)]);
+    let first = pipe.first(zones);
+    to_panel(&mut model, &[first], &pipe.shown().levels);
     let before = pipe.work();
     pipe.tap(x + w / 2, y + h / 2);
     let updates = pipe.advance(|_| {}, zones);
@@ -84,7 +87,7 @@ fn change(seen: &mut BTreeMap<String, u64>, zones: &Zones) {
         "ci.checkbox_tick.scene_walks",
         since(before, pipe.work()).walks,
     );
-    to_panel(&mut model, &updates);
+    to_panel(&mut model, &updates, &pipe.shown().levels);
 }
 
 /// The looks of each control on each page, one control at a time.
@@ -114,7 +117,7 @@ fn whole_update(seen: &mut BTreeMap<String, u64>) {
         waveform: Waveform::Gc16,
         clear_ghost: false,
     };
-    send(&mut model, &update).expect("the model takes the update");
+    send(&mut model, &update, &update.levels).expect("the model takes the update");
     let loaded: u64 = (model.log.iter())
         .filter_map(|(_, c)| match c {
             Command::Load(a) => Some(u64::from(a.w) * u64::from(a.h)),
