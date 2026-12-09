@@ -35,7 +35,7 @@ Every flash resets the update slot to `ota_0`, and `--first` also clears the cra
 
 The device's log goes to `out/device.log` (`scripts/flash.sh [--first] [SECONDS]` records SECONDS of it, 30 by default) and is printed when the script ends.
 
-`scripts/bench.sh [SECONDS]` flashes a build with the benchmark cases, which run without a finger, records `out/bench.log` until `bench: done`, prints the `bench`, `turn`, `load`, `hash` and `cores` lines and fails if a page's hash differs from the desktop's.
+`scripts/bench.sh [SECONDS]` flashes a build with the benchmark cases, which run without a finger, records `out/bench.log` until `bench: done`, prints the `bench`, `turn`, `load`, `hash` and `cores` lines and fails if a page's hash differs from the desktop's. `FEATURES=bench,clock scripts/bench.sh 1500` adds the SPI clock test, which reads loads back at each clock and takes about ten minutes.
 
 [`docs/hardware.md`](docs/hardware.md) lists the E1003's pins and buses and what we measured of its panel controller.
 

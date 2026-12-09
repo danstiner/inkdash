@@ -1,5 +1,6 @@
 //! The bench build: the shared cases, then the device's own, in lines scripts/bench.sh reads.
 
+#[cfg(feature = "clock")]
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
@@ -139,6 +140,7 @@ pub fn run(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow::Resul
     turns(&mut pipe, &mut dev, &zones)?;
     at_rest();
     stack("slint thread");
+    #[cfg(feature = "clock")]
     clock_test(&mut dev, pipe.shown())?;
 
     {
@@ -239,17 +241,22 @@ fn loads(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "clock")]
 /// The clocks the SPI divider gives from the 80 MHz source up to 40 MHz, in Hz, and the 10 MHz
 /// base they are compared with.
 const CLOCKS: [u32; 7] = [
     10_000_000, 11_428_571, 13_333_333, 16_000_000, 20_000_000, 26_666_667, 40_000_000,
 ];
+#[cfg(feature = "clock")]
 /// Loads of each pattern at each clock, whole screen and band by turns.
 const CLOCK_LOADS: u32 = 20;
+#[cfg(feature = "clock")]
 const BAND: Rect = Rect::new(32, 540, 1808, 324);
+#[cfg(feature = "clock")]
 /// Words read back at a time.
 const READ_WORDS: usize = 16384;
 
+#[cfg(feature = "clock")]
 /// The words of a pattern for an area: alternating nibbles, a page, or noise from a fixed seed.
 fn pattern(name: &str, area: Rect, shown: &Frame) -> Vec<u16> {
     let words = area.words() * usize::from(area.h);
@@ -270,6 +277,7 @@ fn pattern(name: &str, area: Rect, shown: &Frame) -> Vec<u16> {
     }
 }
 
+#[cfg(feature = "clock")]
 /// A hash of the words of image memory `rows` rows from the top, read back at the base clock.
 fn read_back(dev: &mut Device, rows: Range<u16>) -> anyhow::Result<u64> {
     let per_row = u32::from(E1003.screen().w) / 4;
@@ -289,6 +297,7 @@ fn read_back(dev: &mut Device, rows: Range<u16>) -> anyhow::Result<u64> {
     Ok(hash)
 }
 
+#[cfg(feature = "clock")]
 /// Loads the area's words and reads its rows back.
 fn load_and_read(dev: &mut Device, area: Rect, words: &[u16]) -> anyhow::Result<(u64, Duration)> {
     let t = Instant::now();
@@ -297,6 +306,7 @@ fn load_and_read(dev: &mut Device, area: Rect, words: &[u16]) -> anyhow::Result<
     Ok((read_back(dev, area.y..area.bottom())?, took))
 }
 
+#[cfg(feature = "clock")]
 /// Loads three patterns at each clock the SPI divider gives, whole screen and band by turns,
 /// and compares each read-back (at 10 MHz) with the one taken after the same loads at 10 MHz.
 fn clock_test(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {

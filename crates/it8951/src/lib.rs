@@ -162,7 +162,8 @@ where
         }
     }
 
-    /// The bus, for settings the driver does not know.
+    /// The bus, for settings the driver does not know. For the bench.
+    #[doc(hidden)]
     pub fn bus(&mut self) -> &mut SPI {
         &mut self.spi
     }
@@ -292,6 +293,8 @@ where
 
     /// Reads `out.len()` words of the image memory back, from `offset` words past the image
     /// buffer, at the bus's own clock. The words are only meant to be compared with other reads.
+    /// For tests and the bench.
+    #[doc(hidden)]
     pub fn read_memory(&mut self, offset: u32, out: &mut [u16]) -> Result<(), Error<SPI::Error>> {
         let mut at = self.image_buffer + 2 * offset;
         for chunk in out.chunks_mut(READ_BURST) {
@@ -318,7 +321,8 @@ where
         self.command(CMD_RUN, &[])
     }
 
-    /// Sleep: the image memory is kept, the clocks stop.
+    /// Sleep: the image memory is kept, the clocks stop. The image address is only proven to
+    /// hold across loads, reads, temperature writes and waveforms: write it again after a wake.
     pub fn sleep(&mut self) -> Result<(), Error<SPI::Error>> {
         self.command(CMD_SLEEP, &[])
     }

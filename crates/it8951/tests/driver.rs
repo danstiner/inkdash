@@ -220,12 +220,12 @@ fn memory_reads_back_what_was_loaded() {
     let fake = Fake::new();
     let mut d = ready_driver(&fake);
     // Whole rows, so the area is a run of words in the memory: 1872 / 4 words a row.
-    let words: Vec<u16> = (0..468 * 3u32)
+    let words: Vec<u16> = (0..468 * 10u32)
         .map(|i| (i.wrapping_mul(0x9e37_79b9) >> 11) as u16)
         .collect();
-    d.load(area(0, 7, 1872, 3), &words, || {}).unwrap();
+    d.load(area(0, 7, 1872, 10), &words, || {}).unwrap();
     // More than one burst, and a start that is not the first word.
-    let mut back = vec![0u16; 468 * 3 - 5];
+    let mut back = vec![0u16; 468 * 10 - 5];
     d.read_memory(468 * 7 + 5, &mut back).unwrap();
     assert!(back == words[5..]);
     assert!(!fake.read_went_fast());

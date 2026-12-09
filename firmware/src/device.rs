@@ -145,13 +145,13 @@ impl<'a> Device<'a> {
     }
 
     /// Reads image memory back at the base clock; see `it8951::It8951::read_memory`.
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "clock")]
     pub fn read_memory(&mut self, offset: u32, out: &mut [u16]) -> anyhow::Result<()> {
         Ok(self.board.panel.read_memory(offset, out)?)
     }
 
     /// Sets the clock of the next loads' pixels.
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "clock")]
     pub fn set_load_clock(&mut self, hz: u32) -> anyhow::Result<()> {
         self.board.panel.bus().set_load_clock(hz)
     }

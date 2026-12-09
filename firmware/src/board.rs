@@ -18,7 +18,7 @@ type Device = SpiDeviceDriver<'static, &'static SpiDriver<'static>>;
 /// The panel's SPI bus: two devices on one bus, at the base clock and at the load's. The chip
 /// select is a pin of the controller driver's, so neither device has one.
 pub struct Bus {
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "clock")]
     bus: &'static SpiDriver<'static>,
     base: Device,
     load: Device,
@@ -28,7 +28,7 @@ pub struct Bus {
 impl Bus {
     fn new(bus: &'static SpiDriver<'static>, load_hz: u32) -> anyhow::Result<Self> {
         Ok(Bus {
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "clock")]
             bus,
             base: device(bus, BASE_HZ)?,
             load: device(bus, load_hz)?,
@@ -37,7 +37,7 @@ impl Bus {
     }
 
     /// Changes the load clock; for the bench build's clock test.
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "clock")]
     pub fn set_load_clock(&mut self, hz: u32) -> anyhow::Result<()> {
         self.load = device(self.bus, hz)?;
         Ok(())
@@ -87,6 +87,7 @@ impl embedded_hal::spi::SpiBus for Bus {
     }
 
     fn flush(&mut self) -> Result<(), SpiError> {
+        // The device's writes block until sent, so nothing is in flight when the clock switches.
         Ok(())
     }
 }
@@ -128,7 +129,7 @@ pub fn power_up() -> anyhow::Result<Board> {
     let mut sd_cs = PinDriver::output(p.pins.gpio14)?;
     sd_cs.set_high()?;
 
-    // The bus lives as long as the firmware, so its devices borrow it for good.
+    // Made once at start and never freed: the devices borrow it for good.
     let spi: &'static SpiDriver<'static> = Box::leak(Box::new(SpiDriver::new(
         p.spi2,
         p.pins.gpio7,
