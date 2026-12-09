@@ -9,7 +9,7 @@ use embedded_hal::delay::DelayNs;
 use embedded_hal::digital::{ErrorType as PinError, InputPin, OutputPin};
 use embedded_hal::spi::{ErrorType as SpiError, SpiBus};
 use it8951::{Area, It8951};
-use render::{E1003, Frame, Grey, Rect, Zones, diff};
+use render::{E1003, Frame, Grey, Rect, Zones, diff, variants};
 
 use crate::{Sample, measure};
 
@@ -81,6 +81,38 @@ pub fn pure(runs: u32, report: &mut dyn FnMut(Sample)) {
                 black_box(&out);
             }
         }));
+    }
+
+    // The picture zone alone, a line of it at a time: the product path and its other ways to
+    // the same words (columns 100..836, rows 300..1128, as above).
+    {
+        let ram = variants::Ram::new();
+        let part = &line[100..836];
+        let px = part.len() as u64 * 828;
+        let mut out = vec![0u16; part.len() / 4];
+        let mut want = out.clone();
+        let zone = [Rect::new(100, 300, 736, 828)];
+        let zones = Zones {
+            pictures: &zone,
+            cut: &[],
+        };
+        E1003.reduce(part, 100, 300, &zones, &mut want);
+        let rows: [(&str, &dyn Fn(&[Grey], u16, &mut [u16])); 4] = [
+            ("reduce/zone", &|l, y, o| E1003.reduce(l, 100, y, &zones, o)),
+            ("reduce/zone_flash", &|l, y, o| variants::flash(l, y, o)),
+            ("reduce/zone_ram", &|l, y, o| ram.reduce(l, y, o)),
+            ("reduce/zone_lanes", &|l, y, o| variants::lanes(l, y, o)),
+        ];
+        for (name, run) in rows {
+            run(part, 300, &mut out);
+            assert_eq!(out, want, "{name}");
+            report(measure(name, "px", px, runs, || {
+                for y in 300..1128 {
+                    run(black_box(part), y, &mut out);
+                    black_box(&out);
+                }
+            }));
+        }
     }
 
     {
