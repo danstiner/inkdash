@@ -16,8 +16,7 @@ ci.update.commands 2
 ci.update.touch_reads 321
 ci.touch_to_show.ms 0
 ci.update.ms 1681
-# The device. lines are a first baseline from one run of main's code (plus 15 %, floors minus 15 %),
-# to be reset from the median of three runs at the M2.5 baseline.
+# The device. lines come from one bench run of the firmware: the measure plus 15 %, floors minus 15 %.
 device.pure.covers 627
 device.pure.diff/changed 211845
 device.pure.diff/same 124246
