@@ -1,6 +1,6 @@
 use protocol::{
     CURRENT, Clock, Context, DashState, Day, Hello, LayoutId, Secret, Slot, SlotId, Slots,
-    UtcMillis, Widget, Zone,
+    TimeZone, UtcMillis, Widget,
 };
 
 fn day<'a>(starts: i64, weekday: &'a str, date: &'a str) -> Day<'a> {
@@ -43,7 +43,7 @@ fn a_state_lists_its_slots_in_order() {
     let state = DashState {
         context: Context {
             now: UtcMillis(1_765_272_900_000),
-            tz: Zone {
+            tz: TimeZone {
                 offset_s: 0,
                 next: None,
             },

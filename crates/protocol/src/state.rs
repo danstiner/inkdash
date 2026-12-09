@@ -4,13 +4,13 @@ pub struct UtcMillis(pub i64);
 
 /// The house's offset from UTC, and the next time it changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Zone {
+pub struct TimeZone {
     pub offset_s: i32,
-    pub next: Option<ZoneChange>,
+    pub next: Option<TimeZoneChange>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ZoneChange {
+pub struct TimeZoneChange {
     pub at: UtcMillis,
     pub offset_s: i32,
 }
@@ -101,7 +101,7 @@ impl LayoutId {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Context {
     pub now: UtcMillis,
-    pub tz: Zone,
+    pub tz: TimeZone,
 }
 
 /// Everything the screen shows, as the add-on last saw it.

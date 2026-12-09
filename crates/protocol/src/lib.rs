@@ -8,8 +8,8 @@ mod wire;
 
 pub use secret::Secret;
 pub use state::{
-    Clock, Context, DashState, Day, LayoutId, Slot, SlotId, Slots, UtcMillis, Widget, Zone,
-    ZoneChange,
+    Clock, Context, DashState, Day, LayoutId, Slot, SlotId, Slots, TimeZone, TimeZoneChange,
+    UtcMillis, Widget,
 };
 pub use wire::{HEARTBEAT_S, Hello, Stamp};
 
