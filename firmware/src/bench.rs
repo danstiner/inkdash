@@ -33,9 +33,9 @@ pub fn run(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow::Resul
     alloc::reset();
     pure_cases();
     alloc::mark("pure cases");
-    // The runner's phases come first: a second pipeline built after the gallery's turns ran out
-    // of PSRAM for its second whole frame.
+    // The runner's phases come first, so its first draw is the cold one.
     runner_phases(board, touch, declared)?;
+    alloc::reset();
     let zones = Zones::default();
     let mut pipe = first_page();
     let mut dev = Device::new(board, touch, declared);
@@ -51,6 +51,7 @@ pub fn run(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow::Resul
     stack("slint thread");
 
     send(&mut dev, &pipe.first(&zones))?;
+    pipe.next().hide()?;
     log::info!("bench: done");
     Ok(())
 }
@@ -332,17 +333,20 @@ fn settle(runner: &mut Runner<ui::App, Device>) -> anyhow::Result<()> {
     anyhow::bail!("the runner did not settle")
 }
 
-/// Steps the runner for `span`: a press is not settled until it lifts, so it cannot wait for that.
-fn drive(runner: &mut Runner<ui::App, Device>, span: Duration) -> anyhow::Result<()> {
+/// Steps the runner for `span` and returns how many steps sent a command to the panel: a press
+/// is not settled until it lifts, so it cannot wait for that.
+fn drive(runner: &mut Runner<ui::App, Device>, span: Duration) -> anyhow::Result<u32> {
     let start = Instant::now();
+    let mut sent = 0;
     while start.elapsed() < span {
         let step = runner.step()?;
+        sent += u32::from(step.sent);
         if !step.sent {
             runner.controller().wait()?;
             std::thread::sleep(Duration::from_millis(1));
         }
     }
-    Ok(())
+    Ok(sent)
 }
 
 /// The raw touch report that lands on screen pixel `(x, y)`: the inverse of `to_screen`.
@@ -391,17 +395,25 @@ fn runner_phases(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow:
     }
     let Some(tap) = pressed else {
         log::warn!("allocs: no page has a control; no press measured");
+        runner.next().hide()?;
         return Ok(());
     };
     let at = (tap.x + tap.w / 2, tap.y + tap.h / 2);
     alloc::reset();
     let now = runner.controller().now();
     runner.report(1, Some(raw_for(at)), now);
-    drive(&mut runner, PRESSED)?;
+    anyhow::ensure!(
+        drive(&mut runner, PRESSED)? > 0,
+        "the press sent nothing to the panel"
+    );
     alloc::mark("press");
     let now = runner.controller().now();
     runner.report(0, None, now);
     settle(&mut runner)?;
+    anyhow::ensure!(
+        !runner.timings().is_empty(),
+        "the release left no press timing"
+    );
     alloc::mark("release and tap");
 
     // A small change: one touch-sizes target flips, and Slint redraws that target alone.
@@ -411,6 +423,8 @@ fn runner_phases(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow:
     runner.change(|app| app.get_lit().set_row_data(0, true));
     settle(&mut runner)?;
     alloc::mark("small change");
+    // A shown component lives until its window is hidden.
+    runner.next().hide()?;
     Ok(())
 }
 
