@@ -279,9 +279,9 @@ mod tests {
     fn an_area_off_the_grid_is_a_fault() {
         let mut m = Model::new(E1003);
         for r in [
-            Rect::new(8, 0, 32, 4),
-            Rect::new(16, 0, 20, 4),
-            Rect::new(1856, 0, 32, 4),
+            Rect::new(2, 0, 32, 4),
+            Rect::new(16, 0, 18, 4),
+            Rect::new(1860, 0, 16, 4),
             Rect::new(0, 1400, 16, 8),
         ] {
             assert_eq!(m.load(r, &px(r, 0)), Err(Fault::OffGrid(r)));

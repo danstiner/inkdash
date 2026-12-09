@@ -102,7 +102,8 @@ pub struct Panel {
     pub width: u16,
     pub height: u16,
     pub levels: u8,
-    /// Pixels the controller's rows start before the first visible column.
+    /// The controller's horizontal grid for update areas: x and width are widened to multiples of it.
+    /// The IT8951 packs four pixels a 16-bit word, so 4 is all it needs.
     pub align_x: u16,
     /// The controller's columns run right to left.
     pub mirror_x: bool,
@@ -117,7 +118,7 @@ pub const E1003: Panel = Panel {
     width: 1872,
     height: 1404,
     levels: 16,
-    align_x: 16,
+    align_x: 4,
     mirror_x: true,
     vcom_mv: 1400,
     fast_celsius: 45,
@@ -363,11 +364,11 @@ mod tests {
     fn an_aligned_rect_stays_on_the_screen() {
         assert_eq!(
             Rect::new(17, 3, 2, 4).aligned(&E1003),
-            Rect::new(16, 3, 16, 4)
+            Rect::new(16, 3, 4, 4)
         );
         assert_eq!(
             Rect::new(1860, 1400, 40, 40).aligned(&E1003),
-            Rect::new(1856, 1400, 16, 4)
+            Rect::new(1860, 1400, 12, 4)
         );
         assert_eq!(
             Rect::new(32, 0, 16, 1).aligned(&E1003),

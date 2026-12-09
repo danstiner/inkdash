@@ -371,15 +371,15 @@ mod tests {
             _ => 15,
         });
         let u = diff(&E1003, AREA, &old, &new).unwrap();
-        assert_eq!(u.area, Rect::new(32, 11, 16, 2));
+        assert_eq!(u.area, Rect::new(32, 11, 12, 2));
         assert_eq!(u.waveform, Waveform::Gc16);
-        assert_eq!(u.levels.len(), 32);
-        assert_eq!((u.levels[3], u.levels[16 + 9]), (0, 7));
+        assert_eq!(u.levels.len(), 24);
+        assert_eq!((u.levels[3], u.levels[12 + 9]), (0, 7));
         let black = frame(|x, y| if (x, y) == (3, 1) { 0 } else { 15 });
         let u = diff(&E1003, AREA, &old, &black).unwrap();
         assert_eq!(
             (u.area, u.waveform),
-            (Rect::new(32, 11, 16, 1), Waveform::Du)
+            (Rect::new(32, 11, 4, 1), Waveform::Du)
         );
     }
 
