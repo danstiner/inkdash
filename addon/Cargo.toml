@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 protocol = { path = "../crates/protocol" }
-# Reads the options file, as a `Value`: three keys don't need serde's derive.
+# Reads the options file, as a `Value`: one key doesn't need serde's derive.
 serde_json = "1.0.157"
 # Sets a flag on SIGTERM, so the wait ends without unsafe code or an async runtime.
 signal-hook = "0.4.6"
