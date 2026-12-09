@@ -3,19 +3,36 @@
 pub struct UtcMillis(pub i64);
 
 /// The house's offset from UTC, and the next time it changes.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TimeZone {
+    /// Seconds to add to UTC for local time.
     pub offset_s: i32,
+    /// `None` when the add-on knows of no change. Otherwise its offset holds from `at` on,
+    /// and nothing is known past it.
     pub next: Option<TimeZoneChange>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+impl TimeZone {
+    /// The offset in force at `now`: the change's from its `at` on, else `offset_s`.
+    pub fn offset_s_at(&self, now: UtcMillis) -> i32 {
+        match self.next {
+            Some(change) if now >= change.at => change.offset_s,
+            _ => self.offset_s,
+        }
+    }
+}
+
+/// A change of offset, such as the clocks going forward.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TimeZoneChange {
+    /// When it takes effect.
     pub at: UtcMillis,
+    /// The offset from then on, in seconds to add to UTC.
     pub offset_s: i32,
 }
 
-/// One local day: when it starts and how to write it.
+/// One local day: when it starts and how the clock writes it. The add-on writes the labels
+/// in full; the device never computes a date.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Day<'a> {
     pub starts: UtcMillis,
@@ -23,11 +40,11 @@ pub struct Day<'a> {
     pub date: &'a str,
 }
 
-/// The labels a clock needs for the next day or so: today's, and tomorrow's with the
-/// instant it takes over.
+/// Today's labels, and tomorrow's with the instant they take over.
 ///
 /// The add-on must send `tomorrow.starts > today.starts`; nothing checks it, and a wrong
-/// value only shows wrong labels.
+/// value only shows wrong labels. `today.starts` is when today's labels start to apply;
+/// `showing` does not need it, but a reader may.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Clock<'a> {
     pub today: Day<'a>,
@@ -36,6 +53,9 @@ pub struct Clock<'a> {
 
 impl<'a> Clock<'a> {
     /// The labels to show at `now`: today's before tomorrow's start, tomorrow's from then on.
+    ///
+    /// It does not know when tomorrow ends. Past that the labels are stale, and the caller
+    /// must stop showing them.
     pub fn showing(&self, now: UtcMillis) -> Day<'a> {
         if now < self.tomorrow.starts {
             self.today
@@ -52,9 +72,9 @@ pub enum Widget<'a> {
     Unknown,
 }
 
-/// A position in the state's layout. The layout gives the number its meaning; this crate
-/// does not know which numbers are real positions, so it never filters them. A device's
-/// layout code ignores the numbers its layout lacks.
+/// A position in the state's layout. The layout gives the number its meaning. This crate
+/// names each layout's positions (see [`home`]) but never checks an id against them; a
+/// device's layout code ignores the numbers its layout lacks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SlotId(pub u8);
 
@@ -78,12 +98,12 @@ pub struct Slot<'a> {
     pub widget: Widget<'a>,
 }
 
-/// The slots a state fills.
+/// The slots a state fills. A state is complete: a position with no slot shows nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Slots<'a>(Vec<Slot<'a>>);
 
 impl<'a> Slots<'a> {
-    pub fn iter(&self) -> std::iter::Copied<std::slice::Iter<'_, Slot<'a>>> {
+    pub fn iter(&self) -> impl Iterator<Item = Slot<'a>> + '_ {
         self.0.iter().copied()
     }
 }
@@ -94,23 +114,24 @@ impl<'a> From<Vec<Slot<'a>>> for Slots<'a> {
     }
 }
 
-/// A compiled-in layout, by number.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LayoutId(pub u16);
+/// A compiled-in layout, by number. A device that lacks the number shows `HOME`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LayoutId(pub u8);
 
 impl LayoutId {
     /// The only layout so far.
     pub const HOME: LayoutId = LayoutId(0);
 }
 
-/// What every message knows: the add-on's clock and the house's zone.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What every message knows: the add-on's clock and the house's time zone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Context {
     pub now: UtcMillis,
     pub tz: TimeZone,
 }
 
-/// Everything the screen shows, as the add-on last saw it.
+/// Everything the screen shows, as the add-on last saw it: the whole state, not a change to
+/// one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DashState<'a> {
     pub context: Context,

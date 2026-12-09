@@ -1,4 +1,5 @@
-//! The messages exchanged between the Home Assistant add-on and the firmware.
+//! What the Home Assistant add-on and the device share: the state the add-on sends, the
+//! device's hello, and the protocol version.
 
 #![forbid(unsafe_code)]
 
@@ -11,7 +12,7 @@ pub use state::{
     Clock, Context, DashState, Day, LayoutId, Slot, SlotId, Slots, TimeZone, TimeZoneChange,
     UtcMillis, Widget, home,
 };
-pub use wire::{HEARTBEAT_S, Hello};
+pub use wire::Hello;
 
 /// The protocol version.
 ///
