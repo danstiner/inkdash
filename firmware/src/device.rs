@@ -144,6 +144,18 @@ impl<'a> Device<'a> {
         Ok(())
     }
 
+    /// Reads image memory back at the base clock; see `it8951::It8951::read_memory`.
+    #[cfg(feature = "bench")]
+    pub fn read_memory(&mut self, offset: u32, out: &mut [u16]) -> anyhow::Result<()> {
+        Ok(self.board.panel.read_memory(offset, out)?)
+    }
+
+    /// Sets the clock of the next loads' pixels.
+    #[cfg(feature = "bench")]
+    pub fn set_load_clock(&mut self, hz: u32) -> anyhow::Result<()> {
+        self.board.panel.bus().set_load_clock(hz)
+    }
+
     /// Waits for the waveform and returns the line that says how long it ran, to be logged
     /// by the caller.
     pub fn wait_quiet(&mut self) -> anyhow::Result<Option<String>> {

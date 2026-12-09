@@ -1,15 +1,98 @@
 //! The E1003's pins, power-up and buses.
 
 use esp_idf_svc::hal::delay::{Delay, FreeRtos};
-use esp_idf_svc::hal::gpio::{AnyInputPin, Input, Output, PinDriver, Pull};
+use esp_idf_svc::hal::gpio::{AnyInputPin, AnyOutputPin, Input, Output, PinDriver, Pull};
 use esp_idf_svc::hal::i2c::{I2cConfig, I2cDriver};
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::hal::spi::config::{Config as SpiConfig, DriverConfig as SpiDriverConfig};
-use esp_idf_svc::hal::spi::{Dma, SpiBusDriver, SpiDriver};
-use esp_idf_svc::hal::units::FromValueType;
+use esp_idf_svc::hal::spi::{Dma, SpiDeviceDriver, SpiDriver, SpiError};
+use esp_idf_svc::hal::units::{FromValueType, Hertz};
+
+/// The clock of every transfer but a load's pixels: reads are corrupt at 20 MHz.
+const BASE_HZ: u32 = 10_000_000;
+/// The clock of a load's pixels: one step below the fastest the clock test found clean, 40 MHz.
+pub const LOAD_HZ: u32 = 26_666_667;
+
+type Device = SpiDeviceDriver<'static, &'static SpiDriver<'static>>;
+
+/// The panel's SPI bus: two devices on one bus, at the base clock and at the load's. The chip
+/// select is a pin of the controller driver's, so neither device has one.
+pub struct Bus {
+    #[cfg(feature = "bench")]
+    bus: &'static SpiDriver<'static>,
+    base: Device,
+    load: Device,
+    loading: bool,
+}
+
+impl Bus {
+    fn new(bus: &'static SpiDriver<'static>, load_hz: u32) -> anyhow::Result<Self> {
+        Ok(Bus {
+            #[cfg(feature = "bench")]
+            bus,
+            base: device(bus, BASE_HZ)?,
+            load: device(bus, load_hz)?,
+            loading: false,
+        })
+    }
+
+    /// Changes the load clock; for the bench build's clock test.
+    #[cfg(feature = "bench")]
+    pub fn set_load_clock(&mut self, hz: u32) -> anyhow::Result<()> {
+        self.load = device(self.bus, hz)?;
+        Ok(())
+    }
+
+    fn active(&mut self) -> &mut Device {
+        if self.loading {
+            &mut self.load
+        } else {
+            &mut self.base
+        }
+    }
+}
+
+fn device(bus: &'static SpiDriver<'static>, hz: u32) -> anyhow::Result<Device> {
+    let config = SpiConfig::new().baudrate(Hertz(hz));
+    Ok(SpiDeviceDriver::new(bus, None::<AnyOutputPin>, &config)?)
+}
+
+impl it8951::LoadClock for Bus {
+    fn load_clock(&mut self, fast: bool) {
+        self.loading = fast;
+    }
+}
+
+impl embedded_hal::spi::ErrorType for Bus {
+    type Error = SpiError;
+}
+
+impl embedded_hal::spi::SpiBus for Bus {
+    fn read(&mut self, words: &mut [u8]) -> Result<(), SpiError> {
+        self.active().read(words).map_err(SpiError::other)
+    }
+
+    fn write(&mut self, words: &[u8]) -> Result<(), SpiError> {
+        self.active().write(words).map_err(SpiError::other)
+    }
+
+    fn transfer(&mut self, read: &mut [u8], write: &[u8]) -> Result<(), SpiError> {
+        self.active().transfer(read, write).map_err(SpiError::other)
+    }
+
+    fn transfer_in_place(&mut self, words: &mut [u8]) -> Result<(), SpiError> {
+        self.active()
+            .transfer_in_place(words)
+            .map_err(SpiError::other)
+    }
+
+    fn flush(&mut self) -> Result<(), SpiError> {
+        Ok(())
+    }
+}
 
 pub type Panel = it8951::It8951<
-    SpiBusDriver<'static, SpiDriver<'static>>,
+    Bus,
     PinDriver<'static, Output>,
     PinDriver<'static, Input>,
     PinDriver<'static, Output>,
@@ -45,14 +128,15 @@ pub fn power_up() -> anyhow::Result<Board> {
     let mut sd_cs = PinDriver::output(p.pins.gpio14)?;
     sd_cs.set_high()?;
 
-    let spi = SpiDriver::new(
+    // The bus lives as long as the firmware, so its devices borrow it for good.
+    let spi: &'static SpiDriver<'static> = Box::leak(Box::new(SpiDriver::new(
         p.spi2,
         p.pins.gpio7,
         p.pins.gpio9,
         Some(p.pins.gpio8),
         &SpiDriverConfig::new().dma(Dma::Auto(4096)),
-    )?;
-    let bus = SpiBusDriver::new(spi, &SpiConfig::new().baudrate(10.MHz().into()))?;
+    )?));
+    let bus = Bus::new(spi, LOAD_HZ)?;
     let cs = PinDriver::output(p.pins.gpio10)?;
     let ready = PinDriver::input(p.pins.gpio13, Pull::Up)?;
     let reset = PinDriver::output(p.pins.gpio12)?;

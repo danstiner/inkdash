@@ -15,7 +15,7 @@ FEATURES="${FEATURES:-bench}"
 BENCH_RUN=$(date +%s)
 export FEATURES BENCH_RUN
 LOG=out/bench.log UNTIL='bench: (done|failed)|task_wdt' scripts/flash.sh "${1:-600}" > /dev/null
-grep -aE 'firmware::(bench|alloc|heap): (bench|turn|load|hash|cores|allocs|heap|sweep) \[|firmware::bench: stack:|bench: done' out/bench.log | sed 's/^I ([0-9]*) firmware::[a-z]*: //'
+grep -aE 'firmware::(bench|alloc|heap): (bench|turn|load|hash|cores|allocs|heap|sweep|clock) \[|firmware::bench: stack:|bench: done' out/bench.log | sed 's/^I ([0-9]*) firmware::[a-z]*: //'
 
 if grep -aq 'task_wdt' out/bench.log; then
     echo "error: the task watchdog fired during the run; see out/bench.log." >&2

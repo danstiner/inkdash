@@ -14,6 +14,9 @@ const PREAMBLE_READ: u16 = 0x1000;
 const CMD_RUN: u16 = 0x0001;
 const CMD_SLEEP: u16 = 0x0003;
 const CMD_LOAD_AREA: u16 = 0x0021;
+const CMD_READ_MEMORY: u16 = 0x0012;
+const CMD_READ_MEMORY_START: u16 = 0x0013;
+const CMD_READ_MEMORY_END: u16 = 0x0015;
 const CMD_WRITE_REG: u16 = 0x0011;
 const CMD_LOAD_END: u16 = 0x0022;
 const CMD_DISPLAY_AREA: u16 = 0x0034;
@@ -31,9 +34,21 @@ const FORMAT_4_BIT: u16 = 2 << 4;
 /// Longest run of pixel bytes sent in one write.
 const CHUNK: usize = 4092;
 
+/// Longest run of words read back in one burst.
+const READ_BURST: usize = 4096;
+/// Words copied out of the bus at a time in a read.
+const READ_CHUNK: usize = 256;
+
 const READY_TIMEOUT_NS: u64 = 5_000_000_000;
 const SHORT_WAIT_NS: u64 = 5_000_000;
 const SHORT_STEP_US: u32 = 10;
+
+/// A bus with a second, faster clock for the pixels of a load. Everything else runs at the
+/// bus's own clock.
+pub trait LoadClock {
+    /// Switches to the load clock when `fast`, back to the bus's own clock when not.
+    fn load_clock(&mut self, fast: bool);
+}
 
 #[derive(Debug)]
 pub enum Error<S> {
@@ -127,7 +142,7 @@ pub struct It8951<SPI, CS, RDY, RST, D> {
 
 impl<SPI, CS, RDY, RST, D> It8951<SPI, CS, RDY, RST, D>
 where
-    SPI: SpiBus,
+    SPI: SpiBus + LoadClock,
     CS: OutputPin,
     RDY: InputPin,
     RST: OutputPin,
@@ -145,6 +160,11 @@ where
             height: 0,
             image_buffer: 0,
         }
+    }
+
+    /// The bus, for settings the driver does not know.
+    pub fn bus(&mut self) -> &mut SPI {
+        &mut self.spi
     }
 
     /// For a panel mounted mirrored left to right: an area's x is counted from the other
@@ -217,12 +237,15 @@ where
             .write(&PREAMBLE_READ.to_be_bytes())
             .map_err(Error::Spi)?;
         self.wait_ready()?;
-        let mut word = [0u8; 2];
-        self.spi.read(&mut word).map_err(Error::Spi)?;
+        self.spi.read(&mut [0u8; 2]).map_err(Error::Spi)?;
         self.wait_ready()?;
-        for slot in out {
-            self.spi.read(&mut word).map_err(Error::Spi)?;
-            *slot = u16::from_be_bytes(word);
+        let mut bytes = [0u8; 2 * READ_CHUNK];
+        for chunk in out.chunks_mut(READ_CHUNK) {
+            let bytes = &mut bytes[..chunk.len() * 2];
+            self.spi.read(bytes).map_err(Error::Spi)?;
+            for (slot, pair) in chunk.iter_mut().zip(bytes.as_chunks::<2>().0) {
+                *slot = u16::from_be_bytes(*pair);
+            }
         }
         Ok(())
     }
@@ -250,6 +273,7 @@ where
         self.width = raw[0];
         self.height = raw[1];
         self.image_buffer = u32::from(raw[2]) | u32::from(raw[3]) << 16;
+        self.set_image_address()?;
         Ok(Info {
             width: self.width,
             height: self.height,
@@ -257,6 +281,31 @@ where
             firmware: Text::from_words(&raw[4..12]),
             waveform: Text::from_words(&raw[12..20]),
         })
+    }
+
+    /// Points loads at the image buffer.
+    fn set_image_address(&mut self) -> Result<(), Error<SPI::Error>> {
+        let address = self.image_buffer;
+        self.write_register(REG_IMAGE_ADDRESS, address as u16)?;
+        self.write_register(REG_IMAGE_ADDRESS + 2, (address >> 16) as u16)
+    }
+
+    /// Reads `out.len()` words of the image memory back, from `offset` words past the image
+    /// buffer, at the bus's own clock. The words are only meant to be compared with other reads.
+    pub fn read_memory(&mut self, offset: u32, out: &mut [u16]) -> Result<(), Error<SPI::Error>> {
+        let mut at = self.image_buffer + 2 * offset;
+        for chunk in out.chunks_mut(READ_BURST) {
+            let len = chunk.len() as u32;
+            self.command(
+                CMD_READ_MEMORY,
+                &[at as u16, (at >> 16) as u16, len as u16, (len >> 16) as u16],
+            )?;
+            self.command(CMD_READ_MEMORY_START, &[])?;
+            self.read(chunk)?;
+            self.command(CMD_READ_MEMORY_END, &[])?;
+            at += 2 * len;
+        }
+        Ok(())
     }
 
     /// Declares the panel temperature, which picks the waveform table.
@@ -307,16 +356,15 @@ where
         between: impl FnMut(),
     ) -> Result<(), Error<SPI::Error>> {
         let sent = self.controller_area(area, Some(words.len()))?;
-        let address = self.image_buffer;
-        self.write_register(REG_IMAGE_ADDRESS, address as u16)?;
-        self.write_register(REG_IMAGE_ADDRESS + 2, (address >> 16) as u16)?;
         self.command(
             CMD_LOAD_AREA,
             &[FORMAT_4_BIT, sent.x, sent.y, sent.w, sent.h],
         )?;
         self.wait_ready()?;
         self.select()?;
+        self.spi.load_clock(true);
         let pixels = self.pixels(words, between);
+        self.spi.load_clock(false);
         let flushed = self.spi.flush().map_err(Error::Spi);
         self.deselect()?;
         pixels.and(flushed)?;
