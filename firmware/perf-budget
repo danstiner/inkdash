@@ -29,13 +29,13 @@ device.loop.printable/calendar.median_us 2874
 device.loop.reduce/cut.median_us 132624
 device.loop.reduce/picture.median_us 397410
 device.loop.reduce/plain.median_us 131497
-device.page_turn.buttons.ms 2537
+device.page_turn.buttons.ms 2538
 device.page_turn.checkbox.ms 1846
 device.page_turn.dashboard.ms 2731
-device.page_turn.glyphs.ms 3376
+device.page_turn.glyphs.ms 3398
 device.page_turn.icons.ms 1662
-device.page_turn.navigation.ms 1685
-device.page_turn.text.ms 2860
+device.page_turn.navigation.ms 1628
+device.page_turn.text.ms 2847
 device.page_turn.tokens.ms 3182
 device.screen_update.load_ms 1359
 device.internal_ram.lowest_free_bytes 123929
