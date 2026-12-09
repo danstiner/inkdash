@@ -49,6 +49,7 @@ slint::slint! {
         in property <string> note;
         in property <string> accent: "Å";
         in-out property <bool> toggled;
+        in-out property <bool> marked;
         Text { x: 800px; y: 100px; height: 40px; font-size: 32px; text: "Hello Hello Hello"; }
         Rectangle { x: 884px; y: 100px; width: 40px; height: 40px; background: lit ? black : white; }
         Rectangle { x: 910px; y: 130px; width: 40px; height: 40px; background: lit2 ? black : white; }
@@ -75,6 +76,20 @@ slint::slint! {
             background: pad.pressed ? black : white;
             pad := TouchArea {}
         }
+        Rectangle {
+            x: 640px; y: 800px; width: 104px; height: 104px;
+            border-width: 4px; border-color: black;
+            background: marker.pressed ? black : white;
+            // A press that is cancelled leaves a mark beside the control.
+            marker := TouchArea {
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.cancel {
+                        marked = true;
+                    }
+                }
+            }
+        }
+        Rectangle { x: 800px; y: 832px; width: 40px; height: 40px; background: marked ? black : white; }
     }
 }
 
@@ -553,6 +568,57 @@ fn looks_walk_no_scene_and_keep_what_is_not_yet_drawn() -> Result<(), String> {
     )
 }
 
+const MARKER: Rect = Rect::new(640, 800, 104, 104);
+const MARK: Rect = Rect::new(800, 832, 40, 40);
+
+/// A page's looks take a walk a control and one more, none of the whole scene, and are the
+/// looks each control has alone.
+fn a_page_of_looks_walks_no_scene_per_control() -> Result<(), String> {
+    let control = |drawn| ControlBox { drawn, tap: drawn };
+    let (pad, marker) = (control(PAD), control(MARKER));
+    let mut p = pipe();
+    p.next().set_marked(true);
+    p.first(&Zones::default());
+    let alone = [p.looks(&[pad]).remove(0), p.looks(&[marker]).remove(0)];
+    eq(alone.iter().all(Option::is_some), true)?;
+    let before = p.work();
+    let page = p.looks(&[pad, marker, pad]);
+    let work = p.work();
+    eq(
+        (work.walks - before.walks, work.whole - before.whole),
+        (4, 0),
+    )?;
+    eq(
+        [&page[0], &page[1], &page[2]] == [&alone[0], &alone[1], &alone[0]],
+        true,
+    )?;
+    // The same control twice in a row is let go in between: two walks each.
+    let before = p.work();
+    eq(p.looks(&[pad, pad]).iter().all(Option::is_some), true)?;
+    eq(p.work().walks - before.walks, 4)?;
+    eq(p.advance(|_| {}, &Zones::default()), vec![])?;
+    eq(p.draws(), 1)
+}
+
+/// What a cancelled press leaves behind is not part of the next control's look, and `advance`
+/// draws it.
+fn a_mark_left_by_a_look_is_drawn_by_the_next_advance() -> Result<(), String> {
+    let control = |drawn| ControlBox { drawn, tap: drawn };
+    let mut p = pipe();
+    p.first(&Zones::default());
+    let alone = p.looks(&[control(PAD)]);
+    let looks = p.looks(&[control(MARKER), control(PAD)]);
+    eq(p.next().get_marked(), true)?;
+    eq(looks[1] == alone[0], true)?;
+    let u = p.advance(|_| {}, &Zones::default());
+    eq((u.len(), u[0].waveform), (1, Waveform::Du))?;
+    eq(u[0].area.holds(MARK) && u[0].area.w <= 48, true)?;
+    eq(
+        p.shown().levels == fresh(|c| c.set_marked(true)).levels,
+        true,
+    )
+}
+
 /// A wash between two levels, dithered by a picture zone that holds the pad and its surround.
 fn a_look_over_a_picture_is_drawn_through_the_frame_s_zones() -> Result<(), String> {
     let picture = [Rect::new(384, 784, 144, 144)];
@@ -905,6 +971,14 @@ fn main() {
             Case::new(
                 "a_part_is_drawn_with_the_ink_that_reaches_it",
                 a_part_is_drawn_with_the_ink_that_reaches_it,
+            ),
+            Case::new(
+                "a_page_of_looks_walks_no_scene_per_control",
+                a_page_of_looks_walks_no_scene_per_control,
+            ),
+            Case::new(
+                "a_mark_left_by_a_look_is_drawn_by_the_next_advance",
+                a_mark_left_by_a_look_is_drawn_by_the_next_advance,
             ),
             Case::new(
                 "a_small_view_change_is_sent_as_areas",

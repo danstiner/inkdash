@@ -31,6 +31,8 @@ pub struct Runner<T, C: Controller> {
     gestures: Gestures,
     /// The controls on screen once every update is shown.
     boxes: Vec<ControlBox>,
+    /// Those of them whose looks were last taken.
+    new: Vec<ControlBox>,
     /// The tap box the finger went down in.
     within: Option<Rect>,
     /// The finger has left that box: its lift is no tap.
@@ -66,6 +68,7 @@ impl<T, C: Controller> Runner<T, C> {
             scheduler,
             gestures: Gestures::new(SLOP, SWIPE),
             boxes: Vec::new(),
+            new: Vec::new(),
             within: None,
             left: false,
             listened: Duration::ZERO,
@@ -207,10 +210,20 @@ impl<T, C: Controller> Runner<T, C> {
 
     fn prepare(&mut self) {
         self.boxes = (self.controls)(self.pipeline.next());
+        // The looks the scheduler will ask for are taken together: a walk a control and one
+        // more, not two a control.
+        self.new.clear();
+        let unprepared = self.boxes.iter().filter(|b| !self.scheduler.has(b));
+        self.new.extend(unprepared);
         let (pipeline, looks) = (&mut self.pipeline, &mut self.looks);
+        let mut taken = self.new.iter().zip(pipeline.looks(&self.new)).peekable();
         self.scheduler.set_controls(&self.boxes, |boxes| {
             *looks += 1;
-            pipeline.looks(&[*boxes]).pop().flatten()
+            match taken.next_if(|(new, _)| *new == boxes) {
+                Some((_, look)) => look,
+                // A second control with the boxes of one that stays.
+                None => pipeline.looks(&[*boxes]).pop().flatten(),
+            }
         });
     }
 

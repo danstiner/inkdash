@@ -89,18 +89,18 @@ fn change(seen: &mut BTreeMap<String, u64>, zones: &Zones) {
     to_panel(&mut model, &updates, &pipe.shown().levels);
 }
 
-/// The looks of each control on each page, one control at a time.
+/// The looks of each page's controls, taken together.
 fn looks(seen: &mut BTreeMap<String, u64>, zones: &Zones) {
     for &(_, view) in ui::views() {
         let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, move || show(view));
         pipe.first(zones);
-        for control in ui::controls(pipe.next()) {
-            let before = pipe.work();
-            pipe.looks(&[control]);
-            let done = since(before, pipe.work());
-            worst(seen, "ci.control_looks.scene_walks", done.whole);
-            worst(seen, "ci.control_looks.part_walks", done.walks - done.whole);
-        }
+        let controls = ui::controls(pipe.next());
+        let before = pipe.work();
+        pipe.looks(&controls);
+        let done = since(before, pipe.work());
+        let parts = (done.walks - done.whole).saturating_sub(controls.len());
+        worst(seen, "ci.page_looks.scene_walks", done.whole);
+        worst(seen, "ci.page_looks.part_walks_beyond_one_a_control", parts);
     }
 }
 

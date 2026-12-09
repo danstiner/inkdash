@@ -8,14 +8,14 @@
 # ci.press.touch_to_show_model_ms is 0: the look is prepared in advance, so no load comes before the show.
 # A `scene_walks` line counts the walks for which Slint prepares the whole scene: one a screen redraw (a whole new page).
 # A `part_walks` line counts those that prepare only what changed, or the items near an area: one to find a change and
-# one to draw it; one for a control's pressed look and one to let it go.
+# one to draw it. A page's looks take one for each control, which also lets the control before it go, and one more.
 # A screen update sends the whole screen to the panel.
 ci.screen_redraw.scene_walks 1
 ci.screen_redraw.pixels_reduced 2628288
 ci.checkbox_tick.scene_walks 0
 ci.checkbox_tick.part_walks 2
-ci.control_looks.scene_walks 0
-ci.control_looks.part_walks 2
+ci.page_looks.scene_walks 0
+ci.page_looks.part_walks_beyond_one_a_control 1
 ci.screen_update.pixels_loaded 2628288
 ci.screen_update.controller_commands 2
 ci.press.touch_to_show_model_ms 0

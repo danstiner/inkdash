@@ -129,6 +129,12 @@ impl Scheduler {
         }
     }
 
+    /// Whether a control with `boxes` is prepared or pressed, with no update over its area:
+    /// `set_controls` asks no look for the first such control.
+    pub fn has(&self, boxes: &ControlBox) -> bool {
+        (self.slots.iter()).any(|s| !s.stale && s.control.boxes == *boxes)
+    }
+
     /// The controls on screen once every update given so far is shown, by their boxes. One
     /// whose boxes are as before, with no update over its area, stays as it is, prepared or
     /// pressed. `look` is asked for any other: with a look it is loaded, after the updates

@@ -180,6 +180,19 @@ pub struct Pipeline<T> {
     pending: Vec<Rect>,
     /// The picture zones of the last draw into `shown`, and its cut zones.
     zones: (Vec<Rect>, Vec<Rect>),
+    /// What the last look's press redrew. The press is cancelled, and Slint has yet to draw
+    /// it gone.
+    held: Vec<Rect>,
+}
+
+/// How many pixels `r` holds.
+fn px(r: Rect) -> u32 {
+    u32::from(r.w) * u32::from(r.h)
+}
+
+/// How many pixels of `r` are in `pieces`, which do not overlap.
+fn px_in<'a>(r: &Rect, pieces: impl Iterator<Item = &'a Rect>) -> u32 {
+    pieces.filter_map(|p| p.overlap(r)).map(px).sum()
 }
 
 /// How many pixels a packed run of whole words holds.
@@ -236,6 +249,7 @@ impl<T> Pipeline<T> {
             drawn: false,
             pending: Vec::new(),
             zones: Default::default(),
+            held: Vec::new(),
         }
     }
 
@@ -384,6 +398,9 @@ impl<T> Pipeline<T> {
     /// `advance` or `redraw` with the drawn box as one more cut zone; `normal` is the same area of the frame
     /// shown. The press is then cancelled, not released, so nothing is clicked.
     ///
+    /// A press is drawn gone in the walk that draws the next control pressed, and the last in a
+    /// walk of its own: a walk a control, and one more.
+    ///
     /// Call it after `advance` or `redraw`: the frame shown holds a change only once one has drawn it.
     pub fn looks(&mut self, controls: &[ControlBox]) -> Vec<Option<Look>> {
         if !self.drawn {
@@ -393,31 +410,34 @@ impl<T> Pipeline<T> {
         for area in self.live.0.changed_areas() {
             note(&mut self.pending, area);
         }
-        controls.iter().map(|c| self.look(c)).collect()
+        let looks = controls.iter().map(|c| self.look(c)).collect();
+        self.let_go();
+        looks
     }
 
     fn look(&mut self, c: &ControlBox) -> Option<Look> {
-        // The zones the frame shown was drawn through, and the same with the control cut.
-        let (pictures, cut) = (&self.zones.0, &self.zones.1);
-        let as_shown = Zones { pictures, cut };
-        let cut: Vec<Rect> = cut.iter().copied().chain([c.drawn]).collect();
-        let as_held = Zones {
-            pictures,
-            cut: &cut,
-        };
-        let live = &self.live.0;
-        live.press(c.tap.x + c.tap.w / 2, c.tap.y + c.tap.h / 2);
-        // Only what the press dirtied is drawn: no other line of the scene is walked.
-        let redrawn = live.render_changed(&as_held);
-        live.cancel();
-        // Letting go is drawn too. Where that is not the frame shown, `advance` draws again.
-        for (r, levels) in live.render_changed(&as_shown) {
-            if self.shown.area(r) != levels {
-                note(&mut self.pending, r);
-            }
+        let drawn = c.drawn.aligned(&self.panel);
+        // A last press under this control could not be told from this one.
+        if self.held.iter().any(|h| h.intersects(&drawn)) {
+            self.let_go();
         }
+        let mut redrawn = self.press(c);
+        if self.apart(&redrawn) {
+            let held = &self.held;
+            redrawn.retain(|(r, _)| !held.iter().any(|h| h.intersects(r)));
+            self.held.clear();
+        } else {
+            // Both presses are left to `advance` and let go, and this one is made again, alone.
+            for (r, _) in &redrawn {
+                note(&mut self.pending, *r);
+            }
+            self.held.extend(redrawn.iter().map(|(r, _)| *r));
+            self.let_go();
+            redrawn = self.press(c);
+        }
+        self.held.extend(redrawn.iter().map(|(r, _)| *r));
         let all = redrawn.iter().map(|(r, _)| *r).reduce(|a, b| a.union(&b))?;
-        let area = all.overlap(&c.drawn.aligned(&self.panel))?;
+        let area = all.overlap(&drawn)?;
         let normal = self.shown.area(area);
         let panel = self.panel;
         // Where Slint redrew nothing, the cut alone makes the pressed look.
@@ -439,6 +459,58 @@ impl<T> Pipeline<T> {
             normal,
             pressed,
         })
+    }
+
+    /// Presses `c`, draws what Slint redraws through the frame's zones with the control cut,
+    /// and cancels the press. Only what the press dirtied, and the last press let go, is
+    /// drawn: no other line of the scene is walked.
+    fn press(&self, c: &ControlBox) -> Vec<(Rect, Vec<u16>)> {
+        let (pictures, cut) = (&self.zones.0, &self.zones.1);
+        let cut: Vec<Rect> = cut.iter().copied().chain([c.drawn]).collect();
+        let as_held = Zones {
+            pictures,
+            cut: &cut,
+        };
+        let live = &self.live.0;
+        live.press(c.tap.x + c.tap.w / 2, c.tap.y + c.tap.h / 2);
+        let redrawn = live.render_changed(&as_held);
+        live.cancel();
+        redrawn
+    }
+
+    /// Whether the pieces of `redrawn` that let the last press go can be told from a new
+    /// press: each piece is all inside what the last press redrew or clear of it, and those
+    /// inside make up all of it and are the frame shown again.
+    fn apart(&self, redrawn: &[(Rect, Vec<u16>)]) -> bool {
+        let mut left: u32 = self.held.iter().copied().map(px).sum();
+        for (r, levels) in redrawn {
+            let inside = px_in(r, self.held.iter());
+            if inside != 0 && (inside != px(*r) || self.shown.area(*r) != *levels) {
+                return false;
+            }
+            left -= inside;
+        }
+        left == 0
+    }
+
+    /// Draws the last press gone. Where that is not the frame shown, and where it draws
+    /// nothing of what the press redrew, `advance` draws again.
+    fn let_go(&mut self) {
+        if self.held.is_empty() {
+            return;
+        }
+        let (pictures, cut) = (&self.zones.0, &self.zones.1);
+        let redrawn = self.live.0.render_changed(&Zones { pictures, cut });
+        for (r, levels) in &redrawn {
+            if self.shown.area(*r) != *levels {
+                note(&mut self.pending, *r);
+            }
+        }
+        for h in self.held.drain(..) {
+            if px_in(&h, redrawn.iter().map(|(r, _)| r)) != px(h) {
+                note(&mut self.pending, h);
+            }
+        }
     }
 
     /// A touch on the component. What it changes is drawn by the next `advance` or `redraw`.
