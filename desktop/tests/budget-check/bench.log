@@ -1,0 +1,5 @@
+I (100) firmware::bench: bench [reduce/cut]: 7000 us median of 5
+I (200) firmware::bench: turn [buttons -> text]: total 999 ms
+I (300) firmware::bench: turn [icons -> text]: total 1001 ms
+I (400) firmware::heap: heap [boot]: internal free 200000, lowest in phase 145723, psram free 3000000, lowest in phase 2000000 bytes
+I (500) firmware::heap: heap [text]: internal free 100000, lowest in phase 65055, psram free 2500000, lowest in phase 999999 bytes

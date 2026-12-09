@@ -2,6 +2,7 @@
 # Hold a bench log's device numbers to the `device.` lines of firmware/perf-budget.
 # Usage: scripts/budget-check.sh LOG            check LOG, exit 1 on any line exceeded
 #        scripts/budget-check.sh --measure LOG  print what LOG measured, as `name value` lines
+# BUDGET=FILE checks against FILE in place of firmware/perf-budget (the test uses it).
 # A page turn takes the slower of its rounds. The `.lowest_free_bytes` lines are floors: the
 # lowest free bytes in any phase.
 set -eu
@@ -46,7 +47,7 @@ if [ "${1:-}" = "--measure" ]; then
 fi
 
 log="${1:?usage: scripts/budget-check.sh LOG}"
-budget="$root/firmware/perf-budget"
+budget="${BUDGET:-$root/firmware/perf-budget}"
 seen=$(measure "$log")
 
 # The budget and the measurements are joined in one awk run; a name on one side only fails.
