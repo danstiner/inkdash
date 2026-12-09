@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::{Frame, Panel, Rect, Update, Waveform};
+use crate::{Frame, Panel, Rect, Update, Waveform, ends_grey};
 
 /// What the panel's controller can do. `show` returns at once; `busy` says the waveform runs.
 pub trait Controller {
@@ -9,7 +9,8 @@ pub trait Controller {
     fn busy(&mut self) -> bool;
     /// Blocks until the waveform has run.
     fn wait(&mut self) -> Result<(), Self::Error>;
-    fn load(&mut self, area: Rect, levels: &[u8]) -> Result<(), Self::Error>;
+    /// `levels` are the area's, packed as `Frame`'s are.
+    fn load(&mut self, area: Rect, levels: &[u16]) -> Result<(), Self::Error>;
     fn show(&mut self, area: Rect, waveform: Waveform) -> Result<(), Self::Error>;
     fn fast_table(&mut self, on: bool) -> Result<(), Self::Error>;
 }
@@ -18,7 +19,7 @@ pub trait Controller {
 ///
 /// A `Controller` may leave the fast table on, so `send` switches it off first. `shown` is the
 /// kept frame's levels, which a whole-screen update loads.
-pub fn send<C: Controller>(c: &mut C, update: &Update, shown: &[u8]) -> Result<(), C::Error> {
+pub fn send<C: Controller>(c: &mut C, update: &Update, shown: &[u16]) -> Result<(), C::Error> {
     c.wait()?;
     c.fast_table(false)?;
     c.load(update.area, update.levels_in(shown))?;
@@ -46,7 +47,7 @@ pub enum Fault {
     OffGrid(Rect),
     /// DU asked to drive a pixel to a grey.
     GreyUnderDu(Rect),
-    /// `load` got other than `w * h` levels.
+    /// `load` got other than the area's levels.
     Length,
     /// GC16 on the fast table.
     GreyOnFastTable,
@@ -110,10 +111,12 @@ impl Model {
         Ok(())
     }
 
-    fn rows(&self, area: Rect) -> impl Iterator<Item = std::ops::Range<usize>> {
+    /// Where each pixel of `area` is in `under`.
+    fn pixels(&self, area: Rect) -> impl Iterator<Item = (u16, u16, usize)> + use<> {
         let w = usize::from(self.panel.panel.width);
-        let (x, n) = (usize::from(area.x), usize::from(area.w));
-        (area.y..area.bottom()).map(move |y| usize::from(y) * w + x..usize::from(y) * w + x + n)
+        let xs = move |y: u16| (area.x..area.right()).map(move |x| (x, y));
+        let all = (area.y..area.bottom()).flat_map(xs);
+        all.map(move |(x, y)| (x, y, usize::from(y) * w + usize::from(x)))
     }
 }
 
@@ -133,16 +136,14 @@ impl Controller for Model {
         Ok(())
     }
 
-    fn load(&mut self, area: Rect, levels: &[u8]) -> Result<(), Fault> {
+    fn load(&mut self, area: Rect, levels: &[u16]) -> Result<(), Fault> {
         self.check(area)?;
-        if levels.len() != usize::from(area.w) * usize::from(area.h) {
+        if levels.len() != area.words() * usize::from(area.h) {
             return Err(Fault::Length);
         }
         self.log.push((self.clock, Command::Load(area)));
-        let rows: Vec<_> = self.rows(area).collect();
-        let n = usize::from(area.w);
-        for (i, r) in rows.into_iter().enumerate() {
-            self.memory.levels[r].copy_from_slice(&levels[i * n..(i + 1) * n]);
+        for (y, row) in (area.y..area.bottom()).zip(levels.chunks(area.words())) {
+            self.memory.span_mut(area.x, y, area.w).copy_from_slice(row);
         }
         let px = u64::from(area.w) * u64::from(area.h);
         self.clock += LOAD;
@@ -160,23 +161,30 @@ impl Controller for Model {
         if waveform == Waveform::Gc16 && self.fast {
             return Err(Fault::GreyOnFastTable);
         }
-        let top = self.panel.panel.levels - 1;
-        let rows: Vec<_> = self.rows(area).collect();
+        let tops = Panel::flat(self.panel.panel.levels - 1);
+        let rows = area.y..area.bottom();
         if waveform == Waveform::Du {
-            let grey = rows.iter().flat_map(|r| r.clone()).any(|i| {
-                let m = self.memory.levels[i];
-                m != self.panel.levels[i] && m != 0 && m != top
+            let grey = rows.clone().any(|y| {
+                let memory = self.memory.span(area.x, y, area.w).iter();
+                let mut pairs = memory.zip(self.panel.span(area.x, y, area.w));
+                pairs.any(|(m, p)| ends_grey(m ^ p, *m, tops) != 0)
             });
             if grey {
                 return Err(Fault::GreyUnderDu(area));
             }
         }
         self.log.push((self.clock, Command::Show(area, waveform)));
-        for i in rows.into_iter().flatten() {
-            if waveform == Waveform::Gc16 || self.memory.levels[i] != self.panel.levels[i] {
-                self.panel.levels[i] = self.memory.levels[i];
+        for (x, y, i) in self.pixels(area) {
+            if waveform == Waveform::Gc16 || self.memory.level(x, y) != self.panel.level(x, y) {
                 self.under[i] = self.fast;
             }
+        }
+        // DU drives only the pixels that differ, which is every pixel a copy changes.
+        for y in rows {
+            let memory = self.memory.span(area.x, y, area.w);
+            self.panel
+                .span_mut(area.x, y, area.w)
+                .copy_from_slice(memory);
         }
         self.clock += SEND;
         let ms = match (waveform, self.fast) {
@@ -207,13 +215,15 @@ mod tests {
 
     const A: Rect = Rect::new(16, 8, 32, 4);
 
-    fn px(area: Rect, level: u8) -> Vec<u8> {
-        vec![level; usize::from(area.w) * usize::from(area.h)]
+    fn px(area: Rect, level: u8) -> Vec<u16> {
+        E1003.pack(
+            area.w,
+            &vec![level; usize::from(area.w) * usize::from(area.h)],
+        )
     }
 
     fn at(m: &Model, x: u16, y: u16) -> (u8, u8) {
-        let i = usize::from(y) * 1872 + usize::from(x);
-        (m.memory.levels[i], m.panel.levels[i])
+        (m.memory.level(x, y), m.panel.level(x, y))
     }
 
     fn settle(m: &mut Model) {
@@ -232,9 +242,9 @@ mod tests {
     fn du_drives_only_pixels_that_differ() {
         let mut m = Model::new(E1003);
         m.load(A, &px(A, 15)).unwrap();
-        let mut one = px(A, 15);
+        let mut one = vec![15; usize::from(A.w) * usize::from(A.h)];
         one[0] = 0;
-        m.load(A, &one).unwrap();
+        m.load(A, &E1003.pack(A.w, &one)).unwrap();
         m.show(A, Waveform::Du).unwrap();
         assert_eq!(at(&m, 16, 8), (0, 0));
         assert_eq!(at(&m, 17, 8), (15, 15));

@@ -115,8 +115,9 @@ impl<'a> Device<'a> {
         Ok(stamped.and_then(|s| read(self.start, s)))
     }
 
-    /// Loads `levels` into the area; with `listen`, reads touch between the chunks.
-    pub fn load_run(&mut self, area: Rect, levels: &[u8], listen: bool) -> anyhow::Result<()> {
+    /// Loads `levels`, packed as a frame's, into the area; with `listen`, reads touch between
+    /// the chunks.
+    pub fn load_run(&mut self, area: Rect, levels: &[u16], listen: bool) -> anyhow::Result<()> {
         let Device {
             board,
             touch,
@@ -191,11 +192,11 @@ impl render::Controller for Device<'_> {
     }
 
     /// Reads touch between the chunks, so a report is stamped when it was read.
-    fn load(&mut self, area: Rect, levels: &[u8]) -> anyhow::Result<()> {
+    fn load(&mut self, area: Rect, levels: &[u16]) -> anyhow::Result<()> {
         let t = Instant::now();
         self.load_run(area, levels, true)?;
         // A control's look is small and must not wait on the log.
-        if levels.len() > BIG {
+        if usize::from(area.w) * usize::from(area.h) > BIG {
             log::info!(
                 "load [{},{} {}x{}]: {} ms",
                 area.x,

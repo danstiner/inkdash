@@ -221,7 +221,7 @@ fn draws(
         name(&["draw", page, "blend+prep"]),
         runs,
         || {},
-        || surface.probe_blend(),
+        || surface.probe_blend(|_, _, _| {}),
     );
     // Within 10 %: the walk is part of the blend probe, which is part of a draw.
     let within = |part: u64, whole: u64| part * 10 <= whole * 11;
@@ -242,7 +242,7 @@ fn draws(
     Ok(())
 }
 
-/// `advance` to `view` from the page before it.
+/// `redraw` to `view` from the page before it.
 fn turn(
     page: &str,
     before: View,
@@ -259,18 +259,17 @@ fn turn(
         name(&["turn", page]),
         runs,
         || {
-            pipe.borrow_mut()
-                .advance(|app| app.set_view(before), &zones);
+            pipe.borrow_mut().redraw(|app| app.set_view(before), &zones);
         },
         || {
-            black_box(pipe.borrow_mut().advance(|app| app.set_view(view), &zones));
+            black_box(pipe.borrow_mut().redraw(|app| app.set_view(view), &zones));
         },
     );
     report(sample);
     let mut pipe = pipe.into_inner();
-    pipe.advance(|app| app.set_view(before), &zones);
+    pipe.redraw(|app| app.set_view(before), &zones);
     let (start, draws) = (pipe.work(), pipe.draws());
-    let updates = pipe.advance(|app| app.set_view(view), &zones).len();
+    let updates = pipe.redraw(|app| app.set_view(view), &zones).len();
     count(counted(
         &format!("turn/{page}"),
         start,

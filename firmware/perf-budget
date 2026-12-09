@@ -6,9 +6,9 @@
 
 # ci.screen_update.controller_commands counts the model's controller commands, not IT8951 words.
 # ci.press.touch_to_show_model_ms is 0: the look is prepared in advance, so no load comes before the show.
-# ci.screen_redraw.scene_walks counts two walks a screen redraw (a whole new page): one that finds what changed, one that draws it.
+# ci.screen_redraw.scene_walks counts one walk a screen redraw (a whole new page): it is drawn whole, with nothing compared.
 # A screen update sends the whole screen to the panel.
-ci.screen_redraw.scene_walks 2
+ci.screen_redraw.scene_walks 1
 ci.screen_redraw.pixels_reduced 2628288
 ci.checkbox_tick.scene_walks 2
 ci.control_looks.scene_walks 2
@@ -22,8 +22,8 @@ ci.screen_update.model_ms 1681
 device.loop.area/tracking.median_us 118631
 device.loop.change/checkbox.median_us 123440
 device.loop.covers.median_us 627
-device.loop.diff/changed.median_us 211845
-device.loop.diff/same.median_us 124246
+device.loop.diff/changed.median_us 107746
+device.loop.diff/same.median_us 66282
 device.loop.draw/buttons/cold.median_us 1203868
 device.loop.draw/buttons/layout.median_us 997736
 device.loop.draw/buttons/prep.median_us 60332
@@ -56,18 +56,18 @@ device.loop.draw/tokens/cold.median_us 2474625
 device.loop.draw/tokens/layout.median_us 1583890
 device.loop.draw/tokens/prep.median_us 175927
 device.loop.draw/tokens/warm.median_us 1006463
-device.loop.hash/frame.median_us 168947
+device.loop.hash/frame.median_us 123277
 device.loop.is_emoji.median_us 627
 device.loop.looks/buttons.median_us 349372
 device.loop.looks/checkbox.median_us 150140
 device.loop.looks/navigation.median_us 470257
-device.loop.pack/band.median_us 123309
-device.loop.pack/whole.median_us 566494
+device.loop.pack/band.median_us 13205
+device.loop.pack/whole.median_us 59202
 device.loop.printable/ascii.median_us 2688
 device.loop.printable/calendar.median_us 2874
-device.loop.reduce/cut.median_us 691995
-device.loop.reduce/picture.median_us 808460
-device.loop.reduce/plain.median_us 416458
+device.loop.reduce/cut.median_us 132624
+device.loop.reduce/picture.median_us 397410
+device.loop.reduce/plain.median_us 131497
 device.loop.turn/buttons.median_us 970257
 device.loop.turn/checkbox.median_us 923837
 device.loop.turn/dashboard.median_us 1363343
@@ -76,14 +76,14 @@ device.loop.turn/icons.median_us 799386
 device.loop.turn/navigation.median_us 971501
 device.loop.turn/text.median_us 1466119
 device.loop.turn/tokens.median_us 1899567
-device.page_turn.buttons.ms 3546
-device.page_turn.checkbox.ms 2027
-device.page_turn.dashboard.ms 3981
-device.page_turn.glyphs.ms 4901
-device.page_turn.icons.ms 1924
-device.page_turn.navigation.ms 2245
-device.page_turn.text.ms 4063
-device.page_turn.tokens.ms 4522
-device.screen_update.load_ms 1907
+device.page_turn.buttons.ms 2538
+device.page_turn.checkbox.ms 1846
+device.page_turn.dashboard.ms 2731
+device.page_turn.glyphs.ms 3398
+device.page_turn.icons.ms 1662
+device.page_turn.navigation.ms 1628
+device.page_turn.text.ms 2847
+device.page_turn.tokens.ms 3182
+device.screen_update.load_ms 1359
 device.internal_ram.lowest_free_bytes 123929
-device.psram.lowest_free_bytes 1587776
+device.psram.lowest_free_bytes 4100260
