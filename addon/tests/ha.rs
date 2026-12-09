@@ -25,7 +25,7 @@ async fn zone_is(rx: &mut watch::Receiver<House>, zone: &str) {
         .unwrap();
 }
 
-/// Waits for `n` connections on the paused clock, which jumps ahead while the runtime idles.
+/// Polling is instant: the paused clock jumps ahead while the runtime idles.
 async fn until_connects(fake: &Fake, n: usize) {
     while fake.connects.lock().unwrap().len() < n {
         sleep(Duration::from_millis(100)).await;
@@ -96,11 +96,10 @@ async fn a_dropped_socket_comes_back() {
 
 #[tokio::test(start_paused = true)]
 async fn a_client_that_reads_no_config_keeps_backing_off() {
-    // Every connection signs in, and every command fails.
     let fake = Fake::start(vec![Fail]).await;
     let (_task, _house) = start(&fake);
     until_connects(&fake, 6).await;
     let at = fake.connects.lock().unwrap().clone();
-    // 1 + 2 + 4 + 8 + 16 s at least; a backoff reset on sign-in would give 5 s.
+    // 1 + 2 + 4 + 8 + 16 s; a reset on sign-in would give 5 s.
     assert!(at[5] - at[0] >= Duration::from_secs(31));
 }
