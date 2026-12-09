@@ -147,7 +147,7 @@ mod tests {
                 E1003.vcom_mv,
                 E1003.fast_celsius
             ),
-            (16, true, 1400, 45)
+            (4, true, 1400, 45)
         );
         assert_eq!(E1003.touch, map(0));
     }

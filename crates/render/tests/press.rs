@@ -9,13 +9,13 @@ use render::{Update, Waveform, diff};
 use Do::{Cancel, Flip, Lift, Touch};
 
 /// Each control's drawn box and the level of its top row. A's is a grey, as antialiased ink
-/// is; B is black and white. C and D are 4 px apart: on the grid, each one's area takes in a
-/// column of the other.
+/// is; B is black and white. C and D are 1 px apart: on the 4-px grid, each one's area takes in
+/// a column of the other.
 const BOXES: [(Rect, u8); 4] = [
     (Rect::new(100, 100, 200, 80), 7),
     (Rect::new(400, 100, 200, 80), 0),
-    (Rect::new(100, 300, 100, 80), 7),
-    (Rect::new(204, 300, 100, 80), 0),
+    (Rect::new(100, 300, 102, 80), 7),
+    (Rect::new(203, 300, 100, 80), 0),
 ];
 /// On A, and in B's reach: outside its drawn box, inside its tap box.
 const ON_A: Do = Touch(200, 140);

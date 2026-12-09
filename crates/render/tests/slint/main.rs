@@ -516,10 +516,9 @@ fn a_look_over_a_picture_is_drawn_through_the_frame_s_zones() -> Result<(), Stri
     let mut p = pipe();
     p.next().set_wash(true);
     p.first(&zones);
-    let pad = ControlBox {
-        drawn: PAD,
-        tap: PAD,
-    };
+    // Inset from the grid, so the look's area has a margin on each side.
+    let drawn = Rect::new(PAD.x + 2, PAD.y, PAD.w - 4, PAD.h);
+    let pad = ControlBox { drawn, tap: PAD };
     let looks = p.looks(&[pad]);
     let look = looks[0].as_ref().ok_or("no look")?;
     // Beside the drawn box the look is the frame's dither, pressed or not.
@@ -529,7 +528,7 @@ fn a_look_over_a_picture_is_drawn_through_the_frame_s_zones() -> Result<(), Stri
                 (i % usize::from(look.area.w)),
                 (i / usize::from(look.area.w)),
             );
-            !PAD.contains(look.area.x + x as u16, look.area.y + y as u16)
+            !drawn.contains(look.area.x + x as u16, look.area.y + y as u16)
         })
         .collect();
     let levels: Vec<u8> = beside.iter().map(|&i| look.normal[i]).collect();
