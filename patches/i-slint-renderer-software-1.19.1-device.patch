@@ -1,0 +1,29 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -67,7 +67,6 @@
+     "num-traits/std",
+     "euclid/std",
+     "i-slint-core/std",
+-    "path",
+     "systemfonts",
+     "swash?/std",
+ ]
+--- a/lib.rs
++++ b/lib.rs
+@@ -3329,16 +3329,6 @@
+                 self.processor.process_rectangle(&args, geometry, &self.rounded_clips);
+             }
+         }
+-    }
+-
+-    #[cfg(all(feature = "std", not(feature = "path")))]
+-    fn draw_path(
+-        &mut self,
+-        _path: Pin<&i_slint_core::items::Path>,
+-        _self_rc: &ItemRc,
+-        _size: LogicalSize,
+-    ) {
+-        // Path rendering is disabled without the path feature
+     }
+ 
+     #[cfg(feature = "path")]

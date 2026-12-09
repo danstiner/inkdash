@@ -40,5 +40,7 @@ opt-level = "s"
 [patch.crates-io]
 # fontique maps font files with memmap2, whose unix code needs mmap; ESP-IDF has none.
 memmap2 = { path = "../.patched/memmap2" }
-# Drops parley's complex-scripts, whose ICU word dictionaries cost 3 MB.
+# Drops parley's complex-scripts (ICU word dictionaries, 3 MB) and "path" from std.
 i-slint-core = { path = "../.patched/i-slint-core" }
+# Drops "path" (zeno and lyon) from std; the dashboard draws no paths.
+i-slint-renderer-software = { path = "../.patched/i-slint-renderer-software" }
