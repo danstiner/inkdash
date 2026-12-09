@@ -35,41 +35,189 @@ pub struct Day<'a> {
     pub date: &'a str,
 }
 
-/// A list of days: built in memory to send, or left encoded in the received bytes.
+/// The labels a clock needs for the next day or so: today's, and tomorrow's with the
+/// instant it takes over.
 ///
-/// Reading checks every day once, then walks the bytes again on demand, so a received
-/// state allocates nothing.
+/// The device is assumed offline for at most an hour, so it never needs a third day.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+pub struct Clock<'a> {
+    #[b(0)]
+    pub today: Day<'a>,
+    #[b(1)]
+    pub tomorrow: Day<'a>,
+}
+
+impl<'a> Clock<'a> {
+    /// The labels to show at `now`: today's before tomorrow's start, tomorrow's from then on.
+    pub fn showing(&self, now: UtcMillis) -> Day<'a> {
+        if now < self.tomorrow.starts {
+            self.today
+        } else {
+            self.tomorrow
+        }
+    }
+}
+
+/// What a slot shows. A kind this build does not know reads as `Unknown`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Widget<'a> {
+    Clock(Clock<'a>),
+    Unknown,
+}
+
+const KIND_CLOCK: u64 = 0;
+/// What `Unknown` is written as. No reader knows it, so it reads back as `Unknown`.
+const KIND_UNKNOWN: u64 = u16::MAX as u64;
+
+/// On the wire: `[kind, body]`. A kind this build does not know has its body skipped.
+impl<'b, C> Decode<'b, C> for Widget<'b> {
+    fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
+        let len = d.array()?;
+        let kind = d.u64()?;
+        let widget = if kind == KIND_CLOCK {
+            Widget::Clock(d.decode()?)
+        } else {
+            d.skip()?;
+            Widget::Unknown
+        };
+        // Anything a later minor added after the body.
+        match len {
+            Some(n) => {
+                for _ in 2..n {
+                    d.skip()?;
+                }
+            }
+            None => {
+                while d.datatype()? != minicbor::data::Type::Break {
+                    d.skip()?;
+                }
+                d.skip()?;
+            }
+        }
+        Ok(widget)
+    }
+}
+
+impl<C> Encode<C> for Widget<'_> {
+    fn encode<W: Write>(
+        &self,
+        e: &mut Encoder<W>,
+        _: &mut C,
+    ) -> Result<(), encode::Error<W::Error>> {
+        e.array(2)?;
+        match self {
+            Widget::Clock(clock) => e.u64(KIND_CLOCK)?.encode(clock)?,
+            Widget::Unknown => e.u64(KIND_UNKNOWN)?.null()?,
+        };
+        Ok(())
+    }
+}
+
+/// A position in a layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SlotId {
+    Top1,
+    Top2,
+    Top3,
+    Card1,
+    Card2,
+    Card3,
+    Card4,
+}
+
+impl SlotId {
+    const fn number(self) -> u64 {
+        self as u64
+    }
+
+    fn from_number(n: u64) -> Option<SlotId> {
+        Some(match n {
+            0 => SlotId::Top1,
+            1 => SlotId::Top2,
+            2 => SlotId::Top3,
+            3 => SlotId::Card1,
+            4 => SlotId::Card2,
+            5 => SlotId::Card3,
+            6 => SlotId::Card4,
+            _ => return None,
+        })
+    }
+}
+
+impl<C> Encode<C> for SlotId {
+    fn encode<W: Write>(
+        &self,
+        e: &mut Encoder<W>,
+        _: &mut C,
+    ) -> Result<(), encode::Error<W::Error>> {
+        e.u64(self.number())?;
+        Ok(())
+    }
+}
+
+/// One slot's widget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode)]
+pub struct Slot<'a> {
+    #[n(0)]
+    pub id: SlotId,
+    #[b(1)]
+    pub widget: Widget<'a>,
+}
+
+/// A slot as read: its id is a number until it is known to name a position.
+#[derive(Decode)]
+struct RawSlot<'a> {
+    #[n(0)]
+    id: u64,
+    #[b(1)]
+    widget: Widget<'a>,
+}
+
+impl<'a> RawSlot<'a> {
+    fn known(self) -> Option<Slot<'a>> {
+        Some(Slot {
+            id: SlotId::from_number(self.id)?,
+            widget: self.widget,
+        })
+    }
+}
+
+/// The slots a state fills: built in memory to send, or left encoded in the received bytes.
 ///
-/// The encoded form can only come from `decode`, which checks every day, so walking it
+/// Reading checks every slot once, then walks the bytes again on demand, so a received
+/// state allocates nothing. A slot whose id this build does not know is passed over:
+/// `iter` never yields it, and a newer add-on may fill positions an older device lacks.
+///
+/// The encoded form can only come from `decode`, which checks every slot, so walking it
 /// never meets a fault.
 #[derive(Clone)]
-pub struct Days<'a>(Repr<'a>);
+pub struct Slots<'a>(Repr<'a>);
 
 #[derive(Clone)]
 enum Repr<'a> {
-    List(Vec<Day<'a>>),
+    List(Vec<Slot<'a>>),
     Wire(&'a [u8]),
 }
 
-impl<'a> Days<'a> {
-    pub fn iter(&self) -> DaysIter<'a, '_> {
+impl<'a> Slots<'a> {
+    pub fn iter(&self) -> SlotsIter<'a, '_> {
         match &self.0 {
-            Repr::List(days) => DaysIter::List(days.iter()),
+            Repr::List(slots) => SlotsIter::List(slots.iter()),
             Repr::Wire(bytes) => {
                 let mut d = Decoder::new(bytes);
                 match d.array() {
-                    Ok(left) => DaysIter::Wire { d, left },
-                    Err(_) => DaysIter::List([].iter()),
+                    Ok(left) => SlotsIter::Wire { d, left },
+                    Err(_) => SlotsIter::List([].iter()),
                 }
             }
         }
     }
 }
 
-/// Walks a [`Days`]. Reading checked the bytes already, so it stops at the first fault
+/// Walks a [`Slots`]. Reading checked the bytes already, so it stops at the first fault
 /// rather than reporting one.
-pub enum DaysIter<'a, 'l> {
-    List(std::slice::Iter<'l, Day<'a>>),
+pub enum SlotsIter<'a, 'l> {
+    List(std::slice::Iter<'l, Slot<'a>>),
     Wire {
         d: Decoder<'a>,
         /// Items to go; `None` when the array has no set length.
@@ -77,46 +225,48 @@ pub enum DaysIter<'a, 'l> {
     },
 }
 
-impl<'a> Iterator for DaysIter<'a, '_> {
-    type Item = Day<'a>;
+impl<'a> Iterator for SlotsIter<'a, '_> {
+    type Item = Slot<'a>;
 
-    fn next(&mut self) -> Option<Day<'a>> {
+    fn next(&mut self) -> Option<Slot<'a>> {
         match self {
-            DaysIter::List(days) => days.next().copied(),
-            DaysIter::Wire { d, left } => {
+            SlotsIter::List(slots) => slots.next().copied(),
+            SlotsIter::Wire { d, left } => loop {
                 match left {
                     Some(0) => return None,
                     Some(n) => *n -= 1,
                     None if d.datatype().ok()? == minicbor::data::Type::Break => return None,
                     None => {}
                 }
-                d.decode().ok()
-            }
+                if let Some(slot) = d.decode::<RawSlot<'a>>().ok()?.known() {
+                    return Some(slot);
+                }
+            },
         }
     }
 }
 
-impl PartialEq for Days<'_> {
+impl PartialEq for Slots<'_> {
     fn eq(&self, other: &Self) -> bool {
         self.iter().eq(other.iter())
     }
 }
 
-impl Eq for Days<'_> {}
+impl Eq for Slots<'_> {}
 
-impl std::fmt::Debug for Days<'_> {
+impl std::fmt::Debug for Slots<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_list().entries(self.iter()).finish()
     }
 }
 
-impl<'a> From<Vec<Day<'a>>> for Days<'a> {
-    fn from(days: Vec<Day<'a>>) -> Self {
-        Days(Repr::List(days))
+impl<'a> From<Vec<Slot<'a>>> for Slots<'a> {
+    fn from(slots: Vec<Slot<'a>>) -> Self {
+        Slots(Repr::List(slots))
     }
 }
 
-impl<'b, C> Decode<'b, C> for Days<'b> {
+impl<'b, C> Decode<'b, C> for Slots<'b> {
     fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
         let start = d.position();
         d.skip()?;
@@ -125,67 +275,59 @@ impl<'b, C> Decode<'b, C> for Days<'b> {
         match items.array()? {
             Some(n) => {
                 for _ in 0..n {
-                    items.decode::<Day<'b>>()?;
+                    items.decode::<RawSlot<'b>>()?;
                 }
             }
             None => {
                 while items.datatype()? != minicbor::data::Type::Break {
-                    items.decode::<Day<'b>>()?;
+                    items.decode::<RawSlot<'b>>()?;
                 }
             }
         }
-        Ok(Days(Repr::Wire(bytes)))
+        Ok(Slots(Repr::Wire(bytes)))
     }
 }
 
-impl<C> Encode<C> for Days<'_> {
+impl<C> Encode<C> for Slots<'_> {
     fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
         _: &mut C,
     ) -> Result<(), encode::Error<W::Error>> {
         e.array(self.iter().count() as u64)?;
-        for day in self.iter() {
-            e.encode(day)?;
+        for slot in self.iter() {
+            e.encode(slot)?;
         }
         Ok(())
     }
 }
 
-/// The days the device can show without hearing from the add-on, today first.
-#[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
-pub struct Masthead<'a> {
-    #[b(0)]
-    pub days: Days<'a>,
+/// A compiled-in layout, by number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+#[cbor(transparent)]
+pub struct LayoutId(#[n(0)] pub u16);
+
+impl LayoutId {
+    /// The only layout so far.
+    pub const HOME: LayoutId = LayoutId(0);
 }
 
-impl<'a> Masthead<'a> {
-    /// Expects `days` sorted by start.
-    /// The day holding `now`: the first before the list, the last after it.
-    pub fn day_at(&self, now: UtcMillis) -> Option<Day<'a>> {
-        let mut days = self.days.iter();
-        let first = days.next()?;
-        Some(
-            std::iter::once(first)
-                .chain(days)
-                .take_while(|d| d.starts <= now)
-                .last()
-                .unwrap_or(first),
-        )
-    }
-
-    /// Expects `days` sorted by start.
-    /// The first day start after `now`.
-    pub fn next_start(&self, now: UtcMillis) -> Option<UtcMillis> {
-        self.days.iter().map(|d| d.starts).find(|&s| s > now)
-    }
+/// What every message knows: the add-on's clock and the house's zone.
+#[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
+pub struct Context {
+    #[n(0)]
+    pub now: UtcMillis,
+    #[n(1)]
+    pub tz: Zone,
 }
 
 /// Everything the screen shows, as the add-on last saw it.
 #[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct DashState<'a> {
     #[n(0)]
-    pub zone: Zone,
-    #[b(1)]
-    pub masthead: Masthead<'a>,
+    pub context: Context,
+    #[n(1)]
+    pub layout: LayoutId,
+    #[b(2)]
+    pub slots: Slots<'a>,
 }

@@ -1,7 +1,7 @@
 use minicbor::Encoder;
 use protocol::{
-    CURRENT, DashState, Day, Days, Hello, Masthead, Read, Secret, Stamp, ToDevice, UtcMillis,
-    Version, Zone, ZoneChange, decode, encode,
+    CURRENT, Clock, Context, DashState, Day, Hello, LayoutId, Read, Secret, Slot, SlotId, Slots,
+    Stamp, ToDevice, UtcMillis, Version, Widget, Zone, ZoneChange, decode, encode,
 };
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/state-v1.cbor");
@@ -15,34 +15,48 @@ fn day<'a>(starts: i64, weekday: &'a str, date: &'a str) -> Day<'a> {
     }
 }
 
-fn masthead() -> Masthead<'static> {
-    Masthead {
-        days: Days::from(vec![
-            day(1_765_238_400_000, "Tuesday", "9 December"),
-            day(1_765_324_800_000, "Wednesday", "10 December"),
-            day(1_765_411_200_000, "Thursday", "11 December"),
-        ]),
+fn clock() -> Clock<'static> {
+    Clock {
+        today: day(1_765_238_400_000, "Tuesday", "9 December"),
+        tomorrow: day(1_765_324_800_000, "Wednesday", "10 December"),
     }
 }
 
 fn stamp() -> Stamp<'static> {
     Stamp {
-        at: UtcMillis(1_765_272_900_000),
         time: "09:35",
         day: "Tuesday",
     }
 }
 
-fn state() -> DashState<'static> {
-    DashState {
-        zone: Zone {
+fn context() -> Context {
+    Context {
+        now: UtcMillis(1_765_272_900_000),
+        tz: Zone {
             offset_s: 0,
             next: Some(ZoneChange {
                 at: UtcMillis(1_772_000_000_000),
                 offset_s: 3_600,
             }),
         },
-        masthead: masthead(),
+    }
+}
+
+fn state() -> DashState<'static> {
+    DashState {
+        context: context(),
+        layout: LayoutId::HOME,
+        slots: Slots::from(vec![Slot {
+            id: SlotId::Top1,
+            widget: Widget::Clock(clock()),
+        }]),
+    }
+}
+
+fn heartbeat() -> ToDevice<'static> {
+    ToDevice::Heartbeat {
+        stamp: stamp(),
+        context: context(),
     }
 }
 
@@ -84,7 +98,7 @@ fn a_state_matches_its_fixture() {
 #[test]
 fn every_message_round_trips() {
     let mut no_change = state();
-    no_change.zone.next = None;
+    no_change.context.tz.next = None;
     let messages = [
         ToDevice::State {
             stamp: stamp(),
@@ -94,7 +108,7 @@ fn every_message_round_trips() {
             stamp: stamp(),
             state: no_change,
         },
-        ToDevice::Heartbeat { stamp: stamp() },
+        heartbeat(),
     ];
     for message in messages {
         assert_eq!(decode(&encode(&message)).unwrap(), Read::Message(message));
@@ -131,10 +145,55 @@ fn an_unknown_type_is_skipped() {
     assert_eq!(decode::<ToDevice>(&bytes).unwrap(), Read::Unknown);
 }
 
+/// A day as the wire writes it, with `extra` more fields after it.
+fn put_day(e: &mut Encoder<&mut Vec<u8>>, starts: i64, weekday: &str, date: &str, extra: bool) {
+    e.array(if extra { 4 } else { 3 }).unwrap();
+    e.i64(starts)
+        .unwrap()
+        .str(weekday)
+        .unwrap()
+        .str(date)
+        .unwrap();
+    if extra {
+        e.f32(1.5).unwrap();
+    }
+}
+
+/// A clock as the wire writes it.
+fn put_clock(e: &mut Encoder<&mut Vec<u8>>) {
+    e.array(2).unwrap();
+    put_day(e, 1_765_238_400_000, "Tuesday", "9 December", false);
+    put_day(e, 1_765_324_800_000, "Wednesday", "10 December", false);
+}
+
+/// A state message whose context and layout are `state()`'s, with the slots `slots` writes.
+fn state_with_slots(slots: impl FnOnce(&mut Encoder<&mut Vec<u8>>)) -> Vec<u8> {
+    envelope(1, 0, 0, |e| {
+        e.array(2).unwrap();
+        e.array(2)
+            .unwrap()
+            .str("09:35")
+            .unwrap()
+            .str("Tuesday")
+            .unwrap();
+        e.array(3).unwrap();
+        e.array(2).unwrap().i64(1_765_272_900_000).unwrap();
+        e.array(2).unwrap().i32(0).unwrap();
+        e.array(2)
+            .unwrap()
+            .i64(1_772_000_000_000)
+            .unwrap()
+            .i32(3_600)
+            .unwrap();
+        e.u16(0).unwrap();
+        slots(e);
+    })
+}
+
 #[test]
 fn an_unknown_field_is_ignored() {
-    // A v1.7 state: one more field in the envelope, the body, the stamp, the state,
-    // the zone, the masthead and every day.
+    // A v1.7 state: one more field in the envelope, the body, the stamp, the state, the
+    // context, the zone, every slot, the widget, the clock and its days.
     let mut out = Vec::new();
     let mut e = Encoder::new(&mut out);
     e.array(5)
@@ -146,28 +205,31 @@ fn an_unknown_field_is_ignored() {
         .u8(0)
         .unwrap();
     e.array(3).unwrap(); // body
-    e.array(4).unwrap(); // stamp
-    e.i64(1_765_272_900_000)
-        .unwrap()
-        .str("09:35")
+    e.array(3).unwrap(); // stamp
+    e.str("09:35")
         .unwrap()
         .str("Tuesday")
+        .unwrap()
+        .bool(true)
         .unwrap();
-    e.bool(true).unwrap();
-    e.array(3).unwrap(); // state
+    e.array(4).unwrap(); // state
+    e.array(3).unwrap(); // context
+    e.i64(1_765_272_900_000).unwrap();
     e.array(3).unwrap(); // zone
     e.i32(0).unwrap().null().unwrap().str("dst").unwrap();
-    e.array(2).unwrap(); // masthead
-    e.array(1).unwrap(); // days
-    e.array(4).unwrap(); // day
-    e.i64(1_765_238_400_000)
-        .unwrap()
-        .str("Tuesday")
-        .unwrap()
-        .str("9 December")
-        .unwrap();
-    e.f32(1.5).unwrap();
-    e.str("moon").unwrap();
+    e.str("context extra").unwrap();
+    e.u16(0).unwrap(); // layout
+    e.array(1).unwrap(); // slots
+    e.array(3).unwrap(); // slot
+    e.u8(0).unwrap();
+    e.array(3).unwrap(); // widget
+    e.u8(0).unwrap();
+    e.array(3).unwrap(); // clock
+    put_day(&mut e, 1_765_238_400_000, "Tuesday", "9 December", true);
+    put_day(&mut e, 1_765_324_800_000, "Wednesday", "10 December", true);
+    e.str("clock extra").unwrap();
+    e.str("widget extra").unwrap();
+    e.str("slot extra").unwrap();
     e.str("state extra").unwrap();
     e.str("body extra").unwrap();
     e.str("message extra").unwrap();
@@ -176,8 +238,115 @@ fn an_unknown_field_is_ignored() {
         panic!("not a state: {read:?}");
     };
     assert_eq!(stamp.time, "09:35");
-    assert_eq!(state.zone.next, None);
-    assert_eq!(state.masthead.days.iter().count(), 1);
+    assert_eq!(state.context.tz.next, None);
+    assert_eq!(
+        state.slots.iter().collect::<Vec<_>>(),
+        self::state().slots.iter().collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn an_unknown_widget_kind_is_a_placeholder_and_the_rest_still_reads() {
+    let bytes = state_with_slots(|e| {
+        e.array(3).unwrap();
+        e.array(2).unwrap().u8(0).unwrap();
+        e.array(2).unwrap().u8(0).unwrap();
+        put_clock(e);
+        e.array(2).unwrap().u8(3).unwrap();
+        e.array(2).unwrap().u16(42).unwrap();
+        e.map(1).unwrap().str("temp").unwrap().i32(3).unwrap();
+        e.array(2).unwrap().u8(1).unwrap();
+        e.array(2).unwrap().u8(0).unwrap();
+        put_clock(e);
+    });
+    let Read::Message(ToDevice::State { state, .. }) = decode::<ToDevice>(&bytes).unwrap() else {
+        panic!("not a state");
+    };
+    assert_eq!(state.context, context());
+    let slots: Vec<_> = state.slots.iter().collect();
+    assert_eq!(
+        slots,
+        [
+            Slot {
+                id: SlotId::Top1,
+                widget: Widget::Clock(clock())
+            },
+            Slot {
+                id: SlotId::Card1,
+                widget: Widget::Unknown
+            },
+            Slot {
+                id: SlotId::Top2,
+                widget: Widget::Clock(clock())
+            },
+        ]
+    );
+}
+
+#[test]
+fn an_unknown_slot_id_is_ignored_and_the_rest_still_reads() {
+    let bytes = state_with_slots(|e| {
+        e.array(3).unwrap();
+        e.array(2).unwrap().u8(0).unwrap();
+        e.array(2).unwrap().u8(0).unwrap();
+        put_clock(e);
+        e.array(2).unwrap().u16(99).unwrap();
+        e.array(2).unwrap().u8(0).unwrap();
+        put_clock(e);
+        e.array(2).unwrap().u8(6).unwrap();
+        e.array(2).unwrap().u8(0).unwrap();
+        put_clock(e);
+    });
+    let Read::Message(ToDevice::State { state, .. }) = decode::<ToDevice>(&bytes).unwrap() else {
+        panic!("not a state");
+    };
+    let ids: Vec<_> = state.slots.iter().map(|s| s.id).collect();
+    assert_eq!(ids, [SlotId::Top1, SlotId::Card4]);
+}
+
+#[test]
+fn a_widget_of_no_set_length_reads() {
+    let bytes = state_with_slots(|e| {
+        e.array(1).unwrap();
+        e.array(2).unwrap().u8(0).unwrap();
+        e.begin_array().unwrap().u8(0).unwrap();
+        put_clock(e);
+        e.str("extra").unwrap().end().unwrap();
+    });
+    let Read::Message(ToDevice::State { state, .. }) = decode::<ToDevice>(&bytes).unwrap() else {
+        panic!("not a state");
+    };
+    assert_eq!(state.slots, self::state().slots);
+}
+
+#[test]
+fn a_clock_with_a_bad_body_is_an_error() {
+    // A known kind must be well formed; only unknown kinds are let through.
+    let bytes = state_with_slots(|e| {
+        e.array(1).unwrap();
+        e.array(2).unwrap().u8(0).unwrap();
+        e.array(2)
+            .unwrap()
+            .u8(0)
+            .unwrap()
+            .str("not a clock")
+            .unwrap();
+    });
+    assert!(decode::<ToDevice>(&bytes).is_err());
+}
+
+#[test]
+fn an_unknown_widget_round_trips_as_a_placeholder() {
+    let mut s = state();
+    s.slots = Slots::from(vec![Slot {
+        id: SlotId::Card3,
+        widget: Widget::Unknown,
+    }]);
+    let message = ToDevice::State {
+        stamp: stamp(),
+        state: s,
+    };
+    assert_eq!(decode(&encode(&message)).unwrap(), Read::Message(message));
 }
 
 #[test]
@@ -202,33 +371,16 @@ fn no_version_is_an_error() {
 }
 
 #[test]
-fn the_day_changes_exactly_at_its_start() {
-    let m = masthead();
-    let starts: Vec<_> = m.days.iter().map(|d| d.starts).collect();
-    let second = starts[1];
-    let before = UtcMillis(second.0 - 1);
-    assert_eq!(m.day_at(before).unwrap().weekday, "Tuesday");
-    assert_eq!(m.day_at(second).unwrap().weekday, "Wednesday");
-    assert_eq!(m.next_start(before), Some(second));
-    assert_eq!(m.next_start(second), Some(starts[2]));
-    assert_eq!(m.day_at(UtcMillis(0)).unwrap().weekday, "Tuesday");
+fn the_clock_rolls_over_exactly_at_tomorrows_start() {
+    let c = clock();
+    let start = c.tomorrow.starts;
+    assert_eq!(c.showing(UtcMillis(start.0 - 1)).weekday, "Tuesday");
+    assert_eq!(c.showing(start).weekday, "Wednesday");
+    assert_eq!(c.showing(UtcMillis(start.0 + 1)).weekday, "Wednesday");
 }
 
 #[test]
-fn past_the_last_day_is_the_last_day() {
-    let m = masthead();
-    let last = m.days.iter().last().unwrap().starts;
-    let late = UtcMillis(last.0 + 10_000_000_000);
-    assert_eq!(m.day_at(late).unwrap().weekday, "Thursday");
-    assert_eq!(m.next_start(late), None);
-    let empty = Masthead {
-        days: Days::from(vec![]),
-    };
-    assert!(empty.day_at(late).is_none());
-}
-
-#[test]
-fn a_masthead_read_from_the_wire_answers_the_same() {
+fn a_clock_read_from_the_wire_answers_the_same() {
     let bytes = encode(&ToDevice::State {
         stamp: stamp(),
         state: state(),
@@ -237,14 +389,15 @@ fn a_masthead_read_from_the_wire_answers_the_same() {
     else {
         panic!("not a state");
     };
-    assert_eq!(
-        read.masthead
-            .day_at(UtcMillis(1_765_330_000_000))
-            .unwrap()
-            .weekday,
-        "Wednesday"
-    );
-    assert_eq!(read.masthead, masthead());
+    let Some(Slot {
+        widget: Widget::Clock(c),
+        ..
+    }) = read.slots.iter().next()
+    else {
+        panic!("no clock");
+    };
+    assert_eq!(c.showing(UtcMillis(1_765_330_000_000)).weekday, "Wednesday");
+    assert_eq!(read.slots, state().slots);
 }
 
 #[test]

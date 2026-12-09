@@ -2,19 +2,18 @@ use std::convert::Infallible;
 
 use minicbor::{Decode, Decoder, Encode, Encoder};
 
-use crate::{CURRENT, DashState, UtcMillis, Version};
+use crate::{CURRENT, Context, DashState, Version};
 
 /// Seconds between heartbeats when nothing else is sent.
 pub const HEARTBEAT_S: u64 = 60;
 
-/// The add-on's clock when it sent a message, and that moment as it reads locally.
+/// The add-on's clock when it sent a message, as it reads locally. The instant itself is
+/// `Context::now`, which every message carries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Stamp<'a> {
     #[n(0)]
-    pub at: UtcMillis,
-    #[n(1)]
     pub time: &'a str,
-    #[n(2)]
+    #[n(1)]
     pub day: &'a str,
 }
 
@@ -27,6 +26,7 @@ pub enum ToDevice<'a> {
     },
     Heartbeat {
         stamp: Stamp<'a>,
+        context: Context,
     },
 }
 
@@ -45,6 +45,8 @@ struct StateBody<'a> {
 struct HeartbeatBody<'a> {
     #[b(0)]
     stamp: Stamp<'a>,
+    #[n(1)]
+    context: Context,
 }
 
 /// What a device says about itself when it connects, as request headers.
@@ -139,7 +141,7 @@ impl<'b> Message<'b> for ToDevice<'b> {
     fn encode_body(&self, e: &mut Out) -> Result<(), minicbor::encode::Error<Infallible>> {
         match self {
             ToDevice::State { stamp, state } => e.array(2)?.encode(stamp)?.encode(state)?,
-            ToDevice::Heartbeat { stamp } => e.array(1)?.encode(stamp)?,
+            ToDevice::Heartbeat { stamp, context } => e.array(2)?.encode(stamp)?.encode(context)?,
         };
         Ok(())
     }
@@ -153,9 +155,10 @@ impl<'b> Message<'b> for ToDevice<'b> {
                 let StateBody { stamp, state } = d.decode()?;
                 ToDevice::State { stamp, state }
             }
-            T_HEARTBEAT => ToDevice::Heartbeat {
-                stamp: d.decode::<HeartbeatBody>()?.stamp,
-            },
+            T_HEARTBEAT => {
+                let HeartbeatBody { stamp, context } = d.decode()?;
+                ToDevice::Heartbeat { stamp, context }
+            }
             _ => return Ok(None),
         }))
     }
