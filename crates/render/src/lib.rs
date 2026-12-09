@@ -630,87 +630,6 @@ impl Frame {
 const FNV_START: u32 = 0x811c_9dc5;
 const FNV_PRIME: u32 = 0x0100_0193;
 
-/// Three ways to dither a whole picture line, for the bench to compare. The line starts on the
-/// 4-px grid and the words are in the mirrored order of `E1003`.
-#[doc(hidden)]
-pub mod variants {
-    use super::{BAYER, DITHER_WORDS, Grey, PER_WORD, RowTables};
-
-    /// `DITHER_WORDS` read from rodata in flash.
-    pub fn flash(line: &[Grey], y: u16, out: &mut [u16]) {
-        words(&DITHER_WORDS[1][usize::from(y & 3)], line, out);
-    }
-
-    /// The same tables in RAM, made once.
-    pub struct Ram(Box<[RowTables; 4]>);
-
-    impl Ram {
-        pub fn new() -> Self {
-            Self(Box::new(DITHER_WORDS[1]))
-        }
-
-        pub fn reduce(&self, line: &[Grey], y: u16, out: &mut [u16]) {
-            words(&self.0[usize::from(y & 3)], line, out);
-        }
-    }
-
-    impl Default for Ram {
-        fn default() -> Self {
-            Self::new()
-        }
-    }
-
-    fn words(t: &RowTables, line: &[Grey], out: &mut [u16]) {
-        let groups = line.as_chunks::<PER_WORD>().0;
-        for (g, w) in groups.iter().zip(out.iter_mut().rev()) {
-            *w = t[0][usize::from(g[0].0)]
-                | t[1][usize::from(g[1].0)]
-                | t[2][usize::from(g[2].0)]
-                | t[3][usize::from(g[3].0)];
-        }
-    }
-
-    /// `v / 17` for `v` in 0..=271, as `(15 v + 15) >> 8`.
-    pub const fn div17(v: u32) -> u32 {
-        (15 * v + 15) >> 8
-    }
-
-    /// What each phase adds before the divide: 16 less the cell's cut in whole 17ths of a level,
-    /// in the lanes of a pair of pixels.
-    const ADD: [[u32; 4]; 4] = {
-        let mut t = [[0; 4]; 4];
-        let (mut y, mut x) = (0, 0);
-        while y < 4 {
-            while x < 4 {
-                let threshold = (BAYER[y][x] as u32 * 2 + 1) * 255 / 32;
-                t[y][x] = 16 - threshold / 15;
-                x += 1;
-            }
-            x = 0;
-            y += 1;
-        }
-        t
-    };
-
-    /// Two pixels' levels at once, in 16-bit lanes: `(v + d) / 17`.
-    #[inline(always)]
-    fn pair(a: Grey, b: Grey, d0: u32, d1: u32) -> u32 {
-        let x = u32::from(a.0) + d0 | (u32::from(b.0) + d1) << 16;
-        (x * 15 + 0x000F_000F) >> 8 & 0x000F_000F
-    }
-
-    /// The arithmetic in place of tables: two pixels to a register.
-    pub fn lanes(line: &[Grey], y: u16, out: &mut [u16]) {
-        let d = &ADD[usize::from(y & 3)];
-        let groups = line.as_chunks::<PER_WORD>().0;
-        for (g, w) in groups.iter().zip(out.iter_mut().rev()) {
-            // The mirrored word has the last pixel lowest: l3 | l1 << 8 | l2 << 16 | l0 << 24.
-            let t = pair(g[3], g[2], d[3], d[2]) | pair(g[1], g[0], d[1], d[0]) << 8;
-            *w = (t >> 12 | t) as u16;
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -930,33 +849,6 @@ mod tests {
                     }
                 }
             }
-        }
-    }
-
-    #[test]
-    fn division_by_17_as_a_multiply_is_exact_to_271() {
-        for v in 0..=271 {
-            assert_eq!(variants::div17(v), v / 17, "{v}");
-        }
-    }
-
-    #[test]
-    fn the_variants_agree_with_the_product() {
-        let ramp: Vec<Grey> = (0..=255u8).chain((0..=255).rev()).map(Grey).collect();
-        let picture = [Rect::new(0, 0, 512, 4)];
-        let zones = Zones {
-            cut: &[],
-            pictures: &picture,
-        };
-        let ram = variants::Ram::new();
-        for y in 0..4 {
-            let mut want = vec![0; 128];
-            E1003.reduce(&ramp, 0, y, &zones, &mut want);
-            let (mut flash, mut lanes, mut in_ram) = (vec![0; 128], vec![0; 128], vec![0; 128]);
-            variants::flash(&ramp, y, &mut flash);
-            variants::lanes(&ramp, y, &mut lanes);
-            ram.reduce(&ramp, y, &mut in_ram);
-            assert_eq!((&flash, &lanes, &in_ram), (&want, &want, &want), "{y}");
         }
     }
 
