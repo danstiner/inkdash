@@ -256,14 +256,7 @@ fn a_hello_round_trips_through_headers() {
     };
     let headers = hello.headers();
     let names: Vec<_> = headers.iter().map(|(n, _)| *n).collect();
-    assert_eq!(
-        names,
-        [
-            "X-Inkdash-Protocol",
-            "X-Inkdash-Device",
-            "X-Inkdash-Firmware"
-        ]
-    );
+    assert_eq!(names, ["Protocol", "Device", "Firmware"]);
     let find = |name: &str| {
         headers
             .iter()
@@ -272,15 +265,11 @@ fn a_hello_round_trips_through_headers() {
     };
     assert_eq!(Hello::from_headers(find), Some(hello));
     let missing = |name: &str| {
-        if name == "X-Inkdash-Device" {
-            None
-        } else {
-            find(name)
-        }
+        if name == "Device" { None } else { find(name) }
     };
     assert_eq!(Hello::from_headers(missing), None);
     let bad = |name: &str| {
-        if name == "X-Inkdash-Protocol" {
+        if name == "Protocol" {
             Some("one")
         } else {
             find(name)
