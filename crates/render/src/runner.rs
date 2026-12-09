@@ -4,8 +4,8 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use crate::{ControlBox, Controller, Event, Gestures, Panel, Pipeline, PressTiming, Rect, Update};
-use crate::{Scheduler, Zones};
+use crate::{ControlBox, Controller, Event, Frame, Gestures, Panel, Pipeline, PressTiming, Rect};
+use crate::{Scheduler, Update, Zones};
 
 /// A finger that moves this far, in px, no longer taps; this far along one axis, it swipes.
 const SLOP: u16 = 36;
@@ -91,6 +91,11 @@ impl<T, C: Controller> Runner<T, C> {
 
     pub fn controller(&mut self) -> &mut C {
         &mut self.controller
+    }
+
+    /// The pipeline's kept frame: the component as last drawn, with no control pressed.
+    pub fn shown(&self) -> &Frame {
+        self.pipeline.shown()
     }
 
     /// A raw report, stamped with when it was read: no fingers is a lift. A touch presses the

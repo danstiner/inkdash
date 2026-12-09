@@ -7,7 +7,7 @@ use std::time::Duration;
 use golden::{Image, eq};
 use render::model::{Command, Model};
 use render::{Controller, E1003, Event, Frame, Rect, Runner, Surface, Waveform, Zones};
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model as _};
 use ui::{Gallery, View};
 
 use crate::buttons::BUTTONS;
@@ -440,4 +440,82 @@ pub fn a_change_can_clear_ghosts() -> Result<(), String> {
     let shows = rig.r.controller().log.iter().filter(|(_, c)| *c == whole);
     eq(shows.count(), 2)?;
     rig.shows(&fresh(|app| app.set_view(View::Buttons)))
+}
+
+/// A fixed-seed script: page changes, taps that flip a target or press a control, presses that
+/// stray, and a change made while a finger is down. A twin app gets every change and tap and is
+/// drawn whole: the kept frame is its look after each step, and so is the panel once settled.
+pub fn the_kept_frame_equals_a_fresh_render_after_every_step() -> Result<(), String> {
+    let mut seed = 0x2545_f491_u32;
+    let mut rand = move |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        (seed % n as u32) as usize
+    };
+    let pages = [View::Buttons, View::Checkbox, View::Navigation];
+    let mut rig = rig(|app| app.show_touch_sizes())?;
+    let (twin, twin_app) = Surface::new(E1003, ui::app);
+    twin_app.show_touch_sizes();
+    twin_app.show().unwrap();
+    let flip = |app: &ui::App, i: usize| {
+        let lit = app.get_lit();
+        lit.set_row_data(i, !lit.row_data(i).unwrap());
+    };
+    let kept = |rig: &Rig, step: usize| {
+        let same = rig.r.shown().levels == twin.render(&Zones::default()).levels;
+        same.then_some(()).ok_or(format!("step {step}"))
+    };
+    for step in 0..48 {
+        // A control of the page, or a target, which only the touch sizes show.
+        let controls = ui::controls(rig.r.next());
+        let (x, y, w, h) = ui::target_rect(rand(32));
+        let at = match controls.get(rand(controls.len() + 2)) {
+            Some(c) => centre(c.tap),
+            None => centre(Rect::new(x, y, w, h)),
+        };
+        match rand(4) {
+            0 => {
+                // Every other page is the touch sizes: there a tap and a flip move pixels.
+                let touch_sizes = twin_app.get_view() != View::TouchSizes;
+                let view = [pages[rand(pages.len())], View::TouchSizes][usize::from(touch_sizes)];
+                rig.r.redraw(|app| app.set_view(view));
+                twin_app.set_view(view);
+            }
+            1 => {
+                rig.touch(at);
+                rig.run(10 + 10 * rand(20) as u64)?;
+                rig.lift();
+                // The tap reaches the component in the step that gives it out.
+                rig.turn()?;
+                twin.tap(at.0, at.1);
+            }
+            2 => {
+                rig.touch(at);
+                rig.run(60)?;
+                rig.touch((at.0, (at.1 + 300) % 1404));
+                rig.run(30)?;
+                rig.lift();
+                rig.turn()?;
+            }
+            _ => {
+                let target = rand(32);
+                rig.touch(at);
+                rig.run(30)?;
+                rig.r.change(|app| flip(app, target));
+                flip(&twin_app, target);
+                kept(&rig, step)?;
+                rig.run(40)?;
+                rig.lift();
+                rig.turn()?;
+                twin.tap(at.0, at.1);
+            }
+        }
+        kept(&rig, step)?;
+        rig.settle()?;
+        kept(&rig, step)?;
+        rig.shows(&twin.render(&Zones::default()))
+            .map_err(|e| format!("step {step}: {e}"))?;
+    }
+    Ok(())
 }

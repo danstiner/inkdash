@@ -3,10 +3,11 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use slint::platform::software_renderer::{
-    LineBufferProvider, MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType,
-    TargetPixel,
+    LineBufferProvider, MinimalSoftwareWindow, PhysicalRegion, PremultipliedRgbaColor,
+    RepaintBufferType, SoftwareRenderer, TargetPixel,
 };
 use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
+use slint::private_unstable_api::re_exports::LogicalRect;
 use slint::{LogicalPosition, PhysicalSize, PlatformError};
 
 use crate::{Frame, Grey, Panel, Rect, Zones};
@@ -59,12 +60,13 @@ impl Platform for InkPlatform {
     }
 }
 
-/// What a surface has done: calls into Slint's line renderer, lines Slint blended, and pixels
-/// reduced to levels.
+/// What a surface has done: calls into Slint's line renderer, those of them that prepared the
+/// whole scene, lines Slint blended, and pixels reduced to levels.
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Work {
     pub walks: usize,
+    pub whole: usize,
     pub lines: usize,
     pub pixels: usize,
 }
@@ -72,6 +74,7 @@ pub struct Work {
 #[derive(Default)]
 struct Counts {
     walks: Cell<usize>,
+    whole: Cell<usize>,
     lines: Cell<usize>,
     pixels: Cell<usize>,
 }
@@ -143,8 +146,7 @@ impl Surface {
     pub fn settle(&self) {
         self.window.request_redraw();
         self.window.draw_if_needed(|renderer| {
-            Counts::add(&self.counts.walks, 1);
-            renderer.render_by_line(Skip);
+            self.walk(renderer, Skip);
         });
     }
 
@@ -153,6 +155,7 @@ impl Surface {
     pub fn work(&self) -> Work {
         Work {
             walks: self.counts.walks.get(),
+            whole: self.counts.whole.get(),
             lines: self.counts.lines.get(),
             pixels: self.counts.pixels.get(),
         }
@@ -163,8 +166,7 @@ impl Surface {
     pub fn probe_walk(&self) {
         self.window.request_redraw();
         self.window.draw_if_needed(|renderer| {
-            Counts::add(&self.counts.walks, 1);
-            renderer.render_by_line(Skip);
+            self.walk(renderer, Skip);
         });
     }
 
@@ -174,12 +176,9 @@ impl Surface {
     pub fn probe_blend(&self, each: impl FnMut(usize, usize, &[Grey])) {
         self.window.request_redraw();
         self.window.draw_if_needed(|renderer| {
-            Counts::add(&self.counts.walks, 1);
-            renderer.render_by_line(BlendLines {
-                counts: &self.counts,
-                line: vec![Grey(255); usize::from(self.panel.width)],
-                each,
-            });
+            let line = vec![Grey(255); usize::from(self.panel.width)];
+            let counts = &self.counts;
+            self.walk(renderer, BlendLines { counts, line, each });
         });
     }
 
@@ -204,11 +203,7 @@ impl Surface {
     ///
     /// Afterwards Slint has nothing left to redraw.
     pub fn draw(&self, areas: &[Rect], zones: &Zones, row: impl FnMut(u16, u16, &[u16])) {
-        self.renders.set(self.renders.get() + 1);
-        let width = usize::from(self.panel.width);
-        self.window.request_redraw();
-        self.window.draw_if_needed(|renderer| {
-            Counts::add(&self.counts.walks, 1);
+        self.area_lines(areas, zones, row, |renderer| {
             if self.tracking {
                 // Changing the type makes Slint forget what it drew, so the whole scene is
                 // drawn, not just what changed; afterwards it knows the current look.
@@ -216,7 +211,48 @@ impl Surface {
                 renderer.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
                 renderer.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
             }
-            renderer.render_by_line(AreaLines {
+        });
+    }
+
+    /// `draw` on a tracking surface, with only the scene near `areas` prepared: Slint draws
+    /// what it knows changed and every item within `reach` px of an area, and walks no other
+    /// line. `reach` is how far ink may land outside an item's box, so each pixel of an area
+    /// gets all its ink.
+    pub fn draw_near(
+        &self,
+        areas: &[Rect],
+        reach: u16,
+        zones: &Zones,
+        row: impl FnMut(u16, u16, &[u16]),
+    ) {
+        assert!(self.tracking, "only a tracking surface draws a part");
+        for a in areas {
+            let (x, y) = (a.x.saturating_sub(reach), a.y.saturating_sub(reach));
+            let (w, h) = (a.right() + reach - x, a.bottom() + reach - y);
+            let near = LogicalRect::new(
+                [f32::from(x), f32::from(y)].into(),
+                [f32::from(w), f32::from(h)].into(),
+            );
+            // Slint redraws a marked region whether or not its items changed, cut to the
+            // screen. One px is one logical px here, as for touches.
+            self.window.renderer().mark_dirty_region(near.into());
+        }
+        self.area_lines(areas, zones, row, |_| {});
+    }
+
+    fn area_lines(
+        &self,
+        areas: &[Rect],
+        zones: &Zones,
+        row: impl FnMut(u16, u16, &[u16]),
+        before: impl FnOnce(&SoftwareRenderer),
+    ) {
+        self.renders.set(self.renders.get() + 1);
+        let width = usize::from(self.panel.width);
+        self.window.request_redraw();
+        self.window.draw_if_needed(|renderer| {
+            before(renderer);
+            let lines = AreaLines {
                 counts: &self.counts,
                 panel: self.panel,
                 zones,
@@ -224,16 +260,32 @@ impl Surface {
                 row,
                 line: vec![Grey(255); width],
                 levels: vec![Panel::flat(self.panel.levels - 1); width.div_ceil(4)],
-            });
+            };
+            self.walk(renderer, lines);
         });
+    }
+
+    /// One call into Slint's line renderer, counted; as a whole one when Slint prepared the
+    /// whole screen for it.
+    fn walk(
+        &self,
+        renderer: &SoftwareRenderer,
+        lines: impl LineBufferProvider<TargetPixel = Grey>,
+    ) -> PhysicalRegion {
+        let region = renderer.render_by_line(lines);
+        Counts::add(&self.counts.walks, 1);
+        let screen = PhysicalSize::new(u32::from(self.panel.width), u32::from(self.panel.height));
+        if region.iter().any(|(_, size)| size == screen) {
+            Counts::add(&self.counts.whole, 1);
+        }
+        region
     }
 
     /// The areas that changed since the last draw, on the grid, without drawing any pixel.
     pub fn changed_areas(&self) -> Vec<Rect> {
         let mut region = None;
         self.window.draw_if_needed(|renderer| {
-            Counts::add(&self.counts.walks, 1);
-            region = Some(renderer.render_by_line(Skip));
+            region = Some(self.walk(renderer, Skip));
         });
         region.map_or_else(Vec::new, |region| {
             region
@@ -255,14 +307,14 @@ impl Surface {
         let mut spans = Spans::default();
         let mut region = None;
         self.window.draw_if_needed(|renderer| {
-            Counts::add(&self.counts.walks, 1);
-            region = Some(renderer.render_by_line(ChangedLines {
+            let lines = ChangedLines {
                 counts: &self.counts,
                 panel: self.panel,
                 zones,
                 spans: &mut spans,
                 line: vec![Grey(255); usize::from(self.panel.width)],
-            }));
+            };
+            region = Some(self.walk(renderer, lines));
         });
         let Some(region) = region else {
             return Vec::new();

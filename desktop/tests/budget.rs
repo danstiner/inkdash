@@ -31,6 +31,7 @@ fn boxes() -> ui::App {
 fn since(before: Work, after: Work) -> Work {
     Work {
         walks: after.walks - before.walks,
+        whole: after.whole - before.whole,
         lines: after.lines - before.lines,
         pixels: after.pixels - before.pixels,
     }
@@ -65,7 +66,7 @@ fn turns(seen: &mut BTreeMap<String, u64>, zones: &Zones) {
         let before = pipe.work();
         let updates = pipe.redraw(|app| app.set_view(view), zones);
         let done = since(before, pipe.work());
-        worst(seen, "ci.screen_redraw.scene_walks", done.walks);
+        worst(seen, "ci.screen_redraw.scene_walks", done.whole);
         worst(seen, "ci.screen_redraw.pixels_reduced", done.pixels);
         to_panel(&mut model, &updates, &pipe.shown().levels);
     }
@@ -82,11 +83,9 @@ fn change(seen: &mut BTreeMap<String, u64>, zones: &Zones) {
     pipe.tap(x + w / 2, y + h / 2);
     let updates = pipe.advance(|_| {}, zones);
     assert!(!updates.is_empty(), "the tick changed nothing");
-    worst(
-        seen,
-        "ci.checkbox_tick.scene_walks",
-        since(before, pipe.work()).walks,
-    );
+    let done = since(before, pipe.work());
+    worst(seen, "ci.checkbox_tick.scene_walks", done.whole);
+    worst(seen, "ci.checkbox_tick.part_walks", done.walks - done.whole);
     to_panel(&mut model, &updates, &pipe.shown().levels);
 }
 
@@ -98,11 +97,9 @@ fn looks(seen: &mut BTreeMap<String, u64>, zones: &Zones) {
         for control in ui::controls(pipe.next()) {
             let before = pipe.work();
             pipe.looks(&[control]);
-            worst(
-                seen,
-                "ci.control_looks.scene_walks",
-                since(before, pipe.work()).walks,
-            );
+            let done = since(before, pipe.work());
+            worst(seen, "ci.control_looks.scene_walks", done.whole);
+            worst(seen, "ci.control_looks.part_walks", done.walks - done.whole);
         }
     }
 }

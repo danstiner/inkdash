@@ -516,6 +516,10 @@ fn main() {
                 runner::every_gallery_control_presses_and_taps_on_the_model,
             ),
             Case::new(
+                "the_kept_frame_equals_a_fresh_render_after_every_step",
+                runner::the_kept_frame_equals_a_fresh_render_after_every_step,
+            ),
+            Case::new(
                 "a_tap_in_a_gutter_goes_to_the_nearer_control",
                 runner::a_tap_in_a_gutter_goes_to_the_nearer_control,
             ),

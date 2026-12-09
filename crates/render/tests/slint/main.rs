@@ -45,6 +45,7 @@ slint::slint! {
         in property <bool> grey;
         in property <bool> wash;
         in property <bool> lit2;
+        in property <bool> lit3;
         in property <string> note;
         in property <string> accent: "Å";
         in-out property <bool> toggled;
@@ -53,6 +54,8 @@ slint::slint! {
         Rectangle { x: 910px; y: 130px; width: 40px; height: 40px; background: lit2 ? black : white; }
         Rectangle { x: 1000px; y: 300px; width: 64px; height: 64px; background: grey ? rgb(110, 110, 110) : white; }
         Text { x: 1200px; y: 300px; font-size: 32px; text: note; }
+        // Ends 28 px above the Display box: its bleed takes in the ring, not the box.
+        Rectangle { x: 1232px; y: 532px; width: 64px; height: 40px; background: lit3 ? black : white; }
         // Styled as the design's Display: 180 px, a 157 px line pitch, a 261 px box.
         Text {
             x: 1200px; y: 600px; height: 261px;
@@ -662,11 +665,13 @@ fn a_draw_is_counted_as_one_walk_and_a_screen_of_pixels() -> Result<(), String> 
     eq(
         Work {
             walks: surface.work().walks - before.walks,
+            whole: surface.work().whole - before.whole,
             lines: surface.work().lines - before.lines,
             pixels: surface.work().pixels - before.pixels,
         },
         Work {
             walks: 1,
+            whole: 1,
             lines: h,
             pixels: w * h,
         },
@@ -687,6 +692,55 @@ fn a_probe_walk_blends_nothing() -> Result<(), String> {
     eq(surface.work().pixels, before.pixels)
 }
 
+/// A small change is found with nothing blended, then drawn once, and neither walk prepares
+/// the whole scene: only the lines of the grown area are blended.
+fn a_small_change_walks_the_scene_at_most_once() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    for (tap, change) in [
+        (false, (|c: &Pipe| c.set_lit(true)) as fn(&Pipe)),
+        (true, |_| {}),
+        (false, |c| c.set_note("Hi".into())),
+    ] {
+        let before = p.work();
+        if tap {
+            p.tap(140, 850);
+        }
+        let u = p.advance(change, &Zones::default());
+        let work = p.work();
+        eq(u.len(), 1)?;
+        eq(
+            (work.walks - before.walks, work.whole - before.whole),
+            (2, 0),
+        )?;
+        eq(
+            work.lines - before.lines <= usize::from(TAPPED.h + 2 * BLEED),
+            true,
+        )?;
+    }
+    let fresh = fresh(|c| {
+        c.set_lit(true);
+        c.set_toggled(true);
+        c.set_note("Hi".into());
+    });
+    eq(p.shown().levels == fresh.levels, true)
+}
+
+/// A part is drawn with the ink of every item that reaches it: the ring of the Display's
+/// accent is above its box, and stays when a change beside it redraws those rows.
+fn a_part_is_drawn_with_the_ink_that_reaches_it() -> Result<(), String> {
+    let w = usize::from(E1003.width);
+    let mut p = pipe();
+    p.first(&Zones::default());
+    let u = p.advance(|c| c.set_lit3(true), &Zones::default());
+    eq(u.len(), 1)?;
+    let frame = p.shown().unpacked();
+    // The rows redrawn below the change hold the ring, and no row of the Display's box.
+    let ring = (579..596).any(|y| (1208..1320).any(|x| frame[y * w + x] != 15));
+    eq(ring, true)?;
+    eq(p.shown().levels == fresh(|c| c.set_lit3(true)).levels, true)
+}
+
 /// A redraw draws the screen once: one walk, one screen of pixels, one whole update.
 fn a_redraw_walks_the_scene_once() -> Result<(), String> {
     let mut p = pipe();
@@ -698,8 +752,12 @@ fn a_redraw_walks_the_scene_once() -> Result<(), String> {
         usize::from(E1003.width) * usize::from(E1003.height),
     );
     eq(
-        (work.walks - before.walks, work.pixels - before.pixels),
-        (1, screen),
+        (
+            work.walks - before.walks,
+            work.whole - before.whole,
+            work.pixels - before.pixels,
+        ),
+        (1, 1, screen),
     )?;
     eq(u.is_empty(), false)?;
     let fresh = fresh(|c| c.set_note("Hi".into()));
@@ -839,6 +897,14 @@ fn main() {
             Case::new(
                 "a_redraw_walks_the_scene_once",
                 a_redraw_walks_the_scene_once,
+            ),
+            Case::new(
+                "a_small_change_walks_the_scene_at_most_once",
+                a_small_change_walks_the_scene_at_most_once,
+            ),
+            Case::new(
+                "a_part_is_drawn_with_the_ink_that_reaches_it",
+                a_part_is_drawn_with_the_ink_that_reaches_it,
             ),
             Case::new(
                 "a_small_view_change_is_sent_as_areas",
