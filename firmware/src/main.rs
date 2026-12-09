@@ -1,3 +1,8 @@
+// The bench build leaves the gallery, the calibration and most of the device unused.
+#![cfg_attr(feature = "bench", allow(dead_code))]
+
+#[cfg(feature = "bench")]
+mod bench;
 mod board;
 mod calibrate;
 mod device;
@@ -56,11 +61,26 @@ fn run() -> anyhow::Result<()> {
     install_fonts()?;
     time_printable();
 
-    let (mut board, touch, declared) = bring_up()?;
-    let Some(mut touch) = touch else {
+    let (board, touch, declared) = bring_up()?;
+    let Some(touch) = touch else {
         log::error!("no touch controller");
         idle();
     };
+    after_bring_up(board, touch, declared)
+}
+
+/// The bench build runs its cases, then stays with the first page shown.
+#[cfg(feature = "bench")]
+fn after_bring_up(mut board: board::Board, mut touch: touch::Touch, declared: u16) -> ! {
+    if let Err(e) = bench::run(&mut board, &mut touch, declared) {
+        log::error!("bench: failed: {e:?}");
+    }
+    idle()
+}
+
+/// Calibrates when a finger is down at start, otherwise runs the gallery.
+#[cfg(not(feature = "bench"))]
+fn after_bring_up(mut board: board::Board, mut touch: touch::Touch, declared: u16) -> ! {
     if finger_held(&mut touch, &mut board.i2c) {
         log::info!("touch: a finger is down at start; calibrating");
         match calibrate::run(&mut board, &mut touch) {

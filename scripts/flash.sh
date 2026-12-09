@@ -1,6 +1,8 @@
 #!/bin/sh
 # Build the firmware, flash it to the E1003 and record SECONDS of its log in out/device.log.
 # Usage: scripts/flash.sh [--first] [SECONDS]
+# Environment: FEATURES (cargo features to build with), LOG (the log's path), UNTIL (a line
+# that ends the recording early, as a regular expression).
 # Every flash erases otadata, so the image flashed is the one that boots.
 # --first also erases coredump and log, which an earlier layout may have left data in.
 set -eu
@@ -19,8 +21,9 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
 scripts/patch-crates.sh --check || scripts/patch-crates.sh
-(cd firmware && cargo build --release)
-scripts/image-size.sh
+(cd firmware && cargo build --release ${FEATURES:+--features "$FEATURES"})
+# A feature build is not the product image, so only the product is held to the budget.
+scripts/image-size.sh || [ -n "${FEATURES:-}" ]
 elf=firmware/target/xtensa-esp32s3-espidf/release/firmware
 
 if [ -n "${ESPFLASH_PORT:-}" ]; then
@@ -52,15 +55,23 @@ else
 fi
 espflash flash -p "$port" -B 230400 --partition-table firmware/partitions.csv "$@" "$elf"
 
-mkdir -p out
-: > out/device.log
-espflash monitor -p "$port" --non-interactive --elf "$elf" > out/device.log 2>&1 &
+log=${LOG:-out/device.log}
+mkdir -p "$(dirname "$log")"
+: > "$log"
+espflash monitor -p "$port" --non-interactive --elf "$elf" > "$log" 2>&1 &
 monitor=$!
 trap 'kill "$monitor" 2>/dev/null || true' EXIT
 trap 'exit 130' INT TERM
-sleep "$seconds"
+waited=0
+while [ "$waited" -lt "$seconds" ]; do
+    if [ -n "${UNTIL:-}" ] && grep -aqE -- "$UNTIL" "$log"; then
+        break
+    fi
+    sleep 1
+    waited=$((waited + 1))
+done
 kill "$monitor" 2>/dev/null || true
 wait "$monitor" 2>/dev/null || true
 
 # Leave out the ROM and ESP-IDF boot messages; keep our own lines, warnings and errors.
-grep -Ev '^(ESP-ROM|Build:|rst:|SPIWP|mode:|load:|entry |Hash)|^I \([0-9]+\) (boot|cpu_start|esp_psram|spi_flash|heap_init|app_init|efuse_init|octal_psram|main_task|sleep_gpio|esp_image|clk|gpio|pp|net80211|phy_init|ota|boot_comm)' out/device.log || true
+grep -Ev '^(ESP-ROM|Build:|rst:|SPIWP|mode:|load:|entry |Hash)|^I \([0-9]+\) (boot|cpu_start|esp_psram|spi_flash|heap_init|app_init|efuse_init|octal_psram|main_task|sleep_gpio|esp_image|clk|gpio|pp|net80211|phy_init|ota|boot_comm)' "$log" || true

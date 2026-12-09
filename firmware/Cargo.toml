@@ -14,9 +14,12 @@ it8951 = { path = "../crates/it8951" }
 gt911 = { path = "../crates/gt911" }
 sht4x = { path = "../crates/sht4x" }
 embedded-hal = "1.0.0"
+bench = { path = "../crates/bench", optional = true }
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software"] }
 
 [features]
+# The benchmark build: scripts/bench.sh.
+bench = ["dep:bench"]
 # A second GC16 after each page change, to clear ghosts.
 clear-ghost = []
 

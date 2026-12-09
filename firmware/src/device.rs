@@ -115,15 +115,46 @@ impl<'a> Device<'a> {
         Ok(stamped.and_then(|s| read(self.start, s)))
     }
 
-    fn end_run(&mut self) {
-        if let Some((at, what, area)) = self.running.take() {
-            log::info!(
+    /// Loads `levels` into the area; with `listen`, reads touch between the chunks.
+    pub fn load_run(&mut self, area: Rect, levels: &[u8], listen: bool) -> anyhow::Result<()> {
+        let Device {
+            board,
+            touch,
+            reads,
+            start,
+            ..
+        } = self;
+        let Board { panel, i2c, .. } = &mut **board;
+        let area = Area {
+            x: area.x,
+            y: area.y,
+            w: area.w,
+            h: area.h,
+        };
+        if listen {
+            panel.load(area, levels, || {
+                if let Ok(Some(stamped)) = touch.try_next(i2c) {
+                    reads.extend(read(*start, stamped));
+                }
+            })?;
+        } else {
+            panel.load(area, levels, || {})?;
+        }
+        Ok(())
+    }
+
+    /// Waits for the waveform and returns the line that says how long it ran, to be logged
+    /// by the caller.
+    pub fn wait_quiet(&mut self) -> anyhow::Result<Option<String>> {
+        self.board.panel.wait()?;
+        Ok(self.running.take().map(|(at, what, area)| {
+            format!(
                 "show [{what} {}x{}]: {} ms",
                 area.w,
                 area.h,
                 at.elapsed().as_millis()
-            );
-        }
+            )
+        }))
     }
 }
 
@@ -153,33 +184,16 @@ impl render::Controller for Device<'_> {
     }
 
     fn wait(&mut self) -> anyhow::Result<()> {
-        self.board.panel.wait()?;
-        self.end_run();
+        if let Some(line) = self.wait_quiet()? {
+            log::info!("{line}");
+        }
         Ok(())
     }
 
     /// Reads touch between the chunks, so a report is stamped when it was read.
     fn load(&mut self, area: Rect, levels: &[u8]) -> anyhow::Result<()> {
         let t = Instant::now();
-        let Device {
-            board,
-            touch,
-            reads,
-            start,
-            ..
-        } = self;
-        let Board { panel, i2c, .. } = &mut **board;
-        let area_ = Area {
-            x: area.x,
-            y: area.y,
-            w: area.w,
-            h: area.h,
-        };
-        panel.load(area_, levels, || {
-            if let Ok(Some(stamped)) = touch.try_next(i2c) {
-                reads.extend(read(*start, stamped));
-            }
-        })?;
+        self.load_run(area, levels, true)?;
         // A control's look is small and must not wait on the log.
         if levels.len() > BIG {
             log::info!(
