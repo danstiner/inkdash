@@ -86,18 +86,21 @@ fn counted(what: &str, before: Work, after: Work, updates: usize) -> String {
 }
 
 /// Every case that needs Slint. `stack` is the stack, in bytes, of the fresh threads the cold
-/// draws run on. `report` gets each timing; `count` the work behind a page turn, a small change
-/// and a page's looks. Fails only if a thread can't be spawned.
+/// draws run on, and `cold_done` runs at the end of each, on its thread. `report` gets each
+/// timing; `count` the work behind a page turn, a small change and a page's looks. Returns how
+/// many times a spawn had to wait to be tried again, and fails only if a thread can't be spawned.
 ///
 /// The cases that hold a pipeline's frames come before the draws, whose leftovers would break
 /// up a small heap.
 pub fn slint(
     runs: u32,
     stack: usize,
+    cold_done: fn(),
     report: &mut dyn FnMut(Sample),
     count: &mut dyn FnMut(String),
-) -> io::Result<()> {
+) -> io::Result<u32> {
     let views = ui::views();
+    let mut waits = 0;
     warm_caches(views);
     for (i, &(page, view)) in views.iter().enumerate() {
         let before = views[(i + views.len() - 1) % views.len()].1;
@@ -108,9 +111,17 @@ pub fn slint(
         looks(page, view, runs, report, count);
     }
     for &(page, view) in views {
-        draws(page, view, runs, stack, report, count)?;
+        draws(
+            page,
+            view,
+            runs,
+            (stack, cold_done),
+            &mut waits,
+            report,
+            count,
+        )?;
     }
-    Ok(())
+    Ok(waits)
 }
 
 /// Draws every page once, to nowhere. What Slint and the renderer keep for the text lands in
@@ -131,6 +142,7 @@ fn warm_caches(views: &[(&str, View)]) {
 /// heap only once the idle task has run, so a spawn that fails is tried again for a second.
 fn spawn<T: Send + 'static>(
     stack: usize,
+    waits: &mut u32,
     f: impl FnOnce() -> T + Send + 'static,
 ) -> io::Result<thread::JoinHandle<T>> {
     let f = Arc::new(Mutex::new(Some(f)));
@@ -144,6 +156,7 @@ fn spawn<T: Send + 'static>(
         match spawned {
             Err(_) if tries < 100 => {
                 tries += 1;
+                *waits += 1;
                 thread::sleep(Duration::from_millis(10));
             }
             spawned => return spawned,
@@ -157,20 +170,22 @@ fn draws(
     page: &str,
     view: View,
     runs: u32,
-    stack: usize,
+    (stack, cold_done): (usize, fn()),
+    waits: &mut u32,
     report: &mut dyn FnMut(Sample),
     count: &mut dyn FnMut(String),
 ) -> io::Result<()> {
     let zones = Zones::default();
     let cold = (0..runs.clamp(1, 5))
         .map(|_| {
-            spawn(stack, move || {
+            spawn(stack, waits, move || {
                 ui::fonts::install().expect("fonts install on a new thread");
                 let (surface, app) = Surface::new(E1003, || show(view));
                 let start = Instant::now();
                 black_box(surface.render(&zones));
                 let us = start.elapsed().as_micros() as u64;
                 hide(&app);
+                cold_done();
                 us
             })
             .map(|cold| cold.join().expect("the cold draw finished"))

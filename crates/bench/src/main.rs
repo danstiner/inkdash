@@ -10,6 +10,7 @@ fn main() {
     bench::slint(
         RUNS,
         STACK,
+        || {},
         &mut |sample| println!("{sample}"),
         &mut |line| println!("{line}"),
     )

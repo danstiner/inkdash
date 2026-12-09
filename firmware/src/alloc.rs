@@ -117,6 +117,13 @@ pub fn reset() {
 
 /// Logs the phase that ends here, with the heap's lowest in it, and starts the next.
 pub fn mark(phase: &str) {
+    log_allocs(phase);
+    heap::phase(phase);
+    reset();
+}
+
+/// Logs the allocations of the phase that ends here, as `mark` does, but no heap line.
+pub fn log_allocs(phase: &str) {
     // Copied first: logging allocates.
     let mut seen = [[(0usize, 0usize, 0usize); CLASSES]; 2];
     for (row, counts) in seen.iter_mut().zip(&COUNTS) {
@@ -144,6 +151,4 @@ pub fn mark(phase: &str) {
             by_class.join(", ")
         );
     }
-    heap::phase(phase);
-    reset();
 }
