@@ -519,3 +519,59 @@ pub fn the_kept_frame_equals_a_fresh_render_after_every_step() -> Result<(), Str
     }
     Ok(())
 }
+
+/// The pages of large glyphs and bleeding ink, moved between with `advance`, the path that
+/// draws only the scene near what changed. None of them has a property to flip: Glyphs,
+/// Tokens, Text and Icons are static, and the dashboard has only its layout. So a change here
+/// is a page or layout swap; the swapped-in ink lands beside what stays. After every step the
+/// kept frame equals a fresh render, and so does the panel once settled.
+pub fn the_kept_frame_equals_a_fresh_render_across_the_ink_heavy_pages() -> Result<(), String> {
+    let states = [
+        (View::Glyphs, "grid"),
+        (View::Tokens, "grid"),
+        (View::Text, "grid"),
+        (View::Icons, "grid"),
+        (View::Dashboard, "grid"),
+        (View::Dashboard, "test-columns"),
+        (View::TouchSizes, "grid"),
+        (View::Buttons, "grid"),
+    ];
+    let mut seed = 0x9e37_79b9_u32;
+    let mut rand = move |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        (seed % n as u32) as usize
+    };
+    let mut rig = rig(|app| app.show_touch_sizes())?;
+    let (twin, twin_app) = Surface::new(E1003, ui::app);
+    twin_app.show_touch_sizes();
+    twin_app.show().unwrap();
+    // Every state in turn, then a seeded walk; a flip on the touch sizes is a small change.
+    let mut walk: Vec<usize> = (0..states.len()).collect();
+    walk.extend((0..40).map(|_| rand(states.len())));
+    for (step, i) in walk.into_iter().enumerate() {
+        let (view, layout) = states[i];
+        let show = |app: &ui::App| {
+            app.set_view(view);
+            app.show_layout(layout);
+        };
+        rig.r.change(show);
+        show(&twin_app);
+        if view == View::TouchSizes {
+            let target = rand(32);
+            let flip = |app: &ui::App| {
+                let lit = app.get_lit();
+                lit.set_row_data(target, !lit.row_data(target).unwrap());
+            };
+            rig.r.change(flip);
+            flip(&twin_app);
+        }
+        let same = rig.r.shown().levels == twin.render(&Zones::default()).levels;
+        same.then_some(()).ok_or(format!("step {step}: kept"))?;
+        rig.settle()?;
+        rig.shows(&twin.render(&Zones::default()))
+            .map_err(|e| format!("step {step}: {e}"))?;
+    }
+    Ok(())
+}

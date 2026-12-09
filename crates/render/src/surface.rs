@@ -60,8 +60,9 @@ impl Platform for InkPlatform {
     }
 }
 
-/// What a surface has done: calls into Slint's line renderer, those of them for which Slint
-/// prepared the whole screen, lines Slint blended, and pixels reduced to levels.
+/// What a surface has done: calls into Slint's line renderer, those of them whose returned
+/// region has the screen's size as its bounding box (`whole`), lines Slint blended, and
+/// pixels reduced to levels.
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Work {
@@ -229,15 +230,22 @@ impl Surface {
         for a in areas {
             let (x, y) = (a.x.saturating_sub(reach), a.y.saturating_sub(reach));
             let (w, h) = (a.right() + reach - x, a.bottom() + reach - y);
-            let near = LogicalRect::new(
-                [f32::from(x), f32::from(y)].into(),
-                [f32::from(w), f32::from(h)].into(),
-            );
-            // Slint redraws a marked region whether or not its items changed, cut to the
-            // screen. One px is one logical px here, as for touches.
-            self.window.renderer().mark_dirty_region(near.into());
+            self.mark_near(x, y, w, h);
         }
         self.area_lines(areas, zones, row, |_| {});
+    }
+
+    /// Marks the box at `x`, `y`, `w` by `h` px dirty, so Slint redraws it whether or not its
+    /// items changed, cut to the screen. One px is one logical px here, as for touches.
+    ///
+    /// This is Slint's unstable private API (`private_unstable_api`): 1.19 has no public call
+    /// for a partial redraw. It is used nowhere else; the Slint pin must be rechecked on a bump.
+    fn mark_near(&self, x: u16, y: u16, w: u16, h: u16) {
+        let near = LogicalRect::new(
+            [f32::from(x), f32::from(y)].into(),
+            [f32::from(w), f32::from(h)].into(),
+        );
+        self.window.renderer().mark_dirty_region(near.into());
     }
 
     fn area_lines(
@@ -265,8 +273,9 @@ impl Surface {
         });
     }
 
-    /// One call into Slint's line renderer, counted; as a whole one when what Slint prepared
-    /// spans the screen.
+    /// One call into Slint's line renderer, counted; counted in `Work.whole` too when the
+    /// bounding box of the region it returns equals the screen. That says how far the region
+    /// reaches, not that every pixel in it was prepared.
     fn walk(
         &self,
         renderer: &SoftwareRenderer,

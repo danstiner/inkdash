@@ -7,6 +7,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+# Pinned exactly: a bump must recheck `mark_dirty_region` (private API, see Surface::mark_near).
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software"] }
 
 [dev-dependencies]
