@@ -194,10 +194,18 @@ impl Scheduler {
     /// next `set_controls`, which must follow. A press there whose ink has not started is
     /// forgotten.
     ///
+    /// An update's levels are read from the kept frame when it is loaded, so they are as
+    /// new as every update given so far, not as of this call. A queued update's own changes
+    /// may then lie beside a grey that a later one made, and in DU it would drive that grey:
+    /// an update in GC16 makes every queued one that it meets GC16. That is enough, for the
+    /// pixels a change alters lie inside its update's area.
+    ///
     /// Over a held control, the release shows the kept frame, which already has every queued
-    /// update's change. An update queued earlier then loads older levels over it, and in DU
-    /// would leave a pixel the later one changed grey under DU: those go in GC16.
-    pub fn update(&mut self, update: Update) {
+    /// update's change; the same goes for DU, and an update queued earlier over it is GC16 too.
+    ///
+    /// An update that holds queued ones replaces them, and one a queued update holds is
+    /// dropped into it: the waveform is the stronger, and `clear_ghost` of either stays.
+    pub fn update(&mut self, mut update: Update) {
         for (i, s) in self.slots.iter_mut().enumerate() {
             if s.under(&update.area) {
                 s.stale = true;
@@ -218,7 +226,32 @@ impl Scheduler {
                 }
             }
         }
-        self.updates.push_back(update);
+        let held = self.updates.iter().position(|q| q.area.holds(update.area));
+        if let Some(q) = held.map(|i| &mut self.updates[i]) {
+            q.clear_ghost |= update.clear_ghost;
+            q.waveform = q.waveform.max(update.waveform);
+        } else {
+            self.updates.retain(|q| {
+                let inside = update.area.holds(q.area);
+                if inside {
+                    update.clear_ghost |= q.clear_ghost;
+                    update.waveform = update.waveform.max(q.waveform);
+                }
+                !inside
+            });
+        }
+        if update.waveform == Waveform::Gc16 {
+            for q in self
+                .updates
+                .iter_mut()
+                .filter(|q| q.area.intersects(&update.area))
+            {
+                q.waveform = Waveform::Gc16;
+            }
+        }
+        if held.is_none() {
+            self.updates.push_back(update);
+        }
     }
 
     /// The first control whose tap box holds `at`, now pressed. One still held is cancelled.
@@ -396,8 +429,7 @@ impl Scheduler {
             if self.fast {
                 return self.table(c, false);
             }
-            let (source, words) = u.source(shown);
-            c.load(u.area, source, words)?;
+            c.load(u.area, self.panel.screen(), shown)?;
             let ghost = u.clear_ghost.then_some(Waveform::Gc16);
             let shows = [Some(u.waveform), ghost].into_iter().flatten();
             self.shows.extend(shows.map(|waveform| (u.area, waveform)));

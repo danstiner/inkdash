@@ -1,7 +1,7 @@
 use crate::surface::Work;
 use crate::{ControlBox, Frame, Panel, Rect, Surface, Zones, ends_grey, put};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Waveform {
     /// Every changed pixel ends black or white: fast, no flash.
     Du,
@@ -9,33 +9,13 @@ pub enum Waveform {
     Gc16,
 }
 
-/// One area to send to the panel.
+/// One area to send to the panel. It carries no levels: when it is loaded, they are read out of
+/// the kept frame, so no second copy is made or held, and they are the frame's as it is then.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Update {
     pub area: Rect,
-    /// The area's levels, packed as `Frame`'s are, row by row. Empty for the whole screen:
-    /// those are the kept frame's, read when the update is loaded, so no second screen is held.
-    pub levels: Vec<u16>,
     pub waveform: Waveform,
     pub clear_ghost: bool,
-}
-
-impl Update {
-    /// The rect and levels to load the area from: its own, or, for the whole screen, `shown`,
-    /// the kept frame's.
-    ///
-    /// A whole update has no levels of its own and reads the kept frame when it is loaded, so
-    /// it may be newer than when the update was given out; later area updates, built from their
-    /// own diffs, converge on that frame.
-    pub fn source<'a>(&'a self, shown: &'a [u16]) -> (Rect, &'a [u16]) {
-        if self.levels.is_empty() {
-            let words = self.area.words() * usize::from(self.area.h);
-            debug_assert_eq!(shown.len(), words, "an update with no levels is the screen");
-            (self.area, shown)
-        } else {
-            (self.area, &self.levels)
-        }
-    }
 }
 
 /// The first and the last word at which `old` and `new` differ.
@@ -135,13 +115,8 @@ pub fn diff(panel: &Panel, area: Rect, old: &[u16], new: &[u16]) -> Option<Updat
         changed.row(panel, (area.x, y), o, n);
     }
     let (tight, waveform) = changed.update(panel, area)?;
-    let mut levels = Vec::with_capacity(tight.words() * usize::from(tight.h));
-    for y in tight.y..tight.bottom() {
-        levels.extend_from_slice(&new[panel.words_at(area, tight.x, y, tight.w)]);
-    }
     Some(Update {
         area: tight,
-        levels,
         waveform,
         clear_ghost: false,
     })
@@ -253,7 +228,7 @@ impl<T> Pipeline<T> {
         &self.shown
     }
 
-    /// The whole screen as the component looks now, GC16. Its levels are `shown`'s.
+    /// The whole screen as the component looks now, GC16.
     pub fn first(&mut self, zones: &Zones) -> Update {
         self.draw_whole(zones);
         self.whole()
@@ -289,7 +264,6 @@ impl<T> Pipeline<T> {
     fn whole(&self) -> Update {
         Update {
             area: self.panel.screen(),
-            levels: Vec::new(),
             waveform: Waveform::Gc16,
             clear_ghost: false,
         }
@@ -360,7 +334,6 @@ impl<T> Pipeline<T> {
         sent.into_iter()
             .map(|(area, waveform)| Update {
                 area,
-                levels: self.shown.area(area),
                 waveform,
                 clear_ghost: false,
             })
@@ -477,9 +450,6 @@ mod tests {
         let u = diff(&E1003, AREA, &old, &new).unwrap();
         assert_eq!(u.area, Rect::new(32, 11, 12, 2));
         assert_eq!(u.waveform, Waveform::Gc16);
-        assert_eq!(u.levels.len(), 3 * 2);
-        let levels = E1003.unpack(12, &u.levels);
-        assert_eq!((levels.len(), levels[3], levels[12 + 9]), (24, 0, 7));
         let black = frame(|x, y| if (x, y) == (3, 1) { 0 } else { 15 });
         let u = diff(&E1003, AREA, &old, &black).unwrap();
         assert_eq!(
@@ -567,11 +537,6 @@ mod tests {
                 update.as_ref().map(|u| u.area),
                 tight.map(|t| t.aligned(&panel))
             );
-            if let Some(u) = update {
-                let from = usize::from(u.area.x - 8);
-                let sent = &new[from..from + usize::from(u.area.w)];
-                assert_eq!(panel.unpack(u.area.w, &u.levels), sent);
-            }
         }
     }
 
