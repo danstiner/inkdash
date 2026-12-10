@@ -50,10 +50,9 @@ fn main() -> anyhow::Result<()> {
         unsafe { sys::esp_psram_get_size() } / (1024 * 1024),
         running_slot()
     );
-    // The UI thread, alone on core 1, owns the board and Slint for good. It must stay off the
-    // I/O thread's core: the touch channel spins on contention. Dropping the board
-    // would release the power rails and the panel's bus. Once the chips are up it hands the
-    // I2C bus to this task, the I/O thread.
+    // The UI thread owns the board and Slint for good: dropping the board would release the
+    // power rails and the panel's bus. It is alone on core 1, off the I/O thread's, because the
+    // touch channel spins on contention. Once the chips are up it hands over the I2C bus.
     let (io, worker) = io::pair();
     let (hand, parts) = std::sync::mpsc::sync_channel(1);
     ThreadSpawnConfiguration {

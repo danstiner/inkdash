@@ -16,9 +16,8 @@ use gt911::{Gt911, Report};
 
 use crate::touch::{Stamped, Stats, Touch};
 
-/// The highest a task gets, above Wi-Fi's at 23: a delayed touch is noticed, and Wi-Fi
-/// tolerates a few milliseconds. This task sleeps on the touch interrupt and runs a few short
-/// I2C transfers when it wakes.
+/// Above Wi-Fi's 23: a late touch is felt, and Wi-Fi tolerates a few milliseconds. The task
+/// sleeps on the touch interrupt and runs a few short I2C transfers per wake.
 const PRIORITY: u32 = 24;
 const _: () = assert!(PRIORITY < sys::configMAX_PRIORITIES);
 /// Reports come every 10 ms. Once `BEHIND` wait (80 ms), moves are merged into one held report,

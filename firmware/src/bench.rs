@@ -815,8 +815,7 @@ pub fn taps(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
         loads += 1;
         while let Some((report, at)) = io.try_next() {
             reports += 1;
-            // Logged here, not by the I/O thread, whose reads a slow console would delay: one
-            // short line a report, about 4 KB a second at the controller's rate.
+            // Logged here: a slow console would delay the I/O thread's reads. About 4 KB a second.
             let ms = at.saturating_duration_since(start).as_micros();
             match report {
                 gt911::Report::Touching { fingers, x, y } => {

@@ -35,7 +35,7 @@ pub fn start<B: I2c>(bus: &mut B) -> Result<(), Error<B::Error>> {
     bus.write(ADDRESS, &[MEASURE_HIGH]).map_err(Error::Bus)
 }
 
-/// Reads the result of the measurement `start` requested `MEASURE_MS` ago or more.
+/// Reads the result; call it `MEASURE_MS` or more after `start`.
 pub fn finish<B: I2c>(bus: &mut B) -> Result<f32, Error<B::Error>> {
     let mut b = [0u8; 6];
     bus.read(ADDRESS, &mut b).map_err(Error::Bus)?;
