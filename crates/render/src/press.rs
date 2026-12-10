@@ -49,8 +49,8 @@ struct Slot {
     /// pair only one can wait in memory, or be pressed, at a time.
     clash: Vec<usize>,
     /// Whether it is the pressed look, not the release, that the controller's memory
-    /// holds; `None` at first, and once a load for a control it clashes with has gone over
-    /// the area.
+    /// holds; `None` at first, once a load for a control it clashes with has gone over the
+    /// area, and once an update goes over it while it is held.
     memory: Option<bool>,
     /// An update goes over its area, so its looks are out of date: it takes no touch and is
     /// not prepared.
@@ -135,8 +135,8 @@ impl Scheduler {
     /// over it; with none it takes no press. One that was pressed is released to the kept
     /// frame.
     ///
-    /// Give a change's updates first, then its controls. A pressed control that is gone with
-    /// no update over it would be released to a frame that has no use for it.
+    /// Give a change's updates first, then its controls: an update marks the controls it goes
+    /// over out of date, and this takes their looks again.
     pub fn set_controls(
         &mut self,
         boxes: &[ControlBox],

@@ -48,7 +48,7 @@ pub enum Fault {
     OffGrid(Rect),
     /// DU asked to drive a pixel to a grey.
     GreyUnderDu(Rect),
-    /// `load` got other than the area's levels.
+    /// `load` got a source that doesn't hold the area, or words that aren't the source's.
     Length,
     /// GC16 on the fast table.
     GreyOnFastTable,
