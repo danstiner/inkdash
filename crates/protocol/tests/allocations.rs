@@ -6,7 +6,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-use protocol::{Read, ToDevice, UtcMillis, Widget, decode, home, write_time};
+use protocol::{Read, ToDevice, UtcMillis, Widget, decode, overview, write_time};
 
 static CALLS: AtomicUsize = AtomicUsize::new(0);
 
@@ -102,7 +102,7 @@ fn reads_without_allocating(bytes: &[u8], has_locale: bool) {
                 let showing = clock.showing(state.context.now);
                 starts = starts.max(clock.tomorrow.starts);
                 weekdays += showing.weekday.len() + showing.date.len();
-                clocks += usize::from(slot.id == home::TOP_1);
+                clocks += usize::from(slot.id == overview::TOP_1);
             }
         }
     }

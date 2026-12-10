@@ -6,7 +6,8 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use protocol::{
-    Clock, Context, DashState, Day, LayoutId, Slot, Slots, TimeZoneChange, UtcMillis, Widget, home,
+    Clock, Context, DashState, Day, LayoutId, Slot, Slots, TimeZoneChange, UtcMillis, Widget,
+    overview,
 };
 
 use crate::text::display;
@@ -113,13 +114,13 @@ pub fn context(zone: &TimeZone, now: Timestamp) -> Context {
     }
 }
 
-/// The state to send: the home layout, with the clock in its first top slot.
+/// The state to send: the overview layout, with the clock in the top row's wide slot.
 pub fn state(context: Context, clock: Clock<'_>) -> DashState<'_> {
     DashState {
         context,
-        layout: LayoutId::HOME,
+        layout: LayoutId::OVERVIEW,
         slots: Slots::from(vec![Slot {
-            id: home::TOP_1,
+            id: overview::TOP_1,
             widget: Widget::Clock(clock),
         }]),
         locale: None,
@@ -146,17 +147,17 @@ mod tests {
     }
 
     #[test]
-    fn the_state_is_the_home_layout_with_the_clock_in_top_1() {
+    fn the_state_is_the_overview_layout_with_the_clock_in_top_1() {
         let z = zone("America/New_York");
         let now = at("2025-12-09T03:00:00Z");
         let l = ClockLabels::at(&z, now);
         let s = state(context(&z, now), l.clock());
         assert_eq!(s.context, context(&z, now));
-        assert_eq!(s.layout, LayoutId::HOME);
+        assert_eq!(s.layout, LayoutId::OVERVIEW);
         assert_eq!(
             s.slots.iter().collect::<Vec<_>>(),
             [Slot {
-                id: home::TOP_1,
+                id: overview::TOP_1,
                 widget: Widget::Clock(l.clock()),
             }]
         );

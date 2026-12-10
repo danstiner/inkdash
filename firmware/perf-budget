@@ -35,9 +35,9 @@ device.loop.draw/checkbox/cold.median_us 576866
 device.loop.draw/checkbox/layout.median_us 499217
 device.loop.draw/checkbox/prep.median_us 68801
 device.loop.draw/checkbox/warm.median_us 241646
-device.loop.draw/dashboard/cold.median_us 444542
-device.loop.draw/dashboard/layout.median_us 391216
-device.loop.draw/dashboard/prep.median_us 62602
+device.loop.draw/dashboard/cold.median_us 597220
+device.loop.draw/dashboard/layout.median_us 460408
+device.loop.draw/dashboard/prep.median_us 80287
 device.loop.draw/dashboard/warm.median_us 237334
 device.loop.draw/glyphs/cold.median_us 1788964
 device.loop.draw/glyphs/layout.median_us 835989
@@ -76,7 +76,7 @@ device.loop.reduce/plain.median_us 131497
 device.loop.tap/walk.median_us 21752
 device.loop.turn/buttons.median_us 277619
 device.loop.turn/checkbox.median_us 493938
-device.loop.turn/dashboard.median_us 364926
+device.loop.turn/dashboard.median_us 437304
 device.loop.turn/glyphs.median_us 821800
 device.loop.turn/icons.median_us 377296
 device.loop.turn/navigation.median_us 282509

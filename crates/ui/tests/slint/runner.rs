@@ -550,14 +550,14 @@ pub fn the_kept_frame_equals_a_fresh_render_after_every_step() -> Result<(), Str
 /// swap through `advance`.
 pub fn the_kept_frame_equals_a_fresh_render_across_the_ink_heavy_pages() -> Result<(), String> {
     let states = [
-        (View::Glyphs, "grid"),
-        (View::Tokens, "grid"),
-        (View::Text, "grid"),
-        (View::Icons, "grid"),
-        (View::Dashboard, "grid"),
+        (View::Glyphs, "overview"),
+        (View::Tokens, "overview"),
+        (View::Text, "overview"),
+        (View::Icons, "overview"),
+        (View::Dashboard, "overview"),
         (View::Dashboard, "test-columns"),
-        (View::TouchSizes, "grid"),
-        (View::Buttons, "grid"),
+        (View::TouchSizes, "overview"),
+        (View::Buttons, "overview"),
     ];
     let mut seed = 0x9e37_79b9_u32;
     let mut rand = move |n: usize| {

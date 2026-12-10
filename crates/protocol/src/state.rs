@@ -156,22 +156,25 @@ impl<C> Encode<C> for Widget<'_> {
 }
 
 /// A position in the state's layout. The layout gives the number its meaning. This crate
-/// names each layout's positions (see [`home`]) but never checks an id against them; a
+/// names each layout's positions (see [`overview`]) but never checks an id against them; a
 /// device's layout code ignores the numbers its layout lacks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SlotId(pub u8);
 
-/// The positions of [`LayoutId::HOME`].
-pub mod home {
+/// The positions of [`LayoutId::OVERVIEW`], numbered in reading order: the top row (two thirds, then
+/// one third), the middle row's three, then the bottom row's four.
+pub mod overview {
     use super::SlotId;
 
     pub const TOP_1: SlotId = SlotId(0);
     pub const TOP_2: SlotId = SlotId(1);
-    pub const TOP_3: SlotId = SlotId(2);
-    pub const CARD_1: SlotId = SlotId(3);
-    pub const CARD_2: SlotId = SlotId(4);
-    pub const CARD_3: SlotId = SlotId(5);
-    pub const CARD_4: SlotId = SlotId(6);
+    pub const MIDDLE_1: SlotId = SlotId(2);
+    pub const MIDDLE_2: SlotId = SlotId(3);
+    pub const MIDDLE_3: SlotId = SlotId(4);
+    pub const BOTTOM_1: SlotId = SlotId(5);
+    pub const BOTTOM_2: SlotId = SlotId(6);
+    pub const BOTTOM_3: SlotId = SlotId(7);
+    pub const BOTTOM_4: SlotId = SlotId(8);
 }
 
 impl<C> Encode<C> for SlotId {
@@ -354,7 +357,7 @@ pub struct LayoutId(#[n(0)] pub u8);
 
 impl LayoutId {
     /// The only layout so far.
-    pub const HOME: LayoutId = LayoutId(0);
+    pub const OVERVIEW: LayoutId = LayoutId(0);
 }
 
 /// What every message knows: the add-on's clock and the house's time zone.
