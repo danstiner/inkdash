@@ -28,6 +28,7 @@ minicbor = { version = "2.3.1", features = ["std"] }
 icu_datetime = "2.4.0"
 icu_decimal = "2.4.0"
 icu_locale = "2.4.0"
+icu_properties = "2.4.0"
 icu_provider = "2.4.0"
 
 [dev-dependencies]
