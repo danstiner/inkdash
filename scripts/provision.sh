@@ -3,12 +3,12 @@
 # the add-on's host, port and token. Nothing the script is given is printed, logged or put on a
 # command line; the values pass through files in a private folder that is removed on every exit.
 # Usage: scripts/provision.sh [--dummy] [--pin CERT_FILE]
-#        scripts/provision.sh --check-leaks
+#        scripts/provision.sh --leak-check
 # Run it in a terminal with the E1003 plugged in. It asks for each value; the password and the
 # token are not echoed. The port is 8766 unless you type another.
 # --dummy writes made-up values and asks nothing.
 # --pin also writes CERT_FILE (a public certificate) as the blob `pin`.
-# --check-leaks asks for the same values and prints how many times each is in `git log -p --all` and
+# --leak-check asks for the same values and prints how many times each is in `git log -p --all` and
 # in out/, and nothing else.
 # Environment: ESPFLASH_PORT, as for flash.sh.
 # The key names are firmware/src/settings.rs's; keep the two in step.
@@ -20,18 +20,18 @@ check=
 while [ $# -gt 0 ]; do
     case "$1" in
         --dummy) dummy=1 ;;
-        --check-leaks) check=1 ;;
+        --leak-check) check=1 ;;
         --pin)
-            [ $# -ge 2 ] || { echo "usage: $0 [--dummy] [--pin CERT_FILE] | --check-leaks" >&2; exit 2; }
+            [ $# -ge 2 ] || { echo "usage: $0 [--dummy] [--pin CERT_FILE] | --leak-check" >&2; exit 2; }
             pin=$2
             shift
             ;;
-        *) echo "usage: $0 [--dummy] [--pin CERT_FILE] | --check-leaks" >&2; exit 2 ;;
+        *) echo "usage: $0 [--dummy] [--pin CERT_FILE] | --leak-check" >&2; exit 2 ;;
     esac
     shift
 done
 if [ -n "$check" ] && { [ -n "$dummy" ] || [ -n "$pin" ]; }; then
-    echo "error: --check-leaks takes no other option." >&2
+    echo "error: --leak-check takes no other option." >&2
     exit 2
 fi
 if [ -n "$pin" ] && [ ! -f "$pin" ]; then
