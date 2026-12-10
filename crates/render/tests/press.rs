@@ -618,7 +618,7 @@ fn an_update_queued_before_a_later_one_over_the_held_control_is_gc16() {
     assert!(!r.said().contains("U:Du"), "{}", r.said());
 }
 
-/// Queues the update for `cells`, as the runner does for each of a change's updates.
+/// Queues the update for `cells` and returns the waveform it had on its own.
 fn queue(r: &mut Rig, cells: u16) -> Waveform {
     let update = r.flip(cells);
     let waveform = update.waveform;
@@ -626,7 +626,6 @@ fn queue(r: &mut Rig, cells: u16) -> Waveform {
     waveform
 }
 
-/// Queues the update for `cells` with `clear_ghost`.
 fn queue_ghost(r: &mut Rig, cells: u16) {
     let update = Update {
         clear_ghost: true,
@@ -635,8 +634,7 @@ fn queue_ghost(r: &mut Rig, cells: u16) {
     r.s.update(update);
 }
 
-/// What the updates did, once settled: the loads and the shows of every area that is not a
-/// control's, in order.
+/// Settles, then counts the loads and lists the shows of every area that is not a control's.
 fn done(r: &mut Rig) -> (usize, Vec<Waveform>) {
     set_controls(&mut r.s, r.flips);
     r.steps(None);
@@ -656,7 +654,7 @@ fn done(r: &mut Rig) -> (usize, Vec<Waveform>) {
 const SPANNING: u16 = BESIDE | 1 << 8;
 /// A grey turns in cell 4, in an update that sticks out of the one above.
 const GREY_OUT: u16 = OVER_A | 1 << 5;
-/// A grey turns in cell 12, which the one above does not meet.
+/// A grey turns in cell 12, which `SPANNING` does not meet.
 const GREY_APART: u16 = 1 << 12;
 
 const DU: Waveform = Waveform::Du;
@@ -664,7 +662,6 @@ const GC16: Waveform = Waveform::Gc16;
 
 #[test]
 fn an_update_loaded_after_a_grey_change_it_spans_is_not_in_du() {
-    // The first loads the frame as it is by then, with the grey in it, so it is GC16.
     let mut r = Rig::new();
     assert_eq!(queue(&mut r, SPANNING), DU);
     assert_eq!(queue(&mut r, GREY_OUT), GC16);
@@ -756,7 +753,8 @@ fn queued_overlapping_updates_never_put_a_grey_under_du() {
             let mut u = r.flip(cells);
             u.clear_ghost = rand(&mut seed, 4) == 0;
             r.s.update(u);
-            // A touch or a lift now and then, from its own numbers, so held controls take part.
+            // A touch or a lift now and then, so held controls take part. They draw from a second
+            // seed, so the update sequence stays the one that catches the hazard.
             let now = r.m.now();
             match rand(&mut fingers, 6) {
                 0 => drop(r.s.touch((200, 140), now)),

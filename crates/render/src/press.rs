@@ -193,21 +193,17 @@ impl Scheduler {
     /// next `set_controls`, which must follow. A press there whose ink has not started is
     /// forgotten.
     ///
-    /// An update carries no levels. They are read from the kept frame when it is loaded, so
-    /// they are as new as every update given so far, not as of this call. A queued update's
-    /// own changes may then lie beside a grey that a later update made, and in DU it would
-    /// drive that grey. So an update in GC16 makes every queued update it meets GC16. This
-    /// is enough because every changed pixel lies inside some update's area. An update
-    /// already loaded is never touched: it has read its levels and is on its way out.
+    /// Its levels are read from the kept frame when it is loaded, so an earlier DU update can
+    /// read a grey that a later change made. So a GC16 update makes every queued update it
+    /// meets GC16. That is enough because every pixel a change alters lies inside one of its
+    /// update areas. An update already loaded is never touched.
     ///
-    /// Over a held control, the release shows the kept frame, which already has every queued
-    /// update's change. The release is then GC16, and so is any update queued earlier that
-    /// meets the control.
+    /// Over a held control it makes the release GC16, and each queued update that meets the
+    /// control: the release shows the kept frame, which already has their changes.
     ///
     /// An update that holds queued ones replaces them, and one that a queued update holds is
-    /// dropped into it. The waveform is the stronger of the two, and `clear_ghost` of either
-    /// stays. Promotion over a replacing update's larger area is conservative: it may make a
-    /// queued update GC16 that a smaller area would have left in DU, never the reverse.
+    /// dropped into it, with the stronger waveform and the `clear_ghost` of either. Promotion
+    /// over a replacing update's larger area is conservative.
     pub fn update(&mut self, mut update: Update) {
         for (i, s) in self.slots.iter_mut().enumerate() {
             if s.under(&update.area) {

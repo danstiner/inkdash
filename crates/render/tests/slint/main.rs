@@ -375,8 +375,7 @@ fn a_change_over_most_of_the_screen_is_one_gc16_of_the_whole() -> Result<(), Str
     eq(u[0].area.w <= 64 && u[0].area.h <= 40, true)
 }
 
-/// An update holds no levels: the whole screen is its area, and what it loads is the kept
-/// frame, which is the page.
+/// What it loads is the kept frame, which is the page.
 fn a_whole_update_is_the_screen() -> Result<(), String> {
     let mut p = pipe();
     let first = p.first(&Zones::default());
@@ -798,8 +797,7 @@ fn a_second_redraw_reuses_its_buffer() -> Result<(), String> {
     eq(p.shown().levels.as_ptr() == at, true)
 }
 
-/// Every pixel that `advance` or `redraw` changes in the kept frame lies inside the union of
-/// the updates it returns: the promotion of queued updates rests on it.
+/// For `advance` and `redraw` alike. The scheduler's promotion of queued updates rests on it.
 fn changed_pixels_lie_inside_the_updates() -> Result<(), String> {
     type Change = fn(&Pipe);
     let changes: [(&str, Change); 7] = [

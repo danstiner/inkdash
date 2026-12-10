@@ -17,8 +17,8 @@ pub trait Controller {
 
 /// The plain path: the real table, load, show, wait; GC16 once more for `clear_ghost`.
 ///
-/// A `Controller` may leave the fast table on, so `send` switches it off first. The update's
-/// levels are `shown`'s, the kept frame's, as they are when it is loaded.
+/// A `Controller` may leave the fast table on, so `send` switches it off first. `shown` is the
+/// kept frame.
 pub fn send<C: Controller>(c: &mut C, update: &Update, shown: &Frame) -> Result<(), C::Error> {
     c.wait()?;
     c.fast_table(false)?;

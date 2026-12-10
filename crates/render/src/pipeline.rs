@@ -10,8 +10,7 @@ pub enum Waveform {
     Gc16,
 }
 
-/// One area to send to the panel. It carries no levels: when it is loaded, they are read out of
-/// the kept frame, so no second copy is made or held, and they are the frame's as it is then.
+/// One area to send to the panel. Its levels are read from the kept frame when it is loaded.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Update {
     pub area: Rect,
