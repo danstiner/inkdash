@@ -12,7 +12,7 @@ use esp_idf_svc::hal::gpio::AnyInputPin;
 use esp_idf_svc::hal::i2c::I2cDriver;
 use esp_idf_svc::hal::task::asynch::Notification;
 use esp_idf_svc::sys;
-use gt911::Gt911;
+use gt911::{Gt911, Report};
 
 use crate::touch::{Stamped, Stats, Touch};
 
@@ -21,10 +21,15 @@ use crate::touch::{Stamped, Stats, Touch};
 /// I2C transfers when it wakes.
 const PRIORITY: u32 = 24;
 const _: () = assert!(PRIORITY < sys::configMAX_PRIORITIES);
-/// 1.3 s of a finger's reports, at one every 10 ms. A report that finds the queue full is
-/// dropped: the newest, never one the UI is about to take. A dropped tail doesn't split a
-/// touch, for the gestures' clock is the time listened, not the stamps.
-const QUEUE: usize = 128;
+/// Reports come every 10 ms. Once `BEHIND` wait (80 ms), moves are merged into one held report,
+/// so a UI busy for a page turn or a cold draw leaves `BEHIND` moves, the held one, a lift and
+/// the next down. The rest of `QUEUE` is slack for taps in a row; a report that finds it full is
+/// dropped, and a dropped lift is the UI's silence timeout.
+const QUEUE: usize = 16;
+const BEHIND: usize = 8;
+/// A held move older than this when the next report comes belongs to a touch that is over; the
+/// gestures count 100 ms of silence as a lift too.
+const STALE: Duration = Duration::from_millis(100);
 /// The sensor is read this often.
 const EVERY: Duration = Duration::from_secs(60);
 /// A reading that failed is tried again after this.
@@ -62,6 +67,8 @@ pub struct Io {
 pub struct Worker {
     reports: SyncSender<Stamped>,
     shared: Arc<Shared>,
+    /// The newest move not sent while the UI was behind: the most fingers seen, the latest place.
+    held: Option<Stamped>,
     warned: Option<Instant>,
 }
 
@@ -84,6 +91,7 @@ pub fn pair() -> (Io, Worker) {
         Worker {
             reports: tx,
             shared,
+            held: None,
             warned: None,
         },
     )
@@ -181,7 +189,38 @@ impl Worker {
         }
     }
 
+    /// Hands a report to the UI thread; never waits.
     fn send(&mut self, report: Stamped) {
+        let held = self
+            .held
+            .take()
+            .filter(|(_, at)| report.1.duration_since(*at) < STALE);
+        if let (Report::Touching { fingers, x, y }, true) = (report.0, self.depth() >= BEHIND) {
+            let most = match held {
+                Some((Report::Touching { fingers: f, .. }, _)) => f.max(fingers),
+                _ => fingers,
+            };
+            self.held = Some((
+                Report::Touching {
+                    fingers: most,
+                    x,
+                    y,
+                },
+                report.1,
+            ));
+            return;
+        }
+        if let Some(held) = held {
+            self.push(held);
+        }
+        self.push(report);
+    }
+
+    fn depth(&self) -> usize {
+        self.shared.queued.load(Ordering::Relaxed)
+    }
+
+    fn push(&mut self, report: Stamped) {
         let s = &self.shared;
         let depth = s.queued.fetch_add(1, Ordering::Relaxed) + 1;
         s.deepest.fetch_max(depth, Ordering::Relaxed);
