@@ -136,7 +136,7 @@ impl<A: Fn(&Hello, &Secret) -> bool> Server<A> {
     }
 
     /// `peer` only keys the lockout. The security checks are the lockout here, before anything
-    /// is read, and [`Self::authorize`] in the upgrade; a refusal there is counted below.
+    /// is read, and `authorize` in the upgrade; a refusal there is counted below.
     pub async fn handle<S: AsyncRead + AsyncWrite + Unpin>(&self, stream: S, peer: IpAddr) {
         // Security: a locked-out address is dropped unanswered.
         if self.lockout.lock().unwrap().locked(peer, Instant::now()) {
