@@ -435,6 +435,7 @@ impl<T> Pipeline<T> {
         pressed.truncate(words * usize::from(area.h));
         pressed.shrink_to_fit();
         // Where Slint redrew nothing within the area, the cut alone makes the pressed look.
+        // Its rects and the clip are on the 4 px grid, so a word is inside one or outside them all.
         let redrawn = |x: u16, y: u16| {
             Surface::areas(region.as_ref(), Some(clip)).any(|r| r.holds(Rect::new(x, y, 4, 1)))
         };

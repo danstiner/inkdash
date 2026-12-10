@@ -502,7 +502,9 @@ struct ChangedLines<'a, F> {
     zones: &'a Zones<'a>,
     row: &'a mut F,
     line: Vec<Grey>,
-    /// One row's packed levels.
+    /// One row's packed levels. It is not filled white between rows, so the pad nibbles of a
+    /// partial last word keep the row before's. Harmless while panel widths are multiples of 4,
+    /// as the E1003's is.
     levels: Vec<u16>,
     /// Only these rows and columns are drawn.
     clip: Option<Rect>,
