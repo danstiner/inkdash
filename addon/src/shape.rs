@@ -74,19 +74,28 @@ fn labels(zone: &TimeZone, date: Date) -> Labels {
     }
 }
 
-/// The house's today and tomorrow at `now`, and its offset with the next change that falls
-/// before tomorrow ends.
+/// The next transition after `now` that changes the offset; abbreviation-only ones do not.
+fn next_offset_change(zone: &TimeZone, now: Timestamp) -> Option<(Timestamp, i32)> {
+    let current = zone.to_offset(now);
+    zone.following(now)
+        .find(|t| t.offset() != current)
+        .map(|t| (t.timestamp(), t.offset().seconds()))
+}
+
+/// The house's today and tomorrow at `now`, and its offset with the next offset change that
+/// falls before tomorrow ends. Only that first change is sent, not any after it.
+///
+/// `now` must be a time near the present, well inside jiff's range; the dates around it are
+/// assumed to exist, and a `now` at the edge of the range panics.
 pub fn state(zone: &TimeZone, now: Timestamp) -> Shaped {
     let today = zone.to_datetime(now).date();
     let tomorrow = day_after(today);
     let ends = start_of(zone, day_after(tomorrow));
-    let next = zone
-        .following(now)
-        .next()
-        .filter(|t| t.timestamp() < ends)
-        .map(|t| TimeZoneChange {
-            at: millis(t.timestamp()),
-            offset_s: t.offset().seconds(),
+    let next = next_offset_change(zone, now)
+        .filter(|&(at, _)| at < ends)
+        .map(|(at, offset_s)| TimeZoneChange {
+            at: millis(at),
+            offset_s,
         });
     Shaped {
         context: Context {
@@ -101,12 +110,13 @@ pub fn state(zone: &TimeZone, now: Timestamp) -> Shaped {
     }
 }
 
-/// When `state` next gives a different answer: the next local midnight or zone change.
+/// When `state` next gives a different answer: the next local midnight or offset change.
+/// The same range limit on `now` as `state` applies.
 pub fn next_change(zone: &TimeZone, now: Timestamp) -> Timestamp {
     let today = zone.to_datetime(now).date();
     let midnight = start_of(zone, day_after(today));
-    match zone.following(now).next() {
-        Some(t) => midnight.min(t.timestamp()),
+    match next_offset_change(zone, now) {
+        Some((at, _)) => midnight.min(at),
         None => midnight,
     }
 }
@@ -115,8 +125,7 @@ pub fn next_change(zone: &TimeZone, now: Timestamp) -> Timestamp {
 mod tests {
     use super::*;
 
-    // Zones are named for their rules only: New York changes its clocks, Kolkata never does,
-    // and Sao Paulo once put its clocks forward at midnight.
+    // Zones are named for their rules only: New York changes its clocks and Kolkata never does.
     fn zone(name: &str) -> TimeZone {
         TimeZone::get(name).unwrap()
     }
@@ -167,13 +176,61 @@ mod tests {
         assert_eq!(c.tomorrow.starts.0 - c.today.starts.0, 23 * 3_600_000);
     }
 
+    /// Clocks go forward at 00:00 on the second Sunday of March (the gap swallows midnight)
+    /// and back at 01:00 daylight time on the first Sunday of November (midnight happens twice).
+    fn rule_zone() -> TimeZone {
+        TimeZone::posix("CST5CDT,M3.2.0/0,M11.1.0/1").unwrap()
+    }
+
     #[test]
     fn a_midnight_that_does_not_exist_starts_at_one() {
-        // Sao Paulo's clocks went from 00:00 to 01:00 on 2018-11-04.
-        let s = state(&zone("America/Sao_Paulo"), at("2018-11-03T15:00:00Z"));
+        let s = state(&rule_zone(), at("2025-03-08T15:00:00Z"));
         let c = clock(&s);
-        assert_eq!(c.tomorrow.date, "4 November");
-        assert_eq!(c.tomorrow.starts, millis(at("2018-11-04T03:00:00Z")));
+        assert_eq!(c.tomorrow.date, "9 March");
+        assert_eq!(c.tomorrow.starts, millis(at("2025-03-09T05:00:00Z")));
+    }
+
+    #[test]
+    fn a_day_is_25_hours_when_the_clocks_go_back() {
+        let s = state(&rule_zone(), at("2025-11-02T12:00:00Z"));
+        let c = clock(&s);
+        assert_eq!(c.tomorrow.starts.0 - c.today.starts.0, 25 * 3_600_000);
+    }
+
+    #[test]
+    fn a_midnight_that_happens_twice_takes_the_earlier() {
+        let s = state(&rule_zone(), at("2025-11-01T15:00:00Z"));
+        let c = clock(&s);
+        assert_eq!(c.tomorrow.date, "2 November");
+        assert_eq!(c.tomorrow.starts, millis(at("2025-11-02T04:00:00Z")));
+    }
+
+    #[test]
+    fn a_change_at_now_is_already_in_force() {
+        let s = state(&rule_zone(), at("2025-03-09T05:00:00Z"));
+        let tz = s.state().context.tz;
+        // The next change is in November, past the horizon.
+        assert_eq!((tz.offset_s, tz.next), (-4 * 3600, None));
+    }
+
+    #[test]
+    fn a_change_exactly_at_the_horizon_is_not_sent() {
+        // Tomorrow is the 8th, which ends at the 9th's start: the instant of the change.
+        let s = state(&rule_zone(), at("2025-03-07T12:00:00Z"));
+        assert_eq!(s.state().context.tz.next, None);
+        // A moment later the 9th is tomorrow, and the change falls inside it.
+        let s = state(&rule_zone(), at("2025-03-08T12:00:00Z"));
+        assert!(s.state().context.tz.next.is_some());
+    }
+
+    #[test]
+    fn a_transition_that_keeps_the_offset_is_not_a_change() {
+        // Only the abbreviation differs between the two halves of the year.
+        let z = TimeZone::posix("AAA5BBB5,M3.2.0/0,M11.1.0/1").unwrap();
+        let now = at("2025-03-08T12:00:00Z");
+        let s = state(&z, now);
+        assert_eq!(s.state().context.tz.next, None);
+        assert_eq!(next_change(&z, now), at("2025-03-09T05:00:00Z"));
     }
 
     #[test]
