@@ -396,6 +396,7 @@ impl<T> Pipeline<T> {
     }
 
     fn look(&mut self, c: &ControlBox) -> Option<Look> {
+        let clip = c.drawn.aligned(&self.panel);
         // The zones the frame shown was drawn through, and the same with the control cut.
         let (pictures, cut) = (&self.zones.0, &self.zones.1);
         let as_shown = Zones { pictures, cut };
@@ -406,8 +407,8 @@ impl<T> Pipeline<T> {
         };
         let live = &self.live.0;
         live.press(c.tap.x + c.tap.w / 2, c.tap.y + c.tap.h / 2);
-        // Only what the press dirtied is drawn: no other line of the scene is walked.
-        let redrawn = live.render_changed(&as_held);
+        // Only what the press dirtied inside the box is drawn: no other line of the scene is walked.
+        let redrawn = live.render_clipped(&as_held, Some(clip));
         live.cancel();
         // Letting go is drawn too. Where that is not the frame shown, `advance` draws again.
         for (r, levels) in live.render_changed(&as_shown) {
@@ -416,7 +417,7 @@ impl<T> Pipeline<T> {
             }
         }
         let all = redrawn.iter().map(|(r, _)| *r).reduce(|a, b| a.union(&b))?;
-        let area = all.overlap(&c.drawn.aligned(&self.panel))?;
+        let area = all.overlap(&clip)?;
         let normal = self.shown.area(area);
         let panel = self.panel;
         // Where Slint redrew nothing, the cut alone makes the pressed look.
