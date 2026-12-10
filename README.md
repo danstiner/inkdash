@@ -28,7 +28,7 @@ Designed to run for months on a battery, so you can put it wherever it's most us
 The firmware in `firmware/` builds with `cd firmware && cargo build --release` after `scripts/patch-crates.sh` (run once) has made the patched crates in `.patched/`, using the `esp` Rust toolchain: `cargo install espup espflash@4 ldproxy`, then `espup install --toolchain-version 1.97.0.0`.
 
 `scripts/provision.sh`, run in your own terminal with the E1003 plugged in, asks for the Wi-Fi network's name and password and the add-on's host, port and token, and writes them to the device's `nvs` partition. It prints no value, and `scripts/flash.sh` never erases that partition.
-`scripts/provision.sh --scan` asks for the same values and counts how often each is in the git history and `out/`; every count should be 0.
+`scripts/provision.sh --check-leaks` asks for the same values and counts how often each is in the git history and `out/`; every count should be 0.
 `--dummy` writes made-up values without asking, and `--pin <file>` also stores a certificate.
 
 After changing `firmware/sdkconfig.defaults`, delete the generated `firmware/sdkconfig` so the build picks the change up.
