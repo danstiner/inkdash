@@ -72,6 +72,7 @@ device.loop.printable/calendar.median_us 2871
 device.loop.reduce/cut.median_us 132624
 device.loop.reduce/picture.median_us 127218
 device.loop.reduce/plain.median_us 131497
+device.loop.tap/walk.median_us 21752
 device.loop.turn/buttons.median_us 277619
 device.loop.turn/checkbox.median_us 493938
 device.loop.turn/dashboard.median_us 364926

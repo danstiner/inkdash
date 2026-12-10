@@ -17,7 +17,7 @@ use states::{EntityId, States};
 pub const DEFAULT_URL: &str = "ws://supervisor/core/websocket";
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct House {
+pub struct Home {
     pub connected: bool,
     pub time_zone: Option<String>,
 }
@@ -33,15 +33,15 @@ pub enum Fatal {
 pub async fn run(
     url: &str,
     token: Secret,
-    house: watch::Sender<House>,
+    home: watch::Sender<Home>,
     states: watch::Sender<States>,
     wanted: Vec<EntityId>,
 ) -> Fatal {
     let mut backoff = Backoff::new();
     loop {
         let mut read_config = false;
-        let Err(ended) = converse(url, &token, &wanted, &house, &states, &mut read_config).await;
-        house.send_modify(|h| h.connected = false);
+        let Err(ended) = converse(url, &token, &wanted, &home, &states, &mut read_config).await;
+        home.send_modify(|h| h.connected = false);
         states.send_modify(|s| s.clear());
         match ended {
             Fail::Refused => {
@@ -65,7 +65,7 @@ async fn converse(
     url: &str,
     token: &Secret,
     wanted: &[EntityId],
-    house: &watch::Sender<House>,
+    home: &watch::Sender<Home>,
     states: &watch::Sender<States>,
     read_config: &mut bool,
 ) -> Result<Infallible, Fail> {
@@ -91,7 +91,7 @@ async fn converse(
             Ok(Some(Ok(_))) => continue,
             Ok(Some(Err(e))) => return Err(Fail::Broken(format!("socket error: {e}"))),
         };
-        *read_config |= publish(step.events, house, states);
+        *read_config |= publish(step.events, home, states);
         for text in step.send {
             // A peer that stops reading must not hang the client.
             match timeout_at(deadline(&session), tx.send(Message::text(text))).await {
@@ -104,21 +104,17 @@ async fn converse(
 }
 
 /// True when the events include the config.
-fn publish(
-    events: Vec<Event>,
-    house: &watch::Sender<House>,
-    states: &watch::Sender<States>,
-) -> bool {
+fn publish(events: Vec<Event>, home: &watch::Sender<Home>, states: &watch::Sender<States>) -> bool {
     let mut read_config = false;
     for event in events {
         match event {
             Event::SignedIn => {
                 log::info!("signed in to Home Assistant");
-                house.send_modify(|h| h.connected = true);
+                home.send_modify(|h| h.connected = true);
             }
             Event::TimeZone(zone) => {
                 read_config = true;
-                house.send_modify(|h| h.time_zone = Some(zone));
+                home.send_modify(|h| h.time_zone = Some(zone));
             }
             Event::Entities(event) => {
                 states.send_modify(|s| {

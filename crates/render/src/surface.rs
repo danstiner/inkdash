@@ -307,6 +307,11 @@ impl Surface {
 
     /// Draws what changed since the last draw: each area on the grid, with its packed levels.
     pub fn render_changed(&self, zones: &Zones) -> Vec<(Rect, Vec<u16>)> {
+        self.render_clipped(zones, None)
+    }
+
+    /// `render_changed`, drawing only the part within `clip`, on the grid.
+    pub fn render_clipped(&self, zones: &Zones, clip: Option<Rect>) -> Vec<(Rect, Vec<u16>)> {
         let mut spans = Spans::default();
         let mut region = None;
         self.window.draw_if_needed(|renderer| {
@@ -316,6 +321,7 @@ impl Surface {
                 zones,
                 spans: &mut spans,
                 line: vec![Grey(255); usize::from(self.panel.width)],
+                clip,
             };
             region = Some(self.walk(renderer, lines));
         });
@@ -325,13 +331,14 @@ impl Surface {
         let (panel, white) = (self.panel, Panel::flat(self.panel.levels - 1));
         region
             .iter()
-            .map(|(pos, size)| {
+            .filter_map(|(pos, size)| {
                 let area = Rect::new(
                     pos.x as u16,
                     pos.y as u16,
                     size.width as u16,
                     size.height as u16,
                 );
+                let area = clip.map_or(Some(area), |clip| area.overlap(&clip))?;
                 let mut levels = vec![white; area.words() * usize::from(area.h)];
                 for span in spans
                     .spans
@@ -345,7 +352,7 @@ impl Surface {
                         levels[panel.words_at(area, a, span.y, b - a)].copy_from_slice(from);
                     }
                 }
-                (area, levels)
+                Some((area, levels))
             })
             .collect()
     }
@@ -491,6 +498,8 @@ struct ChangedLines<'a> {
     zones: &'a Zones<'a>,
     spans: &'a mut Spans,
     line: Vec<Grey>,
+    /// Only these rows and columns are drawn.
+    clip: Option<Rect>,
 }
 
 impl LineBufferProvider for ChangedLines<'_> {
@@ -502,27 +511,39 @@ impl LineBufferProvider for ChangedLines<'_> {
         range: core::ops::Range<usize>,
         render_fn: impl FnOnce(&mut [Grey]),
     ) {
+        // Slint's dirty areas are on the grid, so a line is whole words from its start.
+        assert!(range.start.is_multiple_of(4), "a line from {}", range.start);
+        let part = self.clip.map_or(range.clone(), |c| {
+            let (from, to) = (range.start.max(c.x.into()), range.end.min(c.right().into()));
+            if (c.y..c.bottom()).contains(&(y as u16)) {
+                from..to.max(from)
+            } else {
+                0..0
+            }
+        });
+        if part.is_empty() {
+            return;
+        }
         Counts::add(&self.counts.lines, 1);
-        Counts::add(&self.counts.pixels, range.len());
+        Counts::add(&self.counts.pixels, part.len());
         let line = &mut self.line[..range.len()];
         line.fill(Grey(255));
         render_fn(line);
-        // Slint's dirty areas are on the grid, so a line is whole words from its start.
-        assert!(range.start.is_multiple_of(4), "a line from {}", range.start);
         let at = self.spans.data.len();
         let white = Panel::flat(self.panel.levels - 1);
-        (self.spans.data).resize(at + range.len().div_ceil(4), white);
+        (self.spans.data).resize(at + part.len().div_ceil(4), white);
+        let from = part.start - range.start;
         self.panel.reduce(
-            line,
-            range.start as u16,
+            &line[from..from + part.len()],
+            part.start as u16,
             y as u16,
             self.zones,
             &mut self.spans.data[at..],
         );
         self.spans.spans.push(Span {
             y: y as u16,
-            x: range.start as u16,
-            len: range.len() as u16,
+            x: part.start as u16,
+            len: part.len() as u16,
             at,
         });
     }

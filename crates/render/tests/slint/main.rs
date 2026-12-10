@@ -532,6 +532,25 @@ fn a_look_is_what_a_press_redraws_through_the_cut() -> Result<(), String> {
     eq(p.looks(&[pad])[0].as_ref() == Some(look), true)
 }
 
+/// A look draws only inside its control's box: with the box over half the pad, the press is
+/// drawn over that half alone, though it redraws the whole pad.
+fn a_look_draws_only_inside_its_box() -> Result<(), String> {
+    let pixels = |drawn: Rect| -> Result<(usize, Rect), String> {
+        let mut p = pipe();
+        p.first(&Zones::default());
+        let before = p.work().pixels;
+        let control = ControlBox { drawn, tap: PAD };
+        let looks = p.looks(&[control]);
+        let look = looks[0].as_ref().ok_or("no look")?;
+        Ok((p.work().pixels - before, look.area))
+    };
+    let half = Rect::new(PAD.x, PAD.y, PAD.w / 2, PAD.h);
+    let (whole, _) = pixels(PAD)?;
+    let (part, area) = pixels(half)?;
+    eq(half.aligned(&E1003).holds(area), true)?;
+    eq(part < whole, true)
+}
+
 fn looks_walk_no_scene_and_keep_what_is_not_yet_drawn() -> Result<(), String> {
     let mut p = pipe();
     p.first(&Zones::default());
@@ -879,6 +898,10 @@ fn main() {
                 a_look_over_a_picture_is_drawn_through_the_frame_s_zones,
             ),
             Case::new("a_look_never_clicks", a_look_never_clicks),
+            Case::new(
+                "a_look_draws_only_inside_its_box",
+                a_look_draws_only_inside_its_box,
+            ),
             Case::new(
                 "looks_walk_no_scene_and_keep_what_is_not_yet_drawn",
                 looks_walk_no_scene_and_keep_what_is_not_yet_drawn,
