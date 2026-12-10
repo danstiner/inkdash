@@ -111,8 +111,6 @@ pub struct Board {
     /// The task watchdog, which the bench build reconfigures.
     #[cfg(feature = "bench")]
     pub twdt: Option<esp_idf_svc::hal::task::watchdog::TWDT<'static>>,
-    /// Dropping a pin driver releases the pin, so the power and SD card select pins live here.
-    _held: [PinDriver<'static, Output>; 3],
 }
 
 /// The I2C bus and the touch INT pin, which the main task opens once the UI thread is away. The
@@ -156,25 +154,46 @@ pub struct PanelParts {
     cs: Gpio10<'static>,
     ready: Gpio13<'static>,
     reset: Gpio12<'static>,
-    held: [PinDriver<'static, Output>; 3],
     #[cfg(feature = "bench")]
     twdt: esp_idf_svc::hal::task::watchdog::TWDT<'static>,
 }
 
-/// Cuts both rails for 300 ms so the controller starts clean,
-/// The UI thread builds the panel's SPI side with `PanelParts::build`; the main task opens I2C
-/// with `I2cParts::open`.
-pub fn power_up(p: Peripherals) -> anyhow::Result<(PanelParts, I2cParts)> {
-    let mut controller_power = PinDriver::output(p.pins.gpio21)?;
+/// The two power rails and the SD card's select line. Dropping a pin driver releases the pin,
+/// so the main task keeps this for good.
+pub struct Rails {
+    controller: PinDriver<'static, Output>,
+    panel: PinDriver<'static, Output>,
+    _sd_cs: PinDriver<'static, Output>,
+}
+
+impl Rails {
+    /// Cuts both rails for 300 ms so the controller starts clean.
+    pub fn cycle(&mut self) -> anyhow::Result<()> {
+        self.controller.set_low()?;
+        self.panel.set_low()?;
+        FreeRtos::delay_ms(300);
+        self.controller.set_high()?;
+        self.panel.set_high()?;
+        Ok(())
+    }
+}
+
+/// Takes the pins apart: the rails stay with the caller, who cycles them; the UI thread builds
+/// the panel's SPI side with `PanelParts::build` and the main task opens I2C with
+/// `I2cParts::open`. The rails start low.
+pub fn split(p: Peripherals) -> anyhow::Result<(Rails, PanelParts, I2cParts)> {
+    let mut controller = PinDriver::output(p.pins.gpio21)?;
     let mut panel_power = PinDriver::output(p.pins.gpio11)?;
-    controller_power.set_low()?;
+    controller.set_low()?;
     panel_power.set_low()?;
-    FreeRtos::delay_ms(300);
-    controller_power.set_high()?;
-    panel_power.set_high()?;
     // The SD card shares the SPI pins and stays deselected.
     let mut sd_cs = PinDriver::output(p.pins.gpio14)?;
     sd_cs.set_high()?;
+    let rails = Rails {
+        controller,
+        panel: panel_power,
+        _sd_cs: sd_cs,
+    };
 
     let panel = PanelParts {
         spi: p.spi2,
@@ -184,7 +203,6 @@ pub fn power_up(p: Peripherals) -> anyhow::Result<(PanelParts, I2cParts)> {
         cs: p.pins.gpio10,
         ready: p.pins.gpio13,
         reset: p.pins.gpio12,
-        held: [controller_power, panel_power, sd_cs],
         #[cfg(feature = "bench")]
         twdt: p.twdt,
     };
@@ -194,7 +212,7 @@ pub fn power_up(p: Peripherals) -> anyhow::Result<(PanelParts, I2cParts)> {
         scl: p.pins.gpio20,
         touch_int: p.pins.gpio2,
     };
-    Ok((panel, i2c))
+    Ok((rails, panel, i2c))
 }
 
 impl PanelParts {
@@ -218,7 +236,6 @@ impl PanelParts {
                 .mirror_x(render::E1003.mirror_x),
             #[cfg(feature = "bench")]
             twdt: Some(self.twdt),
-            _held: self.held,
         })
     }
 }

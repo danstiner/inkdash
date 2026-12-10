@@ -178,12 +178,10 @@ fn whole(r: Rect) -> Rect {
 
 fn main() {
     ui::fonts::install().expect("before the first Surface");
-    // Before any case runs: install and printable together build one collection.
-    ui::printable("Cr\u{e8}me");
     assert_eq!(
         ui::fonts::builds(),
         1,
-        "install and printable built more than one font collection"
+        "install built more than one font collection"
     );
     golden::run(
         GOLDENS.as_ref(),
@@ -191,10 +189,6 @@ fn main() {
             Case::new(
                 "only_our_families_are_known",
                 glyphs::only_our_families_are_known,
-            ),
-            Case::new(
-                "the_collection_is_built_once",
-                glyphs::the_collection_is_built_once,
             ),
             Case::new(
                 "a_character_no_font_has_draws_nothing",

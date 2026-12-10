@@ -17,41 +17,11 @@ const W: u16 = E1003.width;
 const H: u16 = E1003.height;
 const SCREEN: u64 = W as u64 * H as u64;
 
-/// The text M2's firmware timed.
-const CALENDAR: &str = "Dinner with Zoë at Crème Brûlée Café – 30 °C, naïve plan… 🍷 ☕ 9:30 am\n";
-const ASCII: &str = "Team stand-up, room 4, bring the quarterly numbers. ";
-
 /// Every case that needs no Slint; `runs` is 1 in tests.
 ///
 /// Each whole-screen buffer is 1.31 MB. The peak is 2.6 MB: the two frames of the diff cases,
 /// then one for the pack cases, then one for the hash, each freed before the next.
 pub fn pure(runs: u32, report: &mut dyn FnMut(Sample)) {
-    let calendar = cycled(CALENDAR);
-    let ascii = cycled(ASCII);
-    let chars: Vec<char> = calendar.chars().collect();
-    let n = chars.len() as u64;
-    assert!(!ui::printable(&calendar).is_empty());
-    report(measure("printable/calendar", "char", n, runs, || {
-        black_box(ui::printable(black_box(&calendar)));
-    }));
-    report(measure(
-        "printable/ascii",
-        "char",
-        ascii.chars().count() as u64,
-        runs,
-        || {
-            black_box(ui::printable(black_box(&ascii)));
-        },
-    ));
-    report(measure("covers", "char", n, runs, || {
-        let kept = chars.iter().filter(|&&c| ui::fonts::covers(black_box(c)));
-        black_box(kept.count());
-    }));
-    report(measure("is_emoji", "char", n, runs, || {
-        let found = chars.iter().filter(|&&c| ui::fonts::is_emoji(black_box(c)));
-        black_box(found.count());
-    }));
-
     let line: Vec<Grey> = (0..W)
         .map(|x| Grey((u32::from(x) * 255 / 1871) as u8))
         .collect();
@@ -136,11 +106,6 @@ pub fn pure(runs: u32, report: &mut dyn FnMut(Sample)) {
     report(measure("hash/frame", "px", SCREEN, runs, || {
         black_box(black_box(&frame).hash());
     }));
-}
-
-/// `text` repeated to 2,000 characters.
-fn cycled(text: &str) -> String {
-    text.chars().cycle().take(2000).collect()
 }
 
 /// A screen of packed levels with no run of equal ones.

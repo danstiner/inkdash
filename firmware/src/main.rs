@@ -14,6 +14,7 @@ mod settings;
 mod touch;
 
 use std::collections::VecDeque;
+use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::hal::cpu::Core;
@@ -52,11 +53,11 @@ fn main() -> anyhow::Result<()> {
         unsafe { sys::esp_psram_get_size() } / (1024 * 1024),
         running_slot()
     );
-    let (panel, i2c) = board::power_up(Peripherals::take()?)?;
-    log::info!("boot: rails up");
+    let (mut rails, panel, i2c) = board::split(Peripherals::take()?)?;
     // The UI thread owns the board and Slint for good: dropping the board would release the
-    // power rails and the panel's bus. It is alone on core 1, off the I/O thread's, because the
-    // touch channel spins on contention.
+    // panel's bus. It is alone on core 1, off the I/O thread's, because the touch channel
+    // spins on contention. It sets up while this task cycles the rails, and waits for `up`.
+    let (up, rails_up) = sync_channel(1);
     let (io, worker) = io::pair();
     ThreadSpawnConfiguration {
         pin_to_core: Some(Core::Core1),
@@ -66,7 +67,7 @@ fn main() -> anyhow::Result<()> {
     let ui = std::thread::Builder::new()
         .stack_size(SLINT_STACK)
         .spawn(move || {
-            if let Err(e) = run(&io, panel) {
+            if let Err(e) = run(&io, panel, &rails_up) {
                 log::error!("run: {e:?}");
             }
             idle()
@@ -75,6 +76,10 @@ fn main() -> anyhow::Result<()> {
     ThreadSpawnConfiguration::default().set()?;
     ui?;
     log::info!("boot: UI thread spawned");
+    rails.cycle()?;
+    log::info!("boot: rails up");
+    // A UI thread that has already stopped has no use for it.
+    let _ = up.send(());
     match settings::load() {
         Ok(stored) => log::info!("settings: {}", settings::describe(&stored)),
         Err(e) => log::error!("settings: {e:?}"),
@@ -112,15 +117,16 @@ const HELD_WINDOW: Duration = Duration::from_millis(300);
 /// Reports in that window that make a finger (the controller sends one every 10 ms).
 const HELD_REPORTS: u32 = 5;
 
-fn run(io: &io::Io, panel: board::PanelParts) -> anyhow::Result<()> {
+fn run(io: &io::Io, panel: board::PanelParts, rails_up: &Receiver<()>) -> anyhow::Result<()> {
     heap::log("start");
     #[cfg(feature = "bench")]
     alloc::mark("start");
     install_fonts()?;
     #[cfg(feature = "bench")]
     alloc::mark("fonts");
-    time_printable();
 
+    // The panel's pins are driven only once its rail is up.
+    rails_up.recv()?;
     let mut board = panel.build()?;
     init_panel(&mut board);
     // The I/O thread's first reading is in long before the panel is up; if not, the fallback
@@ -199,20 +205,6 @@ fn install_fonts() -> anyhow::Result<()> {
     );
     heap::log("fonts");
     Ok(())
-}
-
-/// Logs how long `ui::printable` takes on 2,000 characters of calendar-like text.
-fn time_printable() {
-    const LINE: &str = "Dinner with Zoë at Crème Brûlée Café – 30 °C, naïve plan… 🍷 ☕ 9:30 am\n";
-    let text: String = LINE.chars().cycle().take(2000).collect();
-    let t = Instant::now();
-    let out = ui::printable(&text);
-    log::info!(
-        "printable [{} chars]: {} us ({} kept)",
-        text.chars().count(),
-        t.elapsed().as_micros(),
-        out.chars().count()
-    );
 }
 
 /// Declared to the panel controller until a reading is in: it needs one before the first draw.
