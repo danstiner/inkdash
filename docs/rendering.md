@@ -1,0 +1,127 @@
+# Rendering: keeping the panel fast
+
+The panel is slow in two ways. A waveform takes 0.3–0.6 s whatever its size, and a whole screen of pixels takes about 0.4 s to send. [`hardware.md`](hardware.md) has those measurements. The renderer and the driver send few pixels, pick the shortest waveform that will do, and keep both out of the way of a touch.
+
+| Part | Code |
+|---|---|
+| Greys to levels, `Frame` | `crates/render/src/lib.rs` |
+| Slint's window, drawn a line at a time | `crates/render/src/surface.rs` |
+| The kept frame, updates and looks | `crates/render/src/pipeline.rs` |
+| Presses and the order of commands | `crates/render/src/press.rs` |
+| Touch reports to presses, taps and changes | `crates/render/src/runner.rs` |
+| A model of the controller, for tests | `crates/render/src/model.rs` |
+| The IT8951 driver | `crates/it8951/src/lib.rs` |
+| The bus and its clocks | `firmware/src/board.rs` |
+| The driver as the renderer's `Controller` | `firmware/src/device.rs` |
+
+## Frames
+
+- Slint draws a line at a time into one byte of grey a pixel (`Grey`, `Surface::walk`). It keeps no screen of its own.
+- `Panel::reduce` turns each line into 16 levels, four pixels to a `u16` word. A grey goes through a table (`LEVELS_16`), and a word of four white pixels is written whole.
+- `Frame` holds the screen that way: 4 bits a pixel, in the order the controller takes them. The panel is mirrored, so a row's words run right to left, and the pixels in each word too (`Panel::word`).
+- `It8951::load` sends an area's words as they are, high byte first. For the mirror it only counts the area's x from the other edge (`It8951::controller_area`).
+- Every area is on the controller's 4 px grid (`Rect::aligned`), so a row of any area is whole words. No comparison, copy or load has a part word at either end.
+- One frame is kept, `Pipeline::shown`: what the panel shows once every update has been sent. An `Update` of the whole screen holds no pixels and is loaded from the kept frame (`Update::levels_in`).
+
+## Redrawing only what changed
+
+A small change goes through `Pipeline::advance`:
+
+1. Slint says which areas are dirty, on the 4 px grid, in a walk that blends nothing (`Surface::changed_areas`).
+2. Each area is grown by the bleed on every side, and areas that then overlap are merged, so no pixel is drawn twice.
+3. Slint prepares only the items near those areas, and only the areas' lines are blended (`Surface::draw_near`).
+4. Each row is reduced and compared with the kept frame, a word at a time (`Changed::row`). Only the words that differ are written; a row that stays is only read.
+5. Each area's update is the smallest rectangle that holds its changed pixels, widened to the grid (`Changed::update`). A redraw that moves no pixel sends nothing.
+
+The bleed is there because Slint marks only an element's box dirty, and ink can reach outside it, as an accent on a tall capital does. `ui::INK_BLEED` is 24 px, the most any text style's tallest glyph overhangs its box, and a test holds every style to it. The bleed widens what is drawn and compared, never what is sent.
+
+Step 3 uses a call Slint does not make public, `Surface::mark_near`. It is the only such use.
+
+A page change goes through `Pipeline::redraw`: one walk of the whole scene, compared with the kept frame in the same way.
+
+`firmware/perf-budget` holds a ticked checkbox to two walks, neither of the whole scene, and its `advance` to 46 ms on the device.
+
+## A waveform for each update
+
+- An update is DU when every changed pixel ends black or white, and GC16 when any ends grey (`Changed::row`). The test is on nibble masks of the words that differ (`ends_grey`), so no row is unpacked.
+- Only changed pixels count. A grey that stays beside a black-and-white change does not make it GC16.
+- GC16 drives every pixel of its area, so its margins flash ([`hardware.md`](hardware.md#waveforms)). The tight rectangle of step 5 keeps the flash to what changed.
+- When a change's updates cover half the screen or more, the whole screen is sent as one GC16 update: one clean flash in place of several (`WHOLE_SHARE`).
+- The first page follows an INIT clear and is GC16 (`Device::clear`, `Pipeline::first`).
+- An update with `clear_ghost` is shown a second time in GC16 over the same area. `Runner::change_clearing` and `Runner::redraw_clearing` ask for it; the firmware's `clear-ghost` feature turns it on for page changes.
+
+## Presses
+
+A control must look pressed at once, and no draw, load or waveform choice is quick enough. So a touch does none of them.
+
+The controller keeps an image in its own memory. A load changes that memory and not the panel; ink moves only on a display command. Every control's pressed look is therefore loaded ahead and waits there. A touch costs one display command, 12–14 ms (measured).
+
+**The fast table.** Declaring 45 °C picks a warmer waveform table, on which DU takes about 180 ms in place of 0.30–0.33 s (measured), but under-drives the ink at room temperature. Presses use it (`Controller::fast_table`). It is left on between presses, so a touch does not pay for the switch, about 20 ms (measured).
+
+**A look.** `Look` is a control's area with its pixels twice: `normal` and `pressed`. `Pipeline::looks` presses the Slint component at the control, draws only what the press dirtied, and cancels the press, so nothing is clicked. The control's box is drawn as a cut zone (`Zones::cut`): every pixel black or white, text included, so DU can show it. `normal` is the same area of the kept frame.
+
+| When | Sent to the controller | Table |
+|---|---|---|
+| Before a touch | load `pressed` | fast |
+| Touch | display, DU | fast |
+| Once the pressed ink has run | switch table, load `normal` | real |
+| Lift | display, DU or GC16 | real |
+| After the release | load `pressed`, switch table | fast |
+
+- The release is GC16 when a pixel the press changed ends grey, as antialiased text does, and DU otherwise (`Slot` in `press.rs`). It runs on the real table, so the pixels the press under-drove are driven in full.
+- A press is shown in full even if the finger lifts sooner (`Scheduler::wants`).
+- The kept frame always holds the screen with nothing pressed. A look is drawn into its own buffers, and a touch does not reach the Slint component until it lifts as a tap (`Runner::step`). So nothing is swapped in or out of the frame, and a change during a hold is drawn into it like any other.
+- The firmware loads everything into one image buffer. An update over a control's area overwrites the look waiting there, so that control is out of date and takes no touch until its look is taken and loaded again (`Scheduler::update`, `Scheduler::set_controls`). A control with no update over it keeps its look.
+- An update over a pressed control waits for its release.
+- Two looks whose areas overlap and differ cannot both wait in memory. Only one does; the other is loaded at its touch, so its ink starts a load later.
+
+**The order of commands.** `Scheduler::step` sends one command at a time (a table switch, a load or a display) and none while the controller is busy, since it ignores a display command during a waveform. Its order:
+
+1. the displays of an update already loaded, so nothing comes between an update's load and its ink;
+2. a press, then a release, the longest waiting first;
+3. the real table, for a held control's release;
+4. the oldest update, on the real table;
+5. a look that is not in memory, the held control's first;
+6. the fast table again, once no press is in progress.
+
+`Runner::step` calls the scheduler before it draws anything, so a press or a release starts ahead of any drawing.
+
+## Text
+
+- The fonts are six files in the image (`ui::fonts::FILES`). They are registered where they lie in flash, uncopied, and Slint rasterises glyphs from them as it draws. No glyphs are baked in at build time (`crates/ui/build.rs`).
+- Text is antialiased. An edge pixel rounds to one of the 16 levels, so an update that draws text ends grey and is shown with GC16.
+- A pressed look is the exception: its cut zone makes the text black and white.
+
+## Pictures
+
+- A picture zone (`Zones::pictures`) is dithered to the 16 levels with a 4 × 4 ordered matrix, so smooth tones don't band.
+- The dither is table lookups, four pixels to a word. For each row phase there are four tables, one for each place in the word, and each holds the level already in its nibble, mirror included: `word = T0[g0] | T1[g1] | T2[g2] | T3[g3]` (`DITHER_WORDS`, `Panel::picture`).
+- The tables are `const`, so they sit in flash: 16 KB, with nothing to build at start. They measured as fast there as the same tables in RAM.
+- On the device a picture zone reduces in about 42 ns a pixel, as fast as plain pixels (measured).
+- `Runner` passes no picture zones. The bench and the tests run this path.
+
+## The bus
+
+- A load's pixels go at the load clock and everything else, reads included, at the base clock. `Bus` is two devices on one SPI bus, one for each clock, and `It8951::load` switches to the load clock for the pixels alone (`it8951::LoadClock`). The clocks and what was measured at them are in [`hardware.md`](hardware.md#esp32-pinout); the comment on `LOAD_HZ` says what to fall back to.
+- Pixels go out in chunks of 4092 bytes. `Device::load` reads touch between chunks, so a report during a long load is stamped when it was read.
+- The image address is written once, in `It8951::init`, not before each load. It holds (measured).
+
+## Memory speed
+
+The kept frame and Slint's larger allocations are in PSRAM, and the code, the fonts and the dither tables are in flash. `firmware/sdkconfig.defaults` runs both faster, each setting measured on the bench:
+
+| Setting | Draws |
+|---|---|
+| PSRAM at 80 MHz | 9–18 % faster |
+| 64-byte data cache lines | up to 11 % faster, at no cost in RAM |
+| Flash in QIO at 80 MHz | 13–29 % faster |
+
+`scripts/flash.sh` writes the same flash mode into the image. The CPU runs at 240 MHz.
+
+## Measuring it
+
+- `scripts/bench.sh` builds the firmware with its `bench` feature, flashes it and records `out/bench.log`. The cases run with no finger: the loops of `crates/bench`, which the desktop runs too (`cargo run -p bench --release`), and loads, page turns and a press on the panel.
+- Each page's hash on the device must equal the desktop's (`cargo run -p desktop -- hashes`), so a faster draw that moves a pixel fails.
+- `firmware/perf-budget` holds one `name value` a line. `scripts/budget-check.sh`, run by the bench, holds the log to the `device.` lines: ceilings on times, floors on free memory. Each is a bench run's measure plus some slack.
+- The `ci.` lines count what the renderer does on the model: scene walks, pixels loaded, controller commands. `desktop/tests/budget.rs` checks them in `cargo test`. It reads only counts and the model's own clock, so they never flake.
+- `FEATURES=bench,clock scripts/bench.sh 1500` adds the SPI clock test, which reads loads back at each clock.
