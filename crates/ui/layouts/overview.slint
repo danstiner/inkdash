@@ -1,0 +1,83 @@
+// Three rows: two slots on top (two thirds and one third), three in the middle, four at the bottom.
+// A layout only places slots and gives each its reach: half the gap toward a neighbour, the
+// margin toward a screen edge.
+import { Grid, Screen } from "../design/tokens.slint";
+import { Placeholder } from "../widgets/placeholder.slint";
+
+component Top inherits Placeholder {
+    in property <int> column;
+    in property <int> span;
+    x: Grid.left(column);
+    width: Grid.span(span);
+    y: Grid.top-y;
+    height: Grid.top-height;
+}
+
+component Middle inherits Placeholder {
+    in property <int> column;
+    x: Grid.left(column);
+    width: Grid.span(4);
+    y: Grid.middle-y;
+    height: Grid.middle-height;
+}
+
+component Bottom inherits Placeholder {
+    in property <int> column;
+    x: Grid.left(column);
+    width: Grid.span(3);
+    y: Grid.bottom-y;
+    height: Grid.bottom-height;
+}
+
+// Slots are named by position. Which widget fills each one is configuration, not part of the layout.
+export component Overview inherits Rectangle {
+    width: Screen.width;
+    height: Screen.height;
+    Top {
+        column: 0;
+        span: 8;
+        name: "Top 1";
+        reach: { left: Grid.margin, top: Grid.margin, right: Grid.gutter / 2, bottom: Grid.block-gap / 2 };
+    }
+    Top {
+        column: 8;
+        span: 4;
+        name: "Top 2";
+        reach: { left: Grid.gutter / 2, top: Grid.margin, right: Grid.margin, bottom: Grid.block-gap / 2 };
+    }
+    Middle {
+        column: 0;
+        name: "Middle 1";
+        reach: { left: Grid.margin, top: Grid.block-gap / 2, right: Grid.gutter / 2, bottom: Grid.block-gap / 2 };
+    }
+    Middle {
+        column: 4;
+        name: "Middle 2";
+        reach: { left: Grid.gutter / 2, top: Grid.block-gap / 2, right: Grid.gutter / 2, bottom: Grid.block-gap / 2 };
+    }
+    Middle {
+        column: 8;
+        name: "Middle 3";
+        reach: { left: Grid.gutter / 2, top: Grid.block-gap / 2, right: Grid.margin, bottom: Grid.block-gap / 2 };
+    }
+    Bottom {
+        column: 0;
+        name: "Bottom 1";
+        reach: { left: Grid.margin, top: Grid.block-gap / 2, right: Grid.gutter / 2, bottom: Grid.margin };
+    }
+    Bottom {
+        column: 3;
+        name: "Bottom 2";
+        reach: { left: Grid.gutter / 2, top: Grid.block-gap / 2, right: Grid.gutter / 2, bottom: Grid.margin };
+    }
+    Bottom {
+        column: 6;
+        name: "Bottom 3";
+        reach: { left: Grid.gutter / 2, top: Grid.block-gap / 2, right: Grid.gutter / 2, bottom: Grid.margin };
+    }
+    Bottom {
+        column: 9;
+        name: "Bottom 4";
+        reach: { left: Grid.gutter / 2, top: Grid.block-gap / 2, right: Grid.margin, bottom: Grid.margin };
+    }
+}

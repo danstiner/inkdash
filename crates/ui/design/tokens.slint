@@ -81,12 +81,14 @@ export global Grid {
     pure public function span(columns: int) -> length {
         return columns * self.column + (columns - 1) * self.gutter;
     }
-    // The grid layout's two blocks: the top slots over the card row.
-    out property <length> card-height: 224px;  // the card row: two controls
+    // The overview layout's three rows: top, middle and bottom.
+    out property <length> top-height: 152px; // the clock's time: its digits' ink is 147 px tall
+    out property <length> bottom-height: 224px;  // two controls
     out property <length> block-gap: self.gutter;  // the blocks are apart as slots are
     out property <length> top-y: self.margin;
-    out property <length> cards-y: Screen.height - self.margin - self.card-height;
-    out property <length> top-height: self.cards-y - self.block-gap - self.top-y;
+    out property <length> middle-y: self.top-y + self.top-height + self.block-gap;
+    out property <length> bottom-y: Screen.height - self.margin - self.bottom-height;
+    out property <length> middle-height: self.bottom-y - self.block-gap - self.middle-y;
 }
 
 export struct TextStyle {

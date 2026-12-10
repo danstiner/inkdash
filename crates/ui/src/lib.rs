@@ -36,7 +36,7 @@ pub fn views() -> &'static [(&'static str, View)] {
 
 /// The dashboard's layouts, one for each file in `layouts/` (but the test-only ones).
 pub fn layouts() -> &'static [&'static str] {
-    &["grid"]
+    &["overview"]
 }
 
 impl App {

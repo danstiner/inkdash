@@ -201,9 +201,11 @@ pub fn tokens_keep_their_relations() -> Result<(), String> {
         ("Size.pager-number", sz.get_pager_number()),
         ("Grid.margin", g.get_margin()),
         ("Grid.gutter", g.get_gutter()),
-        ("Grid.card-height", g.get_card_height()),
+        ("Grid.bottom-height", g.get_bottom_height()),
         ("Grid.block-gap", g.get_block_gap()),
         ("Grid.top-y", g.get_top_y()),
+        ("Grid.top-height", g.get_top_height()),
+        ("Grid.middle-y", g.get_middle_y()),
     ];
     let off: Vec<_> = grid.iter().filter(|(_, v)| v % 8.0 != 0.0).collect();
     if !off.is_empty() {
@@ -211,8 +213,8 @@ pub fn tokens_keep_their_relations() -> Result<(), String> {
     }
     let off: Vec<_> = [
         ("Grid.column", g.get_column()),
-        ("Grid.cards-y", g.get_cards_y()),
-        ("Grid.top-height", g.get_top_height()),
+        ("Grid.bottom-y", g.get_bottom_y()),
+        ("Grid.middle-height", g.get_middle_height()),
     ]
     .into_iter()
     .filter(|(_, v)| v % 4.0 != 0.0)

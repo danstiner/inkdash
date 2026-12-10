@@ -40,7 +40,7 @@ fn context(ms: i64) -> Context {
 fn state(n: i64) -> Encoded {
     let state = DashState {
         context: context(n),
-        layout: LayoutId::HOME,
+        layout: LayoutId::OVERVIEW,
         slots: Slots::from(Vec::new()),
         locale: None,
     };
