@@ -98,8 +98,7 @@ pub struct Scheduler {
     /// The shows still to send for the update whose levels are in memory.
     shows: VecDeque<(Rect, Waveform)>,
     done: VecDeque<PressTiming>,
-    /// Of the last `set_controls`, the controls left with no look: those that overlap one
-    /// placed before them, and those with nothing to redraw.
+    /// See `bare()`: how many controls had no look.
     bare: (usize, usize),
 }
 

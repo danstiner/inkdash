@@ -198,9 +198,8 @@ pub fn a_look_follows_an_update() -> Result<(), String> {
     Ok(())
 }
 
-/// The controls of every page the device shows never overlap on the grid: each look is laid
-/// into its own place in the pressed frame, and a control that overlaps one placed before it
-/// has none. The `sized-*` fixtures are left out: their default sizes are made to overlap.
+/// The controls of every page never overlap on the grid. The `sized-*` fixtures are left out:
+/// their default sizes are made to overlap.
 pub fn no_page_has_overlapping_controls() -> Result<(), String> {
     let pages = ui::views().iter().map(|&(name, view)| (name, view));
     for (view, p) in pages

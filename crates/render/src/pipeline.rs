@@ -138,8 +138,7 @@ fn grown(r: &Rect, by: u16, panel: &Panel) -> Rect {
 const WHOLE_SHARE: (u32, u32) = (1, 2);
 
 /// A control's look: the `area` of the pressed frame that differs from the kept frame, on the
-/// grid. The panel shows the pressed look when that area is loaded from the pressed frame, and
-/// the control as it is when it is loaded from the kept one.
+/// grid, and the waveform that releases it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Look {
     pub area: Rect,
@@ -368,15 +367,10 @@ impl<T> Pipeline<T> {
 
     /// One entry for each control; `None` where a press redraws nothing.
     ///
-    /// Each look is laid down whole in the pressed frame: the control's clip box (its drawn box
-    /// on the grid) is copied from the kept frame, then Slint's rows for the pressed state are
-    /// drawn over it. The component is pressed at the centre of the control's tap box, and the
-    /// rows go through the zones of the last `advance` or `redraw` with the drawn box as one more
-    /// cut zone; what Slint redraws within the clip is the look's area. The press is then
-    /// cancelled, not released, so nothing is clicked.
-    ///
-    /// The controls' clip boxes must not overlap, or a later look is laid over an earlier one:
-    /// `Scheduler::set_controls` sees to it. Call it after `advance` or `redraw`: the frame
+    /// Each look is laid into the pressed frame at its clip box (the drawn box on the grid):
+    /// the kept frame is copied, Slint's pressed state drawn over it through the cut, and the
+    /// press cancelled — nothing is clicked. Clip boxes must not overlap
+    /// (`Scheduler::set_controls` sees to it). Call after `advance` or `redraw`: the frame
     /// shown holds a change only once one has drawn it.
     pub fn looks(&mut self, controls: &[ControlBox]) -> Vec<Option<Look>> {
         if !self.drawn {
