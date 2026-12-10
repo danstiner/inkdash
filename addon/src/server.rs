@@ -129,7 +129,6 @@ where
     A: Fn(&Hello, &Secret) -> bool,
     C: Fn() -> Context,
 {
-    /// `allow` says whether this device may connect with this token.
     pub fn new(allow: A, state: watch::Receiver<Encoded>, context: C, timing: Timing) -> Self {
         Server {
             allow,
@@ -140,7 +139,7 @@ where
         }
     }
 
-    /// Serves one connection until it ends. `peer` only keys the lockout.
+    /// `peer` only keys the lockout.
     pub async fn handle<S: AsyncRead + AsyncWrite + Unpin>(&self, stream: S, peer: IpAddr) {
         if self.lockout.lock().unwrap().locked(peer, Instant::now()) {
             return;
