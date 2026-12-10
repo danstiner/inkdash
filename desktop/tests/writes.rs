@@ -83,3 +83,30 @@ fn hashes_prints_each_view_with_its_levels_hash() {
     }
     assert_eq!(said, String::from_utf8_lossy(&run(&["hashes"]).stdout));
 }
+
+/// FNV-1a (32-bit) over the levels of a written page, a byte each, as `Frame::hash`.
+fn hash_of(image: &golden::Image) -> u32 {
+    let level = |grey: &u8| u32::from(*grey) / 17;
+    image
+        .grey
+        .iter()
+        .fold(0x811c_9dc5, |h, g| (h ^ level(g)).wrapping_mul(0x0100_0193))
+}
+
+#[test]
+fn hashes_draw_the_default_dashboard_and_the_pngs_the_invented_one() {
+    let out = empty("hashes-and-pngs");
+    assert!(run(&["all", out.to_str().unwrap()]).status.success());
+    let hashes = String::from_utf8_lossy(&run(&["hashes"]).stdout).into_owned();
+    for line in hashes.lines() {
+        let (name, hash) = line.split_once(' ').unwrap();
+        let drawn = hash_of(&read_png(&out.join(format!("{name}.png"))).unwrap());
+        let hash = u32::from_str_radix(hash, 16).unwrap();
+        if name == "dashboard" {
+            // The firmware's page says "Not set up"; the PNG is of the invented home.
+            assert_ne!(hash, drawn, "{name} is drawn with the invented home");
+        } else {
+            assert_eq!(hash, drawn, "{name}");
+        }
+    }
+}

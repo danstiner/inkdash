@@ -38,7 +38,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     for (name, view) in chosen {
-        let image = Image::of(&draw(*view));
+        let image = Image::of(&draw(*view, true));
         let path = Path::new(folder).join(format!("{name}.png"));
         if let Err(e) = write_png(&path, &image) {
             eprintln!("desktop: {}: {e}", path.display());
@@ -57,22 +57,27 @@ fn install_fonts() -> bool {
     result.is_ok()
 }
 
-fn draw(view: ui::View) -> render::Frame {
+/// The page as the panel will show it: of an invented home when `invented`, which is how the
+/// PNGs show the dashboard. The firmware does not show one, and a new app says only that it
+/// is not set up.
+fn draw(view: ui::View, invented: bool) -> render::Frame {
     let (surface, app) = Surface::new(E1003, ui::app);
-    // The dashboard's page is of an invented home; a new app says only that it is not set up.
-    ui::dashboard::show_invented(&app);
+    if invented {
+        ui::dashboard::show_invented(&app);
+    }
     app.set_view(view);
     app.show().expect("the window shows");
     surface.render(&Zones::default())
 }
 
-/// Prints each view's name and the FNV-1a hash of its levels.
+/// Prints each view's name and the FNV-1a hash of its levels, as the firmware draws it: the
+/// bench compares them with the device's.
 fn hashes() -> ExitCode {
     if !install_fonts() {
         return ExitCode::FAILURE;
     }
     for (name, view) in ui::views() {
-        println!("{name} {:08x}", draw(*view).hash());
+        println!("{name} {:08x}", draw(*view, false).hash());
     }
     ExitCode::SUCCESS
 }
