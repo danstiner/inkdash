@@ -121,8 +121,9 @@ fn run(io: &io::Io, panel: board::PanelParts, rails_up: &Receiver<()>) -> anyhow
     alloc::mark("fonts");
     time_printable();
 
-    let mut board = panel.build()?;
+    // The panel's pins are driven only once its rail is up.
     rails_up.recv()?;
+    let mut board = panel.build()?;
     init_panel(&mut board);
     // The I/O thread's first reading is in long before the panel is up; if not, the fallback
     // stays and the refresh before a later update corrects it.
