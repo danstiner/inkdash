@@ -362,10 +362,10 @@ where
         self.load_from(area, area, words, between)
     }
 
-    /// Like `load`, but `words` hold the `source` rect, which must contain the area, and the
-    /// area's rows are read out of them: the stride is the source's width, whatever the
-    /// device's. The chunks fill across the rows, so a narrow area costs no more writes than
-    /// a contiguous one.
+    /// Like `load`, but `words` hold `source`, which must contain the area, in the controller's
+    /// order. The stride is the source's width, never the device's: a mismatch would shift rows
+    /// silently. Chunks fill across rows, so a narrow area costs no extra writes. Every check
+    /// runs before any command is sent.
     pub fn load_from(
         &mut self,
         area: Area,
@@ -384,6 +384,7 @@ where
             return Err(Error::Area);
         }
         let stride = usize::from(source.w / 4);
+        // A row's first word: mirrored, the gap is to the source's right edge.
         let first = usize::from((sent.x - from.x) / 4);
         let rows = words
             .chunks_exact(stride)
@@ -405,8 +406,7 @@ where
         self.command(CMD_LOAD_END, &[])
     }
 
-    /// The 0x0000 preamble, then the rows' words, high byte first, in chunks that fill across
-    /// the rows.
+    /// The 0x0000 preamble, then the rows' words, high byte first, in chunks filled across rows.
     fn pixels<'a>(
         &mut self,
         rows: impl Iterator<Item = &'a [u16]>,

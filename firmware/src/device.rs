@@ -115,8 +115,8 @@ impl<'a> Device<'a> {
         Ok(stamped.and_then(|s| read(self.start, s)))
     }
 
-    /// Loads the area out of `levels`, packed as a frame's over `source`, which may be wider
-    /// than the area; with `listen`, reads touch between the chunks.
+    /// Loads the area out of `levels`, packed as a frame's over `source`; with `listen`, reads
+    /// touch between the chunks.
     pub fn load_run(
         &mut self,
         area: Rect,

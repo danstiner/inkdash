@@ -342,8 +342,7 @@ fn modes_are_init_du_and_gc16() {
     }
 }
 
-/// Loads `a` out of `source`, and the same area contiguous, in a fresh fake each; returns
-/// both fakes and the `between` counts.
+/// `a` loaded out of `source`, then cut out and loaded flat: each fake with its `between` count.
 fn strided_and_flat(mirror: bool, source: Area, a: Area) -> ((Fake, usize), (Fake, usize)) {
     let all = levels(usize::from(source.w) * usize::from(source.h));
     let (sw, sx, sy) = (usize::from(source.w), source.x, source.y);
@@ -415,7 +414,7 @@ fn a_source_that_does_not_fit(mirror: bool) {
     let fake = Fake::new();
     let mut d = ready_driver(&fake).mirror_x(mirror);
     let wrong = [
-        (area(12, 8, 8, 2), 4),   // starts right of the area
+        (area(12, 8, 8, 2), 4),   // starts right of the area's start
         (area(0, 8, 12, 2), 6),   // ends left of the area's end
         (area(8, 9, 8, 2), 4),    // starts below the area's top
         (area(0, 0, 16, 9), 36),  // ends above the area's bottom
@@ -427,7 +426,7 @@ fn a_source_that_does_not_fit(mirror: bool) {
             "{source:?}, mirror {mirror}"
         );
     }
-    // Words that do not fill the source, or fill the area but not the source.
+    // Word counts that are not the source's; 4 is the area's.
     for n in [0, 4, 11, 39, 41] {
         assert!(matches!(
             d.load_from(a, area(0, 0, 16, 10), &vec![0; n], || {}),
