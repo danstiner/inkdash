@@ -12,23 +12,21 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use addon::app::{self, Parts, Source};
 use addon::ha;
+use addon::home;
 use addon::options::Options;
-use addon::server::{self, Timing};
-use addon::{home, shape};
+use addon::server::Timing;
 use jiff::Timestamp;
-use jiff::tz::TimeZone;
 use protocol::Secret;
 use tokio::net::TcpListener;
-use tokio::sync::watch;
 
 /// Power settings, to tune later.
-const TIMING: Timing = Timing {
-    heartbeat_every: Duration::from_secs(10 * 60),
-    // Above the device's idle ping and the wait for its pong.
-    quiet_limit: Duration::from_secs(5 * 60),
-    upgrade_within: Duration::from_secs(10),
-};
+// Power settings, to tune later.
+const HEARTBEAT_EVERY: Duration = Duration::from_secs(10 * 60);
+/// Must exceed 180 s: the device's 150 s idle ping plus its 30 s wait for the pong.
+const QUIET_LIMIT: Duration = Duration::from_secs(5 * 60);
+const UPGRADE_WITHIN: Duration = Duration::from_secs(10);
 
 const DEFAULT_PORT: u16 = 8766;
 
@@ -140,36 +138,29 @@ fn run() -> Result<(), String> {
         let listener = TcpListener::bind(("0.0.0.0", args.port))
             .await
             .map_err(|e| format!("cannot listen on port {}: {e}", args.port))?;
-        println!("listening on port {}", args.port);
-        let (home_tx, home_rx) = watch::channel(fixed.clone().unwrap_or_default());
-        let (states, _entities) = watch::channel(ha::states::States::default());
-        let (zone_tx, zone_rx) = watch::channel(TimeZone::UTC);
-        let (state_tx, state_rx) = watch::channel(None);
-        let option = options.device_token;
-        let mut serving = Box::pin(server::serve(
+        let bound = listener.local_addr().map_err(|e| e.to_string())?;
+        println!("listening on port {}", bound.port());
+        let home = match (supervisor, fixed) {
+            (Some(token), _) => Source::HomeAssistant {
+                url: args.ha_url.clone(),
+                token,
+            },
+            (None, fixed) => Source::Fixed(fixed.unwrap_or_default()),
+        };
+        let mut running = Box::pin(app::run(Parts {
             listener,
-            move |_, token| server::token_matches(&option, token),
-            state_rx,
-            move || shape::context(&zone_rx.borrow(), Timestamp::now()),
-            TIMING,
-        ));
-        let mut shaping = Box::pin(home::run(home_rx, zone_tx, state_tx, Timestamp::now));
-        // No entity is wanted yet, so there is no subscription.
-        let mut client = Box::pin(async {
-            match supervisor {
-                Some(token) => {
-                    let ended = ha::run(&args.ha_url, token, home_tx, states, Vec::new()).await;
-                    format!("the Home Assistant client ended: {ended:?}")
-                }
-                // Kept, so the home file stays the home.
-                None => std::future::pending().await,
-            }
-        });
+            token: options.device_token,
+            home,
+            now: Timestamp::now,
+            timing: Timing {
+                heartbeat_every: HEARTBEAT_EVERY,
+                quiet_limit: QUIET_LIMIT,
+                upgrade_within: UPGRADE_WITHIN,
+            },
+        }));
         while !stop.load(Ordering::Relaxed) {
             tokio::select! {
-                ended = &mut client => return Err(ended),
-                e = &mut serving => return Err(format!("the server ended: {e}")),
-                () = &mut shaping => return Err("the shaping ended".into()),
+                ended = &mut running => return Err(ended),
                 () = tokio::time::sleep(Duration::from_millis(50)) => {}
             }
         }

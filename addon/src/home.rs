@@ -6,7 +6,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use protocol::ToDevice;
 use tokio::sync::watch;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep_until};
 
 use crate::ha::Home;
 use crate::server::Encoded;
@@ -15,6 +15,9 @@ use crate::shape::{self, ClockLabels};
 /// The least wait between states. A zone that falls back across midnight can have its next
 /// change at or before `now`; waiting for that instant would loop.
 const LEAST_WAIT: Duration = Duration::from_secs(60);
+
+/// Added to the wait, so a wall clock that slews cannot wake the task just before midnight.
+const MARGIN: Duration = Duration::from_secs(1);
 
 /// The home as a file holds it, for a run without Home Assistant: `{"time_zone": "<name>"}`.
 pub fn read(text: &str) -> Result<Home, String> {
@@ -57,7 +60,7 @@ pub async fn run(
     now: impl Fn() -> Timestamp,
 ) {
     let mut seen: Option<String> = None;
-    let mut due: Option<Duration> = None;
+    let mut due: Option<Instant> = None;
     let mut reshape = false;
     loop {
         let name = home.borrow_and_update().time_zone.clone();
@@ -77,12 +80,13 @@ pub async fn run(
         if reshape {
             let (zone, at) = (zone.borrow().clone(), now());
             state.send_replace(shaped(&zone, at));
-            due = Some(wait(&zone, at));
+            // The deadline moves only here: a change of `home` must not defer it.
+            due = Some(Instant::now() + wait(&zone, at) + MARGIN);
             reshape = false;
         }
         tokio::select! {
             changed = home.changed() => if changed.is_err() { return },
-            () = sleep(due.unwrap_or_default()), if due.is_some() => reshape = true,
+            () = sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => reshape = true,
         }
     }
 }
@@ -90,6 +94,7 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::time::sleep;
 
     fn at(s: &str) -> Timestamp {
         s.parse().unwrap()
@@ -126,5 +131,28 @@ mod tests {
         assert!(shortest >= LEAST_WAIT, "{shortest:?}");
         // A midnight 10 s away still waits the minute.
         assert_eq!(wait(&z, at("2025-03-08T04:59:50Z")), LEAST_WAIT);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unknown_zone_after_a_known_one_changes_nothing() {
+        let known = |name: &str| Home {
+            connected: true,
+            time_zone: Some(name.into()),
+        };
+        let (home_tx, home_rx) = watch::channel(known("America/New_York"));
+        let (zone_tx, zone_rx) = watch::channel(TimeZone::UTC);
+        let (state_tx, state_rx) = watch::channel(None);
+        let task = tokio::spawn(run(home_rx, zone_tx, state_tx, || {
+            at("2025-12-09T03:00:00Z")
+        }));
+        sleep(Duration::from_secs(1)).await;
+        let (state, zone) = (state_rx.borrow().clone(), zone_rx.borrow().clone());
+        assert!(state.is_some());
+        assert_ne!(zone, TimeZone::UTC);
+        home_tx.send_replace(known("Not/A_Zone"));
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(*state_rx.borrow(), state);
+        assert_eq!(*zone_rx.borrow(), zone);
+        task.abort();
     }
 }

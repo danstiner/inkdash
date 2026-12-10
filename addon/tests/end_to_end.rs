@@ -11,17 +11,14 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use addon::ha::states::States;
-use addon::ha::{self, Home};
-use addon::server::{self, Timing};
-use addon::{home, shape};
+use addon::app::{self, Parts, Source};
+use addon::ha::Home;
+use addon::server::Timing;
 use fake_ha::{Behaviour::Serve, Fake};
 use jiff::Timestamp;
-use jiff::tz::TimeZone;
 use link::{Change, Link};
 use protocol::{Secret, Widget};
 use tokio::net::TcpListener;
-use tokio::sync::watch;
 use tokio::time::{Instant, advance, pause};
 
 const TOKEN: &str = "invented-token-0123456789abcdef0123456789";
@@ -42,44 +39,43 @@ struct Rig {
     dates: Arc<Mutex<Receiver<String>>>,
 }
 
-/// Starts the add-on's tasks against a fake that serves `zone`, and a client that dials it.
-async fn start(zone: &str) -> Rig {
-    let fake = Fake::start(vec![Serve]).await;
-    fake.set_time_zone(zone);
+/// The paused clock, from `START`.
+fn clock() -> impl Fn() -> Timestamp + Clone + Send + Sync + 'static {
     let begun = Instant::now();
     let start: Timestamp = START.parse().unwrap();
-    let now = move || start + begun.elapsed();
+    move || start + begun.elapsed()
+}
 
-    let (home_tx, home_rx) = watch::channel(Home::default());
-    let (states, _) = watch::channel(States::default());
-    let (zone_tx, zone_rx) = watch::channel(TimeZone::UTC);
-    let (state_tx, state_rx) = watch::channel(None);
-    let url = fake.url.clone();
-    tokio::spawn(async move {
-        ha::run(
-            &url,
-            Secret::new("invented-supervisor"),
-            home_tx,
-            states,
-            vec![],
-        )
-        .await
-    });
-    tokio::spawn(home::run(home_rx, zone_tx, state_tx, now));
+/// Runs the add-on as `main` does, and a client that dials it.
+async fn run_with(source: impl FnOnce(&Fake) -> Source, fake: Fake) -> Rig {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let expected = Secret::new(TOKEN);
-    tokio::spawn(server::serve(
+    let home = source(&fake);
+    tokio::spawn(app::run(Parts {
         listener,
-        move |_, given| server::token_matches(&expected, given),
-        state_rx,
-        move || shape::context(&zone_rx.borrow(), now()),
-        TIMING,
-    ));
+        token: Secret::new(TOKEN),
+        home,
+        now: clock(),
+        timing: TIMING,
+    }));
     Rig {
         fake,
         dates: dial(addr),
     }
+}
+
+/// Starts against a fake Home Assistant that serves `zone`.
+async fn start(zone: &str) -> Rig {
+    let fake = Fake::start(vec![Serve]).await;
+    fake.set_time_zone(zone);
+    run_with(
+        |fake| Source::HomeAssistant {
+            url: fake.url.clone(),
+            token: Secret::new("invented-supervisor"),
+        },
+        fake,
+    )
+    .await
 }
 
 /// A device on its own thread; each new state's date goes to the receiver.
@@ -103,7 +99,7 @@ fn dial(addr: SocketAddr) -> Arc<Mutex<Receiver<String>>> {
             let state = link.state().unwrap();
             for slot in state.slots.iter() {
                 if let Widget::Clock(clock) = slot.widget {
-                    tx.send(clock.today.date.to_string()).unwrap();
+                    let _ = tx.send(clock.today.date.to_string());
                 }
             }
         };
@@ -139,8 +135,13 @@ async fn midnight_sends_the_next_day_once() {
     let rig = start("America/New_York").await;
     assert_eq!(rig.next(REAL_WAIT).await.as_deref(), Some("8 December"));
     pause();
-    advance(Duration::from_secs(2 * 3600 + 1)).await;
+    advance(Duration::from_secs(2 * 3600 + 2)).await;
     assert_eq!(rig.next(REAL_WAIT).await.as_deref(), Some("9 December"));
+    assert_eq!(rig.next(QUIET).await, None);
+    advance(Duration::from_secs(120)).await;
+    assert_eq!(rig.next(QUIET).await, None);
+    // The next midnight is a day on.
+    advance(Duration::from_secs(23 * 3600)).await;
     assert_eq!(rig.next(QUIET).await, None);
 }
 
@@ -157,9 +158,43 @@ async fn a_new_time_zone_sends_a_new_state() {
 #[tokio::test]
 async fn an_unknown_time_zone_sends_nothing() {
     let rig = start("Not/A_Zone").await;
+    // The config was asked for: auth, subscription and config.
+    while rig.fake.seen.lock().unwrap().len() < 3 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     assert_eq!(rig.next(QUIET).await, None);
     // The tasks are alive: a zone the database knows is then shaped.
     rig.fake.set_time_zone("America/New_York");
     rig.fake.push_config_change();
     assert_eq!(rig.next(REAL_WAIT).await.as_deref(), Some("8 December"));
+}
+
+#[tokio::test]
+async fn a_home_change_mid_wait_does_not_move_midnight() {
+    let rig = start("America/New_York").await;
+    assert_eq!(rig.next(REAL_WAIT).await.as_deref(), Some("8 December"));
+    pause();
+    advance(Duration::from_secs(3600)).await;
+    // The same zone again: Home changes, the day does not.
+    rig.fake.push_config_change();
+    assert_eq!(rig.next(QUIET).await, None);
+    advance(Duration::from_secs(3600 + 2)).await;
+    assert_eq!(rig.next(REAL_WAIT).await.as_deref(), Some("9 December"));
+}
+
+#[tokio::test]
+async fn a_fixed_home_needs_no_home_assistant() {
+    let fake = Fake::start(vec![Serve]).await;
+    let rig = run_with(
+        |_| {
+            Source::Fixed(Home {
+                connected: true,
+                time_zone: Some("Asia/Kolkata".into()),
+            })
+        },
+        fake,
+    )
+    .await;
+    assert_eq!(rig.next(REAL_WAIT).await.as_deref(), Some("9 December"));
+    assert!(rig.fake.seen.lock().unwrap().is_empty());
 }
