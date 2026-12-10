@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use link::{Change, End, Link, Settings, Status, Stored, Timing, Wifi, plain, run, session};
 use protocol::{
     Clock, Context, DashState, Day, LayoutId, Secret, Slot, Slots, TimeZone, ToDevice, UtcMillis,
-    Widget, encode, home,
+    Widget, encode, overview,
 };
 use tungstenite::handshake::server::{Request, Response};
 use tungstenite::{Message, WebSocket, accept_hdr};
@@ -57,9 +57,9 @@ fn state() -> Vec<u8> {
     };
     encode(&ToDevice::State(DashState {
         context: context(),
-        layout: LayoutId::HOME,
+        layout: LayoutId::OVERVIEW,
         slots: Slots::from(vec![Slot {
-            id: home::TOP_1,
+            id: overview::TOP_1,
             widget: Widget::Clock(Clock {
                 today: day(0),
                 tomorrow: day(86_400_000),

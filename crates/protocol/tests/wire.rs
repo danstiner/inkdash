@@ -2,7 +2,7 @@ use minicbor::Encoder;
 use protocol::{
     CURRENT, Clock, Context, DashState, Day, Hello, LayoutId, Locale, Period, Periods, Read,
     Secret, Slot, SlotId, Slots, TimeFormat, TimeZone, TimeZoneChange, ToDevice, UtcMillis,
-    Version, Widget, decode, encode, home,
+    Version, Widget, decode, encode, overview,
 };
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/state-v1.cbor");
@@ -41,9 +41,9 @@ fn context() -> Context {
 fn state() -> DashState<'static> {
     DashState {
         context: context(),
-        layout: LayoutId::HOME,
+        layout: LayoutId::OVERVIEW,
         slots: Slots::from(vec![Slot {
-            id: home::TOP_1,
+            id: overview::TOP_1,
             widget: Widget::Clock(clock()),
         }]),
         locale: None,
@@ -237,15 +237,15 @@ fn an_unknown_widget_kind_is_a_placeholder_and_the_rest_still_reads() {
         slots,
         [
             Slot {
-                id: home::TOP_1,
+                id: overview::TOP_1,
                 widget: Widget::Clock(clock())
             },
             Slot {
-                id: home::CARD_1,
+                id: overview::MIDDLE_2,
                 widget: Widget::Unknown
             },
             Slot {
-                id: home::TOP_2,
+                id: overview::TOP_2,
                 widget: Widget::Clock(clock())
             },
         ]
@@ -263,7 +263,7 @@ fn a_slot_id_over_255_is_skipped_and_the_rest_still_reads() {
         e.array(2).unwrap().u16(300).unwrap();
         e.array(2).unwrap().u8(0).unwrap();
         put_clock(e);
-        // Fits, though the home layout has no such position: yielded, for the layout to ignore.
+        // Fits, though the overview layout has no such position: yielded, for the layout to ignore.
         e.array(2).unwrap().u8(99).unwrap();
         e.array(2).unwrap().u8(0).unwrap();
         put_clock(e);
@@ -275,7 +275,7 @@ fn a_slot_id_over_255_is_skipped_and_the_rest_still_reads() {
         panic!("not a state");
     };
     let ids: Vec<_> = state.slots.iter().map(|s| s.id).collect();
-    assert_eq!(ids, [home::TOP_1, SlotId(99), home::CARD_4]);
+    assert_eq!(ids, [overview::TOP_1, SlotId(99), overview::BOTTOM_2]);
 }
 
 #[test]
@@ -343,7 +343,7 @@ fn a_clock_with_a_bad_body_is_an_error() {
 fn an_unknown_widget_round_trips_as_a_placeholder() {
     let mut s = state();
     s.slots = Slots::from(vec![Slot {
-        id: home::CARD_3,
+        id: overview::BOTTOM_1,
         widget: Widget::Unknown,
     }]);
     let message = ToDevice::State(s);
@@ -419,21 +419,21 @@ fn a_state_lists_its_slots_in_order() {
                 next: None,
             },
         },
-        layout: LayoutId::HOME,
+        layout: LayoutId::OVERVIEW,
         slots: Slots::from(vec![
             Slot {
-                id: home::TOP_1,
+                id: overview::TOP_1,
                 widget: Widget::Clock(clock()),
             },
             Slot {
-                id: home::CARD_2,
+                id: overview::MIDDLE_3,
                 widget: Widget::Unknown,
             },
         ]),
         locale: None,
     };
     let ids: Vec<_> = state.slots.iter().map(|s| s.id).collect();
-    assert_eq!(ids, [home::TOP_1, home::CARD_2]);
+    assert_eq!(ids, [overview::TOP_1, overview::MIDDLE_3]);
     assert_eq!(
         state.slots.iter().next().unwrap().widget,
         Widget::Clock(clock())
@@ -518,7 +518,7 @@ fn a_negative_slot_id_is_skipped_and_the_rest_still_reads() {
         panic!("not a state");
     };
     let ids: Vec<_> = state.slots.iter().map(|s| s.id).collect();
-    assert_eq!(ids, [home::CARD_4]);
+    assert_eq!(ids, [overview::BOTTOM_2]);
 }
 
 #[test]
@@ -606,18 +606,20 @@ fn a_known_type_with_a_bad_body_is_an_error() {
 }
 
 #[test]
-fn the_home_layout_has_its_numbers() {
-    assert_eq!(LayoutId::HOME, LayoutId(0));
+fn the_overview_layout_has_its_numbers() {
+    assert_eq!(LayoutId::OVERVIEW, LayoutId(0));
     let numbers = [
-        home::TOP_1,
-        home::TOP_2,
-        home::TOP_3,
-        home::CARD_1,
-        home::CARD_2,
-        home::CARD_3,
-        home::CARD_4,
+        overview::TOP_1,
+        overview::TOP_2,
+        overview::MIDDLE_1,
+        overview::MIDDLE_2,
+        overview::MIDDLE_3,
+        overview::BOTTOM_1,
+        overview::BOTTOM_2,
+        overview::BOTTOM_3,
+        overview::BOTTOM_4,
     ];
-    assert_eq!(numbers.map(|id| id.0), [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(numbers.map(|id| id.0), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
 }
 
 #[test]

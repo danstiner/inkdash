@@ -232,7 +232,7 @@ impl Link {
 mod tests {
     use protocol::{
         Clock, DashState, Day, LayoutId, Locale, Period, Slot, Slots, TimeFormat, TimeZone, Widget,
-        encode, home,
+        encode, overview,
     };
 
     use super::*;
@@ -258,9 +258,9 @@ mod tests {
     fn state(at: i64) -> Vec<u8> {
         encode(&ToDevice::State(DashState {
             context: context(at),
-            layout: LayoutId::HOME,
+            layout: LayoutId::OVERVIEW,
             slots: Slots::from(vec![Slot {
-                id: home::TOP_1,
+                id: overview::TOP_1,
                 widget: Widget::Clock(Clock {
                     today: day(0),
                     tomorrow: day(86_400_000),
@@ -316,9 +316,9 @@ mod tests {
         link.heard(&state(1), t);
         let other = encode(&ToDevice::State(DashState {
             context: context(1),
-            layout: LayoutId::HOME,
+            layout: LayoutId::OVERVIEW,
             slots: Slots::from(vec![Slot {
-                id: home::TOP_1,
+                id: overview::TOP_1,
                 widget: Widget::Clock(Clock {
                     today: day(0),
                     tomorrow: day(1),

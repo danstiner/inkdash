@@ -21,7 +21,7 @@ export enum View { glyphs, tokens, fit, text, icons, buttons, sized-buttons, che
 export component App inherits Window {
     in property <View> view;
     // The dashboard's layout, by exact name; use `App::show_layout` for a name that may be unknown.
-    in property <string> layout: "grid";
+    in property <string> layout: "overview";
     // The boxes of View.sized-buttons, -checkbox and -navigation, the size of View.sized-page, and the width of View.sized-icon.
     in property <length> probe-width;
     in property <length> probe-height;

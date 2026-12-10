@@ -11,7 +11,7 @@ use std::time::Instant;
 use link::{Change, Link, Status};
 use protocol::{
     Clock, Context, DashState, Day, LayoutId, Slot, Slots, TimeZone, ToDevice, UtcMillis, Widget,
-    encode, home,
+    encode, overview,
 };
 
 static CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -62,9 +62,9 @@ fn state(at: i64, tomorrow: i64) -> Vec<u8> {
     };
     encode(&ToDevice::State(DashState {
         context: context(at),
-        layout: LayoutId::HOME,
+        layout: LayoutId::OVERVIEW,
         slots: Slots::from(vec![Slot {
-            id: home::TOP_1,
+            id: overview::TOP_1,
             widget: Widget::Clock(Clock {
                 today: day(0),
                 tomorrow: day(tomorrow),
