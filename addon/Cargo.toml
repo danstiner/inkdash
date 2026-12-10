@@ -25,4 +25,5 @@ jiff = { version = "1.1.1", default-features = false, features = ["std", "tzdb-b
 unicode-normalization = "0.1.26"
 
 [dev-dependencies]
+link = { path = "../crates/link" }
 tokio = { version = "1.54.1", features = ["macros", "net", "rt", "test-util", "time"] }
