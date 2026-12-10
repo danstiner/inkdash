@@ -1,7 +1,8 @@
-//! The device's WebSocket endpoint: `/live`, one socket per device.
+//! The device's WebSocket endpoint, `/live`.
 //!
-//! The token, the host and the peer address never reach a log or an error; a device is logged
-//! by the `device` of its hello.
+//! The token, the host and the peer address never reach this module's logs or errors; a device
+//! is logged by the `device` of its hello. tungstenite traces the upgrade request, token
+//! included, so the add-on's release log cap keeps trace out.
 
 use std::collections::HashMap;
 use std::hint::black_box;
@@ -39,13 +40,16 @@ pub type Encoded = Option<Arc<[u8]>>;
 pub struct Timing {
     /// A `Heartbeat` and a WebSocket ping go out this often.
     pub heartbeat_every: Duration,
-    /// A connection on which nothing arrives for this long is closed.
+    /// A connection on which nothing arrives for this long is closed. Any frame counts,
+    /// pongs and the device's own pings included.
     pub quiet_limit: Duration,
-    /// The whole upgrade, from accept to the answer, gets this long.
+    /// The whole upgrade, from accept to the answer, gets this long, so idle half-open
+    /// connections cannot hold the connection slots.
     pub upgrade_within: Duration,
 }
 
-/// Whether `given` is `expected`, taking the same time wherever they differ.
+/// Whether `given` is `expected`, taking the same time wherever they differ, so the time
+/// taken does not tell a guess how much of it was right.
 /// An empty `expected` matches nothing: a missing option must not let anyone in.
 pub fn token_matches(expected: &Secret, given: &Secret) -> bool {
     let (a, b) = (expected.expose().as_bytes(), given.expose().as_bytes());
@@ -165,7 +169,8 @@ where
         log::debug!("server: {} gone", hello.device);
     }
 
-    /// The upgrade's rules: the path, then the hello, then the token.
+    /// The upgrade's rules: the path, then the hello, then the token. Only a refused token
+    /// counts toward the lockout: the other answers test no token.
     fn check(
         &self,
         request: &Request,

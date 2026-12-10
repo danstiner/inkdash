@@ -287,6 +287,17 @@ async fn an_ipv6_net_shares_one_lockout() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_ipv4_mapped_address_shares_the_ipv4_lockout() {
+    let r = rig();
+    fail(&r, peer(7), 5).await;
+    let mapped = match peer(7) {
+        IpAddr::V4(v4) => IpAddr::V6(v4.to_ipv6_mapped()),
+        IpAddr::V6(_) => unreachable!(),
+    };
+    assert!(locked(&r, mapped).await);
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_oldest_is_evicted_at_the_cap_and_new_addresses_are_still_tracked() {
     let r = rig(None);
     fail(&r, peer6(0, 1), 5).await;
