@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use render::{E1003, Pipeline, Surface, Work, Zones};
+use render::{E1003, LookStore, Pipeline, Surface, Work, Zones};
 use slint::ComponentHandle;
 use ui::{App, View};
 
@@ -364,16 +364,21 @@ fn looks(
         hide(pipe.next());
         return;
     }
+    let mut store = LookStore::plain();
     report(timed(
         name(&["looks", page]),
         runs,
         || {},
         || {
-            black_box(pipe.looks(&controls));
+            black_box(pipe.looks_into(&controls, &mut store));
         },
     ));
     let start = pipe.work();
-    let made = pipe.looks(&controls).iter().flatten().count();
+    let made = pipe
+        .looks_into(&controls, &mut store)
+        .iter()
+        .flatten()
+        .count();
     count(counted(&format!("looks/{page}"), start, pipe.work(), made));
     hide(pipe.next());
 }

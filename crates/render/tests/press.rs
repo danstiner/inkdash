@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use render::model::{Command, Model};
-use render::{Control, ControlBox, Controller, E1003, Frame, Look, Rect, Scheduler};
+use render::{ControlBox, Controller, E1003, Frame, Rect, Scheduler};
 use render::{Update, Waveform, diff};
 
 use Do::{Cancel, Flip, Lift, Touch};
@@ -55,6 +55,19 @@ fn rand(seed: &mut u32, n: u16) -> u16 {
     (*seed % u32::from(n)) as u16
 }
 
+/// A control that shows a press: where a touch lands, and its look.
+struct Control {
+    boxes: ControlBox,
+    look: Look,
+}
+
+/// A look's area, and its levels as the page has them and pressed.
+struct Look {
+    area: Rect,
+    normal: Vec<u16>,
+    pressed: Vec<u16>,
+}
+
 /// Each look is its area of that screen, and each tap box is 16 px wider all round.
 fn controls(flips: u16) -> Vec<Control> {
     let control = |(i, &(drawn, _)): (usize, &(Rect, u8))| {
@@ -89,10 +102,12 @@ enum Do {
 fn set_controls(s: &mut Scheduler, flips: u16) {
     let controls = controls(flips);
     let boxes: Vec<ControlBox> = controls.iter().map(|c| c.boxes).collect();
-    let mut looks = controls.into_iter().map(|c| (c.boxes, c.look));
-    // Asked in order, and not for every control.
-    s.set_controls(&boxes, |b| {
-        looks.find(|(boxes, _)| boxes == b).map(|(_, l)| l)
+    let page = levels(E1003.screen(), usize::MAX, flips);
+    // Asked only for the controls it has no look of.
+    s.set_controls(&boxes, &page, |b, out| {
+        let look = &controls.iter().find(|c| c.boxes == *b)?.look;
+        out[..look.pressed.len()].copy_from_slice(&look.pressed);
+        Some(look.area)
     });
 }
 
@@ -595,4 +610,40 @@ fn a_release_is_gc16_only_when_an_update_touched_the_held_control() {
     assert_eq!(tap(Some((BESIDE, Waveform::Gc16))), du);
     assert_eq!(tap(Some((OVER_B, Waveform::Du))), gc16);
     assert_eq!(tap(Some((OVER_B, Waveform::Gc16))), gc16);
+}
+
+#[test]
+fn controls_past_the_sixteenth_get_looks_when_the_store_has_room() {
+    let mut s = Scheduler::new(E1003);
+    let page = levels(E1003.screen(), usize::MAX, 0);
+    let boxes: Vec<ControlBox> = (0..20)
+        .map(|i| {
+            let drawn = Rect::new(100 + 20 * i, 100, 8, 8);
+            ControlBox { drawn, tap: drawn }
+        })
+        .collect();
+    let mut asked = 0;
+    let mut give = |s: &mut Scheduler, boxes: &[ControlBox]| {
+        s.set_controls(boxes, &page, |b, out| {
+            asked += 1;
+            let area = b.drawn.aligned(&E1003);
+            out[..area.words() * usize::from(area.h)].fill(0);
+            Some(area)
+        });
+    };
+    // Only 16 looks fit, and they go to the first 16 controls.
+    give(&mut s, &boxes);
+    let at = |s: &mut Scheduler, b: &ControlBox| {
+        let hit = s.touch((b.drawn.x, b.drawn.y), Duration::ZERO);
+        s.cancel(Duration::ZERO);
+        hit.is_some()
+    };
+    let pressable = |s: &mut Scheduler| boxes.iter().map(|b| at(s, b)).collect::<Vec<_>>();
+    assert_eq!(pressable(&mut s).iter().filter(|p| **p).count(), 16);
+    assert!(pressable(&mut s)[..16].iter().all(|p| *p));
+    // The page loses its first ten controls: the last four now have room.
+    give(&mut s, &boxes[10..]);
+    assert_eq!(asked, 16 + 4);
+    let held = pressable(&mut s);
+    assert!(held[..10].iter().all(|p| !p) && held[10..].iter().all(|p| *p));
 }

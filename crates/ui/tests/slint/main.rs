@@ -495,10 +495,6 @@ fn main() {
                 looks::a_checkbox_row_s_look_is_its_box,
             ),
             Case::new(
-                "normal_is_the_frame_before_the_press",
-                looks::normal_is_the_frame_before_the_press,
-            ),
-            Case::new(
                 "taking_looks_fires_nothing_and_leaves_the_frame",
                 looks::taking_looks_fires_nothing_and_leaves_the_frame,
             ),

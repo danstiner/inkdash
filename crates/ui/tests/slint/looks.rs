@@ -1,5 +1,5 @@
 use golden::{Image, eq};
-use render::{ControlBox, E1003, Frame, Look, Pipeline, Rect, Zones};
+use render::{ControlBox, E1003, Look, Pipeline, Rect, Zones};
 use slint::ComponentHandle;
 use ui::View;
 
@@ -16,18 +16,24 @@ pub fn pipeline(view: View) -> Pipeline<ui::App> {
     })
 }
 
+/// A control's look, and the levels of the frame shown where it covers.
+type Seen = (ControlBox, Option<Look>, Vec<u16>);
+
 /// Each control of `view`, with its look.
-fn looks(view: View) -> Vec<(ControlBox, Option<Look>)> {
+fn looks(view: View) -> Vec<Seen> {
     let mut p = pipeline(view);
     let boxes = ui::controls(p.next());
     let looks = p.looks(&boxes);
-    boxes.into_iter().zip(looks).collect()
+    let shown = |l: &Option<Look>| l.as_ref().map(|l| p.shown().area(l.area));
+    let normal: Vec<Vec<u16>> = looks.iter().map(|l| shown(l).unwrap_or_default()).collect();
+    let all = boxes.into_iter().zip(looks).zip(normal);
+    all.map(|((c, look), normal)| (c, look, normal)).collect()
 }
 
 /// The pixels of `look` inside `r`, as `(x, y, pressed, normal)`.
-fn inside(look: &Look, r: Rect) -> Vec<(u16, u16, u8, u8)> {
+fn inside(look: &Look, normal: &[u16], r: Rect) -> Vec<(u16, u16, u8, u8)> {
     let pressed = E1003.unpack(look.area.w, &look.pressed);
-    let normal = E1003.unpack(look.area.w, &look.normal);
+    let normal = E1003.unpack(look.area.w, normal);
     let mut found = Vec::new();
     for (i, (&p, &n)) in pressed.iter().zip(&normal).enumerate() {
         let x = look.area.x + (i % usize::from(look.area.w)) as u16;
@@ -42,7 +48,7 @@ fn inside(look: &Look, r: Rect) -> Vec<(u16, u16, u8, u8)> {
 pub fn each_pressed_look_is_the_one_m1_drew() -> Result<(), String> {
     let mut seen = 0;
     for view in VIEWS {
-        for (c, look) in looks(view) {
+        for (c, look, _normal) in looks(view) {
             let look = look.ok_or("a control has no look")?;
             // M1's way: press the centre of the tap box and draw with the drawn box as a cut zone.
             let (surface, _app) = show(view);
@@ -73,7 +79,7 @@ pub fn each_pressed_look_is_the_one_m1_drew() -> Result<(), String> {
 
 pub fn a_look_stays_in_its_drawn_box_on_the_grid() -> Result<(), String> {
     for view in VIEWS {
-        for (c, look) in looks(view) {
+        for (c, look, normal) in looks(view) {
             let look = look.ok_or("a control has no look")?;
             let wide = c.drawn.aligned(&E1003);
             eq(
@@ -81,9 +87,9 @@ pub fn a_look_stays_in_its_drawn_box_on_the_grid() -> Result<(), String> {
                 true,
             )?;
             let n = look.area.words() * usize::from(look.area.h);
-            eq((look.normal.len(), look.pressed.len()), (n, n))?;
-            let all = inside(&look, look.area);
-            let drawn = inside(&look, c.drawn);
+            eq((normal.len(), look.pressed.len()), (n, n))?;
+            let all = inside(&look, &normal, look.area);
+            let drawn = inside(&look, &normal, c.drawn);
             eq(drawn.iter().all(|&(_, _, p, _)| p == 0 || p == 15), true)?;
             eq(drawn.iter().any(|&(_, _, p, n)| p != n), true)?;
             let outside = all.len() - drawn.len();
@@ -98,7 +104,7 @@ pub fn a_look_stays_in_its_drawn_box_on_the_grid() -> Result<(), String> {
 
 pub fn a_checkbox_row_s_look_is_its_box() -> Result<(), String> {
     let all = looks(View::Checkbox);
-    let (row, look) = all.first().ok_or("no rows")?;
+    let (row, look, _) = all.first().ok_or("no rows")?;
     let look = look.as_ref().ok_or("no look")?;
     let b = Rect::new(row.drawn.x, row.drawn.y + 18, 36, 36);
     eq(
@@ -106,22 +112,6 @@ pub fn a_checkbox_row_s_look_is_its_box() -> Result<(), String> {
         (b.aligned(&E1003), true),
     )?;
     eq(look.area.w < row.drawn.w, true)
-}
-
-pub fn normal_is_the_frame_before_the_press() -> Result<(), String> {
-    for view in VIEWS {
-        let mut p = pipeline(view);
-        p.first(&Zones::default());
-        let before = Frame {
-            panel: E1003,
-            levels: p.shown().levels.clone(),
-        };
-        let boxes = ui::controls(p.next());
-        for look in p.looks(&boxes).into_iter().flatten() {
-            eq(before.area(look.area), look.normal)?;
-        }
-    }
-    Ok(())
 }
 
 pub fn taking_looks_fires_nothing_and_leaves_the_frame() -> Result<(), String> {
@@ -149,7 +139,10 @@ pub fn a_look_follows_an_update() -> Result<(), String> {
     eq(boxes.len(), fresh.len())?;
     let now = p.looks(&boxes);
     eq(now.iter().all(Option::is_some), true)?;
-    eq(now, fresh.into_iter().map(|(_, l)| l).collect::<Vec<_>>())
+    eq(
+        now,
+        fresh.into_iter().map(|(_, l, _)| l).collect::<Vec<_>>(),
+    )
 }
 
 /// A handler on press, or a focus a press leaves behind, would show here on any page.

@@ -197,7 +197,7 @@ impl<T, C: Controller> Runner<T, C> {
     pub fn refresh(&mut self) -> Result<(), C::Error> {
         self.controller.wait()?;
         self.controller.fast_table(false)?;
-        self.scheduler = Scheduler::new(self.panel);
+        self.scheduler.reset();
         self.scheduler
             .update(self.pipeline.first(&Zones::default()));
         (self.within, self.left) = (None, false);
@@ -207,11 +207,9 @@ impl<T, C: Controller> Runner<T, C> {
 
     fn prepare(&mut self) {
         self.boxes = (self.controls)(self.pipeline.next());
-        let (pipeline, looks) = (&mut self.pipeline, &mut self.looks);
-        self.scheduler.set_controls(&self.boxes, |boxes| {
-            *looks += 1;
-            pipeline.looks(&[*boxes]).pop().flatten()
-        });
+        let scheduler = &mut self.scheduler;
+        self.pipeline
+            .prepare(scheduler, &self.boxes, &mut self.looks);
     }
 
     /// One step: a command to the panel's controller, if it is free and one is due, then the

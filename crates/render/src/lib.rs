@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 mod gestures;
+mod looks;
 pub mod model;
 mod pipeline;
 mod press;
@@ -8,9 +9,10 @@ mod runner;
 mod surface;
 mod touch;
 pub use gestures::{Direction, Event, Gestures};
+pub use looks::{LOOK_WORDS, Look, LookStore, MAX_LOOKS};
 pub use model::{Controller, send};
-pub use pipeline::{Look, Pipeline, Update, Waveform, diff};
-pub use press::{Control, PressTiming, Scheduler};
+pub use pipeline::{Pipeline, Update, Waveform, diff};
+pub use press::{PressTiming, Scheduler};
 pub use runner::{Runner, Step};
 pub use surface::Surface;
 #[doc(hidden)]

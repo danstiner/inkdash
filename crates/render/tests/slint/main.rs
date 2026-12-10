@@ -1,6 +1,9 @@
 use golden::{Case, Image, eq, golden};
 use render::model::Model;
-use render::{ControlBox, E1003, Frame, Pipeline, Rect, Surface, Update, Waveform, Work, Zones};
+use render::{
+    ControlBox, E1003, Frame, LookStore, MAX_LOOKS, Pipeline, Rect, Surface, Update, Waveform,
+    Work, Zones,
+};
 use render::{Look, send};
 
 slint::slint! {
@@ -224,10 +227,10 @@ fn words(area: Rect) -> usize {
     area.words() * usize::from(area.h)
 }
 
-/// A look's two sets of levels, one a byte.
-fn unpacked(look: &Look) -> (Vec<u8>, Vec<u8>) {
+/// A look's levels, one a byte, as the frame shown has them and pressed.
+fn unpacked(look: &Look, shown: &Frame) -> (Vec<u8>, Vec<u8>) {
     let unpack = |levels: &[u16]| E1003.unpack(look.area.w, levels);
-    (unpack(&look.normal), unpack(&look.pressed))
+    (unpack(&shown.area(look.area)), unpack(&look.pressed))
 }
 
 fn on_the_grid(u: &Update) -> bool {
@@ -523,13 +526,46 @@ fn a_look_is_what_a_press_redraws_through_the_cut() -> Result<(), String> {
         true,
     )?;
     let n = words(look.area);
-    eq((look.normal.len(), look.pressed.len()), (n, n))?;
-    let (normal, pressed) = unpacked(look);
+    eq(look.pressed.len(), n)?;
+    let (normal, pressed) = unpacked(look, p.shown());
     eq(pressed.iter().all(|&l| l == 0 || l == 15), true)?;
     eq(normal.iter().any(|&l| l != 0 && l != 15), true)?;
-    eq(look.normal == p.shown().area(look.area), true)?;
     // Asking again gives the same look: the press was let go.
     eq(p.looks(&[pad])[0].as_ref() == Some(look), true)
+}
+
+/// The store is made once: no look takes it past its size, and those it has no room for are
+/// dropped, not made.
+fn the_look_store_never_grows_and_drops_the_extra_looks() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    let pad = ControlBox {
+        drawn: PAD,
+        tap: PAD,
+    };
+    // At most `MAX_LOOKS`, whatever the room.
+    let mut store = LookStore::plain();
+    let words = store.capacity();
+    let ids = p.looks_into(&[pad; MAX_LOOKS + 4], &mut store);
+    eq(ids.iter().filter(|id| id.is_some()).count(), MAX_LOOKS)?;
+    eq((store.len(), store.capacity()), (MAX_LOOKS, words))?;
+    eq(ids[..MAX_LOOKS].iter().all(Option::is_some), true)?;
+    // At most the words it has: a store with room for three looks holds three.
+    let one = words_of(&p.looks(&[pad])[0].as_ref().ok_or("no look")?.area);
+    let mut store = LookStore::new(vec![0; 3 * one]);
+    let ids = p.looks_into(&[pad; 5], &mut store);
+    eq(ids.iter().filter(|id| id.is_some()).count(), 3)?;
+    eq((store.len(), store.capacity()), (3, 3 * one))?;
+    // And asking again starts afresh, in the same words.
+    let again = p.looks_into(&[pad; 2], &mut store);
+    eq(
+        (again.iter().flatten().count(), store.capacity()),
+        (2, 3 * one),
+    )
+}
+
+fn words_of(area: &Rect) -> usize {
+    words(*area)
 }
 
 /// A control's look is never larger than an eighth of the screen: a larger control has none.
@@ -586,7 +622,7 @@ fn a_look_over_a_picture_is_drawn_through_the_frame_s_zones() -> Result<(), Stri
     let looks = p.looks(&[pad]);
     let look = looks[0].as_ref().ok_or("no look")?;
     // Beside the drawn box the look is the frame's dither, pressed or not.
-    let (normal, pressed) = unpacked(look);
+    let (normal, pressed) = unpacked(look, p.shown());
     let beside: Vec<usize> = (0..normal.len())
         .filter(|i| {
             let (x, y) = (
@@ -896,6 +932,10 @@ fn main() {
                 a_look_over_a_picture_is_drawn_through_the_frame_s_zones,
             ),
             Case::new("a_look_never_clicks", a_look_never_clicks),
+            Case::new(
+                "the_look_store_never_grows_and_drops_the_extra_looks",
+                the_look_store_never_grows_and_drops_the_extra_looks,
+            ),
             Case::new(
                 "no_look_is_larger_than_an_eighth_of_the_screen",
                 no_look_is_larger_than_an_eighth_of_the_screen,
