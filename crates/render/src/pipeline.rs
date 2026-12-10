@@ -21,8 +21,7 @@ pub struct Update {
 }
 
 impl Update {
-    /// The rect and levels to load the area from: its own, or, for the whole screen, `shown`,
-    /// the kept frame's.
+    /// What to load the area from: its own levels or, having none, `shown`, the kept frame's.
     ///
     /// A whole update has no levels of its own and reads the kept frame when it is loaded, so
     /// it may be newer than when the update was given out; later area updates, built from their

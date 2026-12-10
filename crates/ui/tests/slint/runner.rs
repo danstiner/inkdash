@@ -571,13 +571,11 @@ pub fn the_kept_frame_equals_a_fresh_render_across_the_ink_heavy_pages() -> Resu
     Ok(())
 }
 
-/// Controls fire as the finger lifts, but a tap that reaches the component changes no pixel
-/// of the page here: nothing but the control's own area is loaded or shown, once for the press
-/// and once for the release, and the release is in the control's own waveform.
+/// A tap on these pages changes no pixel of the page: only the control's own area is loaded or
+/// shown, and the release is in the control's own waveform.
 pub fn an_ordinary_tap_changes_nothing_under_the_held_control() -> Result<(), String> {
     use Waveform::{Du, Gc16};
-    // Each release is in the control's own waveform: DU for the checkbox page's black-and-white
-    // controls, GC16 where a press ends grey, as the buttons and navigation items do.
+    // DU for the checkbox page's black-and-white controls, GC16 where a press ends grey.
     let pages = [
         (View::Checkbox, vec![Du, Gc16, Du, Du]),
         (View::Buttons, vec![Gc16; 4]),

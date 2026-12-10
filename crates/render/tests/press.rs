@@ -482,7 +482,7 @@ fn an_update_over_a_held_control_waits_for_its_release() {
     // The update has changed the frame, so A's release is loaded again from it.
     assert_eq!(r.said(), "A:Du real A:load A:load");
     r.steps(None);
-    // The release shows the page as it now is. After the update, both are prepared as they now look.
+    // A is released to the page as it now is. After the update, both are prepared as they now look.
     let all = "A:Du real A:load A:load A:Gc16 U:load U:Gc16 A:load B:load fast";
     assert_eq!((r.said().as_str(), r.m.log[4].0), (all, r.start + ms(1500)));
     assert!(r.waits(0) && r.waits(1) && r.is_as_expected());
@@ -553,10 +553,9 @@ fn after_random_presses_and_updates_the_panel_is_the_expected_frame() {
 fn a_release_shows_the_kept_frame_even_after_a_change_under_the_held_control() {
     let mut r = Rig::new();
     let (area, was) = (r.looks[1].area, r.looks[1].normal.clone());
-    // Held, B's release waits in memory as the frame is.
     r.play(&[(0, BY_B), (300, Flip(OVER_B))]);
     r.steps(Some(600));
-    // The page changed under it, so the release is that page, not the look it had.
+    // The release that waits in memory is the changed page, not the look B had.
     assert!(r.looks[1].normal != was);
     assert_eq!(at(&r.m.memory, area), r.looks[1].normal);
     r.run(&[(900, Lift)]);
@@ -566,8 +565,7 @@ fn a_release_shows_the_kept_frame_even_after_a_change_under_the_held_control() {
 
 #[test]
 fn a_release_is_gc16_only_when_an_update_touched_the_held_control() {
-    // The waveform of B's release in a tap in which `update` is given while B is held, and
-    // whether the panel is then the page with nothing under-driven.
+    // B's release, and the pixels left under-driven, in a tap with `update` given while B is held.
     let tap = |update: Option<(u16, Waveform)>| {
         let mut r = Rig::new();
         r.play(&[(0, BY_B)]);
@@ -590,8 +588,7 @@ fn a_release_is_gc16_only_when_an_update_touched_the_held_control() {
     };
     let (du, gc16) = (("B:Du".to_string(), 0), ("B:Gc16".to_string(), 0));
     assert_eq!(tap(None), du);
-    // An update beside it leaves its own waveform. One over it, in either waveform, is GC16,
-    // and leaves nothing under-driven.
+    // The update's own waveform makes no difference.
     assert_eq!(tap(Some((BESIDE, Waveform::Gc16))), du);
     assert_eq!(tap(Some((BESIDE, Waveform::Du))), du);
     assert_eq!(tap(Some((OVER_B, Waveform::Du))), gc16);
