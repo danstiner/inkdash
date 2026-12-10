@@ -61,6 +61,16 @@ pub fn token_matches(expected: &Secret, given: &Secret) -> bool {
     !a.is_empty() && black_box(diff) == 0
 }
 
+/// The token of an `Authorization: Bearer <token>` header; the scheme ignores case.
+fn bearer_token(headers: &http::HeaderMap) -> Option<Secret> {
+    headers
+        .get(http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split_once(' '))
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+        .map(|(_, token)| Secret::new(token))
+}
+
 /// One IPv4 address, or one IPv6 /64: a host owns its whole /64, so changing the low half
 /// must not escape the lockout.
 fn lockout_key(peer: IpAddr) -> IpAddr {
@@ -142,8 +152,10 @@ where
         }
     }
 
-    /// `peer` only keys the lockout.
+    /// `peer` only keys the lockout. The security checks are the lockout here, before anything
+    /// is read, and `authorize` in the upgrade; a refusal there is counted below.
     pub async fn handle<S: AsyncRead + AsyncWrite + Unpin>(&self, stream: S, peer: IpAddr) {
+        // Security: a locked-out address is dropped unanswered.
         if self.lockout.lock().unwrap().locked(peer, Instant::now()) {
             return;
         }
@@ -158,6 +170,7 @@ where
         let upgrade =
             tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(config));
         let upgrade = timeout(self.timing.upgrade_within, upgrade).await;
+        // Security: only a refused token counts toward the lockout.
         if refused {
             self.lockout.lock().unwrap().failed(peer, Instant::now());
         }
@@ -169,8 +182,8 @@ where
         log::debug!("server: {} gone", hello.device);
     }
 
-    /// The upgrade's rules: the path, then the hello, then the token. Only a refused token
-    /// counts toward the lockout: the other answers test no token.
+    /// The upgrade's rules: the path, then the hello, then [`Self::authorize`]. Only its
+    /// refusal counts toward the lockout: the other answers test no token.
     fn check(
         &self,
         request: &Request,
@@ -190,22 +203,18 @@ where
         let headers = request.headers();
         let found = Hello::from_headers(|name| headers.get(name).and_then(|v| v.to_str().ok()))
             .ok_or_else(|| reply(StatusCode::BAD_REQUEST))?;
-        let token = headers
-            .get(http::header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split_once(' '))
-            .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
-            .map(|(_, token)| Secret::new(token));
-        match token {
-            Some(token) if (self.allow)(&found, &token) => {
-                *hello = Some(found);
-                Ok(response)
-            }
-            _ => {
-                *refused = true;
-                Err(reply(StatusCode::UNAUTHORIZED))
-            }
+        if !self.authorize(&found, headers) {
+            *refused = true;
+            return Err(reply(StatusCode::UNAUTHORIZED));
         }
+        *hello = Some(found);
+        Ok(response)
+    }
+
+    /// The token check, and the only one: whether the request's bearer token lets this device
+    /// in. `allow` compares in constant time, and a missing or malformed header is refused.
+    fn authorize(&self, hello: &Hello, headers: &http::HeaderMap) -> bool {
+        bearer_token(headers).is_some_and(|token| (self.allow)(hello, &token))
     }
 
     async fn talk<S: AsyncRead + AsyncWrite + Unpin>(
