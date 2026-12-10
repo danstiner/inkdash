@@ -51,9 +51,7 @@ impl App {
         self.get_display_text_width()
     }
 
-    /// What each ASCII digit advances in the Display style, measured once: they have no
-    /// kerning, so a time is as wide as its digits' advances (and its pattern's constant
-    /// characters) summed.
+    /// What each ASCII digit advances in the Display style, measured once.
     pub fn measure_clock_digits(&self) -> clock::Advances {
         let mut advances = [0.0; 10];
         for (digit, advance) in advances.iter_mut().enumerate() {
