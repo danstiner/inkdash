@@ -21,6 +21,8 @@ use crate::text::display;
 pub struct LocaleText {
     pattern: String,
     with_weekday: String,
+    /// `pattern` without its day period.
+    bare: String,
     /// CBOR for [`Periods`] to borrow: a `Vec<Period>` here would borrow from its own struct.
     periods: Vec<u8>,
     weekdays: [String; 7],
@@ -74,8 +76,10 @@ impl LocaleText {
             *name = display(&at_day(day, 9, 5)?.text_of(parts::WEEKDAY)?);
         }
         let ascii = digits.iter().zip('0'..='9').all(|(d, a)| *d == a);
+        let pattern = display(&template(at)?);
         Some(LocaleText {
-            pattern: display(&template(at)?),
+            bare: without_period(&pattern),
+            pattern,
             with_weekday: display(&template(|hour, minute| at_day(0, hour, minute))?),
             periods,
             weekdays,
@@ -93,6 +97,7 @@ impl LocaleText {
                 pattern: &self.pattern,
                 with_weekday: &self.with_weekday,
                 periods,
+                bare: Some(&self.bare),
             },
             weekdays: self.weekdays.each_ref().map(String::as_str),
             digits: self
@@ -101,6 +106,21 @@ impl LocaleText {
                 .map(|d| d.each_ref().map(String::as_str)),
         }
     }
+}
+
+/// `pattern` less its `{p}`, the white space before it and, when nothing else comes first,
+/// the white space after it, and any trailing white space.
+fn without_period(pattern: &str) -> String {
+    let Some((before, after)) = pattern.split_once("{p}") else {
+        return pattern.trim_end().to_owned();
+    };
+    let before = before.trim_end();
+    let after = if before.is_empty() {
+        after.trim_start()
+    } else {
+        after
+    };
+    format!("{before}{after}").trim_end().to_owned()
 }
 
 /// Where the day period's label changes through the day, from `(0, label)`; none when the
@@ -320,6 +340,25 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn the_bare_pattern_leaves_the_period_and_its_space_out() {
+        let bare = |tag| {
+            LocaleText::for_language(tag)
+                .unwrap()
+                .locale()
+                .time
+                .bare
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(bare("en-US"), "{h}:{mm}");
+        assert_eq!(bare("ko-KR"), "{h}:{mm}");
+        assert_eq!(bare("zh-TW"), "{h}:{mm}");
+        assert_eq!(bare("ru-RU"), "{HH}:{mm}");
+        assert_eq!(bare("de"), "{HH}:{mm}");
+        assert_eq!(bare("fr"), "{HH}:{mm}");
     }
 
     #[test]

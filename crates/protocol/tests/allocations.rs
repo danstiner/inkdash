@@ -71,6 +71,7 @@ fn writing_a_bare_time_allocates_nothing() {
         let hostile = format!("{}}}{{p}} {{p}}{{E}}  ", "{".repeat(10_000));
         let mut odd = locale.unwrap_or(protocol::Locale::FALLBACK);
         odd.time.pattern = &hostile;
+        odd.time.bare = Some(&hostile);
         let mut sink = Sink(0);
         let before = CALLS.load(Relaxed);
         for minute in 0..1440 {

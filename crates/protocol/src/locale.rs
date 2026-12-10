@@ -159,6 +159,11 @@ pub struct TimeFormat<'a> {
     pub with_weekday: &'a str,
     #[n(2)]
     pub periods: Periods<'a>,
+    /// A time of day with no day period and none of the white space that set it apart, for
+    /// a clock that shows the time alone. Without it, `pattern`.
+    #[n(3)]
+    #[cbor(skip_if = "Option::is_none")]
+    pub bare: Option<&'a str>,
 }
 
 /// How the house writes times and weekdays. Sent with full states only.
@@ -182,6 +187,7 @@ impl Locale<'static> {
             pattern: "{HH}:{mm}",
             with_weekday: "{E} {HH}:{mm}",
             periods: Periods::EMPTY,
+            bare: Some("{HH}:{mm}"),
         },
         weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
         digits: None,
@@ -199,115 +205,54 @@ pub fn write_time(
 ) -> fmt::Result {
     let locale = locale.unwrap_or(&Locale::FALLBACK);
     let name = weekday.and_then(|day| locale.weekdays.get(day).copied());
+    let pattern = if name.is_some() {
+        locale.time.with_weekday
+    } else {
+        locale.time.pattern
+    };
     write_pattern(
         out,
         &locale.time,
+        pattern,
         minute,
         name,
         locale.digits.as_ref(),
-        true,
     )
 }
 
-/// Writes the time of day without its day period: `{p}` writes nothing, white space around
-/// it that only set the period apart is dropped, and trailing white space is trimmed. A
-/// pattern with no `{p}` is written as [`write_time`] writes it. Allocates nothing.
+/// Writes `minute` of the day with `locale`'s `bare` pattern, or its `pattern` when it has
+/// no `bare`; [`Locale::FALLBACK`] when there is no locale. It takes no weekday, so it is
+/// not [`write_time`] with a flag. A `minute` past the day wraps. Allocates nothing.
 pub fn write_bare_time(
     out: &mut impl fmt::Write,
     locale: Option<&Locale<'_>>,
     minute: u16,
 ) -> fmt::Result {
     let locale = locale.unwrap_or(&Locale::FALLBACK);
+    let pattern = locale.time.bare.unwrap_or(locale.time.pattern);
     write_pattern(
         out,
         &locale.time,
+        pattern,
         minute,
         None,
         locale.digits.as_ref(),
-        false,
     )
-}
-
-/// Text on its way out. Without a period, white space that ends a literal is held back, as
-/// a slice of the pattern, until something follows it that keeps it.
-struct Text<'o, 'a, W> {
-    out: &'o mut W,
-    period: bool,
-    held: &'a str,
-    written: bool,
-    /// The last thing was a dropped `{p}` with nothing written before it.
-    trim_next: bool,
-}
-
-impl<'a, W: fmt::Write> Text<'_, 'a, W> {
-    fn flush(&mut self) -> fmt::Result {
-        let held = std::mem::take(&mut self.held);
-        self.out.write_str(held)
-    }
-
-    fn text(&mut self, text: &'a str) -> fmt::Result {
-        if self.period {
-            return self.out.write_str(text);
-        }
-        let text = if std::mem::take(&mut self.trim_next) {
-            text.trim_start()
-        } else {
-            text
-        };
-        if text.is_empty() {
-            return Ok(());
-        }
-        self.flush()?;
-        let core = text.trim_end();
-        if !core.is_empty() {
-            self.out.write_str(core)?;
-            self.written = true;
-        }
-        self.held = &text[core.len()..];
-        Ok(())
-    }
-
-    fn number(&mut self, value: u16, width: usize, digits: Option<&[&str; 10]>) -> fmt::Result {
-        self.trim_next = false;
-        self.flush()?;
-        self.written = true;
-        write_number(self.out, value, width, digits)
-    }
-
-    fn period(&mut self, label: &'a str) -> fmt::Result {
-        if self.period {
-            return self.out.write_str(label);
-        }
-        self.held = "";
-        self.trim_next = !self.written;
-        Ok(())
-    }
 }
 
 fn write_pattern(
     out: &mut impl fmt::Write,
     format: &TimeFormat<'_>,
+    pattern: &str,
     minute: u16,
     weekday: Option<&str>,
     digits: Option<&[&str; 10]>,
-    period: bool,
 ) -> fmt::Result {
-    let mut out = Text {
-        out,
-        period,
-        held: "",
-        written: false,
-        trim_next: false,
-    };
     let minute = minute % MINUTES_PER_DAY;
     let (hour, min) = (minute / 60, minute % 60);
-    let mut rest = if weekday.is_some() {
-        format.with_weekday
-    } else {
-        format.pattern
-    };
+    let mut rest = pattern;
     while let Some(open) = rest.find('{') {
-        out.text(&rest[..open])?;
+        out.write_str(&rest[..open])?;
         rest = &rest[open..];
         // The scan is bounded, so a pattern of many `{` stays linear.
         let token = rest
@@ -327,7 +272,7 @@ fn write_pattern(
             _ => None,
         };
         match (token, number) {
-            (_, Some((value, width))) => out.number(value, width, digits)?,
+            (_, Some((value, width))) => write_number(out, value, width, digits)?,
             (Some("p"), _) => {
                 let label = format
                     .periods
@@ -335,19 +280,19 @@ fn write_pattern(
                     .filter(|p| p.from <= minute)
                     .max_by_key(|p| p.from)
                     .map_or("", |p| p.label);
-                out.period(label)?;
+                out.write_str(label)?;
             }
-            (Some("E"), _) => out.text(weekday.unwrap_or(""))?,
+            (Some("E"), _) => out.write_str(weekday.unwrap_or(""))?,
             _ => {
                 // Not a token: the brace is text.
-                out.text("{")?;
+                out.write_str("{")?;
                 rest = &rest[1..];
                 continue;
             }
         }
         rest = &rest[token.map_or(0, str::len) + 2..];
     }
-    out.text(rest)
+    out.write_str(rest)
 }
 
 /// Writes `value` (under 100) in at least `width` digits, each through `digits`.
