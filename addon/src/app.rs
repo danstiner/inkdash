@@ -71,7 +71,8 @@ where
     };
     tokio::select! {
         ended = client => ended,
-        e = serving => format!("the server ended: {e}"),
+        // The server never ends.
+        never = serving => match never {},
         () = shaping => "the shaping ended".into(),
     }
 }
