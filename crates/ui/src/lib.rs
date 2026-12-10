@@ -89,7 +89,7 @@ pub fn target_rect(i: usize) -> (u16, u16, u16, u16) {
     }
 }
 
-/// Makes the app. Its masthead says the device is not set up, until `dashboard::show` says
+/// Makes the app. Its clock says the device is not set up, until `dashboard::show` says
 /// what it has seen.
 ///
 /// Panics unless `fonts::install()` ran on this thread before Slint started: Slint would

@@ -259,14 +259,18 @@ fn heap_after_case() {
     log::info!("heap [slint case]: largest psram block {big}");
 }
 
-/// The areas `loads` times: the whole screen, and the sizes M2's pictures and bands load.
-const LOADS: [Rect; 3] = [
+/// A look-sized area: the per-row cost of a strided load shows in it.
+const LOOK: Rect = Rect::new(896, 600, 96, 96);
+
+/// The areas `loads` times: the whole screen, the sizes M2's pictures and bands load, and a look.
+const LOADS: [Rect; 4] = [
     Rect::new(0, 0, 1872, 1404),
     Rect::new(100, 300, 736, 828),
     Rect::new(32, 540, 1808, 324),
+    LOOK,
 ];
 
-/// Times a load of each size in its parts, from the levels the panel shows.
+/// Times a load of each size in its parts, read straight out of the frame the panel shows.
 ///
 /// `pack` is the bus that drops what it is sent; `wire` the real bus with nothing between
 /// the chunks; `touch` the real bus with a touch read after each, as the firmware loads. The
@@ -274,7 +278,7 @@ const LOADS: [Rect; 3] = [
 /// taken it, so the time in the driver beyond the copy is `wire` less `pack`.
 fn loads(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
     for area in LOADS {
-        let levels = shown.area(area);
+        let (levels, screen) = (&shown.levels, E1003.screen());
         let px = u64::from(area.w) * u64::from(area.h);
         let (mut chip, _) = bench::null_chip();
         let chip_area = it8951::Area {
@@ -283,18 +287,36 @@ fn loads(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
             w: area.w,
             h: area.h,
         };
+        let screen_area = it8951::Area {
+            x: screen.x,
+            y: screen.y,
+            w: screen.w,
+            h: screen.h,
+        };
         let pack = bench::measure("pack", "px", px, LOAD_RUNS, || {
-            chip.load(chip_area, &levels, || {})
+            chip.load_from(chip_area, screen_area, levels, || {})
                 .expect("the null bus takes the load");
         });
         let wire = cores(&format!("load {}x{}", area.w, area.h), || {
             bench::measure("wire", "px", px, LOAD_RUNS, || {
-                dev.load_run(area, &levels, false).expect("the panel loads");
+                dev.load_run(area, screen, levels, false)
+                    .expect("the panel loads");
             })
         });
-        let touch = bench::measure("touch", "px", px, LOAD_RUNS, || {
-            dev.load_run(area, &levels, true).expect("the panel loads");
-        });
+        let look = area == LOOK;
+        let touch = bench::measure(
+            if look { "load/look" } else { "touch" },
+            "px",
+            px,
+            LOAD_RUNS,
+            || {
+                dev.load_run(area, screen, levels, true)
+                    .expect("the panel loads");
+            },
+        );
+        if look {
+            log::info!("{touch}");
+        }
         let (pack, wire, touch) = (pack.median_us, wire.median_us, touch.median_us);
         log::info!(
             "load [{}x{}]: pack {} ms, wire {} ms (spi wait {} ms), touch {} ms, \
@@ -370,7 +392,7 @@ fn read_back(dev: &mut Device, rows: Range<u16>) -> anyhow::Result<u64> {
 /// Loads the area's words and reads its rows back.
 fn load_and_read(dev: &mut Device, area: Rect, words: &[u16]) -> anyhow::Result<(u64, Duration)> {
     let t = Instant::now();
-    dev.load_run(area, words, false)?;
+    dev.load_run(area, area, words, false)?;
     let took = t.elapsed();
     Ok((read_back(dev, area.y..area.bottom())?, took))
 }
@@ -524,7 +546,7 @@ impl Controller for Timed<'_, '_> {
 
     fn load(&mut self, area: Rect, levels: &[u16]) -> anyhow::Result<()> {
         let t = Instant::now();
-        let loaded = self.dev.load_run(area, levels, true);
+        let loaded = self.dev.load_run(area, area, levels, true);
         *self.loaded += t.elapsed();
         loaded
     }

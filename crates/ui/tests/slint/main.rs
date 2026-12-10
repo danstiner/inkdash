@@ -1,12 +1,12 @@
 mod buttons;
 mod checkbox;
+mod clock;
 mod controls;
 mod dashboard;
 mod four_bits;
 mod glyphs;
 mod icons;
 mod looks;
-mod masthead;
 mod navigation;
 mod reach;
 mod runner;
@@ -435,24 +435,24 @@ fn main() {
             ),
             Case::new("dashboard_golden", dashboard::dashboard_golden),
             Case::new(
-                "the_masthead_fits_its_slot_at_three_sizes",
-                masthead::the_masthead_fits_its_slot_at_three_sizes,
+                "the_clock_fits_its_slot_at_three_sizes",
+                clock::the_clock_fits_its_slot_at_three_sizes,
             ),
             Case::new(
                 "the_line_moves_nothing_above_it",
-                masthead::the_line_moves_nothing_above_it,
+                clock::the_line_moves_nothing_above_it,
             ),
             Case::new(
-                "a_new_day_redraws_only_the_masthead",
-                masthead::a_new_day_redraws_only_the_masthead,
+                "a_new_day_redraws_only_the_clock",
+                clock::a_new_day_redraws_only_the_clock,
             ),
             Case::new(
                 "the_line_redraws_only_itself",
-                masthead::the_line_redraws_only_itself,
+                clock::the_line_redraws_only_itself,
             ),
             Case::new(
-                "top_1_shows_the_masthead_and_the_rest_stand_in",
-                masthead::top_1_shows_the_masthead_and_the_rest_stand_in,
+                "top_1_shows_the_clock_and_the_rest_stand_in",
+                clock::top_1_shows_the_clock_and_the_rest_stand_in,
             ),
             Case::new(
                 "each_column_s_targets_are_exactly_its_size",
