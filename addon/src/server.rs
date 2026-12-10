@@ -4,8 +4,9 @@
 //! by the `device` of its hello.
 
 use std::collections::HashMap;
+use std::hint::black_box;
 use std::io;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,7 +15,7 @@ use protocol::{CURRENT, Context, Hello, Secret, ToDevice, encode};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, watch};
-use tokio::time::{Instant, interval_at, sleep_until, timeout};
+use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep_until, timeout, timeout_at};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::{self, StatusCode};
@@ -28,6 +29,8 @@ const TRACKED: usize = 256;
 const MAX_CONNECTIONS: usize = 16;
 /// What the device may send: pings and the like.
 const MAX_INCOMING: usize = 4 * 1024;
+// The upgrade request is bounded by tungstenite itself: 124 headers, 64 KiB and 512 reads
+// (0.30.0, `handshake`), so only its time needs a limit here.
 
 /// The encoded `ToDevice::State` message to send, once the house is known.
 pub type Encoded = Option<Arc<[u8]>>;
@@ -38,19 +41,34 @@ pub struct Timing {
     pub heartbeat_every: Duration,
     /// A connection on which nothing arrives for this long is closed.
     pub quiet_limit: Duration,
+    /// The whole upgrade, from accept to the answer, gets this long.
+    pub upgrade_within: Duration,
 }
 
 /// Whether `given` is `expected`, taking the same time wherever they differ.
+/// An empty `expected` matches nothing: a missing option must not let anyone in.
 pub fn token_matches(expected: &Secret, given: &Secret) -> bool {
     let (a, b) = (expected.expose().as_bytes(), given.expose().as_bytes());
     let mut diff = a.len() ^ b.len();
     for i in 0..a.len().max(b.len()) {
-        diff |= usize::from(a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0));
+        let x = usize::from(a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0));
+        diff = black_box(diff | x);
     }
-    diff == 0
+    !a.is_empty() && black_box(diff) == 0
+}
+
+/// One IPv4 address, or one IPv6 /64: a host owns its whole /64, so changing the low half
+/// must not escape the lockout.
+fn lockout_key(peer: IpAddr) -> IpAddr {
+    match peer.to_canonical() {
+        IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from(u128::from(v6) & (!0u128 << 64))),
+        v4 => v4,
+    }
 }
 
 /// Failed tokens per address: five within a minute lock the address out for a minute.
+/// At the cap the oldest entry is evicted, so a new address is always tracked and a flood of
+/// addresses cannot lock the real device out.
 #[derive(Default)]
 struct Lockout(HashMap<IpAddr, Failures>);
 
@@ -63,16 +81,20 @@ struct Failures {
 impl Lockout {
     fn locked(&self, peer: IpAddr, now: Instant) -> bool {
         self.0
-            .get(&peer)
+            .get(&lockout_key(peer))
             .is_some_and(|f| f.count >= MAX_FAILURES && now < f.last + LOCKOUT)
     }
 
     fn failed(&mut self, peer: IpAddr, now: Instant) {
-        if self.0.len() >= TRACKED {
+        let peer = lockout_key(peer);
+        if self.0.len() >= TRACKED && !self.0.contains_key(&peer) {
             self.0.retain(|_, f| now < f.last + LOCKOUT);
         }
         if self.0.len() >= TRACKED && !self.0.contains_key(&peer) {
-            return;
+            let oldest = self.0.iter().min_by_key(|(_, f)| f.last).map(|(k, _)| *k);
+            if let Some(oldest) = oldest {
+                self.0.remove(&oldest);
+            }
         }
         let f = self.0.entry(peer).or_insert(Failures {
             count: 0,
@@ -133,7 +155,7 @@ where
             .max_frame_size(Some(MAX_INCOMING));
         let upgrade =
             tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(config));
-        let upgrade = timeout(self.timing.quiet_limit, upgrade).await;
+        let upgrade = timeout(self.timing.upgrade_within, upgrade).await;
         if refused {
             self.lockout.lock().unwrap().failed(peer, Instant::now());
         }
@@ -191,24 +213,27 @@ where
         let Timing {
             heartbeat_every,
             quiet_limit,
+            ..
         } = self.timing;
         let heartbeat =
             |context: Context| Message::Binary(encode(&ToDevice::Heartbeat(context)).into());
-        // A device that stops reading must not hold the task: a send gets `quiet_limit`.
+        // A device that stops reading must not hold the task: every send, flush and close ends
+        // at `last_heard + quiet_limit`, the moment the connection would be dropped anyway.
         async fn send<S: AsyncRead + AsyncWrite + Unpin>(
             ws: &mut WebSocketStream<S>,
             message: Message,
-            limit: Duration,
+            deadline: Instant,
         ) -> bool {
-            timeout(limit, ws.send(message))
+            timeout_at(deadline, ws.send(message))
                 .await
                 .is_ok_and(|sent| sent.is_ok())
         }
 
         if !CURRENT.can_read(hello.protocol) {
             // The device reads our version as "update needed".
-            if send(&mut ws, heartbeat((self.context)()), quiet_limit).await {
-                let _ = timeout(quiet_limit, ws.close(None)).await;
+            let deadline = Instant::now() + quiet_limit;
+            if send(&mut ws, heartbeat((self.context)()), deadline).await {
+                let _ = timeout_at(deadline, ws.close(None)).await;
             }
             return;
         }
@@ -218,13 +243,15 @@ where
         let mut last_sent: Option<Arc<[u8]>> = None;
         let mut last_heard = Instant::now();
         let mut beat = interval_at(last_heard + heartbeat_every, heartbeat_every);
+        // A late tick must not be followed by a burst to catch up.
+        beat.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut pending = state.borrow_and_update().clone();
         loop {
             if let Some(bytes) = pending.take()
                 && last_sent.as_deref() != Some(&*bytes)
             {
                 let frame = Message::Binary(Bytes::copy_from_slice(&bytes));
-                if !send(&mut ws, frame, quiet_limit).await {
+                if !send(&mut ws, frame, last_heard + quiet_limit).await {
                     return;
                 }
                 last_sent = Some(bytes);
@@ -234,7 +261,11 @@ where
                     let Some(Ok(frame)) = frame else { return };
                     last_heard = Instant::now();
                     match frame {
-                        Message::Close(_) => return,
+                        Message::Close(_) => {
+                            // The read queued the reply to the close.
+                            let _ = timeout_at(last_heard + quiet_limit, ws.flush()).await;
+                            return;
+                        }
                         Message::Binary(_) => {
                             log::debug!("server: {} sent a binary frame", hello.device);
                         }
@@ -244,7 +275,7 @@ where
                         Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
                     }
                     // The read queued a pong for any ping.
-                    if !timeout(quiet_limit, ws.flush()).await.is_ok_and(|r| r.is_ok()) {
+                    if !timeout_at(last_heard + quiet_limit, ws.flush()).await.is_ok_and(|r| r.is_ok()) {
                         return;
                     }
                 }
@@ -256,8 +287,9 @@ where
                     }
                 }
                 _ = beat.tick() => {
-                    if !send(&mut ws, heartbeat((self.context)()), quiet_limit).await
-                        || !send(&mut ws, Message::Ping(Bytes::new()), quiet_limit).await
+                    let deadline = last_heard + quiet_limit;
+                    if !send(&mut ws, heartbeat((self.context)()), deadline).await
+                        || !send(&mut ws, Message::Ping(Bytes::new()), deadline).await
                     {
                         return;
                     }
