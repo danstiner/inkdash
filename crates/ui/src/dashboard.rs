@@ -69,8 +69,10 @@ pub fn clock_text(seen: &Seen) -> ClockText {
 }
 
 /// When the clock next changes with no word from the add-on: a day of the clock starts,
-/// its last one ends or, while the add-on is lost, the line gains its weekday or goes stale.
-/// It changes at no other midnight, and a wake costs power.
+/// its last one ends or, while the add-on is lost, the line gains its weekday, goes stale or
+/// moves with a change of offset, for it is written in the offset in force. Waking then
+/// recomputes the midnights in the new offset. It changes at no other time, and a wake
+/// costs power.
 pub fn changes_at(seen: &Seen) -> Option<UtcMillis> {
     let (state, now) = (seen.state?, seen.now?);
     let tz = &state.context.tz;
@@ -86,9 +88,13 @@ pub fn changes_at(seen: &Seen) -> Option<UtcMillis> {
             back if back < STALE_DAYS => heard + STALE_DAYS,
             _ => return None,
         };
-        Some(UtcMillis(day.saturating_mul(DAY_MS).saturating_sub(offset)))
+        let midnight = UtcMillis(day.saturating_mul(DAY_MS).saturating_sub(offset));
+        Some([Some(midnight), tz.next.map(|change| change.at)])
     });
-    let all = days.into_iter().flatten().chain(line);
+    let all = days
+        .into_iter()
+        .flatten()
+        .chain(line.into_iter().flatten().flatten());
     all.filter(|at| *at > now).min()
 }
 
@@ -167,7 +173,7 @@ fn last_updated(seen: &Seen) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use protocol::{Context, LayoutId, Locale, Period, Slot, TimeFormat, home};
+    use protocol::{Context, LayoutId, Locale, Period, Slot, TimeFormat, TimeZoneChange, home};
 
     use super::*;
 
@@ -384,5 +390,32 @@ mod tests {
         let mut before = seen(&state, Heard::Lost, 0, HOUR);
         before.last_heard = Some(UtcMillis(WEDNESDAY - 1));
         assert_eq!(clock_text(&before).line, "Last updated Tue 23:59");
+    }
+
+    #[test]
+    fn a_lost_line_wakes_when_the_offset_changes() {
+        // The clocks go forward an hour at 02:00 on Friday, after the clock's days are over.
+        let mut state = state(None);
+        let change = UtcMillis(WEDNESDAY + 48 * HOUR + HOUR);
+        state.context.tz.next = Some(TimeZoneChange {
+            at: change,
+            offset_s: 7_200,
+        });
+        // Friday 00:30, lost since Wednesday: the line's time moves at the change.
+        assert_eq!(
+            changes_at(&seen(&state, Heard::Lost, 0, 48 * HOUR + HOUR / 2)),
+            Some(change)
+        );
+        // After it, the line next goes stale at next Wednesday's midnight in the new offset.
+        let after = 48 * HOUR + 2 * HOUR;
+        assert_eq!(
+            changes_at(&seen(&state, Heard::Lost, 0, after)),
+            Some(UtcMillis(WEDNESDAY + 7 * 24 * HOUR - HOUR))
+        );
+        // Online, a change of offset wakes nothing.
+        assert_eq!(
+            changes_at(&seen(&state, Heard::Online, 0, 48 * HOUR + HOUR / 2)),
+            None
+        );
     }
 }
