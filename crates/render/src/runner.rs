@@ -74,9 +74,13 @@ impl<T, C: Controller> Runner<T, C> {
         };
         runner.change(|_| {});
         while !runner.settled() {
+            let (shown, pressed) = (
+                &runner.pipeline.shown().levels,
+                &runner.pipeline.pressed().levels,
+            );
             if !runner
                 .scheduler
-                .step(&mut runner.controller, &runner.pipeline.shown().levels)?
+                .step(&mut runner.controller, shown, pressed)?
             {
                 runner.controller.wait()?;
             }
@@ -220,9 +224,11 @@ impl<T, C: Controller> Runner<T, C> {
     /// is on its way, by the time it is returned.
     pub fn step(&mut self) -> Result<Step, C::Error> {
         // The ink first: a press or a release starts before anything is drawn.
-        let sent = self
-            .scheduler
-            .step(&mut self.controller, &self.pipeline.shown().levels)?;
+        let (shown, pressed) = (
+            &self.pipeline.shown().levels,
+            &self.pipeline.pressed().levels,
+        );
+        let sent = self.scheduler.step(&mut self.controller, shown, pressed)?;
         let event = self.events.pop_front();
         if let Some(Event::Tap((x, y))) = event {
             self.pipeline.tap(x, y);
@@ -239,6 +245,17 @@ impl<T, C: Controller> Runner<T, C> {
     /// The presses that have finished since the last call, oldest first.
     pub fn timings(&mut self) -> Vec<PressTiming> {
         self.scheduler.timings()
+    }
+
+    /// `timings`, appended to `out` with no allocation of its own.
+    pub fn drain_timings(&mut self, out: &mut Vec<PressTiming>) {
+        self.scheduler.drain_timings(out);
+    }
+
+    /// Of the controls now on screen, how many have no look and show no press: the first
+    /// count overlap another control placed before them, the second had nothing to redraw.
+    pub fn bare(&self) -> (usize, usize) {
+        self.scheduler.bare()
     }
 
     /// How many looks have been taken.

@@ -525,11 +525,16 @@ pub struct Frame {
 impl Frame {
     /// All white.
     pub fn new(panel: Panel) -> Self {
+        Self::filled(panel, panel.levels - 1)
+    }
+
+    /// Every pixel at `level`.
+    pub fn filled(panel: Panel, level: u8) -> Self {
         panel.check();
         let n = panel.screen().words() * usize::from(panel.height);
         Self {
             panel,
-            levels: vec![Panel::flat(panel.levels - 1); n],
+            levels: vec![Panel::flat(level); n],
         }
     }
 

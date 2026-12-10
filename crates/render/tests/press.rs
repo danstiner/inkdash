@@ -9,8 +9,8 @@ use render::{Update, Waveform, diff};
 use Do::{Cancel, Flip, Lift, Touch};
 
 /// Each control's drawn box and the level of its top row. A's is a grey, as antialiased ink
-/// is; B is black and white. C and D are 1 px apart: on the 4-px grid, each one's area takes in
-/// a column of the other.
+/// is; B is black and white. C and D are 1 px apart: on the 4-px grid their areas overlap, so D,
+/// placed after C, has no look.
 const BOXES: [(Rect, u8); 4] = [
     (Rect::new(100, 100, 200, 80), 7),
     (Rect::new(400, 100, 200, 80), 0),
@@ -55,22 +55,28 @@ fn rand(seed: &mut u32, n: u16) -> u16 {
     (*seed % u32::from(n)) as u16
 }
 
-/// Each look is its area of that screen, and each tap box is 16 px wider all round.
+/// Each look is the control's drawn box on the grid, and each tap box is 16 px wider all round.
+/// The release is GC16 when a pixel it changes ends grey.
 fn controls(flips: u16) -> Vec<Control> {
     let control = |(i, &(drawn, _)): (usize, &(Rect, u8))| {
         let area = drawn.aligned(&E1003);
         let (normal, pressed) = (levels(area, usize::MAX, flips), levels(area, i, flips));
-        let look = Look {
-            area,
-            normal,
-            pressed,
-        };
+        let (n, p) = (
+            E1003.unpack(area.w, &normal),
+            E1003.unpack(area.w, &pressed),
+        );
+        let grey = n.iter().zip(&p).any(|(n, p)| n != p && *n != 0 && *n != 15);
+        let release = if grey { Waveform::Gc16 } else { Waveform::Du };
+        let look = Look { area, release };
         let tap = Rect::new(drawn.x - 16, drawn.y - 16, drawn.w + 32, drawn.h + 32);
         let boxes = ControlBox { drawn, tap };
         Control { boxes, look }
     };
     BOXES.iter().enumerate().map(control).collect()
 }
+
+/// What the pressed frame holds outside a live look. No page uses this grey.
+const POISON: u8 = 5;
 
 fn at(frame: &Frame, r: Rect) -> Vec<u16> {
     frame.area(r)
@@ -85,14 +91,20 @@ enum Do {
     Flip(u16),
 }
 
-/// Gives `s` the controls as they look with `flips`.
-fn set_controls(s: &mut Scheduler, flips: u16) {
+/// Gives `s` the controls as they look with `flips`. A look asked for is laid down in
+/// `pressed`, at its own place.
+fn set_controls(s: &mut Scheduler, pressed: &mut Frame, flips: u16) {
     let controls = controls(flips);
     let boxes: Vec<ControlBox> = controls.iter().map(|c| c.boxes).collect();
-    let mut looks = controls.into_iter().map(|c| (c.boxes, c.look));
-    // Asked in order, and not for every control.
     s.set_controls(&boxes, |b| {
-        looks.find(|(boxes, _)| boxes == b).map(|(_, l)| l)
+        let i = controls.iter().position(|c| c.boxes == *b)?;
+        let look = controls[i].look;
+        for y in look.area.y..look.area.bottom() {
+            let row = Rect::new(look.area.x, y, look.area.w, 1);
+            let words = levels(row, i, flips);
+            pressed.span_mut(row.x, y, row.w).copy_from_slice(&words);
+        }
+        Some(look)
     });
 }
 
@@ -101,6 +113,8 @@ struct Rig {
     m: Model,
     s: Scheduler,
     looks: Vec<Look>,
+    /// The pressed frame: a live look's area, and the poison anywhere else.
+    pressed: Frame,
     flips: u16,
     /// The kept frame's levels: the page with nothing pressed.
     page: Vec<u16>,
@@ -112,25 +126,28 @@ struct Rig {
 impl Rig {
     fn new() -> Self {
         let (mut m, mut s, mut looks) = (Model::new(E1003), Scheduler::new(E1003), Vec::new());
+        let mut pressed = Frame::filled(E1003, POISON);
         for Control { look, .. } in controls(0) {
-            m.load(look.area, look.area, &look.normal).unwrap();
+            m.load(look.area, look.area, &levels(look.area, usize::MAX, 0))
+                .unwrap();
             m.show(look.area, Waveform::Gc16).unwrap();
             Controller::wait(&mut m).unwrap();
             looks.push(look);
         }
         m.log.clear();
-        set_controls(&mut s, 0);
+        set_controls(&mut s, &mut pressed, 0);
         let (flips, start, began) = (0, Duration::ZERO, m.panel.hash());
         let mut rig = Self {
             m,
             s,
             looks,
+            pressed,
             flips,
             page: levels(E1003.screen(), usize::MAX, 0),
             start,
             began,
         };
-        // Idle: every pressed look into memory, then the fast table. D's can't wait with C's.
+        // Idle: every pressed look into memory, then the fast table. D has no look.
         rig.steps(None);
         assert_eq!(rig.said(), "A:load B:load C:load fast");
         rig.m.log.clear();
@@ -151,7 +168,7 @@ impl Rig {
             let sent = self.m.log.len();
             let did = self
                 .s
-                .step(&mut self.m, &self.page)
+                .step(&mut self.m, &self.page, &self.pressed.levels)
                 .expect("the model faulted");
             assert_eq!(self.m.log.len(), sent + usize::from(did));
             if !did && to.is_none() && self.s.settled() {
@@ -174,7 +191,7 @@ impl Rig {
                 Flip(cells) => {
                     let update = self.flip(cells);
                     self.s.update(update);
-                    set_controls(&mut self.s, self.flips);
+                    set_controls(&mut self.s, &mut self.pressed, self.flips);
                 }
             }
         }
@@ -219,8 +236,52 @@ impl Rig {
         self.m.log.iter().map(word).collect::<Vec<_>>().join(" ")
     }
 
+    /// Control `i`'s area of the pressed frame.
+    fn pressed_at(&self, i: usize) -> Vec<u16> {
+        at(&self.pressed, self.looks[i].area)
+    }
+
+    /// Control `i`'s area of the kept frame.
+    fn page_at(&self, i: usize) -> Vec<u16> {
+        at(
+            &Frame {
+                panel: E1003,
+                levels: self.page.clone(),
+            },
+            self.looks[i].area,
+        )
+    }
+
     fn waits(&self, i: usize) -> bool {
-        at(&self.m.memory, self.looks[i].area) == self.looks[i].pressed
+        at(&self.m.memory, self.looks[i].area) == self.pressed_at(i)
+    }
+
+    /// The controller's memory is the page, except where a live look's pressed look waits:
+    /// nothing was loaded from the pressed frame anywhere else, so none of the poison is in it.
+    fn memory_is_clean(&self) -> bool {
+        let live = &self.looks[..3];
+        let page = Frame {
+            panel: E1003,
+            levels: self.page.clone(),
+        };
+        let screen = E1003.screen();
+        let outside = (0..screen.h).all(|y| {
+            let rows = live
+                .iter()
+                .filter(|l| (l.area.y..l.area.bottom()).contains(&y));
+            match rows.map(|l| l.area).reduce(|a, b| a.union(&b)) {
+                None => self.m.memory.row(y) == page.row(y),
+                Some(span) => (0..screen.w)
+                    .filter(|&x| x < span.x || x >= span.right())
+                    .all(|x| self.m.memory.level(x, y) == page.level(x, y)),
+            }
+        });
+        let inside = (0..3).all(|i| {
+            let area = self.looks[i].area;
+            let memory = at(&self.m.memory, area);
+            memory == self.pressed_at(i) || memory == self.page_at(i)
+        });
+        outside && inside
     }
 }
 
@@ -231,7 +292,7 @@ const TAP: &str = "A:Du real A:load A:Gc16 A:load fast";
 fn a_prepared_press_is_one_command_13_ms_after_the_touch() {
     let mut r = Rig::new();
     r.play(&[(100, ON_A)]);
-    assert_eq!(r.s.step(&mut r.m, &r.page), Ok(true));
+    assert_eq!(r.s.step(&mut r.m, &r.page, &r.pressed.levels), Ok(true));
     assert_eq!(
         (r.said().as_str(), r.m.log[0].0),
         ("A:Du", r.start + ms(100))
@@ -300,7 +361,7 @@ fn a_touch_in_the_reach_presses_and_one_outside_every_tap_box_does_nothing() {
     r.steps(Some(300));
     let (drawn, look) = (BOXES[1].0, &r.looks[1]);
     assert!(!drawn.contains(390, 190) && drawn.aligned(&E1003) == look.area);
-    assert_eq!(at(&r.m.panel, look.area), look.pressed);
+    assert_eq!(at(&r.m.panel, look.area), r.pressed_at(1));
     assert!(r.said().starts_with("B:Du") && !r.s.settled());
 }
 
@@ -309,9 +370,9 @@ fn a_held_control_has_its_release_ready() {
     let mut r = Rig::new();
     r.play(&[(0, ON_A), (600, Lift)]);
     assert_eq!(r.said(), "A:Du real A:load");
-    assert_eq!(at(&r.m.memory, r.looks[0].area), r.looks[0].normal);
+    assert_eq!(at(&r.m.memory, r.looks[0].area), r.page_at(0));
     // So the lift, too, is one command.
-    assert_eq!(r.s.step(&mut r.m, &r.page), Ok(true));
+    assert_eq!(r.s.step(&mut r.m, &r.page, &r.pressed.levels), Ok(true));
     assert!(r.said().ends_with("A:load A:Gc16"));
     assert_eq!(
         (r.m.log[3].0, r.m.now()),
@@ -320,24 +381,91 @@ fn a_held_control_has_its_release_ready() {
 }
 
 #[test]
-fn overlapping_areas_are_prepared_again() {
+fn a_control_overlapping_one_placed_gets_no_look_and_no_press() {
     let mut r = Rig::new();
-    // Each one's look holds the other's normal ink, so only one of the two can wait.
-    assert!(r.looks[2].area.intersects(&r.looks[3].area) && r.waits(2) && !r.waits(3));
-    r.run(&[(0, Touch(250, 340)), (400, Lift)]);
-    // D is loaded at the touch. Its loads go over C's area, so C is loaded again.
-    assert_eq!(r.said(), "D:load D:Du real D:load D:Du C:load fast");
-    assert!(r.waits(2) && !r.waits(3) && r.m.panel.hash() == r.began);
-    // C is pressed while D still is: D's release goes first, or C's press would undo part of it.
+    // C's area takes in a column of D's, and C was placed first: D has no look, nothing of it
+    // waits in memory, and a touch on it presses nothing.
+    assert!(r.looks[2].area.intersects(&r.looks[3].area) && r.waits(2));
+    assert_eq!(r.s.touch((250, 340), r.start), None);
+    r.s.lift(r.start);
+    r.steps(Some(400));
+    assert!(r.m.log.is_empty() && r.s.settled());
+    // C is still pressed as before, and the panel is as it began.
+    r.run(&[(1000, Touch(150, 340)), (1400, Lift)]);
+    assert_eq!(r.said(), "C:Du real C:load C:Gc16 C:load fast");
+    assert_eq!((r.m.panel.hash(), r.s.bare()), (r.began, (1, 0)));
+}
+
+#[test]
+fn a_kept_control_takes_its_place_before_a_new_one_that_overlaps_it() {
+    let mut r = Rig::new();
+    // D first, then C: C is kept, so D is the one with no look, whatever the order.
+    let controls = controls(0);
+    let (c, d) = (controls[2].boxes, controls[3].boxes);
+    let mut asked = Vec::new();
+    r.s.set_controls(&[d, c], |b| {
+        asked.push(*b);
+        None
+    });
+    assert!(asked.is_empty() && r.s.bare() == (1, 0));
+    assert!(r.s.touch((150, 340), r.start).is_some() && r.s.touch((250, 340), r.start).is_none());
+    // A control that gets a look at all has to be asked for one: none is none.
+    r.s.set_controls(&[d], |_| None);
+    assert_eq!(r.s.bare(), (0, 1));
+}
+
+#[test]
+fn a_new_control_waits_for_an_overlapping_stale_one_still_on_the_panel() {
+    let mut r = Rig::new();
+    // C is held across a page change that leaves it stale until its release. D overlaps it, so
+    // D's look is not loaded until C is released, so C's release shows no pressed pixels.
+    r.play(&[(0, Touch(150, 340))]);
+    r.steps(Some(300));
+    let controls = controls(r.flips);
+    let d = &controls[3];
+    let mut asked = 0;
+    r.s.set_controls(&[d.boxes], |_| {
+        asked += 1;
+        let area = d.look.area;
+        for y in area.y..area.bottom() {
+            let row = Rect::new(area.x, y, area.w, 1);
+            let words = levels(row, 3, 0);
+            r.pressed.span_mut(row.x, y, row.w).copy_from_slice(&words);
+        }
+        Some(d.look)
+    });
+    assert_eq!((asked, r.s.bare()), (1, (0, 0)));
+    r.steps(Some(500));
+    r.run(&[(600, Lift)]);
+    assert!(r.is_as_expected() && r.s.settled());
+    // Then D is prepared: its pressed look waits in memory.
+    assert!(r.waits(3));
+}
+
+#[test]
+fn a_press_on_a_new_control_waits_for_the_stale_one_it_overlaps() {
+    let mut r = Rig::new();
+    // As above, but D is touched while C is still pressed on the panel: its press is not shown
+    // or loaded until C's release has run, and then it shows in full.
+    r.play(&[(0, Touch(150, 340))]);
+    r.steps(Some(300));
+    let controls = controls(r.flips);
+    let d = &controls[3];
+    r.s.set_controls(&[d.boxes], |_| {
+        let area = d.look.area;
+        for y in area.y..area.bottom() {
+            let row = Rect::new(area.x, y, area.w, 1);
+            let words = levels(row, 3, 0);
+            r.pressed.span_mut(row.x, y, row.w).copy_from_slice(&words);
+        }
+        Some(d.look)
+    });
     r.m.log.clear();
-    r.run(&[
-        (1000, Touch(250, 340)),
-        (1010, Lift),
-        (1020, Touch(150, 340)),
-        (1400, Lift),
-    ]);
-    let all = "D:load D:Du real D:load D:Du fast C:load C:Du real C:load C:Gc16 C:load fast";
-    assert_eq!((r.said().as_str(), r.m.panel.hash()), (all, r.began));
+    r.run(&[(400, Touch(250, 340)), (900, Lift)]);
+    let said = r.said();
+    let (c_release, d_press) = (said.find("C:Gc16"), said.find("D:Du"));
+    assert!(c_release < d_press && d_press.is_some(), "{said}");
+    assert!(r.is_as_expected() && r.s.settled());
 }
 
 #[test]
@@ -413,8 +541,7 @@ fn after_200_random_touches_the_panel_is_as_it_began() {
     r.run(&script);
     assert_eq!((r.m.panel.hash(), r.m.under_driven()), (r.began, 0));
     assert!(r.said().ends_with("fast") && r.waits(0) && r.waits(1));
-    // Of C and D, one waits.
-    assert!(r.waits(2) != r.waits(3) && r.s.settled());
+    assert!(r.waits(2) && r.s.settled() && r.memory_is_clean());
     // Only the newest timings are kept.
     assert_eq!(r.s.timings().len(), 32);
 }
@@ -441,19 +568,19 @@ fn an_update_over_a_prepared_control_reloads_it() {
     // A's looks are out of date: it is not loaded, and takes no touch.
     assert_eq!(r.said(), "real U:load U:Gc16 fast");
     assert_eq!(r.s.touch((200, 140), r.m.now()), None);
-    set_controls(&mut r.s, r.flips);
+    set_controls(&mut r.s, &mut r.pressed, r.flips);
     r.steps(None);
     assert!(r.said().ends_with("fast A:load") && r.waits(0));
     r.m.log.clear();
     r.play(&[(2000, ON_A)]);
-    assert_eq!(r.s.step(&mut r.m, &r.page), Ok(true));
+    assert_eq!(r.s.step(&mut r.m, &r.page, &r.pressed.levels), Ok(true));
     let area = r.looks[0].area;
     let press = (r.start + ms(2000), Command::Show(area, Waveform::Du));
     assert_eq!(
         (r.m.log.as_slice(), r.m.now()),
         (&[press][..], r.start + ms(2013))
     );
-    assert_eq!(at(&r.m.panel, area), r.looks[0].pressed);
+    assert_eq!(at(&r.m.panel, area), r.pressed_at(0));
     r.run(&[(2300, Lift)]);
     assert!(r.said() == TAP && r.is_as_expected());
 }
@@ -467,7 +594,7 @@ fn an_update_beside_a_control_leaves_it_prepared() {
     assert!(r.waits(0) && r.waits(1) && r.waits(2) && r.is_as_expected());
     r.m.log.clear();
     r.play(&[(1000, ON_A)]);
-    assert_eq!(r.s.step(&mut r.m, &r.page), Ok(true));
+    assert_eq!(r.s.step(&mut r.m, &r.page, &r.pressed.levels), Ok(true));
     assert_eq!(
         (r.said().as_str(), r.m.log[0].0),
         ("A:Du", r.start + ms(1000))
@@ -546,18 +673,18 @@ fn after_random_presses_and_updates_the_panel_is_the_expected_frame() {
     r.run(&script);
     assert!(r.is_as_expected() && r.s.settled() && r.said().ends_with("fast"));
     // Every pressed look that can wait does, as it now is.
-    assert!(r.waits(0) && r.waits(1) && r.waits(2) != r.waits(3));
+    assert!(r.waits(0) && r.waits(1) && r.waits(2) && r.memory_is_clean());
 }
 
 #[test]
 fn a_release_shows_the_kept_frame_even_after_a_change_under_the_held_control() {
     let mut r = Rig::new();
-    let (area, was) = (r.looks[1].area, r.looks[1].normal.clone());
+    let (area, was) = (r.looks[1].area, r.page_at(1));
     r.play(&[(0, BY_B), (300, Flip(OVER_B))]);
     r.steps(Some(600));
     // The release that waits in memory is the changed page, not the look B had.
-    assert!(r.looks[1].normal != was);
-    assert_eq!(at(&r.m.memory, area), r.looks[1].normal);
+    assert!(r.page_at(1) != was);
+    assert_eq!(at(&r.m.memory, area), r.page_at(1));
     r.run(&[(900, Lift)]);
     let page = levels(E1003.screen(), usize::MAX, r.flips);
     assert!(r.m.panel.levels == page && r.m.under_driven() == 0 && r.s.settled());
@@ -576,7 +703,7 @@ fn a_release_is_gc16_only_when_an_update_touched_the_held_control() {
                 ..r.flip(cells)
             };
             r.s.update(update);
-            set_controls(&mut r.s, r.flips);
+            set_controls(&mut r.s, &mut r.pressed, r.flips);
         }
         r.run(&[(600, Lift)]);
         assert!(r.m.panel.levels == r.page && r.s.settled());
@@ -612,7 +739,7 @@ fn an_update_queued_before_a_later_one_over_the_held_control_is_gc16() {
     r.s.update(first);
     let second = r.flip(OVER_A);
     r.s.update(second);
-    set_controls(&mut r.s, r.flips);
+    set_controls(&mut r.s, &mut r.pressed, r.flips);
     r.run(&[(600, Lift)]);
     assert!(r.m.panel.levels == r.page && r.m.under_driven() == 0 && r.s.settled());
     assert!(!r.said().contains("U:Du"), "{}", r.said());
@@ -636,7 +763,7 @@ fn queue_ghost(r: &mut Rig, cells: u16) {
 
 /// Settles, then counts the loads and lists the shows of every area that is not a control's.
 fn done(r: &mut Rig) -> (usize, Vec<Waveform>) {
-    set_controls(&mut r.s, r.flips);
+    set_controls(&mut r.s, &mut r.pressed, r.flips);
     r.steps(None);
     assert!(r.is_as_expected());
     let ours = |a: &Rect| r.looks.iter().all(|l| l.area != *a);
@@ -762,12 +889,12 @@ fn queued_overlapping_updates_never_put_a_grey_under_du() {
                 _ => {}
             }
             for _ in 0..rand(&mut seed, 4) {
-                r.s.step(&mut r.m, &r.page)
+                r.s.step(&mut r.m, &r.page, &r.pressed.levels)
                     .unwrap_or_else(|e| panic!("round {round}: {e:?}"));
             }
         }
         r.s.lift(r.m.now());
-        set_controls(&mut r.s, r.flips);
+        set_controls(&mut r.s, &mut r.pressed, r.flips);
         r.steps(None);
         assert!(r.is_as_expected(), "round {round}");
     }
