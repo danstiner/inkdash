@@ -4,7 +4,8 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use crate::{ControlBox, Controller, Event, Frame, Gestures, Panel, Pipeline, PressTiming, Rect};
+use crate::{ControlBox, Controller, Event, Frame, Gestures, LookStore, Panel, Pipeline};
+use crate::{PressTiming, Rect};
 use crate::{Scheduler, Update, Zones};
 
 /// A finger that moves this far, in px, no longer taps; this far along one axis, it swipes.
@@ -19,6 +20,28 @@ pub struct Step {
     pub sent: bool,
     /// The oldest event not yet given out.
     pub event: Option<Event>,
+}
+
+/// The long-lived buffers a `Runner` keeps, which it never grows. The caller makes them,
+/// wherever it wants them: on the desktop, plain `Vec`s.
+pub struct Buffers {
+    /// The kept frame, `Frame::words` of them.
+    pub frame: Vec<u16>,
+    /// The store for the looks, `LOOK_WORDS` of them.
+    pub looks: Vec<u16>,
+    /// Where a release's levels are gathered, `Panel::look_words` of them.
+    pub release: Vec<u16>,
+}
+
+impl Buffers {
+    /// Plain `Vec`s of the sizes `panel` needs.
+    pub fn new(panel: Panel) -> Self {
+        Self {
+            frame: vec![0; Frame::words(panel)],
+            looks: vec![0; crate::LOOK_WORDS],
+            release: vec![0; panel.look_words()],
+        }
+    }
 }
 
 /// One component on one panel. Feed it `report` and `quiet`, and call `step` in between.
@@ -51,12 +74,27 @@ impl<T, C: Controller> Runner<T, C> {
         bleed: u16,
         make: impl FnOnce() -> T,
         controls: fn(&T) -> Vec<ControlBox>,
+        controller: C,
+    ) -> Result<Self, C::Error> {
+        let buffers = Buffers::new(panel);
+        Self::with_buffers(panel, bleed, buffers, make, controls, controller)
+    }
+
+    /// `new`, keeping what it keeps in `buffers`.
+    pub fn with_buffers(
+        panel: Panel,
+        bleed: u16,
+        buffers: Buffers,
+        make: impl FnOnce() -> T,
+        controls: fn(&T) -> Vec<ControlBox>,
         mut controller: C,
     ) -> Result<Self, C::Error> {
         // The scheduler starts from the real table.
         controller.fast_table(false)?;
-        let mut pipeline = Pipeline::new(panel, bleed, make);
-        let mut scheduler = Scheduler::new(panel);
+        let frame = Frame::from_words(panel, buffers.frame);
+        let mut pipeline = Pipeline::with_frame(panel, bleed, frame, make);
+        let store = LookStore::new(buffers.looks);
+        let mut scheduler = Scheduler::with_store(panel, store, buffers.release);
         scheduler.update(pipeline.first(&Zones::default()));
         let mut runner = Self {
             panel,
@@ -197,7 +235,7 @@ impl<T, C: Controller> Runner<T, C> {
     pub fn refresh(&mut self) -> Result<(), C::Error> {
         self.controller.wait()?;
         self.controller.fast_table(false)?;
-        self.scheduler = Scheduler::new(self.panel);
+        self.scheduler.reset();
         self.scheduler
             .update(self.pipeline.first(&Zones::default()));
         (self.within, self.left) = (None, false);
@@ -207,11 +245,9 @@ impl<T, C: Controller> Runner<T, C> {
 
     fn prepare(&mut self) {
         self.boxes = (self.controls)(self.pipeline.next());
-        let (pipeline, looks) = (&mut self.pipeline, &mut self.looks);
-        self.scheduler.set_controls(&self.boxes, |boxes| {
-            *looks += 1;
-            pipeline.looks(&[*boxes]).pop().flatten()
-        });
+        let scheduler = &mut self.scheduler;
+        self.pipeline
+            .prepare(scheduler, &self.boxes, &mut self.looks);
     }
 
     /// One step: a command to the panel's controller, if it is free and one is due, then the

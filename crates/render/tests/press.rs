@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use render::model::{Command, Model};
-use render::{Control, ControlBox, Controller, E1003, Frame, Look, Rect, Scheduler};
+use render::{ControlBox, Controller, E1003, Frame, Rect, Scheduler};
 use render::{Update, Waveform, diff};
 
 use Do::{Cancel, Flip, Lift, Touch};
@@ -54,21 +54,31 @@ fn rand(seed: &mut u32, n: u16) -> u16 {
     (*seed % u32::from(n)) as u16
 }
 
-/// Each look is its area of that screen, and each tap box is 16 px wider all round.
-fn controls(flips: u16) -> Vec<Control> {
-    let control = |(i, &(drawn, _)): (usize, &(Rect, u8))| {
-        let area = drawn.aligned(&E1003);
-        let (normal, pressed) = (levels(area, usize::MAX, flips), levels(area, i, flips));
-        let look = Look {
-            area,
-            normal,
-            pressed,
-        };
+/// Each control's look is its area of that screen, and its tap box is 16 px wider all round.
+fn boxes() -> Vec<ControlBox> {
+    let control = |&(drawn, _): &(Rect, u8)| {
         let tap = Rect::new(drawn.x - 16, drawn.y - 16, drawn.w + 32, drawn.h + 32);
-        let boxes = ControlBox { drawn, tap };
-        Control { boxes, look }
+        ControlBox { drawn, tap }
     };
-    BOXES.iter().enumerate().map(control).collect()
+    BOXES.iter().map(control).collect()
+}
+
+/// A control's area, and its levels pressed and as the frame shown has them with `flips`.
+fn area(i: usize) -> Rect {
+    BOXES[i].0.aligned(&E1003)
+}
+
+fn pressed(i: usize, flips: u16) -> Vec<u16> {
+    levels(area(i), i, flips)
+}
+
+fn normal(i: usize, flips: u16) -> Vec<u16> {
+    levels(area(i), usize::MAX, flips)
+}
+
+/// The frame shown, with nothing pressed.
+fn page(flips: u16) -> Vec<u16> {
+    levels(E1003.screen(), usize::MAX, flips)
 }
 
 fn at(frame: &Frame, r: Rect) -> Vec<u16> {
@@ -84,14 +94,13 @@ enum Do {
     Flip(u16),
 }
 
-/// Gives `s` the controls as they look with `flips`.
+/// Gives `s` the controls as they look with `flips`: it asks only for those it has no look of.
 fn set_controls(s: &mut Scheduler, flips: u16) {
-    let controls = controls(flips);
-    let boxes: Vec<ControlBox> = controls.iter().map(|c| c.boxes).collect();
-    let mut looks = controls.into_iter().map(|c| (c.boxes, c.look));
-    // Asked in order, and not for every control.
-    s.set_controls(&boxes, |b| {
-        looks.find(|(boxes, _)| boxes == b).map(|(_, l)| l)
+    s.set_controls(&boxes(), &page(flips), |b, out| {
+        let i = BOXES.iter().position(|(r, _)| *r == b.drawn)?;
+        let pressed = pressed(i, flips);
+        out[..pressed.len()].copy_from_slice(&pressed);
+        Some(area(i))
     });
 }
 
@@ -99,7 +108,8 @@ fn set_controls(s: &mut Scheduler, flips: u16) {
 struct Rig {
     m: Model,
     s: Scheduler,
-    looks: Vec<Look>,
+    /// The frame shown.
+    page: Vec<u16>,
     flips: u16,
     /// When the scheduler first settled, and the panel's hash then.
     start: Duration,
@@ -108,12 +118,11 @@ struct Rig {
 
 impl Rig {
     fn new() -> Self {
-        let (mut m, mut s, mut looks) = (Model::new(E1003), Scheduler::new(E1003), Vec::new());
-        for Control { look, .. } in controls(0) {
-            m.load(look.area, &look.normal).unwrap();
-            m.show(look.area, Waveform::Gc16).unwrap();
+        let (mut m, mut s) = (Model::new(E1003), Scheduler::new(E1003));
+        for i in 0..BOXES.len() {
+            m.load(area(i), &normal(i, 0)).unwrap();
+            m.show(area(i), Waveform::Gc16).unwrap();
             Controller::wait(&mut m).unwrap();
-            looks.push(look);
         }
         m.log.clear();
         set_controls(&mut s, 0);
@@ -121,7 +130,7 @@ impl Rig {
         let mut rig = Self {
             m,
             s,
-            looks,
+            page: page(0),
             flips,
             start,
             began,
@@ -145,7 +154,10 @@ impl Rig {
                 return;
             }
             let sent = self.m.log.len();
-            let did = self.s.step(&mut self.m, &[]).expect("the model faulted");
+            let did = self
+                .s
+                .step(&mut self.m, &self.page)
+                .expect("the model faulted");
             assert_eq!(self.m.log.len(), sent + usize::from(did));
             if !did && to.is_none() && self.s.settled() {
                 return;
@@ -180,7 +192,7 @@ impl Rig {
         let area = flipped.reduce(|a, b| a.union(&b)).unwrap();
         let old = levels(area, usize::MAX, self.flips);
         self.flips ^= cells;
-        self.looks = controls(self.flips).into_iter().map(|c| c.look).collect();
+        self.page = page(self.flips);
         diff(&E1003, area, &old, &levels(area, usize::MAX, self.flips)).unwrap()
     }
 
@@ -200,7 +212,7 @@ impl Rig {
     /// control, or `U` for an update, and `load` or the waveform.
     fn said(&self) -> String {
         let name = |area| {
-            let control = self.looks.iter().position(|l| l.area == area);
+            let control = (0..BOXES.len()).position(|i| self::area(i) == area);
             control.map_or("U", |i| ["A", "B", "C", "D"][i])
         };
         let word = |&(_, command): &(Duration, Command)| match command {
@@ -212,7 +224,7 @@ impl Rig {
     }
 
     fn waits(&self, i: usize) -> bool {
-        at(&self.m.memory, self.looks[i].area) == self.looks[i].pressed
+        at(&self.m.memory, area(i)) == pressed(i, self.flips)
     }
 }
 
@@ -223,7 +235,7 @@ const TAP: &str = "A:Du real A:load A:Gc16 A:load fast";
 fn a_prepared_press_is_one_command_13_ms_after_the_touch() {
     let mut r = Rig::new();
     r.play(&[(100, ON_A)]);
-    assert_eq!(r.s.step(&mut r.m, &[]), Ok(true));
+    assert_eq!(r.s.step(&mut r.m, &r.page), Ok(true));
     assert_eq!(
         (r.said().as_str(), r.m.log[0].0),
         ("A:Du", r.start + ms(100))
@@ -290,9 +302,9 @@ fn a_touch_in_the_reach_presses_and_one_outside_every_tap_box_does_nothing() {
     assert!(r.s.settled() && r.m.log.is_empty());
     assert_eq!(r.s.touch((390, 190), r.start + ms(50)), Some(1));
     r.steps(Some(300));
-    let (drawn, look) = (BOXES[1].0, &r.looks[1]);
-    assert!(!drawn.contains(390, 190) && drawn.aligned(&E1003) == look.area);
-    assert_eq!(at(&r.m.panel, look.area), look.pressed);
+    let drawn = BOXES[1].0;
+    assert!(!drawn.contains(390, 190) && drawn.aligned(&E1003) == area(1));
+    assert_eq!(at(&r.m.panel, area(1)), pressed(1, r.flips));
     assert!(r.said().starts_with("B:Du") && !r.s.settled());
 }
 
@@ -301,9 +313,9 @@ fn a_held_control_has_its_release_ready() {
     let mut r = Rig::new();
     r.play(&[(0, ON_A), (600, Lift)]);
     assert_eq!(r.said(), "A:Du real A:load");
-    assert_eq!(at(&r.m.memory, r.looks[0].area), r.looks[0].normal);
+    assert_eq!(at(&r.m.memory, area(0)), normal(0, r.flips));
     // So the lift, too, is one command.
-    assert_eq!(r.s.step(&mut r.m, &[]), Ok(true));
+    assert_eq!(r.s.step(&mut r.m, &r.page), Ok(true));
     assert!(r.said().ends_with("A:load A:Gc16"));
     assert_eq!(
         (r.m.log[3].0, r.m.now()),
@@ -315,7 +327,7 @@ fn a_held_control_has_its_release_ready() {
 fn overlapping_areas_are_prepared_again() {
     let mut r = Rig::new();
     // Each one's look holds the other's normal ink, so only one of the two can wait.
-    assert!(r.looks[2].area.intersects(&r.looks[3].area) && r.waits(2) && !r.waits(3));
+    assert!(area(2).intersects(&area(3)) && r.waits(2) && !r.waits(3));
     r.run(&[(0, Touch(250, 340)), (400, Lift)]);
     // D is loaded at the touch. Its loads go over C's area, so C is loaded again.
     assert_eq!(r.said(), "D:load D:Du real D:load D:Du C:load fast");
@@ -438,14 +450,14 @@ fn an_update_over_a_prepared_control_reloads_it() {
     assert!(r.said().ends_with("fast A:load") && r.waits(0));
     r.m.log.clear();
     r.play(&[(2000, ON_A)]);
-    assert_eq!(r.s.step(&mut r.m, &[]), Ok(true));
-    let area = r.looks[0].area;
+    assert_eq!(r.s.step(&mut r.m, &r.page), Ok(true));
+    let area = area(0);
     let press = (r.start + ms(2000), Command::Show(area, Waveform::Du));
     assert_eq!(
         (r.m.log.as_slice(), r.m.now()),
         (&[press][..], r.start + ms(2013))
     );
-    assert_eq!(at(&r.m.panel, area), r.looks[0].pressed);
+    assert_eq!(at(&r.m.panel, area), pressed(0, r.flips));
     r.run(&[(2300, Lift)]);
     assert!(r.said() == TAP && r.is_as_expected());
 }
@@ -459,7 +471,7 @@ fn an_update_beside_a_control_leaves_it_prepared() {
     assert!(r.waits(0) && r.waits(1) && r.waits(2) && r.is_as_expected());
     r.m.log.clear();
     r.play(&[(1000, ON_A)]);
-    assert_eq!(r.s.step(&mut r.m, &[]), Ok(true));
+    assert_eq!(r.s.step(&mut r.m, &r.page), Ok(true));
     assert_eq!(
         (r.said().as_str(), r.m.log[0].0),
         ("A:Du", r.start + ms(1000))

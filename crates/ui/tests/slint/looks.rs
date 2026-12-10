@@ -1,5 +1,5 @@
 use golden::{Image, eq};
-use render::{ControlBox, E1003, Frame, Look, Pipeline, Rect, Zones};
+use render::{ControlBox, E1003, LookStore, Pipeline, Rect, Zones};
 use slint::ComponentHandle;
 use ui::View;
 
@@ -16,16 +16,36 @@ pub fn pipeline(view: View) -> Pipeline<ui::App> {
     })
 }
 
+/// A look, with the levels the frame shown had where it covers.
+#[derive(Debug, PartialEq)]
+pub struct Made {
+    area: Rect,
+    pressed: Vec<u16>,
+    normal: Vec<u16>,
+}
+
+/// The looks of `boxes`, one a control.
+fn made(p: &mut Pipeline<ui::App>, boxes: &[ControlBox]) -> Vec<Option<Made>> {
+    let mut store = LookStore::plain();
+    let looks = p.looks(boxes, &mut store);
+    let own = |l: render::Look| Made {
+        area: l.area,
+        pressed: l.pressed.to_vec(),
+        normal: p.shown().area(l.area),
+    };
+    looks.into_iter().map(|l| l.map(own)).collect()
+}
+
 /// Each control of `view`, with its look.
-fn looks(view: View) -> Vec<(ControlBox, Option<Look>)> {
+fn looks(view: View) -> Vec<(ControlBox, Option<Made>)> {
     let mut p = pipeline(view);
     let boxes = ui::controls(p.next());
-    let looks = p.looks(&boxes);
+    let looks = made(&mut p, &boxes);
     boxes.into_iter().zip(looks).collect()
 }
 
 /// The pixels of `look` inside `r`, as `(x, y, pressed, normal)`.
-fn inside(look: &Look, r: Rect) -> Vec<(u16, u16, u8, u8)> {
+fn inside(look: &Made, r: Rect) -> Vec<(u16, u16, u8, u8)> {
     let pressed = E1003.unpack(look.area.w, &look.pressed);
     let normal = E1003.unpack(look.area.w, &look.normal);
     let mut found = Vec::new();
@@ -108,29 +128,13 @@ pub fn a_checkbox_row_s_look_is_its_box() -> Result<(), String> {
     eq(look.area.w < row.drawn.w, true)
 }
 
-pub fn normal_is_the_frame_before_the_press() -> Result<(), String> {
-    for view in VIEWS {
-        let mut p = pipeline(view);
-        p.first(&Zones::default());
-        let before = Frame {
-            panel: E1003,
-            levels: p.shown().levels.clone(),
-        };
-        let boxes = ui::controls(p.next());
-        for look in p.looks(&boxes).into_iter().flatten() {
-            eq(before.area(look.area), look.normal)?;
-        }
-    }
-    Ok(())
-}
-
 pub fn taking_looks_fires_nothing_and_leaves_the_frame() -> Result<(), String> {
     let mut p = pipeline(View::Buttons);
     p.first(&Zones::default());
     let first = p.shown().levels.clone();
     let taps = taps_of(p.next());
     let boxes = ui::controls(p.next());
-    eq(p.looks(&boxes).iter().all(Option::is_some), true)?;
+    eq(made(&mut p, &boxes).iter().all(Option::is_some), true)?;
     eq(taps.borrow().len(), 0)?;
     // Nothing is left to redraw, and the whole screen is still the first frame.
     eq(p.advance(|_| {}, &Zones::default()), vec![])?;
@@ -142,12 +146,12 @@ pub fn a_look_follows_an_update() -> Result<(), String> {
     let mut p = pipeline(View::Buttons);
     p.first(&Zones::default());
     let old = ui::controls(p.next());
-    p.looks(&old);
+    made(&mut p, &old);
     p.advance(|app| app.set_view(View::Checkbox), &Zones::default());
     let boxes = ui::controls(p.next());
     let fresh = looks(View::Checkbox);
     eq(boxes.len(), fresh.len())?;
-    let now = p.looks(&boxes);
+    let now = made(&mut p, &boxes);
     eq(now.iter().all(Option::is_some), true)?;
     eq(now, fresh.into_iter().map(|(_, l)| l).collect::<Vec<_>>())
 }
@@ -180,8 +184,8 @@ pub fn on_every_view_looks_repeat_and_leave_nothing_to_draw() -> Result<(), Stri
         let first = p.shown().levels.clone();
         let taps = taps_of(p.next());
         let boxes = ui::controls(p.next());
-        let looks = p.looks(&boxes);
-        let again = p.looks(&boxes);
+        let looks = made(&mut p, &boxes);
+        let again = made(&mut p, &boxes);
         let sent = p.advance(|_| {}, &Zones::default());
         let problem = if again != looks {
             "the looks differ on the second ask"

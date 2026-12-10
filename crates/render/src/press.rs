@@ -5,19 +5,9 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use crate::{ControlBox, Controller, Look, Panel, Rect, Update, Waveform, ends_grey};
-
-/// A control that shows a press: where a touch lands, and its two looks.
-///
-/// Two looks' areas can overlap only where the controls sit side by side with less than 15 px
-/// between their drawn boxes. If the looks differ in the shared part, only one of the two
-/// waits in memory: the other is loaded at its touch, so its ink starts a load later, and
-/// neither is pressed until the other's release has started.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Control {
-    pub boxes: ControlBox,
-    pub look: Look,
-}
+use crate::{
+    ControlBox, Controller, LOOK_WORDS, LookStore, Panel, Rect, Update, Waveform, ends_grey,
+};
 
 /// One press, on the controller's clock.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -41,8 +31,17 @@ pub struct PressTiming {
     pub tapped: bool,
 }
 
+/// A control that shows a press: where a touch lands, and its look in the store.
+///
+/// Two looks' areas can overlap only where the controls sit side by side with less than 15 px
+/// between their drawn boxes. If the frame shown differs from a look in the shared part, only
+/// one of the two waits in memory: the other is loaded at its touch, so its ink starts a load
+/// later, and neither is pressed until the other's release has started.
 struct Slot {
-    control: Control,
+    boxes: ControlBox,
+    /// Its look's id in the store, and the area the look covers.
+    look: usize,
+    area: Rect,
     /// GC16 when a pixel the press changed ends grey.
     release: Waveform,
     /// The controls whose looks differ from this one's where their areas meet. Of such a
@@ -61,15 +60,13 @@ struct Slot {
 }
 
 impl Slot {
-    fn new(control: Control, top: u8) -> Self {
-        let look = &control.look;
-        let tops = Panel::flat(top);
-        let mut pairs = look.normal.iter().zip(&look.pressed);
-        let grey = pairs.any(|(n, p)| ends_grey(n ^ p, *n, tops) != 0);
-        let release = if grey { Waveform::Gc16 } else { Waveform::Du };
-        let (clash, memory, stale, panel, press) = (Vec::new(), None, false, false, None);
+    fn new(boxes: ControlBox, look: usize, area: Rect) -> Self {
+        let (release, clash, memory, stale, panel, press) =
+            (Waveform::Du, Vec::new(), None, false, false, None);
         Slot {
-            control,
+            boxes,
+            look,
+            area,
             release,
             clash,
             memory,
@@ -80,7 +77,7 @@ impl Slot {
     }
 
     fn under(&self, area: &Rect) -> bool {
-        self.control.look.area.intersects(area)
+        self.area.intersects(area)
     }
 }
 
@@ -110,6 +107,9 @@ pub struct Scheduler {
     /// The shows still to send for the update whose levels are in memory.
     shows: VecDeque<(Rect, Waveform)>,
     done: VecDeque<PressTiming>,
+    looks: LookStore,
+    /// A release's levels, gathered from the kept frame.
+    release: Vec<u16>,
 }
 
 /// `timings` keeps the newest presses, this many.
@@ -117,6 +117,17 @@ const KEPT: usize = 32;
 
 impl Scheduler {
     pub fn new(panel: Panel) -> Self {
+        let release = vec![0; panel.look_words()];
+        Self::with_store(panel, LookStore::new(vec![0; LOOK_WORDS]), release)
+    }
+
+    /// `new`, with the store for the looks and `Panel::look_words` words to gather a release in,
+    /// which the caller made and which are never grown.
+    pub fn with_store(panel: Panel, looks: LookStore, release: Vec<u16>) -> Self {
+        assert!(
+            release.len() >= panel.look_words(),
+            "a release buffer too short"
+        );
         Self {
             panel,
             slots: Vec::new(),
@@ -126,40 +137,64 @@ impl Scheduler {
             updates: VecDeque::new(),
             shows: VecDeque::new(),
             done: VecDeque::new(),
+            looks,
+            release,
         }
+    }
+
+    /// As new, in the same buffers.
+    pub fn reset(&mut self) {
+        let (looks, release) = (
+            std::mem::take(&mut self.looks),
+            std::mem::take(&mut self.release),
+        );
+        *self = Self::with_store(self.panel, looks, release);
+        self.looks.clear();
     }
 
     /// The controls on screen once every update given so far is shown, by their boxes. One
     /// whose boxes are as before, with no update over its area, stays as it is, prepared or
-    /// pressed. `look` is asked for any other: with a look it is loaded, after the updates
-    /// over it; with none it takes no press. One that was pressed is released as it was.
+    /// pressed. `look` is asked for any other, with the words to write its pressed levels in,
+    /// and returns the area they cover (`LookStore::make` takes it): with a look it is
+    /// loaded, after the updates over it; with none it takes no press. One that was pressed is
+    /// released as it was. `shown` is the kept frame's levels, which every release shows.
     ///
     /// Give a change's updates first, then its controls. A pressed control that is gone with
     /// no update over it would be released, in its old look, over the new one.
     pub fn set_controls(
         &mut self,
         boxes: &[ControlBox],
-        mut look: impl FnMut(&ControlBox) -> Option<Look>,
+        shown: &[u16],
+        mut look: impl FnMut(&ControlBox, &mut [u16]) -> Option<Rect>,
     ) {
-        let old = std::mem::take(&mut self.slots).into_iter().map(Some);
-        let mut old: Vec<Option<Slot>> = old.collect();
+        let mut old: Vec<Option<Slot>> = (std::mem::take(&mut self.slots).into_iter())
+            .map(Some)
+            .collect();
+        // The old slot each box keeps, if any: the first that is as it was and not yet kept.
+        let mut kept = Vec::with_capacity(boxes.len());
+        for boxes in boxes {
+            let same = |s: &Option<Slot>| s.as_ref().is_some_and(|s| !s.stale && s.boxes == *boxes);
+            let at = (0..old.len()).find(|&i| same(&old[i]) && !kept.contains(&Some(i)));
+            kept.push(at);
+        }
+        // Looks no box keeps give their room back, those of a control still pressed excepted.
+        for (i, s) in old.iter().enumerate() {
+            if let Some(s) = s.as_ref().filter(|s| !s.panel && !kept.contains(&Some(i))) {
+                self.looks.free(s.look);
+            }
+        }
         // Where each slot that stays has gone.
         let mut moved = vec![None; old.len()];
-        for &boxes in boxes {
-            let same = |s: &Slot| !s.stale && s.control.boxes == boxes;
-            let slot = match old.iter().position(|s| s.as_ref().is_some_and(same)) {
+        for (&boxes, at) in boxes.iter().zip(kept) {
+            let slot = match at {
                 Some(i) => {
                     moved[i] = Some(self.slots.len());
                     old[i].take()
                 }
-                None => {
-                    let top = self.panel.levels - 1;
-                    look(&boxes).map(|look| Slot::new(Control { boxes, look }, top))
-                }
+                None => self.new_slot(boxes, shown, &mut look),
             };
             self.slots.extend(slot);
         }
-        // One that is gone while pressed stays until its release, out of date.
         for (i, s) in old.into_iter().enumerate() {
             if let Some(s) = s.filter(|s| s.panel) {
                 moved[i] = Some(self.slots.len());
@@ -170,20 +205,49 @@ impl Scheduler {
         if let Some(Running::Press(i)) = self.running {
             self.running = moved[i].map(Running::Press);
         }
-        // Two controls clash unless each one's looks leave the other's area as it is.
-        let panel = self.panel;
-        let clash = |a: &Look, b: &Look| {
-            let same = |la: &[u16], lb: &[u16]| agree(&panel, (a.area, la), (b.area, lb));
-            let pressed = same(&a.pressed, &b.normal) && same(&a.normal, &b.pressed);
-            !(pressed && same(&a.normal, &b.normal))
+        // Two controls clash unless the frame shown, over where their areas meet, is what each
+        // one's pressed look shows there too.
+        let (panel, looks) = (self.panel, &self.looks);
+        let pressed = |s: &Slot| looks.get(s.look).map_or(&[][..], |l| l.pressed);
+        let still = |a: &Slot, b: &Slot| {
+            let both = a.area.overlap(&b.area);
+            both.is_none_or(|both| {
+                let mine = |s: &Slot| same(&panel, both, (s.area, pressed(s)), shown);
+                mine(a) && mine(b)
+            })
         };
-        let looks: Vec<&Look> = self.slots.iter().map(|s| &s.control.look).collect();
-        let others = |i: usize| (0..looks.len()).filter(move |&j| j != i);
-        let clashes = |i: usize| others(i).filter(|&j| clash(looks[i], looks[j])).collect();
-        let clashes: Vec<Vec<usize>> = (0..looks.len()).map(clashes).collect();
+        let clashes = |i: usize| {
+            let others = (0..self.slots.len()).filter(move |&j| j != i);
+            others
+                .filter(|&j| !still(&self.slots[i], &self.slots[j]))
+                .collect()
+        };
+        let clashes: Vec<Vec<usize>> = (0..self.slots.len()).map(clashes).collect();
         for (s, clash) in self.slots.iter_mut().zip(clashes) {
             s.clash = clash;
         }
+    }
+
+    /// A slot for `boxes` with the look `look` makes, or none where it makes none.
+    fn new_slot(
+        &mut self,
+        boxes: ControlBox,
+        shown: &[u16],
+        look: &mut impl FnMut(&ControlBox, &mut [u16]) -> Option<Rect>,
+    ) -> Option<Slot> {
+        let id = self.looks.make(|out| look(&boxes, out))?;
+        let held = self.looks.get(id)?;
+        let (area, panel) = (held.area, self.panel);
+        // Released, the pressed pixels go back to the frame shown: grey if one ends grey.
+        let tops = Panel::flat(panel.levels - 1);
+        let rows = (area.y..).zip(held.pressed.chunks(area.words()));
+        let grey = rows.into_iter().any(|(y, row)| {
+            let was = &shown[panel.words_at(panel.screen(), area.x, y, area.w)];
+            (row.iter().zip(was)).any(|(p, n)| ends_grey(n ^ p, *n, tops) != 0)
+        });
+        let mut slot = Slot::new(boxes, id, area);
+        slot.release = if grey { Waveform::Gc16 } else { Waveform::Du };
+        Some(slot)
     }
 
     /// Queues `update`: it is shown on the real table once no press or release waits, and
@@ -195,6 +259,9 @@ impl Scheduler {
         for (i, s) in self.slots.iter_mut().enumerate() {
             if s.under(&update.area) {
                 s.stale = true;
+                // Released, a control shows the frame as it is then, which this update may
+                // have changed to grey.
+                s.release = Waveform::Gc16;
                 if !s.panel && s.press.take().is_some() && self.held == Some(i) {
                     self.held = None;
                 }
@@ -206,7 +273,7 @@ impl Scheduler {
     /// The first control whose tap box holds `at`, now pressed. One still held is cancelled.
     pub fn touch(&mut self, at: (u16, u16), now: Duration) -> Option<usize> {
         self.cancel(now);
-        let holds = |s: &Slot| !s.stale && s.control.boxes.tap.contains(at.0, at.1);
+        let holds = |s: &Slot| !s.stale && s.boxes.tap.contains(at.0, at.1);
         let i = self.slots.iter().position(holds)?;
         let (control, touch) = (i, now);
         let timing = PressTiming {
@@ -277,9 +344,29 @@ impl Scheduler {
         all.find(|&i| may(i) && !waits(i) && free(i))
     }
 
-    fn load<C: Controller>(&mut self, c: &mut C, i: usize, press: bool) -> Result<bool, C::Error> {
-        let look = &self.slots[i].control.look;
-        c.load(look.area, if press { &look.pressed } else { &look.normal })?;
+    /// Loads control `i`'s pressed look, or, for its release, the frame shown over its area.
+    fn load<C: Controller>(
+        &mut self,
+        c: &mut C,
+        i: usize,
+        press: bool,
+        shown: &[u16],
+    ) -> Result<bool, C::Error> {
+        let (area, id) = (self.slots[i].area, self.slots[i].look);
+        match self.looks.get(id).filter(|_| press) {
+            Some(look) => c.load(area, look.pressed)?,
+            None => {
+                let screen = self.panel.screen();
+                let rows = self
+                    .release
+                    .chunks_mut(area.words())
+                    .zip(area.y..area.bottom());
+                for (row, y) in rows {
+                    row.copy_from_slice(&shown[self.panel.words_at(screen, area.x, y, area.w)]);
+                }
+                c.load(area, &self.release[..area.words() * usize::from(area.h)])?;
+            }
+        }
         for j in self.slots[i].clash.clone() {
             self.slots[j].memory = None;
         }
@@ -333,7 +420,7 @@ impl Scheduler {
                 return Ok(true);
             }
             if self.slots[i].memory != Some(press) {
-                return self.load(c, i, press);
+                return self.load(c, i, press, shown);
             }
             let s = &mut self.slots[i];
             // `next_show` gives only a control with a press.
@@ -341,7 +428,7 @@ impl Scheduler {
                 return Ok(false);
             };
             let waveform = if press { Waveform::Du } else { s.release };
-            c.show(s.control.look.area, waveform)?;
+            c.show(s.area, waveform)?;
             s.panel = press;
             if press {
                 p.timing.ink = c.now();
@@ -373,7 +460,7 @@ impl Scheduler {
             return Ok(true);
         }
         if let Some(i) = self.to_prepare() {
-            return self.load(c, i, !self.slots[i].panel);
+            return self.load(c, i, !self.slots[i].panel, shown);
         }
         // Between presses the fast table waits.
         if !self.fast && self.slots.iter().all(|s| s.press.is_none()) {
@@ -395,11 +482,12 @@ impl Scheduler {
     }
 }
 
-/// Whether the packed levels of two areas are the same where the areas meet.
-fn agree(panel: &Panel, (a, la): (Rect, &[u16]), (b, lb): (Rect, &[u16])) -> bool {
-    let Some(both) = a.overlap(&b) else {
-        return true;
-    };
-    let row = |area: Rect, y: u16| panel.words_at(area, both.x, y, both.w);
-    (both.y..both.bottom()).all(|y| la[row(a, y)] == lb[row(b, y)])
+/// Whether `levels`, the packed levels of `area`, are the frame shown's over `within`, which
+/// the area holds.
+fn same(panel: &Panel, within: Rect, (area, levels): (Rect, &[u16]), shown: &[u16]) -> bool {
+    let screen = panel.screen();
+    (within.y..within.bottom()).all(|y| {
+        let (w, x) = (within.w, within.x);
+        levels[panel.words_at(area, x, y, w)] == shown[panel.words_at(screen, x, y, w)]
+    })
 }

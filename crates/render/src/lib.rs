@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 mod gestures;
+mod looks;
 pub mod model;
 mod pipeline;
 mod press;
@@ -8,10 +9,11 @@ mod runner;
 mod surface;
 mod touch;
 pub use gestures::{Direction, Event, Gestures};
+pub use looks::{LOOK_WORDS, Look, LookStore, MAX_LOOKS};
 pub use model::{Controller, send};
-pub use pipeline::{Look, Pipeline, Update, Waveform, diff};
-pub use press::{Control, PressTiming, Scheduler};
-pub use runner::{Runner, Step};
+pub use pipeline::{Pipeline, Update, Waveform, diff};
+pub use press::{PressTiming, Scheduler};
+pub use runner::{Buffers, Runner, Step};
 pub use surface::Surface;
 #[doc(hidden)]
 pub use surface::Work;
@@ -523,12 +525,20 @@ pub struct Frame {
 impl Frame {
     /// All white.
     pub fn new(panel: Panel) -> Self {
+        Self::from_words(panel, vec![0; Self::words(panel)])
+    }
+
+    /// The words of a whole screen.
+    pub fn words(panel: Panel) -> usize {
+        panel.screen().words() * usize::from(panel.height)
+    }
+
+    /// All white, in `levels`, which must be `words` long and which it never grows.
+    pub fn from_words(panel: Panel, mut levels: Vec<u16>) -> Self {
         panel.check();
-        let n = panel.screen().words() * usize::from(panel.height);
-        Self {
-            panel,
-            levels: vec![Panel::flat(panel.levels - 1); n],
-        }
+        assert_eq!(levels.len(), Self::words(panel), "a frame of another size");
+        levels.fill(Panel::flat(panel.levels - 1));
+        Self { panel, levels }
     }
 
     pub fn level(&self, x: u16, y: u16) -> u8 {

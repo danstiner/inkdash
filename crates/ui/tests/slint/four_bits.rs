@@ -2,7 +2,7 @@
 //! is drawn again here, from the greys Slint blends, and compared.
 
 use golden::eq;
-use render::{E1003, Grey, Rect, Surface, Update, Waveform, Zones};
+use render::{E1003, Grey, LookStore, Rect, Surface, Update, Waveform, Zones};
 use slint::Model;
 
 use crate::looks::pipeline;
@@ -110,13 +110,14 @@ pub fn same_pixels_at_four_bits() -> Result<(), String> {
 
         // Each control's looks.
         for c in ui::controls(p.next()) {
+            let mut store = LookStore::plain();
             let look = p
-                .looks(&[c])
+                .looks(&[c], &mut store)
                 .pop()
                 .flatten()
                 .ok_or("a control has no look")?;
             eq(
-                E1003.unpack(look.area.w, &look.normal) == crop(&page, look.area),
+                E1003.unpack(look.area.w, &p.shown().area(look.area)) == crop(&page, look.area),
                 true,
             )?;
             let (held, _app) = show(view);
@@ -131,7 +132,7 @@ pub fn same_pixels_at_four_bits() -> Result<(), String> {
                 },
             );
             eq(
-                E1003.unpack(look.area.w, &look.pressed) == crop(&down, look.area),
+                E1003.unpack(look.area.w, look.pressed) == crop(&down, look.area),
                 true,
             )
             .map_err(|e| fail("pressed", e))?;

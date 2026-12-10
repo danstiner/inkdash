@@ -306,7 +306,8 @@ impl Surface {
     }
 
     /// Draws what changed since the last draw: each area on the grid, with its packed levels.
-    pub fn render_changed(&self, zones: &Zones) -> Vec<(Rect, Vec<u16>)> {
+    /// Only the part within `clip`, on the grid, is drawn.
+    pub fn render_changed(&self, zones: &Zones, clip: Option<Rect>) -> Vec<(Rect, Vec<u16>)> {
         let mut spans = Spans::default();
         let mut region = None;
         self.window.draw_if_needed(|renderer| {
@@ -316,6 +317,7 @@ impl Surface {
                 zones,
                 spans: &mut spans,
                 line: vec![Grey(255); usize::from(self.panel.width)],
+                clip,
             };
             region = Some(self.walk(renderer, lines));
         });
@@ -325,13 +327,14 @@ impl Surface {
         let (panel, white) = (self.panel, Panel::flat(self.panel.levels - 1));
         region
             .iter()
-            .map(|(pos, size)| {
+            .filter_map(|(pos, size)| {
                 let area = Rect::new(
                     pos.x as u16,
                     pos.y as u16,
                     size.width as u16,
                     size.height as u16,
                 );
+                let area = clip.map_or(Some(area), |clip| area.overlap(&clip))?;
                 let mut levels = vec![white; area.words() * usize::from(area.h)];
                 for span in spans
                     .spans
@@ -345,7 +348,7 @@ impl Surface {
                         levels[panel.words_at(area, a, span.y, b - a)].copy_from_slice(from);
                     }
                 }
-                (area, levels)
+                Some((area, levels))
             })
             .collect()
     }
@@ -491,6 +494,8 @@ struct ChangedLines<'a> {
     zones: &'a Zones<'a>,
     spans: &'a mut Spans,
     line: Vec<Grey>,
+    /// Only these rows are drawn.
+    clip: Option<Rect>,
 }
 
 impl LineBufferProvider for ChangedLines<'_> {
@@ -502,6 +507,12 @@ impl LineBufferProvider for ChangedLines<'_> {
         range: core::ops::Range<usize>,
         render_fn: impl FnOnce(&mut [Grey]),
     ) {
+        if self
+            .clip
+            .is_some_and(|c| !(c.y..c.bottom()).contains(&(y as u16)))
+        {
+            return;
+        }
         Counts::add(&self.counts.lines, 1);
         Counts::add(&self.counts.pixels, range.len());
         let line = &mut self.line[..range.len()];

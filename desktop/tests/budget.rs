@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use render::model::{Command, Model};
-use render::{Controller, E1003, Pipeline, Runner, Update, Waveform, Work, Zones, send};
+use render::{Controller, E1003, LookStore, Pipeline, Runner, Update, Waveform, Work, Zones, send};
 use slint::ComponentHandle;
 use ui::View;
 
@@ -94,9 +94,10 @@ fn looks(seen: &mut BTreeMap<String, u64>, zones: &Zones) {
     for &(_, view) in ui::views() {
         let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, move || show(view));
         pipe.first(zones);
+        let mut store = LookStore::plain();
         for control in ui::controls(pipe.next()) {
             let before = pipe.work();
-            pipe.looks(&[control]);
+            pipe.looks(&[control], &mut store);
             let done = since(before, pipe.work());
             worst(seen, "ci.control_looks.scene_walks", done.whole);
             worst(seen, "ci.control_looks.part_walks", done.walks - done.whole);

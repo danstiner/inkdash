@@ -1,5 +1,5 @@
 use crate::surface::Work;
-use crate::{ControlBox, Frame, Panel, Rect, Surface, Zones, ends_grey, put};
+use crate::{ControlBox, Frame, LookStore, Panel, Rect, Scheduler, Surface, Zones, ends_grey, put};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Waveform {
@@ -157,16 +157,6 @@ fn grown(r: &Rect, by: u16, panel: &Panel) -> Rect {
 /// sent instead, in GC16: one clean flash for what is nearly a new page.
 const WHOLE_SHARE: (u32, u32) = (1, 2);
 
-/// A control's look: the `area` it covers on the grid, drawn as it is and as it is while pressed.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Look {
-    pub area: Rect,
-    /// The area's levels, packed as `Frame`'s are.
-    pub normal: Vec<u16>,
-    /// Black and white inside the control's drawn box; the same as `normal` outside it.
-    pub pressed: Vec<u16>,
-}
-
 /// One component and the frame the panel shows. What Slint redraws after a change is compared
 /// with that frame as it is drawn, and only the pixels that differ are sent.
 pub struct Pipeline<T> {
@@ -226,13 +216,18 @@ impl<T> Pipeline<T> {
     /// box dirty). Every dirty area is grown by it on all sides before it is drawn and compared;
     /// each update still holds only the pixels that changed.
     pub fn new(panel: Panel, bleed: u16, make: impl FnOnce() -> T) -> Self {
+        Self::with_frame(panel, bleed, Frame::new(panel), make)
+    }
+
+    /// `new`, keeping the frame shown in `frame`, which the caller made.
+    pub fn with_frame(panel: Panel, bleed: u16, frame: Frame, make: impl FnOnce() -> T) -> Self {
         let live = Surface::tracking(panel, make);
         live.0.settle();
         Self {
             panel,
             bleed,
             live,
-            shown: Frame::new(panel),
+            shown: frame,
             drawn: false,
             pending: Vec::new(),
             zones: Default::default(),
@@ -376,15 +371,56 @@ impl<T> Pipeline<T> {
         self.live.0.work()
     }
 
-    /// One entry for each control; `None` where a press redraws nothing.
+    /// Prepares the controls of the page as the scheduler's looks, in the scheduler's store:
+    /// see `looks` and `Scheduler::set_controls`. `asked` counts the looks taken.
+    pub fn prepare(&mut self, scheduler: &mut Scheduler, boxes: &[ControlBox], asked: &mut usize) {
+        self.notice();
+        let Self {
+            panel,
+            live,
+            shown,
+            pending,
+            zones,
+            ..
+        } = self;
+        scheduler.set_controls(boxes, &shown.levels, |c, out| {
+            *asked += 1;
+            look(&live.0, (panel, shown, zones), pending, c, out)
+        });
+    }
+
+    /// One entry for each control; `None` where a press redraws nothing, or the control is
+    /// larger than `Panel::look_px`, or `store` has no room. The looks are in `store`, which
+    /// is cleared first.
     ///
     /// The component is pressed at the centre of the control's tap box, and what Slint redraws,
     /// within the drawn box, is the area. `pressed` is that redraw through the zones of the last
-    /// `advance` or `redraw` with the drawn box as one more cut zone; `normal` is the same area of the frame
-    /// shown. The press is then cancelled, not released, so nothing is clicked.
+    /// `advance` or `redraw` with the drawn box as one more cut zone, over the frame shown. The
+    /// press is then cancelled, not released, so nothing is clicked.
     ///
     /// Call it after `advance` or `redraw`: the frame shown holds a change only once one has drawn it.
-    pub fn looks(&mut self, controls: &[ControlBox]) -> Vec<Option<Look>> {
+    pub fn looks<'s>(
+        &mut self,
+        controls: &[ControlBox],
+        store: &'s mut LookStore,
+    ) -> Vec<Option<crate::Look<'s>>> {
+        self.notice();
+        store.clear();
+        let Self {
+            panel,
+            live,
+            shown,
+            pending,
+            zones,
+            ..
+        } = self;
+        let ids: Vec<Option<usize>> = (controls.iter())
+            .map(|c| store.make(|out| look(&live.0, (panel, shown, zones), pending, c, out)))
+            .collect();
+        ids.into_iter().map(|id| store.get(id?)).collect()
+    }
+
+    fn notice(&mut self) {
         if !self.drawn {
             self.draw_whole(&Zones::default());
         }
@@ -392,58 +428,67 @@ impl<T> Pipeline<T> {
         for area in self.live.0.changed_areas() {
             note(&mut self.pending, area);
         }
-        controls.iter().map(|c| self.look(c)).collect()
-    }
-
-    fn look(&mut self, c: &ControlBox) -> Option<Look> {
-        // The zones the frame shown was drawn through, and the same with the control cut.
-        let (pictures, cut) = (&self.zones.0, &self.zones.1);
-        let as_shown = Zones { pictures, cut };
-        let cut: Vec<Rect> = cut.iter().copied().chain([c.drawn]).collect();
-        let as_held = Zones {
-            pictures,
-            cut: &cut,
-        };
-        let live = &self.live.0;
-        live.press(c.tap.x + c.tap.w / 2, c.tap.y + c.tap.h / 2);
-        // Only what the press dirtied is drawn: no other line of the scene is walked.
-        let redrawn = live.render_changed(&as_held);
-        live.cancel();
-        // Letting go is drawn too. Where that is not the frame shown, `advance` draws again.
-        for (r, levels) in live.render_changed(&as_shown) {
-            if self.shown.area(r) != levels {
-                note(&mut self.pending, r);
-            }
-        }
-        let all = redrawn.iter().map(|(r, _)| *r).reduce(|a, b| a.union(&b))?;
-        let area = all.overlap(&c.drawn.aligned(&self.panel))?;
-        let normal = self.shown.area(area);
-        let panel = self.panel;
-        // Where Slint redrew nothing, the cut alone makes the pressed look.
-        let mut pressed = normal.clone();
-        if let Some(inside) = c.drawn.overlap(&area) {
-            black_or_white(&panel, area, inside, &mut pressed);
-        }
-        for (r, levels) in &redrawn {
-            let Some(part) = r.overlap(&area) else {
-                continue;
-            };
-            for y in part.y..part.bottom() {
-                let from = &levels[panel.words_at(*r, part.x, y, part.w)];
-                pressed[panel.words_at(area, part.x, y, part.w)].copy_from_slice(from);
-            }
-        }
-        Some(Look {
-            area,
-            normal,
-            pressed,
-        })
     }
 
     /// A touch on the component. What it changes is drawn by the next `advance` or `redraw`.
     pub fn tap(&mut self, x: u16, y: u16) {
         self.live.0.tap(x, y);
     }
+}
+
+/// Presses `c` and draws what that redraws, within its drawn box, into `out`: its pressed
+/// levels. The area they cover, or `None` where a press redraws nothing, the control is larger
+/// than `Panel::look_px`, or `out` is too short.
+fn look(
+    live: &Surface,
+    (panel, shown, zones): (&Panel, &Frame, &(Vec<Rect>, Vec<Rect>)),
+    pending: &mut Vec<Rect>,
+    c: &ControlBox,
+    out: &mut [u16],
+) -> Option<Rect> {
+    let clip = c.drawn.aligned(panel);
+    let words = clip.words() * usize::from(clip.h);
+    if usize::from(clip.w) * usize::from(clip.h) > panel.look_px() || words > out.len() {
+        return None;
+    }
+    // The zones the frame shown was drawn through, and the same with the control cut.
+    let (pictures, cut) = (&zones.0, &zones.1);
+    let as_shown = Zones { pictures, cut };
+    let cut: Vec<Rect> = cut.iter().copied().chain([c.drawn]).collect();
+    let as_held = Zones {
+        pictures,
+        cut: &cut,
+    };
+    live.press(c.tap.x + c.tap.w / 2, c.tap.y + c.tap.h / 2);
+    // Only what the press dirtied inside the box is drawn: no other line of the scene is walked.
+    let redrawn = live.render_changed(&as_held, Some(clip));
+    live.cancel();
+    // Letting go is drawn too. Where that is not the frame shown, `advance` draws again.
+    for (r, levels) in live.render_changed(&as_shown, None) {
+        if shown.area(r) != levels {
+            note(pending, r);
+        }
+    }
+    let all = redrawn.iter().map(|(r, _)| *r).reduce(|a, b| a.union(&b))?;
+    let area = all.overlap(&clip)?;
+    let pressed = &mut out[..area.words() * usize::from(area.h)];
+    for (row, y) in pressed.chunks_mut(area.words()).zip(area.y..) {
+        row.copy_from_slice(shown.span(area.x, y, area.w));
+    }
+    // Where Slint redrew nothing, the cut alone makes the pressed look.
+    if let Some(inside) = c.drawn.overlap(&area) {
+        black_or_white(panel, area, inside, pressed);
+    }
+    for (r, levels) in &redrawn {
+        let Some(part) = r.overlap(&area) else {
+            continue;
+        };
+        for y in part.y..part.bottom() {
+            let from = &levels[panel.words_at(*r, part.x, y, part.w)];
+            pressed[panel.words_at(area, part.x, y, part.w)].copy_from_slice(from);
+        }
+    }
+    Some(area)
 }
 
 #[cfg(test)]

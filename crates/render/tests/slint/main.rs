@@ -1,7 +1,7 @@
 use golden::{Case, Image, eq, golden};
 use render::model::Model;
 use render::{ControlBox, E1003, Frame, Pipeline, Rect, Surface, Update, Waveform, Work, Zones};
-use render::{Look, send};
+use render::{LOOK_WORDS, Look, LookStore, MAX_LOOKS, send};
 
 slint::slint! {
     #[edition = "1.19"]
@@ -224,10 +224,10 @@ fn words(area: Rect) -> usize {
     area.words() * usize::from(area.h)
 }
 
-/// A look's two sets of levels, one a byte.
-fn unpacked(look: &Look) -> (Vec<u8>, Vec<u8>) {
+/// A look's levels and those of the frame shown there, one a byte.
+fn unpacked(look: &Look, shown: &Frame) -> (Vec<u8>, Vec<u8>) {
     let unpack = |levels: &[u16]| E1003.unpack(look.area.w, levels);
-    (unpack(&look.normal), unpack(&look.pressed))
+    (unpack(&shown.area(look.area)), unpack(look.pressed))
 }
 
 fn on_the_grid(u: &Update) -> bool {
@@ -509,6 +509,73 @@ fn shown_is_what_the_panel_shows() -> Result<(), String> {
 
 const PAD: Rect = Rect::new(400, 800, 104, 104);
 
+/// A control's look is never larger than an eighth of the screen: a larger control has none.
+fn no_look_is_larger_than_an_eighth_of_the_screen() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    let eighth = E1003.look_px();
+    eq(eighth, 328_536)?;
+    // Just over an eighth: 1,000 px wide. Its press is never drawn.
+    let big = Rect::new(0, 0, 1000, (eighth / 1000 + 1) as u16);
+    let control = ControlBox {
+        drawn: big,
+        tap: PAD,
+    };
+    let draws = p.draws();
+    eq(p.looks(&[control], &mut LookStore::plain()), vec![None])?;
+    eq(p.draws(), draws)
+}
+
+/// The store holds 16 looks, or as many as its words allow, and is the size it was made.
+fn the_look_store_never_grows_and_drops_the_extra_looks() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    let pad = ControlBox {
+        drawn: PAD,
+        tap: PAD,
+    };
+    let one = words(PAD.aligned(&E1003));
+    let mut small = LookStore::new(vec![0; one * 2 + one / 2]);
+    let kept = p
+        .looks(&[pad; 3], &mut small)
+        .iter()
+        .map(Option::is_some)
+        .collect::<Vec<_>>();
+    eq(kept, vec![true, true, false])?;
+    eq((small.len(), small.capacity()), (2, one * 2 + one / 2))?;
+    let mut full = LookStore::plain();
+    let made = p.looks(&[pad; 20], &mut full).iter().flatten().count();
+    eq(
+        (made, full.len(), full.capacity()),
+        (MAX_LOOKS, MAX_LOOKS, LOOK_WORDS),
+    )
+}
+
+/// The frame the caller gave stays where it is, as long as it was.
+fn render_never_grows_a_buffer_it_was_given() -> Result<(), String> {
+    let frame = Frame::from_words(E1003, vec![0; Frame::words(E1003)]);
+    let (at, cap) = (frame.levels.as_ptr(), frame.levels.capacity());
+    let mut p = Pipeline::with_frame(E1003, BLEED, frame, || {
+        let p = Pipe::new().unwrap();
+        slint::ComponentHandle::show(&p).unwrap();
+        p
+    });
+    p.first(&Zones::default());
+    p.advance(|c| c.set_lit(true), &Zones::default());
+    p.redraw(|c| c.set_note("Hi".into()), &Zones::default());
+    let mut store = LookStore::plain();
+    let pad = ControlBox {
+        drawn: PAD,
+        tap: PAD,
+    };
+    p.looks(&[pad], &mut store);
+    let levels = &p.shown().levels;
+    eq(
+        (levels.as_ptr() == at, levels.capacity(), levels.len()),
+        (true, cap, cap),
+    )
+}
+
 fn a_look_is_what_a_press_redraws_through_the_cut() -> Result<(), String> {
     let mut p = pipe();
     p.first(&Zones::default());
@@ -516,20 +583,26 @@ fn a_look_is_what_a_press_redraws_through_the_cut() -> Result<(), String> {
         drawn: PAD,
         tap: Rect::new(380, 780, 144, 144),
     };
-    let looks = p.looks(&[pad]);
+    let mut store = LookStore::plain();
+    let looks = p.looks(&[pad], &mut store);
     let look = looks[0].as_ref().ok_or("no look")?;
     eq(
         look.area == look.area.aligned(&E1003) && PAD.aligned(&E1003).holds(look.area),
         true,
     )?;
     let n = words(look.area);
-    eq((look.normal.len(), look.pressed.len()), (n, n))?;
-    let (normal, pressed) = unpacked(look);
+    eq(look.pressed.len(), n)?;
+    let (normal, pressed) = unpacked(look, p.shown());
     eq(pressed.iter().all(|&l| l == 0 || l == 15), true)?;
     eq(normal.iter().any(|&l| l != 0 && l != 15), true)?;
-    eq(look.normal == p.shown().area(look.area), true)?;
     // Asking again gives the same look: the press was let go.
-    eq(p.looks(&[pad])[0].as_ref() == Some(look), true)
+    let (first, area) = (look.pressed.to_vec(), look.area);
+    let mut again = LookStore::plain();
+    let again = p.looks(&[pad], &mut again);
+    eq(
+        again[0].map(|l| (l.area, l.pressed.to_vec())),
+        Some((area, first)),
+    )
 }
 
 fn looks_walk_no_scene_and_keep_what_is_not_yet_drawn() -> Result<(), String> {
@@ -540,8 +613,15 @@ fn looks_walk_no_scene_and_keep_what_is_not_yet_drawn() -> Result<(), String> {
         drawn: PAD,
         tap: PAD,
     };
-    eq(p.looks(&[pad, pad]).iter().all(Option::is_some), true)?;
-    eq(p.looks(&[pad]).iter().all(Option::is_some), true)?;
+    let mut store = LookStore::plain();
+    eq(
+        p.looks(&[pad, pad], &mut store).iter().all(Option::is_some),
+        true,
+    )?;
+    eq(
+        p.looks(&[pad], &mut store).iter().all(Option::is_some),
+        true,
+    )?;
     eq(p.draws(), 1)?;
     // The tap made before the looks is still drawn, and only it.
     let u = p.advance(|_| {}, &Zones::default());
@@ -566,10 +646,11 @@ fn a_look_over_a_picture_is_drawn_through_the_frame_s_zones() -> Result<(), Stri
     // Inset from the grid, so the look's area has a margin on each side.
     let drawn = Rect::new(PAD.x + 2, PAD.y, PAD.w - 4, PAD.h);
     let pad = ControlBox { drawn, tap: PAD };
-    let looks = p.looks(&[pad]);
+    let mut store = LookStore::plain();
+    let looks = p.looks(&[pad], &mut store);
     let look = looks[0].as_ref().ok_or("no look")?;
     // Beside the drawn box the look is the frame's dither, pressed or not.
-    let (normal, pressed) = unpacked(look);
+    let (normal, pressed) = unpacked(look, p.shown());
     let beside: Vec<usize> = (0..normal.len())
         .filter(|i| {
             let (x, y) = (
@@ -594,7 +675,7 @@ fn a_look_never_clicks() -> Result<(), String> {
         drawn: TAPPED,
         tap: TAPPED,
     };
-    p.looks(&[toggle]);
+    p.looks(&[toggle], &mut LookStore::plain());
     eq(p.advance(|_| {}, &Zones::default()), vec![])?;
     // Letting go brought the frame shown back, so nothing was left to draw.
     eq(p.draws(), 1)?;
@@ -603,7 +684,7 @@ fn a_look_never_clicks() -> Result<(), String> {
     eq(p.shown().level(140, 850), 15)?;
     let u = p.advance(|c| c.set_toggled(true), &Zones::default());
     eq(u.len(), 1)?;
-    eq(p.looks(&[toggle]).len(), 1)
+    eq(p.looks(&[toggle], &mut LookStore::plain()).len(), 1)
 }
 
 fn a_place_where_a_press_redraws_nothing_has_no_look() -> Result<(), String> {
@@ -611,10 +692,13 @@ fn a_place_where_a_press_redraws_nothing_has_no_look() -> Result<(), String> {
     p.first(&Zones::default());
     let blank = Rect::new(1500, 1000, 64, 64);
     eq(
-        p.looks(&[ControlBox {
-            drawn: blank,
-            tap: blank,
-        }]),
+        p.looks(
+            &[ControlBox {
+                drawn: blank,
+                tap: blank,
+            }],
+            &mut LookStore::plain(),
+        ),
         vec![None],
     )
 }
@@ -879,6 +963,18 @@ fn main() {
                 a_look_over_a_picture_is_drawn_through_the_frame_s_zones,
             ),
             Case::new("a_look_never_clicks", a_look_never_clicks),
+            Case::new(
+                "no_look_is_larger_than_an_eighth_of_the_screen",
+                no_look_is_larger_than_an_eighth_of_the_screen,
+            ),
+            Case::new(
+                "the_look_store_never_grows_and_drops_the_extra_looks",
+                the_look_store_never_grows_and_drops_the_extra_looks,
+            ),
+            Case::new(
+                "render_never_grows_a_buffer_it_was_given",
+                render_never_grows_a_buffer_it_was_given,
+            ),
             Case::new(
                 "looks_walk_no_scene_and_keep_what_is_not_yet_drawn",
                 looks_walk_no_scene_and_keep_what_is_not_yet_drawn,
