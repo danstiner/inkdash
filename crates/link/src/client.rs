@@ -15,13 +15,12 @@ pub struct Wifi {
     pub password: Secret,
 }
 
-/// Where the add-on is and how the device introduces itself. `Debug` shows neither the
-/// host nor the token.
+/// `Debug` shows neither the host nor the token.
 pub struct Settings {
     pub host: String,
     pub port: u16,
     pub token: Secret,
-    /// A pinned certificate: this build has no TLS, so it cannot connect when one is set.
+    /// A pinned certificate.
     pub pin: Option<Vec<u8>>,
     pub device: String,
     pub firmware: String,
@@ -56,11 +55,9 @@ impl std::fmt::Debug for Wifi {
     }
 }
 
-/// How long the link waits for each thing.
 #[derive(Clone, Copy, Debug)]
 pub struct Timing {
-    /// Connecting to each address gives up after this, and so does the upgrade, give or take
-    /// one read.
+    /// Per address, and again for the upgrade, give or take one read.
     pub connect: Duration,
     /// A read gives up after this, so the rules' `tick` runs.
     pub read: Duration,
@@ -81,19 +78,17 @@ impl Default for Timing {
     }
 }
 
-/// How a session ended. Either way the rules have been told.
+/// `Refused` is a 401; anything else is `Closed`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum End {
     Closed,
-    /// The add-on answered 401.
     Refused,
 }
 
 const BUFFER: usize = 4 * 1024;
 const MAX_MESSAGE: usize = 256 * 1024;
 
-/// Connects a `TcpStream` with `timing`'s timeouts. `Unsupported` when the settings hold a
-/// pin: a pinned device does not speak plain.
+/// `Unsupported` with a pin: a pinned device does not speak plain.
 pub fn plain(settings: &Settings, timing: &Timing) -> io::Result<TcpStream> {
     if settings.pin.is_some() {
         return Err(io::ErrorKind::Unsupported.into());
@@ -120,6 +115,7 @@ fn request(settings: &Settings) -> Result<http::Request<()>, Error> {
         firmware: settings.firmware.clone(),
     };
     let mut builder = http::Request::builder()
+        // The full URI: tungstenite's scheme check rejects a bare path.
         .uri(format!("ws://{}:{}/live", settings.host, settings.port))
         .header("Host", format!("{}:{}", settings.host, settings.port))
         .header("Connection", "Upgrade")
@@ -140,9 +136,8 @@ fn timed_out(e: &Error) -> bool {
     matches!(e, Error::Io(io) if matches!(io.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut))
 }
 
-/// One connection over any stream, until it ends. The stream's reads must time out after
-/// `timing.read`, as `plain`'s do. Binary frames go to the rules; any frame counts as
-/// the add-on being alive.
+/// The stream's reads must time out after `timing.read`, as `plain`'s do. Any frame counts
+/// as the add-on being alive.
 pub fn session<S: Read + Write>(
     stream: S,
     settings: &Settings,
@@ -182,8 +177,7 @@ fn run_session<S: Read + Write>(
     let Ok(mid) = ClientHandshake::start(stream, request, Some(config)) else {
         return End::Closed;
     };
-    // A read timeout in the handshake is retried until the deadline when the stream reports
-    // `WouldBlock`, as unix sockets do. A stream that reports `TimedOut` fails the handshake.
+    // A `TimedOut` is not retried: tungstenite resumes only after `WouldBlock`.
     let mut attempt = mid.handshake();
     let mut ws = loop {
         match attempt {
@@ -214,7 +208,7 @@ fn run_session<S: Read + Write>(
                         sink(change, link);
                     }
                 }
-                // Pongs for the add-on's pings are queued by the read.
+                // The read queued a pong for any ping.
                 if ws.flush().is_err_and(|e| !timed_out(&e)) {
                     return End::Closed;
                 }
