@@ -99,10 +99,7 @@ fn run() -> Result<(), String> {
         .map_err(|e| format!("cannot handle SIGINT: {e}"))?;
     log::set_logger(&StderrLog).map_err(|e| e.to_string())?;
     log::set_max_level(log::LevelFilter::Info);
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()
-        .map_err(|e| format!("cannot start the runtime: {e}"))?;
+    let runtime = addon::runtime().map_err(|e| format!("cannot start the runtime: {e}"))?;
     let (house, _watch) = tokio::sync::watch::channel(House::default());
     let outcome = runtime.block_on(async {
         let mut client = Box::pin(ha::run(&args.ha_url, supervisor, house));
