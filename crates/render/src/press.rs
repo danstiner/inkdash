@@ -134,7 +134,7 @@ impl Scheduler {
     /// press. One that was pressed is released to the kept frame.
     ///
     /// A new control whose drawn box, on the grid, overlaps one that stays or one placed
-    /// before it is not asked: it has no look. Stale slots do not count. Looks are laid down
+    /// before it is not asked: it has no look. A stale slot counts only while it is still pressed on the panel. Looks are laid down
     /// at their own places, so overlapping ones would spoil each other.
     ///
     /// Give a change's updates first, then its controls: an update marks the controls it goes
@@ -159,6 +159,10 @@ impl Scheduler {
                 placed[b] = old[i].take();
                 taken.push(boxes.drawn.aligned(&self.panel));
             }
+        }
+        // A stale control still on the panel will load and show over its area at its release.
+        for s in old.iter().flatten().filter(|s| s.panel) {
+            taken.push(s.control.boxes.drawn.aligned(&self.panel));
         }
         self.bare = (0, 0);
         for (b, &boxes) in boxes.iter().enumerate() {

@@ -415,21 +415,29 @@ fn a_kept_control_takes_its_place_before_a_new_one_that_overlaps_it() {
 }
 
 #[test]
-fn a_stale_control_does_not_hold_its_place() {
+fn a_stale_control_still_on_the_panel_holds_its_place() {
     let mut r = Rig::new();
-    // C is held when an update goes over it: it is stale until its release. D, which overlaps
-    // it, is then given a look.
+    // C is held across a page change that leaves it stale until its release. D overlaps it, so
+    // D has no look: it is not loaded over C's release, and C's release shows no pressed pixels.
     r.play(&[(0, Touch(150, 340))]);
     r.steps(Some(300));
-    let update = r.flip(1 << 12);
-    r.s.update(update);
     let controls = controls(r.flips);
+    let d = &controls[3];
     let mut asked = 0;
-    r.s.set_controls(&[controls[3].boxes], |_| {
+    r.s.set_controls(&[d.boxes], |_| {
         asked += 1;
-        Some(controls[3].look)
+        let area = d.look.area;
+        for y in area.y..area.bottom() {
+            let row = Rect::new(area.x, y, area.w, 1);
+            let words = levels(row, 3, 0);
+            r.pressed.span_mut(row.x, y, row.w).copy_from_slice(&words);
+        }
+        Some(d.look)
     });
-    assert_eq!((asked, r.s.bare()), (1, (0, 0)));
+    assert_eq!((asked, r.s.bare()), (0, (1, 0)));
+    r.steps(Some(500));
+    r.run(&[(600, Lift)]);
+    assert!(r.is_as_expected() && r.s.settled());
 }
 
 #[test]
