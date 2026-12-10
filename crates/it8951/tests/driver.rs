@@ -376,16 +376,17 @@ fn a_strided_load_sends_what_the_contiguous_load_sends() {
     ];
     for mirror in [false, true] {
         for source in sources {
-            let (w, h) = (source.w.min(400), source.h.min(50));
-            let (right, bottom) = (source.x + source.w - w, source.y + source.h - h);
-            let middle = (
-                source.x + (source.w - w) / 8 * 4,
-                source.y + (source.h - h) / 2,
-            );
-            // Left, right, middle; a wide area, so chunks end inside rows, and a narrow one.
-            for (x, y) in [(source.x, source.y), (right, bottom), middle] {
-                for (w, h) in [(w, h), (96, 40.min(h))] {
-                    let a = area(x.min(source.x + source.w - w), y, w, h);
+            let wide = (source.w.min(400), source.h.min(50));
+            // A wide area, so chunks end inside rows, and a narrow one, each at the source's
+            // left, right and middle.
+            for (w, h) in [wide, (96, 40.min(source.h))] {
+                let right = (source.x + source.w - w, source.y + source.h - h);
+                let middle = (
+                    source.x + (source.w - w) / 8 * 4,
+                    source.y + (source.h - h) / 2,
+                );
+                for (x, y) in [(source.x, source.y), right, middle] {
+                    let a = area(x, y, w, h);
                     let ((fake, calls), (flat, flat_calls)) = strided_and_flat(mirror, source, a);
                     let why = format!("mirror {mirror} source {source:?} area {a:?}");
                     assert_eq!(fake.pixel_bytes(), flat.pixel_bytes(), "{why}");
@@ -418,7 +419,7 @@ fn a_source_that_does_not_fit(mirror: bool) {
         (area(0, 8, 12, 2), 6),   // ends left of the area's end
         (area(8, 9, 8, 2), 4),    // starts below the area's top
         (area(0, 0, 16, 9), 36),  // ends above the area's bottom
-        (area(0, 0, 18, 10), 45), // off the 4-px grid
+        (area(0, 0, 18, 10), 40), // off the 4-px grid, with the words its width gives
     ];
     for (source, n) in wrong {
         assert!(
