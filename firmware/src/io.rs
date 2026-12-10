@@ -2,8 +2,7 @@
 //! controller on its interrupt and the temperature sensor on a schedule, and hands both to the
 //! UI thread, which never touches the bus.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -14,6 +13,7 @@ use esp_idf_svc::hal::i2c::I2cDriver;
 use esp_idf_svc::hal::task::asynch::Notification;
 use esp_idf_svc::sys;
 use gt911::Gt911;
+use render::Queue;
 use sht4x::schedule::{Schedule, Step};
 
 use crate::touch::{Stamped, Stats, Touch};
@@ -22,15 +22,8 @@ use crate::touch::{Stamped, Stats, Touch};
 /// sleeps on the touch interrupt and runs a few short I2C transfers per wake.
 const PRIORITY: u32 = 24;
 const _: () = assert!(PRIORITY < sys::configMAX_PRIORITIES);
-/// The GT911 reports every 10 ms.
-const REPORT_MS: usize = 10;
-/// The longest the UI thread goes without taking reports: a cold whole-screen draw (1.56 s in
-/// the bench) and its 0.44 s load, rounded up.
-const LONGEST_BUSY_MS: usize = 2_000;
-/// That many reports (200) rounded up to a power of two. A report that finds the queue full is
-/// dropped, the newest; a dropped tail doesn't split a touch, for the gestures' clock is the
-/// time listened, not the stamps.
-pub const QUEUE: usize = (LONGEST_BUSY_MS / REPORT_MS).next_power_of_two();
+/// 128 holds 1.28 s of reports at one per 10 ms; past that the oldest are dropped and counted.
+pub const QUEUE: usize = 128;
 const ERROR_EVERY: Duration = Duration::from_secs(1);
 
 /// State shared between the UI and I/O threads.
@@ -40,46 +33,37 @@ struct Shared {
     asked: AtomicBool,
     /// Wakes the thread when the UI asks, so it sleeps until the edge or its next deadline.
     wake: Notification,
-    /// Reports in the queue, and the most there have been, for the taps run.
-    queued: AtomicUsize,
-    deepest: AtomicUsize,
-    dropped_total: AtomicU32,
+    /// Touch reports, oldest first.
+    reports: Queue<Stamped>,
     stats: Stats,
 }
 
 /// The UI thread's end of the report queue and the shared state: it takes reports and asks for
 /// readings.
 pub struct Io {
-    reports: Receiver<Stamped>,
     shared: Arc<Shared>,
 }
 
 /// The I/O thread's end of the report queue and the shared state: it sends reports and readings.
 pub struct Worker {
-    reports: SyncSender<Stamped>,
     shared: Arc<Shared>,
     warned: Option<Instant>,
     sensor_warned: Option<Instant>,
 }
 
 pub fn pair() -> (Io, Worker) {
-    let (tx, rx) = sync_channel(QUEUE);
     let shared = Arc::new(Shared {
         celsius: Mutex::new(None),
         asked: AtomicBool::new(false),
         wake: Notification::new(),
-        queued: AtomicUsize::new(0),
-        deepest: AtomicUsize::new(0),
-        dropped_total: AtomicU32::new(0),
+        reports: Queue::new(QUEUE),
         stats: Stats::default(),
     });
     (
         Io {
-            reports: rx,
             shared: shared.clone(),
         },
         Worker {
-            reports: tx,
             shared,
             warned: None,
             sensor_warned: None,
@@ -90,24 +74,12 @@ pub fn pair() -> (Io, Worker) {
 impl Io {
     /// Waits up to `timeout` for a report.
     pub fn next(&self, timeout: Duration) -> Option<Stamped> {
-        match self.reports.recv_timeout(timeout) {
-            Ok(report) => {
-                self.shared.queued.fetch_sub(1, Ordering::Relaxed);
-                Some(report)
-            }
-            Err(RecvTimeoutError::Timeout) => None,
-            Err(RecvTimeoutError::Disconnected) => {
-                std::thread::sleep(timeout);
-                None
-            }
-        }
+        self.shared.reports.pop_wait(timeout)
     }
 
     /// The oldest report waiting, if any.
     pub fn try_next(&self) -> Option<Stamped> {
-        let report = self.reports.try_recv().ok()?;
-        self.shared.queued.fetch_sub(1, Ordering::Relaxed);
-        Some(report)
+        self.shared.reports.pop()
     }
 
     /// The latest reading and when it was taken.
@@ -130,11 +102,8 @@ impl Io {
     #[cfg(feature = "taps")]
     pub fn stats(&self) -> (usize, u32, u32) {
         let s = &self.shared;
-        (
-            s.deepest.load(Ordering::Relaxed),
-            s.dropped_total.load(Ordering::Relaxed),
-            s.stats.longest_us.load(Ordering::Relaxed),
-        )
+        let (dropped, deepest) = s.reports.stats();
+        (deepest, dropped, s.stats.longest_us.load(Ordering::Relaxed))
     }
 }
 
@@ -179,17 +148,11 @@ impl Worker {
     }
 
     fn send(&mut self, report: Stamped) {
-        let s = &self.shared;
-        let depth = s.queued.fetch_add(1, Ordering::Relaxed) + 1;
-        s.deepest.fetch_max(depth, Ordering::Relaxed);
-        if self.reports.try_send(report).is_err() {
-            s.queued.fetch_sub(1, Ordering::Relaxed);
-            s.dropped_total.fetch_add(1, Ordering::Relaxed);
-            if self.warned.is_none_or(|t| t.elapsed() >= ERROR_EVERY) {
-                self.warned = Some(Instant::now());
-                let n = s.dropped_total.load(Ordering::Relaxed);
-                log::warn!("touch: the UI thread is behind; {n} reports dropped so far");
-            }
+        if let Some(n) = self.shared.reports.push(report)
+            && self.warned.is_none_or(|t| t.elapsed() >= ERROR_EVERY)
+        {
+            self.warned = Some(Instant::now());
+            log::warn!("touch: the UI thread is behind; {n} reports dropped so far");
         }
     }
 
