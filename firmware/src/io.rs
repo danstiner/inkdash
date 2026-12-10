@@ -25,7 +25,7 @@ const _: () = assert!(PRIORITY < sys::configMAX_PRIORITIES);
 /// so a UI busy for a page turn or a cold draw leaves `BEHIND` moves, the held one, a lift and
 /// the next down. The rest of `QUEUE` is slack for taps in a row; a report that finds it full is
 /// dropped, and a dropped lift is the UI's silence timeout.
-const QUEUE: usize = 16;
+pub const QUEUE: usize = 16;
 const BEHIND: usize = 8;
 /// A held move older than this when the next report comes belongs to a touch that is over; the
 /// gestures count 100 ms of silence as a lift too.

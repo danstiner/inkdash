@@ -840,8 +840,9 @@ pub fn taps(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     log::info!("taps: {touches} touches, {reports} reports, {loads} loads");
     let (deepest, dropped, longest_us, cores) = io.stats();
     log::info!(
-        "taps: queue deepest {deepest} of 128, {dropped} dropped; longest wake to end of read \
-         {longest_us} us; read on cores {cores:#04b}"
+        "taps: queue deepest {deepest} of {}, {dropped} dropped; longest wake to end of read \
+         {longest_us} us; read on cores {cores:#04b}",
+        crate::io::QUEUE
     );
     log::info!("bench: done");
     Ok(())
