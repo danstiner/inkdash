@@ -4,6 +4,8 @@
 
 pub mod ha;
 pub mod options;
+pub mod shape;
+pub mod text;
 
 /// The add-on's runtime: one thread, with sockets and timers.
 pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
