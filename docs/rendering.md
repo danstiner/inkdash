@@ -39,7 +39,7 @@ Step 3 uses a call Slint does not make public, `Surface::mark_near`. It is the o
 
 A page change goes through `Pipeline::redraw`: one walk of the whole scene, compared with the kept frame in the same way.
 
-`firmware/perf-budget` holds a ticked checkbox to two walks, neither of the whole scene, and its `advance` to 46 ms on the device.
+`firmware/perf-budget` holds a ticked checkbox to two walks, neither of the whole scene, and its `advance` to a ceiling on the device.
 
 ## A waveform for each update
 
