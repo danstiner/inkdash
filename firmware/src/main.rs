@@ -297,6 +297,19 @@ const BRIEFLY: Duration = Duration::from_millis(3);
 /// And once it is settled.
 const LONG: Duration = Duration::from_secs(1);
 
+/// Logs what one `clock_text` costs here, on an invented state: it runs on every tick.
+fn time_clock_text(app: &ui::App) {
+    let advances = app.measure_clock_digits();
+    let t = Instant::now();
+    let text = ui::dashboard::invented_clock_text(&advances);
+    log::info!(
+        "clock_text [invented]: {} us ({} widest {})",
+        t.elapsed().as_micros(),
+        text.time,
+        text.widest
+    );
+}
+
 /// Runs the gallery on the runner: every control presses, a tap reaches the app, and two
 /// fingers or a swipe turn the page.
 fn gallery(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result<()> {
@@ -307,6 +320,7 @@ fn gallery(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Resu
     let t = Instant::now();
     let make = move || {
         let app = ui::app();
+        time_clock_text(&app);
         first.apply(&app);
         app.on_tapped(|name| log::info!("tap hit button {name}"));
         app.show().expect("the window shows");
