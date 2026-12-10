@@ -5,7 +5,7 @@ use ui::View;
 
 use crate::{MARGIN, SPAN, STEP, cell, ink_inside, page, show, sized, taps_of, whole};
 
-/// The nine slots of the grid layout, from the app's own `Grid`: two on top, three in the middle,
+/// The nine slots of the overview layout, from the app's own `Grid`: two on top, three in the middle,
 /// four at the bottom.
 fn slots(app: &ui::App) -> Vec<Rect> {
     let g = app.global::<ui::Grid>();
@@ -89,7 +89,7 @@ pub fn the_blocks_fill_the_screen() -> Result<(), String> {
 
 /// `test-columns` is a test-only layout (one wide stand-in); `ui::layouts()` does not list it.
 pub fn a_layout_is_picked_by_name() -> Result<(), String> {
-    eq(ui::layouts(), &["grid"][..])?;
+    eq(ui::layouts(), &["overview"][..])?;
     let (surface, app) = show(View::Dashboard);
     let grid = page(&surface);
     app.show_layout("no-such-layout");
@@ -99,7 +99,7 @@ pub fn a_layout_is_picked_by_name() -> Result<(), String> {
     if page(&surface) == grid {
         return Err("a second layout drew the same page".into());
     }
-    app.set_layout("grid".into());
+    app.set_layout("overview".into());
     eq(&page(&surface), &grid)
 }
 

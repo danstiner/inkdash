@@ -81,7 +81,7 @@ export global Grid {
     pure public function span(columns: int) -> length {
         return columns * self.column + (columns - 1) * self.gutter;
     }
-    // The grid layout's three rows: top, middle and bottom.
+    // The overview layout's three rows: top, middle and bottom.
     out property <length> top-height: 152px; // the clock's time: its digits' ink is 147 px tall
     out property <length> bottom-height: 224px;  // two controls
     out property <length> block-gap: self.gutter;  // the blocks are apart as slots are

@@ -12,7 +12,7 @@ pub use locale::{Locale, Period, Periods, TimeFormat, write_time};
 pub use secret::Secret;
 pub use state::{
     Clock, Context, DashState, Day, LayoutId, Slot, SlotId, Slots, TimeZone, TimeZoneChange,
-    UtcMillis, Widget, home,
+    UtcMillis, Widget, overview,
 };
 pub use wire::{Error, Hello, Message, Read, ToDevice, decode, encode};
 

@@ -5,9 +5,9 @@ use protocol::{Clock, DashState, Day, TimeZone, UtcMillis, Widget, write_time};
 
 use crate::printable;
 
-/// The widget in each slot of the grid layout, by the slot's number (`protocol::home`).
+/// The widget in each slot of the overview layout, by the slot's number (`protocol::overview`).
 /// "" is the stand-in.
-pub const WIDGETS: [&str; 7] = ["clock", "", "", "", "", "", ""];
+pub const WIDGETS: [&str; 9] = ["clock", "", "", "", "", "", "", "", ""];
 
 const DAY_MS: i64 = 86_400_000;
 
@@ -159,7 +159,7 @@ fn last_updated(seen: &Seen) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use protocol::{Context, LayoutId, Locale, Period, Slot, TimeFormat, TimeZoneChange, home};
+    use protocol::{Context, LayoutId, Locale, Period, Slot, TimeFormat, TimeZoneChange, overview};
 
     use super::*;
 
@@ -189,9 +189,9 @@ mod tests {
                 now: UtcMillis(WEDNESDAY),
                 tz,
             },
-            layout: LayoutId::HOME,
+            layout: LayoutId::OVERVIEW,
             slots: vec![Slot {
-                id: home::TOP_1,
+                id: overview::TOP_1,
                 widget: Widget::Clock(clock),
             }]
             .into(),
@@ -315,7 +315,7 @@ mod tests {
             tomorrow: day(WEDNESDAY + 24 * HOUR, "", ""),
         };
         state.slots = vec![Slot {
-            id: home::TOP_1,
+            id: overview::TOP_1,
             widget: Widget::Clock(clock),
         }]
         .into();
