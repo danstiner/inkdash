@@ -53,7 +53,8 @@ if [ -n "$first" ]; then
 else
     set -- --erase-parts otadata
 fi
-espflash flash -p "$port" -B 230400 --partition-table firmware/partitions.csv "$@" "$elf"
+# The flash runs in QIO at 80 MHz (matches sdkconfig.defaults); espflash otherwise writes DIO at 40.
+espflash flash -f 80mhz -m qio -p "$port" -B 230400 --partition-table firmware/partitions.csv "$@" "$elf"
 
 log=${LOG:-out/device.log}
 mkdir -p "$(dirname "$log")"

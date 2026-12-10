@@ -12,8 +12,10 @@ protocol = { path = "../crates/protocol" }
 serde_json = "1.0.157"
 # Sets a flag on SIGTERM, so the wait ends without unsafe code or an async runtime.
 signal-hook = "0.4.6"
-log = "0.4.35"
-tokio = { version = "1.54.1", default-features = false, features = ["rt", "time", "sync"] }
+# The WebSocket library traces whole requests and frames, tokens included, so release builds drop trace;
+# on a tungstenite bump, check that its debug lines still carry no payload.
+log = { version = "0.4.35", features = ["release_max_level_debug"] }
+tokio = { version = "1.54.1", default-features = false, features = ["net", "rt", "time", "sync"] }
 # No TLS: the Supervisor's proxy speaks plain `ws://`.
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
