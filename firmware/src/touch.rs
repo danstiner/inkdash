@@ -57,12 +57,11 @@ impl Touch {
         })
     }
 
-    /// Waits up to `timeout` for the interrupt, then reads the report; `None` when nothing is
-    /// ready. A `wake` ends the wait early, with whatever a read finds. The wait is armed before
-    /// the first read, so a report that is already pending is read at once and one that arrives
-    /// during the read raises the next wait. A timeout reads once more, which catches an edge
-    /// that came while no wait was armed. A report is stamped as the task wakes, before the
-    /// transfers; `stats` keeps how long they took.
+    /// Waits up to `timeout` for the interrupt or a `wake`, then reads the report; `None` when
+    /// nothing is ready. The wait is armed before the first read, so a report that is already
+    /// pending is read at once and one that arrives during the read raises the next wait. A
+    /// timeout reads once more, which catches an edge that came while no wait was armed. A report
+    /// is stamped as the task wakes, before the transfers.
     pub fn next(
         &mut self,
         i2c: &mut I2cDriver<'static>,
@@ -102,8 +101,7 @@ impl Touch {
     }
 }
 
-/// What the reads took, for the taps run: the longest from the wake to the end of a read, and
-/// the cores that read.
+/// For the taps run: the longest time from a wake to the end of its read, and the cores that read.
 #[derive(Default)]
 pub struct Stats {
     pub longest_us: AtomicU32,

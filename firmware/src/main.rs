@@ -51,8 +51,8 @@ fn main() -> anyhow::Result<()> {
         running_slot()
     );
     // The UI thread, alone on core 1, owns the board and Slint for good: dropping the board
-    // would release the power rails and the buses. Once it has brought the chips up it hands
-    // the I2C bus to this task, which pins itself to core 0 and serves touch and temperature.
+    // would release the power rails and the panel's bus. Once the chips are up it hands the
+    // I2C bus to this task, the I/O thread.
     let (io, worker) = io::pair();
     let (hand, parts) = std::sync::mpsc::sync_channel(1);
     ThreadSpawnConfiguration {

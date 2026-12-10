@@ -72,11 +72,10 @@ pub struct Model {
     pub memory: Frame,
     /// Every command, and when it was sent.
     pub log: Vec<(Duration, Command)>,
-    /// Touch reports that come at their own times, as an I/O thread reads them: fingers, the
-    /// first one's place and the stamp, in order. Each moves to `read` once the clock passes it.
+    /// Reports to come, in order of their stamps, as an I/O thread reads them. Each moves to
+    /// `read` once the clock passes its stamp.
     pub arriving: VecDeque<Read>,
-    /// Reports read while the clock ran, stamped with the time of their read, for the runner
-    /// to take after the step.
+    /// Reports the clock has passed, for the runner to take after the step.
     pub read: VecDeque<Read>,
     clock: Duration,
     busy_until: Duration,
@@ -106,7 +105,6 @@ impl Model {
         self.arrive();
     }
 
-    /// Moves the reports the clock has passed to `read`.
     fn arrive(&mut self) {
         while self.arriving.front().is_some_and(|r| r.2 <= self.clock) {
             self.read.extend(self.arriving.pop_front());

@@ -1,5 +1,4 @@
-//! The panel controller as a `render::Controller`, and the touch and temperature the I/O
-//! thread has read meanwhile.
+//! The panel controller as a `render::Controller`, with the I/O thread's touch and temperature.
 
 use std::time::{Duration, Instant};
 
@@ -61,8 +60,7 @@ impl<'a> Device<'a> {
         Ok(())
     }
 
-    /// Declares the temperature the I/O thread last read, and asks it for a new reading when
-    /// that one is over a minute old.
+    /// Declares the I/O thread's latest reading, and asks for another once it is a minute old.
     pub fn refresh_temperature(&mut self) {
         let Some((c, at)) = self.io.celsius() else {
             return;
@@ -98,8 +96,7 @@ impl<'a> Device<'a> {
         self.io.next(timeout).and_then(|s| read(self.start, s))
     }
 
-    /// The oldest report the I/O thread has read that the runner has not had, if any. It is
-    /// stamped with the time of its read.
+    /// The oldest report the runner has not had, if any.
     pub fn next_read(&mut self) -> Option<Read> {
         while let Some(stamped) = self.io.try_next() {
             if let Some(r) = read(self.start, stamped) {

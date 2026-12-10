@@ -19,7 +19,7 @@ const ADDRESS: u8 = 0x44;
 /// Measure with high repeatability, no heater.
 const MEASURE_HIGH: u8 = 0xFD;
 
-/// How long a measurement takes: read the result no sooner than this after `start`.
+/// The least wait between `start` and `finish`.
 pub const MEASURE_MS: u32 = 10;
 
 /// Requests a measurement, waits for it, and converts the temperature word.

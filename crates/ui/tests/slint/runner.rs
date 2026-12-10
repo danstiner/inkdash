@@ -232,8 +232,7 @@ pub fn a_press_that_strays_fires_nothing() -> Result<(), String> {
 
 pub fn a_touch_during_a_long_load_is_stamped_when_it_happened() -> Result<(), String> {
     let mut rig = rig(|app| app.set_view(View::Glyphs))?;
-    // The finger goes down 200 ms from now, on a button of the page that is then loading. The
-    // I/O thread reads it then, and the runner gets it after the load, stamped with that time.
+    // The finger goes down 200 ms from now, on a button of the page that is then loading.
     let drawn = BUTTONS[3].1;
     let on = centre(drawn);
     let down = rig.now() + ms(200);
@@ -354,8 +353,7 @@ pub fn a_change_retakes_only_the_looks_it_goes_over() -> Result<(), String> {
 
 pub fn a_finger_held_through_a_page_load_is_one_touch() -> Result<(), String> {
     let mut rig = rig(|app| app.set_view(View::Glyphs))?;
-    // The finger is read every 10 ms through a load of over a second; the runner gets those
-    // reports after it.
+    // A report every 10 ms through a load of over a second, all taken after it.
     rig.touch((900, 1300));
     let start = rig.now();
     for i in 1..=100 {

@@ -25,8 +25,7 @@ measure() {
             n = $0; sub(/^.*total /, "", n); sub(/ ms.*$/, "", n)
             more("device.page_turn." name ".ms", n)
         }
-        # `wire` is the whole load as the firmware does it: packing and the wire, with no touch
-        # read between the chunks.
+        # `wire` is the whole load as the firmware does it, packing included; `touch` is 0.
         /bench: load \[1872x1404\]:/ {
             n = $0; sub(/^.*wire /, "", n); sub(/ ms.*$/, "", n)
             put("device.screen_update.load_ms", n)

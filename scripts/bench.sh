@@ -43,7 +43,7 @@ case ",$FEATURES," in
         ;;
 esac
 
-# The taps run loads blank screens for the user's taps: it has no pages to hash.
+# The taps run has no pages to hash.
 case ",$FEATURES," in
     *,taps,*)
         grep -aE 'firmware::[a-z]+: (taps:|io:|stack: io)' out/bench.log | sed 's/^I ([0-9]*) firmware::[a-z]*: //'

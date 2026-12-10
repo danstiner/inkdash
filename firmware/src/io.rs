@@ -16,21 +16,21 @@ use gt911::Gt911;
 
 use crate::touch::{Stamped, Stats, Touch};
 
-/// Above Wi-Fi's task at 23 (the highest FreeRTOS gives a task is 24). This task sleeps on the
-/// touch interrupt and runs a few short I2C transfers when it wakes.
+/// The highest a task gets, above Wi-Fi's at 23: this task sleeps on the touch interrupt and
+/// runs a few short I2C transfers when it wakes.
 const PRIORITY: u32 = 24;
 const _: () = assert!(PRIORITY < sys::configMAX_PRIORITIES);
-/// Reports waiting for the UI thread, which is 1.3 s of a finger's reports at one every 10 ms.
-/// A report that finds the queue full is dropped: the newest, never one the UI is about to take.
+/// 1.3 s of a finger's reports, at one every 10 ms. A report that finds the queue full is
+/// dropped: the newest, never one the UI is about to take.
 const QUEUE: usize = 128;
 /// The sensor is read this often.
 const EVERY: Duration = Duration::from_secs(60);
-/// A reading that failed is tried again after this, twice.
+/// A reading that failed is tried again after this.
 const RETRY_AFTER: Duration = Duration::from_millis(50);
 const RETRIES: u8 = 2;
 const ERROR_EVERY: Duration = Duration::from_secs(1);
 
-/// What the I/O thread needs from the UI thread's bring-up: the bus and the touch controller.
+/// What the UI thread's bring-up hands the I/O thread.
 pub struct Parts {
     pub i2c: I2cDriver<'static>,
     pub gt: Gt911,
@@ -46,12 +46,11 @@ struct Shared {
     /// Reports in the queue, and the most there have been, for the taps run.
     queued: AtomicUsize,
     deepest: AtomicUsize,
-    /// Reports dropped for a full queue.
     dropped_total: AtomicU32,
     stats: Stats,
 }
 
-/// The UI thread's end: reports, and the latest temperature.
+/// The UI thread's end.
 pub struct Io {
     reports: Receiver<Stamped>,
     shared: Arc<Shared>,
@@ -89,8 +88,7 @@ pub fn pair() -> (Io, Worker) {
 }
 
 impl Io {
-    /// Waits up to `timeout` for a report; `None` when there was none. The stamp is the time
-    /// the I/O thread read it.
+    /// Waits up to `timeout` for a report.
     pub fn next(&self, timeout: Duration) -> Option<Stamped> {
         match self.reports.recv_timeout(timeout) {
             Ok(report) => {
@@ -112,7 +110,7 @@ impl Io {
         Some(report)
     }
 
-    /// The latest temperature reading and when it was taken, without waiting.
+    /// The latest reading and when it was taken.
     pub fn celsius(&self) -> Option<(f32, Instant)> {
         *self
             .shared
@@ -142,9 +140,8 @@ impl Io {
 }
 
 impl Worker {
-    /// Runs on the main task: raises its priority and serves the bus for good. ESP-IDF pins the
-    /// task to core 0 (`CONFIG_ESP_MAIN_TASK_AFFINITY`), and the interrupt is installed from
-    /// here, so its handler runs there.
+    /// Runs on the main task, which ESP-IDF pins to core 0 (`CONFIG_ESP_MAIN_TASK_AFFINITY`):
+    /// the touch interrupt is installed from here, so its handler runs there.
     pub fn run(mut self, parts: Parts) -> ! {
         let Parts { mut i2c, gt, pin } = parts;
         // SAFETY: a null handle names the calling task, and the priority is below

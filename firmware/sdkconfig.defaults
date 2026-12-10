@@ -12,8 +12,7 @@ CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=256
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 # Skip the PSRAM test at boot: every wake from deep sleep is a boot.
 CONFIG_SPIRAM_MEMTEST=n
-# The main task is the I/O thread: pinned to core 0, serving touch and temperature for good.
-# Its stack is sized from the bench's high-water mark.
+# The main task is the I/O thread; its stack is sized from the bench's high-water mark.
 CONFIG_ESP_MAIN_TASK_AFFINITY_CPU0=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=5120
 # Save a crash dump to the coredump partition.

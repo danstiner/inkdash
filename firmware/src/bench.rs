@@ -272,10 +272,10 @@ const LOADS: [Rect; 4] = [
 
 /// Times a load of each size in its parts, read straight out of the frame the panel shows.
 ///
-/// `pack` is the bus that drops what it is sent; `wire` the real bus, which is the load as the
-/// firmware does it: nothing is read between the chunks, since the I/O thread reads touch, so
-/// `touch` is 0. The CPU copies a chunk out of the packed levels, then spins in the SPI driver
-/// until the bus has taken it, so the time in the driver beyond the copy is `wire` less `pack`.
+/// `pack` is the bus that drops what it is sent; `wire` the real bus, as the firmware loads:
+/// the I/O thread reads touch, so `touch` is 0. The CPU copies a chunk out of the packed
+/// levels, then spins in the SPI driver until the bus has taken it, so the time in the driver
+/// beyond the copy is `wire` less `pack`.
 fn loads(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
     for area in LOADS {
         let (levels, screen) = (&shown.levels, E1003.screen());
@@ -793,9 +793,8 @@ const LIFT_AFTER: Duration = Duration::from_millis(100);
 #[cfg(feature = "taps")]
 const TAPS_FOR: Duration = Duration::from_secs(30);
 
-/// Loads the whole screen over and over for 30 s while the user taps, and counts the touches:
-/// a touch begins with a touching report after a lift, or after `LIFT_AFTER` of none. The
-/// reports are logged here, with their stamps.
+/// Loads the whole screen over and over while the user taps, and counts the touches: a touch
+/// begins with a touching report after a lift, or after `LIFT_AFTER` of none.
 #[cfg(feature = "taps")]
 pub fn taps(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     let _watchdog = unwatch_idle_tasks(board)?;

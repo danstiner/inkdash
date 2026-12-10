@@ -108,18 +108,16 @@ pub struct Board {
     /// The task watchdog, which the bench build reconfigures.
     #[cfg(feature = "bench")]
     pub twdt: Option<esp_idf_svc::hal::task::watchdog::TWDT<'static>>,
-    /// The touch controller's INT line, taken by the I/O thread's `touch::Touch`. It must stay
-    /// an input: the controller reads its I2C address from this pin's level while it resets,
-    /// and `Touch` leaves a pull on it, so a later controller reset must reconfigure this pin
-    /// first.
+    /// The touch controller's INT line, taken by `touch::Touch`. It must stay an input: the
+    /// controller reads its I2C address from this pin's level while it resets, and `Touch` leaves
+    /// a pull on it, so a later controller reset must reconfigure this pin first.
     pub touch_int: Option<AnyInputPin<'static>>,
     /// Dropping a pin driver releases the pin, so the power and SD card select pins live here.
     _held: [PinDriver<'static, Output>; 3],
 }
 
 /// Cuts both rails for 300 ms so the controller starts clean, then opens the SPI and I2C buses.
-/// The I2C bus is not the board's: the UI thread uses it to bring the chips up, then the I/O
-/// thread takes it.
+/// The I2C bus comes back apart from the board: the I/O thread takes it once the chips are up.
 pub fn power_up() -> anyhow::Result<(Board, I2cDriver<'static>)> {
     let p = Peripherals::take()?;
     let mut controller_power = PinDriver::output(p.pins.gpio21)?;
