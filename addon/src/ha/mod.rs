@@ -1,6 +1,7 @@
 //! The Home Assistant client.
 
 pub mod session;
+pub mod states;
 
 use std::convert::Infallible;
 
@@ -11,6 +12,7 @@ use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tokio_tungstenite::tungstenite::Message;
 
 use session::{Backoff, Event, Fail, Session};
+use states::{EntityId, States};
 
 pub const DEFAULT_URL: &str = "ws://supervisor/core/websocket";
 
@@ -26,12 +28,21 @@ pub enum Fatal {
 }
 
 /// Reconnects by itself; returns only when the token is refused.
-pub async fn run(url: &str, token: Secret, house: watch::Sender<House>) -> Fatal {
+///
+/// `states` is emptied whenever the connection ends; each connection subscribes to `wanted` again.
+pub async fn run(
+    url: &str,
+    token: Secret,
+    house: watch::Sender<House>,
+    states: watch::Sender<States>,
+    wanted: Vec<EntityId>,
+) -> Fatal {
     let mut backoff = Backoff::new();
     loop {
         let mut read_config = false;
-        let Err(ended) = converse(url, &token, &house, &mut read_config).await;
+        let Err(ended) = converse(url, &token, &wanted, &house, &states, &mut read_config).await;
         house.send_modify(|h| h.connected = false);
+        states.send_modify(|s| s.clear());
         match ended {
             Fail::Refused => {
                 log::error!("Home Assistant refused the token");
@@ -53,7 +64,9 @@ fn deadline(session: &Session) -> Instant {
 async fn converse(
     url: &str,
     token: &Secret,
+    wanted: &[EntityId],
     house: &watch::Sender<House>,
+    states: &watch::Sender<States>,
     read_config: &mut bool,
 ) -> Result<Infallible, Fail> {
     let connect = timeout(
@@ -66,7 +79,7 @@ async fn converse(
         Err(_) => return Err(Fail::Broken("cannot connect: timed out".into())),
     };
     let (mut tx, mut rx) = socket.split();
-    let mut session = Session::new(token, Instant::now().into_std());
+    let mut session = Session::new(token, wanted, Instant::now().into_std());
     loop {
         let now = Instant::now().into_std();
         let step = match timeout_at(deadline(&session), rx.next()).await {
@@ -78,7 +91,7 @@ async fn converse(
             Ok(Some(Ok(_))) => continue,
             Ok(Some(Err(e))) => return Err(Fail::Broken(format!("socket error: {e}"))),
         };
-        *read_config |= publish(step.events, house);
+        *read_config |= publish(step.events, house, states);
         for text in step.send {
             // A peer that stops reading must not hang the client.
             match timeout_at(deadline(&session), tx.send(Message::text(text))).await {
@@ -91,7 +104,11 @@ async fn converse(
 }
 
 /// True when the events include the config.
-fn publish(events: Vec<Event>, house: &watch::Sender<House>) -> bool {
+fn publish(
+    events: Vec<Event>,
+    house: &watch::Sender<House>,
+    states: &watch::Sender<States>,
+) -> bool {
     let mut read_config = false;
     for event in events {
         match event {
@@ -102,6 +119,11 @@ fn publish(events: Vec<Event>, house: &watch::Sender<House>) -> bool {
             Event::TimeZone(zone) => {
                 read_config = true;
                 house.send_modify(|h| h.time_zone = Some(zone));
+            }
+            Event::Entities(event) => {
+                states.send_modify(|s| {
+                    s.apply(&event);
+                });
             }
         }
     }

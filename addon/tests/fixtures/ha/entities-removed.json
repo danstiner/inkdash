@@ -1,0 +1,5 @@
+{
+  "id": 0,
+  "type": "event",
+  "event": {"r": ["sensor.example_temperature"]}
+}

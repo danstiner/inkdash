@@ -33,7 +33,7 @@ fn sent(step: &Step) -> Vec<(u64, String)> {
 
 /// A session signed in at `t0`, with the config and the subscription answered.
 fn answered<'a>(token: &'a Secret, t0: Instant) -> Session<'a> {
-    let mut s = Session::new(token, t0);
+    let mut s = Session::new(token, &[], t0);
     feed(&mut s, "auth_required", 0, t0).unwrap();
     feed(&mut s, "auth_ok", 0, t0).unwrap();
     feed(&mut s, "config_result", 1, t0).unwrap();
@@ -44,7 +44,7 @@ fn answered<'a>(token: &'a Secret, t0: Instant) -> Session<'a> {
 #[test]
 fn sign_in_sends_the_token_then_reads_the_config_with_rising_ids() {
     let (token, t0) = (Secret::new(TOKEN), Instant::now());
-    let mut s = Session::new(&token, t0);
+    let mut s = Session::new(&token, &[], t0);
     let auth = feed(&mut s, "auth_required", 0, t0).unwrap();
     assert_eq!(sent(&auth), [(0, "auth".to_string())]);
     let sent_token = serde_json::from_str::<serde_json::Value>(&auth.send[0]).unwrap();
@@ -68,7 +68,7 @@ fn sign_in_sends_the_token_then_reads_the_config_with_rising_ids() {
 #[test]
 fn a_refused_token_is_refused() {
     let (token, t0) = (Secret::new(TOKEN), Instant::now());
-    let mut s = Session::new(&token, t0);
+    let mut s = Session::new(&token, &[], t0);
     feed(&mut s, "auth_required", 0, t0).unwrap();
     assert_eq!(
         feed(&mut s, "auth_invalid", 0, t0).unwrap_err(),
@@ -79,7 +79,7 @@ fn a_refused_token_is_refused() {
 #[test]
 fn an_error_result_is_an_error() {
     let (token, t0) = (Secret::new(TOKEN), Instant::now());
-    let mut s = Session::new(&token, t0);
+    let mut s = Session::new(&token, &[], t0);
     feed(&mut s, "auth_required", 0, t0).unwrap();
     feed(&mut s, "auth_ok", 0, t0).unwrap();
     let Err(Fail::Broken(why)) = feed(&mut s, "error_result", 1, t0) else {
@@ -99,7 +99,7 @@ fn a_config_event_reads_the_config_again() {
 #[test]
 fn a_command_unanswered_for_30_s_fails() {
     let (token, t0) = (Secret::new(TOKEN), Instant::now());
-    let mut s = Session::new(&token, t0);
+    let mut s = Session::new(&token, &[], t0);
     feed(&mut s, "auth_required", 0, t0).unwrap();
     feed(&mut s, "auth_ok", 0, t0).unwrap();
     assert_eq!(
@@ -112,7 +112,7 @@ fn a_command_unanswered_for_30_s_fails() {
 #[test]
 fn a_sign_in_unanswered_for_30_s_fails() {
     let (token, t0) = (Secret::new(TOKEN), Instant::now());
-    let mut s = Session::new(&token, t0);
+    let mut s = Session::new(&token, &[], t0);
     assert_eq!(s.tick(t0 + secs(29)), Ok(Step::default()));
     assert!(matches!(s.tick(t0 + secs(30)), Err(Fail::Broken(_))));
 }
@@ -162,7 +162,7 @@ fn a_sign_in_that_reads_no_config_does_not_start_the_waits_again() {
     let mut b = Backoff::new();
     for expect in [1, 2, 4, 8] {
         // Each connection signs in, and the config command fails.
-        let mut s = Session::new(&token, t0);
+        let mut s = Session::new(&token, &[], t0);
         feed(&mut s, "auth_required", 0, t0).unwrap();
         let ok = feed(&mut s, "auth_ok", 0, t0).unwrap();
         assert_eq!(ok.events, [Event::SignedIn]);
