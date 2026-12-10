@@ -82,10 +82,16 @@ fn day_after(date: Date) -> Date {
     date.tomorrow().expect("a date near now has a next day")
 }
 
-/// The next offset change. Other transitions are skipped: the device is sent only offsets.
-fn next_offset_change(zone: &TimeZone, now: Timestamp) -> Option<(Timestamp, i32)> {
+/// The next offset change before `before`. Other transitions are skipped: the device is sent
+/// only offsets. The search stops at `before`, as a zone's rules can repeat for thousands of years.
+fn next_offset_change(
+    zone: &TimeZone,
+    now: Timestamp,
+    before: Timestamp,
+) -> Option<(Timestamp, i32)> {
     let current = zone.to_offset(now);
     zone.following(now)
+        .take_while(|t| t.timestamp() < before)
         .find(|t| t.offset() != current)
         .map(|t| (t.timestamp(), t.offset().seconds()))
 }
@@ -94,12 +100,10 @@ fn next_offset_change(zone: &TimeZone, now: Timestamp) -> Option<(Timestamp, i32
 /// then a new state is sent, carrying any later change.
 pub fn context(zone: &TimeZone, now: Timestamp) -> Context {
     let ends = start_of(zone, day_after(day_after(date_at(zone, now))));
-    let next = next_offset_change(zone, now)
-        .filter(|&(at, _)| at < ends)
-        .map(|(at, offset_s)| TimeZoneChange {
-            at: millis(at),
-            offset_s,
-        });
+    let next = next_offset_change(zone, now, ends).map(|(at, offset_s)| TimeZoneChange {
+        at: millis(at),
+        offset_s,
+    });
     Context {
         now: millis(now),
         tz: protocol::TimeZone {
@@ -124,7 +128,7 @@ pub fn state(context: Context, clock: Clock<'_>) -> DashState<'_> {
 /// When to send again: the next local midnight or offset change.
 pub fn next_change(zone: &TimeZone, now: Timestamp) -> Timestamp {
     let midnight = start_of(zone, day_after(date_at(zone, now)));
-    match next_offset_change(zone, now) {
+    match next_offset_change(zone, now, midnight) {
         Some((at, _)) => midnight.min(at),
         None => midnight,
     }
