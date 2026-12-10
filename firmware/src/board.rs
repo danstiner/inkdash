@@ -108,9 +108,10 @@ pub struct Board {
     /// The task watchdog, which the bench build reconfigures.
     #[cfg(feature = "bench")]
     pub twdt: Option<esp_idf_svc::hal::task::watchdog::TWDT<'static>>,
-    /// The touch controller's INT line, taken by the I/O thread's `touch::Touch`. It must stay an input: the
-    /// controller reads its I2C address from this pin's level while it resets, and `Touch` leaves
-    /// a pull on it, so a later controller reset must reconfigure this pin first.
+    /// The touch controller's INT line, taken by the I/O thread's `touch::Touch`. It must stay
+    /// an input: the controller reads its I2C address from this pin's level while it resets,
+    /// and `Touch` leaves a pull on it, so a later controller reset must reconfigure this pin
+    /// first.
     pub touch_int: Option<AnyInputPin<'static>>,
     /// Dropping a pin driver releases the pin, so the power and SD card select pins live here.
     _held: [PinDriver<'static, Output>; 3],

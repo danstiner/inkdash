@@ -354,7 +354,7 @@ fn gallery(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Resu
         unlogged.extend(runner.timings());
         if runner.settled() {
             failures = 0;
-            // Logging takes time the touch controller is not listened to.
+            // Logging holds up the UI thread, not the touch reads.
             for timing in unlogged.drain(..) {
                 log_press(&timing, &mut inks);
             }

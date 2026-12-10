@@ -787,31 +787,15 @@ fn stack(whose: &str) {
     );
 }
 
-/// The start of the taps run, which its reports are stamped from.
-#[cfg(feature = "taps")]
-static TAPS_START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 /// A gap this long between touching reports ends a touch whose lift was lost.
 #[cfg(feature = "taps")]
 const LIFT_AFTER: Duration = Duration::from_millis(100);
 #[cfg(feature = "taps")]
 const TAPS_FOR: Duration = Duration::from_secs(30);
 
-/// Logs a report as the I/O thread read it, with its stamp and the core it ran on.
-#[cfg(feature = "taps")]
-pub fn log_report((report, at): &crate::touch::Stamped) {
-    let ms = TAPS_START
-        .get()
-        .map_or(0, |t| at.saturating_duration_since(*t).as_micros());
-    log::info!(
-        "taps: report {report:?} stamped {}.{:03} ms, read on core {:?}",
-        ms / 1000,
-        ms % 1000,
-        esp_idf_svc::hal::cpu::core()
-    );
-}
-
 /// Loads the whole screen over and over for 30 s while the user taps, and counts the touches:
-/// a touch begins with a touching report after a lift, or after `LIFT_AFTER` of none.
+/// a touch begins with a touching report after a lift, or after `LIFT_AFTER` of none. The
+/// reports are logged here, with their stamps.
 #[cfg(feature = "taps")]
 pub fn taps(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     let _watchdog = unwatch_idle_tasks(board)?;
@@ -820,7 +804,6 @@ pub fn taps(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     let screen = E1003.screen();
     let frame = Frame::new(E1003);
     while io.try_next().is_some() {}
-    let _ = TAPS_START.set(Instant::now());
     log::info!(
         "taps: now tap the screen ten times, a second or so apart, then hold a finger down \
          for about three seconds"
@@ -833,6 +816,15 @@ pub fn taps(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
         loads += 1;
         while let Some((report, at)) = io.try_next() {
             reports += 1;
+            // Logged here, not by the I/O thread, whose reads a slow console would delay: one
+            // short line a report, about 4 KB a second at the controller's rate.
+            let ms = at.saturating_duration_since(start).as_micros();
+            match report {
+                gt911::Report::Touching { fingers, x, y } => {
+                    log::info!("taps: {}.{:03} T{fingers} {x} {y}", ms / 1000, ms % 1000);
+                }
+                _ => log::info!("taps: {}.{:03} lift", ms / 1000, ms % 1000),
+            }
             match report {
                 gt911::Report::Touching { .. } => {
                     if last.is_none_or(|l| at.saturating_duration_since(l) > LIFT_AFTER) {
@@ -847,6 +839,11 @@ pub fn taps(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
         }
     }
     log::info!("taps: {touches} touches, {reports} reports, {loads} loads");
+    let (deepest, dropped, longest_us, cores) = io.stats();
+    log::info!(
+        "taps: queue deepest {deepest} of 128, {dropped} dropped; longest wake to end of read \
+         {longest_us} us; read on cores {cores:#04b}"
+    );
     log::info!("bench: done");
     Ok(())
 }
