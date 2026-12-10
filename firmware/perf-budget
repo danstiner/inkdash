@@ -62,7 +62,7 @@ device.loop.draw/tokens/warm.median_us 323205
 device.loop.hash/frame.median_us 96052
 device.loop.is_emoji.median_us 626
 device.loop.load/look.median_us 2749
-device.loop.load/narrow.median_us 3000
+device.loop.load/narrow.median_us 1325
 device.loop.looks/buttons.median_us 164870
 device.loop.looks/checkbox.median_us 90368
 device.loop.looks/navigation.median_us 245039
