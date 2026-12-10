@@ -2,6 +2,10 @@
 
 #![forbid(unsafe_code)]
 
+// Release builds must not compile in trace lines: see the `log` feature in Cargo.toml.
+#[cfg(not(debug_assertions))]
+const _: () = assert!(log::STATIC_MAX_LEVEL as usize <= log::LevelFilter::Debug as usize);
+
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -9,7 +13,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use addon::ha::{self, House};
-use addon::logging;
 use addon::options::Options;
 use protocol::Secret;
 
@@ -45,12 +48,12 @@ fn writable(dir: &Path) -> bool {
     ok
 }
 
-/// Prints the add-on's own log lines to stderr, where its log shows them.
+/// Prints log lines to stderr, where the add-on's log shows them.
 struct StderrLog;
 
 impl log::Log for StderrLog {
     fn enabled(&self, meta: &log::Metadata) -> bool {
-        logging::allowed(meta)
+        meta.level() <= log::max_level()
     }
     fn log(&self, record: &log::Record) {
         if self.enabled(record.metadata()) {

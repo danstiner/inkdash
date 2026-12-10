@@ -3,5 +3,4 @@
 #![forbid(unsafe_code)]
 
 pub mod ha;
-pub mod logging;
 pub mod options;
