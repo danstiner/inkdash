@@ -50,6 +50,37 @@ fn reading_a_state_allocates_nothing() {
     }
 }
 
+/// Counts what is written and keeps none of it.
+struct Sink(usize);
+
+impl std::fmt::Write for Sink {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        self.0 += s.len();
+        Ok(())
+    }
+}
+
+/// Writing a time allocates nothing, a pattern of many braces included.
+fn formatting_allocates_nothing(locale: &protocol::Locale<'_>) {
+    let hostile = format!("{}}}{{p}}{{E}}", "{".repeat(10_000));
+    let mut odd = *locale;
+    odd.time.pattern = &hostile;
+    odd.time.with_weekday = &hostile;
+    let mut sink = Sink(0);
+    let before = CALLS.load(Relaxed);
+    for minute in 0..1440 {
+        for locale in [locale, &odd] {
+            for weekday in [None, Some(0), Some(6), Some(7)] {
+                write_time(&mut sink, Some(locale), minute, weekday).unwrap();
+            }
+        }
+        write_time(&mut sink, None, minute, Some(0)).unwrap();
+    }
+    let allocations = CALLS.load(Relaxed) - before;
+    assert!(std::hint::black_box(sink.0) > 0);
+    assert_eq!(allocations, 0, "writing a time must not touch the heap");
+}
+
 fn reads_without_allocating(bytes: &[u8], has_locale: bool) {
     // The counter is live: a plain allocation moves it.
     let probe = CALLS.load(Relaxed);
@@ -94,4 +125,9 @@ fn reads_without_allocating(bytes: &[u8], has_locale: bool) {
     );
     assert!(matches!(read, Ok(Read::Message(ToDevice::State(_)))));
     assert_eq!(allocations, 0, "a state read must not touch the heap");
+    if let Ok(Read::Message(ToDevice::State(state))) = &read
+        && let Some(locale) = &state.locale
+    {
+        formatting_allocates_nothing(locale);
+    }
 }

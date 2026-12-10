@@ -7,6 +7,8 @@ use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
 const MINUTES_PER_DAY: u16 = 1440;
+/// How far from a `{` a token's `}` can be: the longest token, `HH`, and the braces.
+const TOKEN_SCAN: usize = 4;
 
 /// From which minute of the day a label applies, such as "PM" from 720.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
@@ -144,7 +146,7 @@ impl<C> Encode<C> for Periods<'_> {
 /// | `{K}`  | hour, 0 to 11                   |
 /// | `{k}`  | hour, 1 to 24                   |
 /// | `{mm}` | minute, 00 to 59                |
-/// | `{p}`  | the label of the last period whose `from` is at or before the minute |
+/// | `{p}`  | the label of the period with the greatest `from` at or before the minute (list order does not matter; a `from` of 1440 or more never matches) |
 /// | `{E}`  | the weekday (`with_weekday` only; nothing in `pattern`) |
 ///
 /// Any other text is copied as it is, a `{` that starts no token too.
@@ -216,7 +218,14 @@ fn write_pattern(
     while let Some(open) = rest.find('{') {
         out.write_str(&rest[..open])?;
         rest = &rest[open..];
-        let token = rest.find('}').map(|close| &rest[1..close]);
+        // The longest token is two characters, so a `}` further on closes nothing; looking
+        // no further keeps a pattern of many `{` linear.
+        let token = rest
+            .as_bytes()
+            .iter()
+            .take(TOKEN_SCAN)
+            .position(|&b| b == b'}')
+            .map(|close| &rest[1..close]);
         let number = match token {
             Some("H") => Some((hour, 1)),
             Some("HH") => Some((hour, 2)),
@@ -234,7 +243,7 @@ fn write_pattern(
                     .periods
                     .iter()
                     .filter(|p| p.from <= minute)
-                    .last()
+                    .max_by_key(|p| p.from)
                     .map_or("", |p| p.label);
                 out.write_str(label)?;
             }

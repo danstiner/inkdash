@@ -178,7 +178,7 @@ fn twenty_four_hours_pad_the_hour() {
 #[test]
 fn hour_tokens_at_their_edges() {
     let at = |pattern, m| time(Some(&with_pattern(pattern)), m, None);
-    for (m, h, hh, k, kk, big_k) in [
+    for (m, h, hh, big_h, k, big_k) in [
         (0, "12", "12", "0", "24", "0"),
         (60, "1", "01", "1", "1", "1"),
         (660, "11", "11", "11", "11", "11"),
@@ -188,8 +188,8 @@ fn hour_tokens_at_their_edges() {
     ] {
         assert_eq!(at("{h}", m), h);
         assert_eq!(at("{hh}", m), hh);
-        assert_eq!(at("{H}", m), k);
-        assert_eq!(at("{k}", m), kk);
+        assert_eq!(at("{H}", m), big_h);
+        assert_eq!(at("{k}", m), k);
         assert_eq!(at("{K}", m), big_k);
     }
     assert_eq!(at("{HH}", 60), "01");
@@ -309,4 +309,62 @@ fn a_period_that_does_not_fit_a_minute_is_an_error() {
         .str("x")
         .unwrap();
     assert!(minicbor::decode::<Periods>(&out).is_err());
+}
+
+#[test]
+fn a_long_run_of_braces_is_copied_quickly() {
+    // A scan to the end of the pattern for every brace would take quadratic time.
+    let pattern = format!("{}}}", "{".repeat(100_000));
+    let mut l = english();
+    l.time.pattern = &pattern;
+    assert_eq!(time(Some(&l), 545, None), pattern);
+    let pattern = format!("{}{{H}}", "{".repeat(100_000));
+    l.time.pattern = &pattern;
+    assert_eq!(
+        time(Some(&l), 545, None),
+        format!("{}9", "{".repeat(100_000))
+    );
+}
+
+#[test]
+fn the_period_with_the_greatest_from_wins_in_any_order() {
+    let periods = [
+        Period {
+            from: 780,
+            label: "c",
+        },
+        Period {
+            from: 0,
+            label: "a",
+        },
+        Period {
+            from: 1440,
+            label: "never",
+        },
+        Period {
+            from: 720,
+            label: "b",
+        },
+    ];
+    let mut l = with_pattern("{p}");
+    l.time.periods = Periods::from(&periods[..]);
+    let at = |m| time(Some(&l), m, None);
+    assert_eq!(at(0), "a");
+    assert_eq!(at(719), "a");
+    assert_eq!(at(720), "b");
+    assert_eq!(at(779), "b");
+    assert_eq!(at(780), "c");
+    assert_eq!(at(1439), "c");
+}
+
+#[test]
+fn digits_in_literals_and_labels_are_not_substituted() {
+    let periods = [Period {
+        from: 0,
+        label: "T2",
+    }];
+    let mut l = persian();
+    l.time.pattern = "7 {p} {H}:{mm}";
+    l.time.periods = Periods::from(&periods[..]);
+    assert_eq!(time(Some(&l), 545, None), "7 T2 ۹:۰۵");
 }
