@@ -119,8 +119,7 @@ impl<T, C: Controller> Runner<T, C> {
     /// The touch controller was listened to for `listened` and sent nothing: call it when a
     /// wait for a report ran out, not when one came. After 100 ms of that a touch has lifted,
     /// and the lift is stamped now, up to 100 ms after the finger left. On the device a thread
-    /// listens throughout but only the UI's waits are given here, which is the cautious side;
-    /// whether `listened` can go is left for later.
+    /// listens throughout but only the UI's waits are given here, which is the cautious side.
     pub fn quiet(&mut self, listened: Duration) {
         self.listened += listened;
         let (event, now) = (self.gestures.quiet(self.listened), self.controller.now());
