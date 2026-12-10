@@ -1,9 +1,7 @@
-mod coverage;
 pub mod dashboard;
 pub mod fonts;
 mod gallery;
 pub mod icons;
-mod text;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -13,7 +11,6 @@ use slint::platform::WindowEvent;
 use slint::{ComponentHandle, LogicalPosition, Model, ModelRc, PhysicalSize, VecModel};
 
 pub use gallery::Gallery;
-pub use text::printable;
 
 slint::include_modules!();
 
