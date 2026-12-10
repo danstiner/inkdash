@@ -1,4 +1,6 @@
-//! The state the device shows, from the house's time zone and an instant.
+//! What the add-on sends the device, from the house's time zone and an instant.
+//!
+//! Every `now` must be well inside jiff's range: the `expect`s panic at its edge.
 
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -9,13 +11,30 @@ use protocol::{
 
 use crate::text::display;
 
-/// The house's date at one instant: the time zone, and today's and tomorrow's labels, which
-/// the [`DashState`] it lends borrows.
+/// The clock's labels for today and tomorrow. It owns the text that [`Clock`] borrows.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HouseDate {
-    context: Context,
+pub struct ClockLabels {
     today: DayLabels,
     tomorrow: DayLabels,
+}
+
+impl ClockLabels {
+    /// The labels of the house's today and tomorrow at `now`.
+    pub fn at(zone: &TimeZone, now: Timestamp) -> Self {
+        let today = date_at(zone, now);
+        ClockLabels {
+            today: DayLabels::of(zone, today),
+            tomorrow: DayLabels::of(zone, day_after(today)),
+        }
+    }
+
+    /// The clock widget, borrowing these labels.
+    pub fn clock(&self) -> Clock<'_> {
+        Clock {
+            today: self.today.day(),
+            tomorrow: self.tomorrow.day(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,6 +45,14 @@ struct DayLabels {
 }
 
 impl DayLabels {
+    fn of(zone: &TimeZone, date: Date) -> Self {
+        DayLabels {
+            starts: millis(start_of(zone, date)),
+            weekday: display(&date.strftime("%A").to_string()),
+            date: display(&date.strftime("%-d %B").to_string()),
+        }
+    }
+
     fn day(&self) -> Day<'_> {
         Day {
             starts: self.starts,
@@ -39,6 +66,11 @@ fn millis(t: Timestamp) -> UtcMillis {
     UtcMillis(t.as_millisecond())
 }
 
+/// The house's date at `now`.
+fn date_at(zone: &TimeZone, now: Timestamp) -> Date {
+    zone.to_datetime(now).date()
+}
+
 /// The first instant of `date` that exists: a clock change can skip midnight.
 fn start_of(zone: &TimeZone, date: Date) -> Timestamp {
     date.to_zoned_datetime(zone.clone())
@@ -50,14 +82,6 @@ fn day_after(date: Date) -> Date {
     date.tomorrow().expect("a date near now has a next day")
 }
 
-fn labels(zone: &TimeZone, date: Date) -> DayLabels {
-    DayLabels {
-        starts: millis(start_of(zone, date)),
-        weekday: display(&date.strftime("%A").to_string()),
-        date: display(&date.strftime("%-d %B").to_string()),
-    }
-}
-
 /// The next offset change. Other transitions are skipped: the device is sent only offsets.
 fn next_offset_change(zone: &TimeZone, now: Timestamp) -> Option<(Timestamp, i32)> {
     let current = zone.to_offset(now);
@@ -66,54 +90,40 @@ fn next_offset_change(zone: &TimeZone, now: Timestamp) -> Option<(Timestamp, i32
         .map(|t| (t.timestamp(), t.offset().seconds()))
 }
 
-impl HouseDate {
-    /// Today and tomorrow at `now`, with the offset. `next` is sent only if it falls before
-    /// tomorrow ends: by then a new state is sent, carrying any later change.
-    ///
-    /// `now` must be well inside jiff's range: the `expect`s panic at its edge.
-    pub fn at(zone: &TimeZone, now: Timestamp) -> Self {
-        let today = zone.to_datetime(now).date();
-        let tomorrow = day_after(today);
-        let ends = start_of(zone, day_after(tomorrow));
-        let next = next_offset_change(zone, now)
-            .filter(|&(at, _)| at < ends)
-            .map(|(at, offset_s)| TimeZoneChange {
-                at: millis(at),
-                offset_s,
-            });
-        HouseDate {
-            context: Context {
-                now: millis(now),
-                tz: protocol::TimeZone {
-                    offset_s: zone.to_offset(now).seconds(),
-                    next,
-                },
-            },
-            today: labels(zone, today),
-            tomorrow: labels(zone, tomorrow),
-        }
-    }
-
-    /// The state to send.
-    pub fn state(&self) -> DashState<'_> {
-        DashState {
-            context: self.context,
-            layout: LayoutId::HOME,
-            slots: Slots::from(vec![Slot {
-                id: home::TOP_1,
-                widget: Widget::Clock(Clock {
-                    today: self.today.day(),
-                    tomorrow: self.tomorrow.day(),
-                }),
-            }]),
-        }
+/// `now` and the house's offset. `next` is sent only if it falls before tomorrow ends: by
+/// then a new state is sent, carrying any later change.
+pub fn context(zone: &TimeZone, now: Timestamp) -> Context {
+    let ends = start_of(zone, day_after(day_after(date_at(zone, now))));
+    let next = next_offset_change(zone, now)
+        .filter(|&(at, _)| at < ends)
+        .map(|(at, offset_s)| TimeZoneChange {
+            at: millis(at),
+            offset_s,
+        });
+    Context {
+        now: millis(now),
+        tz: protocol::TimeZone {
+            offset_s: zone.to_offset(now).seconds(),
+            next,
+        },
     }
 }
 
-/// When `state` next differs: the next local midnight or offset change. Same limit on `now`.
+/// The state to send: the home layout, with the clock in its first top slot.
+pub fn state(context: Context, clock: Clock<'_>) -> DashState<'_> {
+    DashState {
+        context,
+        layout: LayoutId::HOME,
+        slots: Slots::from(vec![Slot {
+            id: home::TOP_1,
+            widget: Widget::Clock(clock),
+        }]),
+    }
+}
+
+/// When to send again: the next local midnight or offset change.
 pub fn next_change(zone: &TimeZone, now: Timestamp) -> Timestamp {
-    let today = zone.to_datetime(now).date();
-    let midnight = start_of(zone, day_after(today));
+    let midnight = start_of(zone, day_after(date_at(zone, now)));
     match next_offset_change(zone, now) {
         Some((at, _)) => midnight.min(at),
         None => midnight,
@@ -133,45 +143,54 @@ mod tests {
         s.parse().unwrap()
     }
 
-    fn clock(date: &HouseDate) -> Clock<'_> {
-        let state = date.state();
-        let slot = state.slots.iter().next().unwrap();
-        assert_eq!(slot.id, home::TOP_1);
-        match slot.widget {
-            Widget::Clock(c) => c,
-            _ => panic!("not a clock"),
-        }
+    #[test]
+    fn the_state_is_the_home_layout_with_the_clock_in_top_1() {
+        let z = zone("America/New_York");
+        let now = at("2025-12-09T03:00:00Z");
+        let l = ClockLabels::at(&z, now);
+        let s = state(context(&z, now), l.clock());
+        assert_eq!(s.context, context(&z, now));
+        assert_eq!(s.layout, LayoutId::HOME);
+        assert_eq!(
+            s.slots.iter().collect::<Vec<_>>(),
+            [Slot {
+                id: home::TOP_1,
+                widget: Widget::Clock(l.clock()),
+            }]
+        );
+    }
+
+    #[test]
+    fn the_context_carries_now() {
+        let now = at("2025-12-09T03:00:00Z");
+        let c = context(&zone("America/New_York"), now);
+        assert_eq!(c.now, UtcMillis(now.as_millisecond()));
     }
 
     #[test]
     fn today_and_tomorrow_from_the_house_date() {
         // Still the 8th in New York.
-        let s = HouseDate::at(&zone("America/New_York"), at("2025-12-09T03:00:00Z"));
-        let c = clock(&s);
+        let l = ClockLabels::at(&zone("America/New_York"), at("2025-12-09T03:00:00Z"));
+        let c = l.clock();
         assert_eq!((c.today.weekday, c.today.date), ("Monday", "8 December"));
         assert_eq!(
             (c.tomorrow.weekday, c.tomorrow.date),
             ("Tuesday", "9 December")
         );
-        assert_eq!(s.state().layout, LayoutId::HOME);
-        assert_eq!(
-            s.state().context.now,
-            UtcMillis(at("2025-12-09T03:00:00Z").as_millisecond())
-        );
     }
 
     #[test]
     fn a_day_starts_at_local_midnight_as_an_instant() {
-        let s = HouseDate::at(&zone("America/New_York"), at("2025-12-09T03:00:00Z"));
-        let c = clock(&s);
+        let l = ClockLabels::at(&zone("America/New_York"), at("2025-12-09T03:00:00Z"));
+        let c = l.clock();
         assert_eq!(c.today.starts, millis(at("2025-12-08T05:00:00Z")));
         assert_eq!(c.tomorrow.starts, millis(at("2025-12-09T05:00:00Z")));
     }
 
     #[test]
     fn a_day_is_23_hours_when_the_clocks_go_forward() {
-        let s = HouseDate::at(&zone("America/New_York"), at("2025-03-09T12:00:00Z"));
-        let c = clock(&s);
+        let l = ClockLabels::at(&zone("America/New_York"), at("2025-03-09T12:00:00Z"));
+        let c = l.clock();
         assert_eq!(c.tomorrow.starts.0 - c.today.starts.0, 23 * 3_600_000);
     }
 
@@ -182,64 +201,67 @@ mod tests {
 
     #[test]
     fn a_midnight_that_does_not_exist_starts_at_one() {
-        let s = HouseDate::at(&rule_zone(), at("2025-03-08T15:00:00Z"));
-        let c = clock(&s);
+        let l = ClockLabels::at(&rule_zone(), at("2025-03-08T15:00:00Z"));
+        let c = l.clock();
         assert_eq!(c.tomorrow.date, "9 March");
         assert_eq!(c.tomorrow.starts, millis(at("2025-03-09T05:00:00Z")));
     }
 
     #[test]
     fn a_day_is_25_hours_when_the_clocks_go_back() {
-        let s = HouseDate::at(&rule_zone(), at("2025-11-02T12:00:00Z"));
-        let c = clock(&s);
+        let l = ClockLabels::at(&rule_zone(), at("2025-11-02T12:00:00Z"));
+        let c = l.clock();
         assert_eq!(c.tomorrow.starts.0 - c.today.starts.0, 25 * 3_600_000);
     }
 
     #[test]
     fn a_midnight_that_happens_twice_takes_the_earlier() {
-        let s = HouseDate::at(&rule_zone(), at("2025-11-01T15:00:00Z"));
-        let c = clock(&s);
+        let l = ClockLabels::at(&rule_zone(), at("2025-11-01T15:00:00Z"));
+        let c = l.clock();
         assert_eq!(c.tomorrow.date, "2 November");
         assert_eq!(c.tomorrow.starts, millis(at("2025-11-02T04:00:00Z")));
     }
 
     #[test]
     fn a_change_at_now_is_already_in_force() {
-        let s = HouseDate::at(&rule_zone(), at("2025-03-09T05:00:00Z"));
-        let tz = s.state().context.tz;
+        let tz = context(&rule_zone(), at("2025-03-09T05:00:00Z")).tz;
         assert_eq!((tz.offset_s, tz.next), (-4 * 3600, None));
     }
 
     #[test]
     fn a_change_exactly_at_the_horizon_is_not_sent() {
         // Tomorrow, the 8th, ends at the instant of the change.
-        let s = HouseDate::at(&rule_zone(), at("2025-03-07T12:00:00Z"));
-        assert_eq!(s.state().context.tz.next, None);
-        let s = HouseDate::at(&rule_zone(), at("2025-03-08T12:00:00Z"));
-        assert!(s.state().context.tz.next.is_some());
+        assert_eq!(
+            context(&rule_zone(), at("2025-03-07T12:00:00Z")).tz.next,
+            None
+        );
+        assert!(
+            context(&rule_zone(), at("2025-03-08T12:00:00Z"))
+                .tz
+                .next
+                .is_some()
+        );
     }
 
     #[test]
     fn a_transition_that_keeps_the_offset_is_not_a_change() {
         let z = TimeZone::posix("AAA5BBB5,M3.2.0/0,M11.1.0/1").unwrap();
         let now = at("2025-03-08T12:00:00Z");
-        let s = HouseDate::at(&z, now);
-        assert_eq!(s.state().context.tz.next, None);
+        assert_eq!(context(&z, now).tz.next, None);
         assert_eq!(next_change(&z, now), at("2025-03-09T05:00:00Z"));
     }
 
     #[test]
     fn the_year_turns() {
-        let s = HouseDate::at(&zone("America/New_York"), at("2025-12-31T15:00:00Z"));
-        let c = clock(&s);
+        let l = ClockLabels::at(&zone("America/New_York"), at("2025-12-31T15:00:00Z"));
+        let c = l.clock();
         assert_eq!(c.today.date, "31 December");
         assert_eq!(c.tomorrow.date, "1 January");
     }
 
     #[test]
     fn the_offset_and_its_next_change() {
-        let s = HouseDate::at(&zone("America/New_York"), at("2025-03-09T06:00:00Z"));
-        let tz = s.state().context.tz;
+        let tz = context(&zone("America/New_York"), at("2025-03-09T06:00:00Z")).tz;
         assert_eq!(tz.offset_s, -5 * 3600);
         assert_eq!(
             tz.next,
@@ -253,16 +275,13 @@ mod tests {
     #[test]
     fn a_change_after_tomorrow_is_not_sent() {
         let z = zone("America/New_York");
-        let s = HouseDate::at(&z, at("2025-03-07T12:00:00Z"));
-        assert_eq!(s.state().context.tz.next, None);
-        let s = HouseDate::at(&z, at("2025-03-08T12:00:00Z"));
-        assert!(s.state().context.tz.next.is_some());
+        assert_eq!(context(&z, at("2025-03-07T12:00:00Z")).tz.next, None);
+        assert!(context(&z, at("2025-03-08T12:00:00Z")).tz.next.is_some());
     }
 
     #[test]
     fn a_zone_with_no_changes_has_no_next() {
-        let s = HouseDate::at(&zone("Asia/Kolkata"), at("2025-03-09T12:00:00Z"));
-        let tz = s.state().context.tz;
+        let tz = context(&zone("Asia/Kolkata"), at("2025-03-09T12:00:00Z")).tz;
         assert_eq!((tz.offset_s, tz.next), (19_800, None));
     }
 
