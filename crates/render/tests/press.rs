@@ -55,13 +55,11 @@ fn rand(seed: &mut u32, n: u16) -> u16 {
     (*seed % u32::from(n)) as u16
 }
 
-/// A control that shows a press: where a touch lands, and its look.
 struct Control {
     boxes: ControlBox,
     look: Look,
 }
 
-/// A look's area, and its levels as the page has them and pressed.
 struct Look {
     area: Rect,
     normal: Vec<u16>,
@@ -103,7 +101,6 @@ fn set_controls(s: &mut Scheduler, flips: u16) {
     let controls = controls(flips);
     let boxes: Vec<ControlBox> = controls.iter().map(|c| c.boxes).collect();
     let page = levels(E1003.screen(), usize::MAX, flips);
-    // Asked only for the controls it has no look of.
     s.set_controls(&boxes, &page, |b, out| {
         let look = &controls.iter().find(|c| c.boxes == *b)?.look;
         out[..look.pressed.len()].copy_from_slice(&look.pressed);
@@ -631,7 +628,6 @@ fn controls_past_the_sixteenth_get_looks_when_the_store_has_room() {
             Some(area)
         });
     };
-    // Only 16 looks fit, and they go to the first 16 controls.
     give(&mut s, &boxes);
     let at = |s: &mut Scheduler, b: &ControlBox| {
         let hit = s.touch((b.drawn.x, b.drawn.y), Duration::ZERO);
@@ -641,7 +637,7 @@ fn controls_past_the_sixteenth_get_looks_when_the_store_has_room() {
     let pressable = |s: &mut Scheduler| boxes.iter().map(|b| at(s, b)).collect::<Vec<_>>();
     assert_eq!(pressable(&mut s).iter().filter(|p| **p).count(), 16);
     assert!(pressable(&mut s)[..16].iter().all(|p| *p));
-    // The page loses its first ten controls: the last four now have room.
+    // Without its first ten controls, the page has room for the last four.
     give(&mut s, &boxes[10..]);
     assert_eq!(asked, 16 + 4);
     let held = pressable(&mut s);

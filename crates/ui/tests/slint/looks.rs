@@ -16,7 +16,7 @@ pub fn pipeline(view: View) -> Pipeline<ui::App> {
     })
 }
 
-/// A control's look, and the levels of the frame shown where it covers.
+/// A control, its look, and the frame shown's levels over the look's area.
 type Seen = (ControlBox, Option<Look>, Vec<u16>);
 
 /// Each control of `view`, with its look.
@@ -129,7 +129,7 @@ pub fn taking_looks_fires_nothing_and_leaves_the_frame() -> Result<(), String> {
         eq(ids.iter().all(Option::is_some), true)?;
         eq(taps.borrow().len(), 0)?;
         eq(p.shown().levels == before, true)?;
-        // Outside its drawn box, a pressed image is the frame as it was before the press.
+        // Outside the drawn box, a pressed image is the frame shown.
         let frame = Frame {
             panel: E1003,
             levels: before,

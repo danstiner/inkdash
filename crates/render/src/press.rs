@@ -37,7 +37,7 @@ pub struct PressTiming {
 /// later, and neither is pressed until the other's release has started.
 struct Slot {
     boxes: ControlBox,
-    /// Its look's id in the store, and the area the look covers.
+    /// Its look's id in the store, and the look's area.
     look: usize,
     area: Rect,
     /// GC16 when a pixel the press changed ends grey.
@@ -119,7 +119,7 @@ impl Scheduler {
         Self::with_store(panel, LookStore::plain())
     }
 
-    /// `new`, with the store for the looks, which the caller made and which is never grown.
+    /// `new`, with a store the caller made.
     pub fn with_store(panel: Panel, looks: LookStore) -> Self {
         Self {
             panel,
@@ -159,10 +159,9 @@ impl Scheduler {
 
     /// The controls on screen once every update given so far is shown, by their boxes. One
     /// whose boxes are as before, with no update over its area, stays as it is, prepared or
-    /// pressed. `look` is asked for any other, with the words to write its pressed levels in,
-    /// and returns the area they cover (`LookStore::make` takes it): with a look it is
-    /// loaded, after the updates over it; with none it takes no press. One that was pressed is
-    /// released as it was. `shown` is the kept frame's levels, which every release shows.
+    /// pressed. `look` is asked for any other, as `LookStore::make` asks its `fill`: with a look
+    /// it is loaded, after the updates over it; with none it takes no press. One that was pressed
+    /// is released as it was. `shown` is the kept frame's levels, which every release shows.
     ///
     /// Give a change's updates first, then its controls. A pressed control that is gone with
     /// no update over it would be released, in its old look, over the new one.
@@ -175,14 +174,14 @@ impl Scheduler {
         let mut old: Vec<Option<Slot>> = (std::mem::take(&mut self.slots).into_iter())
             .map(Some)
             .collect();
-        // The old slot each box keeps, if any: the first that is as it was and not yet kept.
+        // The old slot each box keeps: the first unchanged one not yet kept.
         let mut kept = Vec::with_capacity(boxes.len());
         for boxes in boxes {
             let same = |s: &Option<Slot>| s.as_ref().is_some_and(|s| !s.stale && s.boxes == *boxes);
             let at = (0..old.len()).find(|&i| same(&old[i]) && !kept.contains(&Some(i)));
             kept.push(at);
         }
-        // Looks no box keeps give their room back, those of a control still pressed excepted.
+        // Free the looks no box keeps, except a pressed control's.
         for (i, s) in old.iter().enumerate() {
             if let Some(s) = s.as_ref().filter(|s| !s.panel && !kept.contains(&Some(i))) {
                 self.looks.free(s.look);
@@ -211,8 +210,7 @@ impl Scheduler {
         if let Some(Running::Press(i)) = self.running {
             self.running = moved[i].map(Running::Press);
         }
-        // Two controls clash unless the frame shown, over where their areas meet, is what each
-        // one's pressed look shows there too.
+        // Two controls clash unless both pressed looks match the frame shown where the areas meet.
         let (panel, looks) = (self.panel, &self.looks);
         let pressed = |s: &Slot| looks.get(s.look).map_or(&[][..], |(_, p)| p);
         let still = |a: &Slot, b: &Slot| {
@@ -234,7 +232,6 @@ impl Scheduler {
         }
     }
 
-    /// A slot for `boxes` with the look `look` makes, or none where it makes none.
     fn new_slot(
         &mut self,
         boxes: ControlBox,
@@ -244,7 +241,7 @@ impl Scheduler {
         let id = self.looks.make(|out| look(&boxes, out))?;
         let (area, pressed) = self.looks.get(id)?;
         let panel = self.panel;
-        // Released, the pressed pixels go back to the frame shown: grey if one ends grey.
+        // A release goes back to the frame shown: GC16 if a pixel it changes ends grey.
         let tops = Panel::flat(panel.levels - 1);
         let rows = (area.y..).zip(pressed.chunks(area.words()));
         let grey = rows.into_iter().any(|(y, row)| {
@@ -495,8 +492,7 @@ impl Scheduler {
     }
 }
 
-/// Whether `levels`, the packed levels of `area`, are the frame shown's over `within`, which
-/// the area holds.
+/// Whether `levels`, packed over `area`, are the frame shown's over `within`, a part of `area`.
 fn same(panel: &Panel, within: Rect, (area, levels): (Rect, &[u16]), shown: &[u16]) -> bool {
     let screen = panel.screen();
     (within.y..within.bottom()).all(|y| {

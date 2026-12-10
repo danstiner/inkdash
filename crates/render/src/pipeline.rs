@@ -367,8 +367,7 @@ impl<T> Pipeline<T> {
         self.live.0.work()
     }
 
-    /// Prepares the controls of the page as the scheduler's looks, in the scheduler's store:
-    /// see `looks_into` and `Scheduler::set_controls`. `asked` counts the looks taken.
+    /// Gives `boxes` to `scheduler`, drawing each look it asks for; `asked` counts them.
     pub fn prepare(&mut self, scheduler: &mut Scheduler, boxes: &[ControlBox], asked: &mut usize) {
         self.notice();
         let Self {
@@ -386,10 +385,9 @@ impl<T> Pipeline<T> {
     }
 
     /// One entry for each control; `None` where a press redraws nothing, or the control is
-    /// larger than `Panel::look_px`, or the looks held are the most there is room for.
+    /// larger than `Panel::look_px`, or the store is full.
     ///
-    /// For tests and benches: it allocates a store of its own on every call. Use `looks_into`
-    /// to keep one, and `prepare` for the scheduler's.
+    /// For tests and benches only: it allocates a store on every call.
     pub fn looks(&mut self, controls: &[ControlBox]) -> Vec<Option<Look>> {
         let mut store = LookStore::plain();
         let ids = self.looks_into(controls, &mut store);
@@ -447,9 +445,7 @@ impl<T> Pipeline<T> {
     }
 }
 
-/// Presses `c` and draws what that redraws, within its drawn box, into `out`: its pressed
-/// levels. The area they cover, or `None` where a press redraws nothing, the control is larger
-/// than `Panel::look_px`, or `out` is too short.
+/// Writes `c`'s pressed levels to `out` and returns their area: one look of `looks_into`.
 fn look(
     live: &Surface,
     (panel, shown, zones): (&Panel, &Frame, &(Vec<Rect>, Vec<Rect>)),

@@ -534,8 +534,6 @@ fn a_look_is_what_a_press_redraws_through_the_cut() -> Result<(), String> {
     eq(p.looks(&[pad])[0].as_ref() == Some(look), true)
 }
 
-/// The store is made once: no look takes it past its size, and those it has no room for are
-/// dropped, not made.
 fn the_look_store_never_grows_and_drops_the_extra_looks() -> Result<(), String> {
     let mut p = pipe();
     p.first(&Zones::default());
@@ -543,20 +541,19 @@ fn the_look_store_never_grows_and_drops_the_extra_looks() -> Result<(), String> 
         drawn: PAD,
         tap: PAD,
     };
-    // At most `MAX_LOOKS`, whatever the room.
     let mut store = LookStore::plain();
     let words = store.capacity();
     let ids = p.looks_into(&[pad; MAX_LOOKS + 4], &mut store);
     eq(ids.iter().filter(|id| id.is_some()).count(), MAX_LOOKS)?;
     eq((store.len(), store.capacity()), (MAX_LOOKS, words))?;
     eq(ids[..MAX_LOOKS].iter().all(Option::is_some), true)?;
-    // At most the words it has: a store with room for three looks holds three.
+    // A store with room for three looks holds three.
     let one = words_of(&p.looks(&[pad])[0].as_ref().ok_or("no look")?.area);
     let mut store = LookStore::new(vec![0; 3 * one]);
     let ids = p.looks_into(&[pad; 5], &mut store);
     eq(ids.iter().filter(|id| id.is_some()).count(), 3)?;
     eq((store.len(), store.capacity()), (3, 3 * one))?;
-    // And asking again starts afresh, in the same words.
+    // Asking again clears the store first.
     let again = p.looks_into(&[pad; 2], &mut store);
     eq(
         (again.iter().flatten().count(), store.capacity()),

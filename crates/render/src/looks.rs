@@ -4,21 +4,20 @@ use std::ops::Range;
 
 use crate::Rect;
 
-/// The most looks held at once.
 pub const MAX_LOOKS: usize = 16;
 
 /// The store's words: 1,572,864 px, 786,432 bytes at four bits a pixel.
 pub const LOOK_WORDS: usize = 1_572_864 / 4;
 
-/// A control's look: the `area` it covers on the grid, and its levels while pressed, packed as
-/// `Frame`'s are. Released, the control shows the kept frame's own pixels there.
+/// A control's pressed levels over `area`, packed as `Frame`'s are. Only the pressed image is
+/// stored: a release shows the kept frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Look {
     pub area: Rect,
     pub pressed: Vec<u16>,
 }
 
-/// Up to `MAX_LOOKS` looks in one fixed run of words, each at the start of a gap.
+/// At most `MAX_LOOKS` looks, in one fixed run of words.
 #[derive(Default)]
 pub struct LookStore {
     words: Vec<u16>,
@@ -26,7 +25,6 @@ pub struct LookStore {
 }
 
 impl LookStore {
-    /// A store of `words`, which it never grows.
     pub fn new(words: Vec<u16>) -> Self {
         Self {
             words,
@@ -34,12 +32,11 @@ impl LookStore {
         }
     }
 
-    /// A store of `LOOK_WORDS`.
     pub fn plain() -> Self {
         Self::new(vec![0; LOOK_WORDS])
     }
 
-    /// The words it holds, as it was made.
+    /// In words.
     pub fn capacity(&self) -> usize {
         self.words.len()
     }
@@ -48,7 +45,6 @@ impl LookStore {
         self.held = Default::default();
     }
 
-    /// A look's area and pressed levels.
     pub fn get(&self, id: usize) -> Option<(Rect, &[u16])> {
         let (area, at) = self.held.get(id)?.as_ref()?;
         Some((*area, &self.words[at.clone()]))
@@ -58,7 +54,6 @@ impl LookStore {
         self.held[id] = None;
     }
 
-    /// The looks held.
     pub fn len(&self) -> usize {
         self.held.iter().flatten().count()
     }
@@ -67,7 +62,7 @@ impl LookStore {
         self.len() == 0
     }
 
-    /// The longest run of words no look holds.
+    /// The longest free run of words.
     fn gap(&self) -> Range<usize> {
         let mut runs = [(0, 0); MAX_LOOKS];
         let mut n = 0;
@@ -86,9 +81,8 @@ impl LookStore {
         best
     }
 
-    /// Holds a look made by `fill`, which writes the pressed levels at the start of the longest
-    /// free run of words and returns the area they cover. The look's id, or `None` when
-    /// `MAX_LOOKS` are held, or `fill` has no look or one that needs more than the run.
+    /// Stores the look `fill` writes at the start of the longest free run; `fill` returns its area.
+    /// `None` when `MAX_LOOKS` are held, or the look needs more words than the run.
     pub fn make(&mut self, fill: impl FnOnce(&mut [u16]) -> Option<Rect>) -> Option<usize> {
         let id = self.held.iter().position(Option::is_none)?;
         let gap = self.gap();
@@ -109,7 +103,6 @@ mod tests {
     /// A look of `words` words: a row of `words * 4` px.
     fn row(words: u16) -> impl FnOnce(&mut [u16]) -> Option<Rect> {
         move |out| {
-            // As a real look does, it makes none where the words it was given are too few.
             out.get_mut(..usize::from(words))?.fill(7);
             Some(Rect::new(0, 0, words * 4, 1))
         }
@@ -135,7 +128,7 @@ mod tests {
         );
         store.free(a);
         store.free(c);
-        // Free: words 0..3 and 6..10, with b between. Five words in all, but no run of five.
+        // Free: 0..3 and 6..10, either side of b. No run of five.
         assert_eq!(store.make(row(5)), None);
         let d = store.make(row(4)).unwrap();
         let (area, levels) = store.get(d).unwrap();
@@ -148,7 +141,7 @@ mod tests {
     fn a_look_that_is_too_big_is_refused() {
         let mut store = LookStore::new(vec![0; 4]);
         assert_eq!(store.make(row(5)), None);
-        // One that says it covers more than it was given room for, too.
+        // Also when `fill` returns an area larger than the run.
         assert_eq!(store.make(|_| Some(Rect::new(0, 0, 40, 1))), None);
         assert!(store.is_empty());
         assert_eq!(store.make(row(4)), Some(0));
