@@ -13,6 +13,7 @@ mod io;
 mod touch;
 
 use std::collections::VecDeque;
+use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::hal::cpu::Core;
@@ -51,11 +52,11 @@ fn main() -> anyhow::Result<()> {
         unsafe { sys::esp_psram_get_size() } / (1024 * 1024),
         running_slot()
     );
-    let (panel, i2c) = board::power_up(Peripherals::take()?)?;
-    log::info!("boot: rails up");
+    let (mut rails, panel, i2c) = board::split(Peripherals::take()?)?;
     // The UI thread owns the board and Slint for good: dropping the board would release the
-    // power rails and the panel's bus. It is alone on core 1, off the I/O thread's, because the
-    // touch channel spins on contention.
+    // panel's bus. It is alone on core 1, off the I/O thread's, because the touch channel
+    // spins on contention. It sets up while this task cycles the rails, and waits for `up`.
+    let (up, rails_up) = sync_channel(1);
     let (io, worker) = io::pair();
     ThreadSpawnConfiguration {
         pin_to_core: Some(Core::Core1),
@@ -65,7 +66,7 @@ fn main() -> anyhow::Result<()> {
     let ui = std::thread::Builder::new()
         .stack_size(SLINT_STACK)
         .spawn(move || {
-            if let Err(e) = run(&io, panel) {
+            if let Err(e) = run(&io, panel, &rails_up) {
                 log::error!("run: {e:?}");
             }
             idle()
@@ -74,6 +75,10 @@ fn main() -> anyhow::Result<()> {
     ThreadSpawnConfiguration::default().set()?;
     ui?;
     log::info!("boot: UI thread spawned");
+    rails.cycle()?;
+    log::info!("boot: rails up");
+    // A UI thread that has already stopped has no use for it.
+    let _ = up.send(());
     let board::I2cSide { mut i2c, touch_int } = i2c.open()?;
     let Some(gt) = find_touch(&mut i2c) else {
         // The UI runs without touch; this task only keeps the bus.
@@ -107,7 +112,7 @@ const HELD_WINDOW: Duration = Duration::from_millis(300);
 /// Reports in that window that make a finger (the controller sends one every 10 ms).
 const HELD_REPORTS: u32 = 5;
 
-fn run(io: &io::Io, panel: board::PanelParts) -> anyhow::Result<()> {
+fn run(io: &io::Io, panel: board::PanelParts, rails_up: &Receiver<()>) -> anyhow::Result<()> {
     heap::log("start");
     #[cfg(feature = "bench")]
     alloc::mark("start");
@@ -117,6 +122,7 @@ fn run(io: &io::Io, panel: board::PanelParts) -> anyhow::Result<()> {
     time_printable();
 
     let mut board = panel.build()?;
+    rails_up.recv()?;
     init_panel(&mut board);
     // The I/O thread's first reading is in long before the panel is up; if not, the fallback
     // stays and the refresh before a later update corrects it.
