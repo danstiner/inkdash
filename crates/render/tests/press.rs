@@ -24,6 +24,7 @@ const BY_B: Do = Touch(390, 190);
 /// in cell 4 and B across 5 and 6; cell 0 is beside every control's area.
 const GRID: Rect = Rect::new(96, 0, 832, 400);
 const OVER_A: u16 = 1 << 4;
+const OVER_B: u16 = 3 << 5;
 const BESIDE: u16 = 1;
 
 fn ms(n: u64) -> Duration {
@@ -101,6 +102,8 @@ struct Rig {
     s: Scheduler,
     looks: Vec<Look>,
     flips: u16,
+    /// The kept frame's levels: the page with nothing pressed.
+    page: Vec<u16>,
     /// When the scheduler first settled, and the panel's hash then.
     start: Duration,
     began: u32,
@@ -110,7 +113,7 @@ impl Rig {
     fn new() -> Self {
         let (mut m, mut s, mut looks) = (Model::new(E1003), Scheduler::new(E1003), Vec::new());
         for Control { look, .. } in controls(0) {
-            m.load(look.area, &look.normal).unwrap();
+            m.load(look.area, look.area, &look.normal).unwrap();
             m.show(look.area, Waveform::Gc16).unwrap();
             Controller::wait(&mut m).unwrap();
             looks.push(look);
@@ -123,6 +126,7 @@ impl Rig {
             s,
             looks,
             flips,
+            page: levels(E1003.screen(), usize::MAX, 0),
             start,
             began,
         };
@@ -145,7 +149,10 @@ impl Rig {
                 return;
             }
             let sent = self.m.log.len();
-            let did = self.s.step(&mut self.m, &[]).expect("the model faulted");
+            let did = self
+                .s
+                .step(&mut self.m, &self.page)
+                .expect("the model faulted");
             assert_eq!(self.m.log.len(), sent + usize::from(did));
             if !did && to.is_none() && self.s.settled() {
                 return;
@@ -181,6 +188,7 @@ impl Rig {
         let old = levels(area, usize::MAX, self.flips);
         self.flips ^= cells;
         self.looks = controls(self.flips).into_iter().map(|c| c.look).collect();
+        self.page = levels(E1003.screen(), usize::MAX, self.flips);
         diff(&E1003, area, &old, &levels(area, usize::MAX, self.flips)).unwrap()
     }
 
@@ -223,7 +231,7 @@ const TAP: &str = "A:Du real A:load A:Gc16 A:load fast";
 fn a_prepared_press_is_one_command_13_ms_after_the_touch() {
     let mut r = Rig::new();
     r.play(&[(100, ON_A)]);
-    assert_eq!(r.s.step(&mut r.m, &[]), Ok(true));
+    assert_eq!(r.s.step(&mut r.m, &r.page), Ok(true));
     assert_eq!(
         (r.said().as_str(), r.m.log[0].0),
         ("A:Du", r.start + ms(100))
@@ -303,7 +311,7 @@ fn a_held_control_has_its_release_ready() {
     assert_eq!(r.said(), "A:Du real A:load");
     assert_eq!(at(&r.m.memory, r.looks[0].area), r.looks[0].normal);
     // So the lift, too, is one command.
-    assert_eq!(r.s.step(&mut r.m, &[]), Ok(true));
+    assert_eq!(r.s.step(&mut r.m, &r.page), Ok(true));
     assert!(r.said().ends_with("A:load A:Gc16"));
     assert_eq!(
         (r.m.log[3].0, r.m.now()),
@@ -438,7 +446,7 @@ fn an_update_over_a_prepared_control_reloads_it() {
     assert!(r.said().ends_with("fast A:load") && r.waits(0));
     r.m.log.clear();
     r.play(&[(2000, ON_A)]);
-    assert_eq!(r.s.step(&mut r.m, &[]), Ok(true));
+    assert_eq!(r.s.step(&mut r.m, &r.page), Ok(true));
     let area = r.looks[0].area;
     let press = (r.start + ms(2000), Command::Show(area, Waveform::Du));
     assert_eq!(
@@ -459,7 +467,7 @@ fn an_update_beside_a_control_leaves_it_prepared() {
     assert!(r.waits(0) && r.waits(1) && r.waits(2) && r.is_as_expected());
     r.m.log.clear();
     r.play(&[(1000, ON_A)]);
-    assert_eq!(r.s.step(&mut r.m, &[]), Ok(true));
+    assert_eq!(r.s.step(&mut r.m, &r.page), Ok(true));
     assert_eq!(
         (r.said().as_str(), r.m.log[0].0),
         ("A:Du", r.start + ms(1000))
@@ -471,11 +479,12 @@ fn an_update_over_a_held_control_waits_for_its_release() {
     let mut r = Rig::new();
     // The update is over A and half of B. Until it is shown, B's new look is not loaded.
     r.play(&[(0, ON_A), (300, Flip(OVER_A | 1 << 5)), (1500, Lift)]);
-    assert_eq!(r.said(), "A:Du real A:load");
+    // The update has changed the frame, so A's release is loaded again from it.
+    assert_eq!(r.said(), "A:Du real A:load A:load");
     r.steps(None);
-    // The release shows A as it was. After the update, both are prepared as they now look.
-    let all = "A:Du real A:load A:Gc16 U:load U:Gc16 A:load B:load fast";
-    assert_eq!((r.said().as_str(), r.m.log[3].0), (all, r.start + ms(1500)));
+    // A is released to the page as it now is. After the update, both are prepared as they now look.
+    let all = "A:Du real A:load A:load A:Gc16 U:load U:Gc16 A:load B:load fast";
+    assert_eq!((r.said().as_str(), r.m.log[4].0), (all, r.start + ms(1500)));
     assert!(r.waits(0) && r.waits(1) && r.is_as_expected());
     let t = r.s.timings();
     assert!(t.len() == 1 && t[0].tapped && t[0].lift == r.start + ms(1500));
@@ -538,4 +547,74 @@ fn after_random_presses_and_updates_the_panel_is_the_expected_frame() {
     assert!(r.is_as_expected() && r.s.settled() && r.said().ends_with("fast"));
     // Every pressed look that can wait does, as it now is.
     assert!(r.waits(0) && r.waits(1) && r.waits(2) != r.waits(3));
+}
+
+#[test]
+fn a_release_shows_the_kept_frame_even_after_a_change_under_the_held_control() {
+    let mut r = Rig::new();
+    let (area, was) = (r.looks[1].area, r.looks[1].normal.clone());
+    r.play(&[(0, BY_B), (300, Flip(OVER_B))]);
+    r.steps(Some(600));
+    // The release that waits in memory is the changed page, not the look B had.
+    assert!(r.looks[1].normal != was);
+    assert_eq!(at(&r.m.memory, area), r.looks[1].normal);
+    r.run(&[(900, Lift)]);
+    let page = levels(E1003.screen(), usize::MAX, r.flips);
+    assert!(r.m.panel.levels == page && r.m.under_driven() == 0 && r.s.settled());
+}
+
+#[test]
+fn a_release_is_gc16_only_when_an_update_touched_the_held_control() {
+    // B's release, and the pixels left under-driven, in a tap with `update` given while B is held.
+    let tap = |update: Option<(u16, Waveform)>| {
+        let mut r = Rig::new();
+        r.play(&[(0, BY_B)]);
+        r.steps(Some(300));
+        if let Some((cells, waveform)) = update {
+            let update = Update {
+                waveform,
+                ..r.flip(cells)
+            };
+            r.s.update(update);
+            set_controls(&mut r.s, r.flips);
+        }
+        r.run(&[(600, Lift)]);
+        assert!(r.m.panel.levels == r.page && r.s.settled());
+        let said = r.said();
+        let mut shows = said
+            .split(' ')
+            .filter(|w| w.starts_with("B:") && !w.ends_with("load"));
+        (shows.nth(1).unwrap().to_string(), r.m.under_driven())
+    };
+    let (du, gc16) = (("B:Du".to_string(), 0), ("B:Gc16".to_string(), 0));
+    assert_eq!(tap(None), du);
+    // The update's own waveform makes no difference.
+    assert_eq!(tap(Some((BESIDE, Waveform::Gc16))), du);
+    assert_eq!(tap(Some((BESIDE, Waveform::Du))), du);
+    assert_eq!(tap(Some((OVER_B, Waveform::Du))), gc16);
+    assert_eq!(tap(Some((OVER_B, Waveform::Gc16))), gc16);
+}
+
+#[test]
+fn an_update_queued_before_a_later_one_over_the_held_control_is_gc16() {
+    let mut r = Rig::new();
+    r.play(&[(0, ON_A)]);
+    r.steps(Some(300));
+    // The first update, DU, redraws A's area as it is, grey top row and all. The second
+    // changes the grey, and the release already shows it. Loading the first's older levels
+    // in DU would leave that grey under DU.
+    let area = r.looks[0].area;
+    let first = Update {
+        area,
+        levels: levels(area, usize::MAX, r.flips),
+        waveform: Waveform::Du,
+        clear_ghost: false,
+    };
+    r.s.update(first);
+    let second = r.flip(OVER_A);
+    r.s.update(second);
+    set_controls(&mut r.s, r.flips);
+    r.run(&[(600, Lift)]);
+    assert!(r.m.panel.levels == r.page && r.m.under_driven() == 0 && r.s.settled());
+    assert!(!r.said().contains("U:Du"), "{}", r.said());
 }

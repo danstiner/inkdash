@@ -226,7 +226,7 @@ fn pipe_with(bleed: u16) -> Pipeline<Pipe> {
 fn paste(frame: &mut [u8], updates: &[Update], shown: &Frame) {
     let w = usize::from(E1003.width);
     for u in updates {
-        let levels = E1003.unpack(u.area.w, u.levels_in(&shown.levels));
+        let levels = E1003.unpack(u.area.w, u.source(&shown.levels).1);
         for (row, y) in (u.area.y..u.area.bottom()).enumerate() {
             let at = usize::from(y) * w + usize::from(u.area.x);
             let n = usize::from(u.area.w);
@@ -403,7 +403,7 @@ fn a_whole_update_copies_nothing() -> Result<(), String> {
     eq((u[0].area, u[0].levels.capacity()), (E1003.screen(), 0))?;
     // What it loads is the frame itself, and it is the page.
     eq(
-        u[0].levels_in(&p.shown().levels).as_ptr(),
+        u[0].source(&p.shown().levels).1.as_ptr(),
         p.shown().levels.as_ptr(),
     )?;
     eq(p.shown().levels == fresh(|c| c.set_wash(true)).levels, true)?;

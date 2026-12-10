@@ -43,19 +43,19 @@ pub struct PressTiming {
 
 struct Slot {
     control: Control,
-    /// GC16 when a pixel the press changed ends grey.
+    /// GC16 when a pixel the press changed ends grey, or an update went over it while held.
     release: Waveform,
     /// The controls whose looks differ from this one's where their areas meet. Of such a
     /// pair only one can wait in memory, or be pressed, at a time.
     clash: Vec<usize>,
-    /// Whether it is the pressed look, not the normal one, that the controller's memory
-    /// holds; `None` at first, and once a load for a control it clashes with has gone over
-    /// the area.
+    /// Whether it is the pressed look, not the release, that the controller's memory
+    /// holds; `None` at first, once a load for a control it clashes with has gone over the
+    /// area, and once an update goes over it while it is held.
     memory: Option<bool>,
     /// An update goes over its area, so its looks are out of date: it takes no touch and is
     /// not prepared.
     stale: bool,
-    /// The pressed look, not the normal one, is on the panel or on its way there.
+    /// The pressed look, not the release, is on the panel or on its way there.
     panel: bool,
     press: Option<Press>,
 }
@@ -132,10 +132,11 @@ impl Scheduler {
     /// The controls on screen once every update given so far is shown, by their boxes. One
     /// whose boxes are as before, with no update over its area, stays as it is, prepared or
     /// pressed. `look` is asked for any other: with a look it is loaded, after the updates
-    /// over it; with none it takes no press. One that was pressed is released as it was.
+    /// over it; with none it takes no press. One that was pressed is released to the kept
+    /// frame.
     ///
-    /// Give a change's updates first, then its controls. A pressed control that is gone with
-    /// no update over it would be released, in its old look, over the new one.
+    /// Give a change's updates first, then its controls: an update marks the controls it goes
+    /// over out of date, and this takes their looks again.
     pub fn set_controls(
         &mut self,
         boxes: &[ControlBox],
@@ -191,10 +192,24 @@ impl Scheduler {
     /// goes over. Every control it goes over is out of date and takes no touch until the
     /// next `set_controls`, which must follow. A press there whose ink has not started is
     /// forgotten.
+    ///
+    /// Over a held control it makes the earlier queued updates over that control GC16: the
+    /// release shows the newest frame first, so their older levels would put greys under DU.
     pub fn update(&mut self, update: Update) {
         for (i, s) in self.slots.iter_mut().enumerate() {
             if s.under(&update.area) {
                 s.stale = true;
+                // Held: this update changed the frame its release shows, so the release in
+                // memory is out of date. The press left pixels under-driven on the fast table
+                // and a DU release skips unchanged pixels, so only GC16 settles them.
+                if s.panel {
+                    s.memory = None;
+                    s.release = Waveform::Gc16;
+                    let area = s.control.look.area;
+                    for u in self.updates.iter_mut().filter(|u| u.area.intersects(&area)) {
+                        u.waveform = Waveform::Gc16;
+                    }
+                }
                 if !s.panel && s.press.take().is_some() && self.held == Some(i) {
                     self.held = None;
                 }
@@ -277,9 +292,20 @@ impl Scheduler {
         all.find(|&i| may(i) && !waits(i) && free(i))
     }
 
-    fn load<C: Controller>(&mut self, c: &mut C, i: usize, press: bool) -> Result<bool, C::Error> {
+    fn load<C: Controller>(
+        &mut self,
+        c: &mut C,
+        i: usize,
+        press: bool,
+        shown: &[u16],
+    ) -> Result<bool, C::Error> {
         let look = &self.slots[i].control.look;
-        c.load(look.area, if press { &look.pressed } else { &look.normal })?;
+        if press {
+            c.load(look.area, look.area, &look.pressed)?;
+        } else {
+            // A release shows the page as it is when the finger lifts.
+            c.load(look.area, self.panel.screen(), shown)?;
+        }
         for j in self.slots[i].clash.clone() {
             self.slots[j].memory = None;
         }
@@ -296,7 +322,7 @@ impl Scheduler {
     /// The next thing for the controller, if it is free: one table switch, load or show.
     /// Returns whether it did anything.
     ///
-    /// `shown` is the kept frame's levels, which an update of the whole screen loads.
+    /// `shown` is the kept frame's levels, which a whole-screen update and every release load.
     pub fn step<C: Controller>(&mut self, c: &mut C, shown: &[u16]) -> Result<bool, C::Error> {
         if c.busy() {
             return Ok(false);
@@ -333,7 +359,7 @@ impl Scheduler {
                 return Ok(true);
             }
             if self.slots[i].memory != Some(press) {
-                return self.load(c, i, press);
+                return self.load(c, i, press, shown);
             }
             let s = &mut self.slots[i];
             // `next_show` gives only a control with a press.
@@ -354,7 +380,7 @@ impl Scheduler {
             return Ok(true);
         }
 
-        // A held control's release is made ready: the real table, then its normal look.
+        // A held control's release is made ready: the real table, then the frame under it.
         if self.fast && self.held.is_some_and(|i| self.slots[i].panel) {
             return self.table(c, false);
         }
@@ -365,7 +391,8 @@ impl Scheduler {
             if self.fast {
                 return self.table(c, false);
             }
-            c.load(u.area, u.levels_in(shown))?;
+            let (source, words) = u.source(shown);
+            c.load(u.area, source, words)?;
             let ghost = u.clear_ghost.then_some(Waveform::Gc16);
             let shows = [Some(u.waveform), ghost].into_iter().flatten();
             self.shows.extend(shows.map(|waveform| (u.area, waveform)));
@@ -373,7 +400,7 @@ impl Scheduler {
             return Ok(true);
         }
         if let Some(i) = self.to_prepare() {
-            return self.load(c, i, !self.slots[i].panel);
+            return self.load(c, i, !self.slots[i].panel, shown);
         }
         // Between presses the fast table waits.
         if !self.fast && self.slots.iter().all(|s| s.press.is_none()) {

@@ -570,3 +570,42 @@ pub fn the_kept_frame_equals_a_fresh_render_across_the_ink_heavy_pages() -> Resu
     }
     Ok(())
 }
+
+/// A tap on these pages changes no pixel of the page: only the control's own area is loaded or
+/// shown, and the release is in the control's own waveform.
+pub fn an_ordinary_tap_changes_nothing_under_the_held_control() -> Result<(), String> {
+    use Waveform::{Du, Gc16};
+    // DU for the checkbox page's black-and-white controls, GC16 where a press ends grey.
+    let pages = [
+        (View::Checkbox, vec![Du, Gc16, Du, Du]),
+        (View::Buttons, vec![Gc16; 4]),
+        (View::Navigation, vec![Gc16; 6]),
+    ];
+    for (view, own) in pages {
+        let mut released = Vec::new();
+        let mut rig = rig(|app| app.set_view(view))?;
+        let calm = fresh(|app| app.set_view(view));
+        for c in ui::controls(rig.r.next()) {
+            rig.tap(centre(c.tap), &calm)?;
+            let log = rig.r.controller().log.clone();
+            let areas: Vec<Rect> = (log.iter())
+                .filter_map(|(_, c)| match *c {
+                    Command::Load(a) | Command::Show(a, _) => Some(a),
+                    Command::Table(_) => None,
+                })
+                .collect();
+            let shows: Vec<Waveform> = (log.iter())
+                .filter_map(|(_, c)| match *c {
+                    Command::Show(_, w) => Some(w),
+                    _ => None,
+                })
+                .collect();
+            eq(areas.iter().all(|a| *a == areas[0]), true)?;
+            eq((shows.len(), shows[0]), (2, Waveform::Du))?;
+            released.push(shows[1]);
+            rig.shows(&calm)?;
+        }
+        eq((view as u8, released), (view as u8, own))?;
+    }
+    Ok(())
+}

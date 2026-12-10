@@ -70,7 +70,7 @@ fn compared(area: Rect, old: &[u8], new: &[u8]) -> Option<(Rect, Waveform)> {
 fn same(updates: &[Update], shown: &[u16], old: &[u8], new: &[u8]) -> Result<(), String> {
     let mut pasted = old.to_vec();
     for u in updates {
-        let levels = E1003.unpack(u.area.w, u.levels_in(shown));
+        let levels = E1003.unpack(u.area.w, u.source(shown).1);
         eq(levels == crop(new, u.area), true)?;
         if u.area != E1003.screen() {
             eq(compared(u.area, old, new), Some((u.area, u.waveform)))?;
