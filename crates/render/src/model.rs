@@ -9,8 +9,7 @@ pub trait Controller {
     fn busy(&mut self) -> bool;
     /// Blocks until the waveform has run.
     fn wait(&mut self) -> Result<(), Self::Error>;
-    /// Loads `area` out of `words`, which are packed as `Frame`'s are and cover `source`, a rect
-    /// that holds the area: the area itself, or the whole screen.
+    /// `words` are packed as `Frame`'s are and cover `source`, which holds `area`.
     fn load(&mut self, area: Rect, source: Rect, words: &[u16]) -> Result<(), Self::Error>;
     fn show(&mut self, area: Rect, waveform: Waveform) -> Result<(), Self::Error>;
     fn fast_table(&mut self, on: bool) -> Result<(), Self::Error>;
@@ -48,7 +47,7 @@ pub enum Fault {
     OffGrid(Rect),
     /// DU asked to drive a pixel to a grey.
     GreyUnderDu(Rect),
-    /// `load` got other than the area's levels.
+    /// `load` got a source that doesn't hold the area, or words that aren't the source's.
     Length,
     /// GC16 on the fast table.
     GreyOnFastTable,

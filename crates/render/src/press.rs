@@ -43,15 +43,14 @@ pub struct PressTiming {
 
 struct Slot {
     control: Control,
-    /// GC16 when a pixel the press changed ends grey, or once an update has gone over the
-    /// control while it was held.
+    /// GC16 when a pixel the press changed ends grey, or an update went over it while held.
     release: Waveform,
     /// The controls whose looks differ from this one's where their areas meet. Of such a
     /// pair only one can wait in memory, or be pressed, at a time.
     clash: Vec<usize>,
     /// Whether it is the pressed look, not the release, that the controller's memory
-    /// holds; `None` at first, and once a load for a control it clashes with has gone over
-    /// the area.
+    /// holds; `None` at first, once a load for a control it clashes with has gone over the
+    /// area, and once an update goes over it while it is held.
     memory: Option<bool>,
     /// An update goes over its area, so its looks are out of date: it takes no touch and is
     /// not prepared.
@@ -136,8 +135,8 @@ impl Scheduler {
     /// over it; with none it takes no press. One that was pressed is released to the kept
     /// frame.
     ///
-    /// Give a change's updates first, then its controls. A pressed control that is gone with
-    /// no update over it would be released to a frame that has no use for it.
+    /// Give a change's updates first, then its controls: an update marks the controls it goes
+    /// over out of date, and this takes their looks again.
     pub fn set_controls(
         &mut self,
         boxes: &[ControlBox],
@@ -209,10 +208,9 @@ impl Scheduler {
         for (i, s) in self.slots.iter_mut().enumerate() {
             if s.under(&update.area) {
                 s.stale = true;
-                // Held, a control is released to the frame as it is then, which this update
-                // has changed: its release in memory is out of date. The pixels the press
-                // drove on the fast table are under-driven where the frame differs from the
-                // pressed look, and only GC16 settles them.
+                // Held: this update changed the frame its release shows, so the release in
+                // memory is out of date. The press left pixels under-driven on the fast table
+                // and a DU release skips unchanged pixels, so only GC16 settles them.
                 if s.panel {
                     s.memory = None;
                     s.release = Waveform::Gc16;
@@ -328,7 +326,6 @@ impl Scheduler {
         all.find(|&i| may(i) && !waits(i) && free(i))
     }
 
-    /// Loads control `i`'s pressed look, or, for its release, the kept frame over its area.
     fn load<C: Controller>(
         &mut self,
         c: &mut C,
@@ -337,10 +334,10 @@ impl Scheduler {
         shown: &[u16],
     ) -> Result<bool, C::Error> {
         let look = &self.slots[i].control.look;
-        // A release shows the kept frame over the area, loaded straight from it.
         if press {
             c.load(look.area, look.area, &look.pressed)?;
         } else {
+            // A release shows the page as it is when the finger lifts.
             c.load(look.area, self.panel.screen(), shown)?;
         }
         for j in self.slots[i].clash.clone() {
@@ -359,8 +356,7 @@ impl Scheduler {
     /// The next thing for the controller, if it is free: one table switch, load or show.
     /// Returns whether it did anything.
     ///
-    /// `shown` is the kept frame's levels, which an update of the whole screen loads and every
-    /// release shows.
+    /// `shown` is the kept frame's levels, which a whole-screen update and every release load.
     pub fn step<C: Controller>(&mut self, c: &mut C, shown: &[u16]) -> Result<bool, C::Error> {
         if c.busy() {
             return Ok(false);
