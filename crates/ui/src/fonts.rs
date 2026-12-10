@@ -1,12 +1,12 @@
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::coverage;
 use slint::fontique_012::{self, fontique};
 
 pub const SANS: &str = "Zen Kaku Gothic Antique";
 pub const SERIF: &str = "Shippori Mincho B1";
-/// The emoji family: the last fallback in every script, and the generic emoji family.
+/// The emoji family: the last fallback for Latin, Greek and Cyrillic, and the generic emoji family.
+/// U+FE0F after an emoji sends its cluster here from any script; the add-on puts it there.
 pub const EMOJI: &str = "Noto Emoji";
 
 /// One font file compiled into the image.
@@ -45,48 +45,7 @@ macro_rules! files {
 /// In fallback order, from files.in. A font for another script is one more entry there.
 pub static FILES: [FontFile; 6] = include!("../files.in");
 
-impl FontFile {
-    /// Whether this file has a glyph for `c`.
-    pub fn covers(&self, c: char) -> bool {
-        let at = FILES.iter().position(|f| std::ptr::eq(f, self));
-        at.and_then(|k| first().maps[k].charmap(self.bytes))
-            .is_some_and(|map| map.map(c).is_some())
-    }
-}
-
-/// Whether any file in FILES has a glyph for `c`.
-pub fn covers(c: char) -> bool {
-    coverage::covers(c)
-}
-
-/// Whether `c` is only in the emoji font: a text font's glyph for it wins, so it is not emoji.
-pub fn is_emoji(c: char) -> bool {
-    coverage::is_emoji(c)
-}
-
-/// The collection Slint draws text from: system fonts off, FILES registered where they lie.
-pub fn collection() -> fontique::Collection {
-    build().0
-}
-
-/// The first build: its character maps stay for `FontFile::covers`, its collection waits for `install`.
-struct First {
-    maps: Vec<fontique::CharmapIndex>,
-    spare: Mutex<Option<fontique::Collection>>,
-}
-
-static FIRST: OnceLock<First> = OnceLock::new();
 static BUILDS: AtomicUsize = AtomicUsize::new(0);
-
-fn first() -> &'static First {
-    FIRST.get_or_init(|| {
-        let (collection, maps) = build();
-        First {
-            maps,
-            spare: Mutex::new(Some(collection)),
-        }
-    })
-}
 
 /// How many collections `build` has made, for tests.
 #[doc(hidden)]
@@ -94,8 +53,8 @@ pub fn builds() -> usize {
     BUILDS.load(Ordering::Relaxed)
 }
 
-/// The collection, and each file's character map, in FILES order.
-fn build() -> (fontique::Collection, Vec<fontique::CharmapIndex>) {
+/// The collection Slint draws text from: system fonts off, FILES registered where they lie.
+pub fn collection() -> fontique::Collection {
     BUILDS.fetch_add(1, Ordering::Relaxed);
     let mut collection = fontique::Collection::new(fontique::CollectionOptions {
         shared: false,
@@ -103,7 +62,6 @@ fn build() -> (fontique::Collection, Vec<fontique::CharmapIndex>) {
     });
     // Each family once, in FILES order.
     let mut families: Vec<(&FontFile, fontique::FamilyId)> = Vec::new();
-    let mut maps = Vec::new();
     for file in &FILES {
         // The Arc holds the `&'static [u8]` itself: the blob points at the bytes, uncopied.
         let blob = fontique::Blob::new(Arc::new(file.bytes));
@@ -113,10 +71,7 @@ fn build() -> (fontique::Collection, Vec<fontique::CharmapIndex>) {
         };
         let added = collection.register_fonts(blob, Some(named));
         let id = match added.as_slice() {
-            [(id, fonts)] if weights(fonts) == [file.weight] => {
-                maps.push(fonts[0].charmap_index());
-                *id
-            }
+            [(id, fonts)] if weights(fonts) == [file.weight] => *id,
             _ => panic!("{}: not one font of weight {}", file.file, file.weight),
         };
         match families.iter().find(|(_, known)| *known == id) {
@@ -155,12 +110,12 @@ fn build() -> (fontique::Collection, Vec<fontique::CharmapIndex>) {
     ] {
         collection.set_generic_families(generic, family(name).map(|(_, id)| *id));
     }
-    // Parley sends only clusters with emoji presentation here; the rest go by script.
+    // Parley sends a cluster with emoji presentation (U+FE0F) here from any script.
     collection.set_generic_families(
         fontique::GenericFamily::Emoji,
         family(EMOJI).map(|(_, id)| *id),
     );
-    (collection, maps)
+    collection
 }
 
 fn weights(fonts: &[fontique::FontInfo]) -> Vec<u16> {
@@ -169,8 +124,7 @@ fn weights(fonts: &[fontique::FontInfo]) -> Vec<u16> {
 
 /// Gives `collection()` to Slint on this thread. Errors once Slint's platform is set.
 pub fn install() -> Result<(), slint::PlatformError> {
-    let spare = first().spare.lock().unwrap().take();
-    fontique_012::set_shared_collection(spare.unwrap_or_else(collection))
+    fontique_012::set_shared_collection(collection())
 }
 
 /// The families Slint can draw from on this thread, sorted. Needs the platform set.

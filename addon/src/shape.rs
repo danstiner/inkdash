@@ -183,6 +183,20 @@ mod tests {
     }
 
     #[test]
+    fn the_labels_are_prepared() {
+        let l = ClockLabels::at(&zone("America/New_York"), at("2025-12-09T03:00:00Z"));
+        let c = l.clock();
+        for label in [
+            c.today.weekday,
+            c.today.date,
+            c.tomorrow.weekday,
+            c.tomorrow.date,
+        ] {
+            assert_eq!(label, crate::text::display(label));
+        }
+    }
+
+    #[test]
     fn a_day_starts_at_local_midnight_as_an_instant() {
         let l = ClockLabels::at(&zone("America/New_York"), at("2025-12-09T03:00:00Z"));
         let c = l.clock();
