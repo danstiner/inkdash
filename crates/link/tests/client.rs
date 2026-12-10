@@ -185,10 +185,9 @@ fn a_state_reaches_the_sink() {
 
 #[test]
 fn a_text_frame_is_dropped() {
-    // A text frame is UTF-8, and a message never is: its first byte is a CBOR array header,
-    // 0x80 or above, which cannot start a UTF-8 string. So no text frame can decode as a
-    // message by its content. What this checks is that text neither reaches the rules nor
-    // ends the session, and that the same bytes as binary do give a state.
+    // A message starts with a CBOR array header, 0x80 or above, which cannot start UTF-8, so
+    // no text frame can hold one. This checks that text neither reaches the rules nor ends
+    // the session, and that the same bytes as binary give a state.
     let bytes = state();
     assert!(std::str::from_utf8(&bytes).is_err());
     let (listener, port) = listener();
