@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod ha;
+pub mod locale;
 pub mod options;
 pub mod shape;
 pub mod text;
