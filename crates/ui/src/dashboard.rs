@@ -216,6 +216,7 @@ mod tests {
                 pattern: "{h}:{mm} {p}",
                 with_weekday: "{E} {h}:{mm} {p}",
                 periods: PERIODS[..].into(),
+                bare: None,
             },
             weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
             digits: None,

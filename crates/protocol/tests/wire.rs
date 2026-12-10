@@ -654,6 +654,7 @@ fn with_locale() -> DashState<'static> {
                 pattern: "{h}:{mm} {p}",
                 with_weekday: "{E} {h}:{mm} {p}",
                 periods: Periods::from(&PERIODS[..]),
+                bare: None,
             },
             weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
             digits: None,
