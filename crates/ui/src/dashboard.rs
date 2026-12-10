@@ -1,4 +1,4 @@
-//! What the dashboard says of what the device has seen. The firmware fills a `Seen` from its
+//! What the dashboard says of what the device has seen. The caller fills a `Seen` from its
 //! link to the add-on; nothing here reads a clock.
 
 use protocol::{
@@ -13,7 +13,7 @@ pub const WIDGETS: [&str; 7] = ["masthead", "", "", "", "", "", ""];
 
 const DAY_MS: i64 = 86_400_000;
 
-/// Days back after which the line stops dating the last word.
+/// Days back from which the line stops dating the last word.
 const STALE_DAYS: i64 = 7;
 
 /// For a state with no locale: the fallback's time with English short weekdays. The fallback
@@ -27,8 +27,8 @@ const ENGLISH: Locale = Locale {
     digits: None,
 };
 
-/// How the link to the add-on stands. The firmware makes it from `link::Status`, and from
-/// having no settings (`NotSetUp`); `ui` has its own enum so that it need not build `link`.
+/// How the link to the add-on stands: `link::Status`, and having no settings (`NotSetUp`).
+/// `ui` has its own enum so that it need not build `link`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Heard {
     #[default]
@@ -69,21 +69,26 @@ pub fn masthead(seen: &Seen) -> Masthead {
 }
 
 /// When the masthead next changes with no word from the add-on: a day of the clock starts,
-/// its last one ends or, while the add-on is lost and the line still dates its last word, the
-/// local day turns. A stale line can't change, and a wake costs power.
+/// its last one ends or, while the add-on is lost, the line gains its weekday or goes stale.
+/// It changes at no other midnight, and a wake costs power.
 pub fn changes_at(seen: &Seen) -> Option<UtcMillis> {
     let (state, now) = (seen.state?, seen.now?);
     let tz = &state.context.tz;
     let days = clock(state).map(|c| [c.today.starts, c.tomorrow.starts, tomorrow_ends(&c, tz)]);
     let offset = offset_ms(tz, now);
-    let midnight = (local_day(now, offset) + 1)
-        .saturating_mul(DAY_MS)
-        .saturating_sub(offset);
-    let dated = seen.last_heard.is_some_and(|heard| {
-        local_day(now, offset).saturating_sub(local_day(heard, offset)) < STALE_DAYS
+    let lost = (seen.heard == Heard::Lost)
+        .then_some(seen.last_heard)
+        .flatten();
+    let line = lost.and_then(|heard| {
+        let (today, heard) = (local_day(now, offset), local_day(heard, offset));
+        let day = match today.saturating_sub(heard) {
+            ..=0 => heard + 1,
+            back if back < STALE_DAYS => heard + STALE_DAYS,
+            _ => return None,
+        };
+        Some(UtcMillis(day.saturating_mul(DAY_MS).saturating_sub(offset)))
     });
-    let midnight = (seen.heard == Heard::Lost && dated).then_some(UtcMillis(midnight));
-    let all = days.into_iter().flatten().chain(midnight);
+    let all = days.into_iter().flatten().chain(line);
     all.filter(|at| *at > now).min()
 }
 
@@ -339,8 +344,13 @@ mod tests {
         assert_eq!(at(Heard::Online, 0), Some(24 * HOUR));
         assert_eq!(at(Heard::Online, 24 * HOUR), Some(48 * HOUR));
         assert_eq!(at(Heard::Online, 48 * HOUR), None);
-        // Lost, a line that is not stale also wakes at each local midnight.
-        assert_eq!(at(Heard::Lost, 50 * HOUR), Some(72 * HOUR));
+        // Lost two days on, the line next changes when it goes stale, not at each midnight.
+        assert_eq!(at(Heard::Lost, 50 * HOUR), Some(7 * 24 * HOUR));
+        // Lost the same day, it next changes at midnight, when it gains its weekday.
+        assert_eq!(
+            changes_at(&seen(&state, Heard::Lost, 0, HOUR)).map(|at| at.0 - WEDNESDAY),
+            Some(24 * HOUR)
+        );
     }
 
     #[test]
