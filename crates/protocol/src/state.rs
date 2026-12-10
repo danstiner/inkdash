@@ -377,7 +377,7 @@ pub struct DashState<'a> {
     #[b(2)]
     pub slots: Slots<'a>,
     /// How to write times and weekdays. Only full states carry it; without it the device
-    /// writes 24-hour times with ASCII digits.
+    /// writes [`TimeFormat::FALLBACK`](crate::TimeFormat::FALLBACK).
     #[b(3)]
     #[cbor(skip_if = "Option::is_none")]
     pub locale: Option<Locale<'a>>,

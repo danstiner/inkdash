@@ -1,10 +1,14 @@
-//! How the house writes a time, as the add-on sends it.
+//! How the house writes a time, as the add-on sends it, and the formatter that writes one.
 
 use core::fmt;
 
 use minicbor::decode::{self, Decoder};
 use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
+
+const MINUTES_PER_DAY: u16 = 1440;
+/// Bytes scanned for a token's `}`: the longest token, `HH`, and its braces.
+const TOKEN_SCAN: usize = 4;
 
 /// From which minute of the day a label applies, such as "PM" from 720.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
@@ -141,7 +145,7 @@ impl<C> Encode<C> for Periods<'_> {
 /// | `{K}`  | hour, 0 to 11                   |
 /// | `{k}`  | hour, 1 to 24                   |
 /// | `{mm}` | minute, 00 to 59                |
-/// | `{p}`  | the label of the last period whose `from` is at or before the minute |
+/// | `{p}`  | the label of the period with the greatest `from` at or before the minute; a `from` of 1440 or more never matches |
 /// | `{E}`  | the weekday (`with_weekday` only; nothing in `pattern`) |
 ///
 /// Any other text is copied as it is, a `{` that starts no token too.
@@ -157,6 +161,15 @@ pub struct TimeFormat<'a> {
     pub periods: Periods<'a>,
 }
 
+impl TimeFormat<'static> {
+    /// What a device without a [`Locale`] writes: 24 hours, no weekday.
+    pub const FALLBACK: TimeFormat<'static> = TimeFormat {
+        pattern: "{HH}:{mm}",
+        with_weekday: "{HH}:{mm}",
+        periods: Periods::EMPTY,
+    };
+}
+
 /// How the house writes times and weekdays. Sent with full states only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Locale<'a> {
@@ -168,4 +181,97 @@ pub struct Locale<'a> {
     /// What to write for 0 to 9; `None` for ASCII digits.
     #[b(2)]
     pub digits: Option<[&'a str; 10]>,
+}
+
+/// Writes `minute` of the day with `locale`'s patterns, or with [`TimeFormat::FALLBACK`]
+/// when there is none. A `weekday` (0 is Monday) picks `with_weekday`; out of range, it is
+/// the time alone. A `minute` past the day wraps. Allocates nothing.
+pub fn write_time(
+    out: &mut impl fmt::Write,
+    locale: Option<&Locale<'_>>,
+    minute: u16,
+    weekday: Option<usize>,
+) -> fmt::Result {
+    let Some(locale) = locale else {
+        return write_pattern(out, &TimeFormat::FALLBACK, minute, None, None);
+    };
+    let name = weekday.and_then(|day| locale.weekdays.get(day).copied());
+    write_pattern(out, &locale.time, minute, name, locale.digits.as_ref())
+}
+
+fn write_pattern(
+    out: &mut impl fmt::Write,
+    format: &TimeFormat<'_>,
+    minute: u16,
+    weekday: Option<&str>,
+    digits: Option<&[&str; 10]>,
+) -> fmt::Result {
+    let minute = minute % MINUTES_PER_DAY;
+    let (hour, min) = (minute / 60, minute % 60);
+    let mut rest = if weekday.is_some() {
+        format.with_weekday
+    } else {
+        format.pattern
+    };
+    while let Some(open) = rest.find('{') {
+        out.write_str(&rest[..open])?;
+        rest = &rest[open..];
+        // The scan is bounded, so a pattern of many `{` stays linear.
+        let token = rest
+            .as_bytes()
+            .iter()
+            .take(TOKEN_SCAN)
+            .position(|&b| b == b'}')
+            .map(|close| &rest[1..close]);
+        let number = match token {
+            Some("H") => Some((hour, 1)),
+            Some("HH") => Some((hour, 2)),
+            Some("h") => Some((if hour % 12 == 0 { 12 } else { hour % 12 }, 1)),
+            Some("hh") => Some((if hour % 12 == 0 { 12 } else { hour % 12 }, 2)),
+            Some("K") => Some((hour % 12, 1)),
+            Some("k") => Some((if hour == 0 { 24 } else { hour }, 1)),
+            Some("mm") => Some((min, 2)),
+            _ => None,
+        };
+        match (token, number) {
+            (_, Some((value, width))) => write_number(out, value, width, digits)?,
+            (Some("p"), _) => {
+                let label = format
+                    .periods
+                    .iter()
+                    .filter(|p| p.from <= minute)
+                    .max_by_key(|p| p.from)
+                    .map_or("", |p| p.label);
+                out.write_str(label)?;
+            }
+            (Some("E"), _) => out.write_str(weekday.unwrap_or(""))?,
+            _ => {
+                // Not a token: the brace is text.
+                out.write_str("{")?;
+                rest = &rest[1..];
+                continue;
+            }
+        }
+        rest = &rest[token.map_or(0, str::len) + 2..];
+    }
+    out.write_str(rest)
+}
+
+/// Writes `value` (under 100) in at least `width` digits, each through `digits`.
+fn write_number(
+    out: &mut impl fmt::Write,
+    value: u16,
+    width: usize,
+    digits: Option<&[&str; 10]>,
+) -> fmt::Result {
+    let mut digit = |d: u16| match digits {
+        Some(set) => out.write_str(set[usize::from(d)]),
+        None => out.write_char(char::from(b'0' + d as u8)),
+    };
+    if value >= 10 {
+        digit(value / 10)?;
+    } else if width == 2 {
+        digit(0)?;
+    }
+    digit(value % 10)
 }
