@@ -23,6 +23,9 @@ futures-util = { version = "0.3.34", default-features = false, features = ["sink
 # Bundles the tz database, so the image needs no zoneinfo.
 jiff = { version = "1.1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 unicode-normalization = "0.1.26"
+icu = "2.4.0"
+writeable = "0.6.4"
+minicbor = { version = "2.3.1", features = ["std"] }
 
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["macros", "net", "rt", "test-util", "time"] }
