@@ -42,6 +42,7 @@ fn state(n: i64) -> Encoded {
         context: context(n),
         layout: LayoutId::HOME,
         slots: Slots::from(Vec::new()),
+        locale: None,
     };
     Some(encode(&ToDevice::State(state)).into())
 }

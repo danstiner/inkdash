@@ -45,6 +45,8 @@ The device's log goes to `out/device.log` (`scripts/flash.sh [--first] [SECONDS]
 
 [`docs/hardware.md`](docs/hardware.md) lists the E1003's pins and buses and what we measured of its panel controller.
 
+[`docs/rendering.md`](docs/rendering.md) explains how the renderer and the driver keep the panel fast.
+
 ## On the panel
 
 The firmware shows the design gallery's first page at start. Tap with two fingers, or swipe left, to show the next page; swipe right to show the previous one. Every control on a page looks pressed within about 20 ms of the touch and fires when the finger lifts; the log has a `press` line for each (build with `--features clear-ghost` to clear ghosts after each page change). A finger held on the screen at start shows the touch calibration page instead.

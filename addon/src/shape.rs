@@ -122,6 +122,7 @@ pub fn state(context: Context, clock: Clock<'_>) -> DashState<'_> {
             id: home::TOP_1,
             widget: Widget::Clock(clock),
         }]),
+        locale: None,
     }
 }
 

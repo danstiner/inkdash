@@ -261,6 +261,7 @@ mod tests {
                     tomorrow: day(86_400_000),
                 }),
             }]),
+            locale: None,
         }))
     }
 
@@ -318,6 +319,7 @@ mod tests {
                     tomorrow: day(1),
                 }),
             }]),
+            locale: None,
         }));
         assert!(link.heard(&other, t).contains(Change::State));
     }

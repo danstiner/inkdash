@@ -5,6 +5,7 @@
 pub mod app;
 pub mod ha;
 pub mod home;
+pub mod locale;
 pub mod options;
 pub mod server;
 pub mod shape;

@@ -23,6 +23,12 @@ futures-util = { version = "0.3.34", default-features = false, features = ["sink
 # Bundles the tz database, so the image needs no zoneinfo.
 jiff = { version = "1.1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 unicode-normalization = "0.1.26"
+writeable = "0.6.4"
+minicbor = { version = "2.3.1", features = ["std"] }
+icu_datetime = "2.4.0"
+icu_decimal = "2.4.0"
+icu_locale = "2.4.0"
+icu_provider = "2.4.0"
 
 [dev-dependencies]
 link = { path = "../crates/link" }
