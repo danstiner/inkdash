@@ -407,14 +407,11 @@ impl<T> Pipeline<T> {
         };
         let live = &self.live.0;
         live.press(c.tap.x + c.tap.w / 2, c.tap.y + c.tap.h / 2);
-        // The look is drawn into a frame of the whole box, which is the most it can be: the cut
-        // first, then Slint's rows over it, each straight into place. What Slint redrew is the
-        // area, which is known only once it has drawn, so the frame is cropped to it after.
+        // Slint's rows go straight into a frame of the whole box, which is the most the look can
+        // be; the area is known only once it has drawn. Nothing else is read or cut until then,
+        // so a box much wider than what changed costs a clear, not a copy of the frame shown.
         let panel = self.panel;
-        let mut pressed = self.shown.area(clip);
-        if let Some(inside) = c.drawn.overlap(&clip) {
-            black_or_white(&panel, clip, inside, &mut pressed);
-        }
+        let mut pressed = vec![0; clip.words() * usize::from(clip.h)];
         let mut row = |y: u16, x: u16, words: &[u16]| {
             let at = panel.words_at(clip, x, y, (words.len() * 4) as u16);
             pressed[at].copy_from_slice(words);
@@ -437,6 +434,24 @@ impl<T> Pipeline<T> {
             pressed.copy_within(from..from + words, to);
         }
         pressed.truncate(words * usize::from(area.h));
+        pressed.shrink_to_fit();
+        // Where Slint redrew nothing within the area, the cut alone makes the pressed look.
+        let redrawn = |x: u16, y: u16| {
+            Surface::areas(region.as_ref(), Some(clip)).any(|r| r.holds(Rect::new(x, y, 4, 1)))
+        };
+        if !Surface::areas(region.as_ref(), Some(clip)).any(|r| r.holds(area)) {
+            for (y, x) in (area.y..area.bottom())
+                .flat_map(|y| (area.x..area.right()).step_by(4).map(move |x| (y, x)))
+            {
+                if !redrawn(x, y) {
+                    let at = panel.words_at(area, x, y, 4);
+                    pressed[at.clone()].copy_from_slice(&normal[at]);
+                    if let Some(inside) = c.drawn.overlap(&Rect::new(x, y, 4, 1)) {
+                        black_or_white(&panel, area, inside, &mut pressed);
+                    }
+                }
+            }
+        }
         Some(Look {
             area,
             normal,
