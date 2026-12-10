@@ -10,6 +10,7 @@ mod calibrate;
 mod device;
 mod heap;
 mod io;
+mod settings;
 mod touch;
 
 use std::collections::VecDeque;
@@ -79,6 +80,10 @@ fn main() -> anyhow::Result<()> {
     log::info!("boot: rails up");
     // A UI thread that has already stopped has no use for it.
     let _ = up.send(());
+    match settings::load() {
+        Ok(stored) => log::info!("settings: {}", settings::describe(&stored)),
+        Err(e) => log::error!("settings: {e:?}"),
+    }
     let board::I2cSide { mut i2c, touch_int } = i2c.open()?;
     let Some(gt) = find_touch(&mut i2c) else {
         // The UI runs without touch; this task only keeps the bus.
