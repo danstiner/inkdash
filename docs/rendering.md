@@ -61,7 +61,7 @@ The controller keeps an image in its own memory. A load changes that memory and 
 
 **A look.** `Look` is a control's area and the waveform that releases it. Its pixels are in the pressed frame, at the control's place. `Pipeline::looks` lays one down whole: the control's clip box (its drawn box on the grid) is copied from the kept frame, then Slint's rows for the pressed state are drawn over it, through the cut zone (`Zones::cut`) so that every pixel of the drawn box is black or white, text included, and DU can show it. The area is what Slint redrew within the clip box; the kept pixels around the control's ink are the same in both frames.
 
-Controls never overlap: a test holds the drawn boxes of every page apart. `Scheduler::set_controls` applies the rule to the drawn boxes on the grid, in two passes: the controls that stay first, then the new ones in order. A new control that overlaps one already placed is not asked for a look, so a touch on it shows no press; the log says so once for the page. A stale control that is still pressed on the panel keeps its place until its release; other stale looks do not count.
+Controls never overlap: a test holds the drawn boxes of every page apart. `Scheduler::set_controls` applies the rule to the drawn boxes on the grid, in two passes: the controls that stay first, then the new ones in order. A new control that overlaps one already placed is not asked for a look, so a touch on it shows no press; the log says so once for the page. Stale looks do not count, but a new control waits to load its look until an overlapping stale control still pressed on the panel has been released.
 
 | When | Sent to the controller | Table |
 |---|---|---|

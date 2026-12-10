@@ -134,7 +134,7 @@ impl Scheduler {
     /// press. One that was pressed is released to the kept frame.
     ///
     /// A new control whose drawn box, on the grid, overlaps one that stays or one placed
-    /// before it is not asked: it has no look. A stale slot counts only while it is still pressed on the panel. Looks are laid down
+    /// before it is not asked: it has no look. Stale slots do not count; a new control waits, unloaded, for a stale one it overlaps that is still pressed on the panel. Looks are laid down
     /// at their own places, so overlapping ones would spoil each other.
     ///
     /// Give a change's updates first, then its controls: an update marks the controls it goes
@@ -159,10 +159,6 @@ impl Scheduler {
                 placed[b] = old[i].take();
                 taken.push(boxes.drawn.aligned(&self.panel));
             }
-        }
-        // A stale control still on the panel will load and show over its area at its release.
-        for s in old.iter().flatten().filter(|s| s.panel) {
-            taken.push(s.control.boxes.drawn.aligned(&self.panel));
         }
         self.bare = (0, 0);
         for (b, &boxes) in boxes.iter().enumerate() {
@@ -321,6 +317,14 @@ impl Scheduler {
         self.updates.iter().any(|u| self.slots[i].under(&u.area))
     }
 
+    /// Whether a stale control that overlaps control `i`'s area is still pressed on the panel:
+    /// its release will load and show over the overlap, so nothing of `i` goes into memory yet.
+    fn behind(&self, i: usize) -> bool {
+        let area = self.slots[i].control.look.area;
+        let held = |(j, s): (usize, &Slot)| j != i && s.stale && s.panel && s.under(&area);
+        self.slots.iter().enumerate().any(held)
+    }
+
     /// The control to show next: a press before a release, then whichever has waited longest.
     /// A press waits for an update over it.
     fn next_show(&self) -> Option<usize> {
@@ -328,7 +332,7 @@ impl Scheduler {
             let (s, press) = (&self.slots[i], self.wants(i));
             let p = s.press.as_ref()?;
             let since = if press { p.timing.touch } else { p.timing.lift };
-            let free = !press || !self.under_update(i);
+            let free = !press || !(self.under_update(i) || self.behind(i));
             (s.panel != press && free).then_some((!press, since, i))
         });
         waiting.min().map(|(.., i)| i)
@@ -340,7 +344,7 @@ impl Scheduler {
         let waits = |i: usize| self.slots[i].memory == Some(!self.slots[i].panel);
         let may = |i: usize| {
             let s = &self.slots[i];
-            s.panel || !(s.stale || self.under_update(i))
+            s.panel || !(s.stale || self.under_update(i) || self.behind(i))
         };
         let mut all = self.held.into_iter().chain(0..self.slots.len());
         all.find(|&i| may(i) && !waits(i))

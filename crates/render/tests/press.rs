@@ -415,10 +415,10 @@ fn a_kept_control_takes_its_place_before_a_new_one_that_overlaps_it() {
 }
 
 #[test]
-fn a_stale_control_still_on_the_panel_holds_its_place() {
+fn a_new_control_waits_for_an_overlapping_stale_one_still_on_the_panel() {
     let mut r = Rig::new();
     // C is held across a page change that leaves it stale until its release. D overlaps it, so
-    // D has no look: it is not loaded over C's release, and C's release shows no pressed pixels.
+    // D's look is not loaded until C is released, so C's release shows no pressed pixels.
     r.play(&[(0, Touch(150, 340))]);
     r.steps(Some(300));
     let controls = controls(r.flips);
@@ -434,10 +434,12 @@ fn a_stale_control_still_on_the_panel_holds_its_place() {
         }
         Some(d.look)
     });
-    assert_eq!((asked, r.s.bare()), (0, (1, 0)));
+    assert_eq!((asked, r.s.bare()), (1, (0, 0)));
     r.steps(Some(500));
     r.run(&[(600, Lift)]);
     assert!(r.is_as_expected() && r.s.settled());
+    // Then D is prepared: its pressed look waits in memory.
+    assert!(r.waits(3));
 }
 
 #[test]
