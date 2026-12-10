@@ -6,7 +6,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-use protocol::{Read, ToDevice, UtcMillis, Widget, decode, home};
+use protocol::{Read, ToDevice, UtcMillis, Widget, decode, home, write_time};
 
 static CALLS: AtomicUsize = AtomicUsize::new(0);
 
@@ -62,6 +62,7 @@ fn reads_without_allocating(bytes: &[u8], has_locale: bool) {
     let mut weekdays = 0;
     let mut clocks = 0;
     let mut periods = 0;
+    let mut written = 0;
     if let Ok(Read::Message(ToDevice::State(state))) = &read {
         if let Some(locale) = &state.locale {
             periods = locale.time.periods.iter().count();
@@ -76,10 +77,21 @@ fn reads_without_allocating(bytes: &[u8], has_locale: bool) {
         }
     }
     let allocations = CALLS.load(Relaxed) - before;
+    // Formatting is checked apart from the read: a `String` allocates.
+    if let Ok(Read::Message(ToDevice::State(state))) = &read
+        && let Some(locale) = &state.locale
+    {
+        let mut out = String::new();
+        write_time(&mut out, Some(locale), 1265, Some(0)).unwrap();
+        written = out.len();
+    }
     // Use the values so nothing is optimised away, then assert.
     let (weekdays, starts) = std::hint::black_box((weekdays, starts));
     assert!(weekdays > 0 && starts > UtcMillis(0) && clocks == 1);
-    assert_eq!(periods, if has_locale { 2 } else { 0 });
+    assert_eq!(
+        (periods, written),
+        if has_locale { (2, 11) } else { (0, 0) }
+    );
     assert!(matches!(read, Ok(Read::Message(ToDevice::State(_)))));
     assert_eq!(allocations, 0, "a state read must not touch the heap");
 }
