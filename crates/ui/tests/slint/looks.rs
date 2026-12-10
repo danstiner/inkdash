@@ -108,7 +108,7 @@ pub fn each_pressed_look_is_the_one_m1_drew() -> Result<(), String> {
 }
 
 pub fn a_look_stays_in_its_drawn_box_on_the_grid() -> Result<(), String> {
-    for view in VIEWS {
+    for &(_, view) in ui::views() {
         let (p, all) = looks(view);
         for (c, look) in all {
             let look = look.ok_or("a control has no look")?;
