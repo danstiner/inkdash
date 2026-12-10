@@ -3,37 +3,28 @@
 # the add-on's host, port and token. Nothing the script is given is printed, logged or put on a
 # command line; the values pass through files in a private folder that is removed on every exit.
 # Usage: scripts/provision.sh [--dummy] [--pin CERT_FILE]
-#        scripts/provision.sh --leak-check
 # Run it in a terminal with the E1003 plugged in. It asks for each value; the password and the
 # token are not echoed. The port is 8766 unless you type another.
 # --dummy writes made-up values and asks nothing.
 # --pin also writes CERT_FILE (a public certificate) as the blob `pin`.
-# --leak-check asks for the same values and prints how many times each is in `git log -p --all` and
-# in out/, and nothing else.
 # Environment: ESPFLASH_PORT, as for flash.sh.
 # The key names are firmware/src/settings.rs's; keep the two in step.
 set -eu
 
 dummy=
 pin=
-check=
 while [ $# -gt 0 ]; do
     case "$1" in
         --dummy) dummy=1 ;;
-        --leak-check) check=1 ;;
         --pin)
-            [ $# -ge 2 ] || { echo "usage: $0 [--dummy] [--pin CERT_FILE] | --leak-check" >&2; exit 2; }
+            [ $# -ge 2 ] || { echo "usage: $0 [--dummy] [--pin CERT_FILE]" >&2; exit 2; }
             pin=$2
             shift
             ;;
-        *) echo "usage: $0 [--dummy] [--pin CERT_FILE] | --leak-check" >&2; exit 2 ;;
+        *) echo "usage: $0 [--dummy] [--pin CERT_FILE]" >&2; exit 2 ;;
     esac
     shift
 done
-if [ -n "$check" ] && { [ -n "$dummy" ] || [ -n "$pin" ]; }; then
-    echo "error: --leak-check takes no other option." >&2
-    exit 2
-fi
 if [ -n "$pin" ] && [ ! -f "$pin" ]; then
     echo "error: the --pin file is not a file." >&2
     exit 2
@@ -83,25 +74,6 @@ else
     port=${port:-8766}
 fi
 
-if [ -n "$check" ]; then
-    # Each value is searched for with its own pattern file, so no value is on a command line.
-    for name in ssid psk host token; do
-        eval "value=\$$name"
-        if [ -z "$value" ]; then
-            echo "$name: empty, not searched"
-            continue
-        fi
-        printf '%s' "$value" > "$work/pattern"
-        history=$(git log -p --all | grep -aoF -f "$work/pattern" | wc -l)
-        files=0
-        if [ -d out ]; then
-            files=$(grep -raoF -f "$work/pattern" out | wc -l)
-        fi
-        echo "$name: $((history)) in git history, $((files)) in out/"
-    done
-    value=
-    exit 0
-fi
 
 # The partition's place comes from the table the firmware is flashed with.
 read -r offset size < <(awk -F'[ ,]+' '$1 == "nvs" { print $4, $5 }' firmware/partitions.csv)
