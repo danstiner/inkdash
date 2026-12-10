@@ -10,6 +10,7 @@ mod calibrate;
 mod device;
 mod heap;
 mod io;
+mod settings;
 mod touch;
 
 use std::collections::VecDeque;
@@ -74,6 +75,10 @@ fn main() -> anyhow::Result<()> {
     ThreadSpawnConfiguration::default().set()?;
     ui?;
     log::info!("boot: UI thread spawned");
+    match settings::load() {
+        Ok(stored) => log::info!("settings: {}", settings::describe(&stored)),
+        Err(e) => log::error!("settings: {e:?}"),
+    }
     let board::I2cSide { mut i2c, touch_int } = i2c.open()?;
     let Some(gt) = find_touch(&mut i2c) else {
         // The UI runs without touch; this task only keeps the bus.
