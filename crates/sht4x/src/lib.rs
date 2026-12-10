@@ -19,7 +19,8 @@ const ADDRESS: u8 = 0x44;
 /// Measure with high repeatability, no heater.
 const MEASURE_HIGH: u8 = 0xFD;
 
-/// The least wait between `start` and `finish`.
+/// The wait between `start` and `finish`: command 0xFD (high repeatability) takes at most
+/// 8.3 ms by the datasheet, so 10 ms always covers it.
 pub const MEASURE_MS: u32 = 10;
 
 /// Requests a measurement, waits for it, and converts the temperature word.
