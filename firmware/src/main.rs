@@ -335,7 +335,7 @@ fn gallery(
         while let Some((fingers, raw, at)) = runner.controller().reads.pop_front() {
             runner.report(fingers, raw, at);
         }
-        unlogged.extend(runner.timings());
+        runner.drain_timings(&mut unlogged);
         if runner.settled() {
             failures = 0;
             // Logging takes time the touch controller is not listened to.

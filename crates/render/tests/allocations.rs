@@ -96,7 +96,8 @@ fn a_press_and_its_release_allocate_nothing() {
         now: Duration::ZERO,
         until: Duration::ZERO,
     };
-    let press = |s: &mut Scheduler, c: &mut Idle| {
+    let mut timings = Vec::with_capacity(128);
+    let mut press = |s: &mut Scheduler, c: &mut Idle| {
         s.touch((200, 140), c.now);
         for _ in 0..4 {
             while s.step(c, shown, pressed).unwrap() {}
@@ -107,6 +108,8 @@ fn a_press_and_its_release_allocate_nothing() {
             while s.step(c, shown, pressed).unwrap() {}
             c.wait().unwrap();
         }
+        timings.clear();
+        s.drain_timings(&mut timings);
     };
     // Every press after the first, however many, takes nothing from the allocator.
     for _ in 0..1 {

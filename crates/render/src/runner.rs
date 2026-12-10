@@ -246,6 +246,11 @@ impl<T, C: Controller> Runner<T, C> {
         self.scheduler.timings()
     }
 
+    /// `timings`, appended to `out` with no allocation of its own.
+    pub fn drain_timings(&mut self, out: &mut Vec<PressTiming>) {
+        self.scheduler.drain_timings(out);
+    }
+
     /// Of the controls now on screen, how many have no look and show no press: the first
     /// count overlap another control placed before them, the second had nothing to redraw.
     pub fn bare(&self) -> (usize, usize) {

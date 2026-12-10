@@ -467,8 +467,16 @@ impl Scheduler {
         idle && self.updates.is_empty() && self.fast && self.to_prepare().is_none()
     }
 
-    /// The presses that have finished since the last call, oldest first.
+    /// Appends the presses that have finished since the last call to `out`, oldest first. The
+    /// queue keeps its buffer, so this allocates only if `out` has to grow.
+    pub fn drain_timings(&mut self, out: &mut Vec<PressTiming>) {
+        out.extend(self.done.drain(..).rev());
+    }
+
+    /// `drain_timings` into a new `Vec`.
     pub fn timings(&mut self) -> Vec<PressTiming> {
-        std::mem::take(&mut self.done).into_iter().rev().collect()
+        let mut out = Vec::new();
+        self.drain_timings(&mut out);
+        out
     }
 }
