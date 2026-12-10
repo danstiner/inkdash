@@ -593,6 +593,31 @@ fn a_release_is_gc16_only_when_an_update_touched_the_held_control() {
     // An update beside it leaves its own waveform. One over it, in either waveform, is GC16,
     // and leaves nothing under-driven.
     assert_eq!(tap(Some((BESIDE, Waveform::Gc16))), du);
+    assert_eq!(tap(Some((BESIDE, Waveform::Du))), du);
     assert_eq!(tap(Some((OVER_B, Waveform::Du))), gc16);
     assert_eq!(tap(Some((OVER_B, Waveform::Gc16))), gc16);
+}
+
+#[test]
+fn an_update_queued_before_a_later_one_over_the_held_control_is_gc16() {
+    let mut r = Rig::new();
+    r.play(&[(0, ON_A)]);
+    r.steps(Some(300));
+    // The first update, DU, redraws A's area as it is, grey top row and all. The second
+    // changes the grey, and the release already shows it. Loading the first's older levels
+    // in DU would leave that grey under DU.
+    let area = r.looks[0].area;
+    let first = Update {
+        area,
+        levels: levels(area, usize::MAX, r.flips),
+        waveform: Waveform::Du,
+        clear_ghost: false,
+    };
+    r.s.update(first);
+    let second = r.flip(OVER_A);
+    r.s.update(second);
+    set_controls(&mut r.s, r.flips);
+    r.run(&[(600, Lift)]);
+    assert!(r.m.panel.levels == r.page && r.m.under_driven() == 0 && r.s.settled());
+    assert!(!r.said().contains("U:Du"), "{}", r.said());
 }

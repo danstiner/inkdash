@@ -29,6 +29,8 @@ impl Update {
     /// own diffs, converge on that frame.
     pub fn source<'a>(&'a self, shown: &'a [u16]) -> (Rect, &'a [u16]) {
         if self.levels.is_empty() {
+            let words = self.area.words() * usize::from(self.area.h);
+            debug_assert_eq!(shown.len(), words, "an update with no levels is the screen");
             (self.area, shown)
         } else {
             (self.area, &self.levels)

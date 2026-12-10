@@ -43,7 +43,8 @@ pub struct PressTiming {
 
 struct Slot {
     control: Control,
-    /// GC16 when a pixel the press changed ends grey.
+    /// GC16 when a pixel the press changed ends grey, or once an update has gone over the
+    /// control while it was held.
     release: Waveform,
     /// The controls whose looks differ from this one's where their areas meet. Of such a
     /// pair only one can wait in memory, or be pressed, at a time.
@@ -132,10 +133,11 @@ impl Scheduler {
     /// The controls on screen once every update given so far is shown, by their boxes. One
     /// whose boxes are as before, with no update over its area, stays as it is, prepared or
     /// pressed. `look` is asked for any other: with a look it is loaded, after the updates
-    /// over it; with none it takes no press. One that was pressed is released as it was.
+    /// over it; with none it takes no press. One that was pressed is released to the kept
+    /// frame.
     ///
     /// Give a change's updates first, then its controls. A pressed control that is gone with
-    /// no update over it would be released, in its old look, over the new one.
+    /// no update over it would be released to a frame that has no use for it.
     pub fn set_controls(
         &mut self,
         boxes: &[ControlBox],
@@ -191,6 +193,10 @@ impl Scheduler {
     /// goes over. Every control it goes over is out of date and takes no touch until the
     /// next `set_controls`, which must follow. A press there whose ink has not started is
     /// forgotten.
+    ///
+    /// Over a held control, the release shows the kept frame, which already has every queued
+    /// update's change. An update queued earlier then loads older levels over it, and in DU
+    /// would leave a pixel the later one changed grey under DU: those go in GC16.
     pub fn update(&mut self, update: Update) {
         for (i, s) in self.slots.iter_mut().enumerate() {
             if s.under(&update.area) {
@@ -202,6 +208,10 @@ impl Scheduler {
                 if s.panel {
                     s.memory = None;
                     s.release = Waveform::Gc16;
+                    let area = s.control.look.area;
+                    for u in self.updates.iter_mut().filter(|u| u.area.intersects(&area)) {
+                        u.waveform = Waveform::Gc16;
+                    }
                 }
                 if !s.panel && s.press.take().is_some() && self.held == Some(i) {
                     self.held = None;
