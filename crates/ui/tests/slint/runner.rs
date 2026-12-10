@@ -1,7 +1,5 @@
 //! The whole loop on the model controller: touch reports in, the panel's commands out.
 
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::time::Duration;
 
 use golden::{Image, eq};
@@ -53,6 +51,10 @@ impl Rig {
     fn turn(&mut self) -> Result<(), String> {
         let step = self.r.step().map_err(|e| format!("{e:?}"))?;
         self.events.extend(step.event);
+        // Reports read during a load reach the runner after it, as on the device.
+        while let Some((fingers, on, at)) = self.r.controller().read.pop_front() {
+            self.r.report(fingers, on, at);
+        }
         if step.sent || step.event.is_some() {
             return Ok(());
         }
@@ -230,27 +232,18 @@ pub fn a_press_that_strays_fires_nothing() -> Result<(), String> {
 
 pub fn a_touch_during_a_long_load_is_stamped_when_it_happened() -> Result<(), String> {
     let mut rig = rig(|app| app.set_view(View::Glyphs))?;
-    // The finger goes down 200 ms from now, on a button of the page that is then loading. A
-    // device reads touch between a load's chunks, and stamps the report then.
+    // The finger goes down 200 ms from now, on a button of the page that is then loading.
     let drawn = BUTTONS[3].1;
     let on = centre(drawn);
     let down = rig.now() + ms(200);
-    let read = Rc::new(RefCell::new(None));
-    let seen = read.clone();
-    rig.r.controller().between = Some(Box::new(move |now| {
-        if now >= down {
-            seen.borrow_mut().get_or_insert(now);
-        }
-    }));
+    rig.r.controller().arriving.push_back((1, Some(on), down));
     rig.r.controller().log.clear();
     rig.r.redraw(|app| app.set_view(View::Buttons));
-    while read.borrow().is_none() {
+    while !rig.r.controller().arriving.is_empty() {
         rig.turn()?;
     }
-    let at = read.borrow().ok_or("no report")?;
-    eq(at - down < ms(4), true)?;
+    let at = down;
     (rig.finger, rig.reported) = (Some(on), at);
-    rig.r.report(1, Some(on), at);
     rig.run(1500)?;
     rig.lift();
     rig.settle()?;
@@ -388,15 +381,17 @@ pub fn a_change_retakes_only_the_looks_it_goes_over() -> Result<(), String> {
 
 pub fn a_finger_held_through_a_page_load_is_one_touch() -> Result<(), String> {
     let mut rig = rig(|app| app.set_view(View::Glyphs))?;
-    // Nothing reads touch during this load: over a second with no report, of which only the
-    // ms after it was spent listening.
+    // A report every 10 ms through a load of over a second, all taken after it.
     rig.touch((900, 1300));
     let start = rig.now();
+    for i in 1..=100 {
+        let read = (1, Some((900, 1300)), start + ms(10 * i));
+        rig.r.controller().arriving.push_back(read);
+    }
     rig.r.redraw(|app| app.set_view(View::Buttons));
     while rig.now() < start + ms(1000) {
         rig.turn()?;
     }
-    rig.r.quiet(ms(1));
     rig.run(1500)?;
     rig.lift();
     rig.settle()?;

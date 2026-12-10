@@ -4,6 +4,7 @@ mod gestures;
 pub mod model;
 mod pipeline;
 mod press;
+mod queue;
 mod runner;
 mod surface;
 mod touch;
@@ -11,6 +12,7 @@ pub use gestures::{Direction, Event, Gestures};
 pub use model::{Controller, send};
 pub use pipeline::{Look, Pipeline, Update, Waveform, diff};
 pub use press::{Control, PressTiming, Scheduler};
+pub use queue::Queue;
 pub use runner::{Runner, Step};
 pub use surface::Surface;
 #[doc(hidden)]

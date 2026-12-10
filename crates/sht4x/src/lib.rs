@@ -5,7 +5,8 @@
 #[cfg(test)]
 extern crate std;
 
-use embedded_hal::delay::DelayNs;
+pub mod schedule;
+
 use embedded_hal::i2c::I2c;
 
 /// A failed read: the bus, or a checksum that does not match.
@@ -19,10 +20,17 @@ const ADDRESS: u8 = 0x44;
 /// Measure with high repeatability, no heater.
 const MEASURE_HIGH: u8 = 0xFD;
 
-/// Requests a measurement, waits for it, and converts the temperature word.
-pub fn celsius<B: I2c, D: DelayNs>(bus: &mut B, delay: &mut D) -> Result<f32, Error<B::Error>> {
-    bus.write(ADDRESS, &[MEASURE_HIGH]).map_err(Error::Bus)?;
-    delay.delay_ms(10);
+/// The wait between `start` and `finish`: command 0xFD (high repeatability) takes at most
+/// 8.3 ms by the datasheet, so 10 ms always covers it.
+pub const MEASURE_MS: u32 = 10;
+
+/// Requests a measurement. The bus is free for other devices until `finish`.
+pub fn start<B: I2c>(bus: &mut B) -> Result<(), Error<B::Error>> {
+    bus.write(ADDRESS, &[MEASURE_HIGH]).map_err(Error::Bus)
+}
+
+/// Reads the result; call it `MEASURE_MS` or more after `start`.
+pub fn finish<B: I2c>(bus: &mut B) -> Result<f32, Error<B::Error>> {
     let mut b = [0u8; 6];
     bus.read(ADDRESS, &mut b).map_err(Error::Bus)?;
     if crc8(&b[0..2]) != b[2] || crc8(&b[3..5]) != b[5] {
@@ -49,7 +57,7 @@ fn crc8(data: &[u8]) -> u8 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use core::cell::RefCell;
     use embedded_hal::i2c::{
@@ -58,7 +66,7 @@ mod tests {
     use std::vec::Vec;
 
     #[derive(Debug, PartialEq, Eq)]
-    struct Nack;
+    pub(crate) struct Nack;
 
     impl I2cError for Nack {
         fn kind(&self) -> ErrorKind {
@@ -70,8 +78,6 @@ mod tests {
     enum Event {
         Write(Vec<u8>),
         Read(usize),
-        /// Nanoseconds waited.
-        Wait(u64),
     }
 
     /// Answers at 0x44 with `reply` once a measurement is requested.
@@ -109,22 +115,6 @@ mod tests {
         }
     }
 
-    struct FakeDelay<'a> {
-        log: &'a RefCell<Vec<Event>>,
-    }
-
-    impl DelayNs for FakeDelay<'_> {
-        fn delay_ns(&mut self, ns: u32) {
-            self.log.borrow_mut().push(Event::Wait(u64::from(ns)));
-        }
-
-        fn delay_ms(&mut self, ms: u32) {
-            self.log
-                .borrow_mut()
-                .push(Event::Wait(u64::from(ms) * 1_000_000));
-        }
-    }
-
     /// Two words, each followed by its checksum.
     fn frame(first: u16, second: u16) -> [u8; 6] {
         let (a, b) = (first.to_be_bytes(), second.to_be_bytes());
@@ -139,8 +129,7 @@ mod tests {
             reply: frame(0x6666, 0x0000),
             log: &log,
         };
-        let mut delay = FakeDelay { log: &log };
-        let t = celsius(&mut bus, &mut delay).unwrap();
+        let t = finish(&mut bus).unwrap();
         assert!((t - 25.0).abs() < 0.01, "{t}");
     }
 
@@ -154,27 +143,7 @@ mod tests {
         second_word[5] ^= 1;
         for reply in [first_word, second_word] {
             let mut bus = FakeBus { reply, log: &log };
-            let mut delay = FakeDelay { log: &log };
-            assert_eq!(celsius(&mut bus, &mut delay), Err(Error::Checksum));
+            assert_eq!(finish(&mut bus), Err(Error::Checksum));
         }
-    }
-
-    #[test]
-    fn the_measurement_is_given_10_ms() {
-        let log = RefCell::new(Vec::new());
-        let mut bus = FakeBus {
-            reply: frame(0x6666, 0x0000),
-            log: &log,
-        };
-        let mut delay = FakeDelay { log: &log };
-        celsius(&mut bus, &mut delay).unwrap();
-        assert_eq!(
-            *log.borrow(),
-            [
-                Event::Write(std::vec![0xFD]),
-                Event::Wait(10_000_000),
-                Event::Read(6)
-            ]
-        );
     }
 }

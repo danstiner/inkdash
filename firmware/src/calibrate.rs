@@ -8,7 +8,7 @@ use render::{E1003, Frame, Rect, calibration};
 
 use crate::board::Board;
 use crate::heap;
-use crate::touch::Touch;
+use crate::io::Io;
 
 /// Side of the ink square drawn on each tap.
 const MARK: u16 = 36;
@@ -18,9 +18,8 @@ const QUIET: Duration = Duration::from_millis(50);
 const DRAIN_LIMIT: Duration = Duration::from_secs(5);
 const LIFT_AFTER: Duration = Duration::from_millis(100);
 const HEARTBEAT: Duration = Duration::from_secs(5);
-const ERROR_EVERY: Duration = Duration::from_secs(1);
 
-pub fn run(board: &mut Board, touch: &mut Touch) -> anyhow::Result<()> {
+pub fn run(board: &mut Board, io: &Io) -> anyhow::Result<()> {
     let panel = E1003;
     let whole = Area {
         x: 0,
@@ -49,11 +48,10 @@ pub fn run(board: &mut Board, touch: &mut Touch) -> anyhow::Result<()> {
     let mut last_report = start;
     let mut held = false;
     while last_report.elapsed() < QUIET && start.elapsed() < DRAIN_LIMIT {
-        match touch.next(&mut board.i2c, QUIET.saturating_sub(last_report.elapsed())) {
-            Ok(Some((Report::Touching { .. }, _))) => (last_report, held) = (Instant::now(), true),
-            Ok(Some(_)) => held = false,
-            Ok(None) => {}
-            Err(_) => last_report = Instant::now(),
+        match io.next(QUIET.saturating_sub(last_report.elapsed())) {
+            Some((Report::Touching { .. }, _)) => (last_report, held) = (Instant::now(), true),
+            Some(_) => held = false,
+            None => {}
         }
     }
     log::info!("touch: quiet after {} ms", start.elapsed().as_millis());
@@ -64,14 +62,13 @@ pub fn run(board: &mut Board, touch: &mut Touch) -> anyhow::Result<()> {
     let mut down = held;
     let mut last_touching = Instant::now();
     let mut last_beat = Instant::now();
-    let mut last_error: Option<Instant> = None;
     while n < TAPS {
         // Wake for the next report, the lift rule or the heartbeat, whichever is first.
         let mut wait = HEARTBEAT.saturating_sub(last_beat.elapsed());
         if down {
             wait = wait.min(LIFT_AFTER.saturating_sub(last_touching.elapsed()));
         }
-        let report = touch.next(&mut board.i2c, wait);
+        let report = io.next(wait);
         if last_beat.elapsed() >= HEARTBEAT {
             last_beat = Instant::now();
             heap::log(&format!("calibrate: waiting for tap {}", n + 1));
@@ -81,8 +78,8 @@ pub fn run(board: &mut Board, touch: &mut Touch) -> anyhow::Result<()> {
             down = false;
         }
         match report {
-            Ok(Some((Report::Touching { .. }, _))) if down => last_touching = Instant::now(),
-            Ok(Some((Report::Touching { x, y, .. }, read_at))) => {
+            Some((Report::Touching { .. }, _)) if down => last_touching = Instant::now(),
+            Some((Report::Touching { x, y, .. }, read_at)) => {
                 down = true;
                 last_touching = Instant::now();
                 taps[n] = (x, y);
@@ -93,22 +90,14 @@ pub fn run(board: &mut Board, touch: &mut Touch) -> anyhow::Result<()> {
                         if let Err(e) = mark(board, &mut frame, at, read_at) {
                             log::error!("mark: {e:?}");
                         }
-                        // No reports were read during the mark, so that silence says nothing.
+                        // The reports read during the mark are queued and come next.
                         last_touching = Instant::now();
                     }
                     None => log::info!("tap {n}: raw ({x}, {y}) -> off the screen"),
                 }
             }
-            Ok(Some((Report::Lifted, _))) => down = false,
-            Ok(_) => {}
-            Err(e) => {
-                if last_error.is_none_or(|t| t.elapsed() >= ERROR_EVERY) {
-                    last_error = Some(Instant::now());
-                    log::error!("touch: {e:?}");
-                }
-                // A failing bus returns at once; do not spin on it.
-                std::thread::sleep(Duration::from_millis(10));
-            }
+            Some((Report::Lifted, _)) => down = false,
+            _ => {}
         }
     }
 

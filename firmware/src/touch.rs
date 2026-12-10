@@ -2,11 +2,14 @@
 
 use std::future::{Future, poll_fn};
 use std::pin::pin;
+#[cfg(feature = "taps")]
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::hal::gpio::{AnyInputPin, Input, InterruptType, Pin, PinDriver, Pull};
 use esp_idf_svc::hal::i2c::I2cDriver;
+use esp_idf_svc::hal::task::asynch::Notification;
 use esp_idf_svc::hal::task::block_on;
 use esp_idf_svc::sys::EspError;
 use esp_idf_svc::timer::{EspAsyncTimer, EspTaskTimerService};
@@ -54,20 +57,17 @@ impl Touch {
         })
     }
 
-    /// Reads the controller once, without waiting, and stamps a report with the time of the read.
-    /// For reads between the chunks of a panel load.
-    pub fn try_next(&self, i2c: &mut I2cDriver<'static>) -> Result<Option<Stamped>, TouchError> {
-        read(&self.gt, i2c)
-    }
-
-    /// Waits up to `timeout` for the interrupt, then reads the report; `None` when nothing is
-    /// ready. The wait is armed before the first read, so a report that is already pending is
-    /// read at once and one that arrives during the read raises the next wait. A timeout reads
-    /// once more, which catches an edge that came while no wait was armed.
+    /// Waits up to `timeout` for the interrupt or a `wake`, then reads the report; `None` when
+    /// nothing is ready. The wait is armed before the first read, so a report that is already
+    /// pending is read at once and one that arrives during the read raises the next wait. A
+    /// timeout reads once more, which catches an edge that came while no wait was armed. A report
+    /// is stamped as the task wakes, before the transfers.
     pub fn next(
         &mut self,
         i2c: &mut I2cDriver<'static>,
         timeout: Duration,
+        wake: &Notification,
+        stats: &Stats,
     ) -> Result<Option<Stamped>, TouchError> {
         let Touch {
             gt,
@@ -80,9 +80,9 @@ impl Touch {
             // Polling once arms the interrupt (an already-active level completes here).
             if let Poll::Ready(r) = poll_fn(|cx| Poll::Ready(wait.as_mut().poll(cx))).await {
                 r?;
-                return read(gt, i2c);
+                return read(gt, i2c, stats);
             }
-            if let Some(report) = read(gt, i2c)? {
+            if let Some(report) = read(gt, i2c, stats)? {
                 return Ok(Some(report));
             }
             let mut limit = pin!(timer.after(timeout));
@@ -90,18 +90,41 @@ impl Touch {
                 if let Poll::Ready(r) = wait.as_mut().poll(cx) {
                     return Poll::Ready(r);
                 }
+                if wake.poll_wait(cx).is_ready() {
+                    return Poll::Ready(Ok(()));
+                }
                 limit.as_mut().poll(cx)
             })
             .await?;
-            read(gt, i2c)
+            read(gt, i2c, stats)
         })
     }
 }
 
-fn read(gt: &Gt911, i2c: &mut I2cDriver<'static>) -> Result<Option<Stamped>, TouchError> {
-    match gt.poll(i2c).map_err(TouchError::I2c)? {
+/// For the taps run: the longest time from a wake to the end of its read.
+#[derive(Default)]
+pub struct Stats {
+    #[cfg(feature = "taps")]
+    pub longest_us: AtomicU32,
+}
+
+fn read(
+    gt: &Gt911,
+    i2c: &mut I2cDriver<'static>,
+    stats: &Stats,
+) -> Result<Option<Stamped>, TouchError> {
+    let at = Instant::now();
+    let report = gt.poll(i2c).map_err(TouchError::I2c)?;
+    #[cfg(feature = "taps")]
+    {
+        let us = at.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
+        stats.longest_us.fetch_max(us, Ordering::Relaxed);
+    }
+    #[cfg(not(feature = "taps"))]
+    let _ = stats;
+    match report {
         Report::Nothing => Ok(None),
-        report => Ok(Some((report, Instant::now()))),
+        report => Ok(Some((report, at))),
     }
 }
 

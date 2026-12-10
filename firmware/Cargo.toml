@@ -25,6 +25,9 @@ bench = ["dep:bench"]
 sweep = ["bench"]
 # With bench, the SPI clock test (about ten minutes): FEATURES=bench,clock scripts/bench.sh 1500.
 clock = ["bench"]
+# With bench, only the taps run: whole-screen loads for 30 s while the user taps:
+# FEATURES=bench,taps scripts/bench.sh.
+taps = ["bench"]
 # A second GC16 after each page change, to clear ghosts.
 clear-ghost = []
 
