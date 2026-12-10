@@ -177,11 +177,11 @@ fn homes() -> [Option<protocol::Locale<'static>>; 2] {
 /// style measures for the whole string.
 pub fn no_time_is_wider_than_the_widest() -> Result<(), String> {
     let (_surface, app) = show(View::Dashboard);
-    let advances = app.measure_clock_digits();
+    let mut cache = ui::clock::Widest::new(app.measure_clock_digits());
     for home in homes() {
         for minute in 0..1440 {
             let time = ui::clock::time(home.as_ref(), minute);
-            let widest = ui::clock::widest(home.as_ref(), time.chars().count(), &advances);
+            let widest = cache.of(home.as_ref(), time.chars().count()).to_string();
             let (width, most) = (app.display_width(&time), app.display_width(&widest));
             if width > most + 0.01 {
                 return Err(format!("{time} is {width} px, {widest} is {most} px"));

@@ -3,7 +3,7 @@
 
 use protocol::{Clock, DashState, Day, TimeZone, UtcMillis, Widget};
 
-use crate::clock::{self, Advances};
+use crate::clock::{self, Widest};
 
 /// The widget in each slot of the overview layout, by the slot's number (`protocol::overview`).
 /// "" is the stand-in.
@@ -48,7 +48,7 @@ pub struct ClockText {
     pub date: String,
 }
 
-pub fn clock_text(seen: &Seen, advances: &Advances) -> ClockText {
+pub fn clock_text(seen: &Seen, widest: &mut Widest) -> ClockText {
     let day = shown(seen);
     let (time, widest) = match (seen.state, seen.now) {
         (Some(state), Some(now)) => {
@@ -56,7 +56,7 @@ pub fn clock_text(seen: &Seen, advances: &Advances) -> ClockText {
             let minute = now.0.saturating_add(offset).rem_euclid(DAY_MS) / 60_000;
             let locale = state.locale.as_ref();
             let time = clock::time(locale, minute as u16);
-            let widest = clock::widest(locale, time.chars().count(), advances);
+            let widest = widest.of(locale, time.chars().count()).to_string();
             (time, widest)
         }
         _ => Default::default(),
@@ -71,7 +71,7 @@ pub fn clock_text(seen: &Seen, advances: &Advances) -> ClockText {
 
 /// What the clock says at a made-up moment of a made-up 12-hour home, for a device to time
 /// `clock_text` on at start-up.
-pub fn invented_clock_text(advances: &Advances) -> ClockText {
+pub fn invented_clock_text(widest: &mut Widest) -> ClockText {
     use protocol::{Context, LayoutId, Locale, Period, Slot, TimeFormat, overview};
     const PERIODS: [Period; 2] = [
         Period {
@@ -122,7 +122,7 @@ pub fn invented_clock_text(advances: &Advances) -> ClockText {
             last_heard: Some(UtcMillis(0)),
             now: Some(UtcMillis(13 * 3_600_000 + 5 * 60_000)),
         },
-        advances,
+        widest,
     )
 }
 
@@ -221,6 +221,7 @@ mod tests {
     use protocol::{Context, LayoutId, Locale, Period, Slot, TimeFormat, TimeZoneChange, overview};
 
     use super::*;
+    use crate::clock::Advances;
 
     const HOUR: i64 = 3_600_000;
     /// The Display digits' advances at 1000 per em, the same ratios as the font's.
@@ -229,6 +230,10 @@ mod tests {
     ]);
     /// An invented Wednesday's start, in a home an hour ahead of UTC.
     const WEDNESDAY: i64 = 1_790_722_800_000;
+
+    fn widest() -> Widest {
+        Widest::new(ADVANCES)
+    }
 
     fn day(starts: i64, weekday: &'static str, date: &'static str) -> Day<'static> {
         Day {
@@ -299,7 +304,7 @@ mod tests {
     fn the_day_holding_now_is_shown() {
         let state = state(None);
         let at = |now| {
-            let m = clock_text(&seen(&state, Heard::Online, 0, now), &ADVANCES);
+            let m = clock_text(&seen(&state, Heard::Online, 0, now), &mut widest());
             (m.weekday, m.date)
         };
         let named = |weekday: &str, date: &str| (weekday.to_string(), date.to_string());
@@ -316,10 +321,10 @@ mod tests {
         let state = state(None);
         let mut seen = seen(&state, Heard::Online, 0, 0);
         seen.now = None;
-        assert_eq!(clock_text(&seen, &ADVANCES), ClockText::default());
+        assert_eq!(clock_text(&seen, &mut widest()), ClockText::default());
         assert_eq!(changes_at(&seen), None);
         assert_eq!(
-            clock_text(&Seen::default(), &ADVANCES),
+            clock_text(&Seen::default(), &mut widest()),
             ClockText::default()
         );
     }
@@ -336,7 +341,7 @@ mod tests {
             widget: Widget::Clock(clock),
         }]
         .into();
-        let m = clock_text(&seen(&state, Heard::Online, 0, 0), &ADVANCES);
+        let m = clock_text(&seen(&state, Heard::Online, 0, 0), &mut widest());
         assert_eq!(
             (m.weekday, m.date),
             (" Wednes\tday ".into(), "30\u{3000}September 健".into())
@@ -344,7 +349,7 @@ mod tests {
     }
 
     fn time_at(state: &DashState, now: i64) -> String {
-        clock_text(&seen(state, Heard::Online, 0, now), &ADVANCES).time
+        clock_text(&seen(state, Heard::Online, 0, now), &mut widest()).time
     }
 
     #[test]
@@ -363,13 +368,13 @@ mod tests {
         let state = state(None);
         let mut seen = seen(&state, Heard::Online, 0, 0);
         seen.now = None;
-        assert_eq!(clock_text(&seen, &ADVANCES).time, "");
-        assert_eq!(clock_text(&seen, &ADVANCES).widest, "");
+        assert_eq!(clock_text(&seen, &mut widest()).time, "");
+        assert_eq!(clock_text(&seen, &mut widest()).widest, "");
         let none = Seen {
             now: Some(UtcMillis(WEDNESDAY)),
             ..Seen::default()
         };
-        assert_eq!(clock_text(&none, &ADVANCES).time, "");
+        assert_eq!(clock_text(&none, &mut widest()).time, "");
     }
 
     #[test]
@@ -396,7 +401,7 @@ mod tests {
     #[test]
     fn the_time_outlives_the_day_labels() {
         let state = state(None);
-        let m = clock_text(&seen(&state, Heard::Online, 0, 49 * HOUR), &ADVANCES);
+        let m = clock_text(&seen(&state, Heard::Online, 0, 49 * HOUR), &mut widest());
         assert_eq!((m.weekday.as_str(), m.date.as_str()), ("", ""));
         assert_eq!(m.time, "01:00");
         assert_eq!(m.widest, "08:08");
@@ -407,7 +412,7 @@ mod tests {
         let mut state = state(Some(locale()));
         let digits = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
         state.locale.as_mut().unwrap().digits = Some(digits);
-        let m = clock_text(&seen(&state, Heard::Online, 0, 14 * HOUR), &ADVANCES);
+        let m = clock_text(&seen(&state, Heard::Online, 0, 14 * HOUR), &mut widest());
         assert_eq!((m.time.as_str(), m.widest.as_str()), ("2:00", "8:08"));
     }
 
@@ -429,6 +434,15 @@ mod tests {
                 let widest = clock::widest(locale.as_ref(), time.chars().count(), &ADVANCES);
                 assert_eq!(widest.chars().count(), time.chars().count(), "{time}");
             }
+        }
+    }
+
+    #[test]
+    fn the_cached_widest_is_the_widest_for_each_pattern() {
+        let mut cache = widest();
+        let twelve = locale();
+        for (locale, len) in [(None, 5), (Some(&twelve), 4), (Some(&twelve), 5), (None, 5)] {
+            assert_eq!(cache.of(locale, len), clock::widest(locale, len, &ADVANCES));
         }
     }
 

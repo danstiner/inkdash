@@ -40,6 +40,51 @@ pub fn widest(locale: Option<&Locale>, len: usize, advances: &Advances) -> Strin
     best
 }
 
+/// The widest times found so far, for a pattern and each length it writes. Looking one up
+/// takes a day of minutes the first time (10 ms on the device) and nothing after: a
+/// pattern writes at most two lengths, and the cache starts over for another pattern.
+#[derive(Debug)]
+pub struct Widest {
+    advances: Advances,
+    pattern: String,
+    found: Vec<(usize, String)>,
+}
+
+impl Widest {
+    /// The most lengths kept for a pattern; a pattern with more starts the list over.
+    const KEPT: usize = 4;
+
+    pub fn new(advances: Advances) -> Self {
+        Widest {
+            advances,
+            pattern: String::new(),
+            found: Vec::with_capacity(Self::KEPT),
+        }
+    }
+
+    /// [`widest`] with these advances, kept.
+    pub fn of(&mut self, locale: Option<&Locale>, len: usize) -> &str {
+        let time = &locale.unwrap_or(&Locale::FALLBACK).time;
+        let pattern = time.bare.unwrap_or(time.pattern);
+        if self.pattern != pattern {
+            self.pattern.clear();
+            self.pattern.push_str(pattern);
+            self.found.clear();
+        }
+        let at = match self.found.iter().position(|(l, _)| *l == len) {
+            Some(at) => at,
+            None => {
+                if self.found.len() == Self::KEPT {
+                    self.found.clear();
+                }
+                self.found.push((len, widest(locale, len, &self.advances)));
+                self.found.len() - 1
+            }
+        };
+        &self.found[at].1
+    }
+}
+
 const MINUTES_PER_DAY: u16 = 24 * 60;
 
 fn write(out: &mut String, locale: Option<&Locale>, minute: u16) {

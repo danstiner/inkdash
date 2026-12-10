@@ -297,17 +297,20 @@ const BRIEFLY: Duration = Duration::from_millis(3);
 /// And once it is settled.
 const LONG: Duration = Duration::from_secs(1);
 
-/// Logs what one `clock_text` costs here, on an invented state: it runs on every tick.
+/// Logs what `clock_text` costs here on an invented state, the first time and then: it runs
+/// on every tick.
 fn time_clock_text(app: &ui::App) {
-    let advances = app.measure_clock_digits();
-    let t = Instant::now();
-    let text = ui::dashboard::invented_clock_text(&advances);
-    log::info!(
-        "clock_text [invented]: {} us ({} widest {})",
-        t.elapsed().as_micros(),
-        text.time,
-        text.widest
-    );
+    let mut widest = ui::clock::Widest::new(app.measure_clock_digits());
+    for call in ["first", "again"] {
+        let t = Instant::now();
+        let text = ui::dashboard::invented_clock_text(&mut widest);
+        log::info!(
+            "clock_text [invented, {call}]: {} us ({} widest {})",
+            t.elapsed().as_micros(),
+            text.time,
+            text.widest
+        );
+    }
 }
 
 /// Runs the gallery on the runner: every control presses, a tap reaches the app, and two
