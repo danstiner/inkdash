@@ -66,7 +66,7 @@ impl<'a> Device<'a> {
             return;
         };
         self.declared = c.clamp(0.0, 50.0).round() as u16;
-        log::info!(
+        log::debug!(
             "temperature: {c:.1} C read {} s ago, {} C declared",
             at.elapsed().as_secs(),
             self.declared

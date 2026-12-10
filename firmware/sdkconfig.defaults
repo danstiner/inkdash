@@ -12,9 +12,10 @@ CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=256
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 # Skip the PSRAM test at boot: every wake from deep sleep is a boot.
 CONFIG_SPIRAM_MEMTEST=n
-# The main task is the I/O thread; its stack is sized from the bench's high-water mark.
+# The main task is the I/O thread. The bench measured 3.2 KB used on the reading path; its
+# error paths format nested driver errors, which that run never reached, so 6 KB.
 CONFIG_ESP_MAIN_TASK_AFFINITY_CPU0=y
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=5120
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
 # Save a crash dump to the coredump partition.
 CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
 # FreeRTOS run-time statistics: the bench build reads each core's idle task time.
