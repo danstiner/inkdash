@@ -341,3 +341,93 @@ fn modes_are_init_du_and_gc16() {
         assert_eq!(fake.pairs()[5], (0, number));
     }
 }
+
+/// Loads `a` out of `source`, and the same area contiguous, in a fresh fake each; returns
+/// both fakes and the `between` counts.
+fn strided_and_flat(mirror: bool, source: Area, a: Area) -> ((Fake, usize), (Fake, usize)) {
+    let all = levels(usize::from(source.w) * usize::from(source.h));
+    let (sw, sx, sy) = (usize::from(source.w), source.x, source.y);
+    let words = pack(&all, sw, mirror);
+    let cut: Vec<u8> = (0..a.h)
+        .flat_map(|r| {
+            let at = usize::from(a.y - sy + r) * sw + usize::from(a.x - sx);
+            all[at..at + usize::from(a.w)].to_vec()
+        })
+        .collect();
+    let (fake, mut calls) = (Fake::new(), 0);
+    ready_driver(&fake)
+        .mirror_x(mirror)
+        .load_from(a, source, &words, || calls += 1)
+        .unwrap();
+    let (flat, mut flat_calls) = (Fake::new(), 0);
+    ready_driver(&flat)
+        .mirror_x(mirror)
+        .load(a, &pack(&cut, usize::from(a.w), mirror), || flat_calls += 1)
+        .unwrap();
+    ((fake, calls), (flat, flat_calls))
+}
+
+#[test]
+fn a_strided_load_sends_what_the_contiguous_load_sends() {
+    let sources = [
+        area(0, 0, 1872, 1404),
+        area(100, 40, 408, 60),
+        area(0, 0, 400, 50),
+        area(1472, 1354, 400, 50),
+    ];
+    for mirror in [false, true] {
+        for source in sources {
+            let (w, h) = (source.w.min(400), source.h.min(50));
+            let (right, bottom) = (source.x + source.w - w, source.y + source.h - h);
+            let middle = (
+                source.x + (source.w - w) / 8 * 4,
+                source.y + (source.h - h) / 2,
+            );
+            // Left, right, middle; a wide area, so chunks end inside rows, and a narrow one.
+            for (x, y) in [(source.x, source.y), (right, bottom), middle] {
+                for (w, h) in [(w, h), (96, 40.min(h))] {
+                    let a = area(x.min(source.x + source.w - w), y, w, h);
+                    let ((fake, calls), (flat, flat_calls)) = strided_and_flat(mirror, source, a);
+                    let why = format!("mirror {mirror} source {source:?} area {a:?}");
+                    assert_eq!(fake.pixel_bytes(), flat.pixel_bytes(), "{why}");
+                    assert_eq!(fake.pixel_writes(), flat.pixel_writes(), "{why}");
+                    assert_eq!(calls, flat_calls, "{why}");
+                    assert_eq!(fake.memory(), flat.memory(), "{why}");
+                }
+            }
+        }
+    }
+    // Chunk edges inside rows: the contiguous load's sizes.
+    let ((fake, calls), _) = strided_and_flat(false, area(0, 0, 1872, 1404), area(8, 3, 400, 50));
+    assert_eq!(fake.pixel_writes(), [4092, 4092, 1816]);
+    assert_eq!(calls, 3);
+}
+
+#[test]
+fn a_source_that_does_not_fit_the_area_is_an_area_error() {
+    let a = area(8, 8, 8, 2);
+    let fake = Fake::new();
+    let mut d = ready_driver(&fake);
+    let wrong = [
+        (area(12, 8, 8, 2), 4),   // starts right of the area
+        (area(0, 8, 12, 2), 6),   // ends left of the area's end
+        (area(8, 9, 8, 2), 4),    // starts below the area's top
+        (area(0, 0, 16, 9), 36),  // ends above the area's bottom
+        (area(0, 0, 18, 10), 45), // off the 4-px grid
+    ];
+    for (source, n) in wrong {
+        assert!(
+            matches!(d.load_from(a, source, &vec![0; n], || {}), Err(Error::Area)),
+            "{source:?}"
+        );
+    }
+    // Words that do not fill the source, or fill the area but not the source.
+    for n in [0, 11, 39, 41] {
+        assert!(matches!(
+            d.load_from(a, area(0, 0, 16, 10), &vec![0; n], || {}),
+            Err(Error::Area)
+        ));
+    }
+    assert!(fake.words().is_empty());
+    d.load_from(a, area(0, 0, 16, 10), &[0; 40], || {}).unwrap();
+}
