@@ -2,13 +2,18 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use addon::server::{Server, Timing, token_matches};
-use protocol::{CURRENT, Hello, Secret, Version};
+use addon::server::{Encoded, Server, Timing, token_matches};
+use futures_util::{SinkExt, StreamExt};
+use protocol::{
+    CURRENT, Context, DashState, Hello, LayoutId, Read, Secret, Slots, TimeZone, ToDevice,
+    UtcMillis, Version, decode, encode,
+};
 use tokio::io::{DuplexStream, duplex};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
-use tokio::time::sleep;
-use tokio_tungstenite::tungstenite::Error;
+use tokio::time::{Instant, sleep};
 use tokio_tungstenite::tungstenite::http::{Request, StatusCode};
+use tokio_tungstenite::tungstenite::{Error, Message};
 use tokio_tungstenite::{WebSocketStream, client_async};
 
 const TOKEN: &str = "invented-token-0123456789abcdef0123456789";
@@ -23,6 +28,26 @@ fn secs(n: u64) -> Duration {
 
 fn peer(n: u8) -> IpAddr {
     IpAddr::V4(Ipv4Addr::new(192, 0, 2, n))
+}
+
+fn context(ms: i64) -> Context {
+    Context {
+        now: UtcMillis(ms),
+        tz: TimeZone {
+            offset_s: 0,
+            next: None,
+        },
+    }
+}
+
+/// An encoded state that differs from the others by `n`.
+fn state(n: i64) -> Encoded {
+    let state = DashState {
+        context: context(n),
+        layout: LayoutId::HOME,
+        slots: Slots::from(Vec::new()),
+    };
+    Some(encode(&ToDevice::State(state)).into())
 }
 
 type Client = WebSocketStream<DuplexStream>;
@@ -49,16 +74,27 @@ impl Default for Upgrade {
 type Allow = fn(&Hello, &Secret) -> bool;
 
 struct Rig {
-    server: Arc<Server<Allow>>,
+    server: Arc<Server<Allow, fn() -> Context>>,
+    states: watch::Sender<Encoded>,
 }
 
-fn rig() -> Rig {
+fn rig(first: Encoded) -> Rig {
     fn allow(_: &Hello, token: &Secret) -> bool {
         token_matches(&Secret::new(TOKEN), token)
     }
-    let server = Server::new(allow as Allow, TIMING);
+    fn now() -> Context {
+        context(7)
+    }
+    let (states, rx) = watch::channel(first);
+    let server = Server::new(
+        allow as fn(&Hello, &Secret) -> bool,
+        rx,
+        now as fn() -> Context,
+        TIMING,
+    );
     Rig {
         server: Arc::new(server),
+        states,
     }
 }
 
@@ -102,6 +138,13 @@ impl Rig {
         let upgraded = client_async(request.body(()).unwrap(), near).await;
         (upgraded.map(|(ws, _)| ws), task)
     }
+
+    async fn join(&self, from: u8, device: &str) -> Client {
+        self.connect(from, device, Upgrade::default())
+            .await
+            .0
+            .expect("upgrade")
+    }
 }
 
 fn refusal(result: Result<Client, Error>) -> StatusCode {
@@ -112,9 +155,27 @@ fn refusal(result: Result<Client, Error>) -> StatusCode {
     }
 }
 
+async fn binary<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    ws: &mut WebSocketStream<S>,
+) -> Vec<u8> {
+    loop {
+        match ws.next().await.expect("open").expect("frame") {
+            Message::Binary(bytes) => return bytes.to_vec(),
+            _ => continue,
+        }
+    }
+}
+
+fn is_heartbeat(bytes: &[u8]) -> bool {
+    matches!(
+        decode::<ToDevice>(bytes),
+        Ok(Read::Message(ToDevice::Heartbeat(_)))
+    )
+}
+
 #[tokio::test(start_paused = true)]
 async fn unknown_path_is_404() {
-    let r = rig();
+    let r = rig(None);
     let up = Upgrade {
         path: "/other",
         ..Upgrade::default()
@@ -127,7 +188,7 @@ async fn unknown_path_is_404() {
 
 #[tokio::test(start_paused = true)]
 async fn no_token_no_socket() {
-    let r = rig();
+    let r = rig(state(1));
     let none = Upgrade {
         token: None,
         ..Upgrade::default()
@@ -148,7 +209,7 @@ async fn no_token_no_socket() {
 
 #[tokio::test(start_paused = true)]
 async fn a_wrong_token_five_times_is_locked_out() {
-    let r = rig();
+    let r = rig(None);
     let wrong = || Upgrade {
         token: Some("another-invented-token"),
         ..Upgrade::default()
@@ -171,7 +232,7 @@ async fn a_wrong_token_five_times_is_locked_out() {
 
 #[tokio::test(start_paused = true)]
 async fn no_hello_headers_no_socket() {
-    let r = rig();
+    let r = rig(state(1));
     let up = Upgrade {
         hello: false,
         ..Upgrade::default()
@@ -180,6 +241,116 @@ async fn no_hello_headers_no_socket() {
         refusal(r.connect(1, "a1b2c3", up).await.0),
         StatusCode::BAD_REQUEST
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_upgrade_gets_the_state() {
+    let r = rig(state(1));
+    let mut ws = r.join(1, "a1b2c3").await;
+    assert_eq!(binary(&mut ws).await, &*state(1).unwrap());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_same_state_is_not_sent_twice() {
+    let r = rig(state(1));
+    let mut ws = r.join(1, "a1b2c3").await;
+    assert_eq!(binary(&mut ws).await, &*state(1).unwrap());
+    r.states.send(state(1)).unwrap();
+    r.states.send(state(2)).unwrap();
+    r.states.send(state(2)).unwrap();
+    assert_eq!(binary(&mut ws).await, &*state(2).unwrap());
+    r.states.send(state(2)).unwrap();
+    // Only heartbeats follow.
+    assert!(is_heartbeat(&binary(&mut ws).await));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_state_is_sent_once_to_each_device() {
+    let r = rig(state(1));
+    let mut a = r.join(1, "a1b2c3").await;
+    let mut b = r.join(2, "d4e5f6").await;
+    assert_eq!(binary(&mut a).await, &*state(1).unwrap());
+    r.states.send(state(2)).unwrap();
+    assert_eq!(binary(&mut a).await, &*state(2).unwrap());
+    assert_eq!(binary(&mut b).await, &*state(1).unwrap());
+    assert_eq!(binary(&mut b).await, &*state(2).unwrap());
+    assert!(is_heartbeat(&binary(&mut a).await));
+    assert!(is_heartbeat(&binary(&mut b).await));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_heartbeat_and_a_ping_every_period() {
+    let r = rig(None);
+    let mut ws = r.join(1, "a1b2c3").await;
+    let start = Instant::now();
+    for n in 1..=3 {
+        let bytes = binary_then_ping(&mut ws).await;
+        let Ok(Read::Message(message)) = decode::<ToDevice>(&bytes) else {
+            panic!("not a message");
+        };
+        assert_eq!(message, ToDevice::Heartbeat(context(7)));
+        assert_eq!(start.elapsed(), secs(60 * n));
+    }
+}
+
+/// The next heartbeat, checking that a ping follows it.
+async fn binary_then_ping(ws: &mut Client) -> Vec<u8> {
+    let heartbeat = binary(ws).await;
+    loop {
+        match ws.next().await.expect("open").expect("frame") {
+            Message::Ping(_) => return heartbeat,
+            Message::Binary(_) => panic!("a second message"),
+            _ => {}
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_silent_device_is_dropped() {
+    let r = rig(None);
+    let (ws, task) = r.connect(1, "a1b2c3", Upgrade::default()).await;
+    let _ws = ws.unwrap();
+    let start = Instant::now();
+    task.await.unwrap();
+    assert_eq!(start.elapsed(), TIMING.quiet_limit);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_device_that_only_pings_stays() {
+    let r = rig(None);
+    let (ws, task) = r.connect(1, "a1b2c3", Upgrade::default()).await;
+    let mut ws = ws.unwrap();
+    for _ in 0..5 {
+        sleep(secs(100)).await;
+        ws.send(Message::Ping(Vec::new().into())).await.unwrap();
+        assert!(!task.is_finished());
+    }
+    // Its pings were answered.
+    let mut pongs = 0;
+    while let Ok(Some(Ok(frame))) = tokio::time::timeout(secs(1), ws.next()).await {
+        pongs += usize::from(matches!(frame, Message::Pong(_)));
+    }
+    assert_eq!(pongs, 5);
+    ws.close(None).await.unwrap();
+    task.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_major_is_told_and_closed() {
+    let r = rig(state(1));
+    let up = Upgrade {
+        major: CURRENT.major + 1,
+        ..Upgrade::default()
+    };
+    let (ws, task) = r.connect(1, "a1b2c3", up).await;
+    let mut ws = ws.unwrap();
+    // One heartbeat in our own version, never the state.
+    assert!(is_heartbeat(&binary(&mut ws).await));
+    // Then it closes: nothing but a close, and the end.
+    while let Some(Ok(frame)) = ws.next().await {
+        assert!(matches!(frame, Message::Close(_)), "{frame:?}");
+    }
+    task.await.unwrap();
 }
 
 #[test]
@@ -197,4 +368,42 @@ fn the_token_is_compared_in_full() {
     assert!(!token_matches(&expected, &Secret::new(format!("{TOKEN}0"))));
     assert!(!token_matches(&expected, &Secret::new("")));
     assert!(!token_matches(&Secret::new(""), &expected));
+}
+
+/// The accept loop on a real socket, in real time.
+#[tokio::test]
+async fn serve_gets_a_device_its_state() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/live", listener.local_addr().unwrap());
+    let (_states, rx) = watch::channel(state(1));
+    let timing = Timing {
+        heartbeat_every: Duration::from_millis(50),
+        quiet_limit: Duration::from_secs(5),
+    };
+    let allow = |_: &Hello, token: &Secret| token_matches(&Secret::new(TOKEN), token);
+    let serving = tokio::spawn(addon::server::serve(
+        listener,
+        allow,
+        rx,
+        || context(7),
+        timing,
+    ));
+
+    let mut request = url.into_client_request().unwrap();
+    let hello = Hello {
+        protocol: CURRENT,
+        device: "a1b2c3".into(),
+        firmware: "0.0.0".into(),
+    };
+    for (name, value) in hello.headers() {
+        request.headers_mut().insert(name, value.parse().unwrap());
+    }
+    request
+        .headers_mut()
+        .insert("Authorization", format!("Bearer {TOKEN}").parse().unwrap());
+    let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    assert_eq!(binary(&mut ws).await, &*state(1).unwrap());
+    serving.abort();
 }

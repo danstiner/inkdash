@@ -4,23 +4,33 @@
 //! by the `device` of its hello.
 
 use std::collections::HashMap;
+use std::io;
 use std::net::IpAddr;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use protocol::{Hello, Secret};
+use futures_util::{SinkExt, StreamExt};
+use protocol::{CURRENT, Context, Hello, Secret, ToDevice, encode};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::time::{Instant, timeout};
+use tokio::net::TcpListener;
+use tokio::sync::{Semaphore, watch};
+use tokio::time::{Instant, interval_at, sleep_until, timeout};
+use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::{self, StatusCode};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::{Bytes, Message};
 
 const PATH: &str = "/live";
 const MAX_FAILURES: u32 = 5;
 const LOCKOUT: Duration = Duration::from_secs(60);
 const TRACKED: usize = 256;
+const MAX_CONNECTIONS: usize = 16;
 /// What the device may send: pings and the like.
 const MAX_INCOMING: usize = 4 * 1024;
+
+/// The encoded `ToDevice::State` message to send, once the house is known.
+pub type Encoded = Option<Arc<[u8]>>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Timing {
@@ -83,18 +93,26 @@ impl Lockout {
     }
 }
 
-/// Everything a connection needs, shared among connections.
-pub struct Server<A> {
+/// Everything a connection needs; `serve` shares one among its connections.
+pub struct Server<A, C> {
     allow: A,
+    state: watch::Receiver<Encoded>,
+    context: C,
     timing: Timing,
     lockout: Mutex<Lockout>,
 }
 
-impl<A: Fn(&Hello, &Secret) -> bool> Server<A> {
+impl<A, C> Server<A, C>
+where
+    A: Fn(&Hello, &Secret) -> bool,
+    C: Fn() -> Context,
+{
     /// `allow` says whether this device may connect with this token.
-    pub fn new(allow: A, timing: Timing) -> Self {
+    pub fn new(allow: A, state: watch::Receiver<Encoded>, context: C, timing: Timing) -> Self {
         Server {
             allow,
+            state,
+            context,
             timing,
             lockout: Mutex::new(Lockout::default()),
         }
@@ -119,10 +137,12 @@ impl<A: Fn(&Hello, &Secret) -> bool> Server<A> {
         if refused {
             self.lockout.lock().unwrap().failed(peer, Instant::now());
         }
-        // Dropping the socket closes it.
-        if let (Ok(Ok(_ws)), Some(hello)) = (upgrade, hello) {
-            log::debug!("server: {} connected", hello.device);
-        }
+        let (Ok(Ok(ws)), Some(hello)) = (upgrade, hello) else {
+            return;
+        };
+        log::debug!("server: {} connected", hello.device);
+        self.talk(ws, &hello).await;
+        log::debug!("server: {} gone", hello.device);
     }
 
     /// The upgrade's rules: the path, then the hello, then the token.
@@ -161,5 +181,120 @@ impl<A: Fn(&Hello, &Secret) -> bool> Server<A> {
                 Err(reply(StatusCode::UNAUTHORIZED))
             }
         }
+    }
+
+    async fn talk<S: AsyncRead + AsyncWrite + Unpin>(
+        &self,
+        mut ws: WebSocketStream<S>,
+        hello: &Hello,
+    ) {
+        let Timing {
+            heartbeat_every,
+            quiet_limit,
+        } = self.timing;
+        let heartbeat =
+            |context: Context| Message::Binary(encode(&ToDevice::Heartbeat(context)).into());
+        // A device that stops reading must not hold the task: a send gets `quiet_limit`.
+        async fn send<S: AsyncRead + AsyncWrite + Unpin>(
+            ws: &mut WebSocketStream<S>,
+            message: Message,
+            limit: Duration,
+        ) -> bool {
+            timeout(limit, ws.send(message))
+                .await
+                .is_ok_and(|sent| sent.is_ok())
+        }
+
+        if !CURRENT.can_read(hello.protocol) {
+            // The device reads our version as "update needed".
+            if send(&mut ws, heartbeat((self.context)()), quiet_limit).await {
+                let _ = timeout(quiet_limit, ws.close(None)).await;
+            }
+            return;
+        }
+
+        let mut state = self.state.clone();
+        let mut state_open = true;
+        let mut last_sent: Option<Arc<[u8]>> = None;
+        let mut last_heard = Instant::now();
+        let mut beat = interval_at(last_heard + heartbeat_every, heartbeat_every);
+        let mut pending = state.borrow_and_update().clone();
+        loop {
+            if let Some(bytes) = pending.take()
+                && last_sent.as_deref() != Some(&*bytes)
+            {
+                let frame = Message::Binary(Bytes::copy_from_slice(&bytes));
+                if !send(&mut ws, frame, quiet_limit).await {
+                    return;
+                }
+                last_sent = Some(bytes);
+            }
+            tokio::select! {
+                frame = ws.next() => {
+                    let Some(Ok(frame)) = frame else { return };
+                    last_heard = Instant::now();
+                    match frame {
+                        Message::Close(_) => return,
+                        Message::Binary(_) => {
+                            log::debug!("server: {} sent a binary frame", hello.device);
+                        }
+                        Message::Text(_) => {
+                            log::debug!("server: {} sent a text frame", hello.device);
+                        }
+                        Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
+                    }
+                    // The read queued a pong for any ping.
+                    if !timeout(quiet_limit, ws.flush()).await.is_ok_and(|r| r.is_ok()) {
+                        return;
+                    }
+                }
+                changed = state.changed(), if state_open => {
+                    if changed.is_ok() {
+                        pending = state.borrow_and_update().clone();
+                    } else {
+                        state_open = false;
+                    }
+                }
+                _ = beat.tick() => {
+                    if !send(&mut ws, heartbeat((self.context)()), quiet_limit).await
+                        || !send(&mut ws, Message::Ping(Bytes::new()), quiet_limit).await
+                    {
+                        return;
+                    }
+                }
+                () = sleep_until(last_heard + quiet_limit) => return,
+            }
+        }
+    }
+}
+
+/// Accepts devices until the listener fails. Each connection runs as its own task, at most
+/// `MAX_CONNECTIONS` at once.
+pub async fn serve<A, C>(
+    listener: TcpListener,
+    allow: A,
+    state: watch::Receiver<Encoded>,
+    context: C,
+    timing: Timing,
+) -> io::Error
+where
+    A: Fn(&Hello, &Secret) -> bool + Send + Sync + 'static,
+    C: Fn() -> Context + Send + Sync + 'static,
+{
+    let server = Arc::new(Server::new(allow, state, context, timing));
+    let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    loop {
+        let (stream, peer) = match listener.accept().await {
+            Ok(accepted) => accepted,
+            Err(e) => return e,
+        };
+        let Ok(slot) = slots.clone().try_acquire_owned() else {
+            continue;
+        };
+        let server = server.clone();
+        tokio::spawn(async move {
+            server.handle(stream, peer.ip()).await;
+            drop(slot);
+        });
     }
 }

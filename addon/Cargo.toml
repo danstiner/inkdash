@@ -15,7 +15,7 @@ signal-hook = "0.4.6"
 # The WebSocket library traces whole requests and frames, tokens included, so release builds drop trace;
 # on a tungstenite bump, check that its debug lines still carry no payload.
 log = { version = "0.4.35", features = ["release_max_level_debug"] }
-tokio = { version = "1.54.1", default-features = false, features = ["net", "rt", "time", "sync"] }
+tokio = { version = "1.54.1", default-features = false, features = ["macros", "net", "rt", "time", "sync"] }
 # No TLS: the Supervisor's proxy speaks plain `ws://`.
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
