@@ -319,6 +319,21 @@ fn change(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(Strin
     let start = surface.work();
     tracked_draw(&surface, at_x, at_y, &zones);
     count(counted("area/tracking", start, surface.work(), 1));
+    // The partial walks a small change makes, through the surface alone: a control to tell
+    // where code lands from what a change costs.
+    report(timed(
+        "tap/walk",
+        runs,
+        || {},
+        || {
+            surface.tap(at_x, at_y);
+            black_box(surface.render_changed(&zones));
+        },
+    ));
+    let start = surface.work();
+    surface.tap(at_x, at_y);
+    let areas = surface.render_changed(&zones).len();
+    count(counted("tap/walk", start, surface.work(), areas));
     hide(&app);
 }
 

@@ -532,6 +532,23 @@ fn a_look_is_what_a_press_redraws_through_the_cut() -> Result<(), String> {
     eq(p.looks(&[pad])[0].as_ref() == Some(look), true)
 }
 
+/// A control's look is never larger than an eighth of the screen: a larger control has none.
+fn no_look_is_larger_than_an_eighth_of_the_screen() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    let eighth = E1003.look_px();
+    eq(eighth, 328_536)?;
+    // Just over an eighth: 1,000 px wide. Its press is never drawn.
+    let big = Rect::new(0, 0, 1000, (eighth / 1000 + 1) as u16);
+    let control = ControlBox {
+        drawn: big,
+        tap: PAD,
+    };
+    let draws = p.draws();
+    eq(p.looks(&[control]).iter().all(Option::is_none), true)?;
+    eq(p.draws(), draws)
+}
+
 fn looks_walk_no_scene_and_keep_what_is_not_yet_drawn() -> Result<(), String> {
     let mut p = pipe();
     p.first(&Zones::default());
@@ -879,6 +896,10 @@ fn main() {
                 a_look_over_a_picture_is_drawn_through_the_frame_s_zones,
             ),
             Case::new("a_look_never_clicks", a_look_never_clicks),
+            Case::new(
+                "no_look_is_larger_than_an_eighth_of_the_screen",
+                no_look_is_larger_than_an_eighth_of_the_screen,
+            ),
             Case::new(
                 "looks_walk_no_scene_and_keep_what_is_not_yet_drawn",
                 looks_walk_no_scene_and_keep_what_is_not_yet_drawn,
