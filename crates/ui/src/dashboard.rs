@@ -13,6 +13,9 @@ pub const WIDGETS: [&str; 7] = ["masthead", "", "", "", "", "", ""];
 
 const DAY_MS: i64 = 86_400_000;
 
+/// Days back after which the line stops dating the last word.
+const STALE_DAYS: i64 = 7;
+
 /// How the line writes a time for a state with no locale: the fallback's 24 hours, with
 /// English short weekdays like the line's own words. The fallback alone has no weekday, and a
 /// time some days old would read as today's.
@@ -67,7 +70,8 @@ pub fn masthead(seen: &Seen) -> Masthead {
 }
 
 /// When the masthead next changes with no word from the add-on: a day of the clock starts,
-/// its last one ends or, while the add-on is lost, the local day turns.
+/// its last one ends or, while the add-on is lost and the line still dates its last word, the
+/// local day turns.
 pub fn changes_at(seen: &Seen) -> Option<UtcMillis> {
     let (state, now) = (seen.state?, seen.now?);
     let tz = &state.context.tz;
@@ -76,7 +80,10 @@ pub fn changes_at(seen: &Seen) -> Option<UtcMillis> {
     let midnight = (local_day(now, offset) + 1)
         .saturating_mul(DAY_MS)
         .saturating_sub(offset);
-    let midnight = (seen.heard == Heard::Lost).then_some(UtcMillis(midnight));
+    let dated = seen.last_heard.is_some_and(|heard| {
+        local_day(now, offset).saturating_sub(local_day(heard, offset)) < STALE_DAYS
+    });
+    let midnight = (seen.heard == Heard::Lost && dated).then_some(UtcMillis(midnight));
     let all = days.into_iter().flatten().chain(midnight);
     all.filter(|at| *at > now).min()
 }
@@ -337,5 +344,38 @@ mod tests {
         assert_eq!(at(Heard::Online, 48 * HOUR), None);
         // Lost, "Last updated" goes on changing at each local midnight.
         assert_eq!(at(Heard::Lost, 50 * HOUR), Some(72 * HOUR));
+    }
+
+    #[test]
+    fn a_stale_line_has_no_midnight_wake() {
+        let state = state(None);
+        let at = |last, now| changes_at(&seen(&state, Heard::Lost, last, now));
+        // Heard at Wednesday 00:00. Six days on, the weekday can still turn at midnight.
+        assert_eq!(
+            at(0, 6 * 24 * HOUR + HOUR),
+            Some(UtcMillis(WEDNESDAY + 7 * 24 * HOUR))
+        );
+        // From the seventh day the line is fixed, and no clock day is left to turn.
+        assert_eq!(at(0, 7 * 24 * HOUR), None);
+        assert_eq!(at(0, 9 * 24 * HOUR + HOUR), None);
+    }
+
+    #[test]
+    fn a_last_heard_in_the_future_reads_as_today() {
+        let state = state(None);
+        let m = masthead(&seen(&state, Heard::Lost, 5 * HOUR, HOUR));
+        assert_eq!(m.line, "Last updated 05:00");
+    }
+
+    #[test]
+    fn a_last_heard_at_local_midnight_is_that_day() {
+        let state = state(None);
+        let line = |now| masthead(&seen(&state, Heard::Lost, 0, now)).line;
+        assert_eq!(line(HOUR), "Last updated 00:00");
+        assert_eq!(line(24 * HOUR), "Last updated Wed 00:00");
+        // One millisecond before midnight belongs to the day before.
+        let mut before = seen(&state, Heard::Lost, 0, HOUR);
+        before.last_heard = Some(UtcMillis(WEDNESDAY - 1));
+        assert_eq!(masthead(&before).line, "Last updated Tue 23:59");
     }
 }
