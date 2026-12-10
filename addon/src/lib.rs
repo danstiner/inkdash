@@ -4,3 +4,11 @@
 
 pub mod ha;
 pub mod options;
+
+/// The add-on's runtime: one thread, with sockets and timers.
+pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()
+}
