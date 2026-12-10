@@ -16,7 +16,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::hal::cpu::Core;
-use esp_idf_svc::hal::delay::{Delay, FreeRtos};
+use esp_idf_svc::hal::delay::FreeRtos;
 use esp_idf_svc::hal::i2c::I2cDriver;
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
@@ -178,7 +178,11 @@ fn time_printable() {
 /// Reads the temperature sensor and logs it; the 20 C fallback if it fails. It is declared
 /// to the panel controller, which needs it before the first draw.
 fn read_temperature(i2c: &mut I2cDriver<'static>) -> u16 {
-    let celsius = match sht4x::celsius(i2c, &mut Delay::new_default()) {
+    let reading = sht4x::start(i2c).and_then(|()| {
+        FreeRtos::delay_ms(sht4x::MEASURE_MS);
+        sht4x::finish(i2c)
+    });
+    let celsius = match reading {
         Ok(c) => {
             log::info!("temperature: {c:.1} C");
             c

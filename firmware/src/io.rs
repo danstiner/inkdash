@@ -59,6 +59,7 @@ pub struct Worker {
     reports: SyncSender<Stamped>,
     shared: Arc<Shared>,
     warned: Option<Instant>,
+    sensor_warned: Option<Instant>,
 }
 
 pub fn pair() -> (Io, Worker) {
@@ -81,6 +82,7 @@ pub fn pair() -> (Io, Worker) {
             reports: tx,
             shared,
             warned: None,
+            sensor_warned: None,
         },
     )
 }
@@ -193,7 +195,7 @@ impl Worker {
     }
 
     /// Moves the sensor's reading on when its time has come: at most one transaction.
-    fn step<B: I2c>(&self, sht: Schedule, i2c: &mut B, epoch: Instant) -> Schedule {
+    fn step<B: I2c>(&mut self, sht: Schedule, i2c: &mut B, epoch: Instant) -> Schedule {
         let asked = self.shared.asked.swap(false, Ordering::Relaxed);
         let (next, did) = sht.step(i2c, epoch.elapsed(), asked);
         match did {
@@ -208,8 +210,15 @@ impl Worker {
                 #[cfg(feature = "bench")]
                 stack();
             }
-            Step::Retry(n, e) => log::warn!("temperature: retry {n}: {e:?}"),
-            Step::GaveUp(e) => log::error!("temperature: {e:?}; keeping the last reading"),
+            Step::Failed(e) => {
+                if self
+                    .sensor_warned
+                    .is_none_or(|t| t.elapsed() >= ERROR_EVERY)
+                {
+                    self.sensor_warned = Some(Instant::now());
+                    log::error!("temperature: {e:?}; keeping the last reading");
+                }
+            }
         }
         next
     }
