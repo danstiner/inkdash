@@ -6,7 +6,8 @@
 
 use std::hint::black_box;
 use std::io;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -68,11 +69,13 @@ fn bearer_token(headers: &http::HeaderMap) -> Option<Secret> {
         .map(|(_, token)| Secret::new(token))
 }
 
-/// Refused tokens since the last log line, and when that was. Nothing names the client.
+/// Refused tokens since the last log line, and when that was, in milliseconds since the server
+/// started plus one, so 0 means never. Nothing names the client. Atomics, not a lock: a race
+/// can only merge two counts into one line or log one line twice.
 #[derive(Default)]
 struct Refusals {
-    count: u32,
-    logged: Option<Instant>,
+    count: AtomicU32,
+    logged: AtomicU64,
 }
 
 pub struct Server<A, C> {
@@ -80,7 +83,8 @@ pub struct Server<A, C> {
     state: watch::Receiver<Encoded>,
     context: C,
     timing: Timing,
-    refusals: Mutex<Refusals>,
+    started: Instant,
+    refusals: Refusals,
 }
 
 impl<A, C> Server<A, C>
@@ -94,7 +98,8 @@ where
             state,
             context,
             timing,
-            refusals: Mutex::new(Refusals::default()),
+            started: Instant::now(),
+            refusals: Refusals::default(),
         }
     }
 
@@ -153,15 +158,20 @@ where
     /// Logs refused tokens, at most once a minute, so repeated failures show without naming
     /// the client or flooding the log.
     fn refused(&self) {
-        let now = Instant::now();
-        let mut r = self.refusals.lock().unwrap();
-        r.count += 1;
-        if r.logged.is_none_or(|at| now >= at + REFUSALS_LOGGED_EVERY) {
-            log::warn!("server: {} wrong token(s) refused", r.count);
-            *r = Refusals {
-                count: 0,
-                logged: Some(now),
-            };
+        let r = &self.refusals;
+        r.count.fetch_add(1, Relaxed);
+        let now = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX) + 1;
+        let last = r.logged.load(Relaxed);
+        let due = last == 0 || now >= last.saturating_add(REFUSALS_LOGGED_EVERY.as_millis() as u64);
+        if due
+            && r.logged
+                .compare_exchange(last, now, Relaxed, Relaxed)
+                .is_ok()
+        {
+            log::warn!(
+                "server: {} wrong token(s) refused",
+                r.count.swap(0, Relaxed)
+            );
         }
     }
 
