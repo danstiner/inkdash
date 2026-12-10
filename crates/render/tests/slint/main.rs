@@ -532,21 +532,23 @@ fn a_look_is_what_a_press_redraws_through_the_cut() -> Result<(), String> {
     eq(p.looks(&[pad])[0].as_ref() == Some(look), true)
 }
 
-/// A control's look is never larger than an eighth of the screen: a larger control has none.
-fn no_look_is_larger_than_an_eighth_of_the_screen() -> Result<(), String> {
-    let mut p = pipe();
-    p.first(&Zones::default());
-    let eighth = E1003.look_px();
-    eq(eighth, 328_536)?;
-    // Just over an eighth: 1,000 px wide. Its press is never drawn.
-    let big = Rect::new(0, 0, 1000, (eighth / 1000 + 1) as u16);
-    let control = ControlBox {
-        drawn: big,
-        tap: PAD,
+/// A look draws only inside its control's box: with the box over half the pad, the press is
+/// drawn over that half alone, though it redraws the whole pad.
+fn a_look_draws_only_inside_its_box() -> Result<(), String> {
+    let pixels = |drawn: Rect| -> Result<(usize, Rect), String> {
+        let mut p = pipe();
+        p.first(&Zones::default());
+        let before = p.work().pixels;
+        let control = ControlBox { drawn, tap: PAD };
+        let looks = p.looks(&[control]);
+        let look = looks[0].as_ref().ok_or("no look")?;
+        Ok((p.work().pixels - before, look.area))
     };
-    let draws = p.draws();
-    eq(p.looks(&[control]).iter().all(Option::is_none), true)?;
-    eq(p.draws(), draws)
+    let half = Rect::new(PAD.x, PAD.y, PAD.w / 2, PAD.h);
+    let (whole, _) = pixels(PAD)?;
+    let (part, area) = pixels(half)?;
+    eq(half.aligned(&E1003).holds(area), true)?;
+    eq(part < whole, true)
 }
 
 fn looks_walk_no_scene_and_keep_what_is_not_yet_drawn() -> Result<(), String> {
@@ -897,8 +899,8 @@ fn main() {
             ),
             Case::new("a_look_never_clicks", a_look_never_clicks),
             Case::new(
-                "no_look_is_larger_than_an_eighth_of_the_screen",
-                no_look_is_larger_than_an_eighth_of_the_screen,
+                "a_look_draws_only_inside_its_box",
+                a_look_draws_only_inside_its_box,
             ),
             Case::new(
                 "looks_walk_no_scene_and_keep_what_is_not_yet_drawn",

@@ -376,8 +376,7 @@ impl<T> Pipeline<T> {
         self.live.0.work()
     }
 
-    /// One entry for each control; `None` where a press redraws nothing, or the control is
-    /// larger than `Panel::look_px`.
+    /// One entry for each control; `None` where a press redraws nothing.
     ///
     /// The component is pressed at the centre of the control's tap box, and what Slint redraws,
     /// within the drawn box, is the area. `pressed` is that redraw through the zones of the last
@@ -398,9 +397,6 @@ impl<T> Pipeline<T> {
 
     fn look(&mut self, c: &ControlBox) -> Option<Look> {
         let clip = c.drawn.aligned(&self.panel);
-        if usize::from(clip.w) * usize::from(clip.h) > self.panel.look_px() {
-            return None;
-        }
         // The zones the frame shown was drawn through, and the same with the control cut.
         let (pictures, cut) = (&self.zones.0, &self.zones.1);
         let as_shown = Zones { pictures, cut };

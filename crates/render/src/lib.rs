@@ -158,11 +158,6 @@ impl Panel {
         Rect::new(0, 0, self.width, self.height)
     }
 
-    /// The most px a look may cover: one eighth of the screen.
-    pub const fn look_px(&self) -> usize {
-        self.width as usize * self.height as usize / 8
-    }
-
     /// Panics unless packed levels can hold this panel's pixels: a level is four bits, and
     /// the screen and every area on its grid are whole words wide.
     pub(crate) fn check(&self) {
