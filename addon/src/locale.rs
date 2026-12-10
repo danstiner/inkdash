@@ -1,4 +1,4 @@
-//! How the house writes times, from ICU: the patterns, the day periods and the weekday names.
+//! How the house writes times, from ICU.
 
 use std::fmt;
 
@@ -16,20 +16,20 @@ use writeable::{Part, PartsWrite, Writeable};
 
 use crate::text::display;
 
-/// A language's way of writing times. It owns the text that [`Locale`] borrows.
+/// A language's way of writing times: the text, all in NFC, that [`Locale`] borrows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocaleText {
     pattern: String,
     with_weekday: String,
-    /// The periods as the wire holds them, so [`Locale`] can borrow them.
+    /// CBOR for [`Periods`] to borrow: a `Vec<Period>` here would borrow from its own struct.
     periods: Vec<u8>,
     weekdays: [String; 7],
     digits: Option<[String; 10]>,
 }
 
 impl LocaleText {
-    /// The way `tag` (a BCP-47 tag such as `en-US` or `zh-TW`) writes times, or `None` when
-    /// the tag is not valid or ICU has no data for its language.
+    /// How `tag` (BCP-47, such as `zh-TW`) writes times. `None` for an invalid tag, a language
+    /// ICU has no data for, or one the patterns cannot write.
     pub fn for_language(tag: &str) -> Option<Self> {
         let locale = IcuLocale::try_from_str(tag).ok()?;
         if !has_data(&locale) {
@@ -68,7 +68,7 @@ impl LocaleText {
             .collect();
         let periods = minicbor::to_vec(Periods::from(&periods[..])).ok()?;
 
-        // The names as the weekday form writes them: German abbreviates `Mo.` there.
+        // As the weekday form writes them: German has `Mo.` there and `Mo` standing alone.
         let mut weekdays: [String; 7] = Default::default();
         for (day, name) in weekdays.iter_mut().enumerate() {
             *name = display(&at_day(day, 9, 5)?.text_of(parts::WEEKDAY)?);
@@ -83,7 +83,6 @@ impl LocaleText {
         })
     }
 
-    /// The wire form, borrowing this text.
     pub fn locale(&self) -> Locale<'_> {
         // `for_language` encoded these itself.
         let periods = minicbor::decode(&self.periods);
@@ -121,9 +120,10 @@ fn periods(at: impl Fn(u16, u16) -> Option<Spans>) -> Option<Vec<(u16, String)>>
     Some(periods)
 }
 
-/// Whether ICU has month names for the language itself. For a language it lacks, the baked
-/// provider answers with the root's and says so; the root is no one's way of writing a time.
-/// (The time patterns are no test: a language that keeps the root's has none of its own.)
+/// Whether ICU has month names for the language itself. For one it lacks, the baked provider
+/// answers with the root's and names the root as the resolved locale, a behaviour that
+/// `a_language_without_data_has_no_text` guards. The time patterns are no test: a language
+/// that keeps the root's has none of its own.
 fn has_data(locale: &IcuLocale) -> bool {
     let data_locale = DataLocale::from(locale);
     if data_locale.is_unknown() {
@@ -144,7 +144,6 @@ fn time_of(hour: u16, minute: u16) -> Option<Time> {
     Time::try_new(u8::try_from(hour).ok()?, u8::try_from(minute).ok()?, 0, 0).ok()
 }
 
-/// What the locale writes for 0 to 9, a character each.
 fn digits(locale: &IcuLocale) -> Option<[char; 10]> {
     let formatter = DecimalFormatter::try_new(locale.into(), Default::default()).ok()?;
     let mut digits = ['0'; 10];
@@ -157,13 +156,13 @@ fn digits(locale: &IcuLocale) -> Option<[char; 10]> {
     Some(digits)
 }
 
-/// The pattern that writes what `at(hour, minute)` formats, found from the parts of a time
-/// whose hour has one digit, so a padded hour shows. `None` for an hour no token writes.
+/// The pattern that writes what `at(hour, minute)` formats, read off the parts of 9:05, whose
+/// one-digit hour shows any padding. `None` for an hour no token writes.
 fn template(at: impl Fn(u16, u16) -> Option<Spans>) -> Option<String> {
     let hour = |hour| at(hour, 5)?.number(parts::HOUR);
     let (midnight, afternoon, (_, width)) = (hour(0)?.0, hour(13)?.0, hour(9)?);
-    // In order: 24 at midnight is `k`; 13 in the afternoon is a 24-hour `H`; of the 12-hour
-    // clocks, 12 at midnight is `h` and 0 is `K`.
+    // Midnight tells `k` (24) and `h` (12) from `H` and `K` (0); 13:00 tells those two apart.
+    // The order matters: `k` writes 13 as `H` does, and `H` writes 0 as `K` does.
     let token = match (midnight, afternoon, width) {
         (24, _, 1) => "{k}",
         (_, 13, 1) => "{H}",
@@ -337,13 +336,12 @@ mod tests {
         );
     }
 
-    /// The first minute (or weekday) where `locale` writes something other than ICU does.
+    /// Where `locale` first differs from the oracle: ICU's own output for the same instant.
     fn mismatch(tag: &str, locale: &Locale<'_>) -> Option<String> {
         let id = IcuLocale::try_from_str(tag).unwrap();
         let prefs = DateTimeFormatterPreferences::from(&id);
         let time = DateTimeFormatter::try_new(prefs, T::hm()).unwrap();
         let with_day = DateTimeFormatter::try_new(prefs, E::short().with_time_hm()).unwrap();
-        // The days from a Monday that is not the one the build probed.
         for minute in 0..1440u16 {
             let t = time_of(minute / 60, minute % 60).unwrap();
             let want = display(&time.format(&t).to_string());
@@ -353,6 +351,7 @@ mod tests {
                 return Some(format!("{minute}: wrote {got:?}, ICU {want:?}"));
             }
         }
+        // A week from a Monday other than the one `for_language` probed.
         for weekday in 0..7 {
             for minute in 0..1440u16 {
                 let input = DateTime {
