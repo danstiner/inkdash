@@ -2,7 +2,7 @@
 
 use unicode_normalization::UnicodeNormalization;
 
-/// `text` in NFC, so "e" and U+0301 arrive as one "é". Zero-width spaces are kept.
+/// `text` in NFC: the device draws what it is sent.
 pub fn display(text: &str) -> String {
     text.nfc().collect()
 }
