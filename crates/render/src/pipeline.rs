@@ -407,9 +407,8 @@ impl<T> Pipeline<T> {
         };
         let live = &self.live.0;
         live.press(c.tap.x + c.tap.w / 2, c.tap.y + c.tap.h / 2);
-        // Slint's rows go straight into a frame of the whole box, which is the most the look can
-        // be; the area is known only once it has drawn. Nothing else is read or cut until then,
-        // so a box much wider than what changed costs a clear, not a copy of the frame shown.
+        // Slint's rows go into a frame of the whole box: the area is known only once it has drawn.
+        // A box much wider than what changed then costs a clear, not a copy of the frame shown.
         let panel = self.panel;
         let mut pressed = vec![0; clip.words() * usize::from(clip.h)];
         let mut row = |y: u16, x: u16, words: &[u16]| {

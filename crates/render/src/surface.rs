@@ -339,9 +339,9 @@ impl Surface {
         regions
     }
 
-    /// Draws what changed since the last draw, within `clip` if there is one, handing each
-    /// reduced row to `row(y, x, words)` as it is drawn: a segment on the grid, left to right, top
-    /// to bottom. Returns what Slint redrew, whole, for `areas`.
+    /// Draws what changed since the last draw, within `clip`, handing each reduced row to
+    /// `row(y, x, words)` as it is drawn: a segment on the grid, left to right, top to bottom.
+    /// Returns what Slint redrew, whole, for `areas`.
     pub fn render_clipped_into(
         &self,
         zones: &Zones,

@@ -87,7 +87,7 @@ slint::slint! {
         width: 1872px;
         height: 1404px;
         Rectangle { x: 404px; y: 1000px; width: 236px; height: 84px; background: rgb(110, 110, 110); }
-        // One press turns both black: two rects with grey between them, top right and bottom left.
+        // One press turns both black: two rects with grey between them.
         Rectangle { x: 404px; y: 1000px; width: 24px; height: 24px; background: t.pressed ? black : white; }
         Rectangle { x: 600px; y: 1060px; width: 40px; height: 24px; background: t.pressed ? black : white; }
         t := TouchArea { x: 380px; y: 980px; width: 260px; height: 120px; }
@@ -576,7 +576,7 @@ fn a_look_fills_what_slint_left_between_its_rects() -> Result<(), String> {
         let normal = panel.unpack(area.w, &look.normal);
         eq(look.normal == p.shown().area(area), true)?;
 
-        // Main's way: the normal look, the cut, then each region Slint redraws.
+        // The reference: the normal look, the cut, then each region Slint redraws.
         let (surface, _g) = Surface::tracking(panel, make);
         surface.settle();
         surface.press(tap.x + tap.w / 2, tap.y + tap.h / 2);
@@ -609,7 +609,7 @@ fn a_look_fills_what_slint_left_between_its_rects() -> Result<(), String> {
         }
         let pressed = panel.unpack(area.w, &look.pressed);
         eq(pressed == reference, true)?;
-        // The test reaches what it is for: pixels no region redraws, which the cut changes.
+        // Pixels no region redraws: the cut changes some, and leaves grey beyond the box as it was.
         let gap: Vec<usize> = (0..pressed.len())
             .filter(|&i| {
                 let (x, y) = (
