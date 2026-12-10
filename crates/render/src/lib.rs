@@ -525,7 +525,9 @@ pub struct Frame {
 impl Frame {
     /// All white.
     pub fn new(panel: Panel) -> Self {
-        Self::from_words(panel, vec![0; Self::words(panel)])
+        panel.check();
+        let levels = vec![Panel::flat(panel.levels - 1); Self::words(panel)];
+        Self { panel, levels }
     }
 
     /// The words of a whole screen.
