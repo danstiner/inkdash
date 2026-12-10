@@ -46,6 +46,13 @@ export global Size {
     pure public function pixels(l: length) -> int {
         return round(l / 1px);
     }
+    // A length up to a whole pixel, and to the nearest one.
+    pure public function up(l: length) -> length {
+        return ceil(l / 1px) * 1px;
+    }
+    pure public function nearest(l: length) -> length {
+        return round(l / 1px) * 1px;
+    }
 }
 
 // How far a control's tap area reaches past its drawn box on each side, into empty space.
@@ -100,6 +107,8 @@ export struct TextStyle {
     line-pitch: length,
     // The element's height. Slint clips text to it, so it holds the ink.
     box-height: length,
+    // Distance from the top of the box to the first line's baseline, as Slint places it.
+    baseline: length,
     tracking: length,
     caps: bool,
 }
@@ -114,13 +123,13 @@ export global Type {
     // Two groups. Display and Headline are read across the room, Display two 1.5 steps over
     // Headline. Title, Body Large, Body and Label are read up close, Title 1.5 times Body.
     // Line pitches and boxes are on the 8 px grid.
-    out property <TextStyle> display: { name: "Display", family: self.serif, weight: 700, size: 192px, line-pitch: 176px, box-height: 280px, tracking: 0, caps: false };
-    out property <TextStyle> headline: { name: "Headline", family: self.serif, weight: 700, size: 85px, line-pitch: 96px, box-height: 128px, tracking: 0, caps: false };
-    out property <TextStyle> title: { name: "Title", family: self.serif, weight: 700, size: 54px, line-pitch: 64px, box-height: 80px, tracking: 0, caps: false };
-    out property <TextStyle> body-large: { name: "Body Large", family: self.serif, weight: 500, size: 45px, line-pitch: 64px, box-height: 72px, tracking: 0, caps: false };
-    out property <TextStyle> body: { name: "Body", family: self.sans, weight: 500, size: 36px, line-pitch: 48px, box-height: 56px, tracking: 0, caps: false };
-    out property <TextStyle> body-emphasized: { name: "Body Emphasized", family: self.sans, weight: 700, size: 36px, line-pitch: 48px, box-height: 56px, tracking: 0, caps: false };
-    out property <TextStyle> body-secondary: { name: "Body Secondary", family: self.sans, weight: 400, size: 36px, line-pitch: 48px, box-height: 56px, tracking: 0, caps: false };
-    out property <TextStyle> label: { name: "Label", family: self.sans, weight: 500, size: 32px, line-pitch: 40px, box-height: 48px, tracking: 1px, caps: true };
+    out property <TextStyle> display: { name: "Display", family: self.serif, weight: 700, size: 192px, line-pitch: 176px, box-height: 280px, baseline: 172px, tracking: -2px, caps: false };
+    out property <TextStyle> headline: { name: "Headline", family: self.serif, weight: 700, size: 85px, line-pitch: 96px, box-height: 128px, baseline: 85px, tracking: 0, caps: false };
+    out property <TextStyle> title: { name: "Title", family: self.serif, weight: 700, size: 54px, line-pitch: 64px, box-height: 80px, baseline: 56px, tracking: 0, caps: false };
+    out property <TextStyle> body-large: { name: "Body Large", family: self.serif, weight: 500, size: 45px, line-pitch: 64px, box-height: 72px, baseline: 52px, tracking: 0, caps: false };
+    out property <TextStyle> body: { name: "Body", family: self.sans, weight: 500, size: 36px, line-pitch: 48px, box-height: 56px, baseline: 40px, tracking: 0, caps: false };
+    out property <TextStyle> body-emphasized: { name: "Body Emphasized", family: self.sans, weight: 700, size: 36px, line-pitch: 48px, box-height: 56px, baseline: 40px, tracking: 0, caps: false };
+    out property <TextStyle> body-secondary: { name: "Body Secondary", family: self.sans, weight: 400, size: 36px, line-pitch: 48px, box-height: 56px, baseline: 40px, tracking: 0, caps: false };
+    out property <TextStyle> label: { name: "Label", family: self.sans, weight: 500, size: 32px, line-pitch: 40px, box-height: 48px, baseline: 34px, tracking: 1px, caps: true };
     out property <[TextStyle]> all: [self.display, self.headline, self.title, self.body-large, self.body, self.body-emphasized, self.body-secondary, self.label];
 }
