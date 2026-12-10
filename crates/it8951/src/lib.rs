@@ -359,7 +359,38 @@ where
         words: &[u16],
         between: impl FnMut(),
     ) -> Result<(), Error<SPI::Error>> {
-        let sent = self.controller_area(area, Some(words.len()))?;
+        self.load_from(area, area, words, between)
+    }
+
+    /// Like `load`, but `words` hold `source`, which must contain the area, in the controller's
+    /// order. The stride is the source's width, never the device's: a mismatch would shift rows
+    /// silently. Chunks fill across rows, so a narrow area costs no extra writes. Every check
+    /// runs before any command is sent.
+    pub fn load_from(
+        &mut self,
+        area: Area,
+        source: Area,
+        words: &[u16],
+        between: impl FnMut(),
+    ) -> Result<(), Error<SPI::Error>> {
+        let sent = self.controller_area(area, None)?;
+        let from = self.controller_area(source, Some(words.len()))?;
+        let (ax, ay) = (u32::from(area.x), u32::from(area.y));
+        let inside = ax >= u32::from(source.x)
+            && ay >= u32::from(source.y)
+            && ax + u32::from(area.w) <= u32::from(source.x) + u32::from(source.w)
+            && ay + u32::from(area.h) <= u32::from(source.y) + u32::from(source.h);
+        if !inside {
+            return Err(Error::Area);
+        }
+        let stride = usize::from(source.w / 4);
+        // A row's first word: mirrored, the gap is to the source's right edge.
+        let first = usize::from((sent.x - from.x) / 4);
+        let rows = words
+            .chunks_exact(stride)
+            .skip(usize::from(area.y - source.y))
+            .take(usize::from(area.h))
+            .map(|row| &row[first..first + usize::from(area.w / 4)]);
         self.command(
             CMD_LOAD_AREA,
             &[FORMAT_4_BIT, sent.x, sent.y, sent.w, sent.h],
@@ -367,7 +398,7 @@ where
         self.wait_ready()?;
         self.select()?;
         self.spi.load_clock(true);
-        let pixels = self.pixels(words, between);
+        let pixels = self.pixels(rows, between);
         self.spi.load_clock(false);
         let flushed = self.spi.flush().map_err(Error::Spi);
         self.deselect()?;
@@ -375,10 +406,10 @@ where
         self.command(CMD_LOAD_END, &[])
     }
 
-    /// The 0x0000 preamble, then the words, high byte first, in chunks.
-    fn pixels(
+    /// The 0x0000 preamble, then the rows' words, high byte first, in chunks filled across rows.
+    fn pixels<'a>(
         &mut self,
-        words: &[u16],
+        rows: impl Iterator<Item = &'a [u16]>,
         mut between: impl FnMut(),
     ) -> Result<(), Error<SPI::Error>> {
         self.spi
@@ -387,12 +418,25 @@ where
         self.wait_ready()?;
         // The bus takes bytes, so each chunk is copied out of the words.
         let mut buf = [0u8; CHUNK];
-        for chunk in words.chunks(CHUNK / 2) {
-            let bytes = &mut buf[..chunk.len() * 2];
-            for (pair, word) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(chunk) {
-                *pair = word.to_be_bytes();
+        let mut filled = 0;
+        for mut row in rows {
+            while !row.is_empty() {
+                let (now, rest) = row.split_at(row.len().min(CHUNK / 2 - filled));
+                let bytes = &mut buf[filled * 2..(filled + now.len()) * 2];
+                for (pair, word) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(now) {
+                    *pair = word.to_be_bytes();
+                }
+                filled += now.len();
+                row = rest;
+                if filled == CHUNK / 2 {
+                    self.spi.write(&buf).map_err(Error::Spi)?;
+                    between();
+                    filled = 0;
+                }
             }
-            self.spi.write(bytes).map_err(Error::Spi)?;
+        }
+        if filled > 0 {
+            self.spi.write(&buf[..filled * 2]).map_err(Error::Spi)?;
             between();
         }
         Ok(())
