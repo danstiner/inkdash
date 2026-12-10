@@ -1,4 +1,3 @@
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -6,7 +5,6 @@ use addon::server::{Server, Timing, token_matches};
 use protocol::{CURRENT, Hello, Secret, Version};
 use tokio::io::{DuplexStream, duplex};
 use tokio::task::JoinHandle;
-use tokio::time::sleep;
 use tokio_tungstenite::tungstenite::Error;
 use tokio_tungstenite::tungstenite::http::{Request, StatusCode};
 use tokio_tungstenite::{WebSocketStream, client_async};
@@ -17,19 +15,6 @@ const TIMING: Timing = Timing {
     quiet_limit: Duration::from_secs(180),
     upgrade_within: Duration::from_secs(10),
 };
-
-fn secs(n: u64) -> Duration {
-    Duration::from_secs(n)
-}
-
-fn peer(n: u8) -> IpAddr {
-    IpAddr::V4(Ipv4Addr::new(192, 0, 2, n))
-}
-
-/// Addresses of one /64 for the same `net`, and of another for another.
-fn peer6(net: u16, host: u16) -> IpAddr {
-    IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, net, 0, 0, 0, host))
-}
 
 fn wrong() -> Upgrade {
     Upgrade {
@@ -76,15 +61,10 @@ fn rig() -> Rig {
 }
 
 impl Rig {
-    async fn connect(
-        &self,
-        from: IpAddr,
-        device: &str,
-        up: Upgrade,
-    ) -> (Result<Client, Error>, JoinHandle<()>) {
+    async fn connect(&self, device: &str, up: Upgrade) -> (Result<Client, Error>, JoinHandle<()>) {
         let (near, far) = duplex(64 * 1024);
         let server = self.server.clone();
-        let task = tokio::spawn(async move { server.handle(far, from).await });
+        let task = tokio::spawn(async move { server.handle(far).await });
         let mut request = Request::builder()
             .uri(format!("ws://house{}", up.path))
             .header("Host", "house")
@@ -132,7 +112,7 @@ async fn unknown_path_is_404() {
         ..Upgrade::default()
     };
     assert_eq!(
-        refusal(r.connect(peer(1), "a1b2c3", up).await.0),
+        refusal(r.connect("a1b2c3", up).await.0),
         StatusCode::NOT_FOUND
     );
 }
@@ -145,7 +125,7 @@ async fn no_token_no_socket() {
         ..Upgrade::default()
     };
     assert_eq!(
-        refusal(r.connect(peer(1), "a1b2c3", none).await.0),
+        refusal(r.connect("a1b2c3", none).await.0),
         StatusCode::UNAUTHORIZED
     );
     let wrong = Upgrade {
@@ -153,100 +133,20 @@ async fn no_token_no_socket() {
         ..Upgrade::default()
     };
     assert_eq!(
-        refusal(r.connect(peer(1), "a1b2c3", wrong).await.0),
+        refusal(r.connect("a1b2c3", wrong).await.0),
         StatusCode::UNAUTHORIZED
     );
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_wrong_token_five_times_is_locked_out() {
+async fn wrong_tokens_never_keep_the_right_one_out() {
     let r = rig();
-    for _ in 0..5 {
-        assert_eq!(
-            refusal(r.connect(peer(1), "a1b2c3", wrong()).await.0),
-            StatusCode::UNAUTHORIZED
-        );
-    }
-    // Locked: even the right token gets no socket, and no answer.
-    let (locked, task) = r.connect(peer(1), "a1b2c3", Upgrade::default()).await;
-    assert!(locked.is_err());
-    task.await.unwrap();
-    assert!(
-        r.connect(peer(2), "a1b2c3", Upgrade::default())
-            .await
-            .0
-            .is_ok()
-    );
-    sleep(secs(61)).await;
-    assert!(
-        r.connect(peer(1), "a1b2c3", Upgrade::default())
-            .await
-            .0
-            .is_ok()
-    );
-}
-
-async fn fail(r: &Rig, from: IpAddr, n: usize) {
-    for _ in 0..n {
-        let (result, task) = r.connect(from, "a1b2c3", wrong()).await;
+    for _ in 0..20 {
+        let (result, task) = r.connect("a1b2c3", wrong()).await;
         assert_eq!(refusal(result), StatusCode::UNAUTHORIZED);
         task.await.unwrap();
     }
-}
-
-async fn locked(r: &Rig, from: IpAddr) -> bool {
-    r.connect(from, "a1b2c3", Upgrade::default())
-        .await
-        .0
-        .is_err()
-}
-
-#[tokio::test(start_paused = true)]
-async fn failures_older_than_a_minute_are_forgotten() {
-    let r = rig();
-    fail(&r, peer(1), 4).await;
-    sleep(secs(61)).await;
-    fail(&r, peer(1), 4).await;
-    assert!(!locked(&r, peer(1)).await);
-    fail(&r, peer(1), 1).await;
-    assert!(locked(&r, peer(1)).await);
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_ipv6_net_shares_one_lockout() {
-    let r = rig();
-    for host in 1..=5 {
-        fail(&r, peer6(1, host), 1).await;
-    }
-    assert!(locked(&r, peer6(1, 99)).await);
-    assert!(!locked(&r, peer6(2, 1)).await);
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_ipv4_mapped_address_shares_the_ipv4_lockout() {
-    let r = rig();
-    fail(&r, peer(7), 5).await;
-    let mapped = match peer(7) {
-        IpAddr::V4(v4) => IpAddr::V6(v4.to_ipv6_mapped()),
-        IpAddr::V6(_) => unreachable!(),
-    };
-    assert!(locked(&r, mapped).await);
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_oldest_is_evicted_at_the_cap_and_new_addresses_are_still_tracked() {
-    let r = rig();
-    fail(&r, peer6(0, 1), 5).await;
-    assert!(locked(&r, peer6(0, 1)).await);
-    // A flood of other nets, all within the minute, fills the table and pushes the oldest out.
-    for net in 1..=256 {
-        sleep(Duration::from_millis(10)).await;
-        fail(&r, peer6(net, 1), 1).await;
-    }
-    assert!(!locked(&r, peer6(0, 1)).await);
-    // The newest address was tracked, not refused: four more failures lock it.
-    fail(&r, peer6(256, 1), 4).await;
-    assert!(locked(&r, peer6(256, 1)).await);
+    assert!(r.connect("a1b2c3", Upgrade::default()).await.0.is_ok());
 }
 
 #[tokio::test(start_paused = true)]
@@ -254,7 +154,7 @@ async fn a_slow_upgrade_is_dropped() {
     let r = rig();
     let (near, far) = duplex(1024);
     let server = r.server.clone();
-    let task = tokio::spawn(async move { server.handle(far, peer(1)).await });
+    let task = tokio::spawn(async move { server.handle(far).await });
     let start = tokio::time::Instant::now();
     task.await.unwrap();
     assert_eq!(start.elapsed(), TIMING.upgrade_within);
@@ -269,7 +169,7 @@ async fn no_hello_headers_no_socket() {
         ..Upgrade::default()
     };
     assert_eq!(
-        refusal(r.connect(peer(1), "a1b2c3", up).await.0),
+        refusal(r.connect("a1b2c3", up).await.0),
         StatusCode::BAD_REQUEST
     );
 }
