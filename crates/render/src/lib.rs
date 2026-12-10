@@ -163,6 +163,11 @@ impl Panel {
         self.width as usize * self.height as usize / 8
     }
 
+    /// The most words a look's levels take.
+    pub const fn look_words(&self) -> usize {
+        self.look_px() / PER_WORD
+    }
+
     /// Panics unless packed levels can hold this panel's pixels: a level is four bits, and
     /// the screen and every area on its grid are whole words wide.
     pub(crate) fn check(&self) {

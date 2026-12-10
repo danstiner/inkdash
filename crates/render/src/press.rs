@@ -48,14 +48,14 @@ struct Slot {
     /// The controls whose looks differ from this one's where their areas meet. Of such a
     /// pair only one can wait in memory, or be pressed, at a time.
     clash: Vec<usize>,
-    /// Whether it is the pressed look, not the normal one, that the controller's memory
+    /// Whether it is the pressed look, not the release, that the controller's memory
     /// holds; `None` at first, and once a load for a control it clashes with has gone over
     /// the area.
     memory: Option<bool>,
     /// An update goes over its area, so its looks are out of date: it takes no touch and is
     /// not prepared.
     stale: bool,
-    /// The pressed look, not the normal one, is on the panel or on its way there.
+    /// The pressed look, not the release, is on the panel or on its way there.
     panel: bool,
     press: Option<Press>,
 }
@@ -110,6 +110,8 @@ pub struct Scheduler {
     /// The shows still to send for the update whose levels are in memory.
     shows: VecDeque<(Rect, Waveform)>,
     done: VecDeque<PressTiming>,
+    /// A release's levels, gathered from the kept frame: made once, never grown.
+    release: Vec<u16>,
 }
 
 /// `timings` keeps the newest presses, this many.
@@ -126,6 +128,7 @@ impl Scheduler {
             updates: VecDeque::new(),
             shows: VecDeque::new(),
             done: VecDeque::new(),
+            release: vec![0; panel.look_words()],
         }
     }
 
@@ -195,6 +198,15 @@ impl Scheduler {
         for (i, s) in self.slots.iter_mut().enumerate() {
             if s.under(&update.area) {
                 s.stale = true;
+                // Held, a control is released to the frame as it is then, which this update
+                // has changed: its release waits in memory no longer, and ends grey if the
+                // update does.
+                if s.panel {
+                    s.memory = None;
+                    if update.waveform == Waveform::Gc16 {
+                        s.release = Waveform::Gc16;
+                    }
+                }
                 if !s.panel && s.press.take().is_some() && self.held == Some(i) {
                     self.held = None;
                 }
@@ -277,9 +289,26 @@ impl Scheduler {
         all.find(|&i| may(i) && !waits(i) && free(i))
     }
 
-    fn load<C: Controller>(&mut self, c: &mut C, i: usize, press: bool) -> Result<bool, C::Error> {
+    /// Loads control `i`'s pressed look, or, for its release, the kept frame over its area.
+    fn load<C: Controller>(
+        &mut self,
+        c: &mut C,
+        i: usize,
+        press: bool,
+        shown: &[u16],
+    ) -> Result<bool, C::Error> {
         let look = &self.slots[i].control.look;
-        c.load(look.area, if press { &look.pressed } else { &look.normal })?;
+        if press {
+            c.load(look.area, &look.pressed)?;
+        } else {
+            let (area, screen) = (look.area, self.panel.screen());
+            let rows = (area.y..area.bottom()).zip(self.release.chunks_mut(area.words()));
+            for (y, row) in rows {
+                let from = self.panel.words_at(screen, area.x, y, area.w);
+                row.copy_from_slice(&shown[from]);
+            }
+            c.load(area, &self.release[..area.words() * usize::from(area.h)])?;
+        }
         for j in self.slots[i].clash.clone() {
             self.slots[j].memory = None;
         }
@@ -296,7 +325,8 @@ impl Scheduler {
     /// The next thing for the controller, if it is free: one table switch, load or show.
     /// Returns whether it did anything.
     ///
-    /// `shown` is the kept frame's levels, which an update of the whole screen loads.
+    /// `shown` is the kept frame's levels, which an update of the whole screen loads and every
+    /// release shows.
     pub fn step<C: Controller>(&mut self, c: &mut C, shown: &[u16]) -> Result<bool, C::Error> {
         if c.busy() {
             return Ok(false);
@@ -333,7 +363,7 @@ impl Scheduler {
                 return Ok(true);
             }
             if self.slots[i].memory != Some(press) {
-                return self.load(c, i, press);
+                return self.load(c, i, press, shown);
             }
             let s = &mut self.slots[i];
             // `next_show` gives only a control with a press.
@@ -354,7 +384,7 @@ impl Scheduler {
             return Ok(true);
         }
 
-        // A held control's release is made ready: the real table, then its normal look.
+        // A held control's release is made ready: the real table, then the frame under it.
         if self.fast && self.held.is_some_and(|i| self.slots[i].panel) {
             return self.table(c, false);
         }
@@ -373,7 +403,7 @@ impl Scheduler {
             return Ok(true);
         }
         if let Some(i) = self.to_prepare() {
-            return self.load(c, i, !self.slots[i].panel);
+            return self.load(c, i, !self.slots[i].panel, shown);
         }
         // Between presses the fast table waits.
         if !self.fast && self.slots.iter().all(|s| s.press.is_none()) {
