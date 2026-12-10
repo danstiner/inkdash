@@ -102,7 +102,7 @@ fn reads_without_allocating(bytes: &[u8], has_locale: bool) {
                 let showing = clock.showing(state.context.now);
                 starts = starts.max(clock.tomorrow.starts);
                 weekdays += showing.weekday.len() + showing.date.len();
-                clocks += usize::from(slot.id == home::HEADER_1);
+                clocks += usize::from(slot.id == home::TOP_1);
             }
         }
     }
