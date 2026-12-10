@@ -1,4 +1,4 @@
-//! What the add-on sends the device, from the house's time zone and an instant.
+//! What the add-on sends the device, from the home's time zone and an instant.
 //!
 //! Every `now` must be well inside jiff's range: the `expect`s panic at its edge.
 
@@ -19,7 +19,7 @@ pub struct ClockLabels {
 }
 
 impl ClockLabels {
-    /// The labels of the house's today and tomorrow at `now`.
+    /// The labels of the home's today and tomorrow at `now`.
     pub fn at(zone: &TimeZone, now: Timestamp) -> Self {
         let today = date_at(zone, now);
         ClockLabels {
@@ -66,7 +66,7 @@ fn millis(t: Timestamp) -> UtcMillis {
     UtcMillis(t.as_millisecond())
 }
 
-/// The house's date at `now`.
+/// The home's date at `now`.
 fn date_at(zone: &TimeZone, now: Timestamp) -> Date {
     zone.to_datetime(now).date()
 }
@@ -96,7 +96,7 @@ fn next_offset_change(
         .map(|t| (t.timestamp(), t.offset().seconds()))
 }
 
-/// `now` and the house's offset. `next` is sent only if it falls before tomorrow ends: by
+/// `now` and the home's offset. `next` is sent only if it falls before tomorrow ends: by
 /// then a new state is sent, carrying any later change.
 pub fn context(zone: &TimeZone, now: Timestamp) -> Context {
     let ends = start_of(zone, day_after(day_after(date_at(zone, now))));
@@ -128,10 +128,7 @@ pub fn state(context: Context, clock: Clock<'_>) -> DashState<'_> {
 /// When to send again: the next local midnight or offset change.
 pub fn next_change(zone: &TimeZone, now: Timestamp) -> Timestamp {
     let midnight = start_of(zone, day_after(date_at(zone, now)));
-    match next_offset_change(zone, now, midnight) {
-        Some((at, _)) => midnight.min(at),
-        None => midnight,
-    }
+    next_offset_change(zone, now, midnight).map_or(midnight, |(at, _)| at)
 }
 
 #[cfg(test)]
