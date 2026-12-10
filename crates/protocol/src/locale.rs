@@ -20,7 +20,7 @@ pub struct Period<'a> {
     pub label: &'a str,
 }
 
-/// The periods of a day, in order of `from`. Like [`Slots`](crate::Slots), a received list
+/// The periods of a day, in any order. Like [`Slots`](crate::Slots), a received list
 /// stays encoded in its bytes: reading checks every period and allocates nothing.
 #[derive(Clone, Copy)]
 pub struct Periods<'a>(Repr<'a>);
