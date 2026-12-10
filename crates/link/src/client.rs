@@ -131,8 +131,13 @@ fn run_session<S: Read + Write>(
     link: &mut Link,
     sink: &mut impl FnMut(Change, &Link),
 ) -> End {
-    let Ok(request) = request(settings) else {
-        return End::Closed;
+    let request = match request(settings) {
+        Ok(request) => request,
+        Err(e) => {
+            // The error names the cause only, never the header value or the host.
+            log::warn!("link: the upgrade request cannot be built: {e}");
+            return End::Closed;
+        }
     };
     let config = WebSocketConfig::default()
         .read_buffer_size(BUFFER)
@@ -143,6 +148,8 @@ fn run_session<S: Read + Write>(
     let Ok(mid) = ClientHandshake::start(stream, request, Some(config)) else {
         return End::Closed;
     };
+    // A read timeout in the handshake is retried until the deadline when the stream reports
+    // `WouldBlock`, as unix sockets do. A stream that reports `TimedOut` fails the handshake.
     let mut attempt = mid.handshake();
     let mut ws = loop {
         match attempt {

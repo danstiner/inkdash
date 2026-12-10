@@ -155,7 +155,7 @@ fn a_state_reaches_the_sink() {
     let (mut ws, _) = accept(&listener);
     ws.send(Message::Text("not cbor".into())).unwrap();
     ws.send(Message::Binary(state().into())).unwrap();
-    thread::sleep(Duration::from_millis(200));
+    // The close comes after the state, so the client has read the state by then.
     ws.close(None).ok();
     let (end, link, changes) = handle.join().unwrap();
     assert_eq!(end, End::Closed);
@@ -189,4 +189,15 @@ fn settings_print_no_token() {
         !printed.contains(TOKEN) && !printed.contains("127.0.0.1"),
         "{printed}"
     );
+}
+
+#[test]
+fn a_message_over_256_kb_ends_the_session() {
+    let (listener, port) = listener();
+    let handle = client(port, quick());
+    let (mut ws, _) = accept(&listener);
+    ws.send(Message::Binary(vec![0; 300 * 1024].into())).ok();
+    let (end, link, changes) = handle.join().unwrap();
+    assert_eq!(end, End::Closed);
+    assert!(changes.is_empty() && link.state().is_none());
 }
