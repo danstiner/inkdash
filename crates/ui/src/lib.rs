@@ -1,4 +1,5 @@
 mod coverage;
+pub mod dashboard;
 pub mod fonts;
 mod gallery;
 pub mod icons;
