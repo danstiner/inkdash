@@ -10,7 +10,8 @@ use crate::board::Board;
 use crate::io::Io;
 use crate::touch::Stamped;
 
-/// A reading older than this is taken again before the next update.
+/// A reading older than this asks the I/O thread for a fresh one; this update still goes out
+/// with the reading it has.
 const TEMPERATURE_AGE: Duration = Duration::from_secs(60);
 /// `settle` waits for this long without a touching report, for at most `SETTLE_LIMIT`.
 const QUIET: Duration = Duration::from_millis(150);
@@ -18,7 +19,6 @@ const QUIET: Duration = Duration::from_millis(150);
 const BIG: usize = 100_000;
 const SETTLE_LIMIT: Duration = Duration::from_secs(5);
 
-/// A touch report for `Runner::report`: fingers, the first one's raw place, and when it was read.
 pub use render::model::Read;
 
 pub struct Device<'a> {

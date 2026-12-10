@@ -16,12 +16,14 @@ use gt911::Gt911;
 
 use crate::touch::{Stamped, Stats, Touch};
 
-/// The highest a task gets, above Wi-Fi's at 23: this task sleeps on the touch interrupt and
-/// runs a few short I2C transfers when it wakes.
+/// The highest a task gets, above Wi-Fi's at 23: a delayed touch is noticed, and Wi-Fi
+/// tolerates a few milliseconds. This task sleeps on the touch interrupt and runs a few short
+/// I2C transfers when it wakes.
 const PRIORITY: u32 = 24;
 const _: () = assert!(PRIORITY < sys::configMAX_PRIORITIES);
 /// 1.3 s of a finger's reports, at one every 10 ms. A report that finds the queue full is
-/// dropped: the newest, never one the UI is about to take.
+/// dropped: the newest, never one the UI is about to take. A dropped tail doesn't split a
+/// touch, for the gestures' clock is the time listened, not the stamps.
 const QUEUE: usize = 128;
 /// The sensor is read this often.
 const EVERY: Duration = Duration::from_secs(60);
