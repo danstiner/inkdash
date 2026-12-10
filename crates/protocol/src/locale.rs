@@ -1,4 +1,4 @@
-//! How the house writes a time, as the add-on sends it.
+//! How the house writes a time, as the add-on sends it, and the formatter that writes one.
 
 use core::fmt;
 
@@ -7,7 +7,7 @@ use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
 const MINUTES_PER_DAY: u16 = 1440;
-/// How far from a `{` a token's `}` can be: the longest token, `HH`, and the braces.
+/// Bytes scanned for a token's `}`: the longest token, `HH`, and its braces.
 const TOKEN_SCAN: usize = 4;
 
 /// From which minute of the day a label applies, such as "PM" from 720.
@@ -145,7 +145,7 @@ impl<C> Encode<C> for Periods<'_> {
 /// | `{K}`  | hour, 0 to 11                   |
 /// | `{k}`  | hour, 1 to 24                   |
 /// | `{mm}` | minute, 00 to 59                |
-/// | `{p}`  | the label of the period with the greatest `from` at or before the minute (list order does not matter; a `from` of 1440 or more never matches) |
+/// | `{p}`  | the label of the period with the greatest `from` at or before the minute; a `from` of 1440 or more never matches |
 /// | `{E}`  | the weekday (`with_weekday` only; nothing in `pattern`) |
 ///
 /// Any other text is copied as it is, a `{` that starts no token too.
@@ -183,10 +183,9 @@ pub struct Locale<'a> {
     pub digits: Option<[&'a str; 10]>,
 }
 
-/// Writes `minute` (of the day) with the house's pattern, or [`TimeFormat::FALLBACK`] when
-/// there is no `locale`. With a `weekday` (0 is Monday) it writes the pattern with the
-/// weekday, unless the locale or the weekday is missing: then it is the time alone. A
-/// `minute` past the day wraps. It allocates nothing.
+/// Writes `minute` of the day with `locale`'s patterns, or with [`TimeFormat::FALLBACK`]
+/// when there is none. A `weekday` (0 is Monday) picks `with_weekday`; out of range, it is
+/// the time alone. A `minute` past the day wraps. Allocates nothing.
 pub fn write_time(
     out: &mut impl fmt::Write,
     locale: Option<&Locale<'_>>,
@@ -217,8 +216,7 @@ fn write_pattern(
     while let Some(open) = rest.find('{') {
         out.write_str(&rest[..open])?;
         rest = &rest[open..];
-        // The longest token is two characters, so a `}` further on closes nothing; looking
-        // no further keeps a pattern of many `{` linear.
+        // The scan is bounded, so a pattern of many `{` stays linear.
         let token = rest
             .as_bytes()
             .iter()

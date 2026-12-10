@@ -60,7 +60,6 @@ impl std::fmt::Write for Sink {
     }
 }
 
-/// Writing a time allocates nothing, a pattern of many braces included.
 fn formatting_allocates_nothing(locale: &protocol::Locale<'_>) {
     let hostile = format!("{}}}{{p}}{{E}}", "{".repeat(10_000));
     let mut odd = *locale;
