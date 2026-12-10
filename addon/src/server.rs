@@ -4,6 +4,7 @@
 //! is logged by the `device` of its hello. tungstenite traces the upgrade request, token
 //! included, so the add-on's release log cap keeps trace out.
 
+use std::convert::Infallible;
 use std::hint::black_box;
 use std::io;
 use std::sync::Arc;
@@ -15,7 +16,9 @@ use protocol::{CURRENT, Context, Hello, Secret, ToDevice, encode};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, watch};
-use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep_until, timeout, timeout_at};
+use tokio::time::{
+    Instant, MissedTickBehavior, interval_at, sleep, sleep_until, timeout, timeout_at,
+};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::{self, StatusCode};
@@ -24,7 +27,10 @@ use tokio_tungstenite::tungstenite::{Bytes, Message};
 
 const PATH: &str = "/live";
 const MAX_CONNECTIONS: usize = 16;
-/// Refused tokens are logged at most this often, with how many there were.
+/// How long `serve` waits after an `accept` error that isn't one connection's.
+const ACCEPT_RETRY_AFTER: Duration = Duration::from_millis(100);
+/// Refused tokens, and accept errors, are logged at most this often; tokens with how many there
+/// were.
 const REFUSALS_LOGGED_EVERY: Duration = Duration::from_secs(60);
 /// What the device may send: pings and the like.
 const MAX_INCOMING: usize = 4 * 1024;
@@ -77,6 +83,15 @@ fn bearer_token(headers: &http::HeaderMap) -> Option<Secret> {
 struct Refusals {
     count: AtomicU32,
     logged: AtomicU64,
+}
+
+/// Whether an `accept` error is one connection's, not the listener's.
+fn per_connection(kind: io::ErrorKind) -> bool {
+    use io::ErrorKind::*;
+    matches!(
+        kind,
+        ConnectionAborted | ConnectionReset | Interrupted | WouldBlock | TimedOut
+    )
 }
 
 /// The period, counted from 1, that `elapsed` since the server started falls in.
@@ -276,24 +291,36 @@ where
     }
 }
 
-/// Accepts devices until the listener fails, at most `MAX_CONNECTIONS` at once.
+/// Accepts devices, at most `MAX_CONNECTIONS` at once, and never returns: an `accept` error
+/// doesn't end the add-on. A per-connection error (the peer gave up) is skipped at once; any
+/// other, such as running out of file handles, is logged (once a minute, naming no client) and
+/// waited out for 100 ms before trying again.
 pub async fn serve<A, C>(
     listener: TcpListener,
     allow: A,
     state: watch::Receiver<Encoded>,
     context: C,
     timing: Timing,
-) -> io::Error
+) -> Infallible
 where
     A: Fn(&Hello, &Secret) -> bool + Send + Sync + 'static,
     C: Fn() -> Context + Send + Sync + 'static,
 {
     let server = Arc::new(Server::new(allow, state, context, timing));
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let started = Instant::now();
+    let logged = AtomicU64::new(0);
     loop {
         let (stream, _) = match listener.accept().await {
             Ok(accepted) => accepted,
-            Err(e) => return e,
+            Err(e) if per_connection(e.kind()) => continue,
+            Err(e) => {
+                if log_due(&logged, period_at(started.elapsed())) {
+                    log::warn!("server: accept failed: {e}");
+                }
+                sleep(ACCEPT_RETRY_AFTER).await;
+                continue;
+            }
         };
         let Ok(slot) = slots.clone().try_acquire_owned() else {
             continue;
@@ -323,6 +350,22 @@ mod tests {
         assert!(at(120));
         assert!(at(3600), "skipped periods don't block the next");
         assert!(!at(3601));
+    }
+
+    #[test]
+    fn only_a_connections_own_errors_are_skipped_silently() {
+        use io::ErrorKind::*;
+        for kind in [
+            ConnectionAborted,
+            ConnectionReset,
+            Interrupted,
+            WouldBlock,
+            TimedOut,
+        ] {
+            assert!(per_connection(kind), "{kind}");
+        }
+        assert!(!per_connection(Other));
+        assert!(!per_connection(OutOfMemory));
     }
 
     #[test]

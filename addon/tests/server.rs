@@ -457,3 +457,64 @@ async fn malformed_authorization_is_401() {
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{name}");
     }
 }
+
+/// Sixteen stalled upgrades fill the slots: a seventeenth is closed without an HTTP answer, and
+/// a device connects once a slot frees.
+#[tokio::test]
+async fn serve_caps_connections_and_frees_slots() {
+    use tokio::io::AsyncReadExt;
+    use tokio::net::TcpStream;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (_states, rx) = watch::channel(state(1));
+    let timing = Timing {
+        heartbeat_every: Duration::from_millis(50),
+        quiet_limit: Duration::from_secs(5),
+        upgrade_within: Duration::from_millis(600),
+    };
+    let allow = |_: &Hello, token: &Secret| token_matches(&Secret::new(TOKEN), token);
+    let serving = tokio::spawn(addon::server::serve(
+        listener,
+        allow,
+        rx,
+        || context(7),
+        timing,
+    ));
+
+    // Silent connections: the server waits on each for an upgrade that never comes.
+    let mut silent = Vec::new();
+    for _ in 0..16 {
+        silent.push(TcpStream::connect(addr).await.unwrap());
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    // The seventeenth is closed with nothing said.
+    let mut extra = TcpStream::connect(addr).await.unwrap();
+    let mut buf = [0u8; 64];
+    let read = tokio::time::timeout(Duration::from_millis(400), extra.read(&mut buf)).await;
+    assert!(
+        matches!(read, Ok(Ok(0)) | Ok(Err(_))),
+        "expected a close, got {read:?}"
+    );
+
+    // One client gives up: the server sees the close and frees that slot for a device.
+    silent.pop();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut request = format!("ws://{addr}/live").into_client_request().unwrap();
+    let hello = Hello {
+        protocol: CURRENT,
+        device: "a1b2c3".into(),
+        firmware: "0.0.0".into(),
+    };
+    for (name, value) in hello.headers() {
+        request.headers_mut().insert(name, value.parse().unwrap());
+    }
+    request
+        .headers_mut()
+        .insert("Authorization", format!("Bearer {TOKEN}").parse().unwrap());
+    let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    assert_eq!(binary(&mut ws).await, &*state(1).unwrap());
+    serving.abort();
+}
