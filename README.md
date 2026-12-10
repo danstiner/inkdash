@@ -19,6 +19,8 @@ Designed to run for months on a battery, so you can put it wherever it's most us
 
 `cargo test -p addon` runs the add-on's tests.
 
+`cargo run -p addon -- --home addon/tests/fixtures/home.json --options <file>` runs the add-on on the Mac without Home Assistant: the file gives the time zone, and `--options` points at a JSON file with a `device_token` of at least 32 characters. It listens on port 8766; `--port` changes that.
+
 `scripts/addon-bundle.sh` writes the add-on to `out/inkdash-addon/`, a static `x86_64-unknown-linux-musl` binary beside its app files; it needs `rustup target add x86_64-unknown-linux-musl`. Copy the folder into Home Assistant's `addons` share to install it.
 
 `cargo run -p desktop -- all out/gallery` draws every gallery page as the panel will show it, one PNG each.
@@ -42,6 +44,8 @@ The device's log goes to `out/device.log` (`scripts/flash.sh [--first] [SECONDS]
 `scripts/bench.sh [SECONDS]` flashes a build with the benchmark cases, which run without a finger, records `out/bench.log` until `bench: done`, prints the `bench`, `turn`, `load`, `hash` and `cores` lines and fails if a page's hash differs from the desktop's. `FEATURES=bench,clock scripts/bench.sh 1500` adds the SPI clock test, which reads loads back at each clock and takes about ten minutes.
 
 [`docs/hardware.md`](docs/hardware.md) lists the E1003's pins and buses and what we measured of its panel controller.
+
+[`docs/rendering.md`](docs/rendering.md) explains how the renderer and the driver keep the panel fast.
 
 ## On the panel
 

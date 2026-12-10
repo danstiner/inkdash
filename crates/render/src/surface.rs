@@ -312,49 +312,74 @@ impl Surface {
 
     /// `render_changed`, drawing only the part within `clip`, on the grid.
     pub fn render_clipped(&self, zones: &Zones, clip: Option<Rect>) -> Vec<(Rect, Vec<u16>)> {
-        let mut spans = Spans::default();
+        // The rows as drawn, end to end, with where each one is.
+        let mut rows: Vec<(u16, u16, u16)> = Vec::new();
+        let mut data: Vec<u16> = Vec::new();
+        let region = self.render_clipped_into(zones, clip, |y, x, words| {
+            rows.push((y, x, words.len() as u16));
+            data.extend_from_slice(words);
+        });
+        let (panel, white) = (self.panel, Panel::flat(self.panel.levels - 1));
+        let mut regions = Vec::new();
+        for area in Self::areas(region.as_ref(), clip) {
+            let mut levels = vec![white; area.words() * usize::from(area.h)];
+            let mut at = 0;
+            for &(y, x, words) in &rows {
+                let (from, len) = (at, usize::from(words));
+                at += len;
+                let (a, b) = (x.max(area.x), (x + words * 4).min(area.right()));
+                if y >= area.y && y < area.bottom() && a < b {
+                    let line = Rect::new(x, y, words * 4, 1);
+                    let from = &data[from..from + len][panel.words_at(line, a, y, b - a)];
+                    levels[panel.words_at(area, a, y, b - a)].copy_from_slice(from);
+                }
+            }
+            regions.push((area, levels));
+        }
+        regions
+    }
+
+    /// Draws what changed since the last draw, within `clip`, handing each reduced row to
+    /// `row(y, x, words)` as it is drawn: a segment on the grid, left to right, top to bottom.
+    /// Returns what Slint redrew, whole, for `areas`.
+    pub fn render_clipped_into(
+        &self,
+        zones: &Zones,
+        clip: Option<Rect>,
+        mut row: impl FnMut(u16, u16, &[u16]),
+    ) -> Option<PhysicalRegion> {
         let mut region = None;
         self.window.draw_if_needed(|renderer| {
             let lines = ChangedLines {
                 counts: &self.counts,
                 panel: self.panel,
                 zones,
-                spans: &mut spans,
+                row: &mut row,
                 line: vec![Grey(255); usize::from(self.panel.width)],
+                levels: vec![0; usize::from(self.panel.width).div_ceil(4)],
                 clip,
             };
             region = Some(self.walk(renderer, lines));
         });
-        let Some(region) = region else {
-            return Vec::new();
-        };
-        let (panel, white) = (self.panel, Panel::flat(self.panel.levels - 1));
         region
-            .iter()
-            .filter_map(|(pos, size)| {
+    }
+
+    /// The areas of what `render_clipped_into` drew, on the grid, within `clip`.
+    pub fn areas(
+        region: Option<&PhysicalRegion>,
+        clip: Option<Rect>,
+    ) -> impl Iterator<Item = Rect> {
+        region.into_iter().flat_map(move |region| {
+            region.iter().filter_map(move |(pos, size)| {
                 let area = Rect::new(
                     pos.x as u16,
                     pos.y as u16,
                     size.width as u16,
                     size.height as u16,
                 );
-                let area = clip.map_or(Some(area), |clip| area.overlap(&clip))?;
-                let mut levels = vec![white; area.words() * usize::from(area.h)];
-                for span in spans
-                    .spans
-                    .iter()
-                    .filter(|s| s.y >= area.y && s.y < area.bottom())
-                {
-                    let (a, b) = (span.x.max(area.x), span.right().min(area.right()));
-                    if a < b {
-                        let line = Rect::new(span.x, span.y, span.len, 1);
-                        let from = &spans.data[span.at..][panel.words_at(line, a, span.y, b - a)];
-                        levels[panel.words_at(area, a, span.y, b - a)].copy_from_slice(from);
-                    }
-                }
-                Some((area, levels))
+                clip.map_or(Some(area), |clip| area.overlap(&clip))
             })
-            .collect()
+        })
     }
 
     /// A touch at screen px: down, up, away. Nothing is drawn between.
@@ -471,38 +496,21 @@ impl<F: FnMut(u16, u16, &[u16])> LineBufferProvider for AreaLines<'_, F> {
     }
 }
 
-/// The lines Slint drew, packed, end to end in one buffer.
-#[derive(Default)]
-struct Spans {
-    spans: Vec<Span>,
-    data: Vec<u16>,
-}
-
-struct Span {
-    y: u16,
-    x: u16,
-    len: u16,
-    /// Where its words start in `Spans::data`.
-    at: usize,
-}
-
-impl Span {
-    fn right(&self) -> u16 {
-        self.x + self.len
-    }
-}
-
-struct ChangedLines<'a> {
+struct ChangedLines<'a, F> {
     counts: &'a Counts,
     panel: Panel,
     zones: &'a Zones<'a>,
-    spans: &'a mut Spans,
+    row: &'a mut F,
     line: Vec<Grey>,
+    /// One row's packed levels. It is not filled white between rows, so the pad nibbles of a
+    /// partial last word keep the row before's. Harmless while panel widths are multiples of 4,
+    /// as the E1003's is.
+    levels: Vec<u16>,
     /// Only these rows and columns are drawn.
     clip: Option<Rect>,
 }
 
-impl LineBufferProvider for ChangedLines<'_> {
+impl<F: FnMut(u16, u16, &[u16])> LineBufferProvider for ChangedLines<'_, F> {
     type TargetPixel = Grey;
 
     fn process_line(
@@ -529,22 +537,15 @@ impl LineBufferProvider for ChangedLines<'_> {
         let line = &mut self.line[..range.len()];
         line.fill(Grey(255));
         render_fn(line);
-        let at = self.spans.data.len();
-        let white = Panel::flat(self.panel.levels - 1);
-        (self.spans.data).resize(at + part.len().div_ceil(4), white);
         let from = part.start - range.start;
+        let levels = &mut self.levels[..part.len().div_ceil(4)];
         self.panel.reduce(
             &line[from..from + part.len()],
             part.start as u16,
             y as u16,
             self.zones,
-            &mut self.spans.data[at..],
+            levels,
         );
-        self.spans.spans.push(Span {
-            y: y as u16,
-            x: part.start as u16,
-            len: part.len() as u16,
-            at,
-        });
+        (self.row)(y as u16, part.start as u16, levels);
     }
 }

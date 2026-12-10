@@ -385,8 +385,15 @@ impl<T> Pipeline<T> {
         };
         let live = &self.live.0;
         live.press(c.tap.x + c.tap.w / 2, c.tap.y + c.tap.h / 2);
-        // Only what the press dirtied inside the box is drawn: no other line of the scene is walked.
-        let redrawn = live.render_clipped(&as_held, Some(clip));
+        // Slint's rows go into a frame of the whole box: the area is known only once it has drawn.
+        // A box much wider than what changed then costs a clear, not a copy of the frame shown.
+        let panel = self.panel;
+        let mut pressed = vec![0; clip.words() * usize::from(clip.h)];
+        let mut row = |y: u16, x: u16, words: &[u16]| {
+            let at = panel.words_at(clip, x, y, (words.len() * 4) as u16);
+            pressed[at].copy_from_slice(words);
+        };
+        let region = live.render_clipped_into(&as_held, Some(clip), &mut row);
         live.cancel();
         // Letting go is drawn too. Where that is not the frame shown, `advance` draws again.
         for (r, levels) in live.render_changed(&as_shown) {
@@ -394,22 +401,33 @@ impl<T> Pipeline<T> {
                 note(&mut self.pending, r);
             }
         }
-        let all = redrawn.iter().map(|(r, _)| *r).reduce(|a, b| a.union(&b))?;
-        let area = all.overlap(&clip)?;
+        let area = Surface::areas(region.as_ref(), Some(clip)).reduce(|a, b| a.union(&b))?;
         let normal = self.shown.area(area);
-        let panel = self.panel;
-        // Where Slint redrew nothing, the cut alone makes the pressed look.
-        let mut pressed = normal.clone();
-        if let Some(inside) = c.drawn.overlap(&area) {
-            black_or_white(&panel, area, inside, &mut pressed);
+        // Keep the words of `area`, row by row, in place: each lands at or before where it was.
+        let words = area.words();
+        for y in area.y..area.bottom() {
+            let from = panel.words_at(clip, area.x, y, area.w).start;
+            let to = usize::from(y - area.y) * words;
+            pressed.copy_within(from..from + words, to);
         }
-        for (r, levels) in &redrawn {
-            let Some(part) = r.overlap(&area) else {
-                continue;
-            };
-            for y in part.y..part.bottom() {
-                let from = &levels[panel.words_at(*r, part.x, y, part.w)];
-                pressed[panel.words_at(area, part.x, y, part.w)].copy_from_slice(from);
+        pressed.truncate(words * usize::from(area.h));
+        pressed.shrink_to_fit();
+        // Where Slint redrew nothing within the area, the cut alone makes the pressed look.
+        // Its rects and the clip are on the 4 px grid, so a word is inside one or outside them all.
+        let redrawn = |x: u16, y: u16| {
+            Surface::areas(region.as_ref(), Some(clip)).any(|r| r.holds(Rect::new(x, y, 4, 1)))
+        };
+        if !Surface::areas(region.as_ref(), Some(clip)).any(|r| r.holds(area)) {
+            for (y, x) in (area.y..area.bottom())
+                .flat_map(|y| (area.x..area.right()).step_by(4).map(move |x| (y, x)))
+            {
+                if !redrawn(x, y) {
+                    let at = panel.words_at(area, x, y, 4);
+                    pressed[at.clone()].copy_from_slice(&normal[at]);
+                    if let Some(inside) = c.drawn.overlap(&Rect::new(x, y, 4, 1)) {
+                        black_or_white(&panel, area, inside, &mut pressed);
+                    }
+                }
             }
         }
         Some(Look {
