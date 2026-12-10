@@ -59,7 +59,8 @@ impl std::fmt::Debug for Wifi {
 /// How long the link waits for each thing.
 #[derive(Clone, Copy, Debug)]
 pub struct Timing {
-    /// Connecting, and the upgrade after it, give up after this.
+    /// Connecting to each address gives up after this, and so does the upgrade, give or take
+    /// one read.
     pub connect: Duration,
     /// A read gives up after this, so the rules' `tick` runs.
     pub read: Duration,
