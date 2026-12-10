@@ -58,13 +58,24 @@ fn bearer_token(headers: &http::HeaderMap) -> Option<Secret> {
         .map(|(_, token)| Secret::new(token))
 }
 
-/// Refused tokens since the last log line, and when that was, in milliseconds since the server
-/// started plus one, so 0 means never. Nothing names the client. Atomics, not a lock: a race
-/// can only merge two counts into one line or log one line twice.
+/// Refused tokens since the last log line, and the last period logged. Periods are
+/// [`REFUSALS_LOGGED_EVERY`] long, counted from 1 at server start, so 0 means none yet; a line
+/// is logged once per period. Nothing names the client. Atomics, not a lock: a race can only
+/// merge two counts into one line.
 #[derive(Default)]
 struct Refusals {
     count: AtomicU32,
     logged: AtomicU64,
+}
+
+/// The period, counted from 1, that `elapsed` since the server started falls in.
+fn period_at(elapsed: Duration) -> u64 {
+    (elapsed.as_millis() / REFUSALS_LOGGED_EVERY.as_millis()) as u64 + 1
+}
+
+/// Whether `period` has not been logged yet; records it when so. Exactly one caller wins a period.
+fn log_due(logged: &AtomicU64, period: u64) -> bool {
+    logged.fetch_max(period, Relaxed) < period
 }
 
 /// Everything a connection needs, shared among connections.
@@ -140,18 +151,38 @@ impl<A: Fn(&Hello, &Secret) -> bool> Server<A> {
     fn refused(&self) {
         let r = &self.refusals;
         r.count.fetch_add(1, Relaxed);
-        let now = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX) + 1;
-        let last = r.logged.load(Relaxed);
-        let due = last == 0 || now >= last.saturating_add(REFUSALS_LOGGED_EVERY.as_millis() as u64);
-        if due
-            && r.logged
-                .compare_exchange(last, now, Relaxed, Relaxed)
-                .is_ok()
-        {
+        if log_due(&r.logged, period_at(self.started.elapsed())) {
             log::warn!(
                 "server: {} wrong token(s) refused",
                 r.count.swap(0, Relaxed)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_log_per_period() {
+        let logged = AtomicU64::new(0);
+        let at = |secs| log_due(&logged, period_at(Duration::from_secs(secs)));
+        assert!(at(0), "the first refusal ever logs");
+        assert!(!at(0));
+        assert!(!at(1));
+        assert!(!at(59), "several refusals in one period log once");
+        assert!(at(60));
+        assert!(!at(119));
+        assert!(at(120));
+        assert!(at(3600), "skipped periods don't block the next");
+        assert!(!at(3601));
+    }
+
+    #[test]
+    fn a_late_straggler_does_not_log_again() {
+        let logged = AtomicU64::new(0);
+        assert!(log_due(&logged, period_at(Duration::from_secs(70))));
+        assert!(!log_due(&logged, period_at(Duration::from_secs(10))));
     }
 }
