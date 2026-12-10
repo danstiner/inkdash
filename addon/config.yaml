@@ -1,7 +1,7 @@
 name: inkDash
 version: 0.1.0
 slug: inkdash
-description: Gathers what the inkDash e-paper screen shows and carries out what you tap.
+description: Sends the inkDash e-paper screen the date for your home.
 arch:
   - amd64
 startup: services

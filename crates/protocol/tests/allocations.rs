@@ -6,7 +6,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-use protocol::{Read, ToDevice, UtcMillis, Widget, decode, home};
+use protocol::{Read, ToDevice, UtcMillis, Widget, decode, home, write_time};
 
 static CALLS: AtomicUsize = AtomicUsize::new(0);
 
@@ -38,21 +38,65 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-const STATE: &[u8] = include_bytes!("fixtures/state-v1.cbor");
+const STATES: [(&[u8], bool); 2] = [
+    (include_bytes!("fixtures/state-v1.cbor"), false),
+    (include_bytes!("fixtures/state-v1-locale.cbor"), true),
+];
 
 #[test]
 fn reading_a_state_allocates_nothing() {
+    for (state, has_locale) in STATES {
+        reads_without_allocating(state, has_locale);
+    }
+}
+
+/// Counts what is written and keeps none of it.
+struct Sink(usize);
+
+impl std::fmt::Write for Sink {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        self.0 += s.len();
+        Ok(())
+    }
+}
+
+fn formatting_allocates_nothing(locale: &protocol::Locale<'_>) {
+    let hostile = format!("{}}}{{p}}{{E}}", "{".repeat(10_000));
+    let mut odd = *locale;
+    odd.time.pattern = &hostile;
+    odd.time.with_weekday = &hostile;
+    let mut sink = Sink(0);
+    let before = CALLS.load(Relaxed);
+    for minute in 0..1440 {
+        for locale in [locale, &odd] {
+            for weekday in [None, Some(0), Some(6), Some(7)] {
+                write_time(&mut sink, Some(locale), minute, weekday).unwrap();
+            }
+        }
+        write_time(&mut sink, None, minute, Some(0)).unwrap();
+    }
+    let allocations = CALLS.load(Relaxed) - before;
+    assert!(std::hint::black_box(sink.0) > 0);
+    assert_eq!(allocations, 0, "writing a time must not touch the heap");
+}
+
+fn reads_without_allocating(bytes: &[u8], has_locale: bool) {
     // The counter is live: a plain allocation moves it.
     let probe = CALLS.load(Relaxed);
     drop(std::hint::black_box(Box::new(1_u8)));
     assert!(CALLS.load(Relaxed) > probe);
 
     let before = CALLS.load(Relaxed);
-    let read = std::hint::black_box(decode::<ToDevice>(std::hint::black_box(STATE)));
+    let read = std::hint::black_box(decode::<ToDevice>(std::hint::black_box(bytes)));
     let mut starts = UtcMillis(0);
     let mut weekdays = 0;
     let mut clocks = 0;
+    let mut periods = 0;
+    let mut written = 0;
     if let Ok(Read::Message(ToDevice::State(state))) = &read {
+        if let Some(locale) = &state.locale {
+            periods = locale.time.periods.iter().count();
+        }
         for slot in state.slots.iter() {
             if let Widget::Clock(clock) = slot.widget {
                 let showing = clock.showing(state.context.now);
@@ -63,9 +107,26 @@ fn reading_a_state_allocates_nothing() {
         }
     }
     let allocations = CALLS.load(Relaxed) - before;
+    // Formatting is checked apart from the read: a `String` allocates.
+    if let Ok(Read::Message(ToDevice::State(state))) = &read
+        && let Some(locale) = &state.locale
+    {
+        let mut out = String::new();
+        write_time(&mut out, Some(locale), 1265, Some(0)).unwrap();
+        written = out.len();
+    }
     // Use the values so nothing is optimised away, then assert.
     let (weekdays, starts) = std::hint::black_box((weekdays, starts));
     assert!(weekdays > 0 && starts > UtcMillis(0) && clocks == 1);
+    assert_eq!(
+        (periods, written),
+        if has_locale { (2, 11) } else { (0, 0) }
+    );
     assert!(matches!(read, Ok(Read::Message(ToDevice::State(_)))));
     assert_eq!(allocations, 0, "a state read must not touch the heap");
+    if let Ok(Read::Message(ToDevice::State(state))) = &read
+        && let Some(locale) = &state.locale
+    {
+        formatting_allocates_nothing(locale);
+    }
 }

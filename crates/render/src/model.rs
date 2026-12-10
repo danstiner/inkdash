@@ -19,12 +19,11 @@ pub trait Controller {
 /// The plain path: the real table, load, show, wait; GC16 once more for `clear_ghost`.
 ///
 /// A `Controller` may leave the fast table on, so `send` switches it off first. `shown` is the
-/// kept frame's levels, which a whole-screen update loads.
-pub fn send<C: Controller>(c: &mut C, update: &Update, shown: &[u16]) -> Result<(), C::Error> {
+/// kept frame.
+pub fn send<C: Controller>(c: &mut C, update: &Update, shown: &Frame) -> Result<(), C::Error> {
     c.wait()?;
     c.fast_table(false)?;
-    let (source, words) = update.source(shown);
-    c.load(update.area, source, words)?;
+    c.load(update.area, shown.panel.screen(), &shown.levels)?;
     c.show(update.area, update.waveform)?;
     c.wait()?;
     if update.clear_ghost {
@@ -403,11 +402,12 @@ mod tests {
         let mut m = Model::new(E1003);
         let mut u = Update {
             area: A,
-            levels: px(A, 0),
             waveform: Waveform::Du,
             clear_ghost: false,
         };
-        send(&mut m, &u, &[]).unwrap();
+        let mut kept = Frame::new(E1003);
+        kept.fill(A, 0);
+        send(&mut m, &u, &kept).unwrap();
         assert_eq!(at(&m, 20, 9), (0, 0));
         assert!(!m.busy());
         assert_eq!(m.log.len(), 2);
@@ -419,8 +419,8 @@ mod tests {
         };
         assert_eq!(shows(&m), 1);
         u.clear_ghost = true;
-        u.levels = px(A, 15);
-        send(&mut m, &u, &[]).unwrap();
+        kept.fill(A, 15);
+        send(&mut m, &u, &kept).unwrap();
         assert_eq!(shows(&m), 3);
         assert!(matches!(
             m.log.last(),

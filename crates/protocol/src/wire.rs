@@ -5,6 +5,8 @@ use minicbor::{Decoder, Encoder};
 use crate::{CURRENT, Context, DashState, Version};
 
 /// What the add-on sends the device. Reading borrows from the received bytes.
+// A state is read in place and dropped; boxing it would allocate on every read.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ToDevice<'a> {
     State(DashState<'a>),

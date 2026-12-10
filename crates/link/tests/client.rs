@@ -65,6 +65,7 @@ fn state() -> Vec<u8> {
                 tomorrow: day(86_400_000),
             }),
         }]),
+        locale: None,
     }))
 }
 

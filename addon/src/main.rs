@@ -12,14 +12,30 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use addon::ha::{self, Home};
+use addon::app::{self, Parts, Source};
+use addon::ha;
+use addon::home;
 use addon::options::Options;
+use addon::server::Timing;
+use jiff::Timestamp;
 use protocol::Secret;
+use tokio::net::TcpListener;
+
+// Power settings, to tune later.
+const HEARTBEAT_EVERY: Duration = Duration::from_secs(10 * 60);
+/// Must exceed 180 s: the device's 150 s idle ping plus its 30 s wait for the pong.
+const QUIET_LIMIT: Duration = Duration::from_secs(5 * 60);
+const UPGRADE_WITHIN: Duration = Duration::from_secs(10);
+
+const DEFAULT_PORT: u16 = 8766;
 
 struct Args {
     options: PathBuf,
     data: PathBuf,
     ha_url: String,
+    /// A file with the time zone, in place of Home Assistant.
+    home: Option<PathBuf>,
+    port: u16,
 }
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -27,6 +43,8 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         options: "/data/options.json".into(),
         data: "/data".into(),
         ha_url: ha::DEFAULT_URL.into(),
+        home: None,
+        port: DEFAULT_PORT,
     };
     while let Some(arg) = args.next() {
         let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
@@ -34,6 +52,8 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--options" => out.options = value.into(),
             "--data" => out.data = value.into(),
             "--ha-url" => out.ha_url = value,
+            "--home" => out.home = Some(value.into()),
+            "--port" => out.port = value.parse().map_err(|_| "--port needs a port number")?,
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -67,14 +87,27 @@ fn run() -> Result<(), String> {
     let args = parse_args(std::env::args().skip(1))?;
     let options = Options::read(&args.options)?;
     // Only the environment carries the Supervisor's token; no flag takes a secret.
-    let supervisor = std::env::var("SUPERVISOR_TOKEN")
-        .ok()
-        .filter(|t| !t.is_empty())
-        .map(Secret::new)
-        .ok_or(
-            "SUPERVISOR_TOKEN is not set or empty; for a run off Home Assistant, \
-             set it in the environment and pass --ha-url",
-        )?;
+    let supervisor = match &args.home {
+        Some(_) => None,
+        None => Some(
+            std::env::var("SUPERVISOR_TOKEN")
+                .ok()
+                .filter(|t| !t.is_empty())
+                .map(Secret::new)
+                .ok_or(
+                    "SUPERVISOR_TOKEN is not set or empty; for a run off Home Assistant, \
+                     set it in the environment and pass --ha-url, or pass --home",
+                )?,
+        ),
+    };
+    let fixed = match &args.home {
+        Some(path) => {
+            let text = std::fs::read_to_string(path)
+                .map_err(|e| format!("cannot read the home file {}: {e}", path.display()))?;
+            Some(home::read(&text)?)
+        }
+        None => None,
+    };
 
     println!(
         "inkdash-addon {} (protocol {})",
@@ -100,22 +133,39 @@ fn run() -> Result<(), String> {
     log::set_logger(&StderrLog).map_err(|e| e.to_string())?;
     log::set_max_level(log::LevelFilter::Info);
     let runtime = addon::runtime().map_err(|e| format!("cannot start the runtime: {e}"))?;
-    let (home, _watch) = tokio::sync::watch::channel(Home::default());
-    let (states, _entities) = tokio::sync::watch::channel(ha::states::States::default());
     let outcome = runtime.block_on(async {
-        // No entity is wanted yet, so there is no subscription.
-        let wanted = Vec::new();
-        let mut client = Box::pin(ha::run(&args.ha_url, supervisor, home, states, wanted));
+        let listener = TcpListener::bind(("0.0.0.0", args.port))
+            .await
+            .map_err(|e| format!("cannot listen on port {}: {e}", args.port))?;
+        let bound = listener.local_addr().map_err(|e| e.to_string())?;
+        println!("listening on port {}", bound.port());
+        let home = match (supervisor, fixed) {
+            (Some(token), _) => Source::HomeAssistant {
+                url: args.ha_url.clone(),
+                token,
+            },
+            (None, fixed) => Source::Fixed(fixed.unwrap_or_default()),
+        };
+        let mut running = Box::pin(app::run(Parts {
+            listener,
+            token: options.device_token,
+            home,
+            now: Timestamp::now,
+            timing: Timing {
+                heartbeat_every: HEARTBEAT_EVERY,
+                quiet_limit: QUIET_LIMIT,
+                upgrade_within: UPGRADE_WITHIN,
+            },
+        }));
         while !stop.load(Ordering::Relaxed) {
-            if let Ok(ended) = tokio::time::timeout(Duration::from_millis(50), &mut client).await {
-                return Some(ended);
+            tokio::select! {
+                ended = &mut running => return Err(ended),
+                () = tokio::time::sleep(Duration::from_millis(50)) => {}
             }
         }
-        None
+        Ok(())
     });
-    if let Some(ended) = outcome {
-        return Err(format!("the Home Assistant client ended: {ended:?}"));
-    }
+    outcome?;
     println!("stopping");
     Ok(())
 }

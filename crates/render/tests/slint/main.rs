@@ -1,6 +1,8 @@
 use golden::{Case, Image, eq, golden};
 use render::model::Model;
-use render::{ControlBox, E1003, Frame, Pipeline, Rect, Surface, Update, Waveform, Work, Zones};
+use render::{
+    ControlBox, E1003, Frame, Panel, Pipeline, Rect, Surface, Update, Waveform, Work, Zones,
+};
 use render::{Look, send};
 
 slint::slint! {
@@ -75,6 +77,20 @@ slint::slint! {
             background: pad.pressed ? black : white;
             pad := TouchArea {}
         }
+    }
+}
+
+slint::slint! {
+    #[edition = "1.19"]
+    export component Gap inherits Window {
+        background: white;
+        width: 1872px;
+        height: 1404px;
+        Rectangle { x: 404px; y: 1000px; width: 236px; height: 84px; background: rgb(110, 110, 110); }
+        // One press turns both black: two rects with grey between them.
+        Rectangle { x: 404px; y: 1000px; width: 24px; height: 24px; background: t.pressed ? black : white; }
+        Rectangle { x: 600px; y: 1060px; width: 40px; height: 24px; background: t.pressed ? black : white; }
+        t := TouchArea { x: 380px; y: 980px; width: 260px; height: 120px; }
     }
 }
 
@@ -210,7 +226,7 @@ fn pipe_with(bleed: u16) -> Pipeline<Pipe> {
 fn paste(frame: &mut [u8], updates: &[Update], shown: &Frame) {
     let w = usize::from(E1003.width);
     for u in updates {
-        let levels = E1003.unpack(u.area.w, u.source(&shown.levels).1);
+        let levels = E1003.unpack(u.area.w, &shown.area(u.area));
         for (row, y) in (u.area.y..u.area.bottom()).enumerate() {
             let at = usize::from(y) * w + usize::from(u.area.x);
             let n = usize::from(u.area.w);
@@ -240,8 +256,7 @@ fn a_change_gives_one_update_on_the_grid() -> Result<(), String> {
     let u = p.advance(|c| c.set_note("Hi".into()), &Zones::default());
     eq(u.len(), 1)?;
     eq(on_the_grid(&u[0]), true)?;
-    eq(u[0].levels.len(), words(u[0].area))?;
-    let levels = E1003.unpack(u[0].area.w, &u[0].levels);
+    let levels = E1003.unpack(u[0].area.w, &p.shown().area(u[0].area));
     eq(levels.iter().any(|&l| l != 15), true)?;
     eq(u[0].area.x >= 1184 && u[0].area.right() <= 1232 + 16, true)
 }
@@ -323,7 +338,7 @@ fn updates_sent_through_the_model_equal_a_fresh_render() -> Result<(), String> {
     let mut m = Model::new(E1003);
     {
         let first = p.first(&Zones::default());
-        send(&mut m, &first, &p.shown().levels)
+        send(&mut m, &first, p.shown())
     }
     .map_err(|f| format!("{f:?}"))?;
     for change in [
@@ -332,7 +347,7 @@ fn updates_sent_through_the_model_equal_a_fresh_render() -> Result<(), String> {
         |c| c.set_grey(true),
     ] {
         for u in p.advance(change, &Zones::default()) {
-            send(&mut m, &u, &p.shown().levels).map_err(|f| format!("{f:?}"))?;
+            send(&mut m, &u, p.shown()).map_err(|f| format!("{f:?}"))?;
         }
     }
     eq(
@@ -376,24 +391,15 @@ fn a_change_over_most_of_the_screen_is_one_gc16_of_the_whole() -> Result<(), Str
     eq(u[0].area.w <= 64 && u[0].area.h <= 40, true)
 }
 
-/// A whole-screen update holds no levels of its own: it reads the kept frame, so the load
-/// needs no second screen.
-fn a_whole_update_copies_nothing() -> Result<(), String> {
+/// What it loads is the kept frame, which is the page.
+fn a_whole_update_is_the_screen() -> Result<(), String> {
     let mut p = pipe();
     let first = p.first(&Zones::default());
-    eq((first.area, first.levels.capacity()), (E1003.screen(), 0))?;
+    eq(first.area, E1003.screen())?;
     let u = p.advance(|c| c.set_wash(true), &Zones::default());
     eq(u.len(), 1)?;
-    eq((u[0].area, u[0].levels.capacity()), (E1003.screen(), 0))?;
-    // What it loads is the frame itself, and it is the page.
-    eq(
-        u[0].source(&p.shown().levels).1.as_ptr(),
-        p.shown().levels.as_ptr(),
-    )?;
-    eq(p.shown().levels == fresh(|c| c.set_wash(true)).levels, true)?;
-    // An area update still carries its own levels.
-    let u = p.advance(|c| c.set_lit(true), &Zones::default());
-    eq(u[0].levels.len(), words(u[0].area))
+    eq(u[0].area, E1003.screen())?;
+    eq(p.shown().levels == fresh(|c| c.set_wash(true)).levels, true)
 }
 
 fn a_small_change_still_diffs() -> Result<(), String> {
@@ -472,7 +478,7 @@ fn shown_is_what_the_panel_shows() -> Result<(), String> {
     let mut m = Model::new(E1003);
     {
         let first = p.first(&Zones::default());
-        send(&mut m, &first, &p.shown().levels)
+        send(&mut m, &first, p.shown())
     }
     .map_err(|f| format!("{f:?}"))?;
     eq(p.shown().levels == m.panel.levels, true)?;
@@ -489,7 +495,7 @@ fn shown_is_what_the_panel_shows() -> Result<(), String> {
     {
         p.tap(140, 850);
         for u in p.advance(change, &Zones::default()) {
-            send(&mut m, &u, &p.shown().levels).map_err(|f| format!("{f:?}"))?;
+            send(&mut m, &u, p.shown()).map_err(|f| format!("{f:?}"))?;
         }
         if p.shown().levels != m.panel.levels {
             return Err(format!("after change {n}"));
@@ -530,6 +536,89 @@ fn a_look_is_what_a_press_redraws_through_the_cut() -> Result<(), String> {
     eq(look.normal == p.shown().area(look.area), true)?;
     // Asking again gives the same look: the press was let go.
     eq(p.looks(&[pad])[0].as_ref() == Some(look), true)
+}
+
+/// A press that redraws two rects with grey between them, in a box that is off the grid and
+/// wider than what is redrawn: the look is what the rects and the cut make, on either panel.
+fn a_look_fills_what_slint_left_between_its_rects() -> Result<(), String> {
+    let mirrored = [
+        E1003,
+        Panel {
+            mirror_x: false,
+            ..E1003
+        },
+    ];
+    for panel in mirrored {
+        // Off the grid on both sides; its right edge cuts a word of the grey in the gap.
+        let drawn = Rect::new(399, 990, 224, 100);
+        let tap = Rect::new(380, 980, 260, 120);
+        let make = || {
+            let g = Gap::new().unwrap();
+            slint::ComponentHandle::show(&g).unwrap();
+            g
+        };
+        let mut p = Pipeline::new(panel, 0, make);
+        p.first(&Zones::default());
+        let looks = p.looks(&[ControlBox { drawn, tap }]);
+        let look = looks[0].as_ref().ok_or("no look")?;
+        let area = look.area;
+        eq(drawn.aligned(&panel).x < area.x, true)?;
+        let normal = panel.unpack(area.w, &look.normal);
+        eq(look.normal == p.shown().area(area), true)?;
+
+        // The reference: the normal look, the cut, then each region Slint redraws.
+        let (surface, _g) = Surface::tracking(panel, make);
+        surface.settle();
+        surface.press(tap.x + tap.w / 2, tap.y + tap.h / 2);
+        let cut = [drawn];
+        let regions = surface.render_changed(&Zones {
+            pictures: &[],
+            cut: &cut,
+        });
+        let inside = |r: Rect, x: u16, y: u16| r.holds(Rect::new(x, y, 1, 1));
+        let mut cut_normal = normal.clone();
+        for (i, level) in cut_normal.iter_mut().enumerate() {
+            let (x, y) = (
+                area.x + (i % usize::from(area.w)) as u16,
+                area.y + (i / usize::from(area.w)) as u16,
+            );
+            if inside(drawn, x, y) {
+                *level = if *level > 7 { 15 } else { 0 };
+            }
+        }
+        let mut reference = cut_normal.clone();
+        for (r, levels) in &regions {
+            let levels = panel.unpack(r.w, levels);
+            for y in r.y.max(area.y)..r.bottom().min(area.bottom()) {
+                for x in r.x.max(area.x)..r.right().min(area.right()) {
+                    reference
+                        [usize::from(y - area.y) * usize::from(area.w) + usize::from(x - area.x)] =
+                        levels[usize::from(y - r.y) * usize::from(r.w) + usize::from(x - r.x)];
+                }
+            }
+        }
+        let pressed = panel.unpack(area.w, &look.pressed);
+        eq(pressed == reference, true)?;
+        // Pixels no region redraws: the cut changes some, and leaves grey beyond the box as it was.
+        let gap: Vec<usize> = (0..pressed.len())
+            .filter(|&i| {
+                let (x, y) = (
+                    area.x + (i % usize::from(area.w)) as u16,
+                    area.y + (i / usize::from(area.w)) as u16,
+                );
+                !regions.iter().any(|(r, _)| inside(*r, x, y))
+            })
+            .collect();
+        eq(gap.is_empty(), false)?;
+        eq(gap.iter().all(|&i| pressed[i] == cut_normal[i]), true)?;
+        eq(gap.iter().any(|&i| cut_normal[i] != normal[i]), true)?;
+        eq(
+            gap.iter()
+                .any(|&i| cut_normal[i] == normal[i] && normal[i] == 6),
+            true,
+        )?;
+    }
+    Ok(())
 }
 
 /// A look draws only inside its control's box: with the box over half the pad, the press is
@@ -807,11 +896,68 @@ fn a_second_redraw_reuses_its_buffer() -> Result<(), String> {
     eq(p.shown().levels.as_ptr() == at, true)
 }
 
+/// For `advance` and `redraw` alike. The scheduler's promotion of queued updates rests on it.
+fn changed_pixels_lie_inside_the_updates() -> Result<(), String> {
+    type Change = fn(&Pipe);
+    let changes: [(&str, Change); 7] = [
+        ("lit", |c| c.set_lit(true)),
+        ("grey", |c| c.set_grey(true)),
+        ("note", |c| c.set_note("Hi".into())),
+        ("accent", |c| c.set_accent("A".into())),
+        ("wash", |c| c.set_wash(true)),
+        ("lit2 and lit3", |c| {
+            c.set_lit2(true);
+            c.set_lit3(true);
+        }),
+        ("toggled", |c| c.set_toggled(true)),
+    ];
+    let w = usize::from(E1003.width);
+    for (name, change) in changes {
+        for by_redraw in [false, true] {
+            let mut p = pipe();
+            p.first(&Zones::default());
+            // A second change, so the first one's state is the one measured from.
+            p.advance(|c| c.set_note("Ho".into()), &Zones::default());
+            let old = p.shown().levels.clone();
+            let updates = if by_redraw {
+                p.redraw(change, &Zones::default())
+            } else {
+                p.advance(change, &Zones::default())
+            };
+            let new = &p.shown().levels;
+            let inside = |x: usize, y: usize| {
+                updates.iter().any(|u| {
+                    let (x, y) = (x as u16, y as u16);
+                    x >= u.area.x && x < u.area.right() && y >= u.area.y && y < u.area.bottom()
+                })
+            };
+            let (old, new) = (
+                E1003.unpack(E1003.width, &old),
+                E1003.unpack(E1003.width, new),
+            );
+            let outside = (0..old.len()).find(|&i| old[i] != new[i] && !inside(i % w, i / w));
+            if let Some(i) = outside {
+                let how = if by_redraw { "redraw" } else { "advance" };
+                return Err(format!(
+                    "{name} by {how}: pixel {},{} changed outside",
+                    i % w,
+                    i / w
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn main() {
     golden::run(
         GOLDENS.as_ref(),
         vec![
             Case::new("on_the_main_thread", on_the_main_thread),
+            Case::new(
+                "changed_pixels_lie_inside_the_updates",
+                changed_pixels_lie_inside_the_updates,
+            ),
             Case::new(
                 "a_draw_is_counted_as_one_walk_and_a_screen_of_pixels",
                 a_draw_is_counted_as_one_walk_and_a_screen_of_pixels,
@@ -847,10 +993,7 @@ fn main() {
                 "a_change_over_most_of_the_screen_is_one_gc16_of_the_whole",
                 a_change_over_most_of_the_screen_is_one_gc16_of_the_whole,
             ),
-            Case::new(
-                "a_whole_update_copies_nothing",
-                a_whole_update_copies_nothing,
-            ),
+            Case::new("a_whole_update_is_the_screen", a_whole_update_is_the_screen),
             Case::new("a_small_change_still_diffs", a_small_change_still_diffs),
             Case::new(
                 "a_black_and_white_change_is_du",
@@ -901,6 +1044,10 @@ fn main() {
             Case::new(
                 "a_look_draws_only_inside_its_box",
                 a_look_draws_only_inside_its_box,
+            ),
+            Case::new(
+                "a_look_fills_what_slint_left_between_its_rects",
+                a_look_fills_what_slint_left_between_its_rects,
             ),
             Case::new(
                 "looks_walk_no_scene_and_keep_what_is_not_yet_drawn",

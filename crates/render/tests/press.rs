@@ -601,12 +601,11 @@ fn an_update_queued_before_a_later_one_over_the_held_control_is_gc16() {
     r.play(&[(0, ON_A)]);
     r.steps(Some(300));
     // The first update, DU, redraws A's area as it is, grey top row and all. The second
-    // changes the grey, and the release already shows it. Loading the first's older levels
-    // in DU would leave that grey under DU.
+    // changes the grey, and the release already shows it. The second going over the held
+    // control makes the first GC16.
     let area = r.looks[0].area;
     let first = Update {
         area,
-        levels: levels(area, usize::MAX, r.flips),
         waveform: Waveform::Du,
         clear_ghost: false,
     };
@@ -617,4 +616,159 @@ fn an_update_queued_before_a_later_one_over_the_held_control_is_gc16() {
     r.run(&[(600, Lift)]);
     assert!(r.m.panel.levels == r.page && r.m.under_driven() == 0 && r.s.settled());
     assert!(!r.said().contains("U:Du"), "{}", r.said());
+}
+
+/// Queues the update for `cells` and returns the waveform it had on its own.
+fn queue(r: &mut Rig, cells: u16) -> Waveform {
+    let update = r.flip(cells);
+    let waveform = update.waveform;
+    r.s.update(update);
+    waveform
+}
+
+fn queue_ghost(r: &mut Rig, cells: u16) {
+    let update = Update {
+        clear_ghost: true,
+        ..r.flip(cells)
+    };
+    r.s.update(update);
+}
+
+/// Settles, then counts the loads and lists the shows of every area that is not a control's.
+fn done(r: &mut Rig) -> (usize, Vec<Waveform>) {
+    set_controls(&mut r.s, r.flips);
+    r.steps(None);
+    assert!(r.is_as_expected());
+    let ours = |a: &Rect| r.looks.iter().all(|l| l.area != *a);
+    let loads = (r.m.log.iter())
+        .filter(|(_, c)| matches!(c, Command::Load(a) if ours(a)))
+        .count();
+    let shows = r.m.log.iter().filter_map(|(_, c)| match c {
+        Command::Show(a, w) if ours(a) => Some(*w),
+        _ => None,
+    });
+    (loads, shows.collect())
+}
+
+/// Cells 0 and 8 turn black and white: DU, over an area that spans cell 4.
+const SPANNING: u16 = BESIDE | 1 << 8;
+/// A grey turns in cell 4, in an update that sticks out of the one above.
+const GREY_OUT: u16 = OVER_A | 1 << 5;
+/// A grey turns in cell 12, which `SPANNING` does not meet.
+const GREY_APART: u16 = 1 << 12;
+
+const DU: Waveform = Waveform::Du;
+const GC16: Waveform = Waveform::Gc16;
+
+#[test]
+fn an_update_loaded_after_a_grey_change_it_spans_is_not_in_du() {
+    let mut r = Rig::new();
+    assert_eq!(queue(&mut r, SPANNING), DU);
+    assert_eq!(queue(&mut r, GREY_OUT), GC16);
+    assert_eq!(done(&mut r), (2, vec![GC16, GC16]));
+}
+
+#[test]
+fn a_gc16_update_leaves_a_du_one_it_does_not_meet_as_it_is() {
+    let mut r = Rig::new();
+    queue(&mut r, SPANNING);
+    assert_eq!(queue(&mut r, GREY_APART), GC16);
+    assert_eq!(done(&mut r), (2, vec![DU, GC16]));
+}
+
+#[test]
+fn a_du_update_after_a_gc16_one_it_meets_leaves_both_as_they_are() {
+    let mut r = Rig::new();
+    queue(&mut r, GREY_OUT);
+    assert_eq!(queue(&mut r, SPANNING), DU);
+    assert_eq!(done(&mut r), (2, vec![GC16, DU]));
+}
+
+#[test]
+fn a_whole_screen_update_drops_every_queued_one() {
+    let mut r = Rig::new();
+    queue(&mut r, SPANNING);
+    queue(&mut r, GREY_APART);
+    r.s.update(Update {
+        area: E1003.screen(),
+        waveform: GC16,
+        clear_ghost: false,
+    });
+    assert_eq!(done(&mut r), (1, vec![GC16]));
+}
+
+#[test]
+fn an_update_inside_a_queued_one_is_dropped_and_makes_it_gc16() {
+    let mut r = Rig::new();
+    queue(&mut r, SPANNING);
+    assert_eq!(queue(&mut r, OVER_A), GC16);
+    assert_eq!(done(&mut r), (1, vec![GC16]));
+    // In DU it leaves the queued one as it is.
+    let mut r = Rig::new();
+    queue(&mut r, GREY_OUT);
+    assert_eq!(queue(&mut r, 1 << 5), DU);
+    assert_eq!(done(&mut r), (1, vec![GC16]));
+    let mut r = Rig::new();
+    queue(&mut r, SPANNING);
+    queue(&mut r, 1 << 8);
+    assert_eq!(done(&mut r), (1, vec![DU]));
+}
+
+#[test]
+fn an_update_that_holds_queued_ones_replaces_them_in_the_stronger_waveform() {
+    let mut r = Rig::new();
+    queue(&mut r, OVER_A);
+    queue(&mut r, 1 << 6);
+    // Over both, and in DU on its own.
+    assert_eq!(queue(&mut r, SPANNING | 1 << 7), DU);
+    assert_eq!(done(&mut r), (1, vec![GC16]));
+}
+
+#[test]
+fn clear_ghost_survives_a_merge_either_way() {
+    // Dropped into a queued update.
+    let mut r = Rig::new();
+    queue(&mut r, SPANNING);
+    queue_ghost(&mut r, BESIDE);
+    assert_eq!(done(&mut r), (1, vec![DU, GC16]));
+    // Replacing a queued one that had it.
+    let mut r = Rig::new();
+    queue_ghost(&mut r, BESIDE);
+    queue(&mut r, SPANNING);
+    assert_eq!(done(&mut r), (1, vec![DU, GC16]));
+}
+
+#[test]
+fn waveforms_order_by_strength() {
+    assert!(Waveform::Du < Waveform::Gc16);
+}
+
+#[test]
+fn queued_overlapping_updates_never_put_a_grey_under_du() {
+    let (mut seed, mut fingers) = (0x1234_5678_u32, 0x2468_ace1_u32);
+    for round in 0..30 {
+        let mut r = Rig::new();
+        for _ in 0..2 + rand(&mut seed, 5) {
+            let cells = (0..1 + rand(&mut seed, 3)).fold(0u16, |m, _| m | 1 << rand(&mut seed, 16));
+            let mut u = r.flip(cells);
+            u.clear_ghost = rand(&mut seed, 4) == 0;
+            r.s.update(u);
+            // A touch or a lift now and then, so held controls take part. They draw from a second
+            // seed, so the update sequence stays the one that catches the hazard.
+            let now = r.m.now();
+            match rand(&mut fingers, 6) {
+                0 => drop(r.s.touch((200, 140), now)),
+                1 => r.s.lift(now),
+                _ => {}
+            }
+            for _ in 0..rand(&mut seed, 4) {
+                r.s.step(&mut r.m, &r.page)
+                    .unwrap_or_else(|e| panic!("round {round}: {e:?}"));
+            }
+        }
+        r.s.lift(r.m.now());
+        set_controls(&mut r.s, r.flips);
+        r.steps(None);
+        assert!(r.is_as_expected(), "round {round}");
+    }
 }

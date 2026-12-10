@@ -131,7 +131,7 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     dev.clear()?;
     {
         let first = pipe.first(&zones);
-        send(&mut dev, &first, &pipe.shown().levels)?;
+        send(&mut dev, &first, pipe.shown())?;
     }
     log_hash(Gallery::default().name(), pipe.shown());
     alloc::mark("pipeline first draw");
@@ -146,7 +146,7 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
 
     {
         let first = pipe.first(&zones);
-        send(&mut dev, &first, &pipe.shown().levels)?;
+        send(&mut dev, &first, pipe.shown())?;
     }
     pipe.next().hide()?;
     drop(pipe);
@@ -462,7 +462,7 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
                 waits: &mut waits,
             };
             for update in &updates {
-                send(&mut timed, update, &pipe.shown().levels).expect("the panel takes the update");
+                send(&mut timed, update, pipe.shown()).expect("the panel takes the update");
             }
             (updates, draw, t.elapsed())
         });
