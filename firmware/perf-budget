@@ -6,12 +6,15 @@
 
 # ci.screen_update.controller_commands counts the model's controller commands, not IT8951 words.
 # ci.press.touch_to_show_model_ms is 0: the look is prepared in advance, so no load comes before the show.
-# ci.screen_redraw.scene_walks counts one walk a screen redraw (a whole new page): it is drawn whole, with nothing compared.
+# A `scene_walks` line counts the walks whose region spans the screen: one a screen redraw (a whole new page).
+# A `part_walks` line counts the others: one to find a change and one to draw it; one to press a control and one to let it go.
 # A screen update sends the whole screen to the panel.
 ci.screen_redraw.scene_walks 1
 ci.screen_redraw.pixels_reduced 2628288
-ci.checkbox_tick.scene_walks 2
-ci.control_looks.scene_walks 2
+ci.checkbox_tick.scene_walks 0
+ci.checkbox_tick.part_walks 2
+ci.control_looks.scene_walks 0
+ci.control_looks.part_walks 2
 ci.screen_update.pixels_loaded 2628288
 ci.screen_update.controller_commands 2
 ci.press.touch_to_show_model_ms 0
@@ -19,8 +22,8 @@ ci.screen_update.model_ms 1024
 # The device. lines come from one bench run of the firmware: the measure plus 15 %, floors minus 15 %.
 # The `draw/*/cold` lines take 30 %: a cold draw depends on the state of the heap.
 # Names with a `+`, such as `blend+prep`, are logged but not budgeted.
-device.loop.area/tracking.median_us 75247
-device.loop.change/checkbox.median_us 77713
+device.loop.area/tracking.median_us 43083
+device.loop.change/checkbox.median_us 46166
 device.loop.covers.median_us 626
 device.loop.diff/changed.median_us 61783
 device.loop.diff/same.median_us 46493

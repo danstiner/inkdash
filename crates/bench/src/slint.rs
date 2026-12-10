@@ -78,8 +78,10 @@ fn timed(
 
 fn counted(what: &str, before: Work, after: Work, updates: usize) -> String {
     format!(
-        "bench [{what} counts]: {} walks, {} lines blended, {} px reduced, {updates} results",
+        "bench [{what} counts]: {} walks, {} of the whole scene, {} lines blended, \
+         {} px reduced, {updates} results",
         after.walks - before.walks,
+        after.whole - before.whole,
         after.lines - before.lines,
         after.pixels - before.pixels,
     )
@@ -326,7 +328,7 @@ fn tracked_draw(surface: &Surface, x: u16, y: u16, zones: &Zones) {
     let areas: Vec<_> = (surface.changed_areas().iter())
         .map(|a| a.aligned(&E1003))
         .collect();
-    surface.draw(&areas, zones, |_, _, levels| {
+    surface.draw_near(&areas, ui::INK_BLEED, zones, |_, _, levels| {
         black_box(levels);
     });
 }
