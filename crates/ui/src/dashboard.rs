@@ -1,9 +1,7 @@
 //! What the dashboard says of what the device has seen. The caller fills a `Seen` from its
 //! link to the add-on; nothing here reads a clock.
 
-use protocol::{
-    Clock, DashState, Day, Locale, TimeFormat, TimeZone, UtcMillis, Widget, write_time,
-};
+use protocol::{Clock, DashState, Day, TimeZone, UtcMillis, Widget, write_time};
 
 use crate::printable;
 
@@ -15,17 +13,6 @@ const DAY_MS: i64 = 86_400_000;
 
 /// Days back from which the line stops dating the last word.
 const STALE_DAYS: i64 = 7;
-
-/// For a state with no locale: the fallback's time with English short weekdays. The fallback
-/// has no weekday, and a time some days old would read as today's.
-const ENGLISH: Locale = Locale {
-    time: TimeFormat {
-        with_weekday: "{E} {HH}:{mm}",
-        ..TimeFormat::FALLBACK
-    },
-    weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-    digits: None,
-};
 
 /// How the link to the add-on stands: `link::Status`, and having no settings (`NotSetUp`).
 /// `ui` has its own enum so that it need not build `link`.
@@ -165,9 +152,8 @@ fn last_updated(seen: &Seen) -> Option<String> {
     };
     let minute = heard.0.saturating_add(offset).rem_euclid(DAY_MS) / 60_000;
     let mut line = String::from("Last updated ");
-    let locale = state.locale.as_ref().unwrap_or(&ENGLISH);
     // Writing to a String cannot fail.
-    let _ = write_time(&mut line, Some(locale), minute as u16, weekday);
+    let _ = write_time(&mut line, state.locale.as_ref(), minute as u16, weekday);
     Some(line)
 }
 
