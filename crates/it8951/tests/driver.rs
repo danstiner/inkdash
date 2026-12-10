@@ -405,9 +405,15 @@ fn a_strided_load_sends_what_the_contiguous_load_sends() {
 
 #[test]
 fn a_source_that_does_not_fit_the_area_is_an_area_error() {
+    for mirror in [false, true] {
+        a_source_that_does_not_fit(mirror);
+    }
+}
+
+fn a_source_that_does_not_fit(mirror: bool) {
     let a = area(8, 8, 8, 2);
     let fake = Fake::new();
-    let mut d = ready_driver(&fake);
+    let mut d = ready_driver(&fake).mirror_x(mirror);
     let wrong = [
         (area(12, 8, 8, 2), 4),   // starts right of the area
         (area(0, 8, 12, 2), 6),   // ends left of the area's end
@@ -418,11 +424,11 @@ fn a_source_that_does_not_fit_the_area_is_an_area_error() {
     for (source, n) in wrong {
         assert!(
             matches!(d.load_from(a, source, &vec![0; n], || {}), Err(Error::Area)),
-            "{source:?}"
+            "{source:?}, mirror {mirror}"
         );
     }
     // Words that do not fill the source, or fill the area but not the source.
-    for n in [0, 11, 39, 41] {
+    for n in [0, 4, 11, 39, 41] {
         assert!(matches!(
             d.load_from(a, area(0, 0, 16, 10), &vec![0; n], || {}),
             Err(Error::Area)
