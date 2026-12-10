@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use addon::ha::{self, House};
+use addon::ha::{self, Home};
 use addon::options::Options;
 use protocol::Secret;
 
@@ -100,12 +100,12 @@ fn run() -> Result<(), String> {
     log::set_logger(&StderrLog).map_err(|e| e.to_string())?;
     log::set_max_level(log::LevelFilter::Info);
     let runtime = addon::runtime().map_err(|e| format!("cannot start the runtime: {e}"))?;
-    let (house, _watch) = tokio::sync::watch::channel(House::default());
+    let (home, _watch) = tokio::sync::watch::channel(Home::default());
     let (states, _entities) = tokio::sync::watch::channel(ha::states::States::default());
     let outcome = runtime.block_on(async {
         // No entity is wanted yet, so there is no subscription.
         let wanted = Vec::new();
-        let mut client = Box::pin(ha::run(&args.ha_url, supervisor, house, states, wanted));
+        let mut client = Box::pin(ha::run(&args.ha_url, supervisor, home, states, wanted));
         while !stop.load(Ordering::Relaxed) {
             if let Ok(ended) = tokio::time::timeout(Duration::from_millis(50), &mut client).await {
                 return Some(ended);
