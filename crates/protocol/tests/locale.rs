@@ -1,5 +1,5 @@
 use minicbor::Encoder;
-use protocol::{Locale, Period, Periods, TimeFormat, write_time};
+use protocol::{Locale, Period, Periods, TimeFormat, write_bare_time, write_time};
 
 const AM_PM: &[Period] = &[
     Period {
@@ -107,6 +107,12 @@ fn twenty_four() -> Locale<'static> {
 fn time(locale: Option<&Locale>, minute: u16, weekday: Option<usize>) -> String {
     let mut out = String::new();
     write_time(&mut out, locale, minute, weekday).unwrap();
+    out
+}
+
+fn bare(locale: Option<&Locale>, minute: u16) -> String {
+    let mut out = String::new();
+    write_bare_time(&mut out, locale, minute).unwrap();
     out
 }
 
@@ -368,4 +374,54 @@ fn digits_in_literals_and_labels_are_not_substituted() {
     l.time.pattern = "7 {p} {H}:{mm}";
     l.time.periods = Periods::from(&periods[..]);
     assert_eq!(time(Some(&l), 545, None), "7 T2 ۹:۰۵");
+}
+
+#[test]
+fn english_drops_the_period_and_its_narrow_space() {
+    let l = with_pattern("{h}:{mm}\u{202f}{p}");
+    assert_eq!(bare(Some(&l), 21 * 60 + 41), "9:41");
+    assert_eq!(bare(Some(&l), 0), "12:00");
+    let plain = with_pattern("{h}:{mm}\u{a0}{p}");
+    assert_eq!(bare(Some(&plain), 21 * 60 + 41), "9:41");
+}
+
+#[test]
+fn a_period_first_drops_the_space_after_it() {
+    assert_eq!(bare(Some(&korean()), 9 * 60 + 5), "9:05");
+}
+
+#[test]
+fn a_period_with_no_space_drops_alone() {
+    assert_eq!(bare(Some(&taiwan()), 9 * 60 + 5), "9:05");
+}
+
+#[test]
+fn a_24_hour_pattern_is_written_whole() {
+    let l = with_pattern("{HH}:{mm} ч.");
+    assert_eq!(bare(Some(&l), 21 * 60 + 40), "21:40 ч.");
+    assert_eq!(
+        bare(Some(&l), 21 * 60 + 40),
+        time(Some(&l), 21 * 60 + 40, None)
+    );
+}
+
+#[test]
+fn a_period_in_the_middle_drops_the_space_before_it() {
+    let l = with_pattern("{h} {p} {mm}");
+    assert_eq!(bare(Some(&l), 9 * 60 + 41), "9 41");
+}
+
+#[test]
+fn the_fallback_has_no_period_to_drop() {
+    assert_eq!(bare(None, 21 * 60 + 41), "21:41");
+}
+
+#[test]
+fn every_minute_of_english_is_its_time_less_the_period() {
+    let l = english();
+    for m in 0..1440 {
+        let full = time(Some(&l), m, None);
+        let want = full.trim_end_matches(['A', 'P', 'M']).trim_end().to_owned();
+        assert_eq!(bare(Some(&l), m), want, "minute {m}");
+    }
 }

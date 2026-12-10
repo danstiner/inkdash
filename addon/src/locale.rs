@@ -259,7 +259,7 @@ impl PartsWrite for Spans {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::write_time;
+    use protocol::{write_bare_time, write_time};
 
     const LOCALES: &[&str] = &[
         "en-US", "en-GB", "en-AU", "en-IN", "en-CA", "de", "de-CH", "fr", "fr-CA", "es", "es-MX",
@@ -278,6 +278,45 @@ mod tests {
             };
             if let Some(why) = mismatch(tag, &text.locale()) {
                 failures.push(format!("{tag}: {why}"));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn bare_times_are_icu_s_less_the_day_period() {
+        let mut failures = Vec::new();
+        for tag in LOCALES {
+            let text = LocaleText::for_language(tag).unwrap();
+            let locale = text.locale();
+            let id = IcuLocale::try_from_str(tag).unwrap();
+            let prefs = DateTimeFormatterPreferences::from(&id);
+            let time = DateTimeFormatter::try_new(prefs, T::hm()).unwrap();
+            for minute in 0..1440u16 {
+                let t = time_of(minute / 60, minute % 60).unwrap();
+                let formatted = spans(&time.format(&t), ['0'; 10]);
+                let (start, end) = formatted
+                    .parts
+                    .iter()
+                    .find(|(_, _, p)| *p == parts::DAY_PERIOD)
+                    .map_or(
+                        (formatted.text.len(), formatted.text.len()),
+                        |&(s, e, _)| (s, e),
+                    );
+                let before = formatted.text[..start].trim_end();
+                let after = &formatted.text[end..];
+                let after = if before.is_empty() {
+                    after.trim_start()
+                } else {
+                    after
+                };
+                let want = display(&format!("{before}{after}")).trim_end().to_owned();
+                let mut got = String::new();
+                write_bare_time(&mut got, Some(&locale), minute).unwrap();
+                if got != want {
+                    failures.push(format!("{tag} {minute}: wrote {got:?}, ICU {want:?}"));
+                    break;
+                }
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
