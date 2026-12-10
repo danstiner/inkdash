@@ -59,8 +59,8 @@ pub enum End {
 const BUFFER: usize = 4 * 1024;
 const MAX_MESSAGE: usize = 256 * 1024;
 
-/// The only connector in M3: a `TcpStream` with `timing`'s read timeout.
-/// `Unsupported` when the settings hold a pin: a pinned device does not speak plain.
+/// Connects a `TcpStream` with `timing`'s timeouts. `Unsupported` when the settings hold a
+/// pin: a pinned device does not speak plain.
 pub fn plain(settings: &Settings, timing: &Timing) -> io::Result<TcpStream> {
     if settings.pin.is_some() {
         return Err(io::ErrorKind::Unsupported.into());
@@ -108,7 +108,8 @@ fn timed_out(e: &Error) -> bool {
 }
 
 /// One connection over any stream, until it ends. The stream's reads must time out after
-/// `timing.read`, as `plain`'s do. Binary frames go to the rules; pongs for the add-on's pings are sent.
+/// `timing.read`, as `plain`'s do. Binary frames go to the rules; the add-on's pings are
+/// answered.
 pub fn session<S: Read + Write>(
     stream: S,
     settings: &Settings,
