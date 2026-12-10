@@ -443,6 +443,32 @@ fn a_new_control_waits_for_an_overlapping_stale_one_still_on_the_panel() {
 }
 
 #[test]
+fn a_press_on_a_new_control_waits_for_the_stale_one_it_overlaps() {
+    let mut r = Rig::new();
+    // As above, but D is touched while C is still pressed on the panel: its press is not shown
+    // or loaded until C's release has run, and then it shows in full.
+    r.play(&[(0, Touch(150, 340))]);
+    r.steps(Some(300));
+    let controls = controls(r.flips);
+    let d = &controls[3];
+    r.s.set_controls(&[d.boxes], |_| {
+        let area = d.look.area;
+        for y in area.y..area.bottom() {
+            let row = Rect::new(area.x, y, area.w, 1);
+            let words = levels(row, 3, 0);
+            r.pressed.span_mut(row.x, y, row.w).copy_from_slice(&words);
+        }
+        Some(d.look)
+    });
+    r.m.log.clear();
+    r.run(&[(400, Touch(250, 340)), (900, Lift)]);
+    let said = r.said();
+    let (c_release, d_press) = (said.find("C:Gc16"), said.find("D:Du"));
+    assert!(c_release < d_press && d_press.is_some(), "{said}");
+    assert!(r.is_as_expected() && r.s.settled());
+}
+
+#[test]
 fn cancel_releases_without_a_tap() {
     let mut r = Rig::new();
     r.run(&[(0, ON_A), (300, Cancel)]);
