@@ -1,4 +1,4 @@
-//! How the house writes a time, as the add-on sends it, and the formatter that writes one.
+//! How the house writes a time, as the add-on sends it.
 
 use core::fmt;
 
@@ -20,9 +20,8 @@ pub struct Period<'a> {
     pub label: &'a str,
 }
 
-/// The periods of a day, in order of `from`. Built in memory to send, or left encoded in the
-/// received bytes, as [`Slots`](crate::Slots) is: reading checks every period once, and
-/// `iter` walks the bytes again, so a received list allocates nothing.
+/// The periods of a day, in order of `from`. Like [`Slots`](crate::Slots), a received list
+/// stays encoded in its bytes: reading checks every period and allocates nothing.
 #[derive(Clone, Copy)]
 pub struct Periods<'a>(Repr<'a>);
 
@@ -50,7 +49,7 @@ impl<'a> Periods<'a> {
     }
 }
 
-/// Walks a [`Periods`]. Reading checked the bytes already, so it stops at the first fault.
+/// Reading checked the bytes already, so it stops at the first fault.
 enum PeriodsIter<'a, 'l> {
     List(core::slice::Iter<'l, Period<'a>>),
     Wire {
@@ -135,7 +134,7 @@ impl<C> Encode<C> for Periods<'_> {
     }
 }
 
-/// Patterns for writing a time. Besides literal text they use these tokens:
+/// Patterns for writing a time, with these tokens:
 ///
 /// | token  | writes                          |
 /// |--------|---------------------------------|
