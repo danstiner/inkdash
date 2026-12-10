@@ -10,7 +10,9 @@ pub enum Waveform {
     Gc16,
 }
 
-/// One area to send to the panel. Its levels are read from the kept frame when it is loaded.
+/// One area to send to the panel. Its levels are read from the kept frame when it is loaded,
+/// so give all of a change's updates to the scheduler before its next `step`, and never hold
+/// one across a later `advance` or `redraw`: either can drive a grey under DU.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Update {
     pub area: Rect,

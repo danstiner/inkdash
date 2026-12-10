@@ -196,7 +196,8 @@ impl Scheduler {
     /// Its levels are read from the kept frame when it is loaded, so an earlier DU update can
     /// read a grey that a later change made. So a GC16 update makes every queued update it
     /// meets GC16. That is enough because every pixel a change alters lies inside one of its
-    /// update areas. An update already loaded is never touched.
+    /// update areas, and because a caller gives all of a change's updates before the next
+    /// `step`: an update already loaded is never touched.
     ///
     /// Over a held control it makes the release GC16, and each queued update that meets the
     /// control: the release shows the kept frame, which already has their changes.
