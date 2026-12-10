@@ -169,7 +169,7 @@ mod tests {
     }
 
     #[test]
-    fn today_and_tomorrow_from_the_house_date() {
+    fn today_and_tomorrow_from_the_home_date() {
         // Still the 8th in New York.
         let l = ClockLabels::at(&zone("America/New_York"), at("2025-12-09T03:00:00Z"));
         let c = l.clock();
