@@ -268,7 +268,7 @@ impl<T> Pipeline<T> {
         }
         change(&self.live.1);
         self.pending.clear();
-        self.send(vec![self.panel.screen()], zones)
+        self.send(vec![self.panel.screen()], zones, None)
     }
 
     fn draw_whole(&mut self, zones: &Zones) {
@@ -317,19 +317,20 @@ impl<T> Pipeline<T> {
             areas[i] = areas[i].union(&areas[j]);
             areas.swap_remove(j);
         }
-        self.send(areas, zones)
+        // Ink lands up to `bleed` px outside its item, so items that near an area ink it too.
+        self.send(areas, zones, Some(self.bleed))
     }
 
     /// Draws `areas`, which are on the grid and do not overlap, into the frame shown, and
-    /// returns what differs from it.
-    fn send(&mut self, areas: Vec<Rect>, zones: &Zones) -> Vec<Update> {
+    /// returns what differs from it. `near` prepares only the scene that many px from them.
+    fn send(&mut self, areas: Vec<Rect>, zones: &Zones, near: Option<u16>) -> Vec<Update> {
         if areas.is_empty() {
             return Vec::new();
         }
         self.zones = (zones.pictures.to_vec(), zones.cut.to_vec());
         let mut changed = vec![Changed::default(); areas.len()];
         let (shown, panel) = (&mut self.shown, self.panel);
-        self.live.0.draw(&areas, zones, |x, y, new| {
+        let row = |x, y, new: &[u16]| {
             let old = shown.span_mut(x, y, width(new));
             let area = areas.iter().position(|a| a.contains(x, y));
             debug_assert!(area.is_some(), "a row at ({x}, {y}), outside every area");
@@ -338,7 +339,11 @@ impl<T> Pipeline<T> {
             if let Some((first, last)) = differs {
                 old[first..=last].copy_from_slice(&new[first..=last]);
             }
-        });
+        };
+        match near {
+            Some(reach) => self.live.0.draw_near(&areas, reach, zones, row),
+            None => self.live.0.draw(&areas, zones, row),
+        }
         let sent: Vec<(Rect, Waveform)> = (areas.iter().zip(&changed))
             .filter_map(|(area, changed)| changed.update(&self.panel, *area))
             .collect();
