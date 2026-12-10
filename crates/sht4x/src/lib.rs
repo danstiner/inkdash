@@ -23,7 +23,8 @@ const MEASURE_HIGH: u8 = 0xFD;
 /// 8.3 ms by the datasheet, so 10 ms always covers it.
 pub const MEASURE_MS: u32 = 10;
 
-/// Requests a measurement, waits for it, and converts the temperature word.
+/// Requests a measurement, waits for it, and converts the temperature word. It blocks for the
+/// measurement, so it is for bring-up only; a loop uses `start` and `finish`.
 pub fn celsius<B: I2c, D: DelayNs>(bus: &mut B, delay: &mut D) -> Result<f32, Error<B::Error>> {
     start(bus)?;
     delay.delay_ms(MEASURE_MS);
