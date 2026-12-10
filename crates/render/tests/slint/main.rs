@@ -1,9 +1,9 @@
 use golden::{Case, Image, eq, golden};
-use render::model::Model;
+use render::model::{Command, Model};
 use render::{
     ControlBox, E1003, Frame, Panel, Pipeline, Rect, Surface, Update, Waveform, Work, Zones,
 };
-use render::{Look, send};
+use render::{Controller, Look, Runner, send};
 
 slint::slint! {
     #[edition = "1.19"]
@@ -509,6 +509,117 @@ fn shown_is_what_the_panel_shows() -> Result<(), String> {
             .levels,
         true,
     )
+}
+
+/// The note's text and room around it, and the grey square apart from it.
+const NOTE: Rect = Rect::new(1184, 280, 256, 80);
+
+fn in_a_cut_zone(p: &Pipeline<Pipe>) -> Result<(), String> {
+    let levels = E1003.unpack(NOTE.w, &p.shown().area(NOTE));
+    eq(levels.iter().all(|&l| l == 0 || l == 15), true)
+}
+
+fn text_in_a_cut_zone_changes_under_du() -> Result<(), String> {
+    let mut p = pipe();
+    let zones = Zones {
+        pictures: &[],
+        cut: &[NOTE],
+    };
+    p.first(&zones);
+    let u = p.advance(|c| c.set_note("Hi".into()), &zones);
+    eq(u.len(), 1)?;
+    eq(u[0].waveform, Waveform::Du)?;
+    in_a_cut_zone(&p)
+}
+
+fn a_zone_that_comes_is_drawn_again_in_du() -> Result<(), String> {
+    let mut p = pipe();
+    p.next().set_note("Hi".into());
+    p.first(&Zones::default());
+    let soft = p.shown().area(NOTE);
+    let zones = Zones {
+        pictures: &[],
+        cut: &[NOTE],
+    };
+    let u = p.advance(|_| {}, &zones);
+    eq(u.len(), 1)?;
+    eq(u[0].waveform, Waveform::Du)?;
+    eq(NOTE.holds(u[0].area) && on_the_grid(&u[0]), true)?;
+    eq(p.shown().area(NOTE) != soft, true)?;
+    in_a_cut_zone(&p)?;
+    // Drawn once: the same zones again give nothing.
+    eq(p.advance(|_| {}, &zones), vec![])
+}
+
+fn a_zone_that_goes_is_drawn_again_in_gc16() -> Result<(), String> {
+    let mut p = pipe();
+    p.next().set_note("Hi".into());
+    let zones = Zones {
+        pictures: &[],
+        cut: &[NOTE],
+    };
+    p.first(&zones);
+    let cut = p.shown().area(NOTE);
+    let u = p.advance(|_| {}, &Zones::default());
+    eq(u.len(), 1)?;
+    eq(u[0].waveform, Waveform::Gc16)?;
+    eq(p.shown().area(NOTE) != cut, true)?;
+    eq(p.advance(|_| {}, &Zones::default()), vec![])
+}
+
+fn a_grey_change_apart_from_a_cut_change_is_its_own_update() -> Result<(), String> {
+    let mut p = pipe();
+    let zones = Zones {
+        pictures: &[],
+        cut: &[NOTE],
+    };
+    p.first(&zones);
+    let mut u = p.advance(
+        |c| {
+            c.set_note("Hi".into());
+            c.set_grey(true);
+        },
+        &zones,
+    );
+    u.sort_by_key(|u| u.area.x);
+    eq(
+        u.iter().map(|u| u.waveform).collect::<Vec<_>>(),
+        vec![Waveform::Gc16, Waveform::Du],
+    )?;
+    eq(u[0].area.intersects(&u[1].area), false)
+}
+
+fn the_runner_draws_through_its_cuts() -> Result<(), String> {
+    let make = || {
+        let p = Pipe::new().unwrap();
+        slint::ComponentHandle::show(&p).unwrap();
+        p
+    };
+    let mut r = Runner::new(
+        E1003,
+        BLEED,
+        make,
+        |_| Vec::new(),
+        |_| vec![NOTE],
+        Model::new(E1003),
+    )
+    .map_err(|f| format!("{f:?}"))?;
+    let before = r.controller().log.len();
+    r.change(|c| c.set_note("Hi".into()));
+    while !r.settled() {
+        let sent = r.step().map_err(|f| format!("{f:?}"))?.sent;
+        if !sent {
+            Controller::wait(r.controller()).map_err(|f| format!("{f:?}"))?;
+        }
+    }
+    let shows: Vec<_> = r.controller().log[before..]
+        .iter()
+        .filter_map(|(_, c)| match c {
+            Command::Show(_, w) => Some(*w),
+            _ => None,
+        })
+        .collect();
+    eq(shows, vec![Waveform::Du])
 }
 
 const PAD: Rect = Rect::new(400, 800, 104, 104);
@@ -1124,6 +1235,26 @@ fn main() {
             Case::new(
                 "a_second_redraw_reuses_its_buffer",
                 a_second_redraw_reuses_its_buffer,
+            ),
+            Case::new(
+                "text_in_a_cut_zone_changes_under_du",
+                text_in_a_cut_zone_changes_under_du,
+            ),
+            Case::new(
+                "a_zone_that_comes_is_drawn_again_in_du",
+                a_zone_that_comes_is_drawn_again_in_du,
+            ),
+            Case::new(
+                "a_zone_that_goes_is_drawn_again_in_gc16",
+                a_zone_that_goes_is_drawn_again_in_gc16,
+            ),
+            Case::new(
+                "a_grey_change_apart_from_a_cut_change_is_its_own_update",
+                a_grey_change_apart_from_a_cut_change_is_its_own_update,
+            ),
+            Case::new(
+                "the_runner_draws_through_its_cuts",
+                the_runner_draws_through_its_cuts,
             ),
             Case::new(
                 "without_a_bleed_the_ring_stays",

@@ -167,6 +167,13 @@ pub struct Pipeline<T> {
     zones: (Vec<Rect>, Vec<Rect>),
 }
 
+/// Adds to `pending`, on the grid, each rect of `a` that `b` lacks.
+fn unmatched(pending: &mut Vec<Rect>, panel: &Panel, a: &[Rect], b: &[Rect]) {
+    for r in a.iter().filter(|r| !b.contains(r)) {
+        note(pending, r.aligned(panel));
+    }
+}
+
 /// How many pixels a packed run of whole words holds.
 fn width(run: &[u16]) -> u16 {
     (run.len() * 4) as u16
@@ -262,8 +269,17 @@ impl<T> Pipeline<T> {
         self.send(vec![self.panel.screen()], zones, None)
     }
 
+    /// Remembers the zones of a draw, in the buffers it has.
+    fn keep(&mut self, zones: &Zones) {
+        let (pictures, cut) = &mut self.zones;
+        pictures.clear();
+        pictures.extend_from_slice(zones.pictures);
+        cut.clear();
+        cut.extend_from_slice(zones.cut);
+    }
+
     fn draw_whole(&mut self, zones: &Zones) {
-        self.zones = (zones.pictures.to_vec(), zones.cut.to_vec());
+        self.keep(zones);
         let shown = &mut self.shown;
         self.live
             .0
@@ -296,6 +312,12 @@ impl<T> Pipeline<T> {
         }
         change(&self.live.1);
         self.pending.extend(self.live.0.changed_areas());
+        // A zone that comes, goes or moves is drawn again where it was and where it is.
+        let (old, panel) = (&self.zones, self.panel);
+        for (old, new) in [(&old.0, zones.pictures), (&old.1, zones.cut)] {
+            unmatched(&mut self.pending, &panel, old, new);
+            unmatched(&mut self.pending, &panel, new, old);
+        }
         let mut areas: Vec<Rect> = (self.pending.drain(..))
             .map(|dirty| grown(&dirty, self.bleed, &self.panel))
             .collect();
@@ -317,7 +339,7 @@ impl<T> Pipeline<T> {
         if areas.is_empty() {
             return Vec::new();
         }
-        self.zones = (zones.pictures.to_vec(), zones.cut.to_vec());
+        self.keep(zones);
         let mut changed = vec![Changed::default(); areas.len()];
         let (shown, panel) = (&mut self.shown, self.panel);
         let row = |x, y, new: &[u16]| {
