@@ -14,5 +14,5 @@
 mod client;
 mod rules;
 
-pub use client::{End, Settings, Timing, plain, session};
+pub use client::{End, Settings, Stored, Timing, Wifi, plain, run, session};
 pub use rules::{Change, Changes, GRACE, Link, Status};
