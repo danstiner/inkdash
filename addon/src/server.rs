@@ -4,6 +4,7 @@
 //! is logged by the `device` of its hello. tungstenite traces the upgrade request, token
 //! included, so the add-on's release log cap keeps trace out.
 
+use std::convert::Infallible;
 use std::hint::black_box;
 use std::io;
 use std::sync::Arc;
@@ -15,7 +16,9 @@ use protocol::{CURRENT, Context, Hello, Secret, ToDevice, encode};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, watch};
-use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep_until, timeout, timeout_at};
+use tokio::time::{
+    Instant, MissedTickBehavior, interval_at, sleep, sleep_until, timeout, timeout_at,
+};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::{self, StatusCode};
@@ -24,7 +27,10 @@ use tokio_tungstenite::tungstenite::{Bytes, Message};
 
 const PATH: &str = "/live";
 const MAX_CONNECTIONS: usize = 16;
-/// Refused tokens are logged at most this often, with how many there were.
+/// How long `serve` waits after an `accept` error that isn't one connection's.
+const ACCEPT_RETRY_AFTER: Duration = Duration::from_millis(100);
+/// Refused tokens, and accept errors, are logged at most this often; tokens with how many there
+/// were.
 const REFUSALS_LOGGED_EVERY: Duration = Duration::from_secs(60);
 /// What the device may send: pings and the like.
 const MAX_INCOMING: usize = 4 * 1024;
@@ -69,15 +75,36 @@ fn bearer_token(headers: &http::HeaderMap) -> Option<Secret> {
         .map(|(_, token)| Secret::new(token))
 }
 
-/// Refused tokens since the last log line, and when that was, in milliseconds since the server
-/// started plus one, so 0 means never. Nothing names the client. Atomics, not a lock: a race
-/// can only merge two counts into one line or log one line twice.
+/// Refused tokens since the last log line, and the last period logged. Periods are
+/// [`REFUSALS_LOGGED_EVERY`] long, counted from 1 at server start, so 0 means none yet; a line
+/// is logged once per period. Nothing names the client. Atomics, not a lock: a race can only
+/// merge two counts into one line.
 #[derive(Default)]
 struct Refusals {
     count: AtomicU32,
     logged: AtomicU64,
 }
 
+/// Whether an `accept` error is one connection's, not the listener's.
+fn per_connection(kind: io::ErrorKind) -> bool {
+    use io::ErrorKind::*;
+    matches!(
+        kind,
+        ConnectionAborted | ConnectionReset | Interrupted | WouldBlock | TimedOut
+    )
+}
+
+/// The period, counted from 1, that `elapsed` since the server started falls in.
+fn period_at(elapsed: Duration) -> u64 {
+    (elapsed.as_millis() / REFUSALS_LOGGED_EVERY.as_millis()) as u64 + 1
+}
+
+/// Whether `period` has not been logged yet; records it when so. Exactly one caller wins a period.
+fn log_due(logged: &AtomicU64, period: u64) -> bool {
+    logged.fetch_max(period, Relaxed) < period
+}
+
+/// Everything a connection needs, shared among connections.
 pub struct Server<A, C> {
     allow: A,
     state: watch::Receiver<Encoded>,
@@ -160,14 +187,7 @@ where
     fn refused(&self) {
         let r = &self.refusals;
         r.count.fetch_add(1, Relaxed);
-        let now = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX) + 1;
-        let last = r.logged.load(Relaxed);
-        let due = last == 0 || now >= last.saturating_add(REFUSALS_LOGGED_EVERY.as_millis() as u64);
-        if due
-            && r.logged
-                .compare_exchange(last, now, Relaxed, Relaxed)
-                .is_ok()
-        {
+        if log_due(&r.logged, period_at(self.started.elapsed())) {
             log::warn!(
                 "server: {} wrong token(s) refused",
                 r.count.swap(0, Relaxed)
@@ -271,24 +291,36 @@ where
     }
 }
 
-/// Accepts devices until the listener fails, at most `MAX_CONNECTIONS` at once.
+/// Accepts devices, at most `MAX_CONNECTIONS` at once, and never returns: an `accept` error
+/// doesn't end the add-on. A per-connection error (the peer gave up) is skipped at once; any
+/// other, such as running out of file handles, is logged (once a minute, naming no client) and
+/// waited out for 100 ms before trying again.
 pub async fn serve<A, C>(
     listener: TcpListener,
     allow: A,
     state: watch::Receiver<Encoded>,
     context: C,
     timing: Timing,
-) -> io::Error
+) -> Infallible
 where
     A: Fn(&Hello, &Secret) -> bool + Send + Sync + 'static,
     C: Fn() -> Context + Send + Sync + 'static,
 {
     let server = Arc::new(Server::new(allow, state, context, timing));
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let started = Instant::now();
+    let logged = AtomicU64::new(0);
     loop {
         let (stream, _) = match listener.accept().await {
             Ok(accepted) => accepted,
-            Err(e) => return e,
+            Err(e) if per_connection(e.kind()) => continue,
+            Err(e) => {
+                if log_due(&logged, period_at(started.elapsed())) {
+                    log::warn!("server: accept failed: {e}");
+                }
+                sleep(ACCEPT_RETRY_AFTER).await;
+                continue;
+            }
         };
         let Ok(slot) = slots.clone().try_acquire_owned() else {
             continue;
@@ -298,5 +330,48 @@ where
             server.handle(stream).await;
             drop(slot);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_log_per_period() {
+        let logged = AtomicU64::new(0);
+        let at = |secs| log_due(&logged, period_at(Duration::from_secs(secs)));
+        assert!(at(0), "the first refusal ever logs");
+        assert!(!at(0));
+        assert!(!at(1));
+        assert!(!at(59), "several refusals in one period log once");
+        assert!(at(60));
+        assert!(!at(119));
+        assert!(at(120));
+        assert!(at(3600), "skipped periods don't block the next");
+        assert!(!at(3601));
+    }
+
+    #[test]
+    fn only_a_connections_own_errors_are_skipped_silently() {
+        use io::ErrorKind::*;
+        for kind in [
+            ConnectionAborted,
+            ConnectionReset,
+            Interrupted,
+            WouldBlock,
+            TimedOut,
+        ] {
+            assert!(per_connection(kind), "{kind}");
+        }
+        assert!(!per_connection(Other));
+        assert!(!per_connection(OutOfMemory));
+    }
+
+    #[test]
+    fn a_late_straggler_does_not_log_again() {
+        let logged = AtomicU64::new(0);
+        assert!(log_due(&logged, period_at(Duration::from_secs(70))));
+        assert!(!log_due(&logged, period_at(Duration::from_secs(10))));
     }
 }
