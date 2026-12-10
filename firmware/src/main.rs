@@ -48,18 +48,16 @@ fn main() -> anyhow::Result<()> {
         running_slot()
     );
     // The thread owns the board and Slint for good: dropping the board would release the
-    // power rails and the buses.
-    let ran = std::thread::Builder::new()
+    // power rails and the buses. Main returns and leaves it running.
+    std::thread::Builder::new()
         .stack_size(SLINT_STACK)
-        .spawn(run)?
-        .join()
-        .map_err(|_| anyhow::anyhow!("the Slint thread panicked"))?;
-    if let Err(e) = ran {
-        log::error!("run: {e:?}");
-    }
-    loop {
-        FreeRtos::delay_ms(1000);
-    }
+        .spawn(|| {
+            if let Err(e) = run() {
+                log::error!("run: {e:?}");
+            }
+            idle()
+        })?;
+    Ok(())
 }
 
 /// How long a finger must already be down at start to ask for the calibration page.
