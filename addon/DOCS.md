@@ -8,7 +8,7 @@ The add-on for the inkDash e-paper screen. It sends the screen the date for your
 
 ## Install
 
-Copy the folder `scripts/addon-bundle.sh` writes into Home Assistant's `addons` share, then reload the add-on store and install inkDash under Local add-ons. Set `device_token` in its Configuration tab, then start it. The device connects to the add-on on port 8766 and presents that token.
+Copy the folder `scripts/addon-bundle.sh` writes to `/local_apps/inkdash` (as the SSH add-on sees it), run `ha store reload`, then install and start the local inkDash add-on with `device_token` set in its options. The device connects to the add-on on port 8766 and presents that token.
 
 ## How it works
 
