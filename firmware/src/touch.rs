@@ -2,11 +2,11 @@
 
 use std::future::{Future, poll_fn};
 use std::pin::pin;
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+#[cfg(feature = "taps")]
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
-use esp_idf_svc::hal::cpu;
 use esp_idf_svc::hal::gpio::{AnyInputPin, Input, InterruptType, Pin, PinDriver, Pull};
 use esp_idf_svc::hal::i2c::I2cDriver;
 use esp_idf_svc::hal::task::asynch::Notification;
@@ -101,11 +101,11 @@ impl Touch {
     }
 }
 
-/// For the taps run: the longest time from a wake to the end of its read, and the cores that read.
+/// For the taps run: the longest time from a wake to the end of its read.
 #[derive(Default)]
 pub struct Stats {
+    #[cfg(feature = "taps")]
     pub longest_us: AtomicU32,
-    pub cores: AtomicU8,
 }
 
 fn read(
@@ -115,11 +115,13 @@ fn read(
 ) -> Result<Option<Stamped>, TouchError> {
     let at = Instant::now();
     let report = gt.poll(i2c).map_err(TouchError::I2c)?;
-    let us = at.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
-    stats.longest_us.fetch_max(us, Ordering::Relaxed);
-    stats
-        .cores
-        .fetch_or(1 << (cpu::core() as u8), Ordering::Relaxed);
+    #[cfg(feature = "taps")]
+    {
+        let us = at.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
+        stats.longest_us.fetch_max(us, Ordering::Relaxed);
+    }
+    #[cfg(not(feature = "taps"))]
+    let _ = stats;
     match report {
         Report::Nothing => Ok(None),
         report => Ok(Some((report, at))),

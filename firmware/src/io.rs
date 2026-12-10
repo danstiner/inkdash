@@ -126,15 +126,14 @@ impl Io {
     }
 
     /// For the taps run: the most reports that waited at once, the reports dropped, the longest
-    /// time from a wake to the end of its read in microseconds, and the cores that read.
+    /// time from a wake to the end of its read in microseconds.
     #[cfg(feature = "taps")]
-    pub fn stats(&self) -> (usize, u32, u32, u8) {
+    pub fn stats(&self) -> (usize, u32, u32) {
         let s = &self.shared;
         (
             s.deepest.load(Ordering::Relaxed),
             s.dropped_total.load(Ordering::Relaxed),
             s.stats.longest_us.load(Ordering::Relaxed),
-            s.stats.cores.load(Ordering::Relaxed),
         )
     }
 }

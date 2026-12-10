@@ -816,15 +816,11 @@ pub fn taps(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
         while let Some((report, at)) = io.try_next() {
             reports += 1;
             // Logged here: a slow console would delay the I/O thread's reads. About 4 KB a second.
-            let ms = at.saturating_duration_since(start).as_micros();
+            let us = at.saturating_duration_since(start).as_micros();
+            let (ms, sub) = (us / 1000, us % 1000);
             match report {
                 gt911::Report::Touching { fingers, x, y } => {
-                    log::info!("taps: {}.{:03} T{fingers} {x} {y}", ms / 1000, ms % 1000);
-                }
-                _ => log::info!("taps: {}.{:03} lift", ms / 1000, ms % 1000),
-            }
-            match report {
-                gt911::Report::Touching { .. } => {
+                    log::info!("taps: {ms}.{sub:03} T{fingers} {x} {y}");
                     if last.is_none_or(|l| at.saturating_duration_since(l) > LIFT_AFTER) {
                         touches += 1;
                         let ms = at.saturating_duration_since(start).as_millis();
@@ -832,15 +828,18 @@ pub fn taps(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
                     }
                     last = Some(at);
                 }
-                _ => last = None,
+                _ => {
+                    log::info!("taps: {ms}.{sub:03} lift");
+                    last = None;
+                }
             }
         }
     }
     log::info!("taps: {touches} touches, {reports} reports, {loads} loads");
-    let (deepest, dropped, longest_us, cores) = io.stats();
+    let (deepest, dropped, longest_us) = io.stats();
     log::info!(
         "taps: queue deepest {deepest} of {}, {dropped} dropped; longest wake to end of read \
-         {longest_us} us; read on cores {cores:#04b}",
+         {longest_us} us",
         crate::io::QUEUE
     );
     log::info!("bench: done");
