@@ -9,3 +9,5 @@ publish = false
 [dependencies]
 log = "0.4"
 protocol = { path = "../protocol" }
+# No TLS and no `url`: the add-on speaks plain `ws://`. It traces whole requests, tokens included.
+tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
