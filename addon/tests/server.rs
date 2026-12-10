@@ -288,7 +288,7 @@ async fn an_ipv6_net_shares_one_lockout() {
 
 #[tokio::test(start_paused = true)]
 async fn an_ipv4_mapped_address_shares_the_ipv4_lockout() {
-    let r = rig();
+    let r = rig(None);
     fail(&r, peer(7), 5).await;
     let mapped = match peer(7) {
         IpAddr::V4(v4) => IpAddr::V6(v4.to_ipv6_mapped()),
@@ -378,8 +378,7 @@ async fn a_heartbeat_and_a_ping_every_period() {
     let r = rig(None);
     let mut ws = r.join(1, "a1b2c3").await;
     let start = Instant::now();
-    // Two periods: a third would fall on `quiet_limit` (180 s) and tie with the drop.
-    for n in 1..=2 {
+    for n in 1..=3 {
         let bytes = binary_then_ping(&mut ws).await;
         let Ok(Read::Message(message)) = decode::<ToDevice>(&bytes) else {
             panic!("not a message");

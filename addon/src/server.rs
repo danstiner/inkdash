@@ -278,7 +278,8 @@ where
                         Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
                     }
                     // The read queued a pong for any ping.
-                    if !timeout_at(last_heard + quiet_limit, ws.flush()).await.is_ok_and(|r| r.is_ok()) {
+                    let flushed = timeout_at(last_heard + quiet_limit, ws.flush()).await;
+                    if !flushed.is_ok_and(|r| r.is_ok()) {
                         return;
                     }
                 }
