@@ -267,7 +267,7 @@ pub fn a_touch_during_a_long_load_is_stamped_when_it_happened() -> Result<(), St
         (Command::Table(true), Command::Load(area)),
     )?;
     eq(drawn.aligned(&E1003).holds(area), true)?;
-    let t = rig.r.timings();
+    let t: Vec<_> = rig.r.timings().collect();
     eq((t.len(), t[0].touch, t[0].ink), (1, at, press.0 + ms(13)))?;
     rig.shows(&fresh(|app| app.set_view(View::Buttons)))
 }

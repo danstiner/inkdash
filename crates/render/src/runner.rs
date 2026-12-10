@@ -31,6 +31,8 @@ pub struct Buffers {
     pub looks: Vec<u16>,
     /// Where a release's levels are gathered, `Panel::look_words` of them.
     pub release: Vec<u16>,
+    /// The levels of the updates waiting, `Scheduler::stage` of them.
+    pub stage: Vec<u16>,
 }
 
 impl Buffers {
@@ -40,6 +42,7 @@ impl Buffers {
             frame: vec![0; Frame::words(panel)],
             looks: vec![0; crate::LOOK_WORDS],
             release: vec![0; panel.look_words()],
+            stage: vec![0; Scheduler::stage(panel)],
         }
     }
 }
@@ -94,8 +97,9 @@ impl<T, C: Controller> Runner<T, C> {
         let frame = Frame::from_words(panel, buffers.frame);
         let mut pipeline = Pipeline::with_frame(panel, bleed, frame, make);
         let store = LookStore::new(buffers.looks);
-        let mut scheduler = Scheduler::with_store(panel, store, buffers.release);
-        scheduler.update(pipeline.first(&Zones::default()));
+        let mut scheduler = Scheduler::with_store(panel, store, buffers.release, buffers.stage);
+        let first = pipeline.first(&Zones::default());
+        scheduler.update(first, &pipeline.shown().levels);
         let mut runner = Self {
             panel,
             pipeline,
@@ -209,24 +213,28 @@ impl<T, C: Controller> Runner<T, C> {
     }
 
     fn apply(&mut self, change: impl FnOnce(&T), clear_ghost: bool) {
-        for update in self.pipeline.advance(change, &Zones::default()) {
-            self.send(update, clear_ghost);
-        }
+        let updates = self.pipeline.advance(change, &Zones::default());
+        self.give(&updates, clear_ghost);
         self.prepare();
     }
 
     fn apply_redraw(&mut self, change: impl FnOnce(&T), clear_ghost: bool) {
-        for update in self.pipeline.redraw(change, &Zones::default()) {
-            self.send(update, clear_ghost);
-        }
+        let updates = self.pipeline.redraw(change, &Zones::default());
+        self.give(&updates, clear_ghost);
         self.prepare();
     }
 
-    fn send(&mut self, update: Update, clear_ghost: bool) {
-        self.scheduler.update(Update {
-            clear_ghost,
-            ..update
-        });
+    fn give(&mut self, updates: &[Update], clear_ghost: bool) {
+        for &update in updates {
+            let shown = &self.pipeline.shown().levels;
+            self.scheduler.update(
+                Update {
+                    clear_ghost,
+                    ..update
+                },
+                shown,
+            );
+        }
     }
 
     /// The panel may be out of step with the component, after a command failed: the whole
@@ -236,8 +244,8 @@ impl<T, C: Controller> Runner<T, C> {
         self.controller.wait()?;
         self.controller.fast_table(false)?;
         self.scheduler.reset();
-        self.scheduler
-            .update(self.pipeline.first(&Zones::default()));
+        let first = self.pipeline.first(&Zones::default());
+        self.scheduler.update(first, &self.pipeline.shown().levels);
         (self.within, self.left) = (None, false);
         self.prepare();
         Ok(())
@@ -272,7 +280,7 @@ impl<T, C: Controller> Runner<T, C> {
     }
 
     /// The presses that have finished since the last call, oldest first.
-    pub fn timings(&mut self) -> Vec<PressTiming> {
+    pub fn timings(&mut self) -> impl Iterator<Item = PressTiming> + '_ {
         self.scheduler.timings()
     }
 

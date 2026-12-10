@@ -17,3 +17,8 @@ golden = { path = "../golden" }
 name = "slint"
 path = "tests/slint/main.rs"
 harness = false
+
+[[test]]
+name = "allocations"
+path = "tests/allocations.rs"
+harness = false

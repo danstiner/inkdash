@@ -131,7 +131,7 @@ pub fn run(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow::Resul
     dev.clear()?;
     {
         let first = pipe.first(&zones);
-        send(&mut dev, &first, &pipe.shown().levels)?;
+        send(&mut dev, &first, pipe.shown())?;
     }
     log_hash(Gallery::default().name(), pipe.shown());
     alloc::mark("pipeline first draw");
@@ -146,7 +146,7 @@ pub fn run(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow::Resul
 
     {
         let first = pipe.first(&zones);
-        send(&mut dev, &first, &pipe.shown().levels)?;
+        send(&mut dev, &first, pipe.shown())?;
     }
     pipe.next().hide()?;
     drop(pipe);
@@ -445,8 +445,8 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
                 loaded: &mut loaded,
                 waits: &mut waits,
             };
-            for update in &updates {
-                send(&mut timed, update, &pipe.shown().levels).expect("the panel takes the update");
+            for update in updates.iter() {
+                send(&mut timed, update, pipe.shown()).expect("the panel takes the update");
             }
             (updates, draw, t.elapsed())
         });
@@ -692,7 +692,7 @@ fn runner_phases(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow:
     runner.report(0, None, now);
     settle(&mut runner)?;
     anyhow::ensure!(
-        !runner.timings().is_empty(),
+        runner.timings().next().is_some(),
         "the release left no press timing"
     );
     alloc::mark("release and tap");

@@ -137,7 +137,7 @@ pub fn taking_looks_fires_nothing_and_leaves_the_frame() -> Result<(), String> {
     eq(made(&mut p, &boxes).iter().all(Option::is_some), true)?;
     eq(taps.borrow().len(), 0)?;
     // Nothing is left to redraw, and the whole screen is still the first frame.
-    eq(p.advance(|_| {}, &Zones::default()), vec![])?;
+    eq(p.advance(|_| {}, &Zones::default()).len(), 0)?;
     p.first(&Zones::default());
     eq(p.shown().levels == first, true)
 }

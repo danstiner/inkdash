@@ -210,7 +210,7 @@ fn pipe_with(bleed: u16) -> Pipeline<Pipe> {
 fn paste(frame: &mut [u8], updates: &[Update], shown: &Frame) {
     let w = usize::from(E1003.width);
     for u in updates {
-        let levels = E1003.unpack(u.area.w, u.levels_in(&shown.levels));
+        let levels = E1003.unpack(u.area.w, &shown.area(u.area));
         for (row, y) in (u.area.y..u.area.bottom()).enumerate() {
             let at = usize::from(y) * w + usize::from(u.area.x);
             let n = usize::from(u.area.w);
@@ -240,8 +240,7 @@ fn a_change_gives_one_update_on_the_grid() -> Result<(), String> {
     let u = p.advance(|c| c.set_note("Hi".into()), &Zones::default());
     eq(u.len(), 1)?;
     eq(on_the_grid(&u[0]), true)?;
-    eq(u[0].levels.len(), words(u[0].area))?;
-    let levels = E1003.unpack(u[0].area.w, &u[0].levels);
+    let levels = E1003.unpack(u[0].area.w, &p.shown().area(u[0].area));
     eq(levels.iter().any(|&l| l != 15), true)?;
     eq(u[0].area.x >= 1184 && u[0].area.right() <= 1232 + 16, true)
 }
@@ -281,11 +280,12 @@ fn an_unchanged_redraw_gives_nothing() -> Result<(), String> {
     p.first(&Zones::default());
     p.advance(|c| c.set_note("Hi".into()), &Zones::default());
     eq(
-        p.advance(|c| c.set_note("Hi".into()), &Zones::default()),
-        vec![],
+        p.advance(|c| c.set_note("Hi".into()), &Zones::default())
+            .len(),
+        0,
     )?;
     // A change that Slint redraws but that moves no pixel: the same grey, from another source.
-    eq(p.advance(|_| {}, &Zones::default()), vec![])
+    eq(p.advance(|_| {}, &Zones::default()).len(), 0)
 }
 
 fn fresh(set: impl Fn(&Pipe)) -> Frame {
@@ -323,7 +323,7 @@ fn updates_sent_through_the_model_equal_a_fresh_render() -> Result<(), String> {
     let mut m = Model::new(E1003);
     {
         let first = p.first(&Zones::default());
-        send(&mut m, &first, &p.shown().levels)
+        send(&mut m, &first, p.shown())
     }
     .map_err(|f| format!("{f:?}"))?;
     for change in [
@@ -332,7 +332,7 @@ fn updates_sent_through_the_model_equal_a_fresh_render() -> Result<(), String> {
         |c| c.set_grey(true),
     ] {
         for u in p.advance(change, &Zones::default()) {
-            send(&mut m, &u, &p.shown().levels).map_err(|f| format!("{f:?}"))?;
+            send(&mut m, &u, p.shown()).map_err(|f| format!("{f:?}"))?;
         }
     }
     eq(
@@ -376,24 +376,17 @@ fn a_change_over_most_of_the_screen_is_one_gc16_of_the_whole() -> Result<(), Str
     eq(u[0].area.w <= 64 && u[0].area.h <= 40, true)
 }
 
-/// A whole-screen update holds no levels of its own: it reads the kept frame, so the load
-/// needs no second screen.
+/// An update holds no levels: a whole-screen one reads the kept frame, so the load needs no
+/// second screen, and an area's are the frame's over it.
 fn a_whole_update_copies_nothing() -> Result<(), String> {
     let mut p = pipe();
     let first = p.first(&Zones::default());
-    eq((first.area, first.levels.capacity()), (E1003.screen(), 0))?;
+    eq(first.area, E1003.screen())?;
     let u = p.advance(|c| c.set_wash(true), &Zones::default());
-    eq(u.len(), 1)?;
-    eq((u[0].area, u[0].levels.capacity()), (E1003.screen(), 0))?;
-    // What it loads is the frame itself, and it is the page.
-    eq(
-        u[0].levels_in(&p.shown().levels).as_ptr(),
-        p.shown().levels.as_ptr(),
-    )?;
+    eq((u.len(), u[0].area), (1, E1003.screen()))?;
     eq(p.shown().levels == fresh(|c| c.set_wash(true)).levels, true)?;
-    // An area update still carries its own levels.
     let u = p.advance(|c| c.set_lit(true), &Zones::default());
-    eq(u[0].levels.len(), words(u[0].area))
+    eq(u[0].area == E1003.screen(), false)
 }
 
 fn a_small_change_still_diffs() -> Result<(), String> {
@@ -437,7 +430,7 @@ fn a_redraw_that_moves_no_pixel_gives_nothing() -> Result<(), String> {
     p.first(&Zones::default());
     p.tap(140, 850);
     p.tap(140, 850);
-    eq(p.advance(|_| {}, &Zones::default()), vec![])?;
+    eq(p.advance(|_| {}, &Zones::default()).len(), 0)?;
     eq(p.draws(), 2)
 }
 
@@ -472,7 +465,7 @@ fn shown_is_what_the_panel_shows() -> Result<(), String> {
     let mut m = Model::new(E1003);
     {
         let first = p.first(&Zones::default());
-        send(&mut m, &first, &p.shown().levels)
+        send(&mut m, &first, p.shown())
     }
     .map_err(|f| format!("{f:?}"))?;
     eq(p.shown().levels == m.panel.levels, true)?;
@@ -489,7 +482,7 @@ fn shown_is_what_the_panel_shows() -> Result<(), String> {
     {
         p.tap(140, 850);
         for u in p.advance(change, &Zones::default()) {
-            send(&mut m, &u, &p.shown().levels).map_err(|f| format!("{f:?}"))?;
+            send(&mut m, &u, p.shown()).map_err(|f| format!("{f:?}"))?;
         }
         if p.shown().levels != m.panel.levels {
             return Err(format!("after change {n}"));
@@ -664,7 +657,7 @@ fn a_look_over_a_picture_is_drawn_through_the_frame_s_zones() -> Result<(), Stri
     eq(levels.contains(&11) && levels.contains(&12), true)?;
     eq(beside.iter().all(|&i| pressed[i] == normal[i]), true)?;
     // Letting go drew the frame shown again, so nothing is left for `advance`.
-    eq(p.advance(|_| {}, &zones), vec![])?;
+    eq(p.advance(|_| {}, &zones).len(), 0)?;
     eq(p.draws(), 1)
 }
 
@@ -676,7 +669,7 @@ fn a_look_never_clicks() -> Result<(), String> {
         tap: TAPPED,
     };
     p.looks(&[toggle], &mut LookStore::plain());
-    eq(p.advance(|_| {}, &Zones::default()), vec![])?;
+    eq(p.advance(|_| {}, &Zones::default()).len(), 0)?;
     // Letting go brought the frame shown back, so nothing was left to draw.
     eq(p.draws(), 1)?;
     // The toggle is untouched: setting it still draws.
@@ -857,7 +850,7 @@ fn a_small_view_change_is_sent_as_areas() -> Result<(), String> {
         u[0].area.holds(LIT) && u[0].area.w <= 64 && u[0].area.h <= 40,
         true,
     )?;
-    eq(p.redraw(|_| {}, &Zones::default()), vec![])?;
+    eq(p.redraw(|_| {}, &Zones::default()).len(), 0)?;
     let u = p.redraw(|c| c.set_wash(true), &Zones::default());
     eq((u.len(), u[0].area), (1, E1003.screen()))
 }

@@ -191,7 +191,10 @@ pub fn listing_disturbs_no_press_and_draws_nothing() -> Result<(), String> {
     app.show().unwrap();
     tracking.settle();
     eq(ui::controls(&app).len(), 4)?;
-    eq(tracking.render_changed(&Zones::default(), None).len(), 0)
+    eq(
+        tracking.render_changed(&Zones::default(), None, |_, _, _| {}),
+        None,
+    )
 }
 
 pub fn a_hidden_or_absent_control_is_not_listed() -> Result<(), String> {

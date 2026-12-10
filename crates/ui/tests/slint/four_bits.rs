@@ -2,7 +2,7 @@
 //! is drawn again here, from the greys Slint blends, and compared.
 
 use golden::eq;
-use render::{E1003, Grey, LookStore, Rect, Surface, Update, Waveform, Zones};
+use render::{E1003, Frame, Grey, LookStore, Rect, Surface, Update, Waveform, Zones};
 use slint::Model;
 
 use crate::looks::pipeline;
@@ -67,10 +67,10 @@ fn compared(area: Rect, old: &[u8], new: &[u8]) -> Option<(Rect, Waveform)> {
 }
 
 /// `updates` take the screen from `old` to `new`, as a byte a pixel had them.
-fn same(updates: &[Update], shown: &[u16], old: &[u8], new: &[u8]) -> Result<(), String> {
+fn same(updates: &[Update], shown: &Frame, old: &[u8], new: &[u8]) -> Result<(), String> {
     let mut pasted = old.to_vec();
     for u in updates {
-        let levels = E1003.unpack(u.area.w, u.levels_in(shown));
+        let levels = E1003.unpack(u.area.w, &shown.area(u.area));
         eq(levels == crop(new, u.area), true)?;
         if u.area != E1003.screen() {
             eq(compared(u.area, old, new), Some((u.area, u.waveform)))?;
@@ -103,8 +103,8 @@ pub fn same_pixels_at_four_bits() -> Result<(), String> {
             (first.area, first.waveform),
             (E1003.screen(), Waveform::Gc16),
         )?;
-        let shown = &p.shown().levels;
-        same(std::slice::from_ref(&first), shown, &page, &page).map_err(|e| fail("first", e))?;
+        same(std::slice::from_ref(&first), p.shown(), &page, &page)
+            .map_err(|e| fail("first", e))?;
         eq(p.shown().unpacked() == page, true)?;
         eq(p.shown().level(700, 300), page[300 * W + 700])?;
 
@@ -147,7 +147,7 @@ pub fn same_pixels_at_four_bits() -> Result<(), String> {
             surface.tap(x, y);
             let tapped = bytes(&surface, &zones);
             parts += updates.iter().filter(|u| u.area != E1003.screen()).count();
-            same(&updates, &p.shown().levels, &page, &tapped).map_err(|e| fail("tap", e))?;
+            same(&updates, p.shown(), &page, &tapped).map_err(|e| fail("tap", e))?;
         }
 
         // A change of page.
@@ -158,7 +158,7 @@ pub fn same_pixels_at_four_bits() -> Result<(), String> {
         app.set_view(next);
         let turned = bytes(&surface, &zones);
         parts += updates.iter().filter(|u| u.area != E1003.screen()).count();
-        same(&updates, &p.shown().levels, &page, &turned).map_err(|e| fail("turn", e))?;
+        same(&updates, p.shown(), &page, &turned).map_err(|e| fail("turn", e))?;
         eq(p.shown().unpacked() == turned, true)?;
     }
     // A black-and-white change: one touch target lit.
@@ -173,7 +173,7 @@ pub fn same_pixels_at_four_bits() -> Result<(), String> {
     let updates = p.advance(lit, &zones);
     let waveforms: Vec<_> = updates.iter().map(|u| u.waveform).collect();
     eq(waveforms, vec![Waveform::Du])?;
-    same(&updates, &p.shown().levels, &page, &after)?;
+    same(&updates, p.shown(), &page, &after)?;
     // Every look of `looks.rs`, and updates of less than the screen among the changes.
     eq((looks, parts > 0, views.len()), (14, true, 8))
 }

@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+mod areas;
 mod gestures;
 mod looks;
 pub mod model;
@@ -8,15 +9,16 @@ mod press;
 mod runner;
 mod surface;
 mod touch;
+pub use areas::{AREAS, AreaList};
 pub use gestures::{Direction, Event, Gestures};
 pub use looks::{LOOK_WORDS, Look, LookStore, MAX_LOOKS};
 pub use model::{Controller, send};
-pub use pipeline::{Pipeline, Update, Waveform, diff};
+pub use pipeline::{Pipeline, Update, Updates, Waveform, diff};
 pub use press::{PressTiming, Scheduler};
 pub use runner::{Buffers, Runner, Step};
 pub use surface::Surface;
 #[doc(hidden)]
-pub use surface::Work;
+pub use surface::{Work, in_slint};
 pub use touch::{TouchMap, calibration};
 
 /// Pixels in a word of packed levels.

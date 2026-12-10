@@ -1,5 +1,7 @@
 use crate::surface::Work;
-use crate::{ControlBox, Frame, LookStore, Panel, Rect, Scheduler, Surface, Zones, ends_grey, put};
+use crate::surface::slint;
+use crate::{AREAS, AreaList, ControlBox, Frame, LookStore, Panel, Rect, Scheduler, Surface};
+use crate::{Zones, ends_grey, put};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Waveform {
@@ -9,29 +11,57 @@ pub enum Waveform {
     Gc16,
 }
 
-/// One area to send to the panel.
-#[derive(Debug, PartialEq, Eq)]
+/// One area to send to the panel. Its levels are the kept frame's over the area: those of the
+/// whole screen are `Frame::levels`, and an area's are `Frame::area`, as it is when the update
+/// is given to the scheduler.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Update {
     pub area: Rect,
-    /// The area's levels, packed as `Frame`'s are, row by row. Empty for the whole screen:
-    /// those are the kept frame's, read when the update is loaded, so no second screen is held.
-    pub levels: Vec<u16>,
     pub waveform: Waveform,
     pub clear_ghost: bool,
 }
 
-impl Update {
-    /// The levels to load: its own, or, for the whole screen, `shown`, the kept frame's.
-    ///
-    /// A whole update has no levels of its own and reads the kept frame when it is loaded, so
-    /// it may be newer than when the update was given out; later area updates, built from their
-    /// own diffs, converge on that frame.
-    pub fn levels_in<'a>(&'a self, shown: &'a [u16]) -> &'a [u16] {
-        if self.levels.is_empty() {
-            shown
-        } else {
-            &self.levels
+/// What a draw sends, in a list of fixed size: at most `AREAS` updates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Updates {
+    list: [Update; AREAS],
+    len: usize,
+}
+
+impl Updates {
+    fn new() -> Self {
+        let area = Rect::new(0, 0, 0, 0);
+        let none = Update {
+            area,
+            waveform: Waveform::Du,
+            clear_ghost: false,
+        };
+        Self {
+            list: [none; AREAS],
+            len: 0,
         }
+    }
+
+    fn push(&mut self, update: Update) {
+        self.list[self.len] = update;
+        self.len += 1;
+    }
+}
+
+impl IntoIterator for Updates {
+    type Item = Update;
+    type IntoIter = std::iter::Take<std::array::IntoIter<Update, AREAS>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.list.into_iter().take(self.len)
+    }
+}
+
+impl std::ops::Deref for Updates {
+    type Target = [Update];
+
+    fn deref(&self) -> &[Update] {
+        &self.list[..self.len]
     }
 }
 
@@ -118,11 +148,12 @@ impl Changed {
     }
 }
 
-/// The tight changed part of `area`, widened to the grid; `None` when nothing differs.
+/// The tight changed part of `area`, widened to the grid, with its levels; `None` when nothing
+/// differs.
 ///
 /// `old` and `new` are the packed levels of `area`, which is on the grid. The waveform
 /// follows the changed pixels alone.
-pub fn diff(panel: &Panel, area: Rect, old: &[u16], new: &[u16]) -> Option<Update> {
+pub fn diff(panel: &Panel, area: Rect, old: &[u16], new: &[u16]) -> Option<(Update, Vec<u16>)> {
     if area.w == 0 || area.h == 0 {
         return None;
     }
@@ -136,12 +167,12 @@ pub fn diff(panel: &Panel, area: Rect, old: &[u16], new: &[u16]) -> Option<Updat
     for y in tight.y..tight.bottom() {
         levels.extend_from_slice(&new[panel.words_at(area, tight.x, y, tight.w)]);
     }
-    Some(Update {
+    let update = Update {
         area: tight,
-        levels,
         waveform,
         clear_ghost: false,
-    })
+    };
+    Some((update, levels))
 }
 
 /// `r` widened by `by` on every side, kept on the screen, then put on the grid.
@@ -159,6 +190,8 @@ const WHOLE_SHARE: (u32, u32) = (1, 2);
 
 /// One component and the frame the panel shows. What Slint redraws after a change is compared
 /// with that frame as it is drawn, and only the pixels that differ are sent.
+///
+/// Every list it works in is made at start: nothing here allocates after.
 pub struct Pipeline<T> {
     panel: Panel,
     bleed: u16,
@@ -167,10 +200,22 @@ pub struct Pipeline<T> {
     /// `shown` has been drawn.
     drawn: bool,
     /// Areas Slint marked dirty that `looks` took in without drawing them into `shown`.
-    pending: Vec<Rect>,
+    pending: AreaList,
     /// The picture zones of the last draw into `shown`, and its cut zones.
     zones: (Vec<Rect>, Vec<Rect>),
+    /// The areas of the draw under way, and what changed in each.
+    areas: AreaList,
+    changed: Vec<Changed>,
+    sent: Vec<(Rect, Waveform)>,
+    /// A look's own cut zones, and where letting go drew other than the frame shown.
+    cut: Vec<Rect>,
+    drift: AreaList,
+    /// What Slint has marked dirty, each time `notice` asks.
+    marked: AreaList,
 }
+
+/// The zones a page may have before the lists that hold them grow.
+const ZONES: usize = 64;
 
 /// How many pixels a packed run of whole words holds.
 fn width(run: &[u16]) -> u16 {
@@ -202,13 +247,6 @@ fn black_or_white(panel: &Panel, area: Rect, inside: Rect, levels: &mut [u16]) {
     }
 }
 
-/// Adds `area` to `pending` unless an area there holds it already.
-fn note(pending: &mut Vec<Rect>, area: Rect) {
-    if !pending.iter().any(|held| held.holds(area)) {
-        pending.push(area);
-    }
-}
-
 impl<T> Pipeline<T> {
     /// `make` creates the component, shown, in its first state. Nothing is drawn yet.
     ///
@@ -229,8 +267,14 @@ impl<T> Pipeline<T> {
             live,
             shown: frame,
             drawn: false,
-            pending: Vec::new(),
-            zones: Default::default(),
+            pending: AreaList::default(),
+            zones: (Vec::with_capacity(ZONES), Vec::with_capacity(ZONES)),
+            areas: AreaList::default(),
+            changed: Vec::with_capacity(AREAS),
+            sent: Vec::with_capacity(AREAS),
+            cut: Vec::with_capacity(ZONES + 1),
+            drift: AreaList::default(),
+            marked: AreaList::default(),
         }
     }
 
@@ -255,19 +299,31 @@ impl<T> Pipeline<T> {
     /// scene walk, comparing each row with the frame shown as it is written. What is sent is
     /// chosen as `advance` does: the changed areas, or the whole screen in GC16 when they cover
     /// `WHOLE_SHARE` of it; nothing when no pixel differs.
-    pub fn redraw(&mut self, change: impl FnOnce(&T), zones: &Zones) -> Vec<Update> {
+    pub fn redraw(&mut self, change: impl FnOnce(&T), zones: &Zones) -> Updates {
         if !self.drawn {
-            change(&self.live.1);
+            slint(|| change(&self.live.1));
             self.draw_whole(zones);
-            return vec![self.whole()];
+            let mut updates = Updates::new();
+            updates.push(self.whole());
+            return updates;
         }
-        change(&self.live.1);
+        slint(|| change(&self.live.1));
         self.pending.clear();
-        self.send(vec![self.panel.screen()], zones, None)
+        self.areas.clear();
+        self.areas.push(self.panel.screen());
+        self.send(zones, None)
+    }
+
+    fn keep_zones(&mut self, zones: &Zones) {
+        let (pictures, cut) = (&mut self.zones.0, &mut self.zones.1);
+        pictures.clear();
+        pictures.extend_from_slice(zones.pictures);
+        cut.clear();
+        cut.extend_from_slice(zones.cut);
     }
 
     fn draw_whole(&mut self, zones: &Zones) {
-        self.zones = (zones.pictures.to_vec(), zones.cut.to_vec());
+        self.keep_zones(zones);
         let shown = &mut self.shown;
         self.live
             .0
@@ -281,7 +337,6 @@ impl<T> Pipeline<T> {
     fn whole(&self) -> Update {
         Update {
             area: self.panel.screen(),
-            levels: Vec::new(),
             waveform: Waveform::Gc16,
             clear_ghost: false,
         }
@@ -295,36 +350,35 @@ impl<T> Pipeline<T> {
     /// screen is sent as one GC16 update instead.
     ///
     /// Before `first`, the look before `change` is drawn and taken as shown.
-    pub fn advance(&mut self, change: impl FnOnce(&T), zones: &Zones) -> Vec<Update> {
+    pub fn advance(&mut self, change: impl FnOnce(&T), zones: &Zones) -> Updates {
         if !self.drawn {
             self.draw_whole(zones);
         }
-        change(&self.live.1);
-        self.pending.extend(self.live.0.changed_areas());
-        let mut areas: Vec<Rect> = (self.pending.drain(..))
-            .map(|dirty| grown(&dirty, self.bleed, &self.panel))
-            .collect();
-        // Grown areas may overlap: merge them, so no pixel is drawn or sent twice.
-        while let Some((i, j)) = (0..areas.len())
-            .flat_map(|i| (i + 1..areas.len()).map(move |j| (i, j)))
-            .find(|&(i, j)| areas[i].intersects(&areas[j]))
-        {
-            areas[i] = areas[i].union(&areas[j]);
-            areas.swap_remove(j);
+        slint(|| change(&self.live.1));
+        self.live.0.changed_areas_into(&mut self.pending);
+        self.areas.clear();
+        for dirty in self.pending.as_slice() {
+            self.areas.push(grown(dirty, self.bleed, &self.panel));
         }
+        self.pending.clear();
+        // Grown areas may overlap: merge them, so no pixel is drawn or sent twice.
+        self.areas.merge();
         // Ink lands up to `bleed` px outside its item, so items that near an area ink it too.
-        self.send(areas, zones, Some(self.bleed))
+        self.send(zones, Some(self.bleed))
     }
 
     /// Draws `areas`, which are on the grid and do not overlap, into the frame shown, and
     /// returns what differs from it. `near` prepares only the scene that many px from them.
-    fn send(&mut self, areas: Vec<Rect>, zones: &Zones, near: Option<u16>) -> Vec<Update> {
-        if areas.is_empty() {
-            return Vec::new();
+    fn send(&mut self, zones: &Zones, near: Option<u16>) -> Updates {
+        let mut updates = Updates::new();
+        if self.areas.as_slice().is_empty() {
+            return updates;
         }
-        self.zones = (zones.pictures.to_vec(), zones.cut.to_vec());
-        let mut changed = vec![Changed::default(); areas.len()];
-        let (shown, panel) = (&mut self.shown, self.panel);
+        self.keep_zones(zones);
+        let areas = self.areas.as_slice();
+        self.changed.clear();
+        self.changed.resize(areas.len(), Changed::default());
+        let (shown, panel, changed) = (&mut self.shown, self.panel, &mut self.changed);
         let row = |x, y, new: &[u16]| {
             let old = shown.span_mut(x, y, width(new));
             let area = areas.iter().position(|a| a.contains(x, y));
@@ -336,27 +390,29 @@ impl<T> Pipeline<T> {
             }
         };
         match near {
-            Some(reach) => self.live.0.draw_near(&areas, reach, zones, row),
-            None => self.live.0.draw(&areas, zones, row),
+            Some(reach) => self.live.0.draw_near(areas, reach, zones, row),
+            None => self.live.0.draw(areas, zones, row),
         }
-        let sent: Vec<(Rect, Waveform)> = (areas.iter().zip(&changed))
-            .filter_map(|(area, changed)| changed.update(&self.panel, *area))
-            .collect();
-        let covered: u32 = (sent.iter())
+        self.sent.clear();
+        let pairs = areas.iter().zip(&self.changed);
+        self.sent
+            .extend(pairs.filter_map(|(area, changed)| changed.update(&self.panel, *area)));
+        let covered: u32 = (self.sent.iter())
             .map(|(a, _)| u32::from(a.w) * u32::from(a.h))
             .sum();
         let screen = self.panel.screen();
         if covered * WHOLE_SHARE.1 >= u32::from(screen.w) * u32::from(screen.h) * WHOLE_SHARE.0 {
-            return vec![self.whole()];
+            updates.push(self.whole());
+            return updates;
         }
-        sent.into_iter()
-            .map(|(area, waveform)| Update {
+        for &(area, waveform) in &self.sent {
+            updates.push(Update {
                 area,
-                levels: self.shown.area(area),
                 waveform,
                 clear_ghost: false,
-            })
-            .collect()
+            });
+        }
+        updates
     }
 
     /// How many times the component has been drawn.
@@ -375,17 +431,10 @@ impl<T> Pipeline<T> {
     /// see `looks` and `Scheduler::set_controls`. `asked` counts the looks taken.
     pub fn prepare(&mut self, scheduler: &mut Scheduler, boxes: &[ControlBox], asked: &mut usize) {
         self.notice();
-        let Self {
-            panel,
-            live,
-            shown,
-            pending,
-            zones,
-            ..
-        } = self;
-        scheduler.set_controls(boxes, &shown.levels, |c, out| {
+        let mut parts = self.parts();
+        scheduler.set_controls(boxes, &parts.shown.levels, |c, out| {
             *asked += 1;
-            look(&live.0, (panel, shown, zones), pending, c, out)
+            parts.look(c, out)
         });
     }
 
@@ -406,16 +455,9 @@ impl<T> Pipeline<T> {
     ) -> Vec<Option<crate::Look<'s>>> {
         self.notice();
         store.clear();
-        let Self {
-            panel,
-            live,
-            shown,
-            pending,
-            zones,
-            ..
-        } = self;
+        let mut parts = self.parts();
         let ids: Vec<Option<usize>> = (controls.iter())
-            .map(|c| store.make(|out| look(&live.0, (panel, shown, zones), pending, c, out)))
+            .map(|c| store.make(|out| parts.look(c, out)))
             .collect();
         ids.into_iter().map(|id| store.get(id?)).collect()
     }
@@ -425,8 +467,22 @@ impl<T> Pipeline<T> {
             self.draw_whole(&Zones::default());
         }
         // What is not yet drawn stays for `advance`, so a press shows only itself.
-        for area in self.live.0.changed_areas() {
-            note(&mut self.pending, area);
+        self.marked.clear();
+        self.live.0.changed_areas_into(&mut self.marked);
+        for &area in self.marked.as_slice() {
+            self.pending.note(area);
+        }
+    }
+
+    fn parts(&mut self) -> Parts<'_> {
+        Parts {
+            live: &self.live.0,
+            panel: self.panel,
+            shown: &self.shown,
+            zones: &self.zones,
+            pending: &mut self.pending,
+            cut: &mut self.cut,
+            drift: &mut self.drift,
         }
     }
 
@@ -436,59 +492,78 @@ impl<T> Pipeline<T> {
     }
 }
 
-/// Presses `c` and draws what that redraws, within its drawn box, into `out`: its pressed
-/// levels. The area they cover, or `None` where a press redraws nothing, the control is larger
-/// than `Panel::look_px`, or `out` is too short.
-fn look(
-    live: &Surface,
-    (panel, shown, zones): (&Panel, &Frame, &(Vec<Rect>, Vec<Rect>)),
-    pending: &mut Vec<Rect>,
-    c: &ControlBox,
-    out: &mut [u16],
-) -> Option<Rect> {
-    let clip = c.drawn.aligned(panel);
-    let words = clip.words() * usize::from(clip.h);
-    if usize::from(clip.w) * usize::from(clip.h) > panel.look_px() || words > out.len() {
-        return None;
-    }
-    // The zones the frame shown was drawn through, and the same with the control cut.
-    let (pictures, cut) = (&zones.0, &zones.1);
-    let as_shown = Zones { pictures, cut };
-    let cut: Vec<Rect> = cut.iter().copied().chain([c.drawn]).collect();
-    let as_held = Zones {
-        pictures,
-        cut: &cut,
-    };
-    live.press(c.tap.x + c.tap.w / 2, c.tap.y + c.tap.h / 2);
-    // Only what the press dirtied inside the box is drawn: no other line of the scene is walked.
-    let redrawn = live.render_changed(&as_held, Some(clip));
-    live.cancel();
-    // Letting go is drawn too. Where that is not the frame shown, `advance` draws again.
-    for (r, levels) in live.render_changed(&as_shown, None) {
-        if shown.area(r) != levels {
-            note(pending, r);
+/// What a look is made of.
+struct Parts<'a> {
+    live: &'a Surface,
+    panel: Panel,
+    shown: &'a Frame,
+    zones: &'a (Vec<Rect>, Vec<Rect>),
+    pending: &'a mut AreaList,
+    cut: &'a mut Vec<Rect>,
+    drift: &'a mut AreaList,
+}
+
+impl Parts<'_> {
+    /// Presses `c` and draws what that redraws, within its drawn box, into `out`: its pressed
+    /// levels. The area they cover, or `None` where a press redraws nothing, the control is
+    /// larger than `Panel::look_px`, or `out` is too short.
+    fn look(&mut self, c: &ControlBox, out: &mut [u16]) -> Option<Rect> {
+        let (panel, shown, live) = (self.panel, self.shown, self.live);
+        let clip = c.drawn.aligned(&panel);
+        let words = clip.words() * usize::from(clip.h);
+        if usize::from(clip.w) * usize::from(clip.h) > panel.look_px() || words > out.len() {
+            return None;
         }
-    }
-    let all = redrawn.iter().map(|(r, _)| *r).reduce(|a, b| a.union(&b))?;
-    let area = all.overlap(&clip)?;
-    let pressed = &mut out[..area.words() * usize::from(area.h)];
-    for (row, y) in pressed.chunks_mut(area.words()).zip(area.y..) {
-        row.copy_from_slice(shown.span(area.x, y, area.w));
-    }
-    // Where Slint redrew nothing, the cut alone makes the pressed look.
-    if let Some(inside) = c.drawn.overlap(&area) {
-        black_or_white(panel, area, inside, pressed);
-    }
-    for (r, levels) in &redrawn {
-        let Some(part) = r.overlap(&area) else {
-            continue;
+        // The zones the frame shown was drawn through, and the same with the control cut.
+        let (pictures, cut) = (&self.zones.0, &self.zones.1);
+        let as_shown = Zones { pictures, cut };
+        self.cut.clear();
+        self.cut.extend_from_slice(cut);
+        self.cut.push(c.drawn);
+        let as_held = Zones {
+            pictures,
+            cut: self.cut,
         };
-        for y in part.y..part.bottom() {
-            let from = &levels[panel.words_at(*r, part.x, y, part.w)];
-            pressed[panel.words_at(area, part.x, y, part.w)].copy_from_slice(from);
+        // The frame shown over the box, black and white inside the drawn box: where Slint
+        // redraws nothing, the cut alone makes the pressed look.
+        let pressed = &mut out[..words];
+        for (row, y) in pressed.chunks_mut(clip.words()).zip(clip.y..) {
+            row.copy_from_slice(shown.span(clip.x, y, clip.w));
         }
+        if let Some(inside) = c.drawn.overlap(&clip) {
+            black_or_white(&panel, clip, inside, pressed);
+        }
+        // Only what the press dirtied inside the box is drawn: no other line of the scene is
+        // walked.
+        live.press(c.tap.x + c.tap.w / 2, c.tap.y + c.tap.h / 2);
+        let draws = live.render_changed(&as_held, Some(clip), |x, y, levels| {
+            pressed[panel.words_at(clip, x, y, width(levels))].copy_from_slice(levels);
+        });
+        live.cancel();
+        // Letting go is drawn too. Where that is not the frame shown, `advance` draws again.
+        self.drift.clear();
+        live.render_changed(&as_shown, None, |x, y, levels| {
+            if shown.span(x, y, width(levels)) != levels {
+                self.drift.push(Rect::new(x, y, width(levels), 1));
+            }
+        });
+        live.regions(|regions| {
+            for r in regions {
+                if self.drift.as_slice().iter().any(|d| d.intersects(r)) {
+                    self.pending.note(*r);
+                }
+            }
+        });
+        let area = draws?;
+        // Down to the area drawn, in place: each row moves to where it comes before its old
+        // place.
+        let to = area.words();
+        for (n, y) in (area.y..area.bottom()).enumerate() {
+            let from = panel.words_at(clip, area.x, y, area.w).start;
+            pressed.copy_within(from..from + to, n * to);
+        }
+        Some(area)
     }
-    Some(area)
 }
 
 #[cfg(test)]
@@ -515,14 +590,14 @@ mod tests {
             (9, 2) => 7,
             _ => 15,
         });
-        let u = diff(&E1003, AREA, &old, &new).unwrap();
+        let (u, levels) = diff(&E1003, AREA, &old, &new).unwrap();
         assert_eq!(u.area, Rect::new(32, 11, 12, 2));
         assert_eq!(u.waveform, Waveform::Gc16);
-        assert_eq!(u.levels.len(), 3 * 2);
-        let levels = E1003.unpack(12, &u.levels);
+        assert_eq!(levels.len(), 3 * 2);
+        let levels = E1003.unpack(12, &levels);
         assert_eq!((levels.len(), levels[3], levels[12 + 9]), (24, 0, 7));
         let black = frame(|x, y| if (x, y) == (3, 1) { 0 } else { 15 });
-        let u = diff(&E1003, AREA, &old, &black).unwrap();
+        let (u, _) = diff(&E1003, AREA, &old, &black).unwrap();
         assert_eq!(
             (u.area, u.waveform),
             (Rect::new(32, 11, 4, 1), Waveform::Du)
@@ -605,13 +680,13 @@ mod tests {
                 &panel.pack(w as u16, &new),
             );
             assert_eq!(
-                update.as_ref().map(|u| u.area),
+                update.as_ref().map(|(u, _)| u.area),
                 tight.map(|t| t.aligned(&panel))
             );
-            if let Some(u) = update {
+            if let Some((u, levels)) = update {
                 let from = usize::from(u.area.x - 8);
                 let sent = &new[from..from + usize::from(u.area.w)];
-                assert_eq!(panel.unpack(u.area.w, &u.levels), sent);
+                assert_eq!(panel.unpack(u.area.w, &levels), sent);
             }
         }
     }

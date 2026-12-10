@@ -5,9 +5,8 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use crate::{
-    ControlBox, Controller, LOOK_WORDS, LookStore, Panel, Rect, Update, Waveform, ends_grey,
-};
+use crate::{ControlBox, Controller, Frame, LOOK_WORDS, LookStore, MAX_LOOKS, Panel, Rect};
+use crate::{Update, Waveform, ends_grey};
 
 /// One press, on the controller's clock.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -37,6 +36,7 @@ pub struct PressTiming {
 /// between their drawn boxes. If the frame shown differs from a look in the shared part, only
 /// one of the two waits in memory: the other is loaded at its touch, so its ink starts a load
 /// later, and neither is pressed until the other's release has started.
+#[derive(Clone, Copy)]
 struct Slot {
     boxes: ControlBox,
     /// Its look's id in the store, and the area the look covers.
@@ -45,8 +45,8 @@ struct Slot {
     /// GC16 when a pixel the press changed ends grey.
     release: Waveform,
     /// The controls whose looks differ from this one's where their areas meet. Of such a
-    /// pair only one can wait in memory, or be pressed, at a time.
-    clash: Vec<usize>,
+    /// pair only one can wait in memory, or be pressed, at a time: a bit for each slot.
+    clash: u16,
     /// Whether it is the pressed look, not the normal one, that the controller's memory
     /// holds; `None` at first, and once a load for a control it clashes with has gone over
     /// the area.
@@ -62,7 +62,7 @@ struct Slot {
 impl Slot {
     fn new(boxes: ControlBox, look: usize, area: Rect) -> Self {
         let (release, clash, memory, stale, panel, press) =
-            (Waveform::Du, Vec::new(), None, false, false, None);
+            (Waveform::Du, 0, None, false, false, None);
         Slot {
             boxes,
             look,
@@ -82,6 +82,7 @@ impl Slot {
 }
 
 /// From the touch until the release starts.
+#[derive(Clone, Copy)]
 struct Press {
     timing: PressTiming,
     /// The pressed look's waveform has run in full.
@@ -103,7 +104,10 @@ pub struct Scheduler {
     fast: bool,
     running: Option<Running>,
     /// Waiting for their turn, oldest first.
-    updates: VecDeque<Update>,
+    updates: VecDeque<Queued>,
+    /// The levels of the area updates waiting, end to end, and how many words are used.
+    stage: Vec<u16>,
+    staged: usize,
     /// The shows still to send for the update whose levels are in memory.
     shows: VecDeque<(Rect, Waveform)>,
     done: VecDeque<PressTiming>,
@@ -112,31 +116,53 @@ pub struct Scheduler {
     release: Vec<u16>,
 }
 
+/// An update waiting: where its area's levels are in the stage, none for a whole screen's.
+struct Queued {
+    update: Update,
+    at: usize,
+    words: usize,
+}
+
 /// `timings` keeps the newest presses, this many.
 const KEPT: usize = 32;
+
+/// The updates that can wait. More are sent as one whole screen.
+const WAITING: usize = 16;
 
 impl Scheduler {
     pub fn new(panel: Panel) -> Self {
         let release = vec![0; panel.look_words()];
-        Self::with_store(panel, LookStore::new(vec![0; LOOK_WORDS]), release)
+        let (looks, stage) = (
+            LookStore::new(vec![0; LOOK_WORDS]),
+            vec![0; Self::stage(panel)],
+        );
+        Self::with_store(panel, looks, release, stage)
     }
 
-    /// `new`, with the store for the looks and `Panel::look_words` words to gather a release in,
-    /// which the caller made and which are never grown.
-    pub fn with_store(panel: Panel, looks: LookStore, release: Vec<u16>) -> Self {
+    /// The words that hold the updates of one change: they cover less than half the screen.
+    pub fn stage(panel: Panel) -> usize {
+        Frame::words(panel) / 2
+    }
+
+    /// `new`, with the store for the looks, `Panel::look_words` words to gather a release in
+    /// and `stage` words for the updates waiting, which the caller made and which are never
+    /// grown.
+    pub fn with_store(panel: Panel, looks: LookStore, release: Vec<u16>, stage: Vec<u16>) -> Self {
         assert!(
-            release.len() >= panel.look_words(),
-            "a release buffer too short"
+            release.len() >= panel.look_words() && stage.len() >= Self::stage(panel),
+            "a buffer too short"
         );
         Self {
             panel,
-            slots: Vec::new(),
+            slots: Vec::with_capacity(MAX_LOOKS),
             held: None,
             fast: false,
             running: None,
-            updates: VecDeque::new(),
-            shows: VecDeque::new(),
-            done: VecDeque::new(),
+            updates: VecDeque::with_capacity(WAITING),
+            stage,
+            staged: 0,
+            shows: VecDeque::with_capacity(2),
+            done: VecDeque::with_capacity(KEPT),
             looks,
             release,
         }
@@ -148,7 +174,8 @@ impl Scheduler {
             std::mem::take(&mut self.looks),
             std::mem::take(&mut self.release),
         );
-        *self = Self::with_store(self.panel, looks, release);
+        let stage = std::mem::take(&mut self.stage);
+        *self = Self::with_store(self.panel, looks, release, stage);
         self.looks.clear();
     }
 
@@ -167,24 +194,26 @@ impl Scheduler {
         shown: &[u16],
         mut look: impl FnMut(&ControlBox, &mut [u16]) -> Option<Rect>,
     ) {
-        let mut old: Vec<Option<Slot>> = (std::mem::take(&mut self.slots).into_iter())
-            .map(Some)
-            .collect();
+        // Controls past the store's looks have none.
+        let boxes = &boxes[..boxes.len().min(MAX_LOOKS)];
+        let mut old = [None; MAX_LOOKS];
+        for (old, slot) in old.iter_mut().zip(self.slots.drain(..)) {
+            *old = Some(slot);
+        }
         // The old slot each box keeps, if any: the first that is as it was and not yet kept.
-        let mut kept = Vec::with_capacity(boxes.len());
-        for boxes in boxes {
-            let same = |s: &Option<Slot>| s.as_ref().is_some_and(|s| !s.stale && s.boxes == *boxes);
-            let at = (0..old.len()).find(|&i| same(&old[i]) && !kept.contains(&Some(i)));
-            kept.push(at);
+        let mut kept = [None; MAX_LOOKS];
+        for (k, boxes) in boxes.iter().enumerate() {
+            let same = |s: &Option<Slot>| s.is_some_and(|s| !s.stale && s.boxes == *boxes);
+            kept[k] = (0..MAX_LOOKS).find(|&i| same(&old[i]) && !kept[..k].contains(&Some(i)));
         }
         // Looks no box keeps give their room back, those of a control still pressed excepted.
         for (i, s) in old.iter().enumerate() {
-            if let Some(s) = s.as_ref().filter(|s| !s.panel && !kept.contains(&Some(i))) {
+            if let Some(s) = s.filter(|s| !s.panel && !kept.contains(&Some(i))) {
                 self.looks.free(s.look);
             }
         }
         // Where each slot that stays has gone.
-        let mut moved = vec![None; old.len()];
+        let mut moved = [None; MAX_LOOKS];
         for (&boxes, at) in boxes.iter().zip(kept) {
             let slot = match at {
                 Some(i) => {
@@ -216,14 +245,13 @@ impl Scheduler {
                 mine(a) && mine(b)
             })
         };
-        let clashes = |i: usize| {
-            let others = (0..self.slots.len()).filter(move |&j| j != i);
-            others
-                .filter(|&j| !still(&self.slots[i], &self.slots[j]))
-                .collect()
-        };
-        let clashes: Vec<Vec<usize>> = (0..self.slots.len()).map(clashes).collect();
-        for (s, clash) in self.slots.iter_mut().zip(clashes) {
+        let mut clash = [0_u16; MAX_LOOKS];
+        for (i, a) in self.slots.iter().enumerate() {
+            for (j, b) in self.slots.iter().enumerate() {
+                clash[i] |= u16::from(i != j && !still(a, b)) << j;
+            }
+        }
+        for (s, clash) in self.slots.iter_mut().zip(clash) {
             s.clash = clash;
         }
     }
@@ -255,7 +283,29 @@ impl Scheduler {
     /// goes over. Every control it goes over is out of date and takes no touch until the
     /// next `set_controls`, which must follow. A press there whose ink has not started is
     /// forgotten.
-    pub fn update(&mut self, update: Update) {
+    pub fn update(&mut self, update: Update, shown: &[u16]) {
+        let screen = self.panel.screen();
+        let words = if update.area == screen {
+            0
+        } else {
+            update.area.words() * usize::from(update.area.h)
+        };
+        // Too many waiting, or no room for its levels: one update of the whole screen, which
+        // reads the frame when it is loaded, goes in place of them all.
+        let full = self.updates.len() == WAITING || self.staged + words > self.stage.len();
+        let ghost = update.clear_ghost || self.updates.iter().any(|q| q.update.clear_ghost);
+        let (update, words) = if full {
+            self.updates.clear();
+            self.staged = 0;
+            let whole = Update {
+                area: screen,
+                waveform: Waveform::Gc16,
+                clear_ghost: ghost,
+            };
+            (whole, 0)
+        } else {
+            (update, words)
+        };
         for (i, s) in self.slots.iter_mut().enumerate() {
             if s.under(&update.area) {
                 s.stale = true;
@@ -267,7 +317,14 @@ impl Scheduler {
                 }
             }
         }
-        self.updates.push_back(update);
+        let at = self.staged;
+        let rows = self.stage[at..at + words].chunks_mut(update.area.words());
+        for (row, y) in rows.zip(update.area.y..) {
+            let from = self.panel.words_at(screen, update.area.x, y, update.area.w);
+            row.copy_from_slice(&shown[from]);
+        }
+        self.staged += words;
+        self.updates.push_back(Queued { update, at, words });
     }
 
     /// The first control whose tap box holds `at`, now pressed. One still held is cancelled.
@@ -304,6 +361,12 @@ impl Scheduler {
         }
     }
 
+    /// The slots whose looks clash with slot `i`'s.
+    fn clashing(&self, i: usize) -> impl Iterator<Item = usize> + use<> {
+        let mask = self.slots[i].clash;
+        (0..MAX_LOOKS).filter(move |j| mask >> j & 1 == 1)
+    }
+
     /// Whether control `i` should look pressed. A press is shown in full even after the
     /// finger lifts.
     fn wants(&self, i: usize) -> bool {
@@ -313,7 +376,9 @@ impl Scheduler {
 
     /// Whether an update still to be shown goes over control `i`'s area.
     fn under_update(&self, i: usize) -> bool {
-        self.updates.iter().any(|u| self.slots[i].under(&u.area))
+        self.updates
+            .iter()
+            .any(|q| self.slots[i].under(&q.update.area))
     }
 
     /// The control to show next: a press before a release, then whichever has waited longest.
@@ -323,7 +388,7 @@ impl Scheduler {
             let (s, press) = (&self.slots[i], self.wants(i));
             let p = s.press.as_ref()?;
             let since = if press { p.timing.touch } else { p.timing.lift };
-            let clash = s.clash.iter().any(|&j| self.slots[j].panel);
+            let clash = self.clashing(i).any(|j| self.slots[j].panel);
             let free = !press || !(clash || self.under_update(i));
             (s.panel != press && free).then_some((!press, since, i))
         });
@@ -339,7 +404,7 @@ impl Scheduler {
             let s = &self.slots[i];
             s.panel || !(s.stale || self.under_update(i))
         };
-        let free = |i: usize| !self.slots[i].clash.iter().any(|&j| waits(j));
+        let free = |i: usize| !self.clashing(i).any(waits);
         let mut all = self.held.into_iter().chain(0..self.slots.len());
         all.find(|&i| may(i) && !waits(i) && free(i))
     }
@@ -367,8 +432,11 @@ impl Scheduler {
                 c.load(area, &self.release[..area.words() * usize::from(area.h)])?;
             }
         }
-        for j in self.slots[i].clash.clone() {
-            self.slots[j].memory = None;
+        let mask = self.slots[i].clash;
+        for (j, s) in self.slots.iter_mut().enumerate() {
+            if mask >> j & 1 == 1 {
+                s.memory = None;
+            }
         }
         self.slots[i].memory = Some(press);
         Ok(true)
@@ -447,16 +515,31 @@ impl Scheduler {
         }
         // The oldest update, once no control under it is pressed. Nothing comes between its
         // load and its shows.
-        let pressed = |u: &Update| self.slots.iter().any(|s| s.panel && s.under(&u.area));
-        if let Some(u) = self.updates.front().filter(|u| !pressed(u)) {
+        let pressed = |q: &Queued| {
+            self.slots
+                .iter()
+                .any(|s| s.panel && s.under(&q.update.area))
+        };
+        if let Some(q) = self.updates.front().filter(|q| !pressed(q)) {
             if self.fast {
                 return self.table(c, false);
             }
-            c.load(u.area, u.levels_in(shown))?;
+            let u = q.update;
+            c.load(
+                u.area,
+                if q.words == 0 {
+                    shown
+                } else {
+                    &self.stage[q.at..q.at + q.words]
+                },
+            )?;
             let ghost = u.clear_ghost.then_some(Waveform::Gc16);
             let shows = [Some(u.waveform), ghost].into_iter().flatten();
             self.shows.extend(shows.map(|waveform| (u.area, waveform)));
             self.updates.pop_front();
+            if self.updates.is_empty() {
+                self.staged = 0;
+            }
             return Ok(true);
         }
         if let Some(i) = self.to_prepare() {
@@ -477,8 +560,8 @@ impl Scheduler {
     }
 
     /// The presses that have finished since the last call, oldest first.
-    pub fn timings(&mut self) -> Vec<PressTiming> {
-        std::mem::take(&mut self.done).into_iter().rev().collect()
+    pub fn timings(&mut self) -> impl Iterator<Item = PressTiming> + '_ {
+        self.done.drain(..).rev()
     }
 }
 

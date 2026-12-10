@@ -178,7 +178,7 @@ impl Rig {
                 Cancel => self.s.cancel(now),
                 Flip(cells) => {
                     let update = self.flip(cells);
-                    self.s.update(update);
+                    self.s.update(update, &self.page);
                     set_controls(&mut self.s, self.flips);
                 }
             }
@@ -193,7 +193,9 @@ impl Rig {
         let old = levels(area, usize::MAX, self.flips);
         self.flips ^= cells;
         self.page = page(self.flips);
-        diff(&E1003, area, &old, &levels(area, usize::MAX, self.flips)).unwrap()
+        diff(&E1003, area, &old, &levels(area, usize::MAX, self.flips))
+            .unwrap()
+            .0
     }
 
     /// The panel shows the page with nothing pressed, driven in full.
@@ -280,7 +282,7 @@ fn a_quick_tap_still_shows_its_press_in_full() {
     r.m.log.clear();
     r.run(&[(2000, ON_A), (2030, Cancel)]);
     assert_eq!((r.said().as_str(), r.m.log[1].0), (TAP, r.start + ms(2188)));
-    let t = r.s.timings();
+    let t: Vec<_> = r.s.timings().collect();
     assert!(t[0].tapped && !t[1].tapped && t[1].lift < t[1].shown);
 }
 
@@ -355,7 +357,7 @@ fn cancel_releases_without_a_tap() {
     r.run(&[(1500, ON_A), (1800, BY_B), (3000, Lift)]);
     let all = "A:Du real A:load fast B:Du real A:Gc16 B:load A:load B:Du B:load fast";
     assert_eq!((r.said().as_str(), r.m.panel.hash()), (all, r.began));
-    let t = r.s.timings();
+    let t: Vec<_> = r.s.timings().collect();
     let lifts: Vec<_> = t.iter().map(|t| (t.control, t.lift, t.tapped)).collect();
     let at = |n| r.start + ms(n);
     assert_eq!(
@@ -366,7 +368,7 @@ fn cancel_releases_without_a_tap() {
             (1, at(3000), true)
         ]
     );
-    assert!(r.s.timings().is_empty());
+    assert_eq!(r.s.timings().count(), 0);
 }
 
 #[test]
@@ -374,7 +376,7 @@ fn timings_run_from_the_touch_report() {
     let mut r = Rig::new();
     // B is touched while A's release runs, with the real table on.
     r.run(&[(0, ON_A), (400, Lift), (500, BY_B), (1600, Lift)]);
-    let (t, at) = (r.s.timings(), |n| r.start + ms(n));
+    let (t, at) = (r.s.timings().collect::<Vec<_>>(), |n| r.start + ms(n));
     let (a, b) = (t[0], t[1]);
     assert_eq!(
         (a.touch, a.ink, a.shown, a.switching),
@@ -420,7 +422,7 @@ fn after_200_random_touches_the_panel_is_as_it_began() {
     // Of C and D, one waits.
     assert!(r.waits(2) != r.waits(3) && r.s.settled());
     // Only the newest timings are kept.
-    assert_eq!(r.s.timings().len(), 32);
+    assert_eq!(r.s.timings().count(), 32);
 }
 
 #[test]
@@ -430,7 +432,7 @@ fn an_update_waits_for_presses() {
     // A's press is forgotten: its ink has not started, and its look is out of date.
     r.run(&[(0, BY_B), (30, Lift), (50, ON_A), (60, Flip(OVER_A))]);
     let all = "B:Du real B:load B:Du U:load U:Gc16 A:load B:load fast";
-    assert_eq!((r.said().as_str(), r.s.timings().len()), (all, 1));
+    assert_eq!((r.said().as_str(), r.s.timings().count()), (all, 1));
     assert!(r.m.log[4].0 >= r.m.log[3].0 + ms(13 + 330) && r.is_as_expected());
 }
 
@@ -440,7 +442,7 @@ fn an_update_over_a_prepared_control_reloads_it() {
     let update = r.flip(OVER_A);
     // A touch whose ink has not started is forgotten.
     r.s.touch((200, 140), r.start);
-    r.s.update(update);
+    r.s.update(update, &r.page);
     r.steps(None);
     // A's looks are out of date: it is not loaded, and takes no touch.
     assert_eq!(r.said(), "real U:load U:Gc16 fast");
@@ -489,7 +491,7 @@ fn an_update_over_a_held_control_waits_for_its_release() {
     let all = "A:Du real A:load A:Gc16 U:load U:Gc16 A:load B:load fast";
     assert_eq!((r.said().as_str(), r.m.log[3].0), (all, r.start + ms(1500)));
     assert!(r.waits(0) && r.waits(1) && r.is_as_expected());
-    let t = r.s.timings();
+    let t: Vec<_> = r.s.timings().collect();
     assert!(t.len() == 1 && t[0].tapped && t[0].lift == r.start + ms(1500));
 }
 
@@ -501,7 +503,7 @@ fn clear_ghost_runs_gc16_twice() {
         clear_ghost: true,
         ..r.flip(BESIDE)
     };
-    r.s.update(update);
+    r.s.update(update, &r.page);
     // A touch during the first does not come between them.
     r.run(&[(200, ON_A), (250, Lift)]);
     assert_eq!(r.said(), format!("real U:load U:Gc16 U:Gc16 fast {TAP}"));
@@ -516,7 +518,7 @@ fn a_press_during_an_update_waits_and_says_so() {
     r.run(&[(0, Flip(BESIDE)), (100, ON_A), (1000, Lift)]);
     assert_eq!(r.said(), format!("real U:load U:Du fast {TAP}"));
     // The ink waits for the update's waveform, then for the fast table.
-    let (t, sent) = (r.s.timings()[0], |i: usize| r.m.log[i].0);
+    let (t, sent) = (r.s.timings().next().unwrap(), |i: usize| r.m.log[i].0);
     assert!(sent(3) >= sent(2) + ms(13 + 330) && t.ink - t.touch > ms(300));
     assert_eq!(
         (t.touch, t.switching, t.ink),
