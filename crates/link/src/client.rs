@@ -375,4 +375,45 @@ mod tests {
         assert_eq!(seen, [Change::Status(Status::Lost)]);
         assert!(elapsed.get() >= GRACE && elapsed.get() < GRACE + Duration::from_secs(120));
     }
+
+    #[test]
+    fn a_pinned_device_opens_nothing_and_waits() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let mut pinned = settings();
+        pinned.port = listener.local_addr().unwrap().port();
+        pinned.host = "127.0.0.1".into();
+        pinned.pin = Some(vec![1, 2, 3]);
+
+        let start = Instant::now();
+        let elapsed = Cell::new(Duration::ZERO);
+        let mut world = World {
+            now: || start + elapsed.get(),
+            sleep: |d| elapsed.set(elapsed.get() + d),
+        };
+        let mut link = Link::new(64);
+        let (mut tries, mut parked) = (0, false);
+        let mut connect = |s: &Settings| {
+            tries += 1;
+            plain(s, &Timing::default())
+        };
+        let mut seen = Vec::new();
+        for _ in 0..2 {
+            step(
+                &pinned,
+                &Timing::default(),
+                &mut connect,
+                &mut link,
+                &mut |c, _| seen.push(c),
+                &mut world,
+                &mut parked,
+            );
+        }
+        // It waits a minute each time; the log line is guarded by `parked`.
+        assert_eq!(elapsed.get(), Duration::from_secs(120));
+        assert!(parked);
+        assert_eq!(tries, 2);
+        assert!(listener.accept().is_err(), "a socket was opened");
+        assert!(seen.is_empty());
+    }
 }

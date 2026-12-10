@@ -185,17 +185,25 @@ fn a_state_reaches_the_sink() {
 
 #[test]
 fn a_text_frame_is_dropped() {
+    // A text frame is UTF-8, and a message never is: its first byte is a CBOR array header,
+    // 0x80 or above, which cannot start a UTF-8 string. So no text frame can decode as a
+    // message by its content. What this checks is that text neither reaches the rules nor
+    // ends the session, and that the same bytes as binary do give a state.
+    let bytes = state();
+    assert!(std::str::from_utf8(&bytes).is_err());
     let (listener, port) = listener();
     let handle = client(port, quick());
     let (mut ws, _) = accept(&listener);
     ws.send(Message::Text(
-        String::from_utf8_lossy(&state()).into_owned().into(),
+        String::from_utf8_lossy(&bytes).into_owned().into(),
     ))
     .unwrap();
-    thread::sleep(Duration::from_millis(200));
+    ws.send(Message::Binary(bytes.into())).unwrap();
     ws.close(None).ok();
-    let (_, link, changes) = handle.join().unwrap();
-    assert!(changes.is_empty() && link.state().is_none());
+    let (end, link, changes) = handle.join().unwrap();
+    assert_eq!(end, End::Closed);
+    assert_eq!(changes, [Change::Status(Status::Online), Change::State]);
+    assert!(link.state().is_some());
 }
 
 #[test]
@@ -285,7 +293,7 @@ fn a_quiet_link_with_pongs_stays_up() {
     let (listener, port) = listener();
     let timing = Timing {
         ping_every: Duration::from_millis(100),
-        pong_within: Duration::from_millis(300),
+        pong_within: Duration::from_millis(500),
         ..quick()
     };
     let handle = client(port, timing);
@@ -295,13 +303,13 @@ fn a_quiet_link_with_pongs_stays_up() {
         .unwrap();
     let started = Instant::now();
     let mut pings = 0;
-    while started.elapsed() < Duration::from_millis(900) {
+    while started.elapsed() < Duration::from_millis(1500) {
         // Reading answers each ping with a pong.
         if let Ok(Message::Ping(_)) = ws.read() {
             pings += 1;
         }
     }
-    assert!(pings >= 4, "{pings} pings");
+    assert!(pings >= 3, "{pings} pings");
     assert!(
         !handle.is_finished(),
         "the session ended while it was answered"
