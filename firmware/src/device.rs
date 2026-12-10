@@ -44,6 +44,7 @@ impl<'a> Device<'a> {
 
     /// Clears the whole panel to white with the INIT waveform.
     pub fn clear(&mut self) -> anyhow::Result<()> {
+        log::info!("clear [INIT]: starts");
         let t = Instant::now();
         let screen = E1003.screen();
         self.board.panel.start(
@@ -65,7 +66,7 @@ impl<'a> Device<'a> {
         let Some((c, at)) = self.io.celsius() else {
             return;
         };
-        self.declared = c.clamp(0.0, 50.0).round() as u16;
+        self.declared = declared(c);
         log::debug!(
             "temperature: {c:.1} C read {} s ago, {} C declared",
             at.elapsed().as_secs(),
@@ -159,6 +160,11 @@ fn read(start: Instant, (report, at): Stamped) -> Option<Read> {
         Report::Lifted => Some((0, None, at)),
         Report::Touching { fingers, x, y } => Some((fingers, Some((x, y)), at)),
     }
+}
+
+/// The whole degrees declared to the controller for a reading.
+pub fn declared(celsius: f32) -> u16 {
+    celsius.clamp(0.0, 50.0).round() as u16
 }
 
 impl render::Controller for Device<'_> {

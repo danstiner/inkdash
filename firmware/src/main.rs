@@ -51,12 +51,8 @@ fn main() -> anyhow::Result<()> {
         unsafe { sys::esp_psram_get_size() } / (1024 * 1024),
         running_slot()
     );
-    let (panel, side) = board::power_up(Peripherals::take()?)?;
-    let board::I2cSide { mut i2c, touch_int } = side;
-    let declared = read_temperature(&mut i2c);
-    let Ok(gt) = gt911::Gt911::find(&mut i2c).inspect_err(|e| log::error!("touch: {e:?}")) else {
-        idle();
-    };
+    let (panel, i2c) = board::power_up(Peripherals::take()?)?;
+    log::info!("boot: rails up");
     // The UI thread owns the board and Slint for good: dropping the board would release the
     // power rails and the panel's bus. It is alone on core 1, off the I/O thread's, because the
     // touch channel spins on contention.
@@ -69,7 +65,7 @@ fn main() -> anyhow::Result<()> {
     let ui = std::thread::Builder::new()
         .stack_size(SLINT_STACK)
         .spawn(move || {
-            if let Err(e) = run(&io, panel, declared) {
+            if let Err(e) = run(&io, panel) {
                 log::error!("run: {e:?}");
             }
             idle()
@@ -77,7 +73,33 @@ fn main() -> anyhow::Result<()> {
     // Threads made later are not pinned.
     ThreadSpawnConfiguration::default().set()?;
     ui?;
+    log::info!("boot: UI thread spawned");
+    let board::I2cSide { mut i2c, touch_int } = i2c.open()?;
+    let Some(gt) = find_touch(&mut i2c) else {
+        // The UI runs without touch; this task only keeps the bus.
+        idle();
+    };
+    log::info!("boot: touch controller found");
     worker.run(i2c, gt, touch_int)
+}
+
+/// Looks for the touch controller, a few times: it may still be starting after the rail cycle.
+fn find_touch(i2c: &mut I2cDriver<'static>) -> Option<gt911::Gt911> {
+    let mut tries = 0;
+    loop {
+        match gt911::Gt911::find(i2c) {
+            Ok(gt) => return Some(gt),
+            Err(e) if tries < 5 => {
+                tries += 1;
+                log::debug!("touch: {e:?}; looking again");
+                FreeRtos::delay_ms(20);
+            }
+            Err(e) => {
+                log::error!("touch: {e:?}; running without touch");
+                return None;
+            }
+        }
+    }
 }
 
 /// How long a finger must already be down at start to ask for the calibration page.
@@ -85,7 +107,7 @@ const HELD_WINDOW: Duration = Duration::from_millis(300);
 /// Reports in that window that make a finger (the controller sends one every 10 ms).
 const HELD_REPORTS: u32 = 5;
 
-fn run(io: &io::Io, panel: board::PanelParts, declared: u16) -> anyhow::Result<()> {
+fn run(io: &io::Io, panel: board::PanelParts) -> anyhow::Result<()> {
     heap::log("start");
     #[cfg(feature = "bench")]
     alloc::mark("start");
@@ -95,7 +117,20 @@ fn run(io: &io::Io, panel: board::PanelParts, declared: u16) -> anyhow::Result<(
     time_printable();
 
     let mut board = panel.build()?;
-    init_panel(&mut board, declared);
+    init_panel(&mut board);
+    // The I/O thread's first reading is in long before the panel is up; if not, the fallback
+    // stays and the refresh before a later update corrects it.
+    let declared = match io.celsius() {
+        Some((c, _)) => {
+            let declared = device::declared(c);
+            match board.panel.set_temperature(declared) {
+                Ok(()) => log::info!("panel: {declared} C declared from the first reading"),
+                Err(e) => log::error!("panel: {e:?}"),
+            }
+            declared
+        }
+        None => FALLBACK_C,
+    };
     after_bring_up(board, io, declared)
 }
 
@@ -175,32 +210,16 @@ fn time_printable() {
     );
 }
 
-/// Reads the temperature sensor and logs it; the 20 C fallback if it fails. It is declared
-/// to the panel controller, which needs it before the first draw.
-fn read_temperature(i2c: &mut I2cDriver<'static>) -> u16 {
-    let reading = sht4x::start(i2c).and_then(|()| {
-        FreeRtos::delay_ms(sht4x::MEASURE_MS);
-        sht4x::finish(i2c)
-    });
-    let celsius = match reading {
-        Ok(c) => {
-            log::info!("temperature: {c:.1} C");
-            c
-        }
-        Err(e) => {
-            log::error!("temperature: {e:?}; declaring the 20 C fallback");
-            20.0
-        }
-    };
-    celsius.clamp(0.0, 50.0).round() as u16
-}
+/// Declared to the panel controller until a reading is in: it needs one before the first draw.
+const FALLBACK_C: u16 = 20;
 
-/// Initialises the panel controller with the declared temperature and logs what it reports.
-fn init_panel(board: &mut board::Board, declared: u16) {
+/// Initialises the panel controller and logs what it reports.
+fn init_panel(board: &mut board::Board) {
+    log::info!("boot: panel init starts");
     let t = Instant::now();
-    match board.panel.init(1400, declared) {
+    match board.panel.init(1400, FALLBACK_C) {
         Ok(info) => log::info!(
-            "panel: up in {} ms, {}x{}, firmware {}, waveform {}, {declared} C declared",
+            "panel: up in {} ms, {}x{}, firmware {}, waveform {}, {FALLBACK_C} C declared",
             t.elapsed().as_millis(),
             info.width,
             info.height,

@@ -2,10 +2,10 @@
 
 use esp_idf_svc::hal::delay::{Delay, FreeRtos};
 use esp_idf_svc::hal::gpio::{
-    AnyInputPin, AnyOutputPin, Gpio7, Gpio8, Gpio9, Gpio10, Gpio12, Gpio13, Input, Output,
-    PinDriver, Pull,
+    AnyInputPin, AnyOutputPin, Gpio2, Gpio7, Gpio8, Gpio9, Gpio10, Gpio12, Gpio13, Gpio19, Gpio20,
+    Input, Output, PinDriver, Pull,
 };
-use esp_idf_svc::hal::i2c::{I2cConfig, I2cDriver};
+use esp_idf_svc::hal::i2c::{I2C0, I2cConfig, I2cDriver};
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::hal::spi::config::{Config as SpiConfig, DriverConfig as SpiDriverConfig};
 use esp_idf_svc::hal::spi::{Dma, SPI2, SpiDeviceDriver, SpiDriver, SpiError};
@@ -115,12 +115,36 @@ pub struct Board {
     _held: [PinDriver<'static, Output>; 3],
 }
 
-/// What the I/O thread keeps once the chips are up: the I2C bus and the touch INT pin. The
+/// The I2C bus and the touch INT pin, which the main task opens once the UI thread is away. The
 /// controller reads its I2C address from the INT level while it resets, and `Touch` leaves a
 /// pull on the pin, so a later controller reset must reconfigure it first.
+pub struct I2cParts {
+    i2c: I2C0<'static>,
+    sda: Gpio19<'static>,
+    scl: Gpio20<'static>,
+    touch_int: Gpio2<'static>,
+}
+
+/// The I2C bus and the touch INT pin, for the I/O thread.
 pub struct I2cSide {
     pub i2c: I2cDriver<'static>,
     pub touch_int: AnyInputPin<'static>,
+}
+
+impl I2cParts {
+    /// Opens the I2C bus; on the main task, so the bus's interrupt is on core 0.
+    pub fn open(self) -> anyhow::Result<I2cSide> {
+        let i2c = I2cDriver::new(
+            self.i2c,
+            self.sda,
+            self.scl,
+            &I2cConfig::new().baudrate(400.kHz().into()),
+        )?;
+        Ok(I2cSide {
+            i2c,
+            touch_int: self.touch_int.degrade_input(),
+        })
+    }
 }
 
 /// What the UI thread builds the panel's SPI side from.
@@ -137,9 +161,10 @@ pub struct PanelParts {
     twdt: esp_idf_svc::hal::task::watchdog::TWDT<'static>,
 }
 
-/// Cuts both rails for 300 ms so the controller starts clean, then opens the I2C bus. The rest
-/// is for the UI thread, which builds the panel's SPI side with `PanelParts::build`.
-pub fn power_up(p: Peripherals) -> anyhow::Result<(PanelParts, I2cSide)> {
+/// Cuts both rails for 300 ms so the controller starts clean,
+/// The UI thread builds the panel's SPI side with `PanelParts::build`; the main task opens I2C
+/// with `I2cParts::open`.
+pub fn power_up(p: Peripherals) -> anyhow::Result<(PanelParts, I2cParts)> {
     let mut controller_power = PinDriver::output(p.pins.gpio21)?;
     let mut panel_power = PinDriver::output(p.pins.gpio11)?;
     controller_power.set_low()?;
@@ -151,12 +176,6 @@ pub fn power_up(p: Peripherals) -> anyhow::Result<(PanelParts, I2cSide)> {
     let mut sd_cs = PinDriver::output(p.pins.gpio14)?;
     sd_cs.set_high()?;
 
-    let i2c = I2cDriver::new(
-        p.i2c0,
-        p.pins.gpio19,
-        p.pins.gpio20,
-        &I2cConfig::new().baudrate(400.kHz().into()),
-    )?;
     let panel = PanelParts {
         spi: p.spi2,
         sclk: p.pins.gpio7,
@@ -169,11 +188,13 @@ pub fn power_up(p: Peripherals) -> anyhow::Result<(PanelParts, I2cSide)> {
         #[cfg(feature = "bench")]
         twdt: p.twdt,
     };
-    let side = I2cSide {
-        i2c,
-        touch_int: p.pins.gpio2.degrade_input(),
+    let i2c = I2cParts {
+        i2c: p.i2c0,
+        sda: p.pins.gpio19,
+        scl: p.pins.gpio20,
+        touch_int: p.pins.gpio2,
     };
-    Ok((panel, side))
+    Ok((panel, i2c))
 }
 
 impl PanelParts {
