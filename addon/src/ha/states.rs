@@ -37,9 +37,12 @@ impl States {
     pub fn apply(&mut self, event: &Value) -> BTreeSet<EntityId> {
         let mut changed = BTreeSet::new();
         for (id, s) in entries(event, "a") {
-            if let Some(state) = added(s) {
-                self.0.insert(id.clone(), state);
-                changed.insert(id.clone());
+            match added(s) {
+                Some(state) => {
+                    self.0.insert(id.clone(), state);
+                    changed.insert(id.clone());
+                }
+                None => log::debug!("skipped an entity that lacks its state or lc"),
             }
         }
         for (id, diff) in entries(event, "c") {
@@ -79,6 +82,9 @@ fn added(s: &Value) -> Option<State> {
 }
 
 /// The state with a `c` diff applied: `+` merges, `-` drops attributes, what `+` leaves out stays.
+///
+/// As Home Assistant sends it, a state whose `last_changed` moved carries `lc` and no `lu`, so
+/// `lc` moves both times; a change of attributes alone carries `lu`.
 fn changed_state(old: &State, diff: &Value) -> State {
     let plus = &diff["+"];
     let mut attributes = old.attributes.clone();
@@ -90,12 +96,16 @@ fn changed_state(old: &State, diff: &Value) -> State {
             attributes.remove(key);
         }
     }
+    let (last_changed, last_updated) = match (instant(&plus["lc"]), instant(&plus["lu"])) {
+        (Some(lc), _) => (lc, lc),
+        (None, lu) => (old.last_changed, lu.unwrap_or(old.last_updated)),
+    };
     State {
         state: plus["s"]
             .as_str()
             .map_or_else(|| old.state.clone(), String::from),
         attributes,
-        last_changed: instant(&plus["lc"]).unwrap_or(old.last_changed),
-        last_updated: instant(&plus["lu"]).unwrap_or(old.last_updated),
+        last_changed,
+        last_updated,
     }
 }

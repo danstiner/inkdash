@@ -172,3 +172,58 @@ fn a_sign_in_that_reads_no_config_does_not_start_the_waits_again() {
     }
     assert_eq!(b.after(true).as_secs(), 1);
 }
+
+#[test]
+fn a_non_empty_list_is_subscribed_after_sign_in() {
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let wanted = vec!["light.example_lamp".to_string()];
+    let mut s = Session::new(&token, &wanted, t0);
+    feed(&mut s, "auth_required", 0, t0).unwrap();
+    let ok = feed(&mut s, "auth_ok", 0, t0).unwrap();
+    assert_eq!(
+        sent(&ok),
+        [
+            (1, "get_config".to_string()),
+            (2, "subscribe_events".to_string()),
+            (3, "subscribe_entities".to_string()),
+        ]
+    );
+    let subscribe: serde_json::Value = serde_json::from_str(&ok.send[2]).unwrap();
+    assert_eq!(
+        subscribe["entity_ids"],
+        serde_json::json!(["light.example_lamp"])
+    );
+}
+
+#[test]
+fn an_empty_list_is_not_subscribed() {
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let mut s = Session::new(&token, &[], t0);
+    feed(&mut s, "auth_required", 0, t0).unwrap();
+    let ok = feed(&mut s, "auth_ok", 0, t0).unwrap();
+    assert!(sent(&ok).iter().all(|(_, t)| t != "subscribe_entities"));
+}
+
+#[test]
+fn entities_are_emitted_only_for_the_subscription() {
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let wanted = vec!["light.example_lamp".to_string()];
+    let mut s = Session::new(&token, &wanted, t0);
+    feed(&mut s, "auth_required", 0, t0).unwrap();
+    feed(&mut s, "auth_ok", 0, t0).unwrap();
+    feed(&mut s, "config_result", 1, t0).unwrap();
+    feed(&mut s, "subscribe_result", 2, t0).unwrap();
+    feed(&mut s, "subscribe_result", 3, t0).unwrap();
+
+    let other = feed(&mut s, "entities-added", 99, t0).unwrap();
+    assert!(
+        other
+            .events
+            .iter()
+            .all(|e| !matches!(e, Event::Entities(_)))
+    );
+
+    let mine = feed(&mut s, "entities-added", 3, t0).unwrap();
+    assert_eq!(mine.events.len(), 1);
+    assert!(matches!(&mine.events[0], Event::Entities(e) if e["a"].is_object()));
+}
