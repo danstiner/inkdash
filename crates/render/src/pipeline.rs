@@ -21,16 +21,17 @@ pub struct Update {
 }
 
 impl Update {
-    /// The levels to load: its own, or, for the whole screen, `shown`, the kept frame's.
+    /// The rect and levels to load the area from: its own, or, for the whole screen, `shown`,
+    /// the kept frame's.
     ///
     /// A whole update has no levels of its own and reads the kept frame when it is loaded, so
     /// it may be newer than when the update was given out; later area updates, built from their
     /// own diffs, converge on that frame.
-    pub fn levels_in<'a>(&'a self, shown: &'a [u16]) -> &'a [u16] {
+    pub fn source<'a>(&'a self, shown: &'a [u16]) -> (Rect, &'a [u16]) {
         if self.levels.is_empty() {
-            shown
+            (self.area, shown)
         } else {
-            &self.levels
+            (self.area, &self.levels)
         }
     }
 }

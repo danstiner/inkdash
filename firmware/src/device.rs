@@ -216,9 +216,9 @@ impl render::Controller for Device<'_> {
     }
 
     /// Reads touch between the chunks, so a report is stamped when it was read.
-    fn load(&mut self, area: Rect, levels: &[u16]) -> anyhow::Result<()> {
+    fn load(&mut self, area: Rect, source: Rect, words: &[u16]) -> anyhow::Result<()> {
         let t = Instant::now();
-        self.load_run(area, area, levels, true)?;
+        self.load_run(area, source, words, true)?;
         // A control's look is small and must not wait on the log.
         if usize::from(area.w) * usize::from(area.h) > BIG {
             log::info!(

@@ -544,9 +544,9 @@ impl Controller for Timed<'_, '_> {
         Ok(())
     }
 
-    fn load(&mut self, area: Rect, levels: &[u16]) -> anyhow::Result<()> {
+    fn load(&mut self, area: Rect, source: Rect, words: &[u16]) -> anyhow::Result<()> {
         let t = Instant::now();
-        let loaded = self.dev.load_run(area, area, levels, true);
+        let loaded = self.dev.load_run(area, source, words, true);
         *self.loaded += t.elapsed();
         loaded
     }
