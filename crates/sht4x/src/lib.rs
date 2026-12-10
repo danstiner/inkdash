@@ -5,6 +5,8 @@
 #[cfg(test)]
 extern crate std;
 
+pub mod schedule;
+
 use embedded_hal::delay::DelayNs;
 use embedded_hal::i2c::I2c;
 
@@ -64,7 +66,7 @@ fn crc8(data: &[u8]) -> u8 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use core::cell::RefCell;
     use embedded_hal::i2c::{
@@ -73,7 +75,7 @@ mod tests {
     use std::vec::Vec;
 
     #[derive(Debug, PartialEq, Eq)]
-    struct Nack;
+    pub(crate) struct Nack;
 
     impl I2cError for Nack {
         fn kind(&self) -> ErrorKind {

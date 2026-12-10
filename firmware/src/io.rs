@@ -7,12 +7,14 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use embedded_hal::i2c::I2c;
 use esp_idf_svc::hal::cpu;
 use esp_idf_svc::hal::gpio::AnyInputPin;
 use esp_idf_svc::hal::i2c::I2cDriver;
 use esp_idf_svc::hal::task::asynch::Notification;
 use esp_idf_svc::sys;
 use gt911::Gt911;
+use sht4x::schedule::{Schedule, Step};
 
 use crate::touch::{Stamped, Stats, Touch};
 
@@ -29,11 +31,6 @@ const LONGEST_BUSY_MS: usize = 2_000;
 /// dropped, the newest; a dropped tail doesn't split a touch, for the gestures' clock is the
 /// time listened, not the stamps.
 pub const QUEUE: usize = (LONGEST_BUSY_MS / REPORT_MS).next_power_of_two();
-/// The sensor is read this often.
-const EVERY: Duration = Duration::from_secs(60);
-/// A reading that failed is tried again after this.
-const RETRY_AFTER: Duration = Duration::from_millis(50);
-const RETRIES: u8 = 2;
 const ERROR_EVERY: Duration = Duration::from_secs(1);
 
 /// What the UI thread's bring-up hands the I/O thread.
@@ -167,10 +164,11 @@ impl Worker {
         };
         let shared = self.shared.clone();
         // The first reading is taken now, so the UI has one before the first minute is out.
-        let mut sht = Sht::Start(Instant::now(), 0);
+        let epoch = Instant::now();
+        let mut sht = Schedule::new(Duration::ZERO);
         let mut last_error: Option<Instant> = None;
         loop {
-            let wait = sht.deadline().saturating_duration_since(Instant::now());
+            let wait = sht.deadline().saturating_sub(epoch.elapsed());
             match touch.next(&mut i2c, wait, &shared.wake, &shared.stats) {
                 Ok(Some(report)) => self.send(report),
                 Ok(None) => {}
@@ -183,7 +181,7 @@ impl Worker {
                     std::thread::sleep(Duration::from_millis(10));
                 }
             }
-            sht = self.step(sht, &mut i2c);
+            sht = self.step(sht, &mut i2c, epoch);
         }
     }
 
@@ -202,68 +200,26 @@ impl Worker {
         }
     }
 
-    /// Moves the sensor's reading on when its time has come.
-    fn step(&self, sht: Sht, i2c: &mut I2cDriver<'static>) -> Sht {
-        let now = Instant::now();
+    /// Moves the sensor's reading on when its time has come: at most one transaction.
+    fn step<B: I2c>(&self, sht: Schedule, i2c: &mut B, epoch: Instant) -> Schedule {
         let asked = self.shared.asked.swap(false, Ordering::Relaxed);
-        let sht = match sht {
-            // A sensor that has just failed is not asked again before its next turn.
-            Sht::Idle(at, failed) if (asked && !failed) || now >= at => Sht::Start(now, 0),
-            other => other,
-        };
-        if now < sht.deadline() {
-            return sht;
-        }
-        let failed = |tries: u8, e: &dyn std::fmt::Debug| {
-            if tries < RETRIES {
-                log::warn!("temperature: retry {}: {e:?}", tries + 1);
-                Sht::Start(now + RETRY_AFTER, tries + 1)
-            } else {
-                log::error!("temperature: {e:?}; keeping the last reading");
-                Sht::Idle(now + EVERY, true)
+        let (next, did) = sht.step(i2c, epoch.elapsed(), asked);
+        match did {
+            Step::Waiting | Step::Started => {}
+            Step::Reading(c) => {
+                *self
+                    .shared
+                    .celsius
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = Some((c, Instant::now()));
+                log::info!("temperature: {c:.1} C");
+                #[cfg(feature = "bench")]
+                stack();
             }
-        };
-        match sht {
-            Sht::Idle(..) => sht,
-            Sht::Start(_, tries) => match sht4x::start(i2c) {
-                Ok(()) => Sht::Measuring(now, tries),
-                Err(e) => failed(tries, &e),
-            },
-            // Touch was served while the sensor measured.
-            Sht::Measuring(_, tries) => match sht4x::finish(i2c) {
-                Ok(c) => {
-                    *self
-                        .shared
-                        .celsius
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner()) = Some((c, now));
-                    log::info!("temperature: {c:.1} C");
-                    #[cfg(feature = "bench")]
-                    stack();
-                    Sht::Idle(now + EVERY, false)
-                }
-                Err(e) => failed(tries, &e),
-            },
+            Step::Retry(n, e) => log::warn!("temperature: retry {n}: {e:?}"),
+            Step::GaveUp(e) => log::error!("temperature: {e:?}; keeping the last reading"),
         }
-    }
-}
-
-/// Where the sensor is: waiting for its time (and whether its last reading failed), about to
-/// start, or measuring. The `u8` counts the retries made.
-#[derive(Clone, Copy)]
-enum Sht {
-    Idle(Instant, bool),
-    Start(Instant, u8),
-    Measuring(Instant, u8),
-}
-
-impl Sht {
-    /// When the sensor next needs the bus.
-    fn deadline(self) -> Instant {
-        match self {
-            Sht::Idle(at, _) | Sht::Start(at, _) => at,
-            Sht::Measuring(since, _) => since + Duration::from_millis(sht4x::MEASURE_MS.into()),
-        }
+        next
     }
 }
 
