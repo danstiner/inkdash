@@ -4,7 +4,8 @@
 //! by the `device` of its hello.
 
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::hint::black_box;
+use std::net::{IpAddr, Ipv6Addr};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -21,6 +22,8 @@ const LOCKOUT: Duration = Duration::from_secs(60);
 const TRACKED: usize = 256;
 /// What the device may send: pings and the like.
 const MAX_INCOMING: usize = 4 * 1024;
+// The upgrade request is bounded by tungstenite itself: 124 headers, 64 KiB and 512 reads
+// (0.30.0, `handshake`), so only its time needs a limit here.
 
 #[derive(Clone, Copy, Debug)]
 pub struct Timing {
@@ -28,19 +31,34 @@ pub struct Timing {
     pub heartbeat_every: Duration,
     /// A connection on which nothing arrives for this long is closed.
     pub quiet_limit: Duration,
+    /// The whole upgrade, from accept to the answer, gets this long.
+    pub upgrade_within: Duration,
 }
 
 /// Whether `given` is `expected`, taking the same time wherever they differ.
+/// An empty `expected` matches nothing: a missing option must not let anyone in.
 pub fn token_matches(expected: &Secret, given: &Secret) -> bool {
     let (a, b) = (expected.expose().as_bytes(), given.expose().as_bytes());
     let mut diff = a.len() ^ b.len();
     for i in 0..a.len().max(b.len()) {
-        diff |= usize::from(a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0));
+        let x = usize::from(a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0));
+        diff = black_box(diff | x);
     }
-    diff == 0
+    !a.is_empty() && black_box(diff) == 0
+}
+
+/// One IPv4 address, or one IPv6 /64: a host owns its whole /64, so changing the low half
+/// must not escape the lockout.
+fn lockout_key(peer: IpAddr) -> IpAddr {
+    match peer.to_canonical() {
+        IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from(u128::from(v6) & (!0u128 << 64))),
+        v4 => v4,
+    }
 }
 
 /// Failed tokens per address: five within a minute lock the address out for a minute.
+/// At the cap the oldest entry is evicted, so a new address is always tracked and a flood of
+/// addresses cannot lock the real device out.
 #[derive(Default)]
 struct Lockout(HashMap<IpAddr, Failures>);
 
@@ -53,16 +71,20 @@ struct Failures {
 impl Lockout {
     fn locked(&self, peer: IpAddr, now: Instant) -> bool {
         self.0
-            .get(&peer)
+            .get(&lockout_key(peer))
             .is_some_and(|f| f.count >= MAX_FAILURES && now < f.last + LOCKOUT)
     }
 
     fn failed(&mut self, peer: IpAddr, now: Instant) {
-        if self.0.len() >= TRACKED {
+        let peer = lockout_key(peer);
+        if self.0.len() >= TRACKED && !self.0.contains_key(&peer) {
             self.0.retain(|_, f| now < f.last + LOCKOUT);
         }
         if self.0.len() >= TRACKED && !self.0.contains_key(&peer) {
-            return;
+            let oldest = self.0.iter().min_by_key(|(_, f)| f.last).map(|(k, _)| *k);
+            if let Some(oldest) = oldest {
+                self.0.remove(&oldest);
+            }
         }
         let f = self.0.entry(peer).or_insert(Failures {
             count: 0,
@@ -115,7 +137,7 @@ impl<A: Fn(&Hello, &Secret) -> bool> Server<A> {
             .max_frame_size(Some(MAX_INCOMING));
         let upgrade =
             tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(config));
-        let upgrade = timeout(self.timing.quiet_limit, upgrade).await;
+        let upgrade = timeout(self.timing.upgrade_within, upgrade).await;
         if refused {
             self.lockout.lock().unwrap().failed(peer, Instant::now());
         }
