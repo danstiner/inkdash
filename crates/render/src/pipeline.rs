@@ -212,6 +212,18 @@ pub struct Pipeline<T> {
     drift: AreaList,
     /// What Slint has marked dirty, each time `notice` asks.
     marked: AreaList,
+    /// The lines of a look's press as Slint drew them, end to end.
+    strips: Vec<Strip>,
+    strip_words: Vec<u16>,
+}
+
+/// One line, or part of one, drawn for a look: its place, and where its words start in
+/// `strip_words`.
+struct Strip {
+    y: u16,
+    x: u16,
+    len: u16,
+    at: usize,
 }
 
 /// The zones a page may have before the lists that hold them grow.
@@ -275,6 +287,8 @@ impl<T> Pipeline<T> {
             cut: Vec::with_capacity(ZONES + 1),
             drift: AreaList::default(),
             marked: AreaList::default(),
+            strips: Vec::with_capacity(2 * usize::from(panel.height)),
+            strip_words: Vec::with_capacity(panel.look_words()),
         }
     }
 
@@ -483,6 +497,8 @@ impl<T> Pipeline<T> {
             pending: &mut self.pending,
             cut: &mut self.cut,
             drift: &mut self.drift,
+            strips: &mut self.strips,
+            strip_words: &mut self.strip_words,
         }
     }
 
@@ -501,6 +517,8 @@ struct Parts<'a> {
     pending: &'a mut AreaList,
     cut: &'a mut Vec<Rect>,
     drift: &'a mut AreaList,
+    strips: &'a mut Vec<Strip>,
+    strip_words: &'a mut Vec<u16>,
 }
 
 impl Parts<'_> {
@@ -524,20 +542,16 @@ impl Parts<'_> {
             pictures,
             cut: self.cut,
         };
-        // The frame shown over the box, black and white inside the drawn box: where Slint
-        // redraws nothing, the cut alone makes the pressed look.
-        let pressed = &mut out[..words];
-        for (row, y) in pressed.chunks_mut(clip.words()).zip(clip.y..) {
-            row.copy_from_slice(shown.span(clip.x, y, clip.w));
-        }
-        if let Some(inside) = c.drawn.overlap(&clip) {
-            black_or_white(&panel, clip, inside, pressed);
-        }
         // Only what the press dirtied inside the box is drawn: no other line of the scene is
         // walked.
+        self.strips.clear();
+        self.strip_words.clear();
         live.press(c.tap.x + c.tap.w / 2, c.tap.y + c.tap.h / 2);
+        let (strips, words) = (&mut *self.strips, &mut *self.strip_words);
         let draws = live.render_changed(&as_held, Some(clip), |x, y, levels| {
-            pressed[panel.words_at(clip, x, y, width(levels))].copy_from_slice(levels);
+            let (len, at) = (width(levels), words.len());
+            words.extend_from_slice(levels);
+            strips.push(Strip { y, x, len, at });
         });
         live.cancel();
         // Letting go is drawn too. Where that is not the frame shown, `advance` draws again.
@@ -555,12 +569,22 @@ impl Parts<'_> {
             }
         });
         let area = draws?;
-        // Down to the area drawn, in place: each row moves to where it comes before its old
-        // place.
-        let to = area.words();
-        for (n, y) in (area.y..area.bottom()).enumerate() {
-            let from = panel.words_at(clip, area.x, y, area.w).start;
-            pressed.copy_within(from..from + to, n * to);
+        let pressed = &mut out[..area.words() * usize::from(area.h)];
+        // The frame shown over the area, black and white inside the drawn box: where Slint
+        // redrew nothing, the cut alone makes the pressed look.
+        for (row, y) in pressed.chunks_mut(area.words()).zip(area.y..) {
+            row.copy_from_slice(shown.span(area.x, y, area.w));
+        }
+        if let Some(inside) = c.drawn.overlap(&area) {
+            black_or_white(&panel, area, inside, pressed);
+        }
+        for s in self.strips.iter() {
+            let line = Rect::new(s.x, s.y, s.len, 1);
+            let Some(part) = line.overlap(&area) else {
+                continue;
+            };
+            let from = &self.strip_words[s.at..][panel.words_at(line, part.x, s.y, part.w)];
+            pressed[panel.words_at(area, part.x, s.y, part.w)].copy_from_slice(from);
         }
         Some(area)
     }
