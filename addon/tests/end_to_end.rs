@@ -1,7 +1,7 @@
 //! The fake Home Assistant, the add-on's tasks and a device's link client, in one process.
 //!
-//! The clock is paused once the first state is in. The client reads in real time on its own
-//! thread; waiting on it in `spawn_blocking` keeps the paused clock from running ahead.
+//! The client reads in real time on its own thread; waiting on it in `spawn_blocking` keeps
+//! the paused clock from running ahead.
 
 mod fake_ha;
 mod fixtures;
@@ -64,7 +64,6 @@ async fn run_with(source: impl FnOnce(&Fake) -> Source, fake: Fake) -> Rig {
     }
 }
 
-/// Starts against a fake Home Assistant that serves `zone`.
 async fn start(zone: &str) -> Rig {
     let fake = Fake::start(vec![Serve]).await;
     fake.set_time_zone(zone);
@@ -115,7 +114,6 @@ fn dial(addr: SocketAddr) -> Arc<Mutex<Receiver<String>>> {
 }
 
 impl Rig {
-    /// The next date, or none if nothing arrives within `wait`.
     async fn next(&self, wait: Duration) -> Option<String> {
         let dates = self.dates.clone();
         tokio::task::spawn_blocking(move || dates.lock().unwrap().recv_timeout(wait).ok())

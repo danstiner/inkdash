@@ -12,8 +12,8 @@ use crate::ha::Home;
 use crate::server::Encoded;
 use crate::shape::{self, ClockLabels};
 
-/// The least wait between states. A zone that falls back across midnight can have its next
-/// change at or before `now`; waiting for that instant would loop.
+/// A zone that falls back across midnight can have its next change at or before `now`;
+/// waiting for that instant would loop.
 const LEAST_WAIT: Duration = Duration::from_secs(60);
 
 /// Added to the wait, so a wall clock that slews cannot wake the task just before midnight.
@@ -50,9 +50,8 @@ fn shaped(zone: &TimeZone, now: Timestamp) -> Encoded {
 /// Shapes a state when the time zone is first known, when it changes and when the home's
 /// day or offset changes, until `home`'s sender is dropped.
 ///
-/// `zone` follows the home's zone, for the heartbeats' context. A name the database does not
-/// know is logged once and changes neither it nor the state. While Home Assistant is away
-/// the last state stands.
+/// `zone` follows the home's zone, for the heartbeats' context. While Home Assistant is away
+/// the last zone stands.
 pub async fn run(
     mut home: watch::Receiver<Home>,
     zone: watch::Sender<TimeZone>,

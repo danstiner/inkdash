@@ -21,7 +21,6 @@ use jiff::Timestamp;
 use protocol::Secret;
 use tokio::net::TcpListener;
 
-/// Power settings, to tune later.
 // Power settings, to tune later.
 const HEARTBEAT_EVERY: Duration = Duration::from_secs(10 * 60);
 /// Must exceed 180 s: the device's 150 s idle ping plus its 30 s wait for the pong.
