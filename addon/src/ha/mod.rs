@@ -29,7 +29,7 @@ pub enum Fatal {
 
 /// Reconnects by itself; returns only when the token is refused.
 ///
-/// `states` is emptied whenever the connection ends; each connection subscribes to `wanted` again.
+/// `states` is cleared when a connection drops; the next subscription sends every state again.
 pub async fn run(
     url: &str,
     token: Secret,

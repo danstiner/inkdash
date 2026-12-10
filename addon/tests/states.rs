@@ -16,7 +16,6 @@ mod states {
     const LAMP: &str = "light.example_lamp";
     const SENSOR: &str = "sensor.example_temperature";
 
-    /// The `event` of a fixture: its `a`, `c` and `r`.
     fn event(name: &str) -> serde_json::Value {
         fixture(name, 0)["event"].clone()
     }
@@ -80,7 +79,7 @@ mod states {
         let lamp = states.get(LAMP).unwrap();
         assert_eq!(lamp.last_changed, UtcMillis(1_767_225_600_500));
         assert_eq!(lamp.last_updated, UtcMillis(1_767_225_600_500));
-        // Without `lu`, the sensor's last update is its last change.
+        // The sensor's fixture has no `lu`.
         let sensor = states.get(SENSOR).unwrap();
         assert_eq!(sensor.last_changed, UtcMillis(1_767_225_000_250));
         assert_eq!(sensor.last_updated, sensor.last_changed);
@@ -123,8 +122,6 @@ mod states {
 
     #[tokio::test]
     async fn a_reconnect_subscribes_again_and_starts_empty() {
-        // The first connection takes the entities and closes; the second is dropped
-        // before its handshake; the third serves.
         let fake = Fake::start(vec![Lose, Drop, Serve]).await;
         let (house, _house_rx) = watch::channel(House::default());
         let (states_tx, mut states) = watch::channel(States::default());

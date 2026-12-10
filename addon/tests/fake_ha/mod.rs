@@ -142,7 +142,7 @@ impl Conn {
                             send(ws, fixture("subscribe_result", id)).await;
                             send(ws, fixture("entities-added", id)).await;
                             if matches!(behaviour, Behaviour::Lose) {
-                                // Late enough for a test to see the entities before the drop.
+                                // Lets a test see the entities before the drop.
                                 sleep(std::time::Duration::from_millis(500)).await;
                                 return finish(ws).await;
                             }

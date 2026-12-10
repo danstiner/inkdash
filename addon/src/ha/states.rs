@@ -1,4 +1,4 @@
-//! The entities the add-on asked for, kept as Home Assistant's compressed events leave them.
+//! Entity states, built from Home Assistant's compressed `subscribe_entities` events.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,9 +31,8 @@ impl States {
         self.0.clear();
     }
 
-    /// Applies a `subscribe_entities` event (`a`, `c` and `r`); returns the IDs that changed.
-    ///
-    /// A change to an entity not held is ignored: its whole state comes with the subscription.
+    /// Applies a `subscribe_entities` event; returns the IDs that changed. A change to an
+    /// entity not held is ignored: every entity arrives whole first.
     pub fn apply(&mut self, event: &Value) -> BTreeSet<EntityId> {
         let mut changed = BTreeSet::new();
         for (id, s) in entries(event, "a") {
@@ -65,12 +64,11 @@ fn entries<'v>(event: &'v Value, key: &str) -> impl Iterator<Item = (&'v EntityI
     event[key].as_object().into_iter().flat_map(|m| m.iter())
 }
 
-/// Home Assistant's `lc` and `lu` are seconds since the epoch, with a fraction.
+/// `lc` and `lu` are seconds since the epoch, with a fraction.
 fn instant(v: &Value) -> Option<UtcMillis> {
     Some(UtcMillis((v.as_f64()? * 1000.0).round() as i64))
 }
 
-/// A whole state, from an `a` entry; an entry without its state or `lc` is skipped.
 fn added(s: &Value) -> Option<State> {
     let last_changed = instant(&s["lc"])?;
     Some(State {
@@ -81,10 +79,6 @@ fn added(s: &Value) -> Option<State> {
     })
 }
 
-/// The state with a `c` diff applied: `+` merges, `-` drops attributes, what `+` leaves out stays.
-///
-/// As Home Assistant sends it, a state whose `last_changed` moved carries `lc` and no `lu`, so
-/// `lc` moves both times; a change of attributes alone carries `lu`.
 fn changed_state(old: &State, diff: &Value) -> State {
     let plus = &diff["+"];
     let mut attributes = old.attributes.clone();
@@ -96,6 +90,7 @@ fn changed_state(old: &State, diff: &Value) -> State {
             attributes.remove(key);
         }
     }
+    // Home Assistant sends `lc` without `lu` when the state changed, so `lc` sets both times.
     let (last_changed, last_updated) = match (instant(&plus["lc"]), instant(&plus["lu"])) {
         (Some(lc), _) => (lc, lc),
         (None, lu) => (old.last_changed, lu.unwrap_or(old.last_updated)),

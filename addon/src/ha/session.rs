@@ -27,7 +27,7 @@ pub enum Fail {
 pub enum Event {
     SignedIn,
     TimeZone(String),
-    /// One `subscribe_entities` event: its `a`, `c` and `r`.
+    /// The `event` of a `subscribe_entities` message.
     Entities(Value),
 }
 
@@ -55,7 +55,7 @@ enum Stage {
 pub struct Session<'a> {
     token: &'a Secret,
     wanted: &'a [EntityId],
-    /// The id of the `subscribe_entities`, whose events carry it.
+    /// The `subscribe_entities` command's id, which its events carry.
     entities: Option<u64>,
     stage: Stage,
     next_id: u64,

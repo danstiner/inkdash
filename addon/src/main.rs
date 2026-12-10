@@ -103,7 +103,7 @@ fn run() -> Result<(), String> {
     let (house, _watch) = tokio::sync::watch::channel(House::default());
     let (states, _entities) = tokio::sync::watch::channel(ha::states::States::default());
     let outcome = runtime.block_on(async {
-        // No entity is asked for yet: the subscription starts with the first that is.
+        // No entity is wanted yet, so there is no subscription.
         let wanted = Vec::new();
         let mut client = Box::pin(ha::run(&args.ha_url, supervisor, house, states, wanted));
         while !stop.load(Ordering::Relaxed) {
