@@ -13,11 +13,12 @@ mod io;
 mod touch;
 
 use std::collections::VecDeque;
-use std::sync::mpsc::SyncSender;
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::delay::{Delay, FreeRtos};
+use esp_idf_svc::hal::i2c::I2cDriver;
+use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::log::EspLogger;
 use esp_idf_svc::sys;
@@ -50,11 +51,16 @@ fn main() -> anyhow::Result<()> {
         unsafe { sys::esp_psram_get_size() } / (1024 * 1024),
         running_slot()
     );
+    let (panel, side) = board::power_up(Peripherals::take()?)?;
+    let board::I2cSide { mut i2c, touch_int } = side;
+    let declared = read_temperature(&mut i2c);
+    let Ok(gt) = gt911::Gt911::find(&mut i2c).inspect_err(|e| log::error!("touch: {e:?}")) else {
+        idle();
+    };
     // The UI thread owns the board and Slint for good: dropping the board would release the
     // power rails and the panel's bus. It is alone on core 1, off the I/O thread's, because the
-    // touch channel spins on contention. Once the chips are up it hands over the I2C bus.
+    // touch channel spins on contention.
     let (io, worker) = io::pair();
-    let (hand, parts) = std::sync::mpsc::sync_channel(1);
     ThreadSpawnConfiguration {
         pin_to_core: Some(Core::Core1),
         ..Default::default()
@@ -63,7 +69,7 @@ fn main() -> anyhow::Result<()> {
     let ui = std::thread::Builder::new()
         .stack_size(SLINT_STACK)
         .spawn(move || {
-            if let Err(e) = run(&io, &hand) {
+            if let Err(e) = run(&io, panel, declared) {
                 log::error!("run: {e:?}");
             }
             idle()
@@ -71,10 +77,7 @@ fn main() -> anyhow::Result<()> {
     // Threads made later are not pinned.
     ThreadSpawnConfiguration::default().set()?;
     ui?;
-    match parts.recv() {
-        Ok(parts) => worker.run(parts),
-        Err(_) => idle(),
-    }
+    worker.run(i2c, gt, touch_int)
 }
 
 /// How long a finger must already be down at start to ask for the calibration page.
@@ -82,7 +85,7 @@ const HELD_WINDOW: Duration = Duration::from_millis(300);
 /// Reports in that window that make a finger (the controller sends one every 10 ms).
 const HELD_REPORTS: u32 = 5;
 
-fn run(io: &io::Io, hand: &SyncSender<io::Parts>) -> anyhow::Result<()> {
+fn run(io: &io::Io, panel: board::PanelParts, declared: u16) -> anyhow::Result<()> {
     heap::log("start");
     #[cfg(feature = "bench")]
     alloc::mark("start");
@@ -91,12 +94,8 @@ fn run(io: &io::Io, hand: &SyncSender<io::Parts>) -> anyhow::Result<()> {
     alloc::mark("fonts");
     time_printable();
 
-    let (board, parts, declared) = bring_up()?;
-    let Some(parts) = parts else {
-        log::error!("no touch controller");
-        idle();
-    };
-    hand.send(parts)?;
+    let mut board = panel.build()?;
+    init_panel(&mut board, declared);
     after_bring_up(board, io, declared)
 }
 
@@ -176,12 +175,10 @@ fn time_printable() {
     );
 }
 
-/// Powers the board and logs what the temperature sensor, panel controller and touch controller report.
-fn bring_up() -> anyhow::Result<(board::Board, Option<io::Parts>, u16)> {
-    let (mut board, mut i2c) = board::power_up()?;
-    let mut delay = Delay::new_default();
-
-    let celsius = match sht4x::celsius(&mut i2c, &mut delay) {
+/// Reads the temperature sensor and logs it; the 20 C fallback if it fails. It is declared
+/// to the panel controller, which needs it before the first draw.
+fn read_temperature(i2c: &mut I2cDriver<'static>) -> u16 {
+    let celsius = match sht4x::celsius(i2c, &mut Delay::new_default()) {
         Ok(c) => {
             log::info!("temperature: {c:.1} C");
             c
@@ -191,8 +188,11 @@ fn bring_up() -> anyhow::Result<(board::Board, Option<io::Parts>, u16)> {
             20.0
         }
     };
-    let declared = celsius.clamp(0.0, 50.0).round() as u16;
+    celsius.clamp(0.0, 50.0).round() as u16
+}
 
+/// Initialises the panel controller with the declared temperature and logs what it reports.
+fn init_panel(board: &mut board::Board, declared: u16) {
     let t = Instant::now();
     match board.panel.init(1400, declared) {
         Ok(info) => log::info!(
@@ -205,21 +205,7 @@ fn bring_up() -> anyhow::Result<(board::Board, Option<io::Parts>, u16)> {
         ),
         Err(e) => log::error!("panel: {e:?}"),
     }
-
-    let parts = match gt911::Gt911::find(&mut i2c) {
-        Ok(gt) => board
-            .touch_int
-            .take()
-            .ok_or_else(|| log::error!("touch INT pin already taken"))
-            .map(|pin| io::Parts { i2c, gt, pin })
-            .ok(),
-        Err(e) => {
-            log::error!("touch: {e:?}");
-            None
-        }
-    };
     heap::log("panel up");
-    Ok((board, parts, declared))
 }
 
 /// A page of the loop: one of the gallery's, or the touch-sizes page after the last of them.

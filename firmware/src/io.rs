@@ -33,13 +33,6 @@ const LONGEST_BUSY_MS: usize = 2_000;
 pub const QUEUE: usize = (LONGEST_BUSY_MS / REPORT_MS).next_power_of_two();
 const ERROR_EVERY: Duration = Duration::from_secs(1);
 
-/// What the UI thread's bring-up hands the I/O thread.
-pub struct Parts {
-    pub i2c: I2cDriver<'static>,
-    pub gt: Gt911,
-    pub pin: AnyInputPin<'static>,
-}
-
 /// State shared between the UI and I/O threads.
 struct Shared {
     /// The latest reading and when it was taken.
@@ -147,8 +140,7 @@ impl Io {
 impl Worker {
     /// Runs on the main task, which ESP-IDF pins to core 0 (`CONFIG_ESP_MAIN_TASK_AFFINITY`):
     /// the touch interrupt is installed from here, so its handler runs there.
-    pub fn run(mut self, parts: Parts) -> ! {
-        let Parts { mut i2c, gt, pin } = parts;
+    pub fn run(mut self, mut i2c: I2cDriver<'static>, gt: Gt911, pin: AnyInputPin<'static>) -> ! {
         // SAFETY: a null handle names the calling task, and the priority is below
         // configMAX_PRIORITIES (asserted above).
         unsafe { sys::vTaskPrioritySet(std::ptr::null_mut(), PRIORITY) };

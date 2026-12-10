@@ -1,11 +1,14 @@
 //! The E1003's pins, power-up and buses.
 
 use esp_idf_svc::hal::delay::{Delay, FreeRtos};
-use esp_idf_svc::hal::gpio::{AnyInputPin, AnyOutputPin, Input, Output, PinDriver, Pull};
+use esp_idf_svc::hal::gpio::{
+    AnyInputPin, AnyOutputPin, Gpio7, Gpio8, Gpio9, Gpio10, Gpio12, Gpio13, Input, Output,
+    PinDriver, Pull,
+};
 use esp_idf_svc::hal::i2c::{I2cConfig, I2cDriver};
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::hal::spi::config::{Config as SpiConfig, DriverConfig as SpiDriverConfig};
-use esp_idf_svc::hal::spi::{Dma, SpiDeviceDriver, SpiDriver, SpiError};
+use esp_idf_svc::hal::spi::{Dma, SPI2, SpiDeviceDriver, SpiDriver, SpiError};
 use esp_idf_svc::hal::units::{FromValueType, Hertz};
 
 /// The clock of every transfer but a load's pixels: reads are corrupt at 20 MHz.
@@ -102,24 +105,41 @@ pub type Panel = it8951::It8951<
     Delay,
 >;
 
-/// The board after power-up: the panel controller is wired but not yet initialised.
+/// The board: the panel controller is wired but not yet initialised.
 pub struct Board {
     pub panel: Panel,
     /// The task watchdog, which the bench build reconfigures.
     #[cfg(feature = "bench")]
     pub twdt: Option<esp_idf_svc::hal::task::watchdog::TWDT<'static>>,
-    /// The touch controller's INT line, taken by `touch::Touch`. It must stay an input: the
-    /// controller reads its I2C address from this pin's level while it resets, and `Touch` leaves
-    /// a pull on it, so a later controller reset must reconfigure this pin first.
-    pub touch_int: Option<AnyInputPin<'static>>,
     /// Dropping a pin driver releases the pin, so the power and SD card select pins live here.
     _held: [PinDriver<'static, Output>; 3],
 }
 
-/// Cuts both rails for 300 ms so the controller starts clean, then opens the SPI and I2C buses.
-/// The I2C bus comes back apart from the board: the I/O thread takes it once the chips are up.
-pub fn power_up() -> anyhow::Result<(Board, I2cDriver<'static>)> {
-    let p = Peripherals::take()?;
+/// What the I/O thread keeps once the chips are up: the I2C bus and the touch INT pin. The
+/// controller reads its I2C address from the INT level while it resets, and `Touch` leaves a
+/// pull on the pin, so a later controller reset must reconfigure it first.
+pub struct I2cSide {
+    pub i2c: I2cDriver<'static>,
+    pub touch_int: AnyInputPin<'static>,
+}
+
+/// What the UI thread builds the panel's SPI side from.
+pub struct PanelParts {
+    spi: SPI2<'static>,
+    sclk: Gpio7<'static>,
+    mosi: Gpio9<'static>,
+    miso: Gpio8<'static>,
+    cs: Gpio10<'static>,
+    ready: Gpio13<'static>,
+    reset: Gpio12<'static>,
+    held: [PinDriver<'static, Output>; 3],
+    #[cfg(feature = "bench")]
+    twdt: esp_idf_svc::hal::task::watchdog::TWDT<'static>,
+}
+
+/// Cuts both rails for 300 ms so the controller starts clean, then opens the I2C bus. The rest
+/// is for the UI thread, which builds the panel's SPI side with `PanelParts::build`.
+pub fn power_up(p: Peripherals) -> anyhow::Result<(PanelParts, I2cSide)> {
     let mut controller_power = PinDriver::output(p.pins.gpio21)?;
     let mut panel_power = PinDriver::output(p.pins.gpio11)?;
     controller_power.set_low()?;
@@ -131,31 +151,53 @@ pub fn power_up() -> anyhow::Result<(Board, I2cDriver<'static>)> {
     let mut sd_cs = PinDriver::output(p.pins.gpio14)?;
     sd_cs.set_high()?;
 
-    // Made once at start and never freed: the devices borrow it for good.
-    let spi: &'static SpiDriver<'static> = Box::leak(Box::new(SpiDriver::new(
-        p.spi2,
-        p.pins.gpio7,
-        p.pins.gpio9,
-        Some(p.pins.gpio8),
-        &SpiDriverConfig::new().dma(Dma::Auto(4096)),
-    )?));
-    let bus = Bus::new(spi, LOAD_HZ)?;
-    let cs = PinDriver::output(p.pins.gpio10)?;
-    let ready = PinDriver::input(p.pins.gpio13, Pull::Up)?;
-    let reset = PinDriver::output(p.pins.gpio12)?;
     let i2c = I2cDriver::new(
         p.i2c0,
         p.pins.gpio19,
         p.pins.gpio20,
         &I2cConfig::new().baudrate(400.kHz().into()),
     )?;
-    let board = Board {
-        panel: it8951::It8951::new(bus, cs, ready, reset, Delay::new_default())
-            .mirror_x(render::E1003.mirror_x),
+    let panel = PanelParts {
+        spi: p.spi2,
+        sclk: p.pins.gpio7,
+        mosi: p.pins.gpio9,
+        miso: p.pins.gpio8,
+        cs: p.pins.gpio10,
+        ready: p.pins.gpio13,
+        reset: p.pins.gpio12,
+        held: [controller_power, panel_power, sd_cs],
         #[cfg(feature = "bench")]
-        twdt: Some(p.twdt),
-        touch_int: Some(p.pins.gpio2.degrade_input()),
-        _held: [controller_power, panel_power, sd_cs],
+        twdt: p.twdt,
     };
-    Ok((board, i2c))
+    let side = I2cSide {
+        i2c,
+        touch_int: p.pins.gpio2.degrade_input(),
+    };
+    Ok((panel, side))
+}
+
+impl PanelParts {
+    /// Opens the SPI bus and wires the panel controller; on the UI thread, so the bus's
+    /// interrupt is on its core.
+    pub fn build(self) -> anyhow::Result<Board> {
+        // Made once at start and never freed: the devices borrow it for good.
+        let spi: &'static SpiDriver<'static> = Box::leak(Box::new(SpiDriver::new(
+            self.spi,
+            self.sclk,
+            self.mosi,
+            Some(self.miso),
+            &SpiDriverConfig::new().dma(Dma::Auto(4096)),
+        )?));
+        let bus = Bus::new(spi, LOAD_HZ)?;
+        let cs = PinDriver::output(self.cs)?;
+        let ready = PinDriver::input(self.ready, Pull::Up)?;
+        let reset = PinDriver::output(self.reset)?;
+        Ok(Board {
+            panel: it8951::It8951::new(bus, cs, ready, reset, Delay::new_default())
+                .mirror_x(render::E1003.mirror_x),
+            #[cfg(feature = "bench")]
+            twdt: Some(self.twdt),
+            _held: self.held,
+        })
+    }
 }
