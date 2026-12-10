@@ -42,7 +42,7 @@ fn ms(d: Duration) -> u64 {
 }
 
 /// Sends what `updates` hold to the model, which faults on a command the panel would refuse.
-/// A whole-screen update loads `shown`, the pipeline's kept frame.
+/// Every update loads its area from `shown`, the pipeline's kept frame.
 fn to_panel(model: &mut Model, updates: &[Update], shown: &Frame) {
     for update in updates {
         send(model, update, shown).expect("the model takes the update");

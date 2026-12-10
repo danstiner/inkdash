@@ -601,8 +601,8 @@ fn an_update_queued_before_a_later_one_over_the_held_control_is_gc16() {
     r.play(&[(0, ON_A)]);
     r.steps(Some(300));
     // The first update, DU, redraws A's area as it is, grey top row and all. The second
-    // changes the grey, and the release already shows it. Loading the first's older levels
-    // in DU would leave that grey under DU.
+    // changes the grey, and the release already shows it. The second going over the held
+    // control makes the first GC16.
     let area = r.looks[0].area;
     let first = Update {
         area,
