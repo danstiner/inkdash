@@ -2,12 +2,15 @@
 
 use std::fmt;
 
-use icu::datetime::fieldsets::{E, T};
-use icu::datetime::input::{Date, DateTime, Time};
-use icu::datetime::{DateTimeFormatter, DateTimeFormatterPreferences, parts};
-use icu::decimal::DecimalFormatter;
-use icu::decimal::input::Decimal;
-use icu::locale::{Locale as IcuLocale, LocaleExpander, TransformResult};
+use icu_datetime::fieldsets::{E, T};
+use icu_datetime::input::{Date, DateTime, Time};
+use icu_datetime::provider::names::DatetimeNamesMonthGregorianV1;
+use icu_datetime::provider::semantic_skeletons::marker_attrs;
+use icu_datetime::{DateTimeFormatter, DateTimeFormatterPreferences, parts};
+use icu_decimal::DecimalFormatter;
+use icu_decimal::input::Decimal;
+use icu_locale::Locale as IcuLocale;
+use icu_provider::prelude::*;
 use protocol::{Locale, Period, Periods, TimeFormat};
 use writeable::{Part, PartsWrite, Writeable};
 
@@ -29,11 +32,7 @@ impl LocaleText {
     /// the tag is not valid or ICU has no data for its language.
     pub fn for_language(tag: &str) -> Option<Self> {
         let locale = IcuLocale::try_from_str(tag).ok()?;
-        // Unknown languages fall back to root data, which is no one's language.
-        let mut likely = locale.id.clone();
-        if LocaleExpander::new_extended().maximize(&mut likely) == TransformResult::Unmodified
-            && likely.script.is_none()
-        {
+        if !has_data(&locale) {
             return None;
         }
         let prefs = DateTimeFormatterPreferences::from(&locale);
@@ -86,12 +85,15 @@ impl LocaleText {
 
     /// The wire form, borrowing this text.
     pub fn locale(&self) -> Locale<'_> {
+        // `for_language` encoded these itself.
+        let periods = minicbor::decode(&self.periods);
+        debug_assert!(periods.is_ok());
+        let periods = periods.unwrap_or(Periods::EMPTY);
         Locale {
             time: TimeFormat {
                 pattern: &self.pattern,
                 with_weekday: &self.with_weekday,
-                // `for_language` encoded these itself.
-                periods: minicbor::decode(&self.periods).unwrap_or(Periods::EMPTY),
+                periods,
             },
             weekdays: self.weekdays.each_ref().map(String::as_str),
             digits: self
@@ -108,7 +110,7 @@ fn periods(at: impl Fn(u16, u16) -> Option<Spans>) -> Option<Vec<(u16, String)>>
     let mut periods: Vec<(u16, String)> = Vec::new();
     for minute in 0..1440u16 {
         let label = at(minute / 60, minute % 60)?.text_of(parts::DAY_PERIOD);
-        let label = label.unwrap_or_default();
+        let label = display(&label.unwrap_or_default());
         if periods.last().is_none_or(|(_, last)| *last != label) {
             periods.push((minute, label));
         }
@@ -117,6 +119,25 @@ fn periods(at: impl Fn(u16, u16) -> Option<Spans>) -> Option<Vec<(u16, String)>>
         periods.clear();
     }
     Some(periods)
+}
+
+/// Whether ICU has month names for the language itself. For a language it lacks, the baked
+/// provider answers with the root's and says so; the root is no one's way of writing a time.
+/// (The time patterns are no test: a language that keeps the root's has none of its own.)
+fn has_data(locale: &IcuLocale) -> bool {
+    let data_locale = DataLocale::from(locale);
+    if data_locale.is_unknown() {
+        return false;
+    }
+    let request = DataRequest {
+        id: DataIdentifierBorrowed::for_marker_attributes_and_locale(
+            marker_attrs::WIDE,
+            &data_locale,
+        ),
+        ..Default::default()
+    };
+    DataProvider::<DatetimeNamesMonthGregorianV1>::load(&icu_datetime::provider::Baked, request)
+        .is_ok_and(|r| r.metadata.locale.is_none_or(|l| !l.is_unknown()))
 }
 
 fn time_of(hour: u16, minute: u16) -> Option<Time> {
@@ -141,6 +162,8 @@ fn digits(locale: &IcuLocale) -> Option<[char; 10]> {
 fn template(at: impl Fn(u16, u16) -> Option<Spans>) -> Option<String> {
     let hour = |hour| at(hour, 5)?.number(parts::HOUR);
     let (midnight, afternoon, (_, width)) = (hour(0)?.0, hour(13)?.0, hour(9)?);
+    // In order: 24 at midnight is `k`; 13 in the afternoon is a 24-hour `H`; of the 12-hour
+    // clocks, 12 at midnight is `h` and 0 is `K`.
     let token = match (midnight, afternoon, width) {
         (24, _, 1) => "{k}",
         (_, 13, 1) => "{H}",
@@ -297,7 +320,10 @@ mod tests {
 
     #[test]
     fn a_language_without_data_has_no_text() {
-        assert_eq!(LocaleText::for_language("xx"), None);
+        for tag in ["und", "xx", "xx-US", "xx-Latn", "aa"] {
+            assert_eq!(LocaleText::for_language(tag), None, "{tag}");
+        }
+        assert!(LocaleText::for_language("yo").is_some());
         assert_eq!(LocaleText::for_language("not a tag"), None);
     }
 
@@ -328,7 +354,7 @@ mod tests {
             }
         }
         for weekday in 0..7 {
-            for minute in [0, 5, 59, 60, 545, 719, 720, 725, 780, 1260, 1439] {
+            for minute in 0..1440u16 {
                 let input = DateTime {
                     date: Date::try_new_iso(2031, 5, 5 + weekday)
                         .unwrap()
