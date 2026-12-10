@@ -388,8 +388,8 @@ impl<T> Pipeline<T> {
     /// One entry for each control; `None` where a press redraws nothing, or the control is
     /// larger than `Panel::look_px`, or the looks held are the most there is room for.
     ///
-    /// The looks are made in a store of their own, which this call makes: use `looks_into` to
-    /// keep one.
+    /// For tests and benches: it allocates a store of its own on every call. Use `looks_into`
+    /// to keep one, and `prepare` for the scheduler's.
     pub fn looks(&mut self, controls: &[ControlBox]) -> Vec<Option<Look>> {
         let mut store = LookStore::plain();
         let ids = self.looks_into(controls, &mut store);

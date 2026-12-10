@@ -1,5 +1,5 @@
 use golden::{Image, eq};
-use render::{ControlBox, E1003, Look, Pipeline, Rect, Zones};
+use render::{ControlBox, E1003, Frame, Look, LookStore, Pipeline, Rect, Zones};
 use slint::ComponentHandle;
 use ui::View;
 
@@ -115,17 +115,40 @@ pub fn a_checkbox_row_s_look_is_its_box() -> Result<(), String> {
 }
 
 pub fn taking_looks_fires_nothing_and_leaves_the_frame() -> Result<(), String> {
-    let mut p = pipeline(View::Buttons);
-    p.first(&Zones::default());
-    let first = p.shown().levels.clone();
-    let taps = taps_of(p.next());
-    let boxes = ui::controls(p.next());
-    eq(p.looks(&boxes).iter().all(Option::is_some), true)?;
-    eq(taps.borrow().len(), 0)?;
-    // Nothing is left to redraw, and the whole screen is still the first frame.
-    eq(p.advance(|_| {}, &Zones::default()), vec![])?;
-    p.first(&Zones::default());
-    eq(p.shown().levels == first, true)
+    for view in VIEWS {
+        let mut p = pipeline(view);
+        p.first(&Zones::default());
+        let before = p.shown().levels.clone();
+        let taps = taps_of(p.next());
+        let boxes = ui::controls(p.next());
+        let owned = p.looks(&boxes);
+        eq(owned.iter().all(Option::is_some), true)?;
+        eq(p.shown().levels == before, true)?;
+        let mut store = LookStore::plain();
+        let ids = p.looks_into(&boxes, &mut store);
+        eq(ids.iter().all(Option::is_some), true)?;
+        eq(taps.borrow().len(), 0)?;
+        eq(p.shown().levels == before, true)?;
+        // Outside its drawn box, a pressed image is the frame as it was before the press.
+        let frame = Frame {
+            panel: E1003,
+            levels: before,
+        };
+        for (c, look) in boxes.iter().zip(owned.iter().flatten()) {
+            let pressed = E1003.unpack(look.area.w, &look.pressed);
+            let was = E1003.unpack(look.area.w, &frame.area(look.area));
+            for (i, (p, n)) in pressed.iter().zip(&was).enumerate() {
+                let x = look.area.x + (i % usize::from(look.area.w)) as u16;
+                let y = look.area.y + (i / usize::from(look.area.w)) as u16;
+                if !c.drawn.contains(x, y) {
+                    eq(p, n)?;
+                }
+            }
+        }
+        // Nothing is left to redraw.
+        eq(p.advance(|_| {}, &Zones::default()), vec![])?;
+    }
+    Ok(())
 }
 
 pub fn a_look_follows_an_update() -> Result<(), String> {

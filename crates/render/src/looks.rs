@@ -101,3 +101,56 @@ impl LookStore {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A look of `words` words: a row of `words * 4` px.
+    fn row(words: u16) -> impl FnOnce(&mut [u16]) -> Option<Rect> {
+        move |out| {
+            // As a real look does, it makes none where the words it was given are too few.
+            out.get_mut(..usize::from(words))?.fill(7);
+            Some(Rect::new(0, 0, words * 4, 1))
+        }
+    }
+
+    #[test]
+    fn a_freed_look_gives_its_room_back() {
+        let mut store = LookStore::new(vec![0; 10]);
+        let a = store.make(row(6)).unwrap();
+        assert_eq!(store.make(row(6)), None);
+        store.free(a);
+        assert_eq!(store.make(row(6)), Some(a));
+        assert_eq!((store.len(), store.capacity()), (1, 10));
+    }
+
+    #[test]
+    fn a_kept_look_in_the_middle_splits_the_free_space() {
+        let mut store = LookStore::new(vec![0; 10]);
+        let (a, b, c) = (
+            store.make(row(3)).unwrap(),
+            store.make(row(3)).unwrap(),
+            store.make(row(3)).unwrap(),
+        );
+        store.free(a);
+        store.free(c);
+        // Free: words 0..3 and 6..10, with b between. Five words in all, but no run of five.
+        assert_eq!(store.make(row(5)), None);
+        let d = store.make(row(4)).unwrap();
+        let (area, levels) = store.get(d).unwrap();
+        assert_eq!((area.w, levels.len()), (16, 4));
+        assert_eq!(store.get(b).unwrap().1, &[7, 7, 7]);
+        assert_eq!(store.make(row(3)), Some(c));
+    }
+
+    #[test]
+    fn a_look_that_is_too_big_is_refused() {
+        let mut store = LookStore::new(vec![0; 4]);
+        assert_eq!(store.make(row(5)), None);
+        // One that says it covers more than it was given room for, too.
+        assert_eq!(store.make(|_| Some(Rect::new(0, 0, 40, 1))), None);
+        assert!(store.is_empty());
+        assert_eq!(store.make(row(4)), Some(0));
+    }
+}

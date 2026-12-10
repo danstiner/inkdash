@@ -364,7 +364,10 @@ impl Scheduler {
         shown: &[u16],
     ) -> Result<bool, C::Error> {
         let (area, id) = (self.slots[i].area, self.slots[i].look);
-        match self.looks.get(id).filter(|_| press) {
+        let held = self.looks.get(id);
+        // A slot's look is held for as long as the slot is.
+        debug_assert!(held.is_some(), "a slot whose look is not in the store");
+        match held.filter(|_| press) {
             Some((_, pressed)) => c.load(area, pressed)?,
             None => {
                 let screen = self.panel.screen();
