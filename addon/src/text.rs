@@ -8,21 +8,20 @@ use unicode_normalization::UnicodeNormalization;
 /// font from any script only with it.
 const EMOJI_PRESENTATION: char = '\u{fe0f}';
 
-/// `text` in NFC and prepared: the device draws what it is sent.
+/// `text` in NFC, with emoji prepared: the device draws what it is sent.
 pub fn display(text: &str) -> String {
     prepare(&text.nfc().collect::<String>())
 }
 
-/// `text` as the device should draw it.
+/// `text` as the device should draw it: U+FE0F after every emoji.
 ///
-/// - Every emoji gets U+FE0F after it unless a variation selector already follows. The `Emoji`
-///   property is the one parley's shaper takes as a candidate (with `Extended_Pictographic`,
-///   which adds only unassigned code points), and the one UTS #51 gives presentation sequences.
+/// - A variation selector already after an emoji is left alone.
+/// - The `Emoji` property is the one parley's shaper takes as a candidate (with
+///   `Extended_Pictographic`, which adds only unassigned code points), and the one UTS #51 gives
+///   presentation sequences.
 /// - ASCII digits, `#` and `*` have it too but are text, and stay bare.
 /// - A sequence stays whole: no selector goes before a skin tone or tag, inside a flag, or after
 ///   a modifier. A selector before U+200D is valid.
-/// - Tab, CR, U+0085, U+2028, U+2029 and U+3000 become a space. Runs of spaces collapse to one,
-///   none stays beside a line break (so "\r\n" is one break), and the ends are trimmed.
 /// - Everything else is kept, combining marks and characters the fonts lack included.
 fn prepare(text: &str) -> String {
     let emoji = CodePointSetData::new::<Emoji>();
@@ -31,17 +30,6 @@ fn prepare(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
-        let c = match c {
-            '\t' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}' | '\u{3000}' => ' ',
-            c => c,
-        };
-        // No space doubled, after a line break or before one.
-        if c == ' ' && out.ends_with([' ', '\n']) {
-            continue;
-        }
-        if c == '\n' && out.ends_with(' ') {
-            out.pop();
-        }
         out.push(c);
         let bare = c.is_ascii() || modifier.contains(c) || regional.contains(c);
         let joins = matches!(
@@ -52,7 +40,7 @@ fn prepare(text: &str) -> String {
             out.push(EMOJI_PRESENTATION);
         }
     }
-    out.trim_matches(' ').to_string()
+    out
 }
 
 #[cfg(test)]
@@ -116,23 +104,7 @@ mod tests {
     }
 
     #[test]
-    fn white_space_is_normalised() {
-        assert_eq!(prepare("a\tb"), "a b");
-        assert_eq!(
-            prepare("a\rb\u{85}c\u{2028}d\u{2029}e\u{3000}f"),
-            "a b c d e f"
-        );
-        assert_eq!(prepare("a \t b"), "a b");
-        assert_eq!(prepare("a\nb"), "a\nb");
-        assert_eq!(prepare("a\r\nb"), "a\nb");
-        assert_eq!(prepare("a\n\tb"), "a\nb");
-        assert_eq!(prepare("a \nb"), "a\nb");
-        assert_eq!(prepare("  a  "), "a");
-        assert_eq!(prepare("9\u{a0}am"), "9\u{a0}am");
-    }
-
-    #[test]
     fn display_prepares() {
-        assert_eq!(display(" \u{2764} "), "\u{2764}\u{fe0f}");
+        assert_eq!(display("a\u{2764}"), "a\u{2764}\u{fe0f}");
     }
 }
