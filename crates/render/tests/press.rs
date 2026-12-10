@@ -560,14 +560,14 @@ fn a_release_shows_the_kept_frame_even_after_a_change_under_the_held_control() {
     assert!(r.looks[1].normal != was);
     assert_eq!(at(&r.m.memory, area), r.looks[1].normal);
     r.run(&[(900, Lift)]);
-    // Pixels a DU release leaves as the press drove them are not under-driven's concern here.
     let page = levels(E1003.screen(), usize::MAX, r.flips);
-    assert!(r.m.panel.levels == page && r.s.settled());
+    assert!(r.m.panel.levels == page && r.m.under_driven() == 0 && r.s.settled());
 }
 
 #[test]
-fn a_release_is_gc16_only_when_a_gc16_update_touched_the_held_control() {
-    // The waveform of B's release in a tap in which `update` is given while B is held.
+fn a_release_is_gc16_only_when_an_update_touched_the_held_control() {
+    // The waveform of B's release in a tap in which `update` is given while B is held, and
+    // whether the panel is then the page with nothing under-driven.
     let tap = |update: Option<(u16, Waveform)>| {
         let mut r = Rig::new();
         r.play(&[(0, BY_B)]);
@@ -582,15 +582,17 @@ fn a_release_is_gc16_only_when_a_gc16_update_touched_the_held_control() {
         }
         r.run(&[(600, Lift)]);
         assert!(r.m.panel.levels == r.page && r.s.settled());
-        let shows = r.said();
-        let mut shows = shows
+        let said = r.said();
+        let mut shows = said
             .split(' ')
             .filter(|w| w.starts_with("B:") && !w.ends_with("load"));
-        shows.nth(1).unwrap().to_string()
+        (shows.nth(1).unwrap().to_string(), r.m.under_driven())
     };
-    assert_eq!(tap(None), "B:Du");
-    // An update beside it, even in GC16, or over it in DU, leaves its own waveform.
-    assert_eq!(tap(Some((BESIDE, Waveform::Gc16))), "B:Du");
-    assert_eq!(tap(Some((OVER_B, Waveform::Du))), "B:Du");
-    assert_eq!(tap(Some((OVER_B, Waveform::Gc16))), "B:Gc16");
+    let (du, gc16) = (("B:Du".to_string(), 0), ("B:Gc16".to_string(), 0));
+    assert_eq!(tap(None), du);
+    // An update beside it leaves its own waveform. One over it, in either waveform, is GC16,
+    // and leaves nothing under-driven.
+    assert_eq!(tap(Some((BESIDE, Waveform::Gc16))), du);
+    assert_eq!(tap(Some((OVER_B, Waveform::Du))), gc16);
+    assert_eq!(tap(Some((OVER_B, Waveform::Gc16))), gc16);
 }

@@ -199,13 +199,12 @@ impl Scheduler {
             if s.under(&update.area) {
                 s.stale = true;
                 // Held, a control is released to the frame as it is then, which this update
-                // has changed: its release waits in memory no longer, and ends grey if the
-                // update does.
+                // has changed: its release waits in memory no longer. The pixels the press
+                // drove on the fast table are under-driven where the frame differs from the
+                // pressed look, and only GC16 settles them.
                 if s.panel {
                     s.memory = None;
-                    if update.waveform == Waveform::Gc16 {
-                        s.release = Waveform::Gc16;
-                    }
+                    s.release = Waveform::Gc16;
                 }
                 if !s.panel && s.press.take().is_some() && self.held == Some(i) {
                     self.held = None;

@@ -524,6 +524,10 @@ fn main() {
                 runner::the_kept_frame_equals_a_fresh_render_across_the_ink_heavy_pages,
             ),
             Case::new(
+                "an_ordinary_tap_changes_nothing_under_the_held_control",
+                runner::an_ordinary_tap_changes_nothing_under_the_held_control,
+            ),
+            Case::new(
                 "a_tap_in_a_gutter_goes_to_the_nearer_control",
                 runner::a_tap_in_a_gutter_goes_to_the_nearer_control,
             ),
