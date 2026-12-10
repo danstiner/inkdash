@@ -4,6 +4,7 @@
 
 pub mod ha;
 pub mod options;
+pub mod server;
 pub mod shape;
 pub mod text;
 
