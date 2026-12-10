@@ -9,7 +9,7 @@ use crate::printable;
 
 /// The widget in each slot of the grid layout, by the slot's number (`protocol::home`).
 /// "" is the stand-in.
-pub const WIDGETS: [&str; 7] = ["masthead", "", "", "", "", "", ""];
+pub const WIDGETS: [&str; 7] = ["clock", "", "", "", "", "", ""];
 
 const DAY_MS: i64 = 86_400_000;
 
@@ -50,25 +50,25 @@ pub struct Seen<'a> {
     pub now: Option<UtcMillis>,
 }
 
-/// The masthead's text, as the fonts can draw it.
+/// The clock's text, as the fonts can draw it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Masthead {
+pub struct ClockText {
     pub weekday: String,
     pub date: String,
     /// How the link stands; empty while it is online. Its words are English for now.
     pub line: String,
 }
 
-pub fn masthead(seen: &Seen) -> Masthead {
+pub fn clock_text(seen: &Seen) -> ClockText {
     let day = shown(seen);
-    Masthead {
+    ClockText {
         weekday: printable(day.map_or("", |d| d.weekday)),
         date: printable(day.map_or("", |d| d.date)),
         line: printable(&line(seen)),
     }
 }
 
-/// When the masthead next changes with no word from the add-on: a day of the clock starts,
+/// When the clock next changes with no word from the add-on: a day of the clock starts,
 /// its last one ends or, while the add-on is lost, the line gains its weekday or goes stale.
 /// It changes at no other midnight, and a wake costs power.
 pub fn changes_at(seen: &Seen) -> Option<UtcMillis> {
@@ -92,9 +92,9 @@ pub fn changes_at(seen: &Seen) -> Option<UtcMillis> {
     all.filter(|at| *at > now).min()
 }
 
-/// The clock in the masthead's slot: the last one, when the state fills the slot twice.
+/// The clock widget in its slot: the last one, when the state fills the slot twice.
 fn clock<'a>(state: &DashState<'a>) -> Option<Clock<'a>> {
-    let slot = WIDGETS.iter().position(|w| *w == "masthead")?;
+    let slot = WIDGETS.iter().position(|w| *w == "clock")?;
     let filled = state.slots.iter().filter(|s| usize::from(s.id.0) == slot);
     match filled.last()?.widget {
         Widget::Clock(clock) => Some(clock),
@@ -243,7 +243,7 @@ mod tests {
     fn the_day_holding_now_is_shown() {
         let state = state(None);
         let at = |now| {
-            let m = masthead(&seen(&state, Heard::Online, 0, now));
+            let m = clock_text(&seen(&state, Heard::Online, 0, now));
             (m.weekday, m.date)
         };
         let named = |weekday: &str, date: &str| (weekday.to_string(), date.to_string());
@@ -260,23 +260,23 @@ mod tests {
         let state = state(None);
         let mut seen = seen(&state, Heard::Online, 0, 0);
         seen.now = None;
-        assert_eq!(masthead(&seen), Masthead::default());
+        assert_eq!(clock_text(&seen), ClockText::default());
         assert_eq!(changes_at(&seen), None);
         let none = Seen::default();
-        assert_eq!(masthead(&none).line, "Not set up");
-        assert_eq!(masthead(&none).weekday, "");
+        assert_eq!(clock_text(&none).line, "Not set up");
+        assert_eq!(clock_text(&none).weekday, "");
     }
 
     #[test]
     fn the_line_is_empty_when_online() {
         let state = state(None);
-        assert_eq!(masthead(&seen(&state, Heard::Online, 0, HOUR)).line, "");
+        assert_eq!(clock_text(&seen(&state, Heard::Online, 0, HOUR)).line, "");
     }
 
     #[test]
     fn lost_says_when_and_adds_the_day_when_it_is_not_today() {
         let (plain, local) = (state(None), state(Some(locale())));
-        let line = |state, last, now| masthead(&seen(state, Heard::Lost, last, now)).line;
+        let line = |state, last, now| clock_text(&seen(state, Heard::Lost, last, now)).line;
         // 14:05 on Wednesday, seen that evening.
         let last = 14 * HOUR + 5 * 60_000;
         assert_eq!(line(&plain, last, 20 * HOUR), "Last updated 14:05");
@@ -305,13 +305,13 @@ mod tests {
     #[test]
     fn each_other_status_has_its_words() {
         let state = state(None);
-        let line = |heard| masthead(&seen(&state, heard, 0, HOUR)).line;
+        let line = |heard| clock_text(&seen(&state, heard, 0, HOUR)).line;
         assert_eq!(line(Heard::NotSetUp), "Not set up");
         assert_eq!(line(Heard::Never), "Not updated yet");
         assert_eq!(line(Heard::UpdateNeeded), "Update needed");
         let mut never = seen(&state, Heard::Lost, 0, HOUR);
         never.last_heard = None;
-        assert_eq!(masthead(&never).line, "Not updated yet");
+        assert_eq!(clock_text(&never).line, "Not updated yet");
     }
 
     #[test]
@@ -327,12 +327,12 @@ mod tests {
             widget: Widget::Clock(clock),
         }]
         .into();
-        let m = masthead(&seen(&state, Heard::Lost, 0, 0));
+        let m = clock_text(&seen(&state, Heard::Lost, 0, 0));
         assert_eq!(
             (m.weekday, m.date),
             ("Wednes day".into(), "30 September".into())
         );
-        let m = masthead(&seen(&state, Heard::Lost, 0, 24 * HOUR));
+        let m = clock_text(&seen(&state, Heard::Lost, 0, 24 * HOUR));
         assert_eq!(m.line, "Last updated W ed 12:00 am");
     }
 
@@ -370,19 +370,19 @@ mod tests {
     #[test]
     fn a_last_heard_in_the_future_reads_as_today() {
         let state = state(None);
-        let m = masthead(&seen(&state, Heard::Lost, 5 * HOUR, HOUR));
+        let m = clock_text(&seen(&state, Heard::Lost, 5 * HOUR, HOUR));
         assert_eq!(m.line, "Last updated 05:00");
     }
 
     #[test]
     fn a_last_heard_at_local_midnight_is_that_day() {
         let state = state(None);
-        let line = |now| masthead(&seen(&state, Heard::Lost, 0, now)).line;
+        let line = |now| clock_text(&seen(&state, Heard::Lost, 0, now)).line;
         assert_eq!(line(HOUR), "Last updated 00:00");
         assert_eq!(line(24 * HOUR), "Last updated Wed 00:00");
         // One millisecond before midnight belongs to the day before.
         let mut before = seen(&state, Heard::Lost, 0, HOUR);
         before.last_heard = Some(UtcMillis(WEDNESDAY - 1));
-        assert_eq!(masthead(&before).line, "Last updated Tue 23:59");
+        assert_eq!(clock_text(&before).line, "Last updated Tue 23:59");
     }
 }
