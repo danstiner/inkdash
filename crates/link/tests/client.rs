@@ -1,5 +1,3 @@
-//! The client against a `tungstenite` server on a thread, on localhost only.
-
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::thread;
@@ -68,7 +66,6 @@ fn state() -> Vec<u8> {
     }))
 }
 
-/// Accepts one upgrade and hands back the headers it carried.
 fn accept(listener: &TcpListener) -> (WebSocket<TcpStream>, Vec<(String, String)>) {
     let (stream, _) = listener.accept().unwrap();
     let mut seen = Vec::new();
@@ -83,7 +80,6 @@ fn accept(listener: &TcpListener) -> (WebSocket<TcpStream>, Vec<(String, String)
     (ws, seen)
 }
 
-/// Runs one session on a thread; the result comes back with the link.
 fn client(port: u16, timing: Timing) -> thread::JoinHandle<(End, Link, Vec<Change>)> {
     thread::spawn(move || {
         let settings = settings(port);
@@ -155,7 +151,6 @@ fn a_state_reaches_the_sink() {
     let (mut ws, _) = accept(&listener);
     ws.send(Message::Text("not cbor".into())).unwrap();
     ws.send(Message::Binary(state().into())).unwrap();
-    // The close comes after the state, so the client has read the state by then.
     ws.close(None).ok();
     let (end, link, changes) = handle.join().unwrap();
     assert_eq!(end, End::Closed);
