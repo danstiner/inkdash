@@ -386,11 +386,17 @@ where
         let stride = usize::from(source.w / 4);
         // A row's first word: mirrored, the gap is to the source's right edge.
         let first = usize::from((sent.x - from.x) / 4);
+        let (top, w) = (usize::from(area.y - source.y), usize::from(area.w / 4));
+        let words = &words[top * stride..(top + usize::from(area.h)) * stride];
+        // An area as wide as its source is one run of words, sent as a contiguous load is.
+        let (run, take) = if w == stride {
+            (words.len(), words.len())
+        } else {
+            (stride, w)
+        };
         let rows = words
-            .chunks_exact(stride)
-            .skip(usize::from(area.y - source.y))
-            .take(usize::from(area.h))
-            .map(|row| &row[first..first + usize::from(area.w / 4)]);
+            .chunks_exact(run)
+            .map(move |row| &row[first..first + take]);
         self.command(
             CMD_LOAD_AREA,
             &[FORMAT_4_BIT, sent.x, sent.y, sent.w, sent.h],
