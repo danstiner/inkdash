@@ -1,7 +1,9 @@
 //! What the dashboard says of what the device has seen. The firmware fills a `Seen` from its
 //! link to the add-on; nothing here reads a clock.
 
-use protocol::{Clock, DashState, Day, TimeZone, UtcMillis, Widget, write_time};
+use protocol::{
+    Clock, DashState, Day, Locale, TimeFormat, TimeZone, UtcMillis, Widget, write_time,
+};
 
 use crate::printable;
 
@@ -10,6 +12,18 @@ use crate::printable;
 pub const WIDGETS: [&str; 7] = ["masthead", "", "", "", "", "", ""];
 
 const DAY_MS: i64 = 86_400_000;
+
+/// How the line writes a time for a state with no locale: the fallback's 24 hours, with
+/// English short weekdays like the line's own words. The fallback alone has no weekday, and a
+/// time some days old would read as today's.
+const ENGLISH: Locale = Locale {
+    time: TimeFormat {
+        with_weekday: "{E} {HH}:{mm}",
+        ..TimeFormat::FALLBACK
+    },
+    weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+    digits: None,
+};
 
 /// How the link to the add-on stands. The firmware makes it from `link::Status`, and from
 /// having no settings (`NotSetUp`); `ui` has its own enum so that it need not build `link`.
@@ -137,7 +151,8 @@ fn last_updated(seen: &Seen) -> Option<String> {
     let minute = heard.0.saturating_add(offset).rem_euclid(DAY_MS) / 60_000;
     let mut line = String::from("Last updated ");
     // Writing to a String cannot fail.
-    let _ = write_time(&mut line, state.locale.as_ref(), minute as u16, weekday);
+    let locale = state.locale.as_ref().unwrap_or(&ENGLISH);
+    let _ = write_time(&mut line, Some(locale), minute as u16, weekday);
     Some(line)
 }
 
@@ -264,8 +279,13 @@ mod tests {
             "Last updated Wed 2:05 pm"
         );
         assert_eq!(line(&local, last, 7 * 24 * HOUR), "Not updated for a week");
-        // The fallback has no weekday to write.
-        assert_eq!(line(&plain, last, 24 * HOUR), "Last updated 14:05");
+        // With no locale, the weekday is English and the time the fallback's.
+        assert_eq!(line(&plain, last, 24 * HOUR), "Last updated Wed 14:05");
+        assert_eq!(
+            line(&plain, last, 7 * 24 * HOUR - 1),
+            "Last updated Wed 14:05"
+        );
+        assert_eq!(line(&plain, last - 48 * HOUR, 0), "Last updated Mon 14:05");
         // Sunday is the last of the week: four days back from the Wednesday.
         assert_eq!(
             line(&local, last - 72 * HOUR, 0),
