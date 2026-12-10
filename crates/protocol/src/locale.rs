@@ -161,15 +161,6 @@ pub struct TimeFormat<'a> {
     pub periods: Periods<'a>,
 }
 
-impl TimeFormat<'static> {
-    /// What a device without a [`Locale`] writes: 24 hours, no weekday.
-    pub const FALLBACK: TimeFormat<'static> = TimeFormat {
-        pattern: "{HH}:{mm}",
-        with_weekday: "{HH}:{mm}",
-        periods: Periods::EMPTY,
-    };
-}
-
 /// How the house writes times and weekdays. Sent with full states only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Locale<'a> {
@@ -183,7 +174,21 @@ pub struct Locale<'a> {
     pub digits: Option<[&'a str; 10]>,
 }
 
-/// Writes `minute` of the day with `locale`'s patterns, or with [`TimeFormat::FALLBACK`]
+impl Locale<'static> {
+    /// What a device writes for a state with no locale: 24 hours, ASCII digits and English
+    /// short weekdays, so a time some days old still says which day.
+    pub const FALLBACK: Locale<'static> = Locale {
+        time: TimeFormat {
+            pattern: "{HH}:{mm}",
+            with_weekday: "{E} {HH}:{mm}",
+            periods: Periods::EMPTY,
+        },
+        weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+        digits: None,
+    };
+}
+
+/// Writes `minute` of the day with `locale`'s patterns, or with [`Locale::FALLBACK`]
 /// when there is none. A `weekday` (0 is Monday) picks `with_weekday`; out of range, it is
 /// the time alone. A `minute` past the day wraps. Allocates nothing.
 pub fn write_time(
@@ -192,9 +197,7 @@ pub fn write_time(
     minute: u16,
     weekday: Option<usize>,
 ) -> fmt::Result {
-    let Some(locale) = locale else {
-        return write_pattern(out, &TimeFormat::FALLBACK, minute, None, None);
-    };
+    let locale = locale.unwrap_or(&Locale::FALLBACK);
     let name = weekday.and_then(|day| locale.weekdays.get(day).copied());
     write_pattern(out, &locale.time, minute, name, locale.digits.as_ref())
 }

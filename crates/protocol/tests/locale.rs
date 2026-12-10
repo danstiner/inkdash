@@ -228,9 +228,10 @@ fn a_weekday_out_of_range_or_missing_writes_the_time_alone() {
 }
 
 #[test]
-fn without_a_locale_it_is_24_hours_and_ascii() {
+fn without_a_locale_it_is_24_hours_ascii_and_english_weekdays() {
     assert_eq!(time(None, 0, None), "00:00");
-    assert_eq!(time(None, 1265, Some(0)), "21:05");
+    assert_eq!(time(None, 1265, Some(0)), "Mon 21:05");
+    assert_eq!(time(None, 1265, Some(6)), "Sun 21:05");
     assert_eq!(time(None, 1439, None), "23:59");
 }
 
