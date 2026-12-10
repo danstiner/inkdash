@@ -10,10 +10,6 @@ fn every_pure_case_runs_and_reports() {
     assert_eq!(
         seen,
         [
-            "printable/calendar",
-            "printable/ascii",
-            "covers",
-            "is_emoji",
             "reduce/plain",
             "reduce/cut",
             "reduce/picture",

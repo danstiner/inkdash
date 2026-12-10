@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::{env, fs};
@@ -60,9 +59,6 @@ const METRICS_FROM: &str = "ZenKakuGothicAntique-Medium.ttf";
 /// Patches each registered file into OUT_DIR; the originals in fonts/ stay as they are, and
 /// the sources in fonts/source/ are read here and never embedded.
 fn patch_fonts() {
-    // The code points the text fonts have, and the ones only the emoji font has.
-    let mut text = BTreeSet::new();
-    let mut emoji = BTreeSet::new();
     let from = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("fonts");
     let to = PathBuf::from(env::var("OUT_DIR").unwrap());
     println!("cargo:rerun-if-changed=files.in");
@@ -83,7 +79,6 @@ fn patch_fonts() {
             let font = fontprep::emoji_font(&noto, &read(from.join(METRICS_FROM)), wght, &chars)
                 .unwrap_or_else(|e| panic!("{file}: {e}"));
             fs::write(to.join(file), &font).unwrap_or_else(|e| panic!("{file}: {e}"));
-            emoji.extend(fontprep::chars(&font).unwrap_or_else(|e| panic!("{file}: {e}")));
             continue;
         }
         let original = read(from.join(file));
@@ -128,54 +123,8 @@ fn patch_fonts() {
         };
         let patched = fontprep::patch(&original, &edits).unwrap_or_else(|e| panic!("{file}: {e}"));
         fs::write(to.join(file), &patched).unwrap_or_else(|e| panic!("{file}: {e}"));
-        text.extend(fontprep::chars(&patched).unwrap_or_else(|e| panic!("{file}: {e}")));
         patched_text.push(patched);
     }
-    emoji.retain(|c| !text.contains(c));
-    let table = coverage(&text, &emoji);
-    fs::write(to.join("coverage.in"), table).unwrap();
-}
-
-/// The items `src/coverage.rs` includes: `INDEX`, one entry per page of 128 code points up to
-/// the last one a font has, naming a block in `BLOCKS`; each block is 2 bits a code point (0 none,
-/// 1 a text font, 2 only the emoji font), and equal pages share one.
-fn coverage(text: &BTreeSet<char>, emoji: &BTreeSet<char>) -> String {
-    let kind = |c: u32| match char::from_u32(c) {
-        Some(c) if text.contains(&c) => 1u8,
-        Some(c) if emoji.contains(&c) => 2,
-        _ => 0,
-    };
-    let top = text
-        .iter()
-        .chain(emoji)
-        .map(|&c| c as u32)
-        .max()
-        .unwrap_or(0)
-        / 128
-        + 1;
-    let mut blocks: Vec<[u8; 32]> = Vec::new();
-    let mut index: Vec<usize> = Vec::new();
-    for page in 0..top {
-        let mut block = [0u8; 32];
-        for i in 0..128 {
-            block[i / 4] |= kind(page * 128 + i as u32) << (i % 4 * 2);
-        }
-        let at = blocks.iter().position(|b| *b == block).unwrap_or_else(|| {
-            blocks.push(block);
-            blocks.len() - 1
-        });
-        index.push(at);
-    }
-    let wide = if blocks.len() > 256 { "u16" } else { "u8" };
-    let list = |v: Vec<String>| v.join(",");
-    let index = list(index.iter().map(usize::to_string).collect());
-    let blocks = list(
-        blocks
-            .iter()
-            .map(|b| format!("Block([{}])", list(b.iter().map(u8::to_string).collect())))
-            .collect(),
-    );
-    format!("static INDEX: &[{wide}] = &[{index}];\nstatic BLOCKS: &[Block] = &[{blocks}];\n")
 }
 
 fn main() {

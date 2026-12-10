@@ -114,7 +114,6 @@ fn run(io: &io::Io, panel: board::PanelParts) -> anyhow::Result<()> {
     install_fonts()?;
     #[cfg(feature = "bench")]
     alloc::mark("fonts");
-    time_printable();
 
     let mut board = panel.build()?;
     init_panel(&mut board);
@@ -194,20 +193,6 @@ fn install_fonts() -> anyhow::Result<()> {
     );
     heap::log("fonts");
     Ok(())
-}
-
-/// Logs how long `ui::printable` takes on 2,000 characters of calendar-like text.
-fn time_printable() {
-    const LINE: &str = "Dinner with Zoë at Crème Brûlée Café – 30 °C, naïve plan… 🍷 ☕ 9:30 am\n";
-    let text: String = LINE.chars().cycle().take(2000).collect();
-    let t = Instant::now();
-    let out = ui::printable(&text);
-    log::info!(
-        "printable [{} chars]: {} us ({} kept)",
-        text.chars().count(),
-        t.elapsed().as_micros(),
-        out.chars().count()
-    );
 }
 
 /// Declared to the panel controller until a reading is in: it needs one before the first draw.

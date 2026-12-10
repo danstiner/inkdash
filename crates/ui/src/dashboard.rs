@@ -3,8 +3,6 @@
 
 use protocol::{Clock, DashState, Day, TimeZone, UtcMillis, Widget, write_time};
 
-use crate::printable;
-
 /// The widget in each slot of the overview layout, by the slot's number (`protocol::overview`).
 /// "" is the stand-in.
 pub const WIDGETS: [&str; 9] = ["clock", "", "", "", "", "", "", "", ""];
@@ -37,7 +35,7 @@ pub struct Seen<'a> {
     pub now: Option<UtcMillis>,
 }
 
-/// The clock's text, as the fonts can draw it.
+/// The clock's text, as the add-on sent it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClockText {
     pub weekday: String,
@@ -49,9 +47,9 @@ pub struct ClockText {
 pub fn clock_text(seen: &Seen) -> ClockText {
     let day = shown(seen);
     ClockText {
-        weekday: printable(day.map_or("", |d| d.weekday)),
-        date: printable(day.map_or("", |d| d.date)),
-        line: printable(&line(seen)),
+        weekday: day.map_or("", |d| d.weekday).to_string(),
+        date: day.map_or("", |d| d.date).to_string(),
+        line: line(seen),
     }
 }
 
@@ -308,7 +306,7 @@ mod tests {
     }
 
     #[test]
-    fn add_on_text_is_made_printable() {
+    fn add_on_text_is_drawn_as_it_comes() {
         let mut state = state(Some(locale()));
         state.locale.as_mut().unwrap().weekdays[2] = "W\te\u{301}d";
         let clock = Clock {
@@ -323,10 +321,10 @@ mod tests {
         let m = clock_text(&seen(&state, Heard::Lost, 0, 0));
         assert_eq!(
             (m.weekday, m.date),
-            ("Wednes day".into(), "30 September".into())
+            (" Wednes\tday ".into(), "30\u{3000}September 健".into())
         );
         let m = clock_text(&seen(&state, Heard::Lost, 0, 24 * HOUR));
-        assert_eq!(m.line, "Last updated W ed 12:00 am");
+        assert_eq!(m.line, "Last updated W\te\u{301}d 12:00 am");
     }
 
     #[test]
