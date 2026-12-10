@@ -294,6 +294,34 @@ pub fn a_page_change_prepares_the_new_page_s_controls() -> Result<(), String> {
     )
 }
 
+/// Looks were prepared and pressed on one page; the next page shows as drawn, and each of its
+/// controls presses to its own look, not to anything the last page left in the pressed frame.
+pub fn a_page_turn_after_looks_were_prepared_shows_the_new_page() -> Result<(), String> {
+    let mut rig = rig(|app| app.set_view(View::Buttons))?;
+    let calm = fresh(|app| app.set_view(View::Buttons));
+    rig.tap(centre(ui::controls(rig.r.next())[3].tap), &calm)?;
+    for view in [
+        View::Checkbox,
+        View::Navigation,
+        View::Buttons,
+        View::Navigation,
+    ] {
+        rig.r.redraw(|app| app.set_view(view));
+        rig.settle()?;
+        let calm = fresh(|app| app.set_view(view));
+        rig.shows(&calm)?;
+        // The pressed frame holds nothing the panel could show before a press.
+        eq(rig.r.shown().levels == calm.levels, true)?;
+        for c in ui::controls(rig.r.next()) {
+            let (sent, pressed) = rig.tap(centre(c.tap), &calm)?;
+            let inside = pressed.is_some_and(|p| c.drawn.holds(p));
+            eq((view, sent.len(), inside), (view, 1, true))?;
+            rig.shows(&calm)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn a_touch_read_before_the_tap_ahead_of_it_is_given_out_presses_the_old_page()
 -> Result<(), String> {
     let mut rig = rig(|app| app.set_view(View::Buttons))?;

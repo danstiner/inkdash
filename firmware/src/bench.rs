@@ -262,12 +262,18 @@ fn heap_after_case() {
 /// A look-sized area: the per-row cost of a strided load shows in it.
 const LOOK: Rect = Rect::new(896, 600, 96, 96);
 
-/// The areas `loads` times: the whole screen, the sizes M2's pictures and bands load, and a look.
-const LOADS: [Rect; 4] = [
+/// A narrow look, as a checkbox's box is: every row is a few words, so the cost of starting a
+/// row of a load, which reads from a frame a screen wide, shows most.
+const NARROW: Rect = Rect::new(1240, 600, 32, 96);
+
+/// The areas `loads` times: the whole screen, the sizes M2's pictures and bands load, and two
+/// looks.
+const LOADS: [Rect; 5] = [
     Rect::new(0, 0, 1872, 1404),
     Rect::new(100, 300, 736, 828),
     Rect::new(32, 540, 1808, 324),
     LOOK,
+    NARROW,
 ];
 
 /// Times a load of each size in its parts, read straight out of the frame the panel shows.
@@ -303,9 +309,13 @@ fn loads(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
                     .expect("the panel loads");
             })
         });
-        let look = area == LOOK;
+        let look = area == LOOK || area == NARROW;
         let touch = bench::measure(
-            if look { "load/look" } else { "touch" },
+            match area {
+                LOOK => "load/look",
+                NARROW => "load/narrow",
+                _ => "touch",
+            },
             "px",
             px,
             LOAD_RUNS,

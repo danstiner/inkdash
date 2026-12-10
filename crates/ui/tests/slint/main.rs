@@ -504,6 +504,10 @@ fn main() {
             ),
             Case::new("a_look_follows_an_update", looks::a_look_follows_an_update),
             Case::new(
+                "no_page_has_overlapping_controls",
+                looks::no_page_has_overlapping_controls,
+            ),
+            Case::new(
                 "same_pixels_at_four_bits",
                 four_bits::same_pixels_at_four_bits,
             ),
@@ -542,6 +546,10 @@ fn main() {
             Case::new(
                 "a_page_change_prepares_the_new_page_s_controls",
                 runner::a_page_change_prepares_the_new_page_s_controls,
+            ),
+            Case::new(
+                "a_page_turn_after_looks_were_prepared_shows_the_new_page",
+                runner::a_page_turn_after_looks_were_prepared_shows_the_new_page,
             ),
             Case::new(
                 "a_touch_read_before_the_tap_ahead_of_it_is_given_out_presses_the_old_page",

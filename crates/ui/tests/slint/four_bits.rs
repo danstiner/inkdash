@@ -116,7 +116,7 @@ pub fn same_pixels_at_four_bits() -> Result<(), String> {
                 .flatten()
                 .ok_or("a control has no look")?;
             eq(
-                E1003.unpack(look.area.w, &look.normal) == crop(&page, look.area),
+                E1003.unpack(look.area.w, &p.shown().area(look.area)) == crop(&page, look.area),
                 true,
             )?;
             let (held, _app) = show(view);
@@ -131,7 +131,7 @@ pub fn same_pixels_at_four_bits() -> Result<(), String> {
                 },
             );
             eq(
-                E1003.unpack(look.area.w, &look.pressed) == crop(&down, look.area),
+                E1003.unpack(look.area.w, &p.pressed().area(look.area)) == crop(&down, look.area),
                 true,
             )
             .map_err(|e| fail("pressed", e))?;

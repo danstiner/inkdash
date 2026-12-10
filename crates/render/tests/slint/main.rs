@@ -235,15 +235,13 @@ fn paste(frame: &mut [u8], updates: &[Update], shown: &Frame) {
     }
 }
 
-/// How many words hold `area`'s levels.
-fn words(area: Rect) -> usize {
-    area.words() * usize::from(area.h)
-}
-
-/// A look's two sets of levels, one a byte.
-fn unpacked(look: &Look) -> (Vec<u8>, Vec<u8>) {
-    let unpack = |levels: &[u16]| E1003.unpack(look.area.w, levels);
-    (unpack(&look.normal), unpack(&look.pressed))
+/// A look's two sets of levels, one a byte: the kept frame's and the pressed frame's.
+fn unpacked<T>(p: &Pipeline<T>, look: &Look) -> (Vec<u8>, Vec<u8>) {
+    let unpack = |levels: Vec<u16>| E1003.unpack(look.area.w, &levels);
+    (
+        unpack(p.shown().area(look.area)),
+        unpack(p.pressed().area(look.area)),
+    )
 }
 
 fn on_the_grid(u: &Update) -> bool {
@@ -528,14 +526,56 @@ fn a_look_is_what_a_press_redraws_through_the_cut() -> Result<(), String> {
         look.area == look.area.aligned(&E1003) && PAD.aligned(&E1003).holds(look.area),
         true,
     )?;
-    let n = words(look.area);
-    eq((look.normal.len(), look.pressed.len()), (n, n))?;
-    let (normal, pressed) = unpacked(look);
+    let (normal, pressed) = unpacked(&p, look);
     eq(pressed.iter().all(|&l| l == 0 || l == 15), true)?;
     eq(normal.iter().any(|&l| l != 0 && l != 15), true)?;
-    eq(look.normal == p.shown().area(look.area), true)?;
-    // Asking again gives the same look: the press was let go.
-    eq(p.looks(&[pad])[0].as_ref() == Some(look), true)
+    // The release ends grey where the press turned grey to black or white.
+    eq(look.release, Waveform::Gc16)?;
+    // Asking again gives the same look, in the same pixels: the press was let go.
+    let kept = p.pressed().area(look.area);
+    let look = *look;
+    eq(p.looks(&[pad])[0] == Some(look), true)?;
+    eq(p.pressed().area(look.area) == kept, true)
+}
+
+/// A look is laid down whole: inside the clip box the pressed frame is the kept frame around
+/// the control's ink, and nowhere else is it anything but the poison.
+fn a_look_keeps_the_kept_frame_around_its_ink() -> Result<(), String> {
+    // The box of `a_look_fills_what_slint_left_between_its_rects`: its press redraws less than
+    // the clip box, which starts off the grid.
+    let make = || {
+        let g = Gap::new().unwrap();
+        slint::ComponentHandle::show(&g).unwrap();
+        g
+    };
+    let mut p = Pipeline::new(E1003, 0, make);
+    p.first(&Zones::default());
+    let drawn = Rect::new(399, 990, 224, 100);
+    let clip = drawn.aligned(&E1003);
+    let pad = ControlBox {
+        drawn,
+        tap: Rect::new(380, 980, 260, 120),
+    };
+    let looks = p.looks(&[pad]);
+    let look = looks[0].as_ref().ok_or("no look")?;
+    let (kept, pressed) = (p.shown(), p.pressed());
+    let mut around = 0;
+    for y in 0..E1003.height {
+        for x in 0..E1003.width {
+            let (k, q) = (kept.level(x, y), pressed.level(x, y));
+            let in_clip = clip.contains(x, y);
+            if !in_clip {
+                eq((x, y, q), (x, y, 7))?;
+            } else if !look.area.contains(x, y) {
+                eq((x, y, q), (x, y, k))?;
+                around += 1;
+            } else if !drawn.contains(x, y) {
+                // Beside the control's box, inside what was redrawn.
+                eq(q == k || q == 0 || q == 15, true)?;
+            }
+        }
+    }
+    eq(look.area != clip && around > 0, true)
 }
 
 /// A press that redraws two rects with grey between them, in a box that is off the grid and
@@ -563,8 +603,7 @@ fn a_look_fills_what_slint_left_between_its_rects() -> Result<(), String> {
         let look = looks[0].as_ref().ok_or("no look")?;
         let area = look.area;
         eq(drawn.aligned(&panel).x < area.x, true)?;
-        let normal = panel.unpack(area.w, &look.normal);
-        eq(look.normal == p.shown().area(area), true)?;
+        let normal = panel.unpack(area.w, &p.shown().area(area));
 
         // The reference: the normal look, the cut, then each region Slint redraws.
         let (surface, _g) = Surface::tracking(panel, make);
@@ -597,7 +636,7 @@ fn a_look_fills_what_slint_left_between_its_rects() -> Result<(), String> {
                 }
             }
         }
-        let pressed = panel.unpack(area.w, &look.pressed);
+        let pressed = panel.unpack(area.w, &p.pressed().area(area));
         eq(pressed == reference, true)?;
         // Pixels no region redraws: the cut changes some, and leaves grey beyond the box as it was.
         let gap: Vec<usize> = (0..pressed.len())
@@ -677,7 +716,7 @@ fn a_look_over_a_picture_is_drawn_through_the_frame_s_zones() -> Result<(), Stri
     let looks = p.looks(&[pad]);
     let look = looks[0].as_ref().ok_or("no look")?;
     // Beside the drawn box the look is the frame's dither, pressed or not.
-    let (normal, pressed) = unpacked(look);
+    let (normal, pressed) = unpacked(&p, look);
     let beside: Vec<usize> = (0..normal.len())
         .filter(|i| {
             let (x, y) = (
@@ -1035,6 +1074,10 @@ fn main() {
             Case::new(
                 "a_look_is_what_a_press_redraws_through_the_cut",
                 a_look_is_what_a_press_redraws_through_the_cut,
+            ),
+            Case::new(
+                "a_look_keeps_the_kept_frame_around_its_ink",
+                a_look_keeps_the_kept_frame_around_its_ink,
             ),
             Case::new(
                 "a_look_over_a_picture_is_drawn_through_the_frame_s_zones",

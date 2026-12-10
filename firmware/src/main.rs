@@ -335,7 +335,7 @@ fn gallery(
         while let Some((fingers, raw, at)) = runner.controller().reads.pop_front() {
             runner.report(fingers, raw, at);
         }
-        unlogged.extend(runner.timings());
+        runner.drain_timings(&mut unlogged);
         if runner.settled() {
             failures = 0;
             // Logging takes time the touch controller is not listened to.
@@ -420,6 +420,18 @@ impl Looks {
             "looks [{name}]: {taken} prepared, settled after {} ms",
             at.elapsed().as_millis()
         );
+        // A control with no look shows no press: say why, once for the page.
+        let (overlapping, blank) = runner.bare();
+        if overlapping > 0 {
+            log::warn!(
+                "looks [{name}]: {overlapping} control(s) overlap one placed before and show no press"
+            );
+        }
+        if blank > 0 {
+            log::warn!(
+                "looks [{name}]: {blank} control(s) redraw nothing when pressed and show no press"
+            );
+        }
         if taken > self.most {
             self.most = taken;
             heap::log("looks ready");
