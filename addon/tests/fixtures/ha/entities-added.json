@@ -1,0 +1,19 @@
+{
+  "id": 0,
+  "type": "event",
+  "event": {
+    "a": {
+      "light.example_lamp": {
+        "s": "on",
+        "a": {"brightness": 200, "color_mode": "brightness", "friendly_name": "Example lamp"},
+        "lc": 1767225600.5,
+        "lu": 1767225600.5
+      },
+      "sensor.example_temperature": {
+        "s": "21.5",
+        "a": {"unit_of_measurement": "C"},
+        "lc": 1767225000.25
+      }
+    }
+  }
+}

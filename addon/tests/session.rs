@@ -33,7 +33,7 @@ fn sent(step: &Step) -> Vec<(u64, String)> {
 
 /// A session signed in at `t0`, with the config and the subscription answered.
 fn answered<'a>(token: &'a Secret, t0: Instant) -> Session<'a> {
-    let mut s = Session::new(token, t0);
+    let mut s = Session::new(token, &[], t0);
     feed(&mut s, "auth_required", 0, t0).unwrap();
     feed(&mut s, "auth_ok", 0, t0).unwrap();
     feed(&mut s, "config_result", 1, t0).unwrap();
@@ -44,7 +44,7 @@ fn answered<'a>(token: &'a Secret, t0: Instant) -> Session<'a> {
 #[test]
 fn sign_in_sends_the_token_then_reads_the_config_with_rising_ids() {
     let (token, t0) = (Secret::new(TOKEN), Instant::now());
-    let mut s = Session::new(&token, t0);
+    let mut s = Session::new(&token, &[], t0);
     let auth = feed(&mut s, "auth_required", 0, t0).unwrap();
     assert_eq!(sent(&auth), [(0, "auth".to_string())]);
     let sent_token = serde_json::from_str::<serde_json::Value>(&auth.send[0]).unwrap();
@@ -68,7 +68,7 @@ fn sign_in_sends_the_token_then_reads_the_config_with_rising_ids() {
 #[test]
 fn a_refused_token_is_refused() {
     let (token, t0) = (Secret::new(TOKEN), Instant::now());
-    let mut s = Session::new(&token, t0);
+    let mut s = Session::new(&token, &[], t0);
     feed(&mut s, "auth_required", 0, t0).unwrap();
     assert_eq!(
         feed(&mut s, "auth_invalid", 0, t0).unwrap_err(),
@@ -79,7 +79,7 @@ fn a_refused_token_is_refused() {
 #[test]
 fn an_error_result_is_an_error() {
     let (token, t0) = (Secret::new(TOKEN), Instant::now());
-    let mut s = Session::new(&token, t0);
+    let mut s = Session::new(&token, &[], t0);
     feed(&mut s, "auth_required", 0, t0).unwrap();
     feed(&mut s, "auth_ok", 0, t0).unwrap();
     let Err(Fail::Broken(why)) = feed(&mut s, "error_result", 1, t0) else {
@@ -99,7 +99,7 @@ fn a_config_event_reads_the_config_again() {
 #[test]
 fn a_command_unanswered_for_30_s_fails() {
     let (token, t0) = (Secret::new(TOKEN), Instant::now());
-    let mut s = Session::new(&token, t0);
+    let mut s = Session::new(&token, &[], t0);
     feed(&mut s, "auth_required", 0, t0).unwrap();
     feed(&mut s, "auth_ok", 0, t0).unwrap();
     assert_eq!(
@@ -112,7 +112,7 @@ fn a_command_unanswered_for_30_s_fails() {
 #[test]
 fn a_sign_in_unanswered_for_30_s_fails() {
     let (token, t0) = (Secret::new(TOKEN), Instant::now());
-    let mut s = Session::new(&token, t0);
+    let mut s = Session::new(&token, &[], t0);
     assert_eq!(s.tick(t0 + secs(29)), Ok(Step::default()));
     assert!(matches!(s.tick(t0 + secs(30)), Err(Fail::Broken(_))));
 }
@@ -162,7 +162,7 @@ fn a_sign_in_that_reads_no_config_does_not_start_the_waits_again() {
     let mut b = Backoff::new();
     for expect in [1, 2, 4, 8] {
         // Each connection signs in, and the config command fails.
-        let mut s = Session::new(&token, t0);
+        let mut s = Session::new(&token, &[], t0);
         feed(&mut s, "auth_required", 0, t0).unwrap();
         let ok = feed(&mut s, "auth_ok", 0, t0).unwrap();
         assert_eq!(ok.events, [Event::SignedIn]);
@@ -171,4 +171,59 @@ fn a_sign_in_that_reads_no_config_does_not_start_the_waits_again() {
         assert_eq!(b.after(false).as_secs(), expect);
     }
     assert_eq!(b.after(true).as_secs(), 1);
+}
+
+#[test]
+fn a_non_empty_list_is_subscribed_after_sign_in() {
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let wanted = vec!["light.example_lamp".to_string()];
+    let mut s = Session::new(&token, &wanted, t0);
+    feed(&mut s, "auth_required", 0, t0).unwrap();
+    let ok = feed(&mut s, "auth_ok", 0, t0).unwrap();
+    assert_eq!(
+        sent(&ok),
+        [
+            (1, "get_config".to_string()),
+            (2, "subscribe_events".to_string()),
+            (3, "subscribe_entities".to_string()),
+        ]
+    );
+    let subscribe: serde_json::Value = serde_json::from_str(&ok.send[2]).unwrap();
+    assert_eq!(
+        subscribe["entity_ids"],
+        serde_json::json!(["light.example_lamp"])
+    );
+}
+
+#[test]
+fn an_empty_list_is_not_subscribed() {
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let mut s = Session::new(&token, &[], t0);
+    feed(&mut s, "auth_required", 0, t0).unwrap();
+    let ok = feed(&mut s, "auth_ok", 0, t0).unwrap();
+    assert!(sent(&ok).iter().all(|(_, t)| t != "subscribe_entities"));
+}
+
+#[test]
+fn entities_are_emitted_only_for_the_subscription() {
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let wanted = vec!["light.example_lamp".to_string()];
+    let mut s = Session::new(&token, &wanted, t0);
+    feed(&mut s, "auth_required", 0, t0).unwrap();
+    feed(&mut s, "auth_ok", 0, t0).unwrap();
+    feed(&mut s, "config_result", 1, t0).unwrap();
+    feed(&mut s, "subscribe_result", 2, t0).unwrap();
+    feed(&mut s, "subscribe_result", 3, t0).unwrap();
+
+    let other = feed(&mut s, "entities-added", 99, t0).unwrap();
+    assert!(
+        other
+            .events
+            .iter()
+            .all(|e| !matches!(e, Event::Entities(_)))
+    );
+
+    let mine = feed(&mut s, "entities-added", 3, t0).unwrap();
+    assert_eq!(mine.events.len(), 1);
+    assert!(matches!(&mine.events[0], Event::Entities(e) if e["a"].is_object()));
 }

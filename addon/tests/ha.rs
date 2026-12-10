@@ -3,6 +3,7 @@ mod fixtures;
 
 use std::time::Duration;
 
+use addon::ha::states::{EntityId, States};
 use addon::ha::{Fatal, House, run};
 use fake_ha::{Behaviour::*, Fake};
 use protocol::Secret;
@@ -13,9 +14,17 @@ use tokio::time::sleep;
 const TOKEN: &str = "invented-token-0123456789abcdef0123456789";
 
 fn start(fake: &Fake) -> (JoinHandle<Fatal>, watch::Receiver<House>) {
+    start_wanting(fake, Vec::new())
+}
+
+fn start_wanting(
+    fake: &Fake,
+    wanted: Vec<EntityId>,
+) -> (JoinHandle<Fatal>, watch::Receiver<House>) {
     let (tx, rx) = watch::channel(House::default());
+    let (states, _) = watch::channel(States::default());
     let url = fake.url.clone();
-    let task = tokio::spawn(async move { run(&url, Secret::new(TOKEN), tx).await });
+    let task = tokio::spawn(async move { run(&url, Secret::new(TOKEN), tx, states, wanted).await });
     (task, rx)
 }
 
@@ -73,14 +82,21 @@ async fn a_config_change_is_read_again() {
 #[tokio::test]
 async fn only_reads_are_sent() {
     let fake = Fake::start(vec![Serve]).await;
-    let (_task, mut house) = start(&fake);
+    let (_task, mut house) = start_wanting(&fake, vec!["light.example_lamp".into()]);
     zone_is(&mut house, "Europe/Berlin").await;
     fake.set_time_zone("America/New_York");
     fake.push_config_change();
     zone_is(&mut house, "America/New_York").await;
     for t in fake.seen_types() {
         assert!(
-            ["auth", "get_config", "subscribe_events", "ping"].contains(&t.as_str()),
+            [
+                "auth",
+                "get_config",
+                "subscribe_events",
+                "subscribe_entities",
+                "ping"
+            ]
+            .contains(&t.as_str()),
             "{t}"
         );
     }

@@ -101,8 +101,11 @@ fn run() -> Result<(), String> {
     log::set_max_level(log::LevelFilter::Info);
     let runtime = addon::runtime().map_err(|e| format!("cannot start the runtime: {e}"))?;
     let (house, _watch) = tokio::sync::watch::channel(House::default());
+    let (states, _entities) = tokio::sync::watch::channel(ha::states::States::default());
     let outcome = runtime.block_on(async {
-        let mut client = Box::pin(ha::run(&args.ha_url, supervisor, house));
+        // No entity is wanted yet, so there is no subscription.
+        let wanted = Vec::new();
+        let mut client = Box::pin(ha::run(&args.ha_url, supervisor, house, states, wanted));
         while !stop.load(Ordering::Relaxed) {
             if let Ok(ended) = tokio::time::timeout(Duration::from_millis(50), &mut client).await {
                 return Some(ended);

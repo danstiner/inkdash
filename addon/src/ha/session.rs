@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 use protocol::Secret;
 use serde_json::{Value, json};
 
+use super::states::EntityId;
+
 /// How long a command, or the sign-in, may go unanswered.
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(30);
 /// How often a ping goes out.
@@ -25,6 +27,8 @@ pub enum Fail {
 pub enum Event {
     SignedIn,
     TimeZone(String),
+    /// The `event` of a `subscribe_entities` message.
+    Entities(Value),
 }
 
 /// What to do after a message or a tick.
@@ -38,6 +42,7 @@ pub struct Step {
 enum Kind {
     Config,
     Subscribe,
+    Entities,
     Ping,
 }
 
@@ -49,6 +54,9 @@ enum Stage {
 
 pub struct Session<'a> {
     token: &'a Secret,
+    wanted: &'a [EntityId],
+    /// The `subscribe_entities` command's id, which its events carry.
+    entities: Option<u64>,
     stage: Stage,
     next_id: u64,
     pending: HashMap<u64, (Kind, Instant)>,
@@ -61,9 +69,11 @@ fn broken<T>(why: &str) -> Result<T, Fail> {
 }
 
 impl<'a> Session<'a> {
-    pub fn new(token: &'a Secret, now: Instant) -> Self {
+    pub fn new(token: &'a Secret, wanted: &'a [EntityId], now: Instant) -> Self {
         Self {
             token,
+            wanted,
+            entities: None,
             stage: Stage::AwaitRequired,
             next_id: 1,
             pending: HashMap::new(),
@@ -147,6 +157,16 @@ impl<'a> Session<'a> {
                 let subscribe = json!({ "event_type": "core_config_updated" });
                 step.send
                     .push(self.command(Kind::Subscribe, "subscribe_events", subscribe, now));
+                if !self.wanted.is_empty() {
+                    self.entities = Some(self.next_id);
+                    let entities = json!({ "entity_ids": self.wanted });
+                    step.send.push(self.command(
+                        Kind::Entities,
+                        "subscribe_entities",
+                        entities,
+                        now,
+                    ));
+                }
             }
             (Stage::AwaitOk, "auth_invalid") => return Err(Fail::Refused),
             (Stage::SignedIn, "result") => self.result(&message, &mut step)?,
@@ -159,7 +179,9 @@ impl<'a> Session<'a> {
                 }
             }
             (Stage::SignedIn, "event") => {
-                if message["event"]["event_type"] == "core_config_updated" {
+                if self.entities.is_some() && message["id"].as_u64() == self.entities {
+                    step.events.push(Event::Entities(message["event"].clone()));
+                } else if message["event"]["event_type"] == "core_config_updated" {
                     step.send
                         .push(self.command(Kind::Config, "get_config", json!({}), now));
                 }

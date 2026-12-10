@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::fixtures::fixture;
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
-use tokio::time::Instant;
+use tokio::time::{Instant, sleep};
 use tokio_tungstenite::tungstenite::Message;
 
 #[derive(Clone, Copy)]
@@ -21,6 +21,8 @@ pub enum Behaviour {
     Serve,
     /// Signs in, then fails every command.
     Fail,
+    /// Signs in and takes the entities, then closes.
+    Lose,
 }
 
 pub struct Fake {
@@ -122,21 +124,30 @@ impl Conn {
             return finish(&mut ws).await;
         }
         send(&mut ws, fixture("auth_ok", 0)).await;
-        self.answer(&mut ws, matches!(behaviour, Behaviour::Fail))
-            .await;
+        self.answer(&mut ws, behaviour).await;
     }
 
-    async fn answer(&mut self, ws: &mut Ws, fail: bool) {
+    async fn answer(&mut self, ws: &mut Ws, behaviour: Behaviour) {
         loop {
             tokio::select! {
                 request = receive(ws, &self.seen) => {
                     let Some(request) = request else { return };
                     let id = request["id"].as_u64().unwrap_or(0);
-                    if fail {
+                    if matches!(behaviour, Behaviour::Fail) {
                         send(ws, fixture("error_result", id)).await;
                         continue;
                     }
                     let reply = match request["type"].as_str().unwrap() {
+                        "subscribe_entities" => {
+                            send(ws, fixture("subscribe_result", id)).await;
+                            send(ws, fixture("entities-added", id)).await;
+                            if matches!(behaviour, Behaviour::Lose) {
+                                // Lets a test see the entities before the drop.
+                                sleep(std::time::Duration::from_millis(500)).await;
+                                return finish(ws).await;
+                            }
+                            continue;
+                        }
                         "get_config" => {
                             let mut reply = fixture("config_result", id);
                             reply["result"]["time_zone"] = self.zone.lock().unwrap().clone().into();

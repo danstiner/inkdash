@@ -1,0 +1,17 @@
+{
+  "id": 0,
+  "type": "event",
+  "event": {
+    "c": {
+      "light.example_lamp": {
+        "+": {
+          "s": "off",
+          "a": {"brightness": 0},
+          "lc": 1767226000.0,
+          "lu": 1767226000.0
+        },
+        "-": {"a": ["friendly_name"]}
+      }
+    }
+  }
+}
