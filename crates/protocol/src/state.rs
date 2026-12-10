@@ -161,17 +161,20 @@ impl<C> Encode<C> for Widget<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SlotId(pub u8);
 
-/// The positions of [`LayoutId::HOME`].
+/// The positions of [`LayoutId::HOME`], numbered in reading order: the header row (two thirds,
+/// then one third), the three top slots, then the four cards.
 pub mod home {
     use super::SlotId;
 
-    pub const TOP_1: SlotId = SlotId(0);
-    pub const TOP_2: SlotId = SlotId(1);
-    pub const TOP_3: SlotId = SlotId(2);
-    pub const CARD_1: SlotId = SlotId(3);
-    pub const CARD_2: SlotId = SlotId(4);
-    pub const CARD_3: SlotId = SlotId(5);
-    pub const CARD_4: SlotId = SlotId(6);
+    pub const HEADER_1: SlotId = SlotId(0);
+    pub const HEADER_2: SlotId = SlotId(1);
+    pub const TOP_1: SlotId = SlotId(2);
+    pub const TOP_2: SlotId = SlotId(3);
+    pub const TOP_3: SlotId = SlotId(4);
+    pub const CARD_1: SlotId = SlotId(5);
+    pub const CARD_2: SlotId = SlotId(6);
+    pub const CARD_3: SlotId = SlotId(7);
+    pub const CARD_4: SlotId = SlotId(8);
 }
 
 impl<C> Encode<C> for SlotId {

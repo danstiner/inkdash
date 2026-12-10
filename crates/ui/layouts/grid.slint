@@ -1,7 +1,17 @@
-// Three slots over four cards. A layout only places slots and gives each its reach: half the
-// gap toward a neighbour, the margin toward a screen edge.
+// A header row of two slots (two thirds and one third), three slots under it, and four cards.
+// A layout only places slots and gives each its reach: half the gap toward a neighbour, the
+// margin toward a screen edge.
 import { Grid, Screen } from "../design/tokens.slint";
 import { Placeholder } from "../widgets/placeholder.slint";
+
+component Header inherits Placeholder {
+    in property <int> column;
+    in property <int> span;
+    x: Grid.left(column);
+    width: Grid.span(span);
+    y: Grid.header-y;
+    height: Grid.header-height;
+}
 
 component Top inherits Placeholder {
     in property <int> column;
@@ -23,20 +33,32 @@ component Slot inherits Placeholder {
 export component GridColumns inherits Rectangle {
     width: Screen.width;
     height: Screen.height;
+    Header {
+        column: 0;
+        span: 8;
+        name: "Header 1";
+        reach: { left: Grid.margin, top: Grid.margin, right: Grid.gutter / 2, bottom: Grid.block-gap / 2 };
+    }
+    Header {
+        column: 8;
+        span: 4;
+        name: "Header 2";
+        reach: { left: Grid.gutter / 2, top: Grid.margin, right: Grid.margin, bottom: Grid.block-gap / 2 };
+    }
     Top {
         column: 0;
         name: "Top 1";
-        reach: { left: Grid.margin, top: Grid.margin, right: Grid.gutter / 2, bottom: Grid.block-gap / 2 };
+        reach: { left: Grid.margin, top: Grid.block-gap / 2, right: Grid.gutter / 2, bottom: Grid.block-gap / 2 };
     }
     Top {
         column: 4;
         name: "Top 2";
-        reach: { left: Grid.gutter / 2, top: Grid.margin, right: Grid.gutter / 2, bottom: Grid.block-gap / 2 };
+        reach: { left: Grid.gutter / 2, top: Grid.block-gap / 2, right: Grid.gutter / 2, bottom: Grid.block-gap / 2 };
     }
     Top {
         column: 8;
         name: "Top 3";
-        reach: { left: Grid.gutter / 2, top: Grid.margin, right: Grid.margin, bottom: Grid.block-gap / 2 };
+        reach: { left: Grid.gutter / 2, top: Grid.block-gap / 2, right: Grid.margin, bottom: Grid.block-gap / 2 };
     }
     Slot {
         column: 0;

@@ -203,6 +203,8 @@ pub fn tokens_keep_their_relations() -> Result<(), String> {
         ("Grid.gutter", g.get_gutter()),
         ("Grid.card-height", g.get_card_height()),
         ("Grid.block-gap", g.get_block_gap()),
+        ("Grid.header-y", g.get_header_y()),
+        ("Grid.header-height", g.get_header_height()),
         ("Grid.top-y", g.get_top_y()),
     ];
     let off: Vec<_> = grid.iter().filter(|(_, v)| v % 8.0 != 0.0).collect();

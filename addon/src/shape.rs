@@ -113,13 +113,13 @@ pub fn context(zone: &TimeZone, now: Timestamp) -> Context {
     }
 }
 
-/// The state to send: the home layout, with the clock in its first top slot.
+/// The state to send: the home layout, with the clock in the header's wide slot.
 pub fn state(context: Context, clock: Clock<'_>) -> DashState<'_> {
     DashState {
         context,
         layout: LayoutId::HOME,
         slots: Slots::from(vec![Slot {
-            id: home::TOP_1,
+            id: home::HEADER_1,
             widget: Widget::Clock(clock),
         }]),
         locale: None,
@@ -156,7 +156,7 @@ mod tests {
         assert_eq!(
             s.slots.iter().collect::<Vec<_>>(),
             [Slot {
-                id: home::TOP_1,
+                id: home::HEADER_1,
                 widget: Widget::Clock(l.clock()),
             }]
         );

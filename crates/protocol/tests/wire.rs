@@ -43,7 +43,7 @@ fn state() -> DashState<'static> {
         context: context(),
         layout: LayoutId::HOME,
         slots: Slots::from(vec![Slot {
-            id: home::TOP_1,
+            id: home::HEADER_1,
             widget: Widget::Clock(clock()),
         }]),
         locale: None,
@@ -237,15 +237,15 @@ fn an_unknown_widget_kind_is_a_placeholder_and_the_rest_still_reads() {
         slots,
         [
             Slot {
-                id: home::TOP_1,
+                id: home::HEADER_1,
                 widget: Widget::Clock(clock())
             },
             Slot {
-                id: home::CARD_1,
+                id: home::TOP_2,
                 widget: Widget::Unknown
             },
             Slot {
-                id: home::TOP_2,
+                id: home::HEADER_2,
                 widget: Widget::Clock(clock())
             },
         ]
@@ -275,7 +275,7 @@ fn a_slot_id_over_255_is_skipped_and_the_rest_still_reads() {
         panic!("not a state");
     };
     let ids: Vec<_> = state.slots.iter().map(|s| s.id).collect();
-    assert_eq!(ids, [home::TOP_1, SlotId(99), home::CARD_4]);
+    assert_eq!(ids, [home::HEADER_1, SlotId(99), home::CARD_2]);
 }
 
 #[test]
@@ -343,7 +343,7 @@ fn a_clock_with_a_bad_body_is_an_error() {
 fn an_unknown_widget_round_trips_as_a_placeholder() {
     let mut s = state();
     s.slots = Slots::from(vec![Slot {
-        id: home::CARD_3,
+        id: home::CARD_1,
         widget: Widget::Unknown,
     }]);
     let message = ToDevice::State(s);
@@ -422,18 +422,18 @@ fn a_state_lists_its_slots_in_order() {
         layout: LayoutId::HOME,
         slots: Slots::from(vec![
             Slot {
-                id: home::TOP_1,
+                id: home::HEADER_1,
                 widget: Widget::Clock(clock()),
             },
             Slot {
-                id: home::CARD_2,
+                id: home::TOP_3,
                 widget: Widget::Unknown,
             },
         ]),
         locale: None,
     };
     let ids: Vec<_> = state.slots.iter().map(|s| s.id).collect();
-    assert_eq!(ids, [home::TOP_1, home::CARD_2]);
+    assert_eq!(ids, [home::HEADER_1, home::TOP_3]);
     assert_eq!(
         state.slots.iter().next().unwrap().widget,
         Widget::Clock(clock())
@@ -518,7 +518,7 @@ fn a_negative_slot_id_is_skipped_and_the_rest_still_reads() {
         panic!("not a state");
     };
     let ids: Vec<_> = state.slots.iter().map(|s| s.id).collect();
-    assert_eq!(ids, [home::CARD_4]);
+    assert_eq!(ids, [home::CARD_2]);
 }
 
 #[test]
@@ -609,6 +609,8 @@ fn a_known_type_with_a_bad_body_is_an_error() {
 fn the_home_layout_has_its_numbers() {
     assert_eq!(LayoutId::HOME, LayoutId(0));
     let numbers = [
+        home::HEADER_1,
+        home::HEADER_2,
         home::TOP_1,
         home::TOP_2,
         home::TOP_3,
@@ -617,7 +619,7 @@ fn the_home_layout_has_its_numbers() {
         home::CARD_3,
         home::CARD_4,
     ];
-    assert_eq!(numbers.map(|id| id.0), [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(numbers.map(|id| id.0), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
 }
 
 #[test]
