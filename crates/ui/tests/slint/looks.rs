@@ -7,6 +7,40 @@ use crate::{centre, show, taps_of};
 
 const VIEWS: [View; 3] = [View::Buttons, View::Checkbox, View::Navigation];
 
+/// Every page.
+const ALL: [View; 18] = {
+    use View::*;
+    [
+        Glyphs,
+        Tokens,
+        Fit,
+        Text,
+        Icons,
+        Buttons,
+        SizedButtons,
+        Checkbox,
+        SizedCheckbox,
+        SizedIcon,
+        Navigation,
+        SizedNavigation,
+        SizedPage,
+        Reach,
+        Dashboard,
+        SizedWidgets,
+        ReachWidget,
+        TouchSizes,
+    ]
+};
+
+fn touch_sizes() -> Pipeline<ui::App> {
+    Pipeline::new(E1003, ui::INK_BLEED, || {
+        let app = ui::app();
+        app.show_touch_sizes();
+        app.show().unwrap();
+        app
+    })
+}
+
 pub fn pipeline(view: View) -> Pipeline<ui::App> {
     Pipeline::new(E1003, ui::INK_BLEED, move || {
         let app = ui::app();
@@ -16,18 +50,19 @@ pub fn pipeline(view: View) -> Pipeline<ui::App> {
     })
 }
 
-/// Each control of `view`, with its look.
-fn looks(view: View) -> Vec<(ControlBox, Option<Look>)> {
+/// Each control of `view`, with its look, and the pipeline whose frames hold the looks.
+fn looks(view: View) -> (Pipeline<ui::App>, Vec<(ControlBox, Option<Look>)>) {
     let mut p = pipeline(view);
     let boxes = ui::controls(p.next());
     let looks = p.looks(&boxes);
-    boxes.into_iter().zip(looks).collect()
+    let all = boxes.into_iter().zip(looks).collect();
+    (p, all)
 }
 
 /// The pixels of `look` inside `r`, as `(x, y, pressed, normal)`.
-fn inside(look: &Look, r: Rect) -> Vec<(u16, u16, u8, u8)> {
-    let pressed = E1003.unpack(look.area.w, &look.pressed);
-    let normal = E1003.unpack(look.area.w, &look.normal);
+fn inside(p: &Pipeline<ui::App>, look: &Look, r: Rect) -> Vec<(u16, u16, u8, u8)> {
+    let pressed = E1003.unpack(look.area.w, &p.pressed().area(look.area));
+    let normal = E1003.unpack(look.area.w, &p.shown().area(look.area));
     let mut found = Vec::new();
     for (i, (&p, &n)) in pressed.iter().zip(&normal).enumerate() {
         let x = look.area.x + (i % usize::from(look.area.w)) as u16;
@@ -42,7 +77,8 @@ fn inside(look: &Look, r: Rect) -> Vec<(u16, u16, u8, u8)> {
 pub fn each_pressed_look_is_the_one_m1_drew() -> Result<(), String> {
     let mut seen = 0;
     for view in VIEWS {
-        for (c, look) in looks(view) {
+        let (p, all) = looks(view);
+        for (c, look) in all {
             let look = look.ok_or("a control has no look")?;
             // M1's way: press the centre of the tap box and draw with the drawn box as a cut zone.
             let (surface, _app) = show(view);
@@ -53,7 +89,7 @@ pub fn each_pressed_look_is_the_one_m1_drew() -> Result<(), String> {
                 pictures: &[],
                 cut: &cut,
             });
-            eq(down.area(look.area), look.pressed)?;
+            eq(down.area(look.area), p.pressed().area(look.area))?;
             // The rect M1 saw change is inside the area.
             let (calm, _app) = show(view);
             let before = Image::of(&calm.render(&Zones {
@@ -73,17 +109,16 @@ pub fn each_pressed_look_is_the_one_m1_drew() -> Result<(), String> {
 
 pub fn a_look_stays_in_its_drawn_box_on_the_grid() -> Result<(), String> {
     for view in VIEWS {
-        for (c, look) in looks(view) {
+        let (p, all) = looks(view);
+        for (c, look) in all {
             let look = look.ok_or("a control has no look")?;
             let wide = c.drawn.aligned(&E1003);
             eq(
                 look.area == look.area.aligned(&E1003) && wide.holds(look.area),
                 true,
             )?;
-            let n = look.area.words() * usize::from(look.area.h);
-            eq((look.normal.len(), look.pressed.len()), (n, n))?;
-            let all = inside(&look, look.area);
-            let drawn = inside(&look, c.drawn);
+            let all = inside(&p, &look, look.area);
+            let drawn = inside(&p, &look, c.drawn);
             eq(drawn.iter().all(|&(_, _, p, _)| p == 0 || p == 15), true)?;
             eq(drawn.iter().any(|&(_, _, p, n)| p != n), true)?;
             let outside = all.len() - drawn.len();
@@ -97,7 +132,7 @@ pub fn a_look_stays_in_its_drawn_box_on_the_grid() -> Result<(), String> {
 }
 
 pub fn a_checkbox_row_s_look_is_its_box() -> Result<(), String> {
-    let all = looks(View::Checkbox);
+    let (_, all) = looks(View::Checkbox);
     let (row, look) = all.first().ok_or("no rows")?;
     let look = look.as_ref().ok_or("no look")?;
     let b = Rect::new(row.drawn.x, row.drawn.y + 18, 36, 36);
@@ -117,9 +152,9 @@ pub fn normal_is_the_frame_before_the_press() -> Result<(), String> {
             levels: p.shown().levels.clone(),
         };
         let boxes = ui::controls(p.next());
-        for look in p.looks(&boxes).into_iter().flatten() {
-            eq(before.area(look.area), look.normal)?;
-        }
+        // The release loads this frame, so the looks must leave it as it was.
+        p.looks(&boxes);
+        eq(p.shown().levels == before.levels, true)?;
     }
     Ok(())
 }
@@ -145,36 +180,48 @@ pub fn a_look_follows_an_update() -> Result<(), String> {
     p.looks(&old);
     p.advance(|app| app.set_view(View::Checkbox), &Zones::default());
     let boxes = ui::controls(p.next());
-    let fresh = looks(View::Checkbox);
-    eq(boxes.len(), fresh.len())?;
+    let (fresh, wanted) = looks(View::Checkbox);
+    eq(boxes.len(), wanted.len())?;
     let now = p.looks(&boxes);
     eq(now.iter().all(Option::is_some), true)?;
-    eq(now, fresh.into_iter().map(|(_, l)| l).collect::<Vec<_>>())
+    eq(
+        now.clone(),
+        wanted.iter().map(|(_, l)| *l).collect::<Vec<_>>(),
+    )?;
+    // And in the pressed frame, the same pixels as a pipeline that drew the page itself.
+    for look in now.into_iter().flatten() {
+        eq(
+            p.pressed().area(look.area) == fresh.pressed().area(look.area),
+            true,
+        )?;
+    }
+    Ok(())
+}
+
+/// The controls of every page the device shows never overlap on the grid: each look is laid
+/// into its own place in the pressed frame, and a control that overlaps one placed before it
+/// has none. The `sized-*` fixtures are left out: their default sizes are made to overlap.
+pub fn no_page_has_overlapping_controls() -> Result<(), String> {
+    let pages = ui::views().iter().map(|&(name, view)| (name, view));
+    for (view, p) in pages
+        .map(|(n, v)| (n, pipeline(v)))
+        .chain([("touch-sizes", touch_sizes())])
+    {
+        let boxes = ui::controls(p.next());
+        for (i, a) in boxes.iter().enumerate() {
+            let a = a.drawn.aligned(&E1003);
+            for b in &boxes[i + 1..] {
+                let overlap = a.intersects(&b.drawn.aligned(&E1003));
+                eq((view, overlap, a, b.drawn), (view, false, a, b.drawn))?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A handler on press, or a focus a press leaves behind, would show here on any page.
 pub fn on_every_view_looks_repeat_and_leave_nothing_to_draw() -> Result<(), String> {
-    use View::*;
-    for view in [
-        Glyphs,
-        Tokens,
-        Fit,
-        Text,
-        Icons,
-        Buttons,
-        SizedButtons,
-        Checkbox,
-        SizedCheckbox,
-        SizedIcon,
-        Navigation,
-        SizedNavigation,
-        SizedPage,
-        Reach,
-        Dashboard,
-        SizedWidgets,
-        ReachWidget,
-        TouchSizes,
-    ] {
+    for view in ALL {
         let mut p = pipeline(view);
         p.first(&Zones::default());
         let first = p.shown().levels.clone();

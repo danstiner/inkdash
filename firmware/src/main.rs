@@ -420,6 +420,18 @@ impl Looks {
             "looks [{name}]: {taken} prepared, settled after {} ms",
             at.elapsed().as_millis()
         );
+        // A control with no look shows no press: say why, once for the page.
+        let (overlapping, blank) = runner.bare();
+        if overlapping > 0 {
+            log::warn!(
+                "looks [{name}]: {overlapping} control(s) overlap one placed before and show no press"
+            );
+        }
+        if blank > 0 {
+            log::warn!(
+                "looks [{name}]: {blank} control(s) redraw nothing when pressed and show no press"
+            );
+        }
         if taken > self.most {
             self.most = taken;
             heap::log("looks ready");
