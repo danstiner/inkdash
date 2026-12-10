@@ -8,7 +8,7 @@ mod states {
     use super::fake_ha::{Behaviour::*, Fake};
     use super::fixtures::fixture;
     use addon::ha::states::{EntityId, States};
-    use addon::ha::{House, run};
+    use addon::ha::{Home, run};
     use protocol::{Secret, UtcMillis};
     use tokio::sync::watch;
 
@@ -123,13 +123,13 @@ mod states {
     #[tokio::test]
     async fn a_reconnect_subscribes_again_and_starts_empty() {
         let fake = Fake::start(vec![Lose, Drop, Serve]).await;
-        let (house, _house_rx) = watch::channel(House::default());
+        let (home, _home_rx) = watch::channel(Home::default());
         let (states_tx, mut states) = watch::channel(States::default());
         let url = fake.url.clone();
         let wanted: Vec<EntityId> = vec![LAMP.into()];
         let _task =
             tokio::spawn(
-                async move { run(&url, Secret::new(TOKEN), house, states_tx, wanted).await },
+                async move { run(&url, Secret::new(TOKEN), home, states_tx, wanted).await },
             );
 
         states.wait_for(|s| s.get(LAMP).is_some()).await.unwrap();
