@@ -209,10 +209,9 @@ pub fn write_time(
     )
 }
 
-/// Writes the time of day with `locale`'s `pattern` but no day period: `{p}` writes nothing
-/// and neither does the white space around it that only set the period apart, nor any
-/// trailing white space. A pattern with no `{p}` is written as [`write_time`] writes it.
-/// Allocates nothing.
+/// Writes the time of day without its day period: `{p}` writes nothing, white space around
+/// it that only set the period apart is dropped, and trailing white space is trimmed. A
+/// pattern with no `{p}` is written as [`write_time`] writes it. Allocates nothing.
 pub fn write_bare_time(
     out: &mut impl fmt::Write,
     locale: Option<&Locale<'_>>,
