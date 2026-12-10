@@ -1,11 +1,14 @@
 use minicbor::Encoder;
 use protocol::{
-    CURRENT, Clock, Context, DashState, Day, Hello, LayoutId, Read, Secret, Slot, SlotId, Slots,
-    TimeZone, TimeZoneChange, ToDevice, UtcMillis, Version, Widget, decode, encode, home,
+    CURRENT, Clock, Context, DashState, Day, Hello, LayoutId, Locale, Period, Periods, Read,
+    Secret, Slot, SlotId, Slots, TimeFormat, TimeZone, TimeZoneChange, ToDevice, UtcMillis,
+    Version, Widget, decode, encode, home,
 };
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/state-v1.cbor");
 const DIAG: &str = include_str!("fixtures/state-v1.diag");
+const LOCALE_FIXTURE: &[u8] = include_bytes!("fixtures/state-v1-locale.cbor");
+const LOCALE_DIAG: &str = include_str!("fixtures/state-v1-locale.diag");
 
 fn day<'a>(starts: i64, weekday: &'a str, date: &'a str) -> Day<'a> {
     Day {
@@ -43,6 +46,7 @@ fn state() -> DashState<'static> {
             id: home::TOP_1,
             widget: Widget::Clock(clock()),
         }]),
+        locale: None,
     }
 }
 
@@ -178,7 +182,7 @@ fn an_unknown_field_is_ignored() {
         .unwrap()
         .u8(0)
         .unwrap();
-    e.array(4).unwrap(); // state
+    e.array(5).unwrap(); // state
     e.array(3).unwrap(); // context
     e.i64(1_765_272_900_000).unwrap();
     e.array(3).unwrap(); // time zone
@@ -196,6 +200,7 @@ fn an_unknown_field_is_ignored() {
     e.str("clock extra").unwrap();
     e.str("widget extra").unwrap();
     e.str("slot extra").unwrap();
+    e.null().unwrap(); // locale
     e.str("state extra").unwrap();
     e.str("message extra").unwrap();
     let read = decode::<ToDevice>(&out).unwrap();
@@ -425,6 +430,7 @@ fn a_state_lists_its_slots_in_order() {
                 widget: Widget::Unknown,
             },
         ]),
+        locale: None,
     };
     let ids: Vec<_> = state.slots.iter().map(|s| s.id).collect();
     assert_eq!(ids, [home::TOP_1, home::CARD_2]);
@@ -637,4 +643,63 @@ fn a_zone_with_no_change_keeps_its_offset() {
     };
     assert_eq!(tz.offset_s_at(UtcMillis(0)), -18_000);
     assert_eq!(tz.offset_s_at(UtcMillis(i64::MAX)), -18_000);
+}
+
+fn with_locale() -> DashState<'static> {
+    DashState {
+        locale: Some(Locale {
+            time: TimeFormat {
+                pattern: "{h}:{mm} {p}",
+                with_weekday: "{E} {h}:{mm} {p}",
+                periods: Periods::from(&PERIODS[..]),
+            },
+            weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+            digits: None,
+        }),
+        ..state()
+    }
+}
+
+const PERIODS: [Period<'static>; 2] = [
+    Period {
+        from: 0,
+        label: "AM",
+    },
+    Period {
+        from: 720,
+        label: "PM",
+    },
+];
+
+#[test]
+fn a_state_with_a_locale_matches_its_fixture() {
+    let want = ToDevice::State(with_locale());
+    assert_eq!(
+        decode::<ToDevice>(LOCALE_FIXTURE).unwrap(),
+        Read::Message(want.clone())
+    );
+    assert_eq!(encode(&want), LOCALE_FIXTURE);
+    assert_eq!(
+        minicbor::display(LOCALE_FIXTURE).to_string(),
+        LOCALE_DIAG.trim_end()
+    );
+}
+
+#[test]
+fn a_state_with_a_locale_round_trips() {
+    let message = ToDevice::State(with_locale());
+    assert_eq!(decode(&encode(&message)).unwrap(), Read::Message(message));
+}
+
+#[test]
+fn a_state_without_a_locale_reads_as_none_and_writes_no_field() {
+    let Read::Message(ToDevice::State(read)) = decode::<ToDevice>(FIXTURE).unwrap() else {
+        panic!("not a state");
+    };
+    assert_eq!(read.locale, None);
+    assert!(
+        !minicbor::display(&encode(&ToDevice::State(state())))
+            .to_string()
+            .ends_with("null]]")
+    );
 }

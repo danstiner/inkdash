@@ -2,6 +2,8 @@ use minicbor::decode::{self, Decoder};
 use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
+use crate::locale::Locale;
+
 /// An instant in milliseconds since the Unix epoch, never a local time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Encode, Decode)]
 #[cbor(transparent)]
@@ -374,4 +376,9 @@ pub struct DashState<'a> {
     pub layout: LayoutId,
     #[b(2)]
     pub slots: Slots<'a>,
+    /// How to write times and weekdays. Only full states carry it; without it the device
+    /// writes 24-hour times with ASCII digits.
+    #[b(3)]
+    #[cbor(skip_if = "Option::is_none")]
+    pub locale: Option<Locale<'a>>,
 }
