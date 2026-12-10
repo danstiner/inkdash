@@ -1,4 +1,3 @@
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -27,10 +26,6 @@ fn secs(n: u64) -> Duration {
     Duration::from_secs(n)
 }
 
-fn peer(n: u8) -> IpAddr {
-    IpAddr::V4(Ipv4Addr::new(192, 0, 2, n))
-}
-
 fn context(ms: i64) -> Context {
     Context {
         now: UtcMillis(ms),
@@ -49,11 +44,6 @@ fn state(n: i64) -> Encoded {
         slots: Slots::from(Vec::new()),
     };
     Some(encode(&ToDevice::State(state)).into())
-}
-
-/// Addresses of one /64 for the same `net`, and of another for another.
-fn peer6(net: u16, host: u16) -> IpAddr {
-    IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, net, 0, 0, 0, host))
 }
 
 fn wrong() -> Upgrade {
@@ -115,15 +105,10 @@ fn rig(first: Encoded) -> Rig {
 }
 
 impl Rig {
-    async fn connect(
-        &self,
-        from: IpAddr,
-        device: &str,
-        up: Upgrade,
-    ) -> (Result<Client, Error>, JoinHandle<()>) {
+    async fn connect(&self, device: &str, up: Upgrade) -> (Result<Client, Error>, JoinHandle<()>) {
         let (near, far) = duplex(up.buffer);
         let server = self.server.clone();
-        let task = tokio::spawn(async move { server.handle(far, from).await });
+        let task = tokio::spawn(async move { server.handle(far).await });
         let mut request = Request::builder()
             .uri(format!("ws://house{}", up.path))
             .header("Host", "house")
@@ -154,8 +139,8 @@ impl Rig {
         (upgraded.map(|(ws, _)| ws), task)
     }
 
-    async fn join(&self, from: u8, device: &str) -> Client {
-        self.connect(peer(from), device, Upgrade::default())
+    async fn join(&self, device: &str) -> Client {
+        self.connect(device, Upgrade::default())
             .await
             .0
             .expect("upgrade")
@@ -196,7 +181,7 @@ async fn unknown_path_is_404() {
         ..Upgrade::default()
     };
     assert_eq!(
-        refusal(r.connect(peer(1), "a1b2c3", up).await.0),
+        refusal(r.connect("a1b2c3", up).await.0),
         StatusCode::NOT_FOUND
     );
 }
@@ -209,7 +194,7 @@ async fn no_token_no_socket() {
         ..Upgrade::default()
     };
     assert_eq!(
-        refusal(r.connect(peer(1), "a1b2c3", none).await.0),
+        refusal(r.connect("a1b2c3", none).await.0),
         StatusCode::UNAUTHORIZED
     );
     let wrong = Upgrade {
@@ -217,100 +202,20 @@ async fn no_token_no_socket() {
         ..Upgrade::default()
     };
     assert_eq!(
-        refusal(r.connect(peer(1), "a1b2c3", wrong).await.0),
+        refusal(r.connect("a1b2c3", wrong).await.0),
         StatusCode::UNAUTHORIZED
     );
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_wrong_token_five_times_is_locked_out() {
+async fn wrong_tokens_never_keep_the_right_one_out() {
     let r = rig(None);
-    for _ in 0..5 {
-        assert_eq!(
-            refusal(r.connect(peer(1), "a1b2c3", wrong()).await.0),
-            StatusCode::UNAUTHORIZED
-        );
-    }
-    // Locked: even the right token gets no socket, and no answer.
-    let (locked, task) = r.connect(peer(1), "a1b2c3", Upgrade::default()).await;
-    assert!(locked.is_err());
-    task.await.unwrap();
-    assert!(
-        r.connect(peer(2), "a1b2c3", Upgrade::default())
-            .await
-            .0
-            .is_ok()
-    );
-    sleep(secs(61)).await;
-    assert!(
-        r.connect(peer(1), "a1b2c3", Upgrade::default())
-            .await
-            .0
-            .is_ok()
-    );
-}
-
-async fn fail(r: &Rig, from: IpAddr, n: usize) {
-    for _ in 0..n {
-        let (result, task) = r.connect(from, "a1b2c3", wrong()).await;
+    for _ in 0..20 {
+        let (result, task) = r.connect("a1b2c3", wrong()).await;
         assert_eq!(refusal(result), StatusCode::UNAUTHORIZED);
         task.await.unwrap();
     }
-}
-
-async fn locked(r: &Rig, from: IpAddr) -> bool {
-    r.connect(from, "a1b2c3", Upgrade::default())
-        .await
-        .0
-        .is_err()
-}
-
-#[tokio::test(start_paused = true)]
-async fn failures_older_than_a_minute_are_forgotten() {
-    let r = rig(None);
-    fail(&r, peer(1), 4).await;
-    sleep(secs(61)).await;
-    fail(&r, peer(1), 4).await;
-    assert!(!locked(&r, peer(1)).await);
-    fail(&r, peer(1), 1).await;
-    assert!(locked(&r, peer(1)).await);
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_ipv6_net_shares_one_lockout() {
-    let r = rig(None);
-    for host in 1..=5 {
-        fail(&r, peer6(1, host), 1).await;
-    }
-    assert!(locked(&r, peer6(1, 99)).await);
-    assert!(!locked(&r, peer6(2, 1)).await);
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_ipv4_mapped_address_shares_the_ipv4_lockout() {
-    let r = rig(None);
-    fail(&r, peer(7), 5).await;
-    let mapped = match peer(7) {
-        IpAddr::V4(v4) => IpAddr::V6(v4.to_ipv6_mapped()),
-        IpAddr::V6(_) => unreachable!(),
-    };
-    assert!(locked(&r, mapped).await);
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_oldest_is_evicted_at_the_cap_and_new_addresses_are_still_tracked() {
-    let r = rig(None);
-    fail(&r, peer6(0, 1), 5).await;
-    assert!(locked(&r, peer6(0, 1)).await);
-    // A flood of other nets, all within the minute, fills the table and pushes the oldest out.
-    for net in 1..=256 {
-        sleep(Duration::from_millis(10)).await;
-        fail(&r, peer6(net, 1), 1).await;
-    }
-    assert!(!locked(&r, peer6(0, 1)).await);
-    // The newest address was tracked, not refused: four more failures lock it.
-    fail(&r, peer6(256, 1), 4).await;
-    assert!(locked(&r, peer6(256, 1)).await);
+    assert!(r.connect("a1b2c3", Upgrade::default()).await.0.is_ok());
 }
 
 #[tokio::test(start_paused = true)]
@@ -318,7 +223,7 @@ async fn a_slow_upgrade_is_dropped() {
     let r = rig(None);
     let (near, far) = duplex(1024);
     let server = r.server.clone();
-    let task = tokio::spawn(async move { server.handle(far, peer(1)).await });
+    let task = tokio::spawn(async move { server.handle(far).await });
     let start = tokio::time::Instant::now();
     task.await.unwrap();
     assert_eq!(start.elapsed(), TIMING.upgrade_within);
@@ -333,7 +238,7 @@ async fn no_hello_headers_no_socket() {
         ..Upgrade::default()
     };
     assert_eq!(
-        refusal(r.connect(peer(1), "a1b2c3", up).await.0),
+        refusal(r.connect("a1b2c3", up).await.0),
         StatusCode::BAD_REQUEST
     );
 }
@@ -341,14 +246,14 @@ async fn no_hello_headers_no_socket() {
 #[tokio::test(start_paused = true)]
 async fn an_upgrade_gets_the_state() {
     let r = rig(state(1));
-    let mut ws = r.join(1, "a1b2c3").await;
+    let mut ws = r.join("a1b2c3").await;
     assert_eq!(binary(&mut ws).await, &*state(1).unwrap());
 }
 
 #[tokio::test(start_paused = true)]
 async fn the_same_state_is_not_sent_twice() {
     let r = rig(state(1));
-    let mut ws = r.join(1, "a1b2c3").await;
+    let mut ws = r.join("a1b2c3").await;
     assert_eq!(binary(&mut ws).await, &*state(1).unwrap());
     r.states.send(state(1)).unwrap();
     r.states.send(state(2)).unwrap();
@@ -362,8 +267,8 @@ async fn the_same_state_is_not_sent_twice() {
 #[tokio::test(start_paused = true)]
 async fn a_new_state_is_sent_once_to_each_device() {
     let r = rig(state(1));
-    let mut a = r.join(1, "a1b2c3").await;
-    let mut b = r.join(2, "d4e5f6").await;
+    let mut a = r.join("a1b2c3").await;
+    let mut b = r.join("d4e5f6").await;
     assert_eq!(binary(&mut a).await, &*state(1).unwrap());
     r.states.send(state(2)).unwrap();
     assert_eq!(binary(&mut a).await, &*state(2).unwrap());
@@ -376,7 +281,7 @@ async fn a_new_state_is_sent_once_to_each_device() {
 #[tokio::test(start_paused = true)]
 async fn a_heartbeat_and_a_ping_every_period() {
     let r = rig(None);
-    let mut ws = r.join(1, "a1b2c3").await;
+    let mut ws = r.join("a1b2c3").await;
     let start = Instant::now();
     for n in 1..=3 {
         let bytes = binary_then_ping(&mut ws).await;
@@ -402,7 +307,7 @@ async fn binary_then_ping(ws: &mut Client) -> Vec<u8> {
 #[tokio::test(start_paused = true)]
 async fn a_silent_device_is_dropped() {
     let r = rig(None);
-    let (ws, task) = r.connect(peer(1), "a1b2c3", Upgrade::default()).await;
+    let (ws, task) = r.connect("a1b2c3", Upgrade::default()).await;
     let _ws = ws.unwrap();
     let start = Instant::now();
     task.await.unwrap();
@@ -416,7 +321,7 @@ async fn a_device_that_stops_reading_is_dropped_at_the_quiet_limit() {
         buffer: 20,
         ..Upgrade::default()
     };
-    let (ws, task) = r.connect(peer(1), "a1b2c3", up).await;
+    let (ws, task) = r.connect("a1b2c3", up).await;
     // Never read: the pipe fills and a send blocks.
     let _ws = ws.unwrap();
     let start = Instant::now();
@@ -427,7 +332,7 @@ async fn a_device_that_stops_reading_is_dropped_at_the_quiet_limit() {
 #[tokio::test(start_paused = true)]
 async fn a_device_that_only_pings_stays() {
     let r = rig(None);
-    let (ws, task) = r.connect(peer(1), "a1b2c3", Upgrade::default()).await;
+    let (ws, task) = r.connect("a1b2c3", Upgrade::default()).await;
     let mut ws = ws.unwrap();
     for _ in 0..5 {
         sleep(secs(100)).await;
@@ -450,7 +355,7 @@ async fn another_major_is_told_and_closed() {
         major: CURRENT.major + 1,
         ..Upgrade::default()
     };
-    let (ws, task) = r.connect(peer(1), "a1b2c3", up).await;
+    let (ws, task) = r.connect("a1b2c3", up).await;
     let mut ws = ws.unwrap();
     // One heartbeat in our own version, never the state.
     assert!(is_heartbeat(&binary(&mut ws).await));
