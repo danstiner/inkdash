@@ -202,8 +202,9 @@ fn widgets_and_layouts_keep_to_their_contract() {
         for line in std::fs::read_to_string(&file).unwrap().lines() {
             if line.starts_with("import") {
                 let from = line.split('"').nth(1).unwrap_or_default();
+                // A layout names no widget: it places slots, and each shows what it is told to.
                 assert!(
-                    from == "../design/tokens.slint" || from.starts_with("../widgets/"),
+                    from == "../design/tokens.slint" || from == "../widgets/widget.slint",
                     "{file:?}: {line}"
                 );
             }

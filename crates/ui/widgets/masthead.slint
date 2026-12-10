@@ -1,0 +1,38 @@
+// The home's weekday and date, and one line under them that says how the link to the add-on
+// stands.
+import { Space, Type } from "../design/tokens.slint";
+import { BodyEmphasized, Headline, Title } from "../design/type.slint";
+
+// What the masthead says. `ui::dashboard::show` sets it; until then it is an invented day, for
+// the gallery.
+export global MastheadText {
+    in property <string> weekday: "Wednesday";
+    in property <string> date: "30 September";
+    in property <string> line: "Last updated Tue 21:40";
+}
+
+export component Masthead inherits Rectangle {
+    // The date is set close under the weekday, a line of each style apart.
+    property <length> date-y: Type.headline.line-pitch;
+    property <length> line-y: date-y + Type.title.line-pitch + Space.s;
+    Headline {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        text: MastheadText.weekday;
+    }
+    // A part under the weekday is drawn only where all of it fits.
+    if root.height >= date-y + Type.title.box-height: Title {
+        x: 0;
+        y: date-y;
+        width: parent.width;
+        text: MastheadText.date;
+    }
+    // The line keeps its rows whether it says anything or not, so it moves nothing above it.
+    if root.height >= line-y + Type.body-emphasized.box-height: BodyEmphasized {
+        x: 0;
+        y: line-y;
+        width: parent.width;
+        text: MastheadText.line;
+    }
+}

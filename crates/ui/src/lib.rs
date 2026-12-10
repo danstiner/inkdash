@@ -10,7 +10,9 @@ use std::rc::Rc;
 
 use render::{ControlBox, Rect};
 use slint::platform::WindowEvent;
-use slint::{ComponentHandle, LogicalPosition, Model, ModelRc, PhysicalSize, VecModel};
+use slint::{
+    ComponentHandle, LogicalPosition, Model, ModelRc, PhysicalSize, SharedString, VecModel,
+};
 
 pub use gallery::Gallery;
 pub use text::printable;
@@ -87,8 +89,11 @@ pub fn target_rect(i: usize) -> (u16, u16, u16, u16) {
     }
 }
 
-/// Makes the app. Panics unless `fonts::install()` ran on this thread before Slint started:
-/// Slint would otherwise find and use the machine's fonts.
+/// Makes the app. Its masthead shows an invented day, as the gallery's pages show invented
+/// text, until `dashboard::show` says what the device has seen.
+///
+/// Panics unless `fonts::install()` ran on this thread before Slint started: Slint would
+/// otherwise find and use the machine's fonts.
 pub fn app() -> App {
     let mut ours: Vec<&str> = fonts::FILES.iter().map(|f| f.family).collect();
     ours.sort_unstable();
@@ -102,6 +107,7 @@ pub fn app() -> App {
     );
     let app = App::new().expect("Slint's platform is set");
     icons::install(&app);
+    app.set_widgets(dashboard::WIDGETS.map(SharedString::from).into());
     app
 }
 

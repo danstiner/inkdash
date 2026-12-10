@@ -1,9 +1,9 @@
 // Three slots over four cards. A layout only places slots and gives each its reach: half the
 // gap toward a neighbour, the margin toward a screen edge.
 import { Grid, Screen } from "../design/tokens.slint";
-import { Placeholder } from "../widgets/placeholder.slint";
+import { Widget } from "../widgets/widget.slint";
 
-component Top inherits Placeholder {
+component Top inherits Widget {
     in property <int> column;
     x: Grid.left(column);
     width: Grid.span(4);
@@ -11,7 +11,7 @@ component Top inherits Placeholder {
     height: Grid.top-height;
 }
 
-component Slot inherits Placeholder {
+component Slot inherits Widget {
     in property <int> column;
     x: Grid.left(column);
     width: Grid.span(3);
@@ -19,43 +19,52 @@ component Slot inherits Placeholder {
     height: Grid.card-height;
 }
 
-// Slots are named by position. Which widget fills each one is configuration, not part of the layout.
+// Slots are named by position. Which widget fills each one is configuration, not part of the
+// layout: `widgets` has a name for each slot, in the order they are placed here.
 export component GridColumns inherits Rectangle {
+    in property <[string]> widgets;
     width: Screen.width;
     height: Screen.height;
     Top {
         column: 0;
         name: "Top 1";
+        widget: root.widgets[0];
         reach: { left: Grid.margin, top: Grid.margin, right: Grid.gutter / 2, bottom: Grid.block-gap / 2 };
     }
     Top {
         column: 4;
         name: "Top 2";
+        widget: root.widgets[1];
         reach: { left: Grid.gutter / 2, top: Grid.margin, right: Grid.gutter / 2, bottom: Grid.block-gap / 2 };
     }
     Top {
         column: 8;
         name: "Top 3";
+        widget: root.widgets[2];
         reach: { left: Grid.gutter / 2, top: Grid.margin, right: Grid.margin, bottom: Grid.block-gap / 2 };
     }
     Slot {
         column: 0;
         name: "Card 1";
+        widget: root.widgets[3];
         reach: { left: Grid.margin, top: Grid.block-gap / 2, right: Grid.gutter / 2, bottom: Grid.margin };
     }
     Slot {
         column: 3;
         name: "Card 2";
+        widget: root.widgets[4];
         reach: { left: Grid.gutter / 2, top: Grid.block-gap / 2, right: Grid.gutter / 2, bottom: Grid.margin };
     }
     Slot {
         column: 6;
         name: "Card 3";
+        widget: root.widgets[5];
         reach: { left: Grid.gutter / 2, top: Grid.block-gap / 2, right: Grid.gutter / 2, bottom: Grid.margin };
     }
     Slot {
         column: 9;
         name: "Card 4";
+        widget: root.widgets[6];
         reach: { left: Grid.gutter / 2, top: Grid.block-gap / 2, right: Grid.margin, bottom: Grid.margin };
     }
 }

@@ -1,9 +1,9 @@
 // Test-only: one stand-in across the screen. `ui::layouts()` does not list it.
 import { Grid } from "../design/tokens.slint";
-import { Placeholder } from "../widgets/placeholder.slint";
+import { Widget } from "../widgets/widget.slint";
 
 export component TestColumns inherits Rectangle {
-    Placeholder {
+    Widget {
         x: Grid.margin;
         y: Grid.top-y;
         width: parent.width - 2 * Grid.margin;

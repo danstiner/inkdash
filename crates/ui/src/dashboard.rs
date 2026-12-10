@@ -1,11 +1,12 @@
 //! What the dashboard says of what the device has seen. The firmware fills a `Seen` from its
-//! link to the add-on; nothing here reads a clock.
+//! link to the add-on and calls `show`; nothing here reads a clock.
 
 use protocol::{
     Clock, DashState, Day, Locale, TimeFormat, TimeZone, UtcMillis, Widget, write_time,
 };
+use slint::ComponentHandle;
 
-use crate::printable;
+use crate::{App, MastheadText, printable};
 
 /// The widget in each slot of the grid layout, by the slot's number (`protocol::home`).
 /// "" is the stand-in.
@@ -64,6 +65,14 @@ pub fn masthead(seen: &Seen) -> Masthead {
         date: printable(day.map_or("", |d| d.date)),
         line: printable(&line(seen)),
     }
+}
+
+/// Sets the masthead's text. A text that is the same redraws nothing.
+pub fn show(app: &App, seen: &Seen) {
+    let (text, shown) = (masthead(seen), app.global::<MastheadText>());
+    shown.set_weekday(text.weekday.into());
+    shown.set_date(text.date.into());
+    shown.set_line(text.line.into());
 }
 
 /// When the masthead next changes with no word from the add-on: a day of the clock starts,

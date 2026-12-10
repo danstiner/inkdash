@@ -6,7 +6,7 @@ use ui::View;
 use crate::{MARGIN, SPAN, STEP, cell, ink_inside, page, show, sized, taps_of, whole};
 
 /// The seven slots of the grid layout, from the app's own `Grid`: three on top, four cards.
-fn slots(app: &ui::App) -> Vec<Rect> {
+pub fn slots(app: &ui::App) -> Vec<Rect> {
     let g = app.global::<ui::Grid>();
     let at = |column: i32, span: i32, y: f32, h: f32| {
         Rect::new(
@@ -23,6 +23,8 @@ fn slots(app: &ui::App) -> Vec<Rect> {
 
 pub fn the_slots_sit_on_the_grid() -> Result<(), String> {
     let (surface, app) = show(View::Dashboard);
+    // No widget in any slot: seven stand-ins.
+    app.set_widgets(Default::default());
     let p = page(&surface);
     for s in slots(&app) {
         // A stand-in's outline is its slot, no more and no less.
