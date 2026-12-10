@@ -798,11 +798,69 @@ fn a_second_redraw_reuses_its_buffer() -> Result<(), String> {
     eq(p.shown().levels.as_ptr() == at, true)
 }
 
+/// Every pixel that `advance` or `redraw` changes in the kept frame lies inside the union of
+/// the updates it returns: the promotion of queued updates rests on it.
+fn changed_pixels_lie_inside_the_updates() -> Result<(), String> {
+    type Change = fn(&Pipe);
+    let changes: [(&str, Change); 7] = [
+        ("lit", |c| c.set_lit(true)),
+        ("grey", |c| c.set_grey(true)),
+        ("note", |c| c.set_note("Hi".into())),
+        ("accent", |c| c.set_accent("A".into())),
+        ("wash", |c| c.set_wash(true)),
+        ("lit2 and lit3", |c| {
+            c.set_lit2(true);
+            c.set_lit3(true);
+        }),
+        ("toggled", |c| c.set_toggled(true)),
+    ];
+    let w = usize::from(E1003.width);
+    for (name, change) in changes {
+        for by_redraw in [false, true] {
+            let mut p = pipe();
+            p.first(&Zones::default());
+            // A second change, so the first one's state is the one measured from.
+            p.advance(|c| c.set_note("Ho".into()), &Zones::default());
+            let old = p.shown().levels.clone();
+            let updates = if by_redraw {
+                p.redraw(change, &Zones::default())
+            } else {
+                p.advance(change, &Zones::default())
+            };
+            let new = &p.shown().levels;
+            let inside = |x: usize, y: usize| {
+                updates.iter().any(|u| {
+                    let (x, y) = (x as u16, y as u16);
+                    x >= u.area.x && x < u.area.right() && y >= u.area.y && y < u.area.bottom()
+                })
+            };
+            let (old, new) = (
+                E1003.unpack(E1003.width, &old),
+                E1003.unpack(E1003.width, new),
+            );
+            let outside = (0..old.len()).find(|&i| old[i] != new[i] && !inside(i % w, i / w));
+            if let Some(i) = outside {
+                let how = if by_redraw { "redraw" } else { "advance" };
+                return Err(format!(
+                    "{name} by {how}: pixel {},{} changed outside",
+                    i % w,
+                    i / w
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn main() {
     golden::run(
         GOLDENS.as_ref(),
         vec![
             Case::new("on_the_main_thread", on_the_main_thread),
+            Case::new(
+                "changed_pixels_lie_inside_the_updates",
+                changed_pixels_lie_inside_the_updates,
+            ),
             Case::new(
                 "a_draw_is_counted_as_one_walk_and_a_screen_of_pixels",
                 a_draw_is_counted_as_one_walk_and_a_screen_of_pixels,

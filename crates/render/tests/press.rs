@@ -740,3 +740,37 @@ fn clear_ghost_survives_a_merge_either_way() {
     queue(&mut r, SPANNING);
     assert_eq!(done(&mut r), (1, vec![DU, GC16]));
 }
+
+#[test]
+fn waveforms_order_by_strength() {
+    assert!(Waveform::Du < Waveform::Gc16);
+}
+
+#[test]
+fn queued_overlapping_updates_never_put_a_grey_under_du() {
+    let (mut seed, mut fingers) = (0x1234_5678_u32, 0x2468_ace1_u32);
+    for round in 0..30 {
+        let mut r = Rig::new();
+        for _ in 0..2 + rand(&mut seed, 5) {
+            let cells = (0..1 + rand(&mut seed, 3)).fold(0u16, |m, _| m | 1 << rand(&mut seed, 16));
+            let mut u = r.flip(cells);
+            u.clear_ghost = rand(&mut seed, 4) == 0;
+            r.s.update(u);
+            // A touch or a lift now and then, from its own numbers, so held controls take part.
+            let now = r.m.now();
+            match rand(&mut fingers, 6) {
+                0 => drop(r.s.touch((200, 140), now)),
+                1 => r.s.lift(now),
+                _ => {}
+            }
+            for _ in 0..rand(&mut seed, 4) {
+                r.s.step(&mut r.m, &r.page)
+                    .unwrap_or_else(|e| panic!("round {round}: {e:?}"));
+            }
+        }
+        r.s.lift(r.m.now());
+        set_controls(&mut r.s, r.flips);
+        r.steps(None);
+        assert!(r.is_as_expected(), "round {round}");
+    }
+}

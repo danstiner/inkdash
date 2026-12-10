@@ -1,6 +1,7 @@
 use crate::surface::Work;
 use crate::{ControlBox, Frame, Panel, Rect, Surface, Zones, ends_grey, put};
 
+/// The derived order means "stronger": `max` of two waveforms is the one that settles more.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Waveform {
     /// Every changed pixel ends black or white: fast, no flash.
