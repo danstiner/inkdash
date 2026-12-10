@@ -9,6 +9,12 @@ use tungstenite::{Error, HandshakeError, Message, http};
 
 use crate::{Change, Link};
 
+/// The Wi-Fi network the device joins.
+pub struct Wifi {
+    pub name: Secret,
+    pub password: Secret,
+}
+
 /// Where the add-on is and how the device introduces itself. `Debug` shows neither the
 /// host nor the token.
 pub struct Settings {
@@ -30,6 +36,26 @@ impl std::fmt::Debug for Settings {
     }
 }
 
+/// What NVS held: either group may be there without the other.
+#[derive(Debug, Default)]
+pub struct Stored {
+    pub wifi: Option<Wifi>,
+    pub addon: Option<Settings>,
+}
+
+impl Stored {
+    /// Only when both groups are there.
+    pub fn is_set_up(&self) -> bool {
+        self.wifi.is_some() && self.addon.is_some()
+    }
+}
+
+impl std::fmt::Debug for Wifi {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Wifi").finish_non_exhaustive()
+    }
+}
+
 /// How long the link waits for each thing.
 #[derive(Clone, Copy, Debug)]
 pub struct Timing {
@@ -37,6 +63,10 @@ pub struct Timing {
     pub connect: Duration,
     /// A read gives up after this, so the rules' `tick` runs.
     pub read: Duration,
+    /// With nothing heard for this long, the device pings.
+    pub ping_every: Duration,
+    /// The session ends when nothing at all arrives this long after a ping.
+    pub pong_within: Duration,
 }
 
 impl Default for Timing {
@@ -44,6 +74,8 @@ impl Default for Timing {
         Timing {
             connect: Duration::from_secs(10),
             read: Duration::from_secs(5),
+            ping_every: Duration::from_secs(150),
+            pong_within: Duration::from_secs(30),
         }
     }
 }
@@ -108,7 +140,8 @@ fn timed_out(e: &Error) -> bool {
 }
 
 /// One connection over any stream, until it ends. The stream's reads must time out after
-/// `timing.read`, as `plain`'s do. Binary frames go to the rules; pongs for the add-on's pings are sent.
+/// `timing.read`, as `plain`'s do. Binary frames go to the rules; any frame counts as
+/// the add-on being alive.
 pub fn session<S: Read + Write>(
     stream: S,
     settings: &Settings,
@@ -159,11 +192,15 @@ fn run_session<S: Read + Write>(
         }
     };
     log::debug!("link: connected");
+    let mut last_heard = Instant::now();
+    let mut pinged: Option<Instant> = None;
     loop {
         match ws.read() {
             Ok(Message::Close(_)) => return End::Closed,
             Ok(message) => {
                 let now = Instant::now();
+                last_heard = now;
+                pinged = None;
                 if let Message::Binary(frame) = message {
                     for change in link.heard(&frame, now) {
                         sink(change, link);
@@ -181,5 +218,154 @@ fn run_session<S: Read + Write>(
         for change in link.tick(now) {
             sink(change, link);
         }
+        match pinged {
+            Some(at) if now.duration_since(at) >= timing.pong_within => return End::Closed,
+            Some(_) => {}
+            None if now.duration_since(last_heard) >= timing.ping_every => {
+                if ws.send(Message::Ping(Vec::new().into())).is_err() {
+                    return End::Closed;
+                }
+                pinged = Some(now);
+            }
+            None => {}
+        }
+    }
+}
+
+/// What `step` needs of the world, so tests need not wait.
+struct World<N, Z> {
+    now: N,
+    sleep: Z,
+}
+
+/// Sleeps until `until`, calling `tick` when the rules ask.
+fn wait<N: FnMut() -> Instant, Z: FnMut(Duration)>(
+    world: &mut World<N, Z>,
+    until: Instant,
+    link: &mut Link,
+    sink: &mut impl FnMut(Change, &Link),
+) {
+    loop {
+        let now = (world.now)();
+        for change in link.tick(now) {
+            sink(change, link);
+        }
+        let next = link.next_tick().map_or(until, |t| t.min(until));
+        if now >= until {
+            return;
+        }
+        (world.sleep)(
+            next.saturating_duration_since(now)
+                .max(Duration::from_millis(1)),
+        );
+    }
+}
+
+/// One attempt and the wait after it. `parked` is set once the settings can never connect.
+fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
+    settings: &Settings,
+    timing: &Timing,
+    connect: &mut impl FnMut(&Settings) -> io::Result<S>,
+    link: &mut Link,
+    sink: &mut impl FnMut(Change, &Link),
+    world: &mut World<N, Z>,
+    parked: &mut bool,
+) {
+    match connect(settings) {
+        Ok(stream) => {
+            session(stream, settings, timing, link, sink);
+        }
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => {
+            if !*parked {
+                *parked = true;
+                log::warn!("link: these settings cannot connect on this build; waiting");
+            }
+            // Only the rules' grace runs.
+            link.closed((world.now)());
+            let until = (world.now)() + Duration::from_secs(60);
+            wait(world, until, link, sink);
+            return;
+        }
+        Err(e) => {
+            log::debug!("link: connect failed: {:?}", e.kind());
+            link.closed((world.now)());
+        }
+    }
+    let until = (world.now)() + link.retry_in();
+    wait(world, until, link, sink);
+}
+
+/// Never returns. `connect` opens a stream; `sink` gets each change and must not block.
+pub fn run<S: Read + Write>(
+    settings: &Settings,
+    timing: &Timing,
+    mut connect: impl FnMut(&Settings) -> io::Result<S>,
+    mut sink: impl FnMut(Change, &Link),
+    mut link: Link,
+) -> ! {
+    let mut world = World {
+        now: Instant::now,
+        sleep: std::thread::sleep,
+    };
+    let mut parked = false;
+    loop {
+        step(
+            settings,
+            timing,
+            &mut connect,
+            &mut link,
+            &mut sink,
+            &mut world,
+            &mut parked,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+    use crate::{GRACE, Status};
+
+    fn settings() -> Settings {
+        Settings {
+            host: "localhost".into(),
+            port: 1,
+            token: Secret::new("invented-token"),
+            pin: None,
+            device: "a1b2c3".into(),
+            firmware: "0.0.0".into(),
+        }
+    }
+
+    #[test]
+    fn lost_is_reported_while_the_server_is_down() {
+        let start = Instant::now();
+        let elapsed = Cell::new(Duration::ZERO);
+        let mut world = World {
+            now: || start + elapsed.get(),
+            sleep: |d| elapsed.set(elapsed.get() + d),
+        };
+        let mut link = Link::new(64);
+        let mut seen = Vec::new();
+        let mut connect = |_: &Settings| -> io::Result<TcpStream> {
+            Err(io::ErrorKind::ConnectionRefused.into())
+        };
+        let mut parked = false;
+        while link.status() != Status::Lost {
+            assert!(elapsed.get() < GRACE * 2, "never lost");
+            step(
+                &settings(),
+                &Timing::default(),
+                &mut connect,
+                &mut link,
+                &mut |c, _| seen.push(c),
+                &mut world,
+                &mut parked,
+            );
+        }
+        assert_eq!(seen, [Change::Status(Status::Lost)]);
+        assert!(elapsed.get() >= GRACE && elapsed.get() < GRACE + Duration::from_secs(120));
     }
 }

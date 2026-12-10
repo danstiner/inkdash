@@ -3,9 +3,9 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use link::{Change, End, Link, Settings, Status, Timing, plain, session};
+use link::{Change, End, Link, Settings, Status, Stored, Timing, Wifi, plain, run, session};
 use protocol::{
     Clock, Context, DashState, Day, LayoutId, Secret, Slot, Slots, TimeZone, ToDevice, UtcMillis,
     Widget, encode, home,
@@ -30,6 +30,8 @@ fn quick() -> Timing {
     Timing {
         connect: Duration::from_secs(5),
         read: Duration::from_millis(20),
+        ping_every: Duration::from_secs(60),
+        pong_within: Duration::from_secs(60),
     }
 }
 
@@ -149,6 +151,23 @@ fn a_pin_without_tls_never_connects() {
 }
 
 #[test]
+fn wifi_alone_is_half_set_up() {
+    let wifi = || Wifi {
+        name: Secret::new("invented-network"),
+        password: Secret::new("invented-password"),
+    };
+    let mut stored = Stored {
+        wifi: Some(wifi()),
+        addon: None,
+    };
+    assert!(!stored.is_set_up());
+    stored.addon = Some(settings(1));
+    assert!(stored.is_set_up());
+    stored.wifi = None;
+    assert!(!stored.is_set_up());
+}
+
+#[test]
 fn a_state_reaches_the_sink() {
     let (listener, port) = listener();
     let handle = client(port, quick());
@@ -162,6 +181,21 @@ fn a_state_reaches_the_sink() {
     assert!(changes.contains(&Change::State), "{changes:?}");
     assert_eq!(link.state().unwrap().context, context());
     assert_eq!(link.status(), Status::Online);
+}
+
+#[test]
+fn a_text_frame_is_dropped() {
+    let (listener, port) = listener();
+    let handle = client(port, quick());
+    let (mut ws, _) = accept(&listener);
+    ws.send(Message::Text(
+        String::from_utf8_lossy(&state()).into_owned().into(),
+    ))
+    .unwrap();
+    thread::sleep(Duration::from_millis(200));
+    ws.close(None).ok();
+    let (_, link, changes) = handle.join().unwrap();
+    assert!(changes.is_empty() && link.state().is_none());
 }
 
 #[test]
@@ -180,6 +214,101 @@ fn a_401_is_refused() {
     let (end, link, _) = handle.join().unwrap();
     assert_eq!(end, End::Refused);
     assert_eq!(link.retry_in(), Duration::from_secs(60));
+}
+
+#[test]
+fn a_ping_is_answered() {
+    let (listener, port) = listener();
+    let handle = client(port, quick());
+    let (mut ws, _) = accept(&listener);
+    ws.send(Message::Ping(vec![7].into())).unwrap();
+    let Message::Pong(pong) = ws.read().unwrap() else {
+        panic!("no pong");
+    };
+    assert_eq!(&pong[..], &[7]);
+    ws.close(None).ok();
+    handle.join().unwrap();
+}
+
+#[test]
+fn a_closed_server_is_tried_again() {
+    let (listener, port) = listener();
+    thread::spawn(move || {
+        let settings = settings(port);
+        run(
+            &settings,
+            &quick(),
+            |s| plain(s, &quick()),
+            |_, _| {},
+            Link::new(4096),
+        )
+    });
+    // A second connection only comes if the client tries again; fail rather than hang.
+    listener.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    for _ in 0..2 {
+        let stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+                Err(e) => panic!("no connection: {e}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        let mut ws = accept_hdr(stream, |_: &Request, res: Response| Ok(res)).unwrap();
+        ws.close(None).ok();
+        while ws.read().is_ok() {}
+    }
+}
+
+#[test]
+fn an_idle_link_pings_and_ends_without_a_pong() {
+    let (listener, port) = listener();
+    let timing = Timing {
+        ping_every: Duration::from_millis(100),
+        pong_within: Duration::from_millis(200),
+        ..quick()
+    };
+    let started = Instant::now();
+    let handle = client(port, timing);
+    // Held open and never read, so no pong goes back.
+    let (ws, _) = accept(&listener);
+    let (end, link, _) = handle.join().unwrap();
+    assert_eq!(end, End::Closed);
+    assert!(started.elapsed() < Duration::from_secs(3));
+    assert_eq!(link.retry_in(), Duration::from_secs(1));
+    drop(ws);
+}
+
+#[test]
+fn a_quiet_link_with_pongs_stays_up() {
+    let (listener, port) = listener();
+    let timing = Timing {
+        ping_every: Duration::from_millis(100),
+        pong_within: Duration::from_millis(300),
+        ..quick()
+    };
+    let handle = client(port, timing);
+    let (mut ws, _) = accept(&listener);
+    ws.get_ref()
+        .set_read_timeout(Some(Duration::from_millis(50)))
+        .unwrap();
+    let started = Instant::now();
+    let mut pings = 0;
+    while started.elapsed() < Duration::from_millis(900) {
+        // Reading answers each ping with a pong.
+        if let Ok(Message::Ping(_)) = ws.read() {
+            pings += 1;
+        }
+    }
+    assert!(pings >= 4, "{pings} pings");
+    assert!(
+        !handle.is_finished(),
+        "the session ended while it was answered"
+    );
+    ws.close(None).ok();
+    while ws.read().is_ok() {}
+    assert_eq!(handle.join().unwrap().0, End::Closed);
 }
 
 #[test]
