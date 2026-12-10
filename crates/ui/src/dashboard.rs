@@ -16,9 +16,8 @@ const DAY_MS: i64 = 86_400_000;
 /// Days back after which the line stops dating the last word.
 const STALE_DAYS: i64 = 7;
 
-/// How the line writes a time for a state with no locale: the fallback's 24 hours, with
-/// English short weekdays like the line's own words. The fallback alone has no weekday, and a
-/// time some days old would read as today's.
+/// For a state with no locale: the fallback's time with English short weekdays. The fallback
+/// has no weekday, and a time some days old would read as today's.
 const ENGLISH: Locale = Locale {
     time: TimeFormat {
         with_weekday: "{E} {HH}:{mm}",
@@ -40,7 +39,7 @@ pub enum Heard {
     UpdateNeeded,
 }
 
-/// What the device has seen. The default is a device that is not set up.
+/// The default is a device that is not set up.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Seen<'a> {
     /// The last state heard.
@@ -71,7 +70,7 @@ pub fn masthead(seen: &Seen) -> Masthead {
 
 /// When the masthead next changes with no word from the add-on: a day of the clock starts,
 /// its last one ends or, while the add-on is lost and the line still dates its last word, the
-/// local day turns.
+/// local day turns. A stale line can't change, and a wake costs power.
 pub fn changes_at(seen: &Seen) -> Option<UtcMillis> {
     let (state, now) = (seen.state?, seen.now?);
     let tz = &state.context.tz;
@@ -107,8 +106,7 @@ fn tomorrow_ends(clock: &Clock, tz: &TimeZone) -> UtcMillis {
     UtcMillis(later.0.saturating_sub(gained * 1000))
 }
 
-/// The day whose `starts` is the latest at or before `now`. None once tomorrow is over: the
-/// clock's labels are stale then, and a wrong date is worse than none.
+/// None once tomorrow is over: the clock's labels are stale, and a wrong date is worse than none.
 fn shown<'a>(seen: &Seen<'a>) -> Option<Day<'a>> {
     let (state, now) = (seen.state?, seen.now?);
     let clock = clock(state)?;
@@ -121,7 +119,6 @@ fn shown<'a>(seen: &Seen<'a>) -> Option<Day<'a>> {
     started.max_by_key(|d| d.starts)
 }
 
-/// The offset in force at `now`, in ms.
 fn offset_ms(tz: &TimeZone, now: UtcMillis) -> i64 {
     i64::from(tz.offset_s_at(now)) * 1000
 }
@@ -157,8 +154,8 @@ fn last_updated(seen: &Seen) -> Option<String> {
     };
     let minute = heard.0.saturating_add(offset).rem_euclid(DAY_MS) / 60_000;
     let mut line = String::from("Last updated ");
-    // Writing to a String cannot fail.
     let locale = state.locale.as_ref().unwrap_or(&ENGLISH);
+    // Writing to a String cannot fail.
     let _ = write_time(&mut line, Some(locale), minute as u16, weekday);
     Some(line)
 }
@@ -293,7 +290,7 @@ mod tests {
             "Last updated Wed 14:05"
         );
         assert_eq!(line(&plain, last - 48 * HOUR, 0), "Last updated Mon 14:05");
-        // Sunday is the last of the week: four days back from the Wednesday.
+        // Sunday is the last of the week.
         assert_eq!(
             line(&local, last - 72 * HOUR, 0),
             "Last updated Sun 2:05 pm"
@@ -342,7 +339,7 @@ mod tests {
         assert_eq!(at(Heard::Online, 0), Some(24 * HOUR));
         assert_eq!(at(Heard::Online, 24 * HOUR), Some(48 * HOUR));
         assert_eq!(at(Heard::Online, 48 * HOUR), None);
-        // Lost, "Last updated" goes on changing at each local midnight.
+        // Lost, a line that is not stale also wakes at each local midnight.
         assert_eq!(at(Heard::Lost, 50 * HOUR), Some(72 * HOUR));
     }
 
@@ -350,7 +347,7 @@ mod tests {
     fn a_stale_line_has_no_midnight_wake() {
         let state = state(None);
         let at = |last, now| changes_at(&seen(&state, Heard::Lost, last, now));
-        // Heard at Wednesday 00:00. Six days on, the weekday can still turn at midnight.
+        // Heard at Wednesday 00:00. Six days on, the line still goes stale at midnight.
         assert_eq!(
             at(0, 6 * 24 * HOUR + HOUR),
             Some(UtcMillis(WEDNESDAY + 7 * 24 * HOUR))
