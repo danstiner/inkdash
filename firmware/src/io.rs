@@ -43,6 +43,7 @@ pub struct Parts {
     pub pin: AnyInputPin<'static>,
 }
 
+/// State shared between the UI and I/O threads.
 struct Shared {
     /// The latest reading and when it was taken.
     celsius: Mutex<Option<(f32, Instant)>>,
@@ -56,13 +57,14 @@ struct Shared {
     stats: Stats,
 }
 
-/// The UI thread's end.
+/// The UI thread's end of the report queue and the shared state: it takes reports and asks for
+/// readings.
 pub struct Io {
     reports: Receiver<Stamped>,
     shared: Arc<Shared>,
 }
 
-/// The I/O thread's end.
+/// The I/O thread's end of the report queue and the shared state: it sends reports and readings.
 pub struct Worker {
     reports: SyncSender<Stamped>,
     shared: Arc<Shared>,
