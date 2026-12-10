@@ -1,4 +1,4 @@
-# reTerminal E1003: ESP32-S3, 32 MB flash, 8 MB octal PSRAM
+# reTerminal E1003: ESP32-S3R8 with 8 MB octal PSRAM; 32 MB quad flash, so not CONFIG_ESPTOOLPY_OCT_FLASH
 CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
@@ -19,14 +19,11 @@ CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
 # FreeRTOS run-time statistics: the bench build reads each core's idle task time.
 CONFIG_FREERTOS_USE_TRACE_FACILITY=y
 CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
-# Memory speed. Each setting alone against the base bench run; M4 re-measures them with the
-# PPK2, since a faster memory clock draws more while awake.
-# PSRAM at 80 MHz (default 40): draws 9-18 % faster, diff 20-30 %, hash 15 %; costs 3 KB of internal RAM.
+# Memory speed, measured on the bench; M4 measures the power it costs.
+# PSRAM at 80 MHz, which octal PSRAM runs as DDR: draws 9-18 % faster.
 CONFIG_SPIRAM_SPEED_80M=y
-# The 32 KB instruction cache (draws 8-14 % faster, 16 KB of internal RAM) is left at 16 KB: with it
-# the bench's cold-draw threads find no 64 KB internal block. M4 / the memory placement work can retry it.
-# Data cache lines of 64 bytes (default 32): draws up to 11 % faster (diff 22-24 %, hash 16 %); no RAM cost.
+# 64-byte data cache lines: draws up to 11 % faster, no RAM cost.
 CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
-# Flash in QIO at 80 MHz (default DIO; scripts/flash.sh writes the same into the image header):
-# draws 13-29 % faster on top of 80 MHz alone, turns 5-13 %.
+# Flash in QIO at 80 MHz, as scripts/flash.sh writes into the image: draws 13-29 % faster.
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+# The 32 KB instruction cache stays off: it leaves no 64 KB block of internal RAM.
