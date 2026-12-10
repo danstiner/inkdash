@@ -115,7 +115,6 @@ impl Lockout {
     }
 }
 
-/// Everything a connection needs; `serve` shares one among its connections.
 pub struct Server<A, C> {
     allow: A,
     state: watch::Receiver<Encoded>,
@@ -299,8 +298,7 @@ where
     }
 }
 
-/// Accepts devices until the listener fails. Each connection runs as its own task, at most
-/// `MAX_CONNECTIONS` at once.
+/// Accepts devices until the listener fails, at most `MAX_CONNECTIONS` at once.
 pub async fn serve<A, C>(
     listener: TcpListener,
     allow: A,

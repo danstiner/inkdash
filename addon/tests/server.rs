@@ -378,7 +378,6 @@ async fn a_heartbeat_and_a_ping_every_period() {
     }
 }
 
-/// The next heartbeat, checking that a ping follows it.
 async fn binary_then_ping(ws: &mut Client) -> Vec<u8> {
     let heartbeat = binary(ws).await;
     loop {
@@ -425,7 +424,6 @@ async fn a_device_that_only_pings_stays() {
         ws.send(Message::Ping(Vec::new().into())).await.unwrap();
         assert!(!task.is_finished());
     }
-    // Its pings were answered.
     let mut pongs = 0;
     while let Ok(Some(Ok(frame))) = tokio::time::timeout(secs(1), ws.next()).await {
         pongs += usize::from(matches!(frame, Message::Pong(_)));
@@ -446,7 +444,6 @@ async fn another_major_is_told_and_closed() {
     let mut ws = ws.unwrap();
     // One heartbeat in our own version, never the state.
     assert!(is_heartbeat(&binary(&mut ws).await));
-    // Then it closes: nothing but a close, and the end.
     while let Some(Ok(frame)) = ws.next().await {
         assert!(matches!(frame, Message::Close(_)), "{frame:?}");
     }
