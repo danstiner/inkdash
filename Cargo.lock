@@ -4559,6 +4559,7 @@ version = "0.1.0"
 dependencies = [
  "fontprep",
  "golden",
+ "protocol",
  "read-fonts 0.47.0",
  "render",
  "skrifa 0.50.0",
