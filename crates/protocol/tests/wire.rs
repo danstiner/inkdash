@@ -697,9 +697,55 @@ fn a_state_without_a_locale_reads_as_none_and_writes_no_field() {
         panic!("not a state");
     };
     assert_eq!(read.locale, None);
-    assert!(
-        !minicbor::display(&encode(&ToDevice::State(state())))
-            .to_string()
-            .ends_with("null]]")
-    );
+    assert_eq!(encode(&ToDevice::State(state())), FIXTURE);
+}
+
+/// The locale fixture with its periods (`[[0, "AM"], [720, "PM"]]`) replaced by `bytes`.
+fn locale_with_periods(bytes: &[u8]) -> Vec<u8> {
+    let periods = [
+        0x82, 0x82, 0x00, 0x62, b'A', b'M', 0x82, 0x19, 0x02, 0xd0, 0x62, b'P', b'M',
+    ];
+    let at = LOCALE_FIXTURE
+        .windows(periods.len())
+        .position(|w| w == periods)
+        .expect("the fixture holds its periods");
+    let mut out = LOCALE_FIXTURE[..at].to_vec();
+    out.extend_from_slice(bytes);
+    out.extend_from_slice(&LOCALE_FIXTURE[at + periods.len()..]);
+    out
+}
+
+#[test]
+fn periods_of_no_set_length_read() {
+    let bytes = locale_with_periods(&[
+        0x9f, 0x82, 0x00, 0x62, b'A', b'M', 0x82, 0x19, 0x02, 0xd0, 0x62, b'P', b'M', 0xff,
+    ]);
+    let Read::Message(ToDevice::State(read)) = decode::<ToDevice>(&bytes).unwrap() else {
+        panic!("not a state");
+    };
+    assert_eq!(read, with_locale());
+}
+
+#[test]
+fn malformed_periods_fail_the_state_like_a_bad_clock() {
+    let bad: [&[u8]; 6] = [
+        // Not an array.
+        &[0x62, b'A', b'M'],
+        // A period that is not an array.
+        &[0x81, 0x00],
+        // A period too short: `[0]`.
+        &[0x81, 0x81, 0x00],
+        // A period whose label is a number.
+        &[0x81, 0x82, 0x00, 0x01],
+        // No set length and no break before the state ends.
+        &[0x9f, 0x82, 0x00, 0x62, b'A', b'M'],
+        // Says two periods, holds one.
+        &[0x82, 0x82, 0x00, 0x62, b'A', b'M'],
+    ];
+    for periods in bad {
+        assert!(
+            decode::<ToDevice>(&locale_with_periods(periods)).is_err(),
+            "{periods:02x?}"
+        );
+    }
 }
