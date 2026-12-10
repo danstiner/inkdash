@@ -4,6 +4,7 @@
 # hash against `cargo run -p desktop -- hashes`, then, for a plain bench build, hold the device
 # numbers to firmware/perf-budget.
 # Usage: [FEATURES=bench,sweep] scripts/bench.sh [SECONDS]
+# With taps, the run is the user's taps: it checks no hashes and prints the taps lines.
 # With sweep, the device restarts between thresholds; the log runs on to "bench: done".
 set -eu
 
@@ -39,6 +40,14 @@ case ",$FEATURES," in
             echo "error: expected 5 'sweep [n]: all 8 pages' lines in out/bench.log, found $pages." >&2
             exit 1
         fi
+        ;;
+esac
+
+# The taps run loads blank screens for the user's taps: it has no pages to hash.
+case ",$FEATURES," in
+    *,taps,*)
+        grep -aE 'firmware::[a-z]+: (taps:|io:|stack: io)' out/bench.log | sed 's/^I ([0-9]*) firmware::[a-z]*: //'
+        exit 0
         ;;
 esac
 

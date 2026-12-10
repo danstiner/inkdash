@@ -105,11 +105,10 @@ pub type Panel = it8951::It8951<
 /// The board after power-up: the panel controller is wired but not yet initialised.
 pub struct Board {
     pub panel: Panel,
-    pub i2c: I2cDriver<'static>,
     /// The task watchdog, which the bench build reconfigures.
     #[cfg(feature = "bench")]
     pub twdt: Option<esp_idf_svc::hal::task::watchdog::TWDT<'static>>,
-    /// The touch controller's INT line, taken by `touch::Touch`. It must stay an input: the
+    /// The touch controller's INT line, taken by the I/O thread's `touch::Touch`. It must stay an input: the
     /// controller reads its I2C address from this pin's level while it resets, and `Touch` leaves
     /// a pull on it, so a later controller reset must reconfigure this pin first.
     pub touch_int: Option<AnyInputPin<'static>>,
@@ -118,7 +117,9 @@ pub struct Board {
 }
 
 /// Cuts both rails for 300 ms so the controller starts clean, then opens the SPI and I2C buses.
-pub fn power_up() -> anyhow::Result<Board> {
+/// The I2C bus is not the board's: the UI thread uses it to bring the chips up, then the I/O
+/// thread takes it.
+pub fn power_up() -> anyhow::Result<(Board, I2cDriver<'static>)> {
     let p = Peripherals::take()?;
     let mut controller_power = PinDriver::output(p.pins.gpio21)?;
     let mut panel_power = PinDriver::output(p.pins.gpio11)?;
@@ -149,13 +150,13 @@ pub fn power_up() -> anyhow::Result<Board> {
         p.pins.gpio20,
         &I2cConfig::new().baudrate(400.kHz().into()),
     )?;
-    Ok(Board {
+    let board = Board {
         panel: it8951::It8951::new(bus, cs, ready, reset, Delay::new_default())
             .mirror_x(render::E1003.mirror_x),
-        i2c,
         #[cfg(feature = "bench")]
         twdt: Some(p.twdt),
         touch_int: Some(p.pins.gpio2.degrade_input()),
         _held: [controller_power, panel_power, sd_cs],
-    })
+    };
+    Ok((board, i2c))
 }

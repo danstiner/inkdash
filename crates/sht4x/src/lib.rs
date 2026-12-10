@@ -19,10 +19,23 @@ const ADDRESS: u8 = 0x44;
 /// Measure with high repeatability, no heater.
 const MEASURE_HIGH: u8 = 0xFD;
 
+/// How long a measurement takes: read the result no sooner than this after `start`.
+pub const MEASURE_MS: u32 = 10;
+
 /// Requests a measurement, waits for it, and converts the temperature word.
 pub fn celsius<B: I2c, D: DelayNs>(bus: &mut B, delay: &mut D) -> Result<f32, Error<B::Error>> {
-    bus.write(ADDRESS, &[MEASURE_HIGH]).map_err(Error::Bus)?;
-    delay.delay_ms(10);
+    start(bus)?;
+    delay.delay_ms(MEASURE_MS);
+    finish(bus)
+}
+
+/// Requests a measurement. The bus is free for other devices until `finish`.
+pub fn start<B: I2c>(bus: &mut B) -> Result<(), Error<B::Error>> {
+    bus.write(ADDRESS, &[MEASURE_HIGH]).map_err(Error::Bus)
+}
+
+/// Reads the result of the measurement `start` requested `MEASURE_MS` ago or more.
+pub fn finish<B: I2c>(bus: &mut B) -> Result<f32, Error<B::Error>> {
     let mut b = [0u8; 6];
     bus.read(ADDRESS, &mut b).map_err(Error::Bus)?;
     if crc8(&b[0..2]) != b[2] || crc8(&b[3..5]) != b[5] {

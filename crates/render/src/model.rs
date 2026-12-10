@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use crate::{Frame, Panel, Rect, Update, Waveform, ends_grey};
@@ -54,6 +55,9 @@ pub enum Fault {
     GreyOnFastTable,
 }
 
+/// A touch report as `Runner::report` takes it: fingers, the first one's place, the stamp.
+pub type Read = (u8, Option<(u16, u16)>, Duration);
+
 const SEND: Duration = Duration::from_millis(13);
 const SWITCH: Duration = Duration::from_millis(20);
 const LOAD: Duration = Duration::from_millis(26);
@@ -68,8 +72,12 @@ pub struct Model {
     pub memory: Frame,
     /// Every command, and when it was sent.
     pub log: Vec<(Duration, Command)>,
-    /// Called after each chunk of a load with the time, as a device reads touch there.
-    pub between: Option<Box<dyn FnMut(Duration)>>,
+    /// Touch reports that come at their own times, as an I/O thread reads them: fingers, the
+    /// first one's place and the stamp, in order. Each moves to `read` once the clock passes it.
+    pub arriving: VecDeque<Read>,
+    /// Reports read while the clock ran, stamped with the time of their read, for the runner
+    /// to take after the step.
+    pub read: VecDeque<Read>,
     clock: Duration,
     busy_until: Duration,
     fast: bool,
@@ -83,7 +91,8 @@ impl Model {
             panel: Frame::new(panel),
             memory: Frame::new(panel),
             log: Vec::new(),
-            between: None,
+            arriving: VecDeque::new(),
+            read: VecDeque::new(),
             clock: Duration::ZERO,
             busy_until: Duration::ZERO,
             fast: false,
@@ -94,6 +103,14 @@ impl Model {
     /// Lets `by` pass.
     pub fn wait(&mut self, by: Duration) {
         self.clock += by;
+        self.arrive();
+    }
+
+    /// Moves the reports the clock has passed to `read`.
+    fn arrive(&mut self) {
+        while self.arriving.front().is_some_and(|r| r.2 <= self.clock) {
+            self.read.extend(self.arriving.pop_front());
+        }
     }
 
     /// Pixels driven on the fast table and not yet on the real one.
@@ -134,6 +151,7 @@ impl Controller for Model {
 
     fn wait(&mut self) -> Result<(), Fault> {
         self.clock = self.clock.max(self.busy_until);
+        self.arrive();
         Ok(())
     }
 
@@ -152,10 +170,8 @@ impl Controller for Model {
         self.clock += LOAD;
         for chunk in (0..px).step_by(CHUNK as usize) {
             self.clock += Duration::from_nanos((px - chunk).min(CHUNK) * 150);
-            if let Some(between) = &mut self.between {
-                between(self.clock);
-            }
         }
+        self.arrive();
         Ok(())
     }
 
@@ -190,6 +206,7 @@ impl Controller for Model {
                 .copy_from_slice(memory);
         }
         self.clock += SEND;
+        self.arrive();
         let ms = match (waveform, self.fast) {
             (Waveform::Gc16, _) => 590,
             (Waveform::Du, false) => 330,

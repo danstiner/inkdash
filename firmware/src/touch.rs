@@ -54,12 +54,6 @@ impl Touch {
         })
     }
 
-    /// Reads the controller once, without waiting, and stamps a report with the time of the read.
-    /// For reads between the chunks of a panel load.
-    pub fn try_next(&self, i2c: &mut I2cDriver<'static>) -> Result<Option<Stamped>, TouchError> {
-        read(&self.gt, i2c)
-    }
-
     /// Waits up to `timeout` for the interrupt, then reads the report; `None` when nothing is
     /// ready. The wait is armed before the first read, so a report that is already pending is
     /// read at once and one that arrives during the read raises the next wait. A timeout reads
