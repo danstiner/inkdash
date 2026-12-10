@@ -31,7 +31,6 @@ fn peer6(net: u16, host: u16) -> IpAddr {
     IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, net, 0, 0, 0, host))
 }
 
-/// The `Upgrade` of a wrong token.
 fn wrong() -> Upgrade {
     Upgrade {
         token: Some("another-invented-token"),
@@ -77,7 +76,6 @@ fn rig() -> Rig {
 }
 
 impl Rig {
-    /// The upgrade's result, and the task serving the connection.
     async fn connect(
         &self,
         from: IpAddr,
@@ -173,7 +171,6 @@ async fn a_wrong_token_five_times_is_locked_out() {
     let (locked, task) = r.connect(peer(1), "a1b2c3", Upgrade::default()).await;
     assert!(locked.is_err());
     task.await.unwrap();
-    // Another address is not locked.
     assert!(
         r.connect(peer(2), "a1b2c3", Upgrade::default())
             .await
@@ -189,7 +186,6 @@ async fn a_wrong_token_five_times_is_locked_out() {
     );
 }
 
-/// Fails `n` times from `from`.
 async fn fail(r: &Rig, from: IpAddr, n: usize) {
     for _ in 0..n {
         let (result, task) = r.connect(from, "a1b2c3", wrong()).await;
