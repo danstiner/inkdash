@@ -1,6 +1,8 @@
 use golden::{Case, Image, eq, golden};
 use render::model::Model;
-use render::{ControlBox, E1003, Frame, Pipeline, Rect, Surface, Update, Waveform, Work, Zones};
+use render::{
+    ControlBox, E1003, Frame, Panel, Pipeline, Rect, Surface, Update, Waveform, Work, Zones,
+};
 use render::{Look, send};
 
 slint::slint! {
@@ -75,6 +77,20 @@ slint::slint! {
             background: pad.pressed ? black : white;
             pad := TouchArea {}
         }
+    }
+}
+
+slint::slint! {
+    #[edition = "1.19"]
+    export component Gap inherits Window {
+        background: white;
+        width: 1872px;
+        height: 1404px;
+        Rectangle { x: 404px; y: 1000px; width: 236px; height: 84px; background: rgb(110, 110, 110); }
+        // One press turns both black: two rects with grey between them.
+        Rectangle { x: 404px; y: 1000px; width: 24px; height: 24px; background: t.pressed ? black : white; }
+        Rectangle { x: 600px; y: 1060px; width: 40px; height: 24px; background: t.pressed ? black : white; }
+        t := TouchArea { x: 380px; y: 980px; width: 260px; height: 120px; }
     }
 }
 
@@ -532,6 +548,89 @@ fn a_look_is_what_a_press_redraws_through_the_cut() -> Result<(), String> {
     eq(p.looks(&[pad])[0].as_ref() == Some(look), true)
 }
 
+/// A press that redraws two rects with grey between them, in a box that is off the grid and
+/// wider than what is redrawn: the look is what the rects and the cut make, on either panel.
+fn a_look_fills_what_slint_left_between_its_rects() -> Result<(), String> {
+    let mirrored = [
+        E1003,
+        Panel {
+            mirror_x: false,
+            ..E1003
+        },
+    ];
+    for panel in mirrored {
+        // Off the grid on both sides; its right edge cuts a word of the grey in the gap.
+        let drawn = Rect::new(399, 990, 224, 100);
+        let tap = Rect::new(380, 980, 260, 120);
+        let make = || {
+            let g = Gap::new().unwrap();
+            slint::ComponentHandle::show(&g).unwrap();
+            g
+        };
+        let mut p = Pipeline::new(panel, 0, make);
+        p.first(&Zones::default());
+        let looks = p.looks(&[ControlBox { drawn, tap }]);
+        let look = looks[0].as_ref().ok_or("no look")?;
+        let area = look.area;
+        eq(drawn.aligned(&panel).x < area.x, true)?;
+        let normal = panel.unpack(area.w, &look.normal);
+        eq(look.normal == p.shown().area(area), true)?;
+
+        // The reference: the normal look, the cut, then each region Slint redraws.
+        let (surface, _g) = Surface::tracking(panel, make);
+        surface.settle();
+        surface.press(tap.x + tap.w / 2, tap.y + tap.h / 2);
+        let cut = [drawn];
+        let regions = surface.render_changed(&Zones {
+            pictures: &[],
+            cut: &cut,
+        });
+        let inside = |r: Rect, x: u16, y: u16| r.holds(Rect::new(x, y, 1, 1));
+        let mut cut_normal = normal.clone();
+        for (i, level) in cut_normal.iter_mut().enumerate() {
+            let (x, y) = (
+                area.x + (i % usize::from(area.w)) as u16,
+                area.y + (i / usize::from(area.w)) as u16,
+            );
+            if inside(drawn, x, y) {
+                *level = if *level > 7 { 15 } else { 0 };
+            }
+        }
+        let mut reference = cut_normal.clone();
+        for (r, levels) in &regions {
+            let levels = panel.unpack(r.w, levels);
+            for y in r.y.max(area.y)..r.bottom().min(area.bottom()) {
+                for x in r.x.max(area.x)..r.right().min(area.right()) {
+                    reference
+                        [usize::from(y - area.y) * usize::from(area.w) + usize::from(x - area.x)] =
+                        levels[usize::from(y - r.y) * usize::from(r.w) + usize::from(x - r.x)];
+                }
+            }
+        }
+        let pressed = panel.unpack(area.w, &look.pressed);
+        eq(pressed == reference, true)?;
+        // Pixels no region redraws: the cut changes some, and leaves grey beyond the box as it was.
+        let gap: Vec<usize> = (0..pressed.len())
+            .filter(|&i| {
+                let (x, y) = (
+                    area.x + (i % usize::from(area.w)) as u16,
+                    area.y + (i / usize::from(area.w)) as u16,
+                );
+                !regions.iter().any(|(r, _)| inside(*r, x, y))
+            })
+            .collect();
+        eq(gap.is_empty(), false)?;
+        eq(gap.iter().all(|&i| pressed[i] == cut_normal[i]), true)?;
+        eq(gap.iter().any(|&i| cut_normal[i] != normal[i]), true)?;
+        eq(
+            gap.iter()
+                .any(|&i| cut_normal[i] == normal[i] && normal[i] == 6),
+            true,
+        )?;
+    }
+    Ok(())
+}
+
 /// A look draws only inside its control's box: with the box over half the pad, the press is
 /// drawn over that half alone, though it redraws the whole pad.
 fn a_look_draws_only_inside_its_box() -> Result<(), String> {
@@ -901,6 +1000,10 @@ fn main() {
             Case::new(
                 "a_look_draws_only_inside_its_box",
                 a_look_draws_only_inside_its_box,
+            ),
+            Case::new(
+                "a_look_fills_what_slint_left_between_its_rects",
+                a_look_fills_what_slint_left_between_its_rects,
             ),
             Case::new(
                 "looks_walk_no_scene_and_keep_what_is_not_yet_drawn",
