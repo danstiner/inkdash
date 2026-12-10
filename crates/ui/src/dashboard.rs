@@ -70,7 +70,7 @@ pub fn masthead(seen: &Seen) -> Masthead {
     }
 }
 
-/// Sets the masthead's text. A text that is the same redraws nothing.
+/// A text that is the same redraws nothing.
 pub fn show(app: &App, seen: &Seen) {
     let (text, shown) = (masthead(seen), app.global::<MastheadText>());
     shown.set_weekday(text.weekday.into());

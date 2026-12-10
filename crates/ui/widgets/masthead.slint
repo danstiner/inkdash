@@ -1,10 +1,8 @@
-// The home's weekday and date, and one line under them that says how the link to the add-on
-// stands.
+// The home's weekday and date, and under them one line on how the link to the add-on stands.
 import { Space, Type } from "../design/tokens.slint";
 import { BodyEmphasized, Headline, Title } from "../design/type.slint";
 
-// What the masthead says. `ui::dashboard::show` sets it; until then it is what a device that
-// is not set up shows.
+// `ui::dashboard::show` sets it; until then it is what a device that is not set up shows.
 export global MastheadText {
     in property <string> weekday;
     in property <string> date;

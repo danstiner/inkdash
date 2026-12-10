@@ -11,8 +11,7 @@ use crate::{MARGIN, SPAN, cell, ink_inside, page, show, sized, whole};
 
 const HOUR: i64 = 3_600_000;
 
-/// The invented home `now` after its Wednesday's start, the add-on last heard at 21:40 on
-/// the Tuesday.
+/// The invented home `now` after its start, the add-on last heard at 21:40 the evening before.
 fn seen<'a>(state: &'a DashState<'a>, heard: Heard, now: i64) -> Seen<'a> {
     let start = state.context.now.0;
     Seen {
