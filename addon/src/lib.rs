@@ -1,8 +1,10 @@
-//! What the add-on reads at start, and its Home Assistant client.
+//! The add-on's parts: its options, Home Assistant client, shaping and device server.
 
 #![forbid(unsafe_code)]
 
+pub mod app;
 pub mod ha;
+pub mod home;
 pub mod locale;
 pub mod options;
 pub mod server;

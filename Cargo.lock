@@ -12,6 +12,7 @@ dependencies = [
  "icu_locale",
  "icu_provider",
  "jiff",
+ "link",
  "log",
  "minicbor",
  "protocol",
