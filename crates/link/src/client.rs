@@ -91,8 +91,8 @@ pub enum End {
 const BUFFER: usize = 4 * 1024;
 const MAX_MESSAGE: usize = 256 * 1024;
 
-/// The only connector in M3: a `TcpStream` with `timing`'s read timeout.
-/// `Unsupported` when the settings hold a pin: a pinned device does not speak plain.
+/// Connects a `TcpStream` with `timing`'s timeouts. `Unsupported` when the settings hold a
+/// pin: a pinned device does not speak plain.
 pub fn plain(settings: &Settings, timing: &Timing) -> io::Result<TcpStream> {
     if settings.pin.is_some() {
         return Err(io::ErrorKind::Unsupported.into());
