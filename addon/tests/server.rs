@@ -63,6 +63,8 @@ struct Upgrade {
     major: u16,
     /// The in-memory pipe's size each way.
     buffer: usize,
+    /// The whole `Authorization` value, sent instead of the token's.
+    raw_auth: Option<Vec<u8>>,
 }
 
 impl Default for Upgrade {
@@ -73,6 +75,7 @@ impl Default for Upgrade {
             hello: true,
             major: CURRENT.major,
             buffer: 64 * 1024,
+            raw_auth: None,
         }
     }
 }
@@ -119,7 +122,9 @@ impl Rig {
                 "Sec-WebSocket-Key",
                 tokio_tungstenite::tungstenite::handshake::client::generate_key(),
             );
-        if let Some(token) = up.token {
+        if let Some(raw) = &up.raw_auth {
+            request = request.header("Authorization", raw.as_slice());
+        } else if let Some(token) = up.token {
             request = request.header("Authorization", format!("Bearer {token}"));
         }
         if up.hello {
@@ -421,4 +426,34 @@ async fn serve_gets_a_device_its_state() {
     let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
     assert_eq!(binary(&mut ws).await, &*state(1).unwrap());
     serving.abort();
+}
+
+fn with_auth(raw: &[u8]) -> Upgrade {
+    Upgrade {
+        raw_auth: Some(raw.to_vec()),
+        ..Upgrade::default()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_scheme_is_case_insensitive() {
+    let r = rig(state(1));
+    let up = with_auth(format!("bearer {TOKEN}").as_bytes());
+    assert!(r.connect("a1b2c3", up).await.0.is_ok());
+}
+
+#[tokio::test(start_paused = true)]
+async fn malformed_authorization_is_401() {
+    let r = rig(state(1));
+    let cases: [(&str, Vec<u8>); 5] = [
+        ("two spaces", format!("Bearer  {TOKEN}").into_bytes()),
+        ("no scheme", TOKEN.as_bytes().to_vec()),
+        ("Basic", format!("Basic {TOKEN}").into_bytes()),
+        ("empty token", b"Bearer ".to_vec()),
+        ("non-UTF-8", b"Bearer \xff\xfe".to_vec()),
+    ];
+    for (name, raw) in cases {
+        let status = refusal(r.connect("a1b2c3", with_auth(&raw)).await.0);
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{name}");
+    }
 }
