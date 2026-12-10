@@ -240,7 +240,7 @@ fn a_minute_past_the_day_wraps() {
 }
 
 #[test]
-fn every_minute_of_the_day_writes_four_or_five_characters_in_24_hours() {
+fn every_minute_of_the_day_writes_five_characters_in_24_hours() {
     let l = twenty_four();
     for m in 0..1440 {
         let t = time(Some(&l), m, None);
