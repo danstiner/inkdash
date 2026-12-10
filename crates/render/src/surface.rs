@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use slint::platform::software_renderer::{
@@ -39,33 +40,35 @@ thread_local! {
     static TRACKING: Cell<bool> = const { Cell::new(false) };
 }
 
-thread_local! {
-    /// Whether this thread is in Slint's code: set around each call into it, and cleared around
-    /// each of our own callbacks it makes.
-    static IN_SLINT: Cell<bool> = const { Cell::new(false) };
-}
+/// Whether the code running is Slint's: set around each call into it, and cleared around each
+/// of our own callbacks it makes. One flag for the process, not one a thread: it is read and
+/// written on every line drawn, and a thread-local costs far more than that on the device.
+static IN_SLINT: AtomicBool = AtomicBool::new(false);
 
 /// Whether the code running now is Slint's: how a test of what we allocate leaves Slint's
-/// own allocations out.
+/// own allocations out. Only one thread may be drawing.
 #[doc(hidden)]
 pub fn in_slint() -> bool {
-    IN_SLINT.get()
+    IN_SLINT.load(Relaxed)
+}
+
+/// Runs `f` with the flag at `now`.
+fn flagged<R>(now: bool, f: impl FnOnce() -> R) -> R {
+    let was = IN_SLINT.load(Relaxed);
+    IN_SLINT.store(now, Relaxed);
+    let r = f();
+    IN_SLINT.store(was, Relaxed);
+    r
 }
 
 /// Runs `f`, which is Slint's code.
 pub(crate) fn slint<R>(f: impl FnOnce() -> R) -> R {
-    let was = IN_SLINT.replace(true);
-    let r = f();
-    IN_SLINT.set(was);
-    r
+    flagged(true, f)
 }
 
 /// Runs `f`, which is ours, called from Slint's code.
 fn ours<R>(f: impl FnOnce() -> R) -> R {
-    let was = IN_SLINT.replace(false);
-    let r = f();
-    IN_SLINT.set(was);
-    r
+    flagged(false, f)
 }
 
 struct InkPlatform {
