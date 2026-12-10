@@ -272,6 +272,14 @@ fn main() {
                 tokens::every_style_holds_its_ink,
             ),
             Case::new(
+                "every_style_s_baseline_is_its_token",
+                tokens::every_style_s_baseline_is_its_token,
+            ),
+            Case::new(
+                "display_is_tracked_two_pixels_tighter",
+                tokens::display_is_tracked_two_pixels_tighter,
+            ),
+            Case::new(
                 "tokens_keep_their_relations",
                 tokens::tokens_keep_their_relations,
             ),
