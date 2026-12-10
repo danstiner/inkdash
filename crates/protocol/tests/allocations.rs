@@ -38,21 +38,34 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-const STATE: &[u8] = include_bytes!("fixtures/state-v1.cbor");
+const STATES: [(&[u8], bool); 2] = [
+    (include_bytes!("fixtures/state-v1.cbor"), false),
+    (include_bytes!("fixtures/state-v1-locale.cbor"), true),
+];
 
 #[test]
 fn reading_a_state_allocates_nothing() {
+    for (state, has_locale) in STATES {
+        reads_without_allocating(state, has_locale);
+    }
+}
+
+fn reads_without_allocating(bytes: &[u8], has_locale: bool) {
     // The counter is live: a plain allocation moves it.
     let probe = CALLS.load(Relaxed);
     drop(std::hint::black_box(Box::new(1_u8)));
     assert!(CALLS.load(Relaxed) > probe);
 
     let before = CALLS.load(Relaxed);
-    let read = std::hint::black_box(decode::<ToDevice>(std::hint::black_box(STATE)));
+    let read = std::hint::black_box(decode::<ToDevice>(std::hint::black_box(bytes)));
     let mut starts = UtcMillis(0);
     let mut weekdays = 0;
     let mut clocks = 0;
+    let mut periods = 0;
     if let Ok(Read::Message(ToDevice::State(state))) = &read {
+        if let Some(locale) = &state.locale {
+            periods = locale.time.periods.iter().count();
+        }
         for slot in state.slots.iter() {
             if let Widget::Clock(clock) = slot.widget {
                 let showing = clock.showing(state.context.now);
@@ -66,6 +79,7 @@ fn reading_a_state_allocates_nothing() {
     // Use the values so nothing is optimised away, then assert.
     let (weekdays, starts) = std::hint::black_box((weekdays, starts));
     assert!(weekdays > 0 && starts > UtcMillis(0) && clocks == 1);
+    assert_eq!(periods, if has_locale { 2 } else { 0 });
     assert!(matches!(read, Ok(Read::Message(ToDevice::State(_)))));
     assert_eq!(allocations, 0, "a state read must not touch the heap");
 }
