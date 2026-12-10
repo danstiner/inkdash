@@ -2,7 +2,8 @@
 //! link to the add-on and calls `show`; nothing here reads a clock.
 
 use protocol::{
-    Clock, DashState, Day, Locale, TimeFormat, TimeZone, UtcMillis, Widget, write_time,
+    Clock, Context, DashState, Day, LayoutId, Locale, Slot, TimeFormat, TimeZone, UtcMillis,
+    Widget, home, write_time,
 };
 use slint::ComponentHandle;
 
@@ -73,6 +74,51 @@ pub fn show(app: &App, seen: &Seen) {
     shown.set_weekday(text.weekday.into());
     shown.set_date(text.date.into());
     shown.set_line(text.line.into());
+}
+
+/// An invented home at the start of a Wednesday, an hour ahead of UTC: for the pages the
+/// desktop writes, the goldens and the tests. No app shows it unless it is asked to.
+pub fn invented() -> DashState<'static> {
+    let start = 1_790_722_800_000;
+    let day = |starts, weekday, date| Day {
+        starts: UtcMillis(starts),
+        weekday,
+        date,
+    };
+    let clock = Clock {
+        today: day(start, "Wednesday", "30 September"),
+        tomorrow: day(start + DAY_MS, "Thursday", "1 October"),
+    };
+    let tz = TimeZone {
+        offset_s: 3_600,
+        next: None,
+    };
+    DashState {
+        context: Context {
+            now: UtcMillis(start),
+            tz,
+        },
+        layout: LayoutId::HOME,
+        slots: vec![Slot {
+            id: home::TOP_1,
+            widget: Widget::Clock(clock),
+        }]
+        .into(),
+        locale: None,
+    }
+}
+
+/// Shows `invented` at nine in the morning, its add-on lost since 21:40 the evening before.
+pub fn show_invented(app: &App) {
+    let home = invented();
+    let start = home.context.now.0;
+    let seen = Seen {
+        state: Some(&home),
+        heard: Heard::Lost,
+        last_heard: Some(UtcMillis(start - 140 * 60_000)),
+        now: Some(UtcMillis(start + 9 * 3_600_000)),
+    };
+    show(app, &seen);
 }
 
 /// When the masthead next changes with no word from the add-on: a day of the clock starts,
@@ -167,12 +213,12 @@ fn last_updated(seen: &Seen) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use protocol::{Context, LayoutId, Locale, Period, Slot, TimeFormat, home};
+    use protocol::Period;
 
     use super::*;
 
     const HOUR: i64 = 3_600_000;
-    /// An invented Wednesday's start, in a home an hour ahead of UTC.
+    /// The start of `invented`'s Wednesday.
     const WEDNESDAY: i64 = 1_790_722_800_000;
 
     fn day(starts: i64, weekday: &'static str, date: &'static str) -> Day<'static> {
@@ -184,26 +230,9 @@ mod tests {
     }
 
     fn state(locale: Option<Locale<'static>>) -> DashState<'static> {
-        let clock = Clock {
-            today: day(WEDNESDAY, "Wednesday", "30 September"),
-            tomorrow: day(WEDNESDAY + 24 * HOUR, "Thursday", "1 October"),
-        };
-        let tz = TimeZone {
-            offset_s: 3_600,
-            next: None,
-        };
         DashState {
-            context: Context {
-                now: UtcMillis(WEDNESDAY),
-                tz,
-            },
-            layout: LayoutId::HOME,
-            slots: vec![Slot {
-                id: home::TOP_1,
-                widget: Widget::Clock(clock),
-            }]
-            .into(),
             locale,
+            ..invented()
         }
     }
 

@@ -119,7 +119,9 @@ pub fn a_widget_fills_any_slot() -> Result<(), String> {
     Ok(())
 }
 
+/// Top 1 is the masthead of the invented home.
 pub fn dashboard_golden() -> Result<(), String> {
-    let (surface, _app) = show(View::Dashboard);
+    let (surface, app) = show(View::Dashboard);
+    ui::dashboard::show_invented(&app);
     golden!(page(&surface), "dashboard")
 }

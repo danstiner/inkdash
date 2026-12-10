@@ -3,12 +3,12 @@
 import { Space, Type } from "../design/tokens.slint";
 import { BodyEmphasized, Headline, Title } from "../design/type.slint";
 
-// What the masthead says. `ui::dashboard::show` sets it; until then it is an invented day, for
-// the gallery.
+// What the masthead says. `ui::dashboard::show` sets it; until then it is what a device that
+// is not set up shows.
 export global MastheadText {
-    in property <string> weekday: "Wednesday";
-    in property <string> date: "30 September";
-    in property <string> line: "Last updated Tue 21:40";
+    in property <string> weekday;
+    in property <string> date;
+    in property <string> line: "Not set up";
 }
 
 export component Masthead inherits Rectangle {

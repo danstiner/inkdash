@@ -89,8 +89,8 @@ pub fn target_rect(i: usize) -> (u16, u16, u16, u16) {
     }
 }
 
-/// Makes the app. Its masthead shows an invented day, as the gallery's pages show invented
-/// text, until `dashboard::show` says what the device has seen.
+/// Makes the app. Its masthead says the device is not set up, until `dashboard::show` says
+/// what it has seen.
 ///
 /// Panics unless `fonts::install()` ran on this thread before Slint started: Slint would
 /// otherwise find and use the machine's fonts.

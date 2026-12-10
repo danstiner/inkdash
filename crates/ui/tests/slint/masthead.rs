@@ -1,64 +1,25 @@
 use golden::{Image, eq};
-use protocol::{
-    Clock, Context, DashState, Day, LayoutId, Locale, Slot, TimeFormat, TimeZone, UtcMillis,
-    Widget, home,
-};
+use protocol::{DashState, UtcMillis};
 use render::{Rect, Surface, Waveform, Zones};
 use slint::ComponentHandle;
 use ui::View;
-use ui::dashboard::{Heard, Seen, show as say};
+use ui::dashboard::{Heard, Seen, invented, masthead, show as say};
 
 use crate::dashboard::slots;
 use crate::looks::pipeline;
 use crate::{MARGIN, SPAN, cell, ink_inside, page, show, sized, whole};
 
 const HOUR: i64 = 3_600_000;
-/// An invented Wednesday's start, in a home an hour ahead of UTC.
-const WEDNESDAY: i64 = 1_790_722_800_000;
 
-/// An invented home on that Wednesday.
-fn wednesday() -> DashState<'static> {
-    let day = |starts, weekday, date| Day {
-        starts: UtcMillis(starts),
-        weekday,
-        date,
-    };
-    let clock = Clock {
-        today: day(WEDNESDAY, "Wednesday", "30 September"),
-        tomorrow: day(WEDNESDAY + 24 * HOUR, "Thursday", "1 October"),
-    };
-    DashState {
-        context: Context {
-            now: UtcMillis(WEDNESDAY),
-            tz: TimeZone {
-                offset_s: 3_600,
-                next: None,
-            },
-        },
-        layout: LayoutId::HOME,
-        slots: vec![Slot {
-            id: home::TOP_1,
-            widget: Widget::Clock(clock),
-        }]
-        .into(),
-        locale: Some(Locale {
-            time: TimeFormat {
-                with_weekday: "{E} {HH}:{mm}",
-                ..TimeFormat::FALLBACK
-            },
-            weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-            digits: None,
-        }),
-    }
-}
-
-/// That home `now` after the Wednesday's start, the add-on last heard at 21:40 on the Tuesday.
+/// The invented home `now` after its Wednesday's start, the add-on last heard at 21:40 on
+/// the Tuesday.
 fn seen<'a>(state: &'a DashState<'a>, heard: Heard, now: i64) -> Seen<'a> {
+    let start = state.context.now.0;
     Seen {
         state: Some(state),
         heard,
-        last_heard: Some(UtcMillis(WEDNESDAY - 140 * 60_000)),
-        now: Some(UtcMillis(WEDNESDAY + now)),
+        last_heard: Some(UtcMillis(start - 140 * 60_000)),
+        now: Some(UtcMillis(start + now)),
     }
 }
 
@@ -128,7 +89,7 @@ pub fn the_masthead_fits_its_slot_at_three_sizes() -> Result<(), String> {
 }
 
 pub fn the_line_moves_nothing_above_it() -> Result<(), String> {
-    let state = wednesday();
+    let state = invented();
     for size in SIZES {
         let (surface, app) = masthead_in(size, &seen(&state, Heard::Online, 9 * HOUR));
         let before = page(&surface);
@@ -158,7 +119,7 @@ fn sent(from: &Seen, to: &Seen) -> Result<(Vec<Rect>, [Rect; 3]), String> {
 }
 
 pub fn a_new_day_redraws_only_the_masthead() -> Result<(), String> {
-    let state = wednesday();
+    let state = invented();
     let (wednesday, thursday) = (9 * HOUR, 33 * HOUR);
     let (areas, rows) = sent(
         &seen(&state, Heard::Online, wednesday),
@@ -170,7 +131,7 @@ pub fn a_new_day_redraws_only_the_masthead() -> Result<(), String> {
 }
 
 pub fn the_line_redraws_only_itself() -> Result<(), String> {
-    let state = wednesday();
+    let state = invented();
     let (areas, rows) = sent(
         &seen(&state, Heard::Online, 9 * HOUR),
         &seen(&state, Heard::Lost, 9 * HOUR),
@@ -181,7 +142,13 @@ pub fn the_line_redraws_only_itself() -> Result<(), String> {
 pub fn top_1_shows_the_masthead_and_the_rest_stand_in() -> Result<(), String> {
     eq(ui::dashboard::WIDGETS[0], "masthead")?;
     let (surface, app) = show(View::Dashboard);
-    let state = wednesday();
+    // A new app says what a device that is not set up does, and nothing invented.
+    let (said, unset) = (app.global::<ui::MastheadText>(), masthead(&Seen::default()));
+    eq(
+        (said.get_weekday(), said.get_date(), said.get_line()),
+        (unset.weekday.into(), unset.date.into(), unset.line.into()),
+    )?;
+    let state = invented();
     say(&app, &seen(&state, Heard::Lost, 9 * HOUR));
     let (p, slots) = (page(&surface), slots(&app));
     eq(slots[0], Rect::new(MARGIN, MARGIN, SPAN, 1052))?;

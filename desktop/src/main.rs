@@ -59,6 +59,8 @@ fn install_fonts() -> bool {
 
 fn draw(view: ui::View) -> render::Frame {
     let (surface, app) = Surface::new(E1003, ui::app);
+    // The dashboard's page is of an invented home; a new app says only that it is not set up.
+    ui::dashboard::show_invented(&app);
     app.set_view(view);
     app.show().expect("the window shows");
     surface.render(&Zones::default())
