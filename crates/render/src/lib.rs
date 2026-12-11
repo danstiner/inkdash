@@ -150,8 +150,9 @@ pub const E1003: Panel = Panel {
 pub struct Zones<'a> {
     /// Pictures: ordered dither, so smooth tones don't band.
     pub pictures: &'a [Rect],
-    /// A pressed control, while it is pressed: black or white, so the panel's
-    /// fast waveform (DU) can draw it. Wins over a picture zone.
+    /// A pressed control while it is pressed, and what the component names (`Runner`'s
+    /// `cuts`): black or white, so the panel's fast waveform (DU) can draw it. Wins over a
+    /// picture zone.
     pub cut: &'a [Rect],
 }
 

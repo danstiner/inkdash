@@ -5,7 +5,7 @@ use slint::fontique_012::{self, fontique};
 
 pub const SANS: &str = "Zen Kaku Gothic Antique";
 pub const SERIF: &str = "Shippori Mincho B1";
-/// The emoji family: the last fallback for Latin, Greek and Cyrillic, and the generic emoji family.
+/// The emoji family: the last fallback for Latin text, and the generic emoji family.
 /// U+FE0F after an emoji sends its cluster here from any script; the add-on puts it there.
 pub const EMOJI: &str = "Noto Emoji";
 
@@ -19,9 +19,10 @@ pub struct FontFile {
     pub bytes: &'static [u8],
 }
 
-/// The scripts our families are the fallback for. Fontique falls back per script, and a symbol
-/// beside Greek or Cyrillic takes that script, so each lists every family.
-const SCRIPTS: &[[u8; 4]] = &[*b"Latn", *b"Grek", *b"Cyrl"];
+/// The scripts our families are the fallback for: Latin only, as the fonts cover Latin and
+/// emoji. Fontique falls back per script, and a symbol beside Latin letters takes Latin, so each
+/// family lists it.
+const SCRIPTS: &[[u8; 4]] = &[*b"Latn"];
 
 macro_rules! latin {
     ($family:expr, $weight:expr, $file:literal) => {
@@ -158,9 +159,9 @@ pub fn registered() -> Vec<(String, Vec<u16>)> {
 mod tests {
     use super::FILES;
 
-    /// What the patched fonts may add up to, in bytes: the size with the emoji font (1,371,060),
+    /// What the patched fonts may add up to, in bytes: the size with the emoji font (1,176,224),
     /// rounded up to the next 100 kB. They are embedded in the app image, which has a 7 MB slot.
-    const CEILING: usize = 1_400_000;
+    const CEILING: usize = 1_200_000;
 
     #[test]
     fn the_patched_fonts_fit_their_byte_budget() {

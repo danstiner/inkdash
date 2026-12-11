@@ -2,9 +2,9 @@
 // A layout only places slots and gives each its reach: half the gap toward a neighbour, the
 // margin toward a screen edge.
 import { Grid, Screen } from "../design/tokens.slint";
-import { Placeholder } from "../widgets/placeholder.slint";
+import { Widget, WidgetKind } from "../widgets/widget.slint";
 
-component Top inherits Placeholder {
+component Top inherits Widget {
     in property <int> column;
     in property <int> span;
     x: Grid.left(column);
@@ -13,7 +13,7 @@ component Top inherits Placeholder {
     height: Grid.top-height;
 }
 
-component Middle inherits Placeholder {
+component Middle inherits Widget {
     in property <int> column;
     x: Grid.left(column);
     width: Grid.span(4);
@@ -21,7 +21,7 @@ component Middle inherits Placeholder {
     height: Grid.middle-height;
 }
 
-component Bottom inherits Placeholder {
+component Bottom inherits Widget {
     in property <int> column;
     x: Grid.left(column);
     width: Grid.span(3);
@@ -31,53 +31,64 @@ component Bottom inherits Placeholder {
 
 // Slots are named by position. Which widget fills each one is configuration, not part of the layout.
 export component Overview inherits Rectangle {
+    // The widget in each slot, in slot order (protocol::overview).
+    in property <[WidgetKind]> widgets;
     width: Screen.width;
     height: Screen.height;
     Top {
         column: 0;
         span: 8;
         name: "Top 1";
+        widget: root.widgets[0];
         reach: { left: Grid.margin, top: Grid.margin, right: Grid.gutter / 2, bottom: Grid.block-gap / 2 };
     }
     Top {
         column: 8;
         span: 4;
         name: "Top 2";
+        widget: root.widgets[1];
         reach: { left: Grid.gutter / 2, top: Grid.margin, right: Grid.margin, bottom: Grid.block-gap / 2 };
     }
     Middle {
         column: 0;
         name: "Middle 1";
+        widget: root.widgets[2];
         reach: { left: Grid.margin, top: Grid.block-gap / 2, right: Grid.gutter / 2, bottom: Grid.block-gap / 2 };
     }
     Middle {
         column: 4;
         name: "Middle 2";
+        widget: root.widgets[3];
         reach: { left: Grid.gutter / 2, top: Grid.block-gap / 2, right: Grid.gutter / 2, bottom: Grid.block-gap / 2 };
     }
     Middle {
         column: 8;
         name: "Middle 3";
+        widget: root.widgets[4];
         reach: { left: Grid.gutter / 2, top: Grid.block-gap / 2, right: Grid.margin, bottom: Grid.block-gap / 2 };
     }
     Bottom {
         column: 0;
         name: "Bottom 1";
+        widget: root.widgets[5];
         reach: { left: Grid.margin, top: Grid.block-gap / 2, right: Grid.gutter / 2, bottom: Grid.margin };
     }
     Bottom {
         column: 3;
         name: "Bottom 2";
+        widget: root.widgets[6];
         reach: { left: Grid.gutter / 2, top: Grid.block-gap / 2, right: Grid.gutter / 2, bottom: Grid.margin };
     }
     Bottom {
         column: 6;
         name: "Bottom 3";
+        widget: root.widgets[7];
         reach: { left: Grid.gutter / 2, top: Grid.block-gap / 2, right: Grid.gutter / 2, bottom: Grid.margin };
     }
     Bottom {
         column: 9;
         name: "Bottom 4";
+        widget: root.widgets[8];
         reach: { left: Grid.gutter / 2, top: Grid.block-gap / 2, right: Grid.margin, bottom: Grid.margin };
     }
 }

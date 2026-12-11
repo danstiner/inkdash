@@ -1,11 +1,17 @@
 //! What the dashboard says of what the device has seen. The caller fills a `Seen` from its
 //! link to the add-on; nothing here reads a clock.
 
-use protocol::{Clock, DashState, Day, TimeZone, UtcMillis, Widget, write_time};
+use protocol::{Clock, DashState, Day, TimeZone, UtcMillis, Widget};
+
+use crate::WidgetKind;
+use crate::clock::{self, Widest};
 
 /// The widget in each slot of the overview layout, by the slot's number (`protocol::overview`).
-/// "" is the stand-in.
-pub const WIDGETS: [&str; 9] = ["clock", "", "", "", "", "", "", "", ""];
+/// `None` is the stand-in.
+pub const WIDGETS: [WidgetKind; 9] = {
+    use WidgetKind::{Clock, None as N};
+    [Clock, N, N, N, N, N, N, N, N]
+};
 
 const DAY_MS: i64 = 86_400_000;
 
@@ -35,22 +41,112 @@ pub struct Seen<'a> {
     pub now: Option<UtcMillis>,
 }
 
-/// The clock's text, as the add-on sent it.
+/// The clock's text: the time, and the day the add-on sent.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClockText {
+    /// The local time at `now`; empty before a state and a clock reading.
+    pub time: String,
+    /// The widest time of the same length at any minute, for the room it needs.
+    pub widest: String,
     pub weekday: String,
     pub date: String,
-    /// How the link stands; empty while it is online. Its words are English for now.
-    pub line: String,
 }
 
-pub fn clock_text(seen: &Seen) -> ClockText {
+pub fn clock_text(seen: &Seen, widest: &mut Widest) -> ClockText {
     let day = shown(seen);
+    let (time, widest) = match (seen.state, seen.now) {
+        (Some(state), Some(now)) => {
+            let offset = offset_ms(&state.context.tz, now);
+            let minute = now.0.saturating_add(offset).rem_euclid(DAY_MS) / 60_000;
+            let locale = state.locale.as_ref();
+            let time = clock::time(locale, minute as u16);
+            let widest = widest.of(locale, time.chars().count()).to_string();
+            (time, widest)
+        }
+        _ => Default::default(),
+    };
     ClockText {
+        time,
+        widest,
         weekday: day.map_or("", |d| d.weekday).to_string(),
         date: day.map_or("", |d| d.date).to_string(),
-        line: line(seen),
     }
+}
+
+/// What the clock says at a made-up moment of a made-up 12-hour home, for a device to time
+/// `clock_text` on at start-up.
+pub fn invented_clock_text(widest: &mut Widest) -> ClockText {
+    use protocol::{Context, LayoutId, Locale, Period, Slot, TimeFormat, overview};
+    const PERIODS: [Period; 2] = [
+        Period {
+            from: 0,
+            label: "am",
+        },
+        Period {
+            from: 720,
+            label: "pm",
+        },
+    ];
+    let day = |starts, weekday, date| Day {
+        starts: UtcMillis(starts),
+        weekday,
+        date,
+    };
+    let state = DashState {
+        context: Context {
+            now: UtcMillis(0),
+            tz: TimeZone {
+                offset_s: 0,
+                next: None,
+            },
+        },
+        layout: LayoutId::OVERVIEW,
+        slots: vec![Slot {
+            id: overview::TOP_1,
+            widget: Widget::Clock(Clock {
+                today: day(0, "Thursday", "1 January"),
+                tomorrow: day(DAY_MS, "Friday", "2 January"),
+            }),
+        }]
+        .into(),
+        locale: Some(Locale {
+            time: TimeFormat {
+                pattern: "{h}:{mm} {p}",
+                with_weekday: "{E} {h}:{mm} {p}",
+                periods: PERIODS[..].into(),
+                bare: Some("{h}:{mm}"),
+            },
+            ..Locale::FALLBACK
+        }),
+    };
+    clock_text(
+        &Seen {
+            state: Some(&state),
+            heard: Heard::Online,
+            last_heard: Some(UtcMillis(0)),
+            now: Some(UtcMillis(13 * 3_600_000 + 5 * 60_000)),
+        },
+        widest,
+    )
+}
+
+/// When the clock next changes with no word from the add-on: the next local minute, or a day
+/// of the clock starting or ending.
+pub fn changes_at(seen: &Seen) -> Option<UtcMillis> {
+    [minute_changes_at(seen), labels_change_at(seen)]
+        .into_iter()
+        .flatten()
+        .min()
+}
+
+/// The next local minute, or the change of offset that comes first: the time moves then.
+fn minute_changes_at(seen: &Seen) -> Option<UtcMillis> {
+    let (state, now) = (seen.state?, seen.now?);
+    let tz = &state.context.tz;
+    let offset = offset_ms(tz, now);
+    let minute = (now.0.saturating_add(offset).div_euclid(60_000) + 1) * 60_000 - offset;
+    let change = tz.next.map(|change| change.at.0).filter(|at| *at > now.0);
+    Some(UtcMillis(change.map_or(minute, |at| at.min(minute))))
 }
 
 /// When the clock next changes with no word from the add-on: a day of the clock starts,
@@ -58,7 +154,7 @@ pub fn clock_text(seen: &Seen) -> ClockText {
 /// moves with a change of offset, for it is written in the offset in force. Waking then
 /// recomputes the midnights in the new offset. It changes at no other time, and a wake
 /// costs power.
-pub fn changes_at(seen: &Seen) -> Option<UtcMillis> {
+fn labels_change_at(seen: &Seen) -> Option<UtcMillis> {
     let (state, now) = (seen.state?, seen.now?);
     let tz = &state.context.tz;
     let days = clock(state).map(|c| [c.today.starts, c.tomorrow.starts, tomorrow_ends(&c, tz)]);
@@ -85,7 +181,7 @@ pub fn changes_at(seen: &Seen) -> Option<UtcMillis> {
 
 /// The clock widget in its slot: the last one, when the state fills the slot twice.
 fn clock<'a>(state: &DashState<'a>) -> Option<Clock<'a>> {
-    let slot = WIDGETS.iter().position(|w| *w == "clock")?;
+    let slot = WIDGETS.iter().position(|w| *w == WidgetKind::Clock)?;
     let filled = state.slots.iter().filter(|s| usize::from(s.id.0) == slot);
     match filled.last()?.widget {
         Widget::Clock(clock) => Some(clock),
@@ -124,46 +220,24 @@ fn local_day(at: UtcMillis, offset: i64) -> i64 {
     at.0.saturating_add(offset).div_euclid(DAY_MS)
 }
 
-fn line(seen: &Seen) -> String {
-    match seen.heard {
-        Heard::Online => String::new(),
-        Heard::NotSetUp => "Not set up".into(),
-        Heard::UpdateNeeded => "Update needed".into(),
-        Heard::Never => "Not updated yet".into(),
-        // Lost before any state came: there is nothing to date.
-        Heard::Lost => last_updated(seen).unwrap_or_else(|| "Not updated yet".into()),
-    }
-}
-
-/// When the add-on was last heard, in local time by the offset in force now: the time when
-/// that was today, the weekday and the time in the six days before, and no time when it is
-/// a week or more ago, where a weekday would be taken for this week's.
-fn last_updated(seen: &Seen) -> Option<String> {
-    let (state, heard, now) = (seen.state?, seen.last_heard?, seen.now?);
-    let offset = offset_ms(&state.context.tz, now);
-    let day = local_day(heard, offset);
-    let weekday = match local_day(now, offset).saturating_sub(day) {
-        ..=0 => None,
-        // Monday is 0, and the epoch's first day was a Thursday.
-        1..=6 => Some((day + 3).rem_euclid(7) as usize),
-        _ => return Some("Not updated for a week".into()),
-    };
-    let minute = heard.0.saturating_add(offset).rem_euclid(DAY_MS) / 60_000;
-    let mut line = String::from("Last updated ");
-    // Writing to a String cannot fail.
-    let _ = write_time(&mut line, state.locale.as_ref(), minute as u16, weekday);
-    Some(line)
-}
-
 #[cfg(test)]
 mod tests {
     use protocol::{Context, LayoutId, Locale, Period, Slot, TimeFormat, TimeZoneChange, overview};
 
     use super::*;
+    use crate::clock::Advances;
 
     const HOUR: i64 = 3_600_000;
+    /// The Display digits' advances at 1000 per em, the same ratios as the font's.
+    const ADVANCES: Advances = Advances([
+        621.0, 572.0, 615.0, 615.0, 612.0, 596.0, 613.0, 645.0, 652.0, 612.0,
+    ]);
     /// An invented Wednesday's start, in a home an hour ahead of UTC.
     const WEDNESDAY: i64 = 1_790_722_800_000;
+
+    fn widest() -> Widest {
+        Widest::new(ADVANCES)
+    }
 
     fn day(starts: i64, weekday: &'static str, date: &'static str) -> Day<'static> {
         Day {
@@ -214,7 +288,7 @@ mod tests {
                 pattern: "{h}:{mm} {p}",
                 with_weekday: "{E} {h}:{mm} {p}",
                 periods: PERIODS[..].into(),
-                bare: None,
+                bare: Some("{h}:{mm}"),
             },
             weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
             digits: None,
@@ -234,7 +308,7 @@ mod tests {
     fn the_day_holding_now_is_shown() {
         let state = state(None);
         let at = |now| {
-            let m = clock_text(&seen(&state, Heard::Online, 0, now));
+            let m = clock_text(&seen(&state, Heard::Online, 0, now), &mut widest());
             (m.weekday, m.date)
         };
         let named = |weekday: &str, date: &str| (weekday.to_string(), date.to_string());
@@ -251,64 +325,17 @@ mod tests {
         let state = state(None);
         let mut seen = seen(&state, Heard::Online, 0, 0);
         seen.now = None;
-        assert_eq!(clock_text(&seen), ClockText::default());
+        assert_eq!(clock_text(&seen, &mut widest()), ClockText::default());
         assert_eq!(changes_at(&seen), None);
-        let none = Seen::default();
-        assert_eq!(clock_text(&none).line, "Not set up");
-        assert_eq!(clock_text(&none).weekday, "");
-    }
-
-    #[test]
-    fn the_line_is_empty_when_online() {
-        let state = state(None);
-        assert_eq!(clock_text(&seen(&state, Heard::Online, 0, HOUR)).line, "");
-    }
-
-    #[test]
-    fn lost_says_when_and_adds_the_day_when_it_is_not_today() {
-        let (plain, local) = (state(None), state(Some(locale())));
-        let line = |state, last, now| clock_text(&seen(state, Heard::Lost, last, now)).line;
-        // 14:05 on Wednesday, seen that evening.
-        let last = 14 * HOUR + 5 * 60_000;
-        assert_eq!(line(&plain, last, 20 * HOUR), "Last updated 14:05");
-        assert_eq!(line(&local, last, 20 * HOUR), "Last updated 2:05 pm");
-        // From midnight, and for six days, the weekday comes first.
-        assert_eq!(line(&local, last, 24 * HOUR), "Last updated Wed 2:05 pm");
         assert_eq!(
-            line(&local, last, 7 * 24 * HOUR - 1),
-            "Last updated Wed 2:05 pm"
+            clock_text(&Seen::default(), &mut widest()),
+            ClockText::default()
         );
-        assert_eq!(line(&local, last, 7 * 24 * HOUR), "Not updated for a week");
-        // With no locale, the weekday is English and the time the fallback's.
-        assert_eq!(line(&plain, last, 24 * HOUR), "Last updated Wed 14:05");
-        assert_eq!(
-            line(&plain, last, 7 * 24 * HOUR - 1),
-            "Last updated Wed 14:05"
-        );
-        assert_eq!(line(&plain, last - 48 * HOUR, 0), "Last updated Mon 14:05");
-        // Sunday is the last of the week.
-        assert_eq!(
-            line(&local, last - 72 * HOUR, 0),
-            "Last updated Sun 2:05 pm"
-        );
-    }
-
-    #[test]
-    fn each_other_status_has_its_words() {
-        let state = state(None);
-        let line = |heard| clock_text(&seen(&state, heard, 0, HOUR)).line;
-        assert_eq!(line(Heard::NotSetUp), "Not set up");
-        assert_eq!(line(Heard::Never), "Not updated yet");
-        assert_eq!(line(Heard::UpdateNeeded), "Update needed");
-        let mut never = seen(&state, Heard::Lost, 0, HOUR);
-        never.last_heard = None;
-        assert_eq!(clock_text(&never).line, "Not updated yet");
     }
 
     #[test]
     fn add_on_text_is_drawn_as_it_comes() {
-        let mut state = state(Some(locale()));
-        state.locale.as_mut().unwrap().weekdays[2] = "W\te\u{301}d";
+        let mut state = state(None);
         let clock = Clock {
             today: day(WEDNESDAY, " Wednes\tday ", "30\u{3000}September 健"),
             tomorrow: day(WEDNESDAY + 24 * HOUR, "", ""),
@@ -318,19 +345,146 @@ mod tests {
             widget: Widget::Clock(clock),
         }]
         .into();
-        let m = clock_text(&seen(&state, Heard::Lost, 0, 0));
+        let m = clock_text(&seen(&state, Heard::Online, 0, 0), &mut widest());
         assert_eq!(
             (m.weekday, m.date),
             (" Wednes\tday ".into(), "30\u{3000}September 健".into())
         );
-        let m = clock_text(&seen(&state, Heard::Lost, 0, 24 * HOUR));
-        assert_eq!(m.line, "Last updated W\te\u{301}d 12:00 am");
+    }
+
+    fn time_at(state: &DashState, now: i64) -> String {
+        clock_text(&seen(state, Heard::Online, 0, now), &mut widest()).time
     }
 
     #[test]
-    fn it_changes_when_a_day_turns() {
+    fn the_time_is_the_local_minute_with_no_day_period() {
+        // The home is an hour ahead of UTC: Wednesday's start is 00:00 there.
+        let (plain, twelve) = (state(None), state(Some(locale())));
+        assert_eq!(time_at(&plain, 0), "00:00");
+        assert_eq!(time_at(&plain, 14 * HOUR + 5 * 60_000 + 59_999), "14:05");
+        assert_eq!(time_at(&twelve, 0), "12:00");
+        assert_eq!(time_at(&twelve, 14 * HOUR + 5 * 60_000), "2:05");
+        assert_eq!(time_at(&twelve, -60_000), "11:59");
+    }
+
+    #[test]
+    fn no_time_before_a_state_or_a_clock_reading() {
         let state = state(None);
-        let at = |heard, now| changes_at(&seen(&state, heard, 0, now)).map(|at| at.0 - WEDNESDAY);
+        let mut seen = seen(&state, Heard::Online, 0, 0);
+        seen.now = None;
+        assert_eq!(clock_text(&seen, &mut widest()).time, "");
+        assert_eq!(clock_text(&seen, &mut widest()).widest, "");
+        let none = Seen {
+            now: Some(UtcMillis(WEDNESDAY)),
+            ..Seen::default()
+        };
+        assert_eq!(clock_text(&none, &mut widest()).time, "");
+    }
+
+    #[test]
+    fn the_time_follows_a_change_of_offset() {
+        // At Wednesday 01:00 local the clocks go forward an hour.
+        let mut state = state(None);
+        let change = WEDNESDAY + HOUR;
+        state.context.tz.next = Some(TimeZoneChange {
+            at: UtcMillis(change),
+            offset_s: 7_200,
+        });
+        assert_eq!(time_at(&state, HOUR - 60_000), "00:59");
+        assert_eq!(time_at(&state, HOUR), "02:00");
+        // The time moves at the change, not at the minute after it.
+        let next = |now| minute_changes_at(&seen(&state, Heard::Online, 0, now));
+        assert_eq!(
+            next(HOUR - 90_000),
+            Some(UtcMillis(WEDNESDAY + HOUR - 60_000))
+        );
+        assert_eq!(next(HOUR - 30_000), Some(UtcMillis(change)));
+        assert_eq!(next(HOUR), Some(UtcMillis(change + 60_000)));
+    }
+
+    #[test]
+    fn the_time_outlives_the_day_labels() {
+        let state = state(None);
+        let m = clock_text(&seen(&state, Heard::Online, 0, 49 * HOUR), &mut widest());
+        assert_eq!((m.weekday.as_str(), m.date.as_str()), ("", ""));
+        assert_eq!(m.time, "01:00");
+        assert_eq!(m.widest, "08:08");
+    }
+
+    #[test]
+    fn the_time_is_ascii_even_when_the_locale_has_digits() {
+        let mut state = state(Some(locale()));
+        let digits = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
+        state.locale.as_mut().unwrap().digits = Some(digits);
+        let m = clock_text(&seen(&state, Heard::Online, 0, 14 * HOUR), &mut widest());
+        assert_eq!((m.time.as_str(), m.widest.as_str()), ("2:00", "8:08"));
+    }
+
+    #[test]
+    fn the_widest_times_are_8_08_10_08_and_08_08() {
+        let plain = None;
+        assert_eq!(clock::widest(plain, 5, &ADVANCES), "08:08");
+        let twelve = locale();
+        assert_eq!(clock::widest(Some(&twelve), 4, &ADVANCES), "8:08");
+        assert_eq!(clock::widest(Some(&twelve), 5, &ADVANCES), "10:08");
+        assert_eq!(clock::widest(Some(&twelve), 3, &ADVANCES), "");
+    }
+
+    #[test]
+    fn the_widest_has_as_many_characters_as_the_time_at_every_minute() {
+        for locale in [None, Some(locale())] {
+            for minute in 0..1440 {
+                let time = clock::time(locale.as_ref(), minute);
+                let widest = clock::widest(locale.as_ref(), time.chars().count(), &ADVANCES);
+                assert_eq!(widest.chars().count(), time.chars().count(), "{time}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_cached_widest_is_the_widest_for_each_pattern() {
+        let mut cache = widest();
+        let twelve = locale();
+        for (locale, len) in [(None, 5), (Some(&twelve), 4), (Some(&twelve), 5), (None, 5)] {
+            assert_eq!(cache.of(locale, len), clock::widest(locale, len, &ADVANCES));
+        }
+    }
+
+    #[test]
+    fn it_changes_at_the_next_local_minute() {
+        let state = state(None);
+        let at = |now| changes_at(&seen(&state, Heard::Online, 0, now)).map(|at| at.0 - WEDNESDAY);
+        assert_eq!(at(0), Some(60_000));
+        assert_eq!(at(59_999), Some(60_000));
+        assert_eq!(at(60_000), Some(120_000));
+        assert_eq!(at(-1), Some(0));
+        // Past tomorrow's end there is still a next minute.
+        assert_eq!(at(60 * HOUR + 1), Some(60 * HOUR + 60_000));
+        // A clock off the minute by 30 s has its boundaries 30 s from UTC's.
+        let mut odd = state;
+        odd.context.tz.offset_s = 30;
+        let next = changes_at(&seen(&odd, Heard::Online, 0, 0)).map(|at| at.0 - WEDNESDAY);
+        assert_eq!(next, Some(30_000));
+    }
+
+    #[test]
+    fn a_day_turning_is_also_a_minute() {
+        let state = state(None);
+        let at = |now| changes_at(&seen(&state, Heard::Online, 0, now)).map(|at| at.0 - WEDNESDAY);
+        assert_eq!(at(24 * HOUR - 1), Some(24 * HOUR));
+        // Online, the labels never wake before the minute does.
+        assert_eq!(
+            labels_change_at(&seen(&state, Heard::Online, 0, 0)).map(|at| at.0 - WEDNESDAY),
+            Some(24 * HOUR)
+        );
+        assert_eq!(at(0), Some(60_000));
+    }
+
+    #[test]
+    fn the_labels_change_when_a_day_turns() {
+        let state = state(None);
+        let at =
+            |heard, now| labels_change_at(&seen(&state, heard, 0, now)).map(|at| at.0 - WEDNESDAY);
         assert_eq!(at(Heard::Online, -HOUR), Some(0));
         assert_eq!(at(Heard::Online, 0), Some(24 * HOUR));
         assert_eq!(at(Heard::Online, 24 * HOUR), Some(48 * HOUR));
@@ -339,15 +493,15 @@ mod tests {
         assert_eq!(at(Heard::Lost, 50 * HOUR), Some(7 * 24 * HOUR));
         // Lost the same day, it next changes at midnight, when it gains its weekday.
         assert_eq!(
-            changes_at(&seen(&state, Heard::Lost, 0, HOUR)).map(|at| at.0 - WEDNESDAY),
+            labels_change_at(&seen(&state, Heard::Lost, 0, HOUR)).map(|at| at.0 - WEDNESDAY),
             Some(24 * HOUR)
         );
     }
 
     #[test]
-    fn a_stale_line_has_no_midnight_wake() {
+    fn stale_labels_have_no_midnight_wake() {
         let state = state(None);
-        let at = |last, now| changes_at(&seen(&state, Heard::Lost, last, now));
+        let at = |last, now| labels_change_at(&seen(&state, Heard::Lost, last, now));
         // Heard at Wednesday 00:00. Six days on, the line still goes stale at midnight.
         assert_eq!(
             at(0, 6 * 24 * HOUR + HOUR),
@@ -359,26 +513,7 @@ mod tests {
     }
 
     #[test]
-    fn a_last_heard_in_the_future_reads_as_today() {
-        let state = state(None);
-        let m = clock_text(&seen(&state, Heard::Lost, 5 * HOUR, HOUR));
-        assert_eq!(m.line, "Last updated 05:00");
-    }
-
-    #[test]
-    fn a_last_heard_at_local_midnight_is_that_day() {
-        let state = state(None);
-        let line = |now| clock_text(&seen(&state, Heard::Lost, 0, now)).line;
-        assert_eq!(line(HOUR), "Last updated 00:00");
-        assert_eq!(line(24 * HOUR), "Last updated Wed 00:00");
-        // One millisecond before midnight belongs to the day before.
-        let mut before = seen(&state, Heard::Lost, 0, HOUR);
-        before.last_heard = Some(UtcMillis(WEDNESDAY - 1));
-        assert_eq!(clock_text(&before).line, "Last updated Tue 23:59");
-    }
-
-    #[test]
-    fn a_lost_line_wakes_when_the_offset_changes() {
+    fn lost_labels_wake_when_the_offset_changes() {
         // The clocks go forward an hour at 02:00 on Friday, after the clock's days are over.
         let mut state = state(None);
         let change = UtcMillis(WEDNESDAY + 48 * HOUR + HOUR);
@@ -388,18 +523,18 @@ mod tests {
         });
         // Friday 00:30, lost since Wednesday: the line's time moves at the change.
         assert_eq!(
-            changes_at(&seen(&state, Heard::Lost, 0, 48 * HOUR + HOUR / 2)),
+            labels_change_at(&seen(&state, Heard::Lost, 0, 48 * HOUR + HOUR / 2)),
             Some(change)
         );
         // After it, the line next goes stale at next Wednesday's midnight in the new offset.
         let after = 48 * HOUR + 2 * HOUR;
         assert_eq!(
-            changes_at(&seen(&state, Heard::Lost, 0, after)),
+            labels_change_at(&seen(&state, Heard::Lost, 0, after)),
             Some(UtcMillis(WEDNESDAY + 7 * 24 * HOUR - HOUR))
         );
         // Online, a change of offset wakes nothing.
         assert_eq!(
-            changes_at(&seen(&state, Heard::Online, 0, 48 * HOUR + HOUR / 2)),
+            labels_change_at(&seen(&state, Heard::Online, 0, 48 * HOUR + HOUR / 2)),
             None
         );
     }

@@ -1,6 +1,7 @@
 mod buttons;
 mod checkbox;
 mod controls;
+mod cuts;
 mod dashboard;
 mod four_bits;
 mod glyphs;
@@ -237,8 +238,12 @@ fn main() {
                 glyphs::a_hair_space_is_narrower_than_a_space_and_not_nothing,
             ),
             Case::new(
-                "the_other_family_is_the_fallback_in_greek_and_cyrillic",
-                glyphs::the_other_family_is_the_fallback_in_greek_and_cyrillic,
+                "the_other_family_is_the_fallback_in_latin",
+                glyphs::the_other_family_is_the_fallback_in_latin,
+            ),
+            Case::new(
+                "greek_and_cyrillic_draw_nothing",
+                glyphs::greek_and_cyrillic_draw_nothing,
             ),
             Case::new("glyphs_golden", glyphs::glyphs_golden),
             Case::new(
@@ -434,7 +439,31 @@ fn main() {
                 "a_widget_fills_any_slot",
                 dashboard::a_widget_fills_any_slot,
             ),
+            Case::new(
+                "no_time_is_wider_than_the_widest",
+                dashboard::no_time_is_wider_than_the_widest,
+            ),
+            Case::new(
+                "measuring_dirties_nothing",
+                dashboard::measuring_dirties_nothing,
+            ),
             Case::new("dashboard_golden", dashboard::dashboard_golden),
+            Case::new(
+                "the_slots_take_their_widgets_in_protocol_order",
+                dashboard::the_slots_take_their_widgets_in_protocol_order,
+            ),
+            Case::new(
+                "a_cut_reports_its_box_in_screen_pixels",
+                cuts::a_cut_reports_its_box_in_screen_pixels,
+            ),
+            Case::new(
+                "a_cut_under_a_false_if_is_not_listed",
+                cuts::a_cut_under_a_false_if_is_not_listed,
+            ),
+            Case::new(
+                "asking_for_cuts_draws_nothing",
+                cuts::asking_for_cuts_draws_nothing,
+            ),
             Case::new(
                 "each_column_s_targets_are_exactly_its_size",
                 touch::each_column_s_targets_are_exactly_its_size,

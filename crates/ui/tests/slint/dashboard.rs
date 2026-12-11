@@ -1,5 +1,5 @@
 use golden::{eq, golden};
-use render::Rect;
+use render::{E1003, Rect, Surface, Zones};
 use slint::ComponentHandle;
 use ui::View;
 
@@ -141,7 +141,92 @@ pub fn a_widget_fills_any_slot() -> Result<(), String> {
     Ok(())
 }
 
+/// The overview's slots name their widgets by `App.widgets`, slot n by `widgets[n]`, in the
+/// order of `protocol::overview`: top left to right, then middle, then bottom.
+pub fn the_slots_take_their_widgets_in_protocol_order() -> Result<(), String> {
+    use slint::Model;
+    let (_surface, app) = show(View::Dashboard);
+    let given: Vec<_> = app.get_widgets().iter().collect();
+    eq(given, ui::dashboard::WIDGETS.to_vec())?;
+    let layout = include_str!("../../layouts/overview.slint");
+    let field = |key: &str| -> Vec<String> {
+        layout
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix(key)?.strip_suffix(';'))
+            .map(String::from)
+            .collect()
+    };
+    let names = [
+        "Top 1", "Top 2", "Middle 1", "Middle 2", "Middle 3", "Bottom 1", "Bottom 2", "Bottom 3",
+        "Bottom 4",
+    ];
+    eq(field("name: "), names.map(|n| format!("\"{n}\"")).to_vec())?;
+    let indexes = (0..9)
+        .map(|n| format!("root.widgets[{n}]"))
+        .collect::<Vec<_>>();
+    eq(field("widget: "), indexes)
+}
+
 pub fn dashboard_golden() -> Result<(), String> {
     let (surface, _app) = show(View::Dashboard);
     golden!(page(&surface), "dashboard")
+}
+
+/// A twelve-hour home and a 24-hour one, the way the add-on writes them.
+fn homes() -> [Option<protocol::Locale<'static>>; 2] {
+    use protocol::{Locale, Period, TimeFormat};
+    const PERIODS: [Period; 2] = [
+        Period {
+            from: 0,
+            label: "am",
+        },
+        Period {
+            from: 720,
+            label: "pm",
+        },
+    ];
+    [
+        None,
+        Some(Locale {
+            time: TimeFormat {
+                pattern: "{h}:{mm} {p}",
+                with_weekday: "{E} {h}:{mm} {p}",
+                periods: PERIODS[..].into(),
+                bare: Some("{h}:{mm}"),
+            },
+            ..Locale::FALLBACK
+        }),
+    ]
+}
+
+/// No minute of the day draws wider than the widest time of its length, by what the Display
+/// style measures for the whole string.
+pub fn no_time_is_wider_than_the_widest() -> Result<(), String> {
+    let (_surface, app) = show(View::Dashboard);
+    let mut cache = ui::clock::Widest::new(app.measure_clock_digits());
+    for home in homes() {
+        for minute in 0..1440 {
+            let time = ui::clock::time(home.as_ref(), minute);
+            let widest = cache.of(home.as_ref(), time.chars().count()).to_string();
+            let (width, most) = (app.display_width(&time), app.display_width(&widest));
+            if width > most + 0.01 {
+                return Err(format!("{time} is {width} px, {widest} is {most} px"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Measuring text leaves the screen as it was and Slint with nothing to draw.
+pub fn measuring_dirties_nothing() -> Result<(), String> {
+    let (tracking, app) = Surface::tracking(E1003, ui::app);
+    app.set_view(View::Dashboard);
+    app.show().unwrap();
+    tracking.settle();
+    let advances = app.measure_clock_digits();
+    app.display_width("10:08");
+    eq(tracking.render_changed(&Zones::default()).len(), 0)?;
+    // The ten digits are measured, and 8 is the widest.
+    let widest = advances.0.iter().cloned().fold(0.0, f32::max);
+    eq(advances.0[8], widest)
 }

@@ -1,18 +1,20 @@
 // Fixtures for the widget contract; tests/slint/dashboard.rs relies on their places.
 import { Grid, Reach, Size, Space } from "../design/tokens.slint";
 import { IconButton } from "../design/controls.slint";
-import { Placeholder } from "../widgets/placeholder.slint";
+import { Widget, WidgetKind } from "../widgets/widget.slint";
 
-// A stand-in with a 200-character name, in a box of w x h at the margins.
+// The widget `widget` in a box of w x h at the margins; its stand-in has a 200-character name.
 export component SizedWidgets inherits Rectangle {
     in property <length> w;
     in property <length> h;
+    in property <WidgetKind> widget;
     HorizontalLayout {
         x: Grid.margin;
         y: Grid.margin;
         width: root.w;
         height: root.h;
-        Placeholder {
+        Widget {
+            widget: root.widget;
             name: "Water the ferns, pay the plumber, post the parcel, pick up the bread, call Ines about lunch on Thursday, and then take the old lamp to the repair cafe before it closes at five o'clock, and more, or so";
         }
     }
