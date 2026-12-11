@@ -1,5 +1,5 @@
 import { Screen, Type } from "design/tokens.slint";
-import { Body } from "design/type.slint";
+import { Body, Display } from "design/type.slint";
 import { Fit, Tokens } from "gallery/tokens.slint";
 import { Glyphs } from "gallery/glyphs.slint";
 import { Text } from "gallery/text.slint";
@@ -30,6 +30,9 @@ export component App inherits Window {
     // The widths of the texts Size.lead and Size.pager-number must hold; tests/slint/tokens.rs reads them.
     out property <length> lead-text-width: lead-probe.preferred-width;
     out property <length> pager-text-width: pager-probe.preferred-width;
+    // The Display style's width of `display-probe-text`, for `App::display_width`.
+    in property <string> display-probe-text;
+    out property <length> display-text-width: display-probe.preferred-width;
     // View.touch-sizes: the size of each column, and which of its targets (eight to a column) are inked.
     in property <[length]> touch-sizes;
     in property <[bool]> lit;
@@ -41,6 +44,7 @@ export component App inherits Window {
     background: white;
     default-font-family: Type.sans;
     lead-probe := Body { visible: false; text: "00:00"; }
+    display-probe := Display { visible: false; text: root.display-probe-text; }
     pager-probe := Body { visible: false; text: "12 / 12"; }
     if view == View.glyphs: Glyphs {}
     if view == View.tokens: Tokens {}

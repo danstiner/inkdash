@@ -1,3 +1,4 @@
+pub mod clock;
 pub mod dashboard;
 pub mod fonts;
 mod gallery;
@@ -41,6 +42,22 @@ impl App {
     pub fn show_layout(&self, name: &str) {
         let known = layouts().contains(&name) || name == "test-columns";
         self.set_layout(if known { name } else { layouts()[0] }.into());
+    }
+
+    /// The width, in px, `text` has in the Display style. It sets a hidden probe and draws
+    /// nothing.
+    pub fn display_width(&self, text: &str) -> f32 {
+        self.set_display_probe_text(text.into());
+        self.get_display_text_width()
+    }
+
+    /// What each ASCII digit advances in the Display style, measured once.
+    pub fn measure_clock_digits(&self) -> clock::Advances {
+        let mut advances = [0.0; 10];
+        for (digit, advance) in advances.iter_mut().enumerate() {
+            *advance = self.display_width(&digit.to_string());
+        }
+        clock::Advances(advances)
     }
 
     /// Shows View::TouchSizes with every target paper, and makes a tap on one flip it (replacing

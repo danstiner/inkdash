@@ -434,6 +434,14 @@ fn main() {
                 "a_widget_fills_any_slot",
                 dashboard::a_widget_fills_any_slot,
             ),
+            Case::new(
+                "no_time_is_wider_than_the_widest",
+                dashboard::no_time_is_wider_than_the_widest,
+            ),
+            Case::new(
+                "measuring_dirties_nothing",
+                dashboard::measuring_dirties_nothing,
+            ),
             Case::new("dashboard_golden", dashboard::dashboard_golden),
             Case::new(
                 "each_column_s_targets_are_exactly_its_size",
