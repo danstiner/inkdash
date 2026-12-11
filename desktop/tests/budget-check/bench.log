@@ -1,4 +1,9 @@
-I (100) firmware::bench: bench [reduce/cut]: 6990 us best, 7000 us median of 5 (2.7 ns/px)
+I (90) firmware::bench: bench [reduce/plain]: 6890 us best, 6900 us median of 3 (2.6 ns/px)
+I (100) firmware::bench: bench [reduce/picture]: 6990 us best, 7000 us median of 3 (2.7 ns/px)
+I (110) firmware::bench: bench [page/text/cold]: 300000 us best, 310000 us median of 3 (114.0 ns/px)
+I (120) firmware::bench: bench [page/text/warm]: 200000 us best, 210000 us median of 3 (76.0 ns/px)
+I (130) firmware::bench: bench [change/minute+]: 99999 us best, 99999 us median of 3 (1.0 ns/px)
+I (140) firmware::bench: load [1872x1404]: pack 40 ms, wire 450 ms (spi wait 410 ms), touch 0 ms, median of 3
 I (200) firmware::bench: turn [buttons -> text]: draw 500 ms, load 400 ms, show 99 ms, total 999 ms (diff, 1 updates, 1 walks)
 I (300) firmware::bench: turn [icons -> text]: draw 501 ms, load 400 ms, show 100 ms, total 1001 ms (diff, 1 updates, 1 walks)
 I (400) firmware::heap: heap [boot]: internal free 200000, lowest in phase 145723, psram free 3000000, lowest in phase 2000000

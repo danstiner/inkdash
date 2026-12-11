@@ -3,8 +3,11 @@
 # Usage: scripts/budget-check.sh LOG            check LOG, exit 1 on any line exceeded
 #        scripts/budget-check.sh --measure LOG  print what LOG measured, as `name value` lines
 # BUDGET=FILE checks against FILE in place of firmware/perf-budget (the test uses it).
-# A page turn takes the slower of its rounds. The `.lowest_free_bytes` lines are floors: the
-# lowest free bytes in any phase.
+# The lines are grouped: `device.page.<p>.{cold_us,warm_us,turn_ms}` for each page,
+# `device.pure.*` (`reduce_us` and `diff_us` take the slowest of their cases), `device.load.*`,
+# `device.change.*`, `device.looks.*`, and the memory floors. A page turn takes the slower of
+# its turns. The `.lowest_free_bytes` lines are floors: the lowest free bytes in any phase.
+# A case whose name ends in `+` is logged, not measured.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -18,17 +21,22 @@ measure() {
         /bench: bench \[[a-z_\/]+\]: .* us median of/ {
             name = $0; sub(/^.*bench: bench \[/, "", name); sub(/\].*$/, "", name)
             n = $0; sub(/ us median of.*$/, "", n); sub(/^.* /, "", n)
-            put("device.loop." name ".median_us", n)
+            split(name, part, "/")
+            if (part[1] == "page") put("device.page." part[2] "." part[3] "_us", n)
+            else if (part[1] == "reduce" || part[1] == "diff") more("device.pure." part[1] "_us", n)
+            else if (part[1] == "pack" || part[1] == "hash") put("device.pure." part[1] "_us", n)
+            else if (part[1] ~ /^(load|change|looks)$/) put("device." part[1] "." part[2] "_us", n)
+            else put("device.loop." name ".median_us", n)
         }
         /bench: turn \[.* -> .*\]:/ {
             name = $0; sub(/^.* -> /, "", name); sub(/\].*$/, "", name)
             n = $0; sub(/^.*total /, "", n); sub(/ ms.*$/, "", n)
-            more("device.page_turn." name ".ms", n)
+            more("device.page." name ".turn_ms", n)
         }
         # `wire` is the whole load as the firmware does it, packing included; `touch` is 0.
         /bench: load \[1872x1404\]:/ {
             n = $0; sub(/^.*wire /, "", n); sub(/ ms.*$/, "", n)
-            put("device.screen_update.load_ms", n)
+            put("device.load.whole_ms", n)
         }
         /heap: heap \[.*\]: internal free [0-9]+, lowest in phase/ {
             n = $0; sub(/^.*internal free [0-9]+, lowest in phase /, "", n); sub(/,.*$/, "", n)

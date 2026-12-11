@@ -10,7 +10,10 @@ component Styled inherits Text {
     letter-spacing: style.tracking;
     height: style.box-height;
     color: Palette.ink;
-    overflow: elide;
+    // Eliding shapes the "…" on every layout, overflow or not, so it is asked for only where the
+    // text comes from outside and its box can be too narrow.
+    in property <bool> elide: false;
+    overflow: elide ? TextOverflow.elide : TextOverflow.clip;
 }
 
 export component Display inherits Styled { style: Type.display; }

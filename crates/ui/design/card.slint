@@ -4,7 +4,7 @@ import { SectionLabel } from "text.slint";
 // The card frame: a section label on top, the children below it. It fills its rectangle.
 export component Card inherits Rectangle {
     in property <string> title;
-    SectionLabel { x: 0; y: 0; width: parent.width; text: root.title; }
+    SectionLabel { x: 0; y: 0; width: parent.width; text: root.title; elide: true; }
     Rectangle {
         x: 0;
         y: Size.row;

@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use protocol::{CURRENT, Context, Hello, Secret, ToDevice, encode};
+use protocol::{CURRENT, Context, Hello, Read, Secret, ToDevice, decode, encode};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, watch};
@@ -37,7 +37,8 @@ const MAX_INCOMING: usize = 4 * 1024;
 // The upgrade request is bounded by tungstenite itself: 124 headers, 64 KiB and 512 reads
 // (0.30.0, `handshake`), so only its time needs a limit here.
 
-/// The encoded `ToDevice::State` message to send, once the house is known.
+/// The encoded `ToDevice::State` message to send, once the house is known. Its context is
+/// when it was shaped; the server sends it with the time of sending.
 pub type Encoded = Option<Arc<[u8]>>;
 
 #[derive(Clone, Copy, Debug)]
@@ -102,6 +103,17 @@ fn period_at(elapsed: Duration) -> u64 {
 /// Whether `period` has not been logged yet; records it when so. Exactly one caller wins a period.
 fn log_due(logged: &AtomicU64, period: u64) -> bool {
     logged.fetch_max(period, Relaxed) < period
+}
+
+/// `state` with `context` in place of its own, or as it is if it is not a state.
+fn stamped(state: &[u8], context: Context) -> Vec<u8> {
+    match decode::<ToDevice>(state) {
+        Ok(Read::Message(ToDevice::State(mut s))) => {
+            s.context = context;
+            encode(&ToDevice::State(s))
+        }
+        _ => state.to_vec(),
+    }
 }
 
 /// Everything a connection needs, shared among connections.
@@ -240,7 +252,7 @@ where
             if let Some(bytes) = pending.take()
                 && last_sent.as_deref() != Some(&*bytes)
             {
-                let frame = Message::Binary(Bytes::copy_from_slice(&bytes));
+                let frame = Message::Binary(stamped(&bytes, (self.context)()).into());
                 if !send(&mut ws, frame, last_heard + quiet_limit).await {
                     return;
                 }

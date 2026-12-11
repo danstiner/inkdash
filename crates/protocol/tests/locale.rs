@@ -1,5 +1,5 @@
 use minicbor::Encoder;
-use protocol::{Locale, Period, Periods, TimeFormat, write_bare_time, write_time};
+use protocol::{ClockFormat, HourFormat, Locale, Period, Periods, TimeFormat, write_time};
 
 const AM_PM: &[Period] = &[
     Period {
@@ -51,7 +51,7 @@ fn english() -> Locale<'static> {
             pattern: "{h}:{mm} {p}",
             with_weekday: "{E} {h}:{mm} {p}",
             periods: Periods::from(AM_PM),
-            bare: None,
+            clock: ClockFormat::FALLBACK,
         },
         weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
         digits: None,
@@ -64,7 +64,7 @@ fn korean() -> Locale<'static> {
             pattern: "{p} {h}:{mm}",
             with_weekday: "({E}) {p} {h}:{mm}",
             periods: Periods::from(KOREAN),
-            bare: None,
+            clock: ClockFormat::FALLBACK,
         },
         weekdays: ["월", "화", "수", "목", "금", "토", "일"],
         digits: None,
@@ -77,7 +77,7 @@ fn taiwan() -> Locale<'static> {
             pattern: "{p}{h}:{mm}",
             with_weekday: "{E}{p}{h}:{mm}",
             periods: Periods::from(TAIWAN),
-            bare: None,
+            clock: ClockFormat::FALLBACK,
         },
         weekdays: ["週一", "週二", "週三", "週四", "週五", "週六", "週日"],
         digits: None,
@@ -90,7 +90,7 @@ fn persian() -> Locale<'static> {
             pattern: "{H}:{mm}",
             with_weekday: "{E}، {H}:{mm}",
             periods: Periods::EMPTY,
-            bare: None,
+            clock: ClockFormat::FALLBACK,
         },
         weekdays: ["د", "س", "چ", "پ", "ج", "ش", "ی"],
         digits: Some(EASTERN_ARABIC),
@@ -103,7 +103,7 @@ fn twenty_four() -> Locale<'static> {
             pattern: "{HH}:{mm}",
             with_weekday: "{E} {HH}:{mm}",
             periods: Periods::EMPTY,
-            bare: None,
+            clock: ClockFormat::FALLBACK,
         },
         ..english()
     }
@@ -112,12 +112,6 @@ fn twenty_four() -> Locale<'static> {
 fn time(locale: Option<&Locale>, minute: u16, weekday: Option<usize>) -> String {
     let mut out = String::new();
     write_time(&mut out, locale, minute, weekday).unwrap();
-    out
-}
-
-fn bare(locale: Option<&Locale>, minute: u16) -> String {
-    let mut out = String::new();
-    write_bare_time(&mut out, locale, minute).unwrap();
     out
 }
 
@@ -263,10 +257,10 @@ fn every_minute_of_the_day_writes_five_characters_in_24_hours() {
 #[test]
 fn encoded_sizes_of_the_hand_written_locales() {
     let size = |l: &Locale| minicbor::to_vec(l).unwrap().len();
-    assert_eq!(size(&english()), 74);
-    assert_eq!(size(&korean()), 84);
-    assert_eq!(size(&taiwan()), 133);
-    assert_eq!(size(&persian()), 80);
+    assert_eq!(size(&english()), 78);
+    assert_eq!(size(&korean()), 88);
+    assert_eq!(size(&taiwan()), 137);
+    assert_eq!(size(&persian()), 84);
 }
 
 #[test]
@@ -297,7 +291,7 @@ fn a_later_minor_may_add_to_a_locale_a_time_format_and_a_period() {
         .str("x")
         .unwrap();
     e.array(2).unwrap().u16(720).unwrap().str("PM").unwrap();
-    e.null().unwrap(); // bare
+    e.array(2).unwrap().u8(1).unwrap().str(":").unwrap(); // clock
     e.str("time format extra").unwrap();
     e.array(7).unwrap();
     for d in english().weekdays {
@@ -382,60 +376,67 @@ fn digits_in_literals_and_labels_are_not_substituted() {
     assert_eq!(time(Some(&l), 545, None), "7 T2 ۹:۰۵");
 }
 
+fn clock_hours(format: HourFormat, hour: u16) -> String {
+    let mut out = String::new();
+    format.write(&mut out, hour).unwrap();
+    out
+}
+
 #[test]
-fn bare_is_written_with_the_same_writer() {
-    let l = Locale {
-        time: TimeFormat {
-            bare: Some("{h}:{mm}"),
-            ..english().time
-        },
-        ..english()
+fn hours_are_written_by_their_format() {
+    let at = |format| [0, 1, 9, 12, 13, 23].map(|hour| clock_hours(format, hour));
+    assert_eq!(at(HourFormat::H), ["0", "1", "9", "12", "13", "23"]);
+    assert_eq!(at(HourFormat::HH), ["00", "01", "09", "12", "13", "23"]);
+    assert_eq!(at(HourFormat::h), ["12", "1", "9", "12", "1", "11"]);
+    assert_eq!(at(HourFormat::hh), ["12", "01", "09", "12", "01", "11"]);
+    assert_eq!(at(HourFormat::K), ["0", "1", "9", "0", "1", "11"]);
+    assert_eq!(at(HourFormat::KK), ["00", "01", "09", "00", "01", "11"]);
+}
+
+#[test]
+fn a_clock_format_round_trips_with_every_hour_format() {
+    for hours in HourFormat::ALL {
+        for separator in ["", ":", " h ", "1234"] {
+            let clock = ClockFormat { hours, separator };
+            let bytes = minicbor::to_vec(clock).unwrap();
+            assert_eq!(minicbor::decode::<ClockFormat>(&bytes).unwrap(), clock);
+        }
+    }
+}
+
+#[test]
+fn a_clock_format_is_a_few_bytes() {
+    let size = |clock| minicbor::to_vec(clock).unwrap().len();
+    assert_eq!(size(ClockFormat::FALLBACK), 4);
+    let longest = ClockFormat {
+        hours: HourFormat::KK,
+        separator: "1234",
     };
-    assert_eq!(bare(Some(&l), 21 * 60 + 41), "9:41");
-    assert_eq!(bare(Some(&l), 0), "12:00");
-    assert_eq!(time(Some(&l), 21 * 60 + 41, None), "9:41 PM");
+    assert_eq!(size(longest), 3 + ClockFormat::SEPARATOR_MAX);
 }
 
 #[test]
-fn without_a_bare_pattern_the_time_pattern_is_written() {
-    assert_eq!(bare(Some(&english()), 21 * 60 + 41), "9:41 PM");
-}
-
-#[test]
-fn the_fallback_writes_24_hours_bare() {
-    assert_eq!(bare(None, 21 * 60 + 41), "21:41");
-}
-
-#[test]
-fn a_bare_pattern_round_trips() {
-    let l = Locale {
-        time: TimeFormat {
-            bare: Some("{h}:{mm}"),
-            ..english().time
-        },
-        ..english()
-    };
-    let bytes = minicbor::to_vec(l).unwrap();
-    assert_eq!(minicbor::decode::<Locale>(&bytes).unwrap(), l);
-}
-
-#[test]
-fn a_locale_from_before_bare_reads_it_as_none() {
+fn a_separator_over_the_cap_is_refused() {
+    let long = "12345";
+    assert!(long.len() > ClockFormat::SEPARATOR_MAX);
     let mut out = Vec::new();
     let mut e = Encoder::new(&mut out);
-    e.array(3).unwrap(); // locale
-    e.array(3).unwrap(); // time format: no bare
-    e.str("{h}:{mm} {p}")
-        .unwrap()
-        .str("{E} {h}:{mm} {p}")
-        .unwrap();
-    e.array(0).unwrap(); // periods
-    e.array(7).unwrap();
-    for d in english().weekdays {
-        e.str(d).unwrap();
-    }
-    e.null().unwrap(); // digits
-    let l: Locale = minicbor::decode(&out).unwrap();
-    assert_eq!(l.time.bare, None);
-    assert_eq!(bare(Some(&l), 21 * 60 + 41), "9:41 ");
+    e.array(2).unwrap().u8(0).unwrap().str(long).unwrap();
+    assert!(minicbor::decode::<ClockFormat>(&out).is_err());
+    let clock = ClockFormat {
+        hours: HourFormat::H,
+        separator: long,
+    };
+    assert!(minicbor::to_vec(clock).is_err());
+}
+
+#[test]
+fn an_hour_format_that_is_not_known_is_an_error() {
+    assert!(minicbor::decode::<HourFormat>(&[0x06]).is_err());
+}
+
+#[test]
+fn the_fallback_clock_writes_24_hours() {
+    assert_eq!(Locale::FALLBACK.time.clock, ClockFormat::FALLBACK);
+    assert_eq!(ClockFormat::FALLBACK.hours, HourFormat::HH);
 }

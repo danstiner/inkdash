@@ -3,6 +3,7 @@
 # "bench: done" (or SECONDS, 900 by default), print the result lines and check each page's
 # hash against `cargo run -p desktop -- hashes`, then, for a plain bench build, hold the device
 # numbers to firmware/perf-budget.
+# The desktop hashes are computed in the background while the firmware builds and flashes.
 # Usage: [FEATURES=bench,sweep] scripts/bench.sh [SECONDS]
 # With taps, the run is the user's taps: it checks no hashes and prints the taps lines.
 # With sweep, the device restarts between thresholds; the log runs on to "bench: done".
@@ -15,6 +16,18 @@ FEATURES="${FEATURES:-bench}"
 # A new id makes the firmware start the sweep again at the first threshold.
 BENCH_RUN=$(date +%s)
 export FEATURES BENCH_RUN
+
+# The desktop build is a different target directory from the firmware's: it runs alongside.
+hashes=$(mktemp)
+hashes_pid=
+trap '[ -z "$hashes_pid" ] || kill "$hashes_pid" 2>/dev/null || true; rm -f "$hashes"' EXIT
+case ",$FEATURES," in
+    *,taps,*) ;;
+    *)
+        cargo run -q -p desktop -- hashes > "$hashes" &
+        hashes_pid=$!
+        ;;
+esac
 LOG=out/bench.log UNTIL='bench: (done|failed)|task_wdt' scripts/flash.sh "${1:-900}" > /dev/null
 grep -aE 'firmware::(bench|alloc|heap): (bench|turn|load|hash|cores|allocs|heap|sweep|clock) \[|firmware::bench: stack:|bench: done' out/bench.log | sed 's/^I ([0-9]*) firmware::[a-z]*: //'
 
@@ -51,7 +64,9 @@ case ",$FEATURES," in
         ;;
 esac
 
-expected=$(cargo run -q -p desktop -- hashes)
+wait "$hashes_pid" || { echo "error: desktop hashes failed." >&2; exit 1; }
+hashes_pid=
+expected=$(cat "$hashes")
 seen=$(grep -aE 'firmware::bench: hash \[' out/bench.log | sed 's/^.*hash \[\([a-z-]*\)\]: \([0-9a-f]*\).*$/\1 \2/')
 printf '%s\n' "$expected" | while read -r name want; do
     printf '%s\n' "$seen" | awk -v n="$name" '$1 == n { found = 1 } END { exit !found }' || {

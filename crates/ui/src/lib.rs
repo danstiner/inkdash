@@ -18,7 +18,7 @@ pub use gallery::Gallery;
 slint::include_modules!();
 
 /// How far, in px, any style's ink reaches outside its box: the margin a pipeline redraws around a change.
-pub const INK_BLEED: u16 = 24;
+pub const INK_BLEED: u16 = 12;
 
 /// The gallery's pages by name. `fit` and the `sized-*` views are test fixtures with no golden.
 #[cfg(feature = "gallery")]

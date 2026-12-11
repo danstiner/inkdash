@@ -5,8 +5,10 @@ import { Body, BodyEmphasized, BodySecondary, Label } from "type.slint";
 // without case.
 export component SectionLabel inherits Rectangle {
     in property <string> text;
+    in property <bool> elide: false;
     height: Size.row;
     Label {
+        elide: root.elide;
         x: 0;
         width: parent.width;
         height: parent.height;
@@ -29,12 +31,14 @@ export component ListRow inherits HorizontalLayout {
         vertical-alignment: center;
     }
     if !strong: Body {
+        elide: true;
         horizontal-stretch: 1;
         min-width: 0;
         text: root.text;
         vertical-alignment: center;
     }
     if strong: BodyEmphasized {
+        elide: true;
         horizontal-stretch: 1;
         min-width: 0;
         text: root.text;
