@@ -242,6 +242,9 @@ fn hold(settings: &Settings, up_now: &AtomicBool) -> ! {
     };
     let sink = |change: Change, _: &Link| {
         log::info!("state: {change:?}");
+        if change == Change::State {
+            crate::ota::add_on_state();
+        }
         if change == Change::State && !first_state.get() {
             first_state.set(true);
             if let Some(at) = connected.get() {
