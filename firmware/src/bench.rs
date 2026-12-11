@@ -461,9 +461,13 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
         let mut waits = Vec::new();
         alloc::reset();
         let (updates, draw, total) = cores(&format!("turn {}", page.name()), || {
+            #[cfg(feature = "profile")]
+            profile::start();
             let t = Instant::now();
             let updates = pipe.redraw(|app| page.apply(app), zones);
             let draw = t.elapsed();
+            #[cfg(feature = "profile")]
+            log_split(page.name(), draw, &profile::stop());
             let mut timed = Timed {
                 dev: &mut *dev,
                 loaded: &mut loaded,
@@ -505,6 +509,22 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
         dev.settle();
     }
     Ok(())
+}
+
+/// The parts of a turn's `advance`, in the form of the draws' split lines.
+#[cfg(feature = "profile")]
+fn log_split(page: &str, draw: Duration, parts: &profile::Report) {
+    let names: Vec<String> = profile::PARTS
+        .iter()
+        .map(|&p| format!("{} {}", p.name(), parts.us(p)))
+        .collect();
+    log::info!(
+        "bench [turn/{page} split]: total {} us: {}, other {} us, {} guards",
+        draw.as_micros(),
+        names.join(", "),
+        (draw.as_micros() as u64).saturating_sub(parts.total_us()),
+        parts.guards(),
+    );
 }
 
 /// How busy the cores are with nothing to do.
