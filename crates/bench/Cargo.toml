@@ -15,5 +15,5 @@ slint = { version = "=1.19.1", default-features = false, features = ["std", "com
 profile = { path = "../profile" }
 
 [features]
-# Splits each page turn and cold draw into its parts; the draws are unchanged.
+# Splits each page's cold and warm draw into its parts; the draws are unchanged.
 profile = ["render/profile", "profile/on"]

@@ -264,10 +264,7 @@ impl<T> Pipeline<T> {
             self.draw_whole(zones);
             return vec![self.whole()];
         }
-        {
-            let _profile = profile::enter(profile::Part::Change);
-            change(&self.live.1);
-        }
+        change(&self.live.1);
         self.pending.clear();
         self.send(vec![self.panel.screen()], zones, None)
     }

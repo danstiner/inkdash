@@ -9,8 +9,6 @@
 /// The parts of a draw. A part's time is kept apart from the parts it nests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
-    /// The caller's change to the component, before any drawing.
-    Change,
     /// Slint's line renderer, less every part below: building the scene, layout, shaping and
     /// stepping through the lines.
     Walk,
@@ -23,18 +21,11 @@ pub enum Part {
 }
 
 /// Every part, in the order of `Part`.
-pub const PARTS: [Part; 5] = [
-    Part::Change,
-    Part::Walk,
-    Part::Blend,
-    Part::Reduce,
-    Part::Compare,
-];
+pub const PARTS: [Part; 4] = [Part::Walk, Part::Blend, Part::Reduce, Part::Compare];
 
 impl Part {
     pub fn name(self) -> &'static str {
         match self {
-            Part::Change => "change",
             Part::Walk => "walk",
             Part::Blend => "blend",
             Part::Reduce => "reduce",

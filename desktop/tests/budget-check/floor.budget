@@ -1,5 +1,8 @@
 # Every line has room over the log.
-device.loop.reduce/cut.median_us 8000
-device.page_turn.text.ms 1200
+device.pure.reduce_us 8000
+device.page.text.cold_us 400000
+device.page.text.warm_us 250000
+device.page.text.turn_ms 1200
+device.load.whole_ms 500
 device.internal_ram.lowest_free_bytes 70000
 device.psram.lowest_free_bytes 900000
