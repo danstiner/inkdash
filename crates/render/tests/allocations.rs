@@ -1,16 +1,19 @@
-//! A press and its release allocate nothing once the scheduler has run one.
+//! Once warmed up, the scheduler allocates nothing for a page turn, a change, a page's looks, a
+//! press or a release. The renderer's other stages (Slint, the pipeline's area lists) are not
+//! counted here: only the scheduler is.
 //!
-//! This binary holds one test: a counting allocator is global, so a second test running
-//! beside it would be counted too.
+//! The counting allocator is global, so the tests take turns.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::convert::Infallible;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Duration;
 
-use render::{ControlBox, Controller, E1003, Frame, Look, Rect, Scheduler, Waveform};
+use render::{ControlBox, Controller, E1003, Frame, Look, Rect, Scheduler, Update, Waveform};
 
 static CALLS: AtomicUsize = AtomicUsize::new(0);
+static TURN: Mutex<()> = Mutex::new(());
 
 struct Counting;
 
@@ -78,6 +81,7 @@ impl Controller for Idle {
 
 #[test]
 fn a_press_and_its_release_allocate_nothing() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let drawn = Rect::new(100, 100, 200, 80);
     let boxes = ControlBox {
         drawn,
@@ -119,6 +123,94 @@ fn a_press_and_its_release_allocate_nothing() {
     let before = CALLS.load(Relaxed);
     for _ in 0..50 {
         press(&mut s, &mut c);
+    }
+    assert_eq!(CALLS.load(Relaxed) - before, 0);
+}
+
+fn control(x: u16, y: u16) -> (ControlBox, Look) {
+    let drawn = Rect::new(x, y, 200, 80);
+    let tap = Rect::new(x - 16, y - 16, 232, 112);
+    let look = Look {
+        area: drawn.aligned(&E1003),
+        release: Waveform::Du,
+    };
+    (ControlBox { drawn, tap }, look)
+}
+
+/// Runs the controller until nothing is left to send.
+fn settle(s: &mut Scheduler, c: &mut Idle, shown: &[u16], pressed: &[u16]) {
+    while !s.settled() {
+        while s.step(c, shown, pressed).unwrap() {}
+        c.wait().unwrap();
+    }
+}
+
+#[test]
+fn a_page_turn_a_change_and_a_page_of_looks_allocate_nothing() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let (shown, pressed) = (Frame::new(E1003), Frame::filled(E1003, 0));
+    let (shown, pressed) = (&shown.levels, &pressed.levels);
+    // Two pages of 40 controls each, side by side on a grid, no two overlapping.
+    let page = |dx: u16| -> Vec<(ControlBox, Look)> {
+        (0..40)
+            .map(|i| control(100 + dx + i % 4 * 300, 40 + i / 4 * 120))
+            .collect()
+    };
+    let (a, b) = (page(0), page(50));
+    let boxes = |p: &[(ControlBox, Look)]| p.iter().map(|c| c.0).collect::<Vec<_>>();
+    let (boxes_a, boxes_b) = (boxes(&a), boxes(&b));
+    let looks = |p: &[(ControlBox, Look)]| p.iter().map(|c| c.1).collect::<Vec<_>>();
+    let (looks_a, looks_b) = (looks(&a), looks(&b));
+    let mut s = Scheduler::new(E1003);
+    let mut c = Idle {
+        now: Duration::ZERO,
+        until: Duration::ZERO,
+    };
+    let small = |n: u16| Update {
+        area: Rect::new(8 + n * 16, 8, 8, 8).aligned(&E1003),
+        waveform: Waveform::Du,
+        clear_ghost: n.is_multiple_of(2),
+    };
+    let screen = || Update {
+        area: E1003.screen(),
+        waveform: Waveform::Gc16,
+        clear_ghost: false,
+    };
+    let round = |s: &mut Scheduler, c: &mut Idle| {
+        // A page turn: the whole screen, then the other page's controls and looks.
+        s.update(screen());
+        s.set_controls(&boxes_b, |b| {
+            boxes_b.iter().position(|x| x == b).map(|i| looks_b[i])
+        });
+        settle(s, c, shown, pressed);
+        // A small change, and many of them in one step: more than the queue holds.
+        for n in 0..200 {
+            s.update(small(n % 60));
+        }
+        s.set_controls(&boxes_b, |b| {
+            boxes_b.iter().position(|x| x == b).map(|i| looks_b[i])
+        });
+        settle(s, c, shown, pressed);
+        // Back, and a press and release on the new page.
+        s.update(screen());
+        s.set_controls(&boxes_a, |b| {
+            boxes_a.iter().position(|x| x == b).map(|i| looks_a[i])
+        });
+        settle(s, c, shown, pressed);
+        s.touch((200, 80), c.now);
+        for _ in 0..4 {
+            while s.step(c, shown, pressed).unwrap() {}
+            c.wait().unwrap();
+        }
+        s.lift(c.now);
+        settle(s, c, shown, pressed);
+    };
+    for _ in 0..2 {
+        round(&mut s, &mut c);
+    }
+    let before = CALLS.load(Relaxed);
+    for _ in 0..5 {
+        round(&mut s, &mut c);
     }
     assert_eq!(CALLS.load(Relaxed) - before, 0);
 }

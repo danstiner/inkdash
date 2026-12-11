@@ -3,6 +3,9 @@
 
 use protocol::{Clock, DashState, Day, TimeZone, UtcMillis, Widget};
 
+use slint::ComponentHandle;
+
+use crate::App;
 use crate::WidgetKind;
 use crate::clock::{self, Widest};
 
@@ -73,9 +76,10 @@ pub fn clock_text(seen: &Seen, widest: &mut Widest) -> ClockText {
     }
 }
 
-/// What the clock says at a made-up moment of a made-up 12-hour home, for a device to time
-/// `clock_text` on at start-up.
-pub fn invented_clock_text(widest: &mut Widest) -> ClockText {
+/// A made-up 12-hour home whose clock starts on a Thursday at the epoch: for the pages the
+/// desktop writes, the goldens and the tests. A device that has heard from no add-on shows no
+/// such home.
+pub fn sample_state() -> DashState<'static> {
     use protocol::{Context, LayoutId, Locale, Period, Slot, TimeFormat, overview};
     const PERIODS: [Period; 2] = [
         Period {
@@ -92,7 +96,7 @@ pub fn invented_clock_text(widest: &mut Widest) -> ClockText {
         weekday,
         date,
     };
-    let state = DashState {
+    DashState {
         context: Context {
             now: UtcMillis(0),
             tz: TimeZone {
@@ -118,16 +122,41 @@ pub fn invented_clock_text(widest: &mut Widest) -> ClockText {
             },
             ..Locale::FALLBACK
         }),
-    };
-    clock_text(
-        &Seen {
-            state: Some(&state),
-            heard: Heard::Online,
-            last_heard: Some(UtcMillis(0)),
-            now: Some(UtcMillis(13 * 3_600_000 + 5 * 60_000)),
-        },
-        widest,
-    )
+    }
+}
+
+/// `sample_state` at `minutes` past its start, with the add-on heard.
+fn sample_seen<'a>(home: &'a DashState<'a>, minutes: i64) -> Seen<'a> {
+    Seen {
+        state: Some(home),
+        heard: Heard::Online,
+        last_heard: Some(home.context.now),
+        now: Some(UtcMillis(home.context.now.0 + minutes * 60_000)),
+    }
+}
+
+/// What the clock says in `sample_state` at 13:05, for a device to time `clock_text` on at
+/// start-up.
+pub fn sample_clock_text(widest: &mut Widest) -> ClockText {
+    let home = sample_state();
+    clock_text(&sample_seen(&home, 13 * 60 + 5), widest)
+}
+
+/// Sets the clock's text from what the device has seen. Slint redraws only what a text that
+/// changed holds.
+pub fn show(app: &App, seen: &Seen, widest: &mut Widest) {
+    let (text, shown) = (clock_text(seen, widest), app.global::<crate::ClockText>());
+    shown.set_time(text.time.into());
+    shown.set_widest(text.widest.into());
+    shown.set_weekday(text.weekday.into());
+    shown.set_date(text.date.into());
+}
+
+/// Shows `sample_state` at 09:41.
+pub fn show_sample(app: &App) {
+    let home = sample_state();
+    let mut widest = Widest::new(app.measure_clock_digits());
+    show(app, &sample_seen(&home, 9 * 60 + 41), &mut widest);
 }
 
 /// When the clock next changes with no word from the add-on: the next local minute, or a day
@@ -232,7 +261,7 @@ mod tests {
     const ADVANCES: Advances = Advances([
         621.0, 572.0, 615.0, 615.0, 612.0, 596.0, 613.0, 645.0, 652.0, 612.0,
     ]);
-    /// An invented Wednesday's start, in a home an hour ahead of UTC.
+    /// A sample Wednesday's start, in a home an hour ahead of UTC.
     const WEDNESDAY: i64 = 1_790_722_800_000;
 
     fn widest() -> Widest {
