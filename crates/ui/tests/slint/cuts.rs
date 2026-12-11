@@ -25,7 +25,7 @@ pub fn a_cut_under_a_false_if_is_not_listed() -> Result<(), String> {
     eq(ui::cuts(&app).len(), 2)?;
     app.set_probe_second_cut(false);
     eq(ui::cuts(&app), vec![Rect::new(110, 220, 101, 51)])?;
-    app.set_view(View::Text);
+    app.set_view(View::Type);
     eq(ui::cuts(&app), Vec::new())
 }
 

@@ -20,7 +20,7 @@ const SCREEN: u64 = E1003.width as u64 * E1003.height as u64;
 /// The fourth square of the touch sizes' first column: one box to tick.
 const BOX: usize = 5;
 /// The page whose looks are timed: it has the most controls.
-const LOOKS: &str = "navigation";
+const LOOKS: &str = "controls";
 
 fn name(parts: &[&str]) -> String {
     parts.join("/")

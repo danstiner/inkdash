@@ -1,23 +1,24 @@
-use golden::{eq, golden};
+use golden::eq;
 use render::Rect;
 use slint::ComponentHandle;
 use ui::View;
 
 use crate::{MARGIN, SPAN, STEP, page, show};
 
-/// Column 1 is x 32..592; its rows start at y 32 and are 56 apart. Row 6 has the long title.
+/// The Today list on the controls page is in column 2, x 656..1216; its rows start at y 728 and
+/// are 56 apart. Row 0 is the label, row 6 has the long title.
 const ROW: u16 = 56;
 
 fn at(row: u16) -> Rect {
-    Rect::new(MARGIN, MARGIN + ROW * row, SPAN, ROW)
+    Rect::new(MARGIN + STEP, 728 + ROW * row, SPAN, ROW)
 }
 
 pub fn a_long_title_stays_in_its_row() -> Result<(), String> {
-    let (surface, app) = show(View::Text);
+    let (surface, app) = show(View::Controls);
     let p = page(&surface);
-    // The gutter.
+    // The gutter beside the list, under the header.
     eq(
-        p.crop(Rect::new(MARGIN + SPAN, MARGIN, 64, 1340)).ink(),
+        p.crop(Rect::new(MARGIN + STEP + SPAN, 184, 64, 1188)).ink(),
         None,
     )?;
     // The title gives way before the detail: between them the row is blank for at least
@@ -43,25 +44,19 @@ pub fn a_long_title_stays_in_its_row() -> Result<(), String> {
     }
 }
 
-/// "Today" in column 1's row 0 and "TODAY" at the same height in column 2 (x 656).
+/// The type page's "Today" at (968, 1200) and "TODAY" under it, 56 px lower.
 pub fn a_section_label_is_capitals() -> Result<(), String> {
-    let (surface, _app) = show(View::Text);
+    let (surface, _app) = show(View::Type);
     let p = page(&surface);
-    let label = p.drawing(at(0)).ok_or("no label")?;
-    eq(
-        Some(label),
-        p.drawing(Rect::new(MARGIN + STEP, MARGIN, SPAN, ROW)),
-    )
+    let label = p
+        .drawing(Rect::new(968, 1200, SPAN, ROW))
+        .ok_or("no label")?;
+    eq(Some(label), p.drawing(Rect::new(968, 1256, SPAN, ROW)))
 }
 
 pub fn the_more_line_hides_at_zero() -> Result<(), String> {
-    let (surface, _app) = show(View::Text);
+    let (surface, _app) = show(View::Controls);
     let p = page(&surface);
     eq(p.crop(at(8)).ink(), None)?;
     p.crop(at(7)).ink().map(|_| ()).ok_or("no +3 more".into())
-}
-
-pub fn text_golden() -> Result<(), String> {
-    let (surface, _app) = show(View::Text);
-    golden!(page(&surface), "text")
 }

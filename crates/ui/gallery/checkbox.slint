@@ -1,9 +1,11 @@
-// Three columns of checkbox rows: normal, disabled, pending. tests/slint/checkbox.rs relies on
-// their places: rows 72 apart from the margin.
+// A column of checkbox rows for each state: normal, disabled, pending. gallery/controls.slint
+// places them; tests/slint/checkbox.rs relies on where: rows 72 apart.
 import { Grid, Size, Space } from "../design/tokens.slint";
 import { CheckboxRow } from "../design/controls.slint";
+import { SectionLabel } from "../design/text.slint";
 
-component Column inherits Rectangle {
+export component CheckboxColumn inherits Rectangle {
+    in property <string> title;
     in property <bool> enabled: true;
     in property <bool> pending;
     // The name tapped reports for every row; empty for each row's own.
@@ -12,8 +14,9 @@ component Column inherits Rectangle {
     callback tapped(string);
     function name(own: string) -> string { return root.only != "" ? root.only : own; }
     width: Grid.span(4);
+    SectionLabel { y: 0; width: parent.width; text: root.title; }
     CheckboxRow {
-        y: 0;
+        y: Size.row;
         width: parent.width;
         height: Size.tap-row;
         text: "Water the ferns";
@@ -22,7 +25,7 @@ component Column inherits Rectangle {
         tapped => { root.tapped(root.name("checkbox")); }
     }
     CheckboxRow {
-        y: Size.tap-row;
+        y: Size.row + Size.tap-row;
         width: parent.width;
         height: Size.tap-row;
         text: "Standup notes";
@@ -32,7 +35,7 @@ component Column inherits Rectangle {
         tapped => { root.tapped(root.name("checkbox-checked")); }
     }
     if root.all: CheckboxRow {
-        y: 2 * Size.tap-row;
+        y: Size.row + 2 * Size.tap-row;
         width: parent.width;
         height: Size.tap-row;
         text: "Pay the plumber";
@@ -40,20 +43,13 @@ component Column inherits Rectangle {
         tapped => { root.tapped("detail"); }
     }
     if root.all: CheckboxRow {
-        y: 3 * Size.tap-row;
+        y: Size.row + 3 * Size.tap-row;
         width: parent.width;
         height: Size.tap-row;
         text: "Water the ferns, pay the plumber, post the parcel, pick up the bread, call Ines about lunch on Thursday, and then take the old lamp to the repair cafe before it closes at five o'clock, and remember the receipt for the lamp's new cord, the spare keys for the shed, and the seeds for the window box";
         detail: "25 Nov";
         tapped => { root.tapped("long"); }
     }
-}
-
-export component Checkbox inherits Rectangle {
-    callback tapped(string);
-    Column { x: Grid.left(0); y: Grid.margin; tapped(n) => { root.tapped(n); } }
-    Column { x: Grid.left(4); y: Grid.margin; all: false; enabled: false; only: "disabled"; tapped(n) => { root.tapped(n); } }
-    Column { x: Grid.left(8); y: Grid.margin; all: false; pending: true; only: "pending"; tapped(n) => { root.tapped(n); } }
 }
 
 component Box inherits HorizontalLayout {

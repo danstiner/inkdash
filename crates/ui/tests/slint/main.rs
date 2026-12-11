@@ -246,7 +246,8 @@ fn main() {
                 "greek_and_cyrillic_draw_nothing",
                 glyphs::greek_and_cyrillic_draw_nothing,
             ),
-            Case::new("glyphs_golden", glyphs::glyphs_golden),
+            Case::new("type_golden", glyphs::type_golden),
+            Case::new("controls_golden", controls::controls_golden),
             Case::new(
                 "the_tokens_are_for_this_panel",
                 tokens::the_tokens_are_for_this_panel,
@@ -283,7 +284,6 @@ fn main() {
                 "tokens_keep_their_relations",
                 tokens::tokens_keep_their_relations,
             ),
-            Case::new("tokens_golden", tokens::tokens_golden),
             Case::new(
                 "a_long_title_stays_in_its_row",
                 text::a_long_title_stays_in_its_row,
@@ -296,7 +296,6 @@ fn main() {
                 "the_more_line_hides_at_zero",
                 text::the_more_line_hides_at_zero,
             ),
-            Case::new("text_golden", text::text_golden),
             Case::new("every_icon_draws", icons::every_icon_draws),
             Case::new(
                 "an_icon_is_its_token_size",
@@ -310,7 +309,6 @@ fn main() {
                 "an_icon_stroke_scales_with_its_size",
                 icons::an_icon_stroke_scales_with_its_size,
             ),
-            Case::new("icons_golden", icons::icons_golden),
             Case::new("pressed_icon", buttons::pressed_icon),
             Case::new("pressed_text", buttons::pressed_text),
             Case::new("pressed_circle", buttons::pressed_circle),
@@ -340,7 +338,6 @@ fn main() {
                 "a_text_button_keeps_its_label",
                 buttons::a_text_button_keeps_its_label,
             ),
-            Case::new("buttons_golden", buttons::buttons_golden),
             Case::new("pressed_checkbox", checkbox::pressed_checkbox),
             Case::new(
                 "pressed_checkbox_checked",
@@ -370,7 +367,6 @@ fn main() {
                 "the_tick_is_centred_in_its_box",
                 checkbox::the_tick_is_centred_in_its_box,
             ),
-            Case::new("checkbox_golden", checkbox::checkbox_golden),
             Case::new(
                 "a_page_keeps_its_bounds_at_any_size",
                 navigation::a_page_keeps_its_bounds_at_any_size,
@@ -415,7 +411,6 @@ fn main() {
                 "a_press_in_the_reach_looks_pressed_only_in_the_box",
                 reach::a_press_in_the_reach_looks_pressed_only_in_the_box,
             ),
-            Case::new("navigation_golden", navigation::navigation_golden),
             Case::new(
                 "the_slots_sit_on_the_grid",
                 dashboard::the_slots_sit_on_the_grid,
@@ -566,8 +561,8 @@ fn main() {
                 touch::a_tap_in_the_gutter_lands_on_the_nearer_button,
             ),
             Case::new(
-                "the_buttons_page_lists_its_four_live_buttons",
-                controls::the_buttons_page_lists_its_four_live_buttons,
+                "the_controls_page_lists_its_live_controls",
+                controls::the_controls_page_lists_its_live_controls,
             ),
             Case::new(
                 "a_tap_box_is_the_drawn_box_and_its_reach_and_never_under_72",

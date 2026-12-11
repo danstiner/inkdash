@@ -1,0 +1,95 @@
+// Everything a press, a tap or a turn touches: buttons, checkboxes, the list a checkbox heads,
+// icons, pagers and, in the header, Back and Close. Three columns of the grid, each from a
+// state's buttons and checkboxes down. tests/slint/ relies on the places: the page's children
+// start at (32, 184), the columns 624 apart.
+import { Grid, Palette, Screen, Size, Space } from "../design/tokens.slint";
+import { Page } from "../design/navigation.slint";
+import { ListRow, MoreLine, SectionLabel } from "../design/text.slint";
+import { ButtonColumn } from "buttons.slint";
+import { CheckboxColumn } from "checkbox.slint";
+import { IconCell } from "icons.slint";
+import { PagerRow } from "navigation.slint";
+
+export component Controls inherits Rectangle {
+    callback tapped(string);
+    // Where each band starts, in the children's area: buttons, checkboxes, then below the
+    // short columns (two rows) and below the long one (four).
+    property <length> checks-y: Size.row + 2 * Size.control + Space.s + Space.m;
+    property <length> below-short: root.checks-y + Size.row + 2 * Size.tap-row + Space.m;
+    property <length> below-long: root.checks-y + Size.row + 4 * Size.tap-row + Space.m;
+    property <length> col1: Grid.left(4) - Grid.margin;
+    property <length> col2: Grid.left(8) - Grid.margin;
+    // Icons: four to a row, a gap of Space.s.
+    property <length> pitch: Size.control + Space.s;
+
+    Page {
+        width: Screen.width;
+        height: Screen.height;
+        title: "Controls";
+        back: "Gallery";
+        closed => { root.tapped("close"); }
+        went-back => { root.tapped("back"); }
+
+        ButtonColumn { x: 0; y: 0; title: "Buttons"; tapped(n) => { root.tapped(n); } }
+        ButtonColumn { x: root.col1; y: 0; title: "Disabled"; enabled: false; only: "disabled"; tapped(n) => { root.tapped(n); } }
+        ButtonColumn { x: root.col2; y: 0; title: "Pending"; pending: true; only: "pending"; tapped(n) => { root.tapped(n); } }
+
+        CheckboxColumn { x: 0; y: root.checks-y; title: "Checkboxes"; tapped(n) => { root.tapped(n); } }
+        CheckboxColumn { x: root.col1; y: root.checks-y; title: "Disabled"; all: false; enabled: false; only: "disabled"; tapped(n) => { root.tapped(n); } }
+        CheckboxColumn { x: root.col2; y: root.checks-y; title: "Pending"; all: false; pending: true; only: "pending"; tapped(n) => { root.tapped(n); } }
+
+        // The eight icons in ICONS' order, then the first on ink.
+        SectionLabel { x: 0; y: root.below-long; width: Grid.span(4); text: "Icons"; }
+        for name[i] in ["plus", "minus", "bulb", "check", "chevron-up", "chevron-down", "chevron-left", "close"]: IconCell {
+            x: mod(i, 4) * root.pitch;
+            y: root.below-long + Size.row + floor(i / 4) * root.pitch;
+            name: name;
+        }
+        IconCell { x: 0; y: root.below-long + Size.row + 2 * root.pitch; name: "plus"; ink: Palette.paper; ground: Palette.ink; }
+
+        // The Today list: a label, rows with and without a time, a long one, then "+3 more" and
+        // an empty "+0 more".
+        VerticalLayout {
+            x: root.col1;
+            y: root.below-short;
+            width: Grid.span(4);
+            spacing: 0;
+            alignment: start;
+            SectionLabel { text: "Today"; }
+            ListRow { text: "Water the ferns"; }
+            ListRow { text: "Post the parcel"; }
+            ListRow { lead: "9:30"; text: "Standup"; }
+            ListRow { lead: "12:45"; text: "Lunch with Ines"; }
+            ListRow { text: "Pick up the bread"; strong: true; }
+            ListRow {
+                text: "Crème brûlée à la façon de grand-mère Crème brûlée à la façon de grand-mère Crème brûlée à la façon de grand-mère Crème brûlée à la façon de grand-mère Crème brûlée à la façon de grand-mère Crème brûlée à la façon de grand-mère ";
+                detail: "25 Nov";
+            }
+            MoreLine { count: 3; }
+            MoreLine { count: 0; }
+        }
+        // The hairline and the outline, as drawn at the foot of the list's column.
+        SectionLabel { x: root.col1; y: root.below-short + 9 * Size.row + Space.m; width: Grid.span(4); text: "Rule and stroke"; }
+        Rectangle {
+            x: root.col1;
+            y: root.below-short + 10 * Size.row + Space.m + Space.xs;
+            width: Grid.span(4);
+            height: Size.rule;
+            background: Palette.ink;
+        }
+        Rectangle {
+            x: root.col1;
+            y: root.below-short + 10 * Size.row + Space.m + Space.xs + Space.m;
+            width: Grid.span(4);
+            height: Size.stroke;
+            background: Palette.ink;
+        }
+
+        // The four pagers: on 1 / 3, 2 / 3, 3 / 3 and 1 / 1.
+        SectionLabel { x: root.col2; y: root.below-short; width: Grid.span(4); text: "Pager"; }
+        PagerRow { x: root.col2; y: root.below-short + Size.row; page: 1; pages: 3; tapped(n) => { root.tapped(n); } }
+        PagerRow { x: root.col2; y: root.below-short + Size.row + root.pitch; page: 2; pages: 3; tapped(n) => { root.tapped(n); } }
+        PagerRow { x: root.col2; y: root.below-short + Size.row + 2 * root.pitch; page: 3; pages: 3; tapped(n) => { root.tapped(n); } }
+        PagerRow { x: root.col2; y: root.below-short + Size.row + 3 * root.pitch; page: 1; pages: 1; tapped(n) => { root.tapped(n); } }
+    }
+}

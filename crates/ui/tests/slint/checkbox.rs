@@ -1,4 +1,4 @@
-use golden::{eq, golden};
+use golden::eq;
 use render::Rect;
 use ui::View;
 
@@ -7,11 +7,11 @@ use crate::{
     sized, tap_last, taps_of,
 };
 
-/// Column 1's rows start at y 32 and are 72 apart: 0 unchecked, 1 checked, 2 with a detail, 3 a
-/// 200-character task with a detail. Column 2 (624 px right) has disabled copies of rows 0 and 1,
-/// column 3 (1248 px right) pending copies.
-fn row(k: u16) -> Rect {
-    Rect::new(MARGIN, MARGIN + 72 * k, SPAN, 72)
+/// The controls page's checkbox column 1 has rows from y 560, 72 apart: 0 unchecked, 1 checked,
+/// 2 with a detail, 3 a 200-character task with a detail. Column 2 (624 px right) has disabled
+/// copies of rows 0 and 1, column 3 (1248 px right) pending copies.
+pub fn row(k: u16) -> Rect {
+    Rect::new(MARGIN, 560 + 72 * k, SPAN, 72)
 }
 
 /// The box in a 72-px row, and the box without its outline.
@@ -25,7 +25,7 @@ fn moved(r: Rect, dx: u16) -> Rect {
 /// Under a cut zone the text is black and white too, so the press is compared with the row
 /// drawn the same way, not pressed: only the box differs.
 fn only_the_box_changes(press: &Press, k: u16) -> Result<(), String> {
-    let calm = cut_look(View::Checkbox, row(k));
+    let calm = cut_look(View::Controls, row(k));
     eq(
         press.look.changed_from(&calm).is_some_and(|c| BOX.holds(c)),
         true,
@@ -33,35 +33,35 @@ fn only_the_box_changes(press: &Press, k: u16) -> Result<(), String> {
 }
 
 pub fn pressed_checkbox() -> Result<(), String> {
-    let press = pressed(View::Checkbox, "checkbox", centre(row(0)), row(0))?;
+    let press = pressed(View::Controls, "checkbox", centre(row(0)), row(0))?;
     only_the_box_changes(&press, 0)?;
     // The box turns solid ink.
     eq(press.look.crop(BOX).darkness(), 36 * 36 * 255)
 }
 
 pub fn pressed_checkbox_checked() -> Result<(), String> {
-    let press = pressed(View::Checkbox, "checkbox-checked", centre(row(1)), row(1))?;
+    let press = pressed(View::Controls, "checkbox-checked", centre(row(1)), row(1))?;
     only_the_box_changes(&press, 1)?;
     // The tick stays, in paper.
     filled(&press, INSIDE)
 }
 
 pub fn the_whole_row_takes_the_press() -> Result<(), String> {
-    let (surface, app) = show(View::Checkbox);
+    let (surface, app) = show(View::Controls);
     let taps = taps_of(&app);
     tap_last(&surface, row(0));
     eq(taps.borrow().clone(), vec!["checkbox".to_string()])
 }
 
 pub fn the_box_is_smaller_than_the_row() -> Result<(), String> {
-    let (surface, _app) = show(View::Checkbox);
+    let (surface, _app) = show(View::Controls);
     // The unchecked row's left end; its text starts at x 84.
-    let left = page(&surface).crop(Rect::new(MARGIN, MARGIN, 45, 72));
+    let left = page(&surface).crop(Rect::new(MARGIN, row(0).y, 45, 72));
     eq((left.ink(), left.is_black_and_white()), (Some(BOX), true))
 }
 
 pub fn disabled_and_pending_rows_ignore_presses() -> Result<(), String> {
-    let (surface, app) = show(View::Checkbox);
+    let (surface, app) = show(View::Controls);
     let (taps, before) = (taps_of(&app), page(&surface));
     for dx in [STEP, 2 * STEP] {
         for k in 0..2 {
@@ -75,11 +75,11 @@ pub fn disabled_and_pending_rows_ignore_presses() -> Result<(), String> {
 }
 
 pub fn a_long_task_stays_in_its_row() -> Result<(), String> {
-    let (surface, _app) = show(View::Checkbox);
+    let (surface, _app) = show(View::Controls);
     let p = page(&surface);
     // The gutter beside the four rows.
     eq(
-        p.crop(Rect::new(MARGIN + SPAN, MARGIN, 64, 432)).ink(),
+        p.crop(Rect::new(MARGIN + SPAN, row(0).y, 64, 288)).ink(),
         None,
     )?;
     p.crop(Rect::new(MARGIN + SPAN - 162, row(3).y, 162, 72))
@@ -117,7 +117,7 @@ pub fn a_checkbox_row_fits_any_size() -> Result<(), String> {
 
 /// The tick is centred in the box inside its outline.
 pub fn the_tick_is_centred_in_its_box() -> Result<(), String> {
-    let (surface, _app) = show(View::Checkbox);
+    let (surface, _app) = show(View::Controls);
     let r = row(1);
     let inside = Rect::new(r.x + INSIDE.x, r.y + INSIDE.y, INSIDE.w, INSIDE.h);
     let tick = page(&surface).crop(inside).ink().ok_or("no tick")?;
@@ -127,9 +127,4 @@ pub fn the_tick_is_centred_in_its_box() -> Result<(), String> {
         return Err(format!("the tick is off centre, at {tick:?}"));
     }
     Ok(())
-}
-
-pub fn checkbox_golden() -> Result<(), String> {
-    let (surface, _app) = show(View::Checkbox);
-    golden!(page(&surface), "checkbox")
 }

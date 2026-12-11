@@ -5,23 +5,18 @@ use ui::View;
 
 use crate::{centre, show, taps_of};
 
-const VIEWS: [View; 3] = [View::Buttons, View::Checkbox, View::Navigation];
+const VIEWS: [View; 1] = [View::Controls];
 
 /// Every page.
-const ALL: [View; 18] = {
+const ALL: [View; 13] = {
     use View::*;
     [
-        Glyphs,
-        Tokens,
+        Type,
+        Controls,
         Fit,
-        Text,
-        Icons,
-        Buttons,
         SizedButtons,
-        Checkbox,
         SizedCheckbox,
         SizedIcon,
-        Navigation,
         SizedNavigation,
         SizedPage,
         Reach,
@@ -132,8 +127,11 @@ pub fn a_look_stays_in_its_drawn_box_on_the_grid() -> Result<(), String> {
 }
 
 pub fn a_checkbox_row_s_look_is_its_box() -> Result<(), String> {
-    let (_, all) = looks(View::Checkbox);
-    let (row, look) = all.first().ok_or("no rows")?;
+    let (_, all) = looks(View::Controls);
+    let (row, look) = all
+        .iter()
+        .find(|(c, _)| c.drawn == crate::checkbox::row(0))
+        .ok_or("no rows")?;
     let look = look.as_ref().ok_or("no look")?;
     let b = Rect::new(row.drawn.x, row.drawn.y + 18, 36, 36);
     eq(
@@ -160,7 +158,7 @@ pub fn normal_is_the_frame_before_the_press() -> Result<(), String> {
 }
 
 pub fn taking_looks_fires_nothing_and_leaves_the_frame() -> Result<(), String> {
-    let mut p = pipeline(View::Buttons);
+    let mut p = pipeline(View::Controls);
     p.first(&Zones::default());
     let first = p.shown().levels.clone();
     let taps = taps_of(p.next());
@@ -174,13 +172,13 @@ pub fn taking_looks_fires_nothing_and_leaves_the_frame() -> Result<(), String> {
 }
 
 pub fn a_look_follows_an_update() -> Result<(), String> {
-    let mut p = pipeline(View::Buttons);
+    let mut p = pipeline(View::Controls);
     p.first(&Zones::default());
     let old = ui::controls(p.next());
     p.looks(&old);
-    p.advance(|app| app.set_view(View::Checkbox), &Zones::default());
+    p.advance(|app| app.set_view(View::Reach), &Zones::default());
     let boxes = ui::controls(p.next());
-    let (fresh, wanted) = looks(View::Checkbox);
+    let (fresh, wanted) = looks(View::Reach);
     eq(boxes.len(), wanted.len())?;
     let now = p.looks(&boxes);
     eq(now.iter().all(Option::is_some), true)?;

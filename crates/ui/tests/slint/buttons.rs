@@ -1,4 +1,4 @@
-use golden::{Image, eq, golden};
+use golden::{Image, eq};
 use render::Rect;
 use ui::View;
 
@@ -7,12 +7,13 @@ use crate::{
     tap_last, taps_of, whole,
 };
 
-/// The page has three columns, 624 apart: normal, disabled, pending. Each button's hit area:
+/// The controls page's buttons are in three columns, 624 apart: normal, disabled, pending. Each
+/// button's hit area:
 pub const BUTTONS: [(&str, Rect); 4] = [
-    ("icon", Rect::new(MARGIN, 144, 112, 112)),
-    ("circle", Rect::new(MARGIN + 128, 144, 112, 112)),
-    ("circle-on", Rect::new(MARGIN + 256, 144, 112, 112)),
-    ("text", Rect::new(MARGIN, 272, SPAN, 112)),
+    ("icon", Rect::new(MARGIN, 240, 112, 112)),
+    ("circle", Rect::new(MARGIN + 128, 240, 112, 112)),
+    ("circle-on", Rect::new(MARGIN + 256, 240, 112, 112)),
+    ("text", Rect::new(MARGIN, 368, SPAN, 112)),
 ];
 
 /// The order of the sized buttons' taps.
@@ -28,14 +29,14 @@ fn moved(r: Rect, dx: u16) -> Rect {
 
 pub fn pressed_icon() -> Result<(), String> {
     let r = button("icon");
-    let press = pressed(View::Buttons, "icon", centre(r), r)?;
+    let press = pressed(View::Controls, "icon", centre(r), r)?;
     eq(press.changed, r)?;
     filled(&press, whole(r))
 }
 
 pub fn pressed_text() -> Result<(), String> {
     let r = button("text");
-    let press = pressed(View::Buttons, "text", centre(r), r)?;
+    let press = pressed(View::Controls, "text", centre(r), r)?;
     // Inside the outline.
     filled(&press, Rect::new(4, 4, r.w - 8, r.h - 8))
 }
@@ -43,10 +44,10 @@ pub fn pressed_text() -> Result<(), String> {
 /// Both circles show the bulb, so a pressed circle is the other one. Its corner stays paper.
 fn pressed_circle_as(name: &str, other: &str) -> Result<(), String> {
     let r = button(name);
-    let press = pressed(View::Buttons, name, centre(r), r)?;
+    let press = pressed(View::Controls, name, centre(r), r)?;
     eq(
         (press.look.grey[0], &press.look),
-        (255, &cut_look(View::Buttons, button(other))),
+        (255, &cut_look(View::Controls, button(other))),
     )
 }
 
@@ -59,7 +60,7 @@ pub fn pressed_circle_on() -> Result<(), String> {
 }
 
 pub fn disabled_and_pending_buttons_ignore_presses() -> Result<(), String> {
-    let (surface, app) = show(View::Buttons);
+    let (surface, app) = show(View::Controls);
     let (taps, before) = (taps_of(&app), page(&surface));
     for dx in [STEP, 2 * STEP] {
         for (_, r) in BUTTONS {
@@ -73,7 +74,7 @@ pub fn disabled_and_pending_buttons_ignore_presses() -> Result<(), String> {
 }
 
 pub fn a_disabled_button_loses_its_outline() -> Result<(), String> {
-    let (surface, _app) = show(View::Buttons);
+    let (surface, _app) = show(View::Controls);
     let p = page(&surface);
     // A bare icon is not drawn.
     eq(p.crop(moved(button("icon"), STEP)).ink(), None)?;
@@ -95,7 +96,7 @@ pub fn a_disabled_button_loses_its_outline() -> Result<(), String> {
 }
 
 pub fn a_pending_button_looks_like_its_state() -> Result<(), String> {
-    let (surface, _app) = show(View::Buttons);
+    let (surface, _app) = show(View::Controls);
     let p = page(&surface);
     for (_, r) in BUTTONS {
         eq(p.crop(moved(r, 2 * STEP)), p.crop(r))?;
@@ -198,11 +199,6 @@ pub fn a_small_circle_shrinks_to_its_box() -> Result<(), String> {
         return Err(format!("the bulb is off centre, at {bulb:?}"));
     }
     Ok(())
-}
-
-pub fn buttons_golden() -> Result<(), String> {
-    let (surface, _app) = show(View::Buttons);
-    golden!(page(&surface), "buttons")
 }
 
 /// A text button squeezed to its minimum width keeps its whole label: the label ink is as wide

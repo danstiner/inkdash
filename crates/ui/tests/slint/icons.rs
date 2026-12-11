@@ -1,17 +1,20 @@
-use golden::{eq, golden};
+use golden::eq;
 use render::Rect;
 use ui::View;
 
-use crate::{MARGIN, STEP, page, show, sized};
+use crate::{MARGIN, page, show, sized};
 
-/// Icon k of ICONS is centred in a cell 112 square at (32, 32 + 112 k), with its name beside it.
-/// In column 2, at (656, 32): the first icon again in paper, on a 112-square ink cell.
+/// The controls page's icons: icon k of ICONS is centred in a cell 112 square, four to a row,
+/// 128 apart, from (32, 928). Under them, at (32, 1184): the first icon again in paper, on a
+/// 112-square ink cell.
 fn cell(k: u16) -> Rect {
-    Rect::new(MARGIN, MARGIN + 112 * k, 112, 112)
+    Rect::new(MARGIN + 128 * (k % 4), 928 + 128 * (k / 4), 112, 112)
 }
 
+const ON_INK: Rect = Rect::new(MARGIN, 1184, 112, 112);
+
 pub fn every_icon_draws() -> Result<(), String> {
-    let (surface, _app) = show(View::Icons);
+    let (surface, _app) = show(View::Controls);
     let p = page(&surface);
     for (k, (name, _)) in ui::icons::ICONS.iter().enumerate() {
         if p.crop(cell(k as u16)).ink().is_none() {
@@ -22,7 +25,7 @@ pub fn every_icon_draws() -> Result<(), String> {
 }
 
 pub fn an_icon_is_its_token_size() -> Result<(), String> {
-    let (surface, _app) = show(View::Icons);
+    let (surface, _app) = show(View::Controls);
     // ICONS[0] is the plus.
     let ink = page(&surface).crop(cell(0)).ink().ok_or("no plus")?;
     eq(
@@ -37,13 +40,13 @@ pub fn an_icon_is_its_token_size() -> Result<(), String> {
 }
 
 pub fn an_icon_is_antialiased_and_takes_its_colour() -> Result<(), String> {
-    let (surface, _app) = show(View::Icons);
+    let (surface, _app) = show(View::Controls);
     let p = page(&surface);
     if p.crop(cell(0)).greys() == 0 {
         return Err("the plus has hard edges".into());
     }
     // An ink corner, a paper centre.
-    let on_ink = p.crop(Rect::new(MARGIN + STEP, MARGIN, 112, 112));
+    let on_ink = p.crop(ON_INK);
     eq((on_ink.grey[0], on_ink.grey[56 * 112 + 56]), (0, 255))
 }
 
@@ -62,9 +65,4 @@ pub fn an_icon_stroke_scales_with_its_size() -> Result<(), String> {
         bars.push((cover + 127) / 255);
     }
     eq(bars, vec![2, 2, 3, 3, 6])
-}
-
-pub fn icons_golden() -> Result<(), String> {
-    let (surface, _app) = show(View::Icons);
-    golden!(page(&surface), "icons")
 }

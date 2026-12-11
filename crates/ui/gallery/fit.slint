@@ -1,0 +1,25 @@
+import { Grid, Screen, Space } from "../design/tokens.slint";
+import { Body, BodyEmphasized, BodyLarge, BodySecondary, Display, Headline, Label, Title } from "../design/type.slint";
+
+// Each style over a sample with a capital accent, a descender and figures, to check that its
+// element holds the ink. tests/slint/tokens.rs relies on the order, the column and the gap.
+export component Fit inherits Rectangle {
+    width: Screen.width;
+    height: Screen.height;
+
+    VerticalLayout {
+        x: Grid.left(0);
+        y: Grid.margin;
+        width: Grid.span(4);
+        spacing: Space.xxl;
+        alignment: start;
+        Display { text: "23"; }
+        Headline { text: "Égy"; }
+        Title { text: "Égy"; }
+        BodyLarge { text: "Égy"; }
+        Body { text: "Égy"; }
+        BodyEmphasized { text: "Égy"; }
+        BodySecondary { text: "Égy"; }
+        Label { text: "ÉGY"; }
+    }
+}

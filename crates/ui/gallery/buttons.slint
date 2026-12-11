@@ -1,10 +1,10 @@
-// Three columns of buttons: normal, disabled, pending. tests/slint/buttons.rs relies on their
-// places.
+// A column of buttons for each state: normal, disabled, pending. gallery/controls.slint places
+// them; tests/slint/buttons.rs relies on where.
 import { Grid, Size, Space } from "../design/tokens.slint";
 import { IconButton, CircleButton, TextButton } from "../design/controls.slint";
 import { SectionLabel } from "../design/text.slint";
 
-component Column inherits Rectangle {
+export component ButtonColumn inherits Rectangle {
     in property <string> title;
     in property <bool> enabled: true;
     in property <bool> pending;
@@ -13,10 +13,10 @@ component Column inherits Rectangle {
     callback tapped(string);
     function name(own: string) -> string { return root.only != "" ? root.only : own; }
     width: Grid.span(4);
-    SectionLabel { y: Grid.margin; width: parent.width; text: root.title; }
+    SectionLabel { y: 0; width: parent.width; text: root.title; }
     IconButton {
         x: 0;
-        y: Grid.margin + Size.control;
+        y: Size.row;
         width: Size.control;
         height: Size.control;
         icon: "plus";
@@ -26,7 +26,7 @@ component Column inherits Rectangle {
     }
     CircleButton {
         x: Size.control + Space.s;
-        y: Grid.margin + Size.control;
+        y: Size.row;
         width: Size.control;
         height: Size.control;
         icon: "bulb";
@@ -36,7 +36,7 @@ component Column inherits Rectangle {
     }
     CircleButton {
         x: 2 * (Size.control + Space.s);
-        y: Grid.margin + Size.control;
+        y: Size.row;
         width: Size.control;
         height: Size.control;
         icon: "bulb";
@@ -47,7 +47,7 @@ component Column inherits Rectangle {
     }
     TextButton {
         x: 0;
-        y: Grid.margin + 2 * Size.control + Space.s;
+        y: Size.row + Size.control + Space.s;
         width: parent.width;
         height: Size.control;
         text: "Refresh";
@@ -55,13 +55,6 @@ component Column inherits Rectangle {
         pending: root.pending;
         tapped => { root.tapped(root.name("text")); }
     }
-}
-
-export component Buttons inherits Rectangle {
-    callback tapped(string);
-    Column { x: Grid.left(0); title: "Normal"; tapped(n) => { root.tapped(n); } }
-    Column { x: Grid.left(4); title: "Disabled"; enabled: false; only: "disabled"; tapped(n) => { root.tapped(n); } }
-    Column { x: Grid.left(8); title: "Pending"; pending: true; only: "pending"; tapped(n) => { root.tapped(n); } }
 }
 
 component Box inherits HorizontalLayout {

@@ -1,22 +1,24 @@
-use golden::{eq, golden};
+use golden::eq;
 use render::Rect;
 use ui::View;
 
 use crate::{
-    MARGIN, SPAN, cell, centre, filled, ink_inside, page, pressed, show, sized, tap_last, taps_of,
-    whole,
+    MARGIN, SPAN, STEP, cell, centre, filled, ink_inside, page, pressed, show, sized, tap_last,
+    taps_of, whole,
 };
 
 pub const CLOSE: Rect = Rect::new(1756, 40, 112, 112); // the hit area; the icon's box is (1784, 68) 56 x 56
 const BACK: (u16, u16) = (76, 96); // on Back's chevron, at the header's middle
-pub const PAGER_Y: [u16; 4] = [184, 312, 440, 568];
+/// The controls page's four pagers, on 1 / 3, 2 / 3, 3 / 3 and 1 / 1, are in its third column.
+pub const PAGER_X: u16 = MARGIN + 2 * STEP;
+pub const PAGER_Y: [u16; 4] = [784, 912, 1040, 1168];
 
 pub fn up(y: u16) -> Rect {
-    Rect::new(MARGIN, y, 112, 112)
+    Rect::new(PAGER_X, y, 112, 112)
 }
 
 pub fn down(y: u16) -> Rect {
-    Rect::new(288, y, 112, 112) // after the 144 px number
+    Rect::new(PAGER_X + 256, y, 112, 112) // after the 144 px number
 }
 
 /// View::SizedPage is a Page `probe-width` x `probe-height` at (0, 0), with Back, a 200-character
@@ -94,7 +96,7 @@ pub fn navigation_controls_fit_any_size() -> Result<(), String> {
 }
 
 pub fn a_pager_hides_the_way_it_cannot_go() -> Result<(), String> {
-    let (surface, _app) = show(View::Navigation);
+    let (surface, _app) = show(View::Controls);
     let p = page(&surface);
     let has_up = |k: usize| p.crop(up(PAGER_Y[k])).ink().is_some();
     let its_down = |k: usize| p.crop(down(PAGER_Y[k])).ink();
@@ -110,11 +112,14 @@ pub fn a_pager_hides_the_way_it_cannot_go() -> Result<(), String> {
         ),
         (true, true, None),
     )?;
-    eq(p.crop(Rect::new(MARGIN, PAGER_Y[3], SPAN, 112)).ink(), None) // one page: nothing
+    eq(
+        p.crop(Rect::new(PAGER_X, PAGER_Y[3], SPAN, 112)).ink(),
+        None,
+    ) // one page: nothing
 }
 
 pub fn close_back_and_the_chevrons_fire() -> Result<(), String> {
-    let (surface, app) = show(View::Navigation);
+    let (surface, app) = show(View::Controls);
     let taps = taps_of(&app);
     for at in [
         centre(CLOSE),
@@ -134,7 +139,7 @@ pub fn close_back_and_the_chevrons_fire() -> Result<(), String> {
 }
 
 pub fn a_pager_at_its_end_does_not_fire() -> Result<(), String> {
-    let (surface, app) = show(View::Navigation);
+    let (surface, app) = show(View::Controls);
     let taps = taps_of(&app);
     for at in [centre(up(PAGER_Y[0])), centre(down(PAGER_Y[2]))] {
         // 1 / 3's up, 3 / 3's down
@@ -145,21 +150,21 @@ pub fn a_pager_at_its_end_does_not_fire() -> Result<(), String> {
 }
 
 pub fn pressed_close() -> Result<(), String> {
-    let press = pressed(View::Navigation, "close", centre(CLOSE), CLOSE)?;
+    let press = pressed(View::Controls, "close", centre(CLOSE), CLOSE)?;
     eq(press.changed, CLOSE)?;
     filled(&press, whole(CLOSE))
 }
 
 pub fn pressed_previous() -> Result<(), String> {
     let r = up(PAGER_Y[1]);
-    let press = pressed(View::Navigation, "previous", centre(r), r)?;
+    let press = pressed(View::Controls, "previous", centre(r), r)?;
     eq(press.changed, r)?;
     filled(&press, whole(r))
 }
 
 pub fn pressed_next() -> Result<(), String> {
     let r = down(PAGER_Y[1]);
-    let press = pressed(View::Navigation, "next", centre(r), r)?;
+    let press = pressed(View::Controls, "next", centre(r), r)?;
     eq(press.changed, r)?;
     filled(&press, whole(r))
 }
@@ -168,7 +173,7 @@ pub fn pressed_next() -> Result<(), String> {
 /// four columns (560 px), and what changed must be a full-height block starting at the margin.
 pub fn pressed_back() -> Result<(), String> {
     let press = pressed(
-        View::Navigation,
+        View::Controls,
         "back",
         BACK,
         Rect::new(MARGIN, 40, SPAN, 112),
@@ -179,9 +184,4 @@ pub fn pressed_back() -> Result<(), String> {
         (MARGIN, 40, 112, true),
     )?;
     filled(&press, Rect::new(0, 0, changed.w, 112))
-}
-
-pub fn navigation_golden() -> Result<(), String> {
-    let (surface, _app) = show(View::Navigation);
-    golden!(page(&surface), "navigation")
 }

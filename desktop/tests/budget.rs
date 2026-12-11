@@ -171,7 +171,7 @@ fn whole_update(seen: &mut BTreeMap<String, u64>) {
 
 /// One control pressed and released, on the runner: the model's time from the report to `show`.
 fn press(seen: &mut BTreeMap<String, u64>) {
-    let make = || show(View::Buttons);
+    let make = || show(View::Controls);
     let mut runner = Runner::new(
         E1003,
         ui::INK_BLEED,
