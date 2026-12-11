@@ -643,7 +643,7 @@ pub fn an_ordinary_tap_changes_nothing_under_the_held_control() -> Result<(), St
     Ok(())
 }
 
-/// The dashboard at `minute`, or `view` when given, drawn whole through the app's cuts.
+/// `view` with the clock at `minute`, drawn whole through the app's cuts.
 fn fresh_through_cuts(view: View, minute: i64) -> Frame {
     let (surface, app) = Surface::new(E1003, ui::app);
     let mut widest = Widest::new(app.measure_clock_digits());

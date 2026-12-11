@@ -57,8 +57,9 @@ fn install_fonts() -> bool {
     result.is_ok()
 }
 
-/// The page as the panel will show it, drawn through the app's cuts. `sample_state` shows the sample home, as the PNGs do; the
-/// firmware shows none, and a new app says only that it is not set up.
+/// The page as the panel will show it, drawn through the app's cuts. `sample_state` shows the
+/// sample home, as the PNGs do; the firmware shows none, and a new app says only that it is
+/// not set up.
 fn draw(view: ui::View, sample: bool) -> render::Frame {
     let (surface, app) = Surface::new(E1003, ui::app);
     if sample {
