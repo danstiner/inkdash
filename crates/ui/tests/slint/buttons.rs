@@ -200,8 +200,8 @@ pub fn a_small_circle_shrinks_to_its_box() -> Result<(), String> {
     Ok(())
 }
 
-/// Drawn through the app's cuts, as the desktop's PNGs and the panel draw it: a round button's
-/// edge and bulb are black and white there, where `page` would show them antialiased.
+/// Drawn through the app's cuts: a round button's edge and bulb are black and white, where
+/// `page` would show them antialiased.
 pub fn buttons_golden() -> Result<(), String> {
     let (surface, app) = show(View::Buttons);
     let cut = ui::cuts(&app);
