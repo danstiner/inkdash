@@ -3,10 +3,11 @@ CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_USE_MALLOC=y
-# Allocations up to 256 bytes stay in internal RAM; larger ones go to PSRAM. Drawing
-# allocates far more than internal RAM holds, and the SPI driver still needs internal
-# RAM for its DMA buffer.
-CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=256
+# No allocation stays internal by its size: what the drivers need internal they ask for
+# themselves. Drawing allocates far more than internal RAM holds, and the radio must leave
+# 32 KB of it. With the link up and every page drawn, internal RAM's lowest was 29,748 bytes
+# at 256; at 256 with the Wi-Fi option below it ran out (151 free); at 0 with it, 39,844.
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0
 # Run at 240 MHz (default 160): drawing and text rasterising are CPU-bound, so
 # finishing sooner and sleeping again uses less energy per wake.
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
@@ -35,3 +36,10 @@ CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
 # Flash in QIO at 80 MHz, as scripts/flash.sh writes into the image: draws 13-29 % faster.
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 # The 32 KB instruction cache stays off: it leaves no 64 KB block of internal RAM.
+# The network's name and password live in NVS under namespace inkdash and nowhere else:
+# ESP-IDF's own Wi-Fi storage is off.
+CONFIG_ESP_WIFI_NVS_ENABLED=n
+# The radio's work stays on core 0; the UI has core 1 to itself.
+CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
+# Wi-Fi and lwIP buffers go to PSRAM when they can.
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y

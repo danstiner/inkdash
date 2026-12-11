@@ -1,0 +1,4 @@
+# The image, in bytes: its size at the last firmware PR, rounded up to 65,536. A PR that grows
+# the image raises it by a reviewed one-line change; it never passes the 6,291,456 cap that
+# scripts/image-size.sh holds.
+5505024
