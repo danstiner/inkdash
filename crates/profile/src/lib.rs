@@ -1,4 +1,4 @@
-//! Timers for the parts of a draw, shared by the renderer and our patched Slint crates.
+//! Timers for the parts of a draw, in the renderer.
 //!
 //! Without the `on` feature every call is empty. With it, `enter` starts a part and dropping
 //! the guard ends it. Parts nest, and a part's time excludes the parts inside it, so the
@@ -11,21 +11,9 @@
 pub enum Part {
     /// The caller's change to the component, before any drawing.
     Change,
-    /// Slint building the scene for a walk, less every part below: its bindings, which hold the
-    /// item-tree layout, the item tree and the scene's commands.
-    Prepare,
-    /// Slint's line renderer, less every part below: stepping through the lines.
+    /// Slint's line renderer, less every part below: building the scene, layout, shaping and
+    /// stepping through the lines.
     Walk,
-    /// Slint's box and grid layout solvers.
-    Layout,
-    /// parley shaping a text that was not shaped before.
-    Shape,
-    /// parley breaking a text into lines and aligning it.
-    Wrap,
-    /// The glyph cache's lookup, and a rendered glyph's way into it.
-    Glyph,
-    /// swash drawing a glyph the cache lacks.
-    Raster,
     /// Slint drawing a line into grey pixels, glyphs drawn from the cache included.
     Blend,
     /// A line of greys reduced to 4-bit levels.
@@ -35,15 +23,9 @@ pub enum Part {
 }
 
 /// Every part, in the order of `Part`.
-pub const PARTS: [Part; 11] = [
+pub const PARTS: [Part; 5] = [
     Part::Change,
-    Part::Prepare,
     Part::Walk,
-    Part::Layout,
-    Part::Shape,
-    Part::Wrap,
-    Part::Glyph,
-    Part::Raster,
     Part::Blend,
     Part::Reduce,
     Part::Compare,
@@ -53,13 +35,7 @@ impl Part {
     pub fn name(self) -> &'static str {
         match self {
             Part::Change => "change",
-            Part::Prepare => "prepare",
             Part::Walk => "walk",
-            Part::Layout => "layout",
-            Part::Shape => "shape",
-            Part::Wrap => "wrap",
-            Part::Glyph => "glyph",
-            Part::Raster => "raster",
             Part::Blend => "blend",
             Part::Reduce => "reduce",
             Part::Compare => "compare",
@@ -74,8 +50,6 @@ pub struct Report {
     pub ns: [u64; PARTS.len()],
     /// How many times each part was entered.
     pub calls: [u32; PARTS.len()],
-    /// Bytes of text shaped.
-    pub bytes: u32,
 }
 
 impl Report {
@@ -178,12 +152,6 @@ mod on {
         }
     }
 
-    pub fn bytes(n: usize) {
-        if ON.get() {
-            with(|s| s.report.bytes += n as u32);
-        }
-    }
-
     /// Starts timing on this thread, from nothing.
     pub fn start() {
         with(|s| {
@@ -215,9 +183,6 @@ mod on {
     }
 
     #[inline(always)]
-    pub fn bytes(_: usize) {}
-
-    #[inline(always)]
     pub fn set_clock(_: fn() -> u64) {}
 
     #[inline(always)]
@@ -229,7 +194,7 @@ mod on {
     }
 }
 
-pub use on::{Guard, bytes, enter, set_clock, start, stop};
+pub use on::{Guard, enter, set_clock, start, stop};
 
 /// Whether the timers are compiled in.
 pub const ON: bool = cfg!(feature = "on");

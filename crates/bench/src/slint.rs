@@ -124,13 +124,7 @@ fn split_lines(what: &str, s: &Split, count: &mut dyn FnMut(String)) {
         s.us.saturating_sub(s.parts.total_us()),
     ));
     count(format!(
-        "bench [{what} split counts]: shape {} runs {} bytes, wrap {} runs, glyph {} looked up, \
-         raster {} drawn, blend {} lines, {} guards",
-        s.parts.calls(Part::Shape),
-        s.parts.bytes,
-        s.parts.calls(Part::Wrap),
-        s.parts.calls(Part::Glyph),
-        s.parts.calls(Part::Raster),
+        "bench [{what} split counts]: blend {} lines, {} guards",
         s.parts.calls(Part::Blend),
         s.parts.guards(),
     ));

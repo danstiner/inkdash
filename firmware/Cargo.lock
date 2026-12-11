@@ -2152,7 +2152,6 @@ dependencies = [
  "pin-project",
  "pin-weak",
  "portable-atomic",
- "profile",
  "raw-window-handle",
  "resvg",
  "rgb",
@@ -2226,6 +2225,8 @@ dependencies = [
 [[package]]
 name = "i-slint-renderer-software"
 version = "1.19.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ec483856c0dc16a6ad3d9048162231db2e018a389625967ce975ad8025d9b33"
 dependencies = [
  "bytemuck",
  "clru",
@@ -2235,7 +2236,6 @@ dependencies = [
  "i-slint-core",
  "lyon_path",
  "num-traits",
- "profile",
  "skrifa 0.44.0",
  "swash",
  "zeno",

@@ -54,5 +54,3 @@ opt-level = "s"
 memmap2 = { path = "../.patched/memmap2" }
 # Drops parley's complex-scripts, whose ICU word dictionaries cost 3 MB.
 i-slint-core = { path = "../.patched/i-slint-core" }
-# Times a glyph's lookup and its rasterising; the timers do nothing without the profile feature.
-i-slint-renderer-software = { path = "../.patched/i-slint-renderer-software" }
