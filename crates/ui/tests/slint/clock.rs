@@ -435,23 +435,23 @@ pub fn a_minute_that_changes_the_width_is_still_du() -> Result<(), String> {
     Ok(())
 }
 
-/// The digits' cut keeps them black and white, so the hours and the minutes are DU, and the
-/// names, grey, are GC16. The names start 32 px after the block, so their update stays apart
-/// from the minutes' unless the bleed is 16 px or more.
-pub fn midnight_is_du_over_the_digits_and_gc16_over_the_names() -> Result<(), String> {
-    let mut t = Ticker::new(sample_state(), 23 * H + 59);
+/// What midnight sends in `home`: one DU update over the hours and the minutes, the separator
+/// between them unchanged, and one GC16 over the day's names, which start 32 px after the
+/// block. With a 12 px bleed the two do not merge.
+fn midnight_in(home: DashState<'static>) -> Result<(), String> {
+    let mut t = Ticker::new(home, 23 * H + 59);
     let (cut, slot) = (t.digits(), slots(t.p.next())[0]);
     let sent = t.to(24 * H);
     eq(
         sent.iter().map(|s| s.1).collect::<Vec<_>>(),
-        vec![Waveform::Du, Waveform::Du, Waveform::Gc16],
+        vec![Waveform::Du, Waveform::Gc16],
     )?;
-    let (hours, minutes, names) = (sent[0].0, sent[1].0, sent[2].0);
+    let (digits, names) = (sent[0].0, sent[1].0);
     eq(
         (
-            cut.holds(hours),
-            cut.holds(minutes),
-            hours.right() < minutes.x,
+            cut.holds(digits),
+            digits.x <= cut.x + cut.w / 4,
+            digits.right() >= cut.right() - cut.w / 4,
             slot.holds(names),
             names.x >= cut.right(),
         ),
@@ -459,26 +459,14 @@ pub fn midnight_is_du_over_the_digits_and_gc16_over_the_names() -> Result<(), St
     )
 }
 
+pub fn midnight_is_du_over_the_digits_and_gc16_over_the_names() -> Result<(), String> {
+    midnight_in(sample_state())
+}
+
 /// 23:59 to 0:00 in 24-hour with no leading zero drops a hours digit: the block is fixed, so
 /// the names stay and the update is the same as with a leading zero.
 pub fn midnight_without_a_leading_zero_is_still_du_over_the_digits() -> Result<(), String> {
-    let mut t = Ticker::new(twenty_four(), 23 * H + 59);
-    let (cut, slot) = (t.digits(), slots(t.p.next())[0]);
-    let sent = t.to(24 * H);
-    eq(
-        sent.iter().map(|s| s.1).collect::<Vec<_>>(),
-        vec![Waveform::Du, Waveform::Du, Waveform::Gc16],
-    )?;
-    let (hours, minutes, names) = (sent[0].0, sent[1].0, sent[2].0);
-    eq(
-        (
-            cut.holds(hours),
-            cut.holds(minutes),
-            slot.holds(names),
-            names.x >= cut.right(),
-        ),
-        (true, true, true, true),
-    )
+    midnight_in(twenty_four())
 }
 
 pub fn ten_o_clock_is_one_du_update_and_leaves_no_grey_in_the_cut() -> Result<(), String> {
