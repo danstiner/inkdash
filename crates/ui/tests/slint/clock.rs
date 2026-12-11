@@ -14,7 +14,7 @@ use crate::{MARGIN, ink_inside, page, show, whole};
 const BEARINGS: [f32; 10] = [44.0, 72.0, 47.0, 49.0, 24.0, 42.0, 40.0, 65.0, 50.0, 43.0];
 
 /// The sample home `minute` minutes into its first day, the add-on heard.
-fn seen<'a>(home: &'a DashState<'a>, minute: i64) -> Seen<'a> {
+pub fn seen<'a>(home: &'a DashState<'a>, minute: i64) -> Seen<'a> {
     Seen {
         state: Some(home),
         heard: Heard::Online,
@@ -319,4 +319,155 @@ pub fn the_clock_s_boxes_stay_clear_of_the_other_slots() -> Result<(), String> {
     sent(23 * 60 + 59, 24 * 60)?;
     sent(9 * 60 + 41, 9 * 60 + 42)?;
     sent(9 * 60 + 59, 10 * 60).map(|_| ())
+}
+
+/// A pipeline on the dashboard with the app's cuts, saying the sample home's minutes.
+struct Ticker {
+    p: render::Pipeline<ui::App>,
+    widest: Widest,
+    home: DashState<'static>,
+}
+
+impl Ticker {
+    /// Shows `home` at `minute`; the first page is drawn.
+    fn new(home: DashState<'static>, minute: i64) -> Self {
+        let p = pipeline(View::Dashboard);
+        let mut widest = Widest::new(p.next().measure_clock_digits());
+        say(p.next(), &seen(&home, minute), &mut widest);
+        let mut t = Ticker { p, widest, home };
+        let cut = ui::cuts(t.p.next());
+        t.p.first(&Zones {
+            pictures: &[],
+            cut: &cut,
+        });
+        t
+    }
+
+    /// Says `minute`; what it sends.
+    fn to(&mut self, minute: i64) -> Vec<(Rect, Waveform)> {
+        let Ticker { p, widest, home } = self;
+        // The runner asks for the cuts after the change, as here.
+        say(p.next(), &seen(home, minute), widest);
+        let cut = ui::cuts(p.next());
+        let zones = Zones {
+            pictures: &[],
+            cut: &cut,
+        };
+        let sent = p.advance(|_| {}, &zones);
+        sent.into_iter().map(|u| (u.area, u.waveform)).collect()
+    }
+
+    /// The digits' cut zone as the panel updates it: on the grid.
+    fn digits(&self) -> Rect {
+        ui::cuts(self.p.next())[0].aligned(&render::E1003)
+    }
+}
+
+/// `sample_state` with a 24-hour clock, `{H}:{mm}`.
+fn twenty_four() -> DashState<'static> {
+    let mut home = sample_state();
+    let locale = home.locale.as_mut().unwrap();
+    locale.time.pattern = "{H}:{mm}";
+    locale.time.bare = Some("{H}:{mm}");
+    home
+}
+
+const H: i64 = 60;
+
+pub fn a_minute_is_one_du_update_inside_the_digits() -> Result<(), String> {
+    let mut t = Ticker::new(sample_state(), 9 * H + 41);
+    let digits = t.digits();
+    let sent = t.to(9 * H + 42);
+    eq(sent.len(), 1)?;
+    eq(sent[0].1, Waveform::Du)?;
+    eq(digits.holds(sent[0].0), true)
+}
+
+pub fn an_hour_of_minutes_is_sixty_du_updates() -> Result<(), String> {
+    let mut t = Ticker::new(sample_state(), 2 * H);
+    let digits = t.digits();
+    for minute in 2 * H + 1..=3 * H {
+        let sent = t.to(minute);
+        let area = sent.first().map(|s| s.0);
+        eq(
+            (
+                sent.len(),
+                sent.first().map(|s| s.1),
+                area.map(|a| digits.holds(a)),
+            ),
+            (1, Some(Waveform::Du), Some(true)),
+        )
+        .map_err(|e| format!("minute {minute}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// The time's width changes, and the digits stay black and white: DU over the old and new
+/// boxes, unless the digit count changes.
+pub fn a_minute_that_changes_the_width_is_still_du() -> Result<(), String> {
+    // 1:59 to 2:00: the 1 is narrower than the 2, so every digit moves.
+    let mut t = Ticker::new(sample_state(), H + 59);
+    let digits = t.digits();
+    let sent = t.to(2 * H);
+    eq(sent.len(), 1)?;
+    eq(sent[0].1, Waveform::Du)?;
+    eq(digits.holds(sent[0].0), true)?;
+    // The same in 24-hour; 9:59 to 10:00 adds a digit and the names move: GC16.
+    let mut t = Ticker::new(twenty_four(), 11 * H + 59);
+    eq(
+        t.to(12 * H).iter().map(|s| s.1).collect::<Vec<_>>(),
+        vec![Waveform::Du],
+    )?;
+    let mut t = Ticker::new(twenty_four(), 9 * H + 59);
+    let sent = t.to(10 * H);
+    eq(
+        sent.iter().map(|s| s.1).collect::<Vec<_>>(),
+        vec![Waveform::Gc16],
+    )
+}
+
+pub fn midnight_is_one_gc16_update_over_the_clock() -> Result<(), String> {
+    let mut t = Ticker::new(sample_state(), 23 * H + 59);
+    let (cut, slot) = (t.digits(), slots(t.p.next())[0]);
+    let sent = t.to(24 * H);
+    eq(sent.len(), 1)?;
+    eq(sent[0].1, Waveform::Gc16)?;
+    // Over the digits and the names.
+    let area = sent[0].0;
+    eq(slot.holds(area), true)?;
+    eq(
+        (area.x <= cut.x + cut.w / 2, area.right() > cut.right()),
+        (true, true),
+    )
+}
+
+pub fn ten_o_clock_is_one_gc16_update_and_leaves_no_grey_in_the_cut() -> Result<(), String> {
+    let mut t = Ticker::new(sample_state(), 9 * H + 59);
+    let sent = t.to(10 * H);
+    eq(
+        sent.iter().map(|s| s.1).collect::<Vec<_>>(),
+        vec![Waveform::Gc16],
+    )?;
+    let shown = Image::of(t.p.shown());
+    eq(shown.crop(t.digits()).is_black_and_white(), true)
+}
+
+/// Drawn from nothing at `minute`, as the panel's first page.
+fn fresh_at(home: DashState<'static>, minute: i64) -> Image {
+    let t = Ticker::new(home, minute);
+    Image::of(t.p.shown())
+}
+
+pub fn the_frame_after_many_minutes_equals_a_fresh_render() -> Result<(), String> {
+    // From 8:00 across 10:00, 12:00 and 1:00, then past midnight.
+    let mut t = Ticker::new(sample_state(), 8 * H);
+    let mut minutes: Vec<i64> = (8 * H + 1..=13 * H + 5).collect();
+    minutes.extend(23 * H + 55..=24 * H + 5);
+    for minute in minutes {
+        t.to(minute);
+    }
+    eq(
+        Image::of(t.p.shown()) == fresh_at(sample_state(), 24 * H + 5),
+        true,
+    )
 }

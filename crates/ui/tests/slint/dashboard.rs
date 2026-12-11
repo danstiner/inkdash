@@ -171,7 +171,13 @@ pub fn the_slots_take_their_widgets_in_protocol_order() -> Result<(), String> {
 pub fn dashboard_golden() -> Result<(), String> {
     let (surface, app) = show(View::Dashboard);
     ui::dashboard::show_sample(&app);
-    golden!(page(&surface), "dashboard")
+    // As the panel draws it, the digits black and white.
+    let cut = ui::cuts(&app);
+    let zones = Zones {
+        pictures: &[],
+        cut: &cut,
+    };
+    golden!(golden::Image::of(&surface.render(&zones)), "dashboard")
 }
 
 /// A twelve-hour home and a 24-hour one, the way the add-on writes them.

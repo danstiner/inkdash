@@ -5,10 +5,12 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use protocol::UtcMillis;
 use render::model::{Command, Model};
 use render::{Controller, E1003, Frame, Pipeline, Runner, Update, Waveform, Work, Zones, send};
 use slint::ComponentHandle;
 use ui::View;
+use ui::clock::Widest;
 
 const BUDGET: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../firmware/perf-budget");
 /// The fifth target of the touch sizes' first column: one checkbox to tick.
@@ -87,6 +89,44 @@ fn change(seen: &mut BTreeMap<String, u64>, zones: &Zones) {
     worst(seen, "ci.checkbox_tick.scene_walks", done.whole);
     worst(seen, "ci.checkbox_tick.part_walks", done.walks - done.whole);
     to_panel(&mut model, &updates, pipe.shown());
+}
+
+/// The clock goes from one minute to the next, with the app's cuts: logged, not budgeted.
+fn a_minute_tick() {
+    let home = ui::dashboard::sample_state();
+    let seen = |minute: i64| ui::dashboard::Seen {
+        state: Some(&home),
+        heard: ui::dashboard::Heard::Online,
+        last_heard: Some(UtcMillis(0)),
+        now: Some(UtcMillis(minute * 60_000)),
+    };
+    let mut model = Model::new(E1003);
+    let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, || show(View::Dashboard));
+    let mut widest = Widest::new(pipe.next().measure_clock_digits());
+    let minute = 9 * 60 + 41;
+    ui::dashboard::show(pipe.next(), &seen(minute), &mut widest);
+    let cut = ui::cuts(pipe.next());
+    let zones = Zones {
+        pictures: &[],
+        cut: &cut,
+    };
+    let first = pipe.first(&zones);
+    to_panel(&mut model, &[first], pipe.shown());
+    let (before, sent) = (pipe.work(), model.log.len());
+    ui::dashboard::show(pipe.next(), &seen(minute + 1), &mut widest);
+    let updates = pipe.advance(|_| {}, &zones);
+    assert!(
+        updates.iter().all(|u| u.waveform == Waveform::Du),
+        "a minute is DU"
+    );
+    let done = since(before, pipe.work());
+    to_panel(&mut model, &updates, pipe.shown());
+    eprintln!(
+        "a_minute_tick: part_walks {} scene_walks {} controller_commands {}",
+        done.walks - done.whole,
+        done.whole,
+        model.log.len() - sent
+    );
 }
 
 /// The looks of each control on each page, one control at a time.
@@ -219,6 +259,7 @@ fn the_script_stays_within_the_budget() {
     looks(&mut seen, &zones);
     whole_update(&mut seen);
     press(&mut seen);
+    a_minute_tick();
 
     let budget = budget();
     let mut problems = Vec::new();
