@@ -239,8 +239,12 @@ fn main() {
                 glyphs::a_hair_space_is_narrower_than_a_space_and_not_nothing,
             ),
             Case::new(
-                "the_other_family_is_the_fallback_in_greek_and_cyrillic",
-                glyphs::the_other_family_is_the_fallback_in_greek_and_cyrillic,
+                "the_other_family_is_the_fallback_in_latin",
+                glyphs::the_other_family_is_the_fallback_in_latin,
+            ),
+            Case::new(
+                "greek_and_cyrillic_draw_nothing",
+                glyphs::greek_and_cyrillic_draw_nothing,
             ),
             Case::new("glyphs_golden", glyphs::glyphs_golden),
             Case::new(

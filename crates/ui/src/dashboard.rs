@@ -79,7 +79,7 @@ pub fn clock_text(seen: &Seen, widest: &mut Widest) -> ClockText {
 /// A made-up 12-hour home whose clock starts on a Thursday at the epoch: for the pages the
 /// desktop writes, the goldens and the tests. A device that has heard from no add-on shows no
 /// such home.
-pub fn invented() -> DashState<'static> {
+pub fn sample_state() -> DashState<'static> {
     use protocol::{Context, LayoutId, Locale, Period, Slot, TimeFormat, overview};
     const PERIODS: [Period; 2] = [
         Period {
@@ -125,8 +125,8 @@ pub fn invented() -> DashState<'static> {
     }
 }
 
-/// `invented` at `minutes` past its start, with the add-on heard.
-fn invented_seen<'a>(home: &'a DashState<'a>, minutes: i64) -> Seen<'a> {
+/// `sample_state` at `minutes` past its start, with the add-on heard.
+fn sample_seen<'a>(home: &'a DashState<'a>, minutes: i64) -> Seen<'a> {
     Seen {
         state: Some(home),
         heard: Heard::Online,
@@ -135,11 +135,11 @@ fn invented_seen<'a>(home: &'a DashState<'a>, minutes: i64) -> Seen<'a> {
     }
 }
 
-/// What the clock says in `invented` at 13:05, for a device to time `clock_text` on at
+/// What the clock says in `sample_state` at 13:05, for a device to time `clock_text` on at
 /// start-up.
-pub fn invented_clock_text(widest: &mut Widest) -> ClockText {
-    let home = invented();
-    clock_text(&invented_seen(&home, 13 * 60 + 5), widest)
+pub fn sample_clock_text(widest: &mut Widest) -> ClockText {
+    let home = sample_state();
+    clock_text(&sample_seen(&home, 13 * 60 + 5), widest)
 }
 
 /// Sets the clock's text from what the device has seen. Slint redraws only what a text that
@@ -152,11 +152,11 @@ pub fn show(app: &App, seen: &Seen, widest: &mut Widest) {
     shown.set_date(text.date.into());
 }
 
-/// Shows `invented` at 09:41.
-pub fn show_invented(app: &App) {
-    let home = invented();
+/// Shows `sample_state` at 09:41.
+pub fn show_sample(app: &App) {
+    let home = sample_state();
     let mut widest = Widest::new(app.measure_clock_digits());
-    show(app, &invented_seen(&home, 9 * 60 + 41), &mut widest);
+    show(app, &sample_seen(&home, 9 * 60 + 41), &mut widest);
 }
 
 /// When the clock next changes with no word from the add-on: the next local minute, or a day
@@ -261,7 +261,7 @@ mod tests {
     const ADVANCES: Advances = Advances([
         621.0, 572.0, 615.0, 615.0, 612.0, 596.0, 613.0, 645.0, 652.0, 612.0,
     ]);
-    /// An invented Wednesday's start, in a home an hour ahead of UTC.
+    /// A sample Wednesday's start, in a home an hour ahead of UTC.
     const WEDNESDAY: i64 = 1_790_722_800_000;
 
     fn widest() -> Widest {

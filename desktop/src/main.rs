@@ -57,12 +57,12 @@ fn install_fonts() -> bool {
     result.is_ok()
 }
 
-/// The page as the panel will show it. `invented` shows the invented home, as the PNGs do; the
+/// The page as the panel will show it. `sample_state` shows the sample home, as the PNGs do; the
 /// firmware shows none, and a new app says only that it is not set up.
-fn draw(view: ui::View, invented: bool) -> render::Frame {
+fn draw(view: ui::View, sample: bool) -> render::Frame {
     let (surface, app) = Surface::new(E1003, ui::app);
-    if invented {
-        ui::dashboard::show_invented(&app);
+    if sample {
+        ui::dashboard::show_sample(&app);
     }
     app.set_view(view);
     app.show().expect("the window shows");

@@ -302,15 +302,15 @@ const BRIEFLY: Duration = Duration::from_millis(3);
 /// And once it is settled.
 const LONG: Duration = Duration::from_secs(1);
 
-/// Logs what `clock_text` costs here on an invented state, the first time and then: it runs
+/// Logs what `clock_text` costs here on a sample state, the first time and then: it runs
 /// on every tick.
 fn time_clock_text(app: &ui::App) {
     let mut widest = ui::clock::Widest::new(app.measure_clock_digits());
     for call in ["first", "again"] {
         let t = Instant::now();
-        let text = ui::dashboard::invented_clock_text(&mut widest);
+        let text = ui::dashboard::sample_clock_text(&mut widest);
         log::info!(
-            "clock_text [invented, {call}]: {} us ({} widest {})",
+            "clock_text [sample, {call}]: {} us ({} widest {})",
             t.elapsed().as_micros(),
             text.time,
             text.widest

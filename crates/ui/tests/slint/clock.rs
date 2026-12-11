@@ -4,7 +4,7 @@ use render::{Rect, Surface, Waveform, Zones};
 use slint::ComponentHandle;
 use ui::View;
 use ui::clock::Widest;
-use ui::dashboard::{Heard, Seen, invented, show as say};
+use ui::dashboard::{Heard, Seen, sample_state, show as say};
 
 use crate::dashboard::slots;
 use crate::looks::pipeline;
@@ -13,7 +13,7 @@ use crate::{MARGIN, ink_inside, page, show, whole};
 /// The Display digits' right side bearings, in 1000ths of the 192 px size, for 0 to 9.
 const BEARINGS: [f32; 10] = [44.0, 72.0, 47.0, 49.0, 24.0, 42.0, 40.0, 65.0, 50.0, 43.0];
 
-/// The invented home `minute` minutes into its first day, the add-on heard.
+/// The sample home `minute` minutes into its first day, the add-on heard.
 fn seen<'a>(home: &'a DashState<'a>, minute: i64) -> Seen<'a> {
     Seen {
         state: Some(home),
@@ -23,7 +23,7 @@ fn seen<'a>(home: &'a DashState<'a>, minute: i64) -> Seen<'a> {
     }
 }
 
-/// The dashboard, and what its clock needs to say the invented home's minutes.
+/// The dashboard, and what its clock needs to say the sample home's minutes.
 struct Desk {
     surface: Surface,
     app: ui::App,
@@ -41,9 +41,9 @@ fn desk() -> Desk {
 }
 
 impl Desk {
-    /// Says the invented home `minute` minutes into its first day.
+    /// Says the sample home `minute` minutes into its first day.
     fn at(&mut self, minute: i64) {
-        say(&self.app, &seen(&invented(), minute), &mut self.widest);
+        say(&self.app, &seen(&sample_state(), minute), &mut self.widest);
     }
 
     /// Says these texts, as they are.
@@ -234,7 +234,7 @@ pub fn a_device_not_set_up_draws_nothing_in_top_1() -> Result<(), String> {
 pub fn top_1_shows_the_clock_and_the_rest_stand_in() -> Result<(), String> {
     eq(ui::dashboard::WIDGETS[0], ui::WidgetKind::Clock)?;
     let d = desk();
-    // A new app says what a device that is not set up does, and nothing invented.
+    // A new app says what a device that is not set up does, and no sample.
     let (said, mut widest) = (
         d.app.global::<ui::ClockText>(),
         Widest::new(d.app.measure_clock_digits()),
@@ -254,7 +254,7 @@ pub fn top_1_shows_the_clock_and_the_rest_stand_in() -> Result<(), String> {
             unset.date.into(),
         ),
     )?;
-    ui::dashboard::show_invented(&d.app);
+    ui::dashboard::show_sample(&d.app);
     let (p, slots) = (d.page(), slots(&d.app));
     eq(slots[0], Rect::new(MARGIN, MARGIN, 1184, 152))?;
     // The clock has no outline: its ink is its own, inside the slot and short of its edges.
@@ -272,7 +272,7 @@ pub fn top_1_shows_the_clock_and_the_rest_stand_in() -> Result<(), String> {
 fn sent(from: i64, to: i64) -> Result<Vec<(Rect, Waveform)>, String> {
     let mut p = pipeline(View::Dashboard);
     let mut widest = Widest::new(p.next().measure_clock_digits());
-    let home = invented();
+    let home = sample_state();
     say(p.next(), &seen(&home, from), &mut widest);
     let cut = ui::cuts(p.next());
     let zones = Zones {
