@@ -171,6 +171,99 @@ pub fn every_style_holds_its_ink() -> Result<(), String> {
     Ok(())
 }
 
+/// The font file of a style.
+fn file_of(s: &ui::TextStyle) -> Result<&'static ui::fonts::FontFile, String> {
+    FILES
+        .iter()
+        .find(|f| f.family == s.family.as_str() && f.weight as i32 == s.weight)
+        .ok_or(format!("{}: no file", s.name))
+}
+
+/// Each style's sample on `View::Fit`, its box top, and its baseline from the lowest ink plus
+/// the sample's depth below the baseline in the font file.
+fn fit_baselines() -> Result<Vec<(String, f32, f32, f32)>, String> {
+    let (surface, app) = show(View::Fit);
+    let p = page(&surface);
+    let (g, t) = (app.global::<ui::Grid>(), app.global::<ui::Type>());
+    let gap = app.global::<ui::Space>().get_xxl();
+    let mut y = g.get_margin();
+    let mut out = vec![];
+    for s in t.get_all().iter() {
+        let ink = p
+            .crop(Rect::new(
+                g.get_margin() as u16,
+                y as u16,
+                g.get_column() as u16 * 4,
+                s.box_height as u16,
+            ))
+            .ink()
+            .ok_or(format!("{}: blank", s.name))?;
+        let sample = match s.name.as_str() {
+            "Display" => "23",
+            "Label" => "ÉGY",
+            _ => "Égy",
+        };
+        let (_, depth, upem) = extent(file_of(&s)?.bytes, sample.chars());
+        let baseline = f32::from(ink.y + ink.h) + depth * s.size / upem;
+        out.push((s.name.to_string(), y, y + baseline, s.baseline));
+        y += s.box_height + gap;
+    }
+    Ok(out)
+}
+
+/// A style's baseline token is the distance from its box top to its first baseline.
+pub fn every_style_s_baseline_is_its_token() -> Result<(), String> {
+    let off: Vec<_> = fit_baselines()?
+        .into_iter()
+        .map(|(name, top, base, token)| (name, base - top, token))
+        .inspect(|(name, measured, token)| {
+            println!("{name}: measured {measured:.2}, token {token}")
+        })
+        .filter(|(_, measured, token)| (measured - token).abs() > 1.0)
+        .collect();
+    eq(off, vec![])
+}
+
+/// Tracking is added after each glyph, so "23" is as many px narrower as the token says.
+pub fn display_is_tracked_two_pixels_tighter() -> Result<(), String> {
+    use skrifa::instance::{LocationRef, Size};
+    use skrifa::{FontRef, MetadataProvider};
+    let (surface, app) = show(View::Fit);
+    let p = page(&surface);
+    let (g, d) = (
+        app.global::<ui::Grid>(),
+        app.global::<ui::Type>().get_display(),
+    );
+    let ink = p
+        .crop(Rect::new(
+            g.get_margin() as u16,
+            g.get_margin() as u16,
+            g.get_column() as u16 * 4,
+            d.box_height as u16,
+        ))
+        .ink()
+        .ok_or("Display: blank")?;
+    // Untracked, the ink runs from the 2's left edge to the 3's right edge, one advance apart.
+    let font = FontRef::new(file_of(&d)?.bytes).unwrap();
+    let (map, m) = (
+        font.charmap(),
+        font.glyph_metrics(Size::unscaled(), LocationRef::default()),
+    );
+    let (two, three) = (map.map('2').unwrap(), map.map('3').unwrap());
+    let upem = font
+        .metrics(Size::unscaled(), LocationRef::default())
+        .units_per_em as f32;
+    let untracked = (m.advance_width(two).unwrap() + m.bounds(three).unwrap().x_max
+        - m.bounds(two).unwrap().x_min)
+        * d.size
+        / upem;
+    println!("Display ink {} px, untracked {untracked:.2}", ink.w);
+    if ((untracked - f32::from(ink.w)) - 2.0).abs() > 1.0 {
+        return Err(format!("ink {} px against {untracked:.1} untracked", ink.w));
+    }
+    Ok(())
+}
+
 /// The tokens hold the relations their roles need.
 pub fn tokens_keep_their_relations() -> Result<(), String> {
     let (_surface, app) = show(View::Tokens);
@@ -201,9 +294,11 @@ pub fn tokens_keep_their_relations() -> Result<(), String> {
         ("Size.pager-number", sz.get_pager_number()),
         ("Grid.margin", g.get_margin()),
         ("Grid.gutter", g.get_gutter()),
-        ("Grid.card-height", g.get_card_height()),
+        ("Grid.bottom-height", g.get_bottom_height()),
         ("Grid.block-gap", g.get_block_gap()),
         ("Grid.top-y", g.get_top_y()),
+        ("Grid.top-height", g.get_top_height()),
+        ("Grid.middle-y", g.get_middle_y()),
     ];
     let off: Vec<_> = grid.iter().filter(|(_, v)| v % 8.0 != 0.0).collect();
     if !off.is_empty() {
@@ -211,8 +306,8 @@ pub fn tokens_keep_their_relations() -> Result<(), String> {
     }
     let off: Vec<_> = [
         ("Grid.column", g.get_column()),
-        ("Grid.cards-y", g.get_cards_y()),
-        ("Grid.top-height", g.get_top_height()),
+        ("Grid.bottom-y", g.get_bottom_y()),
+        ("Grid.middle-height", g.get_middle_height()),
     ]
     .into_iter()
     .filter(|(_, v)| v % 4.0 != 0.0)

@@ -1,5 +1,5 @@
 import { Screen, Type } from "design/tokens.slint";
-import { Body } from "design/type.slint";
+import { Body, Display } from "design/type.slint";
 import { Fit, Tokens } from "gallery/tokens.slint";
 import { Glyphs } from "gallery/glyphs.slint";
 import { Text } from "gallery/text.slint";
@@ -7,6 +7,7 @@ import { Icons as IconsPage, SizedIcon } from "gallery/icons.slint";
 import { Buttons, SizedButtons } from "gallery/buttons.slint";
 import { Checkbox, SizedCheckbox } from "gallery/checkbox.slint";
 import { SizedWidgets, ReachWidget } from "gallery/widgets.slint";
+import { Cuts as CutsPage } from "gallery/cuts.slint";
 import { Dashboard } from "screens/dashboard.slint";
 import { Reaching } from "gallery/reach.slint";
 import { TouchSizes } from "gallery/touch.slint";
@@ -14,19 +15,21 @@ import { Navigation, SizedNavigation, SizedPage } from "gallery/navigation.slint
 
 export { Icons } from "design/icons.slint";
 export { Controls } from "design/controls.slint";
-export { ClockText } from "widgets/clock.slint";
+export { Cuts } from "design/cut.slint";
 export { Screen, Space, Size, Grid, Type, TextStyle } from "design/tokens.slint";
 
-export enum View { glyphs, tokens, fit, text, icons, buttons, sized-buttons, checkbox, sized-checkbox, sized-icon, navigation, sized-navigation, sized-page, reach, dashboard, sized-widgets, reach-widget, touch-sizes }
+export enum View { glyphs, tokens, fit, text, icons, buttons, sized-buttons, checkbox, sized-checkbox, sized-icon, navigation, sized-navigation, sized-page, reach, dashboard, sized-widgets, reach-widget, touch-sizes, cuts }
 
 export component App inherits Window {
     in property <View> view;
     // The dashboard's layout, by exact name; use `App::show_layout` for a name that may be unknown.
-    in property <string> layout: "grid";
+    in property <string> layout: "overview";
     // The widget in each slot of the layout, by name; `ui::app` sets `dashboard::WIDGETS`.
     in property <[string]> widgets;
     // The widget View.sized-widgets shows; none is the stand-in.
     in property <string> probe-widget;
+    // Whether View.cuts has its second cut.
+    in property <bool> probe-second-cut;
     // The boxes of View.sized-buttons, -checkbox and -navigation, the size of View.sized-page, and the width of View.sized-icon.
     in property <length> probe-width;
     in property <length> probe-height;
@@ -35,6 +38,9 @@ export component App inherits Window {
     // The widths of the texts Size.lead and Size.pager-number must hold; tests/slint/tokens.rs reads them.
     out property <length> lead-text-width: lead-probe.preferred-width;
     out property <length> pager-text-width: pager-probe.preferred-width;
+    // The Display style's width of `display-probe-text`, for `App::display_width`.
+    in property <string> display-probe-text;
+    out property <length> display-text-width: display-probe.preferred-width;
     // View.touch-sizes: the size of each column, and which of its targets (eight to a column) are inked.
     in property <[length]> touch-sizes;
     in property <[bool]> lit;
@@ -46,6 +52,7 @@ export component App inherits Window {
     background: white;
     default-font-family: Type.sans;
     lead-probe := Body { visible: false; text: "00:00"; }
+    display-probe := Display { visible: false; text: root.display-probe-text; }
     pager-probe := Body { visible: false; text: "12 / 12"; }
     if view == View.glyphs: Glyphs {}
     if view == View.tokens: Tokens {}
@@ -78,6 +85,7 @@ export component App inherits Window {
         h: root.probe-height;
         widget: root.probe-widget;
     }
+    if view == View.cuts: CutsPage { second: root.probe-second-cut; }
     if view == View.reach-widget: ReachWidget { tapped(n) => { root.tapped(n); } }
     if view == View.touch-sizes: TouchSizes {
         sizes: root.touch-sizes;

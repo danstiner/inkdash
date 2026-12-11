@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use crate::{Frame, Panel, Rect, Update, Waveform, ends_grey};
@@ -9,8 +10,8 @@ pub trait Controller {
     fn busy(&mut self) -> bool;
     /// Blocks until the waveform has run.
     fn wait(&mut self) -> Result<(), Self::Error>;
-    /// `levels` are the area's, packed as `Frame`'s are.
-    fn load(&mut self, area: Rect, levels: &[u16]) -> Result<(), Self::Error>;
+    /// `words` are packed as `Frame`'s are and cover `source`, which holds `area`.
+    fn load(&mut self, area: Rect, source: Rect, words: &[u16]) -> Result<(), Self::Error>;
     fn show(&mut self, area: Rect, waveform: Waveform) -> Result<(), Self::Error>;
     fn fast_table(&mut self, on: bool) -> Result<(), Self::Error>;
 }
@@ -18,11 +19,11 @@ pub trait Controller {
 /// The plain path: the real table, load, show, wait; GC16 once more for `clear_ghost`.
 ///
 /// A `Controller` may leave the fast table on, so `send` switches it off first. `shown` is the
-/// kept frame's levels, which a whole-screen update loads.
-pub fn send<C: Controller>(c: &mut C, update: &Update, shown: &[u16]) -> Result<(), C::Error> {
+/// kept frame.
+pub fn send<C: Controller>(c: &mut C, update: &Update, shown: &Frame) -> Result<(), C::Error> {
     c.wait()?;
     c.fast_table(false)?;
-    c.load(update.area, update.levels_in(shown))?;
+    c.load(update.area, shown.panel.screen(), &shown.levels)?;
     c.show(update.area, update.waveform)?;
     c.wait()?;
     if update.clear_ghost {
@@ -47,11 +48,14 @@ pub enum Fault {
     OffGrid(Rect),
     /// DU asked to drive a pixel to a grey.
     GreyUnderDu(Rect),
-    /// `load` got other than the area's levels.
+    /// `load` got a source that doesn't hold the area, or words that aren't the source's.
     Length,
     /// GC16 on the fast table.
     GreyOnFastTable,
 }
+
+/// A touch report as `Runner::report` takes it: fingers, the first one's place, the stamp.
+pub type Read = (u8, Option<(u16, u16)>, Duration);
 
 const SEND: Duration = Duration::from_millis(13);
 const SWITCH: Duration = Duration::from_millis(20);
@@ -67,8 +71,11 @@ pub struct Model {
     pub memory: Frame,
     /// Every command, and when it was sent.
     pub log: Vec<(Duration, Command)>,
-    /// Called after each chunk of a load with the time, as a device reads touch there.
-    pub between: Option<Box<dyn FnMut(Duration)>>,
+    /// Reports to come, in order of their stamps, as an I/O thread reads them. Each moves to
+    /// `read` once the clock passes its stamp.
+    pub arriving: VecDeque<Read>,
+    /// Reports the clock has passed, for the runner to take after the step.
+    pub read: VecDeque<Read>,
     clock: Duration,
     busy_until: Duration,
     fast: bool,
@@ -82,7 +89,8 @@ impl Model {
             panel: Frame::new(panel),
             memory: Frame::new(panel),
             log: Vec::new(),
-            between: None,
+            arriving: VecDeque::new(),
+            read: VecDeque::new(),
             clock: Duration::ZERO,
             busy_until: Duration::ZERO,
             fast: false,
@@ -93,6 +101,13 @@ impl Model {
     /// Lets `by` pass.
     pub fn wait(&mut self, by: Duration) {
         self.clock += by;
+        self.arrive();
+    }
+
+    fn arrive(&mut self) {
+        while self.arriving.front().is_some_and(|r| r.2 <= self.clock) {
+            self.read.extend(self.arriving.pop_front());
+        }
     }
 
     /// Pixels driven on the fast table and not yet on the real one.
@@ -133,26 +148,27 @@ impl Controller for Model {
 
     fn wait(&mut self) -> Result<(), Fault> {
         self.clock = self.clock.max(self.busy_until);
+        self.arrive();
         Ok(())
     }
 
-    fn load(&mut self, area: Rect, levels: &[u16]) -> Result<(), Fault> {
+    fn load(&mut self, area: Rect, source: Rect, words: &[u16]) -> Result<(), Fault> {
         self.check(area)?;
-        if levels.len() != area.words() * usize::from(area.h) {
+        if !source.holds(area) || words.len() != source.words() * usize::from(source.h) {
             return Err(Fault::Length);
         }
         self.log.push((self.clock, Command::Load(area)));
-        for (y, row) in (area.y..area.bottom()).zip(levels.chunks(area.words())) {
+        for y in area.y..area.bottom() {
+            let from = self.panel.panel.words_at(source, area.x, y, area.w);
+            let row = &words[from];
             self.memory.span_mut(area.x, y, area.w).copy_from_slice(row);
         }
         let px = u64::from(area.w) * u64::from(area.h);
         self.clock += LOAD;
         for chunk in (0..px).step_by(CHUNK as usize) {
             self.clock += Duration::from_nanos((px - chunk).min(CHUNK) * 150);
-            if let Some(between) = &mut self.between {
-                between(self.clock);
-            }
         }
+        self.arrive();
         Ok(())
     }
 
@@ -187,6 +203,7 @@ impl Controller for Model {
                 .copy_from_slice(memory);
         }
         self.clock += SEND;
+        self.arrive();
         let ms = match (waveform, self.fast) {
             (Waveform::Gc16, _) => 590,
             (Waveform::Du, false) => 330,
@@ -233,7 +250,7 @@ mod tests {
     #[test]
     fn a_load_changes_memory_not_the_panel() {
         let mut m = Model::new(E1003);
-        m.load(A, &px(A, 0)).unwrap();
+        m.load(A, A, &px(A, 0)).unwrap();
         assert_eq!(at(&m, 20, 9), (0, 15));
         assert_eq!(at(&m, 50, 9), (15, 15));
     }
@@ -241,10 +258,10 @@ mod tests {
     #[test]
     fn du_drives_only_pixels_that_differ() {
         let mut m = Model::new(E1003);
-        m.load(A, &px(A, 15)).unwrap();
+        m.load(A, A, &px(A, 15)).unwrap();
         let mut one = vec![15; usize::from(A.w) * usize::from(A.h)];
         one[0] = 0;
-        m.load(A, &E1003.pack(A.w, &one)).unwrap();
+        m.load(A, A, &E1003.pack(A.w, &one)).unwrap();
         m.show(A, Waveform::Du).unwrap();
         assert_eq!(at(&m, 16, 8), (0, 0));
         assert_eq!(at(&m, 17, 8), (15, 15));
@@ -253,7 +270,7 @@ mod tests {
     #[test]
     fn du_asked_for_a_grey_is_a_fault() {
         let mut m = Model::new(E1003);
-        m.load(A, &px(A, 7)).unwrap();
+        m.load(A, A, &px(A, 7)).unwrap();
         assert_eq!(m.show(A, Waveform::Du), Err(Fault::GreyUnderDu(A)));
         assert_eq!(at(&m, 16, 8), (7, 15));
         // A grey already on the panel is not driven.
@@ -265,7 +282,7 @@ mod tests {
     #[test]
     fn gc16_drives_the_whole_area_and_never_on_the_fast_table() {
         let mut m = Model::new(E1003);
-        m.load(A, &px(A, 7)).unwrap();
+        m.load(A, A, &px(A, 7)).unwrap();
         m.show(A, Waveform::Gc16).unwrap();
         assert_eq!(at(&m, 47, 11), (7, 7));
         settle(&mut m);
@@ -277,7 +294,7 @@ mod tests {
     fn a_command_during_a_waveform_is_a_fault() {
         let mut m = Model::new(E1003);
         m.show(A, Waveform::Gc16).unwrap();
-        assert_eq!(m.load(A, &px(A, 0)), Err(Fault::Busy));
+        assert_eq!(m.load(A, A, &px(A, 0)), Err(Fault::Busy));
         assert_eq!(m.fast_table(true), Err(Fault::Busy));
         assert_eq!(m.show(A, Waveform::Du), Err(Fault::Busy));
         assert!(m.busy());
@@ -295,7 +312,7 @@ mod tests {
             Rect::new(1860, 0, 16, 4),
             Rect::new(0, 1400, 16, 8),
         ] {
-            assert_eq!(m.load(r, &px(r, 0)), Err(Fault::OffGrid(r)));
+            assert_eq!(m.load(r, r, &px(r, 0)), Err(Fault::OffGrid(r)));
             assert_eq!(m.show(r, Waveform::Du), Err(Fault::OffGrid(r)));
         }
         assert!(m.log.is_empty());
@@ -305,7 +322,7 @@ mod tests {
     fn the_fast_table_is_shorter_and_leaves_pixels_under_driven() {
         let ms = Duration::from_millis;
         let mut m = Model::new(E1003);
-        m.load(A, &px(A, 0)).unwrap();
+        m.load(A, A, &px(A, 0)).unwrap();
         let t = m.now();
         assert_eq!(t, ms(26) + Duration::from_nanos(128 * 150));
         m.show(A, Waveform::Du).unwrap();
@@ -316,7 +333,7 @@ mod tests {
 
         m.fast_table(true).unwrap();
         assert_eq!(m.now(), t + ms(13 + 330 + 20));
-        m.load(A, &px(A, 15)).unwrap();
+        m.load(A, A, &px(A, 15)).unwrap();
         let t = m.now();
         m.show(A, Waveform::Du).unwrap();
         Controller::wait(&mut m).unwrap();
@@ -324,7 +341,7 @@ mod tests {
         assert_eq!(m.under_driven(), 128);
 
         m.fast_table(false).unwrap();
-        m.load(A, &px(A, 0)).unwrap();
+        m.load(A, A, &px(A, 0)).unwrap();
         m.show(A, Waveform::Du).unwrap();
         assert_eq!(m.under_driven(), 0);
         assert!(matches!(m.log[0], (_, Command::Load(_))));
@@ -334,7 +351,7 @@ mod tests {
     fn a_real_table_du_skips_unchanged_pixels_and_gc16_clears_under_driven() {
         let mut m = Model::new(E1003);
         m.fast_table(true).unwrap();
-        m.load(A, &px(A, 0)).unwrap();
+        m.load(A, A, &px(A, 0)).unwrap();
         m.show(A, Waveform::Du).unwrap();
         Controller::wait(&mut m).unwrap();
         assert_eq!(m.under_driven(), 128);
@@ -352,15 +369,30 @@ mod tests {
         let mut m = Model::new(E1003);
         m.fast_table(false).unwrap();
         assert_eq!((m.now(), m.log.len()), (Duration::ZERO, 0));
-        assert_eq!(m.load(A, &px(A, 0)[1..]), Err(Fault::Length));
+        assert_eq!(m.load(A, A, &px(A, 0)[1..]), Err(Fault::Length));
         assert!(m.log.is_empty());
+    }
+
+    #[test]
+    fn an_area_loads_out_of_a_wider_source_and_only_from_one_that_holds_it() {
+        let mut m = Model::new(E1003);
+        let all = E1003.screen();
+        let mut frame = px(all, 3);
+        let row = E1003.words_at(all, A.x, A.y + 1, A.w);
+        frame[row].fill(0x7777);
+        m.load(A, all, &frame).unwrap();
+        let rows: Vec<u8> = (A.y..A.bottom()).map(|y| m.memory.level(A.x, y)).collect();
+        assert_eq!(rows, [3, 7, 3, 3]);
+        assert_eq!(m.memory.level(A.x - 1, A.y), 15);
+        let beside = Rect::new(A.right(), A.y, 16, 4);
+        assert_eq!(m.load(A, beside, &px(beside, 0)), Err(Fault::Length));
     }
 
     #[test]
     fn a_whole_frame_load_takes_about_four_tenths_of_a_second() {
         let mut m = Model::new(E1003);
         let all = E1003.screen();
-        m.load(all, &px(all, 0)).unwrap();
+        m.load(all, all, &px(all, 0)).unwrap();
         let ms = m.now().as_millis();
         assert!((415..430).contains(&ms), "{ms}");
     }
@@ -370,11 +402,12 @@ mod tests {
         let mut m = Model::new(E1003);
         let mut u = Update {
             area: A,
-            levels: px(A, 0),
             waveform: Waveform::Du,
             clear_ghost: false,
         };
-        send(&mut m, &u, &[]).unwrap();
+        let mut kept = Frame::new(E1003);
+        kept.fill(A, 0);
+        send(&mut m, &u, &kept).unwrap();
         assert_eq!(at(&m, 20, 9), (0, 0));
         assert!(!m.busy());
         assert_eq!(m.log.len(), 2);
@@ -386,8 +419,8 @@ mod tests {
         };
         assert_eq!(shows(&m), 1);
         u.clear_ghost = true;
-        u.levels = px(A, 15);
-        send(&mut m, &u, &[]).unwrap();
+        kept.fill(A, 15);
+        send(&mut m, &u, &kept).unwrap();
         assert_eq!(shows(&m), 3);
         assert!(matches!(
             m.log.last(),

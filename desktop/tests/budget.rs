@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use render::model::{Command, Model};
-use render::{Controller, E1003, Pipeline, Runner, Update, Waveform, Work, Zones, send};
+use render::{Controller, E1003, Frame, Pipeline, Runner, Update, Waveform, Work, Zones, send};
 use slint::ComponentHandle;
 use ui::View;
 
@@ -42,8 +42,8 @@ fn ms(d: Duration) -> u64 {
 }
 
 /// Sends what `updates` hold to the model, which faults on a command the panel would refuse.
-/// A whole-screen update loads `shown`, the pipeline's kept frame.
-fn to_panel(model: &mut Model, updates: &[Update], shown: &[u16]) {
+/// Every update loads its area from `shown`, the pipeline's kept frame.
+fn to_panel(model: &mut Model, updates: &[Update], shown: &Frame) {
     for update in updates {
         send(model, update, shown).expect("the model takes the update");
     }
@@ -61,14 +61,14 @@ fn turns(seen: &mut BTreeMap<String, u64>, zones: &Zones) {
     let mut model = Model::new(E1003);
     let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, || show(views[0].1));
     let first = pipe.first(zones);
-    to_panel(&mut model, &[first], &pipe.shown().levels);
+    to_panel(&mut model, &[first], pipe.shown());
     for &(_, view) in views[1..].iter().chain(&views[..1]) {
         let before = pipe.work();
         let updates = pipe.redraw(|app| app.set_view(view), zones);
         let done = since(before, pipe.work());
         worst(seen, "ci.screen_redraw.scene_walks", done.whole);
         worst(seen, "ci.screen_redraw.pixels_reduced", done.pixels);
-        to_panel(&mut model, &updates, &pipe.shown().levels);
+        to_panel(&mut model, &updates, pipe.shown());
     }
 }
 
@@ -78,7 +78,7 @@ fn change(seen: &mut BTreeMap<String, u64>, zones: &Zones) {
     let mut model = Model::new(E1003);
     let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, boxes);
     let first = pipe.first(zones);
-    to_panel(&mut model, &[first], &pipe.shown().levels);
+    to_panel(&mut model, &[first], pipe.shown());
     let before = pipe.work();
     pipe.tap(x + w / 2, y + h / 2);
     let updates = pipe.advance(|_| {}, zones);
@@ -86,7 +86,7 @@ fn change(seen: &mut BTreeMap<String, u64>, zones: &Zones) {
     let done = since(before, pipe.work());
     worst(seen, "ci.checkbox_tick.scene_walks", done.whole);
     worst(seen, "ci.checkbox_tick.part_walks", done.walks - done.whole);
-    to_panel(&mut model, &updates, &pipe.shown().levels);
+    to_panel(&mut model, &updates, pipe.shown());
 }
 
 /// The looks of each control on each page, one control at a time.
@@ -110,11 +110,10 @@ fn whole_update(seen: &mut BTreeMap<String, u64>) {
     let screen = E1003.screen();
     let update = Update {
         area: screen,
-        levels: vec![0x7777; screen.words() * usize::from(screen.h)],
         waveform: Waveform::Gc16,
         clear_ghost: false,
     };
-    send(&mut model, &update, &update.levels).expect("the model takes the update");
+    send(&mut model, &update, &Frame::new(E1003)).expect("the model takes the update");
     let loaded: u64 = (model.log.iter())
         .filter_map(|(_, c)| match c {
             Command::Load(a) => Some(u64::from(a.w) * u64::from(a.h)),
@@ -133,8 +132,15 @@ fn whole_update(seen: &mut BTreeMap<String, u64>) {
 /// One control pressed and released, on the runner: the model's time from the report to `show`.
 fn press(seen: &mut BTreeMap<String, u64>) {
     let make = || show(View::Buttons);
-    let mut runner = Runner::new(E1003, ui::INK_BLEED, make, ui::controls, Model::new(E1003))
-        .expect("the first page shows");
+    let mut runner = Runner::new(
+        E1003,
+        ui::INK_BLEED,
+        make,
+        ui::controls,
+        ui::cuts,
+        Model::new(E1003),
+    )
+    .expect("the first page shows");
     let control = *ui::controls(runner.next()).first().expect("a control");
     let at = (
         control.tap.x + control.tap.w / 2,

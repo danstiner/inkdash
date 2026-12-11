@@ -6,7 +6,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-use protocol::{Read, ToDevice, UtcMillis, Widget, decode, home, write_time};
+use protocol::{Read, ToDevice, UtcMillis, Widget, decode, overview, write_bare_time, write_time};
 
 static CALLS: AtomicUsize = AtomicUsize::new(0);
 
@@ -48,6 +48,7 @@ fn reading_a_state_allocates_nothing() {
     for (state, has_locale) in STATES {
         reads_without_allocating(state, has_locale);
     }
+    writing_a_bare_time_allocates_nothing();
 }
 
 /// Counts what is written and keeps none of it.
@@ -57,6 +58,33 @@ impl std::fmt::Write for Sink {
     fn write_str(&mut self, s: &str) -> std::fmt::Result {
         self.0 += s.len();
         Ok(())
+    }
+}
+
+fn writing_a_bare_time_allocates_nothing() {
+    for (state, has_locale) in STATES {
+        let Ok(Read::Message(ToDevice::State(state))) = decode::<ToDevice>(state) else {
+            panic!("fixture is a state");
+        };
+        let locale = state.locale;
+        assert_eq!(locale.is_some(), has_locale);
+        let hostile = format!("{}}}{{p}} {{p}}{{E}}  ", "{".repeat(10_000));
+        let mut odd = locale.unwrap_or(protocol::Locale::FALLBACK);
+        odd.time.pattern = &hostile;
+        odd.time.bare = Some(&hostile);
+        let mut sink = Sink(0);
+        let before = CALLS.load(Relaxed);
+        for minute in 0..1440 {
+            for locale in [locale.as_ref(), Some(&odd), None] {
+                write_bare_time(&mut sink, locale, minute).unwrap();
+            }
+        }
+        let allocations = CALLS.load(Relaxed) - before;
+        assert!(std::hint::black_box(sink.0) > 0);
+        assert_eq!(
+            allocations, 0,
+            "writing a bare time must not touch the heap"
+        );
     }
 }
 
@@ -102,7 +130,7 @@ fn reads_without_allocating(bytes: &[u8], has_locale: bool) {
                 let showing = clock.showing(state.context.now);
                 starts = starts.max(clock.tomorrow.starts);
                 weekdays += showing.weekday.len() + showing.date.len();
-                clocks += usize::from(slot.id == home::TOP_1);
+                clocks += usize::from(slot.id == overview::TOP_1);
             }
         }
     }

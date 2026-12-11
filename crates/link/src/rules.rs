@@ -103,11 +103,13 @@ impl Link {
                     return changes;
                 }
                 self.oversize_logged = false;
-                // Only the layout and slots count as a change: every state carries a
-                // fresh context.
+                // Only the layout, slots and locale count as a change: every state carries
+                // a fresh context.
                 let (changed, newer) = match self.state() {
                     Some(old) => (
-                        old.layout != state.layout || old.slots != state.slots,
+                        old.layout != state.layout
+                            || old.slots != state.slots
+                            || old.locale != state.locale,
                         state.context.now >= old.context.now,
                     ),
                     None => (true, true),
@@ -228,7 +230,10 @@ impl Link {
 
 #[cfg(test)]
 mod tests {
-    use protocol::{Clock, DashState, Day, LayoutId, Slot, Slots, TimeZone, Widget, encode, home};
+    use protocol::{
+        Clock, DashState, Day, LayoutId, Locale, Period, Slot, Slots, TimeFormat, TimeZone, Widget,
+        encode, overview,
+    };
 
     use super::*;
 
@@ -253,9 +258,9 @@ mod tests {
     fn state(at: i64) -> Vec<u8> {
         encode(&ToDevice::State(DashState {
             context: context(at),
-            layout: LayoutId::HOME,
+            layout: LayoutId::OVERVIEW,
             slots: Slots::from(vec![Slot {
-                id: home::TOP_1,
+                id: overview::TOP_1,
                 widget: Widget::Clock(Clock {
                     today: day(0),
                     tomorrow: day(86_400_000),
@@ -311,9 +316,9 @@ mod tests {
         link.heard(&state(1), t);
         let other = encode(&ToDevice::State(DashState {
             context: context(1),
-            layout: LayoutId::HOME,
+            layout: LayoutId::OVERVIEW,
             slots: Slots::from(vec![Slot {
-                id: home::TOP_1,
+                id: overview::TOP_1,
                 widget: Widget::Clock(Clock {
                     today: day(0),
                     tomorrow: day(1),
@@ -322,6 +327,35 @@ mod tests {
             locale: None,
         }));
         assert!(link.heard(&other, t).contains(Change::State));
+    }
+
+    #[test]
+    fn a_changed_locale_is_a_change() {
+        let (mut link, t) = (link(), Instant::now());
+        link.heard(&state(1), t);
+        const PERIODS: [Period; 0] = [];
+        let other = encode(&ToDevice::State(DashState {
+            locale: Some(Locale {
+                time: TimeFormat {
+                    pattern: "{HH}:{mm}",
+                    with_weekday: "{E} {HH}:{mm}",
+                    periods: PERIODS[..].into(),
+                    bare: None,
+                },
+                weekdays: ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"],
+                digits: None,
+            }),
+            ..decode_state(&state(1))
+        }));
+        assert!(link.heard(&other, t).contains(Change::State));
+        assert!(link.state().unwrap().locale.is_some());
+    }
+
+    fn decode_state(bytes: &[u8]) -> DashState<'_> {
+        match decode::<ToDevice>(bytes) {
+            Ok(Read::Message(ToDevice::State(state))) => state,
+            other => panic!("not a state: {other:?}"),
+        }
     }
 
     #[test]

@@ -1,21 +1,17 @@
-mod coverage;
+pub mod clock;
 pub mod dashboard;
 pub mod fonts;
 mod gallery;
 pub mod icons;
-mod text;
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use render::{ControlBox, Rect};
 use slint::platform::WindowEvent;
-use slint::{
-    ComponentHandle, LogicalPosition, Model, ModelRc, PhysicalSize, SharedString, VecModel,
-};
+use slint::{ComponentHandle, LogicalPosition, Model, ModelRc, PhysicalSize, VecModel};
 
 pub use gallery::Gallery;
-pub use text::printable;
 
 slint::include_modules!();
 
@@ -38,7 +34,7 @@ pub fn views() -> &'static [(&'static str, View)] {
 
 /// The dashboard's layouts, one for each file in `layouts/` (but the test-only ones).
 pub fn layouts() -> &'static [&'static str] {
-    &["grid"]
+    &["overview"]
 }
 
 impl App {
@@ -46,6 +42,22 @@ impl App {
     pub fn show_layout(&self, name: &str) {
         let known = layouts().contains(&name) || name == "test-columns";
         self.set_layout(if known { name } else { layouts()[0] }.into());
+    }
+
+    /// The width, in px, `text` has in the Display style. It sets a hidden probe and draws
+    /// nothing.
+    pub fn display_width(&self, text: &str) -> f32 {
+        self.set_display_probe_text(text.into());
+        self.get_display_text_width()
+    }
+
+    /// What each ASCII digit advances in the Display style, measured once.
+    pub fn measure_clock_digits(&self) -> clock::Advances {
+        let mut advances = [0.0; 10];
+        for (digit, advance) in advances.iter_mut().enumerate() {
+            *advance = self.display_width(&digit.to_string());
+        }
+        clock::Advances(advances)
     }
 
     /// Shows View::TouchSizes with every target paper, and makes a tap on one flip it (replacing
@@ -89,11 +101,8 @@ pub fn target_rect(i: usize) -> (u16, u16, u16, u16) {
     }
 }
 
-/// Makes the app. Its clock says the device is not set up, until `dashboard::show` says
-/// what it has seen.
-///
-/// Panics unless `fonts::install()` ran on this thread before Slint started: Slint would
-/// otherwise find and use the machine's fonts.
+/// Makes the app. Panics unless `fonts::install()` ran on this thread before Slint started:
+/// Slint would otherwise find and use the machine's fonts.
 pub fn app() -> App {
     let mut ours: Vec<&str> = fonts::FILES.iter().map(|f| f.family).collect();
     ours.sort_unstable();
@@ -107,7 +116,8 @@ pub fn app() -> App {
     );
     let app = App::new().expect("Slint's platform is set");
     icons::install(&app);
-    app.set_widgets(dashboard::WIDGETS.map(SharedString::from).into());
+    let widgets: Vec<_> = dashboard::WIDGETS.iter().map(|w| (*w).into()).collect();
+    app.set_widgets(ModelRc::new(VecModel::from(widgets)));
     app
 }
 
@@ -137,12 +147,7 @@ pub fn controls(app: &App) -> Vec<ControlBox> {
             list.borrow_mut().push(ControlBox { drawn, tap });
         }
     });
-    // Slint makes and drops what is under an `if` on draw or event, not on property set — so
-    // after a view change with no draw, the old controls would report. An off-screen move
-    // brings the tree up to date; it reaches no control, and a held press stays held.
-    app.window().dispatch_event(WindowEvent::PointerMoved {
-        position: LogicalPosition::new(-1.0, -1.0),
-    });
+    bring_up_to_date(app);
     // The ask: any new value will do. It only queues each Hit's `changed generation` handler.
     controls.set_generation(controls.get_generation().wrapping_add(1));
     // Slint runs the queued handlers here, so the list is whole on the next line.
@@ -150,6 +155,39 @@ pub fn controls(app: &App) -> Vec<ControlBox> {
     let mut found = found.take();
     found.sort_by_key(|c| (c.drawn.y, c.drawn.x));
     found
+}
+
+/// The areas drawn black and white only, in whole px and cut to the screen, sorted by top, then
+/// left. A widget marks one with a `Cut` (design/cut.slint), which reports its box when asked,
+/// as the controls do. Empty areas are left out, and so is a `Cut` under a false `if`.
+///
+/// Asking draws nothing. Left and top round down, right and bottom up.
+pub fn cuts(app: &App) -> Vec<Rect> {
+    let found = Rc::new(RefCell::new(Vec::new()));
+    let (list, screen) = (found.clone(), app.window().size());
+    let cuts = app.global::<Cuts>();
+    // Takes the place of the last call's handler: every call fills its own list.
+    cuts.on_report(move |area| {
+        let area = on_screen(area, screen, f32::floor);
+        if area.w > 0 && area.h > 0 {
+            list.borrow_mut().push(area);
+        }
+    });
+    bring_up_to_date(app);
+    cuts.set_generation(cuts.get_generation().wrapping_add(1));
+    slint::platform::update_timers_and_animations();
+    let mut found = found.take();
+    found.sort_by_key(|c| (c.y, c.x));
+    found
+}
+
+/// Makes Slint create and drop what is under an `if`, which it does on draw or event, not on
+/// property set: after a view change with no draw, the old elements would report. An
+/// off-screen move does it; it reaches no control, and a held press stays held.
+fn bring_up_to_date(app: &App) {
+    app.window().dispatch_event(WindowEvent::PointerMoved {
+        position: LogicalPosition::new(-1.0, -1.0),
+    });
 }
 
 /// `area` in whole px, cut to the screen. `near` rounds its left and top edges; its right and

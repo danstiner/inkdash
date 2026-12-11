@@ -1,7 +1,7 @@
 mod buttons;
 mod checkbox;
-mod clock;
 mod controls;
+mod cuts;
 mod dashboard;
 mod four_bits;
 mod glyphs;
@@ -179,12 +179,10 @@ fn whole(r: Rect) -> Rect {
 
 fn main() {
     ui::fonts::install().expect("before the first Surface");
-    // Before any case runs: install and printable together build one collection.
-    ui::printable("Cr\u{e8}me");
     assert_eq!(
         ui::fonts::builds(),
         1,
-        "install and printable built more than one font collection"
+        "install built more than one font collection"
     );
     golden::run(
         GOLDENS.as_ref(),
@@ -192,10 +190,6 @@ fn main() {
             Case::new(
                 "only_our_families_are_known",
                 glyphs::only_our_families_are_known,
-            ),
-            Case::new(
-                "the_collection_is_built_once",
-                glyphs::the_collection_is_built_once,
             ),
             Case::new(
                 "a_character_no_font_has_draws_nothing",
@@ -271,6 +265,14 @@ fn main() {
             Case::new(
                 "every_style_holds_its_ink",
                 tokens::every_style_holds_its_ink,
+            ),
+            Case::new(
+                "every_style_s_baseline_is_its_token",
+                tokens::every_style_s_baseline_is_its_token,
+            ),
+            Case::new(
+                "display_is_tracked_two_pixels_tighter",
+                tokens::display_is_tracked_two_pixels_tighter,
             ),
             Case::new(
                 "tokens_keep_their_relations",
@@ -433,26 +435,30 @@ fn main() {
                 "a_widget_fills_any_slot",
                 dashboard::a_widget_fills_any_slot,
             ),
+            Case::new(
+                "no_time_is_wider_than_the_widest",
+                dashboard::no_time_is_wider_than_the_widest,
+            ),
+            Case::new(
+                "measuring_dirties_nothing",
+                dashboard::measuring_dirties_nothing,
+            ),
             Case::new("dashboard_golden", dashboard::dashboard_golden),
             Case::new(
-                "the_clock_fits_its_slot_at_three_sizes",
-                clock::the_clock_fits_its_slot_at_three_sizes,
+                "the_slots_take_their_widgets_in_protocol_order",
+                dashboard::the_slots_take_their_widgets_in_protocol_order,
             ),
             Case::new(
-                "the_line_moves_nothing_above_it",
-                clock::the_line_moves_nothing_above_it,
+                "a_cut_reports_its_box_in_screen_pixels",
+                cuts::a_cut_reports_its_box_in_screen_pixels,
             ),
             Case::new(
-                "a_new_day_redraws_only_the_clock",
-                clock::a_new_day_redraws_only_the_clock,
+                "a_cut_under_a_false_if_is_not_listed",
+                cuts::a_cut_under_a_false_if_is_not_listed,
             ),
             Case::new(
-                "the_line_redraws_only_itself",
-                clock::the_line_redraws_only_itself,
-            ),
-            Case::new(
-                "top_1_shows_the_clock_and_the_rest_stand_in",
-                clock::top_1_shows_the_clock_and_the_rest_stand_in,
+                "asking_for_cuts_draws_nothing",
+                cuts::asking_for_cuts_draws_nothing,
             ),
             Case::new(
                 "each_column_s_targets_are_exactly_its_size",
@@ -525,6 +531,10 @@ fn main() {
             ),
             Case::new("a_look_follows_an_update", looks::a_look_follows_an_update),
             Case::new(
+                "no_page_has_overlapping_controls",
+                looks::no_page_has_overlapping_controls,
+            ),
+            Case::new(
                 "same_pixels_at_four_bits",
                 four_bits::same_pixels_at_four_bits,
             ),
@@ -545,6 +555,10 @@ fn main() {
                 runner::the_kept_frame_equals_a_fresh_render_across_the_ink_heavy_pages,
             ),
             Case::new(
+                "an_ordinary_tap_changes_nothing_under_the_held_control",
+                runner::an_ordinary_tap_changes_nothing_under_the_held_control,
+            ),
+            Case::new(
                 "a_tap_in_a_gutter_goes_to_the_nearer_control",
                 runner::a_tap_in_a_gutter_goes_to_the_nearer_control,
             ),
@@ -559,6 +573,10 @@ fn main() {
             Case::new(
                 "a_page_change_prepares_the_new_page_s_controls",
                 runner::a_page_change_prepares_the_new_page_s_controls,
+            ),
+            Case::new(
+                "a_page_turn_after_looks_were_prepared_shows_the_new_page",
+                runner::a_page_turn_after_looks_were_prepared_shows_the_new_page,
             ),
             Case::new(
                 "a_touch_read_before_the_tap_ahead_of_it_is_given_out_presses_the_old_page",

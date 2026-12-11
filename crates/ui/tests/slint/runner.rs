@@ -1,7 +1,5 @@
 //! The whole loop on the model controller: touch reports in, the panel's commands out.
 
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::time::Duration;
 
 use golden::{Image, eq};
@@ -34,7 +32,14 @@ fn rig(set: impl FnOnce(&ui::App)) -> Result<Rig, String> {
         app.show().unwrap();
         app
     };
-    let r = Runner::new(E1003, ui::INK_BLEED, make, ui::controls, Model::new(E1003));
+    let r = Runner::new(
+        E1003,
+        ui::INK_BLEED,
+        make,
+        ui::controls,
+        ui::cuts,
+        Model::new(E1003),
+    );
     Ok(Rig {
         r: r.map_err(|e| format!("{e:?}"))?,
         finger: None,
@@ -53,6 +58,10 @@ impl Rig {
     fn turn(&mut self) -> Result<(), String> {
         let step = self.r.step().map_err(|e| format!("{e:?}"))?;
         self.events.extend(step.event);
+        // Reports read during a load reach the runner after it, as on the device.
+        while let Some((fingers, on, at)) = self.r.controller().read.pop_front() {
+            self.r.report(fingers, on, at);
+        }
         if step.sent || step.event.is_some() {
             return Ok(());
         }
@@ -230,27 +239,18 @@ pub fn a_press_that_strays_fires_nothing() -> Result<(), String> {
 
 pub fn a_touch_during_a_long_load_is_stamped_when_it_happened() -> Result<(), String> {
     let mut rig = rig(|app| app.set_view(View::Glyphs))?;
-    // The finger goes down 200 ms from now, on a button of the page that is then loading. A
-    // device reads touch between a load's chunks, and stamps the report then.
+    // The finger goes down 200 ms from now, on a button of the page that is then loading.
     let drawn = BUTTONS[3].1;
     let on = centre(drawn);
     let down = rig.now() + ms(200);
-    let read = Rc::new(RefCell::new(None));
-    let seen = read.clone();
-    rig.r.controller().between = Some(Box::new(move |now| {
-        if now >= down {
-            seen.borrow_mut().get_or_insert(now);
-        }
-    }));
+    rig.r.controller().arriving.push_back((1, Some(on), down));
     rig.r.controller().log.clear();
     rig.r.redraw(|app| app.set_view(View::Buttons));
-    while read.borrow().is_none() {
+    while !rig.r.controller().arriving.is_empty() {
         rig.turn()?;
     }
-    let at = read.borrow().ok_or("no report")?;
-    eq(at - down < ms(4), true)?;
+    let at = down;
     (rig.finger, rig.reported) = (Some(on), at);
-    rig.r.report(1, Some(on), at);
     rig.run(1500)?;
     rig.lift();
     rig.settle()?;
@@ -292,6 +292,34 @@ pub fn a_page_change_prepares_the_new_page_s_controls() -> Result<(), String> {
         (taps.borrow().len(), rig.r.looks()),
         (controls.len(), controls.len()),
     )
+}
+
+/// Looks were prepared and pressed on one page; the next page shows as drawn, and each of its
+/// controls presses to its own look, not to anything the last page left in the pressed frame.
+pub fn a_page_turn_after_looks_were_prepared_shows_the_new_page() -> Result<(), String> {
+    let mut rig = rig(|app| app.set_view(View::Buttons))?;
+    let calm = fresh(|app| app.set_view(View::Buttons));
+    rig.tap(centre(ui::controls(rig.r.next())[3].tap), &calm)?;
+    for view in [
+        View::Checkbox,
+        View::Navigation,
+        View::Buttons,
+        View::Navigation,
+    ] {
+        rig.r.redraw(|app| app.set_view(view));
+        rig.settle()?;
+        let calm = fresh(|app| app.set_view(view));
+        rig.shows(&calm)?;
+        // The pressed frame holds nothing the panel could show before a press.
+        eq(rig.r.shown().levels == calm.levels, true)?;
+        for c in ui::controls(rig.r.next()) {
+            let (sent, pressed) = rig.tap(centre(c.tap), &calm)?;
+            let inside = pressed.is_some_and(|p| c.drawn.holds(p));
+            eq((view, sent.len(), inside), (view, 1, true))?;
+            rig.shows(&calm)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn a_touch_read_before_the_tap_ahead_of_it_is_given_out_presses_the_old_page()
@@ -360,15 +388,17 @@ pub fn a_change_retakes_only_the_looks_it_goes_over() -> Result<(), String> {
 
 pub fn a_finger_held_through_a_page_load_is_one_touch() -> Result<(), String> {
     let mut rig = rig(|app| app.set_view(View::Glyphs))?;
-    // Nothing reads touch during this load: over a second with no report, of which only the
-    // ms after it was spent listening.
+    // A report every 10 ms through a load of over a second, all taken after it.
     rig.touch((900, 1300));
     let start = rig.now();
+    for i in 1..=100 {
+        let read = (1, Some((900, 1300)), start + ms(10 * i));
+        rig.r.controller().arriving.push_back(read);
+    }
     rig.r.redraw(|app| app.set_view(View::Buttons));
     while rig.now() < start + ms(1000) {
         rig.turn()?;
     }
-    rig.r.quiet(ms(1));
     rig.run(1500)?;
     rig.lift();
     rig.settle()?;
@@ -522,14 +552,14 @@ pub fn the_kept_frame_equals_a_fresh_render_after_every_step() -> Result<(), Str
 /// swap through `advance`.
 pub fn the_kept_frame_equals_a_fresh_render_across_the_ink_heavy_pages() -> Result<(), String> {
     let states = [
-        (View::Glyphs, "grid"),
-        (View::Tokens, "grid"),
-        (View::Text, "grid"),
-        (View::Icons, "grid"),
-        (View::Dashboard, "grid"),
+        (View::Glyphs, "overview"),
+        (View::Tokens, "overview"),
+        (View::Text, "overview"),
+        (View::Icons, "overview"),
+        (View::Dashboard, "overview"),
         (View::Dashboard, "test-columns"),
-        (View::TouchSizes, "grid"),
-        (View::Buttons, "grid"),
+        (View::TouchSizes, "overview"),
+        (View::Buttons, "overview"),
     ];
     let mut seed = 0x9e37_79b9_u32;
     let mut rand = move |n: usize| {
@@ -567,6 +597,45 @@ pub fn the_kept_frame_equals_a_fresh_render_across_the_ink_heavy_pages() -> Resu
         rig.settle()?;
         rig.shows(&twin.render(&Zones::default()))
             .map_err(|e| format!("step {step}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// A tap on these pages changes no pixel of the page: only the control's own area is loaded or
+/// shown, and the release is in the control's own waveform.
+pub fn an_ordinary_tap_changes_nothing_under_the_held_control() -> Result<(), String> {
+    use Waveform::{Du, Gc16};
+    // DU for the checkbox page's black-and-white controls, GC16 where a press ends grey.
+    let pages = [
+        (View::Checkbox, vec![Du, Gc16, Du, Du]),
+        (View::Buttons, vec![Gc16; 4]),
+        (View::Navigation, vec![Gc16; 6]),
+    ];
+    for (view, own) in pages {
+        let mut released = Vec::new();
+        let mut rig = rig(|app| app.set_view(view))?;
+        let calm = fresh(|app| app.set_view(view));
+        for c in ui::controls(rig.r.next()) {
+            rig.tap(centre(c.tap), &calm)?;
+            let log = rig.r.controller().log.clone();
+            let areas: Vec<Rect> = (log.iter())
+                .filter_map(|(_, c)| match *c {
+                    Command::Load(a) | Command::Show(a, _) => Some(a),
+                    Command::Table(_) => None,
+                })
+                .collect();
+            let shows: Vec<Waveform> = (log.iter())
+                .filter_map(|(_, c)| match *c {
+                    Command::Show(_, w) => Some(w),
+                    _ => None,
+                })
+                .collect();
+            eq(areas.iter().all(|a| *a == areas[0]), true)?;
+            eq((shows.len(), shows[0]), (2, Waveform::Du))?;
+            released.push(shows[1]);
+            rig.shows(&calm)?;
+        }
+        eq((view as u8, released), (view as u8, own))?;
     }
     Ok(())
 }

@@ -21,7 +21,8 @@ The panel is slow in two ways. A waveform takes 0.3–0.6 s whatever its size, a
 - `Frame` holds the screen that way: 4 bits a pixel, in the order the controller takes them. The panel is mirrored, so a row's words run right to left, and the pixels in each word too (`Panel::word`).
 - `It8951::load` sends an area's words as they are, high byte first. For the mirror it only counts the area's x from the other edge (`It8951::controller_area`).
 - Every area is on the controller's 4 px grid (`Rect::aligned`), so a row of any area is whole words. No comparison, copy or load has a part word at either end.
-- One frame is kept, `Pipeline::shown`: what the panel shows once every update has been sent. An `Update` of the whole screen holds no pixels and is loaded from the kept frame (`Update::levels_in`).
+- Two frames are kept, both made at start. `Pipeline::shown` is what the panel shows once every update has been sent. `Pipeline::pressed` holds each control's pressed look at the control's own place, and is grey (level 7) everywhere else, where nothing reads it.
+- An `Update` holds only its area and waveform. A load reads that area straight out of a frame, a row at a time (`Controller::load`).
 
 ## Redrawing only what changed
 
@@ -47,6 +48,7 @@ A page change goes through `Pipeline::redraw`: one walk of the whole scene, comp
 - Only changed pixels count. A grey that stays beside a black-and-white change does not make it GC16.
 - GC16 drives every pixel of its area, so its margins flash ([`hardware.md`](hardware.md#waveforms)). The tight rectangle of step 5 keeps the flash to what changed.
 - When a change's updates cover half the screen or more, the whole screen is sent as one GC16 update: one clean flash in place of several (`WHOLE_SHARE`).
+- The component names areas to draw black and white (`Runner::new`'s `cuts`), and every frame is drawn through them. A zone that appears, disappears or moves is drawn again, so it changes under DU where it comes and under GC16 where it goes.
 - The first page follows an INIT clear and is GC16 (`Device::clear`, `Pipeline::first`).
 - An update with `clear_ghost` is shown a second time in GC16 over the same area. `Runner::change_clearing` and `Runner::redraw_clearing` ask for it; the firmware's `clear-ghost` feature turns it on for page changes.
 
@@ -54,26 +56,28 @@ A page change goes through `Pipeline::redraw`: one walk of the whole scene, comp
 
 A control must look pressed at once, and no draw, load or waveform choice is quick enough. So a touch does none of them.
 
-The controller keeps an image in its own memory. A load changes that memory and not the panel; ink moves only on a display command. Every control's pressed look is therefore loaded ahead and waits there. A touch costs one display command, 12–14 ms (measured).
+The controller keeps an image in its own memory. A load changes that memory and not the panel; ink moves only on a display command. Every control's pressed look is therefore loaded ahead from the pressed frame and waits there. A touch costs one display command, 12–14 ms (measured).
 
 **The fast table.** Declaring 45 °C picks a warmer waveform table, on which DU takes about 180 ms in place of 0.30–0.33 s (measured), but under-drives the ink at room temperature. Presses use it (`Controller::fast_table`). It is left on between presses, so a touch does not pay for the switch, about 20 ms (measured).
 
-**A look.** `Look` is a control's area with its pixels twice: `normal` and `pressed`. `Pipeline::looks` presses the Slint component at the control, draws only what the press dirtied, and cancels the press, so nothing is clicked. The control's box is drawn as a cut zone (`Zones::cut`): every pixel black or white, text included, so DU can show it. `normal` is the same area of the kept frame.
+**A look.** `Look` is a control's area and the waveform that releases it. Its pixels are in the pressed frame, at the control's place. `Pipeline::looks` lays one down whole: the control's clip box (its drawn box on the grid) is copied from the kept frame, then Slint's rows for the pressed state are drawn over it, through the cut zone (`Zones::cut`) so that every pixel of the drawn box is black or white, text included, and DU can show it. The area is what Slint redrew within the clip box; the kept pixels around the control's ink are the same in both frames.
+
+Controls never overlap: a test holds the drawn boxes of every page apart. `Scheduler::set_controls` applies the rule to the drawn boxes on the grid, in two passes: the controls that stay first, then the new ones in order. A new control that overlaps one already placed is not asked for a look, so a touch on it shows no press; the log says so once for the page. Stale looks do not count, but a new control waits to load its look until an overlapping stale control still pressed on the panel has been released.
 
 | When | Sent to the controller | Table |
 |---|---|---|
-| Before a touch | load `pressed` | fast |
+| Before a touch | load the area from the pressed frame | fast |
 | Touch | display, DU | fast |
-| Once the pressed ink has run | switch table, load `normal` | real |
+| Once the pressed ink has run | switch table, load the area from the kept frame | real |
 | Lift | display, DU or GC16 | real |
-| After the release | load `pressed`, switch table | fast |
+| After the release | load the area from the pressed frame, switch table | fast |
 
 - The release is GC16 when a pixel the press changed ends grey, as antialiased text does, and DU otherwise (`Slot` in `press.rs`). It runs on the real table, so the pixels the press under-drove are driven in full.
 - A press is shown in full even if the finger lifts sooner (`Scheduler::wants`).
-- The kept frame always holds the screen with nothing pressed. A look is drawn into its own buffers, and a touch does not reach the Slint component until it lifts as a tap (`Runner::step`). So nothing is swapped in or out of the frame, and a change during a hold is drawn into it like any other.
+- The kept frame always holds the screen with nothing pressed. A look is drawn into the pressed frame, and a touch does not reach the Slint component until it lifts as a tap (`Runner::step`). So nothing is swapped in or out of the kept frame, and a change during a hold is drawn into it like any other.
 - The firmware loads everything into one image buffer. An update over a control's area overwrites the look waiting there, so that control is out of date and takes no touch until its look is taken and loaded again (`Scheduler::update`, `Scheduler::set_controls`). A control with no update over it keeps its look.
 - An update over a pressed control waits for its release.
-- Two looks whose areas overlap and differ cannot both wait in memory. Only one does; the other is loaded at its touch, so its ink starts a load later.
+- Nothing is read from the pressed frame outside a live look's area, and the frame is grey outside them so that a test shows it if anything is.
 
 **The order of commands.** `Scheduler::step` sends one command at a time (a table switch, a load or a display) and none while the controller is busy, since it ignores a display command during a waveform. Its order:
 
@@ -90,7 +94,7 @@ The controller keeps an image in its own memory. A load changes that memory and 
 
 - The fonts are six files in the image (`ui::fonts::FILES`). They are registered where they lie in flash, uncopied, and Slint rasterises glyphs from them as it draws. No glyphs are baked in at build time (`crates/ui/build.rs`).
 - Text is antialiased. An edge pixel rounds to one of the 16 levels, so an update that draws text ends grey and is shown with GC16.
-- A pressed look is the exception: its cut zone makes the text black and white.
+- A pressed look is an exception, and so is text in one of the component's cut areas: the cut makes it black and white, and an update that changes only that text is DU.
 
 ## Pictures
 

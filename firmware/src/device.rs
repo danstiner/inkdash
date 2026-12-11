@@ -1,17 +1,17 @@
-//! The panel controller as a `render::Controller`, and the touch reads made while it loads.
+//! The panel controller as a `render::Controller`, with the I/O thread's touch and temperature.
 
-use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use esp_idf_svc::hal::delay::Delay;
 use gt911::Report;
 use it8951::{Area, Mode};
 use render::{E1003, Rect, Waveform};
 
 use crate::board::Board;
-use crate::touch::{self, Stamped, Touch};
+use crate::io::Io;
+use crate::touch::Stamped;
 
-/// A reading older than this is taken again before the next update.
+/// A reading older than this asks the I/O thread for a fresh one; this update still goes out
+/// with the reading it has.
 const TEMPERATURE_AGE: Duration = Duration::from_secs(60);
 /// `settle` waits for this long without a touching report, for at most `SETTLE_LIMIT`.
 const QUIET: Duration = Duration::from_millis(150);
@@ -19,37 +19,32 @@ const QUIET: Duration = Duration::from_millis(150);
 const BIG: usize = 100_000;
 const SETTLE_LIMIT: Duration = Duration::from_secs(5);
 
-/// A touch report for `Runner::report`: fingers, the first one's raw place, and when it was read.
-pub type Read = (u8, Option<(u16, u16)>, Duration);
+pub use render::model::Read;
 
 pub struct Device<'a> {
     board: &'a mut Board,
-    touch: &'a mut Touch,
+    io: &'a Io,
     start: Instant,
-    /// Reports read during a load, which the runner takes after the step, in order.
-    pub reads: VecDeque<Read>,
     /// The temperature declared for the real waveform tables.
     declared: u16,
-    read_at: Instant,
     /// A waveform started by `show`: when, and what.
     running: Option<(Instant, &'static str, Rect)>,
 }
 
 impl<'a> Device<'a> {
-    pub fn new(board: &'a mut Board, touch: &'a mut Touch, declared: u16) -> Self {
+    pub fn new(board: &'a mut Board, io: &'a Io, declared: u16) -> Self {
         Device {
             board,
-            touch,
+            io,
             start: Instant::now(),
-            reads: VecDeque::new(),
             declared,
-            read_at: Instant::now(),
             running: None,
         }
     }
 
     /// Clears the whole panel to white with the INIT waveform.
     pub fn clear(&mut self) -> anyhow::Result<()> {
+        log::info!("clear [INIT]: starts");
         let t = Instant::now();
         let screen = E1003.screen();
         self.board.panel.start(
@@ -66,28 +61,19 @@ impl<'a> Device<'a> {
         Ok(())
     }
 
-    /// Reads the temperature again when the last reading is over a minute old.
+    /// Declares the I/O thread's latest reading, and asks for another once it is a minute old.
     pub fn refresh_temperature(&mut self) {
-        if self.read_at.elapsed() < TEMPERATURE_AGE {
+        let Some((c, at)) = self.io.celsius() else {
             return;
-        }
-        self.read_at = Instant::now();
-        let mut delay = Delay::new_default();
-        let mut result = sht4x::celsius(&mut self.board.i2c, &mut delay);
-        for retry in 1..=2 {
-            let Err(e) = &result else {
-                break;
-            };
-            log::warn!("temperature: retry {retry}: {e:?}");
-            delay.delay_ms(50);
-            result = sht4x::celsius(&mut self.board.i2c, &mut delay);
-        }
-        match result {
-            Ok(c) => {
-                self.declared = c.clamp(0.0, 50.0).round() as u16;
-                log::info!("temperature: {c:.1} C, {} C declared", self.declared);
-            }
-            Err(e) => log::error!("temperature: {e:?}; keeping {} C", self.declared),
+        };
+        self.declared = declared(c);
+        log::debug!(
+            "temperature: {c:.1} C read {} s ago, {} C declared",
+            at.elapsed().as_secs(),
+            self.declared
+        );
+        if at.elapsed() >= TEMPERATURE_AGE {
+            self.io.ask();
         }
     }
 
@@ -97,41 +83,32 @@ impl<'a> Device<'a> {
         let start = Instant::now();
         let mut last = Instant::now();
         while last.elapsed() < QUIET && start.elapsed() < SETTLE_LIMIT {
-            match self
-                .touch
-                .next(&mut self.board.i2c, QUIET.saturating_sub(last.elapsed()))
+            if let Some((Report::Touching { .. }, _)) =
+                self.io.next(QUIET.saturating_sub(last.elapsed()))
             {
-                Ok(Some((Report::Touching { .. }, _))) => last = Instant::now(),
-                Ok(_) => {}
-                Err(_) => std::thread::sleep(Duration::from_millis(10)),
+                last = Instant::now();
             }
         }
-        self.reads.clear();
+        while self.io.try_next().is_some() {}
     }
 
     /// Waits up to `timeout` for a touch report.
-    pub fn listen(&mut self, timeout: Duration) -> Result<Option<Read>, touch::TouchError> {
-        let stamped = self.touch.next(&mut self.board.i2c, timeout)?;
-        Ok(stamped.and_then(|s| read(self.start, s)))
+    pub fn listen(&mut self, timeout: Duration) -> Option<Read> {
+        self.io.next(timeout).and_then(|s| read(self.start, s))
     }
 
-    /// Loads the area out of `levels`, packed as a frame's over `source`; with `listen`, reads
-    /// touch between the chunks.
-    pub fn load_run(
-        &mut self,
-        area: Rect,
-        source: Rect,
-        levels: &[u16],
-        listen: bool,
-    ) -> anyhow::Result<()> {
-        let Device {
-            board,
-            touch,
-            reads,
-            start,
-            ..
-        } = self;
-        let Board { panel, i2c, .. } = &mut **board;
+    /// The oldest report the runner has not had, if any.
+    pub fn next_read(&mut self) -> Option<Read> {
+        while let Some(stamped) = self.io.try_next() {
+            if let Some(r) = read(self.start, stamped) {
+                return Some(r);
+            }
+        }
+        None
+    }
+
+    /// Loads the area out of `levels`, packed as a frame's over `source`.
+    pub fn load_run(&mut self, area: Rect, source: Rect, levels: &[u16]) -> anyhow::Result<()> {
         let area = Area {
             x: area.x,
             y: area.y,
@@ -144,15 +121,7 @@ impl<'a> Device<'a> {
             w: source.w,
             h: source.h,
         };
-        if listen {
-            panel.load_from(area, source, levels, || {
-                if let Ok(Some(stamped)) = touch.try_next(i2c) {
-                    reads.extend(read(*start, stamped));
-                }
-            })?;
-        } else {
-            panel.load_from(area, source, levels, || {})?;
-        }
+        self.board.panel.load_from(area, source, levels, || {})?;
         Ok(())
     }
 
@@ -193,6 +162,11 @@ fn read(start: Instant, (report, at): Stamped) -> Option<Read> {
     }
 }
 
+/// The whole degrees declared to the controller for a reading.
+pub fn declared(celsius: f32) -> u16 {
+    celsius.clamp(0.0, 50.0).round() as u16
+}
+
 impl render::Controller for Device<'_> {
     type Error = anyhow::Error;
 
@@ -215,10 +189,9 @@ impl render::Controller for Device<'_> {
         Ok(())
     }
 
-    /// Reads touch between the chunks, so a report is stamped when it was read.
-    fn load(&mut self, area: Rect, levels: &[u16]) -> anyhow::Result<()> {
+    fn load(&mut self, area: Rect, source: Rect, words: &[u16]) -> anyhow::Result<()> {
         let t = Instant::now();
-        self.load_run(area, area, levels, true)?;
+        self.load_run(area, source, words)?;
         // A control's look is small and must not wait on the log.
         if usize::from(area.w) * usize::from(area.h) > BIG {
             log::info!(

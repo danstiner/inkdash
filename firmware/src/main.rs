@@ -9,13 +9,19 @@ mod board;
 mod calibrate;
 mod device;
 mod heap;
+mod io;
+mod settings;
 mod touch;
 
 use std::collections::VecDeque;
+use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::{Duration, Instant};
 
-use esp_idf_svc::hal::delay::{Delay, FreeRtos};
+use esp_idf_svc::hal::cpu::Core;
+use esp_idf_svc::hal::delay::FreeRtos;
 use esp_idf_svc::hal::i2c::I2cDriver;
+use esp_idf_svc::hal::peripherals::Peripherals;
+use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::log::EspLogger;
 use esp_idf_svc::sys;
 use render::{Direction, E1003, Event, PressTiming, Runner};
@@ -47,17 +53,63 @@ fn main() -> anyhow::Result<()> {
         unsafe { sys::esp_psram_get_size() } / (1024 * 1024),
         running_slot()
     );
-    // The thread owns the board and Slint for good: dropping the board would release the
-    // power rails and the buses. Main returns and leaves it running.
-    std::thread::Builder::new()
+    let (mut rails, panel, i2c) = board::split(Peripherals::take()?)?;
+    // The UI thread owns the board and Slint for good: dropping the board would release the
+    // panel's bus. It is alone on core 1, off the I/O thread's, because the touch channel
+    // spins on contention. It sets up while this task cycles the rails, and waits for `up`.
+    let (up, rails_up) = sync_channel(1);
+    let (io, worker) = io::pair();
+    ThreadSpawnConfiguration {
+        pin_to_core: Some(Core::Core1),
+        ..Default::default()
+    }
+    .set()?;
+    let ui = std::thread::Builder::new()
         .stack_size(SLINT_STACK)
-        .spawn(|| {
-            if let Err(e) = run() {
+        .spawn(move || {
+            if let Err(e) = run(&io, panel, &rails_up) {
                 log::error!("run: {e:?}");
             }
             idle()
-        })?;
-    Ok(())
+        });
+    // Threads made later are not pinned.
+    ThreadSpawnConfiguration::default().set()?;
+    ui?;
+    log::info!("boot: UI thread spawned");
+    rails.cycle()?;
+    log::info!("boot: rails up");
+    // A UI thread that has already stopped has no use for it.
+    let _ = up.send(());
+    match settings::load() {
+        Ok(stored) => log::info!("settings: {}", settings::describe(&stored)),
+        Err(e) => log::error!("settings: {e:?}"),
+    }
+    let board::I2cSide { mut i2c, touch_int } = i2c.open()?;
+    let Some(gt) = find_touch(&mut i2c) else {
+        // The UI runs without touch; this task only keeps the bus.
+        idle();
+    };
+    log::info!("boot: touch controller found");
+    worker.run(i2c, gt, touch_int)
+}
+
+/// Looks for the touch controller, a few times: it may still be starting after the rail cycle.
+fn find_touch(i2c: &mut I2cDriver<'static>) -> Option<gt911::Gt911> {
+    let mut tries = 0;
+    loop {
+        match gt911::Gt911::find(i2c) {
+            Ok(gt) => return Some(gt),
+            Err(e) if tries < 5 => {
+                tries += 1;
+                log::debug!("touch: {e:?}; looking again");
+                FreeRtos::delay_ms(20);
+            }
+            Err(e) => {
+                log::error!("touch: {e:?}; running without touch");
+                return None;
+            }
+        }
+    }
 }
 
 /// How long a finger must already be down at start to ask for the calibration page.
@@ -65,27 +117,42 @@ const HELD_WINDOW: Duration = Duration::from_millis(300);
 /// Reports in that window that make a finger (the controller sends one every 10 ms).
 const HELD_REPORTS: u32 = 5;
 
-fn run() -> anyhow::Result<()> {
+fn run(io: &io::Io, panel: board::PanelParts, rails_up: &Receiver<()>) -> anyhow::Result<()> {
     heap::log("start");
     #[cfg(feature = "bench")]
     alloc::mark("start");
     install_fonts()?;
     #[cfg(feature = "bench")]
     alloc::mark("fonts");
-    time_printable();
 
-    let (board, touch, declared) = bring_up()?;
-    let Some(touch) = touch else {
-        log::error!("no touch controller");
-        idle();
+    // The panel's pins are driven only once its rail is up.
+    rails_up.recv()?;
+    let mut board = panel.build()?;
+    init_panel(&mut board);
+    // The I/O thread's first reading is in long before the panel is up; if not, the fallback
+    // stays and the refresh before a later update corrects it.
+    let declared = match io.celsius() {
+        Some((c, _)) => {
+            let declared = device::declared(c);
+            match board.panel.set_temperature(declared) {
+                Ok(()) => log::info!("panel: {declared} C declared from the first reading"),
+                Err(e) => log::error!("panel: {e:?}"),
+            }
+            declared
+        }
+        None => FALLBACK_C,
     };
-    after_bring_up(board, touch, declared)
+    after_bring_up(board, io, declared)
 }
 
 /// The bench build runs its cases, then stays with the first page shown.
 #[cfg(feature = "bench")]
-fn after_bring_up(mut board: board::Board, mut touch: touch::Touch, declared: u16) -> ! {
-    if let Err(e) = bench::run(&mut board, &mut touch, declared) {
+fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
+    #[cfg(feature = "taps")]
+    let result = bench::taps(&mut board, io, declared);
+    #[cfg(not(feature = "taps"))]
+    let result = bench::run(&mut board, io, declared);
+    if let Err(e) = result {
         log::error!("bench: failed: {e:?}");
     }
     idle()
@@ -93,16 +160,16 @@ fn after_bring_up(mut board: board::Board, mut touch: touch::Touch, declared: u1
 
 /// Calibrates when a finger is down at start, otherwise runs the gallery.
 #[cfg(not(feature = "bench"))]
-fn after_bring_up(mut board: board::Board, mut touch: touch::Touch, declared: u16) -> ! {
-    if finger_held(&mut touch, &mut board.i2c) {
+fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
+    if finger_held(io) {
         log::info!("touch: a finger is down at start; calibrating");
-        match calibrate::run(&mut board, &mut touch) {
+        match calibrate::run(&mut board, io) {
             Ok(()) => log::info!("calibrate: done"),
             Err(e) => log::error!("calibrate: {e:?}"),
         }
         idle();
     }
-    if let Err(e) = gallery(&mut board, &mut touch, declared) {
+    if let Err(e) = gallery(&mut board, io, declared) {
         log::error!("gallery: {e:?}");
     }
     idle()
@@ -116,11 +183,11 @@ fn idle() -> ! {
 }
 
 /// Whether touch reports keep coming for `HELD_WINDOW`: a lone stale report is not a finger.
-fn finger_held(touch: &mut touch::Touch, i2c: &mut I2cDriver<'static>) -> bool {
+fn finger_held(io: &io::Io) -> bool {
     let start = Instant::now();
     let mut reports = 0;
     while let Some(left) = HELD_WINDOW.checked_sub(start.elapsed()) {
-        if let Ok(Some((gt911::Report::Touching { .. }, _))) = touch.next(i2c, left) {
+        if let Some((gt911::Report::Touching { .. }, _)) = io.next(left) {
             reports += 1;
         }
     }
@@ -140,41 +207,16 @@ fn install_fonts() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Logs how long `ui::printable` takes on 2,000 characters of calendar-like text.
-fn time_printable() {
-    const LINE: &str = "Dinner with Zoë at Crème Brûlée Café – 30 °C, naïve plan… 🍷 ☕ 9:30 am\n";
-    let text: String = LINE.chars().cycle().take(2000).collect();
+/// Declared to the panel controller until a reading is in: it needs one before the first draw.
+const FALLBACK_C: u16 = 20;
+
+/// Initialises the panel controller and logs what it reports.
+fn init_panel(board: &mut board::Board) {
+    log::info!("boot: panel init starts");
     let t = Instant::now();
-    let out = ui::printable(&text);
-    log::info!(
-        "printable [{} chars]: {} us ({} kept)",
-        text.chars().count(),
-        t.elapsed().as_micros(),
-        out.chars().count()
-    );
-}
-
-/// Powers the board and logs what the temperature sensor, panel controller and touch controller report.
-fn bring_up() -> anyhow::Result<(board::Board, Option<touch::Touch>, u16)> {
-    let mut board = board::power_up()?;
-    let mut delay = Delay::new_default();
-
-    let celsius = match sht4x::celsius(&mut board.i2c, &mut delay) {
-        Ok(c) => {
-            log::info!("temperature: {c:.1} C");
-            c
-        }
-        Err(e) => {
-            log::error!("temperature: {e:?}; declaring the 20 C fallback");
-            20.0
-        }
-    };
-    let declared = celsius.clamp(0.0, 50.0).round() as u16;
-
-    let t = Instant::now();
-    match board.panel.init(1400, declared) {
+    match board.panel.init(1400, FALLBACK_C) {
         Ok(info) => log::info!(
-            "panel: up in {} ms, {}x{}, firmware {}, waveform {}, {declared} C declared",
+            "panel: up in {} ms, {}x{}, firmware {}, waveform {}, {FALLBACK_C} C declared",
             t.elapsed().as_millis(),
             info.width,
             info.height,
@@ -183,22 +225,7 @@ fn bring_up() -> anyhow::Result<(board::Board, Option<touch::Touch>, u16)> {
         ),
         Err(e) => log::error!("panel: {e:?}"),
     }
-
-    let touch = match gt911::Gt911::find(&mut board.i2c) {
-        Ok(gt) => board
-            .touch_int
-            .take()
-            .ok_or_else(|| anyhow::anyhow!("touch INT pin already taken"))
-            .and_then(|pin| touch::Touch::new(&mut board.i2c, pin, gt))
-            .map_err(|e| log::error!("touch: {e:?}"))
-            .ok(),
-        Err(e) => {
-            log::error!("touch: {e:?}");
-            None
-        }
-    };
     heap::log("panel up");
-    Ok((board, touch, declared))
 }
 
 /// A page of the loop: one of the gallery's, or the touch-sizes page after the last of them.
@@ -275,27 +302,40 @@ const BRIEFLY: Duration = Duration::from_millis(3);
 /// And once it is settled.
 const LONG: Duration = Duration::from_secs(1);
 
+/// Logs what `clock_text` costs here on an invented state, the first time and then: it runs
+/// on every tick.
+fn time_clock_text(app: &ui::App) {
+    let mut widest = ui::clock::Widest::new(app.measure_clock_digits());
+    for call in ["first", "again"] {
+        let t = Instant::now();
+        let text = ui::dashboard::invented_clock_text(&mut widest);
+        log::info!(
+            "clock_text [invented, {call}]: {} us ({} widest {})",
+            t.elapsed().as_micros(),
+            text.time,
+            text.widest
+        );
+    }
+}
+
 /// Runs the gallery on the runner: every control presses, a tap reaches the app, and two
 /// fingers or a swipe turn the page.
-fn gallery(
-    board: &mut board::Board,
-    touch: &mut touch::Touch,
-    declared: u16,
-) -> anyhow::Result<()> {
+fn gallery(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result<()> {
     let mut page = Page::Gallery(Gallery::default());
     let first = page;
-    let mut dev = Device::new(board, touch, declared);
+    let mut dev = Device::new(board, io, declared);
     dev.clear()?;
     let t = Instant::now();
     let make = move || {
         let app = ui::app();
+        time_clock_text(&app);
         first.apply(&app);
         app.on_tapped(|name| log::info!("tap hit button {name}"));
         app.show().expect("the window shows");
         app
     };
     let before = 0;
-    let mut runner = Runner::new(E1003, ui::INK_BLEED, make, ui::controls, dev)?;
+    let mut runner = Runner::new(E1003, ui::INK_BLEED, make, ui::controls, ui::cuts, dev)?;
     log::info!(
         "page [start -> {}]: {} ms",
         page.name(),
@@ -326,19 +366,18 @@ fn gallery(
                 } else if failures == REFRESHES + 1 {
                     log::error!("step: no more whole-screen refreshes until the panel settles");
                 }
-                // Listening is the wait, so touch is still read.
                 listen(&mut runner, Duration::from_millis(100) * failures.min(10));
                 continue;
             }
         };
-        // Reports read during a load go in after the step that loaded, in order.
-        while let Some((fingers, raw, at)) = runner.controller().reads.pop_front() {
+        // Reports the I/O thread read meanwhile go in after the step, in order.
+        while let Some((fingers, raw, at)) = runner.controller().next_read() {
             runner.report(fingers, raw, at);
         }
-        unlogged.extend(runner.timings());
+        runner.drain_timings(&mut unlogged);
         if runner.settled() {
             failures = 0;
-            // Logging takes time the touch controller is not listened to.
+            // Logging holds up the UI thread, not the touch reads.
             for timing in unlogged.drain(..) {
                 log_press(&timing, &mut inks);
             }
@@ -386,13 +425,8 @@ fn gallery(
 fn listen(runner: &mut Runner<ui::App, Device>, timeout: Duration) {
     let t = Instant::now();
     match runner.controller().listen(timeout) {
-        Ok(Some((fingers, raw, at))) => runner.report(fingers, raw, at),
-        Ok(None) => runner.quiet(t.elapsed()),
-        Err(e) => {
-            log::error!("touch: {e:?}");
-            std::thread::sleep(Duration::from_millis(10));
-            runner.quiet(t.elapsed());
-        }
+        Some((fingers, raw, at)) => runner.report(fingers, raw, at),
+        None => runner.quiet(t.elapsed()),
     }
 }
 
@@ -420,6 +454,18 @@ impl Looks {
             "looks [{name}]: {taken} prepared, settled after {} ms",
             at.elapsed().as_millis()
         );
+        // A control with no look shows no press: say why, once for the page.
+        let (overlapping, blank) = runner.bare();
+        if overlapping > 0 {
+            log::warn!(
+                "looks [{name}]: {overlapping} control(s) overlap one placed before and show no press"
+            );
+        }
+        if blank > 0 {
+            log::warn!(
+                "looks [{name}]: {blank} control(s) redraw nothing when pressed and show no press"
+            );
+        }
         if taken > self.most {
             self.most = taken;
             heap::log("looks ready");

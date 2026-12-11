@@ -155,8 +155,8 @@ fn lengths_finds_every_unit_and_only_units() {
 #[test]
 fn only_the_tokens_hold_sizes_and_fonts() {
     for file in slint_files(env!("CARGO_MANIFEST_DIR")) {
-        // The font test page sets raw fonts and sizes.
-        if file.ends_with("gallery/glyphs.slint") {
+        // The font test page sets raw fonts and sizes, and the cuts page raw places.
+        if file.ends_with("gallery/glyphs.slint") || file.ends_with("gallery/cuts.slint") {
             continue;
         }
         // App's default family comes from Type.sans.

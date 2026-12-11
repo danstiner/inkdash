@@ -4,6 +4,7 @@ mod gestures;
 pub mod model;
 mod pipeline;
 mod press;
+mod queue;
 mod runner;
 mod surface;
 mod touch;
@@ -11,6 +12,7 @@ pub use gestures::{Direction, Event, Gestures};
 pub use model::{Controller, send};
 pub use pipeline::{Look, Pipeline, Update, Waveform, diff};
 pub use press::{Control, PressTiming, Scheduler};
+pub use queue::Queue;
 pub use runner::{Runner, Step};
 pub use surface::Surface;
 #[doc(hidden)]
@@ -148,8 +150,9 @@ pub const E1003: Panel = Panel {
 pub struct Zones<'a> {
     /// Pictures: ordered dither, so smooth tones don't band.
     pub pictures: &'a [Rect],
-    /// A pressed control, while it is pressed: black or white, so the panel's
-    /// fast waveform (DU) can draw it. Wins over a picture zone.
+    /// A pressed control while it is pressed, and what the component names (`Runner`'s
+    /// `cuts`): black or white, so the panel's fast waveform (DU) can draw it. Wins over a
+    /// picture zone.
     pub cut: &'a [Rect],
 }
 
@@ -523,11 +526,16 @@ pub struct Frame {
 impl Frame {
     /// All white.
     pub fn new(panel: Panel) -> Self {
+        Self::filled(panel, panel.levels - 1)
+    }
+
+    /// Every pixel at `level`.
+    pub fn filled(panel: Panel, level: u8) -> Self {
         panel.check();
         let n = panel.screen().words() * usize::from(panel.height);
         Self {
             panel,
-            levels: vec![Panel::flat(panel.levels - 1); n],
+            levels: vec![Panel::flat(level); n],
         }
     }
 

@@ -3,6 +3,7 @@
 # Usage: scripts/flash.sh [--first] [SECONDS]
 # Environment: FEATURES (cargo features to build with), LOG (the log's path), UNTIL (a line
 # that ends the recording early, as a regular expression).
+# It never erases nvs: the settings scripts/provision.sh wrote live there.
 # Every flash erases otadata, so the image flashed is the one that boots.
 # --first also erases coredump and log, which an earlier layout may have left data in.
 set -eu

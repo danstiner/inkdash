@@ -20,7 +20,7 @@ use crate::alloc;
 use crate::board::Board;
 use crate::device::Device;
 use crate::heap;
-use crate::touch::Touch;
+use crate::io::Io;
 
 /// Runs of each shared case, after one unmeasured.
 const PURE_RUNS: u32 = 5;
@@ -104,7 +104,7 @@ pub fn begin_sweep() -> anyhow::Result<()> {
 }
 
 /// Runs every case, then puts the gallery's first page back on the panel.
-pub fn run(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow::Result<()> {
+pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     let _watchdog = unwatch_idle_tasks(board)?;
     #[cfg(feature = "sweep")]
     if let Some(&limit) = THRESHOLD.get() {
@@ -123,15 +123,15 @@ pub fn run(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow::Resul
     pure_cases();
     alloc::mark("pure cases");
     // The runner's phases come first, so its first draw is the cold one.
-    runner_phases(board, touch, declared)?;
+    runner_phases(board, io, declared)?;
     alloc::reset();
     let zones = Zones::default();
     let mut pipe = first_page();
-    let mut dev = Device::new(board, touch, declared);
+    let mut dev = Device::new(board, io, declared);
     dev.clear()?;
     {
         let first = pipe.first(&zones);
-        send(&mut dev, &first, &pipe.shown().levels)?;
+        send(&mut dev, &first, pipe.shown())?;
     }
     log_hash(Gallery::default().name(), pipe.shown());
     alloc::mark("pipeline first draw");
@@ -146,7 +146,7 @@ pub fn run(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow::Resul
 
     {
         let first = pipe.first(&zones);
-        send(&mut dev, &first, &pipe.shown().levels)?;
+        send(&mut dev, &first, pipe.shown())?;
     }
     pipe.next().hide()?;
     drop(pipe);
@@ -262,20 +262,26 @@ fn heap_after_case() {
 /// A look-sized area: the per-row cost of a strided load shows in it.
 const LOOK: Rect = Rect::new(896, 600, 96, 96);
 
-/// The areas `loads` times: the whole screen, the sizes M2's pictures and bands load, and a look.
-const LOADS: [Rect; 4] = [
+/// A narrow look, as a checkbox's box is: every row is a few words, so the cost of starting a
+/// row of a load, which reads from a frame a screen wide, shows most.
+const NARROW: Rect = Rect::new(1240, 600, 32, 96);
+
+/// The areas `loads` times: the whole screen, the sizes M2's pictures and bands load, and two
+/// looks.
+const LOADS: [Rect; 5] = [
     Rect::new(0, 0, 1872, 1404),
     Rect::new(100, 300, 736, 828),
     Rect::new(32, 540, 1808, 324),
     LOOK,
+    NARROW,
 ];
 
 /// Times a load of each size in its parts, read straight out of the frame the panel shows.
 ///
-/// `pack` is the bus that drops what it is sent; `wire` the real bus with nothing between
-/// the chunks; `touch` the real bus with a touch read after each, as the firmware loads. The
-/// CPU copies a chunk out of the packed levels, then spins in the SPI driver until the bus has
-/// taken it, so the time in the driver beyond the copy is `wire` less `pack`.
+/// `pack` is the bus that drops what it is sent; `wire` the real bus, as the firmware loads:
+/// the I/O thread reads touch, so `touch` is 0. The CPU copies a chunk out of the packed
+/// levels, then spins in the SPI driver until the bus has taken it, so the time in the driver
+/// beyond the copy is `wire` less `pack`.
 fn loads(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
     for area in LOADS {
         let (levels, screen) = (&shown.levels, E1003.screen());
@@ -297,36 +303,34 @@ fn loads(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
             chip.load_from(chip_area, screen_area, levels, || {})
                 .expect("the null bus takes the load");
         });
+        let look = area == LOOK || area == NARROW;
         let wire = cores(&format!("load {}x{}", area.w, area.h), || {
-            bench::measure("wire", "px", px, LOAD_RUNS, || {
-                dev.load_run(area, screen, levels, false)
-                    .expect("the panel loads");
-            })
+            bench::measure(
+                match area {
+                    LOOK => "load/look",
+                    NARROW => "load/narrow",
+                    _ => "wire",
+                },
+                "px",
+                px,
+                LOAD_RUNS,
+                || {
+                    dev.load_run(area, screen, levels).expect("the panel loads");
+                },
+            )
         });
-        let look = area == LOOK;
-        let touch = bench::measure(
-            if look { "load/look" } else { "touch" },
-            "px",
-            px,
-            LOAD_RUNS,
-            || {
-                dev.load_run(area, screen, levels, true)
-                    .expect("the panel loads");
-            },
-        );
         if look {
-            log::info!("{touch}");
+            log::info!("{wire}");
         }
-        let (pack, wire, touch) = (pack.median_us, wire.median_us, touch.median_us);
+        let (pack, wire) = (pack.median_us, wire.median_us);
         log::info!(
-            "load [{}x{}]: pack {} ms, wire {} ms (spi wait {} ms), touch {} ms, \
+            "load [{}x{}]: pack {} ms, wire {} ms (spi wait {} ms), touch 0 ms, \
              median of {LOAD_RUNS}",
             area.w,
             area.h,
             pack / 1000,
             wire / 1000,
             wire.saturating_sub(pack) / 1000,
-            touch / 1000,
         );
     }
     Ok(())
@@ -392,7 +396,7 @@ fn read_back(dev: &mut Device, rows: Range<u16>) -> anyhow::Result<u64> {
 /// Loads the area's words and reads its rows back.
 fn load_and_read(dev: &mut Device, area: Rect, words: &[u16]) -> anyhow::Result<(u64, Duration)> {
     let t = Instant::now();
-    dev.load_run(area, area, words, false)?;
+    dev.load_run(area, area, words)?;
     let took = t.elapsed();
     Ok((read_back(dev, area.y..area.bottom())?, took))
 }
@@ -468,7 +472,7 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
                 waits: &mut waits,
             };
             for update in &updates {
-                send(&mut timed, update, &pipe.shown().levels).expect("the panel takes the update");
+                send(&mut timed, update, pipe.shown()).expect("the panel takes the update");
             }
             (updates, draw, t.elapsed())
         });
@@ -544,9 +548,9 @@ impl Controller for Timed<'_, '_> {
         Ok(())
     }
 
-    fn load(&mut self, area: Rect, levels: &[u16]) -> anyhow::Result<()> {
+    fn load(&mut self, area: Rect, source: Rect, words: &[u16]) -> anyhow::Result<()> {
         let t = Instant::now();
-        let loaded = self.dev.load_run(area, area, levels, true);
+        let loaded = self.dev.load_run(area, source, words);
         *self.loaded += t.elapsed();
         loaded
     }
@@ -666,8 +670,8 @@ fn raw_for((x, y): (u16, u16)) -> (u16, u16) {
 
 /// The product loop's own work, on the runner: a page change with its looks, then a press and
 /// a release with the tap's change, on the first page with a control.
-fn runner_phases(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow::Result<()> {
-    let mut dev = Device::new(board, touch, declared);
+fn runner_phases(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
+    let mut dev = Device::new(board, io, declared);
     dev.clear()?;
     let mut page = Gallery::default();
     let first = page;
@@ -677,7 +681,7 @@ fn runner_phases(board: &mut Board, touch: &mut Touch, declared: u16) -> anyhow:
         app.show().expect("the window shows");
         app
     };
-    let mut runner = Runner::new(E1003, ui::INK_BLEED, make, ui::controls, dev)?;
+    let mut runner = Runner::new(E1003, ui::INK_BLEED, make, ui::controls, ui::cuts, dev)?;
     runner.controller().settle();
     alloc::mark("first draw");
 
@@ -791,4 +795,63 @@ fn stack(whose: &str) {
         },
         crate::SLINT_STACK.saturating_sub(free),
     );
+}
+
+/// A gap this long between touching reports ends a touch whose lift was lost.
+#[cfg(feature = "taps")]
+const LIFT_AFTER: Duration = Duration::from_millis(100);
+#[cfg(feature = "taps")]
+const TAPS_FOR: Duration = Duration::from_secs(30);
+
+/// Loads the whole screen over and over while the user taps, and counts the touches: a touch
+/// begins with a touching report after a lift, or after `LIFT_AFTER` of none.
+#[cfg(feature = "taps")]
+pub fn taps(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
+    let _watchdog = unwatch_idle_tasks(board)?;
+    let mut dev = Device::new(board, io, declared);
+    dev.clear()?;
+    let screen = E1003.screen();
+    let frame = Frame::new(E1003);
+    while io.try_next().is_some() {}
+    log::info!(
+        "taps: now tap the screen ten times, a second or so apart, then hold a finger down \
+         for about three seconds"
+    );
+    let (mut reports, mut touches, mut loads) = (0u32, 0u32, 0u32);
+    let mut last: Option<Instant> = None;
+    let start = Instant::now();
+    while start.elapsed() < TAPS_FOR {
+        dev.load_run(screen, screen, &frame.levels)?;
+        loads += 1;
+        while let Some((report, at)) = io.try_next() {
+            reports += 1;
+            // Logged here: a slow console would delay the I/O thread's reads. About 4 KB a second.
+            let us = at.saturating_duration_since(start).as_micros();
+            let (ms, sub) = (us / 1000, us % 1000);
+            match report {
+                gt911::Report::Touching { fingers, x, y } => {
+                    log::info!("taps: {ms}.{sub:03} T{fingers} {x} {y}");
+                    if last.is_none_or(|l| at.saturating_duration_since(l) > LIFT_AFTER) {
+                        touches += 1;
+                        let ms = at.saturating_duration_since(start).as_millis();
+                        log::info!("taps: touch {touches} begins at {ms} ms");
+                    }
+                    last = Some(at);
+                }
+                _ => {
+                    log::info!("taps: {ms}.{sub:03} lift");
+                    last = None;
+                }
+            }
+        }
+    }
+    log::info!("taps: {touches} touches, {reports} reports, {loads} loads");
+    let (deepest, dropped, longest_us) = io.stats();
+    log::info!(
+        "taps: queue deepest {deepest} of {}, {dropped} dropped; longest wake to end of read \
+         {longest_us} us",
+        crate::io::QUEUE
+    );
+    log::info!("bench: done");
+    Ok(())
 }

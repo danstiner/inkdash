@@ -19,11 +19,16 @@ Designed to run for months on a battery, so you can put it wherever it's most us
 
 `cargo test -p addon` runs the add-on's tests.
 
+`cargo run -p addon -- --home addon/tests/fixtures/home.json --options <file>` runs the add-on on the Mac without Home Assistant: the file gives the time zone, and `--options` points at a JSON file with a `device_token` of at least 32 characters. It listens on port 8766; `--port` changes that.
+
 `scripts/addon-bundle.sh` writes the add-on to `out/inkdash-addon/`, a static `x86_64-unknown-linux-musl` binary beside its app files; it needs `rustup target add x86_64-unknown-linux-musl`. Copy the folder into Home Assistant's `addons` share to install it.
 
 `cargo run -p desktop -- all out/gallery` draws every gallery page as the panel will show it, one PNG each.
 
 The firmware in `firmware/` builds with `cd firmware && cargo build --release` after `scripts/patch-crates.sh` (run once) has made the patched crates in `.patched/`, using the `esp` Rust toolchain: `cargo install espup espflash@4 ldproxy`, then `espup install --toolchain-version 1.97.0.0`.
+
+`scripts/provision.sh`, run in your own terminal with the E1003 plugged in, asks for the Wi-Fi network's name and password and the add-on's host, port and token, and writes them to the device's `nvs` partition. It prints no value, and `scripts/flash.sh` never erases that partition.
+`--dummy` writes made-up values without asking, and `--pin <file>` also stores a certificate.
 
 After changing `firmware/sdkconfig.defaults`, delete the generated `firmware/sdkconfig` so the build picks the change up.
 

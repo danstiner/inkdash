@@ -1,6 +1,5 @@
-// What a slot shows: the widget of that name, or the stand-in when no widget has it.
+// What a slot shows: the widget `widget` names, or the stand-in when no widget has that name.
 import { Reach } from "../design/tokens.slint";
-import { Clock } from "clock.slint";
 import { Placeholder } from "placeholder.slint";
 
 export component Widget inherits Rectangle {
@@ -8,8 +7,7 @@ export component Widget inherits Rectangle {
     in property <string> name;
     in property <string> widget;
     in property <Reach> reach;
-    if widget == "clock": Clock {}
-    if widget != "clock": Placeholder {
+    Placeholder {
         name: root.name;
         reach: root.reach;
     }
