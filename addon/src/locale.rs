@@ -122,8 +122,7 @@ fn is_latin(locale: &IcuLocale) -> bool {
     id.script == Some(script!("Latn"))
 }
 
-/// The short weekday names, Monday first, of plain `en`: they do not vary by region, and the
-/// region would only choose the date order, which the add-on's labels do not take from ICU.
+/// The short weekday names, Monday first, of plain `en` — they do not vary by region.
 fn english_days() -> [String; 7] {
     let english = DateTimeFormatterPreferences::from(&icu_locale::locale!("en"));
     let mut days: [String; 7] = Default::default();
@@ -445,7 +444,7 @@ mod tests {
 
     #[test]
     fn english_day_names_keep_the_home_s_time_patterns() {
-        // A language written in Latin script shows what the English fallback must not change.
+        // Only the day names change: the patterns, periods and digits are the home's own.
         for tag in [
             "ja", "ko", "zh-TW", "ar", "he", "ru", "el", "th", "hi", "sr",
         ] {
