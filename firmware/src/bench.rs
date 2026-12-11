@@ -122,6 +122,12 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     alloc::reset();
     pure_cases();
     alloc::mark("pure cases");
+    // The threads of the cold draws exist only here, so this phase's heap line is logged as the
+    // bench's own and does not count toward the budget's floors.
+    draw_cases()?;
+    alloc::log_allocs("draw cases");
+    log::info!("{}", heap::phase_text("draw cases"));
+    alloc::reset();
     // The runner's phases come first, so its first draw is the cold one.
     runner_phases(board, io, declared)?;
     alloc::reset();
@@ -153,7 +159,7 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     // Slint's cases come last: they leave the heap too broken up for another pipeline, and
     // each holds its own frames, so no pipeline may be alive while they run.
     alloc::reset();
-    slint_cases()?;
+    slint_cases();
     // The threads of the cold draws exist only here, so this phase's heap line is logged
     // as the bench's own and does not count toward the budget's floors.
     alloc::log_allocs("slint cases");
@@ -205,17 +211,40 @@ fn pure_cases() {
 /// RAM once the first draws have fragmented it.
 const COLD_STACK: usize = 64 * 1024;
 
-/// The shared cases that need Slint, on this thread, which has the fonts. The count lines
-/// carry the work behind each case.
-fn slint_cases() -> anyhow::Result<()> {
+/// The cold draws of every page, each on a thread of its own, and the warm ones, here on this
+/// thread, which has the fonts. They come before the cases that break the heap up, because a
+/// cold draw's thread needs a whole stack of internal RAM in one piece.
+fn draw_cases() -> anyhow::Result<()> {
+    heap::log("bench draw cases");
+    let mut samples = Vec::new();
+    let ran = cores("draws", || {
+        bench::draws_of_pages(PURE_RUNS, COLD_STACK, note_cold_stack, &mut |sample| {
+            samples.push(sample)
+        })
+    });
+    for sample in samples {
+        log::info!("{sample}");
+    }
+    heap::log("draw cases done");
+    let used = COLD_USED.load(Ordering::Relaxed);
+    log::info!(
+        "stack: cold draw thread, {COLD_STACK} bytes, worst high-water {used} bytes used, {} free",
+        COLD_STACK.saturating_sub(used)
+    );
+    let waits = ran.context("a cold draw's thread did not spawn")?;
+    log::info!("bench: spawn retries: {waits} waits of 10 ms");
+    Ok(())
+}
+
+/// The shared cases that need Slint, on this thread: a small change and a page's looks. The
+/// count lines carry the work behind each case.
+fn slint_cases() {
     heap::log("bench slint cases");
     let mut samples = Vec::new();
     let mut counts = Vec::new();
-    let ran = cores("slint", || {
+    cores("slint", || {
         bench::slint(
             PURE_RUNS,
-            COLD_STACK,
-            note_cold_stack,
             &mut |sample| samples.push(sample),
             &mut |line| {
                 counts.push(line);
@@ -231,14 +260,6 @@ fn slint_cases() -> anyhow::Result<()> {
     }
     heap::log("slint cases done");
     stack("slint thread, after the slint cases");
-    let used = COLD_USED.load(Ordering::Relaxed);
-    log::info!(
-        "stack: cold draw thread, {COLD_STACK} bytes, worst high-water {used} bytes used, {} free",
-        COLD_STACK.saturating_sub(used)
-    );
-    let waits = ran.context("a cold draw's thread did not spawn")?;
-    log::info!("bench: spawn retries: {waits} waits of 10 ms");
-    Ok(())
 }
 
 /// The most of its stack any cold draw's thread has used.

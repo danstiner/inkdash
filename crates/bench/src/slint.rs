@@ -87,19 +87,16 @@ fn counted(what: &str, before: Work, after: Work, updates: usize) -> String {
     )
 }
 
-/// Every case that needs Slint. `stack` is the stack, in bytes, of the fresh threads the cold
-/// draws run on, and `cold_done` runs at the end of each, on its thread. `report` gets each
-/// timing; `count` the work behind a small change and a page's looks. Returns how
-/// many times a spawn had to wait to be tried again, and fails only if a thread can't be spawned.
-///
-/// The draws come first: each cold draw's thread needs a whole stack of internal RAM in one
-/// piece, and the pipeline cases would fragment it too much for the later pages.
-pub fn slint(
+/// Each page drawn cold, on a fresh thread of `stack` bytes, then warm. `cold_done` runs at the
+/// end of each cold draw, on its thread; `report` gets each timing. Returns how many times a
+/// spawn had to wait to be tried again, and fails only if a thread can't be spawned. A cold
+/// draw's thread needs a whole stack of internal RAM in one piece, so a device runs these
+/// before anything has broken its heap up; `slint` follows.
+pub fn draws_of_pages(
     runs: u32,
     stack: usize,
     cold_done: fn(),
     report: &mut dyn FnMut(Sample),
-    count: &mut dyn FnMut(String),
 ) -> io::Result<u32> {
     let views = ui::gallery::views();
     let mut waits = 0;
@@ -107,12 +104,18 @@ pub fn slint(
     for &(page, view) in views {
         draws(page, view, runs, (stack, cold_done), &mut waits, report)?;
     }
+    Ok(waits)
+}
+
+/// The cases that need Slint on this thread: a small change, and a page's looks. `count` gets
+/// the work behind each.
+pub fn slint(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(String)) {
+    let views = ui::gallery::views();
     change(runs, report, count);
     // One page's looks: the others make the same call on fewer controls.
     if let Some(&(page, view)) = views.iter().find(|(page, _)| *page == LOOKS) {
         looks(page, view, runs, report, count);
     }
-    Ok(waits)
 }
 
 /// Draws every page once, to nowhere. What Slint and the renderer keep for the text lands in
