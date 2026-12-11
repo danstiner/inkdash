@@ -3,7 +3,7 @@ import { WidgetKind } from "common.slint";
 import { Probes } from "probes.slint";
 import { Fit } from "gallery/fit.slint";
 import { TypePage } from "gallery/type.slint";
-import { Buttons, Controls, Lists } from "gallery/controls.slint";
+import { Controls } from "gallery/controls.slint";
 import { SizedIcon } from "gallery/icons.slint";
 import { SizedButtons } from "gallery/buttons.slint";
 import { SizedCheckbox } from "gallery/checkbox.slint";
@@ -16,7 +16,7 @@ import { SizedNavigation, SizedPage } from "gallery/navigation.slint";
 
 export * from "common.slint";
 
-export enum View { type, controls, lists, buttons, fit, sized-buttons, sized-checkbox, sized-icon, sized-navigation, sized-page, reach, dashboard, sized-widgets, reach-widget, touch-sizes, cuts }
+export enum View { type, controls, fit, sized-buttons, sized-checkbox, sized-icon, sized-navigation, sized-page, reach, dashboard, sized-widgets, reach-widget, touch-sizes, cuts }
 
 // The production build's `App` (app.slint) with the gallery's pages beside the dashboard.
 export component App inherits Window {
@@ -53,8 +53,6 @@ export component App inherits Window {
     callback target-tapped(int);
     if view == View.type: TypePage {}
     if view == View.controls: Controls { tapped(n) => { root.tapped(n); } }
-    if view == View.lists: Lists { tapped(n) => { root.tapped(n); } }
-    if view == View.buttons: Buttons { tapped(n) => { root.tapped(n); } }
     if view == View.fit: Fit {}
     if view == View.sized-buttons: SizedButtons {
         w: root.probe-width;

@@ -10,8 +10,6 @@ pub fn views() -> &'static [(&'static str, View)] {
     &[
         ("type", View::Type),
         ("controls", View::Controls),
-        ("lists", View::Lists),
-        ("buttons", View::Buttons),
         ("dashboard", View::Dashboard),
     ]
 }

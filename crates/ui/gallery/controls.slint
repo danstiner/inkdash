@@ -1,14 +1,11 @@
 // Everything a press, a tap or a turn touches, laid out as the dashboard will hold it: the page
 // frame over the overview's top row, a card in a middle slot, a tile in a bottom one. Every
-// control is drawn once in use and every icon in one tile; a circle and a square button stand
-// for the disabled and the pending state.
+// control is drawn once in use and every icon in one tile; one disabled and one pending button
+// stand for those states.
 //
-// Three pages from the same cards. `Controls` has them all on one screen. `Lists` and `Buttons`
-// have them on two: the rows, then the buttons.
-//
-// Kept shallow: a page is the Page frame itself, a card's controls are its own children, in no
-// row or layout of their own, and nothing is repeated with `for`.
-import { Grid, Palette, Screen, Size, Space } from "../design/tokens.slint";
+// Kept shallow: the page is the Page frame itself, a card's controls are its own children, in
+// no row or layout of their own, and nothing is repeated with `for`.
+import { Grid, Screen, Size, Space } from "../design/tokens.slint";
 import { Card } from "../design/card.slint";
 import { CheckboxRow, CircleButton, IconButton, TextButton } from "../design/controls.slint";
 import { Icon } from "../design/icons.slint";
@@ -156,25 +153,8 @@ component ButtonsTile inherits Card {
     }
 }
 
-// A sketch: the design system has no filled square button. This is its look by the circle
-// button's rules: ink under a paper icon, and the icon alone when disabled. It takes no press,
-// as neither state it is shown in does.
-component SquareLook inherits Rectangle {
-    in property <string> icon;
-    in property <bool> enabled: true;
-    width: Size.control;
-    height: Size.control;
-    background: root.enabled ? Palette.ink : Palette.paper;
-    Icon {
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        name: root.icon;
-        ink: root.enabled ? Palette.paper : Palette.ink;
-    }
-}
-
-// A circle button and the square in a state that takes no press: disabled draws the icons
-// alone, pending draws as usual. The circle's ring starts on the tile's left edge.
+// One circle button in a state that takes no press: disabled draws the icon alone, pending
+// draws as usual. Its ring starts on the tile's left edge.
 component StateTile inherits Card {
     in property <bool> enabled: true;
     in property <bool> pending;
@@ -188,12 +168,6 @@ component StateTile inherits Card {
         enabled: root.enabled;
         pending: root.pending;
         tapped => { root.tapped(); }
-    }
-    SquareLook {
-        x: Size.circle + Space.s;
-        y: 0;
-        icon: "plus";
-        enabled: root.enabled;
     }
 }
 
@@ -212,10 +186,8 @@ component IconsTile inherits Card {
     Icon { x: 3 * root.pitch; y: root.second; name: "close"; }
 }
 
-// A page is the Page frame itself, and each card its child: no box between them. `middle` and
+// The page is the Page frame itself, and each card its child: no box between them. `middle` and
 // `bottom` are the tops of the overview's rows among the page's children.
-
-// One screen: the rows, then the buttons, at the right and below.
 export component Controls inherits Page {
     callback tapped(string);
     property <length> middle: Grid.middle-y - self.content-y;
@@ -242,83 +214,6 @@ export component Controls inherits Page {
     }
     LightsCard {
         x: Grid.left(8) - Grid.margin;
-        y: root.middle;
-        width: Grid.span(4);
-        height: Grid.middle-height;
-        tapped(n) => { root.tapped(n); }
-    }
-    ButtonsTile {
-        x: Grid.left(0) - Grid.margin;
-        y: root.bottom;
-        width: Grid.span(3);
-        height: Grid.bottom-height;
-        tapped(n) => { root.tapped(n); }
-    }
-    StateTile {
-        x: Grid.left(3) - Grid.margin;
-        y: root.bottom;
-        width: Grid.span(3);
-        height: Grid.bottom-height;
-        title: "Disabled";
-        enabled: false;
-        tapped => { root.tapped("disabled"); }
-    }
-    StateTile {
-        x: Grid.left(6) - Grid.margin;
-        y: root.bottom;
-        width: Grid.span(3);
-        height: Grid.bottom-height;
-        title: "Pending";
-        pending: true;
-        tapped => { root.tapped("pending"); }
-    }
-    IconsTile {
-        x: Grid.left(9) - Grid.margin;
-        y: root.bottom;
-        width: Grid.span(3);
-        height: Grid.bottom-height;
-    }
-}
-
-// The first of two screens: the rows.
-export component Lists inherits Page {
-    callback tapped(string);
-    property <length> middle: Grid.middle-y - self.content-y;
-    width: Screen.width;
-    height: Screen.height;
-    title: "Lists";
-    back: "Gallery";
-    closed => { root.tapped("close"); }
-    went-back => { root.tapped("back"); }
-    TodayCard {
-        x: Grid.left(0) - Grid.margin;
-        y: root.middle;
-        width: Grid.span(4);
-        height: Grid.middle-height;
-        tapped(n) => { root.tapped(n); }
-    }
-    TodoCard {
-        x: Grid.left(4) - Grid.margin;
-        y: root.middle;
-        width: Grid.span(4);
-        height: Grid.middle-height;
-        tapped(n) => { root.tapped(n); }
-    }
-}
-
-// The second: the buttons, the two states that take no press, and the icons.
-export component Buttons inherits Page {
-    callback tapped(string);
-    property <length> middle: Grid.middle-y - self.content-y;
-    property <length> bottom: Grid.bottom-y - self.content-y;
-    width: Screen.width;
-    height: Screen.height;
-    title: "Buttons";
-    back: "Gallery";
-    closed => { root.tapped("close"); }
-    went-back => { root.tapped("back"); }
-    LightsCard {
-        x: Grid.left(0) - Grid.margin;
         y: root.middle;
         width: Grid.span(4);
         height: Grid.middle-height;
