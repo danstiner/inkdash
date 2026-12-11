@@ -2,7 +2,7 @@
 // A layout only places slots and gives each its reach: half the gap toward a neighbour, the
 // margin toward a screen edge.
 import { Grid, Screen } from "../design/tokens.slint";
-import { Widget } from "../widgets/widget.slint";
+import { Widget, WidgetKind } from "../widgets/widget.slint";
 
 component Top inherits Widget {
     in property <int> column;
@@ -32,7 +32,7 @@ component Bottom inherits Widget {
 // Slots are named by position. Which widget fills each one is configuration, not part of the layout.
 export component Overview inherits Rectangle {
     // The widget in each slot, in slot order (protocol::overview).
-    in property <[string]> widgets;
+    in property <[WidgetKind]> widgets;
     width: Screen.width;
     height: Screen.height;
     Top {

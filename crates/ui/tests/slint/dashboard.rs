@@ -146,8 +146,8 @@ pub fn a_widget_fills_any_slot() -> Result<(), String> {
 pub fn the_slots_take_their_widgets_in_protocol_order() -> Result<(), String> {
     use slint::Model;
     let (_surface, app) = show(View::Dashboard);
-    let given: Vec<String> = app.get_widgets().iter().map(|w| w.to_string()).collect();
-    eq(given, ui::dashboard::WIDGETS.map(String::from).to_vec())?;
+    let given: Vec<_> = app.get_widgets().iter().collect();
+    eq(given, ui::dashboard::WIDGETS.to_vec())?;
     let layout = include_str!("../../layouts/overview.slint");
     let field = |key: &str| -> Vec<String> {
         layout
