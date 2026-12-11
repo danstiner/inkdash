@@ -6,11 +6,15 @@ use protocol::{Clock, DashState, Day, TimeZone, UtcMillis, Widget};
 use slint::ComponentHandle;
 
 use crate::App;
+use crate::WidgetKind;
 use crate::clock::{self, Widest};
 
 /// The widget in each slot of the overview layout, by the slot's number (`protocol::overview`).
-/// "" is the stand-in.
-pub const WIDGETS: [&str; 9] = ["clock", "", "", "", "", "", "", "", ""];
+/// `None` is the stand-in.
+pub const WIDGETS: [WidgetKind; 9] = {
+    use WidgetKind::{Clock, None as N};
+    [Clock, N, N, N, N, N, N, N, N]
+};
 
 const DAY_MS: i64 = 86_400_000;
 
@@ -206,7 +210,7 @@ fn labels_change_at(seen: &Seen) -> Option<UtcMillis> {
 
 /// The clock widget in its slot: the last one, when the state fills the slot twice.
 fn clock<'a>(state: &DashState<'a>) -> Option<Clock<'a>> {
-    let slot = WIDGETS.iter().position(|w| *w == "clock")?;
+    let slot = WIDGETS.iter().position(|w| *w == WidgetKind::Clock)?;
     let filled = state.slots.iter().filter(|s| usize::from(s.id.0) == slot);
     match filled.last()?.widget {
         Widget::Clock(clock) => Some(clock),

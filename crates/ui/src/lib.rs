@@ -116,8 +116,7 @@ pub fn app() -> App {
     );
     let app = App::new().expect("Slint's platform is set");
     icons::install(&app);
-    let widgets: Vec<_> = dashboard::WIDGETS.iter().map(|w| (*w).into()).collect();
-    app.set_widgets(ModelRc::new(VecModel::from(widgets)));
+    app.set_widgets(ModelRc::new(VecModel::from(dashboard::WIDGETS.to_vec())));
     app
 }
 
