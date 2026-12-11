@@ -33,7 +33,7 @@ clock = ["bench"]
 # FEATURES=bench,taps scripts/bench.sh.
 taps = ["bench"]
 # With bench, splits each page's cold and warm draw into its parts: FEATURES=bench,profile
-# scripts/bench.sh. The timers add to the times, so the budget does not hold it.
+# scripts/bench.sh.
 profile = ["bench", "bench/profile", "dep:profile", "profile?/on"]
 # A second GC16 after each page change, to clear ghosts.
 clear-ghost = []

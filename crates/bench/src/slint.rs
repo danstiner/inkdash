@@ -111,7 +111,7 @@ fn best_split(runs: u32, mut setup: impl FnMut(), mut f: impl FnMut()) -> Split 
 }
 
 /// Two lines for a profiled run: the time of each part, and the work behind them. `other` is
-/// what no part holds. Every guard reads the clock twice, so the parts carry their own cost.
+/// what no part holds.
 #[cfg(feature = "profile")]
 fn split_lines(what: &str, s: &Split, count: &mut dyn FnMut(String)) {
     use profile::Part;

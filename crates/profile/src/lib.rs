@@ -6,7 +6,7 @@
 
 #![forbid(unsafe_code)]
 
-/// The parts of a draw. A part's time is kept apart from the parts it nests.
+/// The parts of a draw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     /// Slint's line renderer, less every part below: building the scene, layout, shaping and
