@@ -495,7 +495,6 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
         if step.sent || step.event.is_some() {
             continue;
         }
-        // Settled, the loop waits for a touch, a post or the clock's next visible change.
         let timeout = if runner.settled() {
             live.wait()
         } else {
