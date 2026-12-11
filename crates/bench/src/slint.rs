@@ -93,8 +93,7 @@ fn counted(what: &str, before: Work, after: Work, updates: usize) -> String {
 /// many times a spawn had to wait to be tried again, and fails only if a thread can't be spawned.
 ///
 /// The draws come first: each cold draw's thread needs a whole stack of internal RAM in one
-/// piece, and with the page turns gone from before them, the pipeline cases ahead of the draws
-/// broke it up too far for the fifth page's.
+/// piece, and the pipeline cases would fragment it too much for the later pages.
 pub fn slint(
     runs: u32,
     stack: usize,
