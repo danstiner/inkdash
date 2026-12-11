@@ -12,7 +12,7 @@ use esp_idf_svc::hal::gpio::AnyInputPin;
 use esp_idf_svc::hal::i2c::I2cDriver;
 use esp_idf_svc::hal::task::asynch::Notification;
 use esp_idf_svc::sys;
-use gt911::{Gt911, Report};
+use gt911::Gt911;
 use render::{Mailbox, Queue};
 use sht4x::schedule::{Schedule, Step};
 
@@ -54,11 +54,11 @@ pub struct Waker {
 }
 
 impl Waker {
-    /// Fills the mailbox, replacing a post the UI has not taken, and wakes the UI loop with
-    /// a report that says nothing.
+    /// Fills the mailbox, replacing a post the UI has not taken, and wakes the UI loop. The
+    /// wake takes no place in the report queue, so it never costs a touch report.
     pub fn post(&self, fill: impl FnOnce(&mut Update)) {
         self.shared.mail.post(fill);
-        self.shared.reports.push((Report::Nothing, Instant::now()));
+        self.shared.reports.wake();
     }
 }
 
@@ -103,7 +103,7 @@ impl Io {
         self.shared.mail.take(into)
     }
 
-    /// Waits up to `timeout` for a report.
+    /// Waits up to `timeout` for a report or the link's wake, which ends the wait with `None`.
     pub fn next(&self, timeout: Duration) -> Option<Stamped> {
         self.shared.reports.pop_wait(timeout)
     }

@@ -16,8 +16,9 @@ use crate::device::Device;
 use crate::io::Io;
 use crate::live::Update;
 
-/// A wait that ends only with a wake: far beyond any change.
-const FOREVER: Duration = Duration::from_secs(u32::MAX as u64);
+/// A wait that ends only with a wake. An hour, for `pthread_cond_timedwait` counts the wait
+/// in milliseconds of a 32-bit `long` (24 days at most) and a larger one wraps and returns at once.
+const IDLE: Duration = Duration::from_secs(3600);
 
 /// The only page.
 #[derive(Clone, Copy, PartialEq)]
@@ -85,7 +86,7 @@ impl Live {
     pub fn wait(&self) -> Duration {
         let state = self.held.state();
         let seen = seen(&self.held, state.as_ref());
-        dashboard::change_in(&seen).map_or(FOREVER, clock::real)
+        dashboard::change_in(&seen).map_or(IDLE, clock::real)
     }
 
     /// Draws what a post or the time has changed since the last call.

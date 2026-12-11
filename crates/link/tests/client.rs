@@ -197,7 +197,7 @@ fn a_text_frame_is_dropped() {
     ws.close(None).ok();
     let (end, link, changes) = handle.join().unwrap();
     assert_eq!(end, End::Closed);
-    // `Heard` follows each frame, the dropped text one included.
+    // `Heard` follows the binary frame only: the dropped text one carries no time.
     assert_eq!(
         changes,
         [Change::Status(Status::Online), Change::State, Change::Heard]

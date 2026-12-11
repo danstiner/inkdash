@@ -49,9 +49,13 @@ impl<'a> Device<'a> {
         }
     }
 
-    /// Starts or stops keeping the waveforms that finish, from none.
+    /// Starts or stops keeping the waveforms that finish, from none. One already running is
+    /// not kept: it began before.
     pub fn record(&mut self, on: bool) {
         self.shows.clear();
+        if let Some((_, _, _, noted)) = &mut self.running {
+            *noted = true;
+        }
         self.recording = on;
     }
 

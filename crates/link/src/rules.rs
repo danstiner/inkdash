@@ -31,8 +31,9 @@ pub enum Status {
 pub enum Change {
     State,
     Status(Status),
-    /// A frame came in, whatever it held: `Link::utc` is fresh. The rules never return it;
-    /// the client calls the sink with it after the frame's own changes.
+    /// A binary frame came in, whatever it held: `Link::utc` is fresh. Text frames, pings and
+    /// pongs carry no time and do not send it. The rules never return it; the client calls
+    /// the sink with it after the frame's own changes, and the sink sets the clock and posts.
     Heard,
 }
 
