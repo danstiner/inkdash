@@ -142,11 +142,11 @@ fn clock_format(tag: &str, items: &[Item]) -> Option<(HourFormat, String)> {
     let Item::Field(letter, width) = items[hour] else {
         return None;
     };
-    // `k` (1 to 24) has no style of its own: it is `H` with the 24 for midnight dropped, as
-    // the clock writes it.
     let hours = match (letter, width) {
-        ('H' | 'k', 1) => HourFormat::H,
-        ('H' | 'k', 2) => HourFormat::HH,
+        ('H', 1) => HourFormat::H,
+        ('H', 2) => HourFormat::HH,
+        ('k', 1) => HourFormat::k,
+        ('k', 2) => HourFormat::kk,
         ('h', 1) => HourFormat::h,
         ('h', 2) => HourFormat::hh,
         ('K', 1) => HourFormat::K,
@@ -225,7 +225,7 @@ fn digits(locale: &IcuLocale) -> Option<[char; 10]> {
 }
 
 /// The protocol's pattern for `items`: the same literals, and a token for each field. `None`
-/// for a field no token writes, such as the 2-digit `K`.
+/// for a field no token writes, such as seconds.
 fn template(items: &[Item]) -> Option<String> {
     let mut out = String::new();
     for item in items {
@@ -237,7 +237,9 @@ fn template(items: &[Item]) -> Option<String> {
                 ('h', 1) => "{h}",
                 ('h', 2) => "{hh}",
                 ('K', 1) => "{K}",
+                ('K', 2) => "{KK}",
                 ('k', 1) => "{k}",
+                ('k', 2) => "{kk}",
                 ('m', 1 | 2) => "{mm}",
                 ('a' | 'b' | 'B', _) => "{p}",
                 ('E' | 'e' | 'c', _) => "{E}",
@@ -389,9 +391,8 @@ mod tests {
             ("hh:mm", ok(hh, ":")),
             ("K:mm", ok(K, ":")),
             ("KK:mm", ok(KK, ":")),
-            // `k` writes 24 for midnight and has no style: the clock writes `H`.
-            ("k:mm", ok(H, ":")),
-            ("kk:mm", ok(HH, ":")),
+            ("k:mm", ok(k, ":")),
+            ("kk:mm", ok(kk, ":")),
             ("HH 'h' mm", ok(HH, " h ")),
             ("H.mm", ok(H, ".")),
             ("Hmm", ok(H, "")),
@@ -405,6 +406,36 @@ mod tests {
         // No hour field, or an hour no style writes.
         assert_eq!(clock_of("mm"), None);
         assert_eq!(clock_of("HHH:mm"), None);
+    }
+
+    /// Every hour field UTS 35 defines has a clock format and a template.
+    #[test]
+    fn every_hour_field_has_a_clock_format_and_a_template() {
+        use HourFormat::*;
+        for (field, hours, token) in [
+            ("H", H, "{H}"),
+            ("HH", HH, "{HH}"),
+            ("h", h, "{h}"),
+            ("hh", hh, "{hh}"),
+            ("K", K, "{K}"),
+            ("KK", KK, "{KK}"),
+            ("k", k, "{k}"),
+            ("kk", kk, "{kk}"),
+        ] {
+            let pattern = format!("{field}:mm");
+            assert_eq!(
+                clock_of(&pattern),
+                Some((hours, ":".to_owned())),
+                "{pattern}"
+            );
+            let items = pattern::parse(&pattern);
+            assert_eq!(
+                template(&items),
+                Some(format!("{token}:{{mm}}")),
+                "{pattern}"
+            );
+        }
+        assert_eq!(HourFormat::ALL.len(), 8);
     }
 
     #[test]
@@ -430,11 +461,11 @@ mod tests {
         assert_eq!(t("EEE HH:mm").as_deref(), Some("{E} {HH}:{mm}"));
         assert_eq!(t("ccc, H:mm").as_deref(), Some("{E}, {H}:{mm}"));
         assert_eq!(t("k:mm").as_deref(), Some("{k}:{mm}"));
+        assert_eq!(t("kk:mm").as_deref(), Some("{kk}:{mm}"));
+        assert_eq!(t("KK:mm").as_deref(), Some("{KK}:{mm}"));
         assert_eq!(t("K:mm").as_deref(), Some("{K}:{mm}"));
         assert_eq!(t("HH 'h' mm").as_deref(), Some("{HH} h {mm}"));
         // Fields no token writes.
-        assert_eq!(t("KK:mm"), None);
-        assert_eq!(t("kk:mm"), None);
         assert_eq!(t("HH:mm:ss"), None);
     }
 
