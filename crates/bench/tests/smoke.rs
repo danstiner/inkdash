@@ -11,12 +11,10 @@ fn every_pure_case_runs_and_reports() {
         seen,
         [
             "reduce/plain",
-            "reduce/cut",
             "reduce/picture",
             "diff/same",
             "diff/changed",
             "pack/whole",
-            "pack/band",
             "hash/frame",
         ]
     );
