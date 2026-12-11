@@ -391,6 +391,27 @@ fn hours_are_written_by_their_format() {
     assert_eq!(at(HourFormat::hh), ["12", "01", "09", "12", "01", "11"]);
     assert_eq!(at(HourFormat::K), ["0", "1", "9", "0", "1", "11"]);
     assert_eq!(at(HourFormat::KK), ["00", "01", "09", "00", "01", "11"]);
+    assert_eq!(at(HourFormat::k), ["24", "1", "9", "12", "13", "23"]);
+    assert_eq!(at(HourFormat::kk), ["24", "01", "09", "12", "13", "23"]);
+}
+
+#[test]
+fn k_writes_24_at_midnight_and_1_at_one() {
+    // 00:30 and 01:30, and noon for K, through the clock's hour styles and the tokens.
+    let hours = |format, minute: u16| clock_hours(format, minute / 60);
+    assert_eq!(hours(HourFormat::k, 30), "24");
+    assert_eq!(hours(HourFormat::k, 90), "1");
+    assert_eq!(hours(HourFormat::kk, 30), "24");
+    assert_eq!(hours(HourFormat::kk, 90), "01");
+    assert_eq!(hours(HourFormat::K, 12 * 60 + 30), "0");
+    assert_eq!(hours(HourFormat::KK, 12 * 60 + 30), "00");
+    let at = |pattern, m| time(Some(&with_pattern(pattern)), m, None);
+    assert_eq!(at("{k}:{mm}", 30), "24:30");
+    assert_eq!(at("{k}:{mm}", 90), "1:30");
+    assert_eq!(at("{kk}:{mm}", 30), "24:30");
+    assert_eq!(at("{kk}:{mm}", 90), "01:30");
+    assert_eq!(at("{K}:{mm}", 12 * 60 + 30), "0:30");
+    assert_eq!(at("{KK}:{mm}", 12 * 60 + 30), "00:30");
 }
 
 #[test]
@@ -432,7 +453,7 @@ fn a_separator_over_the_cap_is_refused() {
 
 #[test]
 fn an_hour_format_that_is_not_known_is_an_error() {
-    assert!(minicbor::decode::<HourFormat>(&[0x06]).is_err());
+    assert!(minicbor::decode::<HourFormat>(&[0x08]).is_err());
 }
 
 #[test]

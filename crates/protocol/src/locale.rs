@@ -143,7 +143,9 @@ impl<C> Encode<C> for Periods<'_> {
 /// | `{h}`  | hour, 1 to 12                   |
 /// | `{hh}` | hour, 01 to 12                  |
 /// | `{K}`  | hour, 0 to 11                   |
+/// | `{KK}` | hour, 00 to 11                  |
 /// | `{k}`  | hour, 1 to 24                   |
+/// | `{kk}` | hour, 01 to 24                  |
 /// | `{mm}` | minute, 00 to 59                |
 /// | `{p}`  | the label of the period with the greatest `from` at or before the minute; a `from` of 1440 or more never matches |
 /// | `{E}`  | the weekday (`with_weekday` only; nothing in `pattern`) |
@@ -188,11 +190,26 @@ pub enum HourFormat {
     /// 00 to 11.
     #[n(5)]
     KK,
+    /// 1 to 24: midnight is 24.
+    #[n(6)]
+    k,
+    /// 01 to 24: midnight is 24.
+    #[n(7)]
+    kk,
 }
 
 impl HourFormat {
     /// Every format, for a device that wants the widest of the hours they can show.
-    pub const ALL: [HourFormat; 6] = [Self::H, Self::HH, Self::h, Self::hh, Self::K, Self::KK];
+    pub const ALL: [HourFormat; 8] = [
+        Self::H,
+        Self::HH,
+        Self::h,
+        Self::hh,
+        Self::K,
+        Self::KK,
+        Self::k,
+        Self::kk,
+    ];
 
     /// Writes `hour` of the day (0 to 23; a larger one wraps) in ASCII digits.
     pub fn write(self, out: &mut impl fmt::Write, hour: u16) -> fmt::Result {
@@ -201,6 +218,7 @@ impl HourFormat {
             0 => 12,
             h => h,
         };
+        let one_to_24 = if hour == 0 { 24 } else { hour };
         let (value, width) = match self {
             Self::H => (hour, 1),
             Self::HH => (hour, 2),
@@ -208,6 +226,8 @@ impl HourFormat {
             Self::hh => (twelve, 2),
             Self::K => (hour % 12, 1),
             Self::KK => (hour % 12, 2),
+            Self::k => (one_to_24, 1),
+            Self::kk => (one_to_24, 2),
         };
         if width == 2 && value < 10 {
             out.write_char('0')?;
@@ -346,7 +366,9 @@ fn write_pattern(
             Some("h") => Some((if hour % 12 == 0 { 12 } else { hour % 12 }, 1)),
             Some("hh") => Some((if hour % 12 == 0 { 12 } else { hour % 12 }, 2)),
             Some("K") => Some((hour % 12, 1)),
+            Some("KK") => Some((hour % 12, 2)),
             Some("k") => Some((if hour == 0 { 24 } else { hour }, 1)),
+            Some("kk") => Some((if hour == 0 { 24 } else { hour }, 2)),
             Some("mm") => Some((min, 2)),
             _ => None,
         };
