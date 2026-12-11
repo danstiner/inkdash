@@ -175,6 +175,10 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, up_now: &AtomicBool, ready: &Sender
         }
     };
     heap::log("wifi up");
+    log::info!(
+        "net: stack high-water mark {} of {NET_STACK} bytes used",
+        NET_STACK - stack_left()
+    );
     match net.mac() {
         Ok(m) => {
             let device = format!("inkdash-{:02x}{:02x}{:02x}", m[3], m[4], m[5]);
@@ -224,6 +228,10 @@ fn hold(settings: &Settings, up_now: &AtomicBool) -> ! {
                 Ok(stream)
             }
             Err(e) => {
+                log::info!(
+                    "link: stack high-water mark {} of {LINK_STACK} bytes used",
+                    LINK_STACK - stack_left()
+                );
                 if (s.host.as_str(), s.port).to_socket_addrs().is_err() {
                     log::warn!("link: lookup failed");
                 } else {
@@ -244,14 +252,17 @@ fn hold(settings: &Settings, up_now: &AtomicBool) -> ! {
                 );
             }
             heap::log("linked");
-            log::info!("link: stack high-water mark {} bytes left", stack_left());
+            log::info!(
+                "link: stack high-water mark {} of {LINK_STACK} bytes used",
+                LINK_STACK - stack_left()
+            );
         }
     };
     link::run(settings, &timing, connect, sink, Link::new(STATE_BYTES))
 }
 
 /// Free bytes of this task's stack at its fullest so far.
-fn stack_left() -> u32 {
+fn stack_left() -> usize {
     // SAFETY: a null handle asks for the calling task.
-    unsafe { esp_idf_svc::sys::uxTaskGetStackHighWaterMark(core::ptr::null_mut()) }
+    unsafe { esp_idf_svc::sys::uxTaskGetStackHighWaterMark(core::ptr::null_mut()) as usize }
 }

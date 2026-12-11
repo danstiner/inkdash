@@ -61,6 +61,9 @@ fn main() -> anyhow::Result<()> {
         running_slot()
     );
     let (mut rails, panel, i2c, modem) = board::split(Peripherals::take()?)?;
+    // The bench build leaves the radio off.
+    #[cfg(feature = "bench")]
+    let _ = &modem;
     // The UI thread owns the board and Slint for good: dropping the board would release the
     // panel's bus. It is alone on core 1, off the I/O thread's, because the touch channel
     // spins on contention. It sets up while this task cycles the rails, and waits for `up`.
