@@ -1,21 +1,6 @@
-// A pager on its page of a few, for gallery/controls.slint's four (1 / 3, 2 / 3, 3 / 3 and
-// 1 / 1), and the navigation fixtures.
+// The navigation fixtures.
 import { Grid, Palette, Size, Space } from "../design/tokens.slint";
 import { Page, Pager, BackButton, CloseButton } from "../design/navigation.slint";
-
-export component PagerRow inherits Rectangle {
-    in property <int> page;
-    in property <int> pages;
-    callback tapped(string);
-    width: 2 * Size.control + Size.pager-number;
-    height: Size.control;
-    Pager {
-        page: root.page;
-        pages: root.pages;
-        previous => { root.tapped("previous"); }
-        next => { root.tapped("next"); }
-    }
-}
 
 component Box inherits HorizontalLayout {
     in property <length> w;
@@ -24,14 +9,16 @@ component Box inherits HorizontalLayout {
     height: h;
 }
 
-// A pager on 2 / 3, Back with a long word and Close, in boxes of w x h in a column from the
-// margins.
+// A pager (on 2 / 3 unless `page` and `pages` say), Back with a long word and Close, in boxes of
+// w x h in a column from the margins.
 export component SizedNavigation inherits Rectangle {
     in property <length> w;
     in property <length> h;
+    in property <int> page: 2;
+    in property <int> pages: 3;
     callback tapped(string);
     Box { x: Grid.margin; y: Grid.margin; w: root.w; h: root.h;
-        Pager { page: 2; pages: 3;
+        Pager { page: root.page; pages: root.pages;
             previous => { root.tapped("previous"); } next => { root.tapped("next"); } } }
     Box { x: Grid.margin; y: Grid.margin + root.h + Space.xl; w: root.w; h: root.h;
         BackButton { text: "Back to the gallery and the long list of every page that was ever made there, and then on again to the pages that came before them and the pages that came before those, and all the way to the very first page of all"; tapped => { root.tapped("back"); } } }

@@ -8,12 +8,13 @@ use crate::{centre, show, taps_of};
 const VIEWS: [View; 1] = [View::Controls];
 
 /// Every page.
-const ALL: [View; 13] = {
+const ALL: [View; 14] = {
     use View::*;
     [
-        Type,
         Controls,
+        Type,
         Fit,
+        Samples,
         SizedButtons,
         SizedCheckbox,
         SizedIcon,
@@ -98,8 +99,8 @@ pub fn each_pressed_look_is_the_one_m1_drew() -> Result<(), String> {
             seen += 1;
         }
     }
-    // Icon, circle, circle on, text, checkbox, checkbox checked, close, back, previous, next.
-    eq(seen, 14)
+    // Back, close, three checkbox rows, two circles, text, next, minus and plus.
+    eq(seen, 11)
 }
 
 pub fn a_look_stays_in_its_drawn_box_on_the_grid() -> Result<(), String> {

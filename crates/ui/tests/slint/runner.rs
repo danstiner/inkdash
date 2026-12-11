@@ -13,6 +13,7 @@ use ui::gallery::Gallery;
 
 use crate::buttons::BUTTONS;
 use crate::clock::seen;
+use crate::navigation::{DOWN, UP};
 use crate::{centre, taps_of};
 
 fn ms(n: u64) -> Duration {
@@ -170,7 +171,11 @@ pub fn every_gallery_control_presses_and_taps_on_the_model() -> Result<(), Strin
         let mut rig = rig(|app| app.set_view(view))?;
         let (taps, calm) = (taps_of(rig.r.next()), fresh(|app| app.set_view(view)));
         rig.shows(&calm)?;
-        for c in ui::controls(rig.r.next()) {
+        // The pager turns the list, which changes the page: its own test taps it.
+        for c in ui::controls(rig.r.next())
+            .into_iter()
+            .filter(|c| c.drawn != DOWN)
+        {
             taps.borrow_mut().clear();
             let (sent, pressed) = rig.tap(centre(c.tap), &calm)?;
             // One command, the pressed look, which is inside the drawn box.
@@ -182,8 +187,8 @@ pub fn every_gallery_control_presses_and_taps_on_the_model() -> Result<(), Strin
             seen += 1;
         }
     }
-    // As many as tests/slint/looks.rs finds.
-    eq(seen, 14)
+    // As many as tests/slint/looks.rs finds, less the pager's down.
+    eq(seen, 10)
 }
 
 pub fn a_tap_in_a_gutter_goes_to_the_nearer_control() -> Result<(), String> {
@@ -295,13 +300,14 @@ pub fn a_page_change_prepares_the_new_page_s_controls() -> Result<(), String> {
     rig.shows(&calm)?;
     let controls = ui::controls(rig.r.next());
     eq(rig.r.looks(), controls.len())?;
-    for c in &controls {
+    let steady: Vec<_> = controls.iter().filter(|c| c.drawn != DOWN).collect();
+    for c in &steady {
         let (sent, _) = rig.tap(centre(c.tap), &calm)?;
         eq(sent.len(), 1)?;
     }
     eq(
         (taps.borrow().len(), rig.r.looks()),
-        (controls.len(), controls.len()),
+        (steady.len(), controls.len()),
     )
 }
 
@@ -323,7 +329,10 @@ pub fn a_page_turn_after_looks_were_prepared_shows_the_new_page() -> Result<(), 
         rig.shows(&calm)?;
         // The pressed frame holds nothing the panel could show before a press.
         eq(rig.r.shown().levels == calm.levels, true)?;
-        for c in ui::controls(rig.r.next()) {
+        for c in ui::controls(rig.r.next())
+            .into_iter()
+            .filter(|c| c.drawn != DOWN)
+        {
             let (sent, pressed) = rig.tap(centre(c.tap), &calm)?;
             let inside = pressed.is_some_and(|p| c.drawn.holds(p));
             eq((view, sent.len(), inside), (view, 1, true))?;
@@ -440,7 +449,7 @@ pub fn a_swipe_turns_the_page_and_taps_nothing() -> Result<(), String> {
     let taps = taps_of(rig.r.next());
     // From the middle of the text button: it is pressed, and released as the finger strays.
     let (x, y) = centre(BUTTONS[3].1);
-    for (to, page) in [(x - 200, View::Dashboard), (x + 200, View::Controls)] {
+    for (to, page) in [(x - 200, View::Type), (x + 200, View::Controls)] {
         rig.touch((x, y));
         rig.run(100)?;
         rig.touch((to, y));
@@ -609,21 +618,67 @@ pub fn the_kept_frame_equals_a_fresh_render_across_the_ink_heavy_pages() -> Resu
     Ok(())
 }
 
+/// The Today card, with its label and the pager, and 12 px of ink bleed: a page of its list is
+/// an update inside it.
+const TODAY: Rect = Rect::new(20, 236, 584, 916);
+
+/// `Controls` with the Today list on page `n`, drawn whole.
+fn fresh_today(n: i32) -> Frame {
+    fresh(|app| {
+        app.set_view(View::Controls);
+        app.set_today_page(n);
+    })
+}
+
+/// A tap on the Today pager turns the list on the panel by updates inside the card, never the
+/// whole screen: 1 / 3 to 3 / 3 and back, the panel each time as a fresh page on that page.
+pub fn a_page_of_the_today_list_is_a_partial_update_over_its_card() -> Result<(), String> {
+    let mut rig = rig(|app| app.set_view(View::Controls))?;
+    let (taps, mut calm) = (taps_of(rig.r.next()), fresh_today(1));
+    rig.shows(&calm)?;
+    let whole = Command::Show(E1003.screen(), Waveform::Gc16);
+    for (by, n) in [(DOWN, 2), (DOWN, 3), (UP, 2), (UP, 1)] {
+        let (_, pressed) = rig.tap(centre(by), &calm)?;
+        eq(pressed.is_some_and(|p| by.holds(p)), true)?;
+        let log = rig.r.controller().log.clone();
+        let areas: Vec<Rect> = (log.iter())
+            .filter_map(|(_, c)| match *c {
+                Command::Load(a) | Command::Show(a, _) => Some(a),
+                Command::Table(_) => None,
+            })
+            .collect();
+        eq(log.iter().any(|(_, c)| *c == whole), false)?;
+        eq(areas.iter().all(|a| TODAY.holds(*a)), true).map_err(|e| format!("to {n}: {e}"))?;
+        // The list turned: some update is taller than the chevron's press.
+        eq(areas.iter().any(|a| a.h > by.h), true)?;
+        let after = fresh_today(n);
+        let changed = Image::of(&after).changed_from(&Image::of(&calm));
+        eq(changed.is_some_and(|c| TODAY.holds(c)), true)?;
+        rig.shows(&after)?;
+        calm = after;
+    }
+    let turned = ["next", "next", "previous", "previous"].map(String::from);
+    eq(taps.borrow().clone(), turned.to_vec())
+}
+
 /// A tap on these pages changes no pixel of the page: only the control's own area is loaded or
 /// shown, and the release is in the control's own waveform.
 pub fn an_ordinary_tap_changes_nothing_under_the_held_control() -> Result<(), String> {
     use Waveform::{Du, Gc16};
-    // DU for the checkboxes, black and white, GC16 where a press ends grey: Back, Close and the
-    // buttons, then the four rows, then the four chevrons.
-    let mut own = vec![Gc16; 6];
-    own.extend([Du, Gc16, Du, Du]);
-    own.extend([Gc16; 4]);
+    // DU for the checkboxes, black and white, GC16 where a press ends grey: Back and Close, the
+    // first row, the lights' circle on, the checked row (its tick is grey), the other circle, the
+    // third row, the text button and the two icon buttons. The pager's down turns the list, so it
+    // is left to the pager's own test.
+    let own = vec![Gc16, Gc16, Du, Gc16, Gc16, Gc16, Du, Gc16, Gc16, Gc16];
     let pages = [(View::Controls, own)];
     for (view, own) in pages {
         let mut released = Vec::new();
         let mut rig = rig(|app| app.set_view(view))?;
         let calm = fresh(|app| app.set_view(view));
-        for c in ui::controls(rig.r.next()) {
+        for c in ui::controls(rig.r.next())
+            .into_iter()
+            .filter(|c| c.drawn != DOWN)
+        {
             rig.tap(centre(c.tap), &calm)?;
             let log = rig.r.controller().log.clone();
             let areas: Vec<Rect> = (log.iter())

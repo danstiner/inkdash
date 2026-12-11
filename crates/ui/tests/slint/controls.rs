@@ -5,7 +5,7 @@ use ui::View;
 
 use crate::buttons::BUTTONS;
 use crate::checkbox::row;
-use crate::navigation::{CLOSE, PAGER_Y, down, up};
+use crate::navigation::{CLOSE, DOWN, UP};
 use crate::reach::tap;
 use crate::{MARGIN, SPAN, centre, eq, page, show, sized, taps_of};
 
@@ -34,18 +34,29 @@ fn plain(r: Rect) -> ControlBox {
     ControlBox { drawn: r, tap: r }
 }
 
-/// The controls page lists, in the page's order, Back and Close, its four live buttons, its four
-/// live checkbox rows and four pager chevrons: 14.
+/// The controls page lists, in the page's order, Back and Close, then the To do rows and the
+/// lights' circles, the text button, the pager's down, and the two icon buttons: 11. The disabled
+/// and pending circles, and the pager's up on 1 / 3, are not listed.
 pub fn the_controls_page_lists_its_live_controls() -> Result<(), String> {
     let (_surface, app) = show(View::Controls);
     let list = ui::controls(&app);
-    eq(list.len(), 14)?;
-    // The disabled and the pending column hold the same four buttons, and none is listed.
-    eq(list[2..6].to_vec(), BUTTONS.map(|(_, r)| plain(r)).to_vec())?;
-    // The disabled and the pending columns' rows are not listed either.
+    let [_back, _close, rest @ ..] = &list[..] else {
+        return Err("no controls".into());
+    };
+    let [minus, circle, circle_on, text] = BUTTONS.map(|(_, r)| plain(r));
     eq(
-        list[6..10].to_vec(),
-        [0, 1, 2, 3].map(|k| plain(row(k))).to_vec(),
+        rest.to_vec(),
+        vec![
+            plain(row(0)),
+            circle_on,
+            plain(row(1)),
+            circle,
+            plain(row(2)),
+            text,
+            plain(DOWN),
+            minus,
+            plain(Rect::new(116, 1204, 112, 112)),
+        ],
     )
 }
 
@@ -134,8 +145,13 @@ pub fn a_tap_anywhere_in_a_tap_box_fires_that_control() -> Result<(), String> {
         // What each control fires, from the middle of its drawn box.
         let fires: Vec<_> = list
             .iter()
-            .map(|c| tap(&surface, &taps, centre(c.drawn)))
+            .map(|c| {
+                let fired = tap(&surface, &taps, centre(c.drawn));
+                app.set_today_page(1);
+                fired
+            })
             .collect();
+        app.set_today_page(1);
         for (c, own) in list.iter().zip(&fires) {
             eq(own.len(), 1)?;
             seen += 1;
@@ -163,7 +179,10 @@ pub fn a_tap_anywhere_in_a_tap_box_fires_that_control() -> Result<(), String> {
                 // The list says whose pixel this is: a neighbour's, when two tap boxes meet.
                 let owner = list.iter().position(|o| o.tap.contains(px, py));
                 let expected = owner.map(|i| fires[i].clone()).unwrap_or_default();
-                eq(tap(&surface, &taps, (px, py)), expected)
+                let fired = tap(&surface, &taps, (px, py));
+                // The pager turns the list: back to its first page for the next tap.
+                app.set_today_page(1);
+                eq(fired, expected)
                     .map_err(|e| format!("{:?} {c:?} at ({px}, {py}): {e}", app.get_view()))?;
             }
         }
@@ -176,7 +195,7 @@ pub fn the_list_follows_the_view() -> Result<(), String> {
     let list = ui::controls(&controls);
     let (_surface, app) = show(View::Reach);
     let reach = ui::controls(&app);
-    eq((list.len(), reach.len(), reach == list), (14, 7, false))?;
+    eq((list.len(), reach.len(), reach == list), (11, 7, false))?;
     // With no draw between: listing makes Slint swap what is under an `if`.
     app.set_view(View::Controls);
     eq(ui::controls(&app), list)?;
@@ -196,19 +215,19 @@ pub fn listing_disturbs_no_press_and_draws_nothing() -> Result<(), String> {
     eq((ui::controls(&app), held != idle), (list, true))?;
     eq(&page(&surface), &held)?;
     surface.release(at.0, at.1);
-    eq(taps.borrow().clone(), vec!["icon".to_string()])?;
+    eq(taps.borrow().clone(), vec!["minus".to_string()])?;
     // Slint is left with nothing to redraw.
     let (tracking, app) = Surface::tracking(E1003, ui::app);
     app.set_view(View::Controls);
     app.show().unwrap();
     tracking.settle();
-    eq(ui::controls(&app).len(), 14)?;
+    eq(ui::controls(&app).len(), 11)?;
     eq(tracking.render_changed(&Zones::default()).len(), 0)
 }
 
 pub fn a_hidden_or_absent_control_is_not_listed() -> Result<(), String> {
-    // Back and Close, the buttons and rows, then pagers on 1 / 3, 2 / 3, 3 / 3 and 1 / 1: a
-    // chevron with nowhere to go is disabled, and a pager of one page has none.
+    // Back and Close, and the live controls: a chevron with nowhere to go, and the circles that
+    // are disabled or pending, are hidden.
     let (_surface, app) = show(View::Controls);
     let list = ui::controls(&app);
     let back = list.first().ok_or("no controls")?;
@@ -225,14 +244,13 @@ pub fn a_hidden_or_absent_control_is_not_listed() -> Result<(), String> {
         drawn: CLOSE,
         tap: Rect::new(1748, 0, 124, 168),
     };
-    let chevrons = [
-        down(PAGER_Y[0]),
-        up(PAGER_Y[1]),
-        down(PAGER_Y[1]),
-        up(PAGER_Y[2]),
-    ];
     eq(list[1], close)?;
-    eq(list[10..].to_vec(), chevrons.map(plain).to_vec())?;
+    let hidden = [
+        UP,
+        Rect::new(488, 1204, 112, 112),
+        Rect::new(956, 1204, 112, 112),
+    ];
+    eq(list.iter().any(|c| hidden.contains(&c.drawn)), false)?;
     // A page with no Back hides it and keeps Close.
     let (_surface, app) = sized(View::SizedPage, (1872, 1404));
     eq(ui::controls(&app), vec![*back, close])?;

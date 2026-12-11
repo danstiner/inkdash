@@ -59,14 +59,13 @@ pub fn every_text_style_names_a_registered_font() -> Result<(), String> {
     Ok(())
 }
 
-/// The controls page's column 2 starts at x 656 and is 560 wide. The page draws the rule there at
-/// y 1320 and the stroke at y 1344, under the Today list.
+/// View::Samples draws a rule at (32, 32) and a stroke at (32, 144), each 560 wide.
 pub fn rules_are_exact_and_have_no_grey_edge() -> Result<(), String> {
-    let (surface, _app) = show(View::Controls);
+    let (surface, _app) = show(View::Samples);
     let p = page(&surface);
     let (rule, stroke) = (
-        p.crop(Rect::new(MARGIN + STEP, 1310, SPAN, 20)),
-        p.crop(Rect::new(MARGIN + STEP, 1334, SPAN, 20)),
+        p.crop(Rect::new(MARGIN, 22, SPAN, 20)),
+        p.crop(Rect::new(MARGIN, 134, SPAN, 20)),
     );
     eq(
         (rule.ink(), stroke.ink()),

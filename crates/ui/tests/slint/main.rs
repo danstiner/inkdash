@@ -56,7 +56,17 @@ struct Press {
 /// fire `tapped(name)` once. The look is no golden: the caller checks it, and it is written to
 /// target/tmp/pressed-<name>.png for people to look at.
 fn pressed(view: ui::View, name: &str, at: (u16, u16), within: Rect) -> Result<Press, String> {
-    let (surface, app) = show(view);
+    pressed_in(|| show(view), name, at, within)
+}
+
+/// `pressed` on the page `make` shows.
+fn pressed_in(
+    make: impl FnOnce() -> (Surface, ui::App),
+    name: &str,
+    at: (u16, u16),
+    within: Rect,
+) -> Result<Press, String> {
+    let (surface, app) = make();
     let (taps, before) = (taps_of(&app), page(&surface));
     surface.press(at.0, at.1);
     let cut = [within];
@@ -390,6 +400,10 @@ fn main() {
             Case::new("pressed_close", navigation::pressed_close),
             Case::new("pressed_previous", navigation::pressed_previous),
             Case::new("pressed_next", navigation::pressed_next),
+            Case::new(
+                "the_pager_pages_the_today_list",
+                navigation::the_pager_pages_the_today_list,
+            ),
             Case::new("pressed_back", navigation::pressed_back),
             Case::new(
                 "a_press_in_the_reach_fires",
@@ -681,6 +695,14 @@ fn main() {
             Case::new(
                 "paging_through_every_view_ends_on_a_fresh_render",
                 runner::paging_through_every_view_ends_on_a_fresh_render,
+            ),
+            Case::new(
+                "a_page_of_the_today_list_is_a_partial_update_over_its_card",
+                runner::a_page_of_the_today_list_is_a_partial_update_over_its_card,
+            ),
+            Case::new(
+                "a_page_of_the_today_list_is_a_partial_update_over_its_card",
+                runner::a_page_of_the_today_list_is_a_partial_update_over_its_card,
             ),
             Case::new(
                 "a_swipe_turns_the_page_and_taps_nothing",

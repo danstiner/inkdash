@@ -26,8 +26,10 @@ use crate::io::Io;
 const PURE_RUNS: u32 = 3;
 /// Runs of each part of a load.
 const LOAD_RUNS: u32 = 3;
-/// Page turns: once round the gallery, then the first page's turn again, warm.
-const TURNS: usize = 9;
+/// Page turns: once round the gallery, then the first turn again, warm.
+fn turn_count() -> usize {
+    ui::gallery::views().len() + 1
+}
 /// The PSRAM thresholds the sweep tries, one to a boot, the one that ran out of internal RAM
 /// in M2 last.
 #[cfg(feature = "sweep")]
@@ -459,7 +461,7 @@ fn clock_test(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
 /// the loads and `show` the rest: waveforms, waits and table switches.
 fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyhow::Result<()> {
     let mut page = Gallery::default();
-    for turn in 0..TURNS {
+    for turn in 0..turn_count() {
         let from = page.name();
         page.next();
         let walks = pipe.draws();

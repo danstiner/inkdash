@@ -175,5 +175,5 @@ pub fn same_pixels_at_four_bits() -> Result<(), String> {
     parts += updates.iter().filter(|u| u.area != E1003.screen()).count();
     same(&updates, p.shown(), &page, &after)?;
     // Every look of `looks.rs`, and updates of less than the screen among the changes.
-    eq((looks, parts > 0, views.len()), (14, true, 3))
+    eq((looks, parts > 0, views.len()), (11, true, 3))
 }

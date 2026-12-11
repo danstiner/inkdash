@@ -57,7 +57,7 @@ component TodoCard inherits Card {
 // the last.
 component TodayCard inherits Card {
     callback tapped(string);
-    property <int> page: 1;
+    in-out property <int> page: 1;
     title: "Today";
     ListRow {
         x: 0;
@@ -209,6 +209,8 @@ component IconsTile inherits Card {
 // The page is the Page frame itself, and each card its child: no box between them. `middle` and
 // `bottom` are the tops of the overview's rows among the page's children.
 export component Controls inherits Page {
+    // The page of the Today list, 1 to 3: the pager turns it.
+    in-out property <int> today-page: 1;
     callback tapped(string);
     property <length> middle: Grid.middle-y - self.content-y;
     property <length> bottom: Grid.bottom-y - self.content-y;
@@ -219,6 +221,7 @@ export component Controls inherits Page {
     closed => { root.tapped("close"); }
     went-back => { root.tapped("back"); }
     TodayCard {
+        page <=> root.today-page;
         x: Grid.left(0) - Grid.margin;
         y: root.middle;
         width: Grid.span(4);

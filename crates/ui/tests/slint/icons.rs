@@ -4,14 +4,14 @@ use ui::View;
 
 use crate::{MARGIN, page, show, sized};
 
-/// The controls page's icons: icon k of ICONS is centred in a cell 112 square, four to a row,
-/// 128 apart, from (32, 928). Under them, at (32, 1184): the first icon again in paper, on a
-/// 112-square ink cell.
+/// The controls page's Icons tile: icon k of ICONS is a 56-px square, four to a row, 116 apart,
+/// from (1436, 1204); the second row is 80 lower.
 fn cell(k: u16) -> Rect {
-    Rect::new(MARGIN + 128 * (k % 4), 928 + 128 * (k / 4), 112, 112)
+    Rect::new(1436 + 116 * (k % 4), 1204 + 80 * (k / 4), 56, 56)
 }
 
-const ON_INK: Rect = Rect::new(MARGIN, 1184, 112, 112);
+/// View::Samples' plus in paper, on a 112-square ink cell.
+const ON_INK: Rect = Rect::new(MARGIN, 368, 112, 112);
 
 pub fn every_icon_draws() -> Result<(), String> {
     let (surface, _app) = show(View::Controls);
@@ -35,7 +35,7 @@ pub fn an_icon_is_its_token_size() -> Result<(), String> {
             ink.x + ink.right(),
             ink.y + ink.bottom(),
         ),
-        (true, true, 112, 112),
+        (true, true, 56, 56),
     )
 }
 
@@ -45,8 +45,9 @@ pub fn an_icon_is_antialiased_and_takes_its_colour() -> Result<(), String> {
     if p.crop(cell(0)).greys() == 0 {
         return Err("the plus has hard edges".into());
     }
-    // An ink corner, a paper centre.
-    let on_ink = p.crop(ON_INK);
+    // An ink corner, a paper centre, on View::Samples.
+    let (surface, _app) = show(View::Samples);
+    let on_ink = page(&surface).crop(ON_INK);
     eq((on_ink.grey[0], on_ink.grey[56 * 112 + 56]), (0, 255))
 }
 

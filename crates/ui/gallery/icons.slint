@@ -1,21 +1,6 @@
-// An icon in a cell, for gallery/controls.slint's block of them, and a plus of any size.
-import { Grid, Palette, Size } from "../design/tokens.slint";
+// A plus of any size.
+import { Grid } from "../design/tokens.slint";
 import { Icon } from "../design/icons.slint";
-
-export component IconCell inherits Rectangle {
-    in property <string> name;
-    in property <color> ink: Palette.ink;
-    in property <color> ground: Palette.paper;
-    width: Size.control;
-    height: Size.control;
-    background: ground;
-    Icon {
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        name: root.name;
-        ink: root.ink;
-    }
-}
 
 // One plus, `w` square, in the margin corner.
 export component SizedIcon inherits Rectangle {
