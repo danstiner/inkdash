@@ -37,7 +37,7 @@ fn rig(set: impl FnOnce(&ui::App)) -> Result<Rig, String> {
         ui::INK_BLEED,
         make,
         ui::controls,
-        |_| Vec::new(),
+        ui::cuts,
         Model::new(E1003),
     );
     Ok(Rig {

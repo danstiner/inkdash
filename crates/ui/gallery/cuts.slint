@@ -1,0 +1,23 @@
+// A fixture for ui::cuts: one cut on a half pixel inside an offset parent, and a second that
+// exists only while `second` is true.
+import { Cut } from "../design/cut.slint";
+
+export component Cuts inherits Rectangle {
+    in property <bool> second;
+    Rectangle {
+        x: 100px;
+        y: 200px;
+        Cut {
+            x: 10.5px;
+            y: 20.25px;
+            width: 100.5px;
+            height: 50.5px;
+        }
+    }
+    if second: Cut {
+        x: 300px;
+        y: 400px;
+        width: 64px;
+        height: 32px;
+    }
+}

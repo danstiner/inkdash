@@ -1,0 +1,50 @@
+// The time, and the weekday and date beside it. `ui::dashboard::show` sets the texts; a device
+// that is not set up has none, and the clock draws nothing.
+import { Size, Space, Type } from "../design/tokens.slint";
+import { BodySecondary, Display, Headline } from "../design/type.slint";
+import { Cut } from "../design/cut.slint";
+
+export global ClockText {
+    // The time, in ASCII digits.
+    in property <string> time;
+    // The widest time of the same length at any minute: it sets where the names start.
+    in property <string> widest;
+    in property <string> weekday;
+    in property <string> date;
+}
+
+// The time is right-aligned to the widest time's advance, so the names beside it never move
+// with the minute. Its digits sit in a `Cut`, so a minute is a black and white update. The
+// digits' round tops touch the slot's top and the spare pixels are below.
+export component Clock inherits Rectangle {
+    property <length> time-end: widest-probe.preferred-width;
+    property <length> beside: self.time-end + Space.l;
+    // The weekday's capitals are on the digits' cap line, and the date a step under.
+    property <length> time-baseline: root.height - Space.xs;
+    property <length> weekday-baseline: Size.nearest(self.time-baseline - time.font-metrics.cap-height + weekday.font-metrics.cap-height);
+    property <length> date-baseline: self.weekday-baseline + Space.xl;
+    widest-probe := Display { visible: false; text: ClockText.widest; }
+    if ClockText.time != "": Cut {
+        x: 0;
+        y: 0;
+        width: root.time-end + Space.s;
+        height: root.height;
+    }
+    time := Display {
+        x: root.time-end - self.preferred-width;
+        y: root.time-baseline - Type.display.baseline;
+        text: ClockText.time;
+    }
+    weekday := Headline {
+        x: root.beside;
+        y: root.weekday-baseline - Type.headline.baseline;
+        width: root.width - root.beside;
+        text: ClockText.weekday;
+    }
+    date := BodySecondary {
+        x: root.beside;
+        y: root.date-baseline - Type.body-secondary.baseline;
+        width: root.width - root.beside;
+        text: ClockText.date;
+    }
+}

@@ -137,7 +137,7 @@ fn press(seen: &mut BTreeMap<String, u64>) {
         ui::INK_BLEED,
         make,
         ui::controls,
-        |_| Vec::new(),
+        ui::cuts,
         Model::new(E1003),
     )
     .expect("the first page shows");

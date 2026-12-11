@@ -1,0 +1,19 @@
+// How Rust lists the areas drawn black and white (ui::cuts, in src/lib.rs). Like the controls,
+// a Cut reports its box when asked: a change of `generation`, whose value means nothing. Only
+// ui::cuts changes it, so nothing reports while Slint draws.
+import { Area } from "controls.slint";
+
+export global Cuts {
+    in property <int> generation;
+    callback report(area: Area);
+}
+
+// Draws nothing. Its box is an area a widget draws in black and white only.
+export component Cut inherits Rectangle {
+    // `changed` watches only an element's own property, so this one follows the global.
+    property <int> generation: Cuts.generation;
+    // Runs once for each change, and not when the Cut is made.
+    changed generation => {
+        Cuts.report({ x: self.absolute-position.x, y: self.absolute-position.y, width: self.width, height: self.height });
+    }
+}
