@@ -16,11 +16,10 @@ export global ClockText {
     in property <string> date;
 }
 
-// The time is one block, sized to the widest hours, the separator and the widest minutes, so
-// it never moves. In it the hours end against the separator, which stays where it is, and the
-// minutes start after it: a minute touches only the minutes. The names start Space.l after the
-// block. The digits sit in a `Cut`, so a minute is a black and white update. Their round tops
-// touch the slot's top and the spare pixels are below.
+// The time is one block sized to the widest hours, the separator and the widest minutes, so it
+// never moves. The hours end against the separator and the minutes start after it. The digits
+// sit in a `Cut`, so a minute is black and white. Their round tops touch the slot's top and the
+// spare pixels are below.
 export component Clock inherits Rectangle {
     property <length> hours-end: hours-probe.preferred-width;
     property <length> minutes-start: self.hours-end + separator.preferred-width;

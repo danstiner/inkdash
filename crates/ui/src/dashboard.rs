@@ -53,8 +53,7 @@ pub struct ClockText {
     pub hours: String,
     pub separator: String,
     pub minutes: String,
-    /// The widest hours the format can show and the widest minutes: the time's block holds
-    /// them, so it never moves.
+    /// The widest hours the format can show and the widest minutes, for the time's block.
     pub widest_hours: String,
     pub widest_minutes: String,
     pub weekday: String,

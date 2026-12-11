@@ -553,7 +553,7 @@ pub fn a_minute_redraws_only_the_minute_digits() -> Result<(), String> {
 }
 
 /// Every time of a day, in each hour format, fits in the block the widest hours and minutes
-/// make: the hours by their advance, the minutes by theirs, and the whole.
+/// make: the hours by their advance, and the minutes by theirs.
 pub fn the_block_holds_the_widest_hours_and_minutes() -> Result<(), String> {
     let mut d = desk();
     for format in protocol::HourFormat::ALL {
