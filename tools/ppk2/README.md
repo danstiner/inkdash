@@ -18,7 +18,7 @@ cargo run -p ppk2 -- record --port <data port> --mv 3700 --seconds 60 --out out/
 cargo run -p ppk2 -- report out/run.ppk2 --phases out/phases.txt --marker-ms 12000 --rise-ua 20000
 ```
 
-`list` shows ports with the PPK2's USB IDs (1915:c00a) without opening them. The PPK2 appears as two ports; the data port is the second.
+`list` shows ports with the PPK2's USB IDs (1915:c00a) without opening them. The PPK2 appears as two ports; the data port is the first (the lower-numbered one on macOS, checked on a PPK2).
 
 `record` has no default port. It stops after `--seconds` or on Ctrl-C, then stops (in source mode it also switches the supply off). The file holds the voltage and sample rate in a 16-byte header, then 5-byte records: mean microamps over `--decimate` samples (10 by default, so 10 kHz) and the digital inputs seen high in that window.
 
