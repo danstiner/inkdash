@@ -426,17 +426,35 @@ pub fn a_minute_that_changes_the_width_is_still_du() -> Result<(), String> {
     )
 }
 
-pub fn midnight_is_one_gc16_update_over_the_clock() -> Result<(), String> {
+/// The digits' cut keeps them black and white, so they are DU, and the names, grey, are
+/// GC16. They are 32 px apart, so their updates merge only if the bleed is 16 px or more.
+pub fn midnight_is_du_over_the_digits_and_gc16_over_the_names() -> Result<(), String> {
     let mut t = Ticker::new(sample_state(), 23 * H + 59);
     let (cut, slot) = (t.digits(), slots(t.p.next())[0]);
     let sent = t.to(24 * H);
-    eq(sent.len(), 1)?;
-    eq(sent[0].1, Waveform::Gc16)?;
-    // Over the digits and the names.
-    let area = sent[0].0;
-    eq(slot.holds(area), true)?;
     eq(
-        (area.x <= cut.x + cut.w / 2, area.right() > cut.right()),
+        sent.iter().map(|s| s.1).collect::<Vec<_>>(),
+        vec![Waveform::Du, Waveform::Gc16],
+    )?;
+    let (digits, names) = (sent[0].0, sent[1].0);
+    eq(
+        (cut.holds(digits), slot.holds(names), names.x >= cut.right()),
+        (true, true, true),
+    )
+}
+
+/// 23:59 to 0:00 in 24-hour with no leading zero drops a digit: the digits move and the names
+/// move with them, one GC16 over both.
+pub fn midnight_without_a_leading_zero_is_gc16_over_the_digits() -> Result<(), String> {
+    let mut t = Ticker::new(twenty_four(), 23 * H + 59);
+    let (cut, slot) = (t.digits(), slots(t.p.next())[0]);
+    let sent = t.to(24 * H);
+    eq(
+        sent.iter().map(|s| s.1).collect::<Vec<_>>(),
+        vec![Waveform::Gc16],
+    )?;
+    eq(
+        (slot.holds(sent[0].0), sent[0].0.x <= cut.x + cut.w / 2),
         (true, true),
     )
 }
