@@ -8,8 +8,8 @@ use crate::{App, View};
 /// The gallery's pages by name. `fit` and the `sized-*` views are test fixtures with no golden.
 pub fn views() -> &'static [(&'static str, View)] {
     &[
-        ("type", View::Type),
         ("controls", View::Controls),
+        ("type", View::Type),
         ("dashboard", View::Dashboard),
     ]
 }

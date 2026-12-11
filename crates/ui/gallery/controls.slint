@@ -52,20 +52,40 @@ component TodoCard inherits Card {
     }
 }
 
-// List rows: strong, with a time, and a long one beside a detail. The pager keeps the slot's
-// foot under a label of its own, on the first of three pages: there is no way up.
+// List rows: strong, with a time, and a long one beside a detail, on three pages the pager at
+// the slot's foot turns, under a label of its own. Up is disabled on the first page, down on
+// the last.
 component TodayCard inherits Card {
     callback tapped(string);
+    property <int> page: 1;
     title: "Today";
-    ListRow { x: 0; y: 0; width: parent.width; text: "Pick up the bread"; strong: true; }
-    ListRow { x: 0; y: Size.row; width: parent.width; lead: "9:30"; text: "Standup"; }
-    ListRow { x: 0; y: 2 * Size.row; width: parent.width; lead: "12:45"; text: "Lunch with Ines"; }
+    ListRow {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        text: root.page == 1 ? "Pick up the bread" : root.page == 2 ? "Post the parcel" : "Book the train";
+        strong: true;
+    }
+    ListRow {
+        x: 0;
+        y: Size.row;
+        width: parent.width;
+        lead: root.page == 1 ? "9:30" : root.page == 2 ? "14:00" : "18:00";
+        text: root.page == 1 ? "Standup" : root.page == 2 ? "Dentist" : "Dinner";
+    }
+    ListRow {
+        x: 0;
+        y: 2 * Size.row;
+        width: parent.width;
+        lead: root.page == 1 ? "12:45" : root.page == 2 ? "16:30" : "20:15";
+        text: root.page == 1 ? "Lunch with Ines" : root.page == 2 ? "School run" : "Film night";
+    }
     ListRow {
         x: 0;
         y: 3 * Size.row;
         width: parent.width;
-        text: "Crème brûlée à la façon de grand-mère, for Ines and the neighbours";
-        detail: "25 Nov";
+        text: root.page == 1 ? "Crème brûlée à la façon de grand-mère, for Ines and the neighbours" : root.page == 2 ? "Ring the plumber about the dripping tap in the upstairs bathroom" : "Water the ferns";
+        detail: root.page == 1 ? "25 Nov" : root.page == 2 ? "26 Nov" : "";
     }
     SectionLabel {
         x: 0;
@@ -78,10 +98,10 @@ component TodayCard inherits Card {
         y: parent.height - Size.control;
         width: parent.width;
         height: Size.control;
-        page: 1;
+        page: root.page;
         pages: 3;
-        previous => { root.tapped("previous"); }
-        next => { root.tapped("next"); }
+        previous => { root.page -= 1; root.tapped("previous"); }
+        next => { root.page += 1; root.tapped("next"); }
     }
 }
 
