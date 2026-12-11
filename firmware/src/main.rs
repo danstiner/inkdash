@@ -336,10 +336,11 @@ fn time_clock_text(app: &ui::App) {
         let t = Instant::now();
         let text = ui::dashboard::sample_clock_text(&mut widest);
         log::info!(
-            "clock_text [sample, {call}]: {} us ({} widest {})",
+            "clock_text [sample, {call}]: {} us ({} widest {} and {})",
             t.elapsed().as_micros(),
             text.time,
-            text.widest
+            text.widest_hours,
+            text.widest_minutes
         );
     }
 }

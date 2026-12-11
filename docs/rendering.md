@@ -94,12 +94,13 @@ Controls never overlap: a test holds the drawn boxes of every page apart. `Sched
 
 A minute is one DU update, with no flash.
 
-- The time's digits sit in a cut zone: black and white from the first page on, so a changed digit never ends grey. The zone runs from the slot's left to 16 px past the widest time of the same length.
-- A new minute changes only the time's text. The update is the tight box of the pixels that changed, which lies in the zone, and DU sends it. The weekday and date draw again to the same greys, so they add nothing.
-- The time is right-aligned, so a change of width (1:59 to 2:00) moves every digit. The update is then the old and new digits together, still inside the zone and still DU.
+- The time's digits sit in a cut zone: black and white from the first page on, so a changed digit never ends grey. The zone runs from the slot's left to 16 px past the time's block.
+- The digits are proportional, so the time is one block anchored on its separator. The block is as wide as the widest hours the hour format can show, the separator and the widest minutes (00 to 59), measured by advance. In it the hours end against the separator, which never moves, and the minutes start after it. The weekday and date start 32 px after the block, so the gap after narrow minutes is wider.
+- A new minute changes only the minutes' text. The update is the tight box of the pixels that changed: the last digit alone, or both minute digits. The hours and separator are untouched. The weekday and date draw again to the same greys, so they add nothing.
+- A new hour changes the hours, and the minutes if they change: DU updates apart from each other, inside the zone.
 - The runner takes a minute through `change`. Queued with a page's GC16, a minute inside it is absorbed into it, and one ahead of it is replaced by it.
 
-What flashes, as one GC16 over the clock: midnight, when the day's names change, and a change in the digit count (10:00 and 1:00 in 12-hour, 10:00 in 24-hour with no leading zero), when the names move to stay 32 px after the widest time. Nothing else does.
+What flashes, as GC16: midnight, when the day's names change. The update covers the names and takes the minutes in; the hours beside it are DU. A change in the hours' digit count moves nothing outside the zone, so it is DU. Nothing else flashes.
 
 ## Text
 

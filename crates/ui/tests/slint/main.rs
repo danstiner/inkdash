@@ -441,8 +441,8 @@ fn main() {
                 dashboard::a_widget_fills_any_slot,
             ),
             Case::new(
-                "no_time_is_wider_than_the_widest",
-                dashboard::no_time_is_wider_than_the_widest,
+                "the_block_holds_the_widest_hours_and_minutes",
+                clock::the_block_holds_the_widest_hours_and_minutes,
             ),
             Case::new(
                 "measuring_dirties_nothing",
@@ -462,20 +462,32 @@ fn main() {
                 clock::the_digits_are_black_and_white_and_the_names_are_not,
             ),
             Case::new(
-                "the_names_sit_32_px_after_the_widest_time",
-                clock::the_names_sit_32_px_after_the_widest_time,
+                "the_names_sit_32_px_after_the_block",
+                clock::the_names_sit_32_px_after_the_block,
+            ),
+            Case::new(
+                "the_separator_does_not_move_as_the_minutes_change",
+                clock::the_separator_does_not_move_as_the_minutes_change,
+            ),
+            Case::new(
+                "the_hours_do_not_move_as_the_minutes_change",
+                clock::the_hours_do_not_move_as_the_minutes_change,
+            ),
+            Case::new(
+                "a_minute_redraws_only_the_minute_digits",
+                clock::a_minute_redraws_only_the_minute_digits,
             ),
             Case::new(
                 "the_names_stay_as_the_minutes_change",
                 clock::the_names_stay_as_the_minutes_change,
             ),
             Case::new(
-                "the_time_ends_with_the_widest_at_every_minute",
-                clock::the_time_ends_with_the_widest_at_every_minute,
+                "the_hours_end_at_the_separator_at_every_minute",
+                clock::the_hours_end_at_the_separator_at_every_minute,
             ),
             Case::new(
-                "the_names_move_when_the_digit_count_changes",
-                clock::the_names_move_when_the_digit_count_changes,
+                "the_names_do_not_move_when_the_digit_count_changes",
+                clock::the_names_do_not_move_when_the_digit_count_changes,
             ),
             Case::new(
                 "the_weekday_s_capitals_are_level_with_the_digits_cap_line",
@@ -518,12 +530,12 @@ fn main() {
                 clock::a_minute_that_changes_the_width_is_still_du,
             ),
             Case::new(
-                "midnight_is_one_gc16_update_over_the_clock",
-                clock::midnight_is_one_gc16_update_over_the_clock,
+                "midnight_is_du_over_the_hours_and_gc16_over_the_minutes_and_names",
+                clock::midnight_is_du_over_the_hours_and_gc16_over_the_minutes_and_names,
             ),
             Case::new(
-                "ten_o_clock_is_one_gc16_update_and_leaves_no_grey_in_the_cut",
-                clock::ten_o_clock_is_one_gc16_update_and_leaves_no_grey_in_the_cut,
+                "ten_o_clock_is_one_du_update_and_leaves_no_grey_in_the_cut",
+                clock::ten_o_clock_is_one_du_update_and_leaves_no_grey_in_the_cut,
             ),
             Case::new(
                 "the_frame_after_many_minutes_equals_a_fresh_render",

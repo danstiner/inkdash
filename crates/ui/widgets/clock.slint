@@ -5,35 +5,53 @@ import { BodySecondary, Display, Headline } from "../design/type.slint";
 import { Cut } from "../design/cut.slint";
 
 export global ClockText {
-    // The time, in ASCII digits.
-    in property <string> time;
-    // The widest time of the same length at any minute: it sets where the names start.
-    in property <string> widest;
+    // The time in three pieces, in ASCII digits.
+    in property <string> hours;
+    in property <string> separator;
+    in property <string> minutes;
+    // The widest hours the format can show and the widest minutes: they size the time's block.
+    in property <string> widest-hours;
+    in property <string> widest-minutes;
     in property <string> weekday;
     in property <string> date;
 }
 
-// The time is right-aligned to the widest time's advance, so the names beside it never move
-// with the minute. Its digits sit in a `Cut`, so a minute is a black and white update. The
-// digits' round tops touch the slot's top and the spare pixels are below.
+// The time is one block, sized to the widest hours, the separator and the widest minutes, so
+// it never moves. In it the hours end against the separator, which stays where it is, and the
+// minutes start after it: a minute touches only the minutes. The names start Space.l after the
+// block. The digits sit in a `Cut`, so a minute is a black and white update. Their round tops
+// touch the slot's top and the spare pixels are below.
 export component Clock inherits Rectangle {
-    property <length> time-end: widest-probe.preferred-width;
-    property <length> beside: self.time-end + Space.l;
+    property <length> hours-end: hours-probe.preferred-width;
+    property <length> minutes-start: self.hours-end + separator.preferred-width;
+    property <length> block-end: self.minutes-start + minutes-probe.preferred-width;
+    property <length> beside: self.block-end + Space.l;
     // The weekday's capitals are on the digits' cap line, and the date a step under.
     property <length> time-baseline: root.height - Space.xs;
-    property <length> weekday-baseline: Size.nearest(self.time-baseline - time.font-metrics.cap-height + weekday.font-metrics.cap-height);
+    property <length> weekday-baseline: Size.nearest(self.time-baseline - hours.font-metrics.cap-height + weekday.font-metrics.cap-height);
     property <length> date-baseline: self.weekday-baseline + Space.xl;
-    widest-probe := Display { visible: false; text: ClockText.widest; }
-    if ClockText.time != "": Cut {
+    hours-probe := Display { visible: false; text: ClockText.widest-hours; }
+    minutes-probe := Display { visible: false; text: ClockText.widest-minutes; }
+    if ClockText.hours != "": Cut {
         x: 0;
         y: 0;
-        width: root.time-end + Space.s;
+        width: root.block-end + Space.s;
         height: root.height;
     }
-    time := Display {
-        x: root.time-end - self.preferred-width;
+    hours := Display {
+        x: root.hours-end - self.preferred-width;
         y: root.time-baseline - Type.display.baseline;
-        text: ClockText.time;
+        text: ClockText.hours;
+    }
+    separator := Display {
+        x: root.hours-end;
+        y: root.time-baseline - Type.display.baseline;
+        text: ClockText.separator;
+    }
+    minutes := Display {
+        x: root.minutes-start;
+        y: root.time-baseline - Type.display.baseline;
+        text: ClockText.minutes;
     }
     weekday := Headline {
         x: root.beside;

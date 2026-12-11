@@ -46,74 +46,75 @@ fn format<'a>(locale: Option<&'a Locale<'a>>) -> ClockFormat<'a> {
     locale.map_or(ClockFormat::FALLBACK, |l| l.time.clock)
 }
 
-/// The widest time of `len` characters at any minute of the day, by the sum of its digits'
-/// advances; the first of equals. The pattern's other characters are the same in every time,
-/// and the digits have no kerning, so the sum is the width. Empty when no time has `len`
-/// characters.
-pub fn widest(locale: Option<&Locale>, len: usize, advances: &Advances) -> String {
-    let (mut best, mut best_width) = (String::new(), f32::MIN);
-    for minute in 0..MINUTES_PER_DAY {
-        let time = time(locale, minute);
-        if time.chars().count() != len {
-            continue;
-        }
-        let width: f32 = time
-            .chars()
+/// The hours `format` can show, over a day.
+fn hours_of(format: HourFormat) -> impl Iterator<Item = String> {
+    (0..24).map(move |hour| {
+        let mut text = String::new();
+        // Writing to a String cannot fail.
+        let _ = format.write(&mut text, hour);
+        text
+    })
+}
+
+/// The widest of `texts` of ASCII digits by the sum of their advances (the digits have no
+/// kerning); the first of equals.
+fn widest_of(texts: impl Iterator<Item = String>, advances: &Advances) -> String {
+    let width = |text: &str| -> f32 {
+        text.chars()
             .filter_map(|c| c.to_digit(10))
             .map(|d| advances.0[d as usize])
-            .sum();
-        if width > best_width {
-            best_width = width;
-            best.clone_from(&time);
+            .sum()
+    };
+    let (mut best, mut best_width) = (String::new(), f32::MIN);
+    for text in texts {
+        let w = width(&text);
+        if w > best_width {
+            best_width = w;
+            best = text;
         }
     }
     best
 }
 
-/// The widest times found so far, for a clock format and each length it writes. Looking one
-/// up takes a day of minutes the first time (10 ms on the device) and nothing after: a
-/// format writes at most two lengths, and the cache starts over for another format.
+/// The widest hours the format can show, so the block holds any hour.
+pub fn widest_hours(format: HourFormat, advances: &Advances) -> String {
+    widest_of(hours_of(format), advances)
+}
+
+/// The widest minutes, 00 to 59.
+pub fn widest_minutes(advances: &Advances) -> String {
+    widest_of((0..60).map(|m| format!("{m:02}")), advances)
+}
+
+/// The widest hours and minutes, for the room the time's block needs. The minutes are found
+/// once; the hours are found again only when the hour format changes.
 #[derive(Debug)]
 pub struct Widest {
     advances: Advances,
-    hours: Option<HourFormat>,
-    separator: String,
-    found: Vec<(usize, String)>,
+    minutes: String,
+    hours: Option<(HourFormat, String)>,
 }
 
 impl Widest {
-    /// The most lengths kept for a pattern; a pattern with more starts the list over.
-    const KEPT: usize = 4;
-
     pub fn new(advances: Advances) -> Self {
         Widest {
+            minutes: widest_minutes(&advances),
             advances,
             hours: None,
-            separator: String::new(),
-            found: Vec::with_capacity(Self::KEPT),
         }
     }
 
-    /// [`widest`] with these advances, kept.
-    pub fn of(&mut self, locale: Option<&Locale>, len: usize) -> &str {
-        let clock = format(locale);
-        if self.hours != Some(clock.hours) || self.separator != clock.separator {
-            self.hours = Some(clock.hours);
-            self.separator.clear();
-            self.separator.push_str(clock.separator);
-            self.found.clear();
+    /// [`widest_hours`] with these advances, kept for the last format.
+    pub fn hours(&mut self, locale: Option<&Locale>) -> &str {
+        let format = format(locale).hours;
+        if self.hours.as_ref().is_none_or(|(kept, _)| *kept != format) {
+            self.hours = Some((format, widest_hours(format, &self.advances)));
         }
-        let at = match self.found.iter().position(|(l, _)| *l == len) {
-            Some(at) => at,
-            None => {
-                if self.found.len() == Self::KEPT {
-                    self.found.clear();
-                }
-                self.found.push((len, widest(locale, len, &self.advances)));
-                self.found.len() - 1
-            }
-        };
-        &self.found[at].1
+        self.hours.as_ref().map_or("", |(_, hours)| hours)
+    }
+
+    pub fn minutes(&self) -> &str {
+        &self.minutes
     }
 }
 
