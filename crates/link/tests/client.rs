@@ -197,7 +197,11 @@ fn a_text_frame_is_dropped() {
     ws.close(None).ok();
     let (end, link, changes) = handle.join().unwrap();
     assert_eq!(end, End::Closed);
-    assert_eq!(changes, [Change::Status(Status::Online), Change::State]);
+    // `Heard` follows each frame, the dropped text one included.
+    assert_eq!(
+        changes,
+        [Change::Status(Status::Online), Change::State, Change::Heard]
+    );
     assert!(link.state().is_some());
 }
 
