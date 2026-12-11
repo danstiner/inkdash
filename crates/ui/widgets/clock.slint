@@ -5,32 +5,28 @@ import { BodySecondary, Display, Headline } from "../design/type.slint";
 import { Cut } from "../design/cut.slint";
 
 export global ClockText {
-    // The time in three pieces, in ASCII digits.
+    // The hours, and the separator with the minutes after it, in ASCII digits.
     in property <string> hours;
-    in property <string> separator;
-    in property <string> minutes;
-    // The widest hours the format can show and the widest minutes: they size the time's block.
-    in property <string> widest-hours;
-    in property <string> widest-minutes;
+    in property <string> rest;
+    // The widths of the widest hours the format can show, and of the separator with the widest
+    // minutes. `show` measures them when the format changes.
+    in property <length> hours-width;
+    in property <length> rest-width;
     in property <string> weekday;
     in property <string> date;
 }
 
-// The time is one block sized to the widest hours, the separator and the widest minutes, so it
-// never moves. The hours end against the separator and the minutes start after it. The digits
-// sit in a `Cut`, so a minute is black and white. Their round tops touch the slot's top and the
-// spare pixels are below.
+// The time is one block as wide as the widest hours, the separator and the widest minutes, so
+// it never moves. The hours end where the separator starts, and the minutes follow it in the
+// same text, so the separator stays put. The digits sit in a `Cut`, so a minute is black and
+// white. Their round tops touch the slot's top and the spare pixels are below.
 export component Clock inherits Rectangle {
-    property <length> hours-end: hours-probe.preferred-width;
-    property <length> minutes-start: self.hours-end + separator.preferred-width;
-    property <length> block-end: self.minutes-start + minutes-probe.preferred-width;
+    property <length> block-end: ClockText.hours-width + ClockText.rest-width;
     property <length> beside: self.block-end + Space.l;
     // The weekday's capitals are on the digits' cap line, and the date a step under.
     property <length> time-baseline: root.height - Space.xs;
     property <length> weekday-baseline: Size.nearest(self.time-baseline - hours.font-metrics.cap-height + weekday.font-metrics.cap-height);
     property <length> date-baseline: self.weekday-baseline + Space.xl;
-    hours-probe := Display { visible: false; text: ClockText.widest-hours; }
-    minutes-probe := Display { visible: false; text: ClockText.widest-minutes; }
     if ClockText.hours != "": Cut {
         x: 0;
         y: 0;
@@ -38,19 +34,14 @@ export component Clock inherits Rectangle {
         height: root.height;
     }
     hours := Display {
-        x: root.hours-end - self.preferred-width;
+        x: ClockText.hours-width - self.preferred-width;
         y: root.time-baseline - Type.display.baseline;
         text: ClockText.hours;
     }
-    separator := Display {
-        x: root.hours-end;
+    rest := Display {
+        x: ClockText.hours-width;
         y: root.time-baseline - Type.display.baseline;
-        text: ClockText.separator;
-    }
-    minutes := Display {
-        x: root.minutes-start;
-        y: root.time-baseline - Type.display.baseline;
-        text: ClockText.minutes;
+        text: ClockText.rest;
     }
     weekday := Headline {
         x: root.beside;

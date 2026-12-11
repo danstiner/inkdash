@@ -93,6 +93,15 @@ pub struct Widest {
     advances: Advances,
     minutes: String,
     hours: Option<(HourFormat, String)>,
+    measured: Option<Measured>,
+}
+
+/// The widths of two texts, kept for the texts they were measured for.
+#[derive(Debug)]
+struct Measured {
+    hours: String,
+    rest: String,
+    widths: (f32, f32),
 }
 
 impl Widest {
@@ -101,6 +110,7 @@ impl Widest {
             minutes: widest_minutes(&advances),
             advances,
             hours: None,
+            measured: None,
         }
     }
 
@@ -111,6 +121,23 @@ impl Widest {
             self.hours = Some((format, widest_hours(format, &self.advances)));
         }
         self.hours.as_ref().map_or("", |(_, hours)| hours)
+    }
+
+    /// The widths of `hours` and `rest` as `measure` gives them. It is called only when
+    /// either text is not the one measured last, which is when the format changes.
+    pub fn widths(&mut self, hours: &str, rest: &str, measure: impl Fn(&str) -> f32) -> (f32, f32) {
+        match &self.measured {
+            Some(m) if m.hours == hours && m.rest == rest => m.widths,
+            _ => {
+                let widths = (measure(hours), measure(rest));
+                self.measured = Some(Measured {
+                    hours: hours.to_owned(),
+                    rest: rest.to_owned(),
+                    widths,
+                });
+                widths
+            }
+        }
     }
 
     pub fn minutes(&self) -> &str {

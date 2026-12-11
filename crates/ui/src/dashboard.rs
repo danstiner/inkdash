@@ -160,11 +160,18 @@ pub fn sample_clock_text(widest: &mut Widest) -> ClockText {
 /// changed holds.
 pub fn show(app: &App, seen: &Seen, widest: &mut Widest) {
     let (text, shown) = (clock_text(seen, widest), app.global::<crate::ClockText>());
+    // The separator and the minutes are one text, and the widest of them is measured for the
+    // block. Their widths are measured when the format changes, not at each minute.
+    let (rest, widest_rest) = (
+        format!("{}{}", text.separator, text.minutes),
+        format!("{}{}", text.separator, text.widest_minutes),
+    );
+    let (hours_width, rest_width) =
+        widest.widths(&text.widest_hours, &widest_rest, |t| app.display_width(t));
     shown.set_hours(text.hours.into());
-    shown.set_separator(text.separator.into());
-    shown.set_minutes(text.minutes.into());
-    shown.set_widest_hours(text.widest_hours.into());
-    shown.set_widest_minutes(text.widest_minutes.into());
+    shown.set_rest(rest.into());
+    shown.set_hours_width(hours_width);
+    shown.set_rest_width(rest_width);
     shown.set_weekday(text.weekday.into());
     shown.set_date(text.date.into());
 }

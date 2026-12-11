@@ -50,10 +50,9 @@ impl Desk {
     fn texts(&self, hours: &str, minutes: &str, weekday: &str, date: &str) {
         let shown = self.app.global::<ui::ClockText>();
         shown.set_hours(hours.into());
-        shown.set_separator(":".into());
-        shown.set_minutes(minutes.into());
-        shown.set_widest_hours("10".into());
-        shown.set_widest_minutes("08".into());
+        shown.set_rest(format!(":{minutes}").into());
+        shown.set_hours_width(self.app.display_width("10"));
+        shown.set_rest_width(self.app.display_width(":08"));
         shown.set_weekday(weekday.into());
         shown.set_date(date.into());
     }
@@ -104,10 +103,9 @@ impl Desk {
 /// hours end and the separator starts, where the minutes start, and where the block ends.
 fn block(d: &Desk) -> (u16, u16, u16) {
     let shown = d.app.global::<ui::ClockText>();
-    let width = |t: slint::SharedString| d.app.display_width(&t);
-    let hours = width(shown.get_widest_hours());
-    let start = hours + width(shown.get_separator());
-    let end = start + width(shown.get_widest_minutes());
+    let hours = shown.get_hours_width();
+    let start = hours + d.app.display_width(":");
+    let end = hours + shown.get_rest_width();
     (hours.ceil() as u16, start.ceil() as u16, end.ceil() as u16)
 }
 
@@ -250,15 +248,17 @@ pub fn top_1_shows_the_clock_and_the_rest_stand_in() -> Result<(), String> {
     eq(
         (
             said.get_hours(),
-            said.get_widest_hours(),
-            said.get_widest_minutes(),
+            said.get_rest(),
+            said.get_hours_width(),
+            said.get_rest_width(),
             said.get_weekday(),
             said.get_date(),
         ),
         (
             unset.hours.into(),
-            unset.widest_hours.into(),
-            unset.widest_minutes.into(),
+            "".into(),
+            0.0,
+            0.0,
             unset.weekday.into(),
             unset.date.into(),
         ),
@@ -559,18 +559,17 @@ pub fn the_block_holds_the_widest_hours_and_minutes() -> Result<(), String> {
     for format in protocol::HourFormat::ALL {
         let mut home = sample_state();
         home.locale.as_mut().unwrap().time.clock.hours = format;
-        let hours = d.app.global::<ui::ClockText>();
+        let shown = d.app.global::<ui::ClockText>();
         for minute in 0..24 * H {
             say(&d.app, &seen(&home, minute), &mut d.widest);
             let width = |t: slint::SharedString| d.app.display_width(&t);
-            let (h, m) = (hours.get_hours(), hours.get_minutes());
-            let (widest_h, widest_m) = (hours.get_widest_hours(), hours.get_widest_minutes());
-            let tag = || format!("{format:?} {h}:{m}");
-            if width(h.clone()) > width(widest_h.clone()) + 0.01 {
-                return Err(format!("{}: the hours overflow {widest_h}", tag()));
+            let (hours, rest) = (shown.get_hours(), shown.get_rest());
+            let tag = format!("{format:?} {hours}{rest}");
+            if width(hours) > shown.get_hours_width() + 0.01 {
+                return Err(format!("{tag}: the hours overflow"));
             }
-            if width(m.clone()) > width(widest_m.clone()) + 0.01 {
-                return Err(format!("{}: the minutes overflow {widest_m}", tag()));
+            if width(rest) > shown.get_rest_width() + 0.01 {
+                return Err(format!("{tag}: the separator and minutes overflow"));
             }
         }
     }
