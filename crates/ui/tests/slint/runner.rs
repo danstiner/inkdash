@@ -160,7 +160,16 @@ fn fresh(set: impl FnOnce(&ui::App)) -> Frame {
     let (surface, app) = Surface::new(E1003, ui::app);
     set(&app);
     app.show().unwrap();
-    surface.render(&Zones::default())
+    drawn(&surface, &app)
+}
+
+/// `surface` drawn whole through the app's cuts, as the runner draws.
+fn drawn(surface: &Surface, app: &ui::App) -> Frame {
+    let cut = ui::cuts(app);
+    surface.render(&Zones {
+        pictures: &[],
+        cut: &cut,
+    })
 }
 
 pub fn every_gallery_control_presses_and_taps_on_the_model() -> Result<(), String> {
@@ -495,7 +504,7 @@ pub fn the_kept_frame_equals_a_fresh_render_after_every_step() -> Result<(), Str
         lit.set_row_data(i, !lit.row_data(i).unwrap());
     };
     let kept = |rig: &Rig, step: usize| {
-        let same = rig.r.shown().levels == twin.render(&Zones::default()).levels;
+        let same = rig.r.shown().levels == drawn(&twin, &twin_app).levels;
         same.then_some(()).ok_or(format!("step {step}"))
     };
     for step in 0..48 {
@@ -545,7 +554,7 @@ pub fn the_kept_frame_equals_a_fresh_render_after_every_step() -> Result<(), Str
         kept(&rig, step)?;
         rig.settle()?;
         kept(&rig, step)?;
-        rig.shows(&twin.render(&Zones::default()))
+        rig.shows(&drawn(&twin, &twin_app))
             .map_err(|e| format!("step {step}: {e}"))?;
     }
     Ok(())
@@ -595,10 +604,10 @@ pub fn the_kept_frame_equals_a_fresh_render_across_the_ink_heavy_pages() -> Resu
             rig.r.change(flip);
             flip(&twin_app);
         }
-        let same = rig.r.shown().levels == twin.render(&Zones::default()).levels;
+        let same = rig.r.shown().levels == drawn(&twin, &twin_app).levels;
         same.then_some(()).ok_or(format!("step {step}: kept"))?;
         rig.settle()?;
-        rig.shows(&twin.render(&Zones::default()))
+        rig.shows(&drawn(&twin, &twin_app))
             .map_err(|e| format!("step {step}: {e}"))?;
     }
     Ok(())
@@ -611,7 +620,8 @@ pub fn an_ordinary_tap_changes_nothing_under_the_held_control() -> Result<(), St
     // DU for the checkbox page's black-and-white controls, GC16 where a press ends grey.
     let pages = [
         (View::Checkbox, vec![Du, Gc16, Du, Du]),
-        (View::Buttons, vec![Gc16; 4]),
+        // The circles are cut, so their release is DU. The icon and text buttons end grey.
+        (View::Buttons, vec![Gc16, Du, Du, Gc16]),
         (View::Navigation, vec![Gc16; 6]),
     ];
     for (view, own) in pages {
@@ -639,6 +649,35 @@ pub fn an_ordinary_tap_changes_nothing_under_the_held_control() -> Result<(), St
             rig.shows(&calm)?;
         }
         eq((view as u8, released), (view as u8, own))?;
+    }
+    Ok(())
+}
+
+/// A round button is black and white in its normal look, so its release is one DU update inside
+/// its box, and the panel ends as the kept frame, with no grey in the circle.
+pub fn a_round_button_releases_with_one_du_update_and_no_grey() -> Result<(), String> {
+    let calm = fresh(|app| app.set_view(View::Buttons));
+    for name in ["circle", "circle-on"] {
+        let b = BUTTONS.iter().find(|b| b.0 == name).unwrap().1;
+        let mut rig = rig(|app| app.set_view(View::Buttons))?;
+        rig.tap(centre(b), &calm)?;
+        let log = rig.r.controller().log.clone();
+        let shows: Vec<(Rect, Waveform)> = (log.iter())
+            .filter_map(|(_, c)| match *c {
+                Command::Show(a, w) => Some((a, w)),
+                _ => None,
+            })
+            .collect();
+        let [(_, Waveform::Du), (area, Waveform::Du)] = shows[..] else {
+            return Err(format!(
+                "{name}: not a DU press and a DU release: {shows:?}"
+            ));
+        };
+        if area.x < b.x || area.y < b.y || area.right() > b.right() || area.bottom() > b.bottom() {
+            return Err(format!("{name}: the release {area:?} leaves {b:?}"));
+        }
+        eq(Image::of(&calm).crop(b).is_black_and_white(), true)?;
+        rig.shows(&calm)?;
     }
     Ok(())
 }

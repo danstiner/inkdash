@@ -12,7 +12,7 @@ use esp_idf_svc::hal::task::watchdog::{TWDTConfig as Config, TWDTDriver};
 #[cfg(feature = "sweep")]
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs};
 use esp_idf_svc::sys;
-use render::{Controller, E1003, Frame, Pipeline, Rect, Runner, Waveform, Zones, send};
+use render::{Controller, E1003, Frame, Pipeline, Rect, Runner, Waveform, send};
 use slint::{ComponentHandle, Model};
 use ui::Gallery;
 
@@ -125,12 +125,11 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     // The runner's phases come first, so its first draw is the cold one.
     runner_phases(board, io, declared)?;
     alloc::reset();
-    let zones = Zones::default();
     let mut pipe = first_page();
     let mut dev = Device::new(board, io, declared);
     dev.clear()?;
     {
-        let first = pipe.first(&zones);
+        let first = pipe.first_cut(ui::cuts);
         send(&mut dev, &first, pipe.shown())?;
     }
     log_hash(Gallery::default().name(), pipe.shown());
@@ -138,14 +137,14 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
 
     loads(&mut dev, pipe.shown())?;
     alloc::mark("loads");
-    turns(&mut pipe, &mut dev, &zones)?;
+    turns(&mut pipe, &mut dev)?;
     at_rest();
     stack("slint thread");
     #[cfg(feature = "clock")]
     clock_test(&mut dev, pipe.shown())?;
 
     {
-        let first = pipe.first(&zones);
+        let first = pipe.first_cut(ui::cuts);
         send(&mut dev, &first, pipe.shown())?;
     }
     pipe.next().hide()?;
@@ -453,7 +452,7 @@ fn clock_test(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
 
 /// A page change: from the call to `advance` to the last wait. `draw` is `advance`, `load` is
 /// the loads and `show` the rest: waveforms, waits and table switches.
-fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyhow::Result<()> {
+fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device) -> anyhow::Result<()> {
     let mut page = Gallery::default();
     for turn in 0..ROUNDS * ui::views().len() {
         let from = page.name();
@@ -464,7 +463,7 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
         alloc::reset();
         let (updates, draw, total) = cores(&format!("turn {}", page.name()), || {
             let t = Instant::now();
-            let updates = pipe.redraw(|app| page.apply(app), zones);
+            let updates = pipe.redraw_cut(|app| page.apply(app), ui::cuts);
             let draw = t.elapsed();
             let mut timed = Timed {
                 dev: &mut *dev,
@@ -739,7 +738,7 @@ fn runner_phases(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()
 /// took and how low internal RAM and PSRAM went meanwhile.
 #[cfg(feature = "sweep")]
 fn sweep_draws(limit: usize) -> anyhow::Result<()> {
-    let zones = Zones::default();
+    let zones = render::Zones::default();
     heap::phase(&format!("sweep {limit} start"));
     let t = Instant::now();
     let mut pipe = first_page();

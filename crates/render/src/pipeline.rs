@@ -254,6 +254,32 @@ impl<T> Pipeline<T> {
         self.whole()
     }
 
+    /// `first`, through the cut zones `cuts` finds on the component, as the runner draws.
+    pub fn first_cut(&mut self, cuts: impl FnOnce(&T) -> Vec<Rect>) -> Update {
+        let cut = cuts(&self.live.1);
+        self.first(&Zones {
+            pictures: &[],
+            cut: &cut,
+        })
+    }
+
+    /// `redraw`, through the cut zones `cuts` finds on the component once `change` is applied.
+    pub fn redraw_cut(
+        &mut self,
+        change: impl FnOnce(&T),
+        cuts: impl FnOnce(&T) -> Vec<Rect>,
+    ) -> Vec<Update> {
+        change(&self.live.1);
+        let cut = cuts(&self.live.1);
+        self.redraw(
+            |_| {},
+            &Zones {
+                pictures: &[],
+                cut: &cut,
+            },
+        )
+    }
+
     /// Applies `change`, a new view, and draws the whole screen from the component in one
     /// scene walk, comparing each row with the frame shown as it is written. What is sent is
     /// chosen as `advance` does: the changed areas, or the whole screen in GC16 when they cover
