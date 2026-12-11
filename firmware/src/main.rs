@@ -351,8 +351,11 @@ fn gallery(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Resu
     runner.controller().settle();
     let mut looks = Looks::default();
     looks.page(before, page.name());
-    let mut inks = VecDeque::new();
-    let mut unlogged = Vec::new();
+    // Both are made here and never grow: `inks` is trimmed to `RECENT`, and the runner gives at
+    // most `KEPT_TIMINGS` presses at a drain.
+    let mut inks = VecDeque::with_capacity(RECENT);
+    let mut unlogged = Vec::with_capacity(render::KEPT_TIMINGS);
+    let mut dropped = 0;
     let mut failures = 0u32;
 
     loop {
@@ -381,9 +384,13 @@ fn gallery(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Resu
         while let Some((fingers, raw, at)) = runner.controller().next_read() {
             runner.report(fingers, raw, at);
         }
-        runner.drain_timings(&mut unlogged);
+        if runner.dropped_events() != dropped {
+            dropped = runner.dropped_events();
+            log::warn!("touch: the UI is behind; {dropped} events dropped so far");
+        }
         if runner.settled() {
             failures = 0;
+            runner.drain_timings(&mut unlogged);
             // Logging holds up the UI thread, not the touch reads.
             for timing in unlogged.drain(..) {
                 log_press(&timing, &mut inks);
@@ -480,6 +487,20 @@ impl Looks {
     }
 }
 
+/// A press's time spent switching tables, or nothing when it spent none: written straight to the
+/// log, with no `String`.
+struct Switching(Duration);
+
+impl std::fmt::Display for Switching {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        if self.0.is_zero() {
+            Ok(())
+        } else {
+            write!(f, ", switching {} ms", self.0.as_millis())
+        }
+    }
+}
+
 /// Logs one press, with times from the touch report, and the median `ink` so far.
 fn log_press(t: &PressTiming, inks: &mut VecDeque<Duration>) {
     let ms = |later: Duration, earlier: Duration| later.saturating_sub(earlier).as_millis();
@@ -487,7 +508,12 @@ fn log_press(t: &PressTiming, inks: &mut VecDeque<Duration>) {
         inks.pop_front();
     }
     inks.push_back(t.ink.saturating_sub(t.touch));
-    let mut sorted: Vec<Duration> = inks.iter().copied().collect();
+    let mut sorted = [Duration::ZERO; RECENT];
+    let sorted = &mut sorted[..inks.len()];
+    sorted
+        .iter_mut()
+        .zip(inks.iter())
+        .for_each(|(s, i)| *s = *i);
     sorted.sort();
     log::info!(
         "press [{}]: ink {} ms, shown {} ms, held {} ms, release ink {} ms, released {} ms{}{} \
@@ -498,11 +524,7 @@ fn log_press(t: &PressTiming, inks: &mut VecDeque<Duration>) {
         ms(t.lift, t.touch),
         ms(t.release_ink, t.lift),
         ms(t.released, t.lift),
-        if t.switching.is_zero() {
-            String::new()
-        } else {
-            format!(", switching {} ms", t.switching.as_millis())
-        },
+        Switching(t.switching),
         if t.tapped { ", tapped" } else { ", cancelled" },
         sorted[sorted.len() / 2].as_millis(),
         sorted.len()
