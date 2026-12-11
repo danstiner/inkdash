@@ -243,14 +243,10 @@ fn slint_cases() {
     let mut samples = Vec::new();
     let mut counts = Vec::new();
     cores("slint", || {
-        bench::slint(
-            PURE_RUNS,
-            &mut |sample| samples.push(sample),
-            &mut |line| {
-                counts.push(line);
-                heap_after_case();
-            },
-        )
+        bench::slint(PURE_RUNS, &mut |sample| samples.push(sample), &mut |line| {
+            counts.push(line);
+            heap_after_case();
+        })
     });
     for sample in samples {
         log::info!("{sample}");
