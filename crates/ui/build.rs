@@ -31,13 +31,11 @@ const SHIPPORI_KERNING: &[Pair] = include!("kern.in");
 
 /// The blocks whose characters a source font has and the target lacks are copied in too, bar
 /// the spaces, combining marks, format characters and controls (`fontprep::excluded`):
-/// Latin-1, Latin Extended-A, the Romanian comma-below letters, Greek (not Coptic), Cyrillic,
+/// Latin-1, Latin Extended-A, the Romanian comma-below letters,
 /// general punctuation, currency, letterlike symbols, arrows and mathematical operators.
 const MERGED: &[RangeInclusive<char>] = &[
     '\u{80}'..='\u{17f}',
     '\u{218}'..='\u{21b}',
-    '\u{370}'..='\u{3e1}',
-    '\u{3f0}'..='\u{4ff}',
     '\u{2000}'..='\u{206f}',
     '\u{20a0}'..='\u{20cf}',
     '\u{2100}'..='\u{214f}',
