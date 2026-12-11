@@ -31,8 +31,8 @@ pub struct Device<'a> {
     declared: u16,
     /// A waveform started by `show`: when, and what.
     running: Option<(Instant, &'static str, Rect)>,
-    /// A stream failed, so the controller may be mid-load: the next `wait` fails once, as any
-    /// failed command does, and the caller's recovery runs before anything is sent.
+    /// A stream failed, so the controller may be mid-load: the next `wait`, `load`, `show` or
+    /// `fast_table` fails once, as any failed command does, and the caller's recovery runs before anything is sent.
     stream_failed: bool,
 }
 
@@ -113,6 +113,15 @@ impl<'a> Device<'a> {
         None
     }
 
+    /// Fails once after a failed stream, before the next command goes out: the controller may be
+    /// mid-load, and the caller's recovery (a refresh) must run first.
+    fn check_stream(&mut self) -> anyhow::Result<()> {
+        if std::mem::take(&mut self.stream_failed) {
+            anyhow::bail!("a stream failed and may have left the controller mid-load");
+        }
+        Ok(())
+    }
+
     /// Loads the area out of `levels`, packed as a frame's over `source`.
     pub fn load_run(&mut self, area: Rect, source: Rect, levels: &[u16]) -> anyhow::Result<()> {
         let area = Area {
@@ -175,12 +184,18 @@ impl Feed {
         let mut state = std::mem::replace(self, Feed::Failed);
         if let Feed::Idle = state {
             let screen = area(E1003.screen());
-            state = match panel.begin_load(screen, screen, frame.len()) {
-                Ok(rows) => Feed::Open(rows, Wire::new(panel.bus().queued_device())),
-                Err(e) => {
-                    log::warn!("stream: the load did not begin: {e:?}");
+            state = match Wire::new(panel.bus().queued_device()) {
+                None => {
+                    log::warn!("stream: no wire");
                     Feed::Failed
                 }
+                Some(wire) => match panel.begin_load(screen, screen, frame.len()) {
+                    Ok(rows) => Feed::Open(rows, wire),
+                    Err(e) => {
+                        log::warn!("stream: the load did not begin: {e:?}");
+                        Feed::Failed
+                    }
+                },
             };
         }
         if let Feed::Open(mut rows, mut wire) = state {
@@ -282,9 +297,7 @@ impl render::Controller for Device<'_> {
     }
 
     fn wait(&mut self) -> anyhow::Result<()> {
-        if std::mem::take(&mut self.stream_failed) {
-            anyhow::bail!("a stream failed and may have left the controller mid-load");
-        }
+        self.check_stream()?;
         if let Some(line) = self.wait_quiet()? {
             log::info!("{line}");
         }
@@ -292,6 +305,7 @@ impl render::Controller for Device<'_> {
     }
 
     fn load(&mut self, area: Rect, source: Rect, words: &[u16]) -> anyhow::Result<()> {
+        self.check_stream()?;
         let t = Instant::now();
         self.load_run(area, source, words)?;
         // A control's look is small and must not wait on the log.
@@ -335,6 +349,7 @@ impl render::Controller for Device<'_> {
     }
 
     fn show(&mut self, area: Rect, waveform: Waveform) -> anyhow::Result<()> {
+        self.check_stream()?;
         let (mode, name) = match waveform {
             Waveform::Du => (Mode::Du, "DU"),
             Waveform::Gc16 => (Mode::Gc16, "GC16"),
@@ -353,6 +368,7 @@ impl render::Controller for Device<'_> {
     }
 
     fn fast_table(&mut self, on: bool) -> anyhow::Result<()> {
+        self.check_stream()?;
         let celsius = if on {
             E1003.fast_celsius
         } else {

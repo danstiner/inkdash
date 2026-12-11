@@ -59,18 +59,23 @@ pub struct Wire {
 
 impl Wire {
     /// A wire on `handle`, the queued device of the bus (`Bus::queued_device`). Nothing else may
-    /// use that device until the wire is dropped.
-    pub fn new(handle: spi_device_handle_t) -> Self {
+    /// use that device until the wire is dropped. `None` once a wire has given up on a chunk.
+    pub fn new(handle: spi_device_handle_t) -> Option<Self> {
+        let slots = SLOTS.lock().unwrap_or_else(PoisonError::into_inner);
+        if !usable() {
+            return None;
+        }
         let mut back = std::ptr::null_mut();
         // SAFETY: `back` is a pointer the driver sets; the handle is as in `send`. This takes back
-        // results of transactions an earlier wire left queued, which are no one's now.
+        // results of transactions an earlier wire left queued, which are no one's now; the lock is
+        // held, so no other wire queues meanwhile.
         while esp!(unsafe { spi_device_get_trans_result(handle, &mut back, NON_BLOCK) }).is_ok() {}
-        Wire {
-            slots: SLOTS.lock().unwrap_or_else(PoisonError::into_inner),
+        Some(Wire {
+            slots,
             handle,
             queued: 0,
             returned: 0,
-        }
+        })
     }
 
     /// Whether a chunk buffer is free to pack.
