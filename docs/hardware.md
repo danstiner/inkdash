@@ -85,3 +85,5 @@ I²C address `0x5d`. INT falls when a report is ready. Measured on the board:
 
 - Flash at 230,400 baud or less; above that the CH340 drops bytes (measured).
 - On a Mac with the WCH driver the serial port is `/dev/cu.wchusbserial*`.
+- `scripts/flash.sh` writes the bootloader esp-idf-sys builds, which has app rollback; espflash's own does not.
+- A slot written by an update boots once as pending: if start-up fails before the first frame is shown (`ota: marked valid`), the next reset boots the previous slot.

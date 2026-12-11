@@ -3,6 +3,7 @@
 
 #[cfg(feature = "bench")]
 mod alloc;
+mod app_desc;
 #[cfg(feature = "bench")]
 mod bench;
 mod board;
@@ -12,6 +13,7 @@ mod heap;
 mod io;
 #[cfg(not(feature = "bench"))]
 mod net;
+mod ota;
 mod settings;
 mod touch;
 
@@ -54,12 +56,11 @@ fn main() -> anyhow::Result<()> {
     }
 
     log::info!(
-        "inkDash firmware {}: ESP32-S3, PSRAM {} MB, running from {}",
-        env!("CARGO_PKG_VERSION"),
+        "inkDash firmware: ESP32-S3, PSRAM {} MB",
         // SAFETY: esp_psram_get_size has no preconditions.
         unsafe { sys::esp_psram_get_size() } / (1024 * 1024),
-        running_slot()
     );
+    ota::log_running();
     let (mut rails, panel, i2c, modem) = board::split(Peripherals::take()?)?;
     // The bench build leaves the radio off.
     #[cfg(feature = "bench")]
@@ -181,6 +182,7 @@ fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
     if let Err(e) = result {
         log::error!("bench: failed: {e:?}");
     }
+    ota::confirm();
     idle()
 }
 
@@ -193,6 +195,7 @@ fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
             Ok(()) => log::info!("calibrate: done"),
             Err(e) => log::error!("calibrate: {e:?}"),
         }
+        ota::confirm();
         idle();
     }
     if let Err(e) = gallery(&mut board, io, declared) {
@@ -368,6 +371,7 @@ fn gallery(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Resu
         t.elapsed().as_millis()
     );
     runner.controller().settle();
+    ota::confirm();
     let mut looks = Looks::default();
     looks.page(before, page.name());
     // Both are made here and never grow: `inks` is trimmed to `RECENT`, and the runner gives at
@@ -578,19 +582,4 @@ fn log_tap(x: u16, y: u16) {
         let d = f64::from(nearest.0).sqrt().round();
         log::info!("tap ({x}, {y}): nothing, {d} px from {size} {kind} {n}");
     }
-}
-
-/// The label of the OTA slot this image runs from.
-fn running_slot() -> String {
-    // SAFETY: esp_ota_get_running_partition returns a pointer into ESP-IDF's static
-    // partition table, or null; null is handled below.
-    let partition = unsafe { sys::esp_ota_get_running_partition() };
-    if partition.is_null() {
-        return "unknown".to_string();
-    }
-    // SAFETY: partition is non-null and points to a static entry; label is a fixed
-    // 17-byte array and the read stays within it.
-    let label = unsafe { &(*partition).label };
-    let bytes: Vec<u8> = label.iter().take_while(|&&c| c != 0).copied().collect();
-    String::from_utf8_lossy(&bytes).into_owned()
 }
