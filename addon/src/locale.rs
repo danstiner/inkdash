@@ -9,7 +9,8 @@ use icu_datetime::provider::semantic_skeletons::marker_attrs;
 use icu_datetime::{DateTimeFormatter, DateTimeFormatterPreferences, parts};
 use icu_decimal::DecimalFormatter;
 use icu_decimal::input::Decimal;
-use icu_locale::Locale as IcuLocale;
+use icu_locale::subtags::script;
+use icu_locale::{Locale as IcuLocale, LocaleExpander};
 use icu_provider::prelude::*;
 use protocol::{Locale, Period, Periods, TimeFormat};
 use writeable::{Part, PartsWrite, Writeable};
@@ -71,9 +72,14 @@ impl LocaleText {
         let periods = minicbor::to_vec(Periods::from(&periods[..])).ok()?;
 
         // As the weekday form writes them: German has `Mo.` there and `Mo` standing alone.
+        // The device's fonts cover Latin script only, so any other script gets English names.
+        let english = (!is_latin(&locale)).then(english_days);
         let mut weekdays: [String; 7] = Default::default();
         for (day, name) in weekdays.iter_mut().enumerate() {
-            *name = display(&at_day(day, 9, 5)?.text_of(parts::WEEKDAY)?);
+            *name = match &english {
+                Some(english) => english[day].clone(),
+                None => display(&at_day(day, 9, 5)?.text_of(parts::WEEKDAY)?),
+            };
         }
         let ascii = digits.iter().zip('0'..='9').all(|(d, a)| *d == a);
         let pattern = display(&template(at)?);
@@ -106,6 +112,33 @@ impl LocaleText {
                 .map(|d| d.each_ref().map(String::as_str)),
         }
     }
+}
+
+/// Whether the locale is written in Latin script, by ICU's likely subtags: `sr` is Cyrillic and
+/// `sr-Latn` is Latin. The home's own tag may name a script, as `sr-Latn` does.
+fn is_latin(locale: &IcuLocale) -> bool {
+    let mut id = locale.id.clone();
+    LocaleExpander::new_common().maximize(&mut id);
+    id.script == Some(script!("Latn"))
+}
+
+/// The short weekday names, Monday first, of plain `en`: they do not vary by region, and the
+/// region would only choose the date order, which the add-on's labels do not take from ICU.
+fn english_days() -> [String; 7] {
+    let english = DateTimeFormatterPreferences::from(&icu_locale::locale!("en"));
+    let mut days: [String; 7] = Default::default();
+    if let Ok(format) = DateTimeFormatter::try_new(english, E::short()) {
+        for (day, name) in (8..15).zip(&mut days) {
+            if let Ok(date) = Date::try_new_iso(2025, 12, day) {
+                let formatted = spans(
+                    &format.format(&date.to_calendar(format.calendar())),
+                    ['0'; 10],
+                );
+                *name = display(&formatted.text_of(parts::WEEKDAY).unwrap_or_default());
+            }
+        }
+    }
+    days
 }
 
 /// `pattern` less its `{p}`, the white space before it and, when nothing else comes first,
@@ -378,6 +411,78 @@ mod tests {
         );
     }
 
+    const ENGLISH_DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+    fn days_of(tag: &str) -> [String; 7] {
+        let text = LocaleText::for_language(tag).unwrap();
+        text.locale().weekdays.map(str::to_owned)
+    }
+
+    #[test]
+    fn a_script_the_device_lacks_gets_english_day_names() {
+        for tag in [
+            "ja", "ko", "zh-CN", "zh-TW", "ar", "ar-EG", "he", "ru", "uk", "el", "th", "hi", "sr",
+            "sr-Cyrl",
+        ] {
+            assert_eq!(days_of(tag), ENGLISH_DAYS, "{tag}");
+        }
+    }
+
+    #[test]
+    fn a_latin_script_keeps_its_own_day_names() {
+        for (tag, monday) in [
+            ("de", "Mo."),
+            ("fr", "lun."),
+            ("pl", "pon."),
+            ("tr", "Pzt"),
+            ("vi", "Thứ 2"),
+            ("sr-Latn", "pon"),
+        ] {
+            assert_eq!(days_of(tag)[0], monday, "{tag}");
+        }
+        assert_eq!(days_of("en-US"), ENGLISH_DAYS);
+    }
+
+    #[test]
+    fn english_day_names_keep_the_home_s_time_patterns() {
+        // A language written in Latin script shows what the English fallback must not change.
+        for tag in [
+            "ja", "ko", "zh-TW", "ar", "he", "ru", "el", "th", "hi", "sr",
+        ] {
+            let got = LocaleText::for_language(tag).unwrap();
+            let id = IcuLocale::try_from_str(tag).unwrap();
+            let prefs = DateTimeFormatterPreferences::from(&id);
+            let time = DateTimeFormatter::try_new(prefs, T::hm()).unwrap();
+            let with_day = DateTimeFormatter::try_new(prefs, E::short().with_time_hm()).unwrap();
+            let at =
+                |hour, minute| Some(spans(&time.format(&time_of(hour, minute)?), digits(&id)?));
+            let at_day = |hour, minute| {
+                let input = DateTime {
+                    date: Date::try_new_iso(2025, 12, 8)
+                        .ok()?
+                        .to_calendar(with_day.calendar()),
+                    time: time_of(hour, minute)?,
+                };
+                Some(spans(&with_day.format(&input), digits(&id)?))
+            };
+            assert_eq!(got.pattern, display(&template(at).unwrap()), "{tag}");
+            assert_eq!(
+                got.with_weekday,
+                display(&template(at_day).unwrap()),
+                "{tag}"
+            );
+            assert_eq!(
+                got.digits.is_some(),
+                !digits(&id)
+                    .unwrap()
+                    .iter()
+                    .zip('0'..='9')
+                    .all(|(d, a)| *d == a),
+                "{tag}"
+            );
+        }
+    }
+
     #[test]
     fn persian_carries_its_digits() {
         let text = LocaleText::for_language("fa").unwrap();
@@ -438,7 +543,22 @@ mod tests {
                         .to_calendar(with_day.calendar()),
                     time: time_of(minute / 60, minute % 60).unwrap(),
                 };
-                let want = display(&with_day.format(&input).to_string());
+                // The name is the one `weekdays` holds, ICU's own or the English fallback's.
+                let formatted = spans(&with_day.format(&input), ['0'; 10]);
+                let want = match formatted
+                    .parts
+                    .iter()
+                    .find(|(_, _, p)| *p == parts::WEEKDAY)
+                {
+                    Some(&(start, end, _)) => format!(
+                        "{}{}{}",
+                        &formatted.text[..start],
+                        locale.weekdays[weekday as usize],
+                        &formatted.text[end..]
+                    ),
+                    None => formatted.text,
+                };
+                let want = display(&want);
                 let mut got = String::new();
                 write_time(&mut got, Some(locale), minute, Some(weekday as usize)).unwrap();
                 if got != want {
