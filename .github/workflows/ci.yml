@@ -32,6 +32,9 @@ jobs:
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The workspace builds the UI with its gallery; this one has the production build's.
+      - name: Clippy, the UI without its gallery
+        run: cargo clippy -p ui --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
       - name: Build the add-on bundle for the VM
@@ -108,6 +111,9 @@ jobs:
       - name: cargo clippy --release --locked -- -D warnings
         working-directory: firmware
         run: . ~/exports && cargo clippy --release --locked -- -D warnings
+      - name: cargo clippy --release --locked --features gallery -- -D warnings
+        working-directory: firmware
+        run: . ~/exports && cargo clippy --release --locked --features gallery -- -D warnings
       - name: cargo clippy --release --locked --features bench -- -D warnings
         working-directory: firmware
         run: . ~/exports && cargo clippy --release --locked --features bench -- -D warnings

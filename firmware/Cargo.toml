@@ -22,8 +22,11 @@ profile = { path = "../crates/profile", optional = true }
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software"] }
 
 [features]
-# The benchmark build: scripts/bench.sh.
-bench = ["dep:bench"]
+# The design gallery's pages, in a dev build to press the controls on the panel. The production
+# build has none.
+gallery = ["ui/gallery"]
+# The benchmark build: scripts/bench.sh. It runs the gallery's pages.
+bench = ["dep:bench", "gallery"]
 # With bench, the PSRAM threshold sweep, a threshold to a boot, then the cases:
 # FEATURES=bench,sweep scripts/bench.sh.
 sweep = ["bench"]

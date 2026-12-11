@@ -1,7 +1,8 @@
 pub mod clock;
 pub mod dashboard;
 pub mod fonts;
-mod gallery;
+#[cfg(feature = "gallery")]
+pub mod gallery;
 pub mod icons;
 
 use std::cell::RefCell;
@@ -9,28 +10,12 @@ use std::rc::Rc;
 
 use render::{ControlBox, Rect};
 use slint::platform::WindowEvent;
-use slint::{ComponentHandle, LogicalPosition, Model, ModelRc, PhysicalSize, VecModel};
-
-pub use gallery::Gallery;
+use slint::{ComponentHandle, LogicalPosition, ModelRc, PhysicalSize, VecModel};
 
 slint::include_modules!();
 
 /// How far, in px, any style's ink reaches outside its box: the margin a pipeline redraws around a change.
 pub const INK_BLEED: u16 = 12;
-
-/// The gallery's pages by name. `fit` and the `sized-*` views are test fixtures with no golden.
-pub fn views() -> &'static [(&'static str, View)] {
-    &[
-        ("glyphs", View::Glyphs),
-        ("tokens", View::Tokens),
-        ("text", View::Text),
-        ("icons", View::Icons),
-        ("buttons", View::Buttons),
-        ("checkbox", View::Checkbox),
-        ("navigation", View::Navigation),
-        ("dashboard", View::Dashboard),
-    ]
-}
 
 /// The dashboard's layouts, one for each file in `layouts/` (but the test-only ones).
 pub fn layouts() -> &'static [&'static str] {
@@ -58,46 +43,6 @@ impl App {
             *advance = self.display_width(&digit.to_string());
         }
         clock::Advances(advances)
-    }
-
-    /// Shows View::TouchSizes with every target paper, and makes a tap on one flip it (replacing
-    /// any `target-tapped` handler). A target flips on release, so release where the press was.
-    pub fn show_touch_sizes(&self) {
-        let sizes: Vec<f32> = TOUCH_SIZES.iter().map(|&s| s.into()).collect();
-        self.set_touch_sizes(ModelRc::new(VecModel::from(sizes)));
-        let lit = Rc::new(VecModel::from(vec![
-            false;
-            TOUCH_SIZES.len() * TARGETS_PER_COLUMN
-        ]));
-        self.set_lit(ModelRc::from(lit.clone()));
-        // One model, one entry flipped: Slint redraws that target and nothing else.
-        self.on_target_tapped(move |i| {
-            if let Some(on) = lit.row_data(i as usize) {
-                lit.set_row_data(i as usize, !on);
-            }
-        });
-        self.set_view(View::TouchSizes);
-    }
-}
-
-/// The sizes, in px, of View::TouchSizes' columns.
-pub const TOUCH_SIZES: [u16; 4] = [63, 72, 81, 108];
-
-/// The targets in each column of View::TouchSizes: five rows, then three squares.
-pub const TARGETS_PER_COLUMN: usize = 8;
-
-/// The box of target `i` of View::TouchSizes, as (x, y, w, h) in px. The column is
-/// `i / TARGETS_PER_COLUMN`; within it, 0 to 4 are the rows top to bottom and 5 to 7 the squares
-/// left to right. The arithmetic is gallery/touch.slint's, on the tokens' values (a margin of 32,
-/// a gutter of 64, 16 between targets, 48 above the squares), and tests/slint/touch.rs checks it.
-pub fn target_rect(i: usize) -> (u16, u16, u16, u16) {
-    let (column, k) = (i / TARGETS_PER_COLUMN, (i % TARGETS_PER_COLUMN) as u16);
-    let size = TOUCH_SIZES[column];
-    let x = 32 + 468 * column as u16;
-    if k < 5 {
-        (x, 104 + k * (size + 16), 404, size)
-    } else {
-        (x + (k - 5) * (size + 16), 216 + 5 * size, size, size)
     }
 }
 

@@ -52,7 +52,7 @@ The device's log goes to `out/device.log` (`scripts/flash.sh [--first] [SECONDS]
 
 ## On the panel
 
-The firmware shows the design gallery's first page at start. Tap with two fingers, or swipe left, to show the next page; swipe right to show the previous one. Every control on a page looks pressed within about 20 ms of the touch and fires when the finger lifts; the log has a `press` line for each (build with `--features clear-ghost` to clear ghosts after each page change). A finger held on the screen at start shows the touch calibration page instead.
+The firmware shows the dashboard at start. A dev build with the design gallery (`FEATURES=gallery scripts/flash.sh`) shows the gallery's first page instead. In it, tap with two fingers, or swipe left, to show the next page; swipe right to show the previous one. Every control on a page looks pressed within about 20 ms of the touch and fires when the finger lifts; the log has a `press` line for each (build with `--features clear-ghost` to clear ghosts after each page change). A finger held on the screen at start shows the touch calibration page instead.
 
 Each page's draw time, send time and memory go to the log.
 
