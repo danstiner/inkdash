@@ -100,9 +100,16 @@ pub fn draws_of_pages(
 ) -> io::Result<u32> {
     let views = ui::gallery::views();
     let mut waits = 0;
+    // Cold first: a thread's stack is a whole block of internal RAM, which drawing a page
+    // here, as `warm_caches` does, leaves too broken up on a device.
+    let mut cold = Vec::new();
+    for &(_, view) in views {
+        cold.push(cold_draws(view, runs, (stack, cold_done), &mut waits)?);
+    }
     warm_caches(views);
-    for &(page, view) in views {
-        draws(page, view, runs, (stack, cold_done), &mut waits, report)?;
+    for (&(page, view), cold) in views.iter().zip(cold) {
+        report(sample(name(&["page", page, "cold"]), SCREEN, cold));
+        warm_draws(page, view, runs, report);
     }
     Ok(waits)
 }
@@ -158,17 +165,15 @@ fn spawn<T: Send + 'static>(
     }
 }
 
-/// A draw of `view` on a fresh thread, and of the same component again.
-fn draws(
-    page: &str,
+/// `runs` draws of `view`, each on a fresh thread.
+fn cold_draws(
     view: View,
     runs: u32,
     (stack, cold_done): (usize, fn()),
     waits: &mut u32,
-    report: &mut dyn FnMut(Sample),
-) -> io::Result<()> {
+) -> io::Result<Vec<u64>> {
     let zones = Zones::default();
-    let cold = (0..runs.clamp(1, 5))
+    (0..runs.clamp(1, 5))
         .map(|_| {
             spawn(stack, waits, move || {
                 ui::fonts::install().expect("fonts install on a new thread");
@@ -182,8 +187,12 @@ fn draws(
             })
             .map(|cold| cold.join().expect("the cold draw finished"))
         })
-        .collect::<io::Result<_>>()?;
-    report(sample(name(&["page", page, "cold"]), SCREEN, cold));
+        .collect()
+}
+
+/// The same component drawn again and again, on this thread.
+fn warm_draws(page: &str, view: View, runs: u32, report: &mut dyn FnMut(Sample)) {
+    let zones = Zones::default();
     let (surface, app) = Surface::new(E1003, || show(view));
     report(timed(
         name(&["page", page, "warm"]),
@@ -194,7 +203,6 @@ fn draws(
         },
     ));
     hide(&app);
-    Ok(())
 }
 
 /// One box ticked, through the pipeline.
