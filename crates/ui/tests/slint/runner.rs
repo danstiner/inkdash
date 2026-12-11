@@ -6,9 +6,10 @@ use golden::{Image, eq};
 use render::model::{Command, Model};
 use render::{Controller, E1003, Event, Frame, Rect, Runner, Surface, Waveform, Zones};
 use slint::{ComponentHandle, Model as _};
+use ui::View;
 use ui::clock::Widest;
 use ui::dashboard::{sample_state, show as say};
-use ui::{Gallery, View};
+use ui::gallery::Gallery;
 
 use crate::buttons::BUTTONS;
 use crate::clock::seen;
@@ -165,7 +166,7 @@ fn fresh(set: impl FnOnce(&ui::App)) -> Frame {
 
 pub fn every_gallery_control_presses_and_taps_on_the_model() -> Result<(), String> {
     let mut seen = 0;
-    for &(name, view) in ui::views() {
+    for &(name, view) in ui::gallery::views() {
         let mut rig = rig(|app| app.set_view(view))?;
         let (taps, calm) = (taps_of(rig.r.next()), fresh(|app| app.set_view(view)));
         rig.shows(&calm)?;
@@ -202,7 +203,7 @@ pub fn a_tap_in_a_gutter_goes_to_the_nearer_control() -> Result<(), String> {
         )?;
     }
     // A target is no control, but a tap reaches it: it flips, and flips back.
-    let (x, y, w, h) = ui::target_rect(0);
+    let (x, y, w, h) = ui::gallery::target_rect(0);
     let target = Rect::new(x, y, w, h);
     for inked in [true, false] {
         rig.touch(centre(target));
@@ -413,7 +414,7 @@ pub fn a_finger_held_through_a_page_load_is_one_touch() -> Result<(), String> {
 pub fn paging_through_every_view_ends_on_a_fresh_render() -> Result<(), String> {
     let mut gallery = Gallery::default();
     let mut rig = rig(|app| gallery.apply(app))?;
-    for _ in ui::views() {
+    for _ in ui::gallery::views() {
         // Two fingers, down and up.
         let now = rig.now();
         rig.r.report(2, Some((900, 700)), now);
@@ -500,7 +501,7 @@ pub fn the_kept_frame_equals_a_fresh_render_after_every_step() -> Result<(), Str
     };
     for step in 0..48 {
         let controls = ui::controls(rig.r.next());
-        let (x, y, w, h) = ui::target_rect(rand(32));
+        let (x, y, w, h) = ui::gallery::target_rect(rand(32));
         let at = match controls.get(rand(controls.len() + 2)) {
             Some(c) => centre(c.tap),
             None => centre(Rect::new(x, y, w, h)),
