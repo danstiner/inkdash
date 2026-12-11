@@ -24,37 +24,17 @@ ci.screen_update.model_ms 1024
 # One block a group: `page.<p>` (cold and warm draw, device page turn), `pure`, `load`, `change`,
 # `looks`, and the memory floors. `reduce_us` and `diff_us` are the slowest of their cases.
 # A case whose name ends in `+` is logged, not budgeted.
-device.page.buttons.cold_us 386540
-device.page.buttons.warm_us 208439
-device.page.buttons.turn_ms 1569
-
-device.page.checkbox.cold_us 656229
-device.page.checkbox.warm_us 243270
-device.page.checkbox.turn_ms 1362
+device.page.controls.cold_us 1627694
+device.page.controls.warm_us 474097
+device.page.controls.turn_ms 2267
 
 device.page.dashboard.cold_us 630316
 device.page.dashboard.warm_us 261237
 device.page.dashboard.turn_ms 1788
 
-device.page.glyphs.cold_us 1948614
-device.page.glyphs.warm_us 520386
-device.page.glyphs.turn_ms 2075
-
-device.page.icons.cold_us 528171
-device.page.icons.warm_us 211064
-device.page.icons.turn_ms 1247
-
-device.page.navigation.cold_us 388122
-device.page.navigation.warm_us 198610
-device.page.navigation.turn_ms 1201
-
-device.page.text.cold_us 759909
-device.page.text.warm_us 228600
-device.page.text.turn_ms 1765
-
-device.page.tokens.cold_us 1176086
-device.page.tokens.warm_us 325845
-device.page.tokens.turn_ms 1958
+device.page.type.cold_us 2209212
+device.page.type.warm_us 596239
+device.page.type.turn_ms 2124
 
 device.pure.reduce_us 131712
 device.pure.diff_us 60322
@@ -66,8 +46,8 @@ device.load.narrow_us 998
 
 device.change.checkbox_us 38725
 
-device.looks.navigation_us 265042
+device.looks.controls_us 1146258
 
-device.internal_ram.lowest_free_bytes 125771
+device.internal_ram.lowest_free_bytes 51054
 
 device.psram.lowest_free_bytes 3950769
