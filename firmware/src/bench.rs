@@ -482,13 +482,13 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
             }
             (updates, draw, t.elapsed())
         });
-        // The first turn of the first round and the turn that starts the second: cold, then warm.
-        if turn % ui::gallery::views().len() == 0 {
-            alloc::mark(if turn == 0 {
-                "page turn, cold"
-            } else {
-                "page turn, warm"
-            });
+        // Each turn is a phase of its own, so the heap's lowest is each page's. The first turn of
+        // the first round is the cold one, and the one that starts the second the warm one.
+        let name = page.name();
+        match turn {
+            0 => alloc::mark("page turn, cold"),
+            t if t == ui::gallery::views().len() => alloc::mark("page turn, warm"),
+            _ => alloc::mark(&format!("page turn, {name}")),
         }
         for line in waits {
             log::info!("{line}");
