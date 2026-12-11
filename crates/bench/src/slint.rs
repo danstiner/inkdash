@@ -1,11 +1,9 @@
-//! The cases that need Slint: a draw split into its parts, a page turn, a small change, a
-//! page's looks.
+//! The cases that need Slint: a page's cold and warm draw, a small change, a page's looks.
 //!
 //! Call `ui::fonts::install()` on the calling thread first, and run these on it, not on a test
 //! harness's thread.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
 use std::hint::black_box;
 use std::io;
 use std::sync::{Arc, Mutex};
@@ -21,6 +19,8 @@ use crate::Sample;
 const SCREEN: u64 = E1003.width as u64 * E1003.height as u64;
 /// The fourth square of the touch sizes' first column: one box to tick.
 const BOX: usize = 5;
+/// The page whose looks are timed: it has the most controls.
+const LOOKS: &str = "navigation";
 
 fn name(parts: &[&str]) -> String {
     parts.join("/")
@@ -89,11 +89,12 @@ fn counted(what: &str, before: Work, after: Work, updates: usize) -> String {
 
 /// Every case that needs Slint. `stack` is the stack, in bytes, of the fresh threads the cold
 /// draws run on, and `cold_done` runs at the end of each, on its thread. `report` gets each
-/// timing; `count` the work behind a page turn, a small change and a page's looks. Returns how
+/// timing; `count` the work behind a small change and a page's looks. Returns how
 /// many times a spawn had to wait to be tried again, and fails only if a thread can't be spawned.
 ///
-/// The cases that hold a pipeline's frames come before the draws, whose leftovers would break
-/// up a small heap.
+/// The draws come first: each cold draw's thread needs a whole stack of internal RAM in one
+/// piece, and with the page turns gone from before them, the pipeline cases ahead of the draws
+/// broke it up too far for the fifth page's.
 pub fn slint(
     runs: u32,
     stack: usize,
@@ -104,24 +105,13 @@ pub fn slint(
     let views = ui::views();
     let mut waits = 0;
     warm_caches(views);
-    for (i, &(page, view)) in views.iter().enumerate() {
-        let before = views[(i + views.len() - 1) % views.len()].1;
-        turn(page, before, view, runs, report, count);
+    for &(page, view) in views {
+        draws(page, view, runs, (stack, cold_done), &mut waits, report)?;
     }
     change(runs, report, count);
-    for &(page, view) in views {
+    // One page's looks: the others make the same call on fewer controls.
+    if let Some(&(page, view)) = views.iter().find(|(page, _)| *page == LOOKS) {
         looks(page, view, runs, report, count);
-    }
-    for &(page, view) in views {
-        draws(
-            page,
-            view,
-            runs,
-            (stack, cold_done),
-            &mut waits,
-            report,
-            count,
-        )?;
     }
     Ok(waits)
 }
@@ -166,8 +156,7 @@ fn spawn<T: Send + 'static>(
     }
 }
 
-/// A draw of `view` on a fresh thread, a new component, and the same component; and the parts
-/// of the last: the walk, the blending, and the rest.
+/// A draw of `view` on a fresh thread, and of the same component again.
 fn draws(
     page: &str,
     view: View,
@@ -175,7 +164,6 @@ fn draws(
     (stack, cold_done): (usize, fn()),
     waits: &mut u32,
     report: &mut dyn FnMut(Sample),
-    count: &mut dyn FnMut(String),
 ) -> io::Result<()> {
     let zones = Zones::default();
     let cold = (0..runs.clamp(1, 5))
@@ -193,96 +181,21 @@ fn draws(
             .map(|cold| cold.join().expect("the cold draw finished"))
         })
         .collect::<io::Result<_>>()?;
-    report(sample(name(&["draw", page, "cold"]), SCREEN, cold));
-    report(timed(
-        name(&["draw", page, "layout"]),
-        runs,
-        || {},
-        || {
-            let (surface, app) = Surface::new(E1003, || show(view));
-            black_box(surface.render(&zones));
-            hide(&app);
-        },
-    ));
+    report(sample(name(&["page", page, "cold"]), SCREEN, cold));
     let (surface, app) = Surface::new(E1003, || show(view));
-    let warm = timed(
-        name(&["draw", page, "warm"]),
+    report(timed(
+        name(&["page", page, "warm"]),
         runs,
         || {},
         || {
             black_box(surface.render(&zones));
         },
-    );
-    let prep = timed(
-        name(&["draw", page, "prep"]),
-        runs,
-        || {},
-        || surface.probe_walk(),
-    );
-    let blended = timed(
-        name(&["draw", page, "blend+prep"]),
-        runs,
-        || {},
-        || surface.probe_blend(|_, _, _| {}),
-    );
-    // Within 10 %: the walk is part of the blend probe, which is part of a draw.
-    let within = |part: u64, whole: u64| part * 10 <= whole * 11;
-    let verdict = if within(prep.best_us, blended.best_us) && within(blended.best_us, warm.best_us)
-    {
-        "consistent"
-    } else {
-        "inconsistent"
-    };
-    count(format!(
-        "bench [draw/{page}/parts]: {verdict}: walk {} us, walk+blend {} us, warm {} us",
-        prep.best_us, blended.best_us, warm.best_us,
     ));
     hide(&app);
-    for s in [warm, prep, blended] {
-        report(s);
-    }
     Ok(())
 }
 
-/// `redraw` to `view` from the page before it.
-fn turn(
-    page: &str,
-    before: View,
-    view: View,
-    runs: u32,
-    report: &mut dyn FnMut(Sample),
-    count: &mut dyn FnMut(String),
-) {
-    let zones = Zones::default();
-    let mut first = Pipeline::new(E1003, ui::INK_BLEED, move || show(before));
-    first.first(&zones);
-    let pipe = RefCell::new(first);
-    let sample = timed(
-        name(&["turn", page]),
-        runs,
-        || {
-            pipe.borrow_mut().redraw(|app| app.set_view(before), &zones);
-        },
-        || {
-            black_box(pipe.borrow_mut().redraw(|app| app.set_view(view), &zones));
-        },
-    );
-    report(sample);
-    let mut pipe = pipe.into_inner();
-    pipe.redraw(|app| app.set_view(before), &zones);
-    let (start, draws) = (pipe.work(), pipe.draws());
-    let updates = pipe.redraw(|app| app.set_view(view), &zones).len();
-    count(counted(
-        &format!("turn/{page}"),
-        start,
-        pipe.work(),
-        updates,
-    ));
-    assert_eq!(pipe.draws(), draws + 1);
-    hide(pipe.next());
-}
-
-/// One box ticked: through the pipeline, and as one tracked area on a surface.
+/// One box ticked, through the pipeline.
 fn change(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(String)) {
     let zones = Zones::default();
     let (x, y, w, h) = ui::target_rect(BOX);
@@ -302,50 +215,7 @@ fn change(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(Strin
     pipe.tap(at_x, at_y);
     let updates = pipe.advance(|_| {}, &zones).len();
     count(counted("change/checkbox", start, pipe.work(), updates));
-    // One frame at a time on the device: the pipeline goes before the surface comes.
     hide(pipe.next());
-    drop(pipe);
-
-    let (surface, app) = Surface::tracking(E1003, boxes);
-    surface.settle();
-    report(timed(
-        "area/tracking",
-        runs,
-        || {},
-        || {
-            tracked_draw(&surface, at_x, at_y, &zones);
-        },
-    ));
-    let start = surface.work();
-    tracked_draw(&surface, at_x, at_y, &zones);
-    count(counted("area/tracking", start, surface.work(), 1));
-    // The partial walks a small change makes, through the surface alone: a control to tell
-    // where code lands from what a change costs.
-    report(timed(
-        "tap/walk",
-        runs,
-        || {},
-        || {
-            surface.tap(at_x, at_y);
-            black_box(surface.render_changed(&zones));
-        },
-    ));
-    let start = surface.work();
-    surface.tap(at_x, at_y);
-    let areas = surface.render_changed(&zones).len();
-    count(counted("tap/walk", start, surface.work(), areas));
-    hide(&app);
-}
-
-/// A tap, then the changed areas drawn as `Pipeline::advance` does: on the grid, in one pass.
-fn tracked_draw(surface: &Surface, x: u16, y: u16, zones: &Zones) {
-    surface.tap(x, y);
-    let areas: Vec<_> = (surface.changed_areas().iter())
-        .map(|a| a.aligned(&E1003))
-        .collect();
-    surface.draw_near(&areas, ui::INK_BLEED, zones, |_, _, levels| {
-        black_box(levels);
-    });
 }
 
 /// Every control's looks on `view`.
