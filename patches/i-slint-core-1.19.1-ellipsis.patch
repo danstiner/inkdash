@@ -1,0 +1,92 @@
+diff -ruN a/textlayout/sharedparley/layout.rs b/textlayout/sharedparley/layout.rs
+--- a/textlayout/sharedparley/layout.rs
++++ b/textlayout/sharedparley/layout.rs
+@@ -4,7 +4,7 @@
+ //! From shaped paragraphs to a [`Layout`]: line breaking, alignment, and the elision and
+ //! `max-lines` cuts, plus the queries the entry points ask of the result.
+ 
+-use super::shaping::{Brush, TextParagraph};
++use super::shaping::{Brush, EllipsisKey, TextParagraph};
+ use super::*;
+ use crate::items::TextCursorAffinity;
+ 
+@@ -113,6 +113,37 @@
+     }
+ }
+ 
++/// The ellipsis glyph of a font request, which the same text of the same font shares.
++type EllipsisGlyph = Option<(parley::layout::Glyph, parley::FontData)>;
++
++/// 16 slots: the distinct font requests a page elides text with, with room to spare.
++const ELLIPSIS_SLOTS: usize = 16;
++
++/// A fixed store, made once, that keeps the glyphs of the last `ELLIPSIS_SLOTS` font requests and
++/// replaces them in turn.
++struct EllipsisCache {
++    slots: [Option<(EllipsisKey, EllipsisGlyph)>; ELLIPSIS_SLOTS],
++    next: usize,
++}
++
++impl EllipsisCache {
++    fn get_or_make(&mut self, key: EllipsisKey, make: impl FnOnce() -> EllipsisGlyph) -> EllipsisGlyph {
++        if let Some((_, glyph)) = self.slots.iter().flatten().find(|(k, _)| *k == key) {
++            return glyph.clone();
++        }
++        let glyph = make();
++        self.slots[self.next] = Some((key, glyph.clone()));
++        self.next = (self.next + 1) % ELLIPSIS_SLOTS;
++        glyph
++    }
++}
++
++std::thread_local! {
++    static ELLIPSES: core::cell::RefCell<EllipsisCache> = const {
++        core::cell::RefCell::new(EllipsisCache { slots: [const { None }; ELLIPSIS_SLOTS], next: 0 })
++    };
++}
++
+ pub(super) fn layout(
+     layout_builder: &LayoutWithoutLineBreaksBuilder,
+     font_context: &mut FontContext,
+@@ -162,7 +193,11 @@
+     let elision_info = if let (TextOverflow::Elide, Some(max_physical_width)) =
+         (options.text_overflow, max_physical_width)
+     {
+-        get_ellipsis_glyph(font_context).map(|(ellipsis_glyph, font_for_ellipsis_glyph)| {
++        ELLIPSES
++            .with_borrow_mut(|cache| {
++                cache.get_or_make(layout_builder.ellipsis_key(), || get_ellipsis_glyph(font_context))
++            })
++            .map(|(ellipsis_glyph, font_for_ellipsis_glyph)| {
+             ElisionInfo { ellipsis_glyph, font_for_ellipsis_glyph, max_physical_width }
+         })
+     } else {
+diff -ruN a/textlayout/sharedparley/shaping.rs b/textlayout/sharedparley/shaping.rs
+--- a/textlayout/sharedparley/shaping.rs
++++ b/textlayout/sharedparley/shaping.rs
+@@ -29,6 +29,9 @@
+     pub(super) link_color: Option<Color>,
+ }
+ 
++/// The font request, line-height factor and scale factor of an ellipsis, as bits.
++pub(super) type EllipsisKey = (Option<FontRequest>, Option<u32>, u32);
++
+ pub(super) struct LayoutWithoutLineBreaksBuilder {
+     font_request: Option<FontRequest>,
+     /// See [`crate::item_rendering::RenderString::line_height_factor`].
+@@ -64,6 +67,15 @@
+             pixel_size,
+             overflow_wrap_anywhere: true,
+         }
++    }
++
++    /// What the glyph of an ellipsis depends on.
++    pub(super) fn ellipsis_key(&self) -> EllipsisKey {
++        (
++            self.font_request.clone(),
++            self.line_height_factor.map(f32::to_bits),
++            self.scale_factor.get().to_bits(),
++        )
+     }
+ 
+     fn ranged_builder<'a>(
