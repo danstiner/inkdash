@@ -417,20 +417,26 @@ pub fn a_minute_that_changes_the_width_is_still_du() -> Result<(), String> {
     let digits = t.digits();
     let sent = t.to(2 * H);
     eq(
-        sent.iter()
-            .all(|s| s.1 == Waveform::Du && digits.holds(s.0)),
+        !sent.is_empty()
+            && sent
+                .iter()
+                .all(|s| s.1 == Waveform::Du && digits.holds(s.0)),
         true,
-    )?;
+    )
+    .map_err(|e| format!("{sent:?}: {e}"))?;
     // The same in 24-hour; 9:59 to 10:00 adds a digit to the hours.
     for (from, to) in [(11 * H + 59, 12 * H), (9 * H + 59, 10 * H)] {
         let mut t = Ticker::new(twenty_four(), from);
         let digits = t.digits();
         let sent = t.to(to);
         eq(
-            sent.iter()
-                .all(|s| s.1 == Waveform::Du && digits.holds(s.0)),
+            !sent.is_empty()
+                && sent
+                    .iter()
+                    .all(|s| s.1 == Waveform::Du && digits.holds(s.0)),
             true,
-        )?;
+        )
+        .map_err(|e| format!("{from} to {to}: {sent:?}: {e}"))?;
     }
     Ok(())
 }
@@ -473,6 +479,7 @@ pub fn ten_o_clock_is_one_du_update_and_leaves_no_grey_in_the_cut() -> Result<()
     // The hours gain a digit and the names stay: a flash is for what the cut does not hold.
     let mut t = Ticker::new(sample_state(), 9 * H + 59);
     let sent = t.to(10 * H);
+    eq(sent.len(), 1).map_err(|e| format!("{sent:?}: {e}"))?;
     eq(
         sent.iter()
             .all(|s| s.1 == Waveform::Du && t.digits().holds(s.0)),
