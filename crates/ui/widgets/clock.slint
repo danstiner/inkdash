@@ -36,12 +36,14 @@ export component Clock inherits Rectangle {
         text: ClockText.time;
     }
     weekday := Headline {
+        elide: true;
         x: root.beside;
         y: root.weekday-baseline - Type.headline.baseline;
         width: root.width - root.beside;
         text: ClockText.weekday;
     }
     date := BodySecondary {
+        elide: true;
         x: root.beside;
         y: root.date-baseline - Type.body-secondary.baseline;
         width: root.width - root.beside;
