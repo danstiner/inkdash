@@ -67,7 +67,7 @@ impl Part {
     }
 }
 
-/// What each part took since the last `take`.
+/// What each part took since the last `start`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Report {
     /// Time in each part, in the order of `PARTS`, in nanoseconds.
@@ -139,7 +139,7 @@ mod on {
     }
 
     impl State {
-        /// Charges the time since the last change to the open part, and returns now.
+        /// Charges the time since the last change to the open part.
         fn charge(&mut self) {
             let now = match CLOCK.get() {
                 Some(clock) => clock(),
