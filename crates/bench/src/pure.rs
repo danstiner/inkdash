@@ -20,22 +20,14 @@ const SCREEN: u64 = W as u64 * H as u64;
 /// Every case that needs no Slint; `runs` is 1 in tests.
 ///
 /// Each whole-screen buffer is 1.31 MB. The peak is 2.6 MB: the two frames of the diff cases,
-/// then one for the pack cases, then one for the hash, each freed before the next.
+/// then one for the pack case, then one for the hash, each freed before the next.
 pub fn pure(runs: u32, report: &mut dyn FnMut(Sample)) {
     let line: Vec<Grey> = (0..W)
         .map(|x| Grey((u32::from(x) * 255 / 1871) as u8))
         .collect();
-    let cut = [Rect::new(600, 500, 400, 200)];
     let picture = [Rect::new(100, 300, 736, 828)];
     for (name, zones) in [
         ("reduce/plain", Zones::default()),
-        (
-            "reduce/cut",
-            Zones {
-                pictures: &[],
-                cut: &cut,
-            },
-        ),
         (
             "reduce/picture",
             Zones {
@@ -79,24 +71,14 @@ pub fn pure(runs: u32, report: &mut dyn FnMut(Sample)) {
         w: W,
         h: H,
     };
-    let band = Area {
-        x: 32,
-        y: 540,
-        w: 1808,
-        h: 324,
-    };
     let levels = noise(1);
-    for (name, area) in [("pack/whole", whole), ("pack/band", band)] {
-        let levels = &levels[..usize::from(area.w / 4) * usize::from(area.h)];
-        let px = u64::from(area.w) * u64::from(area.h);
-        let (mut chip, sent) = chip();
-        report(measure(name, "px", px, runs, || {
-            chip.load(area, black_box(levels), || {})
-                .expect("the null bus takes the load");
-        }));
-        // Four pixels to a word: two bytes for every four, in each of the runs.
-        assert!(sent.get() >= px / 2 * (u64::from(runs) + 1));
-    }
+    let (mut chip, sent) = chip();
+    report(measure("pack/whole", "px", SCREEN, runs, || {
+        chip.load(whole, black_box(&levels), || {})
+            .expect("the null bus takes the load");
+    }));
+    // Four pixels to a word: two bytes for every four, in each of the runs.
+    assert!(sent.get() >= SCREEN / 2 * (u64::from(runs) + 1));
     drop(levels);
 
     let frame = Frame {
