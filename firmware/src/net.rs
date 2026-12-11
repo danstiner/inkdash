@@ -1,10 +1,9 @@
 //! Wi-Fi, and the thread that holds the link to the add-on over it.
 //!
-//! Both threads run on core 0 with the radio's tasks, never on the UI thread's core. The
-//! network's name and password reach ESP-IDF only through `up`, which keeps nothing of its
-//! own in flash: the station's configuration lives in RAM. ESP-IDF's `wifi` and
-//! `esp_netif_handlers` tags would log the network's name and address, so `quiet_idf` lifts
-//! them to WARN before anything starts.
+//! Both threads run on core 0 with the radio's tasks, never on the UI thread's core.
+//! Credentials reach ESP-IDF only through `up`, in RAM — nothing in flash. ESP-IDF's
+//! `wifi` and `esp_netif_handlers` tags would log the network's name and address, so
+//! `quiet_idf` lifts them to WARN before anything starts.
 
 use std::cell::Cell;
 use std::io;

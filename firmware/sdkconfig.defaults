@@ -40,21 +40,20 @@ CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 CONFIG_ESP_WIFI_NVS_ENABLED=n
 # The radio's work stays on core 0; the UI has core 1 to itself.
 CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
-# Internal RAM with the radio on. The radio must leave 32 KB at the lowest point. With the
-# first page drawn the UI alone leaves 72 KB; Wi-Fi's init then took 38 KB (static RX buffers
-# of 10 at the default, 16 with the option below). Measured one after the other:
+# Internal RAM with the radio on. The floor is 32 KB free. The UI alone leaves 72 KB after
+# the first draw; Wi-Fi's init took 38 KB (10 static RX buffers at the default, 16 with
+# the option below).
 #   RX buffers 10 -> 4 and dynamic 32 -> 8:  +10 KB
 #   IRAM optimisations of Wi-Fi and lwIP off: +18 KB (IRAM comes out of the same SRAM)
-#   static TX buffers 16 -> 6: 0 (they are not internal); AMPDU off, 6 management buffers,
-#   lwIP send and receive windows halved, 4 sockets: +0.7 KB together, so left alone.
-# The lowest then is the UI's own peak while drawing, 39,828 bytes (target 32 KB); with the
-# link up and the page drawn 58.8 KB are free.
+#   static TX buffers 16 -> 6: 0 (not internal); AMPDU off, 6 management buffers, lwIP
+#   windows halved, 4 sockets: +0.7 KB together, left alone.
+# Low point is the UI's draw peak: 39,828 bytes free (target 32 KB); steady state 58.8 KB.
 CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=4
 CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=8
 CONFIG_ESP_WIFI_IRAM_OPT=n
 CONFIG_ESP_WIFI_RX_IRAM_OPT=n
 CONFIG_LWIP_IRAM_OPTIMIZATION=n
 # Not CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP: it raises the defaults to 16 static RX buffers
-# and a block-ack window of 16, which the radio wants from internal RAM. Alone at threshold
-# 256 the radio's init failed (12 of 16 buffers) with 72 KB free, and begun during the first
-# draw it left the draw 151 bytes.
+# and a block-ack window of 16, which the radio wants from internal RAM. At threshold 256
+# alone, init failed (12 of 16 buffers) with 72 KB free; begun during the first draw it
+# left 151 bytes.
