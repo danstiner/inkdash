@@ -132,5 +132,11 @@ fn main() {
     let config = CompilerConfiguration::new()
         .embed_resources(EmbedResourcesKind::EmbedFiles)
         .with_edition((1, 19));
-    slint_build::compile_with_config("app.slint", config).unwrap();
+    // Each entry exports `App`; the gallery's has the pages too.
+    let entry = if env::var_os("CARGO_FEATURE_GALLERY").is_some() {
+        "app-gallery.slint"
+    } else {
+        "app.slint"
+    };
+    slint_build::compile_with_config(entry, config).unwrap();
 }

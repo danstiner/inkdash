@@ -16,7 +16,7 @@ use render::{
     Controller, E1003, Frame, Pipeline, Rect, Runner, Waveform, Zones, send, send_loaded,
 };
 use slint::{ComponentHandle, Model};
-use ui::Gallery;
+use ui::gallery::Gallery;
 
 use crate::alloc;
 use crate::board::Board;
@@ -470,7 +470,7 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
             (updates, streamed, draw, t.elapsed())
         });
         // The first turn of the first round and the turn that starts the second: cold, then warm.
-        if turn % ui::views().len() == 0 {
+        if turn % ui::gallery::views().len() == 0 {
             alloc::mark(if turn == 0 {
                 "page turn, cold"
             } else {
@@ -684,7 +684,7 @@ fn runner_phases(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()
     alloc::mark("first draw");
 
     let mut pressed = None;
-    for turn in 0..ui::views().len() {
+    for turn in 0..ui::gallery::views().len() {
         page.next();
         alloc::reset();
         runner.redraw(|app| page.apply(app));
@@ -746,7 +746,7 @@ fn sweep_draws(limit: usize) -> anyhow::Result<()> {
     let mut page = Gallery::default();
     let mut rounds = [Vec::new(), Vec::new()];
     for round in &mut rounds {
-        for _ in 0..ui::views().len() {
+        for _ in 0..ui::gallery::views().len() {
             page.next();
             let t = Instant::now();
             pipe.redraw(|app| page.apply(app), &zones);
@@ -766,7 +766,7 @@ fn sweep_draws(limit: usize) -> anyhow::Result<()> {
         "sweep [{limit}]: all {} pages: first draw {} ms, cold {} ms, warm {} ms, \
          internal lowest during the draws {internal}, psram lowest during the draws {psram}; \
          cold/warm ms by page: {}",
-        ui::views().len(),
+        ui::gallery::views().len(),
         first.as_millis(),
         total(&rounds[0]),
         total(&rounds[1]),
