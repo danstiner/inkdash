@@ -30,7 +30,7 @@ pub struct Device<'a> {
     /// The temperature declared for the real waveform tables.
     declared: u16,
     /// A waveform started by `show`: when, and what.
-    running: Option<(Instant, &'static str, Rect)>,
+    running: Option<(Instant, &'static str, Rect, bool)>,
     /// The waveforms that finished while `recording`: name, area, milliseconds.
     shows: Vec<(&'static str, Rect, u128)>,
     recording: bool,
@@ -53,6 +53,13 @@ impl<'a> Device<'a> {
     pub fn record(&mut self, on: bool) {
         self.shows.clear();
         self.recording = on;
+    }
+
+    /// Keeps a waveform that has ended, while recording.
+    fn note(&mut self, what: &'static str, area: Rect, at: Instant) {
+        if self.recording && self.shows.len() < SHOWS {
+            self.shows.push((what, area, at.elapsed().as_millis()));
+        }
     }
 
     /// The waveforms kept, up to `SHOWS`.
@@ -159,9 +166,9 @@ impl<'a> Device<'a> {
     /// by the caller.
     pub fn wait_quiet(&mut self) -> anyhow::Result<Option<String>> {
         self.board.panel.wait()?;
-        Ok(self.running.take().map(|(at, what, area)| {
-            if self.recording && self.shows.len() < SHOWS {
-                self.shows.push((what, area, at.elapsed().as_millis()));
+        Ok(self.running.take().map(|(at, what, area, noted)| {
+            if !noted {
+                self.note(what, area, at);
             }
             format!(
                 "show [{what} {}x{}]: {} ms",
@@ -197,10 +204,16 @@ impl render::Controller for Device<'_> {
 
     fn busy(&mut self) -> bool {
         // An error looks busy, so no command goes out on a line that failed.
-        self.board.panel.busy().unwrap_or_else(|e| {
+        let busy = self.board.panel.busy().unwrap_or_else(|e| {
             log::error!("panel: ready line: {e:?}");
             true
-        })
+        });
+        // The waveform ended by the time it was asked: as long as the loop's polling.
+        if !busy && let Some((at, what, area, false)) = self.running {
+            self.note(what, area, at);
+            self.running = Some((at, what, area, true));
+        }
+        busy
     }
 
     fn wait(&mut self) -> anyhow::Result<()> {
@@ -241,7 +254,7 @@ impl render::Controller for Device<'_> {
             },
             mode,
         )?;
-        self.running = Some((Instant::now(), name, area));
+        self.running = Some((Instant::now(), name, area, false));
         Ok(())
     }
 
