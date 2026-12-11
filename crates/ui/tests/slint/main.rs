@@ -1,6 +1,8 @@
 mod buttons;
 mod checkbox;
+mod clock;
 mod controls;
+mod cuts;
 mod dashboard;
 mod four_bits;
 mod glyphs;
@@ -448,6 +450,102 @@ fn main() {
             ),
             Case::new("dashboard_golden", dashboard::dashboard_golden),
             Case::new(
+                "the_slots_take_their_widgets_in_protocol_order",
+                dashboard::the_slots_take_their_widgets_in_protocol_order,
+            ),
+            Case::new(
+                "the_digits_touch_the_slot_s_top_and_stay_inside_it",
+                clock::the_digits_touch_the_slot_s_top_and_stay_inside_it,
+            ),
+            Case::new(
+                "the_digits_are_black_and_white_and_the_names_are_not",
+                clock::the_digits_are_black_and_white_and_the_names_are_not,
+            ),
+            Case::new(
+                "the_names_sit_32_px_after_the_widest_time",
+                clock::the_names_sit_32_px_after_the_widest_time,
+            ),
+            Case::new(
+                "the_names_stay_as_the_minutes_change",
+                clock::the_names_stay_as_the_minutes_change,
+            ),
+            Case::new(
+                "the_time_ends_with_the_widest_at_every_minute",
+                clock::the_time_ends_with_the_widest_at_every_minute,
+            ),
+            Case::new(
+                "the_names_move_when_the_digit_count_changes",
+                clock::the_names_move_when_the_digit_count_changes,
+            ),
+            Case::new(
+                "the_weekday_s_capitals_are_level_with_the_digits_cap_line",
+                clock::the_weekday_s_capitals_are_level_with_the_digits_cap_line,
+            ),
+            Case::new(
+                "the_date_s_baseline_is_48_px_under_the_weekday_s",
+                clock::the_date_s_baseline_is_48_px_under_the_weekday_s,
+            ),
+            Case::new(
+                "the_names_end_inside_the_slot",
+                clock::the_names_end_inside_the_slot,
+            ),
+            Case::new(
+                "a_device_not_set_up_draws_nothing_in_top_1",
+                clock::a_device_not_set_up_draws_nothing_in_top_1,
+            ),
+            Case::new(
+                "top_1_shows_the_clock_and_the_rest_stand_in",
+                clock::top_1_shows_the_clock_and_the_rest_stand_in,
+            ),
+            Case::new(
+                "a_new_day_redraws_only_the_clock",
+                clock::a_new_day_redraws_only_the_clock,
+            ),
+            Case::new(
+                "the_clock_s_boxes_stay_clear_of_the_other_slots",
+                clock::the_clock_s_boxes_stay_clear_of_the_other_slots,
+            ),
+            Case::new(
+                "a_minute_is_one_du_update_inside_the_digits",
+                clock::a_minute_is_one_du_update_inside_the_digits,
+            ),
+            Case::new(
+                "an_hour_of_minutes_is_sixty_du_updates",
+                clock::an_hour_of_minutes_is_sixty_du_updates,
+            ),
+            Case::new(
+                "a_minute_that_changes_the_width_is_still_du",
+                clock::a_minute_that_changes_the_width_is_still_du,
+            ),
+            Case::new(
+                "midnight_is_du_over_the_digits_and_gc16_over_the_names",
+                clock::midnight_is_du_over_the_digits_and_gc16_over_the_names,
+            ),
+            Case::new(
+                "midnight_without_a_leading_zero_is_gc16_over_the_digits",
+                clock::midnight_without_a_leading_zero_is_gc16_over_the_digits,
+            ),
+            Case::new(
+                "ten_o_clock_is_one_gc16_update_and_leaves_no_grey_in_the_cut",
+                clock::ten_o_clock_is_one_gc16_update_and_leaves_no_grey_in_the_cut,
+            ),
+            Case::new(
+                "the_frame_after_many_minutes_equals_a_fresh_render",
+                clock::the_frame_after_many_minutes_equals_a_fresh_render,
+            ),
+            Case::new(
+                "a_cut_reports_its_box_in_screen_pixels",
+                cuts::a_cut_reports_its_box_in_screen_pixels,
+            ),
+            Case::new(
+                "a_cut_under_a_false_if_is_not_listed",
+                cuts::a_cut_under_a_false_if_is_not_listed,
+            ),
+            Case::new(
+                "asking_for_cuts_draws_nothing",
+                cuts::asking_for_cuts_draws_nothing,
+            ),
+            Case::new(
                 "each_column_s_targets_are_exactly_its_size",
                 touch::each_column_s_targets_are_exactly_its_size,
             ),
@@ -592,6 +690,18 @@ fn main() {
             Case::new(
                 "a_swipe_turns_the_page_and_taps_nothing",
                 runner::a_swipe_turns_the_page_and_taps_nothing,
+            ),
+            Case::new(
+                "a_minute_on_the_runner_is_one_load_and_one_du_show",
+                runner::a_minute_on_the_runner_is_one_load_and_one_du_show,
+            ),
+            Case::new(
+                "a_minute_behind_a_page_change_is_folded_into_its_gc16",
+                runner::a_minute_behind_a_page_change_is_folded_into_its_gc16,
+            ),
+            Case::new(
+                "a_minute_ahead_of_a_page_change_is_replaced_by_it",
+                runner::a_minute_ahead_of_a_page_change_is_replaced_by_it,
             ),
         ],
     )

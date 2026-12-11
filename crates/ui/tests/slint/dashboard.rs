@@ -7,7 +7,7 @@ use crate::{MARGIN, SPAN, STEP, cell, ink_inside, page, show, sized, taps_of, wh
 
 /// The nine slots of the overview layout, from the app's own `Grid`: two on top, three in the middle,
 /// four at the bottom.
-fn slots(app: &ui::App) -> Vec<Rect> {
+pub fn slots(app: &ui::App) -> Vec<Rect> {
     let g = app.global::<ui::Grid>();
     let at = |column: i32, span: i32, y: f32, h: f32| {
         Rect::new(
@@ -27,7 +27,8 @@ fn slots(app: &ui::App) -> Vec<Rect> {
 pub fn the_slots_sit_on_the_grid() -> Result<(), String> {
     let (surface, app) = show(View::Dashboard);
     let p = page(&surface);
-    for s in slots(&app) {
+    // Top 1 holds the clock, which has no outline.
+    for s in slots(&app).into_iter().skip(1) {
         // A stand-in's outline is its slot, no more and no less.
         eq(ink_inside(&p, s)?, whole(s))?;
     }
@@ -141,9 +142,42 @@ pub fn a_widget_fills_any_slot() -> Result<(), String> {
     Ok(())
 }
 
+/// The overview's slots name their widgets by `App.widgets`, slot n by `widgets[n]`, in the
+/// order of `protocol::overview`: top left to right, then middle, then bottom.
+pub fn the_slots_take_their_widgets_in_protocol_order() -> Result<(), String> {
+    use slint::Model;
+    let (_surface, app) = show(View::Dashboard);
+    let given: Vec<_> = app.get_widgets().iter().collect();
+    eq(given, ui::dashboard::WIDGETS.to_vec())?;
+    let layout = include_str!("../../layouts/overview.slint");
+    let field = |key: &str| -> Vec<String> {
+        layout
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix(key)?.strip_suffix(';'))
+            .map(String::from)
+            .collect()
+    };
+    let names = [
+        "Top 1", "Top 2", "Middle 1", "Middle 2", "Middle 3", "Bottom 1", "Bottom 2", "Bottom 3",
+        "Bottom 4",
+    ];
+    eq(field("name: "), names.map(|n| format!("\"{n}\"")).to_vec())?;
+    let indexes = (0..9)
+        .map(|n| format!("root.widgets[{n}]"))
+        .collect::<Vec<_>>();
+    eq(field("widget: "), indexes)
+}
+
 pub fn dashboard_golden() -> Result<(), String> {
-    let (surface, _app) = show(View::Dashboard);
-    golden!(page(&surface), "dashboard")
+    let (surface, app) = show(View::Dashboard);
+    ui::dashboard::show_sample(&app);
+    // As the panel draws it, the digits black and white.
+    let cut = ui::cuts(&app);
+    let zones = Zones {
+        pictures: &[],
+        cut: &cut,
+    };
+    golden!(golden::Image::of(&surface.render(&zones)), "dashboard")
 }
 
 /// A twelve-hour home and a 24-hour one, the way the add-on writes them.

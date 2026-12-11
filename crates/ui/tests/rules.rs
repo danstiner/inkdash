@@ -153,8 +153,8 @@ fn lengths_finds_every_unit_and_only_units() {
 #[test]
 fn only_the_tokens_hold_sizes_and_fonts() {
     for file in slint_files(env!("CARGO_MANIFEST_DIR")) {
-        // The font test page sets raw fonts and sizes.
-        if file.ends_with("gallery/glyphs.slint") {
+        // The font test page sets raw fonts and sizes, and the cuts page raw places.
+        if file.ends_with("gallery/glyphs.slint") || file.ends_with("gallery/cuts.slint") {
             continue;
         }
         // App's default family comes from Type.sans.
@@ -200,8 +200,9 @@ fn widgets_and_layouts_keep_to_their_contract() {
         for line in std::fs::read_to_string(&file).unwrap().lines() {
             if line.starts_with("import") {
                 let from = line.split('"').nth(1).unwrap_or_default();
+                // A layout names no widget: it places slots, and each shows what it is told to.
                 assert!(
-                    from == "../design/tokens.slint" || from.starts_with("../widgets/"),
+                    from == "../design/tokens.slint" || from == "../widgets/widget.slint",
                     "{file:?}: {line}"
                 );
             }

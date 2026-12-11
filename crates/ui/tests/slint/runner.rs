@@ -6,9 +6,12 @@ use golden::{Image, eq};
 use render::model::{Command, Model};
 use render::{Controller, E1003, Event, Frame, Rect, Runner, Surface, Waveform, Zones};
 use slint::{ComponentHandle, Model as _};
+use ui::clock::Widest;
+use ui::dashboard::{sample_state, show as say};
 use ui::{Gallery, View};
 
 use crate::buttons::BUTTONS;
+use crate::clock::seen;
 use crate::{centre, taps_of};
 
 fn ms(n: u64) -> Duration {
@@ -37,7 +40,7 @@ fn rig(set: impl FnOnce(&ui::App)) -> Result<Rig, String> {
         ui::INK_BLEED,
         make,
         ui::controls,
-        |_| Vec::new(),
+        ui::cuts,
         Model::new(E1003),
     );
     Ok(Rig {
@@ -638,4 +641,97 @@ pub fn an_ordinary_tap_changes_nothing_under_the_held_control() -> Result<(), St
         eq((view as u8, released), (view as u8, own))?;
     }
     Ok(())
+}
+
+/// `view` with the clock at `minute`, drawn whole through the app's cuts.
+fn fresh_through_cuts(view: View, minute: i64) -> Frame {
+    let (surface, app) = Surface::new(E1003, ui::app);
+    let mut widest = Widest::new(app.measure_clock_digits());
+    say(&app, &seen(&sample_state(), minute), &mut widest);
+    app.set_view(view);
+    app.show().unwrap();
+    let cut = ui::cuts(&app);
+    surface.render(&Zones {
+        pictures: &[],
+        cut: &cut,
+    })
+}
+
+/// The panel's commands since `log` was last cleared, less the table switches.
+fn sent(rig: &mut Rig) -> Vec<Command> {
+    let log = &rig.r.controller().log;
+    let all = log.iter().map(|(_, c)| *c);
+    all.filter(|c| !matches!(c, Command::Table(_))).collect()
+}
+
+/// A runner on `view`, saying minute `from`, with the clock's widest times.
+fn ticking(view: View, from: i64) -> Result<(Rig, Widest), String> {
+    let mut rig = rig(|app| app.set_view(view))?;
+    let mut widest = Widest::new(rig.r.next().measure_clock_digits());
+    rig.r
+        .change(|app| say(app, &seen(&sample_state(), from), &mut widest));
+    rig.settle()?;
+    rig.r.controller().log.clear();
+    Ok((rig, widest))
+}
+
+const MINUTE: i64 = 9 * 60 + 41;
+
+pub fn a_minute_on_the_runner_is_one_load_and_one_du_show() -> Result<(), String> {
+    let (mut rig, mut widest) = ticking(View::Dashboard, MINUTE)?;
+    rig.r
+        .change(|app| say(app, &seen(&sample_state(), MINUTE + 1), &mut widest));
+    rig.settle()?;
+    let sent = sent(&mut rig);
+    let [Command::Load(load), Command::Show(area, Waveform::Du)] = sent[..] else {
+        return Err(format!("sent {sent:?}"));
+    };
+    eq(load, area)?;
+    let cut = ui::cuts(rig.r.next())[0].aligned(&E1003);
+    eq(cut.holds(area), true)?;
+    eq(
+        rig.r.controller().panel.levels == fresh_through_cuts(View::Dashboard, MINUTE + 1).levels,
+        true,
+    )
+}
+
+pub fn a_minute_behind_a_page_change_is_folded_into_its_gc16() -> Result<(), String> {
+    let (mut rig, mut widest) = ticking(View::Checkbox, MINUTE)?;
+    // The page change is queued, and the minute comes while it waits.
+    rig.r.redraw(|app| app.set_view(View::Dashboard));
+    rig.r
+        .change(|app| say(app, &seen(&sample_state(), MINUTE + 1), &mut widest));
+    rig.settle()?;
+    let shows: Vec<Waveform> = sent(&mut rig)
+        .iter()
+        .filter_map(|c| match c {
+            Command::Show(_, w) => Some(*w),
+            _ => None,
+        })
+        .collect();
+    eq(shows, vec![Waveform::Gc16])?;
+    eq(
+        rig.r.controller().panel.levels == fresh_through_cuts(View::Dashboard, MINUTE + 1).levels,
+        true,
+    )
+}
+
+pub fn a_minute_ahead_of_a_page_change_is_replaced_by_it() -> Result<(), String> {
+    let (mut rig, mut widest) = ticking(View::Dashboard, MINUTE)?;
+    rig.r
+        .change(|app| say(app, &seen(&sample_state(), MINUTE + 1), &mut widest));
+    rig.r.redraw(|app| app.set_view(View::Checkbox));
+    rig.settle()?;
+    let shows: Vec<Waveform> = sent(&mut rig)
+        .iter()
+        .filter_map(|c| match c {
+            Command::Show(_, w) => Some(*w),
+            _ => None,
+        })
+        .collect();
+    eq(shows, vec![Waveform::Gc16])?;
+    eq(
+        rig.r.controller().panel.levels == fresh_through_cuts(View::Checkbox, MINUTE + 1).levels,
+        true,
+    )
 }
