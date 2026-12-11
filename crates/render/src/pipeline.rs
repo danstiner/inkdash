@@ -279,8 +279,8 @@ impl<T> Pipeline<T> {
     /// `redraw`, saying as it goes which rows of the frame shown are final. `rows(frame, ready)`
     /// is called once the changes found so far cover `WHOLE_SHARE` of the screen, and so the
     /// whole screen is sure to be sent, and then as each row begins: `frame`'s first `ready` rows
-    /// will not change, and the last call, once the draw is done, has every row. A redraw that sends areas, or
-    /// nothing, never calls it. Rows are final when the first of them is given, in order.
+    /// will not change, and the last call, once the draw is done, has every row. A redraw that
+    /// sends areas, or nothing, never calls it.
     pub fn redraw_with(
         &mut self,
         change: impl FnOnce(&T),

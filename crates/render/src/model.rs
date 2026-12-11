@@ -17,7 +17,7 @@ pub trait Controller {
 
     /// Runs `draw`, which draws a page turn into the kept frame. Its `rows` closure says, as it
     /// goes, that the frame's first `ready` rows are final (in order, and once the turn is sure
-    /// to be sent whole): a controller that can sends them to its memory meanwhile, and has
+    /// to be sent whole): a controller that can do so sends them to its memory meanwhile, and has
     /// sent every one when `ready` is the screen's height. Returns what `draw` did, and whether
     /// the whole screen is in the controller's memory, as `load` of it would leave it; if not,
     /// nothing was changed there that a later `load` of the screen does not redo.

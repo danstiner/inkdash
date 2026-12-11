@@ -302,8 +302,6 @@ impl render::Controller for Device<'_> {
     }
 
     fn stream<R>(&mut self, draw: impl FnOnce(&mut dyn FnMut(&[u16], u16)) -> R) -> (R, bool) {
-        // Only a whole-screen turn streams: a look or a press is a few KB, over in a few ms, and
-        // the queue's wake-up for each chunk would cost more than it hides.
         if render::Controller::busy(self) {
             return (draw(&mut |_, _| {}), false);
         }

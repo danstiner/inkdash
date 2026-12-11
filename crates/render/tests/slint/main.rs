@@ -1199,7 +1199,7 @@ fn a_runner_turn_loads_the_screen_once_and_shows_it() -> Result<(), String> {
     eq(r.shown().levels == fresh(|c| c.set_wash(true)).levels, true)
 }
 
-/// A turn made while a waveform runs is loaded when its turn comes, as it always was.
+/// A turn made while a waveform runs is loaded when its turn comes.
 fn a_runner_turn_during_a_waveform_loads_when_it_can() -> Result<(), String> {
     let mut r = runner()?;
     r.change(|c| c.set_lit(true));
