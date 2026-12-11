@@ -11,6 +11,39 @@ use crate::{Scheduler, Update, Zones};
 const SLOP: u16 = 36;
 const SWIPE: u16 = 144;
 
+/// Events waiting for `step`: a report gives at most one, `quiet` one, and the firmware reads
+/// at most its I/O queue's 128 reports between steps, so 129 hold every one it can give.
+const EVENTS: usize = 129;
+
+/// A fixed backlog of events, made at start. When full, the oldest is dropped and counted: a
+/// press has already started and a lift already ended it in the scheduler, so what is lost is
+/// only what the component would have been told.
+struct Events {
+    items: VecDeque<Event>,
+    dropped: u32,
+}
+
+impl Events {
+    fn new() -> Self {
+        Self {
+            items: VecDeque::with_capacity(EVENTS),
+            dropped: 0,
+        }
+    }
+
+    fn push(&mut self, event: Event) {
+        if self.items.len() == EVENTS {
+            self.items.pop_front();
+            self.dropped += 1;
+        }
+        self.items.push_back(event);
+    }
+
+    fn pop(&mut self) -> Option<Event> {
+        self.items.pop_front()
+    }
+}
+
 /// What a step did. With neither, there is nothing to do until a touch report comes or the
 /// panel's controller is free: wait for a report, as long as you like once `settled`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -39,7 +72,7 @@ pub struct Runner<T, C: Controller> {
     /// How long the touch controller has been listened to: the gestures' clock, so a step
     /// that took long, with nobody listening, ends no touch.
     listened: Duration,
-    events: VecDeque<Event>,
+    events: Events,
     looks: usize,
 }
 
@@ -77,7 +110,7 @@ impl<T, C: Controller> Runner<T, C> {
             within: None,
             left: false,
             listened: Duration::ZERO,
-            events: VecDeque::new(),
+            events: Events::new(),
             looks: 0,
         };
         runner.change(|_| {});
@@ -159,7 +192,7 @@ impl<T, C: Controller> Runner<T, C> {
                 other
             }
         };
-        self.events.push_back(event);
+        self.events.push(event);
     }
 
     /// A state change: its updates take their turn on the panel, and the looks of the
@@ -253,7 +286,7 @@ impl<T, C: Controller> Runner<T, C> {
             &self.pipeline.pressed().levels,
         );
         let sent = self.scheduler.step(&mut self.controller, shown, pressed)?;
-        let event = self.events.pop_front();
+        let event = self.events.pop();
         if let Some(Event::Tap((x, y))) = event {
             self.pipeline.tap(x, y);
             self.change(|_| {});
@@ -263,7 +296,7 @@ impl<T, C: Controller> Runner<T, C> {
 
     /// No event waits, and the panel shows the component with every control prepared.
     pub fn settled(&self) -> bool {
-        self.events.is_empty() && self.scheduler.settled()
+        self.events.items.is_empty() && self.scheduler.settled()
     }
 
     /// The presses that have finished since the last call, oldest first.
@@ -282,9 +315,32 @@ impl<T, C: Controller> Runner<T, C> {
         self.scheduler.bare()
     }
 
+    /// How many events were dropped because `step` fell behind the reports.
+    pub fn dropped_events(&self) -> u32 {
+        self.events.dropped
+    }
+
     /// How many looks have been taken.
     #[doc(hidden)]
     pub fn looks(&self) -> usize {
         self.looks
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_backlog_drops_the_oldest_and_counts_it() {
+        let mut e = Events::new();
+        let room = e.items.capacity();
+        for n in 0..EVENTS as u16 + 3 {
+            e.push(Event::Down((n, 0)));
+        }
+        assert_eq!(e.dropped, 3);
+        assert_eq!(e.items.len(), EVENTS);
+        assert_eq!(e.items.capacity(), room);
+        assert_eq!(e.pop(), Some(Event::Down((3, 0))));
     }
 }
