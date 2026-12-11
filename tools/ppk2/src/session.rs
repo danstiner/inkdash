@@ -4,6 +4,15 @@ use crate::protocol::{Calibration, Decoder, cmd, metadata_text, regulator_comman
 use anyhow::{Result, bail};
 use std::io::{ErrorKind, Read, Write};
 
+/// Which role the PPK2 plays for the board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// It supplies the voltage, standing in for the battery.
+    Source,
+    /// It measures in series with a supply it does not provide.
+    Ammeter,
+}
+
 /// A PPK2 on a port. `P` is a serial port, or a fake in tests.
 pub struct Ppk2<P: Read + Write> {
     port: P,
@@ -38,21 +47,31 @@ impl<P: Read + Write> Ppk2<P> {
         })
     }
 
-    /// Source-meter mode at the set voltage, DUT power on, sampling started.
-    pub fn start(&mut self) -> Result<()> {
-        self.port.write_all(&regulator_command(self.vdd_mv)?)?;
-        self.port
-            .write_all(&[cmd::SET_POWER_MODE, cmd::MODE_SOURCE])?;
-        self.port.write_all(&[cmd::DEVICE_RUNNING_SET, 1])?;
+    /// Starts sampling. Source mode sets the voltage and switches the DUT on;
+    /// ammeter mode only selects the mode (UNVERIFIED on hardware).
+    pub fn start(&mut self, mode: Mode) -> Result<()> {
+        match mode {
+            Mode::Source => {
+                self.port.write_all(&regulator_command(self.vdd_mv)?)?;
+                self.port
+                    .write_all(&[cmd::SET_POWER_MODE, cmd::MODE_SOURCE])?;
+                self.port.write_all(&[cmd::DEVICE_RUNNING_SET, 1])?;
+            }
+            Mode::Ammeter => self
+                .port
+                .write_all(&[cmd::SET_POWER_MODE, cmd::MODE_AMPERE])?,
+        }
         self.port.write_all(&[cmd::AVERAGE_START])?;
         self.port.flush()?;
         Ok(())
     }
 
-    /// Stops sampling and switches the DUT off.
-    pub fn stop(&mut self) -> Result<()> {
+    /// Stops sampling; in source mode also switches the DUT off.
+    pub fn stop(&mut self, mode: Mode) -> Result<()> {
         self.port.write_all(&[cmd::AVERAGE_STOP])?;
-        self.port.write_all(&[cmd::DEVICE_RUNNING_SET, 0])?;
+        if mode == Mode::Source {
+            self.port.write_all(&[cmd::DEVICE_RUNNING_SET, 0])?;
+        }
         self.port.flush()?;
         Ok(())
     }

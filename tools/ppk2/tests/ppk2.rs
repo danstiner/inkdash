@@ -3,7 +3,7 @@
 use ppk2::protocol::{Calibration, Decoder, Sample, regulator_command, unpack};
 use ppk2::record::{Capture, Header, Writer, capture};
 use ppk2::report::{Phase, offset_from_rise, parse_phases, report};
-use ppk2::session::Ppk2;
+use ppk2::session::{Mode, Ppk2};
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::sync::atomic::AtomicBool;
@@ -104,8 +104,8 @@ fn start_and_stop_send_the_command_sequence() {
     let mut port = FakePort::default();
     port.reads.push_back(meta());
     let mut p = Ppk2::open(port, 3700).unwrap();
-    p.start().unwrap();
-    p.stop().unwrap();
+    p.start(Mode::Source).unwrap();
+    p.stop(Mode::Source).unwrap();
     let w = p.into_port().writes;
     assert_eq!(
         w,
@@ -270,4 +270,14 @@ fn zero_current_has_no_battery_estimate() {
         logic: vec![0; 10],
     };
     assert!(report(&cap, &[], 0.0, 3000.0).battery_hours.is_none());
+}
+
+#[test]
+fn ammeter_mode_leaves_the_supply_alone() {
+    let mut port = FakePort::default();
+    port.reads.push_back(meta());
+    let mut p = Ppk2::open(port, 3700).unwrap();
+    p.start(Mode::Ammeter).unwrap();
+    p.stop(Mode::Ammeter).unwrap();
+    assert_eq!(p.into_port().writes, [0x19, 0x11, 1, 0x06, 0x07]);
 }

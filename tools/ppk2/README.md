@@ -4,7 +4,10 @@ Records a Nordic Power Profiler Kit II and reports charge and energy per phase o
 
 ## Wiring
 
-Put the PPK2 in the battery path: remove the battery, then connect the PPK2's VOUT to the board's battery input and its GND to the board's ground, with the PPK2 in source-meter mode so it stands in for the cell at the voltage you set (`--mv`, 3700 to 4200). The board's own USB supply must be unplugged during a capture, or it feeds the board around the PPK2. The PPK2's own USB cable goes to the Mac.
+The E1003's only external port is USB-C, so there are two ways in. The battery connector's type, and whether the USB-serial chip runs from VBUS or the 3.3 V rail, are not yet known.
+
+1. **The battery path, for accurate numbers.** Open the case once and unplug the battery at its connector. Fit a pass-through lead of the same connector type, then either power the board from the PPK2 as the battery at about 3.7 to 4.0 V (source-meter mode, the default; set it with `--mv`), or put the PPK2 in series with the battery (ampere-meter mode, `--ammeter`). Both handle up to 1 A. Keep USB-C unplugged during a capture, or the board runs from USB. Phase timing then comes from the current itself (`--marker-ms` and `--rise-ua`), or from a GPIO on the J2 header wired to a PPK2 digital input.
+2. **USB-C inline, for relative comparisons only.** Use a USB-C breakout that passes the data lines through and exposes VBUS, with the PPK2 in ampere-meter mode on VBUS. This keeps the serial log, but it measures 5 V input power, including the regulators and the USB-serial chip. The battery must be full or unplugged. Not for battery-life estimates.
 
 ## Commands
 
@@ -16,7 +19,7 @@ cargo run -p ppk2 -- report out/run.ppk2 --phases out/phases.txt --marker-ms 120
 
 `list` shows ports with the PPK2's USB IDs (1915:c00a) without opening them. The PPK2 appears as two ports; the data port is the second.
 
-`record` has no default port. It stops after `--seconds` or on Ctrl-C, then switches the supply off. The file holds the voltage and sample rate in a 16-byte header, then 5-byte records: mean microamps over `--decimate` samples (10 by default, so 10 kHz) and the digital inputs seen high in that window.
+`record` has no default port. It stops after `--seconds` or on Ctrl-C, then stops (in source mode it also switches the supply off). The file holds the voltage and sample rate in a 16-byte header, then 5-byte records: mean microamps over `--decimate` samples (10 by default, so 10 kHz) and the digital inputs seen high in that window.
 
 `report` prints, per phase, duration, mean and peak current, charge (mAs and µAh) and energy (mJ), then the whole run's mean current and how long 3000 mAh (`--capacity-mah`) lasts at it. Peaks are of the stored means.
 

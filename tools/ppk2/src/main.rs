@@ -3,7 +3,7 @@ use clap::{Parser, Subcommand};
 use ppk2::protocol::{USB_PID, USB_VID};
 use ppk2::record::{Capture, Writer, capture};
 use ppk2::report::{offset_from_rise, parse_phases, report};
-use ppk2::session::Ppk2;
+use ppk2::session::{Mode, Ppk2};
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::PathBuf;
@@ -29,9 +29,13 @@ enum Command {
         /// The PPK2's data port, from `list`. There is no default.
         #[arg(long)]
         port: String,
-        /// Source voltage in millivolts (the battery's: 3700 to 4200).
+        /// Source voltage in millivolts (the battery's: 3700 to 4200). With
+        /// --ammeter it is only recorded and used in the calibration.
         #[arg(long, default_value_t = 3700)]
         mv: u16,
+        /// Measure in series with a supply the PPK2 does not provide.
+        #[arg(long)]
+        ammeter: bool,
         /// Stop after this many seconds; without it, run until Ctrl-C.
         #[arg(long)]
         seconds: Option<f64>,
@@ -69,10 +73,14 @@ fn main() -> Result<()> {
         Command::Record {
             port,
             mv,
+            ammeter,
             seconds,
             decimate,
             out,
-        } => record(&port, mv, seconds, decimate, &out),
+        } => {
+            let mode = if ammeter { Mode::Ammeter } else { Mode::Source };
+            record(&port, mv, mode, seconds, decimate, &out)
+        }
         Command::Report {
             capture,
             phases,
@@ -122,7 +130,14 @@ fn list() -> Result<()> {
     Ok(())
 }
 
-fn record(port: &str, mv: u16, seconds: Option<f64>, decimate: u32, out: &PathBuf) -> Result<()> {
+fn record(
+    port: &str,
+    mv: u16,
+    mode: Mode,
+    seconds: Option<f64>,
+    decimate: u32,
+    out: &PathBuf,
+) -> Result<()> {
     let port = serialport::new(port, 115_200)
         .timeout(Duration::from_millis(500))
         .open()
@@ -132,10 +147,10 @@ fn record(port: &str, mv: u16, seconds: Option<f64>, decimate: u32, out: &PathBu
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     ctrlc::set_handler(move || flag.store(true, Ordering::Relaxed))?;
-    ppk2.start()?;
+    ppk2.start(mode)?;
     let result = capture(&mut ppk2, &mut writer, seconds, &stop);
-    // Always switch the DUT off, even after a failed capture.
-    let stopped = ppk2.stop();
+    // Always stop (and switch the DUT off in source mode), even after a failed capture.
+    let stopped = ppk2.stop(mode);
     writer.finish()?;
     let records = result?;
     stopped?;
