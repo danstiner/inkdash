@@ -1,5 +1,6 @@
 import { Grid, Palette, Reach, Size, Space } from "tokens.slint";
 import { Icon } from "icons.slint";
+import { Area, Cut } from "cut.slint";
 import { Body, BodyEmphasized, BodySecondary } from "type.slint";
 
 // Controls draw in the rectangle they are given. The tap area is that box grown by `reach`, and
@@ -16,9 +17,6 @@ global Tap {
         return max(size + reach, (size + Size.touch) / 2);
     }
 }
-
-// A box in window px.
-export struct Area { x: length, y: length, width: length, height: length }
 
 // How Rust lists the controls on screen (ui::controls, in src/lib.rs). Slint has no public way
 // to walk its elements, so the controls report themselves when asked.
@@ -97,6 +95,8 @@ export component CircleButton inherits Rectangle {
     preferred-height: Size.control;
     // The circle shrinks to fit its box; the icon keeps Space.xs of ring margin or shrinks.
     property <length> diameter: min(Size.circle, min(self.width, self.height));
+    // The circle and its icon are drawn black and white (a `Cut`) in every state, so a release
+    // changes only black and white pixels and is DU.
     // Pressed shows the other state.
     property <bool> filled: touch.pressed ? !on : on;
     if root.enabled: Rectangle {
@@ -108,6 +108,12 @@ export component CircleButton inherits Rectangle {
         border-width: Size.stroke;
         border-color: Palette.ink;
         background: root.filled ? Palette.ink : Palette.paper;
+    }
+    if root.enabled: Cut {
+        x: (parent.width - root.diameter) / 2;
+        y: (parent.height - root.diameter) / 2;
+        width: root.diameter;
+        height: root.diameter;
     }
     Icon {
         x: (parent.width - self.width) / 2;

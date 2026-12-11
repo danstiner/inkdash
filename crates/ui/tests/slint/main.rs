@@ -644,6 +644,10 @@ fn main() {
                 runner::an_ordinary_tap_changes_nothing_under_the_held_control,
             ),
             Case::new(
+                "a_round_button_releases_with_one_du_update_and_no_grey",
+                runner::a_round_button_releases_with_one_du_update_and_no_grey,
+            ),
+            Case::new(
                 "a_tap_in_a_gutter_goes_to_the_nearer_control",
                 runner::a_tap_in_a_gutter_goes_to_the_nearer_control,
             ),

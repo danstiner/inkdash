@@ -1,7 +1,9 @@
 // How Rust lists the areas drawn black and white (ui::cuts, in src/lib.rs). Like the controls,
 // a Cut reports its box when asked: a change of `generation`, whose value means nothing. Only
 // ui::cuts changes it, so nothing reports while Slint draws.
-import { Area } from "controls.slint";
+
+// A box in window px.
+export struct Area { x: length, y: length, width: length, height: length }
 
 export global Cuts {
     in property <int> generation;

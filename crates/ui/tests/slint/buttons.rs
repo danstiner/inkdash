@@ -200,9 +200,16 @@ pub fn a_small_circle_shrinks_to_its_box() -> Result<(), String> {
     Ok(())
 }
 
+/// Drawn through the app's cuts: a round button's edge and bulb are black and white, where
+/// `page` would show them antialiased.
 pub fn buttons_golden() -> Result<(), String> {
-    let (surface, _app) = show(View::Buttons);
-    golden!(page(&surface), "buttons")
+    let (surface, app) = show(View::Buttons);
+    let cut = ui::cuts(&app);
+    let drawn = surface.render(&render::Zones {
+        pictures: &[],
+        cut: &cut,
+    });
+    golden!(Image::of(&drawn), "buttons")
 }
 
 /// A text button squeezed to its minimum width keeps its whole label: the label ink is as wide
