@@ -57,7 +57,7 @@ fn install_fonts() -> bool {
     result.is_ok()
 }
 
-/// The page as the panel will show it. `invented` shows the invented home, as the PNGs do; the
+/// The page as the panel will show it, drawn through the app's cuts. `invented` shows the invented home, as the PNGs do; the
 /// firmware shows none, and a new app says only that it is not set up.
 fn draw(view: ui::View, invented: bool) -> render::Frame {
     let (surface, app) = Surface::new(E1003, ui::app);
@@ -66,7 +66,11 @@ fn draw(view: ui::View, invented: bool) -> render::Frame {
     }
     app.set_view(view);
     app.show().expect("the window shows");
-    surface.render(&Zones::default())
+    let cut = ui::cuts(&app);
+    surface.render(&Zones {
+        pictures: &[],
+        cut: &cut,
+    })
 }
 
 /// Prints each view's name and the FNV-1a hash of its levels, as the firmware draws it: the

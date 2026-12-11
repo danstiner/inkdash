@@ -502,6 +502,30 @@ fn main() {
                 clock::the_clock_s_boxes_stay_clear_of_the_other_slots,
             ),
             Case::new(
+                "a_minute_is_one_du_update_inside_the_digits",
+                clock::a_minute_is_one_du_update_inside_the_digits,
+            ),
+            Case::new(
+                "an_hour_of_minutes_is_sixty_du_updates",
+                clock::an_hour_of_minutes_is_sixty_du_updates,
+            ),
+            Case::new(
+                "a_minute_that_changes_the_width_is_still_du",
+                clock::a_minute_that_changes_the_width_is_still_du,
+            ),
+            Case::new(
+                "midnight_is_one_gc16_update_over_the_clock",
+                clock::midnight_is_one_gc16_update_over_the_clock,
+            ),
+            Case::new(
+                "ten_o_clock_is_one_gc16_update_and_leaves_no_grey_in_the_cut",
+                clock::ten_o_clock_is_one_gc16_update_and_leaves_no_grey_in_the_cut,
+            ),
+            Case::new(
+                "the_frame_after_many_minutes_equals_a_fresh_render",
+                clock::the_frame_after_many_minutes_equals_a_fresh_render,
+            ),
+            Case::new(
                 "a_cut_reports_its_box_in_screen_pixels",
                 cuts::a_cut_reports_its_box_in_screen_pixels,
             ),
@@ -658,6 +682,18 @@ fn main() {
             Case::new(
                 "a_swipe_turns_the_page_and_taps_nothing",
                 runner::a_swipe_turns_the_page_and_taps_nothing,
+            ),
+            Case::new(
+                "a_minute_on_the_runner_is_one_load_and_one_du_show",
+                runner::a_minute_on_the_runner_is_one_load_and_one_du_show,
+            ),
+            Case::new(
+                "a_minute_behind_a_page_change_is_folded_into_its_gc16",
+                runner::a_minute_behind_a_page_change_is_folded_into_its_gc16,
+            ),
+            Case::new(
+                "a_minute_ahead_of_a_page_change_is_replaced_by_it",
+                runner::a_minute_ahead_of_a_page_change_is_replaced_by_it,
             ),
         ],
     )
