@@ -320,3 +320,22 @@ fn only_a_control_or_a_probe_is_hidden() {
         }
     }
 }
+
+#[test]
+fn only_data_driven_text_elides() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let styled = std::fs::read_to_string(dir.join("design/type.slint")).unwrap();
+    assert!(styled.contains("in property <bool> elide: false;"));
+    assert!(!styled.contains("overflow: elide;"), "elide is opt-in");
+    // Gallery text and the clock's digits are fixed.
+    for file in slint_files(dir.join("gallery")) {
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("elide: true"), "{file:?}");
+    }
+    let clock = std::fs::read_to_string(dir.join("widgets/clock.slint")).unwrap();
+    for digits in ["widest-probe := Display {", "time := Display {"] {
+        let at = clock.find(digits).unwrap();
+        let element = &clock[at..at + clock[at..].find('}').unwrap()];
+        assert!(!element.contains("elide"), "{digits}");
+    }
+}

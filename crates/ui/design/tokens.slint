@@ -105,7 +105,8 @@ export struct TextStyle {
     size: length,
     // Distance from one baseline to the next.
     line-pitch: length,
-    // The element's height. Slint clips text to it, so it holds the ink.
+    // The element's height. It holds the ink of the tallest and deepest glyph of the characters
+    // the style draws, bar Headline's tallest by 1 px.
     box-height: length,
     // Distance from the top of the box to the first line's baseline, as Slint places it.
     baseline: length,

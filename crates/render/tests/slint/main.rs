@@ -204,7 +204,7 @@ fn zones_golden() -> Result<(), String> {
     )
 }
 
-/// The most ink reaches outside a box: `ui::INK_BLEED`.
+/// The most ink reaches outside a box in these tests.
 const BLEED: u16 = 24;
 const LIT: Rect = Rect::new(884, 100, 40, 40);
 const TAPPED: Rect = Rect::new(100, 800, 96, 96);

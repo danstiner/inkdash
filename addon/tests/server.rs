@@ -36,15 +36,27 @@ fn context(ms: i64) -> Context {
     }
 }
 
-/// An encoded state that differs from the others by `n`.
+/// The server's clock in most tests.
+const NOW: i64 = 7;
+
+/// An encoded state that differs from the others by `n`, built at a time long before `NOW`.
 fn state(n: i64) -> Encoded {
+    Some(encoded(n, context(n - 3_600_000)).into())
+}
+
+/// What a device is sent for `state(n)`: the same state, with the context at send time.
+fn sent(n: i64) -> Vec<u8> {
+    encoded(n, context(NOW))
+}
+
+fn encoded(n: i64, context: Context) -> Vec<u8> {
     let state = DashState {
-        context: context(n),
-        layout: LayoutId::OVERVIEW,
+        context,
+        layout: LayoutId(n as u8),
         slots: Slots::from(Vec::new()),
         locale: None,
     };
-    Some(encode(&ToDevice::State(state)).into())
+    encode(&ToDevice::State(state))
 }
 
 fn wrong() -> Upgrade {
@@ -89,19 +101,18 @@ struct Rig {
 }
 
 fn rig(first: Encoded) -> Rig {
+    fn now() -> Context {
+        context(NOW)
+    }
+    rig_at(first, now)
+}
+
+fn rig_at(first: Encoded, now: fn() -> Context) -> Rig {
     fn allow(_: &Hello, token: &Secret) -> bool {
         token_matches(&Secret::new(TOKEN), token)
     }
-    fn now() -> Context {
-        context(7)
-    }
     let (states, rx) = watch::channel(first);
-    let server = Server::new(
-        allow as fn(&Hello, &Secret) -> bool,
-        rx,
-        now as fn() -> Context,
-        TIMING,
-    );
+    let server = Server::new(allow as fn(&Hello, &Secret) -> bool, rx, now, TIMING);
     Rig {
         server: Arc::new(server),
         states,
@@ -253,18 +264,38 @@ async fn no_hello_headers_no_socket() {
 async fn an_upgrade_gets_the_state() {
     let r = rig(state(1));
     let mut ws = r.join("a1b2c3").await;
-    assert_eq!(binary(&mut ws).await, &*state(1).unwrap());
+    assert_eq!(binary(&mut ws).await, sent(1));
+}
+
+/// A state built an hour ago carries the time of the connection, not of its building.
+#[tokio::test(start_paused = true)]
+async fn the_first_state_is_stamped_when_sent() {
+    const HOUR: i64 = 3_600_000;
+    fn an_hour_on() -> Context {
+        context(HOUR)
+    }
+    let r = rig_at(Some(encoded(1, context(0)).into()), an_hour_on);
+    let mut ws = r.join("a1b2c3").await;
+    assert_eq!(binary(&mut ws).await, encoded(1, context(HOUR)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_state_is_stamped_when_sent() {
+    let r = rig(None);
+    let mut ws = r.join("a1b2c3").await;
+    r.states.send(state(2)).unwrap();
+    assert_eq!(binary(&mut ws).await, sent(2));
 }
 
 #[tokio::test(start_paused = true)]
 async fn the_same_state_is_not_sent_twice() {
     let r = rig(state(1));
     let mut ws = r.join("a1b2c3").await;
-    assert_eq!(binary(&mut ws).await, &*state(1).unwrap());
+    assert_eq!(binary(&mut ws).await, sent(1));
     r.states.send(state(1)).unwrap();
     r.states.send(state(2)).unwrap();
     r.states.send(state(2)).unwrap();
-    assert_eq!(binary(&mut ws).await, &*state(2).unwrap());
+    assert_eq!(binary(&mut ws).await, sent(2));
     r.states.send(state(2)).unwrap();
     // Only heartbeats follow.
     assert!(is_heartbeat(&binary(&mut ws).await));
@@ -275,11 +306,11 @@ async fn a_new_state_is_sent_once_to_each_device() {
     let r = rig(state(1));
     let mut a = r.join("a1b2c3").await;
     let mut b = r.join("d4e5f6").await;
-    assert_eq!(binary(&mut a).await, &*state(1).unwrap());
+    assert_eq!(binary(&mut a).await, sent(1));
     r.states.send(state(2)).unwrap();
-    assert_eq!(binary(&mut a).await, &*state(2).unwrap());
-    assert_eq!(binary(&mut b).await, &*state(1).unwrap());
-    assert_eq!(binary(&mut b).await, &*state(2).unwrap());
+    assert_eq!(binary(&mut a).await, sent(2));
+    assert_eq!(binary(&mut b).await, sent(1));
+    assert_eq!(binary(&mut b).await, sent(2));
     assert!(is_heartbeat(&binary(&mut a).await));
     assert!(is_heartbeat(&binary(&mut b).await));
 }
@@ -294,7 +325,7 @@ async fn a_heartbeat_and_a_ping_every_period() {
         let Ok(Read::Message(message)) = decode::<ToDevice>(&bytes) else {
             panic!("not a message");
         };
-        assert_eq!(message, ToDevice::Heartbeat(context(7)));
+        assert_eq!(message, ToDevice::Heartbeat(context(NOW)));
         assert_eq!(start.elapsed(), secs(60 * n));
     }
 }
@@ -408,7 +439,7 @@ async fn serve_gets_a_device_its_state() {
         listener,
         allow,
         rx,
-        || context(7),
+        || context(NOW),
         timing,
     ));
 
@@ -425,7 +456,7 @@ async fn serve_gets_a_device_its_state() {
         .headers_mut()
         .insert("Authorization", format!("Bearer {TOKEN}").parse().unwrap());
     let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
-    assert_eq!(binary(&mut ws).await, &*state(1).unwrap());
+    assert_eq!(binary(&mut ws).await, sent(1));
     serving.abort();
 }
 
@@ -480,7 +511,7 @@ async fn serve_caps_connections_and_frees_slots() {
         listener,
         allow,
         rx,
-        || context(7),
+        || context(NOW),
         timing,
     ));
 
@@ -516,6 +547,6 @@ async fn serve_caps_connections_and_frees_slots() {
         .headers_mut()
         .insert("Authorization", format!("Bearer {TOKEN}").parse().unwrap());
     let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
-    assert_eq!(binary(&mut ws).await, &*state(1).unwrap());
+    assert_eq!(binary(&mut ws).await, sent(1));
     serving.abort();
 }

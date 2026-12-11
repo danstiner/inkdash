@@ -23,11 +23,11 @@ use crate::heap;
 use crate::io::Io;
 
 /// Runs of each shared case, after one unmeasured.
-const PURE_RUNS: u32 = 5;
+const PURE_RUNS: u32 = 3;
 /// Runs of each part of a load.
 const LOAD_RUNS: u32 = 3;
-/// Times round the gallery.
-const ROUNDS: usize = 2;
+/// Page turns: once round the gallery, then the first page's turn again, warm.
+const TURNS: usize = 9;
 /// The PSRAM thresholds the sweep tries, one to a boot, the one that ran out of internal RAM
 /// in M2 last.
 #[cfg(feature = "sweep")]
@@ -259,22 +259,13 @@ fn heap_after_case() {
     log::info!("heap [slint case]: largest psram block {big}");
 }
 
-/// A look-sized area: the per-row cost of a strided load shows in it.
-const LOOK: Rect = Rect::new(896, 600, 96, 96);
-
 /// A narrow look, as a checkbox's box is: every row is a few words, so the cost of starting a
 /// row of a load, which reads from a frame a screen wide, shows most.
 const NARROW: Rect = Rect::new(1240, 600, 32, 96);
 
-/// The areas `loads` times: the whole screen, the sizes M2's pictures and bands load, and two
-/// looks.
-const LOADS: [Rect; 5] = [
-    Rect::new(0, 0, 1872, 1404),
-    Rect::new(100, 300, 736, 828),
-    Rect::new(32, 540, 1808, 324),
-    LOOK,
-    NARROW,
-];
+/// The areas `loads` times: the whole screen, and the narrow look. The other sizes cost the
+/// same per pixel as the whole screen.
+const LOADS: [Rect; 2] = [Rect::new(0, 0, 1872, 1404), NARROW];
 
 /// Times a load of each size in its parts, read straight out of the frame the panel shows.
 ///
@@ -303,14 +294,10 @@ fn loads(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
             chip.load_from(chip_area, screen_area, levels, || {})
                 .expect("the null bus takes the load");
         });
-        let look = area == LOOK || area == NARROW;
+        let look = area == NARROW;
         let wire = cores(&format!("load {}x{}", area.w, area.h), || {
             bench::measure(
-                match area {
-                    LOOK => "load/look",
-                    NARROW => "load/narrow",
-                    _ => "wire",
-                },
+                if look { "load/narrow" } else { "wire" },
                 "px",
                 px,
                 LOAD_RUNS,
@@ -456,7 +443,7 @@ fn clock_test(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
 /// rest: waveforms, waits and table switches.
 fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyhow::Result<()> {
     let mut page = Gallery::default();
-    for turn in 0..ROUNDS * ui::views().len() {
+    for turn in 0..TURNS {
         let from = page.name();
         page.next();
         let walks = pipe.draws();
@@ -480,7 +467,7 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
             }
             (updates, streamed, draw, t.elapsed())
         });
-        // The first turn of each round: cold, then warm.
+        // The first turn of the first round and the turn that starts the second: cold, then warm.
         if turn % ui::views().len() == 0 {
             alloc::mark(if turn == 0 {
                 "page turn, cold"
@@ -516,7 +503,7 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
 
 /// How busy the cores are with nothing to do.
 fn at_rest() {
-    cores("rest", || std::thread::sleep(Duration::from_secs(2)));
+    cores("rest", || std::thread::sleep(Duration::from_millis(500)));
 }
 
 /// The pixel hash of the frame shown, in the form `desktop hashes` prints, and its bands.

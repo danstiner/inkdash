@@ -35,8 +35,11 @@ fn measures_compare_as_numbers() {
     assert!(out.status.success(), "stderr: {}", text(&out.stderr));
     assert_eq!(
         text(&out.stdout),
-        "device.loop.reduce/cut.median_us 7000\n\
-         device.page_turn.text.ms 1001\n\
+        "device.pure.reduce_us 7000\n\
+         device.page.text.cold_us 310000\n\
+         device.page.text.warm_us 210000\n\
+         device.load.whole_ms 450\n\
+         device.page.text.turn_ms 1001\n\
          device.internal_ram.lowest_free_bytes 65055\n\
          device.psram.lowest_free_bytes 999999\n"
     );
@@ -71,8 +74,20 @@ fn a_line_twice_in_the_budget_fails() {
     assert_eq!(out.status.code(), Some(1));
     assert!(
         text(&out.stderr)
-            .contains("error: device.page_turn.text.ms is in firmware/perf-budget twice."),
+            .contains("error: device.page.text.turn_ms is in firmware/perf-budget twice."),
         "stderr: {}",
         text(&out.stderr)
+    );
+}
+
+#[test]
+fn a_measure_with_no_budget_line_fails() {
+    let Some(out) = run(&[&log()], Some("missing.budget")) else {
+        return;
+    };
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        text(&out.stderr),
+        "error: device.page.text.cold_us is measured and has no line in firmware/perf-budget.\n"
     );
 }
