@@ -141,6 +141,32 @@ pub fn a_widget_fills_any_slot() -> Result<(), String> {
     Ok(())
 }
 
+/// The overview's slots name their widgets by `App.widgets`, slot n by `widgets[n]`, in the
+/// order of `protocol::overview`: top left to right, then middle, then bottom.
+pub fn the_slots_take_their_widgets_in_protocol_order() -> Result<(), String> {
+    use slint::Model;
+    let (_surface, app) = show(View::Dashboard);
+    let given: Vec<String> = app.get_widgets().iter().map(|w| w.to_string()).collect();
+    eq(given, ui::dashboard::WIDGETS.map(String::from).to_vec())?;
+    let layout = include_str!("../../layouts/overview.slint");
+    let field = |key: &str| -> Vec<String> {
+        layout
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix(key)?.strip_suffix(';'))
+            .map(String::from)
+            .collect()
+    };
+    let names = [
+        "Top 1", "Top 2", "Middle 1", "Middle 2", "Middle 3", "Bottom 1", "Bottom 2", "Bottom 3",
+        "Bottom 4",
+    ];
+    eq(field("name: "), names.map(|n| format!("\"{n}\"")).to_vec())?;
+    let indexes = (0..9)
+        .map(|n| format!("root.widgets[{n}]"))
+        .collect::<Vec<_>>();
+    eq(field("widget: "), indexes)
+}
+
 pub fn dashboard_golden() -> Result<(), String> {
     let (surface, _app) = show(View::Dashboard);
     golden!(page(&surface), "dashboard")

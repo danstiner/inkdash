@@ -4,6 +4,7 @@ import { TestColumns } from "../layouts/test-columns.slint";
 
 export component Dashboard inherits Rectangle {
     in property <string> layout;
-    if root.layout == "overview": Overview {}
+    in property <[string]> widgets;
+    if root.layout == "overview": Overview { widgets: root.widgets; }
     if root.layout == "test-columns": TestColumns {}
 }
