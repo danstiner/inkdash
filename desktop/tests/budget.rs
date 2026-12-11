@@ -132,8 +132,15 @@ fn whole_update(seen: &mut BTreeMap<String, u64>) {
 /// One control pressed and released, on the runner: the model's time from the report to `show`.
 fn press(seen: &mut BTreeMap<String, u64>) {
     let make = || show(View::Buttons);
-    let mut runner = Runner::new(E1003, ui::INK_BLEED, make, ui::controls, Model::new(E1003))
-        .expect("the first page shows");
+    let mut runner = Runner::new(
+        E1003,
+        ui::INK_BLEED,
+        make,
+        ui::controls,
+        |_| Vec::new(),
+        Model::new(E1003),
+    )
+    .expect("the first page shows");
     let control = *ui::controls(runner.next()).first().expect("a control");
     let at = (
         control.tap.x + control.tap.w / 2,

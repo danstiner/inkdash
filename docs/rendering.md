@@ -48,6 +48,7 @@ A page change goes through `Pipeline::redraw`: one walk of the whole scene, comp
 - Only changed pixels count. A grey that stays beside a black-and-white change does not make it GC16.
 - GC16 drives every pixel of its area, so its margins flash ([`hardware.md`](hardware.md#waveforms)). The tight rectangle of step 5 keeps the flash to what changed.
 - When a change's updates cover half the screen or more, the whole screen is sent as one GC16 update: one clean flash in place of several (`WHOLE_SHARE`).
+- The component names areas to draw black and white (`Runner::new`'s `cuts`), and every frame is drawn through them. A zone that appears, disappears or moves is drawn again, so it changes under DU where it comes and under GC16 where it goes.
 - The first page follows an INIT clear and is GC16 (`Device::clear`, `Pipeline::first`).
 - An update with `clear_ghost` is shown a second time in GC16 over the same area. `Runner::change_clearing` and `Runner::redraw_clearing` ask for it; the firmware's `clear-ghost` feature turns it on for page changes.
 
@@ -93,7 +94,7 @@ Controls never overlap: a test holds the drawn boxes of every page apart. `Sched
 
 - The fonts are six files in the image (`ui::fonts::FILES`). They are registered where they lie in flash, uncopied, and Slint rasterises glyphs from them as it draws. No glyphs are baked in at build time (`crates/ui/build.rs`).
 - Text is antialiased. An edge pixel rounds to one of the 16 levels, so an update that draws text ends grey and is shown with GC16.
-- A pressed look is the exception: its cut zone makes the text black and white.
+- A pressed look is an exception, and so is text in one of the component's cut areas: the cut makes it black and white, and an update that changes only that text is DU.
 
 ## Pictures
 
