@@ -49,6 +49,10 @@ pub struct Seen<'a> {
 pub struct ClockText {
     /// The local time at `now`; empty before a state and a clock reading.
     pub time: String,
+    /// `time` in its pieces: the hours, the separator and the minutes.
+    pub hours: String,
+    pub separator: String,
+    pub minutes: String,
     /// The widest time of the same length at any minute, for the room it needs.
     pub widest: String,
     pub weekday: String,
@@ -62,14 +66,18 @@ pub fn clock_text(seen: &Seen, widest: &mut Widest) -> ClockText {
             let offset = offset_ms(&state.context.tz, now);
             let minute = now.0.saturating_add(offset).rem_euclid(DAY_MS) / 60_000;
             let locale = state.locale.as_ref();
-            let time = clock::time(locale, minute as u16);
-            let widest = widest.of(locale, time.chars().count()).to_string();
+            let time = clock::Time::at(locale, minute as u16);
+            let len = time.whole().chars().count();
+            let widest = widest.of(locale, len).to_string();
             (time, widest)
         }
         _ => Default::default(),
     };
     ClockText {
-        time,
+        time: time.whole(),
+        hours: time.hours,
+        separator: time.separator,
+        minutes: time.minutes,
         widest,
         weekday: day.map_or("", |d| d.weekday).to_string(),
         date: day.map_or("", |d| d.date).to_string(),
@@ -80,7 +88,9 @@ pub fn clock_text(seen: &Seen, widest: &mut Widest) -> ClockText {
 /// desktop writes, the goldens and the tests. A device that has heard from no add-on shows no
 /// such home.
 pub fn sample_state() -> DashState<'static> {
-    use protocol::{Context, LayoutId, Locale, Period, Slot, TimeFormat, overview};
+    use protocol::{
+        ClockFormat, Context, HourFormat, LayoutId, Locale, Period, Slot, TimeFormat, overview,
+    };
     const PERIODS: [Period; 2] = [
         Period {
             from: 0,
@@ -118,7 +128,10 @@ pub fn sample_state() -> DashState<'static> {
                 pattern: "{h}:{mm} {p}",
                 with_weekday: "{E} {h}:{mm} {p}",
                 periods: PERIODS[..].into(),
-                bare: Some("{h}:{mm}"),
+                clock: ClockFormat {
+                    hours: HourFormat::h,
+                    separator: ":",
+                },
             },
             ..Locale::FALLBACK
         }),
@@ -251,7 +264,10 @@ fn local_day(at: UtcMillis, offset: i64) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use protocol::{Context, LayoutId, Locale, Period, Slot, TimeFormat, TimeZoneChange, overview};
+    use protocol::{
+        ClockFormat, Context, HourFormat, LayoutId, Locale, Period, Slot, TimeFormat,
+        TimeZoneChange, overview,
+    };
 
     use super::*;
     use crate::clock::Advances;
@@ -317,7 +333,10 @@ mod tests {
                 pattern: "{h}:{mm} {p}",
                 with_weekday: "{E} {h}:{mm} {p}",
                 periods: PERIODS[..].into(),
-                bare: Some("{h}:{mm}"),
+                clock: ClockFormat {
+                    hours: HourFormat::h,
+                    separator: ":",
+                },
             },
             weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
             digits: None,
@@ -360,6 +379,25 @@ mod tests {
             clock_text(&Seen::default(), &mut widest()),
             ClockText::default()
         );
+    }
+
+    #[test]
+    fn the_time_is_the_hours_the_separator_and_the_minutes() {
+        let pieces = |hours, separator| {
+            let mut locale = Locale::FALLBACK;
+            locale.time.clock = ClockFormat { hours, separator };
+            let state = state(Some(locale));
+            let text = clock_text(
+                &seen(&state, Heard::Online, 0, 21 * HOUR + 5 * 60_000),
+                &mut widest(),
+            );
+            (text.hours, text.separator, text.minutes, text.time)
+        };
+        let row = |h: &str, s: &str, m: &str| (h.into(), s.into(), m.into(), format!("{h}{s}{m}"));
+        assert_eq!(pieces(HourFormat::HH, ":"), row("21", ":", "05"));
+        assert_eq!(pieces(HourFormat::h, ":"), row("9", ":", "05"));
+        assert_eq!(pieces(HourFormat::KK, " h "), row("09", " h ", "05"));
+        assert_eq!(pieces(HourFormat::K, "."), row("9", ".", "05"));
     }
 
     #[test]

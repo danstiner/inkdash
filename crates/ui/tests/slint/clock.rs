@@ -368,7 +368,7 @@ fn twenty_four() -> DashState<'static> {
     let mut home = sample_state();
     let locale = home.locale.as_mut().unwrap();
     locale.time.pattern = "{H}:{mm}";
-    locale.time.bare = Some("{H}:{mm}");
+    locale.time.clock.hours = protocol::HourFormat::H;
     home
 }
 

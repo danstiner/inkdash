@@ -1,14 +1,14 @@
 use minicbor::Encoder;
 use protocol::{
-    CURRENT, Clock, Context, DashState, Day, Hello, LayoutId, Locale, Period, Periods, Read,
-    Secret, Slot, SlotId, Slots, TimeFormat, TimeZone, TimeZoneChange, ToDevice, UtcMillis,
+    CURRENT, Clock, ClockFormat, Context, DashState, Day, Hello, LayoutId, Locale, Period, Periods,
+    Read, Secret, Slot, SlotId, Slots, TimeFormat, TimeZone, TimeZoneChange, ToDevice, UtcMillis,
     Version, Widget, decode, encode, overview,
 };
 
-const FIXTURE: &[u8] = include_bytes!("fixtures/state-v1.cbor");
-const DIAG: &str = include_str!("fixtures/state-v1.diag");
-const LOCALE_FIXTURE: &[u8] = include_bytes!("fixtures/state-v1-locale.cbor");
-const LOCALE_DIAG: &str = include_str!("fixtures/state-v1-locale.diag");
+const FIXTURE: &[u8] = include_bytes!("fixtures/state-v2.cbor");
+const DIAG: &str = include_str!("fixtures/state-v2.diag");
+const LOCALE_FIXTURE: &[u8] = include_bytes!("fixtures/state-v2-locale.cbor");
+const LOCALE_DIAG: &str = include_str!("fixtures/state-v2-locale.diag");
 
 fn day<'a>(starts: i64, weekday: &'a str, date: &'a str) -> Day<'a> {
     Day {
@@ -124,7 +124,7 @@ fn another_major_is_not_read() {
 
 #[test]
 fn an_unknown_type_is_skipped() {
-    let bytes = envelope(1, 9, 99, |e| {
+    let bytes = envelope(CURRENT.major, 9, 99, |e| {
         e.map(1).unwrap().str("temp").unwrap().i32(3).unwrap();
     });
     assert_eq!(decode::<ToDevice>(&bytes).unwrap(), Read::Unknown);
@@ -153,7 +153,7 @@ fn put_clock(e: &mut Encoder<&mut Vec<u8>>) {
 
 /// A state message whose context and layout are `state()`'s, with the slots `slots` writes.
 fn state_with_slots(slots: impl FnOnce(&mut Encoder<&mut Vec<u8>>)) -> Vec<u8> {
-    envelope(1, 0, 0, |e| {
+    envelope(CURRENT.major, 0, 0, |e| {
         e.array(3).unwrap();
         e.array(2).unwrap().i64(1_765_272_900_000).unwrap();
         e.array(2).unwrap().i32(0).unwrap();
@@ -176,7 +176,7 @@ fn an_unknown_field_is_ignored() {
     let mut e = Encoder::new(&mut out);
     e.array(5)
         .unwrap()
-        .u16(1)
+        .u16(CURRENT.major)
         .unwrap()
         .u16(7)
         .unwrap()
@@ -352,7 +352,7 @@ fn an_unknown_widget_round_trips_as_a_placeholder() {
 
 #[test]
 fn no_version_is_an_error() {
-    assert!(decode::<ToDevice>(&envelope(1, 0, 1, |_| {})[..1]).is_err());
+    assert!(decode::<ToDevice>(&envelope(CURRENT.major, 0, 1, |_| {})[..1]).is_err());
     let mut out = Vec::new();
     Encoder::new(&mut out).array(1).unwrap().u8(1).unwrap();
     assert!(decode::<ToDevice>(&out).is_err());
@@ -447,7 +447,7 @@ fn a_short_envelope_does_not_read_its_body_from_after_it() {
     let mut e = Encoder::new(&mut out);
     e.array(3)
         .unwrap()
-        .u16(1)
+        .u16(CURRENT.major)
         .unwrap()
         .u16(0)
         .unwrap()
@@ -460,7 +460,7 @@ fn a_short_envelope_does_not_read_its_body_from_after_it() {
     let mut e = Encoder::new(&mut out);
     e.begin_array()
         .unwrap()
-        .u16(1)
+        .u16(CURRENT.major)
         .unwrap()
         .u16(0)
         .unwrap()
@@ -490,7 +490,7 @@ fn version_numbers_are_read_as_any_unsigned_integer() {
     };
     // A minor too wide for u16 within our major still reads.
     assert_eq!(
-        decode::<ToDevice>(&with_version(1, 70_000)).unwrap(),
+        decode::<ToDevice>(&with_version(CURRENT.major.into(), 70_000)).unwrap(),
         Read::Message(heartbeat())
     );
     // A major too wide for u16 is another major.
@@ -590,15 +590,15 @@ fn a_secret_never_prints() {
 #[test]
 fn a_known_type_with_a_bad_body_is_an_error() {
     // No body at all, then a body of the wrong shape.
-    assert!(decode::<ToDevice>(&envelope(1, 0, 1, |_| {})[..3]).is_err());
+    assert!(decode::<ToDevice>(&envelope(CURRENT.major, 0, 1, |_| {})[..3]).is_err());
     assert!(
-        decode::<ToDevice>(&envelope(1, 0, 1, |e| {
+        decode::<ToDevice>(&envelope(CURRENT.major, 0, 1, |e| {
             e.str("heartbeat").unwrap();
         }))
         .is_err()
     );
     assert!(
-        decode::<ToDevice>(&envelope(1, 0, 0, |e| {
+        decode::<ToDevice>(&envelope(CURRENT.major, 0, 0, |e| {
             e.array(1).unwrap().null().unwrap();
         }))
         .is_err()
@@ -654,7 +654,7 @@ fn with_locale() -> DashState<'static> {
                 pattern: "{h}:{mm} {p}",
                 with_weekday: "{E} {h}:{mm} {p}",
                 periods: Periods::from(&PERIODS[..]),
-                bare: None,
+                clock: ClockFormat::FALLBACK,
             },
             weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
             digits: None,

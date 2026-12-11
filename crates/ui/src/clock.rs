@@ -1,17 +1,49 @@
 //! The clock's time: what it says at a minute, and the widest it can say.
 
-use protocol::{Locale, write_bare_time};
+use protocol::{ClockFormat, HourFormat, Locale};
 
 /// The advance, in px, of each ASCII digit in the Display style, as the font draws them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Advances(pub [f32; 10]);
 
-/// The time at `minute` of the day: the locale's bare pattern, in ASCII digits, which are the
-/// only ones the Display font has.
+/// The time at `minute` of the day in three pieces: the hours by the locale's hour style, its
+/// separator, and two digits of minutes. The digits are ASCII, the only ones the Display font
+/// has.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Time {
+    pub hours: String,
+    pub separator: String,
+    pub minutes: String,
+}
+
+impl Time {
+    /// The pieces at `minute` of the day (a larger one wraps).
+    pub fn at(locale: Option<&Locale>, minute: u16) -> Time {
+        let clock = format(locale);
+        let minute = minute % MINUTES_PER_DAY;
+        let mut hours = String::new();
+        // Writing to a String cannot fail.
+        let _ = clock.hours.write(&mut hours, minute / 60);
+        Time {
+            hours,
+            separator: clock.separator.to_owned(),
+            minutes: format!("{:02}", minute % 60),
+        }
+    }
+
+    /// The pieces in a row, as the clock shows them.
+    pub fn whole(&self) -> String {
+        [&*self.hours, &self.separator, &self.minutes].concat()
+    }
+}
+
+/// The time at `minute` of the day, whole.
 pub fn time(locale: Option<&Locale>, minute: u16) -> String {
-    let mut time = String::new();
-    write(&mut time, locale, minute);
-    time
+    Time::at(locale, minute).whole()
+}
+
+fn format<'a>(locale: Option<&'a Locale<'a>>) -> ClockFormat<'a> {
+    locale.map_or(ClockFormat::FALLBACK, |l| l.time.clock)
 }
 
 /// The widest time of `len` characters at any minute of the day, by the sum of its digits'
@@ -20,10 +52,8 @@ pub fn time(locale: Option<&Locale>, minute: u16) -> String {
 /// characters.
 pub fn widest(locale: Option<&Locale>, len: usize, advances: &Advances) -> String {
     let (mut best, mut best_width) = (String::new(), f32::MIN);
-    let mut time = String::new();
     for minute in 0..MINUTES_PER_DAY {
-        time.clear();
-        write(&mut time, locale, minute);
+        let time = time(locale, minute);
         if time.chars().count() != len {
             continue;
         }
@@ -40,13 +70,14 @@ pub fn widest(locale: Option<&Locale>, len: usize, advances: &Advances) -> Strin
     best
 }
 
-/// The widest times found so far, for a pattern and each length it writes. Looking one up
-/// takes a day of minutes the first time (10 ms on the device) and nothing after: a
-/// pattern writes at most two lengths, and the cache starts over for another pattern.
+/// The widest times found so far, for a clock format and each length it writes. Looking one
+/// up takes a day of minutes the first time (10 ms on the device) and nothing after: a
+/// format writes at most two lengths, and the cache starts over for another format.
 #[derive(Debug)]
 pub struct Widest {
     advances: Advances,
-    pattern: String,
+    hours: Option<HourFormat>,
+    separator: String,
     found: Vec<(usize, String)>,
 }
 
@@ -57,18 +88,19 @@ impl Widest {
     pub fn new(advances: Advances) -> Self {
         Widest {
             advances,
-            pattern: String::new(),
+            hours: None,
+            separator: String::new(),
             found: Vec::with_capacity(Self::KEPT),
         }
     }
 
     /// [`widest`] with these advances, kept.
     pub fn of(&mut self, locale: Option<&Locale>, len: usize) -> &str {
-        let time = &locale.unwrap_or(&Locale::FALLBACK).time;
-        let pattern = time.bare.unwrap_or(time.pattern);
-        if self.pattern != pattern {
-            self.pattern.clear();
-            self.pattern.push_str(pattern);
+        let clock = format(locale);
+        if self.hours != Some(clock.hours) || self.separator != clock.separator {
+            self.hours = Some(clock.hours);
+            self.separator.clear();
+            self.separator.push_str(clock.separator);
             self.found.clear();
         }
         let at = match self.found.iter().position(|(l, _)| *l == len) {
@@ -86,10 +118,3 @@ impl Widest {
 }
 
 const MINUTES_PER_DAY: u16 = 24 * 60;
-
-fn write(out: &mut String, locale: Option<&Locale>, minute: u16) {
-    // The locale's own digits are not in the Display font.
-    let ascii = locale.map(|l| Locale { digits: None, ..*l });
-    // Writing to a String cannot fail.
-    let _ = write_bare_time(out, ascii.as_ref(), minute);
-}
