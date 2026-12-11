@@ -3,11 +3,11 @@ use std::rc::Rc;
 
 use render::{E1003, Rect, Surface};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
-use ui::{TARGETS_PER_COLUMN, TOUCH_SIZES};
+use ui::gallery::{TARGETS_PER_COLUMN, TOUCH_SIZES};
 
 use crate::{eq, ink_inside, page, taps_of, whole};
 
-// View::TouchSizes, kept literal on purpose so it checks `ui::target_rect`: column c is at x = 32 + 468 c and 404 wide. Under its label (56 tall, then
+// View::TouchSizes, kept literal on purpose so it checks `ui::gallery::target_rect`: column c is at x = 32 + 468 c and 404 wide. Under its label (56 tall, then
 // 16) the five rows are `size` tall, 16 apart; the three squares are 48 under the last row,
 // 16 apart. The two buttons are 112 square at y 1260, x 32 and 208.
 fn target(column: usize, k: usize) -> Rect {
@@ -48,7 +48,7 @@ fn indices(app: &ui::App) -> Rc<RefCell<Vec<i32>>> {
 
 pub fn each_column_s_targets_are_exactly_its_size() -> Result<(), String> {
     for (i, r) in targets() {
-        eq((i, ui::target_rect(i)), (i, (r.x, r.y, r.w, r.h)))?;
+        eq((i, ui::gallery::target_rect(i)), (i, (r.x, r.y, r.w, r.h)))?;
     }
     let (surface, app) = show();
     app.set_lit(ModelRc::new(VecModel::from(vec![true; 32])));

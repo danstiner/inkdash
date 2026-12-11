@@ -101,7 +101,7 @@ pub fn slint(
     report: &mut dyn FnMut(Sample),
     count: &mut dyn FnMut(String),
 ) -> io::Result<u32> {
-    let views = ui::views();
+    let views = ui::gallery::views();
     let mut waits = 0;
     warm_caches(views);
     for &(page, view) in views {
@@ -198,7 +198,7 @@ fn draws(
 /// One box ticked, through the pipeline.
 fn change(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(String)) {
     let zones = Zones::default();
-    let (x, y, w, h) = ui::target_rect(BOX);
+    let (x, y, w, h) = ui::gallery::target_rect(BOX);
     let (at_x, at_y) = (x + w / 2, y + h / 2);
     let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, boxes);
     pipe.first(&zones);
@@ -222,7 +222,7 @@ fn change(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(Strin
 /// firmware's tick does it. It alternates two minutes of one digit count. Logged only; the
 /// `+` keeps it out of the budget.
 fn minute(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(String)) {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, || show(View::Dashboard));
     let mut widest = ui::clock::Widest::new(pipe.next().measure_clock_digits());

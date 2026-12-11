@@ -1,5 +1,6 @@
-// The bench build leaves the gallery, the calibration and most of the device unused.
-#![cfg_attr(feature = "bench", allow(dead_code))]
+// The bench build leaves the gallery, the calibration and most of the device unused; the
+// gallery build leaves the add-on's side of the dashboard unused.
+#![cfg_attr(any(feature = "bench", feature = "gallery"), allow(dead_code))]
 
 #[cfg(feature = "bench")]
 mod alloc;
@@ -14,6 +15,12 @@ mod io;
 mod live;
 #[cfg(not(feature = "bench"))]
 mod net;
+#[cfg(feature = "gallery")]
+#[path = "pages/gallery.rs"]
+mod pages;
+#[cfg(not(feature = "gallery"))]
+#[path = "pages/dashboard.rs"]
+mod pages;
 mod settings;
 mod touch;
 
@@ -28,12 +35,8 @@ use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::log::EspLogger;
 use esp_idf_svc::sys;
-#[cfg(feature = "gallery")]
-use render::Direction;
-use render::{E1003, Event, PressTiming, Runner};
+use render::{E1003, PressTiming, Runner};
 use slint::ComponentHandle;
-#[cfg(feature = "gallery")]
-use ui::Gallery;
 
 use device::Device;
 
@@ -266,99 +269,6 @@ fn init_panel(board: &mut board::Board) {
     heap::log("panel up");
 }
 
-/// The page of the loop: the dashboard, which `live` fills from the add-on and the clock.
-#[cfg(not(feature = "gallery"))]
-#[derive(Clone, Copy, PartialEq)]
-struct Page;
-
-#[cfg(not(feature = "gallery"))]
-impl Page {
-    fn first() -> Page {
-        Page
-    }
-
-    fn name(self) -> &'static str {
-        "dashboard"
-    }
-
-    /// There is no other page to turn to.
-    fn turn(&mut self, _: Event) -> bool {
-        false
-    }
-
-    /// The app already shows the dashboard, empty until `live` has something to say.
-    fn apply(self, _: &ui::App) {}
-}
-
-/// A page of the loop in the gallery build: one of the gallery's, or the touch-sizes page after the last of them.
-#[cfg(feature = "gallery")]
-#[derive(Clone, Copy, PartialEq)]
-enum Page {
-    Gallery(Gallery),
-    TouchSizes,
-}
-
-#[cfg(feature = "gallery")]
-impl Page {
-    fn first() -> Page {
-        Page::Gallery(Gallery::default())
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            Page::Gallery(g) => g.name(),
-            Page::TouchSizes => "touch-sizes",
-        }
-    }
-
-    fn next(&mut self) {
-        *self = match *self {
-            Page::Gallery(mut g) => {
-                g.next();
-                if g == Gallery::default() {
-                    Page::TouchSizes
-                } else {
-                    Page::Gallery(g)
-                }
-            }
-            Page::TouchSizes => Page::Gallery(Gallery::default()),
-        };
-    }
-
-    fn previous(&mut self) {
-        *self = match *self {
-            Page::Gallery(mut g) if g != Gallery::default() => {
-                g.previous();
-                Page::Gallery(g)
-            }
-            Page::Gallery(_) => Page::TouchSizes,
-            Page::TouchSizes => {
-                let mut g = Gallery::default();
-                g.previous();
-                Page::Gallery(g)
-            }
-        };
-    }
-
-    /// Turns the page for two fingers or a swipe, as `Gallery::turn` does, with the
-    /// touch-sizes page after the gallery's last. Returns whether it did.
-    fn turn(&mut self, event: Event) -> bool {
-        match event {
-            Event::TwoFingers | Event::Swipe(Direction::Left) => self.next(),
-            Event::Swipe(Direction::Right) => self.previous(),
-            _ => return false,
-        }
-        true
-    }
-
-    fn apply(self, app: &ui::App) {
-        match self {
-            Page::Gallery(g) => g.apply(app),
-            Page::TouchSizes => app.show_touch_sizes(),
-        }
-    }
-}
-
 /// Whether a page change is followed by a second GC16 to clear ghosts: `--features clear-ghost`.
 const CLEAR_GHOST: bool = cfg!(feature = "clear-ghost");
 /// Failed steps in a row that still send the whole screen again.
@@ -388,7 +298,7 @@ fn time_clock_text(app: &ui::App) {
 /// Runs the UI on the runner: every control presses and a tap reaches the app. In the gallery
 /// build, two fingers or a swipe turn the page.
 fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result<()> {
-    let mut page = Page::first();
+    let mut page = pages::Page::first();
     let first = page;
     let mut dev = Device::new(board, io, declared);
     dev.clear()?;
@@ -397,8 +307,7 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
         let app = ui::app();
         time_clock_text(&app);
         first.apply(&app);
-        #[cfg(feature = "gallery")]
-        app.on_tapped(|name| log::info!("tap hit button {name}"));
+        pages::started(&app);
         app.show().expect("the window shows");
         app
     };
@@ -410,7 +319,7 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
         t.elapsed().as_millis()
     );
     runner.controller().settle();
-    let mut live = live::Live::new(ui::clock::Widest::new(runner.next().measure_clock_digits()));
+    let mut live = pages::Live::new(&mut runner);
     let mut looks = Looks::default();
     looks.page(before, page.name());
     // Both are made here and never grow: `inks` is trimmed to `RECENT`, and the runner gives at
@@ -462,10 +371,7 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
             live.settled(&mut runner);
         }
         if let Some(event) = step.event {
-            #[cfg(feature = "gallery")]
-            if let (Event::Tap((x, y)), Page::TouchSizes) = (event, page) {
-                log_tap(x, y);
-            }
+            pages::event(page, event);
             let from = page.name();
             if page.turn(event) {
                 let t = Instant::now();
@@ -483,14 +389,7 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
                     if CLEAR_GHOST { ", clearing ghosts" } else { "" }
                 );
                 looks.page(before, page.name());
-                #[cfg(feature = "gallery")]
-                if page == Page::TouchSizes {
-                    log::info!(
-                        "touch-sizes: columns {:?} px, each with rows 1-5 then squares 1-3; \
-                         press and release at one point; swipe or two fingers to leave",
-                        ui::TOUCH_SIZES
-                    );
-                }
+                pages::turned(page);
             }
         }
         if step.sent || step.event.is_some() {
@@ -600,36 +499,6 @@ fn log_press(t: &PressTiming, inks: &mut VecDeque<Duration>) {
         sorted[sorted.len() / 2].as_millis(),
         sorted.len()
     );
-}
-
-/// Logs what a tap at (x, y) hit on the touch-sizes page, or how far it missed.
-#[cfg(feature = "gallery")]
-fn log_tap(x: u16, y: u16) {
-    let count = ui::TOUCH_SIZES.len() * ui::TARGETS_PER_COLUMN;
-    let mut nearest = (u32::MAX, 0);
-    for i in 0..count {
-        let (tx, ty, w, h) = ui::target_rect(i);
-        let dx = i32::from(tx.saturating_sub(x).max(x.saturating_sub(tx + w - 1)));
-        let dy = i32::from(ty.saturating_sub(y).max(y.saturating_sub(ty + h - 1)));
-        let d2 = (dx * dx + dy * dy) as u32;
-        if d2 < nearest.0 {
-            nearest = (d2, i);
-        }
-    }
-    let i = nearest.1;
-    let size = ui::TOUCH_SIZES[i / ui::TARGETS_PER_COLUMN];
-    let k = i % ui::TARGETS_PER_COLUMN;
-    let (kind, n) = if k < 5 {
-        ("row", k + 1)
-    } else {
-        ("square", k - 4)
-    };
-    if nearest.0 == 0 {
-        log::info!("tap ({x}, {y}): {size} {kind} {n}");
-    } else {
-        let d = f64::from(nearest.0).sqrt().round();
-        log::info!("tap ({x}, {y}): nothing, {d} px from {size} {kind} {n}");
-    }
 }
 
 /// The label of the OTA slot this image runs from.

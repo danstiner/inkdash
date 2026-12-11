@@ -108,7 +108,7 @@ pub fn each_pressed_look_is_the_one_m1_drew() -> Result<(), String> {
 }
 
 pub fn a_look_stays_in_its_drawn_box_on_the_grid() -> Result<(), String> {
-    for &(_, view) in ui::views() {
+    for &(_, view) in ui::gallery::views() {
         let (p, all) = looks(view);
         for (c, look) in all {
             let look = look.ok_or("a control has no look")?;
@@ -201,7 +201,9 @@ pub fn a_look_follows_an_update() -> Result<(), String> {
 /// The controls of every page never overlap on the grid. The `sized-*` fixtures are left out:
 /// their default sizes are made to overlap.
 pub fn no_page_has_overlapping_controls() -> Result<(), String> {
-    let pages = ui::views().iter().map(|&(name, view)| (name, view));
+    let pages = ui::gallery::views()
+        .iter()
+        .map(|&(name, view)| (name, view));
     for (view, p) in pages
         .map(|(n, v)| (n, pipeline(v)))
         .chain([("touch-sizes", touch_sizes())])

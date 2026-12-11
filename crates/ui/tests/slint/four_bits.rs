@@ -88,7 +88,7 @@ fn same(updates: &[Update], shown: &Frame, old: &[u8], new: &[u8]) -> Result<(),
 
 pub fn same_pixels_at_four_bits() -> Result<(), String> {
     let zones = Zones::default();
-    let views = ui::views();
+    let views = ui::gallery::views();
     let (mut looks, mut parts) = (0, 0);
     for (i, &(name, view)) in views.iter().enumerate() {
         let (_, next) = views[(i + 1) % views.len()];
