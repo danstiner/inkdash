@@ -7,7 +7,7 @@ use crate::{MARGIN, SPAN, STEP, cell, ink_inside, page, show, sized, taps_of, wh
 
 /// The nine slots of the overview layout, from the app's own `Grid`: two on top, three in the middle,
 /// four at the bottom.
-fn slots(app: &ui::App) -> Vec<Rect> {
+pub fn slots(app: &ui::App) -> Vec<Rect> {
     let g = app.global::<ui::Grid>();
     let at = |column: i32, span: i32, y: f32, h: f32| {
         Rect::new(
@@ -27,7 +27,8 @@ fn slots(app: &ui::App) -> Vec<Rect> {
 pub fn the_slots_sit_on_the_grid() -> Result<(), String> {
     let (surface, app) = show(View::Dashboard);
     let p = page(&surface);
-    for s in slots(&app) {
+    // Top 1 holds the clock, which has no outline.
+    for s in slots(&app).into_iter().skip(1) {
         // A stand-in's outline is its slot, no more and no less.
         eq(ink_inside(&p, s)?, whole(s))?;
     }
@@ -168,7 +169,8 @@ pub fn the_slots_take_their_widgets_in_protocol_order() -> Result<(), String> {
 }
 
 pub fn dashboard_golden() -> Result<(), String> {
-    let (surface, _app) = show(View::Dashboard);
+    let (surface, app) = show(View::Dashboard);
+    ui::dashboard::show_invented(&app);
     golden!(page(&surface), "dashboard")
 }
 

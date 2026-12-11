@@ -1,5 +1,6 @@
 mod buttons;
 mod checkbox;
+mod clock;
 mod controls;
 mod cuts;
 mod dashboard;
@@ -447,6 +448,58 @@ fn main() {
             Case::new(
                 "the_slots_take_their_widgets_in_protocol_order",
                 dashboard::the_slots_take_their_widgets_in_protocol_order,
+            ),
+            Case::new(
+                "the_digits_touch_the_slot_s_top_and_stay_inside_it",
+                clock::the_digits_touch_the_slot_s_top_and_stay_inside_it,
+            ),
+            Case::new(
+                "the_digits_are_black_and_white_and_the_names_are_not",
+                clock::the_digits_are_black_and_white_and_the_names_are_not,
+            ),
+            Case::new(
+                "the_names_sit_32_px_after_the_widest_time",
+                clock::the_names_sit_32_px_after_the_widest_time,
+            ),
+            Case::new(
+                "the_names_stay_as_the_minutes_change",
+                clock::the_names_stay_as_the_minutes_change,
+            ),
+            Case::new(
+                "the_time_ends_with_the_widest_at_every_minute",
+                clock::the_time_ends_with_the_widest_at_every_minute,
+            ),
+            Case::new(
+                "the_names_move_when_the_digit_count_changes",
+                clock::the_names_move_when_the_digit_count_changes,
+            ),
+            Case::new(
+                "the_weekday_s_capitals_are_level_with_the_digits_cap_line",
+                clock::the_weekday_s_capitals_are_level_with_the_digits_cap_line,
+            ),
+            Case::new(
+                "the_date_s_baseline_is_48_px_under_the_weekday_s",
+                clock::the_date_s_baseline_is_48_px_under_the_weekday_s,
+            ),
+            Case::new(
+                "the_names_end_inside_the_slot",
+                clock::the_names_end_inside_the_slot,
+            ),
+            Case::new(
+                "a_device_not_set_up_draws_nothing_in_top_1",
+                clock::a_device_not_set_up_draws_nothing_in_top_1,
+            ),
+            Case::new(
+                "top_1_shows_the_clock_and_the_rest_stand_in",
+                clock::top_1_shows_the_clock_and_the_rest_stand_in,
+            ),
+            Case::new(
+                "a_new_day_redraws_only_the_clock",
+                clock::a_new_day_redraws_only_the_clock,
+            ),
+            Case::new(
+                "the_clock_s_boxes_stay_clear_of_the_other_slots",
+                clock::the_clock_s_boxes_stay_clear_of_the_other_slots,
             ),
             Case::new(
                 "a_cut_reports_its_box_in_screen_pixels",

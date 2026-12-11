@@ -1,36 +1,50 @@
-// The home's weekday and date, and under them one line on how the link to the add-on stands.
-import { Space, Type } from "../design/tokens.slint";
-import { BodyEmphasized, Headline, Title } from "../design/type.slint";
+// The time, and the weekday and date beside it. `ui::dashboard::show` sets the texts; a device
+// that is not set up has none, and the clock draws nothing.
+import { Size, Space, Type } from "../design/tokens.slint";
+import { BodySecondary, Display, Headline } from "../design/type.slint";
+import { Cut } from "../design/cut.slint";
 
-// `ui::dashboard::show` sets it; until then it is what a device that is not set up shows.
 export global ClockText {
+    // The time, in ASCII digits.
+    in property <string> time;
+    // The widest time of the same length at any minute: it sets where the names start.
+    in property <string> widest;
     in property <string> weekday;
     in property <string> date;
-    in property <string> line: "Not set up";
 }
 
+// The time is right-aligned to the widest time's advance, so the names beside it never move
+// with the minute. Its digits sit in a `Cut`, so a minute is a black and white update. The
+// digits' round tops touch the slot's top and the spare pixels are below.
 export component Clock inherits Rectangle {
-    // The date is set close under the weekday, a line of each style apart.
-    property <length> date-y: Type.headline.line-pitch;
-    property <length> line-y: date-y + Type.title.line-pitch + Space.s;
-    Headline {
+    property <length> time-end: widest-probe.preferred-width;
+    property <length> beside: self.time-end + Space.l;
+    // The weekday's capitals are on the digits' cap line, and the date a step under.
+    property <length> time-baseline: root.height - Space.xs;
+    property <length> weekday-baseline: Size.nearest(self.time-baseline - time.font-metrics.cap-height + weekday.font-metrics.cap-height);
+    property <length> date-baseline: self.weekday-baseline + Space.xl;
+    widest-probe := Display { visible: false; text: ClockText.widest; }
+    if ClockText.time != "": Cut {
         x: 0;
         y: 0;
-        width: parent.width;
+        width: root.time-end + Space.s;
+        height: root.height;
+    }
+    time := Display {
+        x: root.time-end - self.preferred-width;
+        y: root.time-baseline - Type.display.baseline;
+        text: ClockText.time;
+    }
+    weekday := Headline {
+        x: root.beside;
+        y: root.weekday-baseline - Type.headline.baseline;
+        width: root.width - root.beside;
         text: ClockText.weekday;
     }
-    // A part under the weekday is drawn only where all of it fits.
-    if root.height >= date-y + Type.title.box-height: Title {
-        x: 0;
-        y: date-y;
-        width: parent.width;
+    date := BodySecondary {
+        x: root.beside;
+        y: root.date-baseline - Type.body-secondary.baseline;
+        width: root.width - root.beside;
         text: ClockText.date;
-    }
-    // The line keeps its rows whether it says anything or not, so it moves nothing above it.
-    if root.height >= line-y + Type.body-emphasized.box-height: BodyEmphasized {
-        x: 0;
-        y: line-y;
-        width: parent.width;
-        text: ClockText.line;
     }
 }
