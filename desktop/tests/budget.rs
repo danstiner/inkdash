@@ -59,7 +59,7 @@ fn worst(seen: &mut BTreeMap<String, u64>, name: &str, n: usize) {
 
 /// Every page turned to, then back to the first.
 fn turns(seen: &mut BTreeMap<String, u64>, zones: &Zones) {
-    let views = ui::views();
+    let views = ui::gallery::views();
     let mut model = Model::new(E1003);
     let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, || show(views[0].1));
     let first = pipe.first(zones);
@@ -76,7 +76,7 @@ fn turns(seen: &mut BTreeMap<String, u64>, zones: &Zones) {
 
 /// One checkbox ticked.
 fn change(seen: &mut BTreeMap<String, u64>, zones: &Zones) {
-    let (x, y, w, h) = ui::target_rect(BOX);
+    let (x, y, w, h) = ui::gallery::target_rect(BOX);
     let mut model = Model::new(E1003);
     let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, boxes);
     let first = pipe.first(zones);
@@ -131,7 +131,7 @@ fn a_minute_tick() {
 
 /// The looks of each control on each page, one control at a time.
 fn looks(seen: &mut BTreeMap<String, u64>, zones: &Zones) {
-    for &(_, view) in ui::views() {
+    for &(_, view) in ui::gallery::views() {
         let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, move || show(view));
         pipe.first(zones);
         for control in ui::controls(pipe.next()) {
