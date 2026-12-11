@@ -13,7 +13,8 @@ component Styled inherits Text {
     overflow: elide;
 }
 
-export component Display inherits Styled { style: Type.display; }
+// Centred, so that the box has room above the baseline for the tallest accented capital.
+export component Display inherits Styled { style: Type.display; vertical-alignment: center; }
 export component Headline inherits Styled { style: Type.headline; }
 export component Title inherits Styled { style: Type.title; }
 export component BodyLarge inherits Styled { style: Type.body-large; wrap: word-wrap; }

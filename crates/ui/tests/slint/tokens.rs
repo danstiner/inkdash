@@ -104,14 +104,72 @@ fn extent(bytes: &[u8], chars: impl Iterator<Item = char>) -> (f32, f32, f32) {
     )
 }
 
-/// Styles whose box is shorter than the tallest glyph of their file, and by how many px that
-/// glyph (an accented capital in Shippori 700) reaches above it and the 1 px clear, rounded up.
-/// The check lets each style overhang by no more than this, and never by more than
-/// `ui::INK_BLEED`, which the pipeline redraws around every change.
-const OVERHANG: [(&str, f32); 3] = [("Display", 24.0), ("Headline", 2.0), ("Title", 2.0)];
+/// How far, in font units, the ink of `chars` reaches left of the pen (the most negative left
+/// bearing, as a positive number) and past the advance on the right, and the units per em.
+fn sides(bytes: &[u8], chars: impl Iterator<Item = char>) -> (f32, f32, f32) {
+    use skrifa::instance::{LocationRef, Size};
+    use skrifa::{FontRef, MetadataProvider};
+    let font = FontRef::new(bytes).unwrap();
+    let (map, metrics) = (
+        font.charmap(),
+        font.glyph_metrics(Size::unscaled(), LocationRef::default()),
+    );
+    let (left, right) = chars
+        .filter_map(|c| {
+            let g = map.map(c)?;
+            let b = metrics.bounds(g)?;
+            Some((-b.x_min, b.x_max - metrics.advance_width(g)?))
+        })
+        .fold((f32::MIN, f32::MIN), |(l, r), (bl, br)| {
+            (l.max(bl), r.max(br))
+        });
+    (
+        left,
+        right,
+        font.metrics(Size::unscaled(), LocationRef::default())
+            .units_per_em as f32,
+    )
+}
 
-/// Slint clips text to its element. Each style's sample must leave 1 px clear above and below,
-/// and so must the tallest and the deepest glyph its file maps, placed on the sample's baseline.
+/// The ink a style may have above its box, in px, past the 1 px clear: the tallest glyph of
+/// Shippori 700, an accented capital, reaches 0.4 px above Headline's. Every other box holds
+/// its file's tallest and deepest glyph.
+const OVERHANG: [(&str, f32); 1] = [("Headline", 1.0)];
+
+/// The characters a style's sides are measured over: all its file maps, bar the fraction
+/// slashes, which are drawn to reach into their neighbours' boxes and which no text here uses.
+/// Display shows the clock's time, so its digits and the colon.
+fn sided_chars(style: &str) -> Vec<char> {
+    if style == "Display" {
+        return "0123456789:".chars().collect();
+    }
+    (0..=0x10ffff)
+        .filter_map(char::from_u32)
+        .filter(|c| !matches!(c, '\u{2044}' | '\u{2215}'))
+        .collect()
+}
+
+/// How far, in px, a style's ink reaches outside its box on the left and the right.
+fn side_overhang(s: &ui::TextStyle) -> Result<(f32, f32), String> {
+    let (left, right, upem) = sides(file_of(s)?.bytes, sided_chars(&s.name).into_iter());
+    // Tracking comes after every glyph, the last one too: the box ends that much sooner.
+    Ok((left * s.size / upem, right * s.size / upem - s.tracking))
+}
+
+/// The bleed the sides ask for, in px, rounded up to the 4 px grid the pipeline widens areas to.
+fn bleed_wanted(styles: &[ui::TextStyle]) -> Result<u16, String> {
+    let mut most = 0.0f32;
+    for s in styles {
+        let (l, r) = side_overhang(s)?;
+        let over = OVERHANG.iter().find(|o| s.name == o.0).map_or(0.0, |o| o.1);
+        most = most.max(l).max(r).max(over);
+    }
+    Ok((most.ceil() as u16).next_multiple_of(4))
+}
+
+/// Each style's sample must leave 1 px clear above and below, and so must the tallest and the
+/// deepest glyph its file maps, placed on the sample's baseline. The sides' ink and `OVERHANG`
+/// may reach outside the box by no more than `ui::INK_BLEED`, which is the largest of them.
 pub fn every_style_holds_its_ink() -> Result<(), String> {
     let (surface, app) = show(View::Fit);
     let p = page(&surface);
@@ -157,8 +215,12 @@ pub fn every_style_holds_its_ink() -> Result<(), String> {
             .iter()
             .find(|(name, _)| s.name == *name)
             .map_or(0.0, |o| o.1);
-        if over > f32::from(ui::INK_BLEED) {
-            return Err(format!("{}: overhang {over} exceeds INK_BLEED", s.name));
+        let (left, right) = side_overhang(&s)?;
+        if left.max(right).max(over) > f32::from(ui::INK_BLEED) {
+            return Err(format!(
+                "{}: ink reaches {left:.1} left, {right:.1} right, {over} up, past INK_BLEED",
+                s.name
+            ));
         }
         if tallest + over < 1.0 || deepest + 1.0 > h {
             return Err(format!(
@@ -168,7 +230,8 @@ pub fn every_style_holds_its_ink() -> Result<(), String> {
         }
         y += h + gap;
     }
-    Ok(())
+    let styles: Vec<ui::TextStyle> = t.get_all().iter().collect();
+    eq(ui::INK_BLEED, bleed_wanted(&styles)?)
 }
 
 /// The font file of a style.
