@@ -10,7 +10,7 @@ use render::{E1003, Rect, Waveform};
 use crate::board::{Board, Panel};
 use crate::io::Io;
 use crate::touch::Stamped;
-use crate::wire::Wire;
+use crate::wire::{self, Wire};
 
 /// A reading older than this asks the I/O thread for a fresh one; this update still goes out
 /// with the reading it has.
@@ -31,6 +31,9 @@ pub struct Device<'a> {
     declared: u16,
     /// A waveform started by `show`: when, and what.
     running: Option<(Instant, &'static str, Rect)>,
+    /// A stream failed, so the controller may be mid-load: the next `wait` fails once, as any
+    /// failed command does, and the caller's recovery runs before anything is sent.
+    stream_failed: bool,
 }
 
 impl<'a> Device<'a> {
@@ -41,6 +44,7 @@ impl<'a> Device<'a> {
             start: Instant::now(),
             declared,
             running: None,
+            stream_failed: false,
         }
     }
 
@@ -165,8 +169,8 @@ enum Feed {
 
 impl Feed {
     /// Takes the frame's first `ready` rows, which are final, and sends what fills a chunk.
-    /// With every row final, the load ends. A failure is logged and ends the stream: the turn is
-    /// then loaded as any update is.
+    /// With every row final, the load ends. A failure is logged and ends the stream, and `stream` then
+    /// counts it as a failed step.
     fn rows(&mut self, panel: &mut Panel, frame: &[u16], ready: u16) {
         let mut state = std::mem::replace(self, Feed::Failed);
         if let Feed::Idle = state {
@@ -278,6 +282,9 @@ impl render::Controller for Device<'_> {
     }
 
     fn wait(&mut self) -> anyhow::Result<()> {
+        if std::mem::take(&mut self.stream_failed) {
+            anyhow::bail!("a stream failed and may have left the controller mid-load");
+        }
         if let Some(line) = self.wait_quiet()? {
             log::info!("{line}");
         }
@@ -302,7 +309,7 @@ impl render::Controller for Device<'_> {
     }
 
     fn stream<R>(&mut self, draw: impl FnOnce(&mut dyn FnMut(&[u16], u16)) -> R) -> (R, bool) {
-        if render::Controller::busy(self) {
+        if render::Controller::busy(self) || !wire::usable() {
             return (draw(&mut |_, _| {}), false);
         }
         let (panel, mut feed, mut began) = (&mut self.board.panel, Feed::Idle, None);
@@ -312,6 +319,7 @@ impl render::Controller for Device<'_> {
         });
         feed.abandon(panel);
         let done = matches!(feed, Feed::Done);
+        self.stream_failed |= matches!(feed, Feed::Failed);
         if let (true, Some(began)) = (done, began) {
             let screen = E1003.screen();
             log::info!(

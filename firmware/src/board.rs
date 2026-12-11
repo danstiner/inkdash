@@ -54,8 +54,10 @@ impl Bus {
     #[cfg(feature = "clock")]
     pub fn set_load_clock(&mut self, hz: u32) -> anyhow::Result<()> {
         self.load = device(self.bus, hz)?;
-        // SAFETY: the old handle is this bus's, made by `queued_device`, and nothing is queued
-        // on it: a turn's `Wire` is dropped before any call that could change the clock.
+        // SAFETY: the old handle is this bus's, made by `queued_device`. Nothing is queued on it
+        // unless a `Wire` gave up on a chunk, which turns streaming off for good (`wire::usable`):
+        // a turn's `Wire` is dropped before any call that could change the clock, and the bench
+        // build that calls this has never seen it give up.
         esp!(unsafe { spi_bus_remove_device(self.queued) })?;
         self.queued = queued_device(self.bus, hz)?;
         Ok(())

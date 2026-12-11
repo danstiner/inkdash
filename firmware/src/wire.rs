@@ -1,6 +1,7 @@
 //! A load's pixels sent through the SPI driver's queue: the DMA takes a chunk while the CPU goes
 //! on, to pack the next or to draw.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use esp_idf_svc::hal::delay::{BLOCK, NON_BLOCK, TickType};
@@ -36,6 +37,15 @@ static SLOTS: Mutex<Slots> = Mutex::new(Slots {
     transactions: [None, None],
 });
 
+/// Set once a `Wire` was dropped with a chunk still queued: the driver may yet read the slots,
+/// so no wire is made again.
+static GAVE_UP: AtomicBool = AtomicBool::new(false);
+
+/// Whether a wire may be made: not after a drop gave up on a queued chunk.
+pub fn usable() -> bool {
+    !GAVE_UP.load(Ordering::Acquire)
+}
+
 /// The queue of a device of the bus. Chunks go out one after the other; at most two are queued,
 /// each from a chunk buffer of its own, so one is packed while the other goes.
 pub struct Wire {
@@ -51,6 +61,10 @@ impl Wire {
     /// A wire on `handle`, the queued device of the bus (`Bus::queued_device`). Nothing else may
     /// use that device until the wire is dropped.
     pub fn new(handle: spi_device_handle_t) -> Self {
+        let mut back = std::ptr::null_mut();
+        // SAFETY: `back` is a pointer the driver sets; the handle is as in `send`. This takes back
+        // results of transactions an earlier wire left queued, which are no one's now.
+        while esp!(unsafe { spi_device_get_trans_result(handle, &mut back, NON_BLOCK) }).is_ok() {}
         Wire {
             slots: SLOTS.lock().unwrap_or_else(PoisonError::into_inner),
             handle,
@@ -132,5 +146,8 @@ impl Drop for Wire {
     fn drop(&mut self) {
         let ticks = TickType::new_millis(GIVE_UP_MS).ticks();
         while !self.is_idle() && matches!(self.take(ticks), Ok(true)) {}
+        if !self.is_idle() && !GAVE_UP.swap(true, Ordering::AcqRel) {
+            log::warn!("wire: a queued chunk did not come back; streaming is off from now on");
+        }
     }
 }
