@@ -12,10 +12,11 @@ use esp_idf_svc::hal::gpio::AnyInputPin;
 use esp_idf_svc::hal::i2c::I2cDriver;
 use esp_idf_svc::hal::task::asynch::Notification;
 use esp_idf_svc::sys;
-use gt911::Gt911;
-use render::Queue;
+use gt911::{Gt911, Report};
+use render::{Mailbox, Queue};
 use sht4x::schedule::{Schedule, Step};
 
+use crate::live::Update;
 use crate::touch::{Stamped, Stats, Touch};
 
 /// Above Wi-Fi's 23: a late touch is felt, and Wi-Fi tolerates a few milliseconds. The task
@@ -35,6 +36,8 @@ struct Shared {
     wake: Notification,
     /// Touch reports, oldest first.
     reports: Queue<Stamped>,
+    /// What the link thread last posted, for the UI loop.
+    mail: Mailbox<Update>,
     stats: Stats,
 }
 
@@ -42,6 +45,21 @@ struct Shared {
 /// readings.
 pub struct Io {
     shared: Arc<Shared>,
+}
+
+/// The link thread's end of the mailbox: a post wakes the UI loop.
+#[derive(Clone)]
+pub struct Waker {
+    shared: Arc<Shared>,
+}
+
+impl Waker {
+    /// Fills the mailbox, replacing a post the UI has not taken, and wakes the UI loop with
+    /// a report that says nothing.
+    pub fn post(&self, fill: impl FnOnce(&mut Update)) {
+        self.shared.mail.post(fill);
+        self.shared.reports.push((Report::Nothing, Instant::now()));
+    }
 }
 
 /// The I/O thread's end of the report queue and the shared state: it sends reports and readings.
@@ -57,6 +75,7 @@ pub fn pair() -> (Io, Worker) {
         asked: AtomicBool::new(false),
         wake: Notification::new(),
         reports: Queue::new(QUEUE),
+        mail: Mailbox::new(Update::new()),
         stats: Stats::default(),
     });
     (
@@ -72,6 +91,18 @@ pub fn pair() -> (Io, Worker) {
 }
 
 impl Io {
+    /// A handle for the link thread.
+    pub fn waker(&self) -> Waker {
+        Waker {
+            shared: self.shared.clone(),
+        }
+    }
+
+    /// Swaps the link's last post for `into`, if there is one the UI has not taken.
+    pub fn take_update(&self, into: &mut Update) -> bool {
+        self.shared.mail.take(into)
+    }
+
     /// Waits up to `timeout` for a report.
     pub fn next(&self, timeout: Duration) -> Option<Stamped> {
         self.shared.reports.pop_wait(timeout)

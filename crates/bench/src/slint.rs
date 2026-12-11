@@ -109,6 +109,7 @@ pub fn slint(
         turn(page, before, view, runs, report, count);
     }
     change(runs, report, count);
+    minute(runs, report, count);
     for &(page, view) in views {
         looks(page, view, runs, report, count);
     }
@@ -335,6 +336,55 @@ fn change(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(Strin
     let areas = surface.render_changed(&zones).len();
     count(counted("tap/walk", start, surface.work(), areas));
     hide(&app);
+}
+
+/// The clock's minute on the dashboard: the text, the cuts and the pipeline's step, as the
+/// firmware's tick does it. It alternates two minutes of one digit count. Logged only; the
+/// `+` keeps it out of the budget.
+fn minute(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(String)) {
+    use std::cell::Cell;
+
+    let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, || {
+        let app = ui::app();
+        app.show().expect("the window shows");
+        app
+    });
+    let mut widest = ui::clock::Widest::new(pipe.next().measure_clock_digits());
+    ui::dashboard::show_sample_at(pipe.next(), &mut widest, 9 * 60 + 41);
+    pipe.first(&Zones {
+        pictures: &[],
+        cut: &ui::cuts(pipe.next()),
+    });
+    let at = Cell::new(9 * 60 + 41);
+    let mut tick = |pipe: &mut Pipeline<App>| {
+        at.set(if at.get() == 9 * 60 + 41 {
+            9 * 60 + 42
+        } else {
+            9 * 60 + 41
+        });
+        ui::dashboard::show_sample_at(pipe.next(), &mut widest, at.get());
+        let cut = ui::cuts(pipe.next());
+        let zones = Zones {
+            pictures: &[],
+            cut: &cut,
+        };
+        pipe.advance(|_| {}, &zones)
+    };
+    let pipe = RefCell::new(pipe);
+    let tick = RefCell::new(&mut tick);
+    report(timed(
+        "change/minute+",
+        runs,
+        || {},
+        || {
+            black_box((tick.borrow_mut())(&mut pipe.borrow_mut()));
+        },
+    ));
+    let mut pipe = pipe.into_inner();
+    let start = pipe.work();
+    let updates = (tick.borrow_mut())(&mut pipe).len();
+    count(counted("change/minute+", start, pipe.work(), updates));
+    hide(pipe.next());
 }
 
 /// A tap, then the changed areas drawn as `Pipeline::advance` does: on the grid, in one pass.

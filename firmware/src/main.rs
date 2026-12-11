@@ -7,9 +7,11 @@ mod alloc;
 mod bench;
 mod board;
 mod calibrate;
+mod clock;
 mod device;
 mod heap;
 mod io;
+mod live;
 #[cfg(not(feature = "bench"))]
 mod net;
 mod settings;
@@ -72,6 +74,9 @@ fn main() -> anyhow::Result<()> {
     // spins on contention. It sets up while this task cycles the rails, and waits for `up`.
     let (up, rails_up) = sync_channel(1);
     let (io, worker) = io::pair();
+    let waker = io.waker();
+    #[cfg(feature = "bench")]
+    let _ = &waker;
     ThreadSpawnConfiguration {
         pin_to_core: Some(Core::Core1),
         ..Default::default()
@@ -97,7 +102,7 @@ fn main() -> anyhow::Result<()> {
         Ok(stored) => {
             log::info!("settings: {}", settings::describe(&stored));
             #[cfg(not(feature = "bench"))]
-            start_net(stored, modem);
+            start_net(stored, modem, waker);
         }
         Err(e) => log::error!("settings: {e:?}"),
     }
@@ -112,12 +117,16 @@ fn main() -> anyhow::Result<()> {
 
 /// Starts Wi-Fi and the link when both groups of settings are there; otherwise stays offline.
 #[cfg(not(feature = "bench"))]
-fn start_net(stored: link::Stored, modem: esp_idf_svc::hal::modem::Modem<'static>) {
+fn start_net(
+    stored: link::Stored,
+    modem: esp_idf_svc::hal::modem::Modem<'static>,
+    waker: io::Waker,
+) {
     let (Some(wifi), Some(addon)) = (stored.wifi, stored.addon) else {
         log::info!("net: not set up; staying offline");
         return;
     };
-    if let Err(e) = net::start(modem, wifi, addon) {
+    if let Err(e) = net::start(modem, wifi, addon, waker) {
         log::error!("net: {e:?}");
     }
 }
@@ -257,8 +266,7 @@ fn init_panel(board: &mut board::Board) {
     heap::log("panel up");
 }
 
-/// The page of the loop: the dashboard as the app makes it, not set up, until the add-on's data
-/// is wired in.
+/// The page of the loop: the dashboard, which `live` fills from the add-on and the clock.
 #[cfg(not(feature = "gallery"))]
 #[derive(Clone, Copy, PartialEq)]
 struct Page;
@@ -278,7 +286,7 @@ impl Page {
         false
     }
 
-    /// The app already shows the dashboard, empty; nothing invented goes on it.
+    /// The app already shows the dashboard, empty until `live` has something to say.
     fn apply(self, _: &ui::App) {}
 }
 
@@ -359,8 +367,6 @@ const REFRESHES: u32 = 3;
 const RECENT: usize = 33;
 /// How long to listen for touch while the runner still has work waiting for the panel.
 const BRIEFLY: Duration = Duration::from_millis(3);
-/// And once it is settled.
-const LONG: Duration = Duration::from_secs(1);
 
 /// Logs what `clock_text` costs here on a sample state, the first time and then: it runs
 /// on every tick.
@@ -403,6 +409,7 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
         t.elapsed().as_millis()
     );
     runner.controller().settle();
+    let mut live = live::Live::new(ui::clock::Widest::new(runner.next().measure_clock_digits()));
     let mut looks = Looks::default();
     looks.page(before, page.name());
     // Both are made here and never grow: `inks` is trimmed to `RECENT`, and the runner gives at
@@ -413,6 +420,7 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
     let mut failures = 0u32;
 
     loop {
+        live.poll(&mut runner, io);
         let step = match runner.step() {
             Ok(step) => step,
             Err(e) => {
@@ -450,6 +458,7 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
                 log_press(&timing, &mut inks);
             }
             looks.settled(&runner);
+            live.settled(&mut runner);
         }
         if let Some(event) = step.event {
             #[cfg(feature = "gallery")]
@@ -486,7 +495,12 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
         if step.sent || step.event.is_some() {
             continue;
         }
-        let timeout = if runner.settled() { LONG } else { BRIEFLY };
+        // Settled, the loop waits for a touch, a post or the clock's next visible change.
+        let timeout = if runner.settled() {
+            live.wait()
+        } else {
+            BRIEFLY
+        };
         listen(&mut runner, timeout);
     }
 }

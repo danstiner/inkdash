@@ -34,6 +34,9 @@ clock = ["bench"]
 # With bench, only the taps run: whole-screen loads for 30 s while the user taps:
 # FEATURES=bench,taps scripts/bench.sh.
 taps = ["bench"]
+# The wall clock reading passes a minute a second, to see the hour, the digit count and
+# midnight turn: FEATURES=fast-clock scripts/flash.sh.
+fast-clock = []
 # A second GC16 after each page change, to clear ghosts.
 clear-ghost = []
 

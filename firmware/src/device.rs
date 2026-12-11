@@ -17,6 +17,8 @@ const TEMPERATURE_AGE: Duration = Duration::from_secs(60);
 const QUIET: Duration = Duration::from_millis(150);
 /// A load of more pixels than this is logged.
 const BIG: usize = 100_000;
+/// The most waveforms `record` keeps.
+const SHOWS: usize = 8;
 const SETTLE_LIMIT: Duration = Duration::from_secs(5);
 
 pub use render::model::Read;
@@ -29,6 +31,9 @@ pub struct Device<'a> {
     declared: u16,
     /// A waveform started by `show`: when, and what.
     running: Option<(Instant, &'static str, Rect)>,
+    /// The waveforms that finished while `recording`: name, area, milliseconds.
+    shows: Vec<(&'static str, Rect, u128)>,
+    recording: bool,
 }
 
 impl<'a> Device<'a> {
@@ -39,7 +44,20 @@ impl<'a> Device<'a> {
             start: Instant::now(),
             declared,
             running: None,
+            shows: Vec::with_capacity(SHOWS),
+            recording: false,
         }
+    }
+
+    /// Starts or stops keeping the waveforms that finish, from none.
+    pub fn record(&mut self, on: bool) {
+        self.shows.clear();
+        self.recording = on;
+    }
+
+    /// The waveforms kept, up to `SHOWS`.
+    pub fn shows(&self) -> &[(&'static str, Rect, u128)] {
+        &self.shows
     }
 
     /// Clears the whole panel to white with the INIT waveform.
@@ -142,6 +160,9 @@ impl<'a> Device<'a> {
     pub fn wait_quiet(&mut self) -> anyhow::Result<Option<String>> {
         self.board.panel.wait()?;
         Ok(self.running.take().map(|(at, what, area)| {
+            if self.recording && self.shows.len() < SHOWS {
+                self.shows.push((what, area, at.elapsed().as_millis()));
+            }
             format!(
                 "show [{what} {}x{}]: {} ms",
                 area.w,
