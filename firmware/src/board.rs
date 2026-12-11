@@ -6,6 +6,7 @@ use esp_idf_svc::hal::gpio::{
     Input, Output, PinDriver, Pull,
 };
 use esp_idf_svc::hal::i2c::{I2C0, I2cConfig, I2cDriver};
+use esp_idf_svc::hal::modem::Modem;
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::hal::spi::config::{Config as SpiConfig, DriverConfig as SpiDriverConfig};
 use esp_idf_svc::hal::spi::{Dma, SPI2, SpiDeviceDriver, SpiDriver, SpiError};
@@ -180,8 +181,8 @@ impl Rails {
 
 /// Takes the pins apart: the rails stay with the caller, who cycles them; the UI thread builds
 /// the panel's SPI side with `PanelParts::build` and the main task opens I2C with
-/// `I2cParts::open`. The rails start low.
-pub fn split(p: Peripherals) -> anyhow::Result<(Rails, PanelParts, I2cParts)> {
+/// `I2cParts::open`. The rails start low. The modem is for `net::up`.
+pub fn split(p: Peripherals) -> anyhow::Result<(Rails, PanelParts, I2cParts, Modem<'static>)> {
     let mut controller = PinDriver::output(p.pins.gpio21)?;
     let mut panel_power = PinDriver::output(p.pins.gpio11)?;
     controller.set_low()?;
@@ -212,7 +213,7 @@ pub fn split(p: Peripherals) -> anyhow::Result<(Rails, PanelParts, I2cParts)> {
         scl: p.pins.gpio20,
         touch_int: p.pins.gpio2,
     };
-    Ok((rails, panel, i2c))
+    Ok((rails, panel, i2c, p.modem))
 }
 
 impl PanelParts {

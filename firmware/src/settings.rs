@@ -19,9 +19,6 @@ const TOKEN: &str = "token";
 /// A pinned certificate, as a blob.
 const PIN: &str = "pin";
 
-/// The device's name to the add-on.
-const DEVICE: &str = "e1003";
-
 /// Reads the settings. Each group is there only when all of its keys are.
 pub fn load() -> Result<Stored, EspError> {
     let partition = EspNvsPartition::<NvsDefault>::take()?;
@@ -68,7 +65,8 @@ fn addon(nvs: &EspNvs<NvsDefault>) -> Result<Option<Settings>, EspError> {
         port,
         token: Secret::new(token),
         pin,
-        device: DEVICE.to_string(),
+        // `net` names the device from its MAC address once the radio is up.
+        device: String::new(),
         firmware: env!("CARGO_PKG_VERSION").to_string(),
     }))
 }

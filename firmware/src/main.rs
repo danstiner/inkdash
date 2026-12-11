@@ -10,6 +10,8 @@ mod calibrate;
 mod device;
 mod heap;
 mod io;
+#[cfg(not(feature = "bench"))]
+mod net;
 mod settings;
 mod touch;
 
@@ -37,12 +39,17 @@ use device::Device;
 #[global_allocator]
 static ALLOCATOR: alloc::Counting = alloc::Counting;
 
+// tungstenite traces the upgrade request, token included, at `trace`.
+const _: () = assert!(log::STATIC_MAX_LEVEL as usize <= log::LevelFilter::Debug as usize);
+
 /// Slint's layout and rendering want more stack than the main task has.
 const SLINT_STACK: usize = 128 * 1024;
 
 fn main() -> anyhow::Result<()> {
     sys::link_patches();
     EspLogger::initialize_default();
+    #[cfg(not(feature = "bench"))]
+    net::quiet_idf();
     // The sweep's threshold goes in before anything else allocates.
     #[cfg(feature = "sweep")]
     if let Err(e) = bench::begin_sweep() {
@@ -56,7 +63,10 @@ fn main() -> anyhow::Result<()> {
         unsafe { sys::esp_psram_get_size() } / (1024 * 1024),
         running_slot()
     );
-    let (mut rails, panel, i2c) = board::split(Peripherals::take()?)?;
+    let (mut rails, panel, i2c, modem) = board::split(Peripherals::take()?)?;
+    // The bench build leaves the radio off.
+    #[cfg(feature = "bench")]
+    let _ = &modem;
     // The UI thread owns the board and Slint for good: dropping the board would release the
     // panel's bus. It is alone on core 1, off the I/O thread's, because the touch channel
     // spins on contention. It sets up while this task cycles the rails, and waits for `up`.
@@ -84,7 +94,11 @@ fn main() -> anyhow::Result<()> {
     // A UI thread that has already stopped has no use for it.
     let _ = up.send(());
     match settings::load() {
-        Ok(stored) => log::info!("settings: {}", settings::describe(&stored)),
+        Ok(stored) => {
+            log::info!("settings: {}", settings::describe(&stored));
+            #[cfg(not(feature = "bench"))]
+            start_net(stored, modem);
+        }
         Err(e) => log::error!("settings: {e:?}"),
     }
     let board::I2cSide { mut i2c, touch_int } = i2c.open()?;
@@ -94,6 +108,18 @@ fn main() -> anyhow::Result<()> {
     };
     log::info!("boot: touch controller found");
     worker.run(i2c, gt, touch_int)
+}
+
+/// Starts Wi-Fi and the link when both groups of settings are there; otherwise stays offline.
+#[cfg(not(feature = "bench"))]
+fn start_net(stored: link::Stored, modem: esp_idf_svc::hal::modem::Modem<'static>) {
+    let (Some(wifi), Some(addon)) = (stored.wifi, stored.addon) else {
+        log::info!("net: not set up; staying offline");
+        return;
+    };
+    if let Err(e) = net::start(modem, wifi, addon) {
+        log::error!("net: {e:?}");
+    }
 }
 
 /// Looks for the touch controller, a few times: it may still be starting after the rail cycle.
@@ -380,8 +406,11 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
     runner.controller().settle();
     let mut looks = Looks::default();
     looks.page(before, page.name());
-    let mut inks = VecDeque::new();
-    let mut unlogged = Vec::new();
+    // Both are made here and never grow: `inks` is trimmed to `RECENT`, and the runner gives at
+    // most `KEPT_TIMINGS` presses at a drain.
+    let mut inks = VecDeque::with_capacity(RECENT);
+    let mut unlogged = Vec::with_capacity(render::KEPT_TIMINGS);
+    let mut dropped = 0;
     let mut failures = 0u32;
 
     loop {
@@ -410,9 +439,13 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
         while let Some((fingers, raw, at)) = runner.controller().next_read() {
             runner.report(fingers, raw, at);
         }
-        runner.drain_timings(&mut unlogged);
+        if runner.dropped_events() != dropped {
+            dropped = runner.dropped_events();
+            log::warn!("touch: the UI is behind; {dropped} events dropped so far");
+        }
         if runner.settled() {
             failures = 0;
+            runner.drain_timings(&mut unlogged);
             // Logging holds up the UI thread, not the touch reads.
             for timing in unlogged.drain(..) {
                 log_press(&timing, &mut inks);
@@ -504,9 +537,24 @@ impl Looks {
                 "looks [{name}]: {blank} control(s) redraw nothing when pressed and show no press"
             );
         }
+        heap::log("page drawn");
         if taken > self.most {
             self.most = taken;
             heap::log("looks ready");
+        }
+    }
+}
+
+/// A press's time spent switching tables, or nothing when it spent none: written straight to the
+/// log, with no `String`.
+struct Switching(Duration);
+
+impl std::fmt::Display for Switching {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        if self.0.is_zero() {
+            Ok(())
+        } else {
+            write!(f, ", switching {} ms", self.0.as_millis())
         }
     }
 }
@@ -518,7 +566,12 @@ fn log_press(t: &PressTiming, inks: &mut VecDeque<Duration>) {
         inks.pop_front();
     }
     inks.push_back(t.ink.saturating_sub(t.touch));
-    let mut sorted: Vec<Duration> = inks.iter().copied().collect();
+    let mut sorted = [Duration::ZERO; RECENT];
+    let sorted = &mut sorted[..inks.len()];
+    sorted
+        .iter_mut()
+        .zip(inks.iter())
+        .for_each(|(s, i)| *s = *i);
     sorted.sort();
     log::info!(
         "press [{}]: ink {} ms, shown {} ms, held {} ms, release ink {} ms, released {} ms{}{} \
@@ -529,11 +582,7 @@ fn log_press(t: &PressTiming, inks: &mut VecDeque<Duration>) {
         ms(t.lift, t.touch),
         ms(t.release_ink, t.lift),
         ms(t.released, t.lift),
-        if t.switching.is_zero() {
-            String::new()
-        } else {
-            format!(", switching {} ms", t.switching.as_millis())
-        },
+        Switching(t.switching),
         if t.tapped { ", tapped" } else { ", cancelled" },
         sorted[sorted.len() / 2].as_millis(),
         sorted.len()

@@ -9,6 +9,12 @@ const RETRY_MAX: Duration = Duration::from_secs(60);
 /// Failures after which the retry has reached `RETRY_MAX`.
 const FAILURES_AT_MAX: u32 = 7;
 
+/// How long to wait after `failures` failures in a row: 1 s, doubling, up to a minute. The Wi-Fi
+/// join retries on the same schedule.
+pub fn backoff(failures: u32) -> Duration {
+    Duration::from_secs(1 << failures.min(FAILURES_AT_MAX).saturating_sub(1)).min(RETRY_MAX)
+}
+
 /// What the device knows of the add-on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -186,8 +192,7 @@ impl Link {
 
     /// How long to wait before connecting again.
     pub fn retry_in(&self) -> Duration {
-        let shift = self.failures.saturating_sub(1);
-        Duration::from_secs(1 << shift).min(RETRY_MAX)
+        backoff(self.failures)
     }
 
     /// When `tick` would next change something.
@@ -470,6 +475,7 @@ mod tests {
             seen.push(link.retry_in().as_secs());
         }
         assert_eq!(seen, [1, 2, 4, 8, 16, 32, 60, 60, 60]);
+        assert_eq!(backoff(u32::MAX), s(60));
         link.heard(&heartbeat(1), t);
         assert_eq!(link.retry_in(), s(1));
     }

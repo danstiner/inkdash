@@ -5,7 +5,7 @@ CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_USE_MALLOC=y
 # Allocations up to 256 bytes stay in internal RAM; larger ones go to PSRAM. Drawing
 # allocates far more than internal RAM holds, and the SPI driver still needs internal
-# RAM for its DMA buffer.
+# RAM for its DMA buffer. The threshold only goes up: small, hot allocations belong inside.
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=256
 # Run at 240 MHz (default 160): drawing and text rasterising are CPU-bound, so
 # finishing sooner and sleeping again uses less energy per wake.
@@ -35,3 +35,25 @@ CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
 # Flash in QIO at 80 MHz, as scripts/flash.sh writes into the image: draws 13-29 % faster.
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 # The 32 KB instruction cache stays off: it leaves no 64 KB block of internal RAM.
+# The network's name and password live in NVS under namespace inkdash and nowhere else:
+# ESP-IDF's own Wi-Fi storage is off.
+CONFIG_ESP_WIFI_NVS_ENABLED=n
+# The radio's work stays on core 0; the UI has core 1 to itself.
+CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
+# Internal RAM with the radio on. The floor is 32 KB free. The UI alone leaves 72 KB after
+# the first draw; Wi-Fi's init took 38 KB (10 static RX buffers at the default, 16 with
+# the option below).
+#   RX buffers 10 -> 4 and dynamic 32 -> 8:  +10 KB
+#   IRAM optimisations of Wi-Fi and lwIP off: +18 KB (IRAM comes out of the same SRAM)
+#   static TX buffers 16 -> 6: 0 (not internal); AMPDU off, 6 management buffers, lwIP
+#   windows halved, 4 sockets: +0.7 KB together, left alone.
+# Low point is the UI's draw peak: 39,828 bytes free (target 32 KB); steady state 58.8 KB.
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=4
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=8
+CONFIG_ESP_WIFI_IRAM_OPT=n
+CONFIG_ESP_WIFI_RX_IRAM_OPT=n
+CONFIG_LWIP_IRAM_OPTIMIZATION=n
+# Not CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP: it raises the defaults to 16 static RX buffers
+# and a block-ack window of 16, which the radio wants from internal RAM. At threshold 256
+# alone, init failed (12 of 16 buffers) with 72 KB free; begun during the first draw it
+# left 151 bytes.

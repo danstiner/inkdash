@@ -7,7 +7,8 @@ license = "GPL-3.0-only"
 [dependencies]
 esp-idf-svc = "0.54"
 anyhow = "1"
-log = "0.4"
+# tungstenite traces the upgrade request, token included, at `trace`: see main.rs.
+log = { version = "0.4", features = ["release_max_level_debug"] }
 ui = { path = "../crates/ui" }
 render = { path = "../crates/render" }
 it8951 = { path = "../crates/it8951" }
