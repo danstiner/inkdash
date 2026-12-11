@@ -262,7 +262,6 @@ fn minute(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(Strin
     count(counted("change/minute+", start, pipe.work(), updates));
     hide(pipe.next());
 }
-}
 
 /// Every control's looks on `view`.
 fn looks(
