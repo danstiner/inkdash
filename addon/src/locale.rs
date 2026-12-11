@@ -11,9 +11,10 @@ use icu_decimal::DecimalFormatter;
 use icu_decimal::input::Decimal;
 use icu_locale::Locale as IcuLocale;
 use icu_provider::prelude::*;
-use protocol::{Locale, Period, Periods, TimeFormat};
+use protocol::{ClockFormat, HourFormat, Locale, Period, Periods, TimeFormat};
 use writeable::{Part, PartsWrite, Writeable};
 
+use crate::pattern::{self, Item};
 use crate::text::display;
 
 /// A language's way of writing times: the text, all in NFC, that [`Locale`] borrows.
@@ -21,8 +22,9 @@ use crate::text::display;
 pub struct LocaleText {
     pattern: String,
     with_weekday: String,
-    /// `pattern` without its day period.
-    bare: String,
+    /// How the clock writes the hours, and what it puts before the minutes.
+    hours: HourFormat,
+    separator: String,
     /// CBOR for [`Periods`] to borrow: a `Vec<Period>` here would borrow from its own struct.
     periods: Vec<u8>,
     weekdays: [String; 7],
@@ -46,13 +48,13 @@ impl LocaleText {
         let days = (8..15)
             .map(|day| Date::try_new_iso(2025, 12, day).ok())
             .collect::<Option<Vec<_>>>()?;
-        let at = |hour, minute| Some(spans(&time.format(&time_of(hour, minute)?), digits));
+        let at = |hour, minute| Some(spans(&time.format(&time_of(hour, minute)?)));
         let at_day = |day: usize, hour, minute| {
             let input = DateTime {
                 date: days[day].to_calendar(with_day.calendar()),
                 time: time_of(hour, minute)?,
             };
-            Some(spans(&with_day.format(&input), digits))
+            Some(spans(&with_day.format(&input)))
         };
 
         let periods = periods(at)?;
@@ -76,11 +78,19 @@ impl LocaleText {
             *name = display(&at_day(day, 9, 5)?.text_of(parts::WEEKDAY)?);
         }
         let ascii = digits.iter().zip('0'..='9').all(|(d, a)| *d == a);
-        let pattern = display(&template(at)?);
+        // The patterns ICU used, which the time of day does not change.
+        let pattern = pattern_of(&time.format(&time_of(9, 5)?));
+        let with_day_pattern = DateTime {
+            date: days[0].to_calendar(with_day.calendar()),
+            time: time_of(9, 5)?,
+        };
+        let with_day_pattern = pattern_of(&with_day.format(&with_day_pattern));
+        let (hours, separator) = clock_format(tag, &pattern)?;
         Some(LocaleText {
-            bare: without_period(&pattern),
-            pattern,
-            with_weekday: display(&template(|hour, minute| at_day(0, hour, minute))?),
+            hours,
+            separator,
+            pattern: display(&template(&pattern)?),
+            with_weekday: display(&template(&with_day_pattern)?),
             periods,
             weekdays,
             digits: (!ascii).then(|| digits.map(|d| display(&d.to_string()))),
@@ -97,7 +107,10 @@ impl LocaleText {
                 pattern: &self.pattern,
                 with_weekday: &self.with_weekday,
                 periods,
-                bare: Some(&self.bare),
+                clock: ClockFormat {
+                    hours: self.hours,
+                    separator: &self.separator,
+                },
             },
             weekdays: self.weekdays.each_ref().map(String::as_str),
             digits: self
@@ -108,19 +121,54 @@ impl LocaleText {
     }
 }
 
-/// `pattern` less its `{p}`, the white space before it and, when nothing else comes first,
-/// the white space after it, and any trailing white space.
-fn without_period(pattern: &str) -> String {
-    let Some((before, after)) = pattern.split_once("{p}") else {
-        return pattern.trim_end().to_owned();
+/// The UTS 35 pattern ICU wrote `formatted` with.
+fn pattern_of(formatted: &icu_datetime::FormattedDateTime<'_>) -> Vec<Item> {
+    pattern::parse(&formatted.pattern().to_string())
+}
+
+/// The clock's hour style and separator, from the `hm` pattern. The separator is the literal
+/// text between the hour and the minutes; a day period or text before the hour or after the
+/// minutes is dropped (Bulgarian writes `ч.` after the minutes). A pattern with no such text
+/// (the minutes first, a field between them, or a separator past
+/// [`ClockFormat::SEPARATOR_MAX`]) gets `:`, with a warning. `None` for an hour no style
+/// writes.
+fn clock_format(tag: &str, items: &[Item]) -> Option<(HourFormat, String)> {
+    let at = |wanted: fn(char) -> bool| {
+        items
+            .iter()
+            .position(|i| matches!(i, Item::Field(c, _) if wanted(*c)))
     };
-    let before = before.trim_end();
-    let after = if before.is_empty() {
-        after.trim_start()
-    } else {
-        after
+    let hour = at(|c| "HhKk".contains(c))?;
+    let Item::Field(letter, width) = items[hour] else {
+        return None;
     };
-    format!("{before}{after}").trim_end().to_owned()
+    let hours = match (letter, width) {
+        ('H', 1) => HourFormat::H,
+        ('H', 2) => HourFormat::HH,
+        ('k', 1) => HourFormat::k,
+        ('k', 2) => HourFormat::kk,
+        ('h', 1) => HourFormat::h,
+        ('h', 2) => HourFormat::hh,
+        ('K', 1) => HourFormat::K,
+        ('K', 2) => HourFormat::KK,
+        _ => return None,
+    };
+    let between = match at(|c| c == 'm') {
+        Some(minute) if hour < minute => match &items[hour + 1..minute] {
+            [] => Some(""),
+            [Item::Literal(text)] => Some(text.as_str()),
+            _ => None,
+        },
+        _ => None,
+    };
+    let separator = between
+        .map(display)
+        .filter(|separator| separator.len() <= ClockFormat::SEPARATOR_MAX);
+    let separator = separator.unwrap_or_else(|| {
+        log::warn!("the clock of {tag} has no separator that fits; using a colon");
+        ":".to_owned()
+    });
+    Some((hours, separator))
 }
 
 /// Where the day period's label changes through the day, from `(0, label)`; none when the
@@ -176,45 +224,29 @@ fn digits(locale: &IcuLocale) -> Option<[char; 10]> {
     Some(digits)
 }
 
-/// The pattern that writes what `at(hour, minute)` formats, read off the parts of 9:05, whose
-/// one-digit hour shows any padding. `None` for an hour no token writes.
-fn template(at: impl Fn(u16, u16) -> Option<Spans>) -> Option<String> {
-    let hour = |hour| at(hour, 5)?.number(parts::HOUR);
-    let (midnight, afternoon, (_, width)) = (hour(0)?.0, hour(13)?.0, hour(9)?);
-    // Midnight tells `k` (24) and `h` (12) from `H` and `K` (0); 13:00 tells those two apart.
-    // The order matters: `k` writes 13 as `H` does, and `H` writes 0 as `K` does.
-    let token = match (midnight, afternoon, width) {
-        (24, _, 1) => "{k}",
-        (_, 13, 1) => "{H}",
-        (_, 13, 2) => "{HH}",
-        (12, _, 1) => "{h}",
-        (12, _, 2) => "{hh}",
-        (0, _, 1) => "{K}",
-        _ => return None,
-    };
-    let probe = at(9, 5)?;
-    let mut found: Vec<_> = probe
-        .parts
-        .iter()
-        .filter_map(|&(start, end, part)| {
-            let token = match part {
-                p if p == parts::HOUR => token,
-                p if p == parts::MINUTE => "{mm}",
-                p if p == parts::DAY_PERIOD => "{p}",
-                p if p == parts::WEEKDAY => "{E}",
+/// The protocol's pattern for `items`: the same literals, and a token for each field. `None`
+/// for a field no token writes, such as seconds.
+fn template(items: &[Item]) -> Option<String> {
+    let mut out = String::new();
+    for item in items {
+        match item {
+            Item::Literal(text) => out.push_str(text),
+            Item::Field(letter, width) => out.push_str(match (letter, width) {
+                ('H', 1) => "{H}",
+                ('H', 2) => "{HH}",
+                ('h', 1) => "{h}",
+                ('h', 2) => "{hh}",
+                ('K', 1) => "{K}",
+                ('K', 2) => "{KK}",
+                ('k', 1) => "{k}",
+                ('k', 2) => "{kk}",
+                ('m', 1 | 2) => "{mm}",
+                ('a' | 'b' | 'B', _) => "{p}",
+                ('E' | 'e' | 'c', _) => "{E}",
                 _ => return None,
-            };
-            Some((start, end, token))
-        })
-        .collect();
-    found.sort_unstable();
-    let (mut out, mut done) = (String::new(), 0);
-    for (start, end, token) in found {
-        out.push_str(&probe.text[done..start]);
-        out.push_str(token);
-        done = end;
+            }),
+        }
     }
-    out.push_str(&probe.text[done..]);
     Some(out)
 }
 
@@ -222,14 +254,12 @@ fn template(at: impl Fn(u16, u16) -> Option<Spans>) -> Option<String> {
 struct Spans {
     text: String,
     parts: Vec<(usize, usize, Part)>,
-    digits: [char; 10],
 }
 
-fn spans(formatted: &impl Writeable, digits: [char; 10]) -> Spans {
+fn spans(formatted: &impl Writeable) -> Spans {
     let mut out = Spans {
         text: String::new(),
         parts: Vec::new(),
-        digits,
     };
     // Writing to a string cannot fail.
     let _ = formatted.write_to_parts(&mut out);
@@ -240,17 +270,6 @@ impl Spans {
     fn text_of(&self, part: Part) -> Option<String> {
         let &(start, end, _) = self.parts.iter().find(|(_, _, p)| *p == part)?;
         Some(self.text[start..end].to_owned())
-    }
-
-    /// The number the part writes, and how many digits it takes.
-    fn number(&self, part: Part) -> Option<(u16, usize)> {
-        let text = self.text_of(part)?;
-        let mut value = 0u16;
-        for c in text.chars() {
-            let digit = self.digits.iter().position(|&d| d == c)?;
-            value = value * 10 + u16::try_from(digit).ok()?;
-        }
-        Some((value, text.chars().count()))
     }
 }
 
@@ -279,7 +298,7 @@ impl PartsWrite for Spans {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::{write_bare_time, write_time};
+    use protocol::write_time;
 
     const LOCALES: &[&str] = &[
         "en-US", "en-GB", "en-AU", "en-IN", "en-CA", "de", "de-CH", "fr", "fr-CA", "es", "es-MX",
@@ -303,62 +322,151 @@ mod tests {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
+    /// The clock's hour style and separator, with the CLDR pattern for `hm` that ICU's data
+    /// writes for the language (day periods and text after the minutes are left out of the
+    /// format). Read off the data, not remembered: `es` and `bg` write two-digit hours.
     #[test]
-    fn bare_times_are_icu_s_less_the_day_period() {
+    fn the_clock_format_follows_the_hour_minute_pattern() {
+        use HourFormat::*;
+        let table: &[(&str, &str, HourFormat, &str)] = &[
+            ("en-US", "h:mm a", h, ":"),
+            ("en-GB", "HH:mm", HH, ":"),
+            ("de", "HH:mm", HH, ":"),
+            ("es", "HH:mm", HH, ":"),
+            ("fi", "H.mm", H, "."),
+            ("da", "HH.mm", HH, "."),
+            ("fr-CA", "HH 'h' mm", HH, " h "),
+            ("ja", "H:mm", H, ":"),
+            // ICU's Japanese 12-hour pattern writes 12 at midnight, so it is `h`.
+            ("ja-u-hc-h12", "ah:mm", h, ":"),
+            ("ja-u-hc-h11", "aK:mm", K, ":"),
+            ("ko", "a h:mm", h, ":"),
+            ("zh-CN", "HH:mm", HH, ":"),
+            ("zh-TW", "Bh:mm", h, ":"),
+            ("bg", "HH:mm ч.", HH, ":"),
+            ("gu", "hh:mm a", hh, ":"),
+        ];
         let mut failures = Vec::new();
-        for tag in LOCALES {
-            let text = LocaleText::for_language(tag).unwrap();
-            let locale = text.locale();
+        for &(tag, pattern, hours, separator) in table {
+            // The pattern ICU's data really has, narrow spaces as spaces.
             let id = IcuLocale::try_from_str(tag).unwrap();
-            let prefs = DateTimeFormatterPreferences::from(&id);
-            let time = DateTimeFormatter::try_new(prefs, T::hm()).unwrap();
-            for minute in 0..1440u16 {
-                let t = time_of(minute / 60, minute % 60).unwrap();
-                let formatted = spans(&time.format(&t), ['0'; 10]);
-                let (start, end) = formatted
-                    .parts
-                    .iter()
-                    .find(|(_, _, p)| *p == parts::DAY_PERIOD)
-                    .map_or(
-                        (formatted.text.len(), formatted.text.len()),
-                        |&(s, e, _)| (s, e),
-                    );
-                let before = formatted.text[..start].trim_end();
-                let after = &formatted.text[end..];
-                let after = if before.is_empty() {
-                    after.trim_start()
-                } else {
-                    after
-                };
-                let want = display(&format!("{before}{after}")).trim_end().to_owned();
-                let mut got = String::new();
-                write_bare_time(&mut got, Some(&locale), minute).unwrap();
-                if got != want {
-                    failures.push(format!("{tag} {minute}: wrote {got:?}, ICU {want:?}"));
-                    break;
-                }
+            let time = DateTimeFormatter::try_new((&id).into(), T::hm()).unwrap();
+            let icu = time.format(&time_of(9, 5).unwrap()).pattern().to_string();
+            if icu.replace('\u{202f}', " ") != pattern {
+                failures.push(format!("{tag}: ICU writes {icu:?}, not {pattern:?}"));
+            }
+            let text = LocaleText::for_language(tag).unwrap();
+            let clock = text.locale().time.clock;
+            if (clock.hours, clock.separator) != (hours, separator) {
+                failures.push(format!(
+                    "{tag} ({pattern}): {:?} {:?}, want {hours:?} {separator:?}",
+                    clock.hours, clock.separator
+                ));
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     #[test]
-    fn the_bare_pattern_leaves_the_period_and_its_space_out() {
-        let bare = |tag| {
-            LocaleText::for_language(tag)
-                .unwrap()
-                .locale()
-                .time
-                .bare
-                .unwrap()
-                .to_owned()
-        };
-        assert_eq!(bare("en-US"), "{h}:{mm}");
-        assert_eq!(bare("ko-KR"), "{h}:{mm}");
-        assert_eq!(bare("zh-TW"), "{h}:{mm}");
-        assert_eq!(bare("ru-RU"), "{HH}:{mm}");
-        assert_eq!(bare("de"), "{HH}:{mm}");
-        assert_eq!(bare("fr"), "{HH}:{mm}");
+    fn no_separator_the_data_has_is_over_the_cap() {
+        // The longest in every language and region with data is ` h ` for `fr-CA`.
+        for tag in LOCALES {
+            let text = LocaleText::for_language(tag).unwrap();
+            assert!(text.separator.len() <= ClockFormat::SEPARATOR_MAX, "{tag}");
+        }
+    }
+
+    fn clock_of(pattern: &str) -> Option<(HourFormat, String)> {
+        clock_format("x", &pattern::parse(pattern))
+    }
+
+    #[test]
+    fn the_clock_format_of_hand_written_patterns() {
+        use HourFormat::*;
+        let ok = |hours, separator: &str| Some((hours, separator.to_owned()));
+        for (pattern, want) in [
+            ("H:mm", ok(H, ":")),
+            ("HH:mm", ok(HH, ":")),
+            ("h:mm", ok(h, ":")),
+            ("hh:mm", ok(hh, ":")),
+            ("K:mm", ok(K, ":")),
+            ("KK:mm", ok(KK, ":")),
+            ("k:mm", ok(k, ":")),
+            ("kk:mm", ok(kk, ":")),
+            ("HH 'h' mm", ok(HH, " h ")),
+            ("H.mm", ok(H, ".")),
+            ("Hmm", ok(H, "")),
+            ("a h:mm", ok(h, ":")),
+            ("h:mm a", ok(h, ":")),
+            ("ah:mm", ok(h, ":")),
+            ("H:mm 'ч.'", ok(H, ":")),
+        ] {
+            assert_eq!(clock_of(pattern), want, "{pattern}");
+        }
+        // No hour field, or an hour no style writes.
+        assert_eq!(clock_of("mm"), None);
+        assert_eq!(clock_of("HHH:mm"), None);
+    }
+
+    /// Every hour field UTS 35 defines has a clock format and a template.
+    #[test]
+    fn every_hour_field_has_a_clock_format_and_a_template() {
+        use HourFormat::*;
+        for (field, hours, token) in [
+            ("H", H, "{H}"),
+            ("HH", HH, "{HH}"),
+            ("h", h, "{h}"),
+            ("hh", hh, "{hh}"),
+            ("K", K, "{K}"),
+            ("KK", KK, "{KK}"),
+            ("k", k, "{k}"),
+            ("kk", kk, "{kk}"),
+        ] {
+            let pattern = format!("{field}:mm");
+            assert_eq!(
+                clock_of(&pattern),
+                Some((hours, ":".to_owned())),
+                "{pattern}"
+            );
+            let items = pattern::parse(&pattern);
+            assert_eq!(
+                template(&items),
+                Some(format!("{token}:{{mm}}")),
+                "{pattern}"
+            );
+        }
+        assert_eq!(HourFormat::ALL.len(), 8);
+    }
+
+    #[test]
+    fn a_pattern_with_no_text_between_hour_and_minutes_gets_a_colon() {
+        let colon = Some((HourFormat::HH, ":".to_owned()));
+        // The minutes first.
+        assert_eq!(clock_of("mm:HH"), colon);
+        // A day period between them.
+        assert_eq!(clock_of("HH a mm"), colon);
+        assert_eq!(clock_of("HH 'x' a mm"), colon);
+        // A separator past the cap.
+        assert_eq!(clock_of("HH 'o''clock' mm"), colon);
+        // No minutes.
+        assert_eq!(clock_of("HH"), colon);
+    }
+
+    #[test]
+    fn the_template_of_hand_written_patterns() {
+        let t = |pattern: &str| template(&pattern::parse(pattern));
+        assert_eq!(t("h:mm a").as_deref(), Some("{h}:{mm} {p}"));
+        assert_eq!(t("a h:mm").as_deref(), Some("{p} {h}:{mm}"));
+        assert_eq!(t("hh:mm B").as_deref(), Some("{hh}:{mm} {p}"));
+        assert_eq!(t("EEE HH:mm").as_deref(), Some("{E} {HH}:{mm}"));
+        assert_eq!(t("ccc, H:mm").as_deref(), Some("{E}, {H}:{mm}"));
+        assert_eq!(t("k:mm").as_deref(), Some("{k}:{mm}"));
+        assert_eq!(t("kk:mm").as_deref(), Some("{kk}:{mm}"));
+        assert_eq!(t("KK:mm").as_deref(), Some("{KK}:{mm}"));
+        assert_eq!(t("K:mm").as_deref(), Some("{K}:{mm}"));
+        assert_eq!(t("HH 'h' mm").as_deref(), Some("{HH} h {mm}"));
+        // Fields no token writes.
+        assert_eq!(t("HH:mm:ss"), None);
     }
 
     #[test]
