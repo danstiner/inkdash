@@ -7,6 +7,8 @@ import { Icons as IconsPage, SizedIcon } from "gallery/icons.slint";
 import { Buttons, SizedButtons } from "gallery/buttons.slint";
 import { Checkbox, SizedCheckbox } from "gallery/checkbox.slint";
 import { SizedWidgets, ReachWidget } from "gallery/widgets.slint";
+import { WidgetKind } from "widgets/widget.slint";
+import { Cuts as CutsPage } from "gallery/cuts.slint";
 import { Dashboard } from "screens/dashboard.slint";
 import { Reaching } from "gallery/reach.slint";
 import { TouchSizes } from "gallery/touch.slint";
@@ -14,14 +16,22 @@ import { Navigation, SizedNavigation, SizedPage } from "gallery/navigation.slint
 
 export { Icons } from "design/icons.slint";
 export { Controls } from "design/controls.slint";
+export { Cuts } from "design/cut.slint";
 export { Screen, Space, Size, Grid, Type, TextStyle } from "design/tokens.slint";
 
-export enum View { glyphs, tokens, fit, text, icons, buttons, sized-buttons, checkbox, sized-checkbox, sized-icon, navigation, sized-navigation, sized-page, reach, dashboard, sized-widgets, reach-widget, touch-sizes }
+export { WidgetKind }
+export enum View { glyphs, tokens, fit, text, icons, buttons, sized-buttons, checkbox, sized-checkbox, sized-icon, navigation, sized-navigation, sized-page, reach, dashboard, sized-widgets, reach-widget, touch-sizes, cuts }
 
 export component App inherits Window {
     in property <View> view;
     // The dashboard's layout, by exact name; use `App::show_layout` for a name that may be unknown.
     in property <string> layout: "overview";
+    // The widget in each slot of the layout; `ui::app` sets `dashboard::WIDGETS`.
+    in property <[WidgetKind]> widgets;
+    // The widget View.sized-widgets shows; none is the stand-in.
+    in property <WidgetKind> probe-widget;
+    // Whether View.cuts has its second cut.
+    in property <bool> probe-second-cut;
     // The boxes of View.sized-buttons, -checkbox and -navigation, the size of View.sized-page, and the width of View.sized-icon.
     in property <length> probe-width;
     in property <length> probe-height;
@@ -71,11 +81,13 @@ export component App inherits Window {
         tapped(n) => { root.tapped(n); }
     }
     if view == View.reach: Reaching { tapped(n) => { root.tapped(n); } }
-    if view == View.dashboard: Dashboard { layout: root.layout; }
+    if view == View.dashboard: Dashboard { layout: root.layout; widgets: root.widgets; }
     if view == View.sized-widgets: SizedWidgets {
         w: root.probe-width;
         h: root.probe-height;
+        widget: root.probe-widget;
     }
+    if view == View.cuts: CutsPage { second: root.probe-second-cut; }
     if view == View.reach-widget: ReachWidget { tapped(n) => { root.tapped(n); } }
     if view == View.touch-sizes: TouchSizes {
         sizes: root.touch-sizes;
