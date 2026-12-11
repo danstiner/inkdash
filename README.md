@@ -40,7 +40,7 @@ macOS's built-in CH34x driver names the port `/dev/cu.usbserial-*` instead; set 
 
 `scripts/flash.sh --first` builds and flashes the firmware; the first flash needs `--first`, after that `scripts/flash.sh` is enough.
 
-Every flash resets the update slot to `ota_0`, and `--first` also clears the crash-dump and log partitions.
+Every flash resets the update slot to `ota_0` and writes the fonts partition unless it already holds the same image (`REFLASH_FONTS=1` writes it anyway); `--first` also clears the crash-dump and log partitions.
 
 The device's log goes to `out/device.log` (`scripts/flash.sh [--first] [SECONDS]` records SECONDS of it, 30 by default) and is printed when the script ends.
 

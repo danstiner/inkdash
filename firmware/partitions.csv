@@ -2,17 +2,18 @@
 nvs,      data, nvs,       0x9000,    0x6000
 otadata,  data, ota,       0xf000,    0x2000
 phy_init, data, phy,       0x11000,   0x1000
-# Code, crash dumps and anything memory-mapped must sit below 16 MB: the
-# ESP32-S3 cannot map quad flash above that. Fonts and icons are part of the
-# firmware, so they update and roll back with it.
-ota_0,    app,  ota_0,     0x20000,   0x700000
-ota_1,    app,  ota_1,     0x720000,  0x700000
+# Code, fonts, crash dumps and anything memory-mapped must sit below 16 MB: the ESP32-S3
+# cannot map quad flash above that. These rows fill it exactly.
+ota_0,    app,  ota_0,     0x20000,   0x600000
+ota_1,    app,  ota_1,     0x620000,  0x600000
+# The fonts image (crates/fontimage), written by scripts/flash.sh and mapped at start-up.
+fonts,    data, undefined, 0xC20000,  0x380000
 # ESP-IDF writes a crash dump here, with room for RAM as well as task stacks.
-coredump, data, coredump,  0xE20000,  0x60000
+coredump, data, coredump,  0xFA0000,  0x60000
+# Above 16 MB only data read through the partition API goes: nothing mapped or executed.
 # The device's own log, kept across sleep and power loss until it is sent.
-log,      data, undefined, 0xE80000,  0x80000
+log,      data, undefined, 0x1000000, 0x80000
 # Pictures from the add-on, stored compressed, kept so a redraw needs no Wi-Fi;
 # safe to lose.
-cache,    data, undefined, 0xF00000,  0x100000
-# Above 16 MB, on boards that have it: data read through the partition API.
-storage,  data, undefined, 0x1000000, 0x1000000
+cache,    data, undefined, 0x1080000, 0x100000
+storage,  data, undefined, 0x1180000, 0xE80000

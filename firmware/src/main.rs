@@ -9,6 +9,7 @@ mod bench;
 mod board;
 mod calibrate;
 mod device;
+mod fonts;
 mod heap;
 mod io;
 #[cfg(not(feature = "bench"))]
@@ -229,14 +230,7 @@ fn finger_held(io: &io::Io) -> bool {
 }
 
 fn install_fonts() -> anyhow::Result<()> {
-    let t = Instant::now();
-    ui::fonts::install()?;
-    let bytes: usize = ui::fonts::FILES.iter().map(|f| f.bytes.len()).sum();
-    log::info!(
-        "fonts: {} files, {bytes} bytes, installed in {} ms",
-        ui::fonts::FILES.len(),
-        t.elapsed().as_millis()
-    );
+    fonts::install()?;
     heap::log("fonts");
     Ok(())
 }

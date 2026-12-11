@@ -5,6 +5,8 @@
 # that ends the recording early, as a regular expression).
 # It never erases nvs: the settings scripts/provision.sh wrote live there.
 # It flashes the bootloader esp-idf-sys built, which has app rollback; espflash's own does not.
+# It also writes the fonts image to the fonts partition unless the partition's header already
+# matches (REFLASH_FONTS=1 writes it anyway).
 # Every flash erases otadata, so the image flashed is the one that boots.
 # --first also erases coredump and log, which an earlier layout may have left data in.
 set -eu
@@ -25,8 +27,11 @@ cd "$root"
 scripts/patch-crates.sh --check || scripts/patch-crates.sh
 (cd firmware && cargo build --release ${FEATURES:+--features "$FEATURES"})
 # A feature build is not the product image, so only the product is held to the budget.
-scripts/image-size.sh || [ -n "${FEATURES:-}" ]
+[ -n "${FEATURES:-}" ] || scripts/image-size.sh
 elf=firmware/target/xtensa-esp32s3-espidf/release/firmware
+fonts=$(ls -t firmware/target/xtensa-esp32s3-espidf/release/build/ui-*/out/fonts.img | head -n 1)
+# Where the fonts partition is, from the table.
+fonts_at=$(awk -F'[ ,]+' '$1 == "fonts" { print $4 }' firmware/partitions.csv)
 bootloader=$(ls -t firmware/target/xtensa-esp32s3-espidf/release/build/esp-idf-sys-*/out/build/bootloader/bootloader.bin | head -n 1)
 
 if [ -n "${ESPFLASH_PORT:-}" ]; then
@@ -50,6 +55,18 @@ for pid in $(lsof -t "$port" 2>/dev/null || true); do
     esac
 done
 sleep 1
+
+# The fonts image begins with its magic, size and hash: if the partition's first 20 bytes are
+# the image's, it is the same image.
+partition_head=$(mktemp)
+trap 'rm -f "$partition_head"' EXIT
+if [ -z "${REFLASH_FONTS:-}" ] \
+    && espflash read-flash -p "$port" -B 230400 "$fonts_at" 20 "$partition_head" >/dev/null 2>&1 \
+    && [ "$(head -c 20 "$fonts")" = "$(cat "$partition_head")" ]; then
+    echo "fonts: the partition already holds this image"
+else
+    espflash write-bin -p "$port" -B 230400 "$fonts_at" "$fonts"
+fi
 
 if [ -n "$first" ]; then
     set -- --erase-parts otadata,coredump,log

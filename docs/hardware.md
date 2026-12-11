@@ -87,3 +87,16 @@ I²C address `0x5d`. INT falls when a report is ready. Measured on the board:
 - On a Mac with the WCH driver the serial port is `/dev/cu.wchusbserial*`.
 - `scripts/flash.sh` writes the bootloader esp-idf-sys builds, which has app rollback; espflash's own does not.
 - A slot written by an update boots once as pending: if start-up fails before the first frame is shown (`ota: marked valid`), the next reset boots the previous slot.
+
+## Flash layout
+
+32 MB quad flash (`firmware/partitions.csv`). Anything mapped or executed sits below 16 MB, which the ESP32-S3 cannot map past; above it only data read through the partition API.
+
+| Partition | Offset | Size |
+|---|---|---|
+| nvs, otadata, phy_init | 0x9000 | 24 KB, 8 KB, 4 KB |
+| ota_0, ota_1 | 0x20000, 0x620000 | 6 MB each |
+| fonts (mapped) | 0xC20000 | 3.5 MB |
+| coredump | 0xFA0000 | 384 KB |
+| log, cache (above 16 MB) | 0x1000000, 0x1080000 | 512 KB, 1 MB |
+| storage (above 16 MB) | 0x1180000 | the rest |
