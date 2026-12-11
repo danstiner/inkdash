@@ -194,6 +194,7 @@ export component CheckboxRow inherits Rectangle {
         }
     }
     Body {
+        elide: true;
         x: Size.box + Space.s;
         y: (parent.height - self.height) / 2;
         width: parent.width - self.x - detail-text.width - (root.detail == "" ? 0 : Space.s);
