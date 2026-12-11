@@ -4,7 +4,7 @@ use render::{Rect, Surface, Waveform, Zones};
 use slint::ComponentHandle;
 use ui::View;
 use ui::clock::Widest;
-use ui::dashboard::{Heard, Seen, invented, show as say};
+use ui::dashboard::{Heard, Seen, sample_state, show as say};
 
 use crate::dashboard::slots;
 use crate::looks::pipeline;
@@ -13,7 +13,7 @@ use crate::{MARGIN, ink_inside, page, show, whole};
 /// The Display digits' right side bearings, in 1000ths of the 192 px size, for 0 to 9.
 const BEARINGS: [f32; 10] = [44.0, 72.0, 47.0, 49.0, 24.0, 42.0, 40.0, 65.0, 50.0, 43.0];
 
-/// The invented home `minute` minutes into its first day, the add-on heard.
+/// The sample home `minute` minutes into its first day, the add-on heard.
 pub fn seen<'a>(home: &'a DashState<'a>, minute: i64) -> Seen<'a> {
     Seen {
         state: Some(home),
@@ -23,7 +23,7 @@ pub fn seen<'a>(home: &'a DashState<'a>, minute: i64) -> Seen<'a> {
     }
 }
 
-/// The dashboard, and what its clock needs to say the invented home's minutes.
+/// The dashboard, and what its clock needs to say the sample home's minutes.
 struct Desk {
     surface: Surface,
     app: ui::App,
@@ -41,9 +41,9 @@ fn desk() -> Desk {
 }
 
 impl Desk {
-    /// Says the invented home `minute` minutes into its first day.
+    /// Says the sample home `minute` minutes into its first day.
     fn at(&mut self, minute: i64) {
-        say(&self.app, &seen(&invented(), minute), &mut self.widest);
+        say(&self.app, &seen(&sample_state(), minute), &mut self.widest);
     }
 
     /// Says these texts, as they are.
@@ -234,7 +234,7 @@ pub fn a_device_not_set_up_draws_nothing_in_top_1() -> Result<(), String> {
 pub fn top_1_shows_the_clock_and_the_rest_stand_in() -> Result<(), String> {
     eq(ui::dashboard::WIDGETS[0], ui::WidgetKind::Clock)?;
     let d = desk();
-    // A new app says what a device that is not set up does, and nothing invented.
+    // A new app says what a device that is not set up does, and no sample.
     let (said, mut widest) = (
         d.app.global::<ui::ClockText>(),
         Widest::new(d.app.measure_clock_digits()),
@@ -254,7 +254,7 @@ pub fn top_1_shows_the_clock_and_the_rest_stand_in() -> Result<(), String> {
             unset.date.into(),
         ),
     )?;
-    ui::dashboard::show_invented(&d.app);
+    ui::dashboard::show_sample(&d.app);
     let (p, slots) = (d.page(), slots(&d.app));
     eq(slots[0], Rect::new(MARGIN, MARGIN, 1184, 152))?;
     // The clock has no outline: its ink is its own, inside the slot and short of its edges.
@@ -272,7 +272,7 @@ pub fn top_1_shows_the_clock_and_the_rest_stand_in() -> Result<(), String> {
 fn sent(from: i64, to: i64) -> Result<Vec<(Rect, Waveform)>, String> {
     let mut p = pipeline(View::Dashboard);
     let mut widest = Widest::new(p.next().measure_clock_digits());
-    let home = invented();
+    let home = sample_state();
     say(p.next(), &seen(&home, from), &mut widest);
     let cut = ui::cuts(p.next());
     let zones = Zones {
@@ -321,7 +321,7 @@ pub fn the_clock_s_boxes_stay_clear_of_the_other_slots() -> Result<(), String> {
     sent(9 * 60 + 59, 10 * 60).map(|_| ())
 }
 
-/// A pipeline on the dashboard with the app's cuts, saying the invented home's minutes.
+/// A pipeline on the dashboard with the app's cuts, saying the sample home's minutes.
 struct Ticker {
     p: render::Pipeline<ui::App>,
     widest: Widest,
@@ -363,9 +363,9 @@ impl Ticker {
     }
 }
 
-/// `invented` with a 24-hour clock, `{H}:{mm}`.
+/// `sample_state` with a 24-hour clock, `{H}:{mm}`.
 fn twenty_four() -> DashState<'static> {
-    let mut home = invented();
+    let mut home = sample_state();
     let locale = home.locale.as_mut().unwrap();
     locale.time.pattern = "{H}:{mm}";
     locale.time.bare = Some("{H}:{mm}");
@@ -375,7 +375,7 @@ fn twenty_four() -> DashState<'static> {
 const H: i64 = 60;
 
 pub fn a_minute_is_one_du_update_inside_the_digits() -> Result<(), String> {
-    let mut t = Ticker::new(invented(), 9 * H + 41);
+    let mut t = Ticker::new(sample_state(), 9 * H + 41);
     let digits = t.digits();
     let sent = t.to(9 * H + 42);
     eq(sent.len(), 1)?;
@@ -384,7 +384,7 @@ pub fn a_minute_is_one_du_update_inside_the_digits() -> Result<(), String> {
 }
 
 pub fn an_hour_of_minutes_is_sixty_du_updates() -> Result<(), String> {
-    let mut t = Ticker::new(invented(), 2 * H);
+    let mut t = Ticker::new(sample_state(), 2 * H);
     let digits = t.digits();
     for minute in 2 * H + 1..=3 * H {
         let sent = t.to(minute);
@@ -406,7 +406,7 @@ pub fn an_hour_of_minutes_is_sixty_du_updates() -> Result<(), String> {
 /// boxes, unless the digit count changes.
 pub fn a_minute_that_changes_the_width_is_still_du() -> Result<(), String> {
     // 1:59 to 2:00: the 1 is narrower than the 2, so every digit moves.
-    let mut t = Ticker::new(invented(), H + 59);
+    let mut t = Ticker::new(sample_state(), H + 59);
     let digits = t.digits();
     let sent = t.to(2 * H);
     eq(sent.len(), 1)?;
@@ -427,7 +427,7 @@ pub fn a_minute_that_changes_the_width_is_still_du() -> Result<(), String> {
 }
 
 pub fn midnight_is_one_gc16_update_over_the_clock() -> Result<(), String> {
-    let mut t = Ticker::new(invented(), 23 * H + 59);
+    let mut t = Ticker::new(sample_state(), 23 * H + 59);
     let (cut, slot) = (t.digits(), slots(t.p.next())[0]);
     let sent = t.to(24 * H);
     eq(sent.len(), 1)?;
@@ -442,7 +442,7 @@ pub fn midnight_is_one_gc16_update_over_the_clock() -> Result<(), String> {
 }
 
 pub fn ten_o_clock_is_one_gc16_update_and_leaves_no_grey_in_the_cut() -> Result<(), String> {
-    let mut t = Ticker::new(invented(), 9 * H + 59);
+    let mut t = Ticker::new(sample_state(), 9 * H + 59);
     let sent = t.to(10 * H);
     eq(
         sent.iter().map(|s| s.1).collect::<Vec<_>>(),
@@ -460,14 +460,14 @@ fn fresh_at(home: DashState<'static>, minute: i64) -> Image {
 
 pub fn the_frame_after_many_minutes_equals_a_fresh_render() -> Result<(), String> {
     // From 8:00 across 10:00, 12:00 and 1:00, then past midnight.
-    let mut t = Ticker::new(invented(), 8 * H);
+    let mut t = Ticker::new(sample_state(), 8 * H);
     let mut minutes: Vec<i64> = (8 * H + 1..=13 * H + 5).collect();
     minutes.extend(23 * H + 55..=24 * H + 5);
     for minute in minutes {
         t.to(minute);
     }
     eq(
-        Image::of(t.p.shown()) == fresh_at(invented(), 24 * H + 5),
+        Image::of(t.p.shown()) == fresh_at(sample_state(), 24 * H + 5),
         true,
     )
 }

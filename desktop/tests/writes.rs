@@ -94,7 +94,7 @@ fn hash_of(image: &golden::Image) -> u32 {
 }
 
 #[test]
-fn hashes_draw_the_default_dashboard_and_the_pngs_the_invented_one() {
+fn hashes_draw_the_default_dashboard_and_the_pngs_the_sample_one() {
     let out = empty("hashes-and-pngs");
     assert!(run(&["all", out.to_str().unwrap()]).status.success());
     let hashes = String::from_utf8_lossy(&run(&["hashes"]).stdout).into_owned();
@@ -103,8 +103,8 @@ fn hashes_draw_the_default_dashboard_and_the_pngs_the_invented_one() {
         let drawn = hash_of(&read_png(&out.join(format!("{name}.png"))).unwrap());
         let hash = u32::from_str_radix(hash, 16).unwrap();
         if name == "dashboard" {
-            // The firmware's page says "Not set up"; the PNG is of the invented home.
-            assert_ne!(hash, drawn, "{name} is drawn with the invented home");
+            // The firmware's page says "Not set up"; the PNG is of the sample home.
+            assert_ne!(hash, drawn, "{name} is drawn with the sample home");
         } else {
             assert_eq!(hash, drawn, "{name}");
         }

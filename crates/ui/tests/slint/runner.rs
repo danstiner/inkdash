@@ -7,7 +7,7 @@ use render::model::{Command, Model};
 use render::{Controller, E1003, Event, Frame, Rect, Runner, Surface, Waveform, Zones};
 use slint::{ComponentHandle, Model as _};
 use ui::clock::Widest;
-use ui::dashboard::{invented, show as say};
+use ui::dashboard::{sample_state, show as say};
 use ui::{Gallery, View};
 
 use crate::buttons::BUTTONS;
@@ -647,7 +647,7 @@ pub fn an_ordinary_tap_changes_nothing_under_the_held_control() -> Result<(), St
 fn fresh_through_cuts(view: View, minute: i64) -> Frame {
     let (surface, app) = Surface::new(E1003, ui::app);
     let mut widest = Widest::new(app.measure_clock_digits());
-    say(&app, &seen(&invented(), minute), &mut widest);
+    say(&app, &seen(&sample_state(), minute), &mut widest);
     app.set_view(view);
     app.show().unwrap();
     let cut = ui::cuts(&app);
@@ -669,7 +669,7 @@ fn ticking(view: View, from: i64) -> Result<(Rig, Widest), String> {
     let mut rig = rig(|app| app.set_view(view))?;
     let mut widest = Widest::new(rig.r.next().measure_clock_digits());
     rig.r
-        .change(|app| say(app, &seen(&invented(), from), &mut widest));
+        .change(|app| say(app, &seen(&sample_state(), from), &mut widest));
     rig.settle()?;
     rig.r.controller().log.clear();
     Ok((rig, widest))
@@ -680,7 +680,7 @@ const MINUTE: i64 = 9 * 60 + 41;
 pub fn a_minute_on_the_runner_is_one_load_and_one_du_show() -> Result<(), String> {
     let (mut rig, mut widest) = ticking(View::Dashboard, MINUTE)?;
     rig.r
-        .change(|app| say(app, &seen(&invented(), MINUTE + 1), &mut widest));
+        .change(|app| say(app, &seen(&sample_state(), MINUTE + 1), &mut widest));
     rig.settle()?;
     let sent = sent(&mut rig);
     let [Command::Load(load), Command::Show(area, Waveform::Du)] = sent[..] else {
@@ -700,7 +700,7 @@ pub fn a_minute_behind_a_page_change_is_folded_into_its_gc16() -> Result<(), Str
     // The page change is queued, and the minute comes while it waits.
     rig.r.redraw(|app| app.set_view(View::Dashboard));
     rig.r
-        .change(|app| say(app, &seen(&invented(), MINUTE + 1), &mut widest));
+        .change(|app| say(app, &seen(&sample_state(), MINUTE + 1), &mut widest));
     rig.settle()?;
     let shows: Vec<Waveform> = sent(&mut rig)
         .iter()
@@ -719,7 +719,7 @@ pub fn a_minute_behind_a_page_change_is_folded_into_its_gc16() -> Result<(), Str
 pub fn a_minute_ahead_of_a_page_change_is_replaced_by_it() -> Result<(), String> {
     let (mut rig, mut widest) = ticking(View::Dashboard, MINUTE)?;
     rig.r
-        .change(|app| say(app, &seen(&invented(), MINUTE + 1), &mut widest));
+        .change(|app| say(app, &seen(&sample_state(), MINUTE + 1), &mut widest));
     rig.r.redraw(|app| app.set_view(View::Checkbox));
     rig.settle()?;
     let shows: Vec<Waveform> = sent(&mut rig)

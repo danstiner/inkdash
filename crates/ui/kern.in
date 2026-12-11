@@ -1,7 +1,7 @@
 // Shippori's Latin has no kerning. Chosen on the panel: the starting values × 1.5.
 // (left characters, right characters, value in thousandths of an em); every left character
 // is kerned before every right one. Each class has its plain letter and the accented forms of
-// Latin-1 and Latin Extended-A. Greek and Cyrillic are not kerned.
+// Latin-1 and Latin Extended-A.
 &[
     ("TŢŤ", "aàáâãäåāăąeèéêëēĕėęěoòóôõöøōŏőuùúûüūŭůűųyýÿŷ", -90),
     ("WŴVYÝŶŸ", "aàáâãäåāăąeèéêëēĕėęěoòóôõöøōŏő", -68),

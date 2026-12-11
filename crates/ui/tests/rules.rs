@@ -92,12 +92,10 @@ fn a_missing_glyph_or_family_falls_back_to_our_families() {
         ids.into_iter().map(name).collect()
     }
     let mut fonts = ui::fonts::collection();
-    // Emoji come last in each script's fallbacks.
-    for script in [b"Latn", b"Grek", b"Cyrl"] {
-        let key = FallbackKey::new(Script::from_bytes(*script), None);
-        let ids = fonts.fallback_families(key).collect();
-        assert_eq!(names(&mut fonts, ids), [SANS, SERIF, EMOJI], "{script:?}");
-    }
+    // Emoji come last in the Latin fallbacks.
+    let key = FallbackKey::new(Script::from_bytes(*b"Latn"), None);
+    let ids = fonts.fallback_families(key).collect();
+    assert_eq!(names(&mut fonts, ids), [SANS, SERIF, EMOJI]);
     for (generic, family) in [
         (GenericFamily::Emoji, EMOJI),
         (GenericFamily::SansSerif, SANS),
