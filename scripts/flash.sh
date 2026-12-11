@@ -30,7 +30,6 @@ scripts/patch-crates.sh --check || scripts/patch-crates.sh
 [ -n "${FEATURES:-}" ] || scripts/image-size.sh
 elf=firmware/target/xtensa-esp32s3-espidf/release/firmware
 fonts=$(ls -t firmware/target/xtensa-esp32s3-espidf/release/build/ui-*/out/fonts.img | head -n 1)
-# Where the fonts partition is, from the table.
 fonts_at=$(awk -F'[ ,]+' '$1 == "fonts" { print $4 }' firmware/partitions.csv)
 bootloader=$(ls -t firmware/target/xtensa-esp32s3-espidf/release/build/esp-idf-sys-*/out/build/bootloader/bootloader.bin | head -n 1)
 
