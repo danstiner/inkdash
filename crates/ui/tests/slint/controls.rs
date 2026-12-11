@@ -19,7 +19,7 @@ const SIZED: [(View, [(u16, u16); 3]); 6] = [
 
 /// Every page: the gallery's views, the reach fixtures and the sized ones.
 fn every_page() -> Vec<(Surface, ui::App)> {
-    let mut pages: Vec<_> = ui::views().iter().map(|(_, v)| show(*v)).collect();
+    let mut pages: Vec<_> = ui::gallery::views().iter().map(|(_, v)| show(*v)).collect();
     pages.extend([View::Reach, View::ReachWidget].map(show));
     for (view, sizes) in SIZED {
         pages.extend(sizes.map(|size| sized(view, size)));

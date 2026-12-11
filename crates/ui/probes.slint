@@ -1,0 +1,13 @@
+import { Body, Display } from "design/type.slint";
+
+// Hidden texts the app measures. The two entries (app.slint, app-gallery.slint) share them and
+// declare the same `App` properties, as Slint's Rust API has no inherited ones.
+export component Probes {
+    in property <string> display-text;
+    out property <length> lead-width: lead-probe.preferred-width;
+    out property <length> pager-width: pager-probe.preferred-width;
+    out property <length> display-width: display-probe.preferred-width;
+    lead-probe := Body { visible: false; text: "00:00"; }
+    display-probe := Display { visible: false; text: root.display-text; }
+    pager-probe := Body { visible: false; text: "12 / 12"; }
+}
