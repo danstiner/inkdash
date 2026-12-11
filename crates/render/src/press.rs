@@ -89,6 +89,8 @@ enum Running {
 pub struct Scheduler {
     panel: Panel,
     slots: Vec<Slot>,
+    /// `set_controls`' working lists, kept so a page turn allocates nothing.
+    scratch: Scratch,
     held: Option<usize>,
     /// The table the controller has on.
     fast: bool,
@@ -102,6 +104,15 @@ pub struct Scheduler {
     bare: (usize, usize),
 }
 
+/// The lists `set_controls` builds, each made at start with room for `MAX_CONTROLS`.
+struct Scratch {
+    old: Vec<Option<Slot>>,
+    moved: Vec<Option<usize>>,
+    placed: Vec<Option<Slot>>,
+    taken: Vec<Rect>,
+    place: Vec<usize>,
+}
+
 /// The two frames a load reads: the kept one, and the pressed one.
 #[derive(Clone, Copy)]
 struct Frames<'a> {
@@ -110,18 +121,52 @@ struct Frames<'a> {
 }
 
 /// `timings` keeps the newest presses, this many.
-const KEPT: usize = 32;
+pub const KEPT: usize = 32;
+
+/// Updates waiting at once. A change gives one update for each area its pixels differ in, and
+/// the pipeline sends the whole screen once they cover half of it, so a page's controls and
+/// text areas bound it: the busiest page has 32 controls. At the cap the queue becomes one
+/// whole-screen GC16 update (`Scheduler::update`), which shows every pixel any of them would.
+const MAX_UPDATES: usize = 32;
+
+/// Controls at once, stale ones held over for their release included: the busiest page has 32,
+/// doubled for a page change beside a press on the last. Past it a new control gets no look
+/// and counts in `bare`; one pressed on the panel always keeps its slot.
+const MAX_CONTROLS: usize = 64;
+
+/// The shows of the one update in memory: its waveform, and a ghost-clearing GC16. `step`
+/// sends both before it loads another.
+const MAX_SHOWS: usize = 2;
+
+impl Scratch {
+    fn empty() -> Self {
+        Self {
+            old: Vec::new(),
+            moved: Vec::new(),
+            placed: Vec::new(),
+            taken: Vec::new(),
+            place: Vec::new(),
+        }
+    }
+}
 
 impl Scheduler {
     pub fn new(panel: Panel) -> Self {
         Self {
             panel,
-            slots: Vec::new(),
+            slots: Vec::with_capacity(MAX_CONTROLS),
+            scratch: Scratch {
+                old: Vec::with_capacity(MAX_CONTROLS),
+                moved: Vec::with_capacity(MAX_CONTROLS),
+                placed: Vec::with_capacity(MAX_CONTROLS),
+                taken: Vec::with_capacity(MAX_CONTROLS),
+                place: Vec::with_capacity(MAX_CONTROLS),
+            },
             held: None,
             fast: false,
             running: None,
-            updates: VecDeque::new(),
-            shows: VecDeque::new(),
+            updates: VecDeque::with_capacity(MAX_UPDATES),
+            shows: VecDeque::with_capacity(MAX_SHOWS),
             done: VecDeque::with_capacity(KEPT),
             bare: (0, 0),
         }
@@ -144,14 +189,21 @@ impl Scheduler {
         boxes: &[ControlBox],
         mut look: impl FnMut(&ControlBox) -> Option<Look>,
     ) {
-        let mut old: Vec<Option<Slot>> = std::mem::take(&mut self.slots)
-            .into_iter()
-            .map(Some)
-            .collect();
+        let all = boxes;
+        let Scratch {
+            mut old,
+            mut moved,
+            mut placed,
+            mut taken,
+            mut place,
+        } = std::mem::replace(&mut self.scratch, Scratch::empty());
+        old.extend(self.slots.drain(..).map(Some));
         // Where each slot that stays has gone, among the boxes.
-        let mut moved = vec![None; old.len()];
-        let mut placed: Vec<Option<Slot>> = boxes.iter().map(|_| None).collect();
-        let mut taken = Vec::new();
+        moved.extend(old.iter().map(|_| None));
+        // Controls past the cap are not looked at: they are the last of the page, and the
+        // slots of controls pressed on the panel, held over below, come first.
+        let boxes = &boxes[..boxes.len().min(MAX_CONTROLS)];
+        placed.extend(boxes.iter().map(|_| None));
         for (b, &boxes) in boxes.iter().enumerate() {
             let same = |s: &Slot| !s.stale && s.control.boxes == boxes;
             if let Some(i) = old.iter().position(|s| s.as_ref().is_some_and(same)) {
@@ -160,6 +212,9 @@ impl Scheduler {
                 taken.push(boxes.drawn.aligned(&self.panel));
             }
         }
+        // A pressed control that is gone stays until its release, so its slot is kept.
+        let held_over = old.iter().flatten().filter(|s| s.panel).count();
+        let mut room = MAX_CONTROLS - held_over - placed.iter().flatten().count();
         self.bare = (0, 0);
         for (b, &boxes) in boxes.iter().enumerate() {
             if placed[b].is_some() {
@@ -168,24 +223,25 @@ impl Scheduler {
             let area = boxes.drawn.aligned(&self.panel);
             if taken.iter().any(|t| t.intersects(&area)) {
                 self.bare.0 += 1;
-            } else if let Some(look) = look(&boxes) {
+            } else if room > 0
+                && let Some(look) = look(&boxes)
+            {
+                room -= 1;
                 taken.push(area);
                 placed[b] = Some(Slot::new(Control { boxes, look }));
             } else {
                 self.bare.1 += 1;
             }
         }
-        let place: Vec<usize> = placed
-            .iter()
-            .scan(0, |n, s| {
-                let at = *n;
-                *n += usize::from(s.is_some());
-                Some(at)
-            })
-            .collect();
-        self.slots = placed.into_iter().flatten().collect();
+        self.bare.1 += all.len() - boxes.len();
+        place.extend(placed.iter().scan(0, |n, s| {
+            let at = *n;
+            *n += usize::from(s.is_some());
+            Some(at)
+        }));
+        self.slots.extend(placed.drain(..).flatten());
         // One that is gone while pressed stays until its release, out of date.
-        for (i, s) in old.into_iter().enumerate() {
+        for (i, s) in old.drain(..).enumerate() {
             if let Some(s) = s.filter(|s| s.panel) {
                 moved[i] = Some(self.slots.len());
                 self.slots.push(Slot { stale: true, ..s });
@@ -197,6 +253,16 @@ impl Scheduler {
         if let Some(Running::Press(i)) = self.running {
             self.running = moved[i].map(Running::Press);
         }
+        moved.clear();
+        taken.clear();
+        place.clear();
+        self.scratch = Scratch {
+            old,
+            moved,
+            placed,
+            taken,
+            place,
+        };
     }
 
     /// Of the last `set_controls`, how many controls have no look: the first count overlap a
@@ -223,7 +289,18 @@ impl Scheduler {
     /// An update that holds queued ones replaces them, and one that a queued update holds is
     /// dropped into it, with the stronger waveform and the `clear_ghost` of either. Promotion
     /// over a replacing update's larger area is conservative.
+    ///
+    /// At `MAX_UPDATES` waiting, an update no queued one holds becomes the whole screen in GC16,
+    /// which then replaces them all and keeps their `clear_ghost`. Nothing is dropped: the
+    /// whole screen is loaded from the kept frame when its turn comes, so it shows every
+    /// pixel the updates it replaces would, and controls under it are marked out of date as
+    /// under any update.
     pub fn update(&mut self, mut update: Update) {
+        let absorbed = self.updates.iter().any(|q| q.area.holds(update.area));
+        if self.updates.len() == MAX_UPDATES && !absorbed {
+            update.area = self.panel.screen();
+            update.waveform = Waveform::Gc16;
+        }
         for (i, s) in self.slots.iter_mut().enumerate() {
             if s.under(&update.area) {
                 s.stale = true;
@@ -454,6 +531,7 @@ impl Scheduler {
             c.load(u.area, self.panel.screen(), shown)?;
             let ghost = u.clear_ghost.then_some(Waveform::Gc16);
             let shows = [Some(u.waveform), ghost].into_iter().flatten();
+            debug_assert!(self.shows.is_empty());
             self.shows.extend(shows.map(|waveform| (u.area, waveform)));
             self.updates.pop_front();
             return Ok(true);
@@ -486,5 +564,136 @@ impl Scheduler {
         let mut out = Vec::new();
         self.drain_timings(&mut out);
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::E1003;
+
+    fn small(n: u16) -> Update {
+        let (x, y) = (n % 40 * 16, n / 40 * 16);
+        Update {
+            area: Rect::new(x, y, 8, 8).aligned(&E1003),
+            waveform: Waveform::Du,
+            clear_ghost: false,
+        }
+    }
+
+    #[test]
+    fn many_updates_merge_instead_of_growing() {
+        let mut s = Scheduler::new(E1003);
+        let room = s.updates.capacity();
+        let mut given = Vec::new();
+        for n in 0..500 {
+            let u = small(n);
+            given.push(u.area);
+            s.update(u);
+            assert!(s.updates.len() <= MAX_UPDATES);
+        }
+        assert_eq!(s.updates.capacity(), room);
+        // No pixel is lost: every area given is held by one still queued, in a waveform that
+        // shows grey.
+        for area in given {
+            assert!(s.updates.iter().any(|q| q.area.holds(area)));
+        }
+        assert!(s.updates.iter().any(|q| q.waveform == Waveform::Gc16));
+    }
+
+    #[test]
+    fn the_overflow_is_one_whole_screen_gc16_that_keeps_the_ghost_clearing() {
+        let mut s = Scheduler::new(E1003);
+        for n in 0..MAX_UPDATES as u16 {
+            let clear_ghost = n == 3;
+            s.update(Update {
+                clear_ghost,
+                ..small(n)
+            });
+        }
+        assert_eq!(s.updates.len(), MAX_UPDATES);
+        s.update(small(MAX_UPDATES as u16));
+        assert_eq!(s.updates.len(), 1);
+        let q = &s.updates[0];
+        assert_eq!(q.area, E1003.screen());
+        assert_eq!(q.waveform, Waveform::Gc16);
+        assert!(q.clear_ghost);
+    }
+
+    #[test]
+    fn an_update_a_queued_one_holds_is_absorbed_at_the_cap() {
+        let mut s = Scheduler::new(E1003);
+        for n in 0..MAX_UPDATES as u16 {
+            s.update(small(n));
+        }
+        s.update(small(5));
+        assert_eq!(s.updates.len(), MAX_UPDATES);
+        assert_ne!(s.updates[0].area, E1003.screen());
+    }
+
+    #[test]
+    fn the_overflow_goes_over_a_control_like_any_update() {
+        let mut s = Scheduler::new(E1003);
+        let drawn = Rect::new(100, 100, 200, 80);
+        let tap = Rect::new(84, 84, 232, 112);
+        let look = Look {
+            area: drawn.aligned(&E1003),
+            release: Waveform::Du,
+        };
+        s.set_controls(&[ControlBox { drawn, tap }], |_| Some(look));
+        for n in 0..=MAX_UPDATES as u16 {
+            s.update(small(n));
+        }
+        // The control is far from every small update, so it keeps its look until the
+        // whole-screen update goes over it, which is when it goes out of date.
+        assert!(s.slots[0].stale);
+    }
+
+    #[test]
+    fn controls_past_the_cap_get_no_look_and_are_counted() {
+        let mut s = Scheduler::new(E1003);
+        let room = s.slots.capacity();
+        let boxes: Vec<ControlBox> = (0..MAX_CONTROLS as u16 + 6)
+            .map(|i| {
+                let drawn = Rect::new(i % 10 * 100, i / 10 * 100, 60, 60);
+                ControlBox { drawn, tap: drawn }
+            })
+            .collect();
+        s.set_controls(&boxes, |b| {
+            let area = b.drawn.aligned(&E1003);
+            Some(Look {
+                area,
+                release: Waveform::Du,
+            })
+        });
+        assert_eq!(s.slots.len(), MAX_CONTROLS);
+        assert_eq!(s.slots.capacity(), room);
+        assert_eq!(s.bare(), (0, 6));
+    }
+
+    #[test]
+    fn a_control_pressed_on_the_panel_keeps_its_slot_at_the_cap() {
+        let mut s = Scheduler::new(E1003);
+        let page = |dx: u16, n: u16| -> Vec<ControlBox> {
+            (0..n)
+                .map(|i| {
+                    let drawn = Rect::new(dx + i % 10 * 100, i / 10 * 100, 60, 60);
+                    ControlBox { drawn, tap: drawn }
+                })
+                .collect()
+        };
+        let look = |b: &ControlBox| {
+            Some(Look {
+                area: b.drawn.aligned(&E1003),
+                release: Waveform::Du,
+            })
+        };
+        s.set_controls(&page(0, MAX_CONTROLS as u16), look);
+        s.slots[0].panel = true;
+        // A page of as many new controls: the pressed one is held over, so one fewer fits.
+        s.set_controls(&page(40, MAX_CONTROLS as u16), look);
+        assert_eq!(s.slots.len(), MAX_CONTROLS);
+        assert!(s.slots.iter().any(|s| s.panel && s.stale));
+        assert_eq!(s.bare().1, 1);
     }
 }

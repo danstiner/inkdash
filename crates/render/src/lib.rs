@@ -11,7 +11,7 @@ mod touch;
 pub use gestures::{Direction, Event, Gestures};
 pub use model::{Controller, send};
 pub use pipeline::{Look, Pipeline, Update, Waveform, diff};
-pub use press::{Control, PressTiming, Scheduler};
+pub use press::{Control, KEPT as KEPT_TIMINGS, PressTiming, Scheduler};
 pub use queue::Queue;
 pub use runner::{Runner, Step};
 pub use surface::Surface;
