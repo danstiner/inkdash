@@ -257,7 +257,7 @@ fn init_panel(board: &mut board::Board) {
     heap::log("panel up");
 }
 
-/// The page of the loop: the dashboard, which shows the sample state until the add-on's data
+/// The page of the loop: the dashboard as the app makes it, not set up, until the add-on's data
 /// is wired in.
 #[cfg(not(feature = "gallery"))]
 #[derive(Clone, Copy, PartialEq)]
@@ -278,9 +278,8 @@ impl Page {
         false
     }
 
-    fn apply(self, app: &ui::App) {
-        ui::dashboard::show_sample(app);
-    }
+    /// The app already shows the dashboard, empty; nothing invented goes on it.
+    fn apply(self, _: &ui::App) {}
 }
 
 /// A page of the loop in the gallery build: one of the gallery's, or the touch-sizes page after the last of them.
