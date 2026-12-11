@@ -16,6 +16,11 @@ slint = { version = "=1.19.1", default-features = false, features = ["std", "com
 slint-build = "=1.19.1"
 fontprep = { path = "../fontprep" }
 
+[features]
+# The gallery's pages, for the desktop, the tests and the bench: the production firmware leaves
+# them out.
+gallery = []
+
 [dev-dependencies]
 golden = { path = "../golden" }
 read-fonts = "0.47.0"
@@ -23,6 +28,7 @@ skrifa = "0.50.0"
 
 [[test]]
 name = "slint"
+required-features = ["gallery"]
 path = "tests/slint/main.rs"
 harness = false
 

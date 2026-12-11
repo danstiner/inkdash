@@ -11,7 +11,7 @@ fn usage(problem: &str) -> ExitCode {
     eprintln!("desktop: {problem}");
     eprintln!("usage: desktop <view>|all <folder>");
     eprintln!("       desktop hashes");
-    let names: Vec<&str> = ui::views().iter().map(|(name, _)| *name).collect();
+    let names: Vec<&str> = ui::gallery::views().iter().map(|(name, _)| *name).collect();
     eprintln!("views: {}", names.join(", "));
     ExitCode::from(2)
 }
@@ -24,7 +24,7 @@ fn main() -> ExitCode {
     let [which, folder] = args.as_slice() else {
         return usage("expected a view and a folder");
     };
-    let views = ui::views();
+    let views = ui::gallery::views();
     let chosen: Vec<_> = if which == "all" {
         views.iter().collect()
     } else {
@@ -80,7 +80,7 @@ fn hashes() -> ExitCode {
     if !install_fonts() {
         return ExitCode::FAILURE;
     }
-    for (name, view) in ui::views() {
+    for (name, view) in ui::gallery::views() {
         println!("{name} {:08x}", draw(*view, false).hash());
     }
     ExitCode::SUCCESS

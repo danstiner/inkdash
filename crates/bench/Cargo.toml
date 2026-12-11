@@ -10,5 +10,10 @@ publish = false
 embedded-hal = "1.0.0"
 it8951 = { path = "../it8951" }
 render = { path = "../render" }
-ui = { path = "../ui" }
+ui = { path = "../ui", features = ["gallery"] }
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software"] }
+profile = { path = "../profile" }
+
+[features]
+# Splits each page's cold and warm draw into its parts; the draws are unchanged.
+profile = ["render/profile", "profile/on"]

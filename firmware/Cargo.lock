@@ -291,6 +291,7 @@ version = "0.1.0"
 dependencies = [
  "embedded-hal 1.0.0",
  "it8951",
+ "profile",
  "render",
  "slint",
  "ui",
@@ -1444,6 +1445,7 @@ dependencies = [
  "it8951",
  "link",
  "log",
+ "profile",
  "protocol",
  "render",
  "sht4x",
@@ -3704,6 +3706,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "profile"
+version = "0.1.0"
+
+[[package]]
 name = "profiling"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3914,6 +3920,7 @@ dependencies = [
 name = "render"
 version = "0.1.0"
 dependencies = [
+ "profile",
  "slint",
 ]
 
