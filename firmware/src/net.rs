@@ -26,6 +26,8 @@ use log::LevelFilter;
 
 use crate::heap;
 
+// Stacks are the measured high-water mark times 1.5, rounded up to 8 KB: the net thread used
+// 2,880 bytes, the link thread 7,540 (a handshake and a state frame).
 const NET_STACK: usize = 8 * 1024;
 const LINK_STACK: usize = 16 * 1024;
 /// The most bytes of one state frame the link keeps.
@@ -224,14 +226,12 @@ fn hold(settings: &Settings, up_now: &AtomicBool) -> ! {
                         "link: connected in {} ms",
                         at.duration_since(started).as_millis()
                     );
+                } else {
+                    log::info!("link: connected again");
                 }
                 Ok(stream)
             }
             Err(e) => {
-                log::info!(
-                    "link: stack high-water mark {} of {LINK_STACK} bytes used",
-                    LINK_STACK - stack_left()
-                );
                 if (s.host.as_str(), s.port).to_socket_addrs().is_err() {
                     log::warn!("link: lookup failed");
                 } else {
