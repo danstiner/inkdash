@@ -318,7 +318,14 @@ fn gallery(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Resu
         app
     };
     let before = 0;
-    let mut runner = Runner::new(E1003, ui::INK_BLEED, make, ui::controls, dev)?;
+    let mut runner = Runner::new(
+        E1003,
+        ui::INK_BLEED,
+        make,
+        ui::controls,
+        |_| Vec::new(),
+        dev,
+    )?;
     log::info!(
         "page [start -> {}]: {} ms",
         page.name(),

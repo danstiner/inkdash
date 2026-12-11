@@ -681,7 +681,14 @@ fn runner_phases(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()
         app.show().expect("the window shows");
         app
     };
-    let mut runner = Runner::new(E1003, ui::INK_BLEED, make, ui::controls, dev)?;
+    let mut runner = Runner::new(
+        E1003,
+        ui::INK_BLEED,
+        make,
+        ui::controls,
+        |_| Vec::new(),
+        dev,
+    )?;
     runner.controller().settle();
     alloc::mark("first draw");
 

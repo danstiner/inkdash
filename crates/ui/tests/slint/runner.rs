@@ -32,7 +32,14 @@ fn rig(set: impl FnOnce(&ui::App)) -> Result<Rig, String> {
         app.show().unwrap();
         app
     };
-    let r = Runner::new(E1003, ui::INK_BLEED, make, ui::controls, Model::new(E1003));
+    let r = Runner::new(
+        E1003,
+        ui::INK_BLEED,
+        make,
+        ui::controls,
+        |_| Vec::new(),
+        Model::new(E1003),
+    );
     Ok(Rig {
         r: r.map_err(|e| format!("{e:?}"))?,
         finger: None,

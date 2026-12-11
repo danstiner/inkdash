@@ -26,6 +26,7 @@ pub struct Runner<T, C: Controller> {
     panel: Panel,
     pipeline: Pipeline<T>,
     controls: fn(&T) -> Vec<ControlBox>,
+    cuts: fn(&T) -> Vec<Rect>,
     controller: C,
     scheduler: Scheduler,
     gestures: Gestures,
@@ -45,23 +46,30 @@ pub struct Runner<T, C: Controller> {
 impl<T, C: Controller> Runner<T, C> {
     /// Draws the first page, in GC16, and prepares its controls: it returns once the panel
     /// shows the page. `make` and `bleed` are `Pipeline::new`'s; `controls` lists the
-    /// controls that take a press now.
+    /// controls that take a press now, and `cuts` the areas drawn black and white, which every
+    /// frame is drawn through.
     pub fn new(
         panel: Panel,
         bleed: u16,
         make: impl FnOnce() -> T,
         controls: fn(&T) -> Vec<ControlBox>,
+        cuts: fn(&T) -> Vec<Rect>,
         mut controller: C,
     ) -> Result<Self, C::Error> {
         // The scheduler starts from the real table.
         controller.fast_table(false)?;
         let mut pipeline = Pipeline::new(panel, bleed, make);
         let mut scheduler = Scheduler::new(panel);
-        scheduler.update(pipeline.first(&Zones::default()));
+        let cut = cuts(pipeline.next());
+        scheduler.update(pipeline.first(&Zones {
+            pictures: &[],
+            cut: &cut,
+        }));
         let mut runner = Self {
             panel,
             pipeline,
             controls,
+            cuts,
             controller,
             scheduler,
             gestures: Gestures::new(SLOP, SWIPE),
@@ -176,14 +184,26 @@ impl<T, C: Controller> Runner<T, C> {
     }
 
     fn apply(&mut self, change: impl FnOnce(&T), clear_ghost: bool) {
-        for update in self.pipeline.advance(change, &Zones::default()) {
+        change(self.pipeline.next());
+        let cut = (self.cuts)(self.pipeline.next());
+        let zones = Zones {
+            pictures: &[],
+            cut: &cut,
+        };
+        for update in self.pipeline.advance(|_| {}, &zones) {
             self.send(update, clear_ghost);
         }
         self.prepare();
     }
 
     fn apply_redraw(&mut self, change: impl FnOnce(&T), clear_ghost: bool) {
-        for update in self.pipeline.redraw(change, &Zones::default()) {
+        change(self.pipeline.next());
+        let cut = (self.cuts)(self.pipeline.next());
+        let zones = Zones {
+            pictures: &[],
+            cut: &cut,
+        };
+        for update in self.pipeline.redraw(|_| {}, &zones) {
             self.send(update, clear_ghost);
         }
         self.prepare();
@@ -203,8 +223,12 @@ impl<T, C: Controller> Runner<T, C> {
         self.controller.wait()?;
         self.controller.fast_table(false)?;
         self.scheduler = Scheduler::new(self.panel);
-        self.scheduler
-            .update(self.pipeline.first(&Zones::default()));
+        let cut = (self.cuts)(self.pipeline.next());
+        let zones = Zones {
+            pictures: &[],
+            cut: &cut,
+        };
+        self.scheduler.update(self.pipeline.first(&zones));
         (self.within, self.left) = (None, false);
         self.prepare();
         Ok(())
