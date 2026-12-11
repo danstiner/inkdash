@@ -24,13 +24,13 @@ ci.screen_update.model_ms 1024
 # One block a group: `page.<p>` (cold and warm draw, device page turn), `pure`, `load`, `change`,
 # `looks`, and the memory floors. `reduce_us` and `diff_us` are the slowest of their cases.
 # A case whose name ends in `+` is logged, not budgeted.
-device.page.controls.cold_us 1627694
-device.page.controls.warm_us 474097
-device.page.controls.turn_ms 2267
+device.page.controls.cold_us 1234917
+device.page.controls.warm_us 358116
+device.page.controls.turn_ms 1916
 
 device.page.dashboard.cold_us 630316
 device.page.dashboard.warm_us 261237
-device.page.dashboard.turn_ms 1788
+device.page.dashboard.turn_ms 1628
 
 device.page.type.cold_us 2209212
 device.page.type.warm_us 596239
@@ -46,8 +46,8 @@ device.load.narrow_us 998
 
 device.change.checkbox_us 38725
 
-device.looks.controls_us 1146258
+device.looks.controls_us 694783
 
-device.internal_ram.lowest_free_bytes 51054
+device.internal_ram.lowest_free_bytes 125771
 
 device.psram.lowest_free_bytes 3950769
