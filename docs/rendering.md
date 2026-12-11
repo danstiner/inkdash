@@ -100,7 +100,7 @@ A minute is one DU update, with no flash.
 - A new hour changes the hours, and the minutes if they change: DU updates apart from each other, inside the zone.
 - The runner takes a minute through `change`. Queued with a page's GC16, a minute inside it is absorbed into it, and one ahead of it is replaced by it.
 
-What flashes, as GC16: midnight, when the day's names change. The update covers the names and takes the minutes in; the hours beside it are DU. A change in the hours' digit count moves nothing outside the zone, so it is DU. Nothing else flashes.
+What flashes, as GC16: midnight, when the day's names change. It is the names' update alone, as the hours and minutes are DU over the digits and 32 px or more from the names; a change in the hours' digit count (10:00 and 1:00 in 12-hour, 0:00 in 24-hour with no leading zero) moves nothing outside the cut, so it is DU. Nothing else flashes.
 
 ## Text
 

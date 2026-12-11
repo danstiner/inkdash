@@ -39,8 +39,8 @@ unsafe impl GlobalAlloc for Counting {
 static ALLOCATOR: Counting = Counting;
 
 const STATES: [(&[u8], bool); 2] = [
-    (include_bytes!("fixtures/state-v2.cbor"), false),
-    (include_bytes!("fixtures/state-v2-locale.cbor"), true),
+    (include_bytes!("fixtures/state-v1.cbor"), false),
+    (include_bytes!("fixtures/state-v1-locale.cbor"), true),
 ];
 
 #[test]

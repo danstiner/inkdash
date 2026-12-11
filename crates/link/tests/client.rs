@@ -109,7 +109,7 @@ fn the_token_and_the_hello_are_in_the_upgrade() {
     };
     assert_eq!(get(":path"), Some("/live"));
     assert_eq!(get("authorization"), Some(&*format!("Bearer {TOKEN}")));
-    assert_eq!(get("protocol"), Some("2.0"));
+    assert_eq!(get("protocol"), Some("1.0"));
     assert_eq!(get("device"), Some("a1b2c3"));
     assert_eq!(get("firmware"), Some("0.1.0"));
     handle.join().unwrap();

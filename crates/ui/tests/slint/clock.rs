@@ -435,21 +435,49 @@ pub fn a_minute_that_changes_the_width_is_still_du() -> Result<(), String> {
     Ok(())
 }
 
-pub fn midnight_is_du_over_the_hours_and_gc16_over_the_minutes_and_names() -> Result<(), String> {
+/// The digits' cut keeps them black and white, so the hours and the minutes are DU, and the
+/// names, grey, are GC16. The names start 32 px after the block, so their update stays apart
+/// from the minutes' unless the bleed is 16 px or more.
+pub fn midnight_is_du_over_the_digits_and_gc16_over_the_names() -> Result<(), String> {
     let mut t = Ticker::new(sample_state(), 23 * H + 59);
     let (cut, slot) = (t.digits(), slots(t.p.next())[0]);
     let sent = t.to(24 * H);
-    // The names change beside the minutes, and their update takes the minutes' in. The hours
-    // are apart from it, and DU.
-    let gc16: Vec<_> = sent.iter().filter(|s| s.1 == Waveform::Gc16).collect();
-    let du = sent.iter().filter(|s| s.1 == Waveform::Du);
-    eq(gc16.len(), 1)?;
-    eq(slot.holds(gc16[0].0), true)?;
-    eq(gc16[0].0.right() > cut.right(), true)?;
     eq(
-        du.clone()
-            .all(|s| cut.holds(s.0) && s.0.right() < gc16[0].0.x),
-        true,
+        sent.iter().map(|s| s.1).collect::<Vec<_>>(),
+        vec![Waveform::Du, Waveform::Du, Waveform::Gc16],
+    )?;
+    let (hours, minutes, names) = (sent[0].0, sent[1].0, sent[2].0);
+    eq(
+        (
+            cut.holds(hours),
+            cut.holds(minutes),
+            hours.right() < minutes.x,
+            slot.holds(names),
+            names.x >= cut.right(),
+        ),
+        (true, true, true, true, true),
+    )
+}
+
+/// 23:59 to 0:00 in 24-hour with no leading zero drops a hours digit: the block is fixed, so
+/// the names stay and the update is the same as with a leading zero.
+pub fn midnight_without_a_leading_zero_is_still_du_over_the_digits() -> Result<(), String> {
+    let mut t = Ticker::new(twenty_four(), 23 * H + 59);
+    let (cut, slot) = (t.digits(), slots(t.p.next())[0]);
+    let sent = t.to(24 * H);
+    eq(
+        sent.iter().map(|s| s.1).collect::<Vec<_>>(),
+        vec![Waveform::Du, Waveform::Du, Waveform::Gc16],
+    )?;
+    let (hours, minutes, names) = (sent[0].0, sent[1].0, sent[2].0);
+    eq(
+        (
+            cut.holds(hours),
+            cut.holds(minutes),
+            slot.holds(names),
+            names.x >= cut.right(),
+        ),
+        (true, true, true, true),
     )
 }
 

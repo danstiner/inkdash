@@ -530,8 +530,12 @@ fn main() {
                 clock::a_minute_that_changes_the_width_is_still_du,
             ),
             Case::new(
-                "midnight_is_du_over_the_hours_and_gc16_over_the_minutes_and_names",
-                clock::midnight_is_du_over_the_hours_and_gc16_over_the_minutes_and_names,
+                "midnight_is_du_over_the_digits_and_gc16_over_the_names",
+                clock::midnight_is_du_over_the_digits_and_gc16_over_the_names,
+            ),
+            Case::new(
+                "midnight_without_a_leading_zero_is_still_du_over_the_digits",
+                clock::midnight_without_a_leading_zero_is_still_du_over_the_digits,
             ),
             Case::new(
                 "ten_o_clock_is_one_du_update_and_leaves_no_grey_in_the_cut",
