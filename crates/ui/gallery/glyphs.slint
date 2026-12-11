@@ -17,10 +17,10 @@ export component Glyphs inherits Rectangle {
     Row { y: 670px; height: 56px; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; }
     Row { y: 730px; height: 56px; font-family: "Zen Kaku Gothic Antique"; font-weight: 700; font-size: 36px; }
     Row { y: 790px; height: 52px; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 32px; }
-    // Merged from Source Sans: the euro, a Cyrillic and a Greek capital.
-    Row { y: 846px; height: 56px; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "€ Ж Ω"; }
+    // Merged from Source Sans: the euro, a dagger and an arrow.
+    Row { y: 846px; height: 56px; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "€ † →"; }
     // Merged letters inside our own words, from Source Serif.
-    Row { y: 906px; height: 70px; font-family: "Shippori Mincho B1"; font-weight: 500; font-size: 45px; text: "Dvořák Łódź Tě Ŵ ΑΩ Жук"; }
+    Row { y: 906px; height: 70px; font-family: "Shippori Mincho B1"; font-weight: 500; font-size: 45px; text: "Dvořák Łódź Tě Ŵ Șț"; }
     // The same kind of words in the sans: accents are Source's marks on our own letters (ťď ľ keep their tick beside the stem), Ł is Source's whole letter.
     Row { x: 700px; y: 906px; width: 1100px; height: 56px; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "Dvořák Žluťoučký kůň ĚŠČŘŽ ěščřž Łódź"; }
     // A zero-width space draws nothing and moves nothing; in a narrow slot it is where the line breaks.
@@ -38,15 +38,13 @@ export component Glyphs inherits Rectangle {
     Text { x: first.x + first.preferred-width; y: 1140px; height: 125px; color: black; font-family: "Shippori Mincho B1"; font-weight: 700; font-size: 81px; text: "o"; }
     // No file has this: nothing is drawn.
     Text { x: 1700px; y: 1060px; width: 100px; height: 56px; color: black; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "日"; }
-    // Fallback in Greek and Cyrillic text: each pair is a word, then the word with a symbol only the other family has (₿ only the serif files, ‽ only the sans files).
-    Text { x: 1200px; y: 1120px; width: 280px; height: 56px; color: black; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "αβ"; }
-    Text { x: 1500px; y: 1120px; width: 280px; height: 56px; color: black; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "αβ₿"; }
-    Text { x: 1200px; y: 1180px; width: 280px; height: 56px; color: black; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "жк"; }
-    Text { x: 1500px; y: 1180px; width: 280px; height: 56px; color: black; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "жк₿"; }
-    Text { x: 1200px; y: 1240px; width: 280px; height: 56px; color: black; font-family: "Shippori Mincho B1"; font-weight: 500; font-size: 36px; text: "αβ"; }
-    Text { x: 1500px; y: 1240px; width: 280px; height: 56px; color: black; font-family: "Shippori Mincho B1"; font-weight: 500; font-size: 36px; text: "αβ‽"; }
-    Text { x: 1200px; y: 1300px; width: 280px; height: 56px; color: black; font-family: "Shippori Mincho B1"; font-weight: 500; font-size: 36px; text: "жк"; }
-    Text { x: 1500px; y: 1300px; width: 280px; height: 56px; color: black; font-family: "Shippori Mincho B1"; font-weight: 500; font-size: 36px; text: "жк‽"; }
+    // Fallback in Latin text: each pair is a word, then the word with a symbol only the other family has (₿ only the serif files, ‽ only the sans files).
+    Text { x: 1200px; y: 1120px; width: 280px; height: 56px; color: black; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "ab"; }
+    Text { x: 1500px; y: 1120px; width: 280px; height: 56px; color: black; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "ab₿"; }
+    Text { x: 1200px; y: 1180px; width: 280px; height: 56px; color: black; font-family: "Shippori Mincho B1"; font-weight: 500; font-size: 36px; text: "ab"; }
+    Text { x: 1500px; y: 1180px; width: 280px; height: 56px; color: black; font-family: "Shippori Mincho B1"; font-weight: 500; font-size: 36px; text: "ab‽"; }
+    // Greek and Cyrillic: no file has them, so nothing is drawn.
+    Text { x: 1700px; y: 1120px; width: 100px; height: 56px; color: black; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "αΩжЖ"; }
     // A hair space is not in the fonts; the shaper draws it, narrower than a space and wider than nothing.
     Text { x: 1200px; y: 1060px; width: 140px; height: 56px; color: black; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "a b"; }
     Text { x: 1350px; y: 1060px; width: 140px; height: 56px; color: black; font-family: "Zen Kaku Gothic Antique"; font-weight: 500; font-size: 36px; text: "a\u{200a}b"; }

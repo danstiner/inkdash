@@ -7,7 +7,7 @@ use crate::{page, show};
 
 /// The page's rows as (y, height), all at x 40 and 1792 wide: 0 numerals, serif 700/180;
 /// 1 serif 700/81, 2 serif 700/54, 3 serif 500/45, 4 sans 400/36, 5 sans 500/36, 6 sans 700/36,
-/// 7 sans 500/32 (and, at x 700 on row 9's y, the sans composed-letter row, 56 px tall); 8 "€ Ж Ω" in sans 500/36; 9 the mixed words in serif 500/45. Below them,
+/// 7 sans 500/32 (and, at x 700 on row 9's y, the sans composed-letter row, 56 px tall); 8 "€ † →" in sans 500/36; 9 the mixed words in serif 500/45. Below them,
 /// sans 500/36 text for the zero-width space: at x 40, "Water\u{200b}ferns" y 1000, "Waterferns"
 /// y 1060, the first again in a 150 px slot at y 1120; at x 700, "Water" y 1000 and "ferns" y 1060.
 /// At y 1140, serif 700/81: "To" at x 400, and "T" with "o" after it at x 700. At y 1000, sans 500/36: "5+3" at x 1200 and "H" at x 1600.
@@ -49,7 +49,7 @@ pub fn a_character_no_font_has_draws_nothing() -> Result<(), String> {
 pub fn merged_symbols_and_letters_draw() -> Result<(), String> {
     let (surface, _app) = show(View::Glyphs);
     let p = page(&surface);
-    // "€ Ж Ω" is three marks.
+    // "€ † →" is three marks.
     let line = row(&p, 8);
     let marks = line
         .ink()
@@ -85,19 +85,11 @@ fn width_at(p: &Image, x: u16, y: u16) -> Result<u16, String> {
         .ok_or(format!("nothing at {x},{y}"))
 }
 
-/// Greek and Cyrillic text takes a character only the other family has from that family.
-pub fn the_other_family_is_the_fallback_in_greek_and_cyrillic() -> Result<(), String> {
+/// Latin text takes a character only the other family has from that family.
+pub fn the_other_family_is_the_fallback_in_latin() -> Result<(), String> {
     let (surface, _app) = show(View::Glyphs);
     let p = page(&surface);
-    for (k, what) in [
-        "sans, Greek",
-        "sans, Cyrillic",
-        "serif, Greek",
-        "serif, Cyrillic",
-    ]
-    .iter()
-    .enumerate()
-    {
+    for (k, what) in ["sans", "serif"].iter().enumerate() {
         let y = 1120 + 60 * k as u16;
         let (word, with) = (width_at(&p, 1200, y)?, width_at(&p, 1500, y)?);
         if with <= word + 10 {
@@ -105,6 +97,14 @@ pub fn the_other_family_is_the_fallback_in_greek_and_cyrillic() -> Result<(), St
         }
     }
     Ok(())
+}
+
+pub fn greek_and_cyrillic_draw_nothing() -> Result<(), String> {
+    let (surface, _app) = show(View::Glyphs);
+    eq(
+        page(&surface).crop(Rect::new(1700, 1120, 100, 56)).ink(),
+        None,
+    )
 }
 
 pub fn a_hair_space_is_narrower_than_a_space_and_not_nothing() -> Result<(), String> {
