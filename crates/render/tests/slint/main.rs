@@ -1086,8 +1086,8 @@ fn a_whole_redraw_hands_its_rows_over_once_it_is_sure() -> Result<(), String> {
         u.iter().map(|u| u.area).collect::<Vec<_>>(),
         vec![E1003.screen()],
     )?;
-    // Every row changes, so half the screen is covered after 702 of them.
-    eq(fed.readies.first(), Some(&702))?;
+    // Every row changes, so half the screen is covered at row 701, whose rows are not final yet.
+    eq(fed.readies.first(), Some(&701))?;
     eq(fed.readies.last(), Some(&E1003.height))?;
     eq(fed.readies.windows(2).all(|w| w[0] < w[1]), true)?;
     eq(fed.seen == p.shown().levels, true)

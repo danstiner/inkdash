@@ -12,7 +12,9 @@ use esp_idf_svc::hal::task::watchdog::{TWDTConfig as Config, TWDTDriver};
 #[cfg(feature = "sweep")]
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs};
 use esp_idf_svc::sys;
-use render::{Controller, E1003, Frame, Pipeline, Rect, Runner, Waveform, Zones, send, send_loaded};
+use render::{
+    Controller, E1003, Frame, Pipeline, Rect, Runner, Waveform, Zones, send, send_loaded,
+};
 use slint::{ComponentHandle, Model};
 use ui::Gallery;
 

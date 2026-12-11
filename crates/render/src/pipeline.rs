@@ -278,8 +278,8 @@ impl<T> Pipeline<T> {
 
     /// `redraw`, saying as it goes which rows of the frame shown are final. `rows(frame, ready)`
     /// is called once the changes found so far cover `WHOLE_SHARE` of the screen, and so the
-    /// whole screen is sure to be sent, and then after each row: `frame`'s first `ready` rows
-    /// will not change, and the last call has every row. A redraw that sends areas, or
+    /// whole screen is sure to be sent, and then as each row begins: `frame`'s first `ready` rows
+    /// will not change, and the last call, once the draw is done, has every row. A redraw that sends areas, or
     /// nothing, never calls it. Rows are final when the first of them is given, in order.
     pub fn redraw_with(
         &mut self,
@@ -379,7 +379,7 @@ impl<T> Pipeline<T> {
         let (shown, panel) = (&mut self.shown, self.panel);
         // The whole screen is sure to be sent once one area's changes cover its share, as the
         // changes only grow; its rows are then handed over.
-        let mut sure = false;
+        let (mut sure, mut reported) = (false, 0);
         let row = |x, y, new: &[u16]| {
             let old = shown.span_mut(x, y, width(new));
             let area = areas.iter().position(|a| a.contains(x, y));
@@ -399,13 +399,18 @@ impl<T> Pipeline<T> {
                     covered(sent.filter_map(|(c, a)| c.update(&panel, *a))),
                 );
             }
-            if sure && x + width(new) == panel.width {
-                rows(&shown.levels, y + 1);
+            // Slint may give a line in pieces, so a row is final once the next one begins.
+            if sure && y > reported {
+                reported = y;
+                rows(&shown.levels, y);
             }
         };
         match near {
             Some(reach) => self.live.0.draw_near(&areas, reach, zones, row),
             None => self.live.0.draw(&areas, zones, row),
+        }
+        if let (true, Some(rows)) = (sure, rows) {
+            rows(&self.shown.levels, self.panel.height);
         }
         let sent: Vec<(Rect, Waveform)> = (areas.iter().zip(&changed))
             .filter_map(|(area, changed)| changed.update(&self.panel, *area))

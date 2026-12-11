@@ -172,7 +172,7 @@ impl Feed {
         if let Feed::Idle = state {
             let screen = area(E1003.screen());
             state = match panel.begin_load(screen, screen, frame.len()) {
-                Ok(rows) => Feed::Open(rows, Wire::new(panel.bus().load_device())),
+                Ok(rows) => Feed::Open(rows, Wire::new(panel.bus().queued_device())),
                 Err(e) => {
                     log::warn!("stream: the load did not begin: {e:?}");
                     Feed::Failed
@@ -205,8 +205,10 @@ impl Feed {
 
     /// Ends a load the draw left unfinished.
     fn abandon(&mut self, panel: &mut Panel) {
-        if let Feed::Open(_, wire) = std::mem::replace(self, Feed::Failed) {
-            drop(wire);
+        if matches!(self, Feed::Open(..)) {
+            if let Feed::Open(_, wire) = std::mem::replace(self, Feed::Failed) {
+                drop(wire);
+            }
             panel.finish_load(Err(Error::Area)).ok();
         }
     }

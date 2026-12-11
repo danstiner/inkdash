@@ -7,7 +7,8 @@ use esp_idf_svc::hal::delay::{BLOCK, NON_BLOCK, TickType};
 use esp_idf_svc::hal::spi::SpiError;
 use esp_idf_svc::sys::{
     ESP_ERR_INVALID_STATE, ESP_ERR_TIMEOUT, EspError, TickType_t, esp, spi_device_get_trans_result,
-    spi_device_handle_t, spi_device_queue_trans, spi_transaction_t, spi_transaction_t__bindgen_ty_1,
+    spi_device_handle_t, spi_device_queue_trans, spi_transaction_t,
+    spi_transaction_t__bindgen_ty_1,
 };
 use it8951::CHUNK;
 
@@ -47,7 +48,7 @@ pub struct Wire {
 }
 
 impl Wire {
-    /// A wire on `handle`, a device of the bus that was made with a queue of two. Nothing else may
+    /// A wire on `handle`, the queued device of the bus (`Bus::queued_device`). Nothing else may
     /// use that device until the wire is dropped.
     pub fn new(handle: spi_device_handle_t) -> Self {
         Wire {
@@ -117,9 +118,9 @@ impl Wire {
         }
         let expected = self.slots.transactions[self.returned % 2].as_mut();
         if expected.is_none_or(|t| !std::ptr::eq(t, back)) {
-            return Err(SpiError::other(
-                EspError::from_infallible::<{ ESP_ERR_INVALID_STATE }>(),
-            ));
+            return Err(SpiError::other(EspError::from_infallible::<
+                { ESP_ERR_INVALID_STATE },
+            >()));
         }
         self.returned += 1;
         Ok(true)

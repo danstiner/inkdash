@@ -46,7 +46,7 @@ Once the changes found so far cover half the screen (`WHOLE_SHARE`) the turn is 
 
 - A turn that ends as areas, or as nothing, hands no row over, and loads as before.
 - Only a whole turn streams. The controller must be idle and no earlier update may wait between its load and its shows (`Scheduler::open`); otherwise the turn is drawn, and loaded when its turn comes.
-- The firmware queues each 4092-byte chunk with the SPI driver and packs the next while it goes (`wire::Wire`, two chunk buffers in internal RAM), polling for the chunk that went at each row of the draw. Everything is on the UI core, and a turn waits only for the last chunk. The driver's interrupt handler stays in flash (`CONFIG_SPI_MASTER_ISR_IN_IRAM=n`), so a flash write cannot run it with the cache off.
+- The firmware queues each 4092-byte chunk with the SPI driver and packs the next while it goes (`wire::Wire`, two chunk buffers in internal RAM), polling for the chunk that went at each row of the draw. Everything is on the UI core, and a turn waits only for the last chunk. The queued transfers go through a device of their own with no completion callback, so the driver's interrupt handler runs entirely from IRAM and a flash write cannot meet it with the cache off.
 - A look, a press or a small update is a few KB and over in a few ms: each takes the blocking load, which the queue's wake-up would only slow.
 
 `firmware/perf-budget` holds a ticked checkbox to two walks, neither of the whole scene, and its `advance` to a ceiling on the device.
