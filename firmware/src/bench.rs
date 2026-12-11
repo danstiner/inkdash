@@ -160,8 +160,8 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     // each holds its own frames, so no pipeline may be alive while they run.
     alloc::reset();
     slint_cases();
-    // The threads of the cold draws exist only here, so this phase's heap line is logged
-    // as the bench's own and does not count toward the budget's floors.
+    // These cases hold frames of their own, so this phase's heap line is logged as the
+    // bench's own and does not count toward the budget's floors.
     alloc::log_allocs("slint cases");
     log::info!("{}", heap::phase_text("slint cases"));
     log::info!("bench: done");
