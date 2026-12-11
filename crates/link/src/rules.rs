@@ -443,7 +443,7 @@ mod tests {
     #[test]
     fn another_major_is_update_needed_once() {
         let (mut link, t) = (link(), Instant::now());
-        let other = [0x84, 3, 0, 0, 0];
+        let other = [0x84, 2, 0, 0, 0];
         let first = link.heard(&other, t);
         assert_eq!(
             first.iter().collect::<Vec<_>>(),
@@ -460,8 +460,8 @@ mod tests {
         link.heard(&heartbeat(1), t);
         assert!(link.heard(&[0xff, 0x00, 0x13], t).is_empty());
         assert!(link.heard(&[], t).is_empty());
-        // `[2, 0, 99, 0]`: a type this build does not know.
-        assert!(link.heard(&[0x84, 2, 0, 0x18, 99, 0], t).is_empty());
+        // `[1, 0, 99, 0]`: a type this build does not know.
+        assert!(link.heard(&[0x84, 1, 0, 0x18, 99, 0], t).is_empty());
         assert_eq!(link.status(), Status::Online);
         assert_eq!(link.context(), Some(context(1)));
     }

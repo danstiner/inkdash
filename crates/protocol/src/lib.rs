@@ -27,7 +27,7 @@ pub struct Version {
 }
 
 /// The version this build writes.
-pub const CURRENT: Version = Version { major: 2, minor: 0 };
+pub const CURRENT: Version = Version { major: 1, minor: 0 };
 
 impl Version {
     /// Whether this version can read data written at `written`: same major.

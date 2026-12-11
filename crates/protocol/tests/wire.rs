@@ -5,10 +5,10 @@ use protocol::{
     Version, Widget, decode, encode, overview,
 };
 
-const FIXTURE: &[u8] = include_bytes!("fixtures/state-v2.cbor");
-const DIAG: &str = include_str!("fixtures/state-v2.diag");
-const LOCALE_FIXTURE: &[u8] = include_bytes!("fixtures/state-v2-locale.cbor");
-const LOCALE_DIAG: &str = include_str!("fixtures/state-v2-locale.diag");
+const FIXTURE: &[u8] = include_bytes!("fixtures/state-v1.cbor");
+const DIAG: &str = include_str!("fixtures/state-v1.diag");
+const LOCALE_FIXTURE: &[u8] = include_bytes!("fixtures/state-v1-locale.cbor");
+const LOCALE_DIAG: &str = include_str!("fixtures/state-v1-locale.diag");
 
 fn day<'a>(starts: i64, weekday: &'a str, date: &'a str) -> Day<'a> {
     Day {
