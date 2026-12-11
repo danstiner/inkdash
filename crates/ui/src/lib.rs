@@ -1,6 +1,7 @@
 pub mod clock;
 pub mod dashboard;
 pub mod fonts;
+#[cfg(feature = "gallery")]
 mod gallery;
 pub mod icons;
 
@@ -9,8 +10,9 @@ use std::rc::Rc;
 
 use render::{ControlBox, Rect};
 use slint::platform::WindowEvent;
-use slint::{ComponentHandle, LogicalPosition, Model, ModelRc, PhysicalSize, VecModel};
+use slint::{ComponentHandle, LogicalPosition, ModelRc, PhysicalSize, VecModel};
 
+#[cfg(feature = "gallery")]
 pub use gallery::Gallery;
 
 slint::include_modules!();
@@ -19,6 +21,7 @@ slint::include_modules!();
 pub const INK_BLEED: u16 = 24;
 
 /// The gallery's pages by name. `fit` and the `sized-*` views are test fixtures with no golden.
+#[cfg(feature = "gallery")]
 pub fn views() -> &'static [(&'static str, View)] {
     &[
         ("glyphs", View::Glyphs),
@@ -59,10 +62,14 @@ impl App {
         }
         clock::Advances(advances)
     }
+}
 
+#[cfg(feature = "gallery")]
+impl App {
     /// Shows View::TouchSizes with every target paper, and makes a tap on one flip it (replacing
     /// any `target-tapped` handler). A target flips on release, so release where the press was.
     pub fn show_touch_sizes(&self) {
+        use slint::Model;
         let sizes: Vec<f32> = TOUCH_SIZES.iter().map(|&s| s.into()).collect();
         self.set_touch_sizes(ModelRc::new(VecModel::from(sizes)));
         let lit = Rc::new(VecModel::from(vec![
@@ -81,15 +88,18 @@ impl App {
 }
 
 /// The sizes, in px, of View::TouchSizes' columns.
+#[cfg(feature = "gallery")]
 pub const TOUCH_SIZES: [u16; 4] = [63, 72, 81, 108];
 
 /// The targets in each column of View::TouchSizes: five rows, then three squares.
+#[cfg(feature = "gallery")]
 pub const TARGETS_PER_COLUMN: usize = 8;
 
 /// The box of target `i` of View::TouchSizes, as (x, y, w, h) in px. The column is
 /// `i / TARGETS_PER_COLUMN`; within it, 0 to 4 are the rows top to bottom and 5 to 7 the squares
 /// left to right. The arithmetic is gallery/touch.slint's, on the tokens' values (a margin of 32,
 /// a gutter of 64, 16 between targets, 48 above the squares), and tests/slint/touch.rs checks it.
+#[cfg(feature = "gallery")]
 pub fn target_rect(i: usize) -> (u16, u16, u16, u16) {
     let (column, k) = (i / TARGETS_PER_COLUMN, (i % TARGETS_PER_COLUMN) as u16);
     let size = TOUCH_SIZES[column];

@@ -24,8 +24,11 @@ use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::log::EspLogger;
 use esp_idf_svc::sys;
-use render::{Direction, E1003, Event, PressTiming, Runner};
+#[cfg(feature = "gallery")]
+use render::Direction;
+use render::{E1003, Event, PressTiming, Runner};
 use slint::ComponentHandle;
+#[cfg(feature = "gallery")]
 use ui::Gallery;
 
 use device::Device;
@@ -158,7 +161,7 @@ fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
     idle()
 }
 
-/// Calibrates when a finger is down at start, otherwise runs the gallery.
+/// Calibrates when a finger is down at start, otherwise runs the UI.
 #[cfg(not(feature = "bench"))]
 fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
     if finger_held(io) {
@@ -169,8 +172,8 @@ fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
         }
         idle();
     }
-    if let Err(e) = gallery(&mut board, io, declared) {
-        log::error!("gallery: {e:?}");
+    if let Err(e) = serve(&mut board, io, declared) {
+        log::error!("ui: {e:?}");
     }
     idle()
 }
@@ -228,14 +231,46 @@ fn init_panel(board: &mut board::Board) {
     heap::log("panel up");
 }
 
-/// A page of the loop: one of the gallery's, or the touch-sizes page after the last of them.
+/// The page of the loop: the dashboard, which shows the sample state until the add-on's data
+/// is wired in.
+#[cfg(not(feature = "gallery"))]
+#[derive(Clone, Copy, PartialEq)]
+struct Page;
+
+#[cfg(not(feature = "gallery"))]
+impl Page {
+    fn first() -> Page {
+        Page
+    }
+
+    fn name(self) -> &'static str {
+        "dashboard"
+    }
+
+    /// There is no other page to turn to.
+    fn turn(&mut self, _: Event) -> bool {
+        false
+    }
+
+    fn apply(self, app: &ui::App) {
+        ui::dashboard::show_sample(app);
+    }
+}
+
+/// A page of the loop in the gallery build: one of the gallery's, or the touch-sizes page after the last of them.
+#[cfg(feature = "gallery")]
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
     Gallery(Gallery),
     TouchSizes,
 }
 
+#[cfg(feature = "gallery")]
 impl Page {
+    fn first() -> Page {
+        Page::Gallery(Gallery::default())
+    }
+
     fn name(self) -> &'static str {
         match self {
             Page::Gallery(g) => g.name(),
@@ -318,10 +353,10 @@ fn time_clock_text(app: &ui::App) {
     }
 }
 
-/// Runs the gallery on the runner: every control presses, a tap reaches the app, and two
-/// fingers or a swipe turn the page.
-fn gallery(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result<()> {
-    let mut page = Page::Gallery(Gallery::default());
+/// Runs the UI on the runner: every control presses and a tap reaches the app. In the gallery
+/// build, two fingers or a swipe turn the page.
+fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result<()> {
+    let mut page = Page::first();
     let first = page;
     let mut dev = Device::new(board, io, declared);
     dev.clear()?;
@@ -330,6 +365,7 @@ fn gallery(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Resu
         let app = ui::app();
         time_clock_text(&app);
         first.apply(&app);
+        #[cfg(feature = "gallery")]
         app.on_tapped(|name| log::info!("tap hit button {name}"));
         app.show().expect("the window shows");
         app
@@ -384,6 +420,7 @@ fn gallery(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Resu
             looks.settled(&runner);
         }
         if let Some(event) = step.event {
+            #[cfg(feature = "gallery")]
             if let (Event::Tap((x, y)), Page::TouchSizes) = (event, page) {
                 log_tap(x, y);
             }
@@ -404,6 +441,7 @@ fn gallery(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Resu
                     if CLEAR_GHOST { ", clearing ghosts" } else { "" }
                 );
                 looks.page(before, page.name());
+                #[cfg(feature = "gallery")]
                 if page == Page::TouchSizes {
                     log::info!(
                         "touch-sizes: columns {:?} px, each with rows 1-5 then squares 1-3; \
@@ -503,6 +541,7 @@ fn log_press(t: &PressTiming, inks: &mut VecDeque<Duration>) {
 }
 
 /// Logs what a tap at (x, y) hit on the touch-sizes page, or how far it missed.
+#[cfg(feature = "gallery")]
 fn log_tap(x: u16, y: u16) {
     let count = ui::TOUCH_SIZES.len() * ui::TARGETS_PER_COLUMN;
     let mut nearest = (u32::MAX, 0);
