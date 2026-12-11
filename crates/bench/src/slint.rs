@@ -344,11 +344,7 @@ fn change(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(Strin
 fn minute(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(String)) {
     use std::cell::Cell;
 
-    let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, || {
-        let app = ui::app();
-        app.show().expect("the window shows");
-        app
-    });
+    let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, || show(View::Dashboard));
     let mut widest = ui::clock::Widest::new(pipe.next().measure_clock_digits());
     ui::dashboard::show_sample_at(pipe.next(), &mut widest, 9 * 60 + 41);
     pipe.first(&Zones {
