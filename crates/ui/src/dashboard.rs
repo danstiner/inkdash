@@ -516,7 +516,10 @@ mod tests {
     fn the_widest_hours_by_format_and_the_widest_minutes() {
         let widest = |format| clock::widest_hours(format, &ADVANCES);
         let widest_by_format = HourFormat::ALL.map(widest);
-        assert_eq!(widest_by_format, ["20", "08", "10", "08", "10", "08"]);
+        assert_eq!(
+            widest_by_format,
+            ["20", "08", "10", "08", "10", "08", "20", "08"]
+        );
         assert_eq!(clock::widest_minutes(&ADVANCES), "08");
     }
 
