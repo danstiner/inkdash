@@ -136,12 +136,16 @@ fn sides(bytes: &[u8], chars: impl Iterator<Item = char>) -> (f32, f32, f32) {
 /// its file's tallest and deepest glyph.
 const OVERHANG: [(&str, f32); 1] = [("Headline", 1.0)];
 
-/// The characters a style's sides are measured over: all its file maps, bar the fraction
-/// slashes, which are drawn to reach into their neighbours' boxes and which no text here uses.
-/// Display shows the clock's time, so its digits and the colon.
-fn sided_chars(style: &str) -> Vec<char> {
+/// What a time pattern can produce: digits, the colon and the full stop, the spaces some
+/// locales use, and the `h` of French times.
+const TIME: &str = "0123456789:. \u{202f}\u{a0}h";
+
+/// The characters a style's ink is measured over, on all four sides: all its file maps, bar the
+/// fraction slashes, which are drawn to reach into their neighbours' boxes and which no text
+/// here uses. Display shows only the clock's time, so `TIME`.
+fn ink_chars(style: &str) -> Vec<char> {
     if style == "Display" {
-        return "0123456789:".chars().collect();
+        return TIME.chars().collect();
     }
     (0..=0x10ffff)
         .filter_map(char::from_u32)
@@ -151,7 +155,7 @@ fn sided_chars(style: &str) -> Vec<char> {
 
 /// How far, in px, a style's ink reaches outside its box on the left and the right.
 fn side_overhang(s: &ui::TextStyle) -> Result<(f32, f32), String> {
-    let (left, right, upem) = sides(file_of(s)?.bytes, sided_chars(&s.name).into_iter());
+    let (left, right, upem) = sides(file_of(s)?.bytes, ink_chars(&s.name).into_iter());
     // Tracking comes after every glyph, the last one too: the box ends that much sooner.
     Ok((left * s.size / upem, right * s.size / upem - s.tracking))
 }
@@ -168,7 +172,7 @@ fn bleed_wanted(styles: &[ui::TextStyle]) -> Result<u16, String> {
 }
 
 /// Each style's sample must leave 1 px clear above and below, and so must the tallest and the
-/// deepest glyph its file maps, placed on the sample's baseline. The sides' ink and `OVERHANG`
+/// deepest glyph of its `ink_chars`, placed on the sample's baseline. The sides' ink and `OVERHANG`
 /// may reach outside the box by no more than `ui::INK_BLEED`, which is the largest of them.
 pub fn every_style_holds_its_ink() -> Result<(), String> {
     let (surface, app) = show(View::Fit);
@@ -209,7 +213,7 @@ pub fn every_style_holds_its_ink() -> Result<(), String> {
         let (_, sample_depth, upem) = extent(file.bytes, sample.chars());
         let scale = s.size / upem;
         let baseline = f32::from(ink.y + ink.h) + sample_depth * scale;
-        let (top, bottom, _) = extent(file.bytes, (0..=0x10ffff).filter_map(char::from_u32));
+        let (top, bottom, _) = extent(file.bytes, ink_chars(&s.name).into_iter());
         let (tallest, deepest) = (baseline - top * scale, baseline - bottom * scale);
         let over = OVERHANG
             .iter()

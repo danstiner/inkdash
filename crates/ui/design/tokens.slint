@@ -105,8 +105,8 @@ export struct TextStyle {
     size: length,
     // Distance from one baseline to the next.
     line-pitch: length,
-    // The element's height. It holds the ink of the tallest and deepest glyph of the style's
-    // file, bar Headline's tallest by 1 px.
+    // The element's height. It holds the ink of the tallest and deepest glyph of the characters
+    // the style draws, bar Headline's tallest by 1 px.
     box-height: length,
     // Distance from the top of the box to the first line's baseline, as Slint places it.
     baseline: length,
@@ -124,7 +124,7 @@ export global Type {
     // Two groups. Display and Headline are read across the room, Display two 1.5 steps over
     // Headline. Title, Body Large, Body and Label are read up close, Title 1.5 times Body.
     // Line pitches and boxes are on the 8 px grid.
-    out property <TextStyle> display: { name: "Display", family: self.serif, weight: 700, size: 192px, line-pitch: 176px, box-height: 288px, baseline: 228px, tracking: -2px, caps: false };
+    out property <TextStyle> display: { name: "Display", family: self.serif, weight: 700, size: 192px, line-pitch: 176px, box-height: 280px, baseline: 172px, tracking: -2px, caps: false };
     out property <TextStyle> headline: { name: "Headline", family: self.serif, weight: 700, size: 85px, line-pitch: 96px, box-height: 128px, baseline: 85px, tracking: 0, caps: false };
     out property <TextStyle> title: { name: "Title", family: self.serif, weight: 700, size: 54px, line-pitch: 64px, box-height: 80px, baseline: 56px, tracking: 0, caps: false };
     out property <TextStyle> body-large: { name: "Body Large", family: self.serif, weight: 500, size: 45px, line-pitch: 64px, box-height: 72px, baseline: 52px, tracking: 0, caps: false };
