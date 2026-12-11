@@ -49,6 +49,11 @@ impl Bus {
         Ok(())
     }
 
+    /// The load clock's device, whose queue the pixels of a turn go through.
+    pub fn load_device(&self) -> esp_idf_svc::sys::spi_device_handle_t {
+        self.load.device()
+    }
+
     fn active(&mut self) -> &mut Device {
         if self.loading {
             &mut self.load
@@ -59,7 +64,8 @@ impl Bus {
 }
 
 fn device(bus: &'static SpiDriver<'static>, hz: u32) -> anyhow::Result<Device> {
-    let config = SpiConfig::new().baudrate(Hertz(hz));
+    // Two transactions queue at once, for a load's pixels (`wire::Wire`); the plain writes poll.
+    let config = SpiConfig::new().baudrate(Hertz(hz)).queue_size(2);
     Ok(SpiDeviceDriver::new(bus, None::<AnyOutputPin>, &config)?)
 }
 

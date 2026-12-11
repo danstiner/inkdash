@@ -1046,6 +1046,183 @@ fn a_second_redraw_reuses_its_buffer() -> Result<(), String> {
     eq(p.shown().levels.as_ptr() == at, true)
 }
 
+/// What a redraw's rows say to a controller, with the rows copied as they are given.
+struct Fed {
+    seen: Vec<u16>,
+    readies: Vec<u16>,
+}
+
+impl Fed {
+    fn new() -> Self {
+        let words = E1003.screen().words() * usize::from(E1003.height);
+        // The rows not given yet hold garbage.
+        Self {
+            seen: vec![0xDEAD; words],
+            readies: Vec::new(),
+        }
+    }
+
+    fn rows(&mut self, frame: &[u16], ready: u16) {
+        let stride = E1003.screen().words();
+        let from = self.readies.last().map_or(0, |&r| usize::from(r)) * stride;
+        let to = usize::from(ready) * stride;
+        self.seen[from..to].copy_from_slice(&frame[from..to]);
+        self.readies.push(ready);
+    }
+}
+
+/// Rows go to the controller once a turn is sure to be sent whole, never before: the rows
+/// before that go with the first call, and the last call says every row is in.
+fn a_whole_redraw_hands_its_rows_over_once_it_is_sure() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    let mut fed = Fed::new();
+    let u = p.redraw_with(
+        |c| c.set_wash(true),
+        &Zones::default(),
+        &mut |frame, ready| fed.rows(frame, ready),
+    );
+    eq(
+        u.iter().map(|u| u.area).collect::<Vec<_>>(),
+        vec![E1003.screen()],
+    )?;
+    // Every row changes, so half the screen is covered after 702 of them.
+    eq(fed.readies.first(), Some(&702))?;
+    eq(fed.readies.last(), Some(&E1003.height))?;
+    eq(fed.readies.windows(2).all(|w| w[0] < w[1]), true)?;
+    eq(fed.seen == p.shown().levels, true)
+}
+
+/// A turn that ends as areas hands no row over, so what it loads is as before.
+fn a_small_redraw_hands_no_rows_over() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    let mut fed = Fed::new();
+    let u = p.redraw_with(
+        |c| c.set_lit(true),
+        &Zones::default(),
+        &mut |frame, ready| fed.rows(frame, ready),
+    );
+    eq((u.len(), fed.readies.len()), (1, 0))
+}
+
+/// The pipeline shown to a model: its first frame is sent, so memory and panel hold it.
+fn sent_first(p: &mut Pipeline<Pipe>, m: &mut Model) -> Result<(), String> {
+    let first = p.first(&Zones::default());
+    send(m, &first, p.shown()).map_err(|f| format!("{f:?}"))
+}
+
+/// When the last row is in, the controller's memory holds what a load of the whole frame puts
+/// there, and the log shows one load of the screen.
+fn a_streamed_turn_leaves_memory_equal_to_a_whole_load() -> Result<(), String> {
+    let (mut p, mut m) = (pipe(), Model::new(E1003));
+    sent_first(&mut p, &mut m)?;
+    let before = m.log.len();
+    let (u, loaded) = m.stream(|rows| p.redraw_with(|c| c.set_wash(true), &Zones::default(), rows));
+    eq(loaded, true)?;
+    eq(
+        u.iter().map(|u| u.area).collect::<Vec<_>>(),
+        vec![E1003.screen()],
+    )?;
+    eq(m.memory.levels == p.shown().levels, true)?;
+    let logged: Vec<_> = m.log[before..].iter().map(|(_, c)| *c).collect();
+    eq(logged, vec![Command::Load(E1003.screen())])?;
+    // The same turn sent plainly leaves the same memory.
+    let (mut q, mut plain) = (pipe(), Model::new(E1003));
+    sent_first(&mut q, &mut plain)?;
+    let u = q.redraw(|c| c.set_wash(true), &Zones::default());
+    send(&mut plain, &u[0], q.shown()).map_err(|f| format!("{f:?}"))?;
+    eq(m.memory.levels == plain.memory.levels, true)
+}
+
+/// While a waveform runs the controller takes nothing, so the turn is drawn and not loaded.
+fn a_turn_during_a_waveform_streams_nothing() -> Result<(), String> {
+    let (mut p, mut m) = (pipe(), Model::new(E1003));
+    sent_first(&mut p, &mut m)?;
+    m.show(Rect::new(0, 0, 32, 4), Waveform::Du)
+        .map_err(|f| format!("{f:?}"))?;
+    let (kept, before) = (m.memory.levels.clone(), m.log.len());
+    let (u, loaded) = m.stream(|rows| p.redraw_with(|c| c.set_wash(true), &Zones::default(), rows));
+    eq((loaded, u.len(), m.log.len() == before), (false, 1, true))?;
+    eq(m.memory.levels == kept, true)
+}
+
+fn commands(r: &mut Runner<Pipe, Model>, from: usize) -> Vec<Command> {
+    r.controller().log[from..].iter().map(|(_, c)| *c).collect()
+}
+
+fn settle(r: &mut Runner<Pipe, Model>) -> Result<(), String> {
+    while !r.settled() {
+        if !r.step().map_err(|f| format!("{f:?}"))?.sent {
+            Controller::wait(r.controller()).map_err(|f| format!("{f:?}"))?;
+        }
+    }
+    Ok(())
+}
+
+fn runner() -> Result<Runner<Pipe, Model>, String> {
+    let make = || {
+        let p = Pipe::new().unwrap();
+        slint::ComponentHandle::show(&p).unwrap();
+        p
+    };
+    Runner::new(
+        E1003,
+        BLEED,
+        make,
+        |_| Vec::new(),
+        |_| Vec::new(),
+        Model::new(E1003),
+    )
+    .map_err(|f| format!("{f:?}"))
+}
+
+/// A page turn through the runner loads the screen once, as it draws, then shows it; the panel
+/// ends on the page.
+fn a_runner_turn_loads_the_screen_once_and_shows_it() -> Result<(), String> {
+    let mut r = runner()?;
+    let before = r.controller().log.len();
+    r.redraw(|c| c.set_wash(true));
+    settle(&mut r)?;
+    let screen = E1003.screen();
+    eq(
+        commands(&mut r, before),
+        vec![
+            Command::Load(screen),
+            Command::Table(false),
+            Command::Show(screen, Waveform::Gc16),
+            Command::Table(true),
+        ],
+    )?;
+    let panel = r.controller().panel.levels.clone();
+    eq(panel == r.shown().levels, true)?;
+    eq(r.shown().levels == fresh(|c| c.set_wash(true)).levels, true)
+}
+
+/// A turn made while a waveform runs is loaded when its turn comes, as it always was.
+fn a_runner_turn_during_a_waveform_loads_when_it_can() -> Result<(), String> {
+    let mut r = runner()?;
+    r.change(|c| c.set_lit(true));
+    // Step until its waveform is on the panel.
+    while !matches!(r.controller().log.last(), Some((_, Command::Show(..)))) {
+        r.step().map_err(|f| format!("{f:?}"))?;
+    }
+    eq(Controller::busy(r.controller()), true)?;
+    let before = r.controller().log.len();
+    r.redraw(|c| c.set_wash(true));
+    eq(r.controller().log.len() == before, true)?;
+    settle(&mut r)?;
+    let screen = E1003.screen();
+    let loads = |log: Vec<Command>| {
+        log.into_iter()
+            .filter(|c| *c == Command::Load(screen))
+            .count()
+    };
+    eq(loads(commands(&mut r, before)), 1)?;
+    let panel = r.controller().panel.levels.clone();
+    eq(panel == r.shown().levels, true)
+}
+
 /// For `advance` and `redraw` alike. The scheduler's promotion of queued updates rests on it.
 fn changed_pixels_lie_inside_the_updates() -> Result<(), String> {
     type Change = fn(&Pipe);
@@ -1216,6 +1393,30 @@ fn main() {
                 the_first_change_after_an_empty_frame_is_only_its_area,
             ),
             Case::new("a_spilled_accent_is_redrawn", a_spilled_accent_is_redrawn),
+            Case::new(
+                "a_whole_redraw_hands_its_rows_over_once_it_is_sure",
+                a_whole_redraw_hands_its_rows_over_once_it_is_sure,
+            ),
+            Case::new(
+                "a_small_redraw_hands_no_rows_over",
+                a_small_redraw_hands_no_rows_over,
+            ),
+            Case::new(
+                "a_streamed_turn_leaves_memory_equal_to_a_whole_load",
+                a_streamed_turn_leaves_memory_equal_to_a_whole_load,
+            ),
+            Case::new(
+                "a_turn_during_a_waveform_streams_nothing",
+                a_turn_during_a_waveform_streams_nothing,
+            ),
+            Case::new(
+                "a_runner_turn_loads_the_screen_once_and_shows_it",
+                a_runner_turn_loads_the_screen_once_and_shows_it,
+            ),
+            Case::new(
+                "a_runner_turn_during_a_waveform_loads_when_it_can",
+                a_runner_turn_during_a_waveform_loads_when_it_can,
+            ),
             Case::new(
                 "a_redraw_walks_the_scene_once",
                 a_redraw_walks_the_scene_once,

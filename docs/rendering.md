@@ -40,6 +40,15 @@ Step 3 uses a call Slint does not make public, `Surface::mark_near`. It is the o
 
 A page change goes through `Pipeline::redraw`: one walk of the whole scene, compared with the kept frame in the same way.
 
+### A page change streams into the load
+
+Once the changes found so far cover half the screen (`WHOLE_SHARE`) the turn is sure to go as the whole screen, since they only grow. From that row on, and for the rows drawn before it, `Pipeline::redraw_with` tells its caller how many rows of the kept frame are final, and `Controller::stream` puts them into the controller's memory while Slint draws the rest. When the last row is in, the memory holds what a load of the whole frame would, and the update is `Scheduler::update_loaded`: its load is skipped, and its turn comes as any update's does.
+
+- A turn that ends as areas, or as nothing, hands no row over, and loads as before.
+- Only a whole turn streams. The controller must be idle and no earlier update may wait between its load and its shows (`Scheduler::open`); otherwise the turn is drawn, and loaded when its turn comes.
+- The firmware queues each 4092-byte chunk with the SPI driver and packs the next while it goes (`wire::Wire`, two chunk buffers in internal RAM), polling for the chunk that went at each row of the draw. Everything is on the UI core, and a turn waits only for the last chunk. The driver's interrupt handler stays in flash (`CONFIG_SPI_MASTER_ISR_IN_IRAM=n`), so a flash write cannot run it with the cache off.
+- A look, a press or a small update is a few KB and over in a few ms: each takes the blocking load, which the queue's wake-up would only slow.
+
 `firmware/perf-budget` holds a ticked checkbox to two walks, neither of the whole scene, and its `advance` to a ceiling on the device.
 
 ## A waveform for each update
@@ -118,7 +127,7 @@ What flashes, as one GC16 over the clock: midnight, when the day's names change,
 ## The bus
 
 - A load's pixels go at the load clock and everything else, reads included, at the base clock. `Bus` is two devices on one SPI bus, one for each clock, and `It8951::load` switches to the load clock for the pixels alone (`it8951::LoadClock`). The clocks and what was measured at them are in [`hardware.md`](hardware.md#esp32-pinout); the comment on `LOAD_HZ` says what to fall back to.
-- Pixels go out in chunks of 4092 bytes. `Device::load` reads touch between chunks, so a report during a long load is stamped when it was read.
+- Pixels go out in chunks of 4092 bytes.
 - The image address is written once, in `It8951::init`, not before each load. It holds (measured).
 
 ## Memory speed

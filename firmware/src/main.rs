@@ -14,6 +14,7 @@ mod io;
 mod net;
 mod settings;
 mod touch;
+mod wire;
 
 use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, sync_channel};

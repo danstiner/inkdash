@@ -137,6 +137,20 @@ fn grown(r: &Rect, by: u16, panel: &Panel) -> Rect {
 /// sent instead, in GC16: one clean flash for what is nearly a new page.
 const WHOLE_SHARE: (u32, u32) = (1, 2);
 
+/// What hears of final rows: the frame and how many of its first rows are final.
+type Rows<'a> = dyn FnMut(&[u16], u16) + 'a;
+
+/// How many px the `updates` cover.
+fn covered(updates: impl Iterator<Item = (Rect, Waveform)>) -> u32 {
+    updates.map(|(a, _)| u32::from(a.w) * u32::from(a.h)).sum()
+}
+
+/// Whether `covered` px are `WHOLE_SHARE` of the screen.
+fn covers_whole(panel: &Panel, covered: u32) -> bool {
+    let screen = panel.screen();
+    covered * WHOLE_SHARE.1 >= u32::from(screen.w) * u32::from(screen.h) * WHOLE_SHARE.0
+}
+
 /// A control's look: the `area` of the pressed frame that differs from the kept frame, on the
 /// grid, and the waveform that releases it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -259,6 +273,20 @@ impl<T> Pipeline<T> {
     /// chosen as `advance` does: the changed areas, or the whole screen in GC16 when they cover
     /// `WHOLE_SHARE` of it; nothing when no pixel differs.
     pub fn redraw(&mut self, change: impl FnOnce(&T), zones: &Zones) -> Vec<Update> {
+        self.redraw_with(change, zones, &mut |_, _| {})
+    }
+
+    /// `redraw`, saying as it goes which rows of the frame shown are final. `rows(frame, ready)`
+    /// is called once the changes found so far cover `WHOLE_SHARE` of the screen, and so the
+    /// whole screen is sure to be sent, and then after each row: `frame`'s first `ready` rows
+    /// will not change, and the last call has every row. A redraw that sends areas, or
+    /// nothing, never calls it. Rows are final when the first of them is given, in order.
+    pub fn redraw_with(
+        &mut self,
+        change: impl FnOnce(&T),
+        zones: &Zones,
+        rows: &mut Rows<'_>,
+    ) -> Vec<Update> {
         if !self.drawn {
             change(&self.live.1);
             self.draw_whole(zones);
@@ -266,7 +294,7 @@ impl<T> Pipeline<T> {
         }
         change(&self.live.1);
         self.pending.clear();
-        self.send(vec![self.panel.screen()], zones, None)
+        self.send(vec![self.panel.screen()], zones, None, Some(rows))
     }
 
     /// Remembers the zones of a draw, in the buffers it has.
@@ -330,18 +358,28 @@ impl<T> Pipeline<T> {
             areas.swap_remove(j);
         }
         // Ink lands up to `bleed` px outside its item, so items that near an area ink it too.
-        self.send(areas, zones, Some(self.bleed))
+        self.send(areas, zones, Some(self.bleed), None)
     }
 
     /// Draws `areas`, which are on the grid and do not overlap, into the frame shown, and
     /// returns what differs from it. `near` prepares only the scene that many px from them.
-    fn send(&mut self, areas: Vec<Rect>, zones: &Zones, near: Option<u16>) -> Vec<Update> {
+    /// `rows` hears of final rows as `redraw_with` says.
+    fn send(
+        &mut self,
+        areas: Vec<Rect>,
+        zones: &Zones,
+        near: Option<u16>,
+        mut rows: Option<&mut Rows<'_>>,
+    ) -> Vec<Update> {
         if areas.is_empty() {
             return Vec::new();
         }
         self.keep(zones);
         let mut changed = vec![Changed::default(); areas.len()];
         let (shown, panel) = (&mut self.shown, self.panel);
+        // The whole screen is sure to be sent once one area's changes cover its share, as the
+        // changes only grow; its rows are then handed over.
+        let mut sure = false;
         let row = |x, y, new: &[u16]| {
             let old = shown.span_mut(x, y, width(new));
             let area = areas.iter().position(|a| a.contains(x, y));
@@ -351,6 +389,19 @@ impl<T> Pipeline<T> {
             if let Some((first, last)) = differs {
                 old[first..=last].copy_from_slice(&new[first..=last]);
             }
+            let Some(rows) = rows.as_mut() else {
+                return;
+            };
+            if differs.is_some() && !sure {
+                let sent = changed.iter().zip(&areas);
+                sure = covers_whole(
+                    &panel,
+                    covered(sent.filter_map(|(c, a)| c.update(&panel, *a))),
+                );
+            }
+            if sure && x + width(new) == panel.width {
+                rows(&shown.levels, y + 1);
+            }
         };
         match near {
             Some(reach) => self.live.0.draw_near(&areas, reach, zones, row),
@@ -359,11 +410,7 @@ impl<T> Pipeline<T> {
         let sent: Vec<(Rect, Waveform)> = (areas.iter().zip(&changed))
             .filter_map(|(area, changed)| changed.update(&self.panel, *area))
             .collect();
-        let covered: u32 = (sent.iter())
-            .map(|(a, _)| u32::from(a.w) * u32::from(a.h))
-            .sum();
-        let screen = self.panel.screen();
-        if covered * WHOLE_SHARE.1 >= u32::from(screen.w) * u32::from(screen.h) * WHOLE_SHARE.0 {
+        if covers_whole(&self.panel, covered(sent.iter().copied())) {
             return vec![self.whole()];
         }
         sent.into_iter()

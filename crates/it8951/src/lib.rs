@@ -31,8 +31,8 @@ const REG_PACKED_WRITES: u16 = 0x0004;
 const REG_IMAGE_ADDRESS: u16 = 0x0208;
 /// Pixel format word of a load: 4 bits a pixel, no rotation.
 const FORMAT_4_BIT: u16 = 2 << 4;
-/// Longest run of pixel bytes sent in one write.
-const CHUNK: usize = 4092;
+/// Longest run of pixel bytes the firmware sends in one write: its bus's transfer size.
+pub const CHUNK: usize = 4092;
 
 /// Longest run of words read back in one burst.
 const READ_BURST: usize = 4096;
@@ -127,6 +127,63 @@ pub struct Info {
     pub waveform: Text,
 }
 
+/// Where a load that is fed stands: which words of the source go next.
+///
+/// It holds no borrow of the source, so the caller may keep drawing into it: `pack` is given
+/// the words each time, and reads only the rows the caller says are final.
+pub struct Rows {
+    /// Words in a row of the source.
+    stride: usize,
+    /// A row's first word to send, and how many words of it go.
+    first: usize,
+    width: usize,
+    /// The source row being sent, how many of its words went, and the row after the last one.
+    row: usize,
+    at: usize,
+    end: usize,
+}
+
+impl Rows {
+    /// Whether every word has been packed.
+    pub fn is_done(&self) -> bool {
+        self.row >= self.end
+    }
+
+    /// How many bytes `pack` could fill now, with the source's first `ready` rows final.
+    pub fn available(&self, ready: u16) -> usize {
+        let last = usize::from(ready).min(self.end);
+        (last.saturating_sub(self.row) * self.width).saturating_sub(self.at) * 2
+    }
+
+    /// Fills `buf` with the next words, high byte first, across rows, and returns the bytes
+    /// filled: all of `buf` (an even length) unless the rows final so far run out or the load
+    /// ends. `words` is the whole source, of which only the first `ready` rows are read.
+    pub fn pack(&mut self, words: &[u16], ready: u16, buf: &mut [u8]) -> usize {
+        let last = usize::from(ready).min(self.end);
+        let room = buf.len() / 2;
+        let mut filled = 0;
+        while filled < room && self.row < last {
+            let from = self.row * self.stride + self.first + self.at;
+            let take = (self.width - self.at).min(room - filled);
+            let bytes = &mut buf[filled * 2..(filled + take) * 2];
+            for (pair, word) in bytes
+                .as_chunks_mut::<2>()
+                .0
+                .iter_mut()
+                .zip(&words[from..][..take])
+            {
+                *pair = word.to_be_bytes();
+            }
+            filled += take;
+            self.at += take;
+            if self.at == self.width {
+                (self.row, self.at) = (self.row + 1, 0);
+            }
+        }
+        filled * 2
+    }
+}
+
 pub struct It8951<SPI, CS, RDY, RST, D> {
     spi: SPI,
     cs: CS,
@@ -162,8 +219,8 @@ where
         }
     }
 
-    /// The bus, for settings the driver does not know. For the bench.
-    #[doc(hidden)]
+    /// The bus: for the pixels of a load the caller feeds, and settings the driver does not
+    /// know.
     pub fn bus(&mut self) -> &mut SPI {
         &mut self.spi
     }
@@ -371,10 +428,38 @@ where
         area: Area,
         source: Area,
         words: &[u16],
-        between: impl FnMut(),
+        mut between: impl FnMut(),
     ) -> Result<(), Error<SPI::Error>> {
+        let mut rows = self.begin_load(area, source, words.len())?;
+        // The bus takes bytes, so each chunk is copied out of the words.
+        let mut buf = [0u8; CHUNK];
+        let sent = loop {
+            let n = rows.pack(words, source.h, &mut buf);
+            if n == 0 {
+                break Ok(());
+            }
+            if let Err(e) = self.spi.write(&buf[..n]).map_err(Error::Spi) {
+                break Err(e);
+            }
+            between();
+        };
+        self.finish_load(sent)
+    }
+
+    /// The first part of a load the caller feeds, for rows that are drawn while it goes: the
+    /// checks of `load_from` (`len` is the length of the source's words), the area command,
+    /// then the chip-select frame opens at the load clock with the pixels' preamble sent. The
+    /// caller then writes what `Rows::pack` fills, a chunk at a time, to `bus`, and ends with
+    /// `finish_load` whatever the writes did. If this fails, nothing is left open. Nothing else
+    /// may use the controller until `finish_load`.
+    pub fn begin_load(
+        &mut self,
+        area: Area,
+        source: Area,
+        len: usize,
+    ) -> Result<Rows, Error<SPI::Error>> {
         let sent = self.controller_area(area, None)?;
-        let from = self.controller_area(source, Some(words.len()))?;
+        let from = self.controller_area(source, Some(len))?;
         let (ax, ay) = (u32::from(area.x), u32::from(area.y));
         let inside = ax >= u32::from(source.x)
             && ay >= u32::from(source.y)
@@ -383,14 +468,16 @@ where
         if !inside {
             return Err(Error::Area);
         }
-        let stride = usize::from(source.w / 4);
-        // A row's first word: mirrored, the gap is to the source's right edge.
-        let first = usize::from((sent.x - from.x) / 4);
-        let rows = words
-            .chunks_exact(stride)
-            .skip(usize::from(area.y - source.y))
-            .take(usize::from(area.h))
-            .map(|row| &row[first..first + usize::from(area.w / 4)]);
+        let top = usize::from(area.y - source.y);
+        let rows = Rows {
+            stride: usize::from(source.w / 4),
+            // A row's first word: mirrored, the gap is to the source's right edge.
+            first: usize::from((sent.x - from.x) / 4),
+            width: usize::from(area.w / 4),
+            row: top,
+            at: 0,
+            end: top + usize::from(area.h),
+        };
         self.command(
             CMD_LOAD_AREA,
             &[FORMAT_4_BIT, sent.x, sent.y, sent.w, sent.h],
@@ -398,48 +485,38 @@ where
         self.wait_ready()?;
         self.select()?;
         self.spi.load_clock(true);
-        let pixels = self.pixels(rows, between);
-        self.spi.load_clock(false);
-        let flushed = self.spi.flush().map_err(Error::Spi);
-        self.deselect()?;
-        pixels.and(flushed)?;
-        self.command(CMD_LOAD_END, &[])
+        let opened = self.open_pixels();
+        if opened.is_err() {
+            self.close_pixels().ok();
+        }
+        opened.map(|()| rows)
     }
 
-    /// The 0x0000 preamble, then the rows' words, high byte first, in chunks filled across rows.
-    fn pixels<'a>(
-        &mut self,
-        rows: impl Iterator<Item = &'a [u16]>,
-        mut between: impl FnMut(),
-    ) -> Result<(), Error<SPI::Error>> {
+    /// The 0x0000 preamble, then the controller must be ready for the words.
+    fn open_pixels(&mut self) -> Result<(), Error<SPI::Error>> {
         self.spi
             .write(&PREAMBLE_DATA.to_be_bytes())
             .map_err(Error::Spi)?;
-        self.wait_ready()?;
-        // The bus takes bytes, so each chunk is copied out of the words.
-        let mut buf = [0u8; CHUNK];
-        let mut filled = 0;
-        for mut row in rows {
-            while !row.is_empty() {
-                let (now, rest) = row.split_at(row.len().min(CHUNK / 2 - filled));
-                let bytes = &mut buf[filled * 2..(filled + now.len()) * 2];
-                for (pair, word) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(now) {
-                    *pair = word.to_be_bytes();
-                }
-                filled += now.len();
-                row = rest;
-                if filled == CHUNK / 2 {
-                    self.spi.write(&buf).map_err(Error::Spi)?;
-                    between();
-                    filled = 0;
-                }
-            }
-        }
-        if filled > 0 {
-            self.spi.write(&buf[..filled * 2]).map_err(Error::Spi)?;
-            between();
-        }
-        Ok(())
+        self.wait_ready()
+    }
+
+    fn close_pixels(&mut self) -> Result<(), Error<SPI::Error>> {
+        self.spi.load_clock(false);
+        let flushed = self.spi.flush().map_err(Error::Spi);
+        self.deselect()?;
+        flushed
+    }
+
+    /// Ends a load begun with `begin_load`: back to the base clock, the frame closes and, when
+    /// the pixels `sent` all went, the load ends. A failure of `sent` is returned once the
+    /// frame is closed, and nothing more is sent.
+    pub fn finish_load(
+        &mut self,
+        sent: Result<(), Error<SPI::Error>>,
+    ) -> Result<(), Error<SPI::Error>> {
+        let closed = self.close_pixels();
+        sent.and(closed)?;
+        self.command(CMD_LOAD_END, &[])
     }
 
     /// Starts a waveform on the area and returns; ready stays low until it ends.

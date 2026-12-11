@@ -2,13 +2,15 @@
 
 use std::time::{Duration, Instant};
 
+use esp_idf_svc::hal::spi::SpiError;
 use gt911::Report;
-use it8951::{Area, Mode};
+use it8951::{Area, CHUNK, Error, Mode, Rows};
 use render::{E1003, Rect, Waveform};
 
-use crate::board::Board;
+use crate::board::{Board, Panel};
 use crate::io::Io;
 use crate::touch::Stamped;
+use crate::wire::Wire;
 
 /// A reading older than this asks the I/O thread for a fresh one; this update still goes out
 /// with the reading it has.
@@ -152,6 +154,97 @@ impl<'a> Device<'a> {
     }
 }
 
+/// A turn's load while its rows are drawn: it begins with the first rows it is told are final,
+/// and goes out in chunks as the rows to fill them come.
+enum Feed {
+    Idle,
+    Open(Rows, Wire),
+    Done,
+    Failed,
+}
+
+impl Feed {
+    /// Takes the frame's first `ready` rows, which are final, and sends what fills a chunk.
+    /// With every row final, the load ends. A failure is logged and ends the stream: the turn is
+    /// then loaded as any update is.
+    fn rows(&mut self, panel: &mut Panel, frame: &[u16], ready: u16) {
+        let mut state = std::mem::replace(self, Feed::Failed);
+        if let Feed::Idle = state {
+            let screen = area(E1003.screen());
+            state = match panel.begin_load(screen, screen, frame.len()) {
+                Ok(rows) => Feed::Open(rows, Wire::new(panel.bus().load_device())),
+                Err(e) => {
+                    log::warn!("stream: the load did not begin: {e:?}");
+                    Feed::Failed
+                }
+            };
+        }
+        if let Feed::Open(mut rows, mut wire) = state {
+            state = match pump(&mut rows, &mut wire, frame, ready) {
+                Ok(false) => Feed::Open(rows, wire),
+                Ok(true) => {
+                    drop(wire);
+                    panel.finish_load(Ok(())).map_or_else(
+                        |e| {
+                            log::warn!("stream: the load did not end: {e:?}");
+                            Feed::Failed
+                        },
+                        |()| Feed::Done,
+                    )
+                }
+                Err(e) => {
+                    log::warn!("stream: a chunk failed: {e:?}");
+                    drop(wire);
+                    panel.finish_load(Err(Error::Spi(e))).ok();
+                    Feed::Failed
+                }
+            };
+        }
+        *self = state;
+    }
+
+    /// Ends a load the draw left unfinished.
+    fn abandon(&mut self, panel: &mut Panel) {
+        if let Feed::Open(_, wire) = std::mem::replace(self, Feed::Failed) {
+            drop(wire);
+            panel.finish_load(Err(Error::Area)).ok();
+        }
+    }
+}
+
+/// Sends the chunks that `ready` rows fill, and with every row ready all there is: the load is
+/// then done, and its last chunk has gone. Returns whether it is. Waits only for that, never
+/// for a chunk it does not need to.
+fn pump(rows: &mut Rows, wire: &mut Wire, frame: &[u16], ready: u16) -> Result<bool, SpiError> {
+    let last = ready == E1003.height;
+    loop {
+        wire.poll()?;
+        while wire.has_room() {
+            let n = rows.available(ready);
+            if n < CHUNK && !(last && n > 0) {
+                break;
+            }
+            wire.send(|buf| rows.pack(frame, ready, buf))?;
+        }
+        if !last {
+            return Ok(false);
+        }
+        if rows.is_done() && wire.is_idle() {
+            return Ok(true);
+        }
+        wire.wait()?;
+    }
+}
+
+fn area(r: Rect) -> Area {
+    Area {
+        x: r.x,
+        y: r.y,
+        w: r.w,
+        h: r.h,
+    }
+}
+
 /// A stamped report as the runner takes it; `None` for no news.
 fn read(start: Instant, (report, at): Stamped) -> Option<Read> {
     let at = at.saturating_duration_since(start);
@@ -204,6 +297,33 @@ impl render::Controller for Device<'_> {
             );
         }
         Ok(())
+    }
+
+    fn stream<R>(&mut self, draw: impl FnOnce(&mut dyn FnMut(&[u16], u16)) -> R) -> (R, bool) {
+        // Only a whole-screen turn streams: a look or a press is a few KB, over in a few ms, and
+        // the queue's wake-up for each chunk would cost more than it hides.
+        if render::Controller::busy(self) {
+            return (draw(&mut |_, _| {}), false);
+        }
+        let (panel, mut feed, mut began) = (&mut self.board.panel, Feed::Idle, None);
+        let drawn = draw(&mut |frame, ready| {
+            began.get_or_insert_with(Instant::now);
+            feed.rows(panel, frame, ready);
+        });
+        feed.abandon(panel);
+        let done = matches!(feed, Feed::Done);
+        if let (true, Some(began)) = (done, began) {
+            let screen = E1003.screen();
+            log::info!(
+                "stream [{},{} {}x{}]: {} ms from its first row",
+                screen.x,
+                screen.y,
+                screen.w,
+                screen.h,
+                began.elapsed().as_millis()
+            );
+        }
+        (drawn, done)
     }
 
     fn show(&mut self, area: Rect, waveform: Waveform) -> anyhow::Result<()> {
