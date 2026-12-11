@@ -76,6 +76,81 @@ fn timed(
     sample(name, SCREEN, us)
 }
 
+/// The profiled parts of one run: its time as `Instant` saw it, and what each part took of it.
+#[cfg(feature = "profile")]
+struct Split {
+    us: u64,
+    parts: profile::Report,
+}
+
+/// Runs `f` with the timers on.
+#[cfg(feature = "profile")]
+fn profiled(f: impl FnOnce()) -> Split {
+    profile::start();
+    let start = Instant::now();
+    f();
+    let us = start.elapsed().as_micros() as u64;
+    Split {
+        us,
+        parts: profile::stop(),
+    }
+}
+
+/// The fastest of `runs` profiled runs of `f`, each after `setup`.
+#[cfg(feature = "profile")]
+fn best_split(runs: u32, mut setup: impl FnMut(), mut f: impl FnMut()) -> Split {
+    setup();
+    f();
+    (0..runs.max(1))
+        .map(|_| {
+            setup();
+            profiled(&mut f)
+        })
+        .min_by_key(|s| s.us)
+        .expect("at least one run")
+}
+
+/// Two lines for a profiled run: the time of each part, and the work behind them. `other` is
+/// what no part holds. Every guard reads the clock twice, so the parts carry their own cost.
+#[cfg(feature = "profile")]
+fn split_lines(what: &str, s: &Split, count: &mut dyn FnMut(String)) {
+    use profile::Part;
+    let part = |p: Part| format!("{} {}", p.name(), s.parts.us(p));
+    let names: Vec<String> = profile::PARTS.iter().map(|&p| part(p)).collect();
+    count(format!(
+        "bench [{what} split]: total {} us: {}, other {} us",
+        s.us,
+        names.join(", "),
+        s.us.saturating_sub(s.parts.total_us()),
+    ));
+    count(format!(
+        "bench [{what} split counts]: shape {} runs {} bytes, wrap {} runs, glyph {} looked up, \
+         raster {} drawn, blend {} lines, {} guards",
+        s.parts.calls(Part::Shape),
+        s.parts.bytes,
+        s.parts.calls(Part::Wrap),
+        s.parts.calls(Part::Glyph),
+        s.parts.calls(Part::Raster),
+        s.parts.calls(Part::Blend),
+        s.parts.guards(),
+    ));
+}
+
+/// What one guard costs: the clock read twice and the bookkeeping, in nanoseconds.
+#[cfg(feature = "profile")]
+fn guard_cost(count: &mut dyn FnMut(String)) {
+    const N: u64 = 20_000;
+    let split = profiled(|| {
+        for _ in 0..N {
+            drop(black_box(profile::enter(profile::Part::Blend)));
+        }
+    });
+    count(format!(
+        "bench [profile guard]: {} ns each",
+        split.us * 1000 / N
+    ));
+}
+
 fn counted(what: &str, before: Work, after: Work, updates: usize) -> String {
     format!(
         "bench [{what} counts]: {} walks, {} of the whole scene, {} lines blended, \
@@ -104,6 +179,8 @@ pub fn slint(
     let views = ui::views();
     let mut waits = 0;
     warm_caches(views);
+    #[cfg(feature = "profile")]
+    guard_cost(count);
     for (i, &(page, view)) in views.iter().enumerate() {
         let before = views[(i + views.len() - 1) % views.len()].1;
         turn(page, before, view, runs, report, count);
@@ -194,6 +271,23 @@ fn draws(
         })
         .collect::<io::Result<_>>()?;
     report(sample(name(&["draw", page, "cold"]), SCREEN, cold));
+    // One more cold draw, with the timers on, so they do not touch the times above.
+    #[cfg(feature = "profile")]
+    {
+        let split = spawn(stack, waits, move || {
+            ui::fonts::install().expect("fonts install on a new thread");
+            let (surface, app) = Surface::new(E1003, || show(view));
+            let split = profiled(|| {
+                black_box(surface.render(&zones));
+            });
+            hide(&app);
+            cold_done();
+            split
+        })?
+        .join()
+        .expect("the cold draw finished");
+        split_lines(&format!("draw/{page}/cold"), &split, count);
+    }
     report(timed(
         name(&["draw", page, "layout"]),
         runs,
@@ -213,6 +307,17 @@ fn draws(
             black_box(surface.render(&zones));
         },
     );
+    #[cfg(feature = "profile")]
+    {
+        let split = best_split(
+            runs,
+            || {},
+            || {
+                black_box(surface.render(&zones));
+            },
+        );
+        split_lines(&format!("draw/{page}/warm"), &split, count);
+    }
     let prep = timed(
         name(&["draw", page, "prep"]),
         runs,
@@ -268,6 +373,19 @@ fn turn(
         },
     );
     report(sample);
+    #[cfg(feature = "profile")]
+    {
+        let split = best_split(
+            runs,
+            || {
+                pipe.borrow_mut().redraw(|app| app.set_view(before), &zones);
+            },
+            || {
+                black_box(pipe.borrow_mut().redraw(|app| app.set_view(view), &zones));
+            },
+        );
+        split_lines(&format!("turn/{page}"), &split, count);
+    }
     let mut pipe = pipe.into_inner();
     pipe.redraw(|app| app.set_view(before), &zones);
     let (start, draws) = (pipe.work(), pipe.draws());

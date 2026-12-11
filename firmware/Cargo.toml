@@ -17,6 +17,7 @@ embedded-hal = "1.0.0"
 link = { path = "../crates/link" }
 protocol = { path = "../crates/protocol" }
 bench = { path = "../crates/bench", optional = true }
+profile = { path = "../crates/profile", optional = true }
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software"] }
 
 [features]
@@ -30,6 +31,9 @@ clock = ["bench"]
 # With bench, only the taps run: whole-screen loads for 30 s while the user taps:
 # FEATURES=bench,taps scripts/bench.sh.
 taps = ["bench"]
+# With bench, splits each page turn and cold draw into its parts: FEATURES=bench,profile
+# scripts/bench.sh. The timers add to the times, so the budget does not hold it.
+profile = ["bench", "bench/profile", "dep:profile", "profile?/on"]
 # A second GC16 after each page change, to clear ghosts.
 clear-ghost = []
 
@@ -49,3 +53,5 @@ opt-level = "s"
 memmap2 = { path = "../.patched/memmap2" }
 # Drops parley's complex-scripts, whose ICU word dictionaries cost 3 MB.
 i-slint-core = { path = "../.patched/i-slint-core" }
+# Times a glyph's lookup and its rasterising; the timers do nothing without the profile feature.
+i-slint-renderer-software = { path = "../.patched/i-slint-renderer-software" }

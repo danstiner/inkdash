@@ -103,9 +103,20 @@ pub fn begin_sweep() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The clock the profile timers read: the microsecond timer, which is cheaper than `Instant`.
+#[cfg(feature = "profile")]
+static CLOCK: std::sync::OnceLock<esp_idf_svc::timer::EspTimerService<esp_idf_svc::timer::Task>> =
+    std::sync::OnceLock::new();
+
 /// Runs every case, then puts the gallery's first page back on the panel.
 pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     let _watchdog = unwatch_idle_tasks(board)?;
+    #[cfg(feature = "profile")]
+    {
+        let timer = esp_idf_svc::timer::EspTimerService::new()?;
+        profile::set_clock(|| CLOCK.get().map_or(0, |t| t.now().as_nanos() as u64));
+        let _ = CLOCK.set(timer);
+    }
     #[cfg(feature = "sweep")]
     if let Some(&limit) = THRESHOLD.get() {
         if let Err(e) = sweep_draws(limit) {

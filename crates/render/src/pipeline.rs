@@ -264,7 +264,10 @@ impl<T> Pipeline<T> {
             self.draw_whole(zones);
             return vec![self.whole()];
         }
-        change(&self.live.1);
+        {
+            let _profile = profile::enter(profile::Part::Change);
+            change(&self.live.1);
+        }
         self.pending.clear();
         self.send(vec![self.panel.screen()], zones, None)
     }
@@ -343,6 +346,7 @@ impl<T> Pipeline<T> {
         let mut changed = vec![Changed::default(); areas.len()];
         let (shown, panel) = (&mut self.shown, self.panel);
         let row = |x, y, new: &[u16]| {
+            let _profile = profile::enter(profile::Part::Compare);
             let old = shown.span_mut(x, y, width(new));
             let area = areas.iter().position(|a| a.contains(x, y));
             debug_assert!(area.is_some(), "a row at ({x}, {y}), outside every area");
