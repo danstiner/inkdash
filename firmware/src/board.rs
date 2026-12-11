@@ -11,9 +11,10 @@ use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::hal::spi::config::{Config as SpiConfig, DriverConfig as SpiDriverConfig};
 use esp_idf_svc::hal::spi::{Dma, SPI2, SpiDeviceDriver, SpiDriver, SpiError};
 use esp_idf_svc::hal::units::{FromValueType, Hertz};
+#[cfg(feature = "clock")]
+use esp_idf_svc::sys::spi_bus_remove_device;
 use esp_idf_svc::sys::{
-    esp, spi_bus_add_device, spi_bus_remove_device, spi_device_handle_t,
-    spi_device_interface_config_t,
+    esp, spi_bus_add_device, spi_device_handle_t, spi_device_interface_config_t,
 };
 
 /// The clock of every transfer but a load's pixels: reads are corrupt at 20 MHz.
