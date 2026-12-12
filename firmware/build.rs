@@ -1,10 +1,24 @@
 use std::process::Command;
 
+/// What goes into the image, relative to this crate: the crate, its lock, the ESP-IDF config,
+/// the partition table, the workspace crates it uses and the patched dependencies.
+const INPUTS: [&str; 8] = [
+    "src",
+    "build.rs",
+    "Cargo.toml",
+    "Cargo.lock",
+    "sdkconfig.defaults",
+    "partitions.csv",
+    "../crates",
+    "../.patched",
+];
+
 fn main() {
     embuild::espidf::sysenv::output();
     println!("cargo:rustc-env=INKDASH_VERSION={}", version());
-    // The version names a commit and whether the tree differs from it.
-    for path in ["src", "Cargo.toml", "../crates", "../Cargo.lock"] {
+    // The version names a commit and whether the tree differs from it. Naming any path turns
+    // off cargo's rerun on every package change, so every input is named.
+    for path in INPUTS {
         println!("cargo:rerun-if-changed={path}");
     }
     for what in ["HEAD", "index", "refs"] {
@@ -14,14 +28,17 @@ fn main() {
     }
 }
 
-/// The crate version, the commit's short hash and `-dirty` when the tree has changes.
+/// The crate version, the commit's short hash and `-dirty` when an input has changes.
 /// The app descriptor holds 32 bytes and the OTA API 24.
 fn version() -> String {
     let mut version = env!("CARGO_PKG_VERSION").to_string();
     if let Some(hash) = git(&["rev-parse", "--short=7", "HEAD"]) {
         version.push('+');
         version.push_str(&hash);
-        if git(&["status", "--porcelain"]).is_some_and(|changes| !changes.is_empty()) {
+        // `.patched` is not in git: its input is the root Cargo.lock and `patches/`, which are.
+        let mut status = vec!["status", "--porcelain", "--", "../Cargo.lock", "../patches"];
+        status.extend(INPUTS.iter().filter(|p| **p != "../.patched"));
+        if git(&status).is_some_and(|changes| !changes.is_empty()) {
             version.push_str("-dirty");
         }
     }

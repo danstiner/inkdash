@@ -51,6 +51,15 @@ const _: () = assert!(log::STATIC_MAX_LEVEL as usize <= log::LevelFilter::Debug 
 const SLINT_STACK: usize = 128 * 1024;
 
 fn main() -> anyhow::Result<()> {
+    let started = start();
+    if let Err(e) = &started {
+        // The bootloader rolls back only at a reset, so a failed start-up asks for one.
+        ota::fail(&format!("start-up: {e:?}"));
+    }
+    started
+}
+
+fn start() -> anyhow::Result<()> {
     sys::link_patches();
     EspLogger::initialize_default();
     #[cfg(not(feature = "bench"))]
@@ -86,6 +95,7 @@ fn main() -> anyhow::Result<()> {
         .spawn(move || {
             if let Err(e) = run(&io, panel, &rails_up) {
                 log::error!("run: {e:?}");
+                ota::fail("run failed");
             }
             idle()
         });
@@ -97,14 +107,22 @@ fn main() -> anyhow::Result<()> {
     log::info!("boot: rails up");
     // A UI thread that has already stopped has no use for it.
     let _ = up.send(());
+    // Without the settings to reach the add-on, the first frame confirms the app.
+    #[cfg(not(feature = "bench"))]
+    let mut networked = false;
     match settings::load() {
         Ok(stored) => {
             log::info!("settings: {}", settings::describe(&stored));
             #[cfg(not(feature = "bench"))]
-            start_net(stored, modem);
+            {
+                networked = start_net(stored, modem);
+            }
         }
         Err(e) => log::error!("settings: {e:?}"),
     }
+    // The bench confirms by itself when its cases end, which takes longer than the window.
+    #[cfg(not(feature = "bench"))]
+    ota::watch(networked)?;
     let board::I2cSide { mut i2c, touch_int } = i2c.open()?;
     let Some(gt) = find_touch(&mut i2c) else {
         // The UI runs without touch; this task only keeps the bus.
@@ -115,15 +133,17 @@ fn main() -> anyhow::Result<()> {
 }
 
 /// Starts Wi-Fi and the link when both groups of settings are there; otherwise stays offline.
+/// Returns whether the device is set up to reach the add-on.
 #[cfg(not(feature = "bench"))]
-fn start_net(stored: link::Stored, modem: esp_idf_svc::hal::modem::Modem<'static>) {
+fn start_net(stored: link::Stored, modem: esp_idf_svc::hal::modem::Modem<'static>) -> bool {
     let (Some(wifi), Some(addon)) = (stored.wifi, stored.addon) else {
         log::info!("net: not set up; staying offline");
-        return;
+        return false;
     };
     if let Err(e) = net::start(modem, wifi, addon) {
         log::error!("net: {e:?}");
     }
+    true
 }
 
 /// Looks for the touch controller, a few times: it may still be starting after the rail cycle.
@@ -185,10 +205,13 @@ fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
     let result = bench::taps(&mut board, io, declared);
     #[cfg(not(feature = "taps"))]
     let result = bench::run(&mut board, io, declared);
-    if let Err(e) = result {
-        log::error!("bench: failed: {e:?}");
+    match result {
+        Ok(()) => ota::confirm(),
+        Err(e) => {
+            log::error!("bench: failed: {e:?}");
+            ota::fail("bench failed");
+        }
     }
-    ota::confirm();
     idle()
 }
 
@@ -198,14 +221,20 @@ fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
     if finger_held(io) {
         log::info!("touch: a finger is down at start; calibrating");
         match calibrate::run(&mut board, io) {
-            Ok(()) => log::info!("calibrate: done"),
-            Err(e) => log::error!("calibrate: {e:?}"),
+            Ok(()) => {
+                log::info!("calibrate: done");
+                ota::first_frame();
+            }
+            Err(e) => {
+                log::error!("calibrate: {e:?}");
+                ota::fail("calibration failed");
+            }
         }
-        ota::confirm();
         idle();
     }
     if let Err(e) = serve(&mut board, io, declared) {
         log::error!("ui: {e:?}");
+        ota::fail("ui failed");
     }
     idle()
 }
@@ -307,7 +336,7 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
         t.elapsed().as_millis()
     );
     runner.controller().settle();
-    ota::confirm();
+    ota::first_frame();
     let mut looks = Looks::default();
     looks.page(before, page.name());
     // Both are made here and never grow: `inks` is trimmed to `RECENT`, and the runner gives at

@@ -2,7 +2,8 @@
 //!
 //! ESP-IDF's own is weak and takes its version from its build; this one takes it from the
 //! firmware's build.rs (the crate version, the commit and a dirty mark), so a new commit
-//! rebuilds this crate and not ESP-IDF. The elf's SHA-256 is filled in when the image is made.
+//! rebuilds this crate and not ESP-IDF. espflash fills in the elf's SHA-256 when it makes the
+//! image (the saved image's field equals the elf's `shasum -a 256`).
 
 use core::ffi::c_char;
 

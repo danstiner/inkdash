@@ -25,13 +25,29 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
 scripts/patch-crates.sh --check || scripts/patch-crates.sh
-(cd firmware && cargo build --release ${FEATURES:+--features "$FEATURES"})
+messages=$(mktemp)
+trap 'rm -f "$messages"' EXIT
+(cd firmware && cargo build --release --message-format=json-render-diagnostics ${FEATURES:+--features "$FEATURES"}) > "$messages"
 # A feature build is not the product image, so only the product is held to the budget.
 [ -n "${FEATURES:-}" ] || scripts/image-size.sh
 elf=firmware/target/xtensa-esp32s3-espidf/release/firmware
-fonts=$(ls -t firmware/target/xtensa-esp32s3-espidf/release/build/ui-*/out/fonts.img | head -n 1)
+# The out dirs of this build, from cargo's JSON messages: the newest of several would be an old build's.
+out_dir_of() {
+    grep -F '"reason":"build-script-executed"' "$messages" | grep -F -- "$1" \
+        | sed 's/.*"out_dir":"\([^"]*\)".*/\1/' | tail -n 1
+}
+fonts_dir=$(out_dir_of '/crates/ui#')
+fonts=${fonts_dir:+$fonts_dir/fonts.img}
 fonts_at=$(awk -F'[ ,]+' '$1 == "fonts" { print $4 }' firmware/partitions.csv)
-bootloader=$(ls -t firmware/target/xtensa-esp32s3-espidf/release/build/esp-idf-sys-*/out/build/bootloader/bootloader.bin | head -n 1)
+sys_dir=$(out_dir_of 'esp-idf-sys')
+bootloader=${sys_dir:+$sys_dir/build/bootloader/bootloader.bin}
+for file in "${fonts:-}" "${bootloader:-}"; do
+    if [ ! -f "$file" ]; then
+        echo "error: a file of this build is missing: ${file:-no out dir in the cargo output}." >&2
+        echo "Flashing without the bootloader would leave espflash's, which has no app rollback." >&2
+        exit 1
+    fi
+done
 
 if [ -n "${ESPFLASH_PORT:-}" ]; then
     port=$ESPFLASH_PORT
@@ -80,7 +96,7 @@ mkdir -p "$(dirname "$log")"
 : > "$log"
 espflash monitor -p "$port" --non-interactive --elf "$elf" > "$log" 2>&1 &
 monitor=$!
-trap 'kill "$monitor" 2>/dev/null || true' EXIT
+trap 'kill "$monitor" 2>/dev/null || true; rm -f "$messages"' EXIT
 trap 'exit 130' INT TERM
 waited=0
 while [ "$waited" -lt "$seconds" ]; do
