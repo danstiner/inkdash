@@ -11,6 +11,7 @@ mod board;
 mod calibrate;
 mod clock;
 mod device;
+mod fonts;
 mod heap;
 mod io;
 mod live;
@@ -269,14 +270,8 @@ fn finger_held(io: &io::Io) -> bool {
 }
 
 fn install_fonts() -> anyhow::Result<()> {
-    let t = Instant::now();
-    ui::fonts::install()?;
-    let bytes: usize = ui::fonts::FILES.iter().map(|f| f.bytes.len()).sum();
-    log::info!(
-        "fonts: {} files, {bytes} bytes, installed in {} ms",
-        ui::fonts::FILES.len(),
-        t.elapsed().as_millis()
-    );
+    let fonts = fonts::install()?;
+    log::info!("fonts: using the {fonts}");
     heap::log("fonts");
     Ok(())
 }

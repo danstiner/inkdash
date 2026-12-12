@@ -5,6 +5,8 @@
 # that ends the recording early, as a regular expression).
 # It never erases nvs: the settings scripts/provision.sh wrote live there.
 # It flashes the bootloader esp-idf-sys built, which has app rollback; espflash's own does not.
+# It also writes the fonts image to the fonts partition; espflash skips the write when the flash
+# already holds the same image (its checksum matches) and verifies it after writing.
 # Every flash erases otadata, so the image flashed is the one that boots.
 # --first also erases coredump and log, which an earlier layout may have left data in.
 set -eu
@@ -23,20 +25,31 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
 scripts/patch-crates.sh --check || scripts/patch-crates.sh
-# Cargo names the esp-idf-sys build directory this build used, in its JSON messages.
 messages=$(mktemp)
-trap 'rm -f "$messages"' EXIT
+monitor=
+trap 'kill "$monitor" 2>/dev/null || true; rm -f "$messages"' EXIT
+trap 'exit 130' INT TERM
 (cd firmware && cargo build --release --message-format=json-render-diagnostics ${FEATURES:+--features "$FEATURES"}) > "$messages"
 # A feature build is not the product image, so only the product is held to the budget.
-scripts/image-size.sh || [ -n "${FEATURES:-}" ]
+[ -n "${FEATURES:-}" ] || scripts/image-size.sh
 elf=firmware/target/xtensa-esp32s3-espidf/release/firmware
-out_dir=$(sed -n '/"reason":"build-script-executed"/{/esp-idf-sys/s/.*"out_dir":"\([^"]*\)".*/\1/p;}' "$messages" | tail -n 1)
-bootloader=${out_dir:+$out_dir/build/bootloader/bootloader.bin}
-if [ ! -f "${bootloader:-}" ]; then
-    echo "error: this build's bootloader is missing (${bootloader:-no esp-idf-sys build directory in the cargo output})." >&2
-    echo "Flashing without it would leave espflash's bootloader, which has no app rollback." >&2
-    exit 1
-fi
+# The out dirs of this build, from cargo's JSON messages: the newest of several would be an old build's.
+out_dir_of() {
+    grep -F '"reason":"build-script-executed"' "$messages" | grep -F -- "$1" \
+        | sed 's/.*"out_dir":"\([^"]*\)".*/\1/' | tail -n 1
+}
+fonts_dir=$(out_dir_of '/crates/ui#')
+fonts=${fonts_dir:+$fonts_dir/fonts.img}
+fonts_at=$(awk -F'[ ,]+' '$1 == "fonts" { print $4 }' firmware/partitions.csv)
+sys_dir=$(out_dir_of 'esp-idf-sys')
+bootloader=${sys_dir:+$sys_dir/build/bootloader/bootloader.bin}
+for file in "${fonts:-}" "${bootloader:-}"; do
+    if [ ! -f "$file" ]; then
+        echo "error: a file of this build is missing: ${file:-no out dir in the cargo output}." >&2
+        echo "Flashing without the bootloader would leave espflash's, which has no app rollback." >&2
+        exit 1
+    fi
+done
 
 if [ -n "${ESPFLASH_PORT:-}" ]; then
     port=$ESPFLASH_PORT
@@ -60,6 +73,16 @@ for pid in $(lsof -t "$port" 2>/dev/null || true); do
 done
 sleep 1
 
+# The image must fit its partition. The fonts are written without a reset, so the old app does not
+# boot between the steps; espflash skips a write whose checksum already matches.
+fonts_room=$(awk -F'[ ,]+' '$1 == "fonts" { print $5 }' firmware/partitions.csv)
+fonts_size=$(wc -c < "$fonts")
+if [ "$fonts_size" -gt "$((fonts_room))" ]; then
+    echo "error: the fonts image is $fonts_size bytes; the fonts partition holds $((fonts_room))." >&2
+    exit 1
+fi
+espflash write-bin --after no-reset -p "$port" -B 230400 "$fonts_at" "$fonts"
+
 if [ -n "$first" ]; then
     set -- --erase-parts otadata,coredump,log
 else
@@ -73,8 +96,6 @@ mkdir -p "$(dirname "$log")"
 : > "$log"
 espflash monitor -p "$port" --non-interactive --elf "$elf" > "$log" 2>&1 &
 monitor=$!
-trap 'kill "$monitor" 2>/dev/null || true; rm -f "$messages"' EXIT
-trap 'exit 130' INT TERM
 waited=0
 while [ "$waited" -lt "$seconds" ]; do
     if [ -n "${UNTIL:-}" ] && grep -aqE -- "$UNTIL" "$log"; then

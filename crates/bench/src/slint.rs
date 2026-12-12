@@ -1,6 +1,6 @@
 //! The cases that need Slint: a page's cold and warm draw, a small change, a page's looks.
 //!
-//! Call `ui::fonts::install()` on the calling thread first, and run these on it, not on a test
+//! Install the fonts on the calling thread first (a cold draw's thread gets the installer passed in), and run these on it, not on a test
 //! harness's thread.
 
 use std::borrow::Cow;
@@ -156,14 +156,18 @@ fn counted(what: &str, before: Work, after: Work, updates: usize) -> String {
     )
 }
 
+/// Gives Slint the fonts on the calling thread: a cold draw's thread has none of its own.
+pub type InstallFonts = fn() -> Result<(), slint::PlatformError>;
+
 /// Each page drawn cold, on a fresh thread of `stack` bytes, then warm. `cold_done` runs at the
-/// end of each cold draw, on its thread; `report` gets each timing. Returns how many times a
+/// end of each cold draw, on its thread; `install_fonts` runs first on it; `report` gets each timing. Returns how many times a
 /// spawn had to wait to be tried again, and fails only if a thread can't be spawned. A cold
 /// draw's thread needs a whole stack of internal RAM in one piece, so a device runs these
 /// before anything has broken its heap up; `slint` follows.
 pub fn draws_of_pages(
     runs: u32,
     stack: usize,
+    install_fonts: InstallFonts,
     cold_done: fn(),
     report: &mut dyn FnMut(Sample),
     #[cfg_attr(not(feature = "profile"), allow(unused))] count: &mut dyn FnMut(String),
@@ -180,7 +184,7 @@ pub fn draws_of_pages(
             page,
             view,
             runs,
-            (stack, cold_done),
+            (stack, install_fonts, cold_done),
             &mut waits,
             count,
         )?);
@@ -250,7 +254,7 @@ fn cold_draws(
     #[cfg_attr(not(feature = "profile"), allow(unused))] page: &str,
     view: View,
     runs: u32,
-    (stack, cold_done): (usize, fn()),
+    (stack, install_fonts, cold_done): (usize, InstallFonts, fn()),
     waits: &mut u32,
     #[cfg_attr(not(feature = "profile"), allow(unused))] count: &mut dyn FnMut(String),
 ) -> io::Result<Vec<u64>> {
@@ -258,7 +262,7 @@ fn cold_draws(
     let cold = (0..runs.clamp(1, 5))
         .map(|_| {
             spawn(stack, waits, move || {
-                ui::fonts::install().expect("fonts install on a new thread");
+                install_fonts().expect("fonts install on a new thread");
                 let (surface, app) = Surface::new(E1003, || show(view));
                 let start = Instant::now();
                 black_box(surface.render(&zones));
@@ -274,7 +278,7 @@ fn cold_draws(
     #[cfg(feature = "profile")]
     {
         let split = spawn(stack, waits, move || {
-            ui::fonts::install().expect("fonts install on a new thread");
+            install_fonts().expect("fonts install on a new thread");
             let (surface, app) = Surface::new(E1003, || show(view));
             let split = profiled(|| {
                 black_box(surface.render(&zones));
