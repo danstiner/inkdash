@@ -50,20 +50,20 @@ pub fn install() -> Result<Fonts, slint::PlatformError> {
     match loaded {
         Ok((collection, image)) => {
             log::info!(
-                "fonts: {} fonts, {} bytes, image {:016x}",
+                "{} fonts, {} bytes, image {:016x}",
                 image.len(),
                 image.size(),
                 image.hash()
             );
             for e in image.entries() {
-                log::debug!("fonts: {} {}: {} bytes", e.family, e.weight, e.bytes.len());
+                log::debug!("{} {}: {} bytes", e.family, e.weight, e.bytes.len());
             }
             ui::fonts::install_collection(collection)?;
             Ok(Fonts::Partition { hash: image.hash() })
         }
         Err(why) => {
             log::warn!(
-                "fonts: PARTITION UNUSABLE ({why}); drawing every style in the built-in ASCII font. \
+                "PARTITION UNUSABLE ({why}); drawing every style in the built-in ASCII font. \
                  Flash the fonts with scripts/flash.sh."
             );
             ui::fonts::install_collection(ui::fonts::fallback_collection())?;

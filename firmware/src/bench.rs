@@ -179,7 +179,7 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     // bench's own and does not count toward the budget's floors.
     alloc::log_allocs("slint cases");
     log::info!("{}", heap::phase_text("slint cases"));
-    log::info!("bench: done");
+    log::info!("done");
     Ok(())
 }
 
@@ -256,7 +256,7 @@ fn draw_cases() -> anyhow::Result<()> {
         COLD_STACK.saturating_sub(used)
     );
     let waits = ran.context("a cold draw's thread did not spawn")?;
-    log::info!("bench: spawn retries: {waits} waits of 10 ms");
+    log::info!("spawn retries: {waits} waits of 10 ms");
     Ok(())
 }
 
@@ -912,6 +912,6 @@ pub fn taps(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
          {longest_us} us",
         crate::io::QUEUE
     );
-    log::info!("bench: done");
+    log::info!("done");
     Ok(())
 }

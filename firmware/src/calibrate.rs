@@ -54,7 +54,7 @@ pub fn run(board: &mut Board, io: &Io) -> anyhow::Result<()> {
             None => {}
         }
     }
-    log::debug!("touch: quiet after {} ms", start.elapsed().as_millis());
+    log::debug!("quiet after {} ms", start.elapsed().as_millis());
 
     let mut taps = [(0u16, 0u16); TAPS];
     let mut n = 0;
