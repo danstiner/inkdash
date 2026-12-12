@@ -1,22 +1,23 @@
 import { Screen, Type } from "design/tokens.slint";
 import { WidgetKind } from "common.slint";
 import { Probes } from "probes.slint";
-import { Fit, Tokens } from "gallery/tokens.slint";
-import { Glyphs } from "gallery/glyphs.slint";
-import { Text } from "gallery/text.slint";
-import { Icons as IconsPage, SizedIcon } from "gallery/icons.slint";
-import { Buttons, SizedButtons } from "gallery/buttons.slint";
-import { Checkbox, SizedCheckbox } from "gallery/checkbox.slint";
+import { Fit } from "gallery/fit.slint";
+import { TypePage } from "gallery/type.slint";
+import { Controls } from "gallery/controls.slint";
+import { SizedIcon } from "gallery/icons.slint";
+import { SizedButtons } from "gallery/buttons.slint";
+import { SizedCheckbox } from "gallery/checkbox.slint";
 import { SizedWidgets, ReachWidget } from "gallery/widgets.slint";
 import { Cuts as CutsPage } from "gallery/cuts.slint";
 import { Dashboard } from "screens/dashboard.slint";
+import { Samples } from "gallery/samples.slint";
 import { Reaching } from "gallery/reach.slint";
 import { TouchSizes } from "gallery/touch.slint";
-import { Navigation, SizedNavigation, SizedPage } from "gallery/navigation.slint";
+import { SizedNavigation, SizedPage } from "gallery/navigation.slint";
 
 export * from "common.slint";
 
-export enum View { glyphs, tokens, fit, text, icons, buttons, sized-buttons, checkbox, sized-checkbox, sized-icon, navigation, sized-navigation, sized-page, reach, dashboard, sized-widgets, reach-widget, touch-sizes, cuts }
+export enum View { type, controls, fit, sized-buttons, sized-checkbox, sized-icon, sized-navigation, sized-page, reach, dashboard, sized-widgets, reach-widget, touch-sizes, cuts, samples }
 
 // The production build's `App` (app.slint) with the gallery's pages beside the dashboard.
 export component App inherits Window {
@@ -43,6 +44,14 @@ export component App inherits Window {
     // The boxes of View.sized-buttons, -checkbox and -navigation, the size of View.sized-page, and the width of View.sized-icon.
     in property <length> probe-width;
     in property <length> probe-height;
+    // The page of View.controls' Today list, 1 to 3.
+    in-out property <int> today-page: 1;
+    // View.sized-buttons' and -checkbox's state.
+    in property <bool> probe-enabled: true;
+    in property <bool> probe-pending;
+    // View.sized-navigation's pager.
+    in property <int> probe-page: 2;
+    in property <int> probe-pages: 3;
     // Back's word on View.sized-page; empty for a page with no Back.
     in property <string> probe-back: "Gallery";
     // View.touch-sizes: the size of each column, and which of its targets (eight to a column) are inked.
@@ -51,28 +60,30 @@ export component App inherits Window {
     callback tapped(string);
     // The index of a View.touch-sizes target that was tapped.
     callback target-tapped(int);
-    if view == View.glyphs: Glyphs {}
-    if view == View.tokens: Tokens {}
+    if view == View.type: TypePage {}
+    if view == View.controls: Controls { today-page <=> root.today-page; tapped(n) => { root.tapped(n); } }
     if view == View.fit: Fit {}
-    if view == View.text: Text {}
-    if view == View.icons: IconsPage {}
-    if view == View.buttons: Buttons { tapped(n) => { root.tapped(n); } }
+    if view == View.samples: Samples {}
     if view == View.sized-buttons: SizedButtons {
         w: root.probe-width;
         h: root.probe-height;
+        enabled: root.probe-enabled;
+        pending: root.probe-pending;
         tapped(n) => { root.tapped(n); }
     }
     if view == View.sized-icon: SizedIcon { w: root.probe-width; }
-    if view == View.checkbox: Checkbox { tapped(n) => { root.tapped(n); } }
     if view == View.sized-checkbox: SizedCheckbox {
         w: root.probe-width;
         h: root.probe-height;
+        enabled: root.probe-enabled;
+        pending: root.probe-pending;
         tapped(n) => { root.tapped(n); }
     }
-    if view == View.navigation: Navigation { tapped(n) => { root.tapped(n); } }
     if view == View.sized-navigation: SizedNavigation {
         w: root.probe-width;
         h: root.probe-height;
+        page: root.probe-page;
+        pages: root.probe-pages;
         tapped(n) => { root.tapped(n); }
     }
     if view == View.reach: Reaching { tapped(n) => { root.tapped(n); } }

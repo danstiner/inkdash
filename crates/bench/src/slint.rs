@@ -20,7 +20,7 @@ const SCREEN: u64 = E1003.width as u64 * E1003.height as u64;
 /// The fourth square of the touch sizes' first column: one box to tick.
 const BOX: usize = 5;
 /// The page whose looks are timed: it has the most controls.
-const LOOKS: &str = "navigation";
+const LOOKS: &str = "controls";
 
 fn name(parts: &[&str]) -> String {
     parts.join("/")
@@ -156,43 +156,53 @@ fn counted(what: &str, before: Work, after: Work, updates: usize) -> String {
     )
 }
 
-/// Every case that needs Slint. `stack` is the stack, in bytes, of the fresh threads the cold
-/// draws run on, and `cold_done` runs at the end of each, on its thread. `report` gets each
-/// timing; `count` the work behind a small change and a page's looks. Returns how
-/// many times a spawn had to wait to be tried again, and fails only if a thread can't be spawned.
-///
-/// The draws come first: each cold draw's thread needs a whole stack of internal RAM in one
-/// piece, and the pipeline cases would fragment it too much for the later pages.
-pub fn slint(
+/// Each page drawn cold, on a fresh thread of `stack` bytes, then warm. `cold_done` runs at the
+/// end of each cold draw, on its thread; `report` gets each timing. Returns how many times a
+/// spawn had to wait to be tried again, and fails only if a thread can't be spawned. A cold
+/// draw's thread needs a whole stack of internal RAM in one piece, so a device runs these
+/// before anything has broken its heap up; `slint` follows.
+pub fn draws_of_pages(
     runs: u32,
     stack: usize,
     cold_done: fn(),
     report: &mut dyn FnMut(Sample),
-    count: &mut dyn FnMut(String),
+    #[cfg_attr(not(feature = "profile"), allow(unused))] count: &mut dyn FnMut(String),
 ) -> io::Result<u32> {
     let views = ui::gallery::views();
     let mut waits = 0;
-    warm_caches(views);
     #[cfg(feature = "profile")]
     guard_cost(count);
+    // Cold first: a thread's stack is a whole block of internal RAM, which drawing a page
+    // here, as `warm_caches` does, leaves too broken up on a device.
+    let mut cold = Vec::new();
     for &(page, view) in views {
-        draws(
+        cold.push(cold_draws(
             page,
             view,
             runs,
             (stack, cold_done),
             &mut waits,
-            report,
             count,
-        )?;
+        )?);
     }
+    warm_caches(views);
+    for (&(page, view), cold) in views.iter().zip(cold) {
+        report(sample(name(&["page", page, "cold"]), SCREEN, cold));
+        warm_draws(page, view, runs, report, count);
+    }
+    Ok(waits)
+}
+
+/// The cases that need Slint on this thread: a small change, and a page's looks. `count` gets
+/// the work behind each.
+pub fn slint(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(String)) {
+    let views = ui::gallery::views();
     change(runs, report, count);
     minute(runs, report, count);
     // One page's looks: the others make the same call on fewer controls.
     if let Some(&(page, view)) = views.iter().find(|(page, _)| *page == LOOKS) {
         looks(page, view, runs, report, count);
     }
-    Ok(waits)
 }
 
 /// Draws every page once, to nowhere. What Slint and the renderer keep for the text lands in
@@ -235,16 +245,15 @@ fn spawn<T: Send + 'static>(
     }
 }
 
-/// A draw of `view` on a fresh thread, and of the same component again.
-fn draws(
-    page: &str,
+/// `runs` draws of `view`, each on a fresh thread.
+fn cold_draws(
+    #[cfg_attr(not(feature = "profile"), allow(unused))] page: &str,
     view: View,
     runs: u32,
     (stack, cold_done): (usize, fn()),
     waits: &mut u32,
-    report: &mut dyn FnMut(Sample),
     #[cfg_attr(not(feature = "profile"), allow(unused))] count: &mut dyn FnMut(String),
-) -> io::Result<()> {
+) -> io::Result<Vec<u64>> {
     let zones = Zones::default();
     let cold = (0..runs.clamp(1, 5))
         .map(|_| {
@@ -260,8 +269,7 @@ fn draws(
             })
             .map(|cold| cold.join().expect("the cold draw finished"))
         })
-        .collect::<io::Result<_>>()?;
-    report(sample(name(&["page", page, "cold"]), SCREEN, cold));
+        .collect::<io::Result<Vec<u64>>>()?;
     // One more cold draw, with the timers on, so they do not touch the times above.
     #[cfg(feature = "profile")]
     {
@@ -279,6 +287,18 @@ fn draws(
         .expect("the cold draw finished");
         split_lines(&format!("page/{page}/cold"), &split, count);
     }
+    Ok(cold)
+}
+
+/// The same component drawn again and again, on this thread.
+fn warm_draws(
+    page: &str,
+    view: View,
+    runs: u32,
+    report: &mut dyn FnMut(Sample),
+    #[cfg_attr(not(feature = "profile"), allow(unused))] count: &mut dyn FnMut(String),
+) {
+    let zones = Zones::default();
     let (surface, app) = Surface::new(E1003, || show(view));
     report(timed(
         name(&["page", page, "warm"]),
@@ -300,7 +320,6 @@ fn draws(
         split_lines(&format!("page/{page}/warm"), &split, count);
     }
     hide(&app);
-    Ok(())
 }
 
 /// One box ticked, through the pipeline.

@@ -1,50 +1,6 @@
-// The icons, one to a cell in ICONS order, with their names; then the first on ink. The cells
-// are listed by hand, and tests/slint/icons.rs relies on their places.
-import { Grid, Screen, Size, Space } from "../design/tokens.slint";
-import { Palette } from "../design/tokens.slint";
+// A plus of any size.
+import { Grid } from "../design/tokens.slint";
 import { Icon } from "../design/icons.slint";
-import { Body } from "../design/type.slint";
-
-component Cell inherits Rectangle {
-    in property <string> name;
-    in property <color> ink: Palette.ink;
-    in property <color> ground: Palette.paper;
-    width: Size.control;
-    height: Size.control;
-    background: ground;
-    Icon {
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        name: root.name;
-        ink: root.ink;
-    }
-}
-
-component Named inherits Rectangle {
-    in property <string> name;
-    height: Size.control;
-    Cell { x: 0; name: root.name; }
-    Body {
-        x: Size.control + Space.s;
-        y: (parent.height - self.height) / 2;
-        text: root.name;
-        vertical-alignment: center;
-    }
-}
-
-export component Icons inherits Rectangle {
-    width: Screen.width;
-    height: Screen.height;
-    Named { x: Grid.margin; y: Grid.margin; name: "plus"; }
-    Named { x: Grid.margin; y: Grid.margin + Size.control; name: "minus"; }
-    Named { x: Grid.margin; y: Grid.margin + 2 * Size.control; name: "bulb"; }
-    Named { x: Grid.margin; y: Grid.margin + 3 * Size.control; name: "check"; }
-    Named { x: Grid.margin; y: Grid.margin + 4 * Size.control; name: "chevron-up"; }
-    Named { x: Grid.margin; y: Grid.margin + 5 * Size.control; name: "chevron-down"; }
-    Named { x: Grid.margin; y: Grid.margin + 6 * Size.control; name: "chevron-left"; }
-    Named { x: Grid.margin; y: Grid.margin + 7 * Size.control; name: "close"; }
-    Cell { x: Grid.left(4); y: Grid.margin; name: "plus"; ink: Palette.paper; ground: Palette.ink; }
-}
 
 // One plus, `w` square, in the margin corner.
 export component SizedIcon inherits Rectangle {
