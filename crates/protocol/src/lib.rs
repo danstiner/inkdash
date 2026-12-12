@@ -26,6 +26,15 @@ pub use wire::{
     encode_into,
 };
 
+/// The most one message may take to be sure of crossing a low-power radio in one frame: a
+/// Zigbee frame with network security and a manufacturer-specific ZCL header leaves 76
+/// bytes of the 127. Thread carries it in at most two fragments.
+pub const FRAME_LIMIT: usize = 76;
+
+/// What a small message should stay under: one Thread frame (127 bytes, minus MAC and link
+/// security, compressed IPv6 to an off-mesh address, UDP, CoAP and a relay's mesh header) leaves 58.
+pub const FRAME_TARGET: usize = 58;
+
 /// The protocol version.
 ///
 /// A minor change only adds things an older reader can ignore.
