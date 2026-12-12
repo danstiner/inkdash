@@ -596,8 +596,10 @@ impl Controller for Timed<'_, '_> {
     }
 
     fn wait(&mut self) -> anyhow::Result<()> {
-        self.waits
-            .extend(self.dev.wait_quiet()?.map(|(line, _)| line));
+        let shown = self.dev.wait_quiet()?;
+        self.waits.extend(
+            shown.map(|s| format!("show [{} {}x{}]: {} ms", s.what, s.area.w, s.area.h, s.ms)),
+        );
         Ok(())
     }
 
