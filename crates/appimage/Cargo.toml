@@ -8,10 +8,12 @@ publish = false
 
 [features]
 # `verify`: the image's appended SHA-256, for the add-on. The device reads offsets only.
-sha256 = ["dep:sha2"]
+sha256 = ["dep:sha2", "dep:crc32fast"]
 
 [dependencies]
 sha2 = { version = "0.11.3", optional = true }
+# The IEEE CRC-32 of a signature block. On the device, the ROM's `esp_rom_crc32_le` would do.
+crc32fast = { version = "1.5.6", default-features = false, optional = true }
 
 [dev-dependencies]
 # The tests of `verify` run in the workspace's plain `cargo test`.
