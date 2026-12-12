@@ -140,8 +140,7 @@ impl Link {
                 self.set_status(Status::UpdateNeeded, &mut changes);
                 return changes;
             }
-            // The transfer messages are not handled yet; they change nothing, as an
-            // unknown type does.
+            // Transfer messages are not handled yet; they change nothing.
             Ok(Read::Message(ToDevice::Offer(_) | ToDevice::Chunk(_)))
             | Ok(Read::Unknown)
             | Err(_) => return changes,
