@@ -1,8 +1,9 @@
 use std::convert::Infallible;
 
+use minicbor::encode::{self, Write, write::Cursor};
 use minicbor::{Decoder, Encoder};
 
-use crate::{CURRENT, Context, DashState, Version};
+use crate::{CURRENT, Chunk, Context, DashState, Offer, Outcome, Report, Version, Want};
 
 /// What the add-on sends the device. Reading borrows from the received bytes.
 // A state is read in place and dropped; boxing it would allocate on every read.
@@ -11,10 +12,28 @@ use crate::{CURRENT, Context, DashState, Version};
 pub enum ToDevice<'a> {
     State(DashState<'a>),
     Heartbeat(Context),
+    /// An image the device may take.
+    Offer(Offer),
+    /// Bytes of an offered image, the answer to a [`FromDevice::Want`].
+    Chunk(Chunk<'a>),
+}
+
+/// What the device sends the add-on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FromDevice {
+    Report(Report),
+    Want(Want),
+    Outcome(Outcome),
 }
 
 const T_STATE: u64 = 0;
 const T_HEARTBEAT: u64 = 1;
+const T_OFFER: u64 = 2;
+const T_CHUNK: u64 = 3;
+
+const T_REPORT: u64 = 0;
+const T_WANT: u64 = 1;
+const T_OUTCOME: u64 = 2;
 
 /// What a device says about itself when it connects, as request headers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,13 +102,12 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-type Out<'w> = Encoder<&'w mut Vec<u8>>;
-
 /// A message the wire carries: a type number, then a body.
 pub trait Message<'b>: Sized {
     fn type_id(&self) -> u64;
 
-    fn encode_body(&self, e: &mut Out) -> Result<(), minicbor::encode::Error<Infallible>>;
+    /// An `Err` that is not a write error means the message is not one the wire may carry.
+    fn encode_body<W: Write>(&self, e: &mut Encoder<W>) -> Result<(), encode::Error<W::Error>>;
 
     /// `None` for a type this build does not know.
     fn decode_body(
@@ -103,13 +121,20 @@ impl<'b> Message<'b> for ToDevice<'b> {
         match self {
             ToDevice::State(_) => T_STATE,
             ToDevice::Heartbeat(_) => T_HEARTBEAT,
+            ToDevice::Offer(_) => T_OFFER,
+            ToDevice::Chunk(_) => T_CHUNK,
         }
     }
 
-    fn encode_body(&self, e: &mut Out) -> Result<(), minicbor::encode::Error<Infallible>> {
+    fn encode_body<W: Write>(&self, e: &mut Encoder<W>) -> Result<(), encode::Error<W::Error>> {
         match self {
             ToDevice::State(state) => e.encode(state)?,
             ToDevice::Heartbeat(context) => e.encode(context)?,
+            ToDevice::Offer(offer) => e.encode(offer)?,
+            ToDevice::Chunk(chunk) => {
+                chunk.check().map_err(encode::Error::message)?;
+                e.encode(chunk)?
+            }
         };
         Ok(())
     }
@@ -121,24 +146,111 @@ impl<'b> Message<'b> for ToDevice<'b> {
         Ok(Some(match type_id {
             T_STATE => ToDevice::State(d.decode()?),
             T_HEARTBEAT => ToDevice::Heartbeat(d.decode()?),
+            T_OFFER => ToDevice::Offer(d.decode()?),
+            T_CHUNK => {
+                let chunk: Chunk = d.decode()?;
+                chunk.check().map_err(minicbor::decode::Error::message)?;
+                ToDevice::Chunk(chunk)
+            }
             _ => return Ok(None),
         }))
     }
 }
 
+impl<'b> Message<'b> for FromDevice {
+    fn type_id(&self) -> u64 {
+        match self {
+            FromDevice::Report(_) => T_REPORT,
+            FromDevice::Want(_) => T_WANT,
+            FromDevice::Outcome(_) => T_OUTCOME,
+        }
+    }
+
+    fn encode_body<W: Write>(&self, e: &mut Encoder<W>) -> Result<(), encode::Error<W::Error>> {
+        match self {
+            FromDevice::Report(report) => e.encode(report)?,
+            FromDevice::Want(want) => {
+                want.check().map_err(encode::Error::message)?;
+                e.encode(want)?
+            }
+            FromDevice::Outcome(outcome) => e.encode(outcome)?,
+        };
+        Ok(())
+    }
+
+    fn decode_body(
+        type_id: u64,
+        d: &mut Decoder<'b>,
+    ) -> Result<Option<Self>, minicbor::decode::Error> {
+        Ok(Some(match type_id {
+            T_REPORT => FromDevice::Report(d.decode()?),
+            T_WANT => {
+                let want: Want = d.decode()?;
+                want.check().map_err(minicbor::decode::Error::message)?;
+                FromDevice::Want(want)
+            }
+            T_OUTCOME => FromDevice::Outcome(d.decode()?),
+            _ => return Ok(None),
+        }))
+    }
+}
+
+fn write_envelope<'b, W: Write>(
+    message: &impl Message<'b>,
+    e: &mut Encoder<W>,
+) -> Result<(), encode::Error<W::Error>> {
+    e.array(4)?
+        .u16(CURRENT.major)?
+        .u16(CURRENT.minor)?
+        .u64(message.type_id())?;
+    message.encode_body(e)
+}
+
 /// One CBOR array: `[major, minor, type, body]`.
+///
+/// Panics on a message the wire may not carry, such as a `Want` for no bytes; use
+/// [`encode_into`] where that must be handled.
 pub fn encode<'b>(message: &impl Message<'b>) -> Vec<u8> {
     let mut out = Vec::new();
     let mut e = Encoder::new(&mut out);
-    let written = e
-        .array(4)
-        .and_then(|e| e.u16(CURRENT.major))
-        .and_then(|e| e.u16(CURRENT.minor))
-        .and_then(|e| e.u64(message.type_id()))
-        .map(|_| ())
-        .and_then(|()| message.encode_body(&mut e));
+    let written: Result<(), encode::Error<Infallible>> = write_envelope(message, &mut e);
     written.expect("messages are plain data");
     out
+}
+
+/// Why a message was not written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EncodeError {
+    /// The buffer is too small. Nothing in it is a message.
+    TooSmall,
+    /// The message is not one the wire may carry: a `Want` or `Chunk` of no bytes or of
+    /// more than [`MAX_CHUNK`](crate::MAX_CHUNK), or a span ending past `u32`.
+    Invalid,
+}
+
+impl std::fmt::Display for EncodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            EncodeError::TooSmall => "buffer too small for the message",
+            EncodeError::Invalid => "message may not be sent",
+        })
+    }
+}
+
+impl std::error::Error for EncodeError {}
+
+/// Writes what [`encode`] would into `buf` and returns how many bytes it wrote. Allocates
+/// nothing. On an error the contents of `buf` are unspecified.
+pub fn encode_into<'b>(message: &impl Message<'b>, buf: &mut [u8]) -> Result<usize, EncodeError> {
+    let mut e = Encoder::new(Cursor::new(buf));
+    write_envelope(message, &mut e).map_err(|err| {
+        if err.is_write() {
+            EncodeError::TooSmall
+        } else {
+            EncodeError::Invalid
+        }
+    })?;
+    Ok(e.writer().position())
 }
 
 /// Whether an envelope of length `len` has an item left after `read` items.
