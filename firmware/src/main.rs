@@ -333,18 +333,25 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
     dev.clear()?;
     let t = Instant::now();
     let make = move || {
+        let began = Instant::now();
         let app = ui::app();
         time_clock_text(&app);
         first.apply(&app);
         pages::started(&app);
         app.show().expect("the window shows");
+        log::debug!("app: create {} ms", began.elapsed().as_millis());
         app
     };
     let before = 0;
     let mut runner = Runner::new(E1003, ui::INK_BLEED, make, ui::controls, ui::cuts, dev)?;
+    log::debug!(
+        "page: start -> {}: render {} ms",
+        page.name(),
+        runner.first_render().as_millis()
+    );
     let mut looks = Looks::default();
     looks.page(before, page.name());
-    looks.started = Some((page.name(), t));
+    looks.turn("start", t);
     runner.controller().settle();
     ota::first_frame();
     let mut live = pages::Live::new(&mut runner);
@@ -417,9 +424,10 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
                     runner.redraw(|app| page.apply(app));
                 }
                 looks.page(before, page.name());
-                // Rendered by Slint and sent to the controller; the waveform is not in it.
-                log::info!(
-                    "page [{from} -> {}]: render and send {} ms{}",
+                looks.turn(from, t);
+                // Rendered by Slint and streamed to the controller, so the two overlap.
+                log::debug!(
+                    "page: {from} -> {}: render and send {} ms{}",
                     page.name(),
                     t.elapsed().as_millis(),
                     if CLEAR_GHOST { ", clearing ghosts" } else { "" }
@@ -454,15 +462,20 @@ fn listen(runner: &mut Runner<ui::App, Device>, timeout: Duration) {
 struct Looks {
     /// The page being waited for, and the looks taken before it.
     waiting: Option<(&'static str, usize, Instant)>,
-    /// The first page and when the app began to start, until its first waveform ends.
-    started: Option<(&'static str, Instant)>,
+    /// The page change being waited for: where from, and when it began.
+    turn: Option<(&'static str, Instant)>,
     most: usize,
 }
 
 impl Looks {
     /// `before`: the runner's looks before the page's change.
     fn page(&mut self, before: usize, name: &'static str) {
+        self.turn = None;
         self.waiting = Some((name, before, Instant::now()));
+    }
+
+    fn turn(&mut self, from: &'static str, began: Instant) {
+        self.turn = Some((from, began));
     }
 
     fn settled(&mut self, runner: &Runner<ui::App, Device>) {
@@ -470,9 +483,9 @@ impl Looks {
             return;
         };
         let taken = runner.looks() - before;
-        if let Some((first, began)) = self.started.take() {
+        if let Some((from, began)) = self.turn.take() {
             log::info!(
-                "page [start -> {first}]: app start to shown {} ms (app, fonts, render, send, GC16)",
+                "page: {from} -> {name}: {} ms in all",
                 began.elapsed().as_millis()
             );
         }
@@ -492,7 +505,7 @@ impl Looks {
                 "looks [{name}]: {blank} control(s) redraw nothing when pressed and show no press"
             );
         }
-        heap::log("page drawn");
+        heap::log("page rendered");
         if taken > self.most {
             self.most = taken;
             heap::log("looks ready");

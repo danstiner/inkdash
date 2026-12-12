@@ -118,7 +118,7 @@ pub fn log_running() {
     }
 }
 
-/// The first frame is drawn.
+/// The first frame is shown.
 pub fn first_frame() {
     FIRST_FRAME.store(true, Ordering::Release);
 }
