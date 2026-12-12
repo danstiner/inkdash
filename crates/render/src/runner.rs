@@ -74,6 +74,8 @@ pub struct Runner<T, C: Controller> {
     listened: Duration,
     events: Events,
     looks: usize,
+    /// How long the first render took.
+    first_render: Duration,
 }
 
 impl<T, C: Controller> Runner<T, C> {
@@ -94,10 +96,13 @@ impl<T, C: Controller> Runner<T, C> {
         let mut pipeline = Pipeline::new(panel, bleed, make);
         let mut scheduler = Scheduler::new(panel);
         let cut = cuts(pipeline.next());
-        scheduler.update(pipeline.first(&Zones {
+        let began = std::time::Instant::now();
+        let first = pipeline.first(&Zones {
             pictures: &[],
             cut: &cut,
-        }));
+        });
+        let first_render = began.elapsed();
+        scheduler.update(first);
         let mut runner = Self {
             panel,
             pipeline,
@@ -112,6 +117,7 @@ impl<T, C: Controller> Runner<T, C> {
             listened: Duration::ZERO,
             events: Events::new(),
             looks: 0,
+            first_render,
         };
         runner.change(|_| {});
         while !runner.settled() {
@@ -127,6 +133,11 @@ impl<T, C: Controller> Runner<T, C> {
             }
         }
         Ok(runner)
+    }
+
+    /// How long the first render took, as `new` measured it.
+    pub fn first_render(&self) -> Duration {
+        self.first_render
     }
 
     /// The component. Change it through `change`.

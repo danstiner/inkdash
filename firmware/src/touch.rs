@@ -42,11 +42,8 @@ impl Touch {
         };
         let number = pin.pin();
         let int = PinDriver::input(pin, pull)?;
-        let ms = gt
-            .report_ms(i2c)
-            .map_err(|e| anyhow::anyhow!("report rate: {e:?}"))?;
         log::info!(
-            "touch: GT911 at 0x{:02x}, reports every {ms} ms, INT on GPIO {number} ({name})",
+            "touch: GT911 ready at 0x{:02x}, INT on GPIO {number} ({name})",
             gt.address
         );
         Ok(Touch {

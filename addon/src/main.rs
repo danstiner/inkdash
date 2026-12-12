@@ -109,36 +109,36 @@ fn run() -> Result<(), String> {
         None => None,
     };
 
-    println!(
+    log::set_logger(&StderrLog).map_err(|e| e.to_string())?;
+    log::set_max_level(options.log_level);
+    log::info!(
         "inkdash-addon {} (protocol {})",
         env!("CARGO_PKG_VERSION"),
         protocol::CURRENT
     );
-    println!("options: device_token set ({:?})", options.device_token);
-    println!(
-        "{}: {}",
-        args.data.display(),
-        if writable(&args.data) {
-            "writable"
-        } else {
-            "not writable"
-        }
+    log::info!(
+        "options: device_token set ({:?}), log level {}",
+        options.device_token,
+        options.log_level
     );
+    if writable(&args.data) {
+        log::info!("{}: writable", args.data.display());
+    } else {
+        log::warn!("{}: not writable", args.data.display());
+    }
 
     let stop = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))
         .map_err(|e| format!("cannot handle SIGTERM: {e}"))?;
     signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))
         .map_err(|e| format!("cannot handle SIGINT: {e}"))?;
-    log::set_logger(&StderrLog).map_err(|e| e.to_string())?;
-    log::set_max_level(log::LevelFilter::Info);
     let runtime = addon::runtime().map_err(|e| format!("cannot start the runtime: {e}"))?;
     let outcome = runtime.block_on(async {
         let listener = TcpListener::bind(("0.0.0.0", args.port))
             .await
             .map_err(|e| format!("cannot listen on port {}: {e}", args.port))?;
         let bound = listener.local_addr().map_err(|e| e.to_string())?;
-        println!("listening on port {}", bound.port());
+        log::info!("listening on port {}", bound.port());
         let home = match (supervisor, fixed) {
             (Some(token), _) => Source::HomeAssistant {
                 url: args.ha_url.clone(),
@@ -166,7 +166,7 @@ fn run() -> Result<(), String> {
         Ok(())
     });
     outcome?;
-    println!("stopping");
+    log::info!("stopping");
     Ok(())
 }
 

@@ -200,9 +200,10 @@ impl<'a> Session<'a> {
             return broken("a result answered nothing");
         };
         if message["success"] != true {
-            let why = message["error"]["message"].as_str().unwrap_or("no message");
+            // Only the code: the message can name an entity.
+            let code = error_code(&message["error"]["code"]);
             return Err(Fail::Broken(format!(
-                "Home Assistant answered with an error: {why}"
+                "Home Assistant answered a command with an error ({code})"
             )));
         }
         if kind == Kind::Config {
@@ -212,6 +213,14 @@ impl<'a> Session<'a> {
             step.events.push(Event::TimeZone(zone.into()));
         }
         Ok(())
+    }
+}
+
+/// Home Assistant's error code, such as `not_found`, when it looks like one.
+fn error_code(code: &Value) -> &str {
+    match code.as_str() {
+        Some(c) if c.len() <= 40 && c.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') => c,
+        _ => "no usable code",
     }
 }
 
