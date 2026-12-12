@@ -16,6 +16,7 @@ mod fonts;
 mod heap;
 mod io;
 mod live;
+mod logger;
 #[cfg(not(feature = "bench"))]
 mod net;
 mod ota;
@@ -66,14 +67,13 @@ fn main() -> anyhow::Result<()> {
 
 fn start() -> anyhow::Result<()> {
     sys::link_patches();
-    // Our own lines, at the level `RUST_LOG` names when building (info by default).
-    esp_idf_svc::log::init_from_env();
+    logger::init();
     #[cfg(not(feature = "bench"))]
     net::quiet_idf();
     // The sweep's threshold goes in before anything else allocates.
     #[cfg(feature = "sweep")]
     if let Err(e) = bench::begin_sweep() {
-        log::error!("sweep: {e:?}");
+        log::error!("bench sweep: {e:?}");
     }
 
     log::info!(
@@ -111,9 +111,9 @@ fn start() -> anyhow::Result<()> {
     // Threads made later are not pinned.
     ThreadSpawnConfiguration::default().set()?;
     ui?;
-    log::debug!("boot: UI thread spawned");
+    log::debug!("UI thread spawned");
     rails.cycle()?;
-    log::debug!("boot: rails up");
+    log::debug!("rails up");
     // A UI thread that has already stopped has no use for it.
     let _ = up.send(());
     // Without the settings to reach the add-on, the first frame confirms the app.
@@ -137,7 +137,7 @@ fn start() -> anyhow::Result<()> {
         // The UI runs without touch; this task only keeps the bus.
         idle();
     };
-    log::debug!("boot: touch controller found");
+    log::debug!("touch controller found");
     worker.run(i2c, gt, touch_int)
 }
 
@@ -150,11 +150,11 @@ fn start_net(
     waker: io::Waker,
 ) -> bool {
     let (Some(wifi), Some(addon)) = (stored.wifi, stored.addon) else {
-        log::info!("net: not set up; staying offline");
+        log::info!("wifi not set up; staying offline");
         return false;
     };
     if let Err(e) = net::start(modem, wifi, addon, waker) {
-        log::error!("net: {e:?}");
+        log::error!("wifi: {e:?}");
     }
     true
 }
@@ -202,7 +202,7 @@ fn run(io: &io::Io, panel: board::PanelParts, rails_up: &Receiver<()>) -> anyhow
         Some((c, _)) => {
             let declared = device::declared(c);
             match board.panel.set_temperature(declared) {
-                Ok(()) => log::info!("panel: {declared} C declared from the first reading"),
+                Ok(()) => log::info!("panel {declared} C declared from the first reading"),
                 Err(e) => log::error!("panel: {e:?}"),
             }
             declared
@@ -222,7 +222,7 @@ fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
     match result {
         Ok(()) => ota::confirm(),
         Err(e) => {
-            log::error!("bench: failed: {e:?}");
+            log::error!("bench failed: {e:?}");
             ota::fail("bench failed");
         }
     }
@@ -236,11 +236,11 @@ fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
         log::info!("touch: a finger is down at start; calibrating");
         match calibrate::run(&mut board, io) {
             Ok(()) => {
-                log::info!("calibrate: done");
+                log::info!("touch calibrate: done");
                 ota::first_frame();
             }
             Err(e) => {
-                log::error!("calibrate: {e:?}");
+                log::error!("touch calibrate: {e:?}");
                 ota::fail("calibration failed");
             }
         }
@@ -274,7 +274,7 @@ fn finger_held(io: &io::Io) -> bool {
 
 fn install_fonts() -> anyhow::Result<()> {
     let fonts = fonts::install()?;
-    log::debug!("fonts: using the {fonts}");
+    log::debug!("using the {fonts}");
     heap::log("fonts");
     Ok(())
 }
@@ -284,11 +284,11 @@ const FALLBACK_C: u16 = 20;
 
 /// Initialises the panel controller and logs what it reports.
 fn init_panel(board: &mut board::Board) {
-    log::debug!("boot: panel init starts");
+    log::debug!("panel init starts");
     let t = Instant::now();
     match board.panel.init(1400, FALLBACK_C) {
         Ok(info) => log::info!(
-            "panel: up in {} ms, {}x{}, firmware {}, waveform {}, {FALLBACK_C} C declared",
+            "panel up in {} ms, {}x{}, firmware {}, waveform {}, {FALLBACK_C} C declared",
             t.elapsed().as_millis(),
             info.width,
             info.height,
@@ -341,13 +341,13 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
         first.apply(&app);
         pages::started(&app);
         app.show().expect("the window shows");
-        log::debug!("app: create {} ms", began.elapsed().as_millis());
+        log::debug!("app create {} ms", began.elapsed().as_millis());
         app
     };
     let before = 0;
     let mut runner = Runner::new(E1003, ui::INK_BLEED, make, ui::controls, ui::cuts, dev)?;
     log::debug!(
-        "page: start -> {}: render {} ms",
+        "page start -> {}: render {} ms",
         page.name(),
         runner.first_render().as_millis()
     );
@@ -374,19 +374,21 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
                 // screen only for the first few.
                 failures += 1;
                 match failing.failed(Instant::now()) {
-                    Some(Note::First) => log::error!("step: {e:?}"),
-                    Some(still) => log::error!("step: still failing, {still}"),
+                    Some(Note::First) => log::error!("panel step: {e:?}"),
+                    Some(still) => log::error!("panel step: still failing, {still}"),
                     None => {}
                 }
                 let before = runner.looks();
                 if failures <= REFRESHES {
                     match runner.refresh() {
-                        Err(e) => log::error!("refresh: {e:?}"),
+                        Err(e) => log::error!("panel refresh: {e:?}"),
                         Ok(()) if looks.waiting.is_none() => looks.page(before, "refresh"),
                         Ok(()) => {}
                     }
                 } else if failures == REFRESHES + 1 {
-                    log::error!("step: no more whole-screen refreshes until the panel settles");
+                    log::error!(
+                        "panel step: no more whole-screen refreshes until the panel settles"
+                    );
                 }
                 listen(&mut runner, Duration::from_millis(100) * failures.min(10));
                 continue;
@@ -403,7 +405,7 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
         if runner.settled() {
             failures = 0;
             if let Some(n) = failing.recovered() {
-                log::info!("step: working again after {n} failures");
+                log::info!("panel step: working again after {n} failures");
             }
             runner.drain_timings(&mut unlogged);
             // Logging holds up the UI thread, not the touch reads.
@@ -428,7 +430,7 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
                 looks.turn(from, t);
                 // Rendered by Slint and streamed to the controller, so the two overlap.
                 log::debug!(
-                    "page: {from} -> {}: render and send {} ms{}",
+                    "page {from} -> {}: render and send {} ms{}",
                     page.name(),
                     t.elapsed().as_millis(),
                     if CLEAR_GHOST { ", clearing ghosts" } else { "" }
@@ -486,24 +488,24 @@ impl Looks {
         let taken = runner.looks() - before;
         if let Some((from, began)) = self.turn.take() {
             log::info!(
-                "page: {from} -> {name}: {} ms in all",
+                "page {from} -> {name}: {} ms in all",
                 began.elapsed().as_millis()
             );
         }
         log::debug!(
-            "looks [{name}]: {taken} prepared, settled after {} ms",
+            "page looks [{name}]: {taken} prepared, settled after {} ms",
             at.elapsed().as_millis()
         );
         // A control with no look shows no press: say why, once for the page.
         let (overlapping, blank) = runner.bare();
         if overlapping > 0 {
             log::warn!(
-                "looks [{name}]: {overlapping} control(s) overlap one placed before and show no press"
+                "page looks [{name}]: {overlapping} control(s) overlap one placed before and show no press"
             );
         }
         if blank > 0 {
             log::warn!(
-                "looks [{name}]: {blank} control(s) redraw nothing when pressed and show no press"
+                "page looks [{name}]: {blank} control(s) redraw nothing when pressed and show no press"
             );
         }
         heap::log("page rendered");
@@ -543,7 +545,7 @@ fn log_press(t: &PressTiming, inks: &mut VecDeque<Duration>) {
         .for_each(|(s, i)| *s = *i);
     sorted.sort();
     log::debug!(
-        "press [{}]: ink {} ms, shown {} ms, held {} ms, release ink {} ms, released {} ms{}{} \
+        "touch press [{}]: ink {} ms, shown {} ms, held {} ms, release ink {} ms, released {} ms{}{} \
          (median ink {} ms over the last {})",
         t.control,
         ms(t.ink, t.touch),

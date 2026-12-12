@@ -171,7 +171,7 @@ impl Worker {
         unsafe { sys::vTaskPrioritySet(std::ptr::null_mut(), PRIORITY) };
         // SAFETY: a null handle names the calling task.
         let priority = unsafe { sys::uxTaskPriorityGet(std::ptr::null_mut()) };
-        log::info!("io: core {:?}, priority {priority}", cpu::core());
+        log::info!("io thread on core {:?}, priority {priority}", cpu::core());
         let mut touch = match Touch::new(&mut i2c, pin, gt) {
             Ok(touch) => touch,
             Err(e) => {
@@ -189,7 +189,7 @@ impl Worker {
             match touch.next(&mut i2c, wait, &shared.wake, &shared.stats) {
                 Ok(report) => {
                     if let Some(n) = failing.recovered() {
-                        log::info!("touch: working again after {n} errors");
+                        log::info!("touch working again after {n} errors");
                     }
                     if let Some(report) = report {
                         self.send(report);
@@ -198,7 +198,7 @@ impl Worker {
                 Err(e) => {
                     match failing.failed(Instant::now()) {
                         Some(Note::First) => log::error!("touch: {e:?}"),
-                        Some(still) => log::error!("touch: still failing, {still}"),
+                        Some(still) => log::error!("touch still failing, {still}"),
                         None => {}
                     }
                     // A failing bus returns at once; do not spin on it.

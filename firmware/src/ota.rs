@@ -98,12 +98,12 @@ impl std::fmt::Display for Described<'_> {
 pub fn log_running() {
     let ota = match EspOta::new() {
         Ok(ota) => ota,
-        Err(e) => return log::error!("ota: opening it: {e:?}"),
+        Err(e) => return log::error!("opening the slot state: {e:?}"),
     };
     let running = match ota.get_running_slot() {
         Ok(slot) => format!("running {}", Described(&slot)),
         Err(e) => {
-            log::error!("ota: running slot: {e:?}");
+            log::error!("running slot: {e:?}");
             "running slot unreadable".into()
         }
     };
@@ -111,21 +111,21 @@ pub fn log_running() {
     let other = match ota.get_update_slot() {
         Ok(slot) => Described(&slot).to_string(),
         Err(e) => {
-            log::error!("ota: other slot: {e:?}");
+            log::error!("other slot: {e:?}");
             "other slot unreadable".into()
         }
     };
     log::info!(
-        "ota: {running}; {other}; {} reboot(s) in a row without contact; the next after {} of failed attempts",
+        "{running}; {other}; {} reboot(s) in a row without contact; the next after {} of failed attempts",
         step(),
         show(wait(step(), FIRST, MAX))
     );
     match ota.get_last_invalid_slot() {
         Ok(Some(invalid)) => {
-            log::warn!("ota: {} was rolled back or never confirmed", invalid.label);
+            log::warn!("{} was rolled back or never confirmed", invalid.label);
         }
         Ok(None) => {}
-        Err(e) => log::error!("ota: last invalid slot: {e:?}"),
+        Err(e) => log::error!("last invalid slot: {e:?}"),
     }
 }
 
@@ -166,7 +166,7 @@ fn pending() -> Result<bool, esp_idf_svc::sys::EspError> {
 /// has no use for the thread once the slot is confirmed.
 pub fn watch(networked: bool, waker: Waker) -> std::io::Result<()> {
     let mut pending = pending().unwrap_or_else(|e| {
-        log::error!("ota: reading the slot state: {e:?}");
+        log::error!("reading the slot state: {e:?}");
         false
     });
     if !pending && !networked {
@@ -219,7 +219,7 @@ pub fn watch(networked: bool, waker: Waker) -> std::io::Result<()> {
                         } else {
                             // A reboot the device chose: handled, not failed.
                             log::warn!(
-                                "ota: {why}; rebooting (next wait {})",
+                                "{why}; rebooting (next wait {})",
                                 show(wait(next, FIRST, MAX))
                             );
                         }
@@ -246,8 +246,8 @@ pub fn confirm() {
         })
     });
     match result {
-        Ok(what) => log::info!("ota: {what}"),
-        Err(e) => log::error!("ota: confirming the slot: {e:?}"),
+        Ok(what) => log::info!("running slot: {what}"),
+        Err(e) => log::error!("confirming the slot: {e:?}"),
     }
 }
 
@@ -256,16 +256,18 @@ pub fn confirm() {
 pub fn fail(why: &str) {
     match pending() {
         Ok(true) => {
-            log::error!("ota: {why}; rolling back");
+            log::error!("{why}; rolling back");
             // Returns only when ESP-IDF finds no confirmed slot to go back to, as after a USB
             // flash, which leaves the other slot with no state. The bootloader still replaces
             // a pending slot at any reset, so reset.
             match EspOta::new().map(|mut ota| ota.mark_running_slot_invalid_and_reboot()) {
-                Ok(e) | Err(e) => log::error!("ota: marking the slot invalid: {e}; resetting"),
+                Ok(e) | Err(e) => {
+                    log::error!("marking the slot invalid: {e}; resetting")
+                }
             }
             reset::restart()
         }
-        Ok(false) => log::error!("ota: {why}; nothing pending to roll back"),
-        Err(e) => log::error!("ota: {why}; slot state: {e:?}"),
+        Ok(false) => log::error!("{why}; nothing pending to roll back"),
+        Err(e) => log::error!("{why}; slot state: {e:?}"),
     }
 }
