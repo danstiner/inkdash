@@ -1,12 +1,17 @@
-//! The fonts, from the `fonts` partition; the built-in ASCII font when it cannot be used.
+//! The fonts, from the `locale` partition; the built-in Latin font when it cannot be used.
+
+use std::sync::OnceLock;
+use std::time::Instant;
 
 use esp_idf_svc::partition::{EspMemMapType, EspPartition};
+use localepack::Pack;
+use ui::fonts::LoadError;
 
-const LABEL: &str = "fonts";
+const LABEL: &str = "locale";
 
 /// The partition's content as memory, mapped for good.
 fn map() -> Result<&'static [u8], String> {
-    // SAFETY: only this function opens the partition, once, at start-up.
+    // SAFETY: only this function opens the partition, once, through `PACK`.
     let partition = unsafe { EspPartition::new(LABEL) }.map_err(|e| format!("{e:?}"))?;
     let Some(partition) = partition else {
         return Err(format!("no partition named {LABEL}"));
@@ -27,8 +32,8 @@ fn map() -> Result<&'static [u8], String> {
 /// Which fonts Slint was given.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fonts {
-    /// The partition's image, by its hash.
-    Partition { hash: u64 },
+    /// The partition's locale pack, by its id (the first 16 bytes of its hash).
+    Pack { id: [u8; 16] },
     /// The built-in font for every style, and why the partition was not used.
     Fallback { why: String },
 }
@@ -36,35 +41,65 @@ pub enum Fonts {
 impl std::fmt::Display for Fonts {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Fonts::Partition { hash } => write!(f, "partition image {hash:016x}"),
+            Fonts::Pack { id } => write!(f, "locale pack {}", hex(id)),
             Fonts::Fallback { why } => write!(f, "built-in fallback ({why})"),
         }
     }
 }
 
-/// Gives Slint the fonts of the partition if they are the set this firmware was built for;
-/// otherwise says so loudly and gives it the built-in font for every style, never a mixed or
-/// mismatched set. Returns which of the two it did.
+fn hex(id: &[u8; 16]) -> String {
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The pack in the partition, checked once, the first time fonts are installed: the check hashes
+/// the whole pack, and later threads that install fonts reuse its verdict.
+static PACK: OnceLock<Result<Pack<'static>, (&'static str, String)>> = OnceLock::new();
+
+fn checked() -> &'static Result<Pack<'static>, (&'static str, String)> {
+    PACK.get_or_init(|| {
+        let bytes = map().map_err(|e| ("unmapped", e))?;
+        let t = Instant::now();
+        let pack = localepack::parse::<sha2::Sha256>(bytes);
+        log::debug!(target: "fonts", "pack checked in {} ms", t.elapsed().as_millis());
+        pack.map_err(LoadError::Pack).map_err(|e| (e.kind(), e.to_string()))
+    })
+}
+
+/// Gives Slint the fonts of the partition's locale pack, whichever valid pack of a format read
+/// here it is; if there is none, or it lacks a font the styles need, says so loudly and gives
+/// it the built-in font for every style, never a mixed set. Returns which of the two it did.
 pub fn install() -> Result<Fonts, slint::PlatformError> {
-    let loaded = map().and_then(|bytes| ui::fonts::load(bytes).map_err(|e| e.to_string()));
+    let loaded = match checked() {
+        Ok(pack) => ui::fonts::collection_from(pack)
+            .map(|collection| (collection, *pack))
+            .map_err(|e| (e.kind(), e.to_string())),
+        Err(e) => Err(e.clone()),
+    };
     match loaded {
-        Ok((collection, image)) => {
+        Ok((collection, pack)) => {
+            let header = pack.header();
+            let id = header.id();
             log::info!(
-                "fonts: {} fonts, {} bytes, image {:016x}",
-                image.len(),
-                image.size(),
-                image.hash()
+                target: "fonts",
+                "locale pack {} {} ({}), {} entries, {} bytes, id {}",
+                header.tag.as_str(),
+                header.build.as_str(),
+                header.format,
+                header.count,
+                pack.size(),
+                &hex(&id)[..16]
             );
-            for e in image.entries() {
-                log::debug!("fonts: {} {}: {} bytes", e.family, e.weight, e.bytes.len());
+            for e in pack.entries() {
+                log::debug!(target: "fonts", "{} {}: {} bytes", e.name, e.weight, e.bytes.len());
             }
             ui::fonts::install_collection(collection)?;
-            Ok(Fonts::Partition { hash: image.hash() })
+            Ok(Fonts::Pack { id })
         }
-        Err(why) => {
+        Err((kind, why)) => {
             log::warn!(
-                "fonts: PARTITION UNUSABLE ({why}); drawing every style in the built-in ASCII font. \
-                 Flash the fonts with scripts/flash.sh."
+                target: "fonts",
+                "LOCALE PACK UNUSABLE ({kind}: {why}); drawing every style in the built-in Latin \
+                 font. Flash the locale pack with scripts/flash.sh."
             );
             ui::fonts::install_collection(ui::fonts::fallback_collection())?;
             Ok(Fonts::Fallback { why })

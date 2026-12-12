@@ -9,8 +9,6 @@ pub const SERIF: &str = "Shippori Mincho B1";
 /// U+FE0F after an emoji sends its cluster here from any script; the add-on puts it there.
 pub const EMOJI: &str = "Noto Emoji";
 
-include!(concat!(env!("OUT_DIR"), "/fonts_hash.rs"));
-
 /// The families the fonts make up, sorted: the set Slint must know and nothing else.
 pub const FAMILIES: [&str; 3] = [EMOJI, SERIF, SANS];
 
@@ -18,6 +16,16 @@ pub const FAMILIES: [&str; 3] = [EMOJI, SERIF, SANS];
 /// emoji. Fontique falls back per script, and a symbol beside Latin letters takes Latin, so each
 /// family lists it.
 const SCRIPTS: [[u8; 4]; 1] = [*b"Latn"];
+
+/// The fonts the styles need, in fallback order, from files.in: a pack must hold every one.
+pub const REQUIRED: [(&str, u16); 6] = {
+    macro_rules! files {
+        ($(($family:expr, $weight:expr, $file:literal, $advances:tt, $kern:expr, $copies:tt)),* $(,)?) => {
+            [$(($family, $weight as u16)),*]
+        };
+    }
+    include!("../files.in")
+};
 
 /// One font to register: a family at a weight, from the bytes of a font file.
 pub struct Font<'a> {
@@ -64,9 +72,10 @@ macro_rules! files {
 #[cfg(feature = "embedded-fonts")]
 pub static FILES: [FontFile; 6] = include!("../files.in");
 
-/// The image `build.rs` made of FILES, which the firmware's fonts partition holds.
+/// The English locale pack `build.rs` made of FILES, which the firmware's `locale` partition
+/// holds.
 #[cfg(feature = "embedded-fonts")]
-pub static IMAGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fonts.img"));
+pub static PACK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/locale-en.pack"));
 
 static BUILDS: AtomicUsize = AtomicUsize::new(0);
 
@@ -85,61 +94,89 @@ pub fn collection() -> fontique::Collection {
         weight: f.weight,
         bytes: f.bytes,
     }))
+    .expect("the compiled-in fonts register")
 }
 
 /// Why the fonts in a partition cannot be used.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum LoadError {
-    /// Not an image, or damaged.
-    Image(fontimage::Error),
-    /// A whole image, but not the one this program was built with.
-    Other { found: u64 },
+    /// Not a pack, or damaged, or of a format this program does not read.
+    Pack(localepack::Error),
+    /// A pack without a font the styles need.
+    Missing { family: &'static str, weight: u16 },
+    /// A font entry that is not one font of that family and weight.
+    BadFont { family: String, weight: u16 },
+}
+
+impl LoadError {
+    /// A short name for the report: `invalid`, `format`, `missing font` or `bad font`.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            LoadError::Pack(localepack::Error::Format(_)) => "format",
+            LoadError::Pack(_) => "invalid",
+            LoadError::Missing { .. } => "missing font",
+            LoadError::BadFont { .. } => "bad font",
+        }
+    }
 }
 
 impl std::fmt::Display for LoadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            LoadError::Image(e) => e.fmt(f),
-            LoadError::Other { found } => write!(
-                f,
-                "image {found:016x} is not the one this firmware needs, {IMAGE_HASH:016x}"
-            ),
+            LoadError::Pack(e) => e.fmt(f),
+            LoadError::Missing { family, weight } => write!(f, "no font {family} {weight}"),
+            LoadError::BadFont { family, weight } => {
+                write!(f, "{family} {weight} is not one font of that weight")
+            }
         }
     }
 }
 
 impl std::error::Error for LoadError {}
 
-/// The fonts of an image in a partition (it may be longer than the image), if it is the one
-/// this program was built with: the same hash, over the whole content.
+/// The fonts of a locale pack in a partition (it may be longer than the pack), whichever pack
+/// it is, if it is valid, of a format read here and has every font the styles need. All or
+/// nothing: on any error nothing is registered and the caller draws with the built-in font.
 pub fn load(
     bytes: &'static [u8],
-) -> Result<(fontique::Collection, fontimage::Image<'static>), LoadError> {
-    let image = fontimage::parse(bytes).map_err(LoadError::Image)?;
-    if image.hash() != IMAGE_HASH {
-        return Err(LoadError::Other {
-            found: image.hash(),
-        });
-    }
-    let collection = collection_of(image.entries().map(|e| Font {
-        family: e.family,
-        weight: e.weight,
-        bytes: e.bytes,
-    }));
-    Ok((collection, image))
+) -> Result<(fontique::Collection, localepack::Pack<'static>), LoadError> {
+    let pack = localepack::parse::<sha2::Sha256>(bytes).map_err(LoadError::Pack)?;
+    Ok((collection_from(&pack)?, pack))
 }
 
-/// The collection of the built-in font alone, for when the fonts partition cannot be used.
+/// The collection of an already checked `pack`: the fonts the styles need, or an error.
+pub fn collection_from(
+    pack: &localepack::Pack<'static>,
+) -> Result<fontique::Collection, LoadError> {
+    let mut fonts = Vec::new();
+    for (family, weight) in REQUIRED {
+        let bytes = pack
+            .font(family, weight)
+            .ok_or(LoadError::Missing { family, weight })?;
+        fonts.push(Font {
+            family,
+            weight,
+            bytes,
+        });
+    }
+    collection_of(fonts)
+}
+
+/// The collection of the built-in font alone, for when the locale pack cannot be used.
 pub fn fallback_collection() -> fontique::Collection {
     collection_of(FAMILIES.map(|family| Font {
         family,
         weight: 500,
         bytes: FALLBACK,
     }))
+    .expect("the built-in font registers")
 }
 
-/// A collection of `fonts`, system fonts off, in the order given.
-pub fn collection_of<'a>(fonts: impl IntoIterator<Item = Font<'a>>) -> fontique::Collection {
+/// A collection of `fonts`, system fonts off, in the order given; an error if a file is not
+/// one font of its family and weight.
+pub fn collection_of<'a>(
+    fonts: impl IntoIterator<Item = Font<'a>>,
+) -> Result<fontique::Collection, LoadError> {
     BUILDS.fetch_add(1, Ordering::Relaxed);
     let mut collection = fontique::Collection::new(fontique::CollectionOptions {
         shared: false,
@@ -157,7 +194,12 @@ pub fn collection_of<'a>(fonts: impl IntoIterator<Item = Font<'a>>) -> fontique:
         let added = collection.register_fonts(blob, Some(named));
         let id = match added.as_slice() {
             [(id, fonts)] if weights(fonts) == [font.weight] => *id,
-            _ => panic!("{}: not one font of weight {}", font.family, font.weight),
+            _ => {
+                return Err(LoadError::BadFont {
+                    family: font.family.to_string(),
+                    weight: font.weight,
+                });
+            }
         };
         if !families.iter().any(|(_, known)| *known == id) {
             families.push((font.family.to_string(), id));
@@ -185,7 +227,7 @@ pub fn collection_of<'a>(fonts: impl IntoIterator<Item = Font<'a>>) -> fontique:
         fontique::GenericFamily::Emoji,
         family(EMOJI).map(|(_, id)| *id),
     );
-    collection
+    Ok(collection)
 }
 
 fn weights(fonts: &[fontique::FontInfo]) -> Vec<u16> {
@@ -240,7 +282,7 @@ mod tests {
     use super::*;
 
     /// What the patched fonts may add up to, in bytes: the size with the emoji font (1,176,224),
-    /// rounded up to the next 100 kB. They are packed into the fonts partition, which is 3.5 MB.
+    /// rounded up to the next 100 kB. They are packed into the locale partition, which is 3.5 MB.
     const CEILING: usize = 1_200_000;
 
     #[test]
@@ -249,25 +291,109 @@ mod tests {
         assert!(total <= CEILING, "{total} bytes of fonts, over {CEILING}");
     }
 
+    fn failed<T>(result: Result<T, LoadError>) -> LoadError {
+        match result {
+            Err(e) => e,
+            Ok(_) => panic!("loaded"),
+        }
+    }
+
+    fn leaked(bytes: Vec<u8>) -> &'static [u8] {
+        Box::leak(bytes.into_boxed_slice())
+    }
+
+    fn pack_of(fonts: &[localepack::Font<'_>]) -> &'static [u8] {
+        leaked(localepack::pack("xx", "test", fonts, &[]).unwrap())
+    }
+
     #[test]
-    fn the_image_loads_to_the_same_collection_as_the_files() {
-        let (collection, image) = load(IMAGE).expect("the image this build made");
-        assert_eq!(image.len(), FILES.len());
+    fn the_pack_loads_to_the_same_collection_as_the_files() {
+        let (collection, pack) = load(PACK).expect("the pack this build made");
+        assert_eq!(pack.entries().count(), FILES.len());
+        assert_eq!(pack.header().tag.as_str(), "en");
         assert_eq!(registered_in(collection), registered());
     }
 
     #[test]
-    fn another_image_is_refused() {
-        let other: &'static [u8] = Box::leak(
-            fontimage::pack(&[fontimage::Font {
-                family: SANS,
-                weight: 500,
-                bytes: FALLBACK,
-            }])
-            .into_boxed_slice(),
-        );
-        assert!(matches!(load(other), Err(LoadError::Other { .. })));
-        assert!(matches!(load(&[0xff; 64]), Err(LoadError::Image(_))));
+    fn any_valid_pack_with_the_fonts_loads() {
+        // Another tag and build, a strings table, an entry of a kind not known here.
+        let fonts: Vec<_> = FILES
+            .iter()
+            .map(|f| localepack::Font {
+                family: f.family,
+                weight: f.weight,
+                bytes: f.bytes,
+            })
+            .collect();
+        let other = leaked(localepack::pack("pt-BR", "other", &fonts, &[Some("x")]).unwrap());
+        let (collection, pack) = load(other).unwrap();
+        assert_eq!(pack.header().tag.as_str(), "pt-BR");
+        assert_eq!(registered_in(collection), registered());
+    }
+
+    #[test]
+    fn a_pack_that_cannot_be_used_is_an_error_and_never_a_panic() {
+        // Nothing, erased, damaged.
+        assert!(matches!(load(&[0xff; 64]), Err(LoadError::Pack(_))));
+        assert!(matches!(load(&[]), Err(LoadError::Pack(_))));
+        let mut bad = PACK.to_vec();
+        bad[5000] ^= 1;
+        let err = failed(load(leaked(bad)));
+        assert_eq!(err, LoadError::Pack(localepack::Error::Hash));
+        assert_eq!(err.kind(), "invalid");
+        // Another format, whole.
+        let mut format2 = PACK.to_vec();
+        format2[40] = 2;
+        let mut sha = <sha2::Sha256 as sha2::Digest>::new();
+        sha2::Digest::update(&mut sha, &format2[localepack::BODY..]);
+        format2[4..localepack::BODY].copy_from_slice(&sha2::Digest::finalize(sha));
+        let err = failed(load(leaked(format2)));
+        assert_eq!(err.kind(), "format");
+        // A required font missing.
+        let one = [localepack::Font {
+            family: SANS,
+            weight: 500,
+            bytes: FALLBACK,
+        }];
+        let err = failed(load(pack_of(&one)));
+        assert!(matches!(err, LoadError::Missing { .. }), "{err}");
+        assert_eq!(err.kind(), "missing font");
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_font_is_an_error() {
+        let fonts: Vec<_> = FILES
+            .iter()
+            .enumerate()
+            .map(|(i, f)| localepack::Font {
+                family: f.family,
+                weight: f.weight,
+                bytes: if i == 2 { b"not a font" } else { f.bytes },
+            })
+            .collect();
+        let err = failed(load(pack_of(&fonts)));
+        assert!(matches!(err, LoadError::BadFont { .. }), "{err}");
+        assert_eq!(err.kind(), "bad font");
+        // And one that is a font, but of another weight than the entry says.
+        let fonts: Vec<_> = FILES
+            .iter()
+            .enumerate()
+            .map(|(i, f)| localepack::Font {
+                family: f.family,
+                weight: f.weight,
+                bytes: if i == 2 { FILES[3].bytes } else { f.bytes },
+            })
+            .collect();
+        assert!(matches!(
+            load(pack_of(&fonts)),
+            Err(LoadError::BadFont { .. })
+        ));
+    }
+
+    #[test]
+    fn the_required_fonts_are_the_files() {
+        let files: Vec<(&str, u16)> = FILES.iter().map(|f| (f.family, f.weight)).collect();
+        assert_eq!(files, REQUIRED);
     }
 
     #[test]

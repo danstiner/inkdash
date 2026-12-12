@@ -1,7 +1,7 @@
 //! Whether the flash above 16 MB can be written without landing 16 MB lower.
 //!
 //! `log`, `cache` and `storage` sit above 16 MB. If the chip were not in 4-byte addressing, a
-//! write there would wrap into `ota_1`, `fonts` or `coredump`. Nothing writes those partitions
+//! write there would wrap into `ota_1`, `locale` or `coredump`. Nothing writes those partitions
 //! until [`require`] says yes.
 //!
 //! The probe is the last sector of `storage`, whose address 16 MB lower is the last sector of

@@ -45,6 +45,14 @@ if grep -aq 'bench: failed' out/bench.log; then
 fi
 grep -aq 'bench: done' out/bench.log || { echo "error: no 'bench: done' in out/bench.log." >&2; exit 1; }
 
+# The device draws with any valid locale pack, so check that it loaded the one this build made.
+locale_id=$(cat out/locale.id)
+if ! grep -aqE "fonts: locale pack .* id $locale_id" out/bench.log; then
+    echo "error: the device's log does not show the locale pack $locale_id this build made." >&2
+    grep -a 'fonts:' out/bench.log >&2 || true
+    exit 1
+fi
+
 case ",$FEATURES," in
     *,sweep,*)
         if grep -aqE 'sweep \[[0-9]+\]: failed' out/bench.log; then

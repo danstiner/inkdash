@@ -125,33 +125,26 @@ fn patch_fonts() {
     }
 }
 
-/// Writes the image of the patched fonts the firmware keeps in its fonts partition
-/// (`fonts.img`), and the hash the firmware expects of it (`fonts_hash.rs`).
+/// Writes the English locale pack of the patched fonts, which the firmware keeps in its `locale`
+/// partition (`locale-en.pack`).
 fn pack_fonts() {
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let bytes: Vec<Vec<u8>> = FILES
         .iter()
         .map(|&(_, _, file, _)| fs::read(out.join(file)).unwrap())
         .collect();
-    let fonts: Vec<fontimage::Font> = FILES
+    let fonts: Vec<localepack::Font> = FILES
         .iter()
         .zip(&bytes)
-        .map(|(&(family, weight, ..), bytes)| fontimage::Font {
+        .map(|(&(family, weight, ..), bytes)| localepack::Font {
             family,
             weight,
             bytes,
         })
         .collect();
-    let image = fontimage::pack(&fonts);
-    let hash = fontimage::parse(&image)
-        .expect("a packed image parses")
-        .hash();
-    fs::write(out.join("fonts.img"), &image).unwrap();
-    fs::write(
-        out.join("fonts_hash.rs"),
-        format!("/// What the firmware expects of its fonts partition.\npub const IMAGE_HASH: u64 = {hash:#018x};\n"),
-    )
-    .unwrap();
+    let build = env::var("CARGO_PKG_VERSION").unwrap();
+    let pack = localepack::pack("en", &build, &fonts, &[]).expect("the fonts pack");
+    fs::write(out.join("locale-en.pack"), &pack).unwrap();
 }
 
 fn main() {
