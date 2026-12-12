@@ -18,6 +18,34 @@ fn adjoin(a: &Rect, b: &Rect) -> bool {
     a.x <= b.right() && b.x <= a.right() && a.y <= b.bottom() && b.y <= a.bottom()
 }
 
+/// Joins `areas` in place: every area that meets a rect of `join` becomes one with the others
+/// that meet it, and then any that overlap or touch are one. Two updates cost two flashes, so
+/// the caller names what belongs on one.
+pub(crate) fn merge_through(areas: &mut Vec<Rect>, join: &[Rect]) {
+    for j in join {
+        let Some(first) = areas.iter().position(|a| a.intersects(j)) else {
+            continue;
+        };
+        let mut joined = areas.swap_remove(first);
+        let mut i = 0;
+        while i < areas.len() {
+            if areas[i].intersects(j) {
+                joined = joined.union(&areas.swap_remove(i));
+            } else {
+                i += 1;
+            }
+        }
+        areas.push(joined);
+    }
+    while let Some((i, j)) = (0..areas.len())
+        .flat_map(|i| (i + 1..areas.len()).map(move |j| (i, j)))
+        .find(|&(i, j)| adjoin(&areas[i], &areas[j]))
+    {
+        areas[i] = areas[i].union(&areas[j]);
+        areas.swap_remove(j);
+    }
+}
+
 impl DuAreas {
     pub fn new(panel: &Panel) -> Self {
         Self {
@@ -72,6 +100,29 @@ mod tests {
 
     fn some() -> DuAreas {
         DuAreas::new(&E1003)
+    }
+
+    #[test]
+    fn areas_that_meet_a_join_rect_become_one() {
+        let mut v = vec![
+            Rect::new(0, 0, 100, 50),
+            Rect::new(300, 0, 60, 50),
+            Rect::new(900, 0, 10, 10),
+        ];
+        // Far apart, but the rect spans both.
+        merge_through(&mut v, &[Rect::new(50, 0, 300, 20)]);
+        v.sort_by_key(|r| r.x);
+        assert_eq!(v, [Rect::new(0, 0, 360, 50), Rect::new(900, 0, 10, 10)]);
+        // A rect that meets one area, or none, joins nothing; touching areas still merge.
+        let mut v = vec![Rect::new(0, 0, 100, 50), Rect::new(300, 0, 60, 50)];
+        merge_through(
+            &mut v,
+            &[Rect::new(50, 0, 100, 20), Rect::new(600, 0, 5, 5)],
+        );
+        assert_eq!(v.len(), 2);
+        let mut v = vec![Rect::new(0, 0, 100, 50), Rect::new(100, 0, 60, 50)];
+        merge_through(&mut v, &[]);
+        assert_eq!(v, [Rect::new(0, 0, 160, 50)]);
     }
 
     #[test]
