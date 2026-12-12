@@ -109,9 +109,9 @@ impl Live {
         runner.change(|app| dashboard::show(app, &seen, widest));
         let ms = t.elapsed().as_millis();
         if posted {
-            log::debug!("new state: drawn {ms} ms");
+            log::debug!("new state: render {ms} ms");
         } else {
-            log::debug!("clock {}: drawn {ms} ms", self.drawn.time);
+            log::debug!("clock {}: render {ms} ms", self.drawn.time);
         }
     }
 }

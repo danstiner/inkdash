@@ -319,7 +319,7 @@ impl render::Controller for Device<'_> {
         // The waveform ended by the time it was asked, so its time is an upper bound: it
         // includes the loop's polling slack.
         if !busy && let Some(shown) = self.end() {
-            log::debug!("waveform [{shown}]: done within {} ms", shown.ms);
+            log::debug!("{shown}: draw {} ms", shown.ms);
         }
         busy
     }
@@ -327,7 +327,7 @@ impl render::Controller for Device<'_> {
     fn wait(&mut self) -> anyhow::Result<()> {
         self.check_stream()?;
         if let Some(shown) = self.wait_quiet()? {
-            log::debug!("waveform [{shown}]: ran {} ms", shown.ms);
+            log::debug!("{shown}: draw {} ms", shown.ms);
         }
         Ok(())
     }
