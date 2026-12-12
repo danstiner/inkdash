@@ -23,6 +23,7 @@ export component Placeholder inherits Rectangle {
             y: 0;
             width: parent.width;
             text: Size.pixels(root.width) + " × " + Size.pixels(root.height);
+            elide: true;
         }
     }
 }
