@@ -432,7 +432,7 @@ mod tests {
             now: Some(UtcMillis(now)),
             offline: false,
         };
-        let local =|s: &Seen| local_date(s).unwrap();
+        let local = |s: &Seen| local_date(s).unwrap();
         // WEDNESDAY is the local midnight: 23:00 UTC, an hour ahead.
         let midnight = at(WEDNESDAY, Heard::Online);
         let before = at(WEDNESDAY - 1, Heard::Online);
