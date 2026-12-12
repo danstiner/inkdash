@@ -1,4 +1,4 @@
-//! Hearing frames allocates nothing once the link is made.
+//! Hearing frames, and making the report that is sent, allocate nothing once the link is made.
 //!
 //! This binary holds one test: a counting allocator is global, so a second test running
 //! beside it would be counted too.
@@ -8,10 +8,11 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
+use link::report::{Facts, REPORT_BYTES, report};
 use link::{Change, Link, Status};
 use protocol::{
-    Clock, Context, DashState, Day, LayoutId, Slot, Slots, TimeZone, ToDevice, UtcMillis, Widget,
-    encode, overview,
+    Clock, Context, DashState, Day, FromDevice, LayoutId, Slot, SlotState, Slots, TimeZone,
+    ToDevice, UtcMillis, Widget, encode, encode_into, overview,
 };
 
 static CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -90,6 +91,17 @@ fn hearing_frames_allocates_nothing() {
     let mut long = third.clone();
     long.push(0);
     let t = Instant::now();
+    let sha = [7_u8; 32];
+    let facts = Facts {
+        slot_label: "ota_0",
+        state: SlotState::Confirmed,
+        elf_sha256: &sha,
+        fonts_wanted: 1,
+        fonts_found: Some(1),
+        fonts_in_use: true,
+        fonts_staged: None,
+    };
+    let mut buf = [0_u8; REPORT_BYTES];
 
     let before = CALLS.load(Relaxed);
     let mut changed = 0;
@@ -101,6 +113,9 @@ fn hearing_frames_allocates_nothing() {
     }
     link.closed(t);
     let lost = black_box(&mut link).tick(black_box(t + link::GRACE));
+    let reported = report(black_box(&facts))
+        .ok()
+        .and_then(|r| encode_into(&FromDevice::Report(r), black_box(&mut buf)).ok());
     let state_seen = link.state().is_some();
     let allocations = CALLS.load(Relaxed) - before;
 
@@ -108,5 +123,9 @@ fn hearing_frames_allocates_nothing() {
     assert_eq!(black_box(changed), 3);
     assert!(lost.contains(Change::Status(Status::Lost)));
     assert!(state_seen);
-    assert_eq!(allocations, 0, "hearing frames must not touch the heap");
+    assert!(reported.is_some_and(|n| n > 0));
+    assert_eq!(
+        allocations, 0,
+        "hearing frames and the report must not touch the heap"
+    );
 }

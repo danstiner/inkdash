@@ -1,6 +1,7 @@
 //! The fonts, from the `fonts` partition; the built-in ASCII font when it cannot be used.
 
-use std::time::Instant;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use esp_idf_svc::partition::{EspMemMapType, EspPartition};
 
@@ -31,16 +32,45 @@ fn map() -> Result<&'static [u8], String> {
 pub enum Fonts {
     /// The partition's image, by its hash.
     Partition { hash: u64 },
-    /// The built-in font for every style, and why the partition was not used.
-    Fallback { why: String },
+    /// The built-in font for every style, and why the partition was not used. `found` is the
+    /// hash of a whole image the partition holds, when it holds one.
+    Fallback { why: String, found: Option<u64> },
 }
 
 impl std::fmt::Display for Fonts {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Fonts::Partition { hash } => write!(f, "partition image {hash:016x}"),
-            Fonts::Fallback { why } => write!(f, "built-in fallback ({why})"),
+            Fonts::Fallback { why, .. } => write!(f, "built-in fallback ({why})"),
         }
+    }
+}
+
+/// What `install` found, for the report to the add-on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Seen {
+    /// The hash of the image the partition holds, if it holds a whole one.
+    pub found: Option<u64>,
+    /// Whether that image is the one in use.
+    pub in_use: bool,
+}
+
+/// What this firmware was built to draw with.
+pub const WANTED: u64 = ui::fonts::IMAGE_HASH;
+
+static SEEN: OnceLock<Seen> = OnceLock::new();
+
+/// What `install` found, waiting up to `wait` for it: the link may connect first.
+pub fn seen(wait: Duration) -> Option<Seen> {
+    let until = Instant::now() + wait;
+    loop {
+        if let Some(seen) = SEEN.get() {
+            return Some(*seen);
+        }
+        if Instant::now() >= until {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -49,7 +79,15 @@ impl std::fmt::Display for Fonts {
 /// mismatched set. Returns which of the two it did.
 pub fn install() -> Result<Fonts, slint::PlatformError> {
     let t = Instant::now();
-    let loaded = map().and_then(|bytes| ui::fonts::load(bytes).map_err(|e| e.to_string()));
+    let loaded = map().map_err(|why| (why, None)).and_then(|bytes| {
+        ui::fonts::load(bytes).map_err(|e| {
+            let found = match e {
+                ui::fonts::LoadError::Other { found } => Some(found),
+                ui::fonts::LoadError::Image(_) => None,
+            };
+            (e.to_string(), found)
+        })
+    });
     match loaded {
         Ok((collection, image)) => {
             log::info!(
@@ -63,15 +101,23 @@ pub fn install() -> Result<Fonts, slint::PlatformError> {
                 log::info!("fonts: {} {}: {} bytes", e.family, e.weight, e.bytes.len());
             }
             ui::fonts::install_collection(collection)?;
+            let _ = SEEN.set(Seen {
+                found: Some(image.hash()),
+                in_use: true,
+            });
             Ok(Fonts::Partition { hash: image.hash() })
         }
-        Err(why) => {
+        Err((why, found)) => {
             log::error!(
                 "fonts: PARTITION UNUSABLE ({why}); drawing every style in the built-in ASCII font. \
                  Flash the fonts with scripts/flash.sh."
             );
             ui::fonts::install_collection(ui::fonts::fallback_collection())?;
-            Ok(Fonts::Fallback { why })
+            let _ = SEEN.set(Seen {
+                found,
+                in_use: false,
+            });
+            Ok(Fonts::Fallback { why, found })
         }
     }
 }

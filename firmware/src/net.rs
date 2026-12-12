@@ -20,13 +20,14 @@ use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::log::EspIdfLogFilter;
 use esp_idf_svc::sys::{ESP_ERR_INVALID_ARG, EspError};
 use esp_idf_svc::wifi::{AuthMethod, BlockingWifi, ClientConfiguration, Configuration, EspWifi};
+use link::report::{Facts, report};
 use link::{Change, Link, Settings, Status, Timing, Wifi};
 use log::LevelFilter;
 use ui::dashboard::Heard;
 
 use crate::io::Waker;
 use crate::live::STATE_BYTES;
-use crate::{clock, heap};
+use crate::{clock, fonts, heap, ota};
 
 // Stacks are the measured high-water mark times 1.5, rounded up to 8 KB: the net thread used
 // 2,880 bytes, the link thread 7,540 (a handshake and a state frame).
@@ -287,7 +288,54 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
             );
         }
     };
-    link::run(settings, &timing, connect, sink, Link::new(STATE_BYTES))
+    link::run(
+        settings,
+        &timing,
+        connect,
+        running,
+        sink,
+        Link::new(STATE_BYTES),
+    )
+}
+
+/// How long the report waits for the fonts to be settled, which the UI thread does at start-up.
+const FONTS_WAIT: Duration = Duration::from_secs(5);
+
+/// What the device runs, for the add-on. Made on each attempt to connect, never per frame.
+/// `None` says why in the log; the link then connects without a report.
+fn running() -> Option<protocol::Report> {
+    // The watcher holds the one `EspOta` for a moment now and then.
+    let mut tries = 0;
+    let slot = loop {
+        match ota::running() {
+            Ok(slot) => break slot,
+            Err(e) if tries == 9 => {
+                log::warn!("link: no report, the running slot: {e:?}");
+                return None;
+            }
+            Err(_) => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    };
+    let (slot_label, state, elf_sha256) = slot;
+    let seen = fonts::seen(FONTS_WAIT);
+    if seen.is_none() {
+        log::warn!("link: the fonts were not settled; reporting none found");
+    }
+    let facts = Facts {
+        slot_label: &slot_label,
+        state,
+        elf_sha256: &elf_sha256,
+        fonts_wanted: fonts::WANTED,
+        fonts_found: seen.and_then(|s| s.found),
+        fonts_in_use: seen.is_some_and(|s| s.in_use),
+        fonts_staged: None,
+    };
+    report(&facts)
+        .inspect_err(|e| log::warn!("link: no report, {e}"))
+        .ok()
 }
 
 /// Gives the UI the last state and how the add-on stands.

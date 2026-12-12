@@ -95,6 +95,22 @@ pub fn log_running() {
     }
 }
 
+/// What the report to the add-on needs of the running slot: its label, its state in the
+/// report's words, and the app descriptor's ELF hash.
+pub fn running() -> Result<(String, protocol::SlotState, Vec<u8>), esp_idf_svc::sys::EspError> {
+    let slot = EspOta::new()?.get_running_slot()?;
+    let state = match slot.state {
+        SlotState::Valid => protocol::SlotState::Confirmed,
+        SlotState::Unverified => protocol::SlotState::Pending,
+        _ => protocol::SlotState::NoRollbackState,
+    };
+    let hash = slot
+        .firmware
+        .and_then(|f| f.signature)
+        .map_or_else(Vec::new, |h| h.to_vec());
+    Ok((slot.label.as_str().to_owned(), state, hash))
+}
+
 /// The first frame is drawn.
 pub fn first_frame() {
     FIRST_FRAME.store(true, Ordering::Release);

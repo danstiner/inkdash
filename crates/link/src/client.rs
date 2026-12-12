@@ -2,11 +2,12 @@ use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
-use protocol::{CURRENT, Hello, Secret};
+use protocol::{CURRENT, FromDevice, Hello, Report, Secret, encode_into};
 use tungstenite::handshake::client::{ClientHandshake, generate_key};
 use tungstenite::protocol::WebSocketConfig;
-use tungstenite::{Error, HandshakeError, Message, http};
+use tungstenite::{Bytes, Error, HandshakeError, Message, WebSocket, http};
 
+use crate::report::REPORT_BYTES;
 use crate::{Change, Link};
 
 /// The Wi-Fi network the device joins.
@@ -137,15 +138,16 @@ fn timed_out(e: &Error) -> bool {
 }
 
 /// The stream's reads must time out after `timing.read`, as `plain`'s do. Any frame counts
-/// as the add-on being alive.
+/// as the add-on being alive. `report` is sent once, right after the upgrade.
 pub fn session<S: Read + Write>(
     stream: S,
     settings: &Settings,
     timing: &Timing,
+    report: Option<Report>,
     link: &mut Link,
     sink: &mut impl FnMut(Change, &Link),
 ) -> End {
-    let end = run_session(stream, settings, timing, link, sink);
+    let end = run_session(stream, settings, timing, report, link, sink);
     match end {
         End::Closed => link.closed(Instant::now()),
         End::Refused => link.refused(Instant::now()),
@@ -157,6 +159,7 @@ fn run_session<S: Read + Write>(
     stream: S,
     settings: &Settings,
     timing: &Timing,
+    report: Option<Report>,
     link: &mut Link,
     sink: &mut impl FnMut(Change, &Link),
 ) -> End {
@@ -194,6 +197,11 @@ fn run_session<S: Read + Write>(
         }
     };
     log::debug!("link: connected");
+    if let Some(report) = report
+        && !send_report(&mut ws, report)
+    {
+        return End::Closed;
+    }
     let mut last_heard = Instant::now();
     let mut pinged: Option<Instant> = None;
     loop {
@@ -235,6 +243,20 @@ fn run_session<S: Read + Write>(
     }
 }
 
+/// Encodes into a buffer on the stack. Only the socket's copy of the message is made, once
+/// per connection. A write that would block stays queued and goes out with the next flush.
+fn send_report<S: Read + Write>(ws: &mut WebSocket<S>, report: Report) -> bool {
+    let mut buf = [0; REPORT_BYTES];
+    let Ok(len) = encode_into(&FromDevice::Report(report), &mut buf) else {
+        log::error!("link: the report does not fit its buffer");
+        return true;
+    };
+    match ws.send(Message::Binary(Bytes::copy_from_slice(&buf[..len]))) {
+        Ok(()) => true,
+        Err(e) => timed_out(&e),
+    }
+}
+
 /// What `step` needs of the world, so tests need not wait.
 struct World<N, Z> {
     now: N,
@@ -265,18 +287,24 @@ fn wait<N: FnMut() -> Instant, Z: FnMut(Duration)>(
 }
 
 /// One attempt and the wait after it. `parked` is set once the settings can never connect.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each one is a different thing the attempt needs"
+)]
 fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
     settings: &Settings,
     timing: &Timing,
     connect: &mut impl FnMut(&Settings) -> io::Result<S>,
+    report: &mut impl FnMut() -> Option<Report>,
     link: &mut Link,
     sink: &mut impl FnMut(Change, &Link),
     world: &mut World<N, Z>,
     parked: &mut bool,
 ) {
+    let report = report();
     match connect(settings) {
         Ok(stream) => {
-            session(stream, settings, timing, link, sink);
+            session(stream, settings, timing, report, link, sink);
         }
         Err(e) if e.kind() == io::ErrorKind::Unsupported => {
             if !*parked {
@@ -298,11 +326,13 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
     wait(world, until, link, sink);
 }
 
-/// Never returns. `connect` opens a stream; `sink` gets each change and must not block.
+/// Never returns. `connect` opens a stream; `report` says what the device runs, asked before
+/// each attempt and sent on each connection; `sink` gets each change and must not block.
 pub fn run<S: Read + Write>(
     settings: &Settings,
     timing: &Timing,
     mut connect: impl FnMut(&Settings) -> io::Result<S>,
+    mut report: impl FnMut() -> Option<Report>,
     mut sink: impl FnMut(Change, &Link),
     mut link: Link,
 ) -> ! {
@@ -316,6 +346,7 @@ pub fn run<S: Read + Write>(
             settings,
             timing,
             &mut connect,
+            &mut report,
             &mut link,
             &mut sink,
             &mut world,
@@ -362,6 +393,7 @@ mod tests {
                 &settings(),
                 &Timing::default(),
                 &mut connect,
+                &mut || None,
                 &mut link,
                 &mut |c, _| seen.push(c),
                 &mut world,
@@ -399,6 +431,7 @@ mod tests {
                 &pinned,
                 &Timing::default(),
                 &mut connect,
+                &mut || None,
                 &mut link,
                 &mut |c, _| seen.push(c),
                 &mut world,

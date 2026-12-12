@@ -13,6 +13,7 @@
 
 mod client;
 pub mod confirm;
+pub mod report;
 mod rules;
 
 pub use client::{End, Settings, Stored, Timing, Wifi, plain, run, session};

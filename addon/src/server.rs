@@ -12,7 +12,10 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use protocol::{CURRENT, Context, Hello, Read, Secret, ToDevice, decode, encode};
+use protocol::{
+    AppSlot, CURRENT, Context, FromDevice, Hello, Read, Report, Secret, SlotState, ToDevice,
+    decode, encode,
+};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, watch};
@@ -122,6 +125,34 @@ fn stamped(state: &[u8], context: Context) -> Vec<u8> {
             state.to_vec()
         }
     }
+}
+
+/// The line logged for a device's report. It carries the app's and the fonts' ids, which name
+/// builds, and nothing of the house.
+fn describe(hello: &Hello, report: &Report) -> String {
+    let slot = match report.slot {
+        AppSlot::Ota0 => "ota_0",
+        AppSlot::Ota1 => "ota_1",
+    };
+    let state = match report.state {
+        SlotState::Confirmed => "confirmed",
+        SlotState::Pending => "pending",
+        SlotState::NoRollbackState => "no rollback state",
+    };
+    let id = |id: Option<u64>| id.map_or("none".into(), |id| format!("{id:016x}"));
+    let fonts = match report.fonts_found {
+        Some(found) if report.fonts_in_use => format!("fonts {found:016x} in use"),
+        found => format!(
+            "fonts built-in, wants {:016x}, has {}, staged {}",
+            report.fonts_wanted,
+            id(found),
+            id(report.fonts_staged)
+        ),
+    };
+    format!(
+        "device {}: app {:016x} {} on {slot}, {state}; {fonts}",
+        hello.device, report.app, hello.firmware
+    )
 }
 
 /// Everything a connection needs, shared among connections.
@@ -276,9 +307,12 @@ where
                             let _ = timeout_at(last_heard + quiet_limit, ws.flush()).await;
                             return;
                         }
-                        Message::Binary(_) => {
-                            log::debug!("server: {} sent a binary frame", hello.device);
-                        }
+                        Message::Binary(bytes) => match decode::<FromDevice>(&bytes) {
+                            Ok(Read::Message(FromDevice::Report(report))) => {
+                                log::info!("{}", describe(hello, &report));
+                            }
+                            _ => log::debug!("server: {} sent a binary frame", hello.device),
+                        },
                         Message::Text(_) => {
                             log::debug!("server: {} sent a text frame", hello.device);
                         }
@@ -369,6 +403,51 @@ mod tests {
             },
         };
         assert_eq!(stamped(&junk, context), junk, "the explicit fallback");
+    }
+
+    fn hello() -> Hello {
+        Hello {
+            protocol: CURRENT,
+            device: "inkdash-a1b2c3".into(),
+            firmware: "0.4.0".into(),
+        }
+    }
+
+    fn report() -> Report {
+        Report {
+            slot: AppSlot::Ota1,
+            state: SlotState::Confirmed,
+            app: 0x00ab_cdef_0123_4567,
+            fonts_wanted: 0x1111,
+            fonts_found: Some(0x1111),
+            fonts_in_use: true,
+            fonts_staged: None,
+        }
+    }
+
+    #[test]
+    fn the_report_line_names_the_build_and_its_fonts() {
+        assert_eq!(
+            describe(&hello(), &report()),
+            "device inkdash-a1b2c3: app 00abcdef01234567 0.4.0 on ota_1, confirmed; \
+             fonts 0000000000001111 in use"
+        );
+    }
+
+    #[test]
+    fn the_report_line_says_what_the_fonts_lack() {
+        let report = Report {
+            state: SlotState::NoRollbackState,
+            fonts_found: None,
+            fonts_in_use: false,
+            fonts_staged: Some(0x2222),
+            ..report()
+        };
+        assert_eq!(
+            describe(&hello(), &report),
+            "device inkdash-a1b2c3: app 00abcdef01234567 0.4.0 on ota_1, no rollback state; \
+             fonts built-in, wants 0000000000001111, has none, staged 0000000000002222"
+        );
     }
 
     #[test]
