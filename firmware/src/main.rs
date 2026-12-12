@@ -107,7 +107,7 @@ fn start() -> anyhow::Result<()> {
     // A UI thread that has already stopped has no use for it.
     let _ = up.send(());
     // Without the settings to reach the add-on, the first frame confirms the app.
-    #[allow(unused_mut)]
+    #[cfg(not(feature = "bench"))]
     let mut networked = false;
     match settings::load() {
         Ok(stored) => {
