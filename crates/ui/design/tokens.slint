@@ -37,9 +37,9 @@ export global Size {
     out property <length> header: 128px;  // a page's header: holds Headline's 128 px box, and a control with 8 px over
     out property <length> pager-number: 144px; // the slot for "12 / 12" between a pager's chevrons
     out property <length> box: 36px;      // a checkbox's square, as tall as body text
-    // An icon's line: an eighteenth of its size, to a whole pixel, at least 2 px.
+    // An icon's line: a fourteenth of its size, to a whole pixel, at least 2 px.
     pure public function stroke-for(size: length) -> length {
-        return max(2px, round(size / 18px) * 1px);
+        return max(2px, round(size / 14px) * 1px);
     }
     out property <length> check-stroke: self.stroke; // a tick's line: as heavy as its box, which a thinner tick reads lighter than on the panel
     // A length as a whole number of pixels, for text.
