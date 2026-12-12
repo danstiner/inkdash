@@ -99,5 +99,5 @@ I²C address `0x5d`. INT falls when a report is ready. Measured on the board:
 | ota_0, ota_1 | 0x20000, 0x620000 | 6 MB each |
 | fonts (mapped) | 0xC20000 | 3.5 MB |
 | coredump | 0xFA0000 | 384 KB |
-| log, cache (above 16 MB) | 0x1000000, 0x1080000 | 512 KB, 1 MB |
-| storage (above 16 MB) | 0x1180000 | the rest |
+| log, cache (above 16 MB) | 0x1000000, 0x1080000 | 512 KB, 12 MB |
+| storage (above 16 MB) | 0x1C80000 | the rest |

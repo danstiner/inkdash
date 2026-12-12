@@ -15,5 +15,5 @@ coredump, data, coredump,  0xFA0000,  0x60000
 log,      data, undefined, 0x1000000, 0x80000
 # Pictures from the add-on, stored compressed, kept so a redraw needs no Wi-Fi;
 # safe to lose.
-cache,    data, undefined, 0x1080000, 0x100000
-storage,  data, undefined, 0x1180000, 0xE80000
+cache,    data, undefined, 0x1080000, 0xC00000
+storage,  data, undefined, 0x1C80000, 0x380000
