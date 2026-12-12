@@ -273,7 +273,6 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
     };
     let sink = |change: Change, link: &Link| {
         match change {
-            // The add-on answered the handshake and named its build.
             Change::Connected => {
                 let first = connected.get().is_none();
                 let took = if first {
