@@ -3,14 +3,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use slint::fontique_012::{self, fontique};
 
-pub const SANS: &str = "Zen Kaku Gothic Antique";
-pub const SERIF: &str = "Shippori Mincho B1";
-/// The emoji family: the last fallback for Latin text, and the generic emoji family.
+/// The roles the styles ask for, and the names the fonts are registered under: the name of a
+/// pack entry, whatever typeface the pack puts there.
+pub const SANS: &str = "sans";
+pub const SERIF: &str = "serif";
+/// The emoji role: the last fallback for Latin text, and the generic emoji family.
 /// U+FE0F after an emoji sends its cluster here from any script; the add-on puts it there.
-pub const EMOJI: &str = "Noto Emoji";
+pub const EMOJI: &str = "emoji";
 
 /// The families the fonts make up, sorted: the set Slint must know and nothing else.
-pub const FAMILIES: [&str; 3] = [EMOJI, SERIF, SANS];
+pub const FAMILIES: [&str; 3] = [EMOJI, SANS, SERIF];
 
 /// The scripts our families are the fallback for: Latin only, as the fonts cover Latin and
 /// emoji. Fontique falls back per script, and a symbol beside Latin letters takes Latin, so each
@@ -20,16 +22,16 @@ const SCRIPTS: [[u8; 4]; 1] = [*b"Latn"];
 /// The fonts the styles need, in fallback order, from files.in: a pack must hold every one.
 pub const REQUIRED: [(&str, u16); 6] = {
     macro_rules! files {
-        ($(($family:expr, $weight:expr, $file:literal, $advances:tt, $kern:expr, $copies:tt)),* $(,)?) => {
-            [$(($family, $weight as u16)),*]
+        ($(($role:expr, $weight:expr, $file:literal, $advances:tt, $kern:expr, $copies:tt)),* $(,)?) => {
+            [$(($role, $weight as u16)),*]
         };
     }
     include!("../files.in")
 };
 
-/// One font to register: a family at a weight, from the bytes of a font file.
+/// One font to register: a role at a weight, from the bytes of a font file.
 pub struct Font<'a> {
-    pub family: &'a str,
+    pub role: &'a str,
     pub weight: u16,
     pub bytes: &'static [u8],
 }
@@ -43,17 +45,17 @@ static FALLBACK: &[u8] =
 #[cfg(feature = "embedded-fonts")]
 pub struct FontFile {
     pub file: &'static str,
-    pub family: &'static str,
+    pub role: &'static str,
     pub weight: u16,
     pub bytes: &'static [u8],
 }
 
 #[cfg(feature = "embedded-fonts")]
 macro_rules! latin {
-    ($family:expr, $weight:expr, $file:literal) => {
+    ($role:expr, $weight:expr, $file:literal) => {
         FontFile {
             file: $file,
-            family: $family,
+            role: $role,
             weight: $weight,
             // The patched file build.rs wrote.
             bytes: include_bytes!(concat!(env!("OUT_DIR"), "/", $file)),
@@ -63,8 +65,8 @@ macro_rules! latin {
 
 #[cfg(feature = "embedded-fonts")]
 macro_rules! files {
-    ($(($family:expr, $weight:expr, $file:literal, $advances:tt, $kern:expr, $copies:tt)),* $(,)?) => {
-        [$(latin!($family, $weight, $file)),*]
+    ($(($role:expr, $weight:expr, $file:literal, $advances:tt, $kern:expr, $copies:tt)),* $(,)?) => {
+        [$(latin!($role, $weight, $file)),*]
     };
 }
 
@@ -90,7 +92,7 @@ pub fn builds() -> usize {
 #[cfg(feature = "embedded-fonts")]
 pub fn collection() -> fontique::Collection {
     collection_of(FILES.iter().map(|f| Font {
-        family: f.family,
+        role: f.role,
         weight: f.weight,
         bytes: f.bytes,
     }))
@@ -103,12 +105,12 @@ pub enum LoadError {
     /// Not a pack, or damaged, or of a format this program does not read.
     Pack(localepack::Error),
     /// A pack without a font the styles need.
-    Missing { family: &'static str, weight: u16 },
+    Missing { role: &'static str, weight: u16 },
     /// A font entry that is not one font of that family and weight.
-    BadFont { family: String, weight: u16 },
+    BadFont { role: String, weight: u16 },
     /// A font whose table the reader cannot read: one text drawing relies on.
     BadTable {
-        family: &'static str,
+        role: &'static str,
         weight: u16,
         table: &'static str,
         why: String,
@@ -132,16 +134,16 @@ impl std::fmt::Display for LoadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             LoadError::Pack(e) => e.fmt(f),
-            LoadError::Missing { family, weight } => write!(f, "no font {family} {weight}"),
-            LoadError::BadFont { family, weight } => {
-                write!(f, "{family} {weight} is not one font of that weight")
+            LoadError::Missing { role, weight } => write!(f, "no font {role} {weight}"),
+            LoadError::BadFont { role, weight } => {
+                write!(f, "{role} {weight} is not one font of that weight")
             }
             LoadError::BadTable {
-                family,
+                role,
                 weight,
                 table,
                 why,
-            } => write!(f, "{family} {weight}: table {table}: {why}"),
+            } => write!(f, "{role} {weight}: table {table}: {why}"),
         }
     }
 }
@@ -163,18 +165,18 @@ pub fn collection_from(
     pack: &localepack::Pack<'static>,
 ) -> Result<fontique::Collection, LoadError> {
     let mut fonts = Vec::new();
-    for (family, weight) in REQUIRED {
+    for (role, weight) in REQUIRED {
         let bytes = pack
-            .font(family, weight)
-            .ok_or(LoadError::Missing { family, weight })?;
+            .font(role, weight)
+            .ok_or(LoadError::Missing { role, weight })?;
         check_tables(bytes).map_err(|(table, why)| LoadError::BadTable {
-            family,
+            role,
             weight,
             table,
             why,
         })?;
         fonts.push(Font {
-            family,
+            role,
             weight,
             bytes,
         });
@@ -235,8 +237,8 @@ fn check_tables(bytes: &[u8]) -> Result<(), (&'static str, String)> {
 
 /// The collection of the built-in font alone, for when the locale pack cannot be used.
 pub fn fallback_collection() -> fontique::Collection {
-    collection_of(FAMILIES.map(|family| Font {
-        family,
+    collection_of(FAMILIES.map(|role| Font {
+        role,
         weight: 500,
         bytes: FALLBACK,
     }))
@@ -259,7 +261,7 @@ pub fn collection_of<'a>(
         // The Arc holds the `&'static [u8]` itself: the blob points at the bytes, uncopied.
         let blob = fontique::Blob::new(Arc::new(font.bytes));
         let named = fontique::FontInfoOverride {
-            family_name: Some(font.family),
+            family_name: Some(font.role),
             ..Default::default()
         };
         let added = collection.register_fonts(blob, Some(named));
@@ -267,13 +269,13 @@ pub fn collection_of<'a>(
             [(id, fonts)] if weights(fonts) == [font.weight] => *id,
             _ => {
                 return Err(LoadError::BadFont {
-                    family: font.family.to_string(),
+                    role: font.role.to_string(),
                     weight: font.weight,
                 });
             }
         };
         if !families.iter().any(|(_, known)| *known == id) {
-            families.push((font.family.to_string(), id));
+            families.push((font.role.to_string(), id));
         }
     }
 
@@ -391,7 +393,7 @@ mod tests {
         let fonts: Vec<_> = FILES
             .iter()
             .map(|f| localepack::Font {
-                family: f.family,
+                role: f.role,
                 weight: f.weight,
                 bytes: f.bytes,
             })
@@ -422,7 +424,7 @@ mod tests {
         assert_eq!(err.kind(), "format");
         // A required font missing.
         let one = [localepack::Font {
-            family: SANS,
+            role: SANS,
             weight: 500,
             bytes: FALLBACK,
         }];
@@ -437,7 +439,7 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(i, f)| localepack::Font {
-                family: f.family,
+                role: f.role,
                 weight: f.weight,
                 bytes: if i == 2 { b"not a font" } else { f.bytes },
             })
@@ -459,7 +461,7 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(i, f)| localepack::Font {
-                family: f.family,
+                role: f.role,
                 weight: f.weight,
                 bytes: if i == 2 { FILES[3].bytes } else { f.bytes },
             })
@@ -483,7 +485,7 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(j, f)| localepack::Font {
-                family: f.family,
+                role: f.role,
                 weight: f.weight,
                 bytes: if j == i { &bytes } else { f.bytes },
             })
@@ -501,18 +503,18 @@ mod tests {
             let name = std::str::from_utf8(tag).unwrap();
             match &err {
                 LoadError::BadTable {
-                    family,
+                    role,
                     weight,
                     table,
                     ..
                 } => assert_eq!(
-                    (*family, *weight, *table),
-                    (FILES[2].family, FILES[2].weight, name)
+                    (*role, *weight, *table),
+                    (FILES[2].role, FILES[2].weight, name)
                 ),
                 other => panic!("{name}: {other}"),
             }
             assert_eq!(err.kind(), "bad table");
-            assert!(err.to_string().contains(FILES[2].family), "{err}");
+            assert!(err.to_string().contains(FILES[2].role), "{err}");
             assert!(err.to_string().contains(name), "{err}");
         }
         assert_eq!(check_tables(b"not a font").unwrap_err().0, "directory");
@@ -524,7 +526,7 @@ mod tests {
 
     #[test]
     fn the_required_fonts_are_the_files() {
-        let files: Vec<(&str, u16)> = FILES.iter().map(|f| (f.family, f.weight)).collect();
+        let files: Vec<(&str, u16)> = FILES.iter().map(|f| (f.role, f.weight)).collect();
         assert_eq!(files, REQUIRED);
     }
 
@@ -534,7 +536,7 @@ mod tests {
         let names: Vec<&str> = fallback.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, FAMILIES);
         assert!(fallback.iter().all(|(_, w)| *w == [500]));
-        let mut ours: Vec<&str> = FILES.iter().map(|f| f.family).collect();
+        let mut ours: Vec<&str> = FILES.iter().map(|f| f.role).collect();
         ours.sort_unstable();
         ours.dedup();
         assert_eq!(ours, FAMILIES);

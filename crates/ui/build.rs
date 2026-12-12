@@ -16,9 +16,9 @@ type Patches = (
 );
 
 macro_rules! files {
-    ($(($family:expr, $weight:expr, $file:literal, [$(($c:expr, $a:expr)),*],
+    ($(($role:expr, $weight:expr, $file:literal, [$(($c:expr, $a:expr)),*],
         $kern:expr, [$(($src:literal, [$(($axis:literal, $at:expr)),*], $chars:literal)),*])),* $(,)?) => {
-        &[$(($family, $weight as u16, $file, (
+        &[$(($role, $weight as u16, $file, (
             &[$(($c, $a as u16)),*] as &[(char, u16)],
             $kern as Option<&[Pair]>,
             &[$(($src, &[$(($axis, $at as f32)),*] as &[(&str, f32)], $chars)),*] as &[(&str, &[(&str, f32)], &str)],
@@ -46,7 +46,7 @@ const MERGED: &[RangeInclusive<char>] = &[
 /// (Latin Extended-A and the Romanian comma-below letters); the rest are copied whole.
 const COMPOSED: &[RangeInclusive<char>] = &['\u{100}'..='\u{17f}', '\u{218}'..='\u{21b}'];
 
-/// (family, weight, file, patches) of each registered font, from files.in.
+/// (role, weight, file, patches) of each registered font, from files.in.
 const FILES: &[(&str, u16, &str, Patches)] = include!("files.in");
 
 /// The file built from scratch as an emoji font rather than patched, and the file whose
@@ -136,8 +136,8 @@ fn pack_fonts() {
     let fonts: Vec<localepack::Font> = FILES
         .iter()
         .zip(&bytes)
-        .map(|(&(family, weight, ..), bytes)| localepack::Font {
-            family,
+        .map(|(&(role, weight, ..), bytes)| localepack::Font {
+            role,
             weight,
             bytes,
         })

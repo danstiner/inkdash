@@ -124,7 +124,7 @@ What flashes, as GC16: the midnight cleanup, one GC16 over the clock's digits an
 
 ## Text
 
-- The firmware accepts the partition only if its hash is the one the build made. Otherwise it logs an error and draws every style in a built-in font (Zen Kaku Gothic Antique Medium, Latin only), never a mixed set.
+- The firmware accepts the partition only if its hash is the one the build made. Otherwise it logs an error and draws every style in a built-in Latin-only font, never a mixed set.
 - Text is antialiased. An edge pixel rounds to one of the 16 levels, so an update that draws text ends grey and is shown with GC16.
 - A pressed look is an exception, and so is text in one of the component's cut areas: the cut makes it black and white, and an update that changes only that text is DU.
 
