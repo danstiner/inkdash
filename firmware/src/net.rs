@@ -1,7 +1,7 @@
 //! Wi-Fi, and the thread that holds the link to the add-on over it.
 //!
 //! Both threads run on core 0 with the radio's tasks, never on the UI thread's core.
-//! Credentials reach ESP-IDF only through `up`, in RAM — nothing in flash. ESP-IDF's
+//! Credentials reach ESP-IDF only through `up`, in RAM — nothing in flash.
 //! ESP-IDF's INFO lines can name the network and its addresses, so `quiet_idf` holds every
 //! ESP-IDF tag at WARN before anything starts.
 
