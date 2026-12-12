@@ -138,6 +138,17 @@ impl<T, C: Controller> Runner<T, C> {
         &mut self.controller
     }
 
+    /// What the panel shows with DU since it last had a GC16.
+    pub fn du_areas(&self) -> &crate::DuAreas {
+        self.scheduler.du_areas()
+    }
+
+    /// The boxes of the controls whose press was shown since the last whole-screen draw: the
+    /// kept frame is black and white in them, as the panel is.
+    pub fn black_and_white_boxes(&self) -> &[Rect] {
+        self.pipeline.black_and_white_boxes()
+    }
+
     /// The pipeline's kept frame, with no control pressed.
     pub fn shown(&self) -> &Frame {
         self.pipeline.shown()
@@ -218,6 +229,11 @@ impl<T, C: Controller> Runner<T, C> {
 
     fn apply(&mut self, change: impl FnOnce(&T), clear_ghost: bool) {
         change(self.pipeline.next());
+        // A box whose control has gone or moved, and is not pressed, is drawn antialiased again.
+        let controls = (self.controls)(self.pipeline.next());
+        let scheduler = &self.scheduler;
+        let kept = |b: &Rect| controls.iter().any(|c| c.drawn.holds(*b)) || scheduler.inked(b);
+        self.pipeline.drop_boxes(kept);
         let cut = (self.cuts)(self.pipeline.next());
         let zones = Zones {
             pictures: &[],
@@ -301,6 +317,13 @@ impl<T, C: Controller> Runner<T, C> {
             &self.pipeline.pressed().levels,
         );
         let sent = self.scheduler.step(&mut self.controller, shown, pressed)?;
+        // The panel shows a control's box black and white from its press's ink, so the kept
+        // frame does from then; before it, a press that is forgotten changes nothing.
+        if let Some((i, area)) = self.scheduler.take_inked()
+            && !self.pipeline.black_and_white(area)
+        {
+            self.scheduler.release_in_gc16(i);
+        }
         let event = self.events.pop();
         if let Some(Event::Tap((x, y))) = event {
             self.pipeline.tap(x, y);
