@@ -138,8 +138,7 @@ impl<T, C: Controller> Runner<T, C> {
         &mut self.controller
     }
 
-    /// What the panel shows with DU since it last had a GC16, and so what the pipeline's kept
-    /// frame holds thresholded there or not.
+    /// What the panel shows with DU since it last had a GC16.
     pub fn du_areas(&self) -> &crate::DuAreas {
         self.scheduler.du_areas()
     }

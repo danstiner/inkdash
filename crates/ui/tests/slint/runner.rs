@@ -729,11 +729,8 @@ pub fn a_page_of_the_today_list_is_a_partial_update_over_its_card() -> Result<()
 }
 
 /// A tap on these pages changes no pixel of the page: only the control's own area is loaded or
-/// shown, and both shows are DU, as its box is black and white from the press.
-///
-/// The press is on the fast table, which under-drives, and a DU release does not drive a pixel
-/// that keeps the level the press gave it. Those pixels stay slightly light until the next GC16
-/// of their area, and the test counts them exactly.
+/// shown, and both shows are DU, as its box is black and white from the press. The press
+/// under-drives on the fast table, so the test counts the pixels that stay under-driven.
 pub fn an_ordinary_tap_changes_nothing_under_the_held_control() -> Result<(), String> {
     let mut light = 0;
     let mut rig = rig(|app| app.set_view(View::Controls))?;

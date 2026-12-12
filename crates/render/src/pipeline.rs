@@ -542,7 +542,6 @@ impl<T> Pipeline<T> {
         if let Some(inside) = c.drawn.overlap(&area) {
             black_or_white(&panel, screen, inside, &mut self.pressed.levels);
         }
-        // The kept frame is made black and white over the control's box at its press.
         Some(Look {
             area,
             release: Waveform::Du,
