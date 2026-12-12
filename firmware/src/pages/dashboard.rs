@@ -4,7 +4,7 @@
 //! The loop wakes for a touch, a post from the link thread (`io::Waker`) and the next visible
 //! change (`Live::wait`); nothing repeats.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use protocol::{DashState, UtcMillis};
 use render::{Event, Runner};
@@ -51,12 +51,6 @@ pub fn event(_: Page, _: Event) {}
 /// Runs after the page turned and was drawn.
 pub fn turned(_: Page) {}
 
-/// A change drawn and not yet shown: what to log when the panel has settled.
-struct Pending {
-    /// What changed, as the log says it.
-    what: String,
-}
-
 /// The UI thread's side: the update it shows, and what is on the panel of it.
 pub struct Live {
     held: Update,
@@ -68,7 +62,6 @@ pub struct Live {
     offline: bool,
     /// When the clock next changes, as of the last look.
     due: Option<UtcMillis>,
-    pending: Option<Pending>,
 }
 
 impl Live {
@@ -81,7 +74,6 @@ impl Live {
             drawn: ClockText::default(),
             offline: false,
             due: None,
-            pending: None,
         }
     }
 
@@ -111,58 +103,33 @@ impl Live {
         self.due = dashboard::changes_at(&seen);
         if text == self.drawn && !marked {
             if posted {
-                log::info!("state: unchanged");
+                log::debug!("state: unchanged");
             }
             return;
         }
-        flush(&mut self.pending, runner, false);
-        let what = match (posted, marked, offline) {
-            (true, _, _) => format!("state {}", text.time),
-            (false, true, true) => "offline mark shown".to_string(),
-            (false, true, false) => "offline mark cleared".to_string(),
-            (false, false, _) => format!("tick {}", text.time),
-        };
+        let changed = text != self.drawn;
         self.drawn = text;
         self.offline = offline;
+        if marked {
+            log::info!("offline mark {}", if offline { "on" } else { "off" });
+        }
         let device = runner.controller();
         device.refresh_temperature();
-        device.record(true);
         let widest = &mut self.widest;
+        let t = Instant::now();
         runner.change(|app| dashboard::show(app, &seen, widest));
-        self.pending = Some(Pending { what });
+        let ms = t.elapsed().as_millis();
+        // One render serves every cause, and each says so: a state that clears the mark and a
+        // tick that coincides with it show up as separate lines.
+        if posted {
+            log::debug!("state update: render {ms} ms");
+        } else if changed {
+            log::debug!("time {}: render {ms} ms", self.drawn.time);
+        }
+        if marked {
+            log::debug!("offline mark: render {ms} ms");
+        }
     }
-
-    /// Logs the updates of the last change once the panel has settled.
-    pub fn settled(&mut self, runner: &mut Runner<ui::App, Device>) {
-        flush(&mut self.pending, runner, true);
-    }
-}
-
-/// Logs the change's updates, as the panel showed them. `settled`: nothing more will come.
-fn flush(pending: &mut Option<Pending>, runner: &mut Runner<ui::App, Device>, settled: bool) {
-    let Some(Pending { what }) = pending.take() else {
-        return;
-    };
-    let device = runner.controller();
-    let shows = device.shows();
-    if shows.is_empty() {
-        let why = if settled {
-            "nothing drawn"
-        } else {
-            "replaced before it was shown"
-        };
-        log::info!("{what}: {why}");
-    }
-    for (waveform, area, ms) in shows {
-        log::info!(
-            "{what}: {waveform} {}x{} at ({}, {}), {ms} ms",
-            area.w,
-            area.h,
-            area.x,
-            area.y
-        );
-    }
-    device.record(false);
 }
 
 /// What the device has seen: the update, and the wall clock.
