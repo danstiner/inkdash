@@ -1,7 +1,11 @@
 //! The dev build's pages: the design gallery's, then the touch-sizes page. `pages/dashboard.rs`
 //! has the same interface.
 
-use render::{Direction, Event};
+use std::time::Duration;
+
+use crate::device::Device;
+use crate::io::Io;
+use render::{Direction, Event, Runner};
 use ui::gallery::{Gallery, TARGETS_PER_COLUMN, TOUCH_SIZES, target_rect};
 
 /// One of the gallery's pages, or the touch-sizes page after the last of them.
@@ -122,4 +126,22 @@ fn log_tap(x: u16, y: u16) {
         let d = f64::from(nearest.0).sqrt().round();
         log::info!("tap ({x}, {y}): nothing, {d} px from {size} {kind} {n}");
     }
+}
+
+/// The gallery has no add-on: nothing posts and no time shows.
+pub struct Live;
+
+impl Live {
+    pub fn new(_: &mut Runner<ui::App, Device>) -> Live {
+        Live
+    }
+
+    /// How long the loop may wait with nothing to do.
+    pub fn wait(&self) -> Duration {
+        Duration::from_secs(1)
+    }
+
+    pub fn poll(&mut self, _: &mut Runner<ui::App, Device>, _: &Io) {}
+
+    pub fn settled(&mut self, _: &mut Runner<ui::App, Device>) {}
 }

@@ -31,6 +31,10 @@ pub enum Status {
 pub enum Change {
     State,
     Status(Status),
+    /// A binary frame came in, whatever it held: `Link::utc` is fresh. Text frames, pings and
+    /// pongs carry no time and do not send it. The rules never return it; the client calls
+    /// the sink with it after the frame's own changes.
+    Heard,
 }
 
 /// The changes one event caused: at most two, held without allocating.
@@ -205,6 +209,11 @@ impl Link {
 
     pub fn status(&self) -> Status {
         self.status
+    }
+
+    /// The frame of the last state heard, as it came.
+    pub fn state_bytes(&self) -> &[u8] {
+        &self.state
     }
 
     /// The last state heard, read from the stored bytes.

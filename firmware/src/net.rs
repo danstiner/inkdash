@@ -22,15 +22,16 @@ use esp_idf_svc::sys::{ESP_ERR_INVALID_ARG, EspError};
 use esp_idf_svc::wifi::{AuthMethod, BlockingWifi, ClientConfiguration, Configuration, EspWifi};
 use link::{Change, Link, Settings, Status, Timing, Wifi};
 use log::LevelFilter;
+use ui::dashboard::Heard;
 
-use crate::heap;
+use crate::io::Waker;
+use crate::live::STATE_BYTES;
+use crate::{clock, heap};
 
 // Stacks are the measured high-water mark times 1.5, rounded up to 8 KB: the net thread used
 // 2,880 bytes, the link thread 7,540 (a handshake and a state frame).
 const NET_STACK: usize = 8 * 1024;
 const LINK_STACK: usize = 16 * 1024;
-/// The most bytes of one state frame the link keeps.
-const STATE_BYTES: usize = 16 * 1024;
 
 /// ESP-IDF tags that name the network or its addresses at INFO.
 const QUIET: [&str; 4] = ["wifi", "wifi_init", "esp_netif_handlers", "phy_init"];
@@ -137,7 +138,12 @@ pub struct Ready {
 }
 
 /// Starts the two threads: Wi-Fi, then the link over it. Neither is the UI thread.
-pub fn start(modem: Modem<'static>, wifi: Wifi, mut addon: Settings) -> anyhow::Result<()> {
+pub fn start(
+    modem: Modem<'static>,
+    wifi: Wifi,
+    mut addon: Settings,
+    waker: Waker,
+) -> anyhow::Result<()> {
     let up_now = Arc::new(AtomicBool::new(false));
     let (ready_tx, ready_rx) = channel();
     ThreadSpawnConfiguration {
@@ -158,7 +164,7 @@ pub fn start(modem: Modem<'static>, wifi: Wifi, mut addon: Settings) -> anyhow::
                 return;
             };
             addon.device = device;
-            hold(&addon, &up_now)
+            hold(&addon, &up_now, &waker)
         });
     // Threads made later are not pinned.
     ThreadSpawnConfiguration::default().set()?;
@@ -205,7 +211,7 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, up_now: &AtomicBool, ready: &Sender
 /// The link thread: runs `link::run` against the settings' address, logs what changes and
 /// drops it. A connect while the network is down fails at once and the link's own schedule
 /// goes on.
-fn hold(settings: &Settings, up_now: &AtomicBool) -> ! {
+fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
     if settings.pin.is_some() {
         log::info!("link: pinned, but this firmware has no TLS; not connecting");
     }
@@ -244,7 +250,20 @@ fn hold(settings: &Settings, up_now: &AtomicBool) -> ! {
             }
         }
     };
-    let sink = |change: Change, _: &Link| {
+    let sink = |change: Change, link: &Link| {
+        match change {
+            // A frame came in, and the changes it made have been told: the time is fresh.
+            Change::Heard => {
+                crate::ota::contact();
+                if let Some(now) = link.utc(Instant::now()) {
+                    clock::set(now);
+                }
+                post(waker, link);
+                return;
+            }
+            Change::Status(_) => post(waker, link),
+            Change::State => {}
+        }
         log::info!("state: {change:?}");
         // A state, or a frame the add-on's version does not match, is the add-on speaking.
         if matches!(
@@ -269,6 +288,21 @@ fn hold(settings: &Settings, up_now: &AtomicBool) -> ! {
         }
     };
     link::run(settings, &timing, connect, sink, Link::new(STATE_BYTES))
+}
+
+/// Gives the UI the last state and how the add-on stands.
+fn post(waker: &Waker, link: &Link) {
+    waker.post(|update| {
+        update.bytes.clear();
+        update.bytes.extend_from_slice(link.state_bytes());
+        update.heard = match link.status() {
+            Status::NeverHeard => Heard::Never,
+            Status::Online => Heard::Online,
+            Status::Lost => Heard::Lost,
+            Status::UpdateNeeded => Heard::UpdateNeeded,
+        };
+        update.last_heard = link.context().map(|c| c.now);
+    });
 }
 
 /// Free bytes of this task's stack at its fullest so far.
