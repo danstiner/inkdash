@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use link::{Fault, Heard, Lost, Pace, Peer, Pulled, Target, pull};
-use protocol::{Chunk, Kind, Offer, Reason, ToDevice, Verdict, encode};
+use protocol::{Chunk, Id, Kind, Offer, Reason, ToDevice, Verdict, encode};
 
 static CALLS: AtomicUsize = AtomicUsize::new(0);
 
@@ -105,7 +105,6 @@ fn pulling_allocates_nothing_per_chunk() {
         .map(|i| {
             encode(&ToDevice::Chunk(Chunk {
                 kind: Kind::App,
-                id: 9,
                 offset: (i * CHUNK) as u32,
                 data: &image[i * CHUNK..(i + 1) * CHUNK],
             }))
@@ -122,7 +121,7 @@ fn pulling_allocates_nothing_per_chunk() {
     };
     let offer = Offer {
         kind: Kind::App,
-        id: 9,
+        id: Id::new([9; 16]),
         size: image.len() as u32,
     };
     let pace = Pace {

@@ -5,11 +5,11 @@ use std::time::{Duration, Instant};
 
 use link::{Fault, Heard, Lost, Pace, Peer, Pulled, Target, pull};
 use protocol::{
-    Chunk, FromDevice, Kind, MAX_CHUNK, Offer, Read, Reason, ToDevice, Verdict, Want, decode,
+    Chunk, FromDevice, Id, Kind, MAX_CHUNK, Offer, Read, Reason, ToDevice, Verdict, Want, decode,
     encode,
 };
 
-const ID: u64 = 0x1122_3344_5566_7788;
+const ID: Id = Id::new([0x11; 16]);
 
 fn image(len: usize) -> Vec<u8> {
     (0..len).map(|i| (i * 7 % 251) as u8).collect()
@@ -54,7 +54,6 @@ fn honest(want: &Want, image: &[u8]) -> Vec<Step> {
     let data = &image[from..from + want.length as usize];
     vec![Step::Frame(encode(&ToDevice::Chunk(Chunk {
         kind: want.kind,
-        id: want.id,
         offset: want.offset,
         data,
     })))]
@@ -137,6 +136,7 @@ struct Memory {
     finished: u32,
     fail_write_at: Option<u32>,
     reject_first: bool,
+    fault_first: Option<Fault>,
     fail_finish: bool,
     refuse: Option<Reason>,
 }
@@ -165,6 +165,9 @@ impl Target for Memory {
 
     fn write(&mut self, offset: u32, data: &[u8]) -> Result<(), Fault> {
         assert_eq!(offset as usize, self.data.len(), "writes are in order");
+        if let (Some(fault), 0) = (self.fault_first, offset) {
+            return Err(fault);
+        }
         if self.reject_first && offset == 0 {
             return Err(Fault::WrongProject);
         }
@@ -226,30 +229,10 @@ fn the_chunk_length_is_capped() {
 }
 
 #[test]
-fn a_chunk_for_another_id_is_refused() {
-    let mut addon = Addon::new(image(100)).responding(|w, img| {
-        vec![Step::Frame(encode(&ToDevice::Chunk(Chunk {
-            kind: w.kind,
-            id: w.id + 1,
-            offset: w.offset,
-            data: &img[..w.length as usize],
-        })))]
-    });
-    let mut target = Memory::new(1 << 20);
-
-    let pulled = run(&mut addon, &mut target, 100, 50);
-
-    assert_eq!(pulled, Pulled::Ended(Verdict::Failed(Reason::WrongId)));
-    assert_eq!(addon.outcome(), Verdict::Failed(Reason::WrongId));
-    assert_eq!((target.aborted, target.finished), (1, 0));
-}
-
-#[test]
 fn a_chunk_of_another_kind_is_refused() {
     let mut addon = Addon::new(image(100)).responding(|w, img| {
         vec![Step::Frame(encode(&ToDevice::Chunk(Chunk {
-            kind: Kind::Fonts,
-            id: w.id,
+            kind: Kind::Locale,
             offset: w.offset,
             data: &img[..w.length as usize],
         })))]
@@ -258,7 +241,7 @@ fn a_chunk_of_another_kind_is_refused() {
 
     let pulled = run(&mut addon, &mut target, 100, 50);
 
-    assert_eq!(pulled, Pulled::Ended(Verdict::Failed(Reason::WrongId)));
+    assert_eq!(pulled, Pulled::Ended(Verdict::Failed(Reason::BadChunk)));
 }
 
 #[test]
@@ -266,7 +249,6 @@ fn a_chunk_at_the_wrong_offset_is_refused() {
     let mut addon = Addon::new(image(100)).responding(|w, img| {
         vec![Step::Frame(encode(&ToDevice::Chunk(Chunk {
             kind: w.kind,
-            id: w.id,
             offset: w.offset + 1,
             data: &img[1..=w.length as usize],
         })))]
@@ -275,7 +257,7 @@ fn a_chunk_at_the_wrong_offset_is_refused() {
 
     let pulled = run(&mut addon, &mut target, 100, 50);
 
-    assert_eq!(pulled, Pulled::Ended(Verdict::Failed(Reason::BadOffset)));
+    assert_eq!(pulled, Pulled::Ended(Verdict::Failed(Reason::BadChunk)));
     assert!(target.data.is_empty());
 }
 
@@ -286,7 +268,6 @@ fn a_chunk_of_the_wrong_size_is_refused() {
             let len = (i64::from(w.length) + delta) as usize;
             vec![Step::Frame(encode(&ToDevice::Chunk(Chunk {
                 kind: w.kind,
-                id: w.id,
                 offset: w.offset,
                 data: &img[..len],
             })))]
@@ -295,7 +276,7 @@ fn a_chunk_of_the_wrong_size_is_refused() {
 
         let pulled = run(&mut addon, &mut target, 200, 50);
 
-        assert_eq!(pulled, Pulled::Ended(Verdict::Failed(Reason::BadOffset)));
+        assert_eq!(pulled, Pulled::Ended(Verdict::Failed(Reason::BadChunk)));
         assert_eq!(target.finished, 0);
     }
 }
@@ -315,7 +296,7 @@ fn an_offer_over_the_limit_is_refused_before_a_want() {
 
 #[test]
 fn a_target_that_will_not_begin_is_refused_with_its_reason() {
-    for reason in [Reason::Pending, Reason::NotWanted] {
+    for reason in [Reason::Pending, Reason::AlreadyHere, Reason::LowBattery] {
         let mut addon = Addon::new(image(100));
         let mut target = Memory::new(1 << 20);
         target.refuse = Some(reason);
@@ -328,17 +309,6 @@ fn a_target_that_will_not_begin_is_refused_with_its_reason() {
 }
 
 #[test]
-fn an_offer_of_no_bytes_is_not_wanted() {
-    let mut addon = Addon::new(Vec::new());
-    let mut target = Memory::new(1 << 20);
-
-    let pulled = run(&mut addon, &mut target, 0, 50);
-
-    assert_eq!(pulled, Pulled::Ended(Verdict::Refused(Reason::NotWanted)));
-    assert_eq!(target.began, 0);
-}
-
-#[test]
 fn a_first_chunk_of_another_project_is_refused() {
     let mut addon = Addon::new(image(100));
     let mut target = Memory::new(1 << 20);
@@ -348,6 +318,25 @@ fn a_first_chunk_of_another_project_is_refused() {
 
     assert_eq!(pulled, Pulled::Ended(Verdict::Failed(Reason::WrongProject)));
     assert_eq!(addon.wants().len(), 1);
+}
+
+#[test]
+fn a_target_fault_is_its_reason() {
+    for (fault, reason) in [
+        (Fault::WrongId, Reason::WrongId),
+        (Fault::Unreadable, Reason::Unreadable),
+        (Fault::Unsigned, Reason::Unsigned),
+    ] {
+        let mut addon = Addon::new(image(100));
+        let mut target = Memory::new(1 << 20);
+        target.fault_first = Some(fault);
+
+        let pulled = run(&mut addon, &mut target, 100, 50);
+
+        assert_eq!(pulled, Pulled::Ended(Verdict::Failed(reason)));
+        assert_eq!(addon.outcome(), Verdict::Failed(reason));
+        assert_eq!((target.aborted, target.finished), (1, 0));
+    }
 }
 
 #[test]
