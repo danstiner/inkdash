@@ -1,0 +1,40 @@
+import { Grid, Palette, Screen, Size } from "../design/tokens.slint";
+import { Icon } from "../design/icons.slint";
+import { MoreLine } from "../design/text.slint";
+
+// Small samples for tests/slint/ to measure: a hairline and an
+// outline's stroke, a "+3 more" line and an empty "+0 more", and an icon in paper on an ink
+// square. They sit in the margin's column, 56 px apart.
+export component Samples inherits Rectangle {
+    width: Screen.width;
+    height: Screen.height;
+    Rectangle {
+        x: Grid.margin;
+        y: Grid.margin;
+        width: Grid.span(4);
+        height: Size.rule;
+        background: Palette.ink;
+    }
+    Rectangle {
+        x: Grid.margin;
+        y: Grid.margin + 2 * Size.row;
+        width: Grid.span(4);
+        height: Size.stroke;
+        background: Palette.ink;
+    }
+    MoreLine { x: Grid.margin; y: Grid.margin + 4 * Size.row; width: Grid.span(4); count: 3; }
+    MoreLine { x: Grid.margin; y: Grid.margin + 5 * Size.row; width: Grid.span(4); count: 0; }
+    Rectangle {
+        x: Grid.margin;
+        y: Grid.margin + 6 * Size.row;
+        width: Size.control;
+        height: Size.control;
+        background: Palette.ink;
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            name: "plus";
+            ink: Palette.paper;
+        }
+    }
+}

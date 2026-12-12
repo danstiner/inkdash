@@ -1,0 +1,276 @@
+// Everything a press, a tap or a turn touches, laid out as the dashboard will hold it: the page
+// frame over the overview's top row, a card in a middle slot, a tile in a bottom one. Every
+// control is drawn once in use and every icon in one tile; one disabled and one pending button
+// stand for those states.
+//
+// Kept shallow: the page is the Page frame itself, a card's controls are its own children, in
+// no row or layout of their own, and nothing is repeated with `for`.
+import { Grid, Screen, Size, Space } from "../design/tokens.slint";
+import { Card } from "../design/card.slint";
+import { CheckboxRow, CircleButton, IconButton, TextButton } from "../design/controls.slint";
+import { Icon } from "../design/icons.slint";
+import { Page, Pager } from "../design/navigation.slint";
+import { ListRow, MoreLine, SectionLabel } from "../design/text.slint";
+import { Body } from "../design/type.slint";
+
+// Checkbox rows: unchecked, checked, and a long task that gives way to its date. Then the line
+// for what did not fit, under the tasks' text.
+component TodoCard inherits Card {
+    callback tapped(string);
+    title: "To do";
+    CheckboxRow {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: Size.tap-row;
+        text: "Water the ferns";
+        tapped => { root.tapped("checkbox"); }
+    }
+    CheckboxRow {
+        x: 0;
+        y: Size.tap-row;
+        width: parent.width;
+        height: Size.tap-row;
+        text: "Standup notes";
+        checked: true;
+        tapped => { root.tapped("checkbox-checked"); }
+    }
+    CheckboxRow {
+        x: 0;
+        y: 2 * Size.tap-row;
+        width: parent.width;
+        height: Size.tap-row;
+        text: "Pay the plumber, post the parcel, pick up the bread and call Ines about lunch on Thursday";
+        detail: "25 Nov";
+        tapped => { root.tapped("long"); }
+    }
+    MoreLine {
+        x: Size.box + Space.s;
+        y: 3 * Size.tap-row;
+        width: parent.width - self.x;
+        count: 3;
+    }
+}
+
+// List rows: strong, with a time, and a long one beside a detail, on three pages the pager at
+// the slot's foot turns, under a label of its own. Up is disabled on the first page, down on
+// the last.
+component TodayCard inherits Card {
+    callback tapped(string);
+    in-out property <int> page: 1;
+    title: "Today";
+    ListRow {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        text: root.page == 1 ? "Pick up the bread" : root.page == 2 ? "Post the parcel" : "Book the train";
+        strong: true;
+    }
+    ListRow {
+        x: 0;
+        y: Size.row;
+        width: parent.width;
+        lead: root.page == 1 ? "9:30" : root.page == 2 ? "14:00" : "18:00";
+        text: root.page == 1 ? "Standup" : root.page == 2 ? "Dentist" : "Dinner";
+    }
+    ListRow {
+        x: 0;
+        y: 2 * Size.row;
+        width: parent.width;
+        lead: root.page == 1 ? "12:45" : root.page == 2 ? "16:30" : "20:15";
+        text: root.page == 1 ? "Lunch with Ines" : root.page == 2 ? "School run" : "Film night";
+    }
+    ListRow {
+        x: 0;
+        y: 3 * Size.row;
+        width: parent.width;
+        text: root.page == 1 ? "Crème brûlée à la façon de grand-mère, for Ines and the neighbours" : root.page == 2 ? "Ring the plumber about the dripping tap in the upstairs bathroom" : "Water the ferns";
+        detail: root.page == 1 ? "25 Nov" : root.page == 2 ? "26 Nov" : "";
+    }
+    SectionLabel {
+        x: 0;
+        y: parent.height - Size.control - Size.row;
+        width: parent.width;
+        text: "Pager";
+    }
+    Pager {
+        x: 0;
+        y: parent.height - Size.control;
+        width: parent.width;
+        height: Size.control;
+        page: root.page;
+        pages: 3;
+        previous => { root.page -= 1; root.tapped("previous"); }
+        next => { root.page += 1; root.tapped("next"); }
+    }
+}
+
+// Circle buttons on and off, each after its name, and a text button. A circle's box overhangs
+// the card so that its ring ends on the card's right edge.
+component LightsCard inherits Card {
+    callback tapped(string);
+    property <length> circle-x: self.width - (Size.control + Size.circle) / 2;
+    title: "Lights";
+    Body {
+        x: 0;
+        y: (Size.control - self.height) / 2;
+        width: parent.width - Size.circle - Space.s;
+        text: "Kitchen";
+    }
+    CircleButton {
+        x: root.circle-x;
+        y: 0;
+        width: Size.control;
+        height: Size.control;
+        icon: "bulb";
+        on: true;
+        tapped => { root.tapped("circle-on"); }
+    }
+    Body {
+        x: 0;
+        y: Size.control + (Size.control - self.height) / 2;
+        width: parent.width - Size.circle - Space.s;
+        text: "Hall";
+    }
+    CircleButton {
+        x: root.circle-x;
+        y: Size.control;
+        width: Size.control;
+        height: Size.control;
+        icon: "bulb";
+        tapped => { root.tapped("circle"); }
+    }
+    TextButton {
+        x: 0;
+        y: 2 * Size.control + Space.s;
+        width: parent.width;
+        height: Size.control;
+        text: "All off";
+        tapped => { root.tapped("text"); }
+    }
+}
+
+// The two icon buttons, the minus starting on the tile's left edge: its box overhangs the tile.
+component ButtonsTile inherits Card {
+    callback tapped(string);
+    property <length> minus-x: (Size.icon - Size.control) / 2;
+    title: "Buttons";
+    IconButton {
+        x: root.minus-x;
+        y: 0;
+        width: Size.control;
+        height: Size.control;
+        icon: "minus";
+        tapped => { root.tapped("minus"); }
+    }
+    IconButton {
+        x: root.minus-x + Size.control;
+        y: 0;
+        width: Size.control;
+        height: Size.control;
+        icon: "plus";
+        tapped => { root.tapped("plus"); }
+    }
+}
+
+// One circle button in a state that takes no press: disabled draws the icon alone, pending
+// draws as usual. Its ring starts on the tile's left edge.
+component StateTile inherits Card {
+    in property <bool> enabled: true;
+    in property <bool> pending;
+    callback tapped();
+    CircleButton {
+        x: (Size.circle - Size.control) / 2;
+        y: 0;
+        width: Size.control;
+        height: Size.control;
+        icon: "bulb";
+        enabled: root.enabled;
+        pending: root.pending;
+        tapped => { root.tapped(); }
+    }
+}
+
+// The eight icons in ICONS' order, four to a row across the tile.
+component IconsTile inherits Card {
+    property <length> pitch: (self.width - Size.icon) / 3;
+    property <length> second: Size.icon + Space.m;
+    title: "Icons";
+    Icon { x: 0; y: 0; name: "plus"; }
+    Icon { x: root.pitch; y: 0; name: "minus"; }
+    Icon { x: 2 * root.pitch; y: 0; name: "bulb"; }
+    Icon { x: 3 * root.pitch; y: 0; name: "check"; }
+    Icon { x: 0; y: root.second; name: "chevron-up"; }
+    Icon { x: root.pitch; y: root.second; name: "chevron-down"; }
+    Icon { x: 2 * root.pitch; y: root.second; name: "chevron-left"; }
+    Icon { x: 3 * root.pitch; y: root.second; name: "close"; }
+}
+
+// The page is the Page frame itself, and each card its child: no box between them. `middle` and
+// `bottom` are the tops of the overview's rows among the page's children.
+export component Controls inherits Page {
+    // The page of the Today list, 1 to 3: the pager turns it.
+    in-out property <int> today-page: 1;
+    callback tapped(string);
+    property <length> middle: Grid.middle-y - self.content-y;
+    property <length> bottom: Grid.bottom-y - self.content-y;
+    width: Screen.width;
+    height: Screen.height;
+    title: "Controls";
+    back: "Gallery";
+    closed => { root.tapped("close"); }
+    went-back => { root.tapped("back"); }
+    TodayCard {
+        page <=> root.today-page;
+        x: Grid.left(0) - Grid.margin;
+        y: root.middle;
+        width: Grid.span(4);
+        height: Grid.middle-height;
+        tapped(n) => { root.tapped(n); }
+    }
+    TodoCard {
+        x: Grid.left(4) - Grid.margin;
+        y: root.middle;
+        width: Grid.span(4);
+        height: Grid.middle-height;
+        tapped(n) => { root.tapped(n); }
+    }
+    LightsCard {
+        x: Grid.left(8) - Grid.margin;
+        y: root.middle;
+        width: Grid.span(4);
+        height: Grid.middle-height;
+        tapped(n) => { root.tapped(n); }
+    }
+    ButtonsTile {
+        x: Grid.left(0) - Grid.margin;
+        y: root.bottom;
+        width: Grid.span(3);
+        height: Grid.bottom-height;
+        tapped(n) => { root.tapped(n); }
+    }
+    StateTile {
+        x: Grid.left(3) - Grid.margin;
+        y: root.bottom;
+        width: Grid.span(3);
+        height: Grid.bottom-height;
+        title: "Disabled";
+        enabled: false;
+        tapped => { root.tapped("disabled"); }
+    }
+    StateTile {
+        x: Grid.left(6) - Grid.margin;
+        y: root.bottom;
+        width: Grid.span(3);
+        height: Grid.bottom-height;
+        title: "Pending";
+        pending: true;
+        tapped => { root.tapped("pending"); }
+    }
+    IconsTile {
+        x: Grid.left(9) - Grid.margin;
+        y: root.bottom;
+        width: Grid.span(3);
+        height: Grid.bottom-height;
+    }
+}

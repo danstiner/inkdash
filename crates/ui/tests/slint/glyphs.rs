@@ -5,33 +5,37 @@ use ui::fonts::{EMOJI, SANS, SERIF};
 
 use crate::{page, show};
 
-/// The page's rows as (y, height), all at x 40 and 1792 wide: 0 numerals, serif 700/180;
-/// 1 serif 700/81, 2 serif 700/54, 3 serif 500/45, 4 sans 400/36, 5 sans 500/36, 6 sans 700/36,
-/// 7 sans 500/32 (and, at x 700 on row 9's y, the sans composed-letter row, 56 px tall); 8 "€ † →" in sans 500/36; 9 the mixed words in serif 500/45. Below them,
-/// sans 500/36 text for the zero-width space: at x 40, "Water\u{200b}ferns" y 1000, "Waterferns"
-/// y 1060, the first again in a 150 px slot at y 1120; at x 700, "Water" y 1000 and "ferns" y 1060.
-/// At y 1140, serif 700/81: "To" at x 400, and "T" with "o" after it at x 700. At y 1000, sans 500/36: "5+3" at x 1200 and "H" at x 1600.
-const ROWS: [(u16, u16); 10] = [
-    (40, 270),
-    (315, 125),
-    (445, 85),
-    (535, 70),
-    (610, 56),
-    (670, 56),
-    (730, 56),
-    (790, 52),
-    (846, 56),
-    (906, 70),
+/// The page's style rows as (x, y, width, height), each in its own style, all at x 32: 0 Display, the
+/// numerals (serif 700, 192); 1 Headline (serif 700, 85); 2 Title (serif 700, 54); 3 Body Large
+/// (serif 500, 45); 4 Body Secondary (sans 400, 36); 5 Body (sans 500, 36); 6 Body Emphasized
+/// (sans 700, 36); 7 Label (sans 500, 32). The names are at the right, from x 1436, which the
+/// rows stop short of. Then 8 "€ † →" in sans 500/36 at x 32, y 728; 9 the mixed words in serif
+/// 500/45 at x 344; and at x 968 the sans composed-letter row (56 px tall). Below them, sans
+/// 500/36 text for the zero-width space: at x 32, "Water\u{200b}ferns" y 808, "Waterferns" y 864,
+/// the first again in a 150 px slot at y 920; at x 344, "Water" y 808 and "ferns" y 864. At y 920,
+/// serif 700/81: "To" at x 656, and "T" with "o" after it at x 968. At y 808, sans 500/36: "5+3" at
+/// x 656 and "H" at x 968. The lines of text on the grid are 56 px apart.
+const ROWS: [(u16, u16, u16, u16); 10] = [
+    (32, 32, 1568, 180),
+    (32, 212, 1404, 128),
+    (32, 340, 1404, 80),
+    (32, 420, 1404, 72),
+    (32, 604, 1404, 56),
+    (32, 492, 1404, 56),
+    (32, 548, 1404, 56),
+    (32, 660, 1404, 48),
+    (32, 728, 280, 56),
+    (344, 728, 600, 70),
 ];
 
-/// Row `k`: the rows from the fourth on stop short of x 900, where the emoji lines begin.
+/// Row `k`.
 fn row(p: &Image, k: usize) -> Image {
-    let width = if (3..8).contains(&k) { 850 } else { 1792 };
-    p.crop(Rect::new(40, ROWS[k].0, width, ROWS[k].1))
+    let (x, y, w, h) = ROWS[k];
+    p.crop(Rect::new(x, y, w, h))
 }
 
 pub fn only_our_families_are_known() -> Result<(), String> {
-    let (_surface, _app) = show(View::Glyphs);
+    let (_surface, _app) = show(View::Type);
     eq(
         ui::fonts::families(),
         vec![EMOJI.to_string(), SERIF.to_string(), SANS.to_string()], // sorted
@@ -39,15 +43,15 @@ pub fn only_our_families_are_known() -> Result<(), String> {
 }
 
 pub fn a_character_no_font_has_draws_nothing() -> Result<(), String> {
-    let (surface, _app) = show(View::Glyphs);
+    let (surface, _app) = show(View::Type);
     eq(
-        page(&surface).crop(Rect::new(1700, 1060, 100, 56)).ink(),
+        page(&surface).crop(Rect::new(1436, 920, 100, 56)).ink(),
         None,
     )
 }
 
 pub fn merged_symbols_and_letters_draw() -> Result<(), String> {
-    let (surface, _app) = show(View::Glyphs);
+    let (surface, _app) = show(View::Type);
     let p = page(&surface);
     // "€ † →" is three marks.
     let line = row(&p, 8);
@@ -68,8 +72,8 @@ pub fn merged_symbols_and_letters_draw() -> Result<(), String> {
 }
 
 pub fn composed_letters_draw_in_the_sans() -> Result<(), String> {
-    let (surface, _app) = show(View::Glyphs);
-    let line = page(&surface).crop(Rect::new(700, 906, 1100, 56));
+    let (surface, _app) = show(View::Type);
+    let line = page(&surface).crop(Rect::new(968, 728, 872, 56));
     let ink = line.ink().ok_or("nothing drawn")?;
     // Accents on capitals rise above the x-height, and ogoneks and commas hang below: all in the box.
     (ink.y >= 1 && ink.y + ink.h < 56)
@@ -77,7 +81,7 @@ pub fn composed_letters_draw_in_the_sans() -> Result<(), String> {
         .ok_or(format!("ink y {}..{} in a box of 56", ink.y, ink.y + ink.h))
 }
 
-/// The ink width of the text at (x, y) on the page, from the pair of words at y 1120 and on.
+/// The ink width of the text at (x, y) on the page, from the pairs of words at y 808 and 864.
 fn width_at(p: &Image, x: u16, y: u16) -> Result<u16, String> {
     p.crop(Rect::new(x, y, 280, 56))
         .ink()
@@ -87,11 +91,11 @@ fn width_at(p: &Image, x: u16, y: u16) -> Result<u16, String> {
 
 /// Latin text takes a character only the other family has from that family.
 pub fn the_other_family_is_the_fallback_in_latin() -> Result<(), String> {
-    let (surface, _app) = show(View::Glyphs);
+    let (surface, _app) = show(View::Type);
     let p = page(&surface);
     for (k, what) in ["sans", "serif"].iter().enumerate() {
-        let y = 1120 + 60 * k as u16;
-        let (word, with) = (width_at(&p, 1200, y)?, width_at(&p, 1500, y)?);
+        let y = 808 + 56 * k as u16;
+        let (word, with) = (width_at(&p, 1280, y)?, width_at(&p, 1592, y)?);
         if with <= word + 10 {
             return Err(format!("{what}: word {word} px, with the symbol {with} px"));
         }
@@ -100,32 +104,32 @@ pub fn the_other_family_is_the_fallback_in_latin() -> Result<(), String> {
 }
 
 pub fn greek_and_cyrillic_draw_nothing() -> Result<(), String> {
-    let (surface, _app) = show(View::Glyphs);
+    let (surface, _app) = show(View::Type);
     eq(
-        page(&surface).crop(Rect::new(1700, 1120, 100, 56)).ink(),
+        page(&surface).crop(Rect::new(1280, 920, 100, 56)).ink(),
         None,
     )
 }
 
 pub fn a_hair_space_is_narrower_than_a_space_and_not_nothing() -> Result<(), String> {
-    let (surface, _app) = show(View::Glyphs);
+    let (surface, _app) = show(View::Type);
     let p = page(&surface);
-    let w = |x| p.crop(Rect::new(x, 1060, 140, 56)).ink().map(|r| r.w);
-    let (space, hair, none) = (w(1200), w(1350), w(1500));
+    let w = |x| p.crop(Rect::new(x, 864, 140, 56)).ink().map(|r| r.w);
+    let (space, hair, none) = (w(656), w(812), w(968));
     match (space, hair, none) {
         (Some(s), Some(h), Some(n)) if n < h && h < s => Ok(()),
         _ => Err(format!("space {space:?}, hair {hair:?}, none {none:?}")),
     }
 }
 
-/// Emoji with nothing around them: the page's lone ☀, ☀ with U+FE0F and 🎂, in the sans at x 900
-/// and in the serif at x 1370, 70 px apart.
+/// Emoji with nothing around them: the page's lone ☀, ☀ with U+FE0F and 🎂, from x 1280, 156 px
+/// apart, in the sans at y 1080 and in the serif at y 1136.
 pub fn a_cake_and_a_sun_with_a_selector_draw_in_both_families() -> Result<(), String> {
-    let (surface, _app) = show(View::Glyphs);
+    let (surface, _app) = show(View::Type);
     let p = page(&surface);
-    for (family, x) in [("sans", 900), ("serif", 1370)] {
+    for (family, y) in [("sans", 1080), ("serif", 1136)] {
         for (what, k) in [("sun with U+FE0F", 1), ("cake", 2)] {
-            let ink = p.crop(Rect::new(x + 70 * k, 703, 64, 56)).ink();
+            let ink = p.crop(Rect::new(1280 + 156 * k, y, 64, 56)).ink();
             // An emoji fills most of its 1.27 em box.
             match ink {
                 Some(r) if r.w > 20 && r.h > 20 => {}
@@ -137,7 +141,7 @@ pub fn a_cake_and_a_sun_with_a_selector_draw_in_both_families() -> Result<(), St
 }
 
 pub fn text_is_antialiased() -> Result<(), String> {
-    let (surface, _app) = show(View::Glyphs);
+    let (surface, _app) = show(View::Type);
     if row(&page(&surface), 4).greys() == 0 {
         return Err("no grey in a row of text".into());
     }
@@ -149,7 +153,7 @@ pub fn text_is_antialiased() -> Result<(), String> {
 }
 
 pub fn the_three_sans_weights_differ() -> Result<(), String> {
-    let (surface, _app) = show(View::Glyphs);
+    let (surface, _app) = show(View::Type);
     let p = page(&surface);
     let (regular, medium, bold) = (
         row(&p, 4).darkness(),
@@ -162,7 +166,7 @@ pub fn the_three_sans_weights_differ() -> Result<(), String> {
 }
 
 pub fn each_size_is_drawn_at_its_own_size() -> Result<(), String> {
-    let (surface, _app) = show(View::Glyphs);
+    let (surface, _app) = show(View::Type);
     let p = page(&surface);
     let h = |k| row(&p, k).ink().map_or(0, |r| r.h);
     (h(1) > h(2) && h(2) > h(3) && h(5) > h(7) && h(7) > 0)
@@ -171,7 +175,7 @@ pub fn each_size_is_drawn_at_its_own_size() -> Result<(), String> {
 }
 
 pub fn the_numerals_are_drawn_large() -> Result<(), String> {
-    let (surface, _app) = show(View::Glyphs);
+    let (surface, _app) = show(View::Type);
     let h = row(&page(&surface), 0).ink().map_or(0, |r| r.h);
     (h > 120)
         .then_some(())
@@ -179,18 +183,18 @@ pub fn the_numerals_are_drawn_large() -> Result<(), String> {
 }
 
 pub fn a_zero_width_space_draws_nothing() -> Result<(), String> {
-    let (surface, _app) = show(View::Glyphs);
+    let (surface, _app) = show(View::Type);
     let p = page(&surface);
     let with = p
-        .drawing(Rect::new(40, 1000, 600, 56))
+        .drawing(Rect::new(32, 808, 280, 56))
         .ok_or("nothing drawn")?;
-    eq(Some(with), p.drawing(Rect::new(40, 1060, 600, 56)))
+    eq(Some(with), p.drawing(Rect::new(32, 864, 280, 56)))
 }
 
 pub fn a_zero_width_space_lets_a_line_break() -> Result<(), String> {
-    let (surface, _app) = show(View::Glyphs);
+    let (surface, _app) = show(View::Type);
     let p = page(&surface);
-    let slot = p.crop(Rect::new(40, 1120, 150, 150));
+    let slot = p.crop(Rect::new(32, 920, 150, 150));
     let ink = slot.ink().ok_or("nothing drawn")?;
     // The first blank row below the first line's ink ends that line.
     let gap = (ink.y..ink.bottom())
@@ -202,22 +206,18 @@ pub fn a_zero_width_space_lets_a_line_break() -> Result<(), String> {
         slot.drawing(Rect::new(0, gap, w, h - gap)),
     );
     let words = (
-        p.drawing(Rect::new(700, 1000, 400, 56)),
-        p.drawing(Rect::new(700, 1060, 400, 56)),
+        p.drawing(Rect::new(344, 808, 300, 56)),
+        p.drawing(Rect::new(344, 864, 300, 56)),
     );
     eq(lines, words)
 }
 
 pub fn the_plus_is_narrower_than_zens_own() -> Result<(), String> {
-    let (surface, _app) = show(View::Glyphs);
+    let (surface, _app) = show(View::Type);
     let p = page(&surface);
-    let cap = p
-        .crop(Rect::new(1600, 1000, 100, 56))
-        .ink()
-        .ok_or("no H")?
-        .h;
+    let cap = p.crop(Rect::new(968, 808, 100, 56)).ink().ok_or("no H")?.h;
     // "5+3" is three marks with blank columns between; the plus is the middle one.
-    let line = p.crop(Rect::new(1200, 1000, 300, 56));
+    let line = p.crop(Rect::new(656, 808, 300, 56));
     let inked: Vec<bool> = (0..line.width)
         .map(|x| (0..line.height).any(|y| line.at(x, y) < 255))
         .collect();
@@ -236,22 +236,22 @@ pub fn the_plus_is_narrower_than_zens_own() -> Result<(), String> {
 }
 
 pub fn shippori_kerns_to() -> Result<(), String> {
-    let (surface, _app) = show(View::Glyphs);
+    let (surface, _app) = show(View::Type);
     let p = page(&surface);
     let width = |x| {
-        p.crop(Rect::new(x, 1140, 300, 125))
+        p.crop(Rect::new(x, 920, 300, 125))
             .ink()
             .map(|r| r.w)
             .ok_or("nothing drawn")
     };
-    let (kerned, apart) = (width(400)?, width(700)?);
+    let (kerned, apart) = (width(656)?, width(968)?);
     // 60/1000 of 81 px is 5 px.
     (kerned + 3 <= apart)
         .then_some(())
         .ok_or(format!("\"To\" {kerned} px, T and o apart {apart} px"))
 }
 
-pub fn glyphs_golden() -> Result<(), String> {
-    let (surface, _app) = show(View::Glyphs);
-    golden!(page(&surface), "glyphs")
+pub fn type_golden() -> Result<(), String> {
+    let (surface, _app) = show(View::Type);
+    golden!(page(&surface), "type")
 }

@@ -28,8 +28,10 @@ use crate::io::Io;
 const PURE_RUNS: u32 = 3;
 /// Runs of each part of a load.
 const LOAD_RUNS: u32 = 3;
-/// Page turns: once round the gallery, then the first page's turn again, warm.
-const TURNS: usize = 9;
+/// Page turns: once round the gallery, then the first turn again, warm.
+fn turn_count() -> usize {
+    ui::gallery::views().len() + 1
+}
 /// The PSRAM thresholds the sweep tries, one to a boot, the one that ran out of internal RAM
 /// in M2 last.
 #[cfg(feature = "sweep")]
@@ -135,6 +137,12 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     alloc::reset();
     pure_cases();
     alloc::mark("pure cases");
+    // The threads of the cold draws exist only here, so this phase's heap line is logged as the
+    // bench's own and does not count toward the budget's floors.
+    draw_cases()?;
+    alloc::log_allocs("draw cases");
+    log::info!("{}", heap::phase_text("draw cases"));
+    alloc::reset();
     // The runner's phases come first, so its first draw is the cold one.
     runner_phases(board, io, declared)?;
     alloc::reset();
@@ -166,9 +174,9 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     // Slint's cases come last: they leave the heap too broken up for another pipeline, and
     // each holds its own frames, so no pipeline may be alive while they run.
     alloc::reset();
-    slint_cases()?;
-    // The threads of the cold draws exist only here, so this phase's heap line is logged
-    // as the bench's own and does not count toward the budget's floors.
+    slint_cases();
+    // These cases hold frames of their own, so this phase's heap line is logged as the
+    // bench's own and does not count toward the budget's floors.
     alloc::log_allocs("slint cases");
     log::info!("{}", heap::phase_text("slint cases"));
     log::info!("bench: done");
@@ -213,28 +221,55 @@ fn pure_cases() {
     }
 }
 
-/// The stack of a cold draw's thread, internal like the Slint thread's. The Slint thread
-/// has used under 40 KB of its 128 KB, and a whole 128 KB block is not to be had in internal
-/// RAM once the first draws have fragmented it.
-const COLD_STACK: usize = 64 * 1024;
+/// The stack of a cold draw's thread, internal like the Slint thread's. The cold draws come
+/// first, when internal RAM still has a block this big in one piece; a page drawn for the
+/// first time on a new thread goes deeper than one drawn after the caches are warm.
+const COLD_STACK: usize = 120 * 1024;
 
-/// The shared cases that need Slint, on this thread, which has the fonts. The count lines
-/// carry the work behind each case.
-fn slint_cases() -> anyhow::Result<()> {
-    heap::log("bench slint cases");
+/// The cold draws of every page, each on a thread of its own, and the warm ones, here on this
+/// thread, which has the fonts. They come before the cases that break the heap up, because a
+/// cold draw's thread needs a whole stack of internal RAM in one piece.
+fn draw_cases() -> anyhow::Result<()> {
+    heap::log("bench draw cases");
     let mut samples = Vec::new();
     let mut counts = Vec::new();
-    let ran = cores("slint", || {
-        bench::slint(
+    let ran = cores("draws", || {
+        bench::draws_of_pages(
             PURE_RUNS,
             COLD_STACK,
             note_cold_stack,
             &mut |sample| samples.push(sample),
-            &mut |line| {
-                counts.push(line);
-                heap_after_case();
-            },
+            &mut |line| counts.push(line),
         )
+    });
+    for sample in samples {
+        log::info!("{sample}");
+    }
+    for line in counts {
+        log::info!("{line}");
+    }
+    heap::log("draw cases done");
+    let used = COLD_USED.load(Ordering::Relaxed);
+    log::info!(
+        "stack: cold draw thread, {COLD_STACK} bytes, worst high-water {used} bytes used, {} free",
+        COLD_STACK.saturating_sub(used)
+    );
+    let waits = ran.context("a cold draw's thread did not spawn")?;
+    log::info!("bench: spawn retries: {waits} waits of 10 ms");
+    Ok(())
+}
+
+/// The shared cases that need Slint, on this thread: a small change and a page's looks. The
+/// count lines carry the work behind each case.
+fn slint_cases() {
+    heap::log("bench slint cases");
+    let mut samples = Vec::new();
+    let mut counts = Vec::new();
+    cores("slint", || {
+        bench::slint(PURE_RUNS, &mut |sample| samples.push(sample), &mut |line| {
+            counts.push(line);
+            heap_after_case();
+        })
     });
     for sample in samples {
         log::info!("{sample}");
@@ -244,14 +279,6 @@ fn slint_cases() -> anyhow::Result<()> {
     }
     heap::log("slint cases done");
     stack("slint thread, after the slint cases");
-    let used = COLD_USED.load(Ordering::Relaxed);
-    log::info!(
-        "stack: cold draw thread, {COLD_STACK} bytes, worst high-water {used} bytes used, {} free",
-        COLD_STACK.saturating_sub(used)
-    );
-    let waits = ran.context("a cold draw's thread did not spawn")?;
-    log::info!("bench: spawn retries: {waits} waits of 10 ms");
-    Ok(())
 }
 
 /// The most of its stack any cold draw's thread has used.
@@ -456,7 +483,7 @@ fn clock_test(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
 /// rest: waveforms, waits and table switches.
 fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyhow::Result<()> {
     let mut page = Gallery::default();
-    for turn in 0..TURNS {
+    for turn in 0..turn_count() {
         let from = page.name();
         page.next();
         let walks = pipe.draws();
@@ -484,13 +511,13 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
             }
             (updates, streamed, draw, t.elapsed())
         });
-        // The first turn of the first round and the turn that starts the second: cold, then warm.
-        if turn % ui::gallery::views().len() == 0 {
-            alloc::mark(if turn == 0 {
-                "page turn, cold"
-            } else {
-                "page turn, warm"
-            });
+        // Each turn is a phase of its own, so the heap's lowest is each page's. The first turn of
+        // the first round is the cold one, and the one that starts the second the warm one.
+        let name = page.name();
+        match turn {
+            0 => alloc::mark("page turn, cold"),
+            t if t == ui::gallery::views().len() => alloc::mark("page turn, warm"),
+            _ => alloc::mark(&format!("page turn, {name}")),
         }
         for line in waits {
             log::info!("{line}");

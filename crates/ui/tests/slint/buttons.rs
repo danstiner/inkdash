@@ -1,41 +1,46 @@
-use golden::{Image, eq, golden};
+use golden::{Image, eq};
 use render::Rect;
 use ui::View;
 
 use crate::{
-    MARGIN, SPAN, STEP, cell, centre, cut_look, filled, ink_inside, page, pressed, show, sized,
-    tap_last, taps_of, whole,
+    MARGIN, cell, centre, cut_look, filled, ink_inside, page, pressed, show, sized, tap_last,
+    taps_of, whole,
 };
 
-/// The page has three columns, 624 apart: normal, disabled, pending. Each button's hit area:
+/// The controls page's buttons, each button's hit area: the minus, the two lights' circles (off
+/// below on), and the text button.
 pub const BUTTONS: [(&str, Rect); 4] = [
-    ("icon", Rect::new(MARGIN, 144, 112, 112)),
-    ("circle", Rect::new(MARGIN + 128, 144, 112, 112)),
-    ("circle-on", Rect::new(MARGIN + 256, 144, 112, 112)),
-    ("text", Rect::new(MARGIN, 272, SPAN, 112)),
+    ("minus", Rect::new(4, 1204, 112, 112)),
+    ("circle", Rect::new(1740, 416, 112, 112)),
+    ("circle-on", Rect::new(1740, 304, 112, 112)),
+    ("text", Rect::new(1280, 544, 560, 112)),
 ];
+
+/// The hit areas of the Disabled and Pending tiles' circles: a bare bulb, and a ringed one.
+const DISABLED: Rect = Rect::new(488, 1204, 112, 112);
+const PENDING: Rect = Rect::new(956, 1204, 112, 112);
 
 /// The order of the sized buttons' taps.
 const ORDER: [&str; 4] = ["icon", "circle", "circle-on", "text"];
+
+/// The size View::SizedButtons has its boxes in for the state tests: the text button's label is
+/// wider than the box, so a button's whole row is looked at.
+const STATE_SIZE: (u16, u16) = (560, 112);
 
 fn button(name: &str) -> Rect {
     BUTTONS.iter().find(|b| b.0 == name).unwrap().1
 }
 
-fn moved(r: Rect, dx: u16) -> Rect {
-    Rect::new(r.x + dx, r.y, r.w, r.h)
-}
-
 pub fn pressed_icon() -> Result<(), String> {
-    let r = button("icon");
-    let press = pressed(View::Buttons, "icon", centre(r), r)?;
+    let r = button("minus");
+    let press = pressed(View::Controls, "minus", centre(r), r)?;
     eq(press.changed, r)?;
     filled(&press, whole(r))
 }
 
 pub fn pressed_text() -> Result<(), String> {
     let r = button("text");
-    let press = pressed(View::Buttons, "text", centre(r), r)?;
+    let press = pressed(View::Controls, "text", centre(r), r)?;
     // Inside the outline.
     filled(&press, Rect::new(4, 4, r.w - 8, r.h - 8))
 }
@@ -43,10 +48,10 @@ pub fn pressed_text() -> Result<(), String> {
 /// Both circles show the bulb, so a pressed circle is the other one. Its corner stays paper.
 fn pressed_circle_as(name: &str, other: &str) -> Result<(), String> {
     let r = button(name);
-    let press = pressed(View::Buttons, name, centre(r), r)?;
+    let press = pressed(View::Controls, name, centre(r), r)?;
     eq(
         (press.look.grey[0], &press.look),
-        (255, &cut_look(View::Buttons, button(other))),
+        (255, &cut_look(View::Controls, button(other))),
     )
 }
 
@@ -58,47 +63,75 @@ pub fn pressed_circle_on() -> Result<(), String> {
     pressed_circle_as("circle-on", "circle")
 }
 
-pub fn disabled_and_pending_buttons_ignore_presses() -> Result<(), String> {
-    let (surface, app) = show(View::Buttons);
-    let (taps, before) = (taps_of(&app), page(&surface));
-    for dx in [STEP, 2 * STEP] {
-        for (_, r) in BUTTONS {
-            let at = centre(moved(r, dx));
-            surface.press(at.0, at.1);
-            eq(&page(&surface), &before)?;
-            surface.release(at.0, at.1);
-        }
+/// View::SizedButtons at `STATE_SIZE`, its four buttons `enabled` and `pending` as given.
+fn state(enabled: bool, pending: bool) -> (render::Surface, ui::App) {
+    let (surface, app) = sized(View::SizedButtons, STATE_SIZE);
+    app.set_probe_enabled(enabled);
+    app.set_probe_pending(pending);
+    (surface, app)
+}
+
+/// A press on each of `boxes` changes nothing and fires nothing.
+fn ignore_presses(surface: &render::Surface, app: &ui::App, boxes: &[Rect]) -> Result<(), String> {
+    let (taps, before) = (taps_of(app), page(surface));
+    for r in boxes {
+        let at = centre(*r);
+        surface.press(at.0, at.1);
+        eq(&page(surface), &before)?;
+        surface.release(at.0, at.1);
     }
     eq(taps.borrow().len(), 0)
 }
 
+/// The page's Disabled and Pending tiles, then each of the four kinds of button in both states.
+pub fn disabled_and_pending_buttons_ignore_presses() -> Result<(), String> {
+    let (surface, app) = show(View::Controls);
+    ignore_presses(&surface, &app, &[DISABLED, PENDING])?;
+    for (enabled, pending) in [(false, false), (true, true)] {
+        let (surface, app) = state(enabled, pending);
+        let boxes: Vec<Rect> = (0..4).map(|k| cell(STATE_SIZE, k)).collect();
+        ignore_presses(&surface, &app, &boxes)?;
+    }
+    Ok(())
+}
+
 pub fn a_disabled_button_loses_its_outline() -> Result<(), String> {
-    let (surface, _app) = show(View::Buttons);
-    let p = page(&surface);
+    // The Disabled tile: a bulb alone.
+    let (surface, _app) = show(View::Controls);
+    let bulb = page(&surface).crop(DISABLED).ink().ok_or("no bulb left")?;
+    eq(bulb.w <= 56 && bulb.h <= 56, true)?;
+    // The fixture's four, against the same four enabled; the label is wider than its box.
+    let row = |p: &Image, k| {
+        let b = cell(STATE_SIZE, k);
+        p.crop(Rect::new(b.x, b.y, p.width as u16 - b.x, b.h)).ink()
+    };
+    let (enabled, disabled) = (state(true, false), state(false, false));
+    let (on, off) = (page(&enabled.0), page(&disabled.0));
     // A bare icon is not drawn.
-    eq(p.crop(moved(button("icon"), STEP)).ink(), None)?;
-    for name in ["circle", "circle-on"] {
-        let ink = p
-            .crop(moved(button(name), STEP))
-            .ink()
-            .ok_or("no icon left")?;
+    eq((row(&on, 0).is_some(), row(&off, 0)), (true, None))?;
+    for k in [1, 2] {
+        let ink = row(&off, k).ok_or("no icon left")?;
         if ink.w > 56 || ink.h > 56 {
-            return Err(format!("{name}: more than its icon is drawn"));
+            return Err(format!("circle {k}: more than its icon is drawn"));
         }
     }
-    let text = p
-        .crop(moved(button("text"), STEP))
-        .ink()
-        .ok_or("no text left")?;
-    // The 560-wide outline is gone.
-    eq(text.w < 400, true)
+    // The outline is gone, and the label with it narrower.
+    let (text_on, text_off) = (row(&on, 3).ok_or("no button")?, row(&off, 3));
+    let text_off = text_off.ok_or("no text left")?;
+    eq(text_off.w < text_on.w, true)
 }
 
 pub fn a_pending_button_looks_like_its_state() -> Result<(), String> {
-    let (surface, _app) = show(View::Buttons);
+    // The Pending tile's circle is the lights' circle.
+    let (surface, _app) = show(View::Controls);
     let p = page(&surface);
-    for (_, r) in BUTTONS {
-        eq(p.crop(moved(r, 2 * STEP)), p.crop(r))?;
+    eq(p.crop(PENDING), p.crop(button("circle")))?;
+    let (normal, pending) = (state(true, false), state(true, true));
+    let (normal, pending) = (page(&normal.0), page(&pending.0));
+    for k in 0..4 {
+        let b = cell(STATE_SIZE, k);
+        let row = Rect::new(b.x, b.y, normal.width as u16 - b.x, b.h);
+        eq(pending.crop(row), normal.crop(row))?;
     }
     Ok(())
 }
@@ -198,11 +231,6 @@ pub fn a_small_circle_shrinks_to_its_box() -> Result<(), String> {
         return Err(format!("the bulb is off centre, at {bulb:?}"));
     }
     Ok(())
-}
-
-pub fn buttons_golden() -> Result<(), String> {
-    let (surface, _app) = show(View::Buttons);
-    golden!(page(&surface), "buttons")
 }
 
 /// A text button squeezed to its minimum width keeps its whole label: the label ink is as wide

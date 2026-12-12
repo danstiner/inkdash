@@ -1,60 +1,5 @@
-// Three columns of checkbox rows: normal, disabled, pending. tests/slint/checkbox.rs relies on
-// their places: rows 72 apart from the margin.
-import { Grid, Size, Space } from "../design/tokens.slint";
+import { Grid, Space } from "../design/tokens.slint";
 import { CheckboxRow } from "../design/controls.slint";
-
-component Column inherits Rectangle {
-    in property <bool> enabled: true;
-    in property <bool> pending;
-    // The name tapped reports for every row; empty for each row's own.
-    in property <string> only;
-    in property <bool> all: true;
-    callback tapped(string);
-    function name(own: string) -> string { return root.only != "" ? root.only : own; }
-    width: Grid.span(4);
-    CheckboxRow {
-        y: 0;
-        width: parent.width;
-        height: Size.tap-row;
-        text: "Water the ferns";
-        enabled: root.enabled;
-        pending: root.pending;
-        tapped => { root.tapped(root.name("checkbox")); }
-    }
-    CheckboxRow {
-        y: Size.tap-row;
-        width: parent.width;
-        height: Size.tap-row;
-        text: "Standup notes";
-        checked: true;
-        enabled: root.enabled;
-        pending: root.pending;
-        tapped => { root.tapped(root.name("checkbox-checked")); }
-    }
-    if root.all: CheckboxRow {
-        y: 2 * Size.tap-row;
-        width: parent.width;
-        height: Size.tap-row;
-        text: "Pay the plumber";
-        detail: "25 Nov";
-        tapped => { root.tapped("detail"); }
-    }
-    if root.all: CheckboxRow {
-        y: 3 * Size.tap-row;
-        width: parent.width;
-        height: Size.tap-row;
-        text: "Water the ferns, pay the plumber, post the parcel, pick up the bread, call Ines about lunch on Thursday, and then take the old lamp to the repair cafe before it closes at five o'clock, and remember the receipt for the lamp's new cord, the spare keys for the shed, and the seeds for the window box";
-        detail: "25 Nov";
-        tapped => { root.tapped("long"); }
-    }
-}
-
-export component Checkbox inherits Rectangle {
-    callback tapped(string);
-    Column { x: Grid.left(0); y: Grid.margin; tapped(n) => { root.tapped(n); } }
-    Column { x: Grid.left(4); y: Grid.margin; all: false; enabled: false; only: "disabled"; tapped(n) => { root.tapped(n); } }
-    Column { x: Grid.left(8); y: Grid.margin; all: false; pending: true; only: "pending"; tapped(n) => { root.tapped(n); } }
-}
 
 component Box inherits HorizontalLayout {
     in property <length> w;
@@ -64,21 +9,27 @@ component Box inherits HorizontalLayout {
 }
 
 // An unchecked row with a long task and a detail, a checked row, and a long task with no
-// detail, in boxes of w x h.
+// detail, normal, disabled or pending as `enabled` and `pending` say, in boxes of w x h.
 export component SizedCheckbox inherits Rectangle {
     in property <length> w;
     in property <length> h;
+    in property <bool> enabled: true;
+    in property <bool> pending;
     callback tapped(string);
     Box { x: Grid.margin; y: Grid.margin; w: root.w; h: root.h;
         CheckboxRow {
+            enabled: root.enabled;
+            pending: root.pending;
             text: "Water the ferns, pay the plumber, post the parcel, pick up the bread and call Ines";
             detail: "25 Nov";
             tapped => { root.tapped("unchecked"); }
         } }
     Box { x: Grid.margin; y: Grid.margin + root.h + Space.xl; w: root.w; h: root.h;
-        CheckboxRow { text: "Standup notes"; checked: true; tapped => { root.tapped("checked"); } } }
+        CheckboxRow { text: "Standup notes"; checked: true; enabled: root.enabled; pending: root.pending; tapped => { root.tapped("checked"); } } }
     Box { x: Grid.margin; y: Grid.margin + 2 * (root.h + Space.xl); w: root.w; h: root.h;
         CheckboxRow {
+            enabled: root.enabled;
+            pending: root.pending;
             text: "Water the ferns, pay the plumber, post the parcel, pick up the bread and call Ines";
             tapped => { root.tapped("plain"); }
         } }
