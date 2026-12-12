@@ -143,7 +143,9 @@ impl<C> Encode<C> for Periods<'_> {
 /// | `{h}`  | hour, 1 to 12                   |
 /// | `{hh}` | hour, 01 to 12                  |
 /// | `{K}`  | hour, 0 to 11                   |
+/// | `{KK}` | hour, 00 to 11                  |
 /// | `{k}`  | hour, 1 to 24                   |
+/// | `{kk}` | hour, 01 to 24                  |
 /// | `{mm}` | minute, 00 to 59                |
 /// | `{p}`  | the label of the period with the greatest `from` at or before the minute; a `from` of 1440 or more never matches |
 /// | `{E}`  | the weekday (`with_weekday` only; nothing in `pattern`) |
@@ -159,11 +161,128 @@ pub struct TimeFormat<'a> {
     pub with_weekday: &'a str,
     #[n(2)]
     pub periods: Periods<'a>,
-    /// A time of day with no day period and none of the white space that set it apart, for
-    /// a clock that shows the time alone. Without it, `pattern`.
+    /// How the clock writes the time alone.
+    #[b(3)]
+    pub clock: ClockFormat<'a>,
+}
+
+/// How the hours of the clock are written; the minutes are always two digits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+// The variants are named as the CLDR pattern letters are.
+#[allow(non_camel_case_types)]
+#[cbor(index_only)]
+pub enum HourFormat {
+    /// 0 to 23.
+    #[n(0)]
+    H,
+    /// 00 to 23.
+    #[n(1)]
+    HH,
+    /// 1 to 12.
+    #[n(2)]
+    h,
+    /// 01 to 12.
     #[n(3)]
-    #[cbor(skip_if = "Option::is_none")]
-    pub bare: Option<&'a str>,
+    hh,
+    /// 0 to 11.
+    #[n(4)]
+    K,
+    /// 00 to 11.
+    #[n(5)]
+    KK,
+    /// 1 to 24: midnight is 24.
+    #[n(6)]
+    k,
+    /// 01 to 24: midnight is 24.
+    #[n(7)]
+    kk,
+}
+
+impl HourFormat {
+    /// Every format, for a device that wants the widest of the hours they can show.
+    pub const ALL: [HourFormat; 8] = [
+        Self::H,
+        Self::HH,
+        Self::h,
+        Self::hh,
+        Self::K,
+        Self::KK,
+        Self::k,
+        Self::kk,
+    ];
+
+    /// Writes `hour` of the day (0 to 23; a larger one wraps) in ASCII digits.
+    pub fn write(self, out: &mut impl fmt::Write, hour: u16) -> fmt::Result {
+        let hour = hour % 24;
+        let twelve = match hour % 12 {
+            0 => 12,
+            h => h,
+        };
+        let one_to_24 = if hour == 0 { 24 } else { hour };
+        let (value, width) = match self {
+            Self::H => (hour, 1),
+            Self::HH => (hour, 2),
+            Self::h => (twelve, 1),
+            Self::hh => (twelve, 2),
+            Self::K => (hour % 12, 1),
+            Self::KK => (hour % 12, 2),
+            Self::k => (one_to_24, 1),
+            Self::kk => (one_to_24, 2),
+        };
+        if width == 2 && value < 10 {
+            out.write_char('0')?;
+        }
+        write!(out, "{value}")
+    }
+}
+
+/// The clock's time: the hours, the separator, then two digits of minutes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+pub struct ClockFormat<'a> {
+    #[n(0)]
+    pub hours: HourFormat,
+    /// What stands between the hours and the minutes, at most [`SEPARATOR_MAX`](Self::SEPARATOR_MAX) bytes.
+    #[n(1)]
+    #[cbor(with = "separator")]
+    pub separator: &'a str,
+}
+
+impl ClockFormat<'static> {
+    /// What a device writes for a state with no locale: `13:05`.
+    pub const FALLBACK: ClockFormat<'static> = ClockFormat {
+        hours: HourFormat::HH,
+        separator: ":",
+    };
+}
+
+impl ClockFormat<'_> {
+    /// The most bytes a separator may have. The longest in ICU's data is Canadian French's
+    /// ` h `, at 3.
+    pub const SEPARATOR_MAX: usize = 4;
+}
+
+mod separator {
+    use super::{ClockFormat, Decoder, Encoder, Write, decode, encode};
+
+    pub fn encode<C, W: Write>(
+        s: &&str,
+        e: &mut Encoder<W>,
+        _: &mut C,
+    ) -> Result<(), encode::Error<W::Error>> {
+        if s.len() > ClockFormat::SEPARATOR_MAX {
+            return Err(encode::Error::message("clock separator too long"));
+        }
+        e.str(s)?;
+        Ok(())
+    }
+
+    pub fn decode<'b, C>(d: &mut Decoder<'b>, _: &mut C) -> Result<&'b str, decode::Error> {
+        let s = d.str()?;
+        if s.len() > ClockFormat::SEPARATOR_MAX {
+            return Err(decode::Error::message("clock separator too long"));
+        }
+        Ok(s)
+    }
 }
 
 /// How the house writes times and weekdays. Sent with full states only.
@@ -187,7 +306,7 @@ impl Locale<'static> {
             pattern: "{HH}:{mm}",
             with_weekday: "{E} {HH}:{mm}",
             periods: Periods::EMPTY,
-            bare: Some("{HH}:{mm}"),
+            clock: ClockFormat::FALLBACK,
         },
         weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
         digits: None,
@@ -220,26 +339,6 @@ pub fn write_time(
     )
 }
 
-/// Writes `minute` of the day with `locale`'s `bare` pattern, or its `pattern` when it has
-/// no `bare`; [`Locale::FALLBACK`] when there is no locale. It takes no weekday, so it is
-/// not [`write_time`] with a flag. A `minute` past the day wraps. Allocates nothing.
-pub fn write_bare_time(
-    out: &mut impl fmt::Write,
-    locale: Option<&Locale<'_>>,
-    minute: u16,
-) -> fmt::Result {
-    let locale = locale.unwrap_or(&Locale::FALLBACK);
-    let pattern = locale.time.bare.unwrap_or(locale.time.pattern);
-    write_pattern(
-        out,
-        &locale.time,
-        pattern,
-        minute,
-        None,
-        locale.digits.as_ref(),
-    )
-}
-
 fn write_pattern(
     out: &mut impl fmt::Write,
     format: &TimeFormat<'_>,
@@ -267,7 +366,9 @@ fn write_pattern(
             Some("h") => Some((if hour % 12 == 0 { 12 } else { hour % 12 }, 1)),
             Some("hh") => Some((if hour % 12 == 0 { 12 } else { hour % 12 }, 2)),
             Some("K") => Some((hour % 12, 1)),
+            Some("KK") => Some((hour % 12, 2)),
             Some("k") => Some((if hour == 0 { 24 } else { hour }, 1)),
+            Some("kk") => Some((if hour == 0 { 24 } else { hour }, 2)),
             Some("mm") => Some((min, 2)),
             _ => None,
         };

@@ -12,7 +12,9 @@ use esp_idf_svc::hal::task::watchdog::{TWDTConfig as Config, TWDTDriver};
 #[cfg(feature = "sweep")]
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs};
 use esp_idf_svc::sys;
-use render::{Controller, E1003, Frame, Pipeline, Rect, Runner, Waveform, Zones, send};
+use render::{
+    Controller, E1003, Frame, Pipeline, Rect, Runner, Waveform, Zones, send, send_loaded,
+};
 use slint::{ComponentHandle, Model};
 use ui::gallery::Gallery;
 
@@ -103,9 +105,20 @@ pub fn begin_sweep() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The clock the profile timers read: the microsecond timer, which is cheaper than `Instant`.
+#[cfg(feature = "profile")]
+static CLOCK: std::sync::OnceLock<esp_idf_svc::timer::EspTimerService<esp_idf_svc::timer::Task>> =
+    std::sync::OnceLock::new();
+
 /// Runs every case, then puts the gallery's first page back on the panel.
 pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     let _watchdog = unwatch_idle_tasks(board)?;
+    #[cfg(feature = "profile")]
+    {
+        let timer = esp_idf_svc::timer::EspTimerService::new()?;
+        profile::set_clock(|| CLOCK.get().map_or(0, |t| t.now().as_nanos() as u64));
+        let _ = CLOCK.set(timer);
+    }
     #[cfg(feature = "sweep")]
     if let Some(&limit) = THRESHOLD.get() {
         if let Err(e) = sweep_draws(limit) {
@@ -438,8 +451,9 @@ fn clock_test(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A page change: from the call to `advance` to the last wait. `draw` is `advance`, `load` is
-/// the loads and `show` the rest: waveforms, waits and table switches.
+/// A page change: from the call to `redraw` to the last wait. `draw` is `redraw`, with the load
+/// that goes out while it draws (`streamed`), `load` is what loads came after it, and `show` the
+/// rest: waveforms, waits and table switches.
 fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyhow::Result<()> {
     let mut page = Gallery::default();
     for turn in 0..TURNS {
@@ -449,19 +463,26 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
         let mut loaded = Duration::ZERO;
         let mut waits = Vec::new();
         alloc::reset();
-        let (updates, draw, total) = cores(&format!("turn {}", page.name()), || {
+        let (updates, streamed, draw, total) = cores(&format!("turn {}", page.name()), || {
+            #[cfg(feature = "profile")]
+            profile::start();
             let t = Instant::now();
-            let updates = pipe.redraw(|app| page.apply(app), zones);
-            let draw = t.elapsed();
             let mut timed = Timed {
                 dev: &mut *dev,
                 loaded: &mut loaded,
                 waits: &mut waits,
             };
+            let (updates, streamed) =
+                timed.stream(|rows| pipe.redraw_with(|app| page.apply(app), zones, rows));
+            let draw = t.elapsed();
+            #[cfg(feature = "profile")]
+            log_split(page.name(), draw, &profile::stop());
             for update in &updates {
-                send(&mut timed, update, pipe.shown()).expect("the panel takes the update");
+                let loaded = streamed && update.area == E1003.screen();
+                send_loaded(&mut timed, update, pipe.shown(), loaded)
+                    .expect("the panel takes the update");
             }
-            (updates, draw, t.elapsed())
+            (updates, streamed, draw, t.elapsed())
         });
         // The first turn of the first round and the turn that starts the second: cold, then warm.
         if turn % ui::gallery::views().len() == 0 {
@@ -476,7 +497,7 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
         }
         log::info!(
             "turn [{from} -> {}]: draw {} ms, load {} ms, show {} ms, total {} ms \
-             ({}, {} updates, {} walks)",
+             ({}{}, {} updates, {} walks)",
             page.name(),
             draw.as_millis(),
             loaded.as_millis(),
@@ -487,6 +508,7 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
             } else {
                 "diff"
             },
+            if streamed { ", streamed" } else { "" },
             updates.len(),
             pipe.draws() - walks,
         );
@@ -494,6 +516,22 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
         dev.settle();
     }
     Ok(())
+}
+
+/// The parts of a turn's `advance`, in the form of the draws' split lines.
+#[cfg(feature = "profile")]
+fn log_split(page: &str, draw: Duration, parts: &profile::Report) {
+    let names: Vec<String> = profile::PARTS
+        .iter()
+        .map(|&p| format!("{} {}", p.name(), parts.us(p)))
+        .collect();
+    log::info!(
+        "bench [turn/{page} split]: total {} us: {}, other {} us, {} guards",
+        draw.as_micros(),
+        names.join(", "),
+        (draw.as_micros() as u64).saturating_sub(parts.total_us()),
+        parts.guards(),
+    );
 }
 
 /// How busy the cores are with nothing to do.
@@ -540,6 +578,10 @@ impl Controller for Timed<'_, '_> {
         let loaded = self.dev.load_run(area, source, words);
         *self.loaded += t.elapsed();
         loaded
+    }
+
+    fn stream<R>(&mut self, draw: impl FnOnce(&mut dyn FnMut(&[u16], u16)) -> R) -> (R, bool) {
+        self.dev.stream(draw)
     }
 
     fn show(&mut self, area: Rect, waveform: Waveform) -> anyhow::Result<()> {

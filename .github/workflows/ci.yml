@@ -123,6 +123,9 @@ jobs:
       - name: cargo clippy --release --locked --features bench,clock -- -D warnings
         working-directory: firmware
         run: . ~/exports && cargo clippy --release --locked --features bench,clock -- -D warnings
+      - name: cargo clippy --release --locked --features bench,profile -- -D warnings
+        working-directory: firmware
+        run: . ~/exports && cargo clippy --release --locked --features bench,profile -- -D warnings
       - name: Build the firmware
         working-directory: firmware
         run: . ~/exports && cargo build --release --locked

@@ -11,6 +11,11 @@ use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::hal::spi::config::{Config as SpiConfig, DriverConfig as SpiDriverConfig};
 use esp_idf_svc::hal::spi::{Dma, SPI2, SpiDeviceDriver, SpiDriver, SpiError};
 use esp_idf_svc::hal::units::{FromValueType, Hertz};
+#[cfg(feature = "clock")]
+use esp_idf_svc::sys::spi_bus_remove_device;
+use esp_idf_svc::sys::{
+    esp, spi_bus_add_device, spi_device_handle_t, spi_device_interface_config_t,
+};
 
 /// The clock of every transfer but a load's pixels: reads are corrupt at 20 MHz.
 const BASE_HZ: u32 = 10_000_000;
@@ -28,6 +33,8 @@ pub struct Bus {
     bus: &'static SpiDriver<'static>,
     base: Device,
     load: Device,
+    /// A third device at the load clock, for the queued pixels of a turn (`wire::Wire`).
+    queued: spi_device_handle_t,
     loading: bool,
 }
 
@@ -38,6 +45,7 @@ impl Bus {
             bus,
             base: device(bus, BASE_HZ)?,
             load: device(bus, load_hz)?,
+            queued: queued_device(bus, load_hz)?,
             loading: false,
         })
     }
@@ -46,7 +54,18 @@ impl Bus {
     #[cfg(feature = "clock")]
     pub fn set_load_clock(&mut self, hz: u32) -> anyhow::Result<()> {
         self.load = device(self.bus, hz)?;
+        // SAFETY: the old handle is this bus's, made by `queued_device`. Nothing is queued on it
+        // unless a `Wire` gave up on a chunk, which turns streaming off for good (`wire::usable`):
+        // a turn's `Wire` is dropped before any call that could change the clock, and the bench
+        // build that calls this has never seen it give up.
+        esp!(unsafe { spi_bus_remove_device(self.queued) })?;
+        self.queued = queued_device(self.bus, hz)?;
         Ok(())
+    }
+
+    /// The device whose queue the pixels of a turn go through.
+    pub fn queued_device(&self) -> spi_device_handle_t {
+        self.queued
     }
 
     fn active(&mut self) -> &mut Device {
@@ -56,6 +75,18 @@ impl Bus {
             &mut self.base
         }
     }
+}
+
+/// A device that queues its transfers, which the driver's interrupt completes. It has no
+/// completion callback, so the interrupt handler is the driver's own, which runs from IRAM.
+fn queued_device(bus: &SpiDriver<'static>, hz: u32) -> anyhow::Result<spi_device_handle_t> {
+    let config = SpiConfig::new().baudrate(Hertz(hz)).queue_size(2);
+    let conf: spi_device_interface_config_t = (&config).into();
+    let mut handle = std::ptr::null_mut();
+    // SAFETY: `conf` is a complete device configuration, `bus.host()` is a bus that is
+    // initialised, and the driver writes `handle` on success.
+    esp!(unsafe { spi_bus_add_device(bus.host(), &conf, &mut handle) })?;
+    Ok(handle)
 }
 
 fn device(bus: &'static SpiDriver<'static>, hz: u32) -> anyhow::Result<Device> {

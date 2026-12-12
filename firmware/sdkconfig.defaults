@@ -61,3 +61,6 @@ CONFIG_LWIP_IRAM_OPTIMIZATION=n
 # Anti-rollback (a version floor in eFuses) stays off: it cannot be undone.
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=n
+
+# The streamed load's SAFETY reasoning needs the SPI master interrupt handler in IRAM.
+CONFIG_SPI_MASTER_ISR_IN_IRAM=y

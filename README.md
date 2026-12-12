@@ -46,6 +46,8 @@ The device's log goes to `out/device.log` (`scripts/flash.sh [--first] [SECONDS]
 
 `scripts/bench.sh [SECONDS]` flashes a build with the benchmark cases, which run without a finger, records `out/bench.log` until `bench: done`, prints the `bench`, `turn`, `load`, `hash` and `cores` lines and fails if a page's hash differs from the desktop's. `FEATURES=bench,clock scripts/bench.sh 1500` adds the SPI clock test, which reads loads back at each clock and takes about ten minutes.
 
+[`tools/ppk2`](tools/ppk2/README.md) records a Nordic PPK2 in the battery path and reports energy per phase.
+
 [`docs/hardware.md`](docs/hardware.md) lists the E1003's pins and buses and what we measured of its panel controller.
 
 [`docs/rendering.md`](docs/rendering.md) explains how the renderer and the driver keep the panel fast.
