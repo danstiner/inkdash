@@ -17,7 +17,6 @@ gt911 = { path = "../crates/gt911" }
 sht4x = { path = "../crates/sht4x" }
 embedded-hal = "1.0.0"
 link = { path = "../crates/link" }
-inklog = { path = "../crates/inklog" }
 protocol = { path = "../crates/protocol" }
 bench = { path = "../crates/bench", default-features = false, optional = true }
 profile = { path = "../crates/profile", optional = true }
@@ -48,8 +47,8 @@ short-backoff = []
 profile = ["bench", "bench/profile", "dep:profile", "profile?/on"]
 # A second GC16 after each page change, to clear ghosts.
 clear-ghost = []
-# Our own lines at debug: FEATURES=debug-log scripts/flash.sh. Without it, debug lines are not built in.
-debug-log = ["inklog/debug-log"]
+# The log at debug, for every crate: FEATURES=debug-log scripts/flash.sh.
+debug-log = []
 
 [build-dependencies]
 embuild = "0.33"

@@ -106,7 +106,7 @@ impl Live {
         self.due = dashboard::changes_at(&seen);
         if text == self.drawn && !marked {
             if posted {
-                inklog::debug!(dashboard, "state: unchanged");
+                log::debug!("state: unchanged");
             }
             return;
         }
@@ -118,11 +118,7 @@ impl Live {
         self.drawn = text;
         self.offline = offline;
         if marked {
-            inklog::info!(
-                dashboard,
-                "offline mark {}",
-                if offline { "on" } else { "off" }
-            );
+            log::info!("offline mark {}", if offline { "on" } else { "off" });
         }
         let device = runner.controller();
         device.refresh_temperature();
@@ -133,20 +129,20 @@ impl Live {
         // One render serves every cause, and each says so: a state that clears the mark and a
         // tick that coincides with it show up as separate lines.
         if posted {
-            inklog::debug!(dashboard, "state update: render {ms} ms");
+            log::debug!("state update: render {ms} ms");
         } else if changed {
-            inklog::debug!(dashboard, "time {}: render {ms} ms", self.drawn.time);
+            log::debug!("time {}: render {ms} ms", self.drawn.time);
         }
         if marked {
-            inklog::debug!(dashboard, "offline mark: render {ms} ms");
+            log::debug!("offline mark: render {ms} ms");
         }
         if midnight {
             // One pass: the digits and the names, and with them everything left in DU or black
             // and white since the last night.
             let clock = dashboard::clock_slot(runner.next());
             match runner.clean_up(&[clock]) {
-                Cleanup::Areas(n) => inklog::debug!(dashboard, "midnight cleanup: {n} areas"),
-                Cleanup::Whole => inklog::debug!(dashboard, "midnight cleanup: whole screen"),
+                Cleanup::Areas(n) => log::debug!("midnight cleanup: {n} areas"),
+                Cleanup::Whole => log::debug!("midnight cleanup: whole screen"),
             }
         }
     }

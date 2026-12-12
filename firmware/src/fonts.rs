@@ -49,22 +49,20 @@ pub fn install() -> Result<Fonts, slint::PlatformError> {
     let loaded = map().and_then(|bytes| ui::fonts::load(bytes).map_err(|e| e.to_string()));
     match loaded {
         Ok((collection, image)) => {
-            inklog::info!(
-                fonts,
+            log::info!(
                 "{} fonts, {} bytes, image {:016x}",
                 image.len(),
                 image.size(),
                 image.hash()
             );
             for e in image.entries() {
-                inklog::debug!(fonts, "{} {}: {} bytes", e.family, e.weight, e.bytes.len());
+                log::debug!("{} {}: {} bytes", e.family, e.weight, e.bytes.len());
             }
             ui::fonts::install_collection(collection)?;
             Ok(Fonts::Partition { hash: image.hash() })
         }
         Err(why) => {
-            inklog::warn!(
-                fonts,
+            log::warn!(
                 "PARTITION UNUSABLE ({why}); drawing every style in the built-in ASCII font. \
                  Flash the fonts with scripts/flash.sh."
             );

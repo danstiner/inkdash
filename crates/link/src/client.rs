@@ -156,8 +156,7 @@ fn addon_build(headers: &http::HeaderMap) -> Build {
     };
     let (build, cut) = Build::new(text);
     if cut {
-        inklog::warn!(
-            link,
+        log::warn!(
             "the add-on's build is longer than {} bytes, cut to {build}",
             protocol::BUILD_MAX
         );
@@ -197,7 +196,7 @@ fn run_session<S: Read + Write>(
         Ok(request) => request,
         Err(e) => {
             // The error names the cause only, never the header value or the host.
-            inklog::warn!(link, "the upgrade request cannot be built: {e}");
+            log::warn!("the upgrade request cannot be built: {e}");
             return End::Closed;
         }
     };
@@ -248,11 +247,7 @@ fn run_session<S: Read + Write>(
     link.connected(addon_build(response.headers()));
     sink(Change::Connected, link);
     let closed = |why: &str| {
-        inklog::info!(
-            link,
-            "closed after {} ms: {why}",
-            opened.elapsed().as_millis()
-        );
+        log::info!("closed after {} ms: {why}", opened.elapsed().as_millis());
         End::Closed
     };
     let mut last_heard = opened;
@@ -344,7 +339,7 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
         Err(e) if e.kind() == io::ErrorKind::Unsupported => {
             if !*parked {
                 *parked = true;
-                inklog::error!(link, "these settings cannot connect on this build; waiting");
+                log::error!("these settings cannot connect on this build; waiting");
             }
             // Only the rules' grace runs.
             link.closed((world.now)());

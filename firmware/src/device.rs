@@ -100,8 +100,7 @@ impl<'a> Device<'a> {
             Mode::Init,
         )?;
         self.board.panel.wait()?;
-        inklog::debug!(
-            panel,
+        log::debug!(
             "INIT {}x{} at ({}, {}): draw {} ms",
             screen.w,
             screen.h,
@@ -118,8 +117,7 @@ impl<'a> Device<'a> {
             return;
         };
         self.declared = declared(c);
-        inklog::debug!(
-            sensor,
+        log::debug!(
             "temperature: {c:.1} C read {} s ago, {} C declared",
             at.elapsed().as_secs(),
             self.declared
@@ -224,13 +222,13 @@ impl Feed {
             let screen = area(E1003.screen());
             state = match Wire::new(panel.bus().queued_device()) {
                 None => {
-                    inklog::warn!(panel, "stream: no wire");
+                    log::warn!("stream: no wire");
                     Feed::Failed
                 }
                 Some(wire) => match panel.begin_load(screen, screen, frame.len()) {
                     Ok(rows) => Feed::Open(rows, wire),
                     Err(e) => {
-                        inklog::warn!(panel, "stream: the load did not begin: {e:?}");
+                        log::warn!("stream: the load did not begin: {e:?}");
                         Feed::Failed
                     }
                 },
@@ -243,14 +241,14 @@ impl Feed {
                     drop(wire);
                     panel.finish_load(Ok(())).map_or_else(
                         |e| {
-                            inklog::warn!(panel, "stream: the load did not end: {e:?}");
+                            log::warn!("stream: the load did not end: {e:?}");
                             Feed::Failed
                         },
                         |()| Feed::Done,
                     )
                 }
                 Err(e) => {
-                    inklog::warn!(panel, "stream: a chunk failed: {e:?}");
+                    log::warn!("stream: a chunk failed: {e:?}");
                     drop(wire);
                     panel.finish_load(Err(Error::Spi(e))).ok();
                     Feed::Failed
@@ -331,15 +329,15 @@ impl render::Controller for Device<'_> {
         let busy = match self.board.panel.busy() {
             Ok(busy) => {
                 if let Some(n) = self.ready_failing.recovered() {
-                    inklog::info!(panel, "ready line: working again after {n} failures");
+                    log::info!("ready line: working again after {n} failures");
                 }
                 busy
             }
             Err(e) => {
                 match self.ready_failing.failed(Instant::now()) {
-                    Some(Note::First) => inklog::error!(panel, "ready line: {e:?}"),
+                    Some(Note::First) => log::error!("ready line: {e:?}"),
                     Some(still) => {
-                        inklog::error!(panel, "ready line: still failing, {still}");
+                        log::error!("ready line: still failing, {still}");
                     }
                     None => {}
                 }
@@ -349,7 +347,7 @@ impl render::Controller for Device<'_> {
         // The waveform ended by the time it was asked, so its time is an upper bound: it
         // includes the loop's polling slack.
         if !busy && let Some(shown) = self.end() {
-            inklog::debug!(panel, "{shown}");
+            log::debug!("{shown}");
         }
         busy
     }
@@ -357,7 +355,7 @@ impl render::Controller for Device<'_> {
     fn wait(&mut self) -> anyhow::Result<()> {
         self.check_stream()?;
         if let Some(shown) = self.wait_quiet()? {
-            inklog::debug!(panel, "{shown}");
+            log::debug!("{shown}");
         }
         Ok(())
     }
@@ -379,8 +377,7 @@ impl render::Controller for Device<'_> {
         let t = Instant::now();
         self.load_run(area, source, words)?;
         let Rect { x, y, w, h } = area;
-        inklog::debug!(
-            panel,
+        log::debug!(
             "preload look {w}x{h} at ({x}, {y}): send {} ms",
             t.elapsed().as_millis()
         );

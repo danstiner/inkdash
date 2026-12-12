@@ -1,19 +1,18 @@
-//! Our log lines: seconds since boot, the level's letter, a label, the message.
+//! Our log lines: seconds since boot, the level's letter, the target (the module path), the message.
 //!
 //! ```text
-//!      8.406 I page: start -> dashboard: 2919 ms in all
+//!      8.406 I firmware: page start -> dashboard: 2919 ms in all
 //! ```
 //!
-//! Our own lines come from the `inklog` macros, whose label is the target; a library's line prints
-//! its module path. The logger prints every record it gets: the one global level, set in `init`,
-//! is the only filter. ESP-IDF's own lines come through its C logger, not this one.
+//! The logger prints every record it gets: the one global level, set in `init`, is the only
+//! filter. ESP-IDF's own lines come through its C logger, not this one.
 
 use std::io::Write;
 
 use esp_idf_svc::systime::EspSystemTime;
 use log::{Level, LevelFilter, Metadata, Record};
 
-/// Info, or debug in a `debug-log` build. Libraries' lines follow it too.
+/// Info, or debug in a `debug-log` build, for every crate.
 const LEVEL: LevelFilter = if cfg!(feature = "debug-log") {
     LevelFilter::Debug
 } else {

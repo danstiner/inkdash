@@ -93,7 +93,7 @@ pub fn begin_sweep() -> anyhow::Result<()> {
     let Some(&limit) = THRESHOLDS.get(next) else {
         nvs.remove(NEXT)?;
         nvs.remove(RUN)?;
-        inklog::info!(bench, "sweep: every threshold has run; the cases follow");
+        log::info!("sweep: every threshold has run; the cases follow");
         return Ok(());
     };
     if !same_run {
@@ -103,7 +103,7 @@ pub fn begin_sweep() -> anyhow::Result<()> {
     // SAFETY: the call only sets the size below which malloc prefers internal RAM.
     unsafe { sys::heap_caps_malloc_extmem_enable(limit) };
     let _ = THRESHOLD.set(limit);
-    inklog::info!(bench, "sweep [{limit}]: running");
+    log::info!("sweep [{limit}]: running");
     Ok(())
 }
 
@@ -124,14 +124,13 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     #[cfg(feature = "sweep")]
     if let Some(&limit) = THRESHOLD.get() {
         if let Err(e) = sweep_draws(limit) {
-            inklog::error!(bench, "sweep [{limit}]: failed: {e:?}");
+            log::error!("sweep [{limit}]: failed: {e:?}");
         }
         // The next boot takes the next threshold.
         esp_idf_svc::hal::delay::FreeRtos::delay_ms(200);
         esp_idf_svc::hal::reset::restart();
     }
-    inklog::info!(
-        bench,
+    log::info!(
         "bench [setup]: {declared} C declared, {PURE_RUNS} runs of each pure case, {LOAD_RUNS} of each load"
     );
     heap::window();
@@ -142,7 +141,7 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     // bench's own and does not count toward the budget's floors.
     draw_cases()?;
     alloc::log_allocs("draw cases");
-    inklog::info!(bench, "{}", heap::phase_text("draw cases"));
+    log::info!("{}", heap::phase_text("draw cases"));
     alloc::reset();
     // The runner's phases come first, so its first draw is the cold one.
     runner_phases(board, io, declared)?;
@@ -179,8 +178,8 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     // These cases hold frames of their own, so this phase's heap line is logged as the
     // bench's own and does not count toward the budget's floors.
     alloc::log_allocs("slint cases");
-    inklog::info!(bench, "{}", heap::phase_text("slint cases"));
-    inklog::info!(bench, "done");
+    log::info!("{}", heap::phase_text("slint cases"));
+    log::info!("done");
     Ok(())
 }
 
@@ -218,7 +217,7 @@ fn pure_cases() {
         bench::pure(PURE_RUNS, &mut |sample| samples.push(sample));
     });
     for sample in samples {
-        inklog::info!(bench, "{sample}");
+        log::info!("{sample}");
     }
 }
 
@@ -245,20 +244,19 @@ fn draw_cases() -> anyhow::Result<()> {
         )
     });
     for sample in samples {
-        inklog::info!(bench, "{sample}");
+        log::info!("{sample}");
     }
     for line in counts {
-        inklog::info!(bench, "{line}");
+        log::info!("{line}");
     }
     heap::report("draw cases done");
     let used = COLD_USED.load(Ordering::Relaxed);
-    inklog::info!(
-        bench,
+    log::info!(
         "stack: cold draw thread, {COLD_STACK} bytes, worst high-water {used} bytes used, {} free",
         COLD_STACK.saturating_sub(used)
     );
     let waits = ran.context("a cold draw's thread did not spawn")?;
-    inklog::info!(bench, "spawn retries: {waits} waits of 10 ms");
+    log::info!("spawn retries: {waits} waits of 10 ms");
     Ok(())
 }
 
@@ -275,10 +273,10 @@ fn slint_cases() {
         })
     });
     for sample in samples {
-        inklog::info!(bench, "{sample}");
+        log::info!("{sample}");
     }
     for line in counts {
-        inklog::info!(bench, "{line}");
+        log::info!("{line}");
     }
     heap::report("slint cases done");
     stack("slint thread, after the slint cases");
@@ -299,7 +297,7 @@ fn heap_after_case() {
     heap::report("slint case");
     // SAFETY: the call only reads allocator counters.
     let big = unsafe { sys::heap_caps_get_largest_free_block(sys::MALLOC_CAP_SPIRAM) };
-    inklog::info!(bench, "heap [slint case]: largest psram block {big}");
+    log::info!("heap [slint case]: largest psram block {big}");
 }
 
 /// A narrow look, as a checkbox's box is: every row is a few words, so the cost of starting a
@@ -350,11 +348,10 @@ fn loads(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
             )
         });
         if look {
-            inklog::info!(bench, "{wire}");
+            log::info!("{wire}");
         }
         let (pack, wire) = (pack.median_us, wire.median_us);
-        inklog::info!(
-            bench,
+        log::info!(
             "load [{}x{}]: pack {} ms, wire {} ms (spi wait {} ms), touch 0 ms, \
              median of {LOAD_RUNS}",
             area.w,
@@ -445,7 +442,7 @@ fn clock_test(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
         dev.set_load_clock(CLOCKS[0])?;
         let w = load_and_read(dev, screen, &whole)?.0;
         let b = load_and_read(dev, BAND, &band)?.0;
-        inklog::info!(bench, "clock [ref {name}]: whole {w:016x}, band {b:016x}");
+        log::info!("clock [ref {name}]: whole {w:016x}, band {b:016x}");
         reference.push((w, b));
         words.push((whole, band));
     }
@@ -467,13 +464,12 @@ fn clock_test(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
                             whole_ms.push(took.as_millis());
                         }
                     }
-                    Err(e) => inklog::warn!(bench, "clock [{hz}]: {e:?}"),
+                    Err(e) => log::warn!("clock [{hz}]: {e:?}"),
                 }
             }
         }
         whole_ms.sort_unstable();
-        inklog::info!(
-            bench,
+        log::info!(
             "clock [{:.1}]: {clean} of {loads} clean, load {} ms",
             f64::from(hz) / 1e6,
             whole_ms.get(whole_ms.len() / 2).copied().unwrap_or(0)
@@ -525,10 +521,9 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
             _ => alloc::mark(&format!("page turn, {name}")),
         }
         for line in waits {
-            inklog::info!(bench, "{line}");
+            log::info!("{line}");
         }
-        inklog::info!(
-            bench,
+        log::info!(
             "turn [{from} -> {}]: draw {} ms, load {} ms, show {} ms, total {} ms \
              ({}{}, {} updates, {} walks)",
             page.name(),
@@ -558,8 +553,7 @@ fn log_split(page: &str, draw: Duration, parts: &profile::Report) {
         .iter()
         .map(|&p| format!("{} {}", p.name(), parts.us(p)))
         .collect();
-    inklog::info!(
-        bench,
+    log::info!(
         "bench [turn/{page} split]: total {} us: {}, other {} us, {} guards",
         draw.as_micros(),
         names.join(", "),
@@ -575,13 +569,13 @@ fn at_rest() {
 
 /// The pixel hash of the frame shown, in the form `desktop hashes` prints, and its bands.
 fn log_hash(name: &str, frame: &Frame) {
-    inklog::info!(bench, "hash [{name}]: {:08x}", frame.hash());
+    log::info!("hash [{name}]: {:08x}", frame.hash());
     let bands: Vec<String> = frame
         .band_hashes(108)
         .iter()
         .map(|h| format!("{h:08x}"))
         .collect();
-    inklog::info!(bench, "bands [{name}]: {}", bands.join(" "));
+    log::info!("bands [{name}]: {}", bands.join(" "));
 }
 
 /// A controller that adds up the time its loads take and keeps its log lines for after the turn.
@@ -644,15 +638,14 @@ fn cores<R>(phase: &str, f: impl FnOnce() -> R) -> R {
                     u64::from(b.idle[i].wrapping_sub(a.idle[i])) * 100 / u64::from(span),
                 )
             };
-            inklog::info!(
-                bench,
+            log::info!(
                 "cores [{phase}]: core0 {} % busy, core1 {} % busy, over {} ms",
                 busy(0),
                 busy(1),
                 span / 1000
             );
         }
-        _ => inklog::warn!(bench, "cores [{phase}]: no idle task found"),
+        _ => log::warn!("cores [{phase}]: no idle task found"),
     }
     out
 }
@@ -768,7 +761,7 @@ fn runner_phases(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()
         }
     }
     let Some(tap) = pressed else {
-        inklog::warn!(bench, "allocs: no page has a control; no press measured");
+        log::warn!("allocs: no page has a control; no press measured");
         runner.next().hide()?;
         return Ok(());
     };
@@ -831,8 +824,7 @@ fn sweep_draws(limit: usize) -> anyhow::Result<()> {
         .map(|(cold, warm)| format!("{} {}/{}", cold.0, cold.1, warm.1))
         .collect();
     let (internal, psram) = heap::lowest();
-    inklog::info!(
-        bench,
+    log::info!(
         "sweep [{limit}]: all {} pages: first draw {} ms, cold {} ms, warm {} ms, \
          internal lowest during the draws {internal}, psram lowest during the draws {psram}; \
          cold/warm ms by page: {}",
@@ -853,8 +845,7 @@ fn stack(whose: &str) {
     let at = std::ptr::from_ref(&marker) as usize;
     // SAFETY: a null handle asks for the calling task's own high-water mark.
     let free = unsafe { sys::uxTaskGetStackHighWaterMark(std::ptr::null_mut()) } as usize;
-    inklog::info!(
-        bench,
+    log::info!(
         "stack: {whose}, {} bytes in {} (at {at:#x}), high-water {} bytes used, {free} free",
         crate::SLINT_STACK,
         if alloc::in_psram(at) {
@@ -882,8 +873,7 @@ pub fn taps(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     let screen = E1003.screen();
     let frame = Frame::new(E1003);
     while io.try_next().is_some() {}
-    inklog::info!(
-        bench,
+    log::info!(
         "taps: now tap the screen ten times, a second or so apart, then hold a finger down \
          for about three seconds"
     );
@@ -900,32 +890,28 @@ pub fn taps(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
             let (ms, sub) = (us / 1000, us % 1000);
             match report {
                 gt911::Report::Touching { fingers, x, y } => {
-                    inklog::info!(bench, "taps: {ms}.{sub:03} T{fingers} {x} {y}");
+                    log::info!("taps: {ms}.{sub:03} T{fingers} {x} {y}");
                     if last.is_none_or(|l| at.saturating_duration_since(l) > LIFT_AFTER) {
                         touches += 1;
                         let ms = at.saturating_duration_since(start).as_millis();
-                        inklog::info!(bench, "taps: touch {touches} begins at {ms} ms");
+                        log::info!("taps: touch {touches} begins at {ms} ms");
                     }
                     last = Some(at);
                 }
                 _ => {
-                    inklog::info!(bench, "taps: {ms}.{sub:03} lift");
+                    log::info!("taps: {ms}.{sub:03} lift");
                     last = None;
                 }
             }
         }
     }
-    inklog::info!(
-        bench,
-        "taps: {touches} touches, {reports} reports, {loads} loads"
-    );
+    log::info!("taps: {touches} touches, {reports} reports, {loads} loads");
     let (deepest, dropped, longest_us) = io.stats();
-    inklog::info!(
-        bench,
+    log::info!(
         "taps: queue deepest {deepest} of {}, {dropped} dropped; longest wake to end of read \
          {longest_us} us",
         crate::io::QUEUE
     );
-    inklog::info!(bench, "done");
+    log::info!("done");
     Ok(())
 }

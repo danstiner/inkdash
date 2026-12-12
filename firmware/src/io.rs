@@ -171,15 +171,11 @@ impl Worker {
         unsafe { sys::vTaskPrioritySet(std::ptr::null_mut(), PRIORITY) };
         // SAFETY: a null handle names the calling task.
         let priority = unsafe { sys::uxTaskPriorityGet(std::ptr::null_mut()) };
-        inklog::info!(
-            app,
-            "io thread on core {:?}, priority {priority}",
-            cpu::core()
-        );
+        log::info!("io thread on core {:?}, priority {priority}", cpu::core());
         let mut touch = match Touch::new(&mut i2c, pin, gt) {
             Ok(touch) => touch,
             Err(e) => {
-                inklog::error!(touch, "{e:?}");
+                log::error!("touch: {e:?}");
                 crate::idle();
             }
         };
@@ -193,7 +189,7 @@ impl Worker {
             match touch.next(&mut i2c, wait, &shared.wake, &shared.stats) {
                 Ok(report) => {
                     if let Some(n) = failing.recovered() {
-                        inklog::info!(touch, "working again after {n} errors");
+                        log::info!("touch working again after {n} errors");
                     }
                     if let Some(report) = report {
                         self.send(report);
@@ -201,8 +197,8 @@ impl Worker {
                 }
                 Err(e) => {
                     match failing.failed(Instant::now()) {
-                        Some(Note::First) => inklog::error!(touch, "{e:?}"),
-                        Some(still) => inklog::error!(touch, "still failing, {still}"),
+                        Some(Note::First) => log::error!("touch: {e:?}"),
+                        Some(still) => log::error!("touch still failing, {still}"),
                         None => {}
                     }
                     // A failing bus returns at once; do not spin on it.
@@ -218,7 +214,7 @@ impl Worker {
             && self.warned.is_none_or(|t| t.elapsed() >= ERROR_EVERY)
         {
             self.warned = Some(Instant::now());
-            inklog::warn!(touch, "the UI thread is behind; {n} reports dropped so far");
+            log::warn!("touch: the UI thread is behind; {n} reports dropped so far");
         }
     }
 
@@ -235,9 +231,9 @@ impl Worker {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner()) = Some((c, Instant::now()));
                 if let Some(n) = self.sensor.recovered() {
-                    inklog::info!(sensor, "temperature: reading again after {n} errors");
+                    log::info!("temperature: reading again after {n} errors");
                 }
-                inklog::debug!(sensor, "temperature: {c:.1} C");
+                log::debug!("temperature: {c:.1} C");
                 #[cfg(feature = "bench")]
                 stack();
             }
@@ -245,9 +241,9 @@ impl Worker {
                 // Handled: the last reading stands.
                 match self.sensor.failed(Instant::now()) {
                     Some(Note::First) => {
-                        inklog::warn!(sensor, "temperature: {e:?}; keeping the last reading");
+                        log::warn!("temperature: {e:?}; keeping the last reading");
                     }
-                    Some(still) => inklog::warn!(sensor, "temperature: still failing, {still}"),
+                    Some(still) => log::warn!("temperature: still failing, {still}"),
                     None => {}
                 }
             }
@@ -262,8 +258,7 @@ fn stack() {
     // SAFETY: a null handle asks for the calling task's own high-water mark.
     let free = unsafe { sys::uxTaskGetStackHighWaterMark(std::ptr::null_mut()) } as usize;
     let size = sys::CONFIG_ESP_MAIN_TASK_STACK_SIZE as usize;
-    inklog::info!(
-        bench,
+    log::info!(
         "stack: io thread, {size} bytes, high-water {} bytes used, {free} free",
         size.saturating_sub(free)
     );

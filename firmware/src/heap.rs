@@ -17,8 +17,7 @@ fn snapshot() -> [usize; 4] {
 /// Logs the free and lowest-ever free bytes of internal RAM and PSRAM, at debug: a diagnostic.
 pub fn log(when: &str) {
     let [i_free, i_low, p_free, p_low] = snapshot();
-    inklog::debug!(
-        heap,
+    log::debug!(
         "{when}: internal free {i_free} (lowest {i_low}), psram free {p_free} (lowest {p_low})"
     );
 }
@@ -27,8 +26,7 @@ pub fn log(when: &str) {
 #[cfg(feature = "bench")]
 pub fn report(when: &str) {
     let [i_free, i_low, p_free, p_low] = snapshot();
-    inklog::info!(
-        heap,
+    log::info!(
         "heap [{when}]: internal free {i_free} (lowest {i_low}), psram free {p_free} (lowest {p_low})"
     );
 }
@@ -77,5 +75,5 @@ pub fn phase_text(when: &str) -> String {
 /// Logs the free bytes and the lowest since the last window began, then begins the next.
 #[cfg(feature = "bench")]
 pub fn phase(when: &str) {
-    inklog::info!(heap, "{}", phase_text(when));
+    log::info!("{}", phase_text(when));
 }

@@ -33,7 +33,7 @@ case ",$FEATURES," in
         ;;
 esac
 LOG=out/bench.log UNTIL='bench: (done|failed)|task_wdt' scripts/flash.sh "${1:-900}" > /dev/null
-grep -aE ' [EWIDT] (bench|heap): ((bench|turn|load|hash|cores|allocs|heap|sweep|clock) \[|stack:|done)' out/bench.log | sed -E 's/^ *[0-9]+\.[0-9]+ [EWIDT] [a-z]+: //'
+grep -aE ' [EWIDT] firmware::(bench|alloc|heap): ((bench|turn|load|hash|cores|allocs|heap|sweep|clock) \[|stack:|done)' out/bench.log | sed -E 's/^ *[0-9]+\.[0-9]+ [EWIDT] [a-z_:]+: //'
 
 if grep -aq 'task_wdt' out/bench.log; then
     echo "error: the task watchdog fired during the run; see out/bench.log." >&2
@@ -63,7 +63,7 @@ esac
 # The taps run has no pages to hash.
 case ",$FEATURES," in
     *,taps,*)
-        grep -aE ' [EWIDT] (bench: (taps:|stack: io)|app: io thread)' out/bench.log | sed -E 's/^ *[0-9]+\.[0-9]+ [EWIDT] [a-z]+: //'
+        grep -aE ' [EWIDT] firmware::[a-z_]+: (taps:|stack: io|io thread)' out/bench.log | sed -E 's/^ *[0-9]+\.[0-9]+ [EWIDT] [a-z_:]+: //'
         exit 0
         ;;
 esac
@@ -71,7 +71,7 @@ esac
 wait "$hashes_pid" || { echo "error: desktop hashes failed." >&2; exit 1; }
 hashes_pid=
 expected=$(cat "$hashes")
-seen=$(grep -aE ' [EWIDT] bench: hash \[' out/bench.log | sed 's/^.*hash \[\([a-z-]*\)\]: \([0-9a-f]*\).*$/\1 \2/')
+seen=$(grep -aE ' [EWIDT] firmware::bench: hash \[' out/bench.log | sed 's/^.*hash \[\([a-z-]*\)\]: \([0-9a-f]*\).*$/\1 \2/')
 printf '%s\n' "$expected" | while read -r name want; do
     printf '%s\n' "$seen" | awk -v n="$name" '$1 == n { found = 1 } END { exit !found }' || {
         echo "error: no hash for $name in out/bench.log." >&2

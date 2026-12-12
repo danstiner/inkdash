@@ -12,12 +12,12 @@ pub const NOTE_EVERY: Duration = Duration::from_secs(10 * 60);
 ///
 /// ```ignore
 /// match streak.failed(Instant::now()) {
-///     Some(Note::First) => inklog::warn!(touch, "{e:?}"),
-///     Some(still) => inklog::warn!(touch, "still failing, {still}"),
+///     Some(Note::First) => log::warn!("{e:?}"),
+///     Some(still) => log::warn!("still failing, {still}"),
 ///     None => {}
 /// }
 /// if let Some(times) = streak.recovered() {
-///     inklog::info!(touch, "recovered after {times} failures");
+///     log::info!("recovered after {times} failures");
 /// }
 /// ```
 pub struct Streak {
