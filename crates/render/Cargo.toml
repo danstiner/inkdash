@@ -10,6 +10,12 @@ publish = false
 # Pinned exactly: `Surface::mark_near` calls a private Slint API. Recheck it on a bump.
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software"] }
 
+profile = { path = "../profile" }
+
+[features]
+# Times the parts of a draw (`profile::start` and `stop`); changes nothing it draws.
+profile = ["profile/on"]
+
 [dev-dependencies]
 golden = { path = "../golden" }
 

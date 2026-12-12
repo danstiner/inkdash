@@ -76,6 +76,75 @@ fn timed(
     sample(name, SCREEN, us)
 }
 
+/// The profiled parts of one run: its time as `Instant` saw it, and what each part took of it.
+#[cfg(feature = "profile")]
+struct Split {
+    us: u64,
+    parts: profile::Report,
+}
+
+/// Runs `f` with the timers on.
+#[cfg(feature = "profile")]
+fn profiled(f: impl FnOnce()) -> Split {
+    profile::start();
+    let start = Instant::now();
+    f();
+    let us = start.elapsed().as_micros() as u64;
+    Split {
+        us,
+        parts: profile::stop(),
+    }
+}
+
+/// The fastest of `runs` profiled runs of `f`, each after `setup`.
+#[cfg(feature = "profile")]
+fn best_split(runs: u32, mut setup: impl FnMut(), mut f: impl FnMut()) -> Split {
+    setup();
+    f();
+    (0..runs.max(1))
+        .map(|_| {
+            setup();
+            profiled(&mut f)
+        })
+        .min_by_key(|s| s.us)
+        .expect("at least one run")
+}
+
+/// Two lines for a profiled run: the time of each part, and the work behind them. `other` is
+/// what no part holds.
+#[cfg(feature = "profile")]
+fn split_lines(what: &str, s: &Split, count: &mut dyn FnMut(String)) {
+    use profile::Part;
+    let part = |p: Part| format!("{} {}", p.name(), s.parts.us(p));
+    let names: Vec<String> = profile::PARTS.iter().map(|&p| part(p)).collect();
+    count(format!(
+        "bench [{what} split]: total {} us: {}, other {} us",
+        s.us,
+        names.join(", "),
+        s.us.saturating_sub(s.parts.total_us()),
+    ));
+    count(format!(
+        "bench [{what} split counts]: blend {} lines, {} guards",
+        s.parts.calls(Part::Blend),
+        s.parts.guards(),
+    ));
+}
+
+/// What one guard costs: the clock read twice and the bookkeeping, in nanoseconds.
+#[cfg(feature = "profile")]
+fn guard_cost(count: &mut dyn FnMut(String)) {
+    const N: u64 = 20_000;
+    let split = profiled(|| {
+        for _ in 0..N {
+            drop(black_box(profile::enter(profile::Part::Blend)));
+        }
+    });
+    count(format!(
+        "bench [profile guard]: {} ns each",
+        split.us * 1000 / N
+    ));
+}
+
 fn counted(what: &str, before: Work, after: Work, updates: usize) -> String {
     format!(
         "bench [{what} counts]: {} walks, {} of the whole scene, {} lines blended, \
@@ -97,19 +166,29 @@ pub fn draws_of_pages(
     stack: usize,
     cold_done: fn(),
     report: &mut dyn FnMut(Sample),
+    #[cfg_attr(not(feature = "profile"), allow(unused))] count: &mut dyn FnMut(String),
 ) -> io::Result<u32> {
     let views = ui::gallery::views();
     let mut waits = 0;
+    #[cfg(feature = "profile")]
+    guard_cost(count);
     // Cold first: a thread's stack is a whole block of internal RAM, which drawing a page
     // here, as `warm_caches` does, leaves too broken up on a device.
     let mut cold = Vec::new();
-    for &(_, view) in views {
-        cold.push(cold_draws(view, runs, (stack, cold_done), &mut waits)?);
+    for &(page, view) in views {
+        cold.push(cold_draws(
+            page,
+            view,
+            runs,
+            (stack, cold_done),
+            &mut waits,
+            count,
+        )?);
     }
     warm_caches(views);
     for (&(page, view), cold) in views.iter().zip(cold) {
         report(sample(name(&["page", page, "cold"]), SCREEN, cold));
-        warm_draws(page, view, runs, report);
+        warm_draws(page, view, runs, report, count);
     }
     Ok(waits)
 }
@@ -167,13 +246,15 @@ fn spawn<T: Send + 'static>(
 
 /// `runs` draws of `view`, each on a fresh thread.
 fn cold_draws(
+    #[cfg_attr(not(feature = "profile"), allow(unused))] page: &str,
     view: View,
     runs: u32,
     (stack, cold_done): (usize, fn()),
     waits: &mut u32,
+    #[cfg_attr(not(feature = "profile"), allow(unused))] count: &mut dyn FnMut(String),
 ) -> io::Result<Vec<u64>> {
     let zones = Zones::default();
-    (0..runs.clamp(1, 5))
+    let cold = (0..runs.clamp(1, 5))
         .map(|_| {
             spawn(stack, waits, move || {
                 ui::fonts::install().expect("fonts install on a new thread");
@@ -187,11 +268,35 @@ fn cold_draws(
             })
             .map(|cold| cold.join().expect("the cold draw finished"))
         })
-        .collect()
+        .collect::<io::Result<Vec<u64>>>()?;
+    // One more cold draw, with the timers on, so they do not touch the times above.
+    #[cfg(feature = "profile")]
+    {
+        let split = spawn(stack, waits, move || {
+            ui::fonts::install().expect("fonts install on a new thread");
+            let (surface, app) = Surface::new(E1003, || show(view));
+            let split = profiled(|| {
+                black_box(surface.render(&zones));
+            });
+            hide(&app);
+            cold_done();
+            split
+        })?
+        .join()
+        .expect("the cold draw finished");
+        split_lines(&format!("page/{page}/cold"), &split, count);
+    }
+    Ok(cold)
 }
 
 /// The same component drawn again and again, on this thread.
-fn warm_draws(page: &str, view: View, runs: u32, report: &mut dyn FnMut(Sample)) {
+fn warm_draws(
+    page: &str,
+    view: View,
+    runs: u32,
+    report: &mut dyn FnMut(Sample),
+    #[cfg_attr(not(feature = "profile"), allow(unused))] count: &mut dyn FnMut(String),
+) {
     let zones = Zones::default();
     let (surface, app) = Surface::new(E1003, || show(view));
     report(timed(
@@ -202,6 +307,17 @@ fn warm_draws(page: &str, view: View, runs: u32, report: &mut dyn FnMut(Sample))
             black_box(surface.render(&zones));
         },
     ));
+    #[cfg(feature = "profile")]
+    {
+        let split = best_split(
+            runs,
+            || {},
+            || {
+                black_box(surface.render(&zones));
+            },
+        );
+        split_lines(&format!("page/{page}/warm"), &split, count);
+    }
     hide(&app);
 }
 

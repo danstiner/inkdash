@@ -182,7 +182,7 @@ pub fn dashboard_golden() -> Result<(), String> {
 
 /// A twelve-hour home and a 24-hour one, the way the add-on writes them.
 fn homes() -> [Option<protocol::Locale<'static>>; 2] {
-    use protocol::{Locale, Period, TimeFormat};
+    use protocol::{ClockFormat, HourFormat, Locale, Period, TimeFormat};
     const PERIODS: [Period; 2] = [
         Period {
             from: 0,
@@ -200,7 +200,10 @@ fn homes() -> [Option<protocol::Locale<'static>>; 2] {
                 pattern: "{h}:{mm} {p}",
                 with_weekday: "{E} {h}:{mm} {p}",
                 periods: PERIODS[..].into(),
-                bare: Some("{h}:{mm}"),
+                clock: ClockFormat {
+                    hours: HourFormat::h,
+                    separator: ":",
+                },
             },
             ..Locale::FALLBACK
         }),
