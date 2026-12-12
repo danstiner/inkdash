@@ -88,10 +88,7 @@ fn a_press_and_its_release_allocate_nothing() {
         tap: Rect::new(84, 84, 232, 112),
     };
     let area = drawn.aligned(&E1003);
-    let look = Look {
-        area,
-        release: Waveform::Du,
-    };
+    let look = Look { area };
     let (shown, pressed) = (Frame::new(E1003), Frame::filled(E1003, 0));
     let (shown, pressed) = (&shown.levels, &pressed.levels);
     let mut s = Scheduler::new(E1003);
@@ -132,7 +129,6 @@ fn control(x: u16, y: u16) -> (ControlBox, Look) {
     let tap = Rect::new(x - 16, y - 16, 232, 112);
     let look = Look {
         area: drawn.aligned(&E1003),
-        release: Waveform::Du,
     };
     (ControlBox { drawn, tap }, look)
 }
