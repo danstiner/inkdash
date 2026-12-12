@@ -6,5 +6,5 @@
      0.140 I bench: load [1872x1404]: pack 40 ms, wire 450 ms (spi wait 410 ms), touch 0 ms, median of 3
      0.200 I bench: turn [buttons -> text]: draw 500 ms, load 400 ms, show 99 ms, total 999 ms (diff, 1 updates, 1 walks)
      0.300 I bench: turn [icons -> text]: draw 501 ms, load 400 ms, show 100 ms, total 1001 ms (diff, 1 updates, 1 walks)
-     0.400 I bench: heap [boot]: internal free 200000, lowest in phase 145723, psram free 3000000, lowest in phase 2000000
-     0.500 I bench: heap [text]: internal free 100000, lowest in phase 65055, psram free 2500000, lowest in phase 999999
+     0.400 I heap: heap [boot]: internal free 200000, lowest in phase 145723, psram free 3000000, lowest in phase 2000000
+     0.500 I heap: heap [text]: internal free 100000, lowest in phase 65055, psram free 2500000, lowest in phase 999999

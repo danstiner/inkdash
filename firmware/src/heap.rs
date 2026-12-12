@@ -28,7 +28,7 @@ pub fn log(when: &str) {
 pub fn report(when: &str) {
     let [i_free, i_low, p_free, p_low] = snapshot();
     log::info!(
-        target: "bench",
+        target: "heap",
         "heap [{when}]: internal free {i_free} (lowest {i_low}), psram free {p_free} (lowest {p_low})"
     );
 }
@@ -77,5 +77,5 @@ pub fn phase_text(when: &str) -> String {
 /// Logs the free bytes and the lowest since the last window began, then begins the next.
 #[cfg(feature = "bench")]
 pub fn phase(when: &str) {
-    log::info!(target: "bench", "{}", phase_text(when));
+    log::info!(target: "heap", "{}", phase_text(when));
 }

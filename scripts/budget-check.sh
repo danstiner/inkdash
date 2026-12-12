@@ -39,7 +39,7 @@ measure() {
             n = $0; sub(/^.*wire /, "", n); sub(/ ms.*$/, "", n)
             put("device.load.whole_ms", n)
         }
-        /bench: heap \[.*\]: internal free [0-9]+, lowest in phase/ {
+        /heap: heap \[.*\]: internal free [0-9]+, lowest in phase/ {
             n = $0; sub(/^.*internal free [0-9]+, lowest in phase /, "", n); sub(/,.*$/, "", n)
             less("device.internal_ram.lowest_free_bytes", n)
             n = $0; sub(/^.*psram free [0-9]+, lowest in phase /, "", n); sub(/[^0-9].*$/, "", n)
