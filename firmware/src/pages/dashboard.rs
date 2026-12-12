@@ -4,7 +4,7 @@
 //! The loop wakes for a touch, a post from the link thread (`io::Waker`) and the next visible
 //! change (`Live::wait`); nothing repeats.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use protocol::{DashState, UtcMillis};
 use render::{Cleanup, Event, Runner};
@@ -51,12 +51,6 @@ pub fn event(_: Page, _: Event) {}
 /// Runs after the page turned and was drawn.
 pub fn turned(_: Page) {}
 
-/// A change drawn and not yet shown: what to log when the panel has settled.
-struct Pending {
-    kind: &'static str,
-    time: String,
-}
-
 /// The UI thread's side: the update it shows, and what is on the panel of it.
 pub struct Live {
     held: Update,
@@ -68,7 +62,6 @@ pub struct Live {
     due: Option<UtcMillis>,
     /// The local day of the last cleanup, or of the first look.
     cleaned: Option<i64>,
-    pending: Option<Pending>,
 }
 
 impl Live {
@@ -81,7 +74,6 @@ impl Live {
             drawn: ClockText::default(),
             due: None,
             cleaned: None,
-            pending: None,
         }
     }
 
@@ -108,13 +100,10 @@ impl Live {
         self.due = dashboard::changes_at(&seen);
         if text == self.drawn {
             if posted {
-                log::info!("state: unchanged");
+                log::debug!("state: unchanged");
             }
             return;
         }
-        flush(&mut self.pending, runner, false);
-        let kind = if posted { "state" } else { "tick" };
-        let time = text.time.clone();
         // A new local day, by the clock alone: the labels come and go with the add-on.
         let today = dashboard::local_date(&seen);
         let midnight = today.is_some_and(|d| dashboard::cleanup_due(d, self.cleaned));
@@ -122,9 +111,15 @@ impl Live {
         self.drawn = text;
         let device = runner.controller();
         device.refresh_temperature();
-        device.record(true);
         let widest = &mut self.widest;
+        let t = Instant::now();
         runner.change(|app| dashboard::show(app, &seen, widest));
+        let ms = t.elapsed().as_millis();
+        if posted {
+            log::debug!("state update: render {ms} ms");
+        } else {
+            log::debug!("time {}: render {ms} ms", self.drawn.time);
+        }
         if midnight {
             // One pass: the digits and the names, and with them everything left in DU or black
             // and white since the last night.
@@ -134,40 +129,7 @@ impl Live {
                 Cleanup::Whole => log::debug!("midnight cleanup: whole screen"),
             }
         }
-        self.pending = Some(Pending { kind, time });
     }
-
-    /// Logs the updates of the last change once the panel has settled.
-    pub fn settled(&mut self, runner: &mut Runner<ui::App, Device>) {
-        flush(&mut self.pending, runner, true);
-    }
-}
-
-/// Logs the change's updates, as the panel showed them. `settled`: nothing more will come.
-fn flush(pending: &mut Option<Pending>, runner: &mut Runner<ui::App, Device>, settled: bool) {
-    let Some(Pending { kind, time }) = pending.take() else {
-        return;
-    };
-    let device = runner.controller();
-    let shows = device.shows();
-    if shows.is_empty() {
-        let why = if settled {
-            "nothing drawn"
-        } else {
-            "replaced before it was shown"
-        };
-        log::info!("{kind} {time}: {why}");
-    }
-    for (waveform, area, ms) in shows {
-        log::info!(
-            "{kind} {time}: {waveform} {}x{} at ({}, {}), {ms} ms",
-            area.w,
-            area.h,
-            area.x,
-            area.y
-        );
-    }
-    device.record(false);
 }
 
 /// What the device has seen: the update, and the wall clock.

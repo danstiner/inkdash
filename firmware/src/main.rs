@@ -397,7 +397,6 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
                 log_press(&timing, &mut inks);
             }
             looks.settled(&runner);
-            live.settled(&mut runner);
         }
         if let Some(event) = step.event {
             pages::event(page, event);
