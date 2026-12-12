@@ -7,6 +7,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use esp_idf_svc::hal::reset;
 use esp_idf_svc::ota::{EspOta, SlotState};
 use esp_idf_svc::systime::EspSystemTime;
 use link::confirm::{Decision, Seen, decide};
@@ -126,9 +127,13 @@ pub fn fail(why: &str) {
     match pending() {
         Ok(true) => {
             log::error!("ota: {why}; rolling back");
-            // Returns only when it could not: no other app to go back to.
-            let result = EspOta::new().map(|mut ota| ota.mark_running_slot_invalid_and_reboot());
-            log::error!("ota: rollback failed: {result:?}");
+            // Returns only when ESP-IDF finds no confirmed slot to go back to, as after a USB
+            // flash, which leaves the other slot with no state. The bootloader still replaces
+            // a pending slot at any reset, so reset.
+            match EspOta::new().map(|mut ota| ota.mark_running_slot_invalid_and_reboot()) {
+                Ok(e) | Err(e) => log::error!("ota: marking the slot invalid: {e}; resetting"),
+            }
+            reset::restart()
         }
         Ok(false) => log::error!("ota: {why}; nothing pending to roll back"),
         Err(e) => log::error!("ota: {why}; slot state: {e:?}"),
