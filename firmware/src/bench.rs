@@ -12,7 +12,9 @@ use esp_idf_svc::hal::task::watchdog::{TWDTConfig as Config, TWDTDriver};
 #[cfg(feature = "sweep")]
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs};
 use esp_idf_svc::sys;
-use render::{Controller, E1003, Frame, Pipeline, Rect, Runner, Waveform, Zones, send};
+use render::{
+    Controller, E1003, Frame, Pipeline, Rect, Runner, Waveform, Zones, send, send_loaded,
+};
 use slint::{ComponentHandle, Model};
 use ui::gallery::Gallery;
 
@@ -476,8 +478,9 @@ fn clock_test(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A page change: from the call to `advance` to the last wait. `draw` is `advance`, `load` is
-/// the loads and `show` the rest: waveforms, waits and table switches.
+/// A page change: from the call to `redraw` to the last wait. `draw` is `redraw`, with the load
+/// that goes out while it draws (`streamed`), `load` is what loads came after it, and `show` the
+/// rest: waveforms, waits and table switches.
 fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyhow::Result<()> {
     let mut page = Gallery::default();
     for turn in 0..turn_count() {
@@ -487,23 +490,26 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
         let mut loaded = Duration::ZERO;
         let mut waits = Vec::new();
         alloc::reset();
-        let (updates, draw, total) = cores(&format!("turn {}", page.name()), || {
+        let (updates, streamed, draw, total) = cores(&format!("turn {}", page.name()), || {
             #[cfg(feature = "profile")]
             profile::start();
             let t = Instant::now();
-            let updates = pipe.redraw(|app| page.apply(app), zones);
-            let draw = t.elapsed();
-            #[cfg(feature = "profile")]
-            log_split(page.name(), draw, &profile::stop());
             let mut timed = Timed {
                 dev: &mut *dev,
                 loaded: &mut loaded,
                 waits: &mut waits,
             };
+            let (updates, streamed) =
+                timed.stream(|rows| pipe.redraw_with(|app| page.apply(app), zones, rows));
+            let draw = t.elapsed();
+            #[cfg(feature = "profile")]
+            log_split(page.name(), draw, &profile::stop());
             for update in &updates {
-                send(&mut timed, update, pipe.shown()).expect("the panel takes the update");
+                let loaded = streamed && update.area == E1003.screen();
+                send_loaded(&mut timed, update, pipe.shown(), loaded)
+                    .expect("the panel takes the update");
             }
-            (updates, draw, t.elapsed())
+            (updates, streamed, draw, t.elapsed())
         });
         // Each turn is a phase of its own, so the heap's lowest is each page's. The first turn of
         // the first round is the cold one, and the one that starts the second the warm one.
@@ -518,7 +524,7 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
         }
         log::info!(
             "turn [{from} -> {}]: draw {} ms, load {} ms, show {} ms, total {} ms \
-             ({}, {} updates, {} walks)",
+             ({}{}, {} updates, {} walks)",
             page.name(),
             draw.as_millis(),
             loaded.as_millis(),
@@ -529,6 +535,7 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
             } else {
                 "diff"
             },
+            if streamed { ", streamed" } else { "" },
             updates.len(),
             pipe.draws() - walks,
         );
@@ -598,6 +605,10 @@ impl Controller for Timed<'_, '_> {
         let loaded = self.dev.load_run(area, source, words);
         *self.loaded += t.elapsed();
         loaded
+    }
+
+    fn stream<R>(&mut self, draw: impl FnOnce(&mut dyn FnMut(&[u16], u16)) -> R) -> (R, bool) {
+        self.dev.stream(draw)
     }
 
     fn show(&mut self, area: Rect, waveform: Waveform) -> anyhow::Result<()> {

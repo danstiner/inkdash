@@ -1,7 +1,8 @@
 mod fake;
 
+use embedded_hal::spi::SpiBus;
 use fake::{Event, Fake};
-use it8951::{Area, Error, It8951, Mode};
+use it8951::{Area, CHUNK, Error, It8951, Mode};
 
 type Driver = It8951<fake::Spi, fake::Cs, fake::Rdy, fake::Rst, fake::Delay>;
 
@@ -436,4 +437,117 @@ fn a_source_that_does_not_fit(mirror: bool) {
     }
     assert!(fake.words().is_empty());
     d.load_from(a, area(0, 0, 16, 10), &[0; 40], || {}).unwrap();
+}
+
+/// `a` loaded out of `source` as a caller that draws it feeds it: `step` more rows become final
+/// at a time, and a chunk of `chunk` bytes goes out once it is full, or once the last row is in.
+/// The rows not final yet hold garbage, so a load that reads one sends the wrong bytes.
+fn fed(fake: &Fake, mirror: bool, a: Area, source: Area, words: &[u16], step: u16, chunk: usize) {
+    let mut d = ready_driver(fake).mirror_x(mirror);
+    let mut rows = d.begin_load(a, source, words.len()).unwrap();
+    let stride = usize::from(source.w / 4);
+    let mut drawn = vec![0xDEAD; words.len()];
+    let mut buf = vec![0u8; chunk];
+    let mut ready = 0;
+    while !rows.is_done() {
+        let before = usize::from(ready);
+        ready = (ready + step).min(source.h);
+        let rows_in = before * stride..usize::from(ready) * stride;
+        drawn[rows_in.clone()].copy_from_slice(&words[rows_in]);
+        while rows.available(ready) >= chunk || (ready == source.h && rows.available(ready) > 0) {
+            let n = rows.pack(&drawn, ready, &mut buf);
+            assert!(n > 0);
+            d.bus().write(&buf[..n]).unwrap();
+        }
+        assert!(ready < source.h || rows.is_done(), "the last row is in");
+    }
+    d.finish_load(Ok(())).unwrap();
+}
+
+#[test]
+fn a_fed_load_sends_the_same_bytes() {
+    let source = area(0, 0, 1872, 1404);
+    let all = levels(1872 * 1404);
+    for mirror in [false, true] {
+        let words = pack(&all, 1872, mirror);
+        // Whole rows, chunk edges inside rows, a narrow area and the far corner.
+        for a in [
+            area(0, 0, 1872, 1404),
+            area(8, 3, 400, 50),
+            area(100, 300, 96, 40),
+            area(4, 0, 1868, 2),
+            area(1472, 1354, 400, 50),
+        ] {
+            let flat = Fake::new();
+            ready_driver(&flat)
+                .mirror_x(mirror)
+                .load_from(a, source, &words, || {})
+                .unwrap();
+            // One row, a few and many at a time, whole chunks and short ones.
+            for (step, chunk) in [(1, CHUNK), (7, CHUNK), (300, 1000), (1404, 64)] {
+                let via = Fake::new();
+                fed(&via, mirror, a, source, &words, step, chunk);
+                let why = format!("mirror {mirror} area {a:?} step {step} chunk {chunk}");
+                assert_eq!(via.pixel_bytes(), flat.pixel_bytes(), "{why}");
+                assert_eq!(via.pixel_frames(), 1, "{why}");
+                assert_eq!(via.memory(), flat.memory(), "{why}");
+                assert!(via.every_frame_flushed(), "{why}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_chunk_waits_for_the_rows_it_holds() {
+    let source = area(0, 0, 64, 40);
+    let words = pack(&levels(64 * 40), 64, false);
+    let fake = Fake::new();
+    let mut d = ready_driver(&fake);
+    let mut rows = d.begin_load(source, source, words.len()).unwrap();
+    // A row is 16 words: 32 bytes.
+    assert_eq!(rows.available(0), 0);
+    assert_eq!(rows.available(3), 96);
+    let mut buf = [0u8; 100];
+    assert_eq!(rows.pack(&words, 3, &mut buf), 96);
+    assert_eq!(rows.available(3), 0);
+    assert_eq!(rows.pack(&words, 3, &mut buf), 0);
+    assert!(!rows.is_done());
+    assert_eq!(rows.available(40), 37 * 32);
+    assert_eq!(rows.pack(&words, 40, &mut buf), 100);
+}
+
+#[test]
+fn a_fed_load_refuses_what_a_load_refuses_before_sending() {
+    let fake = Fake::new();
+    let mut d = ready_driver(&fake);
+    assert!(matches!(
+        d.begin_load(area(8, 8, 8, 2), area(12, 8, 8, 2), 4),
+        Err(Error::Area)
+    ));
+    assert!(matches!(
+        d.begin_load(area(8, 8, 8, 2), area(8, 8, 8, 2), 5),
+        Err(Error::Area)
+    ));
+    assert!(fake.words().is_empty());
+    assert_eq!(fake.pixel_frames(), 0);
+}
+
+#[test]
+fn a_fed_load_that_fails_closes_its_frame_and_ends_nothing() {
+    let fake = Fake::new();
+    let mut d = ready_driver(&fake);
+    let a = area(0, 0, 8, 2);
+    let mut rows = d.begin_load(a, a, 4).unwrap();
+    let mut buf = [0u8; 4];
+    assert_eq!(rows.pack(&[1, 2, 3, 4], 2, &mut buf), 4);
+    d.bus().write(&buf).unwrap();
+    assert!(matches!(
+        d.finish_load(Err(Error::NotReady)),
+        Err(Error::NotReady)
+    ));
+    assert!(fake.every_frame_flushed());
+    assert!(!fake.pairs().contains(&(0x6000, 0x0022)), "no load end");
+    // The next load starts clean.
+    d.load(a, &[1, 2, 3, 4], || {}).unwrap();
+    assert!(fake.pairs().contains(&(0x6000, 0x0022)));
 }

@@ -333,7 +333,7 @@ fn only_data_driven_text_elides() {
         assert!(!text.contains("elide: true"), "{file:?}");
     }
     let clock = std::fs::read_to_string(dir.join("widgets/clock.slint")).unwrap();
-    for digits in ["widest-probe := Display {", "time := Display {"] {
+    for digits in ["hours := Display {", "rest := Display {"] {
         let at = clock.find(digits).unwrap();
         let element = &clock[at..at + clock[at..].find('}').unwrap()];
         assert!(!element.contains("elide"), "{digits}");
