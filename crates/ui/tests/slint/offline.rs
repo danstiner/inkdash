@@ -1,0 +1,252 @@
+use golden::{eq, golden};
+use protocol::DashState;
+use render::{Pipeline, Rect, Waveform, Zones};
+use slint::ComponentHandle;
+use ui::View;
+use ui::clock::Widest;
+use ui::dashboard::{Seen, sample_state, show as say};
+
+use crate::clock::seen;
+use crate::dashboard::slots;
+use crate::looks::pipeline;
+
+/// The dashboard on a pipeline with the app's cuts, saying the sample home's minutes, or nothing
+/// when the device has no clock.
+struct Panel {
+    p: Pipeline<ui::App>,
+    widest: Widest,
+    home: DashState<'static>,
+}
+
+/// What the device has seen: the minute of the sample home, or no state, and the mark.
+#[derive(Clone, Copy)]
+struct Look {
+    minute: Option<i64>,
+    offline: bool,
+}
+
+const CLOCK: Look = Look {
+    minute: Some(9 * 60 + 41),
+    offline: false,
+};
+const NO_CLOCK: Look = Look {
+    minute: None,
+    offline: false,
+};
+
+impl Look {
+    fn offline(self) -> Look {
+        Look {
+            offline: true,
+            ..self
+        }
+    }
+
+    fn at(self, minute: i64) -> Look {
+        Look {
+            minute: Some(minute),
+            ..self
+        }
+    }
+}
+
+impl Panel {
+    fn say(&mut self, look: Look) {
+        say_look(self.p.next(), &self.home, look, &mut self.widest);
+    }
+
+    /// Shows `look` and draws the first page.
+    fn new(look: Look) -> Panel {
+        let p = pipeline(View::Dashboard);
+        let widest = Widest::new(p.next().measure_clock_digits());
+        let mut panel = Panel {
+            p,
+            widest,
+            home: sample_state(),
+        };
+        panel.say(look);
+        let cut = ui::cuts(panel.p.next());
+        panel.p.first(&Zones {
+            pictures: &[],
+            cut: &cut,
+        });
+        panel
+    }
+
+    /// Says `look`; what the panel is sent.
+    fn to(&mut self, look: Look) -> Vec<(Rect, Waveform)> {
+        self.say(look);
+        let cut = ui::cuts(self.p.next());
+        let zones = Zones {
+            pictures: &[],
+            cut: &cut,
+        };
+        let sent = self.p.advance(|_| {}, &zones);
+        sent.into_iter().map(|u| (u.area, u.waveform)).collect()
+    }
+}
+
+/// The slot's right-hand part under the weekday and date, where the mark goes with a clock.
+fn under_the_date(panel: &Panel) -> Rect {
+    let (slot, g) = (
+        slots(panel.p.next())[0],
+        panel.p.next().global::<ui::ClockText>(),
+    );
+    let end = (g.get_hours_width() + g.get_rest_width()).ceil() as u16;
+    let x = slot.x + end + 32;
+    Rect::new(x, slot.y + 120, slot.right() - x, 80)
+}
+
+/// The bottom margin, which a tray at the screen's middle is the only occupant of.
+const MARGIN_STRIP: Rect = Rect::new(0, 1372, 1872, 32);
+/// The tray's 24-px icon in the middle of the margin.
+const TRAY_ICON: Rect = Rect::new(924, 1376, 24, 24);
+
+pub fn the_mark_under_the_date_comes_and_goes_as_one_small_update() -> Result<(), String> {
+    let mut panel = Panel::new(CLOCK);
+    let place = under_the_date(&panel);
+    let on = panel.to(CLOCK.offline());
+    // Words in grey, so GC16; the box is the mark's and nothing else.
+    eq(on.len(), 1)?;
+    eq(on[0].1, Waveform::Gc16)?;
+    eq(place.holds(on[0].0), true)?;
+    // The mark is 32 px of icon, a gap and the word: a small box.
+    eq(on[0].0.w < 160 && on[0].0.h < 40, true)?;
+    // Clearing is one update over the same box, to paper: black and white, so DU.
+    let off = panel.to(CLOCK);
+    eq(off.len(), 1)?;
+    eq(off[0].0, on[0].0)?;
+    eq(off[0].1, Waveform::Du)
+}
+
+/// Whatever the minute does, the mark's box stays apart from the digits' by more than two ink
+/// bleeds, so the runner sends two updates and never one over both. The gap is the clock's 32 px
+/// between its block, as wide as the widest digits, and the names.
+pub fn a_minute_and_the_mark_are_two_updates() -> Result<(), String> {
+    let bleed = 2 * ui::INK_BLEED;
+    for (from, to) in [
+        (9 * 60 + 41, 9 * 60 + 42),
+        (9 * 60 + 59, 10 * 60),
+        (12 * 60 + 59, 13 * 60),
+        (8 * 60 + 8, 8 * 60 + 9),
+        (20 * 60 + 8, 20 * 60 + 9),
+    ] {
+        let mut panel = Panel::new(CLOCK.at(from));
+        let place = under_the_date(&panel);
+        let sent = panel.to(CLOCK.offline().at(to));
+        eq(sent.len(), 2)?;
+        let (digits, mark) = (sent[0], sent[1]);
+        eq((digits.1, mark.1), (Waveform::Du, Waveform::Gc16))?;
+        eq(place.holds(mark.0), true)?;
+        if digits.0.right() + bleed > mark.0.x {
+            return Err(format!(
+                "{from} to {to}: {:?} is within a bleed of {:?}",
+                digits.0, mark.0
+            ));
+        }
+        // With the mark up, a minute is the one update over the digits.
+        let tick = panel.to(CLOCK.offline().at(to + 1));
+        eq(tick.len(), 1)?;
+        eq(tick[0].1, Waveform::Du)?;
+        // And so is clearing it with a minute.
+        let clear = panel.to(CLOCK.at(to + 2));
+        eq(clear.len(), 2)?;
+        eq(clear.iter().all(|u| u.1 == Waveform::Du), true)?;
+    }
+    Ok(())
+}
+
+/// The mark starts 32 px past the time's block, which is as wide as the widest digits, and 32 is
+/// more than two ink bleeds: the seam the test above relies on.
+pub fn the_mark_keeps_a_gap_wider_than_two_ink_bleeds_from_the_time() -> Result<(), String> {
+    let panel = Panel::new(CLOCK.offline());
+    let space = panel.p.next().global::<ui::Space>().get_l();
+    eq(space, 32.0)?;
+    eq(space > f32::from(2 * ui::INK_BLEED), true)?;
+    let g = panel.p.next().global::<ui::ClockText>();
+    let block_end = (g.get_hours_width() + g.get_rest_width()).ceil() as u16;
+    eq(
+        under_the_date(&panel).x,
+        slots(panel.p.next())[0].x + block_end + 32,
+    )
+}
+
+pub fn without_a_clock_the_mark_is_an_icon_in_the_margin_s_tray() -> Result<(), String> {
+    let mut panel = Panel::new(NO_CLOCK);
+    let on = panel.to(NO_CLOCK.offline());
+    eq(on.len(), 1)?;
+    eq(on[0].1, Waveform::Gc16)?;
+    // Centred on the screen, which is the gutter between Bottom 2 and Bottom 3, and inside
+    // the bottom margin.
+    let area = on[0].0;
+    eq(MARGIN_STRIP.holds(area), true)?;
+    eq(area.x + area.w / 2, 936)?;
+    eq(area.w <= 40 && area.h <= 32, true)?;
+    let off = panel.to(NO_CLOCK);
+    eq(off.len(), 1)?;
+    eq(off[0].0, area)
+}
+
+pub fn the_mark_is_in_one_place_at_a_time() -> Result<(), String> {
+    let ink = |look: Look, r: Rect| {
+        let (surface, app) = crate::show(View::Dashboard);
+        let mut widest = Widest::new(app.measure_clock_digits());
+        say_look(&app, &sample_state(), look, &mut widest);
+        crate::page(&surface).crop(r).ink()
+    };
+    let panel = Panel::new(CLOCK);
+    let under = under_the_date(&panel);
+    // With a clock, under the date and not in the tray; without one, the other way round.
+    eq(ink(CLOCK.offline(), under).is_some(), true)?;
+    eq(ink(CLOCK.offline(), MARGIN_STRIP), None)?;
+    eq(ink(NO_CLOCK.offline(), under), None)?;
+    eq(ink(NO_CLOCK.offline(), TRAY_ICON).is_some(), true)
+}
+
+/// The tray is always there and normally empty, with a clock or without.
+pub fn the_tray_is_empty_unless_something_is_wrong() -> Result<(), String> {
+    for look in [CLOCK, NO_CLOCK] {
+        let (surface, app) = crate::show(View::Dashboard);
+        let mut widest = Widest::new(app.measure_clock_digits());
+        say_look(&app, &sample_state(), look, &mut widest);
+        eq(crate::page(&surface).crop(MARGIN_STRIP).ink(), None)?;
+    }
+    Ok(())
+}
+
+fn say_look(app: &ui::App, home: &DashState<'_>, look: Look, widest: &mut Widest) {
+    let seen = match look.minute {
+        Some(minute) => Seen {
+            offline: look.offline,
+            ..seen(home, minute)
+        },
+        None => Seen {
+            offline: look.offline,
+            ..Seen::default()
+        },
+    };
+    say(app, &seen, widest);
+}
+
+fn golden_of(look: Look, name: &str) -> Result<(), String> {
+    let (surface, app) = crate::show(View::Dashboard);
+    let mut widest = Widest::new(app.measure_clock_digits());
+    say_look(&app, &sample_state(), look, &mut widest);
+    // As the panel draws it, the digits black and white.
+    let cut = ui::cuts(&app);
+    let zones = Zones {
+        pictures: &[],
+        cut: &cut,
+    };
+    golden!(golden::Image::of(&surface.render(&zones)), name)
+}
+
+/// The dashboard with a clock, and the mark under its date.
+pub fn dashboard_offline_golden() -> Result<(), String> {
+    golden_of(CLOCK.offline(), "dashboard-offline")
+}
+
+/// The dashboard before its first state: no clock, and the mark in the tray.
+pub fn dashboard_offline_no_clock_golden() -> Result<(), String> {
+    golden_of(NO_CLOCK.offline(), "dashboard-offline-no-clock")
+}

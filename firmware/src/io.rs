@@ -38,6 +38,9 @@ struct Shared {
     reports: Queue<Stamped>,
     /// What the link thread last posted, for the UI loop.
     mail: Mailbox<Update>,
+    /// Whether the dashboard says the add-on is out of reach. Beside the mailbox because a post
+    /// must carry a whole `Update`, which the watcher has not got.
+    offline: AtomicBool,
     stats: Stats,
 }
 
@@ -62,6 +65,20 @@ impl Waker {
     }
 }
 
+impl Waker {
+    /// Says whether the add-on is out of reach, and wakes the UI loop if that changed.
+    pub fn set_offline(&self, offline: bool) {
+        if self.shared.offline.swap(offline, Ordering::AcqRel) != offline {
+            self.shared.reports.wake();
+        }
+    }
+
+    /// Ends the mark with no wake, for the post that follows it: the UI then takes both at once.
+    pub fn clear_offline(&self) {
+        self.shared.offline.store(false, Ordering::Release);
+    }
+}
+
 /// The I/O thread's end of the report queue and the shared state: it sends reports and readings.
 pub struct Worker {
     shared: Arc<Shared>,
@@ -76,6 +93,7 @@ pub fn pair() -> (Io, Worker) {
         wake: Notification::new(),
         reports: Queue::new(QUEUE),
         mail: Mailbox::new(Update::new()),
+        offline: AtomicBool::new(false),
         stats: Stats::default(),
     });
     (
@@ -101,6 +119,11 @@ impl Io {
     /// Swaps the link's last post for `into`, if there is one the UI has not taken.
     pub fn take_update(&self, into: &mut Update) -> bool {
         self.shared.mail.take(into)
+    }
+
+    /// Whether the add-on is out of reach, as the watcher last said.
+    pub fn offline(&self) -> bool {
+        self.shared.offline.load(Ordering::Acquire)
     }
 
     /// Waits up to `timeout` for a report or the link's wake, which ends the wait with `None`.

@@ -53,8 +53,8 @@ pub fn turned(_: Page) {}
 
 /// A change drawn and not yet shown: what to log when the panel has settled.
 struct Pending {
-    kind: &'static str,
-    time: String,
+    /// What changed, as the log says it.
+    what: String,
 }
 
 /// The UI thread's side: the update it shows, and what is on the panel of it.
@@ -64,6 +64,8 @@ pub struct Live {
     spare: Update,
     widest: Widest,
     drawn: ClockText,
+    /// Whether the mark that the add-on is out of reach is on the panel.
+    offline: bool,
     /// When the clock next changes, as of the last look.
     due: Option<UtcMillis>,
     pending: Option<Pending>,
@@ -77,6 +79,7 @@ impl Live {
             spare: Update::new(),
             widest,
             drawn: ClockText::default(),
+            offline: false,
             due: None,
             pending: None,
         }
@@ -85,7 +88,7 @@ impl Live {
     /// How long the loop may wait with nothing to do: until the next visible change.
     pub fn wait(&self) -> Duration {
         let state = self.held.state();
-        let seen = seen(&self.held, state.as_ref());
+        let seen = seen(&self.held, state.as_ref(), self.offline);
         dashboard::change_in(&seen).map_or(IDLE, clock::real)
     }
 
@@ -96,29 +99,37 @@ impl Live {
             std::mem::swap(&mut self.held, &mut self.spare);
         }
         let ticked = matches!((self.due, clock::now()), (Some(due), Some(now)) if now >= due);
-        if !posted && !ticked {
+        // Read after the take: a post that ends the mark has cleared it already.
+        let offline = io.offline();
+        let marked = offline != self.offline;
+        if !posted && !ticked && !marked {
             return;
         }
         let state = self.held.state();
-        let seen = seen(&self.held, state.as_ref());
+        let seen = seen(&self.held, state.as_ref(), offline);
         let text = dashboard::clock_text(&seen, &mut self.widest);
         self.due = dashboard::changes_at(&seen);
-        if text == self.drawn {
+        if text == self.drawn && !marked {
             if posted {
                 log::info!("state: unchanged");
             }
             return;
         }
         flush(&mut self.pending, runner, false);
-        let kind = if posted { "state" } else { "tick" };
-        let time = text.time.clone();
+        let what = match (posted, marked, offline) {
+            (true, _, _) => format!("state {}", text.time),
+            (false, true, true) => "offline mark shown".to_string(),
+            (false, true, false) => "offline mark cleared".to_string(),
+            (false, false, _) => format!("tick {}", text.time),
+        };
         self.drawn = text;
+        self.offline = offline;
         let device = runner.controller();
         device.refresh_temperature();
         device.record(true);
         let widest = &mut self.widest;
         runner.change(|app| dashboard::show(app, &seen, widest));
-        self.pending = Some(Pending { kind, time });
+        self.pending = Some(Pending { what });
     }
 
     /// Logs the updates of the last change once the panel has settled.
@@ -129,7 +140,7 @@ impl Live {
 
 /// Logs the change's updates, as the panel showed them. `settled`: nothing more will come.
 fn flush(pending: &mut Option<Pending>, runner: &mut Runner<ui::App, Device>, settled: bool) {
-    let Some(Pending { kind, time }) = pending.take() else {
+    let Some(Pending { what }) = pending.take() else {
         return;
     };
     let device = runner.controller();
@@ -140,11 +151,11 @@ fn flush(pending: &mut Option<Pending>, runner: &mut Runner<ui::App, Device>, se
         } else {
             "replaced before it was shown"
         };
-        log::info!("{kind} {time}: {why}");
+        log::info!("{what}: {why}");
     }
     for (waveform, area, ms) in shows {
         log::info!(
-            "{kind} {time}: {waveform} {}x{} at ({}, {}), {ms} ms",
+            "{what}: {waveform} {}x{} at ({}, {}), {ms} ms",
             area.w,
             area.h,
             area.x,
@@ -155,11 +166,12 @@ fn flush(pending: &mut Option<Pending>, runner: &mut Runner<ui::App, Device>, se
 }
 
 /// What the device has seen: the update, and the wall clock.
-fn seen<'a>(held: &'a Update, state: Option<&'a DashState<'a>>) -> Seen<'a> {
+fn seen<'a>(held: &'a Update, state: Option<&'a DashState<'a>>, offline: bool) -> Seen<'a> {
     Seen {
         state,
         heard: held.heard,
         last_heard: held.last_heard,
         now: clock::now(),
+        offline,
     }
 }

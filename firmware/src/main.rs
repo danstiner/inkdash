@@ -122,14 +122,14 @@ fn start() -> anyhow::Result<()> {
             log::info!("settings: {}", settings::describe(&stored));
             #[cfg(not(feature = "bench"))]
             {
-                networked = start_net(stored, modem, waker);
+                networked = start_net(stored, modem, waker.clone());
             }
         }
         Err(e) => log::error!("settings: {e:?}"),
     }
     // The bench has no watcher: it confirms by itself when its cases end.
     #[cfg(not(feature = "bench"))]
-    ota::watch(networked)?;
+    ota::watch(networked, waker)?;
     let board::I2cSide { mut i2c, touch_int } = i2c.open()?;
     let Some(gt) = find_touch(&mut i2c) else {
         // The UI runs without touch; this task only keeps the bus.

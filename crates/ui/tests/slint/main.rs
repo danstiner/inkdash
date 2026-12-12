@@ -9,6 +9,7 @@ mod glyphs;
 mod icons;
 mod looks;
 mod navigation;
+mod offline;
 mod reach;
 mod runner;
 mod text;
@@ -553,6 +554,38 @@ fn main() {
             Case::new(
                 "the_frame_after_many_minutes_equals_a_fresh_render",
                 clock::the_frame_after_many_minutes_equals_a_fresh_render,
+            ),
+            Case::new(
+                "the_mark_under_the_date_comes_and_goes_as_one_small_update",
+                offline::the_mark_under_the_date_comes_and_goes_as_one_small_update,
+            ),
+            Case::new(
+                "a_minute_and_the_mark_are_two_updates",
+                offline::a_minute_and_the_mark_are_two_updates,
+            ),
+            Case::new(
+                "the_mark_keeps_a_gap_wider_than_two_ink_bleeds_from_the_time",
+                offline::the_mark_keeps_a_gap_wider_than_two_ink_bleeds_from_the_time,
+            ),
+            Case::new(
+                "without_a_clock_the_mark_is_an_icon_in_the_margin_s_tray",
+                offline::without_a_clock_the_mark_is_an_icon_in_the_margin_s_tray,
+            ),
+            Case::new(
+                "the_mark_is_in_one_place_at_a_time",
+                offline::the_mark_is_in_one_place_at_a_time,
+            ),
+            Case::new(
+                "the_tray_is_empty_unless_something_is_wrong",
+                offline::the_tray_is_empty_unless_something_is_wrong,
+            ),
+            Case::new(
+                "dashboard_offline_golden",
+                offline::dashboard_offline_golden,
+            ),
+            Case::new(
+                "dashboard_offline_no_clock_golden",
+                offline::dashboard_offline_no_clock_golden,
             ),
             Case::new(
                 "a_cut_reports_its_box_in_screen_pixels",

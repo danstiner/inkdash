@@ -36,6 +36,8 @@ export global Size {
     out property <length> icon: 56px;     // an icon's square
     out property <length> header: 128px;  // a page's header: holds Headline's 128 px box, and a control with 8 px over
     out property <length> pager-number: 144px; // the slot for "12 / 12" between a pager's chevrons
+    out property <length> mark: 32px;     // the icon before a status word
+    out property <length> status: 24px;   // an icon in the status tray
     out property <length> box: 36px;      // a checkbox's square, as tall as body text
     // An icon's line: an eighteenth of its size, to a whole pixel, at least 2 px.
     pure public function stroke-for(size: length) -> length {

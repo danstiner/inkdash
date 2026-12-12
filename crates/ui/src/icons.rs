@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 use zeno::{Cap, Fill, Join, Mask, Point, Scratch, Stroke, Verb};
 
-pub const ICONS: [(&str, &str); 8] = [
+pub const ICONS: [(&str, &str); 9] = [
     ("plus", "v1 24 24;s2 M5 12L19 12M12 5L12 19"),
     ("minus", "v1 24 24;s2 M5 12L19 12"),
     (
@@ -24,6 +24,11 @@ pub const ICONS: [(&str, &str); 8] = [
     (
         "close",
         "v1 24 24;s2 M4.63 4.63L19.38 19.38M19.38 4.63L4.63 19.38",
+    ),
+    // Lucide's cloud-off, its arcs as cubics.
+    (
+        "cloud-off",
+        "v1 24 24;s2 M2 2L22 22M5.78 5.78C2.91 7.27 1.43 10.52 2.2 13.66C2.96 16.79 5.77 19 9 19L17.5 19C17.94 19 18.38 18.94 18.81 18.81M21.53 16.5C22.22 15.1 22.15 13.45 21.32 12.13C20.5 10.8 19.06 10 17.5 10L15.71 10C14.93 7.39 12.7 5.46 10 5.07",
     ),
 ];
 

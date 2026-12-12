@@ -44,6 +44,8 @@ pub struct Seen<'a> {
     /// When the add-on was last heard, by its clock.
     pub last_heard: Option<UtcMillis>,
     pub now: Option<UtcMillis>,
+    /// The add-on has been out of reach long enough to say so (`link::confirm::offline`).
+    pub offline: bool,
 }
 
 /// The clock's text: the time, and the day the add-on sent.
@@ -148,6 +150,7 @@ fn sample_seen<'a>(home: &'a DashState<'a>, minutes: i64) -> Seen<'a> {
         heard: Heard::Online,
         last_heard: Some(home.context.now),
         now: Some(UtcMillis(home.context.now.0 + minutes * 60_000)),
+        offline: false,
     }
 }
 
@@ -170,12 +173,16 @@ pub fn show(app: &App, seen: &Seen, widest: &mut Widest) {
     );
     let (hours_width, rest_width) =
         widest.widths(&text.widest_hours, &widest_rest, |t| app.display_width(t));
+    let has_clock = !text.hours.is_empty();
     shown.set_hours(text.hours.into());
     shown.set_rest(rest.into());
     shown.set_hours_width(hours_width);
     shown.set_rest_width(rest_width);
     shown.set_weekday(text.weekday.into());
     shown.set_date(text.date.into());
+    let status = app.global::<crate::Status>();
+    status.set_offline(seen.offline);
+    status.set_clock(has_clock);
 }
 
 /// Shows `sample_state` at 09:41.
@@ -376,6 +383,7 @@ mod tests {
             heard,
             last_heard: Some(UtcMillis(WEDNESDAY + last)),
             now: Some(UtcMillis(WEDNESDAY + now)),
+            offline: false,
         }
     }
 

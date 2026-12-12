@@ -251,10 +251,19 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
         }
     };
     let sink = |change: Change, link: &Link| {
+        // A frame, a state, or a status of online or update needed is the add-on speaking. The mark ends with the
+        // post that follows, so the UI takes both together.
+        let speaking = matches!(
+            change,
+            Change::Heard | Change::State | Change::Status(Status::Online | Status::UpdateNeeded)
+        );
+        if speaking {
+            crate::ota::contact();
+            waker.clear_offline();
+        }
         match change {
             // A frame came in, and the changes it made have been told: the time is fresh.
             Change::Heard => {
-                crate::ota::contact();
                 if let Some(now) = link.utc(Instant::now()) {
                     clock::set(now);
                 }
@@ -265,13 +274,6 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
             Change::State => {}
         }
         log::info!("state: {change:?}");
-        // A state, or a frame the add-on's version does not match, is the add-on speaking.
-        if matches!(
-            change,
-            Change::State | Change::Status(Status::Online | Status::UpdateNeeded)
-        ) {
-            crate::ota::contact();
-        }
         if change == Change::State && !first_state.get() {
             first_state.set(true);
             if let Some(at) = connected.get() {
