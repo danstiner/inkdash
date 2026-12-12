@@ -1,17 +1,28 @@
 //! Pulling an image allocates nothing per chunk once the target is made.
 //!
-//! This binary holds one test: a counting allocator is global, so a second test running
-//! beside it would be counted too.
+//! The count is per thread, so a neighbouring test or the harness is not counted.
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::hint::black_box;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use link::{Fault, Heard, Lost, Pace, Peer, Pulled, Target, pull};
 use protocol::{Chunk, Id, Kind, Offer, Reason, ToDevice, Verdict, encode};
 
-static CALLS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    // Per thread, so that a neighbouring test, or the harness, is not counted. A `const`
+    // `Cell` needs no registration and no destructor, so reading it allocates nothing.
+    static CALLS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn calls() -> usize {
+    CALLS.try_with(Cell::get).unwrap_or(0)
+}
+
+fn count() {
+    let _ = CALLS.try_with(|c| c.set(c.get() + 1));
+}
 
 struct Counting;
 
@@ -19,12 +30,12 @@ struct Counting;
 // guarantees hold unchanged; the only addition is a relaxed counter bump.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        CALLS.fetch_add(1, Relaxed);
+        count();
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        CALLS.fetch_add(1, Relaxed);
+        count();
         unsafe { System.alloc_zeroed(layout) }
     }
 
@@ -33,7 +44,7 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        CALLS.fetch_add(1, Relaxed);
+        count();
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 }
@@ -96,9 +107,9 @@ impl Target for Fixed {
 #[test]
 fn pulling_allocates_nothing_per_chunk() {
     // The counter is live: a plain allocation moves it.
-    let probe = CALLS.load(Relaxed);
+    let probe = calls();
     drop(black_box(Box::new(1_u8)));
-    assert!(CALLS.load(Relaxed) > probe);
+    assert!(calls() > probe);
 
     let image: Vec<u8> = (0..CHUNK * CHUNKS).map(|i| i as u8).collect();
     let frames = (0..CHUNKS)
@@ -129,7 +140,7 @@ fn pulling_allocates_nothing_per_chunk() {
         ..Pace::default()
     };
 
-    let before = CALLS.load(Relaxed);
+    let before = calls();
     let pulled = pull(
         black_box(&mut peer),
         black_box(&mut target),
@@ -137,7 +148,7 @@ fn pulling_allocates_nothing_per_chunk() {
         &pace,
         &mut |_| {},
     );
-    let allocations = CALLS.load(Relaxed) - before;
+    let allocations = calls() - before;
 
     assert_eq!(pulled, Pulled::Ended(Verdict::Written));
     assert_eq!(target.data, image);
