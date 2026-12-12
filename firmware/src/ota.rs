@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use esp_idf_svc::hal::reset;
-use esp_idf_svc::ota::{EspOta, SlotState};
+use esp_idf_svc::ota::{EspOta, Slot, SlotState};
 use esp_idf_svc::systime::EspSystemTime;
 use link::confirm::{Decision, Seen, decide, wait};
 
@@ -54,11 +54,31 @@ fn set_step(step: u32) {
     RTC_STEP.store(RTC_MAGIC << 8 | step.min(0xff), Ordering::Relaxed);
 }
 
-/// `3600 s` as `1 h`, anything else in seconds.
+/// Whole milliseconds, as every duration in a log line.
 fn show(d: Duration) -> String {
-    match d.as_secs() {
-        s if s >= 3600 && s % 3600 == 0 => format!("{} h", s / 3600),
-        s => format!("{s} s"),
+    format!("{} ms", d.as_millis())
+}
+
+/// A slot as `ota_0 (0.1.0, valid)`: its label, app version and state.
+struct Described<'a>(&'a Slot);
+
+impl std::fmt::Display for Described<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let slot = self.0;
+        let version = slot.firmware.as_ref().map(|f| f.version.as_str());
+        let state = match (slot.state, version) {
+            (SlotState::Valid, _) => "valid",
+            (SlotState::Unverified, _) => "pending",
+            (SlotState::Invalid, _) => "invalid",
+            (_, None) => "empty",
+            _ => "unknown",
+        };
+        write!(
+            f,
+            "{} ({}, {state})",
+            slot.label,
+            version.unwrap_or("no app")
+        )
     }
 }
 
@@ -67,22 +87,25 @@ fn show(d: Duration) -> String {
 pub fn log_running() {
     let ota = match EspOta::new() {
         Ok(ota) => ota,
-        Err(e) => return log::error!("ota: {e:?}"),
+        Err(e) => return log::error!("ota: opening it: {e:?}"),
     };
-    match ota.get_running_slot() {
-        Ok(slot) => {
-            log::info!(
-                "app: {}",
-                slot.firmware
-                    .as_ref()
-                    .map_or("unknown", |f| f.version.as_str())
-            );
-            log::info!("ota: running from {}", slot.label);
+    let running = match ota.get_running_slot() {
+        Ok(slot) => format!("running {}", Described(&slot)),
+        Err(e) => {
+            log::error!("ota: running slot: {e:?}");
+            "running slot unreadable".into()
         }
-        Err(e) => log::error!("ota: running slot: {e:?}"),
-    }
+    };
+    // The slot the next update would go to is the one not running.
+    let other = match ota.get_update_slot() {
+        Ok(slot) => Described(&slot).to_string(),
+        Err(e) => {
+            log::error!("ota: other slot: {e:?}");
+            "other slot unreadable".into()
+        }
+    };
     log::info!(
-        "ota: {} reboot(s) in a row without contact; the next after {} of failed attempts",
+        "ota: {running}; {other}; {} reboot(s) in a row without contact; the next after {} of failed attempts",
         step(),
         show(wait(step(), FIRST, MAX))
     );
@@ -95,7 +118,7 @@ pub fn log_running() {
     }
 }
 
-/// The first frame is drawn.
+/// The first frame is shown.
 pub fn first_frame() {
     FIRST_FRAME.store(true, Ordering::Release);
 }
@@ -131,7 +154,7 @@ fn pending() -> Result<bool, esp_idf_svc::sys::EspError> {
 /// A device without them has no use for the thread once the slot is confirmed.
 pub fn watch(networked: bool) -> std::io::Result<()> {
     let mut pending = pending().unwrap_or_else(|e| {
-        log::error!("ota: {e:?}");
+        log::error!("ota: reading the slot state: {e:?}");
         false
     });
     if !pending && !networked {
@@ -173,17 +196,15 @@ pub fn watch(networked: bool) -> std::io::Result<()> {
                             "no contact with the add-on for {}",
                             show(wait(step, FIRST, MAX))
                         );
-                        log::error!(
-                            "ota: {why}; {} (next wait {})",
-                            if rollback {
-                                "rolling back"
-                            } else {
-                                "rebooting"
-                            },
-                            show(wait(next, FIRST, MAX))
-                        );
                         if rollback {
+                            // `fail` logs the reason, once.
                             fail(&why);
+                        } else {
+                            // A reboot the device chose: handled, not failed.
+                            log::warn!(
+                                "ota: {why}; rebooting (next wait {})",
+                                show(wait(next, FIRST, MAX))
+                            );
                         }
                         reset::restart()
                     }
@@ -209,7 +230,7 @@ pub fn confirm() {
     });
     match result {
         Ok(what) => log::info!("ota: {what}"),
-        Err(e) => log::error!("ota: {e:?}"),
+        Err(e) => log::error!("ota: confirming the slot: {e:?}"),
     }
 }
 

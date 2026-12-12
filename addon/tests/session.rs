@@ -85,7 +85,9 @@ fn an_error_result_is_an_error() {
     let Err(Fail::Broken(why)) = feed(&mut s, "error_result", 1, t0) else {
         panic!("an error result must fail");
     };
-    assert!(why.contains("Unknown command."), "{why}");
+    assert!(why.contains("unknown_command"), "{why}");
+    // The message can name an entity, so it is never passed on.
+    assert!(!why.contains("Unknown command."), "{why}");
 }
 
 #[test]

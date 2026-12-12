@@ -164,9 +164,9 @@ where
         let (Ok(Ok(ws)), Some(hello)) = (upgrade, hello) else {
             return;
         };
-        log::debug!("server: {} connected", hello.device);
+        log::info!("server: {} connected", hello.device);
         self.talk(ws, &hello).await;
-        log::debug!("server: {} gone", hello.device);
+        log::info!("server: {} gone", hello.device);
     }
 
     /// The upgrade's rules: the path, then the hello, then [`Self::authorize`].
