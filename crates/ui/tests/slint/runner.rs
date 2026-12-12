@@ -943,7 +943,7 @@ pub fn a_minute_ahead_of_a_page_change_is_replaced_by_it() -> Result<(), String>
 pub fn midnight_and_its_cleanup_are_one_gc16_over_the_digits_and_the_names() -> Result<(), String> {
     const H: i64 = 60;
     let (mut rig, mut widest) = ticking(View::Dashboard, 23 * H + 59)?;
-    // A minute earlier left its digits in the DU list.
+    // The first draw and the minute before settled, so nothing is in the DU list yet.
     eq(rig.r.du_areas().areas().is_empty(), true)?;
     rig.r
         .change(|app| say(app, &seen(&sample_state(), 24 * H), &mut widest));
