@@ -8,7 +8,7 @@
 # It also writes the English locale pack this build made to the locale partition; espflash skips
 # the write when the flash already holds the same pack (its checksum matches) and verifies it
 # after writing. The pack's id (the first 8 bytes of its hash, in hex) goes to out/locale.id.
-# The partition table is written on every flash, so a renamed partition needs no --first.
+# The partition table is written on every flash.
 # Every flash erases otadata, so the image flashed is the one that boots.
 # --first also erases coredump and log, which an earlier layout may have left data in.
 set -eu

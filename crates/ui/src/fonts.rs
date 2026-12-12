@@ -151,8 +151,7 @@ impl std::fmt::Display for LoadError {
 impl std::error::Error for LoadError {}
 
 /// The fonts of a locale pack in a partition (it may be longer than the pack), whichever pack
-/// it is, if it is valid, of a format read here and has every font the styles need. All or
-/// nothing: on any error nothing is registered and the caller draws with the built-in font.
+/// it is, if it is valid, of a format read here and has every font the styles need.
 pub fn load(
     bytes: &'static [u8],
 ) -> Result<(fontique::Collection, localepack::Pack<'static>), LoadError> {
