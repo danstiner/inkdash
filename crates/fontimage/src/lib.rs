@@ -2,20 +2,20 @@
 //!
 //! All numbers are little-endian u32 unless stated, and the image is a multiple of 4 bytes:
 //!
-//! | at | what |
+//! | byte | what |
 //! |---|---|
 //! | 0 | magic `INKF` |
 //! | 4 | hash (u64) of everything from byte 12 to the end |
-//! | 12 | total length of the image |
+//! | 12 | total length of the image, in bytes |
 //! | 16 | number of fonts |
-//! | 20 | the fonts, 44 bytes each: family (32 bytes, NUL-padded), weight, offset, length |
+//! | 20 | the fonts, 44 bytes each: family (32 bytes, NUL-padded), weight, then the offset and length in bytes |
 //!
-//! Offsets count from the start of the image and are multiples of 4.
+//! Offsets are in bytes from the start of the image and are multiples of 4.
 
 use std::fmt;
 
 pub const MAGIC: [u8; 4] = *b"INKF";
-/// Where the hash's input starts.
+/// The byte where the hash's input starts.
 const BODY: usize = 12;
 const HEADER: usize = 20;
 const ENTRY: usize = 44;
