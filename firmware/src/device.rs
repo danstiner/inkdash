@@ -36,6 +36,8 @@ pub struct Device<'a> {
     /// The waveforms that finished while `recording`: name, area, milliseconds.
     shows: Vec<(&'static str, Rect, u128)>,
     recording: bool,
+    /// The level of the line `wait` logs for a waveform.
+    show_level: log::Level,
     /// A stream failed, so the controller may be mid-load: the next `wait`, `load`, `show` or
     /// `fast_table` fails once, as any failed command does, and the caller's recovery runs before anything is sent.
     stream_failed: bool,
@@ -51,18 +53,20 @@ impl<'a> Device<'a> {
             running: None,
             shows: Vec::with_capacity(SHOWS),
             recording: false,
+            show_level: log::Level::Info,
             stream_failed: false,
         }
     }
 
     /// Starts or stops keeping the waveforms that finish, from none. One already running is
-    /// not kept: it began before.
-    pub fn record(&mut self, on: bool) {
+    /// not kept: it began before. While recording, `wait` logs a waveform at `level`.
+    pub fn record(&mut self, on: Option<log::Level>) {
         self.shows.clear();
         if let Some((_, _, _, noted)) = &mut self.running {
             *noted = true;
         }
-        self.recording = on;
+        self.recording = on.is_some();
+        self.show_level = on.unwrap_or(log::Level::Info);
     }
 
     /// Keeps a waveform that has ended, while recording.
@@ -337,7 +341,7 @@ impl render::Controller for Device<'_> {
     fn wait(&mut self) -> anyhow::Result<()> {
         self.check_stream()?;
         if let Some(line) = self.wait_quiet()? {
-            log::info!("{line}");
+            log::log!(self.show_level, "{line}");
         }
         Ok(())
     }

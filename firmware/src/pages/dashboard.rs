@@ -115,7 +115,7 @@ impl Live {
         self.drawn = text;
         let device = runner.controller();
         device.refresh_temperature();
-        device.record(true);
+        device.record(Some(level_of(kind)));
         let widest = &mut self.widest;
         runner.change(|app| dashboard::show(app, &seen, widest));
         self.pending = Some(Pending { kind, time });
@@ -124,6 +124,15 @@ impl Live {
     /// Logs the updates of the last change once the panel has settled.
     pub fn settled(&mut self, runner: &mut Runner<ui::App, Device>) {
         flush(&mut self.pending, runner, true);
+    }
+}
+
+/// The level a change's log lines go at: a state is an event, the minute's tick is routine.
+fn level_of(kind: &str) -> log::Level {
+    if kind == "tick" {
+        log::Level::Trace
+    } else {
+        log::Level::Info
     }
 }
 
@@ -140,10 +149,11 @@ fn flush(pending: &mut Option<Pending>, runner: &mut Runner<ui::App, Device>, se
         } else {
             "replaced before it was shown"
         };
-        log::info!("{kind} {time}: {why}");
+        log::log!(level_of(kind), "{kind} {time}: {why}");
     }
     for (waveform, area, ms) in shows {
-        log::info!(
+        log::log!(
+            level_of(kind),
             "{kind} {time}: {waveform} {}x{} at ({}, {}), {ms} ms",
             area.w,
             area.h,
@@ -151,7 +161,7 @@ fn flush(pending: &mut Option<Pending>, runner: &mut Runner<ui::App, Device>, se
             area.y
         );
     }
-    device.record(false);
+    device.record(None);
 }
 
 /// What the device has seen: the update, and the wall clock.
