@@ -22,7 +22,7 @@ ci.screen_update.model_ms 1024
 # The device. lines come from one bench run of the firmware: the measure plus 15 %, floors minus 15 %.
 # The `cold_us` lines take 30 %: a cold draw depends on the state of the heap.
 # One block a group: `page.<p>` (cold and warm draw, device page turn), `pure`, `load`, `change`,
-# `looks`, and the memory floors. `reduce_us` and `diff_us` are the slowest of their cases.
+# `looks`, and the memory floors. `reduce_us` and `diff_us` are the slowest of their cases; `reduce_cut_us` is the clock's cut path alone.
 # A case whose name ends in `+` is logged, not budgeted.
 device.page.controls.cold_us 1234917
 device.page.controls.warm_us 358116
@@ -37,6 +37,7 @@ device.page.type.warm_us 596239
 device.page.type.turn_ms 2124
 
 device.pure.reduce_us 131712
+device.pure.reduce_cut_us 132850
 device.pure.diff_us 60322
 device.pure.pack_us 40355
 device.pure.hash_us 95767

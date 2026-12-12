@@ -4,7 +4,7 @@
 #        scripts/budget-check.sh --measure LOG  print what LOG measured, as `name value` lines
 # BUDGET=FILE checks against FILE in place of firmware/perf-budget (the test uses it).
 # The lines are grouped: `device.page.<p>.{cold_us,warm_us,turn_ms}` for each page,
-# `device.pure.*` (`reduce_us` and `diff_us` take the slowest of their cases), `device.load.*`,
+# `device.pure.*` (`reduce_us` and `diff_us` take the slowest of their cases, `reduce_cut_us` is the clock's cut path alone), `device.load.*`,
 # `device.change.*`, `device.looks.*`, and the memory floors. A page turn takes the slower of
 # its turns. The `.lowest_free_bytes` lines are floors: the lowest free bytes in any phase.
 # A case whose name ends in `+` is logged, not measured.
@@ -23,6 +23,7 @@ measure() {
             n = $0; sub(/ us median of.*$/, "", n); sub(/^.* /, "", n)
             split(name, part, "/")
             if (part[1] == "page") put("device.page." part[2] "." part[3] "_us", n)
+            else if (name == "reduce/cut") put("device.pure.reduce_cut_us", n)
             else if (part[1] == "reduce" || part[1] == "diff") more("device.pure." part[1] "_us", n)
             else if (part[1] == "pack" || part[1] == "hash") put("device.pure." part[1] "_us", n)
             else if (part[1] ~ /^(load|change|looks)$/) put("device." part[1] "." part[2] "_us", n)
