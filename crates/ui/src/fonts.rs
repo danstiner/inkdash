@@ -106,6 +106,13 @@ pub enum LoadError {
     Missing { family: &'static str, weight: u16 },
     /// A font entry that is not one font of that family and weight.
     BadFont { family: String, weight: u16 },
+    /// A font whose table the reader cannot read: one text drawing relies on.
+    BadTable {
+        family: &'static str,
+        weight: u16,
+        table: &'static str,
+        why: String,
+    },
 }
 
 impl LoadError {
@@ -116,6 +123,7 @@ impl LoadError {
             LoadError::Pack(_) => "invalid",
             LoadError::Missing { .. } => "missing font",
             LoadError::BadFont { .. } => "bad font",
+            LoadError::BadTable { .. } => "bad table",
         }
     }
 }
@@ -128,6 +136,12 @@ impl std::fmt::Display for LoadError {
             LoadError::BadFont { family, weight } => {
                 write!(f, "{family} {weight} is not one font of that weight")
             }
+            LoadError::BadTable {
+                family,
+                weight,
+                table,
+                why,
+            } => write!(f, "{family} {weight}: table {table}: {why}"),
         }
     }
 }
@@ -153,6 +167,12 @@ pub fn collection_from(
         let bytes = pack
             .font(family, weight)
             .ok_or(LoadError::Missing { family, weight })?;
+        check_tables(bytes).map_err(|(table, why)| LoadError::BadTable {
+            family,
+            weight,
+            table,
+            why,
+        })?;
         fonts.push(Font {
             family,
             weight,
@@ -160,6 +180,57 @@ pub fn collection_from(
         });
     }
     collection_of(fonts)
+}
+
+/// Reads, with the font library's checked reader, the tables shaping and rendering rely on: the
+/// directory, then `head`, `maxp`, `hhea`, `hmtx` and `cmap` (with each of its subtables), and the
+/// outlines, `glyf` with `loca` or else `CFF`. Errors name the table; nothing is allocated but the
+/// message of an error, and no input panics.
+fn check_tables(bytes: &[u8]) -> Result<(), (&'static str, String)> {
+    use font_tables::{FontRef, TableProvider};
+    let e = |table| move |e: font_tables::ReadError| (table, e.to_string());
+    let font = FontRef::new(bytes).map_err(e("directory"))?;
+    let head = font.head().map_err(e("head"))?;
+    let maxp = font.maxp().map_err(e("maxp"))?;
+    font.hhea().map_err(e("hhea"))?;
+    let hmtx = font.hmtx().map_err(e("hmtx"))?;
+    // Every glyph has an advance: the last long metric covers the rest.
+    if hmtx.h_metrics().is_empty() && maxp.num_glyphs() > 0 {
+        return Err(("hmtx", "no horizontal metrics".to_string()));
+    }
+    let cmap = font.cmap().map_err(e("cmap"))?;
+    for record in cmap.encoding_records() {
+        record.subtable(cmap.offset_data()).map_err(e("cmap"))?;
+    }
+    if font
+        .table_data(font_tables::types::Tag::new(b"glyf"))
+        .is_some()
+    {
+        font.glyf().map_err(e("glyf"))?;
+        let loca = font
+            .loca(Some(head.index_to_loc_format() != 0))
+            .map_err(e("loca"))?;
+        // One offset past the last glyph, or the outlines cannot be bounded.
+        if loca.get_raw(maxp.num_glyphs() as usize).is_none() {
+            return Err(("loca", "shorter than the glyph count".to_string()));
+        }
+    } else if font
+        .table_data(font_tables::types::Tag::new(b"CFF "))
+        .is_some()
+    {
+        font.cff().map_err(e("CFF"))?;
+    } else if font
+        .table_data(font_tables::types::Tag::new(b"CFF2"))
+        .is_some()
+    {
+        font.cff2().map_err(e("CFF2"))?;
+    } else {
+        return Err((
+            "glyf",
+            "no outlines: no glyf, CFF or CFF2 table".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// The collection of the built-in font alone, for when the locale pack cannot be used.
@@ -371,9 +442,18 @@ mod tests {
                 bytes: if i == 2 { b"not a font" } else { f.bytes },
             })
             .collect();
+        // The table check meets it first.
         let err = failed(load(pack_of(&fonts)));
-        assert!(matches!(err, LoadError::BadFont { .. }), "{err}");
-        assert_eq!(err.kind(), "bad font");
+        assert!(
+            matches!(
+                &err,
+                LoadError::BadTable {
+                    table: "directory",
+                    ..
+                }
+            ),
+            "{err}"
+        );
         // And one that is a font, but of another weight than the entry says.
         let fonts: Vec<_> = FILES
             .iter()
@@ -388,6 +468,58 @@ mod tests {
             load(pack_of(&fonts)),
             Err(LoadError::BadFont { .. })
         ));
+    }
+
+    /// `FILES[i]`'s font with its `tag` table cut to `keep` bytes, in a pack.
+    fn pack_with_cut(i: usize, tag: &[u8; 4], keep: u32) -> &'static [u8] {
+        let mut bytes = FILES[i].bytes.to_vec();
+        let n = u16::from_be_bytes([bytes[4], bytes[5]]) as usize;
+        let rec = (0..n)
+            .map(|r| 12 + 16 * r)
+            .find(|&at| &bytes[at..at + 4] == tag)
+            .expect("the font has the table");
+        bytes[rec + 12..rec + 16].copy_from_slice(&keep.to_be_bytes());
+        let fonts: Vec<_> = FILES
+            .iter()
+            .enumerate()
+            .map(|(j, f)| localepack::Font {
+                family: f.family,
+                weight: f.weight,
+                bytes: if j == i { &bytes } else { f.bytes },
+            })
+            .collect();
+        pack_of(&fonts)
+    }
+
+    #[test]
+    fn a_font_with_a_table_that_cannot_be_read_is_named() {
+        for file in &FILES {
+            check_tables(file.bytes).expect(file.file);
+        }
+        for tag in [b"head", b"maxp", b"hhea", b"hmtx", b"cmap"] {
+            let err = failed(load(pack_with_cut(2, tag, 2)));
+            let name = std::str::from_utf8(tag).unwrap();
+            match &err {
+                LoadError::BadTable {
+                    family,
+                    weight,
+                    table,
+                    ..
+                } => assert_eq!(
+                    (*family, *weight, *table),
+                    (FILES[2].family, FILES[2].weight, name)
+                ),
+                other => panic!("{name}: {other}"),
+            }
+            assert_eq!(err.kind(), "bad table");
+            assert!(err.to_string().contains(FILES[2].family), "{err}");
+            assert!(err.to_string().contains(name), "{err}");
+        }
+        assert_eq!(check_tables(b"not a font").unwrap_err().0, "directory");
+        assert_eq!(
+            check_tables(&FILES[0].bytes[..10]).unwrap_err().0,
+            "directory"
+        );
     }
 
     #[test]

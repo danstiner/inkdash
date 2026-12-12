@@ -4683,6 +4683,7 @@ dependencies = [
  "golden",
  "localepack",
  "protocol",
+ "read-fonts 0.41.0",
  "read-fonts 0.47.0",
  "render",
  "sha2",

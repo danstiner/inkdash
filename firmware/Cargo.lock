@@ -4908,6 +4908,7 @@ dependencies = [
  "fontprep",
  "localepack",
  "protocol",
+ "read-fonts 0.41.0",
  "render",
  "sha2",
  "slint",
