@@ -25,6 +25,8 @@
 
 use core::fmt;
 
+pub mod write;
+
 #[cfg(feature = "build")]
 mod build;
 #[cfg(feature = "build")]
