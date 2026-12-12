@@ -236,8 +236,23 @@ impl<T, C: Controller> Runner<T, C> {
             pictures: &[],
             cut: &cut,
         };
-        for update in self.pipeline.redraw(|_| {}, &zones) {
-            self.send(update, clear_ghost);
+        // The turn's rows go to the panel as they are drawn, if it takes them.
+        let (updates, loaded) = if self.scheduler.open() && !self.controller.busy() {
+            let (pipeline, controller) = (&mut self.pipeline, &mut self.controller);
+            controller.stream(|rows| pipeline.redraw_with(|_| {}, &zones, rows))
+        } else {
+            (self.pipeline.redraw(|_| {}, &zones), false)
+        };
+        let screen = self.panel.screen();
+        for update in updates {
+            if loaded && update.area == screen {
+                self.scheduler.update_loaded(Update {
+                    clear_ghost,
+                    ..update
+                });
+            } else {
+                self.send(update, clear_ghost);
+            }
         }
         self.prepare();
     }

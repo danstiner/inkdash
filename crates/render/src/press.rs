@@ -97,6 +97,8 @@ pub struct Scheduler {
     running: Option<Running>,
     /// Waiting for their turn, oldest first.
     updates: VecDeque<Update>,
+    /// The one update waiting is the whole screen, and its levels are in memory already.
+    loaded: bool,
     /// The shows still to send for the update whose levels are in memory.
     shows: VecDeque<(Rect, Waveform)>,
     done: VecDeque<PressTiming>,
@@ -166,6 +168,7 @@ impl Scheduler {
             fast: false,
             running: None,
             updates: VecDeque::with_capacity(MAX_UPDATES),
+            loaded: false,
             shows: VecDeque::with_capacity(MAX_SHOWS),
             done: VecDeque::with_capacity(KEPT),
             bare: (0, 0),
@@ -295,7 +298,30 @@ impl Scheduler {
     /// whole screen is loaded from the kept frame when its turn comes, so it shows every
     /// pixel the updates it replaces would, and controls under it are marked out of date as
     /// under any update.
-    pub fn update(&mut self, mut update: Update) {
+    pub fn update(&mut self, update: Update) {
+        self.loaded = false;
+        self.queue(update);
+    }
+
+    /// Whether a stream may put a turn into the controller's memory now: no update has been
+    /// loaded and still waits for its shows, which a load would spoil.
+    pub fn open(&self) -> bool {
+        self.shows.is_empty()
+    }
+
+    /// `update` for the whole screen, whose levels a stream has put into the controller's memory
+    /// already, as `Controller::stream` says: its load is skipped when its turn comes. Give it
+    /// right after the stream, with no `step` between. Any other update given after it makes
+    /// the load happen as it did, from the kept frame as it is by then.
+    pub fn update_loaded(&mut self, update: Update) {
+        let screen = self.panel.screen();
+        self.loaded = false;
+        let queued = self.queue(update);
+        self.loaded = queued && self.updates.back().is_some_and(|u| u.area == screen);
+    }
+
+    /// Queues `update` as `update` says, and returns whether it is a queue entry of its own.
+    fn queue(&mut self, mut update: Update) -> bool {
         let absorbed = self.updates.iter().any(|q| q.area.holds(update.area));
         if self.updates.len() == MAX_UPDATES && !absorbed {
             update.area = self.panel.screen();
@@ -346,6 +372,7 @@ impl Scheduler {
         if held.is_none() {
             self.updates.push_back(update);
         }
+        held.is_none()
     }
 
     /// The first control whose tap box holds `at`, now pressed. One still held is cancelled.
@@ -528,12 +555,20 @@ impl Scheduler {
             if self.fast {
                 return self.table(c, false);
             }
-            c.load(u.area, self.panel.screen(), shown)?;
+            // A streamed whole update is the only one waiting; its levels are in memory.
+            let loaded = std::mem::take(&mut self.loaded) && self.updates.len() == 1;
+            if !loaded {
+                c.load(u.area, self.panel.screen(), shown)?;
+            }
             let ghost = u.clear_ghost.then_some(Waveform::Gc16);
             let shows = [Some(u.waveform), ghost].into_iter().flatten();
             debug_assert!(self.shows.is_empty());
             self.shows.extend(shows.map(|waveform| (u.area, waveform)));
             self.updates.pop_front();
+            // With nothing to load, its first show is this step's command.
+            if loaded && let Some((area, waveform)) = self.shows.pop_front() {
+                c.show(area, waveform)?;
+            }
             return Ok(true);
         }
         if let Some(i) = self.to_prepare() {

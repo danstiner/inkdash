@@ -180,54 +180,6 @@ pub fn dashboard_golden() -> Result<(), String> {
     golden!(golden::Image::of(&surface.render(&zones)), "dashboard")
 }
 
-/// A twelve-hour home and a 24-hour one, the way the add-on writes them.
-fn homes() -> [Option<protocol::Locale<'static>>; 2] {
-    use protocol::{ClockFormat, HourFormat, Locale, Period, TimeFormat};
-    const PERIODS: [Period; 2] = [
-        Period {
-            from: 0,
-            label: "am",
-        },
-        Period {
-            from: 720,
-            label: "pm",
-        },
-    ];
-    [
-        None,
-        Some(Locale {
-            time: TimeFormat {
-                pattern: "{h}:{mm} {p}",
-                with_weekday: "{E} {h}:{mm} {p}",
-                periods: PERIODS[..].into(),
-                clock: ClockFormat {
-                    hours: HourFormat::h,
-                    separator: ":",
-                },
-            },
-            ..Locale::FALLBACK
-        }),
-    ]
-}
-
-/// No minute of the day draws wider than the widest time of its length, by what the Display
-/// style measures for the whole string.
-pub fn no_time_is_wider_than_the_widest() -> Result<(), String> {
-    let (_surface, app) = show(View::Dashboard);
-    let mut cache = ui::clock::Widest::new(app.measure_clock_digits());
-    for home in homes() {
-        for minute in 0..1440 {
-            let time = ui::clock::time(home.as_ref(), minute);
-            let widest = cache.of(home.as_ref(), time.chars().count()).to_string();
-            let (width, most) = (app.display_width(&time), app.display_width(&widest));
-            if width > most + 0.01 {
-                return Err(format!("{time} is {width} px, {widest} is {most} px"));
-            }
-        }
-    }
-    Ok(())
-}
-
 /// Measuring text leaves the screen as it was and Slint with nothing to draw.
 pub fn measuring_dirties_nothing() -> Result<(), String> {
     let (tracking, app) = Surface::tracking(E1003, ui::app);

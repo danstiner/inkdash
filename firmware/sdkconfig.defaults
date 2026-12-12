@@ -58,3 +58,5 @@ CONFIG_LWIP_IRAM_OPTIMIZATION=n
 # and a block-ack window of 16, which the radio wants from internal RAM. At threshold 256
 # alone, init failed (12 of 16 buffers) with 72 KB free; begun during the first draw it
 # left 151 bytes.
+# The streamed load's SAFETY reasoning needs the SPI master interrupt handler in IRAM.
+CONFIG_SPI_MASTER_ISR_IN_IRAM=y

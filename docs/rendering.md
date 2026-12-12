@@ -40,6 +40,15 @@ Step 3 uses a call Slint does not make public, `Surface::mark_near`. It is the o
 
 A page change goes through `Pipeline::redraw`: one walk of the whole scene, compared with the kept frame in the same way.
 
+### A page change streams into the load
+
+Once the changes found so far cover half the screen (`WHOLE_SHARE`) the turn is sure to go as the whole screen, since they only grow. From that row on, and for the rows drawn before it, `Pipeline::redraw_with` tells its caller how many rows of the kept frame are final, and `Controller::stream` puts them into the controller's memory while Slint draws the rest. When the last row is in, the memory holds what a load of the whole frame would, and the update is `Scheduler::update_loaded`: its load is skipped, and its turn comes as any update's does.
+
+- A turn that ends as areas, or as nothing, hands no row over, and loads as before.
+- Only a whole turn streams. The controller must be idle and no earlier update may wait between its load and its shows (`Scheduler::open`); otherwise the turn is drawn, and loaded when its turn comes.
+- The firmware queues each 4092-byte chunk with the SPI driver and packs the next while it goes (`wire::Wire`, two chunk buffers in internal RAM), polling for the chunk that went at each row of the draw. Everything is on the UI core, and a turn waits only for the last chunk. The queued transfers go through a device of their own with no completion callback, so the driver's interrupt handler runs entirely from IRAM and a flash write cannot meet it with the cache off.
+- A look, a press or a small update is a few KB and over in a few ms: each takes the blocking load, which the queue's wake-up would only slow.
+
 `firmware/perf-budget` holds a ticked checkbox to two walks, neither of the whole scene, and its `advance` to a ceiling on the device.
 
 ## A waveform for each update
@@ -94,12 +103,13 @@ Controls never overlap: a test holds the drawn boxes of every page apart. `Sched
 
 A minute is one DU update, with no flash.
 
-- The time's digits sit in a cut zone: black and white from the first page on, so a changed digit never ends grey. The zone runs from the slot's left to 16 px past the widest time of the same length.
-- A new minute changes only the time's text. The update is the tight box of the pixels that changed, which lies in the zone, and DU sends it. The weekday and date draw again to the same greys, so they add nothing.
-- The time is right-aligned, so a change of width (1:59 to 2:00) moves every digit. The update is then the old and new digits together, still inside the zone and still DU.
+- The time's digits sit in a cut zone: black and white from the first page on, so a changed digit never ends grey. The zone runs from the slot's left to 16 px past the time's block.
+- The digits are proportional, so the time is one block anchored on its separator. The block is as wide as the widest hours the hour format can show, the separator and the widest minutes (00 to 59), measured by advance. In it the hours end against the separator, which never moves, and the minutes start after it. The weekday and date start 32 px after the block, so the gap after narrow minutes is wider.
+- A new minute changes only the minutes' text. The update is the tight box of the pixels that changed: the last digit alone, or both minute digits. The hours and separator are untouched. The weekday and date draw again to the same greys, so they add nothing.
+- A new hour changes the hours, and the minutes if they change: one DU update over both, or one for each, inside the zone.
 - The runner takes a minute through `change`. Queued with a page's GC16, a minute inside it is absorbed into it, and one ahead of it is replaced by it.
 
-What flashes: a change in the digit count (10:00 and 1:00 in 12-hour, 10:00 and 0:00 in 24-hour with no leading zero) is one GC16 over the clock, as the names move to stay 32 px after the widest time. Midnight, when the day's names change, is two updates: DU over the digits and GC16 over the names, 32 px apart. Nothing else flashes.
+What flashes, as GC16: midnight, when the day's names change. The names' update is GC16 on its own, 32 px or more from the digits, which are one DU update over the hours and minutes; a change in the hours' digit count (10:00 and 1:00 in 12-hour, 0:00 in 24-hour with no leading zero) moves nothing outside the cut, so it is DU. Nothing else flashes.
 
 ## Text
 
@@ -118,7 +128,7 @@ What flashes: a change in the digit count (10:00 and 1:00 in 12-hour, 10:00 and 
 ## The bus
 
 - A load's pixels go at the load clock and everything else, reads included, at the base clock. `Bus` is two devices on one SPI bus, one for each clock, and `It8951::load` switches to the load clock for the pixels alone (`it8951::LoadClock`). The clocks and what was measured at them are in [`hardware.md`](hardware.md#esp32-pinout); the comment on `LOAD_HZ` says what to fall back to.
-- Pixels go out in chunks of 4092 bytes. `Device::load` reads touch between chunks, so a report during a long load is stamped when it was read.
+- Pixels go out in chunks of 4092 bytes.
 - The image address is written once, in `It8951::init`, not before each load. It holds (measured).
 
 ## Memory speed
