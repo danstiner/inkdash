@@ -20,12 +20,16 @@ export FEATURES BENCH_RUN
 # The desktop build is a different target directory from the firmware's: it runs alongside.
 hashes=$(mktemp)
 hashes_pid=
-trap '[ -z "$hashes_pid" ] || kill "$hashes_pid" 2>/dev/null || true; rm -f "$hashes"' EXIT
+# It runs in a process group of its own (monitor mode), so the trap can end cargo and the
+# desktop binary it started together; macOS has no setsid.
+trap '[ -z "$hashes_pid" ] || kill -- "-$hashes_pid" 2>/dev/null || true; rm -f "$hashes"' EXIT
 case ",$FEATURES," in
     *,taps,*) ;;
     *)
+        set -m
         cargo run -q -p desktop -- hashes > "$hashes" &
         hashes_pid=$!
+        set +m
         ;;
 esac
 LOG=out/bench.log UNTIL='bench: (done|failed)|task_wdt' scripts/flash.sh "${1:-900}" > /dev/null

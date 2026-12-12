@@ -34,7 +34,7 @@ A small change goes through `Pipeline::advance`:
 4. Each row is reduced and compared with the kept frame, a word at a time (`Changed::row`). Only the words that differ are written; a row that stays is only read.
 5. Each area's update is the smallest rectangle that holds its changed pixels, widened to the grid (`Changed::update`). A redraw that moves no pixel sends nothing.
 
-The bleed is there because Slint marks only an element's box dirty, and ink can reach outside it, as an accent on a tall capital does. `ui::INK_BLEED` is 24 px, the most any text style's tallest glyph overhangs its box, and a test holds every style to it. The bleed widens what is drawn and compared, never what is sent.
+The bleed is there because Slint marks only an element's box dirty, and ink can reach outside it, as an accent on a tall capital does. `ui::INK_BLEED` is 12 px, the most any text style's tallest glyph overhangs its box, and a test holds every style to it. The bleed widens what is drawn and compared, never what is sent.
 
 Step 3 uses a call Slint does not make public, `Surface::mark_near`. It is the only such use.
 

@@ -25,9 +25,17 @@ pub fn pure(runs: u32, report: &mut dyn FnMut(Sample)) {
     let line: Vec<Grey> = (0..W)
         .map(|x| Grey((u32::from(x) * 255 / 1871) as u8))
         .collect();
+    let cut = [Rect::new(600, 500, 400, 200)];
     let picture = [Rect::new(100, 300, 736, 828)];
     for (name, zones) in [
         ("reduce/plain", Zones::default()),
+        (
+            "reduce/cut",
+            Zones {
+                pictures: &[],
+                cut: &cut,
+            },
+        ),
         (
             "reduce/picture",
             Zones {
