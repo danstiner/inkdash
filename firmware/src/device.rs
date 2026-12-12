@@ -19,6 +19,15 @@ const TEMPERATURE_AGE: Duration = Duration::from_secs(60);
 const QUIET: Duration = Duration::from_millis(150);
 /// A load of more pixels than this is logged.
 const BIG: usize = 100_000;
+/// Whether a running waveform's end has been taken into `shows`. `Untracked` is a waveform that
+/// began before `record`, or that the recording had no room for: its line is `wait`'s to log.
+#[derive(Clone, Copy, PartialEq)]
+enum Noted {
+    No,
+    Kept,
+    Untracked,
+}
+
 /// The most waveforms `record` keeps.
 const SHOWS: usize = 8;
 const SETTLE_LIMIT: Duration = Duration::from_secs(5);
@@ -32,12 +41,10 @@ pub struct Device<'a> {
     /// The temperature declared for the real waveform tables.
     declared: u16,
     /// A waveform started by `show`: when, and what.
-    running: Option<(Instant, &'static str, Rect, bool)>,
+    running: Option<(Instant, &'static str, Rect, Noted)>,
     /// The waveforms that finished while `recording`: name, area, milliseconds.
     shows: Vec<(&'static str, Rect, u128)>,
     recording: bool,
-    /// The waveform now running or last ended is in `shows`, so the caller logs it.
-    kept: bool,
     /// A stream failed, so the controller may be mid-load: the next `wait`, `load`, `show` or
     /// `fast_table` fails once, as any failed command does, and the caller's recovery runs before anything is sent.
     stream_failed: bool,
@@ -53,7 +60,6 @@ impl<'a> Device<'a> {
             running: None,
             shows: Vec::with_capacity(SHOWS),
             recording: false,
-            kept: false,
             stream_failed: false,
         }
     }
@@ -62,17 +68,19 @@ impl<'a> Device<'a> {
     /// not kept: it began before.
     pub fn record(&mut self, on: bool) {
         self.shows.clear();
-        if let Some((_, _, _, noted)) = &mut self.running {
-            *noted = true;
+        if let Some((_, _, _, noted @ Noted::No)) = &mut self.running {
+            *noted = Noted::Untracked;
         }
         self.recording = on;
     }
 
-    /// Keeps a waveform that has ended, while recording.
-    fn note(&mut self, what: &'static str, area: Rect, at: Instant) {
+    /// Keeps a waveform that has ended, while recording, and says whether it was kept.
+    fn note(&mut self, what: &'static str, area: Rect, at: Instant) -> Noted {
         if self.recording && self.shows.len() < SHOWS {
             self.shows.push((what, area, at.elapsed().as_millis()));
-            self.kept = true;
+            Noted::Kept
+        } else {
+            Noted::Untracked
         }
     }
 
@@ -186,19 +194,21 @@ impl<'a> Device<'a> {
     }
 
     /// Waits for the waveform and returns the line that says how long it ran, to be logged
-    /// by the caller.
-    pub fn wait_quiet(&mut self) -> anyhow::Result<Option<String>> {
+    /// by the caller, with whether the waveform went to `shows`.
+    pub fn wait_quiet(&mut self) -> anyhow::Result<Option<(String, bool)>> {
         self.board.panel.wait()?;
         Ok(self.running.take().map(|(at, what, area, noted)| {
-            if !noted {
-                self.note(what, area, at);
-            }
-            format!(
+            let noted = match noted {
+                Noted::No => self.note(what, area, at),
+                noted => noted,
+            };
+            let line = format!(
                 "show [{what} {}x{}]: {} ms",
                 area.w,
                 area.h,
                 at.elapsed().as_millis()
-            )
+            );
+            (line, noted == Noted::Kept)
         }))
     }
 }
@@ -331,18 +341,17 @@ impl render::Controller for Device<'_> {
             true
         });
         // The waveform ended by the time it was asked: as long as the loop's polling.
-        if !busy && let Some((at, what, area, false)) = self.running {
-            self.note(what, area, at);
-            self.running = Some((at, what, area, true));
+        if !busy && let Some((at, what, area, Noted::No)) = self.running {
+            let noted = self.note(what, area, at);
+            self.running = Some((at, what, area, noted));
         }
         busy
     }
 
     fn wait(&mut self) -> anyhow::Result<()> {
         self.check_stream()?;
-        let line = self.wait_quiet()?;
         // A waveform in `shows` is logged by the caller, once, with the rest of its change.
-        if let Some(line) = line.filter(|_| !std::mem::take(&mut self.kept)) {
+        if let Some((line, false)) = self.wait_quiet()? {
             log::info!("{line}");
         }
         Ok(())
@@ -407,7 +416,7 @@ impl render::Controller for Device<'_> {
             },
             mode,
         )?;
-        self.running = Some((Instant::now(), name, area, false));
+        self.running = Some((Instant::now(), name, area, Noted::No));
         Ok(())
     }
 
