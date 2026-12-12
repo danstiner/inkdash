@@ -11,5 +11,7 @@ ports:
   8766/tcp: 8766
 options:
   device_token: ""
+  log_level: info
 schema:
   device_token: password
+  log_level: list(debug|info|warning|error)

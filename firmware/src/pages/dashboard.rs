@@ -105,7 +105,7 @@ impl Live {
         self.due = dashboard::changes_at(&seen);
         if text == self.drawn {
             if posted {
-                log::info!("state: unchanged");
+                log::debug!("state: unchanged");
             }
             return;
         }

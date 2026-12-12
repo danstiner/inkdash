@@ -175,6 +175,10 @@ fn run_session<S: Read + Write>(
         .max_frame_size(Some(MAX_MESSAGE));
     let deadline = Instant::now() + timing.connect;
     let Ok(mid) = ClientHandshake::start(stream, request, Some(config)) else {
+        link.handshake_failed(
+            format_args!("the handshake could not start"),
+            Instant::now(),
+        );
         return End::Closed;
     };
     // A `TimedOut` is not retried: tungstenite resumes only after `WouldBlock`.
@@ -190,15 +194,33 @@ fn run_session<S: Read + Write>(
             {
                 return End::Refused;
             }
-            Err(_) => return End::Closed,
+            Err(HandshakeError::Failure(Error::Http(response))) => {
+                // The status only: the response's body and headers are the add-on's own.
+                link.handshake_failed(
+                    format_args!(
+                        "the add-on answered the handshake with {}",
+                        response.status()
+                    ),
+                    Instant::now(),
+                );
+                return End::Closed;
+            }
+            Err(_) => {
+                link.handshake_failed(format_args!("the handshake did not finish"), Instant::now());
+                return End::Closed;
+            }
         }
     };
-    log::debug!("link: connected");
-    let mut last_heard = Instant::now();
+    let opened = Instant::now();
+    let closed = |why: &str| {
+        log::info!("link: closed after {} s: {why}", opened.elapsed().as_secs());
+        End::Closed
+    };
+    let mut last_heard = opened;
     let mut pinged: Option<Instant> = None;
     loop {
         match ws.read() {
-            Ok(Message::Close(_)) => return End::Closed,
+            Ok(Message::Close(_)) => return closed("the add-on closed it"),
             Ok(message) => {
                 let now = Instant::now();
                 last_heard = now;
@@ -211,22 +233,24 @@ fn run_session<S: Read + Write>(
                 }
                 // The read queued a pong for any ping.
                 if ws.flush().is_err_and(|e| !timed_out(&e)) {
-                    return End::Closed;
+                    return closed("a write failed");
                 }
             }
             Err(e) if timed_out(&e) => {}
-            Err(_) => return End::Closed,
+            Err(_) => return closed("a read failed"),
         }
         let now = Instant::now();
         for change in link.tick(now) {
             sink(change, link);
         }
         match pinged {
-            Some(at) if now.duration_since(at) >= timing.pong_within => return End::Closed,
+            Some(at) if now.duration_since(at) >= timing.pong_within => {
+                return closed("no answer to the ping");
+            }
             Some(_) => {}
             None if now.duration_since(last_heard) >= timing.ping_every => {
                 if ws.send(Message::Ping(Vec::new().into())).is_err() {
-                    return End::Closed;
+                    return closed("a write failed");
                 }
                 pinged = Some(now);
             }
@@ -281,7 +305,7 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
         Err(e) if e.kind() == io::ErrorKind::Unsupported => {
             if !*parked {
                 *parked = true;
-                log::warn!("link: these settings cannot connect on this build; waiting");
+                log::error!("link: these settings cannot connect on this build; waiting");
             }
             // Only the rules' grace runs.
             link.closed((world.now)());
@@ -289,10 +313,7 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
             wait(world, until, link, sink);
             return;
         }
-        Err(e) => {
-            log::debug!("link: connect failed: {:?}", e.kind());
-            link.closed((world.now)());
-        }
+        Err(_) => link.closed((world.now)()),
     }
     let until = (world.now)() + link.retry_in();
     wait(world, until, link, sink);

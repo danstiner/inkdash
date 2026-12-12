@@ -60,7 +60,7 @@ pub fn install() -> Result<Fonts, slint::PlatformError> {
                 t.elapsed().as_millis()
             );
             for e in image.entries() {
-                log::info!("fonts: {} {}: {} bytes", e.family, e.weight, e.bytes.len());
+                log::debug!("fonts: {} {}: {} bytes", e.family, e.weight, e.bytes.len());
             }
             ui::fonts::install_collection(collection)?;
             Ok(Fonts::Partition { hash: image.hash() })

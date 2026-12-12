@@ -35,14 +35,19 @@ impl States {
     /// entity not held is ignored: every entity arrives whole first.
     pub fn apply(&mut self, event: &Value) -> BTreeSet<EntityId> {
         let mut changed = BTreeSet::new();
+        let mut skipped = 0;
         for (id, s) in entries(event, "a") {
             match added(s) {
                 Some(state) => {
                     self.0.insert(id.clone(), state);
                     changed.insert(id.clone());
                 }
-                None => log::debug!("skipped an entity that lacks its state or lc"),
+                None => skipped += 1,
             }
+        }
+        if skipped > 0 {
+            // No IDs: they name the house.
+            log::warn!("skipped {skipped} entities that lack their state or last change");
         }
         for (id, diff) in entries(event, "c") {
             let Some(old) = self.0.get(id) else { continue };

@@ -5,6 +5,7 @@ The add-on for the inkDash e-paper screen. It sends the screen the date for your
 ## Options
 
 - `device_token`: the secret the screen presents when it connects. At least 32 characters; the add-on won't start without it.
+- `log_level`: how much the add-on logs: `debug`, `info` (the default), `warning` or `error`.
 
 ## Install
 

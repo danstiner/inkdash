@@ -67,7 +67,7 @@ fn show(d: Duration) -> String {
 pub fn log_running() {
     let ota = match EspOta::new() {
         Ok(ota) => ota,
-        Err(e) => return log::error!("ota: {e:?}"),
+        Err(e) => return log::error!("ota: opening it: {e:?}"),
     };
     match ota.get_running_slot() {
         Ok(slot) => {
@@ -131,7 +131,7 @@ fn pending() -> Result<bool, esp_idf_svc::sys::EspError> {
 /// A device without them has no use for the thread once the slot is confirmed.
 pub fn watch(networked: bool) -> std::io::Result<()> {
     let mut pending = pending().unwrap_or_else(|e| {
-        log::error!("ota: {e:?}");
+        log::error!("ota: reading the slot state: {e:?}");
         false
     });
     if !pending && !networked {
@@ -173,17 +173,15 @@ pub fn watch(networked: bool) -> std::io::Result<()> {
                             "no contact with the add-on for {}",
                             show(wait(step, FIRST, MAX))
                         );
-                        log::error!(
-                            "ota: {why}; {} (next wait {})",
-                            if rollback {
-                                "rolling back"
-                            } else {
-                                "rebooting"
-                            },
-                            show(wait(next, FIRST, MAX))
-                        );
                         if rollback {
+                            // `fail` logs the reason, once.
                             fail(&why);
+                        } else {
+                            // A reboot the device chose: handled, not failed.
+                            log::warn!(
+                                "ota: {why}; rebooting (next wait {})",
+                                show(wait(next, FIRST, MAX))
+                            );
                         }
                         reset::restart()
                     }
@@ -209,7 +207,7 @@ pub fn confirm() {
     });
     match result {
         Ok(what) => log::info!("ota: {what}"),
-        Err(e) => log::error!("ota: {e:?}"),
+        Err(e) => log::error!("ota: confirming the slot: {e:?}"),
     }
 }
 
