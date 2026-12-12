@@ -201,8 +201,14 @@ fn widgets_and_layouts_keep_to_their_contract() {
             if line.starts_with("import") {
                 let from = line.split('"').nth(1).unwrap_or_default();
                 // A layout names no widget: it places slots, and each shows what it is told to.
+                // The status tray is the margin's, not a slot's.
                 assert!(
-                    from == "../design/tokens.slint" || from == "../widgets/widget.slint",
+                    [
+                        "../design/tokens.slint",
+                        "../widgets/widget.slint",
+                        "../widgets/status.slint"
+                    ]
+                    .contains(&from),
                     "{file:?}: {line}"
                 );
             }
