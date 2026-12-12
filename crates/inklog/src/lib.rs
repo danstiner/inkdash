@@ -8,10 +8,6 @@
 //! ```compile_fail
 //! inklog::info!(pannel, "a misspelt label");
 //! ```
-//!
-//! ```compile_fail
-//! inklog::info!(pannel, "a misspelt label");
-//! ```
 
 #[doc(hidden)]
 pub use log;
