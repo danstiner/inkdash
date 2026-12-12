@@ -59,9 +59,25 @@ fn checked() -> &'static Result<Pack<'static>, (&'static str, String)> {
     PACK.get_or_init(|| {
         let bytes = map().map_err(|e| ("unmapped", e))?;
         let t = Instant::now();
-        let pack = localepack::parse::<sha2::Sha256>(bytes);
-        log::debug!(target: "fonts", "pack checked in {} ms", t.elapsed().as_millis());
-        pack.map_err(LoadError::Pack).map_err(|e| (e.kind(), e.to_string()))
+        let pack = localepack::parse::<sha2::Sha256>(bytes).map_err(LoadError::Pack);
+        let ms = t.elapsed().as_millis();
+        if let Ok(pack) = &pack {
+            let header = pack.header();
+            log::info!(
+                target: "fonts",
+                "locale pack {} {} (format {}), {} entries, {} bytes, id {}, checked in {ms} ms",
+                header.tag.as_str(),
+                header.build.as_str(),
+                header.format,
+                header.count,
+                pack.size(),
+                &hex(&header.id())[..16]
+            );
+            for e in pack.entries() {
+                log::debug!(target: "fonts", "{} {}: {} bytes", e.name, e.weight, e.bytes.len());
+            }
+        }
+        pack.map_err(|e| (e.kind(), e.to_string()))
     })
 }
 
@@ -77,23 +93,10 @@ pub fn install() -> Result<Fonts, slint::PlatformError> {
     };
     match loaded {
         Ok((collection, pack)) => {
-            let header = pack.header();
-            let id = header.id();
-            log::info!(
-                target: "fonts",
-                "locale pack {} {} ({}), {} entries, {} bytes, id {}",
-                header.tag.as_str(),
-                header.build.as_str(),
-                header.format,
-                header.count,
-                pack.size(),
-                &hex(&id)[..16]
-            );
-            for e in pack.entries() {
-                log::debug!(target: "fonts", "{} {}: {} bytes", e.name, e.weight, e.bytes.len());
-            }
             ui::fonts::install_collection(collection)?;
-            Ok(Fonts::Pack { id })
+            Ok(Fonts::Pack {
+                id: pack.header().id(),
+            })
         }
         Err((kind, why)) => {
             log::warn!(
