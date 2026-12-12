@@ -1,11 +1,12 @@
 //! What the Home Assistant add-on and the device share: the state the add-on sends, the
-//! device's hello, and the protocol version.
+//! device's hello and report, the messages that move an update, and the protocol version.
 
 #![forbid(unsafe_code)]
 
 mod locale;
 mod secret;
 mod state;
+mod update;
 mod wire;
 
 pub use locale::{ClockFormat, HourFormat, Locale, Period, Periods, TimeFormat, write_time};
@@ -14,7 +15,12 @@ pub use state::{
     Clock, Context, DashState, Day, LayoutId, Slot, SlotId, Slots, TimeZone, TimeZoneChange,
     UtcMillis, Widget, overview,
 };
-pub use wire::{Error, Hello, Message, Read, ToDevice, decode, encode};
+pub use update::{
+    AppSlot, Chunk, Kind, MAX_CHUNK, Offer, Outcome, Reason, Report, SlotState, Verdict, Want,
+};
+pub use wire::{
+    EncodeError, Error, FromDevice, Hello, Message, Read, ToDevice, decode, encode, encode_into,
+};
 
 /// The protocol version.
 ///

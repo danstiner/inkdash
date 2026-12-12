@@ -1,4 +1,4 @@
-//! Reading a state message allocates nothing.
+//! Reading a state message, and reading and writing the update messages, allocate nothing.
 //!
 //! This binary holds one test: a counting allocator is global, so a second test running
 //! beside it would be counted too.
@@ -6,7 +6,10 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-use protocol::{Read, ToDevice, UtcMillis, Widget, decode, overview, write_time};
+use protocol::{
+    AppSlot, Chunk, FromDevice, Kind, Offer, Outcome, Read, Reason, Report, SlotState, ToDevice,
+    UtcMillis, Verdict, Want, Widget, decode, encode, encode_into, overview, write_time,
+};
 
 static CALLS: AtomicUsize = AtomicUsize::new(0);
 
@@ -48,6 +51,79 @@ fn reading_a_state_allocates_nothing() {
     for (state, has_locale) in STATES {
         reads_without_allocating(state, has_locale);
     }
+    updates_allocate_nothing();
+}
+
+fn updates_allocate_nothing() {
+    let data = [9_u8; 4096];
+    let chunk = ToDevice::Chunk(Chunk {
+        kind: Kind::App,
+        id: 1,
+        offset: 4096,
+        data: &data,
+    });
+    let offer = ToDevice::Offer(Offer {
+        kind: Kind::Fonts,
+        id: 2,
+        size: 1_000_000,
+    });
+    let device = [
+        FromDevice::Report(Report {
+            slot: AppSlot::Ota0,
+            state: SlotState::Confirmed,
+            app: 1,
+            fonts_wanted: 2,
+            fonts_found: Some(2),
+            fonts_in_use: true,
+            fonts_staged: None,
+        }),
+        FromDevice::Want(Want {
+            kind: Kind::App,
+            id: 1,
+            offset: 0,
+            length: 65_536,
+        }),
+        FromDevice::Outcome(Outcome {
+            kind: Kind::App,
+            id: 1,
+            verdict: Verdict::Failed(Reason::Flash),
+        }),
+    ];
+    // Encoded before the count starts, and read back from these bytes.
+    let chunk_bytes = encode(&chunk);
+    let offer_bytes = encode(&offer);
+    let device_bytes = device.map(|m| encode(&m));
+    let mut buf = [0_u8; 8192];
+
+    let before = CALLS.load(Relaxed);
+    let mut seen = 0;
+    for bytes in [&chunk_bytes, &offer_bytes] {
+        if let Ok(Read::Message(m)) = std::hint::black_box(decode::<ToDevice>(bytes)) {
+            seen += usize::from(matches!(m, ToDevice::Chunk(_) | ToDevice::Offer(_)));
+        }
+    }
+    for bytes in &device_bytes {
+        if let Ok(Read::Message(m)) = std::hint::black_box(decode::<FromDevice>(bytes)) {
+            seen += usize::from(matches!(
+                m,
+                FromDevice::Report(_) | FromDevice::Want(_) | FromDevice::Outcome(_)
+            ));
+        }
+    }
+    let mut written = 0;
+    for m in [&chunk, &offer] {
+        written += encode_into(std::hint::black_box(m), &mut buf).unwrap();
+    }
+    for m in &device {
+        written += encode_into(std::hint::black_box(m), &mut buf).unwrap();
+    }
+    let allocations = CALLS.load(Relaxed) - before;
+    assert_eq!(seen, 5);
+    assert_eq!(
+        written,
+        chunk_bytes.len() + offer_bytes.len() + device_bytes.iter().map(Vec::len).sum::<usize>()
+    );
+    assert_eq!(allocations, 0, "update messages must not touch the heap");
 }
 
 /// Counts what is written and keeps none of it.

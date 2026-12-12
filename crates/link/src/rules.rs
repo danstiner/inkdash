@@ -140,7 +140,11 @@ impl Link {
                 self.set_status(Status::UpdateNeeded, &mut changes);
                 return changes;
             }
-            Ok(Read::Unknown) | Err(_) => return changes,
+            // The transfer messages are not handled yet; they change nothing, as an
+            // unknown type does.
+            Ok(Read::Message(ToDevice::Offer(_) | ToDevice::Chunk(_)))
+            | Ok(Read::Unknown)
+            | Err(_) => return changes,
         };
         self.hear_context(context, now);
         self.go_online(&mut changes);
