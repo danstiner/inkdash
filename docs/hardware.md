@@ -102,4 +102,6 @@ I²C address `0x5d`. INT falls when a report is ready. Measured on the board:
 | log, cache (above 16 MB) | 0x1000000, 0x1200000 | 2 MB, 12 MB |
 | storage (above 16 MB) | 0x1E00000 | the rest (2 MB) |
 
+At every start `firmware/src/flash_check.rs` proves that addresses above 16 MB reach their own flash and do not wrap onto the same address 16 MB lower. It uses the last sector of `storage` and, 16 MB lower, the last sector of `coredump`: a boot that finds its pattern in the first and something else in the second only reads; otherwise it writes the pattern once and checks that the low sector is unchanged. When the check fails the firmware logs an error and refuses writes to `log`, `cache` and `storage`.
+
 The log is 2 MB for capacity: it is kept until it is sent, so it must cover days without contact. The cache holds content from the add-on (pictures, recipes, other pages), stored compressed so the device can show it without Wi-Fi; it is safe to lose.

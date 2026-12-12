@@ -11,6 +11,7 @@ mod board;
 mod calibrate;
 mod clock;
 mod device;
+mod flash_check;
 mod fonts;
 mod heap;
 mod io;
@@ -185,6 +186,7 @@ fn run(io: &io::Io, panel: board::PanelParts, rails_up: &Receiver<()>) -> anyhow
     heap::log("start");
     #[cfg(feature = "bench")]
     alloc::mark("start");
+    flash_check::run();
     install_fonts()?;
     #[cfg(feature = "bench")]
     alloc::mark("fonts");
