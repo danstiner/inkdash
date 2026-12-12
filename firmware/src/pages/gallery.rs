@@ -77,7 +77,7 @@ impl Page {
 
 /// Runs when the app is made: a tap on a button is logged by its name.
 pub fn started(app: &ui::App) {
-    app.on_tapped(|name| log::info!("tap hit button {name}"));
+    app.on_tapped(|name| log::info!(target: "touch", "tap hit button {name}"));
 }
 
 /// Runs for each event the runner hands over, before the page turns for it: a tap on the
@@ -92,6 +92,7 @@ pub fn event(page: Page, event: Event) {
 pub fn turned(page: Page) {
     if page == Page::TouchSizes {
         log::info!(
+            target: "touch",
             "touch-sizes: columns {:?} px, each with rows 1-5 then squares 1-3; \
              press and release at one point; swipe or two fingers to leave",
             TOUCH_SIZES
@@ -121,10 +122,10 @@ fn log_tap(x: u16, y: u16) {
         ("square", k - 4)
     };
     if nearest.0 == 0 {
-        log::info!("tap ({x}, {y}): {size} {kind} {n}");
+        log::info!(target: "touch", "tap ({x}, {y}): {size} {kind} {n}");
     } else {
         let d = f64::from(nearest.0).sqrt().round();
-        log::info!("tap ({x}, {y}): nothing, {d} px from {size} {kind} {n}");
+        log::info!(target: "touch", "tap ({x}, {y}): nothing, {d} px from {size} {kind} {n}");
     }
 }
 

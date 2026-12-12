@@ -46,6 +46,8 @@ The partition layout changed (fonts, a larger cache, `coredump` and `log` moved)
 
 The device's log goes to `out/device.log` (`scripts/flash.sh [--first] [SECONDS]` records SECONDS of it, 30 by default) and is printed when the script ends.
 
+A line reads `     8.406 I page: start -> dashboard: 2919 ms in all`: seconds since boot, the level (`E W I D T`), the subsystem, the message. The log shows info and above; `FEATURES=debug-log scripts/flash.sh` adds debug.
+
 `scripts/bench.sh [SECONDS]` flashes a build with the benchmark cases, which run without a finger, records `out/bench.log` until `bench: done`, prints the `bench`, `turn`, `load`, `hash` and `cores` lines and fails if a page's hash differs from the desktop's. `FEATURES=bench,clock scripts/bench.sh 1500` adds the SPI clock test, which reads loads back at each clock and takes about ten minutes.
 
 [`tools/ppk2`](tools/ppk2/README.md) records a Nordic PPK2 in the battery path and reports energy per phase.

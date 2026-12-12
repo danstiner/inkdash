@@ -103,7 +103,7 @@ impl Live {
         self.due = dashboard::changes_at(&seen);
         if text == self.drawn && !marked {
             if posted {
-                log::debug!("state: unchanged");
+                log::debug!(target: "dashboard", "state: unchanged");
             }
             return;
         }
@@ -111,7 +111,7 @@ impl Live {
         self.drawn = text;
         self.offline = offline;
         if marked {
-            log::info!("offline mark {}", if offline { "on" } else { "off" });
+            log::info!(target: "dashboard", "offline mark {}", if offline { "on" } else { "off" });
         }
         let device = runner.controller();
         device.refresh_temperature();
@@ -122,12 +122,12 @@ impl Live {
         // One render serves every cause, and each says so: a state that clears the mark and a
         // tick that coincides with it show up as separate lines.
         if posted {
-            log::debug!("state update: render {ms} ms");
+            log::debug!(target: "dashboard", "state update: render {ms} ms");
         } else if changed {
-            log::debug!("time {}: render {ms} ms", self.drawn.time);
+            log::debug!(target: "dashboard", "time {}: render {ms} ms", self.drawn.time);
         }
         if marked {
-            log::debug!("offline mark: render {ms} ms");
+            log::debug!(target: "dashboard", "offline mark: render {ms} ms");
         }
     }
 }

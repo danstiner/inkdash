@@ -164,7 +164,7 @@ fn run_session<S: Read + Write>(
         Ok(request) => request,
         Err(e) => {
             // The error names the cause only, never the header value or the host.
-            log::warn!("link: the upgrade request cannot be built: {e}");
+            log::warn!(target: "link", "the upgrade request cannot be built: {e}");
             return End::Closed;
         }
     };
@@ -214,7 +214,8 @@ fn run_session<S: Read + Write>(
     let opened = Instant::now();
     let closed = |why: &str| {
         log::info!(
-            "link: closed after {} ms: {why}",
+            target: "link",
+            "closed after {} ms: {why}",
             opened.elapsed().as_millis()
         );
         End::Closed
@@ -308,7 +309,7 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
         Err(e) if e.kind() == io::ErrorKind::Unsupported => {
             if !*parked {
                 *parked = true;
-                log::error!("link: these settings cannot connect on this build; waiting");
+                log::error!(target: "link", "these settings cannot connect on this build; waiting");
             }
             // Only the rules' grace runs.
             link.closed((world.now)());

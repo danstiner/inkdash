@@ -13,7 +13,7 @@ set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 
 measure() {
-    grep -a 'firmware::' "$1" | awk '
+    grep -aE '^ *[0-9]+\.[0-9]{3} [EWIDT] ' "$1" | awk '
         function put(name, n) { if (!(name in got)) { order[++count] = name } got[name] = n }
         # Fields cut from a line are strings; + 0 makes the comparisons numeric.
         function more(name, n) { if (!(name in got) || n + 0 > got[name] + 0) put(name, n) }
@@ -39,7 +39,7 @@ measure() {
             n = $0; sub(/^.*wire /, "", n); sub(/ ms.*$/, "", n)
             put("device.load.whole_ms", n)
         }
-        /heap: heap \[.*\]: internal free [0-9]+, lowest in phase/ {
+        /bench: heap \[.*\]: internal free [0-9]+, lowest in phase/ {
             n = $0; sub(/^.*internal free [0-9]+, lowest in phase /, "", n); sub(/,.*$/, "", n)
             less("device.internal_ram.lowest_free_bytes", n)
             n = $0; sub(/^.*psram free [0-9]+, lowest in phase /, "", n); sub(/[^0-9].*$/, "", n)

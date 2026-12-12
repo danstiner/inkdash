@@ -47,6 +47,8 @@ short-backoff = []
 profile = ["bench", "bench/profile", "dep:profile", "profile?/on"]
 # A second GC16 after each page change, to clear ghosts.
 clear-ghost = []
+# Our own lines at debug: FEATURES=debug-log scripts/flash.sh. Info otherwise.
+debug-log = []
 
 [build-dependencies]
 embuild = "0.33"

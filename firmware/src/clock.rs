@@ -56,15 +56,15 @@ pub fn set(to: UtcMillis) {
     // SAFETY: `tv` is a valid timeval for the call's duration; a null time zone is allowed.
     let rc = unsafe { sys::settimeofday(&tv, std::ptr::null()) };
     if rc != 0 {
-        log::error!("clock: settimeofday failed ({rc})");
+        log::error!(target: "clock", "settimeofday failed ({rc})");
         return;
     }
     *START.lock().unwrap_or_else(|e| e.into_inner()) = to.0;
     SET.store(true, Ordering::Release);
     if set {
-        log::info!("clock: synced, jump {jump:+} ms");
+        log::info!(target: "clock", "synced, jump {jump:+} ms");
     } else {
-        log::info!("clock: set to {to}");
+        log::info!(target: "clock", "set to {to}");
     }
 }
 

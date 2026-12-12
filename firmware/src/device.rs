@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use esp_idf_svc::hal::spi::SpiError;
 use gt911::Report;
 use it8951::{Area, CHUNK, Error, Mode, Rows};
+use link::{NOTE_EVERY, Note, Streak};
 use render::{E1003, Rect, Waveform};
 
 use crate::board::{Board, Panel};
@@ -56,6 +57,8 @@ pub struct Device<'a> {
     /// A stream failed, so the controller may be mid-load: the next `wait`, `load`, `show` or
     /// `fast_table` fails once, as any failed command does, and the caller's recovery runs before anything is sent.
     stream_failed: bool,
+    /// The ready line's failures: `busy` is asked in a loop, and a broken line fails every time.
+    ready_failing: Streak,
 }
 
 impl<'a> Device<'a> {
@@ -68,6 +71,7 @@ impl<'a> Device<'a> {
             running: None,
             sent: None,
             stream_failed: false,
+            ready_failing: Streak::new(NOTE_EVERY),
         }
     }
 
@@ -97,6 +101,7 @@ impl<'a> Device<'a> {
         )?;
         self.board.panel.wait()?;
         log::debug!(
+            target: "panel",
             "INIT {}x{} at ({}, {}): draw {} ms",
             screen.w,
             screen.h,
@@ -114,6 +119,7 @@ impl<'a> Device<'a> {
         };
         self.declared = declared(c);
         log::debug!(
+            target: "sensor",
             "temperature: {c:.1} C read {} s ago, {} C declared",
             at.elapsed().as_secs(),
             self.declared
@@ -218,13 +224,13 @@ impl Feed {
             let screen = area(E1003.screen());
             state = match Wire::new(panel.bus().queued_device()) {
                 None => {
-                    log::warn!("stream: no wire");
+                    log::warn!(target: "panel", "stream: no wire");
                     Feed::Failed
                 }
                 Some(wire) => match panel.begin_load(screen, screen, frame.len()) {
                     Ok(rows) => Feed::Open(rows, wire),
                     Err(e) => {
-                        log::warn!("stream: the load did not begin: {e:?}");
+                        log::warn!(target: "panel", "stream: the load did not begin: {e:?}");
                         Feed::Failed
                     }
                 },
@@ -237,14 +243,14 @@ impl Feed {
                     drop(wire);
                     panel.finish_load(Ok(())).map_or_else(
                         |e| {
-                            log::warn!("stream: the load did not end: {e:?}");
+                            log::warn!(target: "panel", "stream: the load did not end: {e:?}");
                             Feed::Failed
                         },
                         |()| Feed::Done,
                     )
                 }
                 Err(e) => {
-                    log::warn!("stream: a chunk failed: {e:?}");
+                    log::warn!(target: "panel", "stream: a chunk failed: {e:?}");
                     drop(wire);
                     panel.finish_load(Err(Error::Spi(e))).ok();
                     Feed::Failed
@@ -322,14 +328,28 @@ impl render::Controller for Device<'_> {
 
     fn busy(&mut self) -> bool {
         // An error looks busy, so no command goes out on a line that failed.
-        let busy = self.board.panel.busy().unwrap_or_else(|e| {
-            log::error!("panel: ready line: {e:?}");
-            true
-        });
+        let busy = match self.board.panel.busy() {
+            Ok(busy) => {
+                if let Some(n) = self.ready_failing.recovered() {
+                    log::info!(target: "panel", "ready line: working again after {n} failures");
+                }
+                busy
+            }
+            Err(e) => {
+                match self.ready_failing.failed(Instant::now()) {
+                    Some(Note::First) => log::error!(target: "panel", "ready line: {e:?}"),
+                    Some(still) => {
+                        log::error!(target: "panel", "ready line: still failing, {still}");
+                    }
+                    None => {}
+                }
+                true
+            }
+        };
         // The waveform ended by the time it was asked, so its time is an upper bound: it
         // includes the loop's polling slack.
         if !busy && let Some(shown) = self.end() {
-            log::debug!("{shown}");
+            log::debug!(target: "panel", "{shown}");
         }
         busy
     }
@@ -337,7 +357,7 @@ impl render::Controller for Device<'_> {
     fn wait(&mut self) -> anyhow::Result<()> {
         self.check_stream()?;
         if let Some(shown) = self.wait_quiet()? {
-            log::debug!("{shown}");
+            log::debug!(target: "panel", "{shown}");
         }
         Ok(())
     }
@@ -360,6 +380,7 @@ impl render::Controller for Device<'_> {
         self.load_run(area, source, words)?;
         let Rect { x, y, w, h } = area;
         log::debug!(
+            target: "panel",
             "preload look {w}x{h} at ({x}, {y}): send {} ms",
             t.elapsed().as_millis()
         );
