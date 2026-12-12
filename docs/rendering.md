@@ -133,6 +133,10 @@ The kept frame and Slint's larger allocations are in PSRAM, and the code, the fo
 
 `scripts/flash.sh` writes the same flash mode into the image. The CPU runs at 240 MHz.
 
+## Where allocations go
+
+`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL` is 16: allocations of 16 bytes and up prefer PSRAM, smaller ones stay inside. Slint's item trees are thousands of 16–32 byte blocks, so a higher threshold made internal RAM use grow with each page's item count, and with Wi-Fi up a dense page left its PHY unable to allocate. At 256 the gallery's lowest internal free was 51.9 KB with Wi-Fi up; at 16 it was 109 KB, with every timing within about 2 %. The threshold is meant to rise again once internal RAM is freed elsewhere; the way to choose it is a bench sweep under load with Wi-Fi up.
+
 ## Measuring it
 
 - `scripts/bench.sh` builds the firmware with its `bench` feature, flashes it and records `out/bench.log`. The cases run with no finger: the loops of `crates/bench`, which the desktop runs too (`cargo run -p bench --release`), and loads, page turns and a press on the panel.
