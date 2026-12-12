@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use crate::{NOTE_EVERY, Note, Streak};
 
-use protocol::{Context, DashState, Read, ToDevice, UtcMillis, decode};
+use protocol::{Build, Context, DashState, Read, ToDevice, UtcMillis, decode};
 
 /// How long after a connection ends the add-on may stay unheard before it is `Lost`.
 pub const GRACE: Duration = Duration::from_secs(5 * 60);
@@ -31,6 +31,9 @@ pub enum Status {
 /// Something the caller should act on. Read the new state with `Link::state`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
+    /// The handshake finished: `Link::addon` is the add-on's build. The rules never return it;
+    /// the client calls the sink with it.
+    Connected,
     State,
     Status(Status),
     /// A binary frame came in, whatever it held: `Link::utc` is fresh. Text frames, pings and
@@ -86,6 +89,8 @@ pub struct Link {
     failures: u32,
     /// When the connection ended, while that is not yet answered by a readable message.
     closed_at: Option<Instant>,
+    /// The build the add-on named in the last handshake; empty before the first.
+    addon: Build,
 }
 
 impl Link {
@@ -102,6 +107,7 @@ impl Link {
             context: None,
             failures: 0,
             closed_at: None,
+            addon: Build::new("").0,
         }
     }
 
@@ -209,6 +215,16 @@ impl Link {
             self.status = status;
             changes.push(Change::Status(status));
         }
+    }
+
+    /// The handshake finished and the add-on named its build, which is empty when it did not.
+    pub(crate) fn connected(&mut self, addon: Build) {
+        self.addon = addon;
+    }
+
+    /// The add-on's build, as of the last connection.
+    pub fn addon(&self) -> Build {
+        self.addon
     }
 
     /// The add-on refused the token: wait the longest retry.
