@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+mod du;
 mod gestures;
 mod mailbox;
 pub mod model;
@@ -9,6 +10,7 @@ mod queue;
 mod runner;
 mod surface;
 mod touch;
+pub use du::{DuAreas, MAX_DU_AREAS};
 pub use gestures::{Direction, Event, Gestures};
 pub use mailbox::Mailbox;
 pub use model::{Controller, send, send_loaded};

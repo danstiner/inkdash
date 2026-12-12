@@ -31,17 +31,17 @@ pub fn run(board: &mut Board, io: &Io) -> anyhow::Result<()> {
     let t = Instant::now();
     board.panel.start(whole, Mode::Init)?;
     board.panel.wait()?;
-    log::info!("clear [INIT]: {} ms", t.elapsed().as_millis());
+    log::debug!("clear [INIT]: {} ms", t.elapsed().as_millis());
 
     let mut frame = calibration::frame(&panel);
     let t = Instant::now();
     board.panel.load(whole, &frame.levels, || {})?;
-    log::info!("load [calibration frame]: {} ms", t.elapsed().as_millis());
+    log::debug!("load [calibration frame]: {} ms", t.elapsed().as_millis());
     let t = Instant::now();
     // DU straight after the INIT clear leaves thin lines grey; GC16 draws them solid.
     board.panel.start(whole, Mode::Gc16)?;
     board.panel.wait()?;
-    log::info!("show [GC16]: {} ms", t.elapsed().as_millis());
+    log::debug!("show [GC16]: {} ms", t.elapsed().as_millis());
 
     // A finger still down, or a report from before the frame, must not count as a tap.
     let start = Instant::now();
@@ -54,7 +54,7 @@ pub fn run(board: &mut Board, io: &Io) -> anyhow::Result<()> {
             None => {}
         }
     }
-    log::info!("touch: quiet after {} ms", start.elapsed().as_millis());
+    log::debug!("touch: quiet after {} ms", start.elapsed().as_millis());
 
     let mut taps = [(0u16, 0u16); TAPS];
     let mut n = 0;
@@ -142,7 +142,7 @@ fn mark(
     board.panel.load(area, &levels, || {})?;
     let loaded = t.elapsed().as_millis();
     board.panel.start(area, Mode::Du)?;
-    log::info!(
+    log::debug!(
         "mark [{},{} {}x{}]: waited {waited} ms, load {loaded} ms, show started {} ms after the touch",
         area.x,
         area.y,

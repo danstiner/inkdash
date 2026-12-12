@@ -33,6 +33,15 @@ fn the_schema_lists_what_options_reads() {
         .map(|l| l.split(':').next().unwrap().to_string())
         .collect();
     assert_eq!(schema, Options::NAMES);
-    assert_eq!(block(&text, "schema"), ["device_token: password"]);
-    assert_eq!(block(&text, "options"), [r#"device_token: """#]);
+    assert_eq!(
+        block(&text, "schema"),
+        [
+            "device_token: password",
+            "log_level: list(debug|info|warning|error)"
+        ]
+    );
+    assert_eq!(
+        block(&text, "options"),
+        [r#"device_token: """#, "log_level: info"]
+    );
 }

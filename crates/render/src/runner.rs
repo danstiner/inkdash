@@ -74,6 +74,8 @@ pub struct Runner<T, C: Controller> {
     listened: Duration,
     events: Events,
     looks: usize,
+    /// How long the first render took.
+    first_render: Duration,
 }
 
 impl<T, C: Controller> Runner<T, C> {
@@ -94,10 +96,13 @@ impl<T, C: Controller> Runner<T, C> {
         let mut pipeline = Pipeline::new(panel, bleed, make);
         let mut scheduler = Scheduler::new(panel);
         let cut = cuts(pipeline.next());
-        scheduler.update(pipeline.first(&Zones {
+        let began = std::time::Instant::now();
+        let first = pipeline.first(&Zones {
             pictures: &[],
             cut: &cut,
-        }));
+        });
+        let first_render = began.elapsed();
+        scheduler.update(first);
         let mut runner = Self {
             panel,
             pipeline,
@@ -112,6 +117,7 @@ impl<T, C: Controller> Runner<T, C> {
             listened: Duration::ZERO,
             events: Events::new(),
             looks: 0,
+            first_render,
         };
         runner.change(|_| {});
         while !runner.settled() {
@@ -129,6 +135,11 @@ impl<T, C: Controller> Runner<T, C> {
         Ok(runner)
     }
 
+    /// How long the first render took, as `new` measured it.
+    pub fn first_render(&self) -> Duration {
+        self.first_render
+    }
+
     /// The component. Change it through `change`.
     pub fn next(&self) -> &T {
         self.pipeline.next()
@@ -136,6 +147,17 @@ impl<T, C: Controller> Runner<T, C> {
 
     pub fn controller(&mut self) -> &mut C {
         &mut self.controller
+    }
+
+    /// What the panel shows with DU since it last had a GC16.
+    pub fn du_areas(&self) -> &crate::DuAreas {
+        self.scheduler.du_areas()
+    }
+
+    /// The boxes of the controls whose press was shown since the last whole-screen draw: the
+    /// kept frame is black and white in them, as the panel is.
+    pub fn black_and_white_boxes(&self) -> &[Rect] {
+        self.pipeline.black_and_white_boxes()
     }
 
     /// The pipeline's kept frame, with no control pressed.
@@ -218,6 +240,11 @@ impl<T, C: Controller> Runner<T, C> {
 
     fn apply(&mut self, change: impl FnOnce(&T), clear_ghost: bool) {
         change(self.pipeline.next());
+        // A box whose control has gone or moved, and is not pressed, is drawn antialiased again.
+        let controls = (self.controls)(self.pipeline.next());
+        let scheduler = &self.scheduler;
+        let kept = |b: &Rect| controls.iter().any(|c| c.drawn.holds(*b)) || scheduler.inked(b);
+        self.pipeline.drop_boxes(kept);
         let cut = (self.cuts)(self.pipeline.next());
         let zones = Zones {
             pictures: &[],
@@ -301,6 +328,13 @@ impl<T, C: Controller> Runner<T, C> {
             &self.pipeline.pressed().levels,
         );
         let sent = self.scheduler.step(&mut self.controller, shown, pressed)?;
+        // The panel shows a control's box black and white from its press's ink, so the kept
+        // frame does from then; before it, a press that is forgotten changes nothing.
+        if let Some((i, area)) = self.scheduler.take_inked()
+            && !self.pipeline.black_and_white(area)
+        {
+            self.scheduler.release_in_gc16(i);
+        }
         let event = self.events.pop();
         if let Some(Event::Tap((x, y))) = event {
             self.pipeline.tap(x, y);

@@ -2,7 +2,7 @@ use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
-use protocol::{CURRENT, Hello, Secret};
+use protocol::{ADDON_HEADER, Build, CURRENT, Hello, Secret};
 use tungstenite::handshake::client::{ClientHandshake, generate_key};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Error, HandshakeError, Message, http};
@@ -132,6 +132,38 @@ fn request(settings: &Settings) -> Result<http::Request<()>, Error> {
     Ok(builder.body(())?)
 }
 
+/// The line for a finished handshake: the first one counts from the link thread's start, later
+/// ones from the connection attempt. An add-on that named no build shows as `unknown`.
+pub fn connected_line(first: bool, took: Duration, addon: Build) -> String {
+    let what = if first {
+        "connected"
+    } else {
+        "connected again"
+    };
+    let addon = if addon.is_empty() {
+        "unknown"
+    } else {
+        addon.as_str()
+    };
+    format!("link: {what} in {} ms, add-on {addon}", took.as_millis())
+}
+
+/// The build the response names, cut with a warning when it is too long; empty when it names
+/// none.
+fn addon_build(headers: &http::HeaderMap) -> Build {
+    let Some(text) = headers.get(ADDON_HEADER).and_then(|v| v.to_str().ok()) else {
+        return Build::new("").0;
+    };
+    let (build, cut) = Build::new(text);
+    if cut {
+        log::warn!(
+            "link: the add-on's build is longer than {} bytes, cut to {build}",
+            protocol::BUILD_MAX
+        );
+    }
+    build
+}
+
 fn timed_out(e: &Error) -> bool {
     matches!(e, Error::Io(io) if matches!(io.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut))
 }
@@ -175,13 +207,17 @@ fn run_session<S: Read + Write>(
         .max_frame_size(Some(MAX_MESSAGE));
     let deadline = Instant::now() + timing.connect;
     let Ok(mid) = ClientHandshake::start(stream, request, Some(config)) else {
+        link.handshake_failed(
+            format_args!("the handshake could not start"),
+            Instant::now(),
+        );
         return End::Closed;
     };
     // A `TimedOut` is not retried: tungstenite resumes only after `WouldBlock`.
     let mut attempt = mid.handshake();
-    let mut ws = loop {
+    let (mut ws, response) = loop {
         match attempt {
-            Ok((ws, _)) => break ws,
+            Ok(done) => break done,
             Err(HandshakeError::Interrupted(mid)) if Instant::now() < deadline => {
                 attempt = mid.handshake();
             }
@@ -190,15 +226,38 @@ fn run_session<S: Read + Write>(
             {
                 return End::Refused;
             }
-            Err(_) => return End::Closed,
+            Err(HandshakeError::Failure(Error::Http(response))) => {
+                // The status only: the response's body and headers are the add-on's own.
+                link.handshake_failed(
+                    format_args!(
+                        "the add-on answered the handshake with {}",
+                        response.status()
+                    ),
+                    Instant::now(),
+                );
+                return End::Closed;
+            }
+            Err(_) => {
+                link.handshake_failed(format_args!("the handshake did not finish"), Instant::now());
+                return End::Closed;
+            }
         }
     };
-    log::debug!("link: connected");
-    let mut last_heard = Instant::now();
+    let opened = Instant::now();
+    link.connected(addon_build(response.headers()));
+    sink(Change::Connected, link);
+    let closed = |why: &str| {
+        log::info!(
+            "link: closed after {} ms: {why}",
+            opened.elapsed().as_millis()
+        );
+        End::Closed
+    };
+    let mut last_heard = opened;
     let mut pinged: Option<Instant> = None;
     loop {
         match ws.read() {
-            Ok(Message::Close(_)) => return End::Closed,
+            Ok(Message::Close(_)) => return closed("the add-on closed it"),
             Ok(message) => {
                 let now = Instant::now();
                 last_heard = now;
@@ -211,22 +270,24 @@ fn run_session<S: Read + Write>(
                 }
                 // The read queued a pong for any ping.
                 if ws.flush().is_err_and(|e| !timed_out(&e)) {
-                    return End::Closed;
+                    return closed("a write failed");
                 }
             }
             Err(e) if timed_out(&e) => {}
-            Err(_) => return End::Closed,
+            Err(_) => return closed("a read failed"),
         }
         let now = Instant::now();
         for change in link.tick(now) {
             sink(change, link);
         }
         match pinged {
-            Some(at) if now.duration_since(at) >= timing.pong_within => return End::Closed,
+            Some(at) if now.duration_since(at) >= timing.pong_within => {
+                return closed("no answer to the ping");
+            }
             Some(_) => {}
             None if now.duration_since(last_heard) >= timing.ping_every => {
                 if ws.send(Message::Ping(Vec::new().into())).is_err() {
-                    return End::Closed;
+                    return closed("a write failed");
                 }
                 pinged = Some(now);
             }
@@ -281,7 +342,7 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
         Err(e) if e.kind() == io::ErrorKind::Unsupported => {
             if !*parked {
                 *parked = true;
-                log::warn!("link: these settings cannot connect on this build; waiting");
+                log::error!("link: these settings cannot connect on this build; waiting");
             }
             // Only the rules' grace runs.
             link.closed((world.now)());
@@ -289,10 +350,7 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
             wait(world, until, link, sink);
             return;
         }
-        Err(e) => {
-            log::debug!("link: connect failed: {:?}", e.kind());
-            link.closed((world.now)());
-        }
+        Err(_) => link.closed((world.now)()),
     }
     let until = (world.now)() + link.retry_in();
     wait(world, until, link, sink);
@@ -411,5 +469,34 @@ mod tests {
         assert_eq!(tries, 2);
         assert!(listener.accept().is_err(), "a socket was opened");
         assert!(seen.is_empty());
+    }
+
+    #[test]
+    fn the_connected_line_names_the_addon() {
+        let (build, _) = Build::new("0.1.0+abc1234");
+        let took = Duration::from_millis(212);
+        assert_eq!(
+            connected_line(true, took, build),
+            "link: connected in 212 ms, add-on 0.1.0+abc1234"
+        );
+        assert_eq!(
+            connected_line(false, took, build),
+            "link: connected again in 212 ms, add-on 0.1.0+abc1234"
+        );
+        assert_eq!(
+            connected_line(true, took, Build::new("").0),
+            "link: connected in 212 ms, add-on unknown"
+        );
+    }
+
+    #[test]
+    fn a_response_names_its_build_or_none() {
+        let mut headers = http::HeaderMap::new();
+        assert!(addon_build(&headers).is_empty());
+        headers.insert(ADDON_HEADER, "0.1.0+abc1234".parse().unwrap());
+        assert_eq!(addon_build(&headers).as_str(), "0.1.0+abc1234");
+        let long = "1".repeat(protocol::BUILD_MAX + 5);
+        headers.insert(ADDON_HEADER, long.parse().unwrap());
+        assert_eq!(addon_build(&headers).as_str().len(), protocol::BUILD_MAX);
     }
 }
