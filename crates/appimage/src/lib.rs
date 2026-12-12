@@ -62,12 +62,18 @@ const ELF_SHA: usize = DESC + 144;
 const NAME: usize = 32;
 const DIGEST: usize = 32;
 
+#[cfg(feature = "sha256")]
 const BLOCK: usize = 1216;
+#[cfg(feature = "sha256")]
 const BLOCKS: usize = 3;
+#[cfg(feature = "sha256")]
 const BLOCK_MAGIC: u8 = 0xE7;
+#[cfg(feature = "sha256")]
 const BLOCK_VERSION_RSA: u8 = 2;
 /// The bytes the block's CRC covers: everything before it.
+#[cfg(feature = "sha256")]
 const BLOCK_CRC_AT: usize = 1196;
+#[cfg(feature = "sha256")]
 const BLOCK_DIGEST: usize = 4;
 
 /// An app's id: the first 16 bytes of its ELF's SHA-256.
@@ -206,29 +212,14 @@ pub fn image_end(bytes: &[u8]) -> Result<usize, Error> {
     Ok(end)
 }
 
-/// The IEEE CRC-32 that ESP-IDF's ROM computes over a signature block.
-fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = !0_u32;
-    for &byte in bytes {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            let low = crc & 1;
-            crc >>= 1;
-            if low == 1 {
-                crc ^= 0xEDB8_8320;
-            }
-        }
-    }
-    !crc
-}
-
 /// Whether `block` is a well-formed RSA signature block, and if so the image digest it names.
+#[cfg(feature = "sha256")]
 fn block_digest(block: &[u8]) -> Option<&[u8]> {
     let crc = u32::from_le_bytes(block[BLOCK_CRC_AT..BLOCK_CRC_AT + 4].try_into().unwrap());
     let well_formed = block[0] == BLOCK_MAGIC
         && block[1] == BLOCK_VERSION_RSA
         && block[2..4] == [0, 0]
-        && crc == crc32(&block[..BLOCK_CRC_AT])
+        && crc == crc32fast::hash(&block[..BLOCK_CRC_AT])
         && block[BLOCK_CRC_AT + 4..].iter().all(|&b| b == 0);
     well_formed.then(|| &block[BLOCK_DIGEST..BLOCK_DIGEST + DIGEST])
 }
@@ -353,7 +344,7 @@ mod tests {
         for (i, b) in block[36..BLOCK_CRC_AT].iter_mut().enumerate() {
             *b = (i * 5) as u8;
         }
-        let crc = crc32(&block[..BLOCK_CRC_AT]);
+        let crc = crc32fast::hash(&block[..BLOCK_CRC_AT]);
         block[BLOCK_CRC_AT..BLOCK_CRC_AT + 4].copy_from_slice(&crc.to_le_bytes());
         block
     }
@@ -629,9 +620,14 @@ mod tests {
         assert_eq!(verify(&sign(image(PROJECT, 2))), Err(Error::Chip(2)));
     }
 
+    /// The block `espsecure sign_data --version 2` wrote for an image of 432 bytes (RSA-3072,
+    /// a throwaway key): its first 1,196 bytes and the CRC-32 ESP-IDF's ROM computes over them.
     #[test]
-    fn the_crc_is_the_ieee_one() {
-        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
-        assert_eq!(crc32(b""), 0);
+    fn the_crc_is_the_one_espsecure_writes() {
+        let vector = include_bytes!("../tests/espsecure-block.bin");
+        assert_eq!(vector.len(), BLOCK);
+        let crc = u32::from_le_bytes(vector[BLOCK_CRC_AT..BLOCK_CRC_AT + 4].try_into().unwrap());
+        assert_eq!(crc32fast::hash(&vector[..BLOCK_CRC_AT]), crc);
+        assert!(block_digest(vector).is_some());
     }
 }
