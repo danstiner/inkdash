@@ -111,7 +111,7 @@ impl Live {
         if posted {
             log::debug!("new state: render {ms} ms");
         } else {
-            log::debug!("clock {}: render {ms} ms", self.drawn.time);
+            log::debug!("time {}: render {ms} ms", self.drawn.time);
         }
     }
 }
