@@ -93,8 +93,7 @@ export component Overview inherits Rectangle {
         reach: { left: Grid.gutter / 2, top: Grid.block-gap / 2, right: Grid.margin, bottom: Grid.margin };
     }
     // The status tray, centred across the screen and on the bottom margin's middle: the gutter
-    // between Bottom 2 and Bottom 3. It is always here and normally empty. Without a clock the
-    // offline mark is here, and with one it is under the date, never both.
+    // between Bottom 2 and Bottom 3. It is always here and normally empty.
     StatusTray {
         marks: Status.tray;
         x: Grid.centred(Screen.width, self.width);

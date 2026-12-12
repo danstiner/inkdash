@@ -251,7 +251,7 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
         }
     };
     let sink = |change: Change, link: &Link| {
-        // A frame, a state or a version mismatch is the add-on speaking. The mark ends with the
+        // A frame, a state, or a status of online or update needed is the add-on speaking. The mark ends with the
         // post that follows, so the UI takes both together.
         let speaking = matches!(
             change,
