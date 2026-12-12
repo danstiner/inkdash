@@ -13,10 +13,14 @@ fn cell(k: u16) -> Rect {
 /// View::Samples' plus in paper, on a 112-square ink cell.
 const ON_INK: Rect = Rect::new(MARGIN, 368, 112, 112);
 
+/// The icons the Icons tile shows: two rows of four. Later icons are drawn where they are used,
+/// and their tests (tests/slint/offline.rs) look at them there.
+const TILE: usize = 8;
+
 pub fn every_icon_draws() -> Result<(), String> {
     let (surface, _app) = show(View::Controls);
     let p = page(&surface);
-    for (k, (name, _)) in ui::icons::ICONS.iter().enumerate() {
+    for (k, (name, _)) in ui::icons::ICONS.iter().take(TILE).enumerate() {
         if p.crop(cell(k as u16)).ink().is_none() {
             return Err(format!("{name} is not drawn"));
         }
