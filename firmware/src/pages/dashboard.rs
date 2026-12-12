@@ -53,8 +53,8 @@ pub fn turned(_: Page) {}
 
 /// A change drawn and not yet shown: what to log when the panel has settled.
 struct Pending {
-    kind: &'static str,
-    time: String,
+    /// What changed, as the log says it.
+    what: String,
 }
 
 /// The UI thread's side: the update it shows, and what is on the panel of it.
@@ -116,12 +116,12 @@ impl Live {
             return;
         }
         flush(&mut self.pending, runner, false);
-        let kind = match (posted, marked) {
-            (true, _) => "state",
-            (false, true) => "mark",
-            (false, false) => "tick",
+        let what = match (posted, marked, offline) {
+            (true, _, _) => format!("state {}", text.time),
+            (false, true, true) => "offline mark shown".to_string(),
+            (false, true, false) => "offline mark cleared".to_string(),
+            (false, false, _) => format!("tick {}", text.time),
         };
-        let time = text.time.clone();
         self.drawn = text;
         self.offline = offline;
         let device = runner.controller();
@@ -129,7 +129,7 @@ impl Live {
         device.record(true);
         let widest = &mut self.widest;
         runner.change(|app| dashboard::show(app, &seen, widest));
-        self.pending = Some(Pending { kind, time });
+        self.pending = Some(Pending { what });
     }
 
     /// Logs the updates of the last change once the panel has settled.
@@ -140,7 +140,7 @@ impl Live {
 
 /// Logs the change's updates, as the panel showed them. `settled`: nothing more will come.
 fn flush(pending: &mut Option<Pending>, runner: &mut Runner<ui::App, Device>, settled: bool) {
-    let Some(Pending { kind, time }) = pending.take() else {
+    let Some(Pending { what }) = pending.take() else {
         return;
     };
     let device = runner.controller();
@@ -151,11 +151,11 @@ fn flush(pending: &mut Option<Pending>, runner: &mut Runner<ui::App, Device>, se
         } else {
             "replaced before it was shown"
         };
-        log::info!("{kind} {time}: {why}");
+        log::info!("{what}: {why}");
     }
     for (waveform, area, ms) in shows {
         log::info!(
-            "{kind} {time}: {waveform} {}x{} at ({}, {}), {ms} ms",
+            "{what}: {waveform} {}x{} at ({}, {}), {ms} ms",
             area.w,
             area.h,
             area.x,
