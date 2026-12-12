@@ -7,6 +7,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+fontimage = { path = "../fontimage" }
 protocol = { path = "../protocol" }
 render = { path = "../render" }
 zeno = "0.3.3"
@@ -14,9 +15,14 @@ slint = { version = "=1.19.1", default-features = false, features = ["std", "com
 
 [build-dependencies]
 slint-build = "=1.19.1"
+fontimage = { path = "../fontimage" }
 fontprep = { path = "../fontprep" }
 
 [features]
+default = ["embedded-fonts"]
+# The patched fonts compiled into the program, for the desktop, the tests and the bench. The
+# production firmware reads them from its fonts partition instead.
+embedded-fonts = []
 # The gallery's pages, for the desktop, the tests and the bench: the production firmware leaves
 # them out.
 gallery = []

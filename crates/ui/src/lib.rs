@@ -49,12 +49,9 @@ impl App {
 /// Makes the app. Panics unless `fonts::install()` ran on this thread before Slint started:
 /// Slint would otherwise find and use the machine's fonts.
 pub fn app() -> App {
-    let mut ours: Vec<&str> = fonts::FILES.iter().map(|f| f.family).collect();
-    ours.sort_unstable();
-    ours.dedup();
     let known = fonts::families();
     assert!(
-        known == ours,
+        known == fonts::FAMILIES,
         "call ui::fonts::install() on this thread before Slint starts: \
          Slint knows {} font families, not just ours",
         known.len()

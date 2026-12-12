@@ -6,14 +6,23 @@ license.workspace = true
 rust-version.workspace = true
 publish = false
 
+[[bin]]
+name = "bench"
+path = "src/main.rs"
+required-features = ["embedded-fonts"]
+
 [dependencies]
 embedded-hal = "1.0.0"
 it8951 = { path = "../it8951" }
 render = { path = "../render" }
-ui = { path = "../ui", features = ["gallery"] }
+ui = { path = "../ui", default-features = false, features = ["gallery"] }
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software"] }
 profile = { path = "../profile" }
 
 [features]
+# The fonts compiled in, for the desktop binary; the firmware turns it off and installs the
+# fonts of its partition, so a bench draws with the fonts the product has.
+default = ["embedded-fonts"]
+embedded-fonts = ["ui/embedded-fonts"]
 # Splits each page's cold and warm draw into its parts; the draws are unchanged.
 profile = ["render/profile", "profile/on"]
