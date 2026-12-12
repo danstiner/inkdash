@@ -56,7 +56,7 @@ struct Slot {
 
 impl Slot {
     fn new(control: Control) -> Self {
-        let release = control.look.release;
+        let release = Waveform::Du;
         let (memory, stale, panel, press) = (None, false, false, None);
         Slot {
             control,
@@ -193,6 +193,16 @@ impl Scheduler {
     /// before the next `step` or any draw. A press forgotten before its ink never gives one.
     pub fn take_inked(&mut self) -> Option<(usize, Rect)> {
         self.inked.take()
+    }
+
+    /// Whether a control still pressed on the panel inked `area`: its box stays black and white
+    /// until the release, whatever the page now draws there.
+    pub fn inked(&self, area: &Rect) -> bool {
+        let inked = |s: &Slot| {
+            let look = s.control.look.area;
+            s.panel && s.control.boxes.drawn.overlap(&look).as_ref() == Some(area)
+        };
+        self.slots.iter().any(inked)
     }
 
     /// Control `i`'s release is GC16: its box could not be made black and white, so the kept
@@ -715,7 +725,6 @@ mod tests {
         let tap = Rect::new(84, 84, 232, 112);
         let look = Look {
             area: drawn.aligned(&E1003),
-            release: Waveform::Du,
         };
         s.set_controls(&[ControlBox { drawn, tap }], |_| Some(look));
         for n in 0..=MAX_UPDATES as u16 {
@@ -738,10 +747,7 @@ mod tests {
             .collect();
         s.set_controls(&boxes, |b| {
             let area = b.drawn.aligned(&E1003);
-            Some(Look {
-                area,
-                release: Waveform::Du,
-            })
+            Some(Look { area })
         });
         assert_eq!(s.slots.len(), MAX_CONTROLS);
         assert_eq!(s.slots.capacity(), room);
@@ -762,7 +768,6 @@ mod tests {
         let look = |b: &ControlBox| {
             Some(Look {
                 area: b.drawn.aligned(&E1003),
-                release: Waveform::Du,
             })
         };
         s.set_controls(&page(0, MAX_CONTROLS as u16), look);

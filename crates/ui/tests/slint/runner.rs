@@ -29,6 +29,10 @@ struct Rig {
     events: Vec<Event>,
     /// How many pixels the last `tap` left under-driven.
     light: usize,
+    /// The oracle: each control inked since the last whole-screen draw, as its drawn box and the
+    /// rect its press changed on the panel. The panel is black and white inside those, and the
+    /// runner's list must hold one box for each.
+    inked: Vec<(Rect, Rect)>,
 }
 
 /// `set` puts the app in its first state. Returns once the first page is shown and prepared.
@@ -53,6 +57,7 @@ fn rig(set: impl FnOnce(&ui::App)) -> Result<Rig, String> {
         reported: Duration::ZERO,
         events: Vec::new(),
         light: 0,
+        inked: Vec::new(),
     })
 }
 
@@ -135,24 +140,25 @@ impl Rig {
         eq((model.log[0].0, model.now()), (start, start + ms(13)))?;
         let pressed = Image::of(&model.panel).changed_from(&Image::of(&calm));
         let held = model.panel.levels.clone();
-        self.run(300)?;
-        self.lift();
-        self.settle()?;
-        // What the release leaves under-driven: the pixels the press drove that it keeps.
-        let after = self.expect(&calm).levels;
-        self.light = kept_by_the_release(&before, &held, &after);
-        // The press's ink is in a listed box, which lies in the control's drawn box.
+        // The control's press is inked: noted, and its box listed.
         let control = ui::controls(self.r.next()).into_iter();
         if let Some((c, p)) = control
             .into_iter()
             .find(|c| c.tap.contains(at.0, at.1))
             .zip(pressed)
         {
-            let mut listed = self.r.black_and_white_boxes().iter();
-            let found = listed.any(|b| b.holds(p) && c.drawn.holds(*b));
-            eq(found, true)
-                .map_err(|e| format!("{p:?} in {:?}: {e}", self.r.black_and_white_boxes()))?;
+            eq(c.drawn.holds(p), true)?;
+            if !self.inked.iter().any(|(d, _)| *d == c.drawn) {
+                self.inked.push((c.drawn, p));
+            }
         }
+        self.run(300)?;
+        self.lift();
+        self.settle()?;
+        // What the release leaves under-driven: the pixels the press drove that it keeps.
+        let after = self.expect(&calm).levels;
+        self.light = kept_by_the_release(&before, &held, &after);
+        self.lists_what_was_inked()?;
         Ok((sent, pressed))
     }
 
@@ -161,54 +167,123 @@ impl Rig {
         let seen = self.events.len();
         self.lift();
         self.turn()?;
-        for event in self.events[seen..].iter().copied() {
-            if gallery.turn(event) {
-                self.r.redraw(|app| gallery.apply(app));
+        for i in seen..self.events.len() {
+            if gallery.turn(self.events[i]) {
+                self.redraw(|app| gallery.apply(app));
             }
         }
         self.settle()
     }
 
-    /// `calm` as the panel shows it: black and white inside the boxes of the controls pressed
-    /// since the last page turn, and as drawn everywhere else.
+    /// `calm` as the panel shows it: black and white where the controls inked since the last
+    /// whole-screen draw changed it, and as drawn everywhere else.
     fn expect(&self, calm: &Frame) -> Frame {
-        let mut frame = Frame {
-            panel: E1003,
-            levels: calm.levels.clone(),
-        };
-        for b in self.r.black_and_white_boxes() {
-            // The box on the grid, one level a byte.
-            let area = b.aligned(&E1003);
-            let mut levels = E1003.unpack(area.w, &frame.area(area));
-            for y in b.y..b.bottom() {
-                for x in b.x..b.right() {
-                    let at =
-                        usize::from(y - area.y) * usize::from(area.w) + usize::from(x - area.x);
-                    levels[at] = if levels[at] > 7 { 15 } else { 0 };
-                }
-            }
-            let packed = E1003.pack(area.w, &levels);
-            for (row, y) in (area.y..area.bottom()).enumerate() {
-                let words = area.words();
-                frame
-                    .span_mut(area.x, y, area.w)
-                    .copy_from_slice(&packed[row * words..(row + 1) * words]);
-            }
-        }
-        frame
+        let areas: Vec<Rect> = self.inked.iter().map(|(_, changed)| *changed).collect();
+        threshold(calm, &areas)
     }
 
-    /// The panel shows `calm` with the pressed controls' boxes black and white.
+    /// `expect`, with the runner's own list of boxes: for the walks, which press at random.
+    fn expect_listed(&self, calm: &Frame) -> Frame {
+        threshold(calm, self.r.black_and_white_boxes())
+    }
+
+    /// A page turn through the runner: every box is antialiased again.
+    fn redraw(&mut self, change: impl FnOnce(&ui::App)) {
+        self.inked.clear();
+        self.r.redraw(change);
+    }
+
+    fn redraw_clearing(&mut self, change: impl FnOnce(&ui::App)) {
+        self.inked.clear();
+        self.r.redraw_clearing(change);
+    }
+
+    fn refresh(&mut self) -> Result<(), String> {
+        self.inked.clear();
+        self.r.refresh().map_err(|e| format!("{e:?}"))
+    }
+
+    /// The control with `drawn` is held, its press shown: the panel differs from `calm` inside
+    /// it. Notes it as inked.
+    fn inked_now(&mut self, drawn: Rect, calm: &Frame) -> Result<(), String> {
+        let before = Image::of(&self.expect(calm));
+        let changed = Image::of(&self.r.controller().panel).changed_from(&before);
+        let changed = changed.filter(|c| drawn.holds(*c)).ok_or("no press")?;
+        if !self.inked.iter().any(|(d, _)| *d == drawn) {
+            self.inked.push((drawn, changed));
+        }
+        Ok(())
+    }
+
+    /// The runner lists exactly one box for each control inked: within its drawn box, and
+    /// holding what its press changed.
+    ///
+    /// A control the page no longer has, once released, has no box: the page draws what is
+    /// there as it is.
+    fn lists_what_was_inked(&mut self) -> Result<(), String> {
+        let controls = ui::controls(self.r.next());
+        self.inked
+            .retain(|(drawn, _)| controls.iter().any(|c| c.drawn == *drawn));
+        let listed = self.r.black_and_white_boxes();
+        eq(listed.len(), self.inked.len())
+            .map_err(|e| format!("listed {listed:?}, inked {:?}: {e}", self.inked))?;
+        for (drawn, changed) in &self.inked {
+            let found = listed
+                .iter()
+                .filter(|b| drawn.holds(**b) && b.holds(*changed));
+            eq(found.count(), 1)
+                .map_err(|e| format!("{drawn:?} {changed:?} in {listed:?}: {e}"))?;
+        }
+        Ok(())
+    }
+
+    /// The panel shows `calm` with the inked controls' boxes black and white, and the runner
+    /// lists exactly those.
     fn shows(&mut self, calm: &Frame) -> Result<(), String> {
+        self.lists_what_was_inked()?;
         let expected = self.expect(calm);
+        eq(self.r.controller().panel.levels == expected.levels, true)
+    }
+
+    /// `shows` for the walks, which take the runner's own list of boxes.
+    fn shows_listed(&mut self, calm: &Frame) -> Result<(), String> {
+        let expected = self.expect_listed(calm);
         eq(self.r.controller().panel.levels == expected.levels, true)
     }
 
     /// A page turn: every box is antialiased again, and nothing is left under-driven.
     fn turned(&mut self) -> Result<(), String> {
-        eq(self.r.black_and_white_boxes().len(), 0)?;
+        eq(
+            (self.r.black_and_white_boxes().len(), self.inked.len()),
+            (0, 0),
+        )?;
         eq(self.r.controller().under_driven(), 0)
     }
+}
+
+/// `calm` with every pixel inside `areas` made black or white.
+fn threshold(calm: &Frame, areas: &[Rect]) -> Frame {
+    let mut frame = Frame {
+        panel: E1003,
+        levels: calm.levels.clone(),
+    };
+    for b in areas {
+        // The area on the grid, one level a byte.
+        let grid = b.aligned(&E1003);
+        let mut levels = E1003.unpack(grid.w, &frame.area(grid));
+        for y in b.y..b.bottom() {
+            for x in b.x..b.right() {
+                let at = usize::from(y - grid.y) * usize::from(grid.w) + usize::from(x - grid.x);
+                levels[at] = if levels[at] > 7 { 15 } else { 0 };
+            }
+        }
+        let (packed, words) = (E1003.pack(grid.w, &levels), grid.words());
+        for (row, y) in (grid.y..grid.bottom()).enumerate() {
+            let span = frame.span_mut(grid.x, y, grid.w);
+            span.copy_from_slice(&packed[row * words..(row + 1) * words]);
+        }
+    }
+    frame
 }
 
 /// How many pixels `held`, a frame the panel showed with a press, drives from `before` to a
@@ -301,12 +376,14 @@ pub fn a_press_that_strays_fires_nothing() -> Result<(), String> {
     );
     let tap = button(rig.r.next(), 3);
     let (x, y) = centre(tap);
+    let tap_drawn = BUTTONS[3].1;
     // Past the slop, still on the button. Then 5 px, but out of its tap box.
     let edge = tap.bottom() - 2;
     for (from, to) in [((x, y), (x + 40, y)), ((x, edge), (x, edge + 5))] {
         rig.touch(from);
         rig.run(250)?;
         eq(rig.r.controller().panel.levels == calm.levels, false)?;
+        rig.inked_now(tap_drawn, &calm)?;
         rig.touch(to);
         rig.run(50)?;
         rig.lift();
@@ -326,13 +403,14 @@ pub fn a_touch_during_a_long_load_is_stamped_when_it_happened() -> Result<(), St
     let down = rig.now() + ms(200);
     rig.r.controller().arriving.push_back((1, Some(on), down));
     rig.r.controller().log.clear();
-    rig.r.redraw(|app| app.set_view(View::Controls));
+    rig.redraw(|app| app.set_view(View::Controls));
     while !rig.r.controller().arriving.is_empty() {
         rig.turn()?;
     }
     let at = down;
     (rig.finger, rig.reported) = (Some(on), at);
     rig.run(1500)?;
+    rig.inked_now(drawn, &fresh(|app| app.set_view(View::Controls)))?;
     rig.lift();
     rig.settle()?;
     let log = &rig.r.controller().log;
@@ -356,7 +434,7 @@ pub fn a_touch_during_a_long_load_is_stamped_when_it_happened() -> Result<(), St
 pub fn a_page_change_prepares_the_new_page_s_controls() -> Result<(), String> {
     let mut rig = rig(|app| app.set_view(View::Type))?;
     eq((ui::controls(rig.r.next()).len(), rig.r.looks()), (0, 0))?;
-    rig.r.redraw(|app| app.set_view(View::Controls));
+    rig.redraw(|app| app.set_view(View::Controls));
     rig.settle()?;
     let (taps, calm) = (
         taps_of(rig.r.next()),
@@ -388,7 +466,7 @@ pub fn a_page_turn_after_looks_were_prepared_shows_the_new_page() -> Result<(), 
         View::ReachWidget,
         View::Controls,
     ] {
-        rig.r.redraw(|app| app.set_view(view));
+        rig.redraw(|app| app.set_view(view));
         rig.settle()?;
         let calm = fresh(|app| app.set_view(view));
         rig.turned()?;
@@ -481,7 +559,7 @@ pub fn a_finger_held_through_a_page_load_is_one_touch() -> Result<(), String> {
         let read = (1, Some((900, 1300)), start + ms(10 * i));
         rig.r.controller().arriving.push_back(read);
     }
-    rig.r.redraw(|app| app.set_view(View::Controls));
+    rig.redraw(|app| app.set_view(View::Controls));
     while rig.now() < start + ms(1000) {
         rig.turn()?;
     }
@@ -535,7 +613,7 @@ pub fn a_refresh_sends_the_whole_screen_and_prepares_the_controls_again() -> Res
     rig.touch(centre(BUTTONS[3].1));
     rig.run(20)?;
     rig.r.controller().log.clear();
-    rig.r.refresh().map_err(|e| format!("{e:?}"))?;
+    rig.refresh().map_err(|e| format!("{e:?}"))?;
     rig.lift();
     rig.settle()?;
     let log = &rig.r.controller().log;
@@ -550,7 +628,7 @@ pub fn a_refresh_sends_the_whole_screen_and_prepares_the_controls_again() -> Res
 pub fn a_change_can_clear_ghosts() -> Result<(), String> {
     let mut rig = rig(|app| app.set_view(View::Type))?;
     rig.r.controller().log.clear();
-    rig.r.redraw_clearing(|app| app.set_view(View::Controls));
+    rig.redraw_clearing(|app| app.set_view(View::Controls));
     rig.settle()?;
     let whole = Command::Show(E1003.screen(), Waveform::Gc16);
     let shows = rig.r.controller().log.iter().filter(|(_, c)| *c == whole);
@@ -578,7 +656,7 @@ pub fn the_kept_frame_equals_a_fresh_render_after_every_step() -> Result<(), Str
         lit.set_row_data(i, !lit.row_data(i).unwrap());
     };
     let kept = |rig: &Rig, step: usize| {
-        let expected = rig.expect(&twin.render(&Zones::default()));
+        let expected = rig.expect_listed(&twin.render(&Zones::default()));
         let same = rig.r.shown().levels == expected.levels;
         same.then_some(()).ok_or(format!("step {step}"))
     };
@@ -594,7 +672,7 @@ pub fn the_kept_frame_equals_a_fresh_render_after_every_step() -> Result<(), Str
                 // Alternates with the touch sizes, where a tap or a flip moves pixels.
                 let touch_sizes = twin_app.get_view() != View::TouchSizes;
                 let view = [pages[rand(pages.len())], View::TouchSizes][usize::from(touch_sizes)];
-                rig.r.redraw(|app| app.set_view(view));
+                rig.redraw(|app| app.set_view(view));
                 twin_app.set_view(view);
             }
             1 => {
@@ -629,7 +707,7 @@ pub fn the_kept_frame_equals_a_fresh_render_after_every_step() -> Result<(), Str
         kept(&rig, step)?;
         rig.settle()?;
         kept(&rig, step)?;
-        rig.shows(&twin.render(&Zones::default()))
+        rig.shows_listed(&twin.render(&Zones::default()))
             .map_err(|e| format!("step {step}: {e}"))?;
     }
     Ok(())
@@ -679,7 +757,7 @@ pub fn the_kept_frame_equals_a_fresh_render_across_the_ink_heavy_pages() -> Resu
         let same = rig.r.shown().levels == twin.render(&Zones::default()).levels;
         same.then_some(()).ok_or(format!("step {step}: kept"))?;
         rig.settle()?;
-        rig.shows(&twin.render(&Zones::default()))
+        rig.shows_listed(&twin.render(&Zones::default()))
             .map_err(|e| format!("step {step}: {e}"))?;
     }
     Ok(())
@@ -822,7 +900,7 @@ pub fn a_minute_on_the_runner_is_one_load_and_one_du_show() -> Result<(), String
 pub fn a_minute_behind_a_page_change_is_folded_into_its_gc16() -> Result<(), String> {
     let (mut rig, mut widest) = ticking(View::Controls, MINUTE)?;
     // The page change is queued, and the minute comes while it waits.
-    rig.r.redraw(|app| app.set_view(View::Dashboard));
+    rig.redraw(|app| app.set_view(View::Dashboard));
     rig.r
         .change(|app| say(app, &seen(&sample_state(), MINUTE + 1), &mut widest));
     rig.settle()?;
@@ -844,7 +922,7 @@ pub fn a_minute_ahead_of_a_page_change_is_replaced_by_it() -> Result<(), String>
     let (mut rig, mut widest) = ticking(View::Dashboard, MINUTE)?;
     rig.r
         .change(|app| say(app, &seen(&sample_state(), MINUTE + 1), &mut widest));
-    rig.r.redraw(|app| app.set_view(View::Controls));
+    rig.redraw(|app| app.set_view(View::Controls));
     rig.settle()?;
     let shows: Vec<Waveform> = sent(&mut rig)
         .iter()

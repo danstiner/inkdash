@@ -49,6 +49,8 @@ slint::slint! {
         in property <bool> lit2;
         in property <bool> lit3;
         in property <bool> tint;
+        in property <bool> side;
+        in property <bool> gone;
         in property <string> note;
         in property <string> accent: "Å";
         in-out property <bool> toggled;
@@ -77,6 +79,16 @@ slint::slint! {
             border-radius: 52px; border-width: 4px; border-color: black;
             background: pad.pressed ? black : white;
             pad := TouchArea {}
+        }
+        // A grey bar over the pad's left edge, as a neighbour's change reaches a control.
+        Rectangle {
+            x: 340px; y: 840px; width: 80px; height: 40px;
+            background: side ? rgb(110, 110, 110) : transparent;
+        }
+        // Grey content where the pad was, once it is gone.
+        Rectangle {
+            x: 460px; y: 860px; width: 30px; height: 30px;
+            background: gone ? rgb(110, 110, 110) : transparent;
         }
         // A grey mark inside the pad, as a tick is inside a checkbox.
         Rectangle {
@@ -646,8 +658,6 @@ fn a_look_is_what_a_press_redraws_through_the_cut() -> Result<(), String> {
     let (normal, pressed) = unpacked(&p, look);
     eq(pressed.iter().all(|&l| l == 0 || l == 15), true)?;
     eq(normal.iter().any(|&l| l != 0 && l != 15), true)?;
-    // The kept frame is made black and white over a control at its press, so the release is DU.
-    eq(look.release, Waveform::Du)?;
     // Asking again gives the same look, in the same pixels: the press was let go.
     let kept = p.pressed().area(look.area);
     let look = *look;
@@ -1236,11 +1246,12 @@ fn pad_runner() -> Result<Runner<Pipe, Model>, String> {
         slint::ComponentHandle::show(&p).unwrap();
         p
     };
-    let controls = |_: &Pipe| {
-        vec![ControlBox {
+    let controls = |p: &Pipe| {
+        let pad = ControlBox {
             drawn: PAD,
             tap: Rect::new(380, 780, 144, 144),
-        }]
+        };
+        if p.get_gone() { vec![] } else { vec![pad] }
     };
     let (cuts, panel) = (|_: &Pipe| Vec::new(), E1003);
     Runner::new(panel, BLEED, make, controls, cuts, Model::new(panel)).map_err(|f| format!("{f:?}"))
@@ -1300,7 +1311,7 @@ fn a_control_is_black_and_white_from_the_ink_of_its_press() -> Result<(), String
     eq(shows(&mut r, before), vec![Waveform::Du, Waveform::Du])?;
     eq(r.controller().panel.levels == pad_thresholded(&calm), true)?;
     // The press's shape was drawn, and the release's: both inside the pad's area.
-    eq(r.du_areas().areas().iter().any(|a| a.holds(PAD)), true)?;
+    eq(r.du_areas().areas(), &[PAD.aligned(&E1003)][..])?;
     eq(r.du_areas().whole(), false)
 }
 
@@ -1337,6 +1348,111 @@ fn a_change_inside_a_pressed_box_is_du() -> Result<(), String> {
     eq(r.shown().levels == expected, true)?;
     eq(r.controller().panel.levels == expected, true)?;
     eq(r.black_and_white_boxes(), &[PAD][..])
+}
+
+/// A grey change that reaches a held control from outside its box is GC16: the release is too, and
+/// the kept frame, black and white in the box and grey beyond it, is what both show.
+fn a_grey_change_over_a_held_control_makes_its_release_gc16() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    let before = r.controller().log.len();
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    r.change(|c| c.set_side(true));
+    finger(&mut r, false);
+    settle(&mut r)?;
+    eq(
+        shows(&mut r, before),
+        vec![Waveform::Du, Waveform::Gc16, Waveform::Gc16],
+    )?;
+    let expected = pad_thresholded(&fresh(|c| c.set_side(true)));
+    eq(r.shown().levels == expected, true)?;
+    eq(r.controller().panel.levels == expected, true)?;
+    eq(r.controller().under_driven(), 0)?;
+    eq(r.black_and_white_boxes(), &[PAD][..])
+}
+
+/// A change that sends the whole screen while a control is held: the box is antialiased again in
+/// the kept frame, so the release, which shows it, is GC16.
+fn a_whole_screen_advance_while_a_control_is_held_ends_with_the_page() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    let before = r.controller().log.len();
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    r.change(|c| c.set_wash(true));
+    eq(r.black_and_white_boxes().is_empty(), true)?;
+    finger(&mut r, false);
+    settle(&mut r)?;
+    let expected = fresh(|c| c.set_wash(true)).levels;
+    eq(r.shown().levels == expected, true)?;
+    eq(r.controller().panel.levels == expected, true)?;
+    eq(r.controller().under_driven(), 0)?;
+    eq(
+        shows(&mut r, before),
+        vec![Waveform::Du, Waveform::Gc16, Waveform::Gc16],
+    )?;
+    eq(
+        (r.du_areas().areas().len(), r.du_areas().whole()),
+        (0, false),
+    )
+}
+
+/// A redraw that sends only what changed still draws the box antialiased again.
+fn a_partial_redraw_ends_the_black_and_white_boxes() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    finger(&mut r, false);
+    settle(&mut r)?;
+    eq(r.black_and_white_boxes(), &[PAD][..])?;
+    let before = r.controller().log.len();
+    r.redraw(|c| c.set_tint(true));
+    settle(&mut r)?;
+    eq(r.black_and_white_boxes().is_empty(), true)?;
+    let expected = fresh(|c| c.set_tint(true)).levels;
+    eq(r.shown().levels == expected, true)?;
+    eq(r.controller().panel.levels == expected, true)?;
+    // Only the pad's changed pixels were sent, not the whole screen.
+    let screen = Command::Show(E1003.screen(), Waveform::Gc16);
+    eq(commands(&mut r, before).contains(&screen), false)
+}
+
+/// A box outlives its press, not its control: once the page puts other content where the control
+/// was, that content is drawn as it is, not black and white.
+fn a_box_ends_when_its_control_is_gone() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    finger(&mut r, false);
+    settle(&mut r)?;
+    eq(r.black_and_white_boxes(), &[PAD][..])?;
+    r.change(|c| c.set_gone(true));
+    settle(&mut r)?;
+    eq(r.black_and_white_boxes().is_empty(), true)?;
+    let expected = fresh(|c| c.set_gone(true)).levels;
+    eq(r.shown().levels == expected, true)?;
+    eq(r.controller().panel.levels == expected, true)
+}
+
+/// A box whose control is still pressed on the panel stays, though the page has moved on.
+fn a_box_stays_while_its_control_is_still_pressed() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    r.change(|c| c.set_gone(true));
+    eq(r.black_and_white_boxes(), &[PAD][..])?;
+    finger(&mut r, false);
+    settle(&mut r)?;
+    // The next change ends it.
+    eq(r.black_and_white_boxes(), &[PAD][..])?;
+    r.change(|c| c.set_tint(true));
+    settle(&mut r)?;
+    eq(r.black_and_white_boxes().is_empty(), true)?;
+    let expected = fresh(|c| {
+        c.set_gone(true);
+        c.set_tint(true);
+    });
+    eq(r.shown().levels == expected.levels, true)?;
+    eq(r.controller().panel.levels == expected.levels, true)
 }
 
 /// A page turn brings the antialiasing back, and settles every DU area.
@@ -1446,6 +1562,26 @@ fn main() {
         GOLDENS.as_ref(),
         vec![
             Case::new("on_the_main_thread", on_the_main_thread),
+            Case::new(
+                "a_grey_change_over_a_held_control_makes_its_release_gc16",
+                a_grey_change_over_a_held_control_makes_its_release_gc16,
+            ),
+            Case::new(
+                "a_whole_screen_advance_while_a_control_is_held_ends_with_the_page",
+                a_whole_screen_advance_while_a_control_is_held_ends_with_the_page,
+            ),
+            Case::new(
+                "a_partial_redraw_ends_the_black_and_white_boxes",
+                a_partial_redraw_ends_the_black_and_white_boxes,
+            ),
+            Case::new(
+                "a_box_ends_when_its_control_is_gone",
+                a_box_ends_when_its_control_is_gone,
+            ),
+            Case::new(
+                "a_box_stays_while_its_control_is_still_pressed",
+                a_box_stays_while_its_control_is_still_pressed,
+            ),
             Case::new(
                 "a_control_is_black_and_white_from_the_ink_of_its_press",
                 a_control_is_black_and_white_from_the_ink_of_its_press,

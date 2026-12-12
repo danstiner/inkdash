@@ -152,13 +152,11 @@ fn covers_whole(panel: &Panel, covered: u32) -> bool {
 }
 
 /// A control's look: the `area` of the pressed frame that differs from the kept frame, on the
-/// grid, and the waveform that releases it.
+/// grid. Its release is DU, as the control's box is black and white from its first press
+/// (`Pipeline::black_and_white`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Look {
     pub area: Rect,
-    /// The waveform that releases it: always DU, as the control's box is black and white from
-    /// its first press (`Pipeline::black_and_white`).
-    pub release: Waveform,
 }
 
 /// Boxes `Pipeline::black_and_white` keeps room for.
@@ -248,6 +246,18 @@ fn black_and_white_row<'a>(
         black_or_white(panel, row, inside, line);
     }
     line
+}
+
+/// `areas` with each that overlaps another joined to it, so no pixel is in two.
+fn merged(mut areas: Vec<Rect>) -> Vec<Rect> {
+    while let Some((i, j)) = (0..areas.len())
+        .flat_map(|i| (i + 1..areas.len()).map(move |j| (i, j)))
+        .find(|&(i, j)| areas[i].intersects(&areas[j]))
+    {
+        areas[i] = areas[i].union(&areas[j]);
+        areas.swap_remove(j);
+    }
+    areas
 }
 
 /// Adds `area` to `pending` unless an area there holds it already.
@@ -383,28 +393,35 @@ impl<T> Pipeline<T> {
             unmatched(&mut self.pending, &panel, old, new);
             unmatched(&mut self.pending, &panel, new, old);
         }
-        let mut areas: Vec<Rect> = (self.pending.drain(..))
-            .map(|dirty| grown(&dirty, self.bleed, &self.panel))
-            .collect();
         // Grown areas may overlap: merge them, so no pixel is drawn or sent twice.
-        while let Some((i, j)) = (0..areas.len())
-            .flat_map(|i| (i + 1..areas.len()).map(move |j| (i, j)))
-            .find(|&(i, j)| areas[i].intersects(&areas[j]))
-        {
-            areas[i] = areas[i].union(&areas[j]);
-            areas.swap_remove(j);
-        }
+        let grown = (self.pending.drain(..)).map(|dirty| grown(&dirty, self.bleed, &self.panel));
+        let areas = merged(grown.collect());
         // Ink lands up to `bleed` px outside its item, so items that near an area ink it too.
         let sent = self.send(areas, zones, Some(self.bleed), None);
-        let screen = self.panel.screen();
-        if !self.bw.is_empty() && sent.iter().any(|u| u.area == screen) {
+        if !self.bw.is_empty() && sent.iter().any(|u| u.area == self.panel.screen()) {
             // The whole screen goes out as it is kept, and the kept frame is black and white in
-            // boxes this change did not draw: draw them as they are, so the turn is antialiased
-            // everywhere.
+            // boxes this change did not draw: draw those as they are, so the turn is
+            // antialiased everywhere.
+            let boxes = self.bw.iter().map(|b| b.aligned(&self.panel));
+            let again = merged(boxes.collect());
             self.bw.clear();
-            self.send(vec![screen], zones, None, None);
+            self.send(again, zones, None, None);
         }
         sent
+    }
+
+    /// Ends every listed box that `keep` refuses (a control that has gone or moved): its area is
+    /// drawn again, antialiased, by the next `advance`.
+    pub fn drop_boxes(&mut self, keep: impl Fn(&Rect) -> bool) {
+        let panel = self.panel;
+        let pending = &mut self.pending;
+        self.bw.retain(|b| {
+            let kept = keep(b);
+            if !kept {
+                note(pending, b.aligned(&panel));
+            }
+            kept
+        });
     }
 
     /// Draws `areas`, which are on the grid and do not overlap, into the frame shown, and
@@ -532,7 +549,11 @@ impl<T> Pipeline<T> {
         let region = live.render_clipped_into(&as_held, Some(clip), &mut row);
         live.cancel();
         // Letting go is drawn too. Where that is not the frame shown, `advance` draws again.
-        for (r, levels) in live.render_changed(&as_shown) {
+        for (r, mut levels) in live.render_changed(&as_shown) {
+            // The kept frame is black and white in the listed boxes: so is what it is compared with.
+            for inside in self.bw.iter().filter_map(|b| b.overlap(&r)) {
+                black_or_white(&panel, r, inside, &mut levels);
+            }
             if self.shown.area(r) != levels {
                 note(&mut self.pending, r);
             }
@@ -542,10 +563,7 @@ impl<T> Pipeline<T> {
         if let Some(inside) = c.drawn.overlap(&area) {
             black_or_white(&panel, screen, inside, &mut self.pressed.levels);
         }
-        Some(Look {
-            area,
-            release: Waveform::Du,
-        })
+        Some(Look { area })
     }
 
     /// From now until the next whole-screen draw, `area` (a pressed control's box, whose press is
