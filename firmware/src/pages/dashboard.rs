@@ -101,18 +101,18 @@ impl Live {
             }
             return;
         }
-        let kind = if posted { "state" } else { "tick" };
         self.drawn = text;
         let device = runner.controller();
         device.refresh_temperature();
         let widest = &mut self.widest;
         let t = Instant::now();
         runner.change(|app| dashboard::show(app, &seen, widest));
-        log::debug!(
-            "{kind} {}: drawn {} ms",
-            self.drawn.time,
-            t.elapsed().as_millis()
-        );
+        let ms = t.elapsed().as_millis();
+        if posted {
+            log::debug!("new state: drawn {ms} ms");
+        } else {
+            log::debug!("clock {}: drawn {ms} ms", self.drawn.time);
+        }
     }
 }
 
