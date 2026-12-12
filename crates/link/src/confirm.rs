@@ -6,6 +6,9 @@
 //! previous one; `Rollback` is the same reboot with the slot marked invalid first, and it starts
 //! the backoff over for the app it returns to.
 //!
+//! A device that has been out of reach for long enough says so (`offline`): after 30 minutes of
+//! failed attempts, or from the start of a boot that follows a reboot without contact.
+//!
 //! The clock counts failed attempts, not silence: a device that reaches the add-on rarely
 //! and keeps its radio off in between is not failing.
 
@@ -15,6 +18,9 @@ use std::time::Duration;
 pub const FIRST_WAIT: Duration = Duration::from_secs(60 * 60);
 /// The longest wait between reboots.
 pub const MAX_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long failed attempts must last before the device says it is offline.
+pub const OFFLINE_AFTER: Duration = Duration::from_secs(30 * 60);
+const _: () = assert!(OFFLINE_AFTER.as_secs() < FIRST_WAIT.as_secs());
 
 /// What the firmware has seen since it started.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +79,18 @@ pub fn decide(seen: Seen, now: Duration, step: u32, first: Duration, max: Durati
     } else {
         Decision::Reboot
     }
+}
+
+/// Whether to show that the add-on is out of reach: attempts have failed for `after`, or the
+/// device has rebooted `step` times in a row without contact, which is out of contact for at
+/// least an hour. Contact ends both. A device without settings has no add-on to miss.
+/// `now` is counted from boot, like `failing_since`.
+pub fn offline(seen: Seen, now: Duration, step: u32, after: Duration) -> bool {
+    seen.networked
+        && (step >= 1
+            || seen
+                .failing_since
+                .is_some_and(|since| now.saturating_sub(since) >= after))
 }
 
 #[cfg(test)]
@@ -220,5 +238,52 @@ mod tests {
         };
         assert_eq!(at(seen, H - Duration::from_secs(1), 0), Decision::Wait);
         assert_eq!(at(seen, H, 0), Decision::Rollback);
+    }
+
+    #[test]
+    fn offline_comes_after_half_an_hour_of_failing() {
+        let m = Duration::from_secs(60);
+        let off = |now, step| offline(FAILING, now, step, OFFLINE_AFTER);
+        assert!(!off(30 * m - Duration::from_millis(1), 0));
+        assert!(off(30 * m, 0));
+        assert!(off(H, 0));
+        // Not before the attempts started failing.
+        let later = Seen {
+            failing_since: Some(10 * H),
+            ..FAILING
+        };
+        assert!(!offline(later, 10 * H + 29 * m, 0, OFFLINE_AFTER));
+        assert!(offline(later, 10 * H + 30 * m, 0, OFFLINE_AFTER));
+    }
+
+    #[test]
+    fn contact_ends_offline() {
+        // Contact clears the failing and the step.
+        assert!(!offline(OK, 100 * H, 0, OFFLINE_AFTER));
+        let quiet = Seen {
+            contact: true,
+            failing_since: None,
+            ..OK
+        };
+        assert!(!offline(quiet, 1000 * H, 0, OFFLINE_AFTER));
+    }
+
+    #[test]
+    fn a_boot_after_a_reboot_without_contact_is_offline_at_once() {
+        for step in [1, 2, 200] {
+            assert!(offline(OK, Duration::ZERO, step, OFFLINE_AFTER));
+            assert!(offline(PENDING, Duration::ZERO, step, OFFLINE_AFTER));
+        }
+        assert!(!offline(OK, Duration::ZERO, 0, OFFLINE_AFTER));
+    }
+
+    #[test]
+    fn without_settings_it_is_never_offline() {
+        let bare = Seen {
+            networked: false,
+            ..FAILING
+        };
+        assert!(!offline(bare, 1000 * H, 0, OFFLINE_AFTER));
+        assert!(!offline(bare, Duration::ZERO, 3, OFFLINE_AFTER));
     }
 }

@@ -58,6 +58,8 @@ pub struct Live {
     spare: Update,
     widest: Widest,
     drawn: ClockText,
+    /// Whether the mark that the add-on is out of reach is on the panel.
+    offline: bool,
     /// When the clock next changes, as of the last look.
     due: Option<UtcMillis>,
     /// The local day of the last cleanup, or of the first look.
@@ -72,6 +74,7 @@ impl Live {
             spare: Update::new(),
             widest,
             drawn: ClockText::default(),
+            offline: false,
             due: None,
             cleaned: None,
         }
@@ -80,7 +83,7 @@ impl Live {
     /// How long the loop may wait with nothing to do: until the next visible change.
     pub fn wait(&self) -> Duration {
         let state = self.held.state();
-        let seen = seen(&self.held, state.as_ref());
+        let seen = seen(&self.held, state.as_ref(), self.offline);
         dashboard::change_in(&seen).map_or(IDLE, clock::real)
     }
 
@@ -91,34 +94,47 @@ impl Live {
             std::mem::swap(&mut self.held, &mut self.spare);
         }
         let ticked = matches!((self.due, clock::now()), (Some(due), Some(now)) if now >= due);
-        if !posted && !ticked {
+        // Read after the take: a post that ends the mark has cleared it already.
+        let offline = io.offline();
+        let marked = offline != self.offline;
+        if !posted && !ticked && !marked {
             return;
         }
         let state = self.held.state();
-        let seen = seen(&self.held, state.as_ref());
+        let seen = seen(&self.held, state.as_ref(), offline);
         let text = dashboard::clock_text(&seen, &mut self.widest);
         self.due = dashboard::changes_at(&seen);
-        if text == self.drawn {
+        if text == self.drawn && !marked {
             if posted {
                 log::debug!("state: unchanged");
             }
             return;
         }
+        let changed = text != self.drawn;
         // A new local day, by the clock alone: the labels come and go with the add-on.
         let today = dashboard::local_date(&seen);
         let midnight = today.is_some_and(|d| dashboard::cleanup_due(d, self.cleaned));
         self.cleaned = self.cleaned.max(today);
         self.drawn = text;
+        self.offline = offline;
+        if marked {
+            log::info!("offline mark {}", if offline { "on" } else { "off" });
+        }
         let device = runner.controller();
         device.refresh_temperature();
         let widest = &mut self.widest;
         let t = Instant::now();
         runner.change(|app| dashboard::show(app, &seen, widest));
         let ms = t.elapsed().as_millis();
+        // One render serves every cause, and each says so: a state that clears the mark and a
+        // tick that coincides with it show up as separate lines.
         if posted {
             log::debug!("state update: render {ms} ms");
-        } else {
+        } else if changed {
             log::debug!("time {}: render {ms} ms", self.drawn.time);
+        }
+        if marked {
+            log::debug!("offline mark: render {ms} ms");
         }
         if midnight {
             // One pass: the digits and the names, and with them everything left in DU or black
@@ -133,11 +149,12 @@ impl Live {
 }
 
 /// What the device has seen: the update, and the wall clock.
-fn seen<'a>(held: &'a Update, state: Option<&'a DashState<'a>>) -> Seen<'a> {
+fn seen<'a>(held: &'a Update, state: Option<&'a DashState<'a>>, offline: bool) -> Seen<'a> {
     Seen {
         state,
         heard: held.heard,
         last_heard: held.last_heard,
         now: clock::now(),
+        offline,
     }
 }
