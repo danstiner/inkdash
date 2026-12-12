@@ -237,7 +237,7 @@ fn draw_cases() -> anyhow::Result<()> {
         bench::draws_of_pages(
             PURE_RUNS,
             COLD_STACK,
-            crate::fonts::install,
+            || crate::fonts::install().map(drop),
             note_cold_stack,
             &mut |sample| samples.push(sample),
             &mut |line| counts.push(line),

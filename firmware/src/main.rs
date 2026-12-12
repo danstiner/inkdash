@@ -270,7 +270,8 @@ fn finger_held(io: &io::Io) -> bool {
 }
 
 fn install_fonts() -> anyhow::Result<()> {
-    fonts::install()?;
+    let fonts = fonts::install()?;
+    log::info!("fonts: using the {fonts}");
     heap::log("fonts");
     Ok(())
 }

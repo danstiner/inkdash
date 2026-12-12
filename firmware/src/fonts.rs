@@ -26,10 +26,28 @@ fn map() -> Result<&'static [u8], String> {
     Ok(unsafe { std::slice::from_raw_parts(start as *const u8, size) })
 }
 
+/// Which fonts Slint was given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fonts {
+    /// The partition's image, by its hash.
+    Partition { hash: u64 },
+    /// The built-in font for every style, and why the partition was not used.
+    Fallback { why: String },
+}
+
+impl std::fmt::Display for Fonts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Fonts::Partition { hash } => write!(f, "partition image {hash:016x}"),
+            Fonts::Fallback { why } => write!(f, "built-in fallback ({why})"),
+        }
+    }
+}
+
 /// Gives Slint the fonts of the partition if they are the set this firmware was built for;
 /// otherwise says so loudly and gives it the built-in font for every style, never a mixed or
-/// mismatched set.
-pub fn install() -> Result<(), slint::PlatformError> {
+/// mismatched set. Returns which of the two it did.
+pub fn install() -> Result<Fonts, slint::PlatformError> {
     let t = Instant::now();
     let loaded = map().and_then(|bytes| ui::fonts::load(bytes).map_err(|e| e.to_string()));
     match loaded {
@@ -44,14 +62,16 @@ pub fn install() -> Result<(), slint::PlatformError> {
             for e in image.entries() {
                 log::info!("fonts: {} {}: {} bytes", e.family, e.weight, e.bytes.len());
             }
-            ui::fonts::install_collection(collection)
+            ui::fonts::install_collection(collection)?;
+            Ok(Fonts::Partition { hash: image.hash() })
         }
         Err(why) => {
             log::error!(
                 "fonts: PARTITION UNUSABLE ({why}); drawing every style in the built-in ASCII font. \
                  Flash the fonts with scripts/flash.sh."
             );
-            ui::fonts::install_collection(ui::fonts::fallback_collection())
+            ui::fonts::install_collection(ui::fonts::fallback_collection())?;
+            Ok(Fonts::Fallback { why })
         }
     }
 }
