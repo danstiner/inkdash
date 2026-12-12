@@ -11,10 +11,10 @@ fonts,    data, undefined, 0xC20000,  0x380000
 # ESP-IDF writes a crash dump here, with room for RAM as well as task stacks.
 coredump, data, coredump,  0xFA0000,  0x60000
 # Above 16 MB only data read through the partition API goes: nothing mapped or executed.
-# The device's own log, kept across sleep and power loss until it is sent. It is large because
-# it matters most when the add-on cannot be reached for days.
-log,      data, undefined, 0x1000000, 0x400000
-# Pictures from the add-on, stored compressed, kept so a redraw needs no Wi-Fi;
-# safe to lose.
-cache,    data, undefined, 0x1400000, 0x800000
-storage,  data, undefined, 0x1C00000, 0x400000
+# The device's own log, kept across sleep and power loss until it is sent, so it has room for
+# the days the add-on cannot be reached.
+log,      data, undefined, 0x1000000, 0x200000
+# Content from the add-on (pictures, recipes, other pages), stored compressed so the device can
+# show it without Wi-Fi; safe to lose. Its format comes with the cache.
+cache,    data, undefined, 0x1200000, 0xC00000
+storage,  data, undefined, 0x1E00000, 0x200000

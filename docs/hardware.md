@@ -99,7 +99,7 @@ I²C address `0x5d`. INT falls when a report is ready. Measured on the board:
 | ota_0, ota_1 | 0x20000, 0x620000 | 6 MB each |
 | fonts (mapped) | 0xC20000 | 3.5 MB |
 | coredump | 0xFA0000 | 384 KB |
-| log, cache (above 16 MB) | 0x1000000, 0x1400000 | 4 MB, 8 MB |
-| storage (above 16 MB) | 0x1C00000 | the rest (4 MB) |
+| log, cache (above 16 MB) | 0x1000000, 0x1200000 | 2 MB, 12 MB |
+| storage (above 16 MB) | 0x1E00000 | the rest (2 MB) |
 
-The log is 4 MB for capacity: it is kept until it is sent, and it matters most when the add-on cannot be reached for days.
+The log is 2 MB for capacity: it is kept until it is sent, so it must cover days without contact. The cache holds content from the add-on (pictures, recipes, other pages), stored compressed so the device can show it without Wi-Fi; it is safe to lose.
