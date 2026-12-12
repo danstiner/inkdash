@@ -4,8 +4,26 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
+use crate::du::{MAX_DU_AREAS, merge_through};
+use crate::pipeline::{BW_BOXES, covers_whole};
+use crate::press::{MAX_SHOWS, MAX_UPDATES};
 use crate::{ControlBox, Controller, Event, Frame, Gestures, Panel, Pipeline, PressTiming, Rect};
-use crate::{Scheduler, Update, Zones};
+use crate::{Scheduler, Update, Waveform, Zones};
+
+/// Past this many areas, after joining, a cleanup is one GC16 of the whole screen: each is a
+/// flash and a wait. Four are the clock's block and a few pressed controls.
+const CLEANUP_AREAS: usize = 4;
+
+/// Areas a cleanup gathers at most: every box, DU area, waiting update and waiting show.
+const CLEANUP_ROOM: usize = BW_BOXES + MAX_DU_AREAS + MAX_UPDATES + MAX_SHOWS;
+
+/// What `Runner::clean_up` sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cleanup {
+    /// This many GC16 updates, each over an area.
+    Areas(usize),
+    Whole,
+}
 
 /// A finger that moves this far, in px, no longer taps; this far along one axis, it swipes.
 const SLOP: u16 = 36;
@@ -74,6 +92,8 @@ pub struct Runner<T, C: Controller> {
     listened: Duration,
     events: Events,
     looks: usize,
+    /// The areas of a cleanup, in a buffer made at start.
+    cleaning: Vec<Rect>,
 }
 
 impl<T, C: Controller> Runner<T, C> {
@@ -112,6 +132,7 @@ impl<T, C: Controller> Runner<T, C> {
             listened: Duration::ZERO,
             events: Events::new(),
             looks: 0,
+            cleaning: Vec::with_capacity(CLEANUP_ROOM),
         };
         runner.change(|_| {});
         while !runner.settled() {
@@ -278,6 +299,55 @@ impl<T, C: Controller> Runner<T, C> {
             clear_ghost,
             ..update
         });
+    }
+
+    /// Restores everything that is not antialiased. The black and white boxes end and are drawn
+    /// as the page is; then every box, every area shown with DU since its last GC16 and every
+    /// update still waiting is joined, and sent as GC16. Areas that meet a rect of `join` are
+    /// one update, however far apart their pixels: the clock's digits and its names, which
+    /// start where their text first differs. The whole screen is sent when `du_areas`
+    /// overflowed, more than four areas remain or they cover half of it.
+    ///
+    /// Call it right after the change that is due then, so one pass shows both. Once its
+    /// updates are shown, `du_areas` and `black_and_white_boxes` are empty and the kept frame is
+    /// the page antialiased in every box, unless a press was inked meanwhile: that press lists
+    /// its box and its area again. It keeps no store of its own beyond one made at start.
+    pub fn clean_up(&mut self, join: &[Rect]) -> Cleanup {
+        let cut = (self.cuts)(self.pipeline.next());
+        let zones = Zones {
+            pictures: &[],
+            cut: &cut,
+        };
+        let mut areas = std::mem::take(&mut self.cleaning);
+        self.pipeline.release_boxes(&zones, &mut areas);
+        let du = self.scheduler.du_areas();
+        let whole = du.whole();
+        areas.extend_from_slice(du.areas());
+        self.scheduler.pending_areas(&mut areas);
+        for a in areas.iter_mut() {
+            *a = a.aligned(&self.panel);
+        }
+        merge_through(&mut areas, join);
+        let covered = areas.iter().map(|a| u32::from(a.w) * u32::from(a.h)).sum();
+        let whole = whole || areas.len() > CLEANUP_AREAS || covers_whole(&self.panel, covered);
+        let gc16 = |area| Update {
+            area,
+            waveform: Waveform::Gc16,
+            clear_ghost: false,
+        };
+        let done = if whole {
+            self.scheduler.update(gc16(self.panel.screen()));
+            Cleanup::Whole
+        } else {
+            for area in &areas {
+                self.scheduler.update(gc16(*area));
+            }
+            Cleanup::Areas(areas.len())
+        };
+        areas.clear();
+        self.cleaning = areas;
+        self.prepare();
+        done
     }
 
     /// The panel may be out of step with the component, after a command failed: the whole
