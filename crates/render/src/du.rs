@@ -18,6 +18,27 @@ fn adjoin(a: &Rect, b: &Rect) -> bool {
     a.x <= b.right() && b.x <= a.right() && a.y <= b.bottom() && b.y <= a.bottom()
 }
 
+/// Joins in place every two of `areas` that are within `gap` px of each other, until none
+/// are: one update over both costs less than two when little lies between them.
+pub(crate) fn merge_near(areas: &mut Vec<Rect>, gap: u16) {
+    let gap = u32::from(gap);
+    let near = |a: &Rect, b: &Rect| {
+        let end = |r: &Rect| (u32::from(r.right()), u32::from(r.bottom()));
+        let (a_end, b_end) = (end(a), end(b));
+        u32::from(a.x) <= b_end.0 + gap
+            && u32::from(b.x) <= a_end.0 + gap
+            && u32::from(a.y) <= b_end.1 + gap
+            && u32::from(b.y) <= a_end.1 + gap
+    };
+    while let Some((i, j)) = (0..areas.len())
+        .flat_map(|i| (i + 1..areas.len()).map(move |j| (i, j)))
+        .find(|&(i, j)| near(&areas[i], &areas[j]))
+    {
+        areas[i] = areas[i].union(&areas[j]);
+        areas.swap_remove(j);
+    }
+}
+
 impl DuAreas {
     pub fn new(panel: &Panel) -> Self {
         Self {
@@ -72,6 +93,29 @@ mod tests {
 
     fn some() -> DuAreas {
         DuAreas::new(&E1003)
+    }
+
+    #[test]
+    fn areas_within_the_gap_join_and_those_beyond_it_stay_apart() {
+        let mut v = vec![
+            Rect::new(0, 0, 100, 50),
+            Rect::new(132, 0, 60, 50),
+            Rect::new(500, 0, 10, 10),
+        ];
+        merge_near(&mut v, 32);
+        v.sort_by_key(|r| r.x);
+        assert_eq!(v, [Rect::new(0, 0, 192, 50), Rect::new(500, 0, 10, 10)]);
+        // A chain joins end to end, through areas that are each near only a neighbour.
+        let mut v = vec![
+            Rect::new(0, 0, 10, 10),
+            Rect::new(60, 0, 10, 10),
+            Rect::new(30, 0, 10, 10),
+        ];
+        merge_near(&mut v, 20);
+        assert_eq!(v, [Rect::new(0, 0, 70, 10)]);
+        let mut v = vec![Rect::new(0, 0, 10, 10), Rect::new(60, 0, 10, 10)];
+        merge_near(&mut v, 20);
+        assert_eq!(v.len(), 2);
     }
 
     #[test]

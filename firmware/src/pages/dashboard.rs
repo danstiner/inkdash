@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use protocol::{DashState, UtcMillis};
-use render::{Event, Runner};
+use render::{Cleanup, Event, Runner};
 use ui::clock::Widest;
 use ui::dashboard::{self, ClockText, Seen};
 
@@ -112,12 +112,23 @@ impl Live {
         flush(&mut self.pending, runner, false);
         let kind = if posted { "state" } else { "tick" };
         let time = text.time.clone();
+        // The names change at midnight, the one time of day a change is the weekday and date.
+        let names = |t: &ClockText| (t.weekday.clone(), t.date.clone());
+        let midnight = !self.drawn.date.is_empty() && names(&text) != names(&self.drawn);
         self.drawn = text;
         let device = runner.controller();
         device.refresh_temperature();
         device.record(true);
         let widest = &mut self.widest;
         runner.change(|app| dashboard::show(app, &seen, widest));
+        if midnight {
+            // One pass: the digits and the names, and with them everything left in DU or black
+            // and white since the last night.
+            match runner.clean_up() {
+                Cleanup::Areas(n) => log::debug!("midnight cleanup: {n} areas"),
+                Cleanup::Whole => log::debug!("midnight cleanup: whole screen"),
+            }
+        }
         self.pending = Some(Pending { kind, time });
     }
 

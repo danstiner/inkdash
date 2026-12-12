@@ -146,7 +146,7 @@ fn covered(updates: impl Iterator<Item = (Rect, Waveform)>) -> u32 {
 }
 
 /// Whether `covered` px are `WHOLE_SHARE` of the screen.
-fn covers_whole(panel: &Panel, covered: u32) -> bool {
+pub(crate) fn covers_whole(panel: &Panel, covered: u32) -> bool {
     let screen = panel.screen();
     covered * WHOLE_SHARE.1 >= u32::from(screen.w) * u32::from(screen.h) * WHOLE_SHARE.0
 }
@@ -160,7 +160,7 @@ pub struct Look {
 }
 
 /// Boxes `Pipeline::black_and_white` keeps room for.
-const BW_BOXES: usize = 64;
+pub(crate) const BW_BOXES: usize = 64;
 
 /// What the pressed frame holds outside a live look: nothing that is read, so a grey that no
 /// page uses shows at once if it ever is.
@@ -250,6 +250,12 @@ fn black_and_white_row<'a>(
 
 /// `areas` with each that overlaps another joined to it, so no pixel is in two.
 fn merged(mut areas: Vec<Rect>) -> Vec<Rect> {
+    merge(&mut areas);
+    areas
+}
+
+/// `merged`, in place.
+fn merge(areas: &mut Vec<Rect>) {
     while let Some((i, j)) = (0..areas.len())
         .flat_map(|i| (i + 1..areas.len()).map(move |j| (i, j)))
         .find(|&(i, j)| areas[i].intersects(&areas[j]))
@@ -257,7 +263,6 @@ fn merged(mut areas: Vec<Rect>) -> Vec<Rect> {
         areas[i] = areas[i].union(&areas[j]);
         areas.swap_remove(j);
     }
-    areas
 }
 
 /// Adds `area` to `pending` unless an area there holds it already.
@@ -340,7 +345,7 @@ impl<T> Pipeline<T> {
         // A turn brings the antialiasing back: every pixel is drawn, and compared, as it is.
         self.bw.clear();
         self.pending.clear();
-        self.send(vec![self.panel.screen()], zones, None, Some(rows))
+        self.send(&[self.panel.screen()], zones, None, Some(rows))
     }
 
     /// Remembers the zones of a draw, in the buffers it has.
@@ -397,7 +402,7 @@ impl<T> Pipeline<T> {
         let grown = (self.pending.drain(..)).map(|dirty| grown(&dirty, self.bleed, &self.panel));
         let areas = merged(grown.collect());
         // Ink lands up to `bleed` px outside its item, so items that near an area ink it too.
-        let sent = self.send(areas, zones, Some(self.bleed), None);
+        let sent = self.send(&areas, zones, Some(self.bleed), None);
         if !self.bw.is_empty() && sent.iter().any(|u| u.area == self.panel.screen()) {
             // The whole screen goes out as it is kept, and the kept frame is black and white in
             // boxes this change did not draw: draw those as they are, so the turn is
@@ -405,7 +410,7 @@ impl<T> Pipeline<T> {
             let boxes = self.bw.iter().map(|b| b.aligned(&self.panel));
             let again = merged(boxes.collect());
             self.bw.clear();
-            self.send(again, zones, None, None);
+            self.send(&again, zones, None, None);
         }
         sent
     }
@@ -424,12 +429,27 @@ impl<T> Pipeline<T> {
         });
     }
 
+    /// Ends every black and white box and draws them as the page is, antialiased: the boxes go
+    /// into `areas` (replacing what it held), aligned and merged, and what differs from the
+    /// frame shown is returned. The panel still shows the boxes black and white until those
+    /// updates, or a GC16 over `areas`, are shown.
+    pub(crate) fn release_boxes(&mut self, zones: &Zones, areas: &mut Vec<Rect>) -> Vec<Update> {
+        areas.clear();
+        if self.bw.is_empty() {
+            return Vec::new();
+        }
+        areas.extend(self.bw.iter().map(|b| b.aligned(&self.panel)));
+        self.bw.clear();
+        merge(areas);
+        self.send(areas, zones, None, None)
+    }
+
     /// Draws `areas`, which are on the grid and do not overlap, into the frame shown, and
     /// returns what differs from it. `near` prepares only the scene that many px from them.
     /// `rows` hears of final rows as `redraw_with` says.
     fn send(
         &mut self,
-        areas: Vec<Rect>,
+        areas: &[Rect],
         zones: &Zones,
         near: Option<u16>,
         mut rows: Option<&mut Rows<'_>>,
@@ -459,7 +479,7 @@ impl<T> Pipeline<T> {
                 return;
             };
             if differs.is_some() && !sure {
-                let sent = changed.iter().zip(&areas);
+                let sent = changed.iter().zip(areas);
                 sure = covers_whole(
                     &panel,
                     covered(sent.filter_map(|(c, a)| c.update(&panel, *a))),
@@ -472,8 +492,8 @@ impl<T> Pipeline<T> {
             }
         };
         match near {
-            Some(reach) => self.live.0.draw_near(&areas, reach, zones, row),
-            None => self.live.0.draw(&areas, zones, row),
+            Some(reach) => self.live.0.draw_near(areas, reach, zones, row),
+            None => self.live.0.draw(areas, zones, row),
         }
         if let (true, Some(rows)) = (sure, rows) {
             rows(&self.shown.levels, self.panel.height);

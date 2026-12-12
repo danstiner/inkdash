@@ -1,9 +1,9 @@
 use golden::{Case, Image, eq, golden};
 use render::model::{Command, Model};
+use render::{Cleanup, Controller, Look, Runner, send};
 use render::{
     ControlBox, E1003, Frame, Panel, Pipeline, Rect, Surface, Update, Waveform, Work, Zones,
 };
-use render::{Controller, Look, Runner, send};
 
 slint::slint! {
     #[edition = "1.19"]
@@ -109,6 +109,24 @@ slint::slint! {
         Rectangle { x: 404px; y: 1000px; width: 24px; height: 24px; background: t.pressed ? black : white; }
         Rectangle { x: 600px; y: 1060px; width: 40px; height: 24px; background: t.pressed ? black : white; }
         t := TouchArea { x: 380px; y: 980px; width: 260px; height: 120px; }
+    }
+}
+
+slint::slint! {
+    #[edition = "1.19"]
+    // Forty small squares far apart: each turns black on its own, with its own update.
+    export component Dots inherits Window {
+        background: white;
+        width: 1872px;
+        height: 1404px;
+        in property <int> count;
+        for n in 40: Rectangle {
+            x: 40px + mod(n, 18) * 100px;
+            y: 300px + floor(n / 18) * 100px;
+            width: 20px;
+            height: 20px;
+            background: n < count ? black : white;
+        }
     }
 }
 
@@ -1163,7 +1181,7 @@ fn a_turn_during_a_waveform_streams_nothing() -> Result<(), String> {
     eq(m.memory.levels == kept, true)
 }
 
-fn commands(r: &mut Runner<Pipe, Model>, from: usize) -> Vec<Command> {
+fn commands<T>(r: &mut Runner<T, Model>, from: usize) -> Vec<Command> {
     r.controller().log[from..].iter().map(|(_, c)| *c).collect()
 }
 
@@ -1394,6 +1412,146 @@ fn a_whole_screen_advance_while_a_control_is_held_ends_with_the_page() -> Result
         (r.du_areas().areas().len(), r.du_areas().whole()),
         (0, false),
     )
+}
+
+/// What the pad runner shows once a cleanup is shown: the page antialiased, in the kept frame
+/// and on the panel, with both lists empty and nothing under-driven.
+fn is_clean(r: &mut Runner<Pipe, Model>, expected: &Frame) -> Result<(), String> {
+    eq(r.shown().levels == expected.levels, true)?;
+    eq(r.controller().panel.levels == expected.levels, true)?;
+    eq(r.controller().under_driven(), 0)?;
+    eq(r.black_and_white_boxes().is_empty(), true)?;
+    eq(
+        (r.du_areas().areas().len(), r.du_areas().whole()),
+        (0, false),
+    )
+}
+
+/// After a press, ticks and a GC16 over the pressed box, a cleanup leaves both lists empty
+/// and the kept frame equal to a fresh antialiased render.
+fn a_cleanup_after_presses_ticks_and_a_gc16_leaves_both_lists_empty() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    finger(&mut r, false);
+    settle(&mut r)?;
+    r.change(|c| c.set_lit(true));
+    settle(&mut r)?;
+    // A grey bar reaching the box is a GC16 that does not end it.
+    r.change(|c| c.set_side(true));
+    settle(&mut r)?;
+    r.change(|c| c.set_lit2(true));
+    settle(&mut r)?;
+    eq(r.black_and_white_boxes(), &[PAD][..])?;
+    eq(r.du_areas().areas().is_empty(), false)?;
+    let done = r.clean_up();
+    eq(matches!(done, Cleanup::Areas(n) if n > 0), true)?;
+    settle(&mut r)?;
+    let expected = fresh(|c| {
+        c.set_lit(true);
+        c.set_side(true);
+        c.set_lit2(true);
+    });
+    is_clean(&mut r, &expected)
+}
+
+/// A cleanup with a change waiting joins that change's DU update into its GC16.
+fn a_cleanup_takes_in_a_du_update_still_waiting() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    r.change(|c| c.set_lit(true));
+    let before = r.controller().log.len();
+    eq(r.clean_up(), Cleanup::Areas(1))?;
+    settle(&mut r)?;
+    eq(shows(&mut r, before), vec![Waveform::Gc16])?;
+    is_clean(&mut r, &fresh(|c| c.set_lit(true)))
+}
+
+/// A cleanup with nothing to restore sends nothing.
+fn a_cleanup_with_nothing_to_restore_sends_nothing() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    let before = r.controller().log.len();
+    eq(r.clean_up(), Cleanup::Areas(0))?;
+    settle(&mut r)?;
+    eq(commands(&mut r, before), vec![])
+}
+
+fn dots() -> Result<Runner<Dots, Model>, String> {
+    let make = || {
+        let d = Dots::new().unwrap();
+        slint::ComponentHandle::show(&d).unwrap();
+        d
+    };
+    let panel = E1003;
+    Runner::new(
+        panel,
+        0,
+        make,
+        |_| Vec::new(),
+        |_| Vec::new(),
+        Model::new(panel),
+    )
+    .map_err(|f| format!("{f:?}"))
+}
+
+/// `count` squares black, one more at a time, each shown before the next.
+fn dotted(r: &mut Runner<Dots, Model>, count: i32) -> Result<(), String> {
+    for n in 1..=count {
+        r.change(|d| d.set_count(n));
+        while !r.settled() {
+            if !r.step().map_err(|f| format!("{f:?}"))?.sent {
+                Controller::wait(r.controller()).map_err(|f| format!("{f:?}"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn dots_clean(r: &mut Runner<Dots, Model>, count: i32) -> Result<(), String> {
+    while !r.settled() {
+        if !r.step().map_err(|f| format!("{f:?}"))?.sent {
+            Controller::wait(r.controller()).map_err(|f| format!("{f:?}"))?;
+        }
+    }
+    let (surface, dots) = Surface::new(E1003, || Dots::new().unwrap());
+    dots.set_count(count);
+    slint::ComponentHandle::show(&dots).unwrap();
+    let expected = surface.render(&Zones::default());
+    eq(r.shown().levels == expected.levels, true)?;
+    eq(r.controller().panel.levels == expected.levels, true)?;
+    eq(
+        (r.du_areas().areas().len(), r.du_areas().whole()),
+        (0, false),
+    )
+}
+
+/// More DU areas than the list holds: the whole screen is one GC16, and the list ends empty.
+fn an_overflowed_du_list_is_cleaned_with_the_whole_screen() -> Result<(), String> {
+    let mut r = dots()?;
+    dotted(&mut r, 34)?;
+    eq(r.du_areas().whole(), true)?;
+    let before = r.controller().log.len();
+    eq(r.clean_up(), Cleanup::Whole)?;
+    dots_clean(&mut r, 34)?;
+    let screen = E1003.screen();
+    eq(
+        commands(&mut r, before)
+            .into_iter()
+            .filter(|c| matches!(c, Command::Show(..)))
+            .collect::<Vec<_>>(),
+        vec![Command::Show(screen, Waveform::Gc16)],
+    )
+}
+
+/// A few areas far apart are a GC16 each; many are the whole screen.
+fn scattered_areas_are_a_gc16_each_until_there_are_too_many() -> Result<(), String> {
+    let mut r = dots()?;
+    dotted(&mut r, 3)?;
+    eq(r.clean_up(), Cleanup::Areas(3))?;
+    dots_clean(&mut r, 3)?;
+    dotted(&mut r, 12)?;
+    eq(r.du_areas().areas().len() > 8, true)?;
+    eq(r.clean_up(), Cleanup::Whole)?;
+    dots_clean(&mut r, 12)
 }
 
 /// A redraw that sends only what changed still draws the box antialiased again.
@@ -1781,6 +1939,26 @@ fn main() {
             Case::new(
                 "the_runner_draws_through_its_cuts",
                 the_runner_draws_through_its_cuts,
+            ),
+            Case::new(
+                "a_cleanup_after_presses_ticks_and_a_gc16_leaves_both_lists_empty",
+                a_cleanup_after_presses_ticks_and_a_gc16_leaves_both_lists_empty,
+            ),
+            Case::new(
+                "a_cleanup_takes_in_a_du_update_still_waiting",
+                a_cleanup_takes_in_a_du_update_still_waiting,
+            ),
+            Case::new(
+                "a_cleanup_with_nothing_to_restore_sends_nothing",
+                a_cleanup_with_nothing_to_restore_sends_nothing,
+            ),
+            Case::new(
+                "an_overflowed_du_list_is_cleaned_with_the_whole_screen",
+                an_overflowed_du_list_is_cleaned_with_the_whole_screen,
+            ),
+            Case::new(
+                "scattered_areas_are_a_gc16_each_until_there_are_too_many",
+                scattered_areas_are_a_gc16_each_until_there_are_too_many,
             ),
             Case::new(
                 "without_a_bleed_the_ring_stays",

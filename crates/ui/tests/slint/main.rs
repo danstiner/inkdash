@@ -732,6 +732,10 @@ fn main() {
                 "a_minute_ahead_of_a_page_change_is_replaced_by_it",
                 runner::a_minute_ahead_of_a_page_change_is_replaced_by_it,
             ),
+            Case::new(
+                "midnight_and_its_cleanup_are_one_gc16_over_the_digits_and_the_names",
+                runner::midnight_and_its_cleanup_are_one_gc16_over_the_digits_and_the_names,
+            ),
         ],
     )
 }

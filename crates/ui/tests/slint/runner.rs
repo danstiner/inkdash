@@ -937,3 +937,41 @@ pub fn a_minute_ahead_of_a_page_change_is_replaced_by_it() -> Result<(), String>
         true,
     )
 }
+
+/// Midnight on the runner: the digits' DU and the names' GC16 are cleaned up as one GC16 over
+/// both, and the panel ends on the fresh page with nothing left under DU.
+pub fn midnight_and_its_cleanup_are_one_gc16_over_the_digits_and_the_names() -> Result<(), String> {
+    const H: i64 = 60;
+    let (mut rig, mut widest) = ticking(View::Dashboard, 23 * H + 59)?;
+    // A minute earlier left its digits in the DU list.
+    eq(rig.r.du_areas().areas().is_empty(), true)?;
+    rig.r
+        .change(|app| say(app, &seen(&sample_state(), 24 * H), &mut widest));
+    eq(rig.r.clean_up(), render::Cleanup::Areas(1))?;
+    rig.settle()?;
+    let shows: Vec<(Rect, Waveform)> = sent(&mut rig)
+        .iter()
+        .filter_map(|c| match c {
+            Command::Show(a, w) => Some((*a, *w)),
+            _ => None,
+        })
+        .collect();
+    let [(area, Waveform::Gc16)] = shows[..] else {
+        return Err(format!("shows {shows:?}"));
+    };
+    let digits = ui::cuts(rig.r.next())[0].aligned(&E1003);
+    // The names start 32 px after the digits' block, and the one GC16 reaches them.
+    eq(area.x < digits.right(), true)?;
+    eq(area.right() > digits.right() + 32, true)?;
+    eq(
+        (rig.r.du_areas().areas().len(), rig.r.du_areas().whole()),
+        (0, false),
+    )?;
+    eq(rig.r.black_and_white_boxes().is_empty(), true)?;
+    eq(
+        rig.r.controller().panel.levels == fresh_through_cuts(View::Dashboard, 24 * H).levels,
+        true,
+    )?;
+    let kept = rig.r.shown().levels.clone();
+    eq(kept == rig.r.controller().panel.levels, true)
+}
