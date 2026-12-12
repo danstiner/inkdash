@@ -1,5 +1,5 @@
-//! The real server against the real link client: a device's report is logged at info, and what
-//! the log carries is the device, the app and the fonts, never the token or the address.
+//! The real server against the real link client: a device's report is logged at info, never
+//! with the token or the address.
 //!
 //! This binary holds one test: the logger is global.
 

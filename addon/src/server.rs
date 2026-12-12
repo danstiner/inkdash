@@ -127,8 +127,7 @@ fn stamped(state: &[u8], context: Context) -> Vec<u8> {
     }
 }
 
-/// The line logged for a device's report. It carries the app's and the fonts' ids, which name
-/// builds, and nothing of the house.
+/// The line logged for a device's report, naming its builds — nothing of the house.
 fn describe(hello: &Hello, report: &Report) -> String {
     let slot = match report.slot {
         AppSlot::Ota0 => "ota_0",
