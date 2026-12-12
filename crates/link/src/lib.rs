@@ -16,6 +16,6 @@ pub mod confirm;
 mod rules;
 mod streak;
 
-pub use client::{End, Settings, Stored, Timing, Wifi, plain, run, session};
+pub use client::{End, Settings, Stored, Timing, Wifi, connected_line, plain, run, session};
 pub use rules::{Change, Changes, GRACE, Link, Status, backoff};
 pub use streak::{NOTE_EVERY, Note, Streak};

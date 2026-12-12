@@ -3,18 +3,20 @@
 
 #![forbid(unsafe_code)]
 
+mod build;
 mod locale;
 mod secret;
 mod state;
 mod wire;
 
+pub use build::{BUILD_MAX, Build};
 pub use locale::{ClockFormat, HourFormat, Locale, Period, Periods, TimeFormat, write_time};
 pub use secret::Secret;
 pub use state::{
     Clock, Context, DashState, Day, LayoutId, Slot, SlotId, Slots, TimeZone, TimeZoneChange,
     UtcMillis, Widget, overview,
 };
-pub use wire::{Error, Hello, Message, Read, ToDevice, decode, encode};
+pub use wire::{ADDON_HEADER, Error, Hello, Message, Read, ToDevice, decode, encode};
 
 /// The protocol version.
 ///

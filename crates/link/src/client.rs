@@ -2,7 +2,7 @@ use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
-use protocol::{CURRENT, Hello, Secret};
+use protocol::{ADDON_HEADER, Build, CURRENT, Hello, Secret};
 use tungstenite::handshake::client::{ClientHandshake, generate_key};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Error, HandshakeError, Message, http};
@@ -132,6 +132,38 @@ fn request(settings: &Settings) -> Result<http::Request<()>, Error> {
     Ok(builder.body(())?)
 }
 
+/// The line for a finished handshake: the first one counts from the link thread's start, later
+/// ones from the connection attempt. An add-on that named no build shows as `unknown`.
+pub fn connected_line(first: bool, took: Duration, addon: Build) -> String {
+    let what = if first {
+        "connected"
+    } else {
+        "connected again"
+    };
+    let addon = if addon.is_empty() {
+        "unknown"
+    } else {
+        addon.as_str()
+    };
+    format!("link: {what} in {} ms, add-on {addon}", took.as_millis())
+}
+
+/// The build the response names, cut with a warning when it is too long; empty when it names
+/// none.
+fn addon_build(headers: &http::HeaderMap) -> Build {
+    let Some(text) = headers.get(ADDON_HEADER).and_then(|v| v.to_str().ok()) else {
+        return Build::new("").0;
+    };
+    let (build, cut) = Build::new(text);
+    if cut {
+        log::warn!(
+            "link: the add-on's build is longer than {} bytes, cut to {build}",
+            protocol::BUILD_MAX
+        );
+    }
+    build
+}
+
 fn timed_out(e: &Error) -> bool {
     matches!(e, Error::Io(io) if matches!(io.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut))
 }
@@ -183,9 +215,9 @@ fn run_session<S: Read + Write>(
     };
     // A `TimedOut` is not retried: tungstenite resumes only after `WouldBlock`.
     let mut attempt = mid.handshake();
-    let mut ws = loop {
+    let (mut ws, response) = loop {
         match attempt {
-            Ok((ws, _)) => break ws,
+            Ok(done) => break done,
             Err(HandshakeError::Interrupted(mid)) if Instant::now() < deadline => {
                 attempt = mid.handshake();
             }
@@ -212,6 +244,8 @@ fn run_session<S: Read + Write>(
         }
     };
     let opened = Instant::now();
+    link.connected(addon_build(response.headers()));
+    sink(Change::Connected, link);
     let closed = |why: &str| {
         log::info!(
             "link: closed after {} ms: {why}",
@@ -435,5 +469,34 @@ mod tests {
         assert_eq!(tries, 2);
         assert!(listener.accept().is_err(), "a socket was opened");
         assert!(seen.is_empty());
+    }
+
+    #[test]
+    fn the_connected_line_names_the_addon() {
+        let (build, _) = Build::new("0.1.0+abc1234");
+        let took = Duration::from_millis(212);
+        assert_eq!(
+            connected_line(true, took, build),
+            "link: connected in 212 ms, add-on 0.1.0+abc1234"
+        );
+        assert_eq!(
+            connected_line(false, took, build),
+            "link: connected again in 212 ms, add-on 0.1.0+abc1234"
+        );
+        assert_eq!(
+            connected_line(true, took, Build::new("").0),
+            "link: connected in 212 ms, add-on unknown"
+        );
+    }
+
+    #[test]
+    fn a_response_names_its_build_or_none() {
+        let mut headers = http::HeaderMap::new();
+        assert!(addon_build(&headers).is_empty());
+        headers.insert(ADDON_HEADER, "0.1.0+abc1234".parse().unwrap());
+        assert_eq!(addon_build(&headers).as_str(), "0.1.0+abc1234");
+        let long = "1".repeat(protocol::BUILD_MAX + 5);
+        headers.insert(ADDON_HEADER, long.parse().unwrap());
+        assert_eq!(addon_build(&headers).as_str().len(), protocol::BUILD_MAX);
     }
 }
