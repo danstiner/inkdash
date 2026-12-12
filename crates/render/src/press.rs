@@ -465,7 +465,7 @@ impl Scheduler {
     ) -> Result<bool, C::Error> {
         let area = self.slots[i].control.look.area;
         let from = if press { frames.pressed } else { frames.shown };
-        c.load(area, self.panel.screen(), from)?;
+        c.load_look(area, self.panel.screen(), from)?;
         self.slots[i].memory = Some(press);
         Ok(true)
     }

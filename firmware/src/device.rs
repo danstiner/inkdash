@@ -17,29 +17,29 @@ use crate::wire::{self, Wire};
 const TEMPERATURE_AGE: Duration = Duration::from_secs(60);
 /// `settle` waits for this long without a touching report, for at most `SETTLE_LIMIT`.
 const QUIET: Duration = Duration::from_millis(150);
-/// A load of more pixels than this is logged.
-const BIG: usize = 100_000;
 const SETTLE_LIMIT: Duration = Duration::from_secs(5);
 
 pub use render::model::Read;
 
-/// A waveform that ended: its name, its area, and the milliseconds since it began. It displays
-/// as `DU 112x146 at (440, 33)`.
+/// A waveform that ended: its name, its area, the milliseconds since it began, and the
+/// milliseconds of the load that went out for it, if one did. It displays as the line
+/// `DU 112x146 at (440, 33): send 3 ms, draw 283 ms`.
 #[derive(Clone, Copy)]
 pub struct Shown {
     pub what: &'static str,
     pub area: Rect,
     pub ms: u128,
+    pub sent: Option<u128>,
 }
 
 impl std::fmt::Display for Shown {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let Rect { x, y, w, h } = self.area;
-        write!(
-            f,
-            "show [{} {w}x{h} at ({x}, {y})]: {} ms",
-            self.what, self.ms
-        )
+        write!(f, "{} {w}x{h} at ({x}, {y}): ", self.what)?;
+        if let Some(sent) = self.sent {
+            write!(f, "send {sent} ms, ")?;
+        }
+        write!(f, "draw {} ms", self.ms)
     }
 }
 
@@ -50,7 +50,9 @@ pub struct Device<'a> {
     /// The temperature declared for the real waveform tables.
     declared: u16,
     /// A waveform started by `show`: when, and what.
-    running: Option<(Instant, &'static str, Rect)>,
+    running: Option<(Instant, &'static str, Rect, Option<u128>)>,
+    /// The last load of an update's area: carried into the line of the waveform that shows it.
+    sent: Option<(Rect, u128)>,
     /// A stream failed, so the controller may be mid-load: the next `wait`, `load`, `show` or
     /// `fast_table` fails once, as any failed command does, and the caller's recovery runs before anything is sent.
     stream_failed: bool,
@@ -64,17 +66,19 @@ impl<'a> Device<'a> {
             start: Instant::now(),
             declared,
             running: None,
+            sent: None,
             stream_failed: false,
         }
     }
 
     /// Takes the running waveform, as ended now. Once per waveform, so one line each.
     fn end(&mut self) -> Option<Shown> {
-        let (at, what, area) = self.running.take()?;
+        let (at, what, area, sent) = self.running.take()?;
         Some(Shown {
             what,
             area,
             ms: at.elapsed().as_millis(),
+            sent,
         })
     }
 
@@ -325,7 +329,7 @@ impl render::Controller for Device<'_> {
         // The waveform ended by the time it was asked, so its time is an upper bound: it
         // includes the loop's polling slack.
         if !busy && let Some(shown) = self.end() {
-            log::debug!("{shown}: draw {} ms", shown.ms);
+            log::debug!("{shown}");
         }
         busy
     }
@@ -333,26 +337,32 @@ impl render::Controller for Device<'_> {
     fn wait(&mut self) -> anyhow::Result<()> {
         self.check_stream()?;
         if let Some(shown) = self.wait_quiet()? {
-            log::debug!("{shown}: draw {} ms", shown.ms);
+            log::debug!("{shown}");
         }
         Ok(())
     }
 
+    /// An update's load: no line of its own, its time goes into the line of the waveform that
+    /// shows the area next (nothing comes between the scheduler's load and its shows).
     fn load(&mut self, area: Rect, source: Rect, words: &[u16]) -> anyhow::Result<()> {
         self.check_stream()?;
         let t = Instant::now();
         self.load_run(area, source, words)?;
-        // A control's look is small and must not wait on the log.
-        if usize::from(area.w) * usize::from(area.h) > BIG {
-            log::debug!(
-                "load {}x{} at ({}, {}): send {} ms",
-                area.w,
-                area.h,
-                area.x,
-                area.y,
-                t.elapsed().as_millis()
-            );
-        }
+        self.sent = Some((area, t.elapsed().as_millis()));
+        Ok(())
+    }
+
+    /// A control's look, loaded ahead of its press or release or for it: a waveform comes
+    /// later, if at all, so the load has its line.
+    fn load_look(&mut self, area: Rect, source: Rect, words: &[u16]) -> anyhow::Result<()> {
+        self.check_stream()?;
+        let t = Instant::now();
+        self.load_run(area, source, words)?;
+        let Rect { x, y, w, h } = area;
+        log::debug!(
+            "preload look {w}x{h} at ({x}, {y}): send {} ms",
+            t.elapsed().as_millis()
+        );
         Ok(())
     }
 
@@ -360,25 +370,13 @@ impl render::Controller for Device<'_> {
         if render::Controller::busy(self) || !wire::usable() {
             return (draw(&mut |_, _| {}), false);
         }
-        let (panel, mut feed, mut began) = (&mut self.board.panel, Feed::Idle, None);
+        let (panel, mut feed) = (&mut self.board.panel, Feed::Idle);
         let drawn = draw(&mut |frame, ready| {
-            began.get_or_insert_with(Instant::now);
             feed.rows(panel, frame, ready);
         });
         feed.abandon(panel);
         let done = matches!(feed, Feed::Done);
         self.stream_failed |= matches!(feed, Feed::Failed);
-        if let (true, Some(began)) = (done, began) {
-            let screen = E1003.screen();
-            log::debug!(
-                "stream {}x{} at ({}, {}): send {} ms",
-                screen.w,
-                screen.h,
-                screen.x,
-                screen.y,
-                began.elapsed().as_millis()
-            );
-        }
         (drawn, done)
     }
 
@@ -398,7 +396,12 @@ impl render::Controller for Device<'_> {
             },
             mode,
         )?;
-        self.running = Some((Instant::now(), name, area));
+        let sent = self
+            .sent
+            .take()
+            .filter(|(a, _)| *a == area)
+            .map(|(_, ms)| ms);
+        self.running = Some((Instant::now(), name, area, sent));
         Ok(())
     }
 

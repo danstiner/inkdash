@@ -12,6 +12,10 @@ pub trait Controller {
     fn wait(&mut self) -> Result<(), Self::Error>;
     /// `words` are packed as `Frame`'s are and cover `source`, which holds `area`.
     fn load(&mut self, area: Rect, source: Rect, words: &[u16]) -> Result<(), Self::Error>;
+    /// `load`, for a control's look: a press or release shows it later, not at once.
+    fn load_look(&mut self, area: Rect, source: Rect, words: &[u16]) -> Result<(), Self::Error> {
+        self.load(area, source, words)
+    }
     fn show(&mut self, area: Rect, waveform: Waveform) -> Result<(), Self::Error>;
     fn fast_table(&mut self, on: bool) -> Result<(), Self::Error>;
 
