@@ -135,7 +135,7 @@ pub const KEPT: usize = 32;
 /// the pipeline sends the whole screen once they cover half of it, so a page's controls and
 /// text areas bound it: the busiest page has 32 controls. At the cap the queue becomes one
 /// whole-screen GC16 update (`Scheduler::update`), which shows every pixel any of them would.
-const MAX_UPDATES: usize = 32;
+pub(crate) const MAX_UPDATES: usize = 32;
 
 /// Controls at once, stale ones held over for their release included: the busiest page has 32,
 /// doubled for a page change beside a press on the last. Past it a new control gets no look
@@ -144,7 +144,7 @@ const MAX_CONTROLS: usize = 64;
 
 /// The shows of the one update in memory: its waveform, and a ghost-clearing GC16. `step`
 /// sends both before it loads another.
-const MAX_SHOWS: usize = 2;
+pub(crate) const MAX_SHOWS: usize = 2;
 
 impl Scratch {
     fn empty() -> Self {
@@ -186,6 +186,13 @@ impl Scheduler {
     /// The areas of the panel shown with DU since they last had a GC16, as `step` sent them.
     pub fn du_areas(&self) -> &DuAreas {
         &self.du
+    }
+
+    /// Appends to `out` the area of every update still to be shown, those loaded included: a
+    /// DU one among them is recorded in `du_areas` only once it is shown.
+    pub(crate) fn pending_areas(&self, out: &mut Vec<Rect>) {
+        out.extend(self.updates.iter().map(|u| u.area));
+        out.extend(self.shows.iter().map(|(area, _)| *area));
     }
 
     /// The press whose ink `step` started, once: its control, and the box of it that is black
