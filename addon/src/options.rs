@@ -8,10 +8,12 @@ pub const MIN_TOKEN_LEN: usize = 32;
 /// `NAMES` lists them; a test holds `config.yaml`'s schema to the same list.
 pub struct Options {
     pub device_token: protocol::Secret,
+    /// The most detailed lines the log gets.
+    pub log_level: log::LevelFilter,
 }
 
 impl Options {
-    pub const NAMES: &'static [&'static str] = &["device_token"];
+    pub const NAMES: &'static [&'static str] = &["device_token", "log_level"];
 
     pub fn read(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
@@ -37,14 +39,36 @@ impl Options {
         }
         Ok(Self {
             device_token: protocol::Secret::new(token),
+            log_level: log_level(&json)?,
         })
     }
+}
+
+/// The levels the option offers, by the names Home Assistant's own add-ons use.
+const LOG_LEVELS: [(&str, log::LevelFilter); 4] = [
+    ("debug", log::LevelFilter::Debug),
+    ("info", log::LevelFilter::Info),
+    ("warning", log::LevelFilter::Warn),
+    ("error", log::LevelFilter::Error),
+];
+
+/// `info` when the option is absent.
+fn log_level(json: &serde_json::Value) -> Result<log::LevelFilter, String> {
+    let Some(value) = json.get("log_level") else {
+        return Ok(log::LevelFilter::Info);
+    };
+    value
+        .as_str()
+        .and_then(|name| LOG_LEVELS.iter().find(|(n, _)| *n == name))
+        .map(|(_, level)| *level)
+        .ok_or_else(|| "the option log_level must be debug, info, warning or error".into())
 }
 
 impl std::fmt::Debug for Options {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Options")
             .field("device_token", &self.device_token)
+            .field("log_level", &self.log_level)
             .finish()
     }
 }
@@ -92,6 +116,26 @@ mod tests {
             ))
             .is_ok()
         );
+    }
+
+    #[test]
+    fn the_log_level_defaults_to_info_and_takes_the_four_names() {
+        let with = |level: &str| {
+            Options::parse(&format!(
+                r#"{{"device_token":"{TOKEN}","log_level":"{level}"}}"#
+            ))
+        };
+        assert_eq!(
+            Options::parse(&format!(r#"{{"device_token":"{TOKEN}"}}"#))
+                .unwrap()
+                .log_level,
+            log::LevelFilter::Info
+        );
+        assert_eq!(with("debug").unwrap().log_level, log::LevelFilter::Debug);
+        assert_eq!(with("warning").unwrap().log_level, log::LevelFilter::Warn);
+        assert_eq!(with("error").unwrap().log_level, log::LevelFilter::Error);
+        let message = with("loud").err().unwrap();
+        assert!(message.contains("log_level"), "{message}");
     }
 
     #[test]

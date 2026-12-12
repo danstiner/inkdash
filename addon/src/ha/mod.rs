@@ -48,11 +48,27 @@ pub async fn run(
                 log::error!("Home Assistant refused the token");
                 return Fatal::TokenRefused;
             }
-            Fail::Broken(why) => log::warn!("Home Assistant connection lost: {why}"),
+            Fail::Broken(why) => {
+                let wait = backoff.after(read_config);
+                log::warn!(
+                    "Home Assistant connection lost: {why}; retrying in {} ms",
+                    wait.as_millis()
+                );
+                sleep(wait).await;
+            }
         }
-        let wait = backoff.after(read_config);
-        log::info!("retrying in {} s", wait.as_secs());
-        sleep(wait).await;
+    }
+}
+
+/// What went wrong, without the error's own text: that can carry the URL.
+fn kind(e: &tokio_tungstenite::tungstenite::Error) -> String {
+    use tokio_tungstenite::tungstenite::Error;
+    match e {
+        Error::Io(io) => format!("i/o error, {:?}", io.kind()),
+        Error::Url(_) => "bad address".into(),
+        Error::Http(response) => format!("HTTP status {}", response.status()),
+        Error::ConnectionClosed | Error::AlreadyClosed => "closed".into(),
+        _ => "protocol error".into(),
     }
 }
 
@@ -75,11 +91,13 @@ async fn converse(
     );
     let (socket, _) = match connect.await {
         Ok(Ok(connected)) => connected,
-        Ok(Err(e)) => return Err(Fail::Broken(format!("cannot connect: {e}"))),
+        Ok(Err(e)) => return Err(Fail::Broken(format!("cannot connect: {}", kind(&e)))),
         Err(_) => return Err(Fail::Broken("cannot connect: timed out".into())),
     };
     let (mut tx, mut rx) = socket.split();
     let mut session = Session::new(token, wanted, Instant::now().into_std());
+    // The first entities event holds every entity that exists, so it settles which are missing.
+    let mut counted = wanted.is_empty();
     loop {
         let now = Instant::now().into_std();
         let step = match timeout_at(deadline(&session), rx.next()).await {
@@ -89,14 +107,14 @@ async fn converse(
                 return Err(Fail::Broken("closed by Home Assistant".into()));
             }
             Ok(Some(Ok(_))) => continue,
-            Ok(Some(Err(e))) => return Err(Fail::Broken(format!("socket error: {e}"))),
+            Ok(Some(Err(e))) => return Err(Fail::Broken(format!("socket error: {}", kind(&e)))),
         };
-        *read_config |= publish(step.events, home, states);
+        *read_config |= publish(step.events, home, states, wanted, &mut counted);
         for text in step.send {
             // A peer that stops reading must not hang the client.
             match timeout_at(deadline(&session), tx.send(Message::text(text))).await {
                 Ok(Ok(())) => {}
-                Ok(Err(e)) => return Err(Fail::Broken(format!("cannot send: {e}"))),
+                Ok(Err(e)) => return Err(Fail::Broken(format!("cannot send: {}", kind(&e)))),
                 Err(_) => return Err(Fail::Broken("cannot send: timed out".into())),
             }
         }
@@ -104,7 +122,13 @@ async fn converse(
 }
 
 /// True when the events include the config.
-fn publish(events: Vec<Event>, home: &watch::Sender<Home>, states: &watch::Sender<States>) -> bool {
+fn publish(
+    events: Vec<Event>,
+    home: &watch::Sender<Home>,
+    states: &watch::Sender<States>,
+    wanted: &[EntityId],
+    counted: &mut bool,
+) -> bool {
     let mut read_config = false;
     for event in events {
         match event {
@@ -117,9 +141,18 @@ fn publish(events: Vec<Event>, home: &watch::Sender<Home>, states: &watch::Sende
                 home.send_modify(|h| h.time_zone = Some(zone));
             }
             Event::Entities(event) => {
+                let mut missing = 0;
                 states.send_modify(|s| {
                     s.apply(&event);
+                    missing = wanted.iter().filter(|id| s.get(id).is_none()).count();
                 });
+                if !std::mem::replace(counted, true) && missing > 0 {
+                    // No IDs: they name the house.
+                    log::warn!(
+                        "Home Assistant has no state for {missing} of the {} entities wanted",
+                        wanted.len()
+                    );
+                }
             }
         }
     }

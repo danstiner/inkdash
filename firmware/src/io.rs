@@ -13,6 +13,7 @@ use esp_idf_svc::hal::i2c::I2cDriver;
 use esp_idf_svc::hal::task::asynch::Notification;
 use esp_idf_svc::sys;
 use gt911::Gt911;
+use link::{NOTE_EVERY, Note, Streak};
 use render::{Mailbox, Queue};
 use sht4x::schedule::{Schedule, Step};
 
@@ -66,7 +67,7 @@ impl Waker {
 pub struct Worker {
     shared: Arc<Shared>,
     warned: Option<Instant>,
-    sensor_warned: Option<Instant>,
+    sensor: Streak,
 }
 
 pub fn pair() -> (Io, Worker) {
@@ -85,7 +86,7 @@ pub fn pair() -> (Io, Worker) {
         Worker {
             shared,
             warned: None,
-            sensor_warned: None,
+            sensor: Streak::new(NOTE_EVERY),
         },
     )
 }
@@ -159,16 +160,23 @@ impl Worker {
         // The first reading is taken now, so the UI has one before the first minute is out.
         let epoch = Instant::now();
         let mut sht = Schedule::new(Duration::ZERO);
-        let mut last_error: Option<Instant> = None;
+        let mut failing = Streak::new(NOTE_EVERY);
         loop {
             let wait = sht.deadline().saturating_sub(epoch.elapsed());
             match touch.next(&mut i2c, wait, &shared.wake, &shared.stats) {
-                Ok(Some(report)) => self.send(report),
-                Ok(None) => {}
+                Ok(report) => {
+                    if let Some(n) = failing.recovered() {
+                        log::info!("touch: working again after {n} errors");
+                    }
+                    if let Some(report) = report {
+                        self.send(report);
+                    }
+                }
                 Err(e) => {
-                    if last_error.is_none_or(|t| t.elapsed() >= ERROR_EVERY) {
-                        last_error = Some(Instant::now());
-                        log::error!("touch: {e:?}");
+                    match failing.failed(Instant::now()) {
+                        Some(Note::First) => log::error!("touch: {e:?}"),
+                        Some(still) => log::error!("touch: still failing, {still}"),
+                        None => {}
                     }
                     // A failing bus returns at once; do not spin on it.
                     std::thread::sleep(Duration::from_millis(10));
@@ -199,17 +207,21 @@ impl Worker {
                     .celsius
                     .lock()
                     .unwrap_or_else(|e| e.into_inner()) = Some((c, Instant::now()));
-                log::info!("temperature: {c:.1} C");
+                if let Some(n) = self.sensor.recovered() {
+                    log::info!("temperature: reading again after {n} errors");
+                }
+                log::debug!("temperature: {c:.1} C");
                 #[cfg(feature = "bench")]
                 stack();
             }
             Step::Failed(e) => {
-                if self
-                    .sensor_warned
-                    .is_none_or(|t| t.elapsed() >= ERROR_EVERY)
-                {
-                    self.sensor_warned = Some(Instant::now());
-                    log::error!("temperature: {e:?}; keeping the last reading");
+                // Handled: the last reading stands.
+                match self.sensor.failed(Instant::now()) {
+                    Some(Note::First) => {
+                        log::warn!("temperature: {e:?}; keeping the last reading");
+                    }
+                    Some(still) => log::warn!("temperature: still failing, {still}"),
+                    None => {}
                 }
             }
         }

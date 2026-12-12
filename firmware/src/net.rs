@@ -1,9 +1,9 @@
 //! Wi-Fi, and the thread that holds the link to the add-on over it.
 //!
 //! Both threads run on core 0 with the radio's tasks, never on the UI thread's core.
-//! Credentials reach ESP-IDF only through `up`, in RAM — nothing in flash. ESP-IDF's
-//! `wifi` and `esp_netif_handlers` tags would log the network's name and address, so
-//! `quiet_idf` lifts them to WARN before anything starts.
+//! Credentials reach ESP-IDF only through `up`, in RAM — nothing in flash.
+//! ESP-IDF's INFO lines can name the network and its addresses, so `quiet_idf` holds every
+//! ESP-IDF tag at WARN before anything starts.
 
 use std::cell::Cell;
 use std::io;
@@ -20,7 +20,7 @@ use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::log::EspIdfLogFilter;
 use esp_idf_svc::sys::{ESP_ERR_INVALID_ARG, EspError};
 use esp_idf_svc::wifi::{AuthMethod, BlockingWifi, ClientConfiguration, Configuration, EspWifi};
-use link::{Change, Link, Settings, Status, Timing, Wifi};
+use link::{Change, Link, NOTE_EVERY, Note, Settings, Status, Streak, Timing, Wifi};
 use log::LevelFilter;
 use ui::dashboard::Heard;
 
@@ -33,17 +33,18 @@ use crate::{clock, heap};
 const NET_STACK: usize = 8 * 1024;
 const LINK_STACK: usize = 16 * 1024;
 
-/// ESP-IDF tags that name the network or its addresses at INFO.
-const QUIET: [&str; 4] = ["wifi", "wifi_init", "esp_netif_handlers", "phy_init"];
-
-/// Lifts the tags in `QUIET` to WARN.
+/// Holds every ESP-IDF log tag at WARN, so no INFO line of theirs, whatever its tag, can reach
+/// the log with the network's name or an address in it.
+///
+/// A deny-by-default setting: a tag that ESP-IDF adds later is quiet too. Our own lines are
+/// unaffected because `main` installs a logger without ESP-IDF's per-tag filter
+/// (`esp_idf_svc::log::init_from_env`): with `EspLogger`'s filter, a Rust target such as
+/// `firmware::net` would be looked up in the same table and fall to WARN with the rest.
 pub fn quiet_idf() {
-    // The filter keeps the tag strings it gave ESP-IDF for good.
+    // The filter keeps the tag string it gave ESP-IDF for good.
     static TAGS: EspIdfLogFilter = EspIdfLogFilter::new();
-    for tag in QUIET {
-        if let Err(e) = TAGS.set_target_level(tag, LevelFilter::Warn) {
-            log::warn!("wifi: log level of {tag}: {e}");
-        }
+    if let Err(e) = TAGS.set_target_level("*", LevelFilter::Warn) {
+        log::warn!("wifi: log level of ESP-IDF: {e}");
     }
 }
 
@@ -94,11 +95,27 @@ impl Net {
     /// Joins and gets an address, retrying on the link's schedule. `since` starts the clock.
     fn join(&mut self, since: Instant) {
         let mut failures = 0;
+        let mut failing = Streak::new(NOTE_EVERY);
         loop {
             match self.try_join(since) {
                 Ok((joined, addressed)) => {
+                    if let Some(n) = failing.recovered() {
+                        log::info!("wifi: up after {n} failed joins");
+                    }
+                    // The device's own address and signal; never the network's name.
+                    let ip = self
+                        .wifi
+                        .wifi()
+                        .sta_netif()
+                        .get_ip_info()
+                        .map_or_else(|_| "unknown".into(), |i| i.ip.to_string());
+                    let rssi = self
+                        .wifi
+                        .wifi()
+                        .get_rssi()
+                        .map_or_else(|_| "unknown".into(), |r| format!("{r} dBm"));
                     log::info!(
-                        "wifi: up: joined in {} ms, address {} ms later",
+                        "wifi: up: joined in {} ms, address {} ms later, ip {ip}, rssi {rssi}",
                         joined.as_millis(),
                         addressed.as_millis()
                     );
@@ -108,7 +125,13 @@ impl Net {
                     failures += 1;
                     crate::ota::attempt_failed();
                     let wait = link::backoff(failures);
-                    log::warn!("wifi: join failed: {e}; again in {} s", wait.as_secs());
+                    match failing.failed(Instant::now()) {
+                        Some(Note::First) => {
+                            log::warn!("wifi: join failed: {e}; again in {} ms", wait.as_millis());
+                        }
+                        Some(still) => log::warn!("wifi: still failing to join, {still}: {e}"),
+                        None => {}
+                    }
                     // A failed connect may leave the driver half-way; the retry starts clean.
                     let _ = self.wifi.disconnect();
                     std::thread::sleep(wait);
@@ -161,6 +184,7 @@ pub fn start(
         .stack_size(LINK_STACK)
         .spawn(move || {
             let Ok(Ready { device }) = ready_rx.recv() else {
+                log::error!("link: not started because Wi-Fi did not come up");
                 return;
             };
             addon.device = device;
@@ -183,7 +207,7 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, up_now: &AtomicBool, ready: &Sender
         }
     };
     heap::log("wifi up");
-    log::info!(
+    log::debug!(
         "net: stack high-water mark {} of {NET_STACK} bytes used",
         NET_STACK - stack_left()
     );
@@ -192,7 +216,7 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, up_now: &AtomicBool, ready: &Sender
             let device = format!("inkdash-{:02x}{:02x}{:02x}", m[3], m[4], m[5]);
             let _ = ready.send(Ready { device });
         }
-        Err(e) => log::error!("wifi: MAC address: {e}"),
+        Err(e) => log::error!("wifi: MAC address: {e}; the link will not start"),
     }
     up_now.store(true, Ordering::Release);
     loop {
@@ -212,21 +236,23 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, up_now: &AtomicBool, ready: &Sender
 /// drops it. A connect while the network is down fails at once and the link's own schedule
 /// goes on.
 fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
-    if settings.pin.is_some() {
-        log::info!("link: pinned, but this firmware has no TLS; not connecting");
-    }
     let timing = Timing::default();
     let started = Instant::now();
     let connected = Cell::new(None::<Instant>);
     let first_state = Cell::new(false);
+    let mut failing = Streak::new(NOTE_EVERY);
     let connect = |s: &Settings| -> io::Result<_> {
         if !up_now.load(Ordering::Acquire) {
             crate::ota::attempt_failed();
             return Err(io::ErrorKind::NotConnected.into());
         }
+        let began = Instant::now();
         match link::plain(s, &timing) {
             Ok(stream) => {
                 crate::ota::connected();
+                if let Some(n) = failing.recovered() {
+                    log::info!("link: connected after {n} failed attempts");
+                }
                 if connected.get().is_none() {
                     let at = Instant::now();
                     connected.set(Some(at));
@@ -235,16 +261,22 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
                         at.duration_since(started).as_millis()
                     );
                 } else {
-                    log::info!("link: connected again");
+                    log::info!(
+                        "link: connected again in {} ms",
+                        began.elapsed().as_millis()
+                    );
                 }
                 Ok(stream)
             }
             Err(e) => {
                 crate::ota::attempt_failed();
-                if (s.host.as_str(), s.port).to_socket_addrs().is_err() {
-                    log::warn!("link: lookup failed");
-                } else {
-                    log::warn!("link: connect failed: {:?}", e.kind());
+                // A pinned build cannot connect at all; the link crate says so, once.
+                if e.kind() != io::ErrorKind::Unsupported {
+                    match failing.failed(Instant::now()) {
+                        Some(Note::First) => log_connect_failed(s, &e),
+                        Some(still) => log::warn!("link: still failing to connect, {still}"),
+                        None => {}
+                    }
                 }
                 Err(e)
             }
@@ -264,7 +296,7 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
             Change::Status(_) => post(waker, link),
             Change::State => {}
         }
-        log::info!("state: {change:?}");
+        log::info!("link: {change:?}");
         // A state, or a frame the add-on's version does not match, is the add-on speaking.
         if matches!(
             change,
@@ -275,19 +307,28 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
         if change == Change::State && !first_state.get() {
             first_state.set(true);
             if let Some(at) = connected.get() {
-                log::info!(
+                log::debug!(
                     "link: first state {} ms after connecting",
                     at.elapsed().as_millis()
                 );
             }
             heap::log("linked");
-            log::info!(
+            log::debug!(
                 "link: stack high-water mark {} of {LINK_STACK} bytes used",
                 LINK_STACK - stack_left()
             );
         }
     };
     link::run(settings, &timing, connect, sink, Link::new(STATE_BYTES))
+}
+
+/// Says why the link could not connect, without the host.
+fn log_connect_failed(s: &Settings, e: &io::Error) {
+    if (s.host.as_str(), s.port).to_socket_addrs().is_err() {
+        log::warn!("link: lookup failed");
+    } else {
+        log::warn!("link: connect failed: {:?}", e.kind());
+    }
 }
 
 /// Gives the UI the last state and how the add-on stands.
