@@ -1,32 +1,30 @@
-use golden::{eq, golden};
+use golden::eq;
 use render::Rect;
 use slint::ComponentHandle;
 use ui::View;
 
-use crate::{MARGIN, SPAN, STEP, page, show};
+use crate::{SPAN, page, show};
 
-/// Column 1 is x 32..592; its rows start at y 32 and are 56 apart. Row 6 has the long title.
+/// The Today card on the controls page is in the first column, x 32..592; its rows start at y 304
+/// and are 56 apart. Row 3 has the long title.
 const ROW: u16 = 56;
 
 fn at(row: u16) -> Rect {
-    Rect::new(MARGIN, MARGIN + ROW * row, SPAN, ROW)
+    Rect::new(32, 304 + ROW * row, SPAN, ROW)
 }
 
 pub fn a_long_title_stays_in_its_row() -> Result<(), String> {
-    let (surface, app) = show(View::Text);
+    let (surface, app) = show(View::Controls);
     let p = page(&surface);
-    // The gutter.
-    eq(
-        p.crop(Rect::new(MARGIN + SPAN, MARGIN, 64, 1340)).ink(),
-        None,
-    )?;
+    // The gutter beside the list, from the header to the tiles.
+    eq(p.crop(Rect::new(32 + SPAN, 184, 64, 960)).ink(), None)?;
     // The title gives way before the detail: between them the row is blank for at least
     // Space.s. A title cut at the column's edge, with no detail drawn, leaves no such gap.
-    let row = p.crop(at(6));
+    let row = p.crop(at(3));
     let inked: Vec<bool> = (0..row.width)
         .map(|x| (0..row.height).any(|y| row.at(x, y) < 255))
         .collect();
-    let first = inked.iter().position(|&i| i).ok_or("row 6 is blank")?;
+    let first = inked.iter().position(|&i| i).ok_or("row 3 is blank")?;
     let last = inked.iter().rposition(|&i| i).unwrap_or(first);
     let gap = app.global::<ui::Space>().get_s() as usize;
     let widest = inked[first..=last]
@@ -43,25 +41,23 @@ pub fn a_long_title_stays_in_its_row() -> Result<(), String> {
     }
 }
 
-/// "Today" in column 1's row 0 and "TODAY" at the same height in column 2 (x 656).
+/// The type page's "Today" at (968, 1200) and "TODAY" under it, 56 px lower.
 pub fn a_section_label_is_capitals() -> Result<(), String> {
-    let (surface, _app) = show(View::Text);
+    let (surface, _app) = show(View::Type);
     let p = page(&surface);
-    let label = p.drawing(at(0)).ok_or("no label")?;
-    eq(
-        Some(label),
-        p.drawing(Rect::new(MARGIN + STEP, MARGIN, SPAN, ROW)),
-    )
+    let label = p
+        .drawing(Rect::new(968, 1200, SPAN, ROW))
+        .ok_or("no label")?;
+    eq(Some(label), p.drawing(Rect::new(968, 1256, SPAN, ROW)))
 }
 
+/// View::Samples has "+3 more" at (32, 256) and "+0 more" under it.
 pub fn the_more_line_hides_at_zero() -> Result<(), String> {
-    let (surface, _app) = show(View::Text);
+    let (surface, _app) = show(View::Samples);
     let p = page(&surface);
-    eq(p.crop(at(8)).ink(), None)?;
-    p.crop(at(7)).ink().map(|_| ()).ok_or("no +3 more".into())
-}
-
-pub fn text_golden() -> Result<(), String> {
-    let (surface, _app) = show(View::Text);
-    golden!(page(&surface), "text")
+    eq(p.crop(Rect::new(32, 312, SPAN, ROW)).ink(), None)?;
+    p.crop(Rect::new(32, 256, SPAN, ROW))
+        .ink()
+        .map(|_| ())
+        .ok_or("no +3 more".into())
 }

@@ -48,9 +48,9 @@ case ",$FEATURES," in
             echo "error: a sweep threshold failed; see out/bench.log." >&2
             exit 1
         fi
-        pages=$(grep -acE 'sweep \[[0-9]+\]: all 8 pages' out/bench.log || true)
+        pages=$(grep -acE 'sweep \[[0-9]+\]: all 3 pages' out/bench.log || true)
         if [ "$pages" -ne 5 ]; then
-            echo "error: expected 5 'sweep [n]: all 8 pages' lines in out/bench.log, found $pages." >&2
+            echo "error: expected 5 'sweep [n]: all 3 pages' lines in out/bench.log, found $pages." >&2
             exit 1
         fi
         ;;

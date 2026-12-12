@@ -54,8 +54,8 @@ fn all_writes_every_view_as_its_golden_shows_it() {
 #[test]
 fn one_view_writes_one_file() {
     let out = empty("one");
-    assert!(run(&["glyphs", out.to_str().unwrap()]).status.success());
-    assert_eq!(names(&out), ["glyphs.png"]);
+    assert!(run(&["type", out.to_str().unwrap()]).status.success());
+    assert_eq!(names(&out), ["type.png"]);
 }
 
 #[test]

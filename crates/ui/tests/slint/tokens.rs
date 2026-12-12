@@ -1,4 +1,4 @@
-use golden::{eq, golden};
+use golden::eq;
 use render::{E1003, Rect};
 use slint::{ComponentHandle, Model};
 use ui::View;
@@ -7,7 +7,7 @@ use ui::fonts::FILES;
 use crate::{MARGIN, SPAN, STEP, page, show};
 
 pub fn the_tokens_are_for_this_panel() -> Result<(), String> {
-    let (_surface, app) = show(View::Tokens);
+    let (_surface, app) = show(View::Type);
     let s = app.global::<ui::Screen>();
     eq(
         (s.get_width(), s.get_height()),
@@ -16,7 +16,7 @@ pub fn the_tokens_are_for_this_panel() -> Result<(), String> {
 }
 
 pub fn the_grid_divides_the_screen_evenly() -> Result<(), String> {
-    let (_surface, app) = show(View::Tokens);
+    let (_surface, app) = show(View::Type);
     let (g, s) = (app.global::<ui::Grid>(), app.global::<ui::Screen>());
     let n = g.get_columns() as f32;
     eq(g.get_column().fract(), 0.0)?;
@@ -27,7 +27,7 @@ pub fn the_grid_divides_the_screen_evenly() -> Result<(), String> {
 }
 
 pub fn the_grid_is_what_the_tests_assume() -> Result<(), String> {
-    let (_surface, app) = show(View::Tokens);
+    let (_surface, app) = show(View::Type);
     let g = app.global::<ui::Grid>();
     eq(
         (
@@ -40,7 +40,7 @@ pub fn the_grid_is_what_the_tests_assume() -> Result<(), String> {
 }
 
 pub fn every_text_style_names_a_registered_font() -> Result<(), String> {
-    let (_surface, app) = show(View::Tokens);
+    let (_surface, app) = show(View::Type);
     let styles: Vec<ui::TextStyle> = app.global::<ui::Type>().get_all().iter().collect();
     if styles.is_empty() {
         return Err("no styles".into());
@@ -59,20 +59,19 @@ pub fn every_text_style_names_a_registered_font() -> Result<(), String> {
     Ok(())
 }
 
-/// Column 3 starts at x 1280 and is 560 wide. The page draws the rule there at y 1260 and
-/// the stroke at y 1316.
+/// View::Samples draws a rule at (32, 32) and a stroke at (32, 144), each 560 wide.
 pub fn rules_are_exact_and_have_no_grey_edge() -> Result<(), String> {
-    let (surface, _app) = show(View::Tokens);
+    let (surface, _app) = show(View::Samples);
     let p = page(&surface);
     let (rule, stroke) = (
-        p.crop(Rect::new(MARGIN + 2 * STEP, 1240, SPAN, 40)),
-        p.crop(Rect::new(MARGIN + 2 * STEP, 1296, SPAN, 40)),
+        p.crop(Rect::new(MARGIN, 22, SPAN, 20)),
+        p.crop(Rect::new(MARGIN, 134, SPAN, 20)),
     );
     eq(
         (rule.ink(), stroke.ink()),
         (
-            Some(Rect::new(0, 20, SPAN, 2)),
-            Some(Rect::new(0, 20, SPAN, 4)),
+            Some(Rect::new(0, 10, SPAN, 2)),
+            Some(Rect::new(0, 10, SPAN, 4)),
         ),
     )?;
     eq(
@@ -333,7 +332,7 @@ pub fn display_is_tracked_two_pixels_tighter() -> Result<(), String> {
 
 /// The tokens hold the relations their roles need.
 pub fn tokens_keep_their_relations() -> Result<(), String> {
-    let (_surface, app) = show(View::Tokens);
+    let (_surface, app) = show(View::Type);
     let (sp, sz, g) = (
         app.global::<ui::Space>(),
         app.global::<ui::Size>(),
@@ -407,9 +406,4 @@ pub fn tokens_keep_their_relations() -> Result<(), String> {
         .collect::<Vec<_>>(),
         vec![],
     )
-}
-
-pub fn tokens_golden() -> Result<(), String> {
-    let (surface, _app) = show(View::Tokens);
-    golden!(page(&surface), "tokens")
 }
