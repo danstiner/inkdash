@@ -57,6 +57,7 @@ CONFIG_LWIP_IRAM_OPTIMIZATION=n
 # Not CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP: it raises the defaults to 16 static RX buffers
 # and a block-ack window of 16, which the radio wants from internal RAM. At threshold 256
 # alone, init failed (12 of 16 buffers) with 72 KB free; begun during the first draw it
-# left 151 bytes.
+# left 151 bytes. Measured at threshold 256; it stays off, and at 16 the extra headroom
+# makes it worth a measurement.
 # The streamed load's SAFETY reasoning needs the SPI master interrupt handler in IRAM.
 CONFIG_SPI_MASTER_ISR_IN_IRAM=y
