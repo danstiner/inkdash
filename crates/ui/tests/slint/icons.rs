@@ -13,10 +13,14 @@ fn cell(k: u16) -> Rect {
 /// View::Samples' plus in paper, on a 112-square ink cell.
 const ON_INK: Rect = Rect::new(MARGIN, 368, 112, 112);
 
+/// The icons the Icons tile shows: two rows of four. Later icons are drawn where they are used,
+/// and their tests (tests/slint/offline.rs) look at them there.
+const TILE: usize = 8;
+
 pub fn every_icon_draws() -> Result<(), String> {
     let (surface, _app) = show(View::Controls);
     let p = page(&surface);
-    for (k, (name, _)) in ui::icons::ICONS.iter().enumerate() {
+    for (k, (name, _)) in ui::icons::ICONS.iter().take(TILE).enumerate() {
         if p.crop(cell(k as u16)).ink().is_none() {
             return Err(format!("{name} is not drawn"));
         }
@@ -31,7 +35,7 @@ pub fn an_icon_is_its_token_size() -> Result<(), String> {
     eq(
         (
             ink.w == ink.h,
-            (35..=37).contains(&ink.w),
+            (36..=38).contains(&ink.w),
             ink.x + ink.right(),
             ink.y + ink.bottom(),
         ),
@@ -51,7 +55,7 @@ pub fn an_icon_is_antialiased_and_takes_its_colour() -> Result<(), String> {
     eq((on_ink.grey[0], on_ink.grey[56 * 112 + 56]), (0, 255))
 }
 
-/// A plus's bar is as many pixels thick as its icon's stroke: 2 at 18 and 36, 3 at 45 and 54, 6 at 108.
+/// A plus's bar is as many pixels thick as its icon's stroke: 2 at 18, 3 at 36 and 45, 4 at 54, 8 at 108.
 pub fn an_icon_stroke_scales_with_its_size() -> Result<(), String> {
     let mut bars = Vec::new();
     for w in [18, 36, 45, 54, 108] {
@@ -65,5 +69,5 @@ pub fn an_icon_stroke_scales_with_its_size() -> Result<(), String> {
             .sum();
         bars.push((cover + 127) / 255);
     }
-    eq(bars, vec![2, 2, 3, 3, 6])
+    eq(bars, vec![2, 3, 3, 4, 8])
 }

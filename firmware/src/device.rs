@@ -17,13 +17,31 @@ use crate::wire::{self, Wire};
 const TEMPERATURE_AGE: Duration = Duration::from_secs(60);
 /// `settle` waits for this long without a touching report, for at most `SETTLE_LIMIT`.
 const QUIET: Duration = Duration::from_millis(150);
-/// A load of more pixels than this is logged.
-const BIG: usize = 100_000;
-/// The most waveforms `record` keeps.
-const SHOWS: usize = 8;
 const SETTLE_LIMIT: Duration = Duration::from_secs(5);
 
 pub use render::model::Read;
+
+/// A waveform that ended: its name, its area, the milliseconds since it began, and the
+/// milliseconds of the load that went out for it, if one did. It displays as the line
+/// `DU 112x146 at (440, 33): send 3 ms, draw 283 ms`.
+#[derive(Clone, Copy)]
+pub struct Shown {
+    pub what: &'static str,
+    pub area: Rect,
+    pub ms: u128,
+    pub sent: Option<u128>,
+}
+
+impl std::fmt::Display for Shown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Rect { x, y, w, h } = self.area;
+        write!(f, "{} {w}x{h} at ({x}, {y}): ", self.what)?;
+        if let Some(sent) = self.sent {
+            write!(f, "send {sent} ms, ")?;
+        }
+        write!(f, "draw {} ms", self.ms)
+    }
+}
 
 pub struct Device<'a> {
     board: &'a mut Board,
@@ -32,10 +50,9 @@ pub struct Device<'a> {
     /// The temperature declared for the real waveform tables.
     declared: u16,
     /// A waveform started by `show`: when, and what.
-    running: Option<(Instant, &'static str, Rect, bool)>,
-    /// The waveforms that finished while `recording`: name, area, milliseconds.
-    shows: Vec<(&'static str, Rect, u128)>,
-    recording: bool,
+    running: Option<(Instant, &'static str, Rect, Option<u128>)>,
+    /// The last load of an update's area: carried into the line of the waveform that shows it.
+    sent: Option<(Rect, u128)>,
     /// A stream failed, so the controller may be mid-load: the next `wait`, `load`, `show` or
     /// `fast_table` fails once, as any failed command does, and the caller's recovery runs before anything is sent.
     stream_failed: bool,
@@ -49,37 +66,24 @@ impl<'a> Device<'a> {
             start: Instant::now(),
             declared,
             running: None,
-            shows: Vec::with_capacity(SHOWS),
-            recording: false,
+            sent: None,
             stream_failed: false,
         }
     }
 
-    /// Starts or stops keeping the waveforms that finish, from none. One already running is
-    /// not kept: it began before.
-    pub fn record(&mut self, on: bool) {
-        self.shows.clear();
-        if let Some((_, _, _, noted)) = &mut self.running {
-            *noted = true;
-        }
-        self.recording = on;
-    }
-
-    /// Keeps a waveform that has ended, while recording.
-    fn note(&mut self, what: &'static str, area: Rect, at: Instant) {
-        if self.recording && self.shows.len() < SHOWS {
-            self.shows.push((what, area, at.elapsed().as_millis()));
-        }
-    }
-
-    /// The waveforms kept, up to `SHOWS`.
-    pub fn shows(&self) -> &[(&'static str, Rect, u128)] {
-        &self.shows
+    /// Takes the running waveform, as ended now. Once per waveform, so one line each.
+    fn end(&mut self) -> Option<Shown> {
+        let (at, what, area, sent) = self.running.take()?;
+        Some(Shown {
+            what,
+            area,
+            ms: at.elapsed().as_millis(),
+            sent,
+        })
     }
 
     /// Clears the whole panel to white with the INIT waveform.
     pub fn clear(&mut self) -> anyhow::Result<()> {
-        log::info!("clear [INIT]: starts");
         let t = Instant::now();
         let screen = E1003.screen();
         self.board.panel.start(
@@ -92,7 +96,14 @@ impl<'a> Device<'a> {
             Mode::Init,
         )?;
         self.board.panel.wait()?;
-        log::info!("clear [INIT]: {} ms", t.elapsed().as_millis());
+        log::debug!(
+            "INIT {}x{} at ({}, {}): draw {} ms",
+            screen.w,
+            screen.h,
+            screen.x,
+            screen.y,
+            t.elapsed().as_millis()
+        );
         Ok(())
     }
 
@@ -181,21 +192,10 @@ impl<'a> Device<'a> {
         self.board.panel.bus().set_load_clock(hz)
     }
 
-    /// Waits for the waveform and returns the line that says how long it ran, to be logged
-    /// by the caller.
-    pub fn wait_quiet(&mut self) -> anyhow::Result<Option<String>> {
+    /// Waits for the waveform and returns it, to be logged by the caller.
+    pub fn wait_quiet(&mut self) -> anyhow::Result<Option<Shown>> {
         self.board.panel.wait()?;
-        Ok(self.running.take().map(|(at, what, area, noted)| {
-            if !noted {
-                self.note(what, area, at);
-            }
-            format!(
-                "show [{what} {}x{}]: {} ms",
-                area.w,
-                area.h,
-                at.elapsed().as_millis()
-            )
-        }))
+        Ok(self.end())
     }
 }
 
@@ -326,37 +326,43 @@ impl render::Controller for Device<'_> {
             log::error!("panel: ready line: {e:?}");
             true
         });
-        // The waveform ended by the time it was asked: as long as the loop's polling.
-        if !busy && let Some((at, what, area, false)) = self.running {
-            self.note(what, area, at);
-            self.running = Some((at, what, area, true));
+        // The waveform ended by the time it was asked, so its time is an upper bound: it
+        // includes the loop's polling slack.
+        if !busy && let Some(shown) = self.end() {
+            log::debug!("{shown}");
         }
         busy
     }
 
     fn wait(&mut self) -> anyhow::Result<()> {
         self.check_stream()?;
-        if let Some(line) = self.wait_quiet()? {
-            log::info!("{line}");
+        if let Some(shown) = self.wait_quiet()? {
+            log::debug!("{shown}");
         }
         Ok(())
     }
 
+    /// An update's load: no line of its own, its time goes into the line of the waveform that
+    /// shows the area next (nothing comes between the scheduler's load and its shows).
     fn load(&mut self, area: Rect, source: Rect, words: &[u16]) -> anyhow::Result<()> {
         self.check_stream()?;
         let t = Instant::now();
         self.load_run(area, source, words)?;
-        // A control's look is small and must not wait on the log.
-        if usize::from(area.w) * usize::from(area.h) > BIG {
-            log::info!(
-                "load [{},{} {}x{}]: {} ms",
-                area.x,
-                area.y,
-                area.w,
-                area.h,
-                t.elapsed().as_millis()
-            );
-        }
+        self.sent = Some((area, t.elapsed().as_millis()));
+        Ok(())
+    }
+
+    /// A control's look, loaded ahead of its press or release or for it: a waveform comes
+    /// later, if at all, so the load has its line.
+    fn load_look(&mut self, area: Rect, source: Rect, words: &[u16]) -> anyhow::Result<()> {
+        self.check_stream()?;
+        let t = Instant::now();
+        self.load_run(area, source, words)?;
+        let Rect { x, y, w, h } = area;
+        log::debug!(
+            "preload look {w}x{h} at ({x}, {y}): send {} ms",
+            t.elapsed().as_millis()
+        );
         Ok(())
     }
 
@@ -364,30 +370,19 @@ impl render::Controller for Device<'_> {
         if render::Controller::busy(self) || !wire::usable() {
             return (draw(&mut |_, _| {}), false);
         }
-        let (panel, mut feed, mut began) = (&mut self.board.panel, Feed::Idle, None);
+        let (panel, mut feed) = (&mut self.board.panel, Feed::Idle);
         let drawn = draw(&mut |frame, ready| {
-            began.get_or_insert_with(Instant::now);
             feed.rows(panel, frame, ready);
         });
         feed.abandon(panel);
         let done = matches!(feed, Feed::Done);
         self.stream_failed |= matches!(feed, Feed::Failed);
-        if let (true, Some(began)) = (done, began) {
-            let screen = E1003.screen();
-            log::info!(
-                "stream [{},{} {}x{}]: {} ms from its first row",
-                screen.x,
-                screen.y,
-                screen.w,
-                screen.h,
-                began.elapsed().as_millis()
-            );
-        }
         (drawn, done)
     }
 
     fn show(&mut self, area: Rect, waveform: Waveform) -> anyhow::Result<()> {
         self.check_stream()?;
+        debug_assert!(self.running.is_none(), "a waveform is still running");
         let (mode, name) = match waveform {
             Waveform::Du => (Mode::Du, "DU"),
             Waveform::Gc16 => (Mode::Gc16, "GC16"),
@@ -401,7 +396,12 @@ impl render::Controller for Device<'_> {
             },
             mode,
         )?;
-        self.running = Some((Instant::now(), name, area, false));
+        let sent = self
+            .sent
+            .take()
+            .filter(|(a, _)| *a == area)
+            .map(|(_, ms)| ms);
+        self.running = Some((Instant::now(), name, area, sent));
         Ok(())
     }
 

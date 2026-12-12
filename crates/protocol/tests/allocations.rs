@@ -7,8 +7,9 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use protocol::{
-    AppSlot, Chunk, FromDevice, Kind, Offer, Outcome, Read, Reason, Report, SlotState, ToDevice,
-    UtcMillis, Verdict, Want, Widget, decode, encode, encode_into, overview, write_time,
+    AppSlot, Battery, Chunk, FromDevice, Held, Id, Kind, Offer, Outcome, Read, Reason, Report,
+    SlotState, Tag, ToDevice, Using, UtcMillis, Verdict, Want, Why, Widget, decode, encode,
+    encode_into, overview, write_time,
 };
 
 static CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -58,34 +59,38 @@ fn updates_allocate_nothing() {
     let data = [9_u8; 4096];
     let chunk = ToDevice::Chunk(Chunk {
         kind: Kind::App,
-        id: 1,
         offset: 4096,
         data: &data,
     });
     let offer = ToDevice::Offer(Offer {
-        kind: Kind::Fonts,
-        id: 2,
+        kind: Kind::Locale,
+        id: Id::new([2; 16]),
         size: 1_000_000,
     });
     let device = [
         FromDevice::Report(Report {
             slot: AppSlot::Ota0,
             state: SlotState::Confirmed,
-            app: 1,
-            fonts_wanted: 2,
-            fonts_found: Some(2),
-            fonts_in_use: true,
-            fonts_staged: None,
+            app: Id::new([1; 16]),
+            locale: Held::Header {
+                format: 1,
+                tag: Tag::new("pt-BR").unwrap(),
+                id: Id::new([2; 16]),
+            },
+            using: Using::BuiltIn(Why::Guard),
+            battery: Some(Battery {
+                percent: 50,
+                charging: false,
+            }),
         }),
         FromDevice::Want(Want {
             kind: Kind::App,
-            id: 1,
             offset: 0,
             length: 65_536,
         }),
         FromDevice::Outcome(Outcome {
             kind: Kind::App,
-            id: 1,
+            id: Id::new([1; 16]),
             verdict: Verdict::Failed(Reason::Flash),
         }),
     ];

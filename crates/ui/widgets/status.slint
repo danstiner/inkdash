@@ -1,0 +1,53 @@
+// What the device says of itself, quietly: a mark under the clock's date, or without a clock an
+// icon in the bottom margin's tray. `ui::dashboard::show` sets `Status`.
+import { Size, Space, Type } from "../design/tokens.slint";
+import { BodySecondary } from "../design/type.slint";
+import { Icon } from "../design/icons.slint";
+
+export global Status {
+    // The add-on has been out of reach for long enough to say so.
+    in property <bool> offline;
+    // The clock is on the screen, and says so under its date; without one, the tray does.
+    in property <bool> clock;
+    // The icons in the tray, left to right.
+    out property <[string]> tray: self.offline && !self.clock ? ["cloud-off"] : [];
+}
+
+// The icon and the word after it, in the style of the clock's date. The caller gives x and the
+// baseline of the word; the icon's middle is on the middle of its capitals.
+export component OfflineMark inherits Rectangle {
+    in property <length> baseline;
+    // English only: the add-on cannot translate it when it is the one out of reach, and the
+    // device has no strings of its own yet.
+    property <string> word: "Offline";
+    width: Size.up(icon.width + Space.xs + label.preferred-width);
+    height: icon.height;
+    y: Size.nearest(baseline - label.font-metrics.cap-height / 2 - icon.height / 2);
+    icon := Icon {
+        x: 0;
+        y: 0;
+        name: "cloud-off";
+        size: Size.mark;
+    }
+    label := BodySecondary {
+        x: icon.width + Space.xs;
+        y: root.baseline - root.y - Type.body-secondary.baseline;
+        text: root.word;
+    }
+}
+
+// A row of small icons: the bottom margin's tray, which is always there and normally empty. The
+// layout places it. Later statuses add icons to `Status.tray`.
+export component StatusTray inherits Rectangle {
+    // Icon names, left to right.
+    in property <[string]> marks;
+    property <length> pitch: Size.status + Space.xs;
+    width: max(0, marks.length * self.pitch - Space.xs);
+    height: Size.status;
+    for name[i] in root.marks: Icon {
+        x: i * root.pitch;
+        y: 0;
+        name: name;
+        size: Size.status;
+    }
+}

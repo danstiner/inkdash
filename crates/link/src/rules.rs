@@ -1,6 +1,8 @@
 use std::time::{Duration, Instant};
 
-use protocol::{Context, DashState, Read, ToDevice, UtcMillis, decode};
+use crate::{NOTE_EVERY, Note, Streak};
+
+use protocol::{Build, Context, DashState, Read, ToDevice, UtcMillis, decode};
 
 /// How long after a connection ends the add-on may stay unheard before it is `Lost`.
 pub const GRACE: Duration = Duration::from_secs(5 * 60);
@@ -29,6 +31,9 @@ pub enum Status {
 /// Something the caller should act on. Read the new state with `Link::state`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
+    /// The handshake finished: `Link::addon` is the add-on's build. The rules never return it;
+    /// the client calls the sink with it.
+    Connected,
     State,
     Status(Status),
     /// A binary frame came in, whatever it held: `Link::utc` is fresh. Text frames, pings and
@@ -75,11 +80,17 @@ pub struct Link {
     status: Status,
     state: Vec<u8>,
     oversize_logged: bool,
+    refusals: Streak,
+    handshakes: Streak,
+    unreadable: Streak,
+    unknown: Streak,
     /// The last context heard, and when.
     context: Option<(Context, Instant)>,
     failures: u32,
     /// When the connection ended, while that is not yet answered by a readable message.
     closed_at: Option<Instant>,
+    /// The build the add-on named in the last handshake; empty before the first.
+    addon: Build,
 }
 
 impl Link {
@@ -89,14 +100,19 @@ impl Link {
             status: Status::NeverHeard,
             state: Vec::with_capacity(capacity),
             oversize_logged: false,
+            refusals: Streak::new(NOTE_EVERY),
+            handshakes: Streak::new(NOTE_EVERY),
+            unreadable: Streak::new(NOTE_EVERY),
+            unknown: Streak::new(NOTE_EVERY),
             context: None,
             failures: 0,
             closed_at: None,
+            addon: Build::new("").0,
         }
     }
 
     /// A frame arrived. Unreadable bytes and unknown types change nothing, and neither
-    /// does a state frame larger than the buffer.
+    /// does a state frame larger than the buffer; each is logged, rate-limited.
     pub fn heard(&mut self, frame: &[u8], now: Instant) -> Changes {
         let mut changes = Changes::default();
         let context = match decode::<ToDevice>(frame) {
@@ -141,9 +157,30 @@ impl Link {
                 return changes;
             }
             // Transfer messages are not handled yet; they change nothing.
-            Ok(Read::Message(ToDevice::Offer(_) | ToDevice::Chunk(_)))
-            | Ok(Read::Unknown)
-            | Err(_) => return changes,
+            Ok(Read::Message(ToDevice::Offer(_) | ToDevice::Chunk(_))) => return changes,
+            Ok(Read::Unknown) => {
+                match self.unknown.failed(now) {
+                    Some(Note::First) => log::warn!("link: ignored a frame of an unknown type"),
+                    Some(still) => {
+                        log::warn!("link: still ignoring frames of an unknown type, {still}")
+                    }
+                    None => {}
+                }
+                return changes;
+            }
+            Err(_) => {
+                match self.unreadable.failed(now) {
+                    Some(Note::First) => {
+                        log::warn!(
+                            "link: ignored a frame that could not be read ({} bytes)",
+                            frame.len()
+                        );
+                    }
+                    Some(still) => log::warn!("link: still ignoring unreadable frames, {still}"),
+                    None => {}
+                }
+                return changes;
+            }
         };
         self.hear_context(context, now);
         self.go_online(&mut changes);
@@ -158,7 +195,18 @@ impl Link {
         }
     }
 
+    /// A readable message ends the streaks of failures that stood in its way.
+    fn recovered(&mut self) {
+        if let Some(n) = self.refusals.recovered() {
+            log::info!("link: the add-on accepts the device token again, after {n} refusals");
+        }
+        if let Some(n) = self.handshakes.recovered() {
+            log::info!("link: handshakes work again, after {n} failures");
+        }
+    }
+
     fn go_online(&mut self, changes: &mut Changes) {
+        self.recovered();
         self.failures = 0;
         self.closed_at = None;
         self.set_status(Status::Online, changes);
@@ -171,10 +219,35 @@ impl Link {
         }
     }
 
+    /// The handshake finished and the add-on named its build, which is empty when it did not.
+    pub(crate) fn connected(&mut self, addon: Build) {
+        self.addon = addon;
+    }
+
+    /// The add-on's build, as of the last connection.
+    pub fn addon(&self) -> Build {
+        self.addon
+    }
+
     /// The add-on refused the token: wait the longest retry.
     pub fn refused(&mut self, now: Instant) {
+        match self.refusals.failed(now) {
+            Some(Note::First) => log::error!("link: the add-on refused the device token"),
+            Some(still) => log::error!("link: the device token is still refused, {still}"),
+            None => {}
+        }
         self.failures = FAILURES_AT_MAX;
         self.ended(now);
+    }
+
+    /// The handshake failed for a reason other than a refused token. `what` has no host and
+    /// no token.
+    pub(crate) fn handshake_failed(&mut self, what: std::fmt::Arguments<'_>, now: Instant) {
+        match self.handshakes.failed(now) {
+            Some(Note::First) => log::warn!("link: {what}"),
+            Some(still) => log::warn!("link: still failing, {still}: {what}"),
+            None => {}
+        }
     }
 
     /// A connection ended, or could not be made, for any other reason.

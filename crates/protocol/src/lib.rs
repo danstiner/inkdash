@@ -3,12 +3,14 @@
 
 #![forbid(unsafe_code)]
 
+mod build;
 mod locale;
 mod secret;
 mod state;
 mod update;
 mod wire;
 
+pub use build::{BUILD_MAX, Build};
 pub use locale::{ClockFormat, HourFormat, Locale, Period, Periods, TimeFormat, write_time};
 pub use secret::Secret;
 pub use state::{
@@ -16,10 +18,12 @@ pub use state::{
     UtcMillis, Widget, overview,
 };
 pub use update::{
-    AppSlot, Chunk, Kind, MAX_CHUNK, Offer, Outcome, Reason, Report, SlotState, Verdict, Want,
+    AppSlot, Battery, Chunk, Held, ID_LEN, Id, Invalid, Kind, MAX_CHUNK, Offer, Outcome, Reason,
+    Report, SlotState, TAG_MAX, Tag, Using, Verdict, Want, Why,
 };
 pub use wire::{
-    EncodeError, Error, FromDevice, Hello, Message, Read, ToDevice, decode, encode, encode_into,
+    ADDON_HEADER, EncodeError, Error, FromDevice, Hello, Message, Read, ToDevice, decode, encode,
+    encode_into,
 };
 
 /// The protocol version.

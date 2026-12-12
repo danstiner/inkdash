@@ -15,10 +15,10 @@ use protocol::{
     Want, decode, encode_into,
 };
 
-/// Where an image goes: the app slot or the fonts staging area on the device.
+/// Where an image goes: the app slot, or the `locale` partition in an update boot.
 pub trait Target {
-    /// Gets ready to take `offer.size` bytes. `Err` is a refusal: `Pending`, `TooLarge` or
-    /// `NotWanted`. Nothing is held after an `Err`.
+    /// Gets ready to take `offer.size` bytes. `Err` is a refusal: `Pending`, `TooLarge`,
+    /// `AlreadyHere` or `LowBattery`. Nothing is held after an `Err`.
     fn begin(&mut self, offer: &Offer) -> Result<(), Reason>;
 
     /// Writes `data` at `offset`. Calls arrive in order and cover the image exactly once.
@@ -38,6 +38,12 @@ pub enum Fault {
     Flash,
     /// The first chunk is not an image of this project.
     WrongProject,
+    /// The image's own id is not the offered one.
+    WrongId,
+    /// Not a pack, or in a format this app does not read.
+    Unreadable,
+    /// No signature, or one by a key this app does not trust.
+    Unsigned,
     /// The finished image does not check out.
     Verify,
 }
@@ -47,6 +53,9 @@ impl From<Fault> for Reason {
         match fault {
             Fault::Flash => Reason::Flash,
             Fault::WrongProject => Reason::WrongProject,
+            Fault::WrongId => Reason::WrongId,
+            Fault::Unreadable => Reason::Unreadable,
+            Fault::Unsigned => Reason::Unsigned,
             Fault::Verify => Reason::Verify,
         }
     }
@@ -118,10 +127,7 @@ pub fn pull(
     pace: &Pace,
     other: &mut impl FnMut(&[u8]),
 ) -> Pulled {
-    let verdict = if offer.size == 0 {
-        // Nothing to ask for.
-        Verdict::Refused(Reason::NotWanted)
-    } else if let Err(reason) = target.begin(offer) {
+    let verdict = if let Err(reason) = target.begin(offer) {
         Verdict::Refused(reason)
     } else {
         match transfer(peer, target, offer, pace, other) {
@@ -170,7 +176,6 @@ fn transfer(
     while offset < offer.size {
         let want = Want {
             kind: offer.kind,
-            id: offer.id,
             offset,
             length: step.min(offer.size - offset),
         };
@@ -209,11 +214,11 @@ fn await_chunk(
 }
 
 fn accept(target: &mut impl Target, want: &Want, chunk: &Chunk<'_>) -> Result<(), Stop> {
-    if chunk.kind != want.kind || chunk.id != want.id {
-        return Err(Stop::Failed(Reason::WrongId));
-    }
-    if chunk.offset != want.offset || chunk.data.len() != want.length as usize {
-        return Err(Stop::Failed(Reason::BadOffset));
+    if chunk.kind != want.kind
+        || chunk.offset != want.offset
+        || chunk.data.len() != want.length as usize
+    {
+        return Err(Stop::Failed(Reason::BadChunk));
     }
     target
         .write(chunk.offset, chunk.data)

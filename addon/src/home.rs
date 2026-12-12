@@ -72,7 +72,10 @@ pub async fn run(
                         reshape = true;
                     }
                     // The name is not logged: it can say where the home is.
-                    Err(_) => log::warn!("Home Assistant's time zone is not in the tz database"),
+                    Err(_) => log::warn!(
+                        "Home Assistant's time zone is not in the tz database; \
+                         the previous zone stays (UTC until one is known)"
+                    ),
                 }
             }
         }
