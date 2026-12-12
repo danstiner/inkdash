@@ -36,8 +36,8 @@ pub struct Device<'a> {
     /// The waveforms that finished while `recording`: name, area, milliseconds.
     shows: Vec<(&'static str, Rect, u128)>,
     recording: bool,
-    /// The level of the line `wait` logs for a waveform.
-    show_level: log::Level,
+    /// The waveform now running or last ended is in `shows`, so the caller logs it.
+    kept: bool,
     /// A stream failed, so the controller may be mid-load: the next `wait`, `load`, `show` or
     /// `fast_table` fails once, as any failed command does, and the caller's recovery runs before anything is sent.
     stream_failed: bool,
@@ -53,26 +53,26 @@ impl<'a> Device<'a> {
             running: None,
             shows: Vec::with_capacity(SHOWS),
             recording: false,
-            show_level: log::Level::Info,
+            kept: false,
             stream_failed: false,
         }
     }
 
     /// Starts or stops keeping the waveforms that finish, from none. One already running is
-    /// not kept: it began before. While recording, `wait` logs a waveform at `level`.
-    pub fn record(&mut self, on: Option<log::Level>) {
+    /// not kept: it began before.
+    pub fn record(&mut self, on: bool) {
         self.shows.clear();
         if let Some((_, _, _, noted)) = &mut self.running {
             *noted = true;
         }
-        self.recording = on.is_some();
-        self.show_level = on.unwrap_or(log::Level::Info);
+        self.recording = on;
     }
 
     /// Keeps a waveform that has ended, while recording.
     fn note(&mut self, what: &'static str, area: Rect, at: Instant) {
         if self.recording && self.shows.len() < SHOWS {
             self.shows.push((what, area, at.elapsed().as_millis()));
+            self.kept = true;
         }
     }
 
@@ -340,8 +340,10 @@ impl render::Controller for Device<'_> {
 
     fn wait(&mut self) -> anyhow::Result<()> {
         self.check_stream()?;
-        if let Some(line) = self.wait_quiet()? {
-            log::log!(self.show_level, "{line}");
+        let line = self.wait_quiet()?;
+        // A waveform in `shows` is logged by the caller, once, with the rest of its change.
+        if let Some(line) = line.filter(|_| !std::mem::take(&mut self.kept)) {
+            log::info!("{line}");
         }
         Ok(())
     }
