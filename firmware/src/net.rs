@@ -247,6 +247,7 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
     let timing = Timing::default();
     let started = Instant::now();
     let connected = Cell::new(None::<Instant>);
+    let tcp_began = Cell::new(None::<Instant>);
     let first_state = Cell::new(false);
     let mut failing = Streak::new(NOTE_EVERY);
     let connect = |s: &Settings| -> io::Result<_> {
@@ -261,21 +262,7 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
                 if let Some(n) = failing.recovered() {
                     log::info!(target: "link", "connected after {n} failed attempts");
                 }
-                if connected.get().is_none() {
-                    let at = Instant::now();
-                    connected.set(Some(at));
-                    log::info!(
-                        target: "link",
-                        "connected in {} ms",
-                        at.duration_since(started).as_millis()
-                    );
-                } else {
-                    log::info!(
-                        target: "link",
-                        "connected again in {} ms",
-                        began.elapsed().as_millis()
-                    );
-                }
+                tcp_began.set(Some(began));
                 Ok(stream)
             }
             Err(e) => {
@@ -307,6 +294,17 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
             waker.clear_offline();
         }
         match change {
+            Change::Connected => {
+                let first = connected.get().is_none();
+                let took = if first {
+                    started.elapsed()
+                } else {
+                    tcp_began.get().map_or(Duration::ZERO, |t| t.elapsed())
+                };
+                connected.set(connected.get().or(Some(Instant::now())));
+                log::info!(target: "link", "{}", link::connected_line(first, took, link.addon()));
+                return;
+            }
             // A frame came in, and the changes it made have been told: the time is fresh.
             Change::Heard => {
                 if let Some(now) = link.utc(Instant::now()) {
