@@ -381,6 +381,7 @@ impl<T> Pipeline<T> {
         // changes only grow; its rows are then handed over.
         let (mut sure, mut reported) = (false, 0);
         let row = |x, y, new: &[u16]| {
+            let _profile = profile::enter(profile::Part::Compare);
             let old = shown.span_mut(x, y, width(new));
             let area = areas.iter().position(|a| a.contains(x, y));
             debug_assert!(area.is_some(), "a row at ({x}, {y}), outside every area");

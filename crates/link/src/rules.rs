@@ -236,8 +236,8 @@ impl Link {
 #[cfg(test)]
 mod tests {
     use protocol::{
-        Clock, DashState, Day, LayoutId, Locale, Period, Slot, Slots, TimeFormat, TimeZone, Widget,
-        encode, overview,
+        Clock, ClockFormat, DashState, Day, LayoutId, Locale, Period, Slot, Slots, TimeFormat,
+        TimeZone, Widget, encode, overview,
     };
 
     use super::*;
@@ -345,7 +345,7 @@ mod tests {
                     pattern: "{HH}:{mm}",
                     with_weekday: "{E} {HH}:{mm}",
                     periods: PERIODS[..].into(),
-                    bare: None,
+                    clock: ClockFormat::FALLBACK,
                 },
                 weekdays: ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"],
                 digits: None,

@@ -275,7 +275,10 @@ impl Surface {
         renderer: &SoftwareRenderer,
         lines: impl LineBufferProvider<TargetPixel = Grey>,
     ) -> PhysicalRegion {
-        let region = renderer.render_by_line(lines);
+        let region = {
+            let _profile = profile::enter(profile::Part::Walk);
+            renderer.render_by_line(lines)
+        };
         Counts::add(&self.counts.walks, 1);
         let screen = PhysicalSize::new(u32::from(self.panel.width), u32::from(self.panel.height));
         if region.bounding_box_size() == screen {
@@ -476,21 +479,27 @@ impl<F: FnMut(u16, u16, &[u16])> LineBufferProvider for AreaLines<'_, F> {
             return;
         }
         Counts::add(&self.counts.lines, 1);
-        self.line[range.clone()].fill(Grey(255));
-        render_fn(&mut self.line[range.clone()]);
+        {
+            let _profile = profile::enter(profile::Part::Blend);
+            self.line[range.clone()].fill(Grey(255));
+            render_fn(&mut self.line[range.clone()]);
+        }
         for run in self.areas.iter().filter_map(runs) {
             Counts::add(&self.counts.pixels, run.len());
             // Areas and the lines Slint gives are on the grid, so a run is whole words. One
             // that was not would land up to 3 px to the side.
             assert!(run.start.is_multiple_of(4), "a run from {}", run.start);
             let levels = &mut self.levels[..run.len().div_ceil(4)];
-            self.panel.reduce(
-                &self.line[run.clone()],
-                run.start as u16,
-                y,
-                self.zones,
-                levels,
-            );
+            {
+                let _profile = profile::enter(profile::Part::Reduce);
+                self.panel.reduce(
+                    &self.line[run.clone()],
+                    run.start as u16,
+                    y,
+                    self.zones,
+                    levels,
+                );
+            }
             (self.row)(run.start as u16, y, levels);
         }
     }

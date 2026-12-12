@@ -105,9 +105,20 @@ pub fn begin_sweep() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The clock the profile timers read: the microsecond timer, which is cheaper than `Instant`.
+#[cfg(feature = "profile")]
+static CLOCK: std::sync::OnceLock<esp_idf_svc::timer::EspTimerService<esp_idf_svc::timer::Task>> =
+    std::sync::OnceLock::new();
+
 /// Runs every case, then puts the gallery's first page back on the panel.
 pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     let _watchdog = unwatch_idle_tasks(board)?;
+    #[cfg(feature = "profile")]
+    {
+        let timer = esp_idf_svc::timer::EspTimerService::new()?;
+        profile::set_clock(|| CLOCK.get().map_or(0, |t| t.now().as_nanos() as u64));
+        let _ = CLOCK.set(timer);
+    }
     #[cfg(feature = "sweep")]
     if let Some(&limit) = THRESHOLD.get() {
         if let Err(e) = sweep_draws(limit) {
@@ -453,6 +464,8 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
         let mut waits = Vec::new();
         alloc::reset();
         let (updates, streamed, draw, total) = cores(&format!("turn {}", page.name()), || {
+            #[cfg(feature = "profile")]
+            profile::start();
             let t = Instant::now();
             let mut timed = Timed {
                 dev: &mut *dev,
@@ -462,6 +475,8 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
             let (updates, streamed) =
                 timed.stream(|rows| pipe.redraw_with(|app| page.apply(app), zones, rows));
             let draw = t.elapsed();
+            #[cfg(feature = "profile")]
+            log_split(page.name(), draw, &profile::stop());
             for update in &updates {
                 let loaded = streamed && update.area == E1003.screen();
                 send_loaded(&mut timed, update, pipe.shown(), loaded)
@@ -501,6 +516,22 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
         dev.settle();
     }
     Ok(())
+}
+
+/// The parts of a turn's `advance`, in the form of the draws' split lines.
+#[cfg(feature = "profile")]
+fn log_split(page: &str, draw: Duration, parts: &profile::Report) {
+    let names: Vec<String> = profile::PARTS
+        .iter()
+        .map(|&p| format!("{} {}", p.name(), parts.us(p)))
+        .collect();
+    log::info!(
+        "bench [turn/{page} split]: total {} us: {}, other {} us, {} guards",
+        draw.as_micros(),
+        names.join(", "),
+        (draw.as_micros() as u64).saturating_sub(parts.total_us()),
+        parts.guards(),
+    );
 }
 
 /// How busy the cores are with nothing to do.
