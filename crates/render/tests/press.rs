@@ -899,3 +899,55 @@ fn queued_overlapping_updates_never_put_a_grey_under_du() {
         assert!(r.is_as_expected(), "round {round}");
     }
 }
+
+fn whole() -> Update {
+    Update {
+        area: E1003.screen(),
+        waveform: Waveform::Gc16,
+        clear_ghost: false,
+    }
+}
+
+#[test]
+fn an_update_whose_levels_a_stream_loaded_is_only_shown() {
+    let mut r = Rig::new();
+    assert!(r.s.open());
+    r.s.update(whole());
+    r.steps(None);
+    let plain = r.said();
+    assert!(plain.contains("real U:load U:Gc16"), "{plain}");
+    let mut r = Rig::new();
+    r.s.update_loaded(whole());
+    r.steps(None);
+    let said = r.said();
+    assert!(said.contains("real U:Gc16"), "{said}");
+    assert!(!said.contains("U:load"), "{said}");
+}
+
+#[test]
+fn an_update_after_a_loaded_one_makes_it_load_from_the_kept_frame() {
+    let mut r = Rig::new();
+    r.s.update_loaded(whole());
+    let u = r.flip(BESIDE);
+    r.s.update(u);
+    r.steps(None);
+    // The kept frame has the later change by now: the whole screen is loaded again, and the
+    // small update it holds is dropped into it.
+    let said = r.said();
+    assert!(said.contains("U:load U:Gc16"), "{said}");
+}
+
+#[test]
+fn nothing_is_streamed_between_a_load_and_its_shows() {
+    let mut r = Rig::new();
+    let u = r.flip(BESIDE);
+    r.s.update(u);
+    assert!(r.s.open());
+    // Steps until the update is loaded and its show is still to come.
+    while r.s.open() {
+        assert!(r.s.step(&mut r.m, &r.page, &r.pressed.levels).unwrap());
+    }
+    assert_eq!(r.said().matches(":load").count(), 1);
+    r.steps(None);
+    assert!(r.s.open());
+}

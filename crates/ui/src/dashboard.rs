@@ -49,28 +49,37 @@ pub struct Seen<'a> {
 pub struct ClockText {
     /// The local time at `now`; empty before a state and a clock reading.
     pub time: String,
-    /// The widest time of the same length at any minute, for the room it needs.
-    pub widest: String,
+    /// `time` in its pieces: the hours, the separator and the minutes.
+    pub hours: String,
+    pub separator: String,
+    pub minutes: String,
+    /// The widest hours the format can show and the widest minutes, for the time's block.
+    pub widest_hours: String,
+    pub widest_minutes: String,
     pub weekday: String,
     pub date: String,
 }
 
 pub fn clock_text(seen: &Seen, widest: &mut Widest) -> ClockText {
     let day = shown(seen);
-    let (time, widest) = match (seen.state, seen.now) {
+    let (time, widest_hours, widest_minutes) = match (seen.state, seen.now) {
         (Some(state), Some(now)) => {
             let offset = offset_ms(&state.context.tz, now);
             let minute = now.0.saturating_add(offset).rem_euclid(DAY_MS) / 60_000;
             let locale = state.locale.as_ref();
-            let time = clock::time(locale, minute as u16);
-            let widest = widest.of(locale, time.chars().count()).to_string();
-            (time, widest)
+            let time = clock::Time::at(locale, minute as u16);
+            let hours = widest.hours(locale).to_string();
+            (time, hours, widest.minutes().to_string())
         }
         _ => Default::default(),
     };
     ClockText {
-        time,
-        widest,
+        time: time.whole(),
+        hours: time.hours,
+        separator: time.separator,
+        minutes: time.minutes,
+        widest_hours,
+        widest_minutes,
         weekday: day.map_or("", |d| d.weekday).to_string(),
         date: day.map_or("", |d| d.date).to_string(),
     }
@@ -80,7 +89,9 @@ pub fn clock_text(seen: &Seen, widest: &mut Widest) -> ClockText {
 /// desktop writes, the goldens and the tests. A device that has heard from no add-on shows no
 /// such home.
 pub fn sample_state() -> DashState<'static> {
-    use protocol::{Context, LayoutId, Locale, Period, Slot, TimeFormat, overview};
+    use protocol::{
+        ClockFormat, Context, HourFormat, LayoutId, Locale, Period, Slot, TimeFormat, overview,
+    };
     const PERIODS: [Period; 2] = [
         Period {
             from: 0,
@@ -118,7 +129,10 @@ pub fn sample_state() -> DashState<'static> {
                 pattern: "{h}:{mm} {p}",
                 with_weekday: "{E} {h}:{mm} {p}",
                 periods: PERIODS[..].into(),
-                bare: Some("{h}:{mm}"),
+                clock: ClockFormat {
+                    hours: HourFormat::h,
+                    separator: ":",
+                },
             },
             ..Locale::FALLBACK
         }),
@@ -146,8 +160,18 @@ pub fn sample_clock_text(widest: &mut Widest) -> ClockText {
 /// changed holds.
 pub fn show(app: &App, seen: &Seen, widest: &mut Widest) {
     let (text, shown) = (clock_text(seen, widest), app.global::<crate::ClockText>());
-    shown.set_time(text.time.into());
-    shown.set_widest(text.widest.into());
+    // The separator and the minutes are one text, and the widest of them is measured for the
+    // block. Their widths are measured when the format changes, not at each minute.
+    let (rest, widest_rest) = (
+        format!("{}{}", text.separator, text.minutes),
+        format!("{}{}", text.separator, text.widest_minutes),
+    );
+    let (hours_width, rest_width) =
+        widest.widths(&text.widest_hours, &widest_rest, |t| app.display_width(t));
+    shown.set_hours(text.hours.into());
+    shown.set_rest(rest.into());
+    shown.set_hours_width(hours_width);
+    shown.set_rest_width(rest_width);
     shown.set_weekday(text.weekday.into());
     shown.set_date(text.date.into());
 }
@@ -251,7 +275,10 @@ fn local_day(at: UtcMillis, offset: i64) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use protocol::{Context, LayoutId, Locale, Period, Slot, TimeFormat, TimeZoneChange, overview};
+    use protocol::{
+        ClockFormat, Context, HourFormat, LayoutId, Locale, Period, Slot, TimeFormat,
+        TimeZoneChange, overview,
+    };
 
     use super::*;
     use crate::clock::Advances;
@@ -317,7 +344,10 @@ mod tests {
                 pattern: "{h}:{mm} {p}",
                 with_weekday: "{E} {h}:{mm} {p}",
                 periods: PERIODS[..].into(),
-                bare: Some("{h}:{mm}"),
+                clock: ClockFormat {
+                    hours: HourFormat::h,
+                    separator: ":",
+                },
             },
             weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
             digits: None,
@@ -363,6 +393,25 @@ mod tests {
     }
 
     #[test]
+    fn the_time_is_the_hours_the_separator_and_the_minutes() {
+        let pieces = |hours, separator| {
+            let mut locale = Locale::FALLBACK;
+            locale.time.clock = ClockFormat { hours, separator };
+            let state = state(Some(locale));
+            let text = clock_text(
+                &seen(&state, Heard::Online, 0, 21 * HOUR + 5 * 60_000),
+                &mut widest(),
+            );
+            (text.hours, text.separator, text.minutes, text.time)
+        };
+        let row = |h: &str, s: &str, m: &str| (h.into(), s.into(), m.into(), format!("{h}{s}{m}"));
+        assert_eq!(pieces(HourFormat::HH, ":"), row("21", ":", "05"));
+        assert_eq!(pieces(HourFormat::h, ":"), row("9", ":", "05"));
+        assert_eq!(pieces(HourFormat::KK, " h "), row("09", " h ", "05"));
+        assert_eq!(pieces(HourFormat::K, "."), row("9", ".", "05"));
+    }
+
+    #[test]
     fn add_on_text_is_drawn_as_it_comes() {
         let mut state = state(None);
         let clock = Clock {
@@ -402,7 +451,11 @@ mod tests {
         let mut seen = seen(&state, Heard::Online, 0, 0);
         seen.now = None;
         assert_eq!(clock_text(&seen, &mut widest()).time, "");
-        assert_eq!(clock_text(&seen, &mut widest()).widest, "");
+        let text = clock_text(&seen, &mut widest());
+        assert_eq!(
+            (text.widest_hours, text.widest_minutes),
+            ("".into(), "".into())
+        );
         let none = Seen {
             now: Some(UtcMillis(WEDNESDAY)),
             ..Seen::default()
@@ -437,7 +490,10 @@ mod tests {
         let m = clock_text(&seen(&state, Heard::Online, 0, 49 * HOUR), &mut widest());
         assert_eq!((m.weekday.as_str(), m.date.as_str()), ("", ""));
         assert_eq!(m.time, "01:00");
-        assert_eq!(m.widest, "08:08");
+        assert_eq!(
+            (m.widest_hours.as_str(), m.widest_minutes.as_str()),
+            ("08", "08")
+        );
     }
 
     #[test]
@@ -446,36 +502,47 @@ mod tests {
         let digits = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
         state.locale.as_mut().unwrap().digits = Some(digits);
         let m = clock_text(&seen(&state, Heard::Online, 0, 14 * HOUR), &mut widest());
-        assert_eq!((m.time.as_str(), m.widest.as_str()), ("2:00", "8:08"));
+        assert_eq!(
+            (
+                m.time.as_str(),
+                m.widest_hours.as_str(),
+                m.widest_minutes.as_str()
+            ),
+            ("2:00", "10", "08")
+        );
     }
 
     #[test]
-    fn the_widest_times_are_8_08_10_08_and_08_08() {
-        let plain = None;
-        assert_eq!(clock::widest(plain, 5, &ADVANCES), "08:08");
-        let twelve = locale();
-        assert_eq!(clock::widest(Some(&twelve), 4, &ADVANCES), "8:08");
-        assert_eq!(clock::widest(Some(&twelve), 5, &ADVANCES), "10:08");
-        assert_eq!(clock::widest(Some(&twelve), 3, &ADVANCES), "");
+    fn the_widest_hours_by_format_and_the_widest_minutes() {
+        let widest = |format| clock::widest_hours(format, &ADVANCES);
+        let widest_by_format = HourFormat::ALL.map(widest);
+        assert_eq!(
+            widest_by_format,
+            ["20", "08", "10", "08", "10", "08", "20", "08"]
+        );
+        assert_eq!(clock::widest_minutes(&ADVANCES), "08");
     }
 
     #[test]
-    fn the_widest_has_as_many_characters_as_the_time_at_every_minute() {
-        for locale in [None, Some(locale())] {
-            for minute in 0..1440 {
-                let time = clock::time(locale.as_ref(), minute);
-                let widest = clock::widest(locale.as_ref(), time.chars().count(), &ADVANCES);
-                assert_eq!(widest.chars().count(), time.chars().count(), "{time}");
+    fn the_widest_hours_have_as_many_digits_as_the_most_any_hour_has() {
+        for format in HourFormat::ALL {
+            let widest = clock::widest_hours(format, &ADVANCES);
+            for minute in (0..1440).step_by(60) {
+                let mut locale = Locale::FALLBACK;
+                locale.time.clock.hours = format;
+                let hours = clock::Time::at(Some(&locale), minute).hours;
+                assert!(hours.len() <= widest.len(), "{format:?} {hours}");
             }
         }
     }
 
     #[test]
-    fn the_cached_widest_is_the_widest_for_each_pattern() {
+    fn the_cached_widest_hours_follow_the_format() {
         let mut cache = widest();
         let twelve = locale();
-        for (locale, len) in [(None, 5), (Some(&twelve), 4), (Some(&twelve), 5), (None, 5)] {
-            assert_eq!(cache.of(locale, len), clock::widest(locale, len, &ADVANCES));
+        for locale in [None, Some(&twelve), Some(&twelve), None] {
+            let format = locale.map_or(HourFormat::HH, |l| l.time.clock.hours);
+            assert_eq!(cache.hours(locale), clock::widest_hours(format, &ADVANCES));
         }
     }
 
