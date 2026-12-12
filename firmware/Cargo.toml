@@ -34,6 +34,9 @@ clock = ["bench"]
 # With bench, only the taps run: whole-screen loads for 30 s while the user taps:
 # FEATURES=bench,taps scripts/bench.sh.
 taps = ["bench"]
+# Test builds only: the reboot for an add-on out of reach after 20 s, doubling to 80 s, not an hour
+# to a day, to watch the backoff on the device. No product build has it.
+short-backoff = []
 # A second GC16 after each page change, to clear ghosts.
 clear-ghost = []
 

@@ -119,7 +119,7 @@ fn start() -> anyhow::Result<()> {
         }
         Err(e) => log::error!("settings: {e:?}"),
     }
-    // The bench confirms by itself when its cases end, which takes longer than the window.
+    // The bench has no watcher: it confirms by itself when its cases end.
     #[cfg(not(feature = "bench"))]
     ota::watch(networked)?;
     let board::I2cSide { mut i2c, touch_int } = i2c.open()?;
