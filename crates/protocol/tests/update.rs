@@ -1,33 +1,48 @@
 use minicbor::Encoder;
 use protocol::{
-    AppSlot, CURRENT, Chunk, EncodeError, FromDevice, Kind, MAX_CHUNK, Offer, Outcome, Read,
-    Reason, Report, SlotState, ToDevice, Verdict, Want, decode, encode, encode_into,
+    AppSlot, Battery, CURRENT, Chunk, EncodeError, FromDevice, Held, Id, Invalid, Kind, MAX_CHUNK,
+    Offer, Outcome, Read, Reason, Report, SlotState, Tag, ToDevice, Using, Verdict, Want, Why,
+    decode, encode, encode_into,
 };
+
+/// An id of 16 bytes that all are `n`.
+fn id(n: u8) -> Id {
+    Id::new([n; 16])
+}
+
+fn tag(text: &str) -> Tag {
+    Tag::new(text).unwrap()
+}
 
 fn report() -> Report {
     Report {
         slot: AppSlot::Ota1,
         state: SlotState::Pending,
-        app: 1,
-        fonts_wanted: 2,
-        fonts_found: None,
-        fonts_in_use: true,
-        fonts_staged: Some(3),
+        app: id(1),
+        locale: Held::Header {
+            format: 1,
+            tag: tag("pt-BR"),
+            id: id(2),
+        },
+        using: Using::BuiltIn(Why::Guard),
+        battery: Some(Battery {
+            percent: 40,
+            charging: true,
+        }),
     }
 }
 
 fn offer() -> Offer {
     Offer {
         kind: Kind::App,
-        id: 0x0102_0304_0506_0708,
+        id: id(7),
         size: 4_000_000,
     }
 }
 
 fn want() -> Want {
     Want {
-        kind: Kind::Fonts,
-        id: 5,
+        kind: Kind::Locale,
         offset: 65_536,
         length: 65_536,
     }
@@ -36,7 +51,7 @@ fn want() -> Want {
 fn outcome(kind: Kind, verdict: Verdict) -> Outcome {
     Outcome {
         kind,
-        id: 5,
+        id: id(5),
         verdict,
     }
 }
@@ -65,59 +80,99 @@ fn to_device(bytes: &[u8]) -> Result<Read<ToDevice<'_>>, protocol::Error> {
     decode(bytes)
 }
 
+/// The CBOR of an id: a byte string of 16 bytes, all `n`.
+fn id_bytes(n: u8) -> Vec<u8> {
+    let mut out = vec![0x50];
+    out.extend([n; 16]);
+    out
+}
+
+/// The pieces, one after the other.
+fn cat(pieces: &[&[u8]]) -> Vec<u8> {
+    pieces.concat()
+}
+
 #[test]
 fn messages_have_the_bytes_the_wire_pins() {
     let data = [0xaa, 0xbb, 0xcc];
     let chunk = Chunk {
         kind: Kind::App,
-        id: 5,
         offset: 0,
         data: &data,
     };
-    let sent: [(ToDevice, &[u8]); 2] = [
+    let sent: [(ToDevice, Vec<u8>); 2] = [
         (
             ToDevice::Offer(offer()),
-            &[
-                0x84, 1, 0, 2, 0x83, 0, 0x1b, 1, 2, 3, 4, 5, 6, 7, 8, 0x1a, 0, 0x3d, 9, 0,
-            ],
+            cat(&[
+                &[0x84, 1, 0, 2, 0x83, 0],
+                &id_bytes(7),
+                &[0x1a, 0, 0x3d, 9, 0],
+            ]),
         ),
         (
             ToDevice::Chunk(chunk),
-            &[0x84, 1, 0, 3, 0x84, 0, 5, 0, 0x43, 0xaa, 0xbb, 0xcc],
+            vec![0x84, 1, 0, 3, 0x83, 0, 0, 0x43, 0xaa, 0xbb, 0xcc],
         ),
     ];
     for (message, bytes) in sent {
         assert_eq!(encode(&message), bytes);
-        assert_eq!(to_device_read(bytes), message);
+        assert_eq!(to_device_read(&bytes), message);
     }
-    let heard: [(FromDevice, &[u8]); 5] = [
-        (
-            FromDevice::Report(report()),
-            &[0x84, 1, 0, 0, 0x87, 1, 1, 1, 2, 0xf6, 0xf5, 3],
-        ),
+    let report_bytes = cat(&[
+        &[0x84, 1, 0, 0, 0x86, 1, 1],
+        &id_bytes(1),
+        // Held::Header: variant 2, then format 1, the tag "pt-BR", the id.
+        &[0x82, 2, 0x83, 1, 0x65, b'p', b't', b'-', b'B', b'R'],
+        &id_bytes(2),
+        // Using::BuiltIn(Guard): variant 1, then reason 4.
+        &[0x82, 1, 0x81, 4],
+        // Battery: 40 %, charging.
+        &[0x82, 0x18, 40, 0xf5],
+    ]);
+    let heard: [(FromDevice, Vec<u8>); 5] = [
+        (FromDevice::Report(report()), report_bytes),
         (
             FromDevice::Want(want()),
-            &[
-                0x84, 1, 0, 1, 0x84, 1, 5, 0x1a, 0, 1, 0, 0, 0x1a, 0, 1, 0, 0,
-            ],
+            vec![0x84, 1, 0, 1, 0x83, 1, 0x1a, 0, 1, 0, 0, 0x1a, 0, 1, 0, 0],
         ),
         (
             FromDevice::Outcome(outcome(Kind::App, Verdict::Written)),
-            &[0x84, 1, 0, 2, 0x83, 0, 5, 0],
+            cat(&[&[0x84, 1, 0, 2, 0x83, 0], &id_bytes(5), &[0]]),
         ),
         (
-            FromDevice::Outcome(outcome(Kind::Fonts, Verdict::Refused(Reason::Pending))),
-            &[0x84, 1, 0, 2, 0x84, 1, 5, 1, 0],
+            FromDevice::Outcome(outcome(Kind::Locale, Verdict::Refused(Reason::Pending))),
+            cat(&[&[0x84, 1, 0, 2, 0x84, 1], &id_bytes(5), &[1, 0]]),
         ),
         (
             FromDevice::Outcome(outcome(Kind::App, Verdict::Failed(Reason::Verify))),
-            &[0x84, 1, 0, 2, 0x84, 0, 5, 2, 7],
+            cat(&[&[0x84, 1, 0, 2, 0x84, 0], &id_bytes(5), &[2, 7]]),
         ),
     ];
     for (message, bytes) in heard {
         assert_eq!(encode(&message), bytes);
-        assert_eq!(from_device(bytes).unwrap(), Read::Message(message));
+        assert_eq!(from_device(&bytes).unwrap(), Read::Message(message));
     }
+    // A reason that is new, and an empty locale, built-in-free, with no battery.
+    let low = outcome(Kind::App, Verdict::Refused(Reason::LowBattery));
+    assert_eq!(
+        encode(&FromDevice::Outcome(low)),
+        cat(&[&[0x84, 1, 0, 2, 0x84, 0], &id_bytes(5), &[1, 0x0b]])
+    );
+    let bare = Report {
+        locale: Held::Empty,
+        using: Using::Pack,
+        battery: None,
+        ..report()
+    };
+    assert_eq!(
+        encode(&FromDevice::Report(bare)),
+        cat(&[
+            &[0x84, 1, 0, 0, 0x85, 1, 1],
+            &id_bytes(1),
+            // A variant with nothing in it is `[n, []]`, and an absent battery is not sent.
+            &[0x82, 0, 0x80, 0x82, 0, 0x80],
+        ])
+    );
 }
 
 fn to_device_read(bytes: &[u8]) -> ToDevice<'_> {
@@ -132,14 +187,12 @@ fn every_message_round_trips() {
     let data = vec![7; MAX_CHUNK as usize];
     let chunks = [
         Chunk {
-            kind: Kind::Fonts,
-            id: u64::MAX,
+            kind: Kind::Locale,
             offset: u32::MAX - 1,
             data: &data[..1],
         },
         Chunk {
             kind: Kind::App,
-            id: 0,
             offset: 0,
             data: &data,
         },
@@ -148,36 +201,88 @@ fn every_message_round_trips() {
         let message = ToDevice::Chunk(chunk);
         assert_eq!(to_device_read(&encode(&message)), message);
     }
-    for kind in [Kind::App, Kind::Fonts] {
-        for size in [0, 1, u32::MAX] {
-            let message = ToDevice::Offer(Offer { kind, id: 9, size });
+    for kind in [Kind::App, Kind::Locale] {
+        for size in [1, u32::MAX] {
+            let message = ToDevice::Offer(Offer {
+                kind,
+                id: id(9),
+                size,
+            });
             assert_eq!(to_device_read(&encode(&message)), message);
         }
     }
     let mut messages = vec![];
+    let held = [
+        Held::Empty,
+        Held::Invalid(Invalid::Short),
+        Held::Invalid(Invalid::Hash),
+        Held::Invalid(Invalid::Entry),
+        Held::Header {
+            format: 1,
+            tag: tag("en"),
+            id: id(0),
+        },
+        Held::Header {
+            format: u16::MAX,
+            tag: tag("0123456789abcdef"),
+            id: id(0xff),
+        },
+        Held::Header {
+            format: 0,
+            tag: tag(""),
+            id: id(3),
+        },
+    ];
+    let whys = [
+        Why::NoPack,
+        Why::Format,
+        Why::MissingFont,
+        Why::BadFont,
+        Why::Guard,
+        Why::Updating,
+        Why::NotSettled,
+    ];
+    let using = whys
+        .into_iter()
+        .map(Using::BuiltIn)
+        .chain([Using::Pack])
+        .collect::<Vec<_>>();
+    let batteries = [
+        None,
+        Some(Battery {
+            percent: 0,
+            charging: false,
+        }),
+        Some(Battery {
+            percent: 100,
+            charging: true,
+        }),
+    ];
     for slot in [AppSlot::Ota0, AppSlot::Ota1] {
         for state in [
             SlotState::Confirmed,
             SlotState::Pending,
             SlotState::NoRollbackState,
         ] {
-            for found in [None, Some(0), Some(u64::MAX)] {
-                messages.push(FromDevice::Report(Report {
-                    slot,
-                    state,
-                    app: u64::MAX,
-                    fonts_wanted: 0,
-                    fonts_found: found,
-                    fonts_in_use: found.is_some(),
-                    fonts_staged: found,
-                }));
+            for locale in held {
+                for using in &using {
+                    for battery in batteries {
+                        messages.push(FromDevice::Report(Report {
+                            slot,
+                            state,
+                            app: id(0xaa),
+                            locale,
+                            using: *using,
+                            battery,
+                        }));
+                    }
+                }
             }
         }
     }
     for (offset, length) in [(0, 1), (u32::MAX - MAX_CHUNK, MAX_CHUNK), (5, 4096)] {
         messages.push(FromDevice::Want(Want {
             kind: Kind::App,
-            id: 1,
             offset,
             length,
         }));
@@ -185,15 +290,18 @@ fn every_message_round_trips() {
     let reasons = [
         Reason::Pending,
         Reason::TooLarge,
-        Reason::NotWanted,
+        Reason::AlreadyHere,
         Reason::WrongProject,
         Reason::WrongId,
-        Reason::BadOffset,
+        Reason::BadChunk,
         Reason::Flash,
         Reason::Verify,
         Reason::TimedOut,
+        Reason::Unreadable,
+        Reason::Unsigned,
+        Reason::LowBattery,
     ];
-    for kind in [Kind::App, Kind::Fonts] {
+    for kind in [Kind::App, Kind::Locale] {
         messages.push(FromDevice::Outcome(outcome(kind, Verdict::Written)));
         for reason in reasons {
             for verdict in [Verdict::Refused(reason), Verdict::Failed(reason)] {
@@ -214,7 +322,6 @@ fn a_chunk_borrows_its_bytes_from_the_message() {
     let data = [3_u8; 100];
     let bytes = encode(&ToDevice::Chunk(Chunk {
         kind: Kind::App,
-        id: 1,
         offset: 8,
         data: &data,
     }));
@@ -232,8 +339,7 @@ fn encode_into_writes_what_encode_does() {
     let messages = [
         ToDevice::Offer(offer()),
         ToDevice::Chunk(Chunk {
-            kind: Kind::Fonts,
-            id: 2,
+            kind: Kind::Locale,
             offset: 3,
             data: &data,
         }),
@@ -268,7 +374,6 @@ fn a_message_the_wire_may_not_carry_is_not_written() {
     let big = vec![0; MAX_CHUNK as usize + 1];
     let at = |offset, data: &'static [u8]| Chunk {
         kind: Kind::App,
-        id: 1,
         offset,
         data,
     };
@@ -276,7 +381,6 @@ fn a_message_the_wire_may_not_carry_is_not_written() {
         ToDevice::Chunk(at(0, &[])),
         ToDevice::Chunk(Chunk {
             kind: Kind::App,
-            id: 1,
             offset: 0,
             data: &big,
         }),
@@ -294,7 +398,6 @@ fn a_message_the_wire_may_not_carry_is_not_written() {
     ] {
         let message = FromDevice::Want(Want {
             kind: Kind::App,
-            id: 1,
             offset,
             length,
         });
@@ -306,9 +409,7 @@ fn a_message_the_wire_may_not_carry_is_not_written() {
 fn a_want_outside_the_limits_does_not_decode() {
     let want = |offset: u64, length: u64| {
         envelope(1, |e| {
-            e.array(4)
-                .unwrap()
-                .u8(0)
+            e.array(3)
                 .unwrap()
                 .u8(1)
                 .unwrap()
@@ -345,9 +446,7 @@ fn a_want_outside_the_limits_does_not_decode() {
 fn a_chunk_outside_the_limits_does_not_decode() {
     let chunk = |offset: u64, data: &[u8]| {
         envelope(3, |e| {
-            e.array(4)
-                .unwrap()
-                .u8(0)
+            e.array(3)
                 .unwrap()
                 .u8(1)
                 .unwrap()
@@ -366,75 +465,99 @@ fn a_chunk_outside_the_limits_does_not_decode() {
     assert!(to_device(&chunk(1 << 32, &[1])).is_err());
     // The data is a byte string, not an array of numbers or text, and not in pieces.
     let wrong = envelope(3, |e| {
-        e.array(4)
-            .unwrap()
-            .u8(0)
-            .unwrap()
-            .u8(1)
-            .unwrap()
-            .u8(0)
-            .unwrap();
+        e.array(3).unwrap().u8(1).unwrap().u8(0).unwrap();
         e.str("abc").unwrap();
     });
     assert!(to_device(&wrong).is_err());
     let array = envelope(3, |e| {
-        e.array(4)
-            .unwrap()
-            .u8(0)
-            .unwrap()
-            .u8(1)
-            .unwrap()
-            .u8(0)
-            .unwrap();
+        e.array(3).unwrap().u8(1).unwrap().u8(0).unwrap();
         e.array(1).unwrap().u8(1).unwrap();
     });
     assert!(to_device(&array).is_err());
     let pieces = envelope(3, |e| {
-        e.array(4)
-            .unwrap()
-            .u8(0)
-            .unwrap()
-            .u8(1)
-            .unwrap()
-            .u8(0)
-            .unwrap();
+        e.array(3).unwrap().u8(1).unwrap().u8(0).unwrap();
         e.begin_bytes().unwrap().bytes(&[1]).unwrap().end().unwrap();
     });
     assert!(to_device(&pieces).is_err());
+}
+
+/// An id of `len` bytes, as CBOR.
+fn id_of_len(e: &mut Encoder<&mut Vec<u8>>, len: usize) {
+    e.bytes(&vec![1; len]).unwrap();
 }
 
 #[test]
 fn an_unknown_kind_or_reason_is_an_error() {
     let offer = |kind: u8| {
         envelope(2, |e| {
-            e.array(3)
-                .unwrap()
-                .u8(kind)
-                .unwrap()
-                .u8(1)
-                .unwrap()
-                .u8(1)
-                .unwrap();
+            e.array(3).unwrap().u8(kind).unwrap();
+            id_of_len(e, 16);
+            e.u8(1).unwrap();
         })
     };
     assert!(to_device(&offer(1)).is_ok());
     assert!(to_device(&offer(2)).is_err());
     let failed = |reason: u8| {
         envelope(2, |e| {
-            e.array(4)
-                .unwrap()
-                .u8(0)
-                .unwrap()
-                .u8(1)
-                .unwrap()
-                .u8(2)
-                .unwrap()
-                .u8(reason)
-                .unwrap();
+            e.array(4).unwrap().u8(0).unwrap();
+            id_of_len(e, 16);
+            e.u8(2).unwrap().u8(reason).unwrap();
         })
     };
-    assert!(from_device(&failed(8)).is_ok());
-    assert!(from_device(&failed(9)).is_err());
+    assert!(from_device(&failed(11)).is_ok());
+    assert!(from_device(&failed(12)).is_err());
+}
+
+#[test]
+fn an_offer_of_no_bytes_is_not_an_offer() {
+    let sized = |size: u64| {
+        envelope(2, |e| {
+            e.array(3).unwrap().u8(0).unwrap();
+            id_of_len(e, 16);
+            e.u64(size).unwrap();
+        })
+    };
+    assert!(to_device(&sized(1)).is_ok());
+    assert!(to_device(&sized(0)).is_err());
+    assert!(to_device(&sized(1 << 32)).is_err());
+    let empty = ToDevice::Offer(Offer { size: 0, ..offer() });
+    assert_eq!(encode_into(&empty, &mut [0; 64]), Err(EncodeError::Invalid));
+}
+
+#[test]
+fn an_id_is_exactly_16_bytes() {
+    let offer = |len: usize| {
+        envelope(2, |e| {
+            e.array(3).unwrap().u8(0).unwrap();
+            id_of_len(e, len);
+            e.u8(1).unwrap();
+        })
+    };
+    for len in [0, 1, 8, 15, 17, 32] {
+        assert!(to_device(&offer(len)).is_err(), "{len} bytes");
+    }
+    assert!(to_device(&offer(16)).is_ok());
+    // Text of 16 characters, an array of numbers and pieces of a byte string are no ids.
+    let other = |put: fn(&mut Encoder<&mut Vec<u8>>)| {
+        envelope(2, |e| {
+            e.array(3).unwrap().u8(0).unwrap();
+            put(e);
+            e.u8(1).unwrap();
+        })
+    };
+    assert!(to_device(&other(|e| drop(e.str("0123456789abcdef")))).is_err());
+    assert!(to_device(&other(|e| drop(e.array(0)))).is_err());
+    assert!(
+        to_device(&other(|e| {
+            e.begin_bytes()
+                .unwrap()
+                .bytes(&[1; 16])
+                .unwrap()
+                .end()
+                .unwrap();
+        }))
+        .is_err()
+    );
 }
 
 #[test]
@@ -444,11 +567,9 @@ fn an_outcome_has_a_reason_exactly_when_it_did_not_succeed() {
             e.array(if reason.is_some() { 4 } else { 3 })
                 .unwrap()
                 .u8(0)
-                .unwrap()
-                .u8(1)
-                .unwrap()
-                .u8(status)
                 .unwrap();
+            id_of_len(e, 16);
+            e.u8(status).unwrap();
             if let Some(reason) = reason {
                 e.u8(reason).unwrap();
             }
@@ -474,35 +595,73 @@ fn a_report_that_is_not_whole_does_not_decode() {
             "{len} bytes"
         );
     }
-    // A required field missing, a flag that is a number, a slot that is text.
-    let report = |fields: usize, in_use: bool, slot: bool| {
+    // A required field missing, a slot that is text, an app id of 8 bytes.
+    let report = |fields: u64, slot: bool, app_len: usize| {
         envelope(0, |e| {
-            e.array(fields as u64).unwrap();
+            e.array(fields).unwrap();
             if slot {
                 e.u8(1).unwrap();
             } else {
                 e.str("ota_1").unwrap();
             }
-            e.u8(1)
-                .unwrap()
-                .u8(1)
+            e.u8(1).unwrap();
+            id_of_len(e, app_len);
+            // Locale empty, using the pack.
+            e.array(2).unwrap().u8(0).unwrap().array(0).unwrap();
+            e.array(2).unwrap().u8(0).unwrap().array(0).unwrap();
+        })
+    };
+    assert!(from_device(&report(5, true, 16)).is_ok());
+    assert!(from_device(&report(4, true, 16)).is_err());
+    assert!(from_device(&report(5, false, 16)).is_err());
+    assert!(from_device(&report(5, true, 8)).is_err());
+}
+
+#[test]
+fn a_tag_is_at_most_16_bytes_of_text() {
+    assert!(Tag::new("0123456789abcdef").is_some());
+    assert!(Tag::new("0123456789abcdefg").is_none());
+    assert_eq!(tag("pt-BR").as_str(), "pt-BR");
+    let held = |put: fn(&mut Encoder<&mut Vec<u8>>)| {
+        envelope(0, |e| {
+            e.array(5).unwrap().u8(0).unwrap().u8(0).unwrap();
+            id_of_len(e, 16);
+            e.array(2)
                 .unwrap()
                 .u8(2)
                 .unwrap()
-                .null()
+                .array(3)
+                .unwrap()
+                .u8(1)
                 .unwrap();
-            if in_use {
-                e.bool(true).unwrap();
-            } else {
-                e.u8(1).unwrap();
-            }
-            e.null().unwrap();
+            put(e);
+            id_of_len(e, 16);
+            e.array(2).unwrap().u8(0).unwrap().array(0).unwrap();
         })
     };
-    assert!(from_device(&report(7, true, true)).is_ok());
-    assert!(from_device(&report(5, true, true)).is_err());
-    assert!(from_device(&report(7, false, true)).is_err());
-    assert!(from_device(&report(7, true, false)).is_err());
+    assert!(from_device(&held(|e| drop(e.str("0123456789abcdef")))).is_ok());
+    assert!(from_device(&held(|e| drop(e.str("0123456789abcdefg")))).is_err());
+    assert!(from_device(&held(|e| drop(e.bytes(b"en")))).is_err());
+}
+
+#[test]
+fn a_battery_level_is_at_most_100() {
+    let report = |percent: u8| {
+        envelope(0, |e| {
+            e.array(6).unwrap().u8(0).unwrap().u8(0).unwrap();
+            id_of_len(e, 16);
+            e.array(2).unwrap().u8(0).unwrap().array(0).unwrap();
+            e.array(2).unwrap().u8(0).unwrap().array(0).unwrap();
+            e.array(2)
+                .unwrap()
+                .u8(percent)
+                .unwrap()
+                .bool(false)
+                .unwrap();
+        })
+    };
+    assert!(from_device(&report(100)).is_ok());
+    assert!(from_device(&report(101)).is_err());
 }
 
 #[test]
@@ -511,7 +670,6 @@ fn a_family_does_not_read_the_others_types() {
     // report from it.
     let chunk = encode(&ToDevice::Chunk(Chunk {
         kind: Kind::App,
-        id: 1,
         offset: 0,
         data: &[1],
     }));
