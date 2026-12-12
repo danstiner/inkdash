@@ -26,7 +26,7 @@ static A: Counting = Counting;
 #[test]
 fn reading_allocates_nothing() {
     let font = Font {
-        family: "A",
+        role: "sans",
         weight: 400,
         bytes: b"abcde",
     };
@@ -34,7 +34,7 @@ fn reading_allocates_nothing() {
     let before = COUNT.with(Cell::get);
     let _ = peek(&bytes).unwrap();
     let pack = parse::<sha2::Sha256>(&bytes).unwrap();
-    assert!(pack.font("A", 400).is_some());
+    assert!(pack.font("sans", 400).is_some());
     let strings = pack.strings().unwrap();
     assert_eq!(strings.get(0), Some("Offline"));
     assert_eq!(strings.get(1), None);

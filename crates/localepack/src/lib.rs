@@ -14,10 +14,11 @@
 //! | 84 | reserved, zero |
 //! | 96 | entries, 44 bytes each: kind (u16), weight (u16), offset (u32), length (u32), name (32 bytes) |
 //!
-//! Offsets are in bytes from the start of the pack. A font entry's name is its family and its
-//! bytes a font file; a strings entry (one) is a table, see [`Strings`]. Entries of a kind this
-//! crate does not know are skipped. The pack's [`id`](Header::id) is the first 16 bytes of its
-//! hash. Bytes after the pack's length (the signature sector) are not covered.
+//! Offsets are in bytes from the start of the pack. A font entry's name is its role, one of
+//! [`ROLES`] (`sans`, `serif`, `emoji`), and its bytes a font file; a strings entry (one) is a
+//! table, see [`Strings`]. Entries of a kind this crate does not know are skipped. The pack's
+//! [`id`](Header::id) is the first 16 bytes of its hash. Bytes after the pack's length (the
+//! signature sector) are not covered.
 //!
 //! Reading allocates nothing. The SHA-256 is a parameter, see [`Sha256`].
 
@@ -46,7 +47,11 @@ pub const TAG: usize = 16;
 pub const BUILD: usize = 24;
 pub const NAME: usize = 32;
 
-/// Entry kind: a font file, named by its family.
+/// The roles a font entry's name may hold: what the styles ask for, not a typeface. The pack
+/// does not check them; the program that reads it knows which roles it needs.
+pub const ROLES: [&str; 3] = ["sans", "serif", "emoji"];
+
+/// Entry kind: a font file, named by its role.
 pub const KIND_FONT: u16 = 1;
 /// Entry kind: the strings table.
 pub const KIND_STRINGS: u16 = 2;
@@ -282,10 +287,10 @@ impl<'a> Pack<'a> {
         (0..self.header.count).filter_map(|i| self.entry(i).ok())
     }
 
-    /// The font `family` at `weight`.
-    pub fn font(&self, family: &str, weight: u16) -> Option<&'a [u8]> {
+    /// The font for `role` at `weight`.
+    pub fn font(&self, role: &str, weight: u16) -> Option<&'a [u8]> {
         self.entries()
-            .find(|e| e.kind == KIND_FONT && e.name == family && e.weight == weight)
+            .find(|e| e.kind == KIND_FONT && e.name == role && e.weight == weight)
             .map(|e| e.bytes)
     }
 

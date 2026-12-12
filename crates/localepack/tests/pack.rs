@@ -9,12 +9,12 @@ fn sample() -> Vec<u8> {
         "v1.2.3",
         &[
             Font {
-                family: "A",
+                role: "sans",
                 weight: 400,
                 bytes: b"abcde",
             },
             Font {
-                family: "Bb",
+                role: "serif",
                 weight: 700,
                 bytes: b"",
             },
@@ -41,13 +41,13 @@ fn what_is_packed_comes_back_in_order() {
         .entries()
         .map(|e| (e.kind, e.weight, e.name, e.bytes))
         .collect();
-    assert_eq!(got[0], (KIND_FONT, 400, "A", &b"abcde"[..]));
-    assert_eq!(got[1], (KIND_FONT, 700, "Bb", &b""[..]));
+    assert_eq!(got[0], (KIND_FONT, 400, "sans", &b"abcde"[..]));
+    assert_eq!(got[1], (KIND_FONT, 700, "serif", &b""[..]));
     assert_eq!((got[2].0, got[2].2), (KIND_STRINGS, "strings"));
     assert_eq!(got.len(), 3);
-    assert_eq!(pack.font("A", 400), Some(&b"abcde"[..]));
-    assert_eq!(pack.font("A", 700), None);
-    assert_eq!(pack.font("C", 400), None);
+    assert_eq!(pack.font("sans", 400), Some(&b"abcde"[..]));
+    assert_eq!(pack.font("sans", 700), None);
+    assert_eq!(pack.font("emoji", 400), None);
 }
 
 #[test]
@@ -218,15 +218,15 @@ fn a_malformed_entry_is_an_error() {
 
 #[test]
 fn a_name_may_fill_its_field_without_a_nul() {
-    let family = "x".repeat(NAME);
+    let role = "x".repeat(NAME);
     let font = Font {
-        family: &family,
+        role: &role,
         weight: 400,
         bytes: b"f",
     };
     let bytes = pack("en", "", &[font], &[]).unwrap();
     assert_eq!(
-        parse::<H>(&bytes).unwrap().font(&family, 400),
+        parse::<H>(&bytes).unwrap().font(&role, 400),
         Some(&b"f"[..])
     );
 }
@@ -236,8 +236,8 @@ fn unknown_kinds_are_skipped_by_those_who_look_for_a_kind() {
     let bytes = with_entry(1, |e| e[..2].copy_from_slice(&99u16.to_le_bytes()));
     let pack = parse::<H>(&bytes).unwrap();
     assert_eq!(pack.entries().count(), 3);
-    assert_eq!(pack.font("Bb", 700), None);
-    assert_eq!(pack.font("A", 400), Some(&b"abcde"[..]));
+    assert_eq!(pack.font("serif", 700), None);
+    assert_eq!(pack.font("sans", 400), Some(&b"abcde"[..]));
     assert!(pack.strings().is_some());
 }
 
@@ -302,17 +302,20 @@ fn the_text_fields_must_be_text() {
 
 #[test]
 fn the_builder_refuses_what_does_not_fit() {
-    let err = |tag: &str, build: &str, family: &str| {
+    let err = |tag: &str, build: &str, role: &str| {
         let font = Font {
-            family,
+            role,
             weight: 400,
             bytes: b"",
         };
         pack(tag, build, &[font], &[]).unwrap_err()
     };
-    assert_eq!(err(&"x".repeat(17), "", "F"), BuildError::Text("tag"));
-    assert_eq!(err("en", &"x".repeat(25), "F"), BuildError::Text("build"));
-    assert_eq!(err("e\0n", "", "F"), BuildError::Text("tag"));
+    assert_eq!(err(&"x".repeat(17), "", "emoji"), BuildError::Text("tag"));
+    assert_eq!(
+        err("en", &"x".repeat(25), "emoji"),
+        BuildError::Text("build")
+    );
+    assert_eq!(err("e\0n", "", "emoji"), BuildError::Text("tag"));
     assert_eq!(err("en", "", &"x".repeat(33)), BuildError::Text("name"));
     // A tag of 16 bytes fills its field and reads back.
     let tag = "x".repeat(16);
@@ -325,11 +328,14 @@ fn the_builder_refuses_what_does_not_fit() {
 fn a_big_font_pads_to_pages() {
     let font = vec![7u8; 10_001];
     let entry = Font {
-        family: "F",
+        role: "emoji",
         weight: 400,
         bytes: &font,
     };
     let bytes = pack("en", "", &[entry], &[]).unwrap();
     assert_eq!(bytes.len(), 3 * PAGE);
-    assert_eq!(parse::<H>(&bytes).unwrap().font("F", 400), Some(&font[..]));
+    assert_eq!(
+        parse::<H>(&bytes).unwrap().font("emoji", 400),
+        Some(&font[..])
+    );
 }

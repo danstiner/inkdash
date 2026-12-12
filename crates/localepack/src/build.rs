@@ -6,7 +6,7 @@ use crate::*;
 
 /// One font as it goes in a pack.
 pub struct Font<'a> {
-    pub family: &'a str,
+    pub role: &'a str,
     pub weight: u16,
     pub bytes: &'a [u8],
 }
@@ -60,7 +60,7 @@ pub fn pack(
     let table;
     let mut entries: Vec<(u16, u16, &str, &[u8])> = fonts
         .iter()
-        .map(|f| (KIND_FONT, f.weight, f.family, f.bytes))
+        .map(|f| (KIND_FONT, f.weight, f.role, f.bytes))
         .collect();
     if !strings.is_empty() {
         table = strings_table(strings);
