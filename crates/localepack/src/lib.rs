@@ -1,0 +1,367 @@
+//! The locale pack: what the `locale` partition holds, fonts and the device's strings.
+//!
+//! Little-endian. A pack is a multiple of [`PAGE`] bytes long, zero-padded:
+//!
+//! | byte | what |
+//! |---|---|
+//! | 0 | magic `INKL` |
+//! | 4 | hash, 32 bytes: the SHA-256 of everything from byte 36 to the pack's end |
+//! | 36 | length of the pack in bytes (u32), padding included |
+//! | 40 | format (u16), [`FORMAT`] |
+//! | 42 | number of entries (u16) |
+//! | 44 | tag, 16 bytes, NUL-padded BCP-47 (`en`, `pt-BR`) |
+//! | 60 | build, 24 bytes, NUL-padded: the version of the tree that made it, for logs |
+//! | 84 | reserved, zero |
+//! | 96 | entries, 44 bytes each: kind (u16), weight (u16), offset (u32), length (u32), name (32 bytes) |
+//!
+//! Offsets are in bytes from the start of the pack. A font entry's name is its family and its
+//! bytes a font file; a strings entry (one) is a table, see [`Strings`]. Entries of a kind this
+//! crate does not know are skipped. The pack's [`id`](Header::id) is the first 16 bytes of its
+//! hash. Bytes after the pack's length (the signature sector) are not covered.
+//!
+//! Reading allocates nothing. The SHA-256 is a parameter, see [`Sha256`].
+
+#![cfg_attr(not(any(test, feature = "build")), no_std)]
+
+use core::fmt;
+
+#[cfg(feature = "build")]
+mod build;
+#[cfg(feature = "build")]
+pub use build::{BuildError, Font, pack};
+
+pub const MAGIC: [u8; 4] = *b"INKL";
+/// The format this crate reads and writes.
+pub const FORMAT: u16 = 1;
+/// A pack's length is a multiple of this, the flash's sector size.
+pub const PAGE: usize = 4096;
+/// The bytes [`peek`] reads.
+pub const HEADER: usize = 96;
+/// Bytes per directory entry.
+pub const ENTRY: usize = 44;
+/// The byte where the hash's input starts.
+pub const BODY: usize = 36;
+
+pub const TAG: usize = 16;
+pub const BUILD: usize = 24;
+pub const NAME: usize = 32;
+
+/// Entry kind: a font file, named by its family.
+pub const KIND_FONT: u16 = 1;
+/// Entry kind: the strings table.
+pub const KIND_STRINGS: u16 = 2;
+
+/// SHA-256, supplied by the caller: `sha2` on a host, whichever the board measures as fit.
+pub trait Sha256 {
+    fn new() -> Self;
+    fn update(&mut self, bytes: &[u8]);
+    fn finish(self) -> [u8; 32];
+}
+
+#[cfg(feature = "build")]
+impl Sha256 for sha2::Sha256 {
+    fn new() -> Self {
+        sha2::Digest::new()
+    }
+    fn update(&mut self, bytes: &[u8]) {
+        sha2::Digest::update(self, bytes);
+    }
+    fn finish(self) -> [u8; 32] {
+        sha2::Digest::finalize(self).into()
+    }
+}
+
+/// Why a pack was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// Shorter than its header, or than its own length says.
+    Short,
+    /// The first four bytes are not `INKL`: the partition is empty or holds something else.
+    Magic,
+    /// The length is not a multiple of [`PAGE`], or too small for the header and directory.
+    Length,
+    /// A format this crate does not read.
+    Format(u16),
+    /// The content does not hash to what the header holds.
+    Hash,
+    /// The tag or the build is not UTF-8.
+    Text,
+    /// Entry `i` is malformed: its name, or its bytes outside the pack or inside the header.
+    Entry(usize),
+    /// The strings table is malformed.
+    Strings,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Short => write!(f, "shorter than its header says"),
+            Error::Magic => write!(f, "no locale pack here"),
+            Error::Length => write!(f, "bad length"),
+            Error::Format(n) => write!(f, "format {n} is not one this app reads"),
+            Error::Hash => write!(f, "content does not match its hash"),
+            Error::Text => write!(f, "tag or build is not text"),
+            Error::Entry(i) => write!(f, "entry {i} is malformed"),
+            Error::Strings => write!(f, "strings table is malformed"),
+        }
+    }
+}
+
+impl core::error::Error for Error {}
+
+/// A NUL-padded text field.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Text<const N: usize>(pub [u8; N]);
+
+impl<const N: usize> Text<N> {
+    /// The text before the first NUL; empty if it is not UTF-8 (`peek` and `parse` check).
+    pub fn as_str(&self) -> &str {
+        let end = self.0.iter().position(|&b| b == 0).unwrap_or(N);
+        core::str::from_utf8(&self.0[..end]).unwrap_or("")
+    }
+
+    fn checked(bytes: &[u8]) -> Result<Self, Error> {
+        let mut out = [0; N];
+        out.copy_from_slice(&bytes[..N]);
+        let end = out.iter().position(|&b| b == 0).unwrap_or(N);
+        core::str::from_utf8(&out[..end]).map_err(|_| Error::Text)?;
+        // Nothing but padding after the first NUL.
+        if out[end..].iter().any(|&b| b != 0) {
+            return Err(Error::Text);
+        }
+        Ok(Text(out))
+    }
+}
+
+impl<const N: usize> fmt::Debug for Text<N> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?}", self.as_str())
+    }
+}
+
+/// What a pack's header says, read without the rest of the pack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Header {
+    /// The hash the pack claims; `peek` cannot check it.
+    pub hash: [u8; 32],
+    /// The pack's length in bytes, a multiple of [`PAGE`].
+    pub length: usize,
+    pub format: u16,
+    pub count: usize,
+    pub tag: Text<TAG>,
+    pub build: Text<BUILD>,
+}
+
+impl Header {
+    /// The pack's identity: the first 16 bytes of its hash.
+    pub fn id(&self) -> [u8; 16] {
+        let mut id = [0; 16];
+        id.copy_from_slice(&self.hash[..16]);
+        id
+    }
+}
+
+fn u16_at(bytes: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes([bytes[at], bytes[at + 1]])
+}
+
+fn u32_at(bytes: &[u8], at: usize) -> usize {
+    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize
+}
+
+/// The header at the start of `bytes`, which need hold only its first [`HEADER`] bytes. The
+/// magic, the text fields and a length that is a whole number of pages holding the directory
+/// are checked; the format, the hash and the entries are for [`parse`], so a pack of another
+/// format can still be reported.
+pub fn peek(bytes: &[u8]) -> Result<Header, Error> {
+    if bytes.len() < HEADER {
+        return Err(Error::Short);
+    }
+    if bytes[..4] != MAGIC {
+        return Err(Error::Magic);
+    }
+    let length = u32_at(bytes, 36);
+    let count = usize::from(u16_at(bytes, 42));
+    let directory = count * ENTRY + HEADER;
+    if length == 0 || !length.is_multiple_of(PAGE) || directory > length {
+        return Err(Error::Length);
+    }
+    let mut hash = [0; 32];
+    hash.copy_from_slice(&bytes[4..36]);
+    Ok(Header {
+        hash,
+        length,
+        format: u16_at(bytes, 40),
+        count,
+        tag: Text::checked(&bytes[44..44 + TAG])?,
+        build: Text::checked(&bytes[60..60 + BUILD])?,
+    })
+}
+
+/// A checked pack.
+#[derive(Clone, Copy)]
+pub struct Pack<'a> {
+    bytes: &'a [u8],
+    header: Header,
+}
+
+impl fmt::Debug for Pack<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Pack").field(&self.header).finish()
+    }
+}
+
+/// One entry of a pack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry<'a> {
+    pub kind: u16,
+    pub weight: u16,
+    pub name: &'a str,
+    pub bytes: &'a [u8],
+}
+
+/// The pack at the start of `bytes` (a partition may be longer), hashed with `H` against its
+/// header, so a damaged or half-written one is refused. Every entry is bounds-checked and the
+/// strings table is checked. Reads nothing past the pack's length.
+pub fn parse<H: Sha256>(bytes: &[u8]) -> Result<Pack<'_>, Error> {
+    let header = peek(bytes)?;
+    if header.length > bytes.len() {
+        return Err(Error::Short);
+    }
+    let bytes = &bytes[..header.length];
+    let mut sha = H::new();
+    sha.update(&bytes[BODY..]);
+    if sha.finish() != header.hash {
+        return Err(Error::Hash);
+    }
+    if header.format != FORMAT {
+        return Err(Error::Format(header.format));
+    }
+    let pack = Pack { bytes, header };
+    for i in 0..header.count {
+        let entry = pack.entry(i)?;
+        if entry.kind == KIND_STRINGS {
+            Strings::new(entry.bytes)?;
+        }
+    }
+    Ok(pack)
+}
+
+impl<'a> Pack<'a> {
+    pub fn header(&self) -> &Header {
+        &self.header
+    }
+
+    /// The pack's own length in bytes.
+    pub fn size(&self) -> usize {
+        self.bytes.len()
+    }
+
+    fn entry(&self, i: usize) -> Result<Entry<'a>, Error> {
+        let at = HEADER + ENTRY * i;
+        let name = &self.bytes[at + 12..at + 12 + NAME];
+        let end = name.iter().position(|&b| b == 0).unwrap_or(NAME);
+        let name = core::str::from_utf8(&name[..end]).map_err(|_| Error::Entry(i))?;
+        let offset = u32_at(self.bytes, at + 4);
+        let length = u32_at(self.bytes, at + 8);
+        let bytes = offset
+            .checked_add(length)
+            .filter(|_| offset >= HEADER + ENTRY * self.header.count)
+            .and_then(|end| self.bytes.get(offset..end))
+            .ok_or(Error::Entry(i))?;
+        Ok(Entry {
+            kind: u16_at(self.bytes, at),
+            weight: u16_at(self.bytes, at + 2),
+            name,
+            bytes,
+        })
+    }
+
+    /// The entries in directory order, unknown kinds included for the caller to skip.
+    pub fn entries(&self) -> impl Iterator<Item = Entry<'a>> + '_ {
+        // `parse` checked every entry.
+        (0..self.header.count).filter_map(|i| self.entry(i).ok())
+    }
+
+    /// The font `family` at `weight`.
+    pub fn font(&self, family: &str, weight: u16) -> Option<&'a [u8]> {
+        self.entries()
+            .find(|e| e.kind == KIND_FONT && e.name == family && e.weight == weight)
+            .map(|e| e.bytes)
+    }
+
+    /// The strings table, if the pack has one.
+    pub fn strings(&self) -> Option<Strings<'a>> {
+        let entry = self.entries().find(|e| e.kind == KIND_STRINGS)?;
+        Strings::new(entry.bytes).ok()
+    }
+}
+
+/// The strings table: a count (u32), then per key an offset and a length (u32 each, offsets
+/// from the table's start, 0 meaning the pack has no text for that key), then UTF-8 text. The
+/// key is the index.
+#[derive(Clone, Copy)]
+pub struct Strings<'a> {
+    bytes: &'a [u8],
+}
+
+impl fmt::Debug for Strings<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Strings({} keys)", self.len())
+    }
+}
+
+impl<'a> Strings<'a> {
+    fn new(bytes: &'a [u8]) -> Result<Self, Error> {
+        if bytes.len() < 4 {
+            return Err(Error::Strings);
+        }
+        let table = Strings { bytes };
+        let count = table.len();
+        let head = count
+            .checked_mul(8)
+            .and_then(|n| n.checked_add(4))
+            .ok_or(Error::Strings)?;
+        if head > bytes.len() {
+            return Err(Error::Strings);
+        }
+        for key in 0..count {
+            table.slot(key).ok_or(Error::Strings)?;
+        }
+        Ok(table)
+    }
+
+    /// The number of keys the table has a slot for.
+    pub fn len(&self) -> usize {
+        u32_at(self.bytes, 0)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The text of `key`, or `None` for a key the pack lacks: past the table, offset 0, or
+    /// not UTF-8. The caller shows its built-in English.
+    pub fn get(&self, key: usize) -> Option<&'a str> {
+        self.slot(key).flatten()
+    }
+
+    /// `Some(None)` for an absent key, `None` for a malformed slot.
+    fn slot(&self, key: usize) -> Option<Option<&'a str>> {
+        if key >= self.len() {
+            return Some(None);
+        }
+        let at = 4 + 8 * key;
+        let offset = u32_at(self.bytes, at);
+        let length = u32_at(self.bytes, at + 4);
+        if offset == 0 {
+            return Some(None);
+        }
+        let end = offset.checked_add(length)?;
+        let text = self
+            .bytes
+            .get(offset..end)
+            .filter(|_| offset >= 4 + 8 * self.len())?;
+        core::str::from_utf8(text).ok().map(Some)
+    }
+}
