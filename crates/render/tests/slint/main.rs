@@ -48,6 +48,7 @@ slint::slint! {
         in property <bool> wash;
         in property <bool> lit2;
         in property <bool> lit3;
+        in property <bool> tint;
         in property <string> note;
         in property <string> accent: "Å";
         in-out property <bool> toggled;
@@ -76,6 +77,11 @@ slint::slint! {
             border-radius: 52px; border-width: 4px; border-color: black;
             background: pad.pressed ? black : white;
             pad := TouchArea {}
+        }
+        // A grey mark inside the pad, as a tick is inside a checkbox.
+        Rectangle {
+            x: 440px; y: 832px; width: 24px; height: 24px;
+            background: tint ? rgb(110, 110, 110) : transparent;
         }
     }
 }
@@ -640,8 +646,8 @@ fn a_look_is_what_a_press_redraws_through_the_cut() -> Result<(), String> {
     let (normal, pressed) = unpacked(&p, look);
     eq(pressed.iter().all(|&l| l == 0 || l == 15), true)?;
     eq(normal.iter().any(|&l| l != 0 && l != 15), true)?;
-    // The release ends grey where the press turned grey to black or white.
-    eq(look.release, Waveform::Gc16)?;
+    // The kept frame is made black and white over a control at its press, so the release is DU.
+    eq(look.release, Waveform::Du)?;
     // Asking again gives the same look, in the same pixels: the press was let go.
     let kept = p.pressed().area(look.area);
     let look = *look;
@@ -1223,6 +1229,165 @@ fn a_runner_turn_during_a_waveform_loads_when_it_can() -> Result<(), String> {
     eq(panel == r.shown().levels, true)
 }
 
+/// A runner with the pad as its one control.
+fn pad_runner() -> Result<Runner<Pipe, Model>, String> {
+    let make = || {
+        let p = Pipe::new().unwrap();
+        slint::ComponentHandle::show(&p).unwrap();
+        p
+    };
+    let controls = |_: &Pipe| {
+        vec![ControlBox {
+            drawn: PAD,
+            tap: Rect::new(380, 780, 144, 144),
+        }]
+    };
+    let (cuts, panel) = (|_: &Pipe| Vec::new(), E1003);
+    Runner::new(panel, BLEED, make, controls, cuts, Model::new(panel)).map_err(|f| format!("{f:?}"))
+}
+
+fn finger(r: &mut Runner<Pipe, Model>, down: bool) {
+    let now = r.controller().now();
+    let at = (PAD.x + PAD.w / 2, PAD.y + PAD.h / 2);
+    r.report(u8::from(down), down.then_some(at), now);
+}
+
+/// Steps until the last command is a show of `waveform`.
+fn until_shown(r: &mut Runner<Pipe, Model>, waveform: Waveform) -> Result<(), String> {
+    while !matches!(r.controller().log.last(), Some((_, Command::Show(_, w))) if *w == waveform) {
+        if !r.step().map_err(|f| format!("{f:?}"))?.sent {
+            Controller::wait(r.controller()).map_err(|f| format!("{f:?}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// `frame` with the pad black and white.
+fn pad_thresholded(frame: &Frame) -> Vec<u16> {
+    let mut levels = E1003.unpack(E1003.width, &frame.levels);
+    for y in PAD.y..PAD.bottom() {
+        for x in PAD.x..PAD.right() {
+            let at = usize::from(y) * usize::from(E1003.width) + usize::from(x);
+            levels[at] = if levels[at] > 7 { 15 } else { 0 };
+        }
+    }
+    E1003.pack(E1003.width, &levels)
+}
+
+fn shows(r: &mut Runner<Pipe, Model>, from: usize) -> Vec<Waveform> {
+    let log = &r.controller().log[from..];
+    log.iter()
+        .filter_map(|(_, c)| match c {
+            Command::Show(_, w) => Some(*w),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The kept frame and the panel are black and white over a control from its press's ink, and its
+/// release is DU.
+fn a_control_is_black_and_white_from_the_ink_of_its_press() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    eq(r.black_and_white_boxes().is_empty(), true)?;
+    let before = r.controller().log.len();
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    eq(r.black_and_white_boxes(), &[PAD][..])?;
+    let calm = fresh(|_| {});
+    eq(r.shown().levels == pad_thresholded(&calm), true)?;
+    finger(&mut r, false);
+    settle(&mut r)?;
+    eq(shows(&mut r, before), vec![Waveform::Du, Waveform::Du])?;
+    eq(r.controller().panel.levels == pad_thresholded(&calm), true)?;
+    // The press's shape was drawn, and the release's: both inside the pad's area.
+    eq(r.du_areas().areas().iter().any(|a| a.holds(PAD)), true)?;
+    eq(r.du_areas().whole(), false)
+}
+
+/// An update over a control after its touch and before its ink forgets the press: nothing is
+/// made black and white, and the panel, which never showed the press, matches the kept frame.
+fn a_press_forgotten_before_its_ink_leaves_the_control_antialiased() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    r.change(|c| c.set_lit(true));
+    until_shown(&mut r, Waveform::Du)?;
+    finger(&mut r, true);
+    r.change(|c| c.set_tint(true));
+    finger(&mut r, false);
+    settle(&mut r)?;
+    eq(r.black_and_white_boxes().is_empty(), true)?;
+    let expected = fresh(|c| {
+        c.set_lit(true);
+        c.set_tint(true);
+    });
+    eq(r.shown().levels == expected.levels, true)?;
+    eq(r.controller().panel.levels == expected.levels, true)
+}
+
+/// A mark that appears inside a pressed box is drawn black or white, so its update is DU.
+fn a_change_inside_a_pressed_box_is_du() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    let before = r.controller().log.len();
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    r.change(|c| c.set_tint(true));
+    finger(&mut r, false);
+    settle(&mut r)?;
+    eq(shows(&mut r, before), vec![Waveform::Du; 3])?;
+    let expected = pad_thresholded(&fresh(|c| c.set_tint(true)));
+    eq(r.shown().levels == expected, true)?;
+    eq(r.controller().panel.levels == expected, true)?;
+    eq(r.black_and_white_boxes(), &[PAD][..])
+}
+
+/// A page turn brings the antialiasing back, and settles every DU area.
+fn a_page_turn_ends_the_black_and_white_boxes_and_the_du_areas() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    finger(&mut r, false);
+    settle(&mut r)?;
+    eq(r.du_areas().areas().is_empty(), false)?;
+    r.redraw(|c| c.set_wash(true));
+    settle(&mut r)?;
+    eq(r.black_and_white_boxes().is_empty(), true)?;
+    eq(
+        (r.du_areas().areas().len(), r.du_areas().whole()),
+        (0, false),
+    )?;
+    eq(r.shown().levels == fresh(|c| c.set_wash(true)).levels, true)
+}
+
+/// A change that sends the whole screen draws every box antialiased, not only those it changed.
+fn a_whole_screen_advance_ends_the_black_and_white_boxes() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    eq(p.black_and_white(PAD), true)?;
+    // Only the pad's box is thresholded; the change below leaves it alone.
+    let sent = p.advance(|c| c.set_wash(true), &Zones::default());
+    eq(sent.len(), 1)?;
+    eq(sent[0].area == E1003.screen(), true)?;
+    eq(p.black_and_white_boxes().is_empty(), true)?;
+    eq(p.shown().levels == fresh(|c| c.set_wash(true)).levels, true)
+}
+
+/// The list holds so many boxes; past it the press is refused, and nothing is changed.
+fn a_full_list_of_boxes_refuses_one_more_and_leaves_the_frame() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    let box_at = |n: u16| Rect::new(16 * (n % 100), 1000 + 16 * (n / 100), 8, 8);
+    for n in 0..64 {
+        eq(p.black_and_white(box_at(n)), true)?;
+    }
+    let kept = p.shown().levels.clone();
+    // One that a listed box holds is already so.
+    eq(p.black_and_white(Rect::new(0, 1000, 4, 4)), true)?;
+    eq(p.black_and_white(box_at(64)), false)?;
+    eq(
+        (p.black_and_white_boxes().len(), p.shown().levels == kept),
+        (64, true),
+    )
+}
+
 /// For `advance` and `redraw` alike. The scheduler's promotion of queued updates rests on it.
 fn changed_pixels_lie_inside_the_updates() -> Result<(), String> {
     type Change = fn(&Pipe);
@@ -1281,6 +1446,30 @@ fn main() {
         GOLDENS.as_ref(),
         vec![
             Case::new("on_the_main_thread", on_the_main_thread),
+            Case::new(
+                "a_control_is_black_and_white_from_the_ink_of_its_press",
+                a_control_is_black_and_white_from_the_ink_of_its_press,
+            ),
+            Case::new(
+                "a_press_forgotten_before_its_ink_leaves_the_control_antialiased",
+                a_press_forgotten_before_its_ink_leaves_the_control_antialiased,
+            ),
+            Case::new(
+                "a_change_inside_a_pressed_box_is_du",
+                a_change_inside_a_pressed_box_is_du,
+            ),
+            Case::new(
+                "a_page_turn_ends_the_black_and_white_boxes_and_the_du_areas",
+                a_page_turn_ends_the_black_and_white_boxes_and_the_du_areas,
+            ),
+            Case::new(
+                "a_whole_screen_advance_ends_the_black_and_white_boxes",
+                a_whole_screen_advance_ends_the_black_and_white_boxes,
+            ),
+            Case::new(
+                "a_full_list_of_boxes_refuses_one_more_and_leaves_the_frame",
+                a_full_list_of_boxes_refuses_one_more_and_leaves_the_frame,
+            ),
             Case::new(
                 "changed_pixels_lie_inside_the_updates",
                 changed_pixels_lie_inside_the_updates,

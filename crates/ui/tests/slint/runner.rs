@@ -27,6 +27,8 @@ struct Rig {
     finger: Option<(u16, u16)>,
     reported: Duration,
     events: Vec<Event>,
+    /// How many pixels the last `tap` left under-driven.
+    light: usize,
 }
 
 /// `set` puts the app in its first state. Returns once the first page is shown and prepared.
@@ -50,6 +52,7 @@ fn rig(set: impl FnOnce(&ui::App)) -> Result<Rig, String> {
         finger: None,
         reported: Duration::ZERO,
         events: Vec::new(),
+        light: 0,
     })
 }
 
@@ -119,6 +122,9 @@ impl Rig {
         at: (u16, u16),
         calm: &Frame,
     ) -> Result<(Vec<Command>, Option<Rect>), String> {
+        // The panel as it is, with the boxes pressed before this one black and white.
+        let calm = self.expect(calm);
+        let before = self.r.controller().panel.levels.clone();
         self.r.controller().log.clear();
         let start = self.now();
         self.touch(at);
@@ -127,10 +133,26 @@ impl Rig {
         let sent: Vec<Command> = model.log.iter().map(|(_, c)| *c).collect();
         // Sent at the report, and back 13 ms later.
         eq((model.log[0].0, model.now()), (start, start + ms(13)))?;
-        let pressed = Image::of(&model.panel).changed_from(&Image::of(calm));
+        let pressed = Image::of(&model.panel).changed_from(&Image::of(&calm));
+        let held = model.panel.levels.clone();
         self.run(300)?;
         self.lift();
         self.settle()?;
+        // What the release leaves under-driven: the pixels the press drove that it keeps.
+        let after = self.expect(&calm).levels;
+        self.light = kept_by_the_release(&before, &held, &after);
+        // The press's ink is in a listed box, which lies in the control's drawn box.
+        let control = ui::controls(self.r.next()).into_iter();
+        if let Some((c, p)) = control
+            .into_iter()
+            .find(|c| c.tap.contains(at.0, at.1))
+            .zip(pressed)
+        {
+            let mut listed = self.r.black_and_white_boxes().iter();
+            let found = listed.any(|b| b.holds(p) && c.drawn.holds(*b));
+            eq(found, true)
+                .map_err(|e| format!("{p:?} in {:?}: {e}", self.r.black_and_white_boxes()))?;
+        }
         Ok((sent, pressed))
     }
 
@@ -147,14 +169,56 @@ impl Rig {
         self.settle()
     }
 
-    /// The panel shows `calm`, driven in full.
-    fn shows(&mut self, calm: &Frame) -> Result<(), String> {
-        let model = self.r.controller();
-        eq(
-            (model.panel.levels == calm.levels, model.under_driven()),
-            (true, 0),
-        )
+    /// `calm` as the panel shows it: black and white inside the boxes of the controls pressed
+    /// since the last page turn, and as drawn everywhere else.
+    fn expect(&self, calm: &Frame) -> Frame {
+        let mut frame = Frame {
+            panel: E1003,
+            levels: calm.levels.clone(),
+        };
+        for b in self.r.black_and_white_boxes() {
+            // The box on the grid, one level a byte.
+            let area = b.aligned(&E1003);
+            let mut levels = E1003.unpack(area.w, &frame.area(area));
+            for y in b.y..b.bottom() {
+                for x in b.x..b.right() {
+                    let at =
+                        usize::from(y - area.y) * usize::from(area.w) + usize::from(x - area.x);
+                    levels[at] = if levels[at] > 7 { 15 } else { 0 };
+                }
+            }
+            let packed = E1003.pack(area.w, &levels);
+            for (row, y) in (area.y..area.bottom()).enumerate() {
+                let words = area.words();
+                frame
+                    .span_mut(area.x, y, area.w)
+                    .copy_from_slice(&packed[row * words..(row + 1) * words]);
+            }
+        }
+        frame
     }
+
+    /// The panel shows `calm` with the pressed controls' boxes black and white.
+    fn shows(&mut self, calm: &Frame) -> Result<(), String> {
+        let expected = self.expect(calm);
+        eq(self.r.controller().panel.levels == expected.levels, true)
+    }
+
+    /// A page turn: every box is antialiased again, and nothing is left under-driven.
+    fn turned(&mut self) -> Result<(), String> {
+        eq(self.r.black_and_white_boxes().len(), 0)?;
+        eq(self.r.controller().under_driven(), 0)
+    }
+}
+
+/// How many pixels `held`, a frame the panel showed with a press, drives from `before` to a
+/// level that `after` keeps: a DU release does not drive them again, so they stay under-driven.
+fn kept_by_the_release(before: &[u16], held: &[u16], after: &[u16]) -> usize {
+    let nibbles = |w: u16| (0..4).map(move |n| w >> (4 * n) & 0xF);
+    let all = before.iter().zip(held).zip(after);
+    let words = all.map(|((b, h), a)| (nibbles(*b), nibbles(*h), nibbles(*a)));
+    let kept = words.map(|(b, h, a)| b.zip(h).zip(a).filter(|((b, h), a)| b != h && h == a));
+    kept.map(Iterator::count).sum()
 }
 
 /// A new app after `set`, drawn whole.
@@ -215,6 +279,7 @@ pub fn a_tap_in_a_gutter_goes_to_the_nearer_control() -> Result<(), String> {
         rig.run(50)?;
         rig.lift();
         rig.settle()?;
+        let calm = rig.expect(&calm);
         let changed = Image::of(&rig.r.controller().panel).changed_from(&Image::of(&calm));
         eq(changed.is_some_and(|c| target.holds(c)), inked)?;
     }
@@ -326,6 +391,7 @@ pub fn a_page_turn_after_looks_were_prepared_shows_the_new_page() -> Result<(), 
         rig.r.redraw(|app| app.set_view(view));
         rig.settle()?;
         let calm = fresh(|app| app.set_view(view));
+        rig.turned()?;
         rig.shows(&calm)?;
         // The pressed frame holds nothing the panel could show before a press.
         eq(rig.r.shown().levels == calm.levels, true)?;
@@ -512,7 +578,8 @@ pub fn the_kept_frame_equals_a_fresh_render_after_every_step() -> Result<(), Str
         lit.set_row_data(i, !lit.row_data(i).unwrap());
     };
     let kept = |rig: &Rig, step: usize| {
-        let same = rig.r.shown().levels == twin.render(&Zones::default()).levels;
+        let expected = rig.expect(&twin.render(&Zones::default()));
+        let same = rig.r.shown().levels == expected.levels;
         same.then_some(()).ok_or(format!("step {step}"))
     };
     for step in 0..48 {
@@ -662,45 +729,45 @@ pub fn a_page_of_the_today_list_is_a_partial_update_over_its_card() -> Result<()
 }
 
 /// A tap on these pages changes no pixel of the page: only the control's own area is loaded or
-/// shown, and the release is in the control's own waveform.
+/// shown, and both shows are DU, as its box is black and white from the press.
+///
+/// The press is on the fast table, which under-drives, and a DU release does not drive a pixel
+/// that keeps the level the press gave it. Those pixels stay slightly light until the next GC16
+/// of their area, and the test counts them exactly.
 pub fn an_ordinary_tap_changes_nothing_under_the_held_control() -> Result<(), String> {
-    use Waveform::{Du, Gc16};
-    // DU for the checkboxes, black and white, GC16 where a press ends grey: Back and Close, the
-    // first row, the lights' circle on, the checked row (its tick is grey), the other circle, the
-    // third row, the text button and the two icon buttons. The pager's down turns the list, so it
-    // is left to the pager's own test.
-    let own = vec![Gc16, Gc16, Du, Gc16, Gc16, Gc16, Du, Gc16, Gc16, Gc16];
-    let pages = [(View::Controls, own)];
-    for (view, own) in pages {
-        let mut released = Vec::new();
-        let mut rig = rig(|app| app.set_view(view))?;
-        let calm = fresh(|app| app.set_view(view));
-        for c in ui::controls(rig.r.next())
-            .into_iter()
-            .filter(|c| c.drawn != DOWN)
-        {
-            rig.tap(centre(c.tap), &calm)?;
-            let log = rig.r.controller().log.clone();
-            let areas: Vec<Rect> = (log.iter())
-                .filter_map(|(_, c)| match *c {
-                    Command::Load(a) | Command::Show(a, _) => Some(a),
-                    Command::Table(_) => None,
-                })
-                .collect();
-            let shows: Vec<Waveform> = (log.iter())
-                .filter_map(|(_, c)| match *c {
-                    Command::Show(_, w) => Some(w),
-                    _ => None,
-                })
-                .collect();
-            eq(areas.iter().all(|a| *a == areas[0]), true)?;
-            eq((shows.len(), shows[0]), (2, Waveform::Du))?;
-            released.push(shows[1]);
-            rig.shows(&calm)?;
-        }
-        eq((view as u8, released), (view as u8, own))?;
+    let mut light = 0;
+    let mut rig = rig(|app| app.set_view(View::Controls))?;
+    let calm = fresh(|app| app.set_view(View::Controls));
+    let mut released = 0;
+    for c in ui::controls(rig.r.next())
+        .into_iter()
+        .filter(|c| c.drawn != DOWN)
+    {
+        rig.tap(centre(c.tap), &calm)?;
+        let log = rig.r.controller().log.clone();
+        let areas: Vec<Rect> = (log.iter())
+            .filter_map(|(_, c)| match *c {
+                Command::Load(a) | Command::Show(a, _) => Some(a),
+                Command::Table(_) => None,
+            })
+            .collect();
+        let shows: Vec<Waveform> = (log.iter())
+            .filter_map(|(_, c)| match *c {
+                Command::Show(_, w) => Some(w),
+                _ => None,
+            })
+            .collect();
+        eq(areas.iter().all(|a| *a == areas[0]), true)?;
+        eq(shows, vec![Waveform::Du, Waveform::Du])?;
+        rig.shows(&calm)?;
+        // Each control's pixels are its own, so what it left adds to what the others did.
+        light += rig.light;
+        eq(rig.r.controller().under_driven(), light)?;
+        released += 1;
     }
-    Ok(())
+    eq(released, 10)?;
+    // Some control's press drove a pixel its release keeps.
+    eq(light > 0, true)
 }
 
 /// `view` with the clock at `minute`, drawn whole through the app's cuts.

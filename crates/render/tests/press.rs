@@ -121,6 +121,8 @@ struct Rig {
     /// When the scheduler first settled, and the panel's hash then.
     start: Duration,
     began: u32,
+    /// The presses whose ink started, as `take_inked` gave them.
+    inked: Vec<(usize, Rect)>,
 }
 
 impl Rig {
@@ -146,6 +148,7 @@ impl Rig {
             page: levels(E1003.screen(), usize::MAX, 0),
             start,
             began,
+            inked: Vec::new(),
         };
         // Idle: every pressed look into memory, then the fast table. D has no look.
         rig.steps(None);
@@ -171,6 +174,7 @@ impl Rig {
                 .step(&mut self.m, &self.page, &self.pressed.levels)
                 .expect("the model faulted");
             assert_eq!(self.m.log.len(), sent + usize::from(did));
+            self.inked.extend(self.s.take_inked());
             if !did && to.is_none() && self.s.settled() {
                 return;
             } else if !did {
@@ -676,27 +680,58 @@ fn after_random_presses_and_updates_the_panel_is_the_expected_frame() {
     assert!(r.waits(0) && r.waits(1) && r.waits(2) && r.memory_is_clean());
 }
 
+/// The pixels of control `i`'s area that its press drove (`pressed`, against `was`, the page
+/// before it) and that a release to `page` keeps at that level: a DU release skips them, so
+/// they stay under-driven until a GC16.
+fn kept_under_driven(
+    r: &Rig,
+    i: usize,
+    (was, pressed): (&[u16], &[u16]),
+    page: &[u16],
+) -> Vec<(u16, u16)> {
+    let area = r.looks[i].area;
+    let grid = |words: &[u16]| E1003.unpack(area.w, words);
+    let (was, pressed, page) = (grid(was), grid(pressed), grid(page));
+    let points = (area.y..area.bottom()).flat_map(|y| (area.x..area.right()).map(move |x| (x, y)));
+    let kept = |(n, _): &(usize, (u16, u16))| was[*n] != pressed[*n] && pressed[*n] == page[*n];
+    points.enumerate().filter(kept).map(|(_, p)| p).collect()
+}
+
 #[test]
 fn a_release_shows_the_kept_frame_even_after_a_change_under_the_held_control() {
     let mut r = Rig::new();
     let (area, was) = (r.looks[1].area, r.page_at(1));
-    r.play(&[(0, BY_B), (300, Flip(OVER_B))]);
+    r.play(&[(0, BY_B)]);
+    r.steps(Some(250));
+    let drove = r.pressed_at(1);
+    r.play(&[(300, Flip(OVER_B))]);
     r.steps(Some(600));
     // The release that waits in memory is the changed page, not the look B had.
     assert!(r.page_at(1) != was);
     assert_eq!(at(&r.m.memory, area), r.page_at(1));
     r.run(&[(900, Lift)]);
-    let page = levels(E1003.screen(), usize::MAX, r.flips);
-    assert!(r.m.panel.levels == page && r.m.under_driven() == 0 && r.s.settled());
+    // The update was DU, so the release is DU too, over the changed page.
+    let said = r.said();
+    assert_eq!(said, "B:Du real B:load B:load B:Du U:load U:Du B:load fast");
+    // The panel shows the page, with the pixels the press drove and that keep their level still
+    // under-driven (slightly light on the real panel): the press's table under-drives them and
+    // a DU release skips them.
+    let kept = kept_under_driven(&r, 1, (&was, &drove), &r.page_at(1));
+    assert!(!kept.is_empty());
+    assert_eq!(r.m.under_driven(), kept.len());
+    assert!(r.m.panel.levels == r.page);
+    assert!(r.s.settled());
 }
 
 #[test]
-fn a_release_is_gc16_only_when_an_update_touched_the_held_control() {
+fn a_release_is_gc16_only_when_a_gc16_update_touched_the_held_control() {
     // B's release, and the pixels left under-driven, in a tap with `update` given while B is held.
     let tap = |update: Option<(u16, Waveform)>| {
         let mut r = Rig::new();
+        let was = r.page_at(1);
         r.play(&[(0, BY_B)]);
         r.steps(Some(300));
+        let drove = r.pressed_at(1);
         if let Some((cells, waveform)) = update {
             let update = Update {
                 waveform,
@@ -706,20 +741,28 @@ fn a_release_is_gc16_only_when_an_update_touched_the_held_control() {
             set_controls(&mut r.s, &mut r.pressed, r.flips);
         }
         r.run(&[(600, Lift)]);
-        assert!(r.m.panel.levels == r.page && r.s.settled());
+        assert!(r.s.settled());
         let said = r.said();
         let mut shows = said
             .split(' ')
             .filter(|w| w.starts_with("B:") && !w.ends_with("load"));
-        (shows.nth(1).unwrap().to_string(), r.m.under_driven())
+        let release = shows.nth(1).unwrap().to_string();
+        let kept = kept_under_driven(&r, 1, (&was, &drove), &r.page_at(1)).len();
+        (release, r.m.under_driven(), kept)
     };
-    let (du, gc16) = (("B:Du".to_string(), 0), ("B:Gc16".to_string(), 0));
-    assert_eq!(tap(None), du);
-    // The update's own waveform makes no difference.
-    assert_eq!(tap(Some((BESIDE, Waveform::Gc16))), du);
-    assert_eq!(tap(Some((BESIDE, Waveform::Du))), du);
-    assert_eq!(tap(Some((OVER_B, Waveform::Du))), gc16);
-    assert_eq!(tap(Some((OVER_B, Waveform::Gc16))), gc16);
+    // A press that changes only what its release redrives leaves nothing.
+    let clean = ("B:Du".to_string(), 0, 0);
+    assert_eq!(tap(None), clean);
+    assert_eq!(tap(Some((BESIDE, Waveform::Gc16))), clean);
+    assert_eq!(tap(Some((BESIDE, Waveform::Du))), clean);
+    // A DU update over it is black and white, so the release stays DU; the pixels the press drove
+    // and the update left at that level stay under-driven.
+    let (release, under, kept) = tap(Some((OVER_B, Waveform::Du)));
+    assert_eq!(release, "B:Du");
+    assert_eq!((kept > 0, under), (true, kept), "{kept} {under}");
+    // Only a GC16 update makes the release GC16, and it settles everything.
+    assert_eq!(tap(Some((OVER_B, Waveform::Gc16))).0, "B:Gc16");
+    assert_eq!(tap(Some((OVER_B, Waveform::Gc16))).1, 0);
 }
 
 #[test]
@@ -950,4 +993,83 @@ fn nothing_is_streamed_between_a_load_and_its_shows() {
     assert_eq!(r.said().matches(":load").count(), 1);
     r.steps(None);
     assert!(r.s.open());
+}
+
+#[test]
+fn a_press_gives_its_box_once_its_ink_starts_and_the_areas_it_drove_are_du() {
+    let mut r = Rig::new();
+    r.play(&[(100, ON_A)]);
+    // The touch alone gives nothing: the ink has not started.
+    assert!(r.inked.is_empty() && r.s.du_areas().areas().is_empty());
+    r.steps(Some(200));
+    assert_eq!(r.inked, [(0, BOXES[0].0)]);
+    assert_eq!(r.s.du_areas().areas(), [r.looks[0].area]);
+    r.run(&[(600, Lift)]);
+    // A's release is GC16, as its rig look says (a grey top row): A's area is settled.
+    assert_eq!(r.inked.len(), 1);
+    assert!(r.s.du_areas().areas().is_empty() && !r.s.du_areas().whole());
+    // B's is DU, press and release, so its area stays until a GC16.
+    r.run(&[(2000, BY_B), (2300, Lift)]);
+    assert_eq!(r.inked.len(), 2);
+    assert_eq!(r.s.du_areas().areas(), [r.looks[1].area]);
+    // A GC16 update over it settles it; a DU one beside it adds its own area.
+    let beside = r.flip(BESIDE);
+    r.s.update(Update {
+        waveform: Waveform::Du,
+        ..beside
+    });
+    r.steps(None);
+    assert_eq!(r.s.du_areas().areas().len(), 2);
+    let over = Update {
+        waveform: Waveform::Gc16,
+        ..r.flip(OVER_B)
+    };
+    let area = over.area;
+    r.s.update(over);
+    r.steps(None);
+    assert!(r.s.du_areas().areas().iter().all(|a| !area.holds(*a)));
+    // The whole screen settles all.
+    r.s.update(Update {
+        area: E1003.screen(),
+        waveform: Waveform::Gc16,
+        clear_ghost: false,
+    });
+    r.steps(None);
+    assert!(r.s.du_areas().areas().is_empty() && !r.s.du_areas().whole());
+}
+
+#[test]
+fn a_press_forgotten_before_its_ink_gives_no_box_in_any_order() {
+    // An update over A queued ahead of the touch, a second one after it: the touch is
+    // forgotten whether it arrives before the first update's waveform ends or the second comes
+    // before the ink starts.
+    for (touch, second) in [(100, 150), (100, 400), (50, 60)] {
+        let mut r = Rig::new();
+        r.play(&[(0, Flip(OVER_A)), (touch, ON_A), (second, Flip(OVER_A))]);
+        r.run(&[(1000, Lift)]);
+        assert!(
+            r.inked.is_empty(),
+            "touch {touch}, second {second}: {:?}",
+            r.inked
+        );
+        assert!(r.s.timings().is_empty());
+    }
+    // With no second update, the same touch inks once the first is shown.
+    let mut r = Rig::new();
+    r.play(&[(0, Flip(OVER_A)), (100, ON_A)]);
+    r.run(&[(1000, Lift)]);
+    assert_eq!(r.inked, [(0, BOXES[0].0)]);
+}
+
+#[test]
+fn a_press_is_forgotten_only_before_its_ink() {
+    // The same second update after the ink does not forget it: the box stays given.
+    let mut r = Rig::new();
+    r.play(&[(0, ON_A)]);
+    r.steps(Some(300));
+    assert_eq!(r.inked.len(), 1);
+    r.play(&[(400, Flip(OVER_A))]);
+    r.run(&[(800, Lift)]);
+    assert_eq!(r.inked.len(), 1);
+    assert!(r.s.timings().len() == 1);
 }

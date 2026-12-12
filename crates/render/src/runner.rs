@@ -138,6 +138,18 @@ impl<T, C: Controller> Runner<T, C> {
         &mut self.controller
     }
 
+    /// What the panel shows with DU since it last had a GC16, and so what the pipeline's kept
+    /// frame holds thresholded there or not.
+    pub fn du_areas(&self) -> &crate::DuAreas {
+        self.scheduler.du_areas()
+    }
+
+    /// The boxes of the controls whose press was shown since the last whole-screen draw: the
+    /// kept frame is black and white in them, as the panel is.
+    pub fn black_and_white_boxes(&self) -> &[Rect] {
+        self.pipeline.black_and_white_boxes()
+    }
+
     /// The pipeline's kept frame, with no control pressed.
     pub fn shown(&self) -> &Frame {
         self.pipeline.shown()
@@ -301,6 +313,13 @@ impl<T, C: Controller> Runner<T, C> {
             &self.pipeline.pressed().levels,
         );
         let sent = self.scheduler.step(&mut self.controller, shown, pressed)?;
+        // The panel shows a control's box black and white from its press's ink, so the kept
+        // frame does from then; before it, a press that is forgotten changes nothing.
+        if let Some((i, area)) = self.scheduler.take_inked()
+            && !self.pipeline.black_and_white(area)
+        {
+            self.scheduler.release_in_gc16(i);
+        }
         let event = self.events.pop();
         if let Some(Event::Tap((x, y))) = event {
             self.pipeline.tap(x, y);

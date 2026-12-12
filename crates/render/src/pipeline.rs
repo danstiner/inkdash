@@ -156,9 +156,13 @@ fn covers_whole(panel: &Panel, covered: u32) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Look {
     pub area: Rect,
-    /// The waveform that releases it: GC16 when a pixel of the release ends grey.
+    /// The waveform that releases it: always DU, as the control's box is black and white from
+    /// its first press (`Pipeline::black_and_white`).
     pub release: Waveform,
 }
+
+/// Boxes `Pipeline::black_and_white` keeps room for.
+const BW_BOXES: usize = 64;
 
 /// What the pressed frame holds outside a live look: nothing that is read, so a grey that no
 /// page uses shows at once if it ever is.
@@ -179,6 +183,13 @@ pub struct Pipeline<T> {
     pending: Vec<Rect>,
     /// The picture zones of the last draw into `shown`, and its cut zones.
     zones: (Vec<Rect>, Vec<Rect>),
+    /// The boxes made black and white since the last whole-screen draw: what is drawn in them
+    /// is thresholded as it is written, so every change there is DU. The kept frame holds
+    /// exactly what the panel shows, so a box is listed only once its control's press is
+    /// inked.
+    bw: Vec<Rect>,
+    /// One row of a draw, made black or white.
+    line: Vec<u16>,
 }
 
 /// Adds to `pending`, on the grid, each rect of `a` that `b` lacks.
@@ -218,6 +229,27 @@ fn black_or_white(panel: &Panel, area: Rect, inside: Rect, levels: &mut [u16]) {
     }
 }
 
+/// `new`, a row of a draw whose first pixel is at (`x`, `y`), with each part of it inside a box
+/// of `bw` made black or white. A row that meets no box is `new` itself; else it is `line`.
+fn black_and_white_row<'a>(
+    panel: &Panel,
+    bw: &[Rect],
+    line: &'a mut Vec<u16>,
+    (x, y): (u16, u16),
+    new: &'a [u16],
+) -> &'a [u16] {
+    let row = Rect::new(x, y, width(new), 1);
+    if !bw.iter().any(|b| b.intersects(&row)) {
+        return new;
+    }
+    line.clear();
+    line.extend_from_slice(new);
+    for inside in bw.iter().filter_map(|b| b.overlap(&row)) {
+        black_or_white(panel, row, inside, line);
+    }
+    line
+}
+
 /// Adds `area` to `pending` unless an area there holds it already.
 fn note(pending: &mut Vec<Rect>, area: Rect) {
     if !pending.iter().any(|held| held.holds(area)) {
@@ -243,6 +275,8 @@ impl<T> Pipeline<T> {
             drawn: false,
             pending: Vec::new(),
             zones: Default::default(),
+            bw: Vec::with_capacity(BW_BOXES),
+            line: Vec::with_capacity(usize::from(panel.width).div_ceil(4)),
         }
     }
 
@@ -293,6 +327,8 @@ impl<T> Pipeline<T> {
             return vec![self.whole()];
         }
         change(&self.live.1);
+        // A turn brings the antialiasing back: every pixel is drawn, and compared, as it is.
+        self.bw.clear();
         self.pending.clear();
         self.send(vec![self.panel.screen()], zones, None, Some(rows))
     }
@@ -307,6 +343,7 @@ impl<T> Pipeline<T> {
     }
 
     fn draw_whole(&mut self, zones: &Zones) {
+        self.bw.clear();
         self.keep(zones);
         let shown = &mut self.shown;
         self.live
@@ -358,7 +395,16 @@ impl<T> Pipeline<T> {
             areas.swap_remove(j);
         }
         // Ink lands up to `bleed` px outside its item, so items that near an area ink it too.
-        self.send(areas, zones, Some(self.bleed), None)
+        let sent = self.send(areas, zones, Some(self.bleed), None);
+        let screen = self.panel.screen();
+        if !self.bw.is_empty() && sent.iter().any(|u| u.area == screen) {
+            // The whole screen goes out as it is kept, and the kept frame is black and white in
+            // boxes this change did not draw: draw them as they are, so the turn is antialiased
+            // everywhere.
+            self.bw.clear();
+            self.send(vec![screen], zones, None, None);
+        }
+        sent
     }
 
     /// Draws `areas`, which are on the grid and do not overlap, into the frame shown, and
@@ -377,11 +423,13 @@ impl<T> Pipeline<T> {
         self.keep(zones);
         let mut changed = vec![Changed::default(); areas.len()];
         let (shown, panel) = (&mut self.shown, self.panel);
+        let (bw, line) = (&self.bw, &mut self.line);
         // The whole screen is sure to be sent once one area's changes cover its share, as the
         // changes only grow; its rows are then handed over.
         let (mut sure, mut reported) = (false, 0);
         let row = |x, y, new: &[u16]| {
             let _profile = profile::enter(profile::Part::Compare);
+            let new = black_and_white_row(&panel, bw, line, (x, y), new);
             let old = shown.span_mut(x, y, width(new));
             let area = areas.iter().position(|a| a.contains(x, y));
             debug_assert!(area.is_some(), "a row at ({x}, {y}), outside every area");
@@ -494,18 +542,33 @@ impl<T> Pipeline<T> {
         if let Some(inside) = c.drawn.overlap(&area) {
             black_or_white(&panel, screen, inside, &mut self.pressed.levels);
         }
-        let tops = Panel::flat(panel.levels - 1);
-        let grey = (area.y..area.bottom()).any(|y| {
-            let (kept, pressed) = (
-                self.shown.span(area.x, y, area.w),
-                self.pressed.span(area.x, y, area.w),
-            );
-            kept.iter()
-                .zip(pressed)
-                .any(|(n, p)| ends_grey(n ^ p, *n, tops) != 0)
-        });
-        let release = if grey { Waveform::Gc16 } else { Waveform::Du };
-        Some(Look { area, release })
+        // The kept frame is made black and white over the control's box at its press.
+        Some(Look {
+            area,
+            release: Waveform::Du,
+        })
+    }
+
+    /// From now until the next whole-screen draw, `area` (a pressed control's box, whose press is
+    /// shown) is black and white: the kept frame is made so there, and what is drawn in it later
+    /// is, so the release and every change in it are DU. The panel shows the same, as the press
+    /// is shown. Returns `false`, doing nothing, when `BW_BOXES` boxes are listed already.
+    pub fn black_and_white(&mut self, area: Rect) -> bool {
+        if self.bw.iter().any(|b| b.holds(area)) {
+            return true;
+        }
+        if self.bw.len() == BW_BOXES {
+            return false;
+        }
+        self.bw.push(area);
+        let (panel, screen) = (self.panel, self.panel.screen());
+        black_or_white(&panel, screen, area, &mut self.shown.levels);
+        true
+    }
+
+    /// The boxes made black and white since the last whole-screen draw.
+    pub fn black_and_white_boxes(&self) -> &[Rect] {
+        &self.bw
     }
 
     /// A touch on the component. What it changes is drawn by the next `advance` or `redraw`.
