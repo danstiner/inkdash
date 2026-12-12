@@ -106,6 +106,7 @@ impl Net {
                 }
                 Err(e) => {
                     failures += 1;
+                    crate::ota::attempt_failed();
                     let wait = link::backoff(failures);
                     log::warn!("wifi: join failed: {e}; again in {} s", wait.as_secs());
                     // A failed connect may leave the driver half-way; the retry starts clean.
@@ -220,10 +221,12 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
     let first_state = Cell::new(false);
     let connect = |s: &Settings| -> io::Result<_> {
         if !up_now.load(Ordering::Acquire) {
+            crate::ota::attempt_failed();
             return Err(io::ErrorKind::NotConnected.into());
         }
         match link::plain(s, &timing) {
             Ok(stream) => {
+                crate::ota::connected();
                 if connected.get().is_none() {
                     let at = Instant::now();
                     connected.set(Some(at));
@@ -237,6 +240,7 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
                 Ok(stream)
             }
             Err(e) => {
+                crate::ota::attempt_failed();
                 if (s.host.as_str(), s.port).to_socket_addrs().is_err() {
                     log::warn!("link: lookup failed");
                 } else {
@@ -250,6 +254,7 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
         match change {
             // A frame came in, and the changes it made have been told: the time is fresh.
             Change::Heard => {
+                crate::ota::contact();
                 if let Some(now) = link.utc(Instant::now()) {
                     clock::set(now);
                 }
@@ -260,6 +265,13 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
             Change::State => {}
         }
         log::info!("state: {change:?}");
+        // A state, or a frame the add-on's version does not match, is the add-on speaking.
+        if matches!(
+            change,
+            Change::State | Change::Status(Status::Online | Status::UpdateNeeded)
+        ) {
+            crate::ota::contact();
+        }
         if change == Change::State && !first_state.get() {
             first_state.set(true);
             if let Some(at) = connected.get() {

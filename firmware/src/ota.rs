@@ -1,0 +1,233 @@
+//! The running slot and its version, the confirmation that lets the bootloader keep it, and the
+//! reboot when the add-on stays out of reach.
+//!
+//! The bootloader replaces a pending slot only at a reset, so a start-up that fails calls
+//! `fail`, and a device that cannot reach the add-on for an hour resets, which rolls back a
+//! pending slot too (see `link::confirm`). No task watchdog panics for this: a long render or
+//! flash write could trip it in the product.
+
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::Duration;
+
+use esp_idf_svc::hal::reset;
+use esp_idf_svc::ota::{EspOta, SlotState};
+use esp_idf_svc::systime::EspSystemTime;
+use link::confirm::{Decision, Seen, decide, wait};
+
+/// The wait before the first reboot, and the longest wait. The `short-backoff` feature, for
+/// the bench, shortens them to watch the backoff in under three minutes; no product build has it.
+#[cfg(not(feature = "short-backoff"))]
+const FIRST: Duration = link::confirm::FIRST_WAIT;
+#[cfg(not(feature = "short-backoff"))]
+const MAX: Duration = link::confirm::MAX_WAIT;
+#[cfg(feature = "short-backoff")]
+const FIRST: Duration = Duration::from_secs(20);
+#[cfg(feature = "short-backoff")]
+const MAX: Duration = Duration::from_secs(80);
+/// How often `watch` looks.
+const POLL: Duration = Duration::from_millis(500);
+const WATCH_STACK: usize = 8 * 1024;
+
+static FIRST_FRAME: AtomicBool = AtomicBool::new(false);
+static CONTACT: AtomicBool = AtomicBool::new(false);
+/// Seconds after boot, plus one, when attempts to reach the add-on began failing; 0 for none.
+static FAILING_SINCE: AtomicU32 = AtomicU32::new(0);
+
+/// The reboots in a row without contact, kept in RTC memory that a software reset leaves
+/// alone and flash never sees. The top 24 bits are `RTC_MAGIC` and the low 8 the count; a
+/// power-on leaves anything there, so a word without the magic reads as 0. Only plain loads and
+/// stores touch it, and the initial value is never loaded.
+#[unsafe(link_section = ".rtc_noinit")]
+static RTC_STEP: AtomicU32 = AtomicU32::new(0);
+const RTC_MAGIC: u32 = 0x00C0_FFEE;
+
+fn step() -> u32 {
+    let word = RTC_STEP.load(Ordering::Relaxed);
+    if word >> 8 == RTC_MAGIC {
+        word & 0xff
+    } else {
+        0
+    }
+}
+
+fn set_step(step: u32) {
+    RTC_STEP.store(RTC_MAGIC << 8 | step.min(0xff), Ordering::Relaxed);
+}
+
+/// `3600 s` as `1 h`, anything else in seconds.
+fn show(d: Duration) -> String {
+    match d.as_secs() {
+        s if s >= 3600 && s % 3600 == 0 => format!("{} h", s / 3600),
+        s => format!("{s} s"),
+    }
+}
+
+/// Logs the running slot's label and the app's version, and the slot a rollback left behind.
+/// Each query is logged on its own, so one failure does not hide the others.
+pub fn log_running() {
+    let ota = match EspOta::new() {
+        Ok(ota) => ota,
+        Err(e) => return log::error!("ota: {e:?}"),
+    };
+    match ota.get_running_slot() {
+        Ok(slot) => {
+            log::info!(
+                "app: {}",
+                slot.firmware
+                    .as_ref()
+                    .map_or("unknown", |f| f.version.as_str())
+            );
+            log::info!("ota: running from {}", slot.label);
+        }
+        Err(e) => log::error!("ota: running slot: {e:?}"),
+    }
+    log::info!(
+        "ota: {} reboot(s) in a row without contact; the next after {} of failed attempts",
+        step(),
+        show(wait(step(), FIRST, MAX))
+    );
+    match ota.get_last_invalid_slot() {
+        Ok(Some(invalid)) => {
+            log::warn!("ota: {} was rolled back or never confirmed", invalid.label);
+        }
+        Ok(None) => {}
+        Err(e) => log::error!("ota: last invalid slot: {e:?}"),
+    }
+}
+
+/// The first frame is drawn.
+pub fn first_frame() {
+    FIRST_FRAME.store(true, Ordering::Release);
+}
+
+/// The add-on made contact: a state or a frame. Ends the failing and the backoff.
+pub fn contact() {
+    CONTACT.store(true, Ordering::Release);
+    FAILING_SINCE.store(0, Ordering::Release);
+    if step() != 0 {
+        set_step(0);
+    }
+}
+
+/// A connection to the add-on opened: the attempts are not failing.
+pub fn connected() {
+    FAILING_SINCE.store(0, Ordering::Release);
+}
+
+/// An attempt to reach the add-on failed (a Wi-Fi join, a connect or a lost link). Starts the
+/// clock if it is not running; time without attempts never counts.
+pub fn attempt_failed() {
+    let at = EspSystemTime.now().as_secs() as u32 + 1;
+    let _ = FAILING_SINCE.compare_exchange(0, at, Ordering::AcqRel, Ordering::Acquire);
+}
+
+/// Whether the running slot awaits confirmation.
+fn pending() -> Result<bool, esp_idf_svc::sys::EspError> {
+    Ok(EspOta::new()?.get_running_slot()?.state == SlotState::Unverified)
+}
+
+/// Confirms a pending slot on proof, and resets when the add-on stays out of reach, as
+/// `link::confirm::decide` says. `networked`: the device has the settings to reach the add-on.
+/// A device without them has no use for the thread once the slot is confirmed.
+pub fn watch(networked: bool) -> std::io::Result<()> {
+    let mut pending = pending().unwrap_or_else(|e| {
+        log::error!("ota: {e:?}");
+        false
+    });
+    if !pending && !networked {
+        return Ok(());
+    }
+    std::thread::Builder::new()
+        .name("ota".into())
+        .stack_size(WATCH_STACK)
+        .spawn(move || {
+            loop {
+                let failing_since = match FAILING_SINCE.load(Ordering::Acquire) {
+                    0 => None,
+                    s => Some(Duration::from_secs(u64::from(s - 1))),
+                };
+                let seen = Seen {
+                    pending,
+                    networked,
+                    first_frame: FIRST_FRAME.load(Ordering::Acquire),
+                    contact: CONTACT.load(Ordering::Acquire),
+                    failing_since,
+                };
+                let now = EspSystemTime.now();
+                let step = step();
+                match decide(seen, now, step, FIRST, MAX) {
+                    Decision::Wait => std::thread::sleep(POLL),
+                    Decision::Confirm => {
+                        confirm();
+                        pending = false;
+                        if !networked {
+                            return;
+                        }
+                    }
+                    Decision::Reboot | Decision::Rollback => {
+                        let rollback = pending;
+                        // A rollback hands the device to another app, which starts over.
+                        let next = if rollback { 0 } else { step + 1 };
+                        set_step(next);
+                        let why = format!(
+                            "no contact with the add-on for {}",
+                            show(wait(step, FIRST, MAX))
+                        );
+                        log::error!(
+                            "ota: {why}; {} (next wait {})",
+                            if rollback {
+                                "rolling back"
+                            } else {
+                                "rebooting"
+                            },
+                            show(wait(next, FIRST, MAX))
+                        );
+                        if rollback {
+                            fail(&why);
+                        }
+                        reset::restart()
+                    }
+                }
+            }
+        })?;
+    Ok(())
+}
+
+/// Tells the bootloader this start is healthy. A slot that was written by an update and is
+/// not confirmed before the next reset is replaced by the previous one.
+pub fn confirm() {
+    let result = EspOta::new().and_then(|mut ota| {
+        Ok(match ota.get_running_slot()?.state {
+            SlotState::Unverified => {
+                ota.mark_running_slot_valid()?;
+                "marked valid"
+            }
+            SlotState::Valid => "valid already",
+            // A USB flash erases otadata: nothing is tracked, so nothing can roll back.
+            _ => "no rollback state",
+        })
+    });
+    match result {
+        Ok(what) => log::info!("ota: {what}"),
+        Err(e) => log::error!("ota: {e:?}"),
+    }
+}
+
+/// A start-up failure: if the running slot is pending, marks it invalid and resets into the
+/// previous one. Otherwise only logs, and the caller carries on as before.
+pub fn fail(why: &str) {
+    match pending() {
+        Ok(true) => {
+            log::error!("ota: {why}; rolling back");
+            // Returns only when ESP-IDF finds no confirmed slot to go back to, as after a USB
+            // flash, which leaves the other slot with no state. The bootloader still replaces
+            // a pending slot at any reset, so reset.
+            match EspOta::new().map(|mut ota| ota.mark_running_slot_invalid_and_reboot()) {
+                Ok(e) | Err(e) => log::error!("ota: marking the slot invalid: {e}; resetting"),
+            }
+            reset::restart()
+        }
+        Ok(false) => log::error!("ota: {why}; nothing pending to roll back"),
+        Err(e) => log::error!("ota: {why}; slot state: {e:?}"),
+    }
+}

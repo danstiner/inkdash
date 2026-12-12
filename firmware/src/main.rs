@@ -4,6 +4,7 @@
 
 #[cfg(feature = "bench")]
 mod alloc;
+mod app_desc;
 #[cfg(feature = "bench")]
 mod bench;
 mod board;
@@ -15,6 +16,7 @@ mod io;
 mod live;
 #[cfg(not(feature = "bench"))]
 mod net;
+mod ota;
 #[cfg(feature = "gallery")]
 #[path = "pages/gallery.rs"]
 mod pages;
@@ -52,6 +54,15 @@ const _: () = assert!(log::STATIC_MAX_LEVEL as usize <= log::LevelFilter::Debug 
 const SLINT_STACK: usize = 128 * 1024;
 
 fn main() -> anyhow::Result<()> {
+    let started = start();
+    if let Err(e) = &started {
+        // The bootloader rolls back only at a reset, so a failed start-up asks for one.
+        ota::fail(&format!("start-up: {e:?}"));
+    }
+    started
+}
+
+fn start() -> anyhow::Result<()> {
     sys::link_patches();
     EspLogger::initialize_default();
     #[cfg(not(feature = "bench"))]
@@ -63,12 +74,11 @@ fn main() -> anyhow::Result<()> {
     }
 
     log::info!(
-        "inkDash firmware {}: ESP32-S3, PSRAM {} MB, running from {}",
-        env!("CARGO_PKG_VERSION"),
+        "inkDash firmware: ESP32-S3, PSRAM {} MB",
         // SAFETY: esp_psram_get_size has no preconditions.
         unsafe { sys::esp_psram_get_size() } / (1024 * 1024),
-        running_slot()
     );
+    ota::log_running();
     let (mut rails, panel, i2c, modem) = board::split(Peripherals::take()?)?;
     // The bench build leaves the radio off.
     #[cfg(feature = "bench")]
@@ -91,6 +101,7 @@ fn main() -> anyhow::Result<()> {
         .spawn(move || {
             if let Err(e) = run(&io, panel, &rails_up) {
                 log::error!("run: {e:?}");
+                ota::fail("run failed");
             }
             idle()
         });
@@ -102,14 +113,22 @@ fn main() -> anyhow::Result<()> {
     log::info!("boot: rails up");
     // A UI thread that has already stopped has no use for it.
     let _ = up.send(());
+    // Without the settings to reach the add-on, the first frame confirms the app.
+    #[cfg(not(feature = "bench"))]
+    let mut networked = false;
     match settings::load() {
         Ok(stored) => {
             log::info!("settings: {}", settings::describe(&stored));
             #[cfg(not(feature = "bench"))]
-            start_net(stored, modem, waker);
+            {
+                networked = start_net(stored, modem, waker);
+            }
         }
         Err(e) => log::error!("settings: {e:?}"),
     }
+    // The bench has no watcher: it confirms by itself when its cases end.
+    #[cfg(not(feature = "bench"))]
+    ota::watch(networked)?;
     let board::I2cSide { mut i2c, touch_int } = i2c.open()?;
     let Some(gt) = find_touch(&mut i2c) else {
         // The UI runs without touch; this task only keeps the bus.
@@ -120,19 +139,21 @@ fn main() -> anyhow::Result<()> {
 }
 
 /// Starts Wi-Fi and the link when both groups of settings are there; otherwise stays offline.
+/// Returns whether the device is set up to reach the add-on.
 #[cfg(not(feature = "bench"))]
 fn start_net(
     stored: link::Stored,
     modem: esp_idf_svc::hal::modem::Modem<'static>,
     waker: io::Waker,
-) {
+) -> bool {
     let (Some(wifi), Some(addon)) = (stored.wifi, stored.addon) else {
         log::info!("net: not set up; staying offline");
-        return;
+        return false;
     };
     if let Err(e) = net::start(modem, wifi, addon, waker) {
         log::error!("net: {e:?}");
     }
+    true
 }
 
 /// Looks for the touch controller, a few times: it may still be starting after the rail cycle.
@@ -194,8 +215,12 @@ fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
     let result = bench::taps(&mut board, io, declared);
     #[cfg(not(feature = "taps"))]
     let result = bench::run(&mut board, io, declared);
-    if let Err(e) = result {
-        log::error!("bench: failed: {e:?}");
+    match result {
+        Ok(()) => ota::confirm(),
+        Err(e) => {
+            log::error!("bench: failed: {e:?}");
+            ota::fail("bench failed");
+        }
     }
     idle()
 }
@@ -206,13 +231,20 @@ fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
     if finger_held(io) {
         log::info!("touch: a finger is down at start; calibrating");
         match calibrate::run(&mut board, io) {
-            Ok(()) => log::info!("calibrate: done"),
-            Err(e) => log::error!("calibrate: {e:?}"),
+            Ok(()) => {
+                log::info!("calibrate: done");
+                ota::first_frame();
+            }
+            Err(e) => {
+                log::error!("calibrate: {e:?}");
+                ota::fail("calibration failed");
+            }
         }
         idle();
     }
     if let Err(e) = serve(&mut board, io, declared) {
         log::error!("ui: {e:?}");
+        ota::fail("ui failed");
     }
     idle()
 }
@@ -320,6 +352,7 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
         t.elapsed().as_millis()
     );
     runner.controller().settle();
+    ota::first_frame();
     let mut live = pages::Live::new(&mut runner);
     let mut looks = Looks::default();
     looks.page(before, page.name());
@@ -500,19 +533,4 @@ fn log_press(t: &PressTiming, inks: &mut VecDeque<Duration>) {
         sorted[sorted.len() / 2].as_millis(),
         sorted.len()
     );
-}
-
-/// The label of the OTA slot this image runs from.
-fn running_slot() -> String {
-    // SAFETY: esp_ota_get_running_partition returns a pointer into ESP-IDF's static
-    // partition table, or null; null is handled below.
-    let partition = unsafe { sys::esp_ota_get_running_partition() };
-    if partition.is_null() {
-        return "unknown".to_string();
-    }
-    // SAFETY: partition is non-null and points to a static entry; label is a fixed
-    // 17-byte array and the read stays within it.
-    let label = unsafe { &(*partition).label };
-    let bytes: Vec<u8> = label.iter().take_while(|&&c| c != 0).copied().collect();
-    String::from_utf8_lossy(&bytes).into_owned()
 }

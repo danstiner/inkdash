@@ -59,5 +59,11 @@ CONFIG_LWIP_IRAM_OPTIMIZATION=n
 # alone, init failed (12 of 16 buffers) with 72 KB free; begun during the first draw it
 # left 151 bytes. Measured at threshold 256; it stays off, and at 16 the extra headroom
 # makes it worth a measurement.
+
+# ESP-IDF's bootloader with app rollback (scripts/flash.sh flashes it).
+# Anti-rollback (a version floor in eFuses) stays off: it cannot be undone.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=n
+
 # The streamed load's SAFETY reasoning needs the SPI master interrupt handler in IRAM.
 CONFIG_SPI_MASTER_ISR_IN_IRAM=y

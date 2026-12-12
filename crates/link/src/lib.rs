@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 mod client;
+pub mod confirm;
 mod rules;
 
 pub use client::{End, Settings, Stored, Timing, Wifi, plain, run, session};

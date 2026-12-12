@@ -85,3 +85,6 @@ I²C address `0x5d`. INT falls when a report is ready. Measured on the board:
 
 - Flash at 230,400 baud or less; above that the CH340 drops bytes (measured).
 - On a Mac with the WCH driver the serial port is `/dev/cu.wchusbserial*`.
+- `scripts/flash.sh` writes the bootloader esp-idf-sys builds, which has app rollback; espflash's own does not.
+- A slot written by an update boots once as pending. It is confirmed (`ota: marked valid`) once the first frame is shown and, on a device with settings for the add-on, the add-on has made contact (its first state or a frame). A failed start-up marks it invalid and resets, and the bootloader boots the previous slot. A device without those settings confirms after the first frame.
+- A device with settings that fails to reach the add-on for 1 hour reboots, pending or not; a pending slot is rolled back by that reset. Each reboot in a row doubles the wait (2 h, 4 h, up to 24 h), and contact resets it to 1 hour. The count lives in RTC memory, not flash. Only failed attempts count, so a device that reaches the add-on rarely is not rebooted for silence, and a device without settings never is. The `short-backoff` feature shortens the times to 20 s and 80 s for testing.

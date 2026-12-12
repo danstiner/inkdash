@@ -38,6 +38,9 @@ taps = ["bench"]
 # The wall clock reading passes a minute a second, to see the hour, the digit count and
 # midnight turn: FEATURES=fast-clock scripts/flash.sh.
 fast-clock = []
+# Test builds only: the reboot for an add-on out of reach after 20 s, doubling to 80 s, not an hour
+# to a day, to watch the backoff on the device. No product build has it.
+short-backoff = []
 # With bench, splits each page's cold and warm draw into its parts: FEATURES=bench,profile
 # scripts/bench.sh.
 profile = ["bench", "bench/profile", "dep:profile", "profile?/on"]
