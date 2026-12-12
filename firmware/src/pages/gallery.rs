@@ -142,6 +142,4 @@ impl Live {
     }
 
     pub fn poll(&mut self, _: &mut Runner<ui::App, Device>, _: &Io) {}
-
-    pub fn settled(&mut self, _: &mut Runner<ui::App, Device>) {}
 }
