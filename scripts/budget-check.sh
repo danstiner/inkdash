@@ -23,6 +23,7 @@ measure() {
             n = $0; sub(/ us median of.*$/, "", n); sub(/^.* /, "", n)
             split(name, part, "/")
             if (part[1] == "page") put("device.page." part[2] "." part[3] "_us", n)
+            else if (name == "reduce/cut") put("device.pure.reduce_cut_us", n)
             else if (part[1] == "reduce" || part[1] == "diff") more("device.pure." part[1] "_us", n)
             else if (part[1] == "pack" || part[1] == "hash") put("device.pure." part[1] "_us", n)
             else if (part[1] ~ /^(load|change|looks)$/) put("device." part[1] "." part[2] "_us", n)

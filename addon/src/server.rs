@@ -105,14 +105,22 @@ fn log_due(logged: &AtomicU64, period: u64) -> bool {
     logged.fetch_max(period, Relaxed) < period
 }
 
-/// `state` with `context` in place of its own, or as it is if it is not a state.
+/// `state` with `context` in place of its own. Bytes that are not a state go out as they are,
+/// with a warning: the device then shows the context they were built with.
 fn stamped(state: &[u8], context: Context) -> Vec<u8> {
     match decode::<ToDevice>(state) {
         Ok(Read::Message(ToDevice::State(mut s))) => {
             s.context = context;
             encode(&ToDevice::State(s))
         }
-        _ => state.to_vec(),
+        Ok(_) => {
+            log::warn!("server: not a state, sent unstamped");
+            state.to_vec()
+        }
+        Err(e) => {
+            log::warn!("server: state did not decode ({e:?}), sent unstamped");
+            state.to_vec()
+        }
     }
 }
 
@@ -348,6 +356,20 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use protocol::{TimeZone, UtcMillis};
+
+    #[test]
+    fn bytes_that_are_not_a_state_go_out_as_they_are() {
+        let junk = [0xff, 0x00, 0x13];
+        let context = Context {
+            now: UtcMillis(0),
+            tz: TimeZone {
+                offset_s: 0,
+                next: None,
+            },
+        };
+        assert_eq!(stamped(&junk, context), junk, "the explicit fallback");
+    }
 
     #[test]
     fn one_log_per_period() {
