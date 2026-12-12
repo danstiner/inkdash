@@ -77,24 +77,26 @@ pub fn watch(networked: bool) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name("ota".into())
         .stack_size(WATCH_STACK)
-        .spawn(move || loop {
-            let seen = Seen {
-                first_frame: FIRST_FRAME.load(Ordering::Acquire),
-                add_on_state: ADD_ON_STATE.load(Ordering::Acquire),
-            };
-            match decide(pending, networked, seen, EspSystemTime.now(), WINDOW) {
-                Decision::Wait => std::thread::sleep(POLL),
-                Decision::Confirm => return confirm(),
-                Decision::Rollback => {
-                    return fail(&format!(
-                        "no {} within {} s of boot",
-                        if seen.first_frame {
-                            "state from the add-on"
-                        } else {
-                            "first frame"
-                        },
-                        WINDOW.as_secs()
-                    ));
+        .spawn(move || {
+            loop {
+                let seen = Seen {
+                    first_frame: FIRST_FRAME.load(Ordering::Acquire),
+                    add_on_state: ADD_ON_STATE.load(Ordering::Acquire),
+                };
+                match decide(pending, networked, seen, EspSystemTime.now(), WINDOW) {
+                    Decision::Wait => std::thread::sleep(POLL),
+                    Decision::Confirm => return confirm(),
+                    Decision::Rollback => {
+                        return fail(&format!(
+                            "no {} within {} s of boot",
+                            if seen.first_frame {
+                                "state from the add-on"
+                            } else {
+                                "first frame"
+                            },
+                            WINDOW.as_secs()
+                        ));
+                    }
                 }
             }
         })?;
