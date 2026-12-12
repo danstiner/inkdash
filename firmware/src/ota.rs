@@ -1,5 +1,5 @@
-//! The running slot and its version, the confirmation that lets the bootloader keep it, and the
-//! reboot when the add-on stays out of reach.
+//! The running slot and its version, the confirmation that lets the bootloader keep it, the
+//! reboot when the add-on stays out of reach, and the word to the UI that it is.
 //!
 //! The bootloader replaces a pending slot only at a reset, so a start-up that fails calls
 //! `fail`, and a device that cannot reach the add-on for an hour resets, which rolls back a
@@ -12,7 +12,9 @@ use std::time::Duration;
 use esp_idf_svc::hal::reset;
 use esp_idf_svc::ota::{EspOta, SlotState};
 use esp_idf_svc::systime::EspSystemTime;
-use link::confirm::{Decision, Seen, decide, wait};
+use link::confirm::{Decision, Seen, decide, offline, wait};
+
+use crate::io::Waker;
 
 /// The wait before the first reboot, and the longest wait. The `short-backoff` feature, for
 /// the bench, shortens them to watch the backoff in under three minutes; no product build has it.
@@ -20,6 +22,10 @@ use link::confirm::{Decision, Seen, decide, wait};
 const FIRST: Duration = link::confirm::FIRST_WAIT;
 #[cfg(not(feature = "short-backoff"))]
 const MAX: Duration = link::confirm::MAX_WAIT;
+#[cfg(not(feature = "short-backoff"))]
+const OFFLINE_AFTER: Duration = link::confirm::OFFLINE_AFTER;
+#[cfg(feature = "short-backoff")]
+const OFFLINE_AFTER: Duration = Duration::from_secs(10);
 #[cfg(feature = "short-backoff")]
 const FIRST: Duration = Duration::from_secs(20);
 #[cfg(feature = "short-backoff")]
@@ -127,9 +133,10 @@ fn pending() -> Result<bool, esp_idf_svc::sys::EspError> {
 }
 
 /// Confirms a pending slot on proof, and resets when the add-on stays out of reach, as
-/// `link::confirm::decide` says. `networked`: the device has the settings to reach the add-on.
-/// A device without them has no use for the thread once the slot is confirmed.
-pub fn watch(networked: bool) -> std::io::Result<()> {
+/// `link::confirm::decide` says. Tells the UI through `waker` when `link::confirm::offline`
+/// changes. `networked`: the device has the settings to reach the add-on. A device without them
+/// has no use for the thread once the slot is confirmed.
+pub fn watch(networked: bool, waker: Waker) -> std::io::Result<()> {
     let mut pending = pending().unwrap_or_else(|e| {
         log::error!("ota: {e:?}");
         false
@@ -155,6 +162,7 @@ pub fn watch(networked: bool) -> std::io::Result<()> {
                 };
                 let now = EspSystemTime.now();
                 let step = step();
+                waker.set_offline(offline(seen, now, step, OFFLINE_AFTER));
                 match decide(seen, now, step, FIRST, MAX) {
                     Decision::Wait => std::thread::sleep(POLL),
                     Decision::Confirm => {

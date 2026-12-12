@@ -3,6 +3,7 @@
 import { Size, Space, Type } from "../design/tokens.slint";
 import { BodySecondary, Display, Headline } from "../design/type.slint";
 import { Cut } from "../design/cut.slint";
+import { OfflineMark, Status } from "status.slint";
 
 export global ClockText {
     // The hours, and the separator with the minutes after it, in ASCII digits.
@@ -56,5 +57,11 @@ export component Clock inherits Rectangle {
         y: root.date-baseline - Type.body-secondary.baseline;
         width: root.width - root.beside;
         text: ClockText.date;
+    }
+    // A third line, a step under the date. Its box starts a gap past the time's block, farther
+    // than two ink bleeds, so it is an update of its own and never joins a minute's.
+    if Status.offline && Status.clock: OfflineMark {
+        x: root.beside;
+        baseline: root.date-baseline + Space.xl;
     }
 }
