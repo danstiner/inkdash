@@ -1,6 +1,8 @@
 //! What the dashboard says of what the device has seen. The caller fills a `Seen` from its
 //! link to the add-on; nothing here reads a clock.
 
+use std::time::Duration;
+
 use protocol::{Clock, DashState, Day, TimeZone, UtcMillis, Widget};
 
 use slint::ComponentHandle;
@@ -181,6 +183,20 @@ pub fn show_sample(app: &App) {
     let home = sample_state();
     let mut widest = Widest::new(app.measure_clock_digits());
     show(app, &sample_seen(&home, 9 * 60 + 41), &mut widest);
+}
+
+/// Shows `sample_state` at `minute` of its first day: the same call as a tick, for the bench.
+pub fn show_sample_at(app: &App, widest: &mut Widest, minute: i64) {
+    let home = sample_state();
+    show(app, &sample_seen(&home, minute), widest);
+}
+
+/// How long until `changes_at`: nothing when no change is due, and no time when it is past.
+pub fn change_in(seen: &Seen) -> Option<Duration> {
+    let (at, now) = (changes_at(seen)?, seen.now?);
+    Some(Duration::from_millis(
+        at.0.saturating_sub(now.0).max(0) as u64
+    ))
 }
 
 /// When the clock next changes with no word from the add-on: the next local minute, or a day
@@ -561,6 +577,21 @@ mod tests {
         odd.context.tz.offset_s = 30;
         let next = changes_at(&seen(&odd, Heard::Online, 0, 0)).map(|at| at.0 - WEDNESDAY);
         assert_eq!(next, Some(30_000));
+    }
+
+    #[test]
+    fn the_wait_is_the_time_left_to_the_next_change() {
+        let state = state(None);
+        let wait = |now| change_in(&seen(&state, Heard::Online, 0, now)).map(|d| d.as_millis());
+        assert_eq!(wait(0), Some(60_000));
+        assert_eq!(wait(59_999), Some(1));
+        assert_eq!(wait(60_000), Some(60_000));
+        // Lost or not, a midnight is a minute too.
+        let mut lost = seen(&state, Heard::Lost, 0, 24 * HOUR - 30_000);
+        assert_eq!(change_in(&lost).map(|d| d.as_millis()), Some(30_000));
+        lost.now = None;
+        assert_eq!(change_in(&lost), None);
+        assert_eq!(change_in(&Seen::default()), None);
     }
 
     #[test]

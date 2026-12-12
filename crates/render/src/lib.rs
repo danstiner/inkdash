@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 mod gestures;
+mod mailbox;
 pub mod model;
 mod pipeline;
 mod press;
@@ -9,6 +10,7 @@ mod runner;
 mod surface;
 mod touch;
 pub use gestures::{Direction, Event, Gestures};
+pub use mailbox::Mailbox;
 pub use model::{Controller, send, send_loaded};
 pub use pipeline::{Look, Pipeline, Update, Waveform, diff};
 pub use press::{Control, KEPT as KEPT_TIMINGS, PressTiming, Scheduler};
