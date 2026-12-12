@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use golden::{Image, eq};
+use protocol::{DashState, UtcMillis};
 use render::model::{Command, Model};
 use render::{Controller, E1003, Event, Frame, Rect, Runner, Surface, Waveform, Zones};
 use slint::{ComponentHandle, Model as _};
@@ -938,16 +939,61 @@ pub fn a_minute_ahead_of_a_page_change_is_replaced_by_it() -> Result<(), String>
     )
 }
 
-/// Midnight on the runner: the digits' DU and the names' GC16 are cleaned up as one GC16 over
-/// both, and the panel ends on the fresh page with nothing left under DU.
-pub fn midnight_and_its_cleanup_are_one_gc16_over_the_digits_and_the_names() -> Result<(), String> {
+/// `sample_state` with the clock's days named `today` and `tomorrow`, as (weekday, date).
+fn named(
+    today: (&'static str, &'static str),
+    tomorrow: (&'static str, &'static str),
+) -> DashState<'static> {
+    use protocol::{Clock, Day, Slot, Widget, overview};
+    let day = |starts, (weekday, date)| Day {
+        starts: UtcMillis(starts),
+        weekday,
+        date,
+    };
+    let mut home = sample_state();
+    home.slots = vec![Slot {
+        id: overview::TOP_1,
+        widget: Widget::Clock(Clock {
+            today: day(0, today),
+            tomorrow: day(86_400_000, tomorrow),
+        }),
+    }]
+    .into();
+    home
+}
+
+/// The dashboard of `home` at `minute`, drawn whole through the app's cuts.
+fn fresh_home(home: &DashState<'static>, minute: i64) -> Frame {
+    let (surface, app) = Surface::new(E1003, ui::app);
+    let mut widest = Widest::new(app.measure_clock_digits());
+    say(&app, &seen(home, minute), &mut widest);
+    app.set_view(View::Dashboard);
+    app.show().unwrap();
+    let cut = ui::cuts(&app);
+    surface.render(&Zones {
+        pictures: &[],
+        cut: &cut,
+    })
+}
+
+/// Midnight in `home`, after a few minutes have left their digits in the DU list: the cleanup
+/// is one GC16 over the digits and the names, however far the names' first changed glyph is
+/// from the digits, and the panel ends on the fresh page with nothing left under DU.
+fn midnight_cleaned(home: &DashState<'static>) -> Result<(), String> {
     const H: i64 = 60;
-    let (mut rig, mut widest) = ticking(View::Dashboard, 23 * H + 59)?;
-    // The first draw and the minute before settled, so nothing is in the DU list yet.
-    eq(rig.r.du_areas().areas().is_empty(), true)?;
+    let mut rig = rig(|app| app.set_view(View::Dashboard))?;
+    let mut widest = Widest::new(rig.r.next().measure_clock_digits());
+    for minute in 23 * H + 55..24 * H {
+        rig.r
+            .change(|app| say(app, &seen(home, minute), &mut widest));
+        rig.settle()?;
+    }
+    eq(rig.r.du_areas().areas().is_empty(), false)?;
+    rig.r.controller().log.clear();
     rig.r
-        .change(|app| say(app, &seen(&sample_state(), 24 * H), &mut widest));
-    eq(rig.r.clean_up(), render::Cleanup::Areas(1))?;
+        .change(|app| say(app, &seen(home, 24 * H), &mut widest));
+    let slot = ui::dashboard::clock_slot(rig.r.next());
+    eq(rig.r.clean_up(&[slot]), render::Cleanup::Areas(1))?;
     rig.settle()?;
     let shows: Vec<(Rect, Waveform)> = sent(&mut rig)
         .iter()
@@ -959,19 +1005,69 @@ pub fn midnight_and_its_cleanup_are_one_gc16_over_the_digits_and_the_names() -> 
     let [(area, Waveform::Gc16)] = shows[..] else {
         return Err(format!("shows {shows:?}"));
     };
-    let digits = ui::cuts(rig.r.next())[0].aligned(&E1003);
-    // The names start 32 px after the digits' block, and the one GC16 reaches them.
-    eq(area.x < digits.right(), true)?;
-    eq(area.right() > digits.right() + 32, true)?;
+    eq(slot.holds(area), true).map_err(|e| format!("{area:?} in {slot:?}: {e}"))?;
+    eq(area.right() > slot.x + 32, true).map_err(|e| format!("right: {e}"))?;
     eq(
         (rig.r.du_areas().areas().len(), rig.r.du_areas().whole()),
         (0, false),
     )?;
-    eq(rig.r.black_and_white_boxes().is_empty(), true)?;
+    eq(rig.r.black_and_white_boxes().is_empty(), true).map_err(|e| format!("boxes: {e}"))?;
     eq(
-        rig.r.controller().panel.levels == fresh_through_cuts(View::Dashboard, 24 * H).levels,
+        rig.r.controller().panel.levels == fresh_home(home, 24 * H).levels,
         true,
-    )?;
+    )
+    .map_err(|e| format!("panel: {e}"))?;
     let kept = rig.r.shown().levels.clone();
     eq(kept == rig.r.controller().panel.levels, true)
+}
+
+pub fn midnight_and_its_cleanup_are_one_gc16_over_the_digits_and_the_names() -> Result<(), String> {
+    midnight_cleaned(&sample_state())
+}
+
+/// Each weekday's turn in English, the dates running on, one GC16 each.
+pub fn all_seven_weekday_turns_are_one_gc16() -> Result<(), String> {
+    let days = [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    ];
+    let dates = [
+        "8 December",
+        "9 December",
+        "10 December",
+        "11 December",
+        "12 December",
+        "13 December",
+        "14 December",
+        "15 December",
+    ];
+    for n in 0..7 {
+        let home = named((days[n], dates[n]), (days[(n + 1) % 7], dates[n + 1]));
+        midnight_cleaned(&home)
+            .map_err(|e| format!("{} to {}: {e}", days[n], days[(n + 1) % 7]))?;
+    }
+    Ok(())
+}
+
+/// Long weekdays and dates that differ late, in other languages.
+pub fn weekday_turns_in_other_languages_are_one_gc16() -> Result<(), String> {
+    let turns = [
+        (
+            ("martes", "9 de diciembre"),
+            ("miércoles", "10 de diciembre"),
+        ),
+        (("Samstag", "13. Dezember"), ("Sonntag", "14. Dezember")),
+        (("mardi", "9 décembre"), ("mercredi", "10 décembre")),
+        (("Sonntag", "31. Dezember"), ("Montag", "1. Januar")),
+    ];
+    for (today, tomorrow) in turns {
+        midnight_cleaned(&named(today, tomorrow))
+            .map_err(|e| format!("{} to {}: {e}", today.0, tomorrow.0))?;
+    }
+    Ok(())
 }

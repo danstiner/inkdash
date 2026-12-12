@@ -120,6 +120,10 @@ slint::slint! {
         width: 1872px;
         height: 1404px;
         in property <int> count;
+        in property <bool> top;
+        in property <bool> bottom;
+        Rectangle { x: 0px; y: 0px; width: 1872px; height: 280px; background: top ? black : white; }
+        Rectangle { x: 0px; y: 900px; width: 1872px; height: 500px; background: bottom ? black : white; }
         for n in 40: Rectangle {
             x: 40px + mod(n, 18) * 100px;
             y: 300px + floor(n / 18) * 100px;
@@ -1444,8 +1448,9 @@ fn a_cleanup_after_presses_ticks_and_a_gc16_leaves_both_lists_empty() -> Result<
     settle(&mut r)?;
     eq(r.black_and_white_boxes(), &[PAD][..])?;
     eq(r.du_areas().areas().is_empty(), false)?;
-    let done = r.clean_up();
-    eq(matches!(done, Cleanup::Areas(n) if n > 0), true)?;
+    let done = r.clean_up(&[]);
+    // The pad with the bar that reaches it, and the two marks that overlap.
+    eq(done, Cleanup::Areas(2))?;
     settle(&mut r)?;
     let expected = fresh(|c| {
         c.set_lit(true);
@@ -1460,7 +1465,7 @@ fn a_cleanup_takes_in_a_du_update_still_waiting() -> Result<(), String> {
     let mut r = pad_runner()?;
     r.change(|c| c.set_lit(true));
     let before = r.controller().log.len();
-    eq(r.clean_up(), Cleanup::Areas(1))?;
+    eq(r.clean_up(&[]), Cleanup::Areas(1))?;
     settle(&mut r)?;
     eq(shows(&mut r, before), vec![Waveform::Gc16])?;
     is_clean(&mut r, &fresh(|c| c.set_lit(true)))
@@ -1470,7 +1475,7 @@ fn a_cleanup_takes_in_a_du_update_still_waiting() -> Result<(), String> {
 fn a_cleanup_with_nothing_to_restore_sends_nothing() -> Result<(), String> {
     let mut r = pad_runner()?;
     let before = r.controller().log.len();
-    eq(r.clean_up(), Cleanup::Areas(0))?;
+    eq(r.clean_up(&[]), Cleanup::Areas(0))?;
     settle(&mut r)?;
     eq(commands(&mut r, before), vec![])
 }
@@ -1493,9 +1498,9 @@ fn dots() -> Result<Runner<Dots, Model>, String> {
     .map_err(|f| format!("{f:?}"))
 }
 
-/// `count` squares black, one more at a time, each shown before the next.
-fn dotted(r: &mut Runner<Dots, Model>, count: i32) -> Result<(), String> {
-    for n in 1..=count {
+/// Squares `from`+1 to `count` black, one more at a time, each shown before the next.
+fn dotted(r: &mut Runner<Dots, Model>, from: i32, count: i32) -> Result<(), String> {
+    for n in from + 1..=count {
         r.change(|d| d.set_count(n));
         while !r.settled() {
             if !r.step().map_err(|f| format!("{f:?}"))?.sent {
@@ -1527,10 +1532,10 @@ fn dots_clean(r: &mut Runner<Dots, Model>, count: i32) -> Result<(), String> {
 /// More DU areas than the list holds: the whole screen is one GC16, and the list ends empty.
 fn an_overflowed_du_list_is_cleaned_with_the_whole_screen() -> Result<(), String> {
     let mut r = dots()?;
-    dotted(&mut r, 34)?;
+    dotted(&mut r, 0, 34)?;
     eq(r.du_areas().whole(), true)?;
     let before = r.controller().log.len();
-    eq(r.clean_up(), Cleanup::Whole)?;
+    eq(r.clean_up(&[]), Cleanup::Whole)?;
     dots_clean(&mut r, 34)?;
     let screen = E1003.screen();
     eq(
@@ -1542,16 +1547,114 @@ fn an_overflowed_du_list_is_cleaned_with_the_whole_screen() -> Result<(), String
     )
 }
 
-/// A few areas far apart are a GC16 each; many are the whole screen.
-fn scattered_areas_are_a_gc16_each_until_there_are_too_many() -> Result<(), String> {
+/// Four areas far apart are a GC16 each; a fifth makes it the whole screen.
+fn four_areas_are_a_gc16_each_and_five_are_the_whole_screen() -> Result<(), String> {
     let mut r = dots()?;
-    dotted(&mut r, 3)?;
-    eq(r.clean_up(), Cleanup::Areas(3))?;
-    dots_clean(&mut r, 3)?;
-    dotted(&mut r, 12)?;
-    eq(r.du_areas().areas().len() > 8, true)?;
-    eq(r.clean_up(), Cleanup::Whole)?;
-    dots_clean(&mut r, 12)
+    dotted(&mut r, 0, 4)?;
+    eq(r.du_areas().areas().len(), 4)?;
+    eq(r.clean_up(&[]), Cleanup::Areas(4))?;
+    dots_clean(&mut r, 4)?;
+    dotted(&mut r, 4, 9)?;
+    eq(r.du_areas().areas().len(), 5)?;
+    eq(r.clean_up(&[]), Cleanup::Whole)?;
+    dots_clean(&mut r, 9)
+}
+
+/// Areas that cover half the screen between them are the whole screen, though there are two.
+fn areas_covering_half_the_screen_are_the_whole_screen() -> Result<(), String> {
+    let mut r = dots()?;
+    // 280 and 500 rows of 1404: each is under half, and together they are over it.
+    r.change(|d| d.set_top(true));
+    settle_dots(&mut r)?;
+    r.change(|d| d.set_bottom(true));
+    settle_dots(&mut r)?;
+    eq(r.du_areas().areas().len(), 2)?;
+    eq(r.clean_up(&[]), Cleanup::Whole)?;
+    settle_dots(&mut r)?;
+    eq(r.du_areas().areas().is_empty(), true)?;
+    // One of them alone is under half.
+    let mut r = dots()?;
+    r.change(|d| d.set_top(true));
+    settle_dots(&mut r)?;
+    eq(r.clean_up(&[]), Cleanup::Areas(1))
+}
+
+fn settle_dots(r: &mut Runner<Dots, Model>) -> Result<(), String> {
+    while !r.settled() {
+        if !r.step().map_err(|f| format!("{f:?}"))?.sent {
+            Controller::wait(r.controller()).map_err(|f| format!("{f:?}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// A press held when the cleanup comes: its GC16 waits for the release, which shows the page
+/// antialiased, as GC16.
+fn a_cleanup_over_a_held_control_ends_with_its_release() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    eq(r.black_and_white_boxes(), &[PAD][..])?;
+    eq(r.clean_up(&[]), Cleanup::Areas(1))?;
+    finger(&mut r, false);
+    settle(&mut r)?;
+    is_clean(&mut r, &fresh(|_| {}))
+}
+
+/// A touch whose ink has not started is forgotten by the cleanup's GC16 over its control.
+fn a_cleanup_over_a_touch_not_yet_inked_forgets_it() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    finger(&mut r, false);
+    settle(&mut r)?;
+    // The second touch is not stepped: the scheduler has noted it, and has not inked it.
+    finger(&mut r, true);
+    eq(r.clean_up(&[]), Cleanup::Areas(1))?;
+    finger(&mut r, false);
+    settle(&mut r)?;
+    is_clean(&mut r, &fresh(|_| {}))
+}
+
+/// A release already on its way when the cleanup comes: the GC16 follows it.
+fn a_cleanup_during_a_release_follows_it() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    let before = r.controller().log.len();
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    finger(&mut r, false);
+    while shows(&mut r, before).len() < 2 {
+        if !r.step().map_err(|f| format!("{f:?}"))?.sent {
+            Controller::wait(r.controller()).map_err(|f| format!("{f:?}"))?;
+        }
+    }
+    eq(r.clean_up(&[]), Cleanup::Areas(1))?;
+    settle(&mut r)?;
+    eq(shows(&mut r, before).last(), Some(&Waveform::Gc16))?;
+    is_clean(&mut r, &fresh(|_| {}))
+}
+
+/// A press inked while the cleanup's GC16 is on the panel lists its box and its area again, and
+/// nothing else is left.
+fn a_press_inked_during_the_cleanup_s_gc16_is_listed_again() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    finger(&mut r, false);
+    settle(&mut r)?;
+    eq(r.clean_up(&[]), Cleanup::Areas(1))?;
+    until_shown(&mut r, Waveform::Gc16)?;
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    eq(r.black_and_white_boxes(), &[PAD][..])?;
+    finger(&mut r, false);
+    settle(&mut r)?;
+    let expected = pad_thresholded(&fresh(|_| {}));
+    eq(r.shown().levels == expected, true)?;
+    eq(r.controller().panel.levels == expected, true)?;
+    eq(r.black_and_white_boxes(), &[PAD][..])?;
+    eq(r.du_areas().areas(), &[PAD.aligned(&E1003)][..])?;
+    eq(r.du_areas().whole(), false)
 }
 
 /// A redraw that sends only what changed still draws the box antialiased again.
@@ -1957,8 +2060,28 @@ fn main() {
                 an_overflowed_du_list_is_cleaned_with_the_whole_screen,
             ),
             Case::new(
-                "scattered_areas_are_a_gc16_each_until_there_are_too_many",
-                scattered_areas_are_a_gc16_each_until_there_are_too_many,
+                "four_areas_are_a_gc16_each_and_five_are_the_whole_screen",
+                four_areas_are_a_gc16_each_and_five_are_the_whole_screen,
+            ),
+            Case::new(
+                "areas_covering_half_the_screen_are_the_whole_screen",
+                areas_covering_half_the_screen_are_the_whole_screen,
+            ),
+            Case::new(
+                "a_cleanup_over_a_held_control_ends_with_its_release",
+                a_cleanup_over_a_held_control_ends_with_its_release,
+            ),
+            Case::new(
+                "a_cleanup_over_a_touch_not_yet_inked_forgets_it",
+                a_cleanup_over_a_touch_not_yet_inked_forgets_it,
+            ),
+            Case::new(
+                "a_cleanup_during_a_release_follows_it",
+                a_cleanup_during_a_release_follows_it,
+            ),
+            Case::new(
+                "a_press_inked_during_the_cleanup_s_gc16_is_listed_again",
+                a_press_inked_during_the_cleanup_s_gc16_is_listed_again,
             ),
             Case::new(
                 "without_a_bleed_the_ring_stays",

@@ -66,6 +66,8 @@ pub struct Live {
     drawn: ClockText,
     /// When the clock next changes, as of the last look.
     due: Option<UtcMillis>,
+    /// The local day of the last cleanup, or of the first look.
+    cleaned: Option<i64>,
     pending: Option<Pending>,
 }
 
@@ -78,6 +80,7 @@ impl Live {
             widest,
             drawn: ClockText::default(),
             due: None,
+            cleaned: None,
             pending: None,
         }
     }
@@ -112,9 +115,10 @@ impl Live {
         flush(&mut self.pending, runner, false);
         let kind = if posted { "state" } else { "tick" };
         let time = text.time.clone();
-        // The names change at midnight, the one time of day a change is the weekday and date.
-        let names = |t: &ClockText| (t.weekday.clone(), t.date.clone());
-        let midnight = !self.drawn.date.is_empty() && names(&text) != names(&self.drawn);
+        // A new local day, by the clock alone: the labels come and go with the add-on.
+        let today = dashboard::local_date(&seen);
+        let midnight = today.is_some_and(|d| dashboard::cleanup_due(d, self.cleaned));
+        self.cleaned = self.cleaned.max(today);
         self.drawn = text;
         let device = runner.controller();
         device.refresh_temperature();
@@ -124,7 +128,8 @@ impl Live {
         if midnight {
             // One pass: the digits and the names, and with them everything left in DU or black
             // and white since the last night.
-            match runner.clean_up() {
+            let clock = dashboard::clock_slot(runner.next());
+            match runner.clean_up(&[clock]) {
                 Cleanup::Areas(n) => log::debug!("midnight cleanup: {n} areas"),
                 Cleanup::Whole => log::debug!("midnight cleanup: whole screen"),
             }

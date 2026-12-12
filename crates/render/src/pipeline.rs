@@ -429,19 +429,19 @@ impl<T> Pipeline<T> {
         });
     }
 
-    /// Ends every black and white box and draws them as the page is, antialiased: the boxes go
-    /// into `areas` (replacing what it held), aligned and merged, and what differs from the
-    /// frame shown is returned. The panel still shows the boxes black and white until those
-    /// updates, or a GC16 over `areas`, are shown.
-    pub(crate) fn release_boxes(&mut self, zones: &Zones, areas: &mut Vec<Rect>) -> Vec<Update> {
+    /// Ends every black and white box and draws them as the page is, antialiased: the kept frame
+    /// holds it, and `areas` (replacing what it held) the boxes, aligned and merged. The panel
+    /// still shows them black and white until a GC16 over `areas` is shown, so nothing is sent
+    /// here: the caller's GC16 covers them.
+    pub(crate) fn release_boxes(&mut self, zones: &Zones, areas: &mut Vec<Rect>) {
         areas.clear();
         if self.bw.is_empty() {
-            return Vec::new();
+            return;
         }
         areas.extend(self.bw.iter().map(|b| b.aligned(&self.panel)));
         self.bw.clear();
         merge(areas);
-        self.send(areas, zones, None, None)
+        self.send(areas, zones, None, None);
     }
 
     /// Draws `areas`, which are on the grid and do not overlap, into the frame shown, and
