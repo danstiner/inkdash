@@ -14,6 +14,18 @@ pub trait Controller {
     fn load(&mut self, area: Rect, source: Rect, words: &[u16]) -> Result<(), Self::Error>;
     fn show(&mut self, area: Rect, waveform: Waveform) -> Result<(), Self::Error>;
     fn fast_table(&mut self, on: bool) -> Result<(), Self::Error>;
+
+    /// Runs `draw`, which draws a page turn into the kept frame. Its `rows` closure says, as it
+    /// goes, that the frame's first `ready` rows are final (in order, and once the turn is sure
+    /// to be sent whole): a controller that can do so sends them to its memory meanwhile, and has
+    /// sent every one when `ready` is the screen's height. Returns what `draw` did, and whether
+    /// the whole screen is in the controller's memory, as `load` of it would leave it; if not,
+    /// nothing was changed there that a later `load` of the screen does not redo.
+    ///
+    /// A controller that is busy, or that cannot, runs `draw` and says no.
+    fn stream<R>(&mut self, draw: impl FnOnce(&mut dyn FnMut(&[u16], u16)) -> R) -> (R, bool) {
+        (draw(&mut |_, _| {}), false)
+    }
 }
 
 /// The plain path: the real table, load, show, wait; GC16 once more for `clear_ghost`.
@@ -21,9 +33,22 @@ pub trait Controller {
 /// A `Controller` may leave the fast table on, so `send` switches it off first. `shown` is the
 /// kept frame.
 pub fn send<C: Controller>(c: &mut C, update: &Update, shown: &Frame) -> Result<(), C::Error> {
+    send_loaded(c, update, shown, false)
+}
+
+/// `send`, for an update whose area `loaded` says a stream has already put in the controller's
+/// memory.
+pub fn send_loaded<C: Controller>(
+    c: &mut C,
+    update: &Update,
+    shown: &Frame,
+    loaded: bool,
+) -> Result<(), C::Error> {
     c.wait()?;
     c.fast_table(false)?;
-    c.load(update.area, shown.panel.screen(), &shown.levels)?;
+    if !loaded {
+        c.load(update.area, shown.panel.screen(), &shown.levels)?;
+    }
     c.show(update.area, update.waveform)?;
     c.wait()?;
     if update.clear_ghost {
@@ -211,6 +236,36 @@ impl Controller for Model {
         };
         self.busy_until = self.clock + Duration::from_millis(ms);
         Ok(())
+    }
+
+    fn stream<R>(&mut self, draw: impl FnOnce(&mut dyn FnMut(&[u16], u16)) -> R) -> (R, bool) {
+        if self.check(Rect::new(0, 0, 0, 0)).is_err() {
+            return (draw(&mut |_, _| {}), false);
+        }
+        let screen = self.panel.panel.screen();
+        let mut rows = 0;
+        let sent = draw(&mut |frame, ready| {
+            if rows == 0 {
+                self.log.push((self.clock, Command::Load(screen)));
+            }
+            for y in rows..ready {
+                let from = self.panel.panel.words_at(screen, 0, y, screen.w);
+                self.memory
+                    .span_mut(0, y, screen.w)
+                    .copy_from_slice(&frame[from]);
+            }
+            rows = rows.max(ready);
+        });
+        if rows != screen.h {
+            return (sent, false);
+        }
+        let px = u64::from(screen.w) * u64::from(screen.h);
+        self.clock += LOAD;
+        for chunk in (0..px).step_by(CHUNK as usize) {
+            self.clock += Duration::from_nanos((px - chunk).min(CHUNK) * 150);
+        }
+        self.arrive();
+        (sent, true)
     }
 
     fn fast_table(&mut self, on: bool) -> Result<(), Fault> {

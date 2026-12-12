@@ -11,7 +11,7 @@ mod surface;
 mod touch;
 pub use gestures::{Direction, Event, Gestures};
 pub use mailbox::Mailbox;
-pub use model::{Controller, send};
+pub use model::{Controller, send, send_loaded};
 pub use pipeline::{Look, Pipeline, Update, Waveform, diff};
 pub use press::{Control, KEPT as KEPT_TIMINGS, PressTiming, Scheduler};
 pub use queue::Queue;

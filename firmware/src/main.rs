@@ -23,6 +23,7 @@ mod pages;
 mod pages;
 mod settings;
 mod touch;
+mod wire;
 
 use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, sync_channel};
