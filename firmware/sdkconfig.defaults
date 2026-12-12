@@ -3,10 +3,11 @@ CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_USE_MALLOC=y
-# Allocations up to 256 bytes stay in internal RAM; larger ones go to PSRAM. Drawing
-# allocates far more than internal RAM holds, and the SPI driver still needs internal
-# RAM for its DMA buffer. The threshold only goes up: small, hot allocations belong inside.
-CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=256
+# Allocations under 16 bytes stay in internal RAM; the rest go to PSRAM. A higher threshold
+# filled internal RAM with Slint's item trees and left Wi-Fi's PHY unable to allocate: with Wi-Fi
+# up the gallery's internal low went from 51.9 KB (256) to 109 KB, timings within 2 %. Raise it
+# again after freeing internal RAM elsewhere, by a sweep under load with Wi-Fi up (rendering.md).
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16
 # Run at 240 MHz (default 160): drawing and text rasterising are CPU-bound, so
 # finishing sooner and sleeping again uses less energy per wake.
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
@@ -56,6 +57,7 @@ CONFIG_LWIP_IRAM_OPTIMIZATION=n
 # Not CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP: it raises the defaults to 16 static RX buffers
 # and a block-ack window of 16, which the radio wants from internal RAM. At threshold 256
 # alone, init failed (12 of 16 buffers) with 72 KB free; begun during the first draw it
-# left 151 bytes.
+# left 151 bytes. Measured at threshold 256; it stays off, and at 16 the extra headroom
+# makes it worth a measurement.
 # The streamed load's SAFETY reasoning needs the SPI master interrupt handler in IRAM.
 CONFIG_SPI_MASTER_ISR_IN_IRAM=y

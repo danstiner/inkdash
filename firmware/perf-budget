@@ -68,6 +68,6 @@ device.change.checkbox_us 38725
 
 device.looks.navigation_us 265042
 
-device.internal_ram.lowest_free_bytes 125771
+device.internal_ram.lowest_free_bytes 159279
 
-device.psram.lowest_free_bytes 3950769
+device.psram.lowest_free_bytes 3885122
