@@ -26,6 +26,10 @@ pub struct Hello {
     pub firmware: String,
 }
 
+/// The upgrade response's header naming the add-on's build, as the request's headers name the
+/// device's.
+pub const ADDON_HEADER: &str = "Addon";
+
 const H_PROTOCOL: &str = "Protocol";
 const H_DEVICE: &str = "Device";
 const H_FIRMWARE: &str = "Firmware";

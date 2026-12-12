@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use protocol::{CURRENT, Context, Hello, Read, Secret, ToDevice, decode, encode};
+use protocol::{ADDON_HEADER, CURRENT, Context, Hello, Read, Secret, ToDevice, decode, encode};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, watch};
@@ -124,6 +124,9 @@ fn stamped(state: &[u8], context: Context) -> Vec<u8> {
     }
 }
 
+/// This add-on's build, `version+commit` (see build.rs), which the device logs.
+pub const VERSION: &str = env!("INKDASH_VERSION");
+
 /// Everything a connection needs, shared among connections.
 pub struct Server<A, C> {
     allow: A,
@@ -164,7 +167,11 @@ where
         let (Ok(Ok(ws)), Some(hello)) = (upgrade, hello) else {
             return;
         };
-        log::info!("server: {} connected", hello.device);
+        log::info!(
+            "server: {} connected, firmware {}",
+            hello.device,
+            hello.firmware
+        );
         self.talk(ws, &hello).await;
         log::info!("server: {} gone", hello.device);
     }
@@ -193,6 +200,10 @@ where
             return Err(reply(StatusCode::UNAUTHORIZED));
         }
         *hello = Some(found);
+        let mut response = response;
+        response
+            .headers_mut()
+            .insert(ADDON_HEADER, http::HeaderValue::from_static(VERSION));
         Ok(response)
     }
 

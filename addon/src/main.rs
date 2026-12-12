@@ -113,7 +113,7 @@ fn run() -> Result<(), String> {
     log::set_max_level(options.log_level);
     log::info!(
         "inkdash-addon {} (protocol {})",
-        env!("CARGO_PKG_VERSION"),
+        addon::server::VERSION,
         protocol::CURRENT
     );
     log::info!(
