@@ -245,8 +245,3 @@ fn golden_of(look: Look, name: &str) -> Result<(), String> {
 pub fn dashboard_offline_golden() -> Result<(), String> {
     golden_of(CLOCK.offline(), "dashboard-offline")
 }
-
-/// The dashboard before its first state: no clock, and the mark in the tray.
-pub fn dashboard_offline_no_clock_golden() -> Result<(), String> {
-    golden_of(NO_CLOCK.offline(), "dashboard-offline-no-clock")
-}

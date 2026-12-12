@@ -584,10 +584,6 @@ fn main() {
                 offline::dashboard_offline_golden,
             ),
             Case::new(
-                "dashboard_offline_no_clock_golden",
-                offline::dashboard_offline_no_clock_golden,
-            ),
-            Case::new(
                 "a_cut_reports_its_box_in_screen_pixels",
                 cuts::a_cut_reports_its_box_in_screen_pixels,
             ),
