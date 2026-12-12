@@ -207,6 +207,7 @@ fn run_session<S: Read + Write>(
                     for change in link.heard(&frame, now) {
                         sink(change, link);
                     }
+                    sink(Change::Heard, link);
                 }
                 // The read queued a pong for any ping.
                 if ws.flush().is_err_and(|e| !timed_out(&e)) {

@@ -19,6 +19,8 @@ const TEMPERATURE_AGE: Duration = Duration::from_secs(60);
 const QUIET: Duration = Duration::from_millis(150);
 /// A load of more pixels than this is logged.
 const BIG: usize = 100_000;
+/// The most waveforms `record` keeps.
+const SHOWS: usize = 8;
 const SETTLE_LIMIT: Duration = Duration::from_secs(5);
 
 pub use render::model::Read;
@@ -30,7 +32,10 @@ pub struct Device<'a> {
     /// The temperature declared for the real waveform tables.
     declared: u16,
     /// A waveform started by `show`: when, and what.
-    running: Option<(Instant, &'static str, Rect)>,
+    running: Option<(Instant, &'static str, Rect, bool)>,
+    /// The waveforms that finished while `recording`: name, area, milliseconds.
+    shows: Vec<(&'static str, Rect, u128)>,
+    recording: bool,
     /// A stream failed, so the controller may be mid-load: the next `wait`, `load`, `show` or
     /// `fast_table` fails once, as any failed command does, and the caller's recovery runs before anything is sent.
     stream_failed: bool,
@@ -44,8 +49,32 @@ impl<'a> Device<'a> {
             start: Instant::now(),
             declared,
             running: None,
+            shows: Vec::with_capacity(SHOWS),
+            recording: false,
             stream_failed: false,
         }
+    }
+
+    /// Starts or stops keeping the waveforms that finish, from none. One already running is
+    /// not kept: it began before.
+    pub fn record(&mut self, on: bool) {
+        self.shows.clear();
+        if let Some((_, _, _, noted)) = &mut self.running {
+            *noted = true;
+        }
+        self.recording = on;
+    }
+
+    /// Keeps a waveform that has ended, while recording.
+    fn note(&mut self, what: &'static str, area: Rect, at: Instant) {
+        if self.recording && self.shows.len() < SHOWS {
+            self.shows.push((what, area, at.elapsed().as_millis()));
+        }
+    }
+
+    /// The waveforms kept, up to `SHOWS`.
+    pub fn shows(&self) -> &[(&'static str, Rect, u128)] {
+        &self.shows
     }
 
     /// Clears the whole panel to white with the INIT waveform.
@@ -156,7 +185,10 @@ impl<'a> Device<'a> {
     /// by the caller.
     pub fn wait_quiet(&mut self) -> anyhow::Result<Option<String>> {
         self.board.panel.wait()?;
-        Ok(self.running.take().map(|(at, what, area)| {
+        Ok(self.running.take().map(|(at, what, area, noted)| {
+            if !noted {
+                self.note(what, area, at);
+            }
             format!(
                 "show [{what} {}x{}]: {} ms",
                 area.w,
@@ -290,10 +322,16 @@ impl render::Controller for Device<'_> {
 
     fn busy(&mut self) -> bool {
         // An error looks busy, so no command goes out on a line that failed.
-        self.board.panel.busy().unwrap_or_else(|e| {
+        let busy = self.board.panel.busy().unwrap_or_else(|e| {
             log::error!("panel: ready line: {e:?}");
             true
-        })
+        });
+        // The waveform ended by the time it was asked: as long as the loop's polling.
+        if !busy && let Some((at, what, area, false)) = self.running {
+            self.note(what, area, at);
+            self.running = Some((at, what, area, true));
+        }
+        busy
     }
 
     fn wait(&mut self) -> anyhow::Result<()> {
@@ -363,7 +401,7 @@ impl render::Controller for Device<'_> {
             },
             mode,
         )?;
-        self.running = Some((Instant::now(), name, area));
+        self.running = Some((Instant::now(), name, area, false));
         Ok(())
     }
 

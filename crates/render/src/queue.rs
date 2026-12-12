@@ -1,5 +1,5 @@
 //! A fixed-size queue between threads that never blocks its sender: when full, the oldest item
-//! is dropped and counted.
+//! is dropped and counted. A wake rouses a waiter without taking an item's place.
 
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, MutexGuard};
@@ -16,6 +16,7 @@ struct Inner<T> {
     cap: usize,
     dropped: u32,
     deepest: usize,
+    woken: bool,
 }
 
 impl<T> Queue<T> {
@@ -26,6 +27,7 @@ impl<T> Queue<T> {
                 cap,
                 dropped: 0,
                 deepest: 0,
+                woken: false,
             }),
             ready: Condvar::new(),
         }
@@ -55,13 +57,21 @@ impl<T> Queue<T> {
         self.lock().items.pop_front()
     }
 
-    /// The oldest item, waiting up to `timeout` for one.
+    /// Rouses a waiter, or the next wait, without adding an item or dropping one.
+    pub fn wake(&self) {
+        self.lock().woken = true;
+        self.ready.notify_one();
+    }
+
+    /// The oldest item, waiting up to `timeout` for one or a wake; `None` for a wake or the
+    /// timeout. A wake is spent by the wait it ends or the next that returns.
     pub fn pop_wait(&self, timeout: Duration) -> Option<T> {
         let q = self.lock();
         let (mut q, _) = self
             .ready
-            .wait_timeout_while(q, timeout, |q| q.items.is_empty())
+            .wait_timeout_while(q, timeout, |q| q.items.is_empty() && !q.woken)
             .unwrap_or_else(|e| e.into_inner());
+        q.woken = false;
         q.items.pop_front()
     }
 
@@ -109,5 +119,39 @@ mod tests {
         std::thread::sleep(Duration::from_millis(20));
         q.push(9);
         assert_eq!(waiter.join().unwrap(), Some(9));
+    }
+
+    #[test]
+    fn a_wake_takes_no_slot_and_ends_a_wait() {
+        let q = Queue::new(3);
+        for n in 1..=3 {
+            q.push(n);
+        }
+        q.wake();
+        assert_eq!(q.stats(), (0, 3));
+        assert_eq!([q.pop(), q.pop(), q.pop()], [Some(1), Some(2), Some(3)]);
+        // The wake is still waiting, so this returns at once, not after the timeout.
+        let start = std::time::Instant::now();
+        assert_eq!(q.pop_wait(Duration::from_secs(5)), None);
+        assert!(start.elapsed() < Duration::from_secs(1));
+        // And it is spent.
+        assert_eq!(q.pop_wait(Duration::from_millis(5)), None);
+    }
+
+    #[test]
+    fn a_wake_rouses_a_waiter() {
+        let q = std::sync::Arc::new(Queue::<u8>::new(2));
+        let waiter = {
+            let q = q.clone();
+            std::thread::spawn(move || {
+                let start = std::time::Instant::now();
+                (q.pop_wait(Duration::from_secs(5)), start.elapsed())
+            })
+        };
+        std::thread::sleep(Duration::from_millis(20));
+        q.wake();
+        let (item, took) = waiter.join().unwrap();
+        assert_eq!(item, None);
+        assert!(took < Duration::from_secs(1));
     }
 }

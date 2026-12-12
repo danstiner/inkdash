@@ -198,6 +198,7 @@ pub fn draws_of_pages(
 pub fn slint(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(String)) {
     let views = ui::gallery::views();
     change(runs, report, count);
+    minute(runs, report, count);
     // One page's looks: the others make the same call on fewer controls.
     if let Some(&(page, view)) = views.iter().find(|(page, _)| *page == LOOKS) {
         looks(page, view, runs, report, count);
@@ -341,6 +342,51 @@ fn change(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(Strin
     pipe.tap(at_x, at_y);
     let updates = pipe.advance(|_| {}, &zones).len();
     count(counted("change/checkbox", start, pipe.work(), updates));
+    hide(pipe.next());
+}
+
+/// The clock's minute on the dashboard: the text, the cuts and the pipeline's step, as the
+/// firmware's tick does it. It alternates two minutes of one digit count. Logged only; the
+/// `+` keeps it out of the budget.
+fn minute(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(String)) {
+    use std::cell::{Cell, RefCell};
+
+    let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, || show(View::Dashboard));
+    let mut widest = ui::clock::Widest::new(pipe.next().measure_clock_digits());
+    ui::dashboard::show_sample_at(pipe.next(), &mut widest, 9 * 60 + 41);
+    pipe.first(&Zones {
+        pictures: &[],
+        cut: &ui::cuts(pipe.next()),
+    });
+    let at = Cell::new(9 * 60 + 41);
+    let mut tick = |pipe: &mut Pipeline<App>| {
+        at.set(if at.get() == 9 * 60 + 41 {
+            9 * 60 + 42
+        } else {
+            9 * 60 + 41
+        });
+        ui::dashboard::show_sample_at(pipe.next(), &mut widest, at.get());
+        let cut = ui::cuts(pipe.next());
+        let zones = Zones {
+            pictures: &[],
+            cut: &cut,
+        };
+        pipe.advance(|_| {}, &zones)
+    };
+    let pipe = RefCell::new(pipe);
+    let tick = RefCell::new(&mut tick);
+    report(timed(
+        "change/minute+",
+        runs,
+        || {},
+        || {
+            black_box((tick.borrow_mut())(&mut pipe.borrow_mut()));
+        },
+    ));
+    let mut pipe = pipe.into_inner();
+    let start = pipe.work();
+    let updates = (tick.borrow_mut())(&mut pipe).len();
+    count(counted("change/minute+", start, pipe.work(), updates));
     hide(pipe.next());
 }
 
