@@ -73,11 +73,11 @@ fn start() -> anyhow::Result<()> {
     // The sweep's threshold goes in before anything else allocates.
     #[cfg(feature = "sweep")]
     if let Err(e) = bench::begin_sweep() {
-        log::error!(target: "bench", "sweep: {e:?}");
+        inklog::error!(bench, "sweep: {e:?}");
     }
 
-    log::info!(
-        target: "app",
+    inklog::info!(
+        app,
         "inkDash firmware: ESP32-S3, PSRAM {} MB",
         // SAFETY: esp_psram_get_size has no preconditions.
         unsafe { sys::esp_psram_get_size() } / (1024 * 1024),
@@ -104,7 +104,7 @@ fn start() -> anyhow::Result<()> {
         .stack_size(SLINT_STACK)
         .spawn(move || {
             if let Err(e) = run(&io, panel, &rails_up) {
-                log::error!(target: "app", "run: {e:?}");
+                inklog::error!(app, "run: {e:?}");
                 ota::fail("run failed");
             }
             idle()
@@ -112,9 +112,9 @@ fn start() -> anyhow::Result<()> {
     // Threads made later are not pinned.
     ThreadSpawnConfiguration::default().set()?;
     ui?;
-    log::debug!(target: "app", "UI thread spawned");
+    inklog::debug!(app, "UI thread spawned");
     rails.cycle()?;
-    log::debug!(target: "app", "rails up");
+    inklog::debug!(app, "rails up");
     // A UI thread that has already stopped has no use for it.
     let _ = up.send(());
     // Without the settings to reach the add-on, the first frame confirms the app.
@@ -122,13 +122,13 @@ fn start() -> anyhow::Result<()> {
     let mut networked = false;
     match settings::load() {
         Ok(stored) => {
-            log::info!(target: "app", "settings: {}", settings::describe(&stored));
+            inklog::info!(app, "settings: {}", settings::describe(&stored));
             #[cfg(not(feature = "bench"))]
             {
                 networked = start_net(stored, modem, waker.clone());
             }
         }
-        Err(e) => log::error!(target: "app", "settings: {e:?}"),
+        Err(e) => inklog::error!(app, "settings: {e:?}"),
     }
     // The bench has no watcher: it confirms by itself when its cases end.
     #[cfg(not(feature = "bench"))]
@@ -138,7 +138,7 @@ fn start() -> anyhow::Result<()> {
         // The UI runs without touch; this task only keeps the bus.
         idle();
     };
-    log::debug!(target: "app", "touch controller found");
+    inklog::debug!(app, "touch controller found");
     worker.run(i2c, gt, touch_int)
 }
 
@@ -151,11 +151,11 @@ fn start_net(
     waker: io::Waker,
 ) -> bool {
     let (Some(wifi), Some(addon)) = (stored.wifi, stored.addon) else {
-        log::info!(target: "wifi", "not set up; staying offline");
+        inklog::info!(wifi, "not set up; staying offline");
         return false;
     };
     if let Err(e) = net::start(modem, wifi, addon, waker) {
-        log::error!(target: "wifi", "{e:?}");
+        inklog::error!(wifi, "{e:?}");
     }
     true
 }
@@ -168,11 +168,11 @@ fn find_touch(i2c: &mut I2cDriver<'static>) -> Option<gt911::Gt911> {
             Ok(gt) => return Some(gt),
             Err(e) if tries < 5 => {
                 tries += 1;
-                log::debug!(target: "touch", "{e:?}; looking again");
+                inklog::debug!(touch, "{e:?}; looking again");
                 FreeRtos::delay_ms(20);
             }
             Err(e) => {
-                log::error!(target: "touch", "{e:?}; running without touch");
+                inklog::error!(touch, "{e:?}; running without touch");
                 return None;
             }
         }
@@ -203,11 +203,8 @@ fn run(io: &io::Io, panel: board::PanelParts, rails_up: &Receiver<()>) -> anyhow
         Some((c, _)) => {
             let declared = device::declared(c);
             match board.panel.set_temperature(declared) {
-                Ok(()) => log::info!(
-                    target: "panel",
-                    "{declared} C declared from the first reading"
-                ),
-                Err(e) => log::error!(target: "panel", "{e:?}"),
+                Ok(()) => inklog::info!(panel, "{declared} C declared from the first reading"),
+                Err(e) => inklog::error!(panel, "{e:?}"),
             }
             declared
         }
@@ -226,7 +223,7 @@ fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
     match result {
         Ok(()) => ota::confirm(),
         Err(e) => {
-            log::error!(target: "bench", "failed: {e:?}");
+            inklog::error!(bench, "failed: {e:?}");
             ota::fail("bench failed");
         }
     }
@@ -237,21 +234,21 @@ fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
 #[cfg(not(feature = "bench"))]
 fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
     if finger_held(io) {
-        log::info!(target: "touch", "a finger is down at start; calibrating");
+        inklog::info!(touch, "a finger is down at start; calibrating");
         match calibrate::run(&mut board, io) {
             Ok(()) => {
-                log::info!(target: "touch", "calibrate: done");
+                inklog::info!(touch, "calibrate: done");
                 ota::first_frame();
             }
             Err(e) => {
-                log::error!(target: "touch", "calibrate: {e:?}");
+                inklog::error!(touch, "calibrate: {e:?}");
                 ota::fail("calibration failed");
             }
         }
         idle();
     }
     if let Err(e) = serve(&mut board, io, declared) {
-        log::error!(target: "app", "ui: {e:?}");
+        inklog::error!(app, "ui: {e:?}");
         ota::fail("ui failed");
     }
     idle()
@@ -278,7 +275,7 @@ fn finger_held(io: &io::Io) -> bool {
 
 fn install_fonts() -> anyhow::Result<()> {
     let fonts = fonts::install()?;
-    log::debug!(target: "fonts", "using the {fonts}");
+    inklog::debug!(fonts, "using the {fonts}");
     heap::log("fonts");
     Ok(())
 }
@@ -288,11 +285,11 @@ const FALLBACK_C: u16 = 20;
 
 /// Initialises the panel controller and logs what it reports.
 fn init_panel(board: &mut board::Board) {
-    log::debug!(target: "app", "panel init starts");
+    inklog::debug!(app, "panel init starts");
     let t = Instant::now();
     match board.panel.init(1400, FALLBACK_C) {
-        Ok(info) => log::info!(
-            target: "panel",
+        Ok(info) => inklog::info!(
+            panel,
             "up in {} ms, {}x{}, firmware {}, waveform {}, {FALLBACK_C} C declared",
             t.elapsed().as_millis(),
             info.width,
@@ -300,7 +297,7 @@ fn init_panel(board: &mut board::Board) {
             info.firmware.as_str(),
             info.waveform.as_str(),
         ),
-        Err(e) => log::error!(target: "panel", "{e:?}"),
+        Err(e) => inklog::error!(panel, "{e:?}"),
     }
     heap::log("panel up");
 }
@@ -321,8 +318,8 @@ fn time_clock_text(app: &ui::App) {
     for call in ["first", "again"] {
         let t = Instant::now();
         let text = ui::dashboard::sample_clock_text(&mut widest);
-        log::debug!(
-            target: "dashboard",
+        inklog::debug!(
+            dashboard,
             "clock_text [sample, {call}]: {} us ({} widest {} and {})",
             t.elapsed().as_micros(),
             text.time,
@@ -347,13 +344,13 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
         first.apply(&app);
         pages::started(&app);
         app.show().expect("the window shows");
-        log::debug!(target: "app", "create {} ms", began.elapsed().as_millis());
+        inklog::debug!(app, "create {} ms", began.elapsed().as_millis());
         app
     };
     let before = 0;
     let mut runner = Runner::new(E1003, ui::INK_BLEED, make, ui::controls, ui::cuts, dev)?;
-    log::debug!(
-        target: "page",
+    inklog::debug!(
+        page,
         "start -> {}: render {} ms",
         page.name(),
         runner.first_render().as_millis()
@@ -381,20 +378,20 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
                 // screen only for the first few.
                 failures += 1;
                 match failing.failed(Instant::now()) {
-                    Some(Note::First) => log::error!(target: "panel", "step: {e:?}"),
-                    Some(still) => log::error!(target: "panel", "step: still failing, {still}"),
+                    Some(Note::First) => inklog::error!(panel, "step: {e:?}"),
+                    Some(still) => inklog::error!(panel, "step: still failing, {still}"),
                     None => {}
                 }
                 let before = runner.looks();
                 if failures <= REFRESHES {
                     match runner.refresh() {
-                        Err(e) => log::error!(target: "panel", "refresh: {e:?}"),
+                        Err(e) => inklog::error!(panel, "refresh: {e:?}"),
                         Ok(()) if looks.waiting.is_none() => looks.page(before, "refresh"),
                         Ok(()) => {}
                     }
                 } else if failures == REFRESHES + 1 {
-                    log::error!(
-                        target: "panel",
+                    inklog::error!(
+                        panel,
                         "step: no more whole-screen refreshes until the panel settles"
                     );
                 }
@@ -408,12 +405,12 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
         }
         if runner.dropped_events() != dropped {
             dropped = runner.dropped_events();
-            log::warn!(target: "touch", "the UI is behind; {dropped} events dropped so far");
+            inklog::warn!(touch, "the UI is behind; {dropped} events dropped so far");
         }
         if runner.settled() {
             failures = 0;
             if let Some(n) = failing.recovered() {
-                log::info!(target: "panel", "step: working again after {n} failures");
+                inklog::info!(panel, "step: working again after {n} failures");
             }
             runner.drain_timings(&mut unlogged);
             // Logging holds up the UI thread, not the touch reads.
@@ -437,8 +434,8 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
                 looks.page(before, page.name());
                 looks.turn(from, t);
                 // Rendered by Slint and streamed to the controller, so the two overlap.
-                log::debug!(
-                    target: "page",
+                inklog::debug!(
+                    page,
                     "{from} -> {}: render and send {} ms{}",
                     page.name(),
                     t.elapsed().as_millis(),
@@ -496,28 +493,28 @@ impl Looks {
         };
         let taken = runner.looks() - before;
         if let Some((from, began)) = self.turn.take() {
-            log::info!(
-                target: "page",
+            inklog::info!(
+                page,
                 "{from} -> {name}: {} ms in all",
                 began.elapsed().as_millis()
             );
         }
-        log::debug!(
-            target: "page",
+        inklog::debug!(
+            page,
             "looks [{name}]: {taken} prepared, settled after {} ms",
             at.elapsed().as_millis()
         );
         // A control with no look shows no press: say why, once for the page.
         let (overlapping, blank) = runner.bare();
         if overlapping > 0 {
-            log::warn!(
-                target: "page",
+            inklog::warn!(
+                page,
                 "looks [{name}]: {overlapping} control(s) overlap one placed before and show no press"
             );
         }
         if blank > 0 {
-            log::warn!(
-                target: "page",
+            inklog::warn!(
+                page,
                 "looks [{name}]: {blank} control(s) redraw nothing when pressed and show no press"
             );
         }
@@ -557,8 +554,8 @@ fn log_press(t: &PressTiming, inks: &mut VecDeque<Duration>) {
         .zip(inks.iter())
         .for_each(|(s, i)| *s = *i);
     sorted.sort();
-    log::debug!(
-        target: "touch",
+    inklog::debug!(
+        touch,
         "press [{}]: ink {} ms, shown {} ms, held {} ms, release ink {} ms, released {} ms{}{} \
          (median ink {} ms over the last {})",
         t.control,

@@ -31,17 +31,21 @@ pub fn run(board: &mut Board, io: &Io) -> anyhow::Result<()> {
     let t = Instant::now();
     board.panel.start(whole, Mode::Init)?;
     board.panel.wait()?;
-    log::debug!(target: "panel", "clear [INIT]: {} ms", t.elapsed().as_millis());
+    inklog::debug!(panel, "clear [INIT]: {} ms", t.elapsed().as_millis());
 
     let mut frame = calibration::frame(&panel);
     let t = Instant::now();
     board.panel.load(whole, &frame.levels, || {})?;
-    log::debug!(target: "panel", "load [calibration frame]: {} ms", t.elapsed().as_millis());
+    inklog::debug!(
+        panel,
+        "load [calibration frame]: {} ms",
+        t.elapsed().as_millis()
+    );
     let t = Instant::now();
     // DU straight after the INIT clear leaves thin lines grey; GC16 draws them solid.
     board.panel.start(whole, Mode::Gc16)?;
     board.panel.wait()?;
-    log::debug!(target: "panel", "show [GC16]: {} ms", t.elapsed().as_millis());
+    inklog::debug!(panel, "show [GC16]: {} ms", t.elapsed().as_millis());
 
     // A finger still down, or a report from before the frame, must not count as a tap.
     let start = Instant::now();
@@ -54,7 +58,7 @@ pub fn run(board: &mut Board, io: &Io) -> anyhow::Result<()> {
             None => {}
         }
     }
-    log::debug!(target: "touch", "quiet after {} ms", start.elapsed().as_millis());
+    inklog::debug!(touch, "quiet after {} ms", start.elapsed().as_millis());
 
     let mut taps = [(0u16, 0u16); TAPS];
     let mut n = 0;
@@ -86,20 +90,14 @@ pub fn run(board: &mut Board, io: &Io) -> anyhow::Result<()> {
                 n += 1;
                 match panel.touch.to_screen(&panel, (x, y)) {
                     Some(at) => {
-                        log::info!(
-                            target: "touch",
-                            "tap {n}: raw ({x}, {y}) -> ({}, {})", at.0, at.1
-                        );
+                        inklog::info!(touch, "tap {n}: raw ({x}, {y}) -> ({}, {})", at.0, at.1);
                         if let Err(e) = mark(board, &mut frame, at, read_at) {
-                            log::error!(target: "touch", "mark: {e:?}");
+                            inklog::error!(touch, "mark: {e:?}");
                         }
                         // The reports read during the mark are queued and come next.
                         last_touching = Instant::now();
                     }
-                    None => log::info!(
-                        target: "touch",
-                        "tap {n}: raw ({x}, {y}) -> off the screen"
-                    ),
+                    None => inklog::info!(touch, "tap {n}: raw ({x}, {y}) -> off the screen"),
                 }
             }
             Some((Report::Lifted, _)) => down = false,
@@ -108,8 +106,8 @@ pub fn run(board: &mut Board, io: &Io) -> anyhow::Result<()> {
     }
 
     let fit = calibration::fit(&panel, &taps);
-    log::info!(
-        target: "touch",
+    inklog::info!(
+        touch,
         "fit: swap {}, mirror x {}, mirror y {}; worst {} px; offset ({}, {})",
         fit.map.swap,
         fit.map.mirror_x,
@@ -149,8 +147,8 @@ fn mark(
     board.panel.load(area, &levels, || {})?;
     let loaded = t.elapsed().as_millis();
     board.panel.start(area, Mode::Du)?;
-    log::debug!(
-        target: "panel",
+    inklog::debug!(
+        panel,
         "mark [{},{} {}x{}]: waited {waited} ms, load {loaded} ms, show started {} ms after the touch",
         area.x,
         area.y,

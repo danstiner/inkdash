@@ -42,8 +42,8 @@ impl Touch {
         };
         let number = pin.pin();
         let int = PinDriver::input(pin, pull)?;
-        log::info!(
-            target: "touch",
+        inklog::info!(
+            touch,
             "GT911 ready at 0x{:02x}, INT on GPIO {number} ({name})",
             gt.address
         );

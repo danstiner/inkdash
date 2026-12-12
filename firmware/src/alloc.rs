@@ -145,8 +145,8 @@ pub fn log_allocs(phase: &str) {
             .filter(|(_, c)| c.0 > 0 || c.1 > 0)
             .map(|(name, (calls, live, peak))| format!("{name} {calls}/{live}/{peak}"))
             .collect();
-        log::info!(
-            target: "bench",
+        inklog::info!(
+            bench,
             "allocs [{phase}]: {region} {calls} calls, live {live}, class peaks sum {peak}; \
              calls/live/peak by class: {}",
             by_class.join(", ")

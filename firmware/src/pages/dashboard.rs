@@ -106,7 +106,7 @@ impl Live {
         self.due = dashboard::changes_at(&seen);
         if text == self.drawn && !marked {
             if posted {
-                log::debug!(target: "dashboard", "state: unchanged");
+                inklog::debug!(dashboard, "state: unchanged");
             }
             return;
         }
@@ -118,7 +118,11 @@ impl Live {
         self.drawn = text;
         self.offline = offline;
         if marked {
-            log::info!(target: "dashboard", "offline mark {}", if offline { "on" } else { "off" });
+            inklog::info!(
+                dashboard,
+                "offline mark {}",
+                if offline { "on" } else { "off" }
+            );
         }
         let device = runner.controller();
         device.refresh_temperature();
@@ -129,20 +133,20 @@ impl Live {
         // One render serves every cause, and each says so: a state that clears the mark and a
         // tick that coincides with it show up as separate lines.
         if posted {
-            log::debug!(target: "dashboard", "state update: render {ms} ms");
+            inklog::debug!(dashboard, "state update: render {ms} ms");
         } else if changed {
-            log::debug!(target: "dashboard", "time {}: render {ms} ms", self.drawn.time);
+            inklog::debug!(dashboard, "time {}: render {ms} ms", self.drawn.time);
         }
         if marked {
-            log::debug!(target: "dashboard", "offline mark: render {ms} ms");
+            inklog::debug!(dashboard, "offline mark: render {ms} ms");
         }
         if midnight {
             // One pass: the digits and the names, and with them everything left in DU or black
             // and white since the last night.
             let clock = dashboard::clock_slot(runner.next());
             match runner.clean_up(&[clock]) {
-                Cleanup::Areas(n) => log::debug!("midnight cleanup: {n} areas"),
-                Cleanup::Whole => log::debug!("midnight cleanup: whole screen"),
+                Cleanup::Areas(n) => inklog::debug!(dashboard, "midnight cleanup: {n} areas"),
+                Cleanup::Whole => inklog::debug!(dashboard, "midnight cleanup: whole screen"),
             }
         }
     }

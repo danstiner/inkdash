@@ -44,7 +44,7 @@ pub fn quiet_idf() {
     // The filter keeps the tag string it gave ESP-IDF for good.
     static TAGS: EspIdfLogFilter = EspIdfLogFilter::new();
     if let Err(e) = TAGS.set_target_level("*", LevelFilter::Warn) {
-        log::warn!(target: "wifi", "log level of ESP-IDF: {e}");
+        inklog::warn!(wifi, "log level of ESP-IDF: {e}");
     }
 }
 
@@ -78,12 +78,12 @@ pub fn up(modem: Modem<'static>, wifi: &Wifi) -> Result<Net, EspError> {
 /// Leaves the network and stops the radio.
 pub fn down(mut net: Net) {
     if let Err(e) = net.wifi.disconnect() {
-        log::warn!(target: "wifi", "leaving: {e}");
+        inklog::warn!(wifi, "leaving: {e}");
     }
     if let Err(e) = net.wifi.stop() {
-        log::warn!(target: "wifi", "stopping: {e}");
+        inklog::warn!(wifi, "stopping: {e}");
     }
-    log::info!(target: "wifi", "down");
+    inklog::info!(wifi, "down");
 }
 
 impl Net {
@@ -100,7 +100,7 @@ impl Net {
             match self.try_join(since) {
                 Ok((joined, addressed)) => {
                     if let Some(n) = failing.recovered() {
-                        log::info!(target: "wifi", "up after {n} failed joins");
+                        inklog::info!(wifi, "up after {n} failed joins");
                     }
                     // The device's own address and signal; never the network's name.
                     let ip = self
@@ -114,8 +114,8 @@ impl Net {
                         .wifi()
                         .get_rssi()
                         .map_or_else(|_| "unknown".into(), |r| format!("{r} dBm"));
-                    log::info!(
-                        target: "wifi",
+                    inklog::info!(
+                        wifi,
                         "up: joined in {} ms, address {} ms later, ip {ip}, rssi {rssi}",
                         joined.as_millis(),
                         addressed.as_millis()
@@ -128,15 +128,13 @@ impl Net {
                     let wait = link::backoff(failures);
                     match failing.failed(Instant::now()) {
                         Some(Note::First) => {
-                            log::warn!(
-                                target: "wifi",
-                                "join failed: {e}; again in {} ms", wait.as_millis()
+                            inklog::warn!(
+                                wifi,
+                                "join failed: {e}; again in {} ms",
+                                wait.as_millis()
                             );
                         }
-                        Some(still) => log::warn!(
-                            target: "wifi",
-                            "still failing to join, {still}: {e}"
-                        ),
+                        Some(still) => inklog::warn!(wifi, "still failing to join, {still}: {e}"),
                         None => {}
                     }
                     // A failed connect may leave the driver half-way; the retry starts clean.
@@ -191,7 +189,7 @@ pub fn start(
         .stack_size(LINK_STACK)
         .spawn(move || {
             let Ok(Ready { device }) = ready_rx.recv() else {
-                log::error!(target: "link", "not started because Wi-Fi did not come up");
+                inklog::error!(link, "not started because Wi-Fi did not come up");
                 return;
             };
             addon.device = device;
@@ -209,13 +207,13 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, up_now: &AtomicBool, ready: &Sender
     let mut net = match up(modem, wifi) {
         Ok(net) => net,
         Err(e) => {
-            log::error!(target: "wifi", "{e}");
+            inklog::error!(wifi, "{e}");
             return;
         }
     };
     heap::log("wifi up");
-    log::debug!(
-        target: "wifi",
+    inklog::debug!(
+        wifi,
         "stack high-water mark {} of {NET_STACK} bytes used",
         NET_STACK - stack_left()
     );
@@ -224,16 +222,16 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, up_now: &AtomicBool, ready: &Sender
             let device = format!("inkdash-{:02x}{:02x}{:02x}", m[3], m[4], m[5]);
             let _ = ready.send(Ready { device });
         }
-        Err(e) => log::error!(target: "wifi", "MAC address: {e}; the link will not start"),
+        Err(e) => inklog::error!(wifi, "MAC address: {e}; the link will not start"),
     }
     up_now.store(true, Ordering::Release);
     loop {
         if let Err(e) = net.wait_for_drop() {
-            log::error!(target: "wifi", "{e}");
+            inklog::error!(wifi, "{e}");
             break;
         }
         up_now.store(false, Ordering::Release);
-        log::warn!(target: "wifi", "dropped");
+        inklog::warn!(wifi, "dropped");
         net.join(Instant::now());
         up_now.store(true, Ordering::Release);
     }
@@ -260,7 +258,7 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
             Ok(stream) => {
                 crate::ota::connected();
                 if let Some(n) = failing.recovered() {
-                    log::info!(target: "link", "connected after {n} failed attempts");
+                    inklog::info!(link, "connected after {n} failed attempts");
                 }
                 tcp_began.set(Some(began));
                 Ok(stream)
@@ -271,10 +269,7 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
                 if e.kind() != io::ErrorKind::Unsupported {
                     match failing.failed(Instant::now()) {
                         Some(Note::First) => log_connect_failed(s, &e),
-                        Some(still) => log::warn!(
-                            target: "link",
-                            "still failing to connect, {still}"
-                        ),
+                        Some(still) => inklog::warn!(link, "still failing to connect, {still}"),
                         None => {}
                     }
                 }
@@ -302,7 +297,7 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
                     tcp_began.get().map_or(Duration::ZERO, |t| t.elapsed())
                 };
                 connected.set(connected.get().or(Some(Instant::now())));
-                log::info!(target: "link", "{}", link::connected_line(first, took, link.addon()));
+                inklog::info!(link, "{}", link::connected_line(first, took, link.addon()));
                 return;
             }
             // A frame came in, and the changes it made have been told: the time is fresh.
@@ -316,19 +311,19 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
             Change::Status(_) => post(waker, link),
             Change::State => {}
         }
-        log::info!(target: "link", "{change:?}");
+        inklog::info!(link, "{change:?}");
         if change == Change::State && !first_state.get() {
             first_state.set(true);
             if let Some(at) = connected.get() {
-                log::debug!(
-                    target: "link",
+                inklog::debug!(
+                    link,
                     "first state {} ms after connecting",
                     at.elapsed().as_millis()
                 );
             }
             heap::log("linked");
-            log::debug!(
-                target: "link",
+            inklog::debug!(
+                link,
                 "stack high-water mark {} of {LINK_STACK} bytes used",
                 LINK_STACK - stack_left()
             );
@@ -340,9 +335,9 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
 /// Says why the link could not connect, without the host.
 fn log_connect_failed(s: &Settings, e: &io::Error) {
     if (s.host.as_str(), s.port).to_socket_addrs().is_err() {
-        log::warn!(target: "link", "lookup failed");
+        inklog::warn!(link, "lookup failed");
     } else {
-        log::warn!(target: "link", "connect failed: {:?}", e.kind());
+        inklog::warn!(link, "connect failed: {:?}", e.kind());
     }
 }
 

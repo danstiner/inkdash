@@ -100,8 +100,8 @@ impl<'a> Device<'a> {
             Mode::Init,
         )?;
         self.board.panel.wait()?;
-        log::debug!(
-            target: "panel",
+        inklog::debug!(
+            panel,
             "INIT {}x{} at ({}, {}): draw {} ms",
             screen.w,
             screen.h,
@@ -118,8 +118,8 @@ impl<'a> Device<'a> {
             return;
         };
         self.declared = declared(c);
-        log::debug!(
-            target: "sensor",
+        inklog::debug!(
+            sensor,
             "temperature: {c:.1} C read {} s ago, {} C declared",
             at.elapsed().as_secs(),
             self.declared
@@ -224,13 +224,13 @@ impl Feed {
             let screen = area(E1003.screen());
             state = match Wire::new(panel.bus().queued_device()) {
                 None => {
-                    log::warn!(target: "panel", "stream: no wire");
+                    inklog::warn!(panel, "stream: no wire");
                     Feed::Failed
                 }
                 Some(wire) => match panel.begin_load(screen, screen, frame.len()) {
                     Ok(rows) => Feed::Open(rows, wire),
                     Err(e) => {
-                        log::warn!(target: "panel", "stream: the load did not begin: {e:?}");
+                        inklog::warn!(panel, "stream: the load did not begin: {e:?}");
                         Feed::Failed
                     }
                 },
@@ -243,14 +243,14 @@ impl Feed {
                     drop(wire);
                     panel.finish_load(Ok(())).map_or_else(
                         |e| {
-                            log::warn!(target: "panel", "stream: the load did not end: {e:?}");
+                            inklog::warn!(panel, "stream: the load did not end: {e:?}");
                             Feed::Failed
                         },
                         |()| Feed::Done,
                     )
                 }
                 Err(e) => {
-                    log::warn!(target: "panel", "stream: a chunk failed: {e:?}");
+                    inklog::warn!(panel, "stream: a chunk failed: {e:?}");
                     drop(wire);
                     panel.finish_load(Err(Error::Spi(e))).ok();
                     Feed::Failed
@@ -331,15 +331,15 @@ impl render::Controller for Device<'_> {
         let busy = match self.board.panel.busy() {
             Ok(busy) => {
                 if let Some(n) = self.ready_failing.recovered() {
-                    log::info!(target: "panel", "ready line: working again after {n} failures");
+                    inklog::info!(panel, "ready line: working again after {n} failures");
                 }
                 busy
             }
             Err(e) => {
                 match self.ready_failing.failed(Instant::now()) {
-                    Some(Note::First) => log::error!(target: "panel", "ready line: {e:?}"),
+                    Some(Note::First) => inklog::error!(panel, "ready line: {e:?}"),
                     Some(still) => {
-                        log::error!(target: "panel", "ready line: still failing, {still}");
+                        inklog::error!(panel, "ready line: still failing, {still}");
                     }
                     None => {}
                 }
@@ -349,7 +349,7 @@ impl render::Controller for Device<'_> {
         // The waveform ended by the time it was asked, so its time is an upper bound: it
         // includes the loop's polling slack.
         if !busy && let Some(shown) = self.end() {
-            log::debug!(target: "panel", "{shown}");
+            inklog::debug!(panel, "{shown}");
         }
         busy
     }
@@ -357,7 +357,7 @@ impl render::Controller for Device<'_> {
     fn wait(&mut self) -> anyhow::Result<()> {
         self.check_stream()?;
         if let Some(shown) = self.wait_quiet()? {
-            log::debug!(target: "panel", "{shown}");
+            inklog::debug!(panel, "{shown}");
         }
         Ok(())
     }
@@ -379,8 +379,8 @@ impl render::Controller for Device<'_> {
         let t = Instant::now();
         self.load_run(area, source, words)?;
         let Rect { x, y, w, h } = area;
-        log::debug!(
-            target: "panel",
+        inklog::debug!(
+            panel,
             "preload look {w}x{h} at ({x}, {y}): send {} ms",
             t.elapsed().as_millis()
         );

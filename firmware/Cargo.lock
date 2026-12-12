@@ -1442,6 +1442,7 @@ dependencies = [
  "embuild",
  "esp-idf-svc",
  "gt911",
+ "inklog",
  "it8951",
  "link",
  "log",
@@ -2534,6 +2535,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "inklog"
+version = "0.1.0"
+dependencies = [
+ "log",
+]
+
+[[package]]
 name = "it8951"
 version = "0.1.0"
 dependencies = [
@@ -2736,7 +2744,7 @@ checksum = "d4a5ff6bcca6c4867b1c4fd4ef63e4db7436ef363e0ad7531d1558856bae64f4"
 name = "link"
 version = "0.1.0"
 dependencies = [
- "log",
+ "inklog",
  "protocol",
  "tungstenite",
 ]

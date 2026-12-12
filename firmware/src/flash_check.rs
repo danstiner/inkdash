@@ -32,13 +32,13 @@ pub fn run() {
         let t = Instant::now();
         let result = probe();
         match &result {
-            Ok(how) => log::info!(
-                target: "app",
+            Ok(how) => inklog::info!(
+                app,
                 "4-byte flash addressing reaches log, cache and storage ({how}, {} ms)",
                 t.elapsed().as_millis()
             ),
-            Err(why) => log::error!(
-                target: "app",
+            Err(why) => inklog::error!(
+                app,
                 "flash ABOVE 16 MB NOT CHECKED OK ({why}); log, cache and storage are not written"
             ),
         }

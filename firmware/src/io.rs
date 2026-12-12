@@ -171,11 +171,15 @@ impl Worker {
         unsafe { sys::vTaskPrioritySet(std::ptr::null_mut(), PRIORITY) };
         // SAFETY: a null handle names the calling task.
         let priority = unsafe { sys::uxTaskPriorityGet(std::ptr::null_mut()) };
-        log::info!(target: "app", "io thread on core {:?}, priority {priority}", cpu::core());
+        inklog::info!(
+            app,
+            "io thread on core {:?}, priority {priority}",
+            cpu::core()
+        );
         let mut touch = match Touch::new(&mut i2c, pin, gt) {
             Ok(touch) => touch,
             Err(e) => {
-                log::error!(target: "touch", "{e:?}");
+                inklog::error!(touch, "{e:?}");
                 crate::idle();
             }
         };
@@ -189,7 +193,7 @@ impl Worker {
             match touch.next(&mut i2c, wait, &shared.wake, &shared.stats) {
                 Ok(report) => {
                     if let Some(n) = failing.recovered() {
-                        log::info!(target: "touch", "working again after {n} errors");
+                        inklog::info!(touch, "working again after {n} errors");
                     }
                     if let Some(report) = report {
                         self.send(report);
@@ -197,8 +201,8 @@ impl Worker {
                 }
                 Err(e) => {
                     match failing.failed(Instant::now()) {
-                        Some(Note::First) => log::error!(target: "touch", "{e:?}"),
-                        Some(still) => log::error!(target: "touch", "still failing, {still}"),
+                        Some(Note::First) => inklog::error!(touch, "{e:?}"),
+                        Some(still) => inklog::error!(touch, "still failing, {still}"),
                         None => {}
                     }
                     // A failing bus returns at once; do not spin on it.
@@ -214,7 +218,7 @@ impl Worker {
             && self.warned.is_none_or(|t| t.elapsed() >= ERROR_EVERY)
         {
             self.warned = Some(Instant::now());
-            log::warn!(target: "touch", "the UI thread is behind; {n} reports dropped so far");
+            inklog::warn!(touch, "the UI thread is behind; {n} reports dropped so far");
         }
     }
 
@@ -231,9 +235,9 @@ impl Worker {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner()) = Some((c, Instant::now()));
                 if let Some(n) = self.sensor.recovered() {
-                    log::info!(target: "sensor", "temperature: reading again after {n} errors");
+                    inklog::info!(sensor, "temperature: reading again after {n} errors");
                 }
-                log::debug!(target: "sensor", "temperature: {c:.1} C");
+                inklog::debug!(sensor, "temperature: {c:.1} C");
                 #[cfg(feature = "bench")]
                 stack();
             }
@@ -241,15 +245,9 @@ impl Worker {
                 // Handled: the last reading stands.
                 match self.sensor.failed(Instant::now()) {
                     Some(Note::First) => {
-                        log::warn!(
-                            target: "sensor",
-                            "temperature: {e:?}; keeping the last reading"
-                        );
+                        inklog::warn!(sensor, "temperature: {e:?}; keeping the last reading");
                     }
-                    Some(still) => log::warn!(
-                        target: "sensor",
-                        "temperature: still failing, {still}"
-                    ),
+                    Some(still) => inklog::warn!(sensor, "temperature: still failing, {still}"),
                     None => {}
                 }
             }
@@ -264,8 +262,8 @@ fn stack() {
     // SAFETY: a null handle asks for the calling task's own high-water mark.
     let free = unsafe { sys::uxTaskGetStackHighWaterMark(std::ptr::null_mut()) } as usize;
     let size = sys::CONFIG_ESP_MAIN_TASK_STACK_SIZE as usize;
-    log::info!(
-        target: "bench",
+    inklog::info!(
+        bench,
         "stack: io thread, {size} bytes, high-water {} bytes used, {free} free",
         size.saturating_sub(free)
     );
