@@ -114,7 +114,10 @@ mod tests {
         assert_eq!(wait(0, FIRST_WAIT, MAX_WAIT), H);
         assert_eq!(wait(1, FIRST_WAIT, MAX_WAIT), 2 * H);
         assert_eq!(wait(2, FIRST_WAIT, MAX_WAIT), 4 * H);
-        assert_eq!(at(FAILING, 2 * H - Duration::from_secs(1), 1), Decision::Wait);
+        assert_eq!(
+            at(FAILING, 2 * H - Duration::from_secs(1), 1),
+            Decision::Wait
+        );
         assert_eq!(at(FAILING, 2 * H, 1), Decision::Reboot);
         assert_eq!(at(FAILING, 4 * H, 2), Decision::Reboot);
     }
@@ -124,7 +127,10 @@ mod tests {
         assert_eq!(wait(5, FIRST_WAIT, MAX_WAIT), MAX_WAIT);
         assert_eq!(wait(1000, FIRST_WAIT, MAX_WAIT), MAX_WAIT);
         assert_eq!(wait(u32::MAX, FIRST_WAIT, MAX_WAIT), MAX_WAIT);
-        assert_eq!(at(FAILING, 24 * H - Duration::from_secs(1), 9), Decision::Wait);
+        assert_eq!(
+            at(FAILING, 24 * H - Duration::from_secs(1), 9),
+            Decision::Wait
+        );
         assert_eq!(at(FAILING, 24 * H, 9), Decision::Reboot);
     }
 
@@ -136,7 +142,10 @@ mod tests {
             failing_since: Some(50 * H),
             ..FAILING
         };
-        assert_eq!(at(later, 50 * H + H - Duration::from_secs(1), 0), Decision::Wait);
+        assert_eq!(
+            at(later, 50 * H + H - Duration::from_secs(1), 0),
+            Decision::Wait
+        );
         assert_eq!(at(later, 51 * H, 0), Decision::Reboot);
     }
 
