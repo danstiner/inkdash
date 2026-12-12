@@ -170,9 +170,10 @@ impl<'a, F: Flash> Writer<'a, F> {
     }
 
     /// Reads the partition back, checks the hash field with `H` and the signature with
-    /// `verify`, then writes the header and reads it back. On `Ok` the pack is valid; on `Err`
-    /// the header was not written, so the partition reads as invalid. `scratch` is the one
-    /// buffer the read-back uses.
+    /// `verify`, then writes the header and reads it back. On `Ok` the pack is valid; an
+    /// `Err` before the header write leaves the partition invalid. A failure of the write or of
+    /// its read-back may leave the header there, and the next boot's `parse` decides.
+    /// `scratch` is the one buffer the read-back uses.
     pub fn finish<H: Sha256>(
         self,
         scratch: &mut [u8; PAGE],
