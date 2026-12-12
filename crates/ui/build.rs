@@ -18,7 +18,7 @@ type Patches = (
 macro_rules! files {
     ($(($family:expr, $weight:expr, $file:literal, [$(($c:expr, $a:expr)),*],
         $kern:expr, [$(($src:literal, [$(($axis:literal, $at:expr)),*], $chars:literal)),*])),* $(,)?) => {
-        &[$(($file, (
+        &[$(($family, $weight as u16, $file, (
             &[$(($c, $a as u16)),*] as &[(char, u16)],
             $kern as Option<&[Pair]>,
             &[$(($src, &[$(($axis, $at as f32)),*] as &[(&str, f32)], $chars)),*] as &[(&str, &[(&str, f32)], &str)],
@@ -46,8 +46,8 @@ const MERGED: &[RangeInclusive<char>] = &[
 /// (Latin Extended-A and the Romanian comma-below letters); the rest are copied whole.
 const COMPOSED: &[RangeInclusive<char>] = &['\u{100}'..='\u{17f}', '\u{218}'..='\u{21b}'];
 
-/// (file, patches) of each registered font, from files.in.
-const FILES: &[(&str, Patches)] = include!("files.in");
+/// (family, weight, file, patches) of each registered font, from files.in.
+const FILES: &[(&str, u16, &str, Patches)] = include!("files.in");
 
 /// The file built from scratch as an emoji font rather than patched, and the file whose
 /// vertical metrics it takes.
@@ -65,7 +65,7 @@ fn patch_fonts() {
         |path: PathBuf| fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     // The patched text fonts, which the emoji font leaves out of its set.
     let mut patched_text: Vec<Vec<u8>> = Vec::new();
-    for &(file, (advances, kern, copies)) in FILES {
+    for &(_, _, file, (advances, kern, copies)) in FILES {
         if let Some(&(src, location, _)) = copies.first().filter(|_| file == EMOJI_FILE) {
             let noto = read(from.join("source").join(src));
             let all: Vec<&[u8]> = patched_text.iter().map(Vec::as_slice).collect();
@@ -125,8 +125,38 @@ fn patch_fonts() {
     }
 }
 
+/// Writes the image of the patched fonts the firmware keeps in its fonts partition
+/// (`fonts.img`), and the hash the firmware expects of it (`fonts_hash.rs`).
+fn pack_fonts() {
+    let out = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let bytes: Vec<Vec<u8>> = FILES
+        .iter()
+        .map(|&(_, _, file, _)| fs::read(out.join(file)).unwrap())
+        .collect();
+    let fonts: Vec<fontimage::Font> = FILES
+        .iter()
+        .zip(&bytes)
+        .map(|(&(family, weight, ..), bytes)| fontimage::Font {
+            family,
+            weight,
+            bytes,
+        })
+        .collect();
+    let image = fontimage::pack(&fonts);
+    let hash = fontimage::parse(&image)
+        .expect("a packed image parses")
+        .hash();
+    fs::write(out.join("fonts.img"), &image).unwrap();
+    fs::write(
+        out.join("fonts_hash.rs"),
+        format!("/// What the firmware expects of its fonts partition.\npub const IMAGE_HASH: u64 = {hash:#018x};\n"),
+    )
+    .unwrap();
+}
+
 fn main() {
     patch_fonts();
+    pack_fonts();
     // Not EmbedForSoftwareRenderer: that mode bakes glyphs into the code, from the
     // build machine's fonts when no file is imported. Text is drawn from src/fonts.rs.
     let config = CompilerConfiguration::new()

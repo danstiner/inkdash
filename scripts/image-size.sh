@@ -1,14 +1,15 @@
 #!/bin/sh
-# Print the firmware image's size against its 7 MB OTA slot, and fail if it leaves less than
-# 1 MB of the slot free.
+# Build the plain release firmware, print the image's size against its OTA slot (the size of
+# ota_0 in firmware/partitions.csv), and fail if it leaves less than 1 MB of the slot free.
 # Usage: scripts/image-size.sh
 set -eu
-slot=7340032
-ceiling=$((slot - 1048576))
-
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
+slot=$(($(awk -F'[ ,]+' '$1 == "ota_0" { print $5 }' firmware/partitions.csv)))
+ceiling=$((slot - 1048576))
+
+(cd firmware && cargo build --release --locked)
 elf=firmware/target/xtensa-esp32s3-espidf/release/firmware
 bin=$(mktemp)
 trap 'rm -f "$bin"' EXIT
