@@ -1,10 +1,9 @@
 //! Reading a state message, and reading and writing the update messages, allocate nothing.
 //!
-//! This binary holds one test: a counting allocator is global, so a second test running
-//! beside it would be counted too.
+//! The count is per thread, so a neighbouring test or the harness is not counted.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::cell::Cell;
 
 use protocol::{
     AppSlot, Battery, Chunk, FromDevice, Held, Id, Kind, Offer, Outcome, Read, Reason, Report,
@@ -12,20 +11,32 @@ use protocol::{
     encode_into, overview, write_time,
 };
 
-static CALLS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    // Per thread, so that a neighbouring test, or the harness, is not counted. A `const`
+    // `Cell` needs no registration and no destructor, so reading it allocates nothing.
+    static CALLS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn calls() -> usize {
+    CALLS.try_with(Cell::get).unwrap_or(0)
+}
+
+fn count() {
+    let _ = CALLS.try_with(|c| c.set(c.get() + 1));
+}
 
 struct Counting;
 
 // SAFETY: every method forwards to `System` with the same arguments, so `System`'s
-// guarantees hold unchanged; the only addition is a relaxed counter bump.
+// guarantees hold unchanged; the only addition is a counter bump.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        CALLS.fetch_add(1, Relaxed);
+        count();
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        CALLS.fetch_add(1, Relaxed);
+        count();
         unsafe { System.alloc_zeroed(layout) }
     }
 
@@ -34,7 +45,7 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        CALLS.fetch_add(1, Relaxed);
+        count();
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 }
@@ -100,7 +111,7 @@ fn updates_allocate_nothing() {
     let device_bytes = device.map(|m| encode(&m));
     let mut buf = [0_u8; 8192];
 
-    let before = CALLS.load(Relaxed);
+    let before = calls();
     let mut seen = 0;
     for bytes in [&chunk_bytes, &offer_bytes] {
         if let Ok(Read::Message(m)) = std::hint::black_box(decode::<ToDevice>(bytes)) {
@@ -122,7 +133,7 @@ fn updates_allocate_nothing() {
     for m in &device {
         written += encode_into(std::hint::black_box(m), &mut buf).unwrap();
     }
-    let allocations = CALLS.load(Relaxed) - before;
+    let allocations = calls() - before;
     assert_eq!(seen, 5);
     assert_eq!(
         written,
@@ -147,7 +158,7 @@ fn formatting_allocates_nothing(locale: &protocol::Locale<'_>) {
     odd.time.pattern = &hostile;
     odd.time.with_weekday = &hostile;
     let mut sink = Sink(0);
-    let before = CALLS.load(Relaxed);
+    let before = calls();
     for minute in 0..1440 {
         for locale in [locale, &odd] {
             for weekday in [None, Some(0), Some(6), Some(7)] {
@@ -156,18 +167,18 @@ fn formatting_allocates_nothing(locale: &protocol::Locale<'_>) {
         }
         write_time(&mut sink, None, minute, Some(0)).unwrap();
     }
-    let allocations = CALLS.load(Relaxed) - before;
+    let allocations = calls() - before;
     assert!(std::hint::black_box(sink.0) > 0);
     assert_eq!(allocations, 0, "writing a time must not touch the heap");
 }
 
 fn reads_without_allocating(bytes: &[u8], has_locale: bool) {
     // The counter is live: a plain allocation moves it.
-    let probe = CALLS.load(Relaxed);
+    let probe = calls();
     drop(std::hint::black_box(Box::new(1_u8)));
-    assert!(CALLS.load(Relaxed) > probe);
+    assert!(calls() > probe);
 
-    let before = CALLS.load(Relaxed);
+    let before = calls();
     let read = std::hint::black_box(decode::<ToDevice>(std::hint::black_box(bytes)));
     let mut starts = UtcMillis(0);
     let mut weekdays = 0;
@@ -187,7 +198,7 @@ fn reads_without_allocating(bytes: &[u8], has_locale: bool) {
             }
         }
     }
-    let allocations = CALLS.load(Relaxed) - before;
+    let allocations = calls() - before;
     // Formatting is checked apart from the read: a `String` allocates.
     if let Ok(Read::Message(ToDevice::State(state))) = &read
         && let Some(locale) = &state.locale
