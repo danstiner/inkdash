@@ -16,7 +16,8 @@ use link::confirm::{Decision, Seen, decide, offline, wait};
 
 use crate::io::Waker;
 
-/// The wait before the first reboot, and the longest wait. The `short-backoff` feature, for
+/// The wait before the first reboot, the longest wait, and the time a pending app has to be
+/// confirmed. The `short-backoff` feature, for
 /// the bench, shortens them to watch the backoff in under three minutes; no product build has it.
 #[cfg(not(feature = "short-backoff"))]
 const FIRST: Duration = link::confirm::FIRST_WAIT;
@@ -24,6 +25,10 @@ const FIRST: Duration = link::confirm::FIRST_WAIT;
 const MAX: Duration = link::confirm::MAX_WAIT;
 #[cfg(not(feature = "short-backoff"))]
 const OFFLINE_AFTER: Duration = link::confirm::OFFLINE_AFTER;
+#[cfg(not(feature = "short-backoff"))]
+const CONFIRM_WITHIN: Duration = link::confirm::CONFIRM_WITHIN;
+#[cfg(feature = "short-backoff")]
+const CONFIRM_WITHIN: Duration = Duration::from_secs(30);
 #[cfg(feature = "short-backoff")]
 const OFFLINE_AFTER: Duration = Duration::from_secs(10);
 #[cfg(feature = "short-backoff")]
@@ -186,7 +191,7 @@ pub fn watch(networked: bool, waker: Waker) -> std::io::Result<()> {
                 let now = EspSystemTime.now();
                 let step = step();
                 waker.set_offline(offline(seen, now, step, OFFLINE_AFTER));
-                match decide(seen, now, step, FIRST, MAX) {
+                match decide(seen, now, step, FIRST, MAX, CONFIRM_WITHIN) {
                     Decision::Wait => std::thread::sleep(POLL),
                     Decision::Confirm => {
                         confirm();
@@ -200,10 +205,14 @@ pub fn watch(networked: bool, waker: Waker) -> std::io::Result<()> {
                         // A rollback hands the device to another app, which starts over.
                         let next = if rollback { 0 } else { step + 1 };
                         set_step(next);
-                        let why = format!(
-                            "no contact with the add-on for {}",
-                            show(wait(step, FIRST, MAX))
-                        );
+                        let why = if rollback {
+                            format!("not confirmed within {}", show(CONFIRM_WITHIN))
+                        } else {
+                            format!(
+                                "no contact with the add-on for {}",
+                                show(wait(step, FIRST, MAX))
+                            )
+                        };
                         if rollback {
                             // `fail` logs the reason, once.
                             fail(&why);
