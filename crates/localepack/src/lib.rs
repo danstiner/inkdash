@@ -221,8 +221,7 @@ pub struct Entry<'a> {
 }
 
 /// The pack at the start of `bytes` (a partition may be longer), hashed with `H` against its
-/// header, so a damaged or half-written one is refused. Every entry is bounds-checked and the
-/// strings table is checked. Reads nothing past the pack's length.
+/// header, so a damaged or half-written one is refused. Reads nothing past the pack's length.
 pub fn parse<H: Sha256>(bytes: &[u8]) -> Result<Pack<'_>, Error> {
     let header = peek(bytes)?;
     if header.length > bytes.len() {
