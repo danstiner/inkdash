@@ -16,8 +16,9 @@ use std::fmt;
 
 pub const MAGIC: [u8; 4] = *b"INKF";
 /// The byte where the hash's input starts.
-const BODY: usize = 12;
-const HEADER: usize = 20;
+pub const BODY: usize = 12;
+/// The bytes `peek` reads.
+pub const HEADER: usize = 20;
 const ENTRY: usize = 44;
 const FAMILY: usize = 32;
 
@@ -66,11 +67,109 @@ pub fn hash(bytes: &[u8]) -> u64 {
     debug_assert!(bytes.len().is_multiple_of(4));
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for &word in bytes.as_chunks::<4>().0 {
-        let w = u32::from_le_bytes(word);
-        h = (h ^ u64::from(w)).wrapping_mul(0x0000_0100_0000_01b3);
-        h ^= h >> 29;
+        h = step(h, word);
     }
     h
+}
+
+/// A hash fed in pieces: after `update` with every byte of a message, in order and split
+/// anywhere, `finish` gives what [`hash`] gives for the whole. Holds up to 3 bytes of a
+/// word that is not yet complete and allocates nothing.
+#[derive(Clone, Debug)]
+pub struct Hasher {
+    h: u64,
+    /// The start of the next word, `held` bytes of it.
+    word: [u8; 4],
+    held: usize,
+}
+
+impl Default for Hasher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Hasher {
+    pub fn new() -> Self {
+        Hasher {
+            h: hash(&[]),
+            word: [0; 4],
+            held: 0,
+        }
+    }
+
+    pub fn update(&mut self, mut bytes: &[u8]) {
+        if self.held > 0 {
+            let take = (4 - self.held).min(bytes.len());
+            self.word[self.held..self.held + take].copy_from_slice(&bytes[..take]);
+            self.held += take;
+            bytes = &bytes[take..];
+            if self.held < 4 {
+                return;
+            }
+            self.h = step(self.h, self.word);
+            self.held = 0;
+        }
+        let (words, rest) = bytes.as_chunks::<4>();
+        for &word in words {
+            self.h = step(self.h, word);
+        }
+        self.word[..rest.len()].copy_from_slice(rest);
+        self.held = rest.len();
+    }
+
+    /// The hash, or `None` when the bytes so far are not a multiple of 4 long, which
+    /// [`hash`] does not accept either.
+    pub fn finish(self) -> Option<u64> {
+        (self.held == 0).then_some(self.h)
+    }
+}
+
+fn step(h: u64, word: [u8; 4]) -> u64 {
+    let h = (h ^ u64::from(u32::from_le_bytes(word))).wrapping_mul(0x0000_0100_0000_01b3);
+    h ^ (h >> 29)
+}
+
+/// What an image's header says, read without the rest of the image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Header {
+    /// The hash the image claims for the bytes from [`BODY`] to its end; `peek` cannot
+    /// check it.
+    pub hash: u64,
+    /// The image's length in bytes, a multiple of 4 that holds the header and the font table.
+    pub size: usize,
+    /// The number of fonts.
+    pub count: usize,
+}
+
+/// The header at the start of `bytes`, which need hold only its first [`HEADER`] bytes.
+/// The magic, a length that is a multiple of 4, and a table that fits within that length are
+/// checked; the hash and the entries are for [`parse`].
+pub fn peek(bytes: &[u8]) -> Result<Header, Error> {
+    if bytes.len() < HEADER {
+        return Err(Error::Short);
+    }
+    if bytes[..4] != MAGIC {
+        return Err(Error::Magic);
+    }
+    let (size, count) = checked_lengths(bytes)?;
+    Ok(Header {
+        hash: u64::from(word(bytes, 4)) | u64::from(word(bytes, 8)) << 32,
+        size,
+        count,
+    })
+}
+
+/// The image's length and font count, if the length is a multiple of 4 and holds the table.
+/// `bytes` holds the header.
+fn checked_lengths(bytes: &[u8]) -> Result<(usize, usize), Error> {
+    let total = word(bytes, 12) as usize;
+    let count = word(bytes, 16) as usize;
+    let table = count.checked_mul(ENTRY).and_then(|t| t.checked_add(HEADER));
+    if !total.is_multiple_of(4) || table.is_none_or(|t| t > total) {
+        return Err(Error::Short);
+    }
+    Ok((total, count))
 }
 
 /// The image holding `fonts`, in that order.
@@ -125,10 +224,8 @@ pub fn parse(bytes: &[u8]) -> Result<Image<'_>, Error> {
     if bytes[..4] != MAGIC {
         return Err(Error::Magic);
     }
-    let total = word(bytes, 12) as usize;
-    let count = word(bytes, 16) as usize;
-    let table = count.checked_mul(ENTRY).and_then(|t| t.checked_add(HEADER));
-    if !total.is_multiple_of(4) || total > bytes.len() || table.is_none_or(|t| t > total) {
+    let (total, count) = checked_lengths(bytes)?;
+    if total > bytes.len() {
         return Err(Error::Short);
     }
     let bytes = &bytes[..total];
@@ -273,5 +370,122 @@ mod tests {
             bytes: b"abcdf",
         }]);
         assert_ne!(a, parse(&other).unwrap().hash());
+    }
+
+    fn hashed_in_pieces(bytes: &[u8], sizes: impl Iterator<Item = usize>) -> Option<u64> {
+        let mut hasher = Hasher::new();
+        let mut rest = bytes;
+        for size in sizes {
+            let (now, later) = rest.split_at(size.min(rest.len()));
+            hasher.update(now);
+            rest = later;
+        }
+        hasher.update(rest);
+        hasher.finish()
+    }
+
+    #[test]
+    fn any_split_hashes_as_the_whole_does() {
+        let bytes: Vec<u8> = (0..=255u8).cycle().take(1000).collect();
+        let whole = Some(hash(&bytes));
+        assert_eq!(hashed_in_pieces(&bytes, [].into_iter()), whole);
+        // One cut, at every place, and the rest in a second piece.
+        for at in 0..=bytes.len() {
+            assert_eq!(hashed_in_pieces(&bytes, [at].into_iter()), whole, "{at}");
+        }
+        // Every piece length from 1 to 9, repeated, with empty pieces between.
+        for n in 1..10 {
+            assert_eq!(
+                hashed_in_pieces(&bytes, std::iter::repeat_n(n, 1000)),
+                whole,
+                "{n}"
+            );
+            let mixed = [n, 0, n + 1, 0, 0, 3].into_iter().cycle().take(1000);
+            assert_eq!(hashed_in_pieces(&bytes, mixed), whole, "mixed {n}");
+        }
+        // The empty message.
+        assert_eq!(Hasher::new().finish(), Some(hash(&[])));
+        assert_eq!(Hasher::default().finish(), Some(hash(&[])));
+    }
+
+    #[test]
+    fn a_stream_that_ends_inside_a_word_has_no_hash() {
+        for len in [1, 2, 3, 5, 1003] {
+            let mut hasher = Hasher::new();
+            hasher.update(&vec![7; len]);
+            assert_eq!(hasher.finish(), None, "{len}");
+        }
+        // A word completed by a later piece does count.
+        let mut hasher = Hasher::new();
+        hasher.update(&[1, 2, 3]);
+        assert_eq!(hasher.clone().finish(), None);
+        hasher.update(&[4]);
+        assert_eq!(hasher.finish(), Some(hash(&[1, 2, 3, 4])));
+    }
+
+    #[test]
+    fn a_streamed_image_hashes_to_its_header() {
+        let bytes = sample();
+        let header = peek(&bytes[..HEADER]).unwrap();
+        let mut hasher = Hasher::new();
+        for piece in bytes[BODY..header.size].chunks(7) {
+            hasher.update(piece);
+        }
+        assert_eq!(hasher.finish(), Some(header.hash));
+    }
+
+    #[test]
+    fn peek_reads_what_parse_reads() {
+        let bytes = sample();
+        let image = parse(&bytes).unwrap();
+        let header = peek(&bytes[..HEADER]).unwrap();
+        assert_eq!(
+            header,
+            Header {
+                hash: image.hash(),
+                size: image.size(),
+                count: 2
+            }
+        );
+        // The rest of the partition makes no difference.
+        assert_eq!(peek(&bytes), Ok(header));
+        let mut longer = bytes.clone();
+        longer.extend_from_slice(&[0xff; 64]);
+        assert_eq!(peek(&longer), Ok(header));
+    }
+
+    #[test]
+    fn peek_refuses_a_header_that_cannot_be_one() {
+        let good = sample();
+        for len in 0..HEADER {
+            assert_eq!(peek(&good[..len]), Err(Error::Short), "{len} bytes");
+        }
+        assert_eq!(peek(&[0xff; HEADER]), Err(Error::Magic));
+        assert_eq!(peek(&[0; HEADER]), Err(Error::Magic));
+        let with = |at: usize, value: u32| {
+            let mut bad = good[..HEADER].to_vec();
+            bad[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            bad
+        };
+        let size = good.len() as u32;
+        // A length that is not a multiple of 4, or too small for the header or the table.
+        assert_eq!(peek(&with(12, size + 1)), Err(Error::Short));
+        assert_eq!(peek(&with(12, 0)), Err(Error::Short));
+        assert_eq!(peek(&with(12, 16)), Err(Error::Short));
+        assert_eq!(peek(&with(12, (HEADER + ENTRY) as u32)), Err(Error::Short));
+        assert_eq!(peek(&with(16, 3)), Err(Error::Short));
+        assert_eq!(peek(&with(16, u32::MAX)), Err(Error::Short));
+        // The least that fits is read as it says.
+        let tight = peek(&with(16, 0)).unwrap();
+        assert_eq!((tight.count, tight.size), (0, good.len()));
+    }
+
+    #[test]
+    fn peek_does_not_check_the_hash_and_parse_does() {
+        let mut bad = sample();
+        let last = bad.len() - 1;
+        bad[last] ^= 1;
+        assert!(peek(&bad).is_ok());
+        assert!(matches!(parse(&bad), Err(Error::Hash { .. })));
     }
 }
