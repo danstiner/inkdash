@@ -342,16 +342,12 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
     };
     let before = 0;
     let mut runner = Runner::new(E1003, ui::INK_BLEED, make, ui::controls, ui::cuts, dev)?;
-    log::info!(
-        "page [start -> {}]: {} ms",
-        page.name(),
-        t.elapsed().as_millis()
-    );
+    let mut looks = Looks::default();
+    looks.page(before, page.name());
+    looks.started = Some((page.name(), t));
     runner.controller().settle();
     ota::first_frame();
     let mut live = pages::Live::new(&mut runner);
-    let mut looks = Looks::default();
-    looks.page(before, page.name());
     // Both are made here and never grow: `inks` is trimmed to `RECENT`, and the runner gives at
     // most `KEPT_TIMINGS` presses at a drain.
     let mut inks = VecDeque::with_capacity(RECENT);
@@ -420,13 +416,14 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
                 } else {
                     runner.redraw(|app| page.apply(app));
                 }
+                looks.page(before, page.name());
+                // Rendered by Slint and sent to the controller; the waveform is not in it.
                 log::info!(
-                    "page [{from} -> {}]: drawn {} ms{}",
+                    "page [{from} -> {}]: render and send {} ms{}",
                     page.name(),
                     t.elapsed().as_millis(),
                     if CLEAR_GHOST { ", clearing ghosts" } else { "" }
                 );
-                looks.page(before, page.name());
                 pages::turned(page);
             }
         }
@@ -457,6 +454,8 @@ fn listen(runner: &mut Runner<ui::App, Device>, timeout: Duration) {
 struct Looks {
     /// The page being waited for, and the looks taken before it.
     waiting: Option<(&'static str, usize, Instant)>,
+    /// The first page and when the app began to start, until its first waveform ends.
+    started: Option<(&'static str, Instant)>,
     most: usize,
 }
 
@@ -471,6 +470,12 @@ impl Looks {
             return;
         };
         let taken = runner.looks() - before;
+        if let Some((first, began)) = self.started.take() {
+            log::info!(
+                "page [start -> {first}]: app start to shown {} ms (app, fonts, render, send, GC16)",
+                began.elapsed().as_millis()
+            );
+        }
         log::debug!(
             "looks [{name}]: {taken} prepared, settled after {} ms",
             at.elapsed().as_millis()

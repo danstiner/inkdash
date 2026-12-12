@@ -213,7 +213,10 @@ fn run_session<S: Read + Write>(
     };
     let opened = Instant::now();
     let closed = |why: &str| {
-        log::info!("link: closed after {} s: {why}", opened.elapsed().as_secs());
+        log::info!(
+            "link: closed after {} ms: {why}",
+            opened.elapsed().as_millis()
+        );
         End::Closed
     };
     let mut last_heard = opened;

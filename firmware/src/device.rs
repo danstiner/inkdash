@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 use esp_idf_svc::hal::spi::SpiError;
 use gt911::Report;
 use it8951::{Area, CHUNK, Error, Mode, Rows};
-use link::{NOTE_EVERY, Note, Streak};
 use render::{E1003, Rect, Waveform};
 
 use crate::board::{Board, Panel};
@@ -40,8 +39,6 @@ pub struct Device<'a> {
     /// A stream failed, so the controller may be mid-load: the next `wait`, `load`, `show` or
     /// `fast_table` fails once, as any failed command does, and the caller's recovery runs before anything is sent.
     stream_failed: bool,
-    /// The panel's ready line failing, which `busy` polls in a loop.
-    ready: Streak,
 }
 
 impl<'a> Device<'a> {
@@ -55,7 +52,6 @@ impl<'a> Device<'a> {
             shows: Vec::with_capacity(SHOWS),
             recording: false,
             stream_failed: false,
-            ready: Streak::new(NOTE_EVERY),
         }
     }
 
@@ -83,7 +79,7 @@ impl<'a> Device<'a> {
 
     /// Clears the whole panel to white with the INIT waveform.
     pub fn clear(&mut self) -> anyhow::Result<()> {
-        log::debug!("clear [INIT]: starts");
+        log::info!("clear [INIT]: starts");
         let t = Instant::now();
         let screen = E1003.screen();
         self.board.panel.start(
@@ -96,7 +92,7 @@ impl<'a> Device<'a> {
             Mode::Init,
         )?;
         self.board.panel.wait()?;
-        log::debug!("clear [INIT]: {} ms", t.elapsed().as_millis());
+        log::info!("clear [INIT]: {} ms", t.elapsed().as_millis());
         Ok(())
     }
 
@@ -326,22 +322,10 @@ impl render::Controller for Device<'_> {
 
     fn busy(&mut self) -> bool {
         // An error looks busy, so no command goes out on a line that failed.
-        let busy = match self.board.panel.busy() {
-            Ok(busy) => {
-                if let Some(n) = self.ready.recovered() {
-                    log::info!("panel: ready line works again after {n} errors");
-                }
-                busy
-            }
-            Err(e) => {
-                match self.ready.failed(Instant::now()) {
-                    Some(Note::First) => log::error!("panel: ready line: {e:?}"),
-                    Some(still) => log::error!("panel: ready line still failing, {still}"),
-                    None => {}
-                }
-                true
-            }
-        };
+        let busy = self.board.panel.busy().unwrap_or_else(|e| {
+            log::error!("panel: ready line: {e:?}");
+            true
+        });
         // The waveform ended by the time it was asked: as long as the loop's polling.
         if !busy && let Some((at, what, area, false)) = self.running {
             self.note(what, area, at);
@@ -364,7 +348,7 @@ impl render::Controller for Device<'_> {
         self.load_run(area, source, words)?;
         // A control's look is small and must not wait on the log.
         if usize::from(area.w) * usize::from(area.h) > BIG {
-            log::debug!(
+            log::info!(
                 "load [{},{} {}x{}]: {} ms",
                 area.x,
                 area.y,
@@ -390,7 +374,7 @@ impl render::Controller for Device<'_> {
         self.stream_failed |= matches!(feed, Feed::Failed);
         if let (true, Some(began)) = (done, began) {
             let screen = E1003.screen();
-            log::debug!(
+            log::info!(
                 "stream [{},{} {}x{}]: {} ms from its first row",
                 screen.x,
                 screen.y,

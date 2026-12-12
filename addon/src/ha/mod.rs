@@ -51,8 +51,8 @@ pub async fn run(
             Fail::Broken(why) => {
                 let wait = backoff.after(read_config);
                 log::warn!(
-                    "Home Assistant connection lost: {why}; retrying in {} s",
-                    wait.as_secs()
+                    "Home Assistant connection lost: {why}; retrying in {} ms",
+                    wait.as_millis()
                 );
                 sleep(wait).await;
             }

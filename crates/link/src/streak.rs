@@ -42,11 +42,9 @@ impl fmt::Display for Note {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Note::First => f.write_str("the first time"),
-            Note::Still { times, over } => write!(
-                f,
-                "{times} times in the last {} min",
-                over.as_secs().div_ceil(60)
-            ),
+            Note::Still { times, over } => {
+                write!(f, "{times} times in the last {} ms", over.as_millis())
+            }
         }
     }
 }
@@ -108,7 +106,7 @@ mod tests {
                 over: EVERY
             }
         );
-        assert_eq!(note.to_string(), "600 times in the last 10 min");
+        assert_eq!(note.to_string(), "600 times in the last 600000 ms");
         assert_eq!(streak.failed(start + EVERY + Duration::from_secs(1)), None);
     }
 

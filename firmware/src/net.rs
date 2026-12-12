@@ -102,8 +102,20 @@ impl Net {
                     if let Some(n) = failing.recovered() {
                         log::info!("wifi: up after {n} failed joins");
                     }
+                    // The device's own address and signal; never the network's name.
+                    let ip = self
+                        .wifi
+                        .wifi()
+                        .sta_netif()
+                        .get_ip_info()
+                        .map_or_else(|_| "unknown".into(), |i| i.ip.to_string());
+                    let rssi = self
+                        .wifi
+                        .wifi()
+                        .get_rssi()
+                        .map_or_else(|_| "unknown".into(), |r| format!("{r} dBm"));
                     log::info!(
-                        "wifi: up: joined in {} ms, address {} ms later",
+                        "wifi: up: joined in {} ms, address {} ms later, ip {ip}, rssi {rssi}",
                         joined.as_millis(),
                         addressed.as_millis()
                     );
@@ -115,7 +127,7 @@ impl Net {
                     let wait = link::backoff(failures);
                     match failing.failed(Instant::now()) {
                         Some(Note::First) => {
-                            log::warn!("wifi: join failed: {e}; again in {} s", wait.as_secs());
+                            log::warn!("wifi: join failed: {e}; again in {} ms", wait.as_millis());
                         }
                         Some(still) => log::warn!("wifi: still failing to join, {still}: {e}"),
                         None => {}
@@ -234,6 +246,7 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
             crate::ota::attempt_failed();
             return Err(io::ErrorKind::NotConnected.into());
         }
+        let began = Instant::now();
         match link::plain(s, &timing) {
             Ok(stream) => {
                 crate::ota::connected();
@@ -248,7 +261,10 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
                         at.duration_since(started).as_millis()
                     );
                 } else {
-                    log::info!("link: connected again");
+                    log::info!(
+                        "link: connected again in {} ms",
+                        began.elapsed().as_millis()
+                    );
                 }
                 Ok(stream)
             }

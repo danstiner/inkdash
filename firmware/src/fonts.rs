@@ -1,7 +1,5 @@
 //! The fonts, from the `fonts` partition; the built-in ASCII font when it cannot be used.
 
-use std::time::Instant;
-
 use esp_idf_svc::partition::{EspMemMapType, EspPartition};
 
 const LABEL: &str = "fonts";
@@ -48,16 +46,14 @@ impl std::fmt::Display for Fonts {
 /// otherwise says so loudly and gives it the built-in font for every style, never a mixed or
 /// mismatched set. Returns which of the two it did.
 pub fn install() -> Result<Fonts, slint::PlatformError> {
-    let t = Instant::now();
     let loaded = map().and_then(|bytes| ui::fonts::load(bytes).map_err(|e| e.to_string()));
     match loaded {
         Ok((collection, image)) => {
             log::info!(
-                "fonts: partition {LABEL}: {} fonts, {} bytes, image {:016x}, checked and installed in {} ms",
+                "fonts: {} fonts, {} bytes, image {:016x}",
                 image.len(),
                 image.size(),
-                image.hash(),
-                t.elapsed().as_millis()
+                image.hash()
             );
             for e in image.entries() {
                 log::debug!("fonts: {} {}: {} bytes", e.family, e.weight, e.bytes.len());
@@ -66,7 +62,7 @@ pub fn install() -> Result<Fonts, slint::PlatformError> {
             Ok(Fonts::Partition { hash: image.hash() })
         }
         Err(why) => {
-            log::error!(
+            log::warn!(
                 "fonts: PARTITION UNUSABLE ({why}); drawing every style in the built-in ASCII font. \
                  Flash the fonts with scripts/flash.sh."
             );
