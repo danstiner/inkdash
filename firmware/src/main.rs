@@ -11,6 +11,7 @@ mod board;
 mod calibrate;
 mod clock;
 mod device;
+mod flash_check;
 mod fonts;
 mod heap;
 mod io;
@@ -123,14 +124,14 @@ fn start() -> anyhow::Result<()> {
             log::info!("settings: {}", settings::describe(&stored));
             #[cfg(not(feature = "bench"))]
             {
-                networked = start_net(stored, modem, waker);
+                networked = start_net(stored, modem, waker.clone());
             }
         }
         Err(e) => log::error!("settings: {e:?}"),
     }
     // The bench has no watcher: it confirms by itself when its cases end.
     #[cfg(not(feature = "bench"))]
-    ota::watch(networked)?;
+    ota::watch(networked, waker)?;
     let board::I2cSide { mut i2c, touch_int } = i2c.open()?;
     let Some(gt) = find_touch(&mut i2c) else {
         // The UI runs without touch; this task only keeps the bus.
@@ -186,6 +187,7 @@ fn run(io: &io::Io, panel: board::PanelParts, rails_up: &Receiver<()>) -> anyhow
     heap::log("start");
     #[cfg(feature = "bench")]
     alloc::mark("start");
+    flash_check::run();
     install_fonts()?;
     #[cfg(feature = "bench")]
     alloc::mark("fonts");
@@ -409,7 +411,6 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
                 log_press(&timing, &mut inks);
             }
             looks.settled(&runner);
-            live.settled(&mut runner);
         }
         if let Some(event) = step.event {
             pages::event(page, event);
