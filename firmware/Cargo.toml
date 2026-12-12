@@ -18,7 +18,7 @@ sht4x = { path = "../crates/sht4x" }
 embedded-hal = "1.0.0"
 link = { path = "../crates/link" }
 protocol = { path = "../crates/protocol" }
-bench = { path = "../crates/bench", optional = true }
+bench = { path = "../crates/bench", default-features = false, optional = true }
 profile = { path = "../crates/profile", optional = true }
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software"] }
 

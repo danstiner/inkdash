@@ -10,6 +10,7 @@ fn main() {
     bench::draws_of_pages(
         RUNS,
         STACK,
+        ui::fonts::install,
         || {},
         &mut |sample| println!("{sample}"),
         &mut |line| println!("{line}"),
