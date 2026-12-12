@@ -1,11 +1,11 @@
 //! Presses: every control's pressed look waits in the controller's memory, so a touch only
-//! starts the ink. A press uses the fast table; its release is driven in full on the real one.
-//! Page updates take their turn between them.
+//! starts the ink. A press uses the fast table; its release is DU on the real one, as the box
+//! is black and white from the press. Page updates take their turn between them.
 
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use crate::{ControlBox, Controller, Look, Panel, Rect, Update, Waveform};
+use crate::{ControlBox, Controller, DuAreas, Look, Panel, Rect, Update, Waveform};
 
 /// A control that shows a press: where a touch lands, and its look.
 ///
@@ -40,7 +40,8 @@ pub struct PressTiming {
 
 struct Slot {
     control: Control,
-    /// GC16 when a pixel the press changed ends grey, or an update went over it while held.
+    /// DU, or GC16 once a GC16 update went over it while held (or its box could not be made
+    /// black and white).
     release: Waveform,
     /// Whether it is the pressed look, not the release, that the controller's memory
     /// holds; `None` at first, and once an update goes over it while it is held.
@@ -55,7 +56,7 @@ struct Slot {
 
 impl Slot {
     fn new(control: Control) -> Self {
-        let release = control.look.release;
+        let release = Waveform::Du;
         let (memory, stale, panel, press) = (None, false, false, None);
         Slot {
             control,
@@ -104,6 +105,11 @@ pub struct Scheduler {
     done: VecDeque<PressTiming>,
     /// See `bare()`: how many controls had no look.
     bare: (usize, usize),
+    /// What the panel shows with DU since it last had a GC16.
+    du: DuAreas,
+    /// The press whose ink started in the last `step`: its control and the box that is black and
+    /// white from now (`take_inked`).
+    inked: Option<(usize, Rect)>,
 }
 
 /// The lists `set_controls` builds, each made at start with room for `MAX_CONTROLS`.
@@ -172,7 +178,37 @@ impl Scheduler {
             shows: VecDeque::with_capacity(MAX_SHOWS),
             done: VecDeque::with_capacity(KEPT),
             bare: (0, 0),
+            du: DuAreas::new(&panel),
+            inked: None,
         }
+    }
+
+    /// The areas of the panel shown with DU since they last had a GC16, as `step` sent them.
+    pub fn du_areas(&self) -> &DuAreas {
+        &self.du
+    }
+
+    /// The press whose ink `step` started, once: its control, and the box of it that is black
+    /// and white from now on, which the caller makes the kept frame (`Pipeline::black_and_white`)
+    /// before the next `step` or any draw. A press forgotten before its ink never gives one.
+    pub fn take_inked(&mut self) -> Option<(usize, Rect)> {
+        self.inked.take()
+    }
+
+    /// Whether a control still pressed on the panel inked `area`: its box stays black and white
+    /// until the release, whatever the page now draws there.
+    pub fn inked(&self, area: &Rect) -> bool {
+        let inked = |s: &Slot| {
+            let look = s.control.look.area;
+            s.panel && s.control.boxes.drawn.overlap(&look).as_ref() == Some(area)
+        };
+        self.slots.iter().any(inked)
+    }
+
+    /// Control `i`'s release is GC16: its box could not be made black and white, so the kept
+    /// frame it shows may hold greys.
+    pub fn release_in_gc16(&mut self, i: usize) {
+        self.slots[i].release = Waveform::Gc16;
     }
 
     /// The controls on screen once every update given so far is shown, by their boxes. One
@@ -286,8 +322,9 @@ impl Scheduler {
     /// update areas, and because a caller gives all of a change's updates before the next
     /// `step`: an update already loaded is never touched.
     ///
-    /// Over a held control it makes the release GC16, and each queued update that meets the
-    /// control: the release shows the kept frame, which already has their changes.
+    /// A GC16 update over a held control makes the release GC16, and each queued update that
+    /// meets the control: the release shows the kept frame, which already has their changes. A
+    /// DU one leaves the release DU, as the kept frame is black and white over the box.
     ///
     /// An update that holds queued ones replaces them, and one that a queued update holds is
     /// dropped into it, with the stronger waveform and the `clear_ghost` of either. Promotion
@@ -331,14 +368,16 @@ impl Scheduler {
             if s.under(&update.area) {
                 s.stale = true;
                 // Held: this update changed the frame its release shows, so the release in
-                // memory is out of date. The press left pixels under-driven on the fast table
-                // and a DU release skips unchanged pixels, so only GC16 settles them.
+                // memory is out of date. A DU update ends black and white in the box, which a
+                // DU release shows; one that may end grey needs a GC16 release.
                 if s.panel {
                     s.memory = None;
-                    s.release = Waveform::Gc16;
-                    let area = s.control.look.area;
-                    for u in self.updates.iter_mut().filter(|u| u.area.intersects(&area)) {
-                        u.waveform = Waveform::Gc16;
+                    if update.waveform == Waveform::Gc16 {
+                        s.release = Waveform::Gc16;
+                        let area = s.control.look.area;
+                        for u in self.updates.iter_mut().filter(|u| u.area.intersects(&area)) {
+                            u.waveform = Waveform::Gc16;
+                        }
                     }
                 }
                 if !s.panel && s.press.take().is_some() && self.held == Some(i) {
@@ -470,6 +509,14 @@ impl Scheduler {
         Ok(true)
     }
 
+    /// `area` was sent to the panel with `waveform`.
+    fn shown(&mut self, area: Rect, waveform: Waveform) {
+        match waveform {
+            Waveform::Du => self.du.du(area),
+            Waveform::Gc16 => self.du.gc16(area),
+        }
+    }
+
     fn table<C: Controller>(&mut self, c: &mut C, fast: bool) -> Result<bool, C::Error> {
         c.fast_table(fast)?;
         self.fast = fast;
@@ -493,6 +540,7 @@ impl Scheduler {
         }
         if let Some((area, waveform)) = self.shows.pop_front() {
             c.show(area, waveform)?;
+            self.shown(area, waveform);
             return Ok(true);
         }
         let now = c.now();
@@ -531,16 +579,19 @@ impl Scheduler {
                 return Ok(false);
             };
             let waveform = if press { Waveform::Du } else { s.release };
-            c.show(s.control.look.area, waveform)?;
+            let (area, drawn) = (s.control.look.area, s.control.boxes.drawn);
+            c.show(area, waveform)?;
             s.panel = press;
             if press {
                 p.timing.ink = c.now();
                 self.running = Some(Running::Press(i));
+                self.inked = drawn.overlap(&area).map(|b| (i, b));
             } else {
                 // The release ends the press: its timing goes with the waveform.
                 p.timing.release_ink = c.now();
                 self.running = s.press.take().map(|p| Running::Release(p.timing));
             }
+            self.shown(area, waveform);
             return Ok(true);
         }
 
@@ -568,6 +619,7 @@ impl Scheduler {
             // With nothing to load, its first show is this step's command.
             if loaded && let Some((area, waveform)) = self.shows.pop_front() {
                 c.show(area, waveform)?;
+                self.shown(area, waveform);
             }
             return Ok(true);
         }
@@ -673,7 +725,6 @@ mod tests {
         let tap = Rect::new(84, 84, 232, 112);
         let look = Look {
             area: drawn.aligned(&E1003),
-            release: Waveform::Du,
         };
         s.set_controls(&[ControlBox { drawn, tap }], |_| Some(look));
         for n in 0..=MAX_UPDATES as u16 {
@@ -696,10 +747,7 @@ mod tests {
             .collect();
         s.set_controls(&boxes, |b| {
             let area = b.drawn.aligned(&E1003);
-            Some(Look {
-                area,
-                release: Waveform::Du,
-            })
+            Some(Look { area })
         });
         assert_eq!(s.slots.len(), MAX_CONTROLS);
         assert_eq!(s.slots.capacity(), room);
@@ -720,7 +768,6 @@ mod tests {
         let look = |b: &ControlBox| {
             Some(Look {
                 area: b.drawn.aligned(&E1003),
-                release: Waveform::Du,
             })
         };
         s.set_controls(&page(0, MAX_CONTROLS as u16), look);

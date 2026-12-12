@@ -9,6 +9,32 @@ use crate::locale::Locale;
 #[cbor(transparent)]
 pub struct UtcMillis(#[n(0)] pub i64);
 
+/// As `2026-12-12T08:42:57.250Z`, for logs.
+impl std::fmt::Display for UtcMillis {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let days = self.0.div_euclid(86_400_000);
+        let ms = self.0.rem_euclid(86_400_000);
+        // Civil date from days since the epoch (Howard Hinnant's algorithm).
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z.rem_euclid(146_097);
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let day = doy - (153 * mp + 2) / 5 + 1;
+        let month = if mp < 10 { mp + 3 } else { mp - 9 };
+        let year = yoe + era * 400 + i64::from(month <= 2);
+        write!(
+            f,
+            "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+            ms / 3_600_000,
+            ms / 60_000 % 60,
+            ms / 1000 % 60,
+            ms % 1000
+        )
+    }
+}
+
 /// The house's offset from UTC, and the next time it changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct TimeZone {
@@ -384,4 +410,19 @@ pub struct DashState<'a> {
     #[b(3)]
     #[cbor(skip_if = "Option::is_none")]
     pub locale: Option<Locale<'a>>,
+}
+
+#[cfg(test)]
+mod display_tests {
+    use super::UtcMillis;
+
+    #[test]
+    fn an_instant_prints_as_utc() {
+        assert_eq!(UtcMillis(0).to_string(), "1970-01-01T00:00:00.000Z");
+        assert_eq!(
+            UtcMillis(1_781_253_777_250).to_string(),
+            "2026-06-12T08:42:57.250Z"
+        );
+        assert_eq!(UtcMillis(-1).to_string(), "1969-12-31T23:59:59.999Z");
+    }
 }

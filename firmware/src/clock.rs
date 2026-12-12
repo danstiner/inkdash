@@ -45,8 +45,8 @@ pub fn set(to: UtcMillis) {
     if SCALE != 1 && set {
         return;
     }
-    let off = now().map_or(i64::MAX, |n| (n.0 - to.0).abs());
-    if off <= STEP {
+    let jump = now().map_or(i64::MAX, |n| to.0 - n.0);
+    if jump.abs() <= STEP {
         return;
     }
     let tv = sys::timeval {
@@ -62,9 +62,9 @@ pub fn set(to: UtcMillis) {
     *START.lock().unwrap_or_else(|e| e.into_inner()) = to.0;
     SET.store(true, Ordering::Release);
     if set {
-        log::info!("clock: stepped {} ms", off);
+        log::info!("clock: synced, jump {jump:+} ms");
     } else {
-        log::info!("clock: set");
+        log::info!("clock: set to {to}");
     }
 }
 
