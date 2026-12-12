@@ -80,7 +80,6 @@ impl<'a> Device<'a> {
 
     /// Clears the whole panel to white with the INIT waveform.
     pub fn clear(&mut self) -> anyhow::Result<()> {
-        log::debug!("clear [INIT]: starts");
         let t = Instant::now();
         let screen = E1003.screen();
         self.board.panel.start(
@@ -93,7 +92,14 @@ impl<'a> Device<'a> {
             Mode::Init,
         )?;
         self.board.panel.wait()?;
-        log::debug!("clear [INIT]: {} ms", t.elapsed().as_millis());
+        log::debug!(
+            "INIT {}x{} at ({}, {}): draw {} ms",
+            screen.w,
+            screen.h,
+            screen.x,
+            screen.y,
+            t.elapsed().as_millis()
+        );
         Ok(())
     }
 
@@ -339,11 +345,11 @@ impl render::Controller for Device<'_> {
         // A control's look is small and must not wait on the log.
         if usize::from(area.w) * usize::from(area.h) > BIG {
             log::debug!(
-                "load [{},{} {}x{}]: {} ms",
-                area.x,
-                area.y,
+                "load {}x{} at ({}, {}): send {} ms",
                 area.w,
                 area.h,
+                area.x,
+                area.y,
                 t.elapsed().as_millis()
             );
         }
@@ -365,11 +371,11 @@ impl render::Controller for Device<'_> {
         if let (true, Some(began)) = (done, began) {
             let screen = E1003.screen();
             log::debug!(
-                "stream [{},{} {}x{}]: {} ms from its first row",
-                screen.x,
-                screen.y,
+                "stream {}x{} at ({}, {}): send {} ms",
                 screen.w,
                 screen.h,
+                screen.x,
+                screen.y,
                 began.elapsed().as_millis()
             );
         }
