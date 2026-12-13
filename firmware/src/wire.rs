@@ -152,7 +152,7 @@ impl Drop for Wire {
         let ticks = TickType::new_millis(GIVE_UP_MS).ticks();
         while !self.is_idle() && matches!(self.take(ticks), Ok(true)) {}
         if !self.is_idle() && !GAVE_UP.swap(true, Ordering::AcqRel) {
-            log::warn!("wire: a queued chunk did not come back; streaming is off from now on");
+            log::warn!("a queued chunk did not come back; streaming is off from now on");
         }
     }
 }

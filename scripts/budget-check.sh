@@ -13,7 +13,7 @@ set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 
 measure() {
-    grep -a 'firmware::' "$1" | awk '
+    grep -aE '^ *[0-9]+\.[0-9]{3} [EWIDT] ' "$1" | awk '
         function put(name, n) { if (!(name in got)) { order[++count] = name } got[name] = n }
         # Fields cut from a line are strings; + 0 makes the comparisons numeric.
         function more(name, n) { if (!(name in got) || n + 0 > got[name] + 0) put(name, n) }
