@@ -210,13 +210,13 @@ async fn a_new_forecast_replaces_the_last() {
 }
 
 #[tokio::test]
-async fn a_null_forecast_leaves_the_last_one_and_the_connection() {
+async fn a_null_forecast_means_none_and_leaves_the_connection() {
     let fake = Fake::start(vec![Serve]).await;
     let (_task, home, mut forecast) = start_forecast(&fake);
     has_periods(&mut forecast).await;
     fake.push_forecast("forecast_null");
+    forecast.wait_for(|f| f.periods.is_empty()).await.unwrap();
     sleep(Duration::from_millis(300)).await;
-    assert_eq!(forecast.borrow().periods.len(), 3);
     assert!(home.borrow().connected);
     assert_eq!(fake.connects.lock().unwrap().len(), 1);
 }
@@ -243,12 +243,23 @@ async fn a_missing_entity_is_an_empty_forecast_and_no_reconnect() {
     assert_eq!(fake.connects.lock().unwrap().len(), 1);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_dropped_connection_means_no_forecast_until_resubscribed() {
+    let fake = Fake::start(vec![Lose, Drop, Serve]).await;
+    let (_task, _home, mut forecast) = start_forecast(&fake);
+    has_periods(&mut forecast).await;
+    forecast.wait_for(|f| f.periods.is_empty()).await.unwrap();
+    until_connects(&fake, 3).await;
+    has_periods(&mut forecast).await;
+}
+
 #[tokio::test]
-async fn a_reconnect_subscribes_again_and_keeps_the_forecast_between() {
+async fn a_reconnect_subscribes_again_and_serves_the_new_forecast() {
     let fake = Fake::start(vec![Lose, Serve]).await;
     let (_task, _home, mut forecast) = start_forecast(&fake);
     has_periods(&mut forecast).await;
     fake.set_forecast("forecast_changed");
+    forecast.wait_for(|f| f.periods.is_empty()).await.unwrap();
     until_connects(&fake, 2).await;
     let got = forecast
         .wait_for(|f| f.periods.len() == 1)

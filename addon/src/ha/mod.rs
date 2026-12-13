@@ -38,7 +38,8 @@ pub enum Fatal {
 /// Reconnects by itself; returns only when the token is refused.
 ///
 /// `states` is cleared when a connection drops; the next subscription sends every state again.
-/// The forecast is kept across drops, and subscribed again on the next connection.
+/// `weather.out` holds only the latest forecast received, and is empty when a connection drops, when
+/// Home Assistant sends none or refuses the subscription; the next connection subscribes again.
 pub async fn run(
     url: &str,
     token: Secret,
@@ -60,6 +61,9 @@ pub async fn run(
         let Err(ended) = converse(url, &token, &out, &mut said, &mut read_config).await;
         home.send_modify(|h| h.connected = false);
         states.send_modify(|s| s.clear());
+        if let Some(weather) = &weather {
+            no_forecast(weather);
+        }
         match ended {
             Fail::Refused => {
                 log::error!("Home Assistant refused the token");
@@ -197,6 +201,9 @@ fn publish(events: Vec<Event>, out: &Out, counted: &mut bool, said: &mut Said) -
                 }
             }
             Event::ForecastRefused(code) => {
+                if let Some(weather) = weather {
+                    no_forecast(weather);
+                }
                 // The entity and the code's message are left out: the entity names the house.
                 if said.changed(Status::Refused) {
                     log::warn!(
@@ -224,11 +231,22 @@ fn publish(events: Vec<Event>, out: &Out, counted: &mut bool, said: &mut Said) -
     read_config
 }
 
+/// Makes the forecast none. The device is not told yet: it keeps what it last received until its
+/// own staleness rule hides it.
+fn no_forecast(weather: &Weather) {
+    weather.out.send_if_modified(|f| {
+        let had = !f.periods.is_empty();
+        f.periods.clear();
+        had
+    });
+}
+
 fn forecast_arrived(items: &serde_json::Value, weather: &Weather, said: &mut Said) {
     let Some(parsed) = forecast::parse(items) else {
         // `null` is what Home Assistant sends for a forecast it has gone without.
+        no_forecast(weather);
         if said.changed(Status::Null) {
-            log::warn!("Home Assistant has no forecast now; keeping the last one");
+            log::info!("Home Assistant has no forecast now");
         }
         return;
     };
