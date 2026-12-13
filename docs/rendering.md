@@ -124,8 +124,7 @@ What flashes, as GC16: the midnight cleanup, one GC16 over the clock's digits an
 
 ## Text
 
-- The fonts are six files, packed by `crates/ui/build.rs` into one image (`crates/fontimage`). The desktop and the tests compile them in (`ui::fonts::FILES`); the firmware reads them from its `fonts` partition, mapped and registered where they lie in flash, uncopied. Slint rasterises glyphs from them as it draws. No glyphs are baked in at build time.
-- The firmware accepts the partition only if its hash is the one the build made. Otherwise it logs an error and draws every style in a built-in font (Zen Kaku Gothic Antique Medium, Latin only), never a mixed set.
+- The firmware accepts any valid locale pack in the partition that holds every font the styles need, by role (`sans`, `serif`, `emoji`) and weight slot (400, 500, 700: what the styles ask for, whatever weight the file itself has). A pack's fonts must also pass a check of their tables. The check runs on core 0 while the panel is set up, at a priority below everything but the idle task. Otherwise it logs an error and draws every style in a built-in Latin-only font, never a mixed set.
 - Text is antialiased. An edge pixel rounds to one of the 16 levels, so an update that draws text ends grey and is shown with GC16.
 - A pressed look is an exception, and so is text in one of the component's cut areas: the cut makes it black and white, and an update that changes only that text is DU.
 

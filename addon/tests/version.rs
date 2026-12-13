@@ -82,7 +82,15 @@ async fn each_end_learns_the_others_build() {
                 let _ = tx.send(link.addon());
             }
         };
-        link::session(stream, &settings, &timing, &mut Link::new(1024), &mut sink);
+        link::session(
+            stream,
+            &settings,
+            &timing,
+            None,
+            &mut || None,
+            &mut Link::new(1024),
+            &mut sink,
+        );
     });
     let heard = tokio::task::spawn_blocking(move || builds.recv_timeout(Duration::from_secs(5)))
         .await

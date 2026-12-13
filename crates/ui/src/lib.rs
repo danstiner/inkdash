@@ -4,6 +4,7 @@ pub mod fonts;
 #[cfg(feature = "gallery")]
 pub mod gallery;
 pub mod icons;
+pub mod strings;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -49,6 +50,12 @@ impl App {
 /// Makes the app. Panics unless `fonts::install()` ran on this thread before Slint started:
 /// Slint would otherwise find and use the machine's fonts.
 pub fn app() -> App {
+    app_with(None)
+}
+
+/// [`app`] with the device's strings from `pack`, if the pack in use has any: all English when it
+/// has none, and the English of any key it lacks. Fills `Strings` once, here.
+pub fn app_with(pack: Option<localepack::Strings<'_>>) -> App {
     let known = fonts::families();
     assert!(
         known == fonts::FAMILIES,
@@ -58,6 +65,7 @@ pub fn app() -> App {
     );
     let app = App::new().expect("Slint's platform is set");
     icons::install(&app);
+    strings::set(&app, pack);
     app.set_widgets(ModelRc::new(VecModel::from(dashboard::WIDGETS.to_vec())));
     app
 }
