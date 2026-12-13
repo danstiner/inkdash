@@ -15,8 +15,10 @@ use std::time::Duration;
 use addon::app::{self, Parts, Source};
 use addon::ha;
 use addon::home;
+use addon::offer::Updates;
 use addon::options::Options;
 use addon::server::Timing;
+use addon::update::Offering;
 use jiff::Timestamp;
 use protocol::Secret;
 use tokio::net::TcpListener;
@@ -36,6 +38,8 @@ struct Args {
     /// A file with the time zone, in place of Home Assistant.
     home: Option<PathBuf>,
     port: u16,
+    /// The directory of one build's `app.bin` and locale packs.
+    release: Option<PathBuf>,
 }
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -45,6 +49,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         ha_url: ha::DEFAULT_URL.into(),
         home: None,
         port: DEFAULT_PORT,
+        release: None,
     };
     while let Some(arg) = args.next() {
         let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
@@ -53,6 +58,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--data" => out.data = value.into(),
             "--ha-url" => out.ha_url = value,
             "--home" => out.home = Some(value.into()),
+            "--release" => out.release = Some(value.into()),
             "--port" => out.port = value.parse().map_err(|_| "--port needs a port number")?,
             other => return Err(format!("unknown argument {other}")),
         }
@@ -127,6 +133,24 @@ fn run() -> Result<(), String> {
         log::warn!("{}: not writable", args.data.display());
     }
 
+    let offering = match &args.release {
+        None => None,
+        Some(dir) => match addon::release::read(dir) {
+            Ok(release) => {
+                log::info!("release: {release}");
+                // Until the options and the house's language choose what to offer, a release is
+                // offered whole, in English.
+                Some(Offering::new(release, "en".into(), Updates::All))
+            }
+            Err(problems) => {
+                problems.iter().for_each(|p| log::error!("release: {p}"));
+                let n = problems.len();
+                let s = if n == 1 { "" } else { "s" };
+                return Err(format!("the release has {n} problem{s}"));
+            }
+        },
+    };
+
     let stop = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))
         .map_err(|e| format!("cannot handle SIGTERM: {e}"))?;
@@ -156,6 +180,7 @@ fn run() -> Result<(), String> {
                 quiet_limit: QUIET_LIMIT,
                 upgrade_within: UPGRADE_WITHIN,
             },
+            offering,
         }));
         while !stop.load(Ordering::Relaxed) {
             tokio::select! {

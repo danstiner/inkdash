@@ -6,11 +6,15 @@ pub mod app;
 pub mod ha;
 pub mod home;
 pub mod locale;
+pub mod offer;
 pub mod options;
 pub mod pattern;
+pub mod release;
 pub mod server;
 pub mod shape;
+mod standalone_titlecase;
 pub mod text;
+pub mod update;
 
 /// The add-on's runtime: one thread, with sockets and timers.
 pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
