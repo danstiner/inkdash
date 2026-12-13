@@ -15,8 +15,10 @@ use std::time::Duration;
 use addon::app::{self, Parts, Source};
 use addon::ha;
 use addon::home;
+use addon::offer::Updates;
 use addon::options::Options;
 use addon::server::Timing;
+use addon::update::Offering;
 use jiff::Timestamp;
 use protocol::Secret;
 use tokio::net::TcpListener;
@@ -131,15 +133,21 @@ fn run() -> Result<(), String> {
         log::warn!("{}: not writable", args.data.display());
     }
 
-    if let Some(dir) = &args.release {
-        match addon::release::read(dir) {
-            Ok(release) => log::info!("release: {release}"),
+    let offering = match &args.release {
+        None => None,
+        Some(dir) => match addon::release::read(dir) {
+            Ok(release) => {
+                log::info!("release: {release}");
+                // Until the options and the house's language are read, a release is offered whole,
+                // in English.
+                Some(Offering::new(release, "en".into(), Updates::All))
+            }
             Err(problems) => {
                 problems.iter().for_each(|p| log::error!("release: {p}"));
                 return Err(format!("the release has {} problems", problems.len()));
             }
-        }
-    }
+        },
+    };
 
     let stop = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))
@@ -170,6 +178,7 @@ fn run() -> Result<(), String> {
                 quiet_limit: QUIET_LIMIT,
                 upgrade_within: UPGRADE_WITHIN,
             },
+            offering,
         }));
         while !stop.load(Ordering::Relaxed) {
             tokio::select! {

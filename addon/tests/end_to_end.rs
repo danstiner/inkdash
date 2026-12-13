@@ -57,6 +57,7 @@ async fn run_with(source: impl FnOnce(&Fake) -> Source, fake: Fake) -> Rig {
         home,
         now: clock(),
         timing: TIMING,
+        offering: None,
     }));
     Rig {
         fake,

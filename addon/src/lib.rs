@@ -13,6 +13,7 @@ pub mod release;
 pub mod server;
 pub mod shape;
 pub mod text;
+pub mod update;
 
 /// The add-on's runtime: one thread, with sockets and timers.
 pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {

@@ -1,0 +1,469 @@
+//! The add-on's offers and chunks on `/live`, with the device's own `link::pull` as the peer
+//! and an in-memory target.
+
+use std::net::TcpStream;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use addon::offer::Updates;
+use addon::release;
+use addon::server::{Timing, serve, token_matches};
+use addon::update::Offering;
+use link::{Begin, Fault, Heard, Lost, Pace, Peer, Pulled, Target};
+use protocol::{
+    AppSlot, CHUNK, CURRENT, Context, FromDevice, Held, Hello, Id, Kind, Offer, Outcome, Read,
+    Reason, Report, Secret, SlotState, TimeZone, ToDevice, Using, UtcMillis, Verdict, Want, Why,
+    decode, encode,
+};
+use sha2::{Digest, Sha256};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::{Message, WebSocket, client, http};
+
+const TOKEN: &str = "invented-token-0123456789abcdef0123456789";
+const ELF: [u8; 16] = [7; 16];
+/// Over two chunks, so there is a remainder.
+const BODY: usize = 9_000;
+const QUIET: Duration = Duration::from_millis(300);
+
+fn app_image(body: usize) -> Vec<u8> {
+    let mut out = vec![0u8; 24];
+    out[0] = 0xE9;
+    out[1] = 1;
+    out[12] = 9;
+    out[23] = 1;
+    out.extend(0x3c02_0020_u32.to_le_bytes());
+    out.extend(((356 + body) as u32).to_le_bytes());
+    let mut first = vec![0u8; 356];
+    first[..4].copy_from_slice(&0xABCD_5432_u32.to_le_bytes());
+    first[16..26].copy_from_slice(b"0.1.0-test");
+    first[48..55].copy_from_slice(b"inkdash");
+    first[144..160].copy_from_slice(&ELF);
+    out.extend(first);
+    out.extend((0..body).map(|i| (i * 7 % 251) as u8));
+    out.resize((out.len() + 1).next_multiple_of(16), 0);
+    let digest = Sha256::digest(&out);
+    out.extend_from_slice(&digest);
+    out
+}
+
+fn pack_image(tag: &str, body: usize) -> Vec<u8> {
+    let bytes: Vec<u8> = (0..body).map(|i| (i * 13 % 247) as u8).collect();
+    let font = localepack::Font {
+        name: "sans-400",
+        bytes: &bytes,
+    };
+    localepack::pack(tag, "test", &[font], &[]).unwrap()
+}
+
+fn release_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("inkdash-update-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("app.bin"), app_image(BODY)).unwrap();
+    std::fs::write(dir.join("locale-en.pack"), pack_image("en", BODY)).unwrap();
+    dir
+}
+
+struct Rig {
+    addr: std::net::SocketAddr,
+    release: release::Release,
+}
+
+/// A server offering the release under `updates`.
+async fn rig(name: &str, updates: Updates) -> Rig {
+    let dir = release_dir(name);
+    let offering = Offering::new(release::read(&dir).unwrap(), "en".into(), updates);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, rx) = tokio::sync::watch::channel(None);
+    std::mem::forget(tx);
+    tokio::spawn(serve(
+        listener,
+        |_: &Hello, token: &Secret| token_matches(&Secret::new(TOKEN), token),
+        rx,
+        || Context {
+            now: UtcMillis(0),
+            tz: TimeZone {
+                offset_s: 0,
+                next: None,
+            },
+        },
+        Timing {
+            heartbeat_every: Duration::from_secs(60),
+            quiet_limit: Duration::from_secs(60),
+            upgrade_within: Duration::from_secs(5),
+        },
+        Some(offering),
+    ));
+    Rig {
+        addr,
+        release: release::read(&dir).unwrap(),
+    }
+}
+
+impl Rig {
+    fn app_id(&self) -> Id {
+        self.release.app.offer.id
+    }
+
+    fn pack_id(&self) -> Id {
+        self.release.packs[0].1.offer.id
+    }
+
+    /// A device of that name, which has reported `report`.
+    async fn device(&self, name: &str, report: Report) -> Device {
+        let (addr, name) = (self.addr, name.to_string());
+        tokio::task::spawn_blocking(move || {
+            let stream = TcpStream::connect(addr).unwrap();
+            let mut request = format!("ws://{addr}/live").into_client_request().unwrap();
+            let hello = Hello {
+                protocol: CURRENT,
+                device: name,
+                firmware: "0.0.0".into(),
+            };
+            for (key, value) in hello.headers() {
+                request.headers_mut().insert(key, value.parse().unwrap());
+            }
+            request.headers_mut().insert(
+                http::header::AUTHORIZATION,
+                format!("Bearer {TOKEN}").parse().unwrap(),
+            );
+            let (ws, _) = client(request, stream).unwrap();
+            let mut device = Device {
+                ws,
+                heard: Vec::new(),
+            };
+            device.say(&FromDevice::Report(report));
+            device
+        })
+        .await
+        .unwrap()
+    }
+}
+
+fn report(app: Id) -> Report {
+    Report {
+        slot: AppSlot::Ota0,
+        state: SlotState::Confirmed,
+        app,
+        locale: Held::Empty,
+        using: Using::BuiltIn(Why::NoPack),
+        battery: None,
+    }
+}
+
+/// The device's end of the link: the peer `link::pull` reads and writes.
+struct Device {
+    ws: WebSocket<TcpStream>,
+    heard: Vec<u8>,
+}
+
+impl Device {
+    fn say(&mut self, message: &FromDevice) {
+        self.ws
+            .send(Message::Binary(encode(message).into()))
+            .unwrap();
+    }
+
+    /// The next offer, or `None` when nothing comes within a short wait. The connection
+    /// ending is also `None`.
+    fn offer(&mut self) -> Option<Offer> {
+        let deadline = Instant::now() + QUIET;
+        loop {
+            let wait = deadline.checked_duration_since(Instant::now())?;
+            match self.recv(wait) {
+                Ok(Heard::Frame(frame)) => {
+                    if let Ok(Read::Message(ToDevice::Offer(offer))) = decode::<ToDevice>(frame) {
+                        return Some(offer);
+                    }
+                }
+                Ok(Heard::Silence) | Err(Lost) => return None,
+            }
+        }
+    }
+
+    /// Whether the add-on has closed the connection.
+    fn closed(&mut self) -> bool {
+        matches!(self.recv(QUIET), Err(Lost))
+    }
+
+    /// Takes the next offer into `target` the way the device does.
+    fn pull(&mut self, target: &mut Memory) -> Option<Verdict> {
+        let offer = self.offer()?;
+        match link::pull(self, target, &offer, &Pace::default(), &mut |_| {}) {
+            Pulled::Ended(verdict) => Some(verdict),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+impl Peer for Device {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn send(&mut self, frame: &[u8]) -> Result<(), Lost> {
+        self.ws
+            .send(Message::Binary(frame.to_vec().into()))
+            .map_err(|_| Lost)
+    }
+
+    fn recv(&mut self, wait: Duration) -> Result<Heard<'_>, Lost> {
+        self.ws
+            .get_ref()
+            .set_read_timeout(Some(wait.max(Duration::from_millis(1))))
+            .unwrap();
+        loop {
+            match self.ws.read() {
+                Ok(Message::Binary(bytes)) => {
+                    self.heard = bytes.to_vec();
+                    return Ok(Heard::Frame(&self.heard));
+                }
+                Ok(Message::Close(_)) => return Err(Lost),
+                Ok(_) => {}
+                Err(tungstenite_timeout) if is_timeout(&tungstenite_timeout) => {
+                    return Ok(Heard::Silence);
+                }
+                Err(_) => return Err(Lost),
+            }
+        }
+    }
+}
+
+fn is_timeout(e: &tokio_tungstenite::tungstenite::Error) -> bool {
+    matches!(e, tokio_tungstenite::tungstenite::Error::Io(io)
+        if matches!(io.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut))
+}
+
+/// An in-memory target; `fault` makes `finish` fail.
+#[derive(Default)]
+struct Memory {
+    got: Vec<u8>,
+    refuse: Option<Reason>,
+    fault: Option<Fault>,
+    began: Option<Offer>,
+}
+
+impl Target for Memory {
+    fn begin(&mut self, offer: &Offer) -> Result<(), Begin> {
+        if let Some(reason) = self.refuse {
+            return Err(Begin::Refused(reason));
+        }
+        self.began = Some(*offer);
+        self.got.clear();
+        Ok(())
+    }
+
+    fn write(&mut self, offset: u32, data: &[u8]) -> Result<(), Fault> {
+        assert_eq!(offset as usize, self.got.len(), "in order, once");
+        self.got.extend_from_slice(data);
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<(), Fault> {
+        self.fault.map_or(Ok(()), Err)
+    }
+
+    fn abort(&mut self) {}
+}
+
+#[tokio::test]
+async fn an_app_is_pulled_byte_for_byte() {
+    let rig = rig("app", Updates::All).await;
+    let want = rig.release.app.bytes.clone();
+    assert!(want.len() > 2 * CHUNK as usize && want.len() % CHUNK as usize != 0);
+    let mut device = rig.device("a1b2c3", report(Id::new([1; 16]))).await;
+    let got = tokio::task::spawn_blocking(move || {
+        let mut target = Memory::default();
+        assert_eq!(device.pull(&mut target), Some(Verdict::Written));
+        assert_eq!(target.began.unwrap().kind, Kind::App);
+        target.got
+    })
+    .await
+    .unwrap();
+    assert!(got == want, "the pulled app differs from the release's");
+}
+
+#[tokio::test]
+async fn a_pack_is_pulled_byte_for_byte() {
+    let rig = rig("pack", Updates::Packs).await;
+    let want = rig.release.packs[0].1.bytes.clone();
+    let mut device = rig.device("a1b2c3", report(Id::new([1; 16]))).await;
+    let got = tokio::task::spawn_blocking(move || {
+        let mut target = Memory::default();
+        assert_eq!(device.pull(&mut target), Some(Verdict::Written));
+        assert_eq!(target.began.unwrap().kind, Kind::Locale);
+        target.got
+    })
+    .await
+    .unwrap();
+    assert!(got == want, "the pulled pack differs from the release's");
+}
+
+#[tokio::test]
+async fn nothing_is_offered_to_a_device_already_on_the_image() {
+    let rig = rig("current", Updates::All).await;
+    let mut held = report(rig.app_id());
+    held.locale = Held::Header {
+        format: 1,
+        tag: protocol::Tag::new("en").unwrap(),
+        id: rig.pack_id(),
+    };
+    held.using = Using::Pack;
+    let mut device = rig.device("a1b2c3", held).await;
+    assert_eq!(
+        tokio::task::spawn_blocking(move || device.offer())
+            .await
+            .unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn nothing_is_offered_again_after_a_failure_or_a_refusal() {
+    let rig = rig("failed", Updates::Packs).await;
+    let mut first = rig.device("a1b2c3", report(Id::new([1; 16]))).await;
+    let verdict = tokio::task::spawn_blocking(move || {
+        let mut target = Memory {
+            fault: Some(Fault::Verify),
+            ..Memory::default()
+        };
+        first.pull(&mut target)
+    })
+    .await
+    .unwrap();
+    assert_eq!(verdict, Some(Verdict::Failed(Reason::Verify)));
+
+    let mut again = rig.device("a1b2c3", report(Id::new([1; 16]))).await;
+    assert_eq!(
+        tokio::task::spawn_blocking(move || again.offer())
+            .await
+            .unwrap(),
+        None
+    );
+
+    let mut other = rig.device("d4e5f6", report(Id::new([1; 16]))).await;
+    let offer = tokio::task::spawn_blocking(move || other.offer())
+        .await
+        .unwrap();
+    assert_eq!(
+        offer.map(|o| o.id),
+        Some(rig.pack_id()),
+        "history is per device"
+    );
+}
+
+#[tokio::test]
+async fn a_refusal_counts_the_same_and_frees_the_next_image() {
+    let rig = rig("refused", Updates::All).await;
+    let mut device = rig.device("a1b2c3", report(Id::new([1; 16]))).await;
+    let (app, pack, then) = tokio::task::spawn_blocking(move || {
+        let mut target = Memory {
+            refuse: Some(Reason::LowBattery),
+            ..Memory::default()
+        };
+        let app = device.pull(&mut target);
+        // The refusal frees the connection for the next image, which is the pack.
+        let pack = device.pull(&mut target);
+        (app, pack, device.offer())
+    })
+    .await
+    .unwrap();
+    assert_eq!(app, Some(Verdict::Refused(Reason::LowBattery)));
+    assert_eq!(pack, Some(Verdict::Refused(Reason::LowBattery)));
+    assert_eq!(then, None, "both refused: nothing is left to offer");
+    let mut again = rig.device("a1b2c3", report(Id::new([1; 16]))).await;
+    assert_eq!(
+        tokio::task::spawn_blocking(move || again.offer())
+            .await
+            .unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_want_past_the_image_ends_the_transfer() {
+    let rig = rig("wrong", Updates::Packs).await;
+    let chunks = rig.release.packs[0].1.offer.size.div_ceil(CHUNK);
+    let mut device = rig.device("a1b2c3", report(Id::new([1; 16]))).await;
+    let closed = tokio::task::spawn_blocking(move || {
+        let offer = device.offer().unwrap();
+        device.say(&FromDevice::Want(Want {
+            kind: offer.kind,
+            index: chunks,
+        }));
+        device.closed()
+    })
+    .await
+    .unwrap();
+    assert!(closed, "the add-on ends the connection");
+
+    // It was a failure of that image: it is not offered again.
+    let mut again = rig.device("a1b2c3", report(Id::new([1; 16]))).await;
+    assert_eq!(
+        tokio::task::spawn_blocking(move || again.offer())
+            .await
+            .unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn one_offer_is_in_flight_at_a_time() {
+    let rig = rig("one", Updates::All).await;
+    let mut device = rig.device("a1b2c3", report(Id::new([1; 16]))).await;
+    let (app, pack) = (rig.app_id(), rig.pack_id());
+    tokio::task::spawn_blocking(move || {
+        let first = device.offer().unwrap();
+        assert_eq!(first.id, app);
+        // A changed report mid-offer gets no second offer, and the first is still served.
+        let mut changed = report(Id::new([1; 16]));
+        changed.battery = Some(protocol::Battery {
+            percent: 90,
+            charging: false,
+        });
+        device.say(&FromDevice::Report(changed));
+        assert_eq!(device.offer(), None);
+        device.say(&FromDevice::Want(Want {
+            kind: first.kind,
+            index: 0,
+        }));
+        assert!(matches!(device.recv(QUIET), Ok(Heard::Frame(_))));
+        // The outcome frees the connection for the next.
+        device.say(&FromDevice::Outcome(Outcome {
+            kind: first.kind,
+            id: first.id,
+            verdict: Verdict::Refused(Reason::Pending),
+        }));
+        assert_eq!(device.offer().map(|o| o.id), Some(pack));
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn an_app_the_device_came_back_without_is_not_offered_again() {
+    let rig = rig("back", Updates::All).await;
+    let old = Id::new([1; 16]);
+    let mut device = rig.device("a1b2c3", report(old)).await;
+    let verdict = tokio::task::spawn_blocking(move || {
+        let verdict = device.pull(&mut Memory::default());
+        // The pull wrote the app; the device restarts, so nothing more is offered.
+        assert_eq!(device.offer(), None);
+        verdict
+    })
+    .await
+    .unwrap();
+    assert_eq!(verdict, Some(Verdict::Written));
+
+    // It rolled back to its old app.
+    let mut back = rig.device("a1b2c3", report(old)).await;
+    let offer = tokio::task::spawn_blocking(move || back.offer())
+        .await
+        .unwrap();
+    assert_eq!(
+        offer.map(|o| o.kind),
+        Some(Kind::Locale),
+        "the app is left alone"
+    );
+}

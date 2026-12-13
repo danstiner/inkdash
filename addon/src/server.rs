@@ -25,6 +25,8 @@ use tokio_tungstenite::tungstenite::http::{self, StatusCode};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 
+use crate::update::{Offering, Reply, Session};
+
 const PATH: &str = "/live";
 const MAX_CONNECTIONS: usize = 16;
 /// How long `serve` waits after an `accept` error that isn't one connection's.
@@ -135,6 +137,7 @@ pub struct Server<A, C> {
     timing: Timing,
     started: Instant,
     refusals: Refusals,
+    offering: Option<Offering>,
 }
 
 impl<A, C> Server<A, C>
@@ -150,7 +153,14 @@ where
             timing,
             started: Instant::now(),
             refusals: Refusals::default(),
+            offering: None,
         }
+    }
+
+    /// Offers images to devices that report in.
+    pub fn offering(mut self, offering: Offering) -> Self {
+        self.offering = Some(offering);
+        self
     }
 
     /// The security check is `authorize`, in the upgrade; nothing reaches a socket without it.
@@ -267,6 +277,10 @@ where
         // A late tick must not be followed by a burst to catch up.
         beat.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut pending = state.borrow_and_update().clone();
+        let mut session = self
+            .offering
+            .as_ref()
+            .map(|o| Session::new(o, &hello.device));
         loop {
             if let Some(bytes) = pending.take()
                 && last_sent.as_deref() != Some(&*bytes)
@@ -287,8 +301,24 @@ where
                             let _ = timeout_at(last_heard + quiet_limit, ws.flush()).await;
                             return;
                         }
-                        Message::Binary(_) => {
+                        Message::Binary(bytes) => {
                             log::debug!("server: {} sent a binary frame", hello.device);
+                            let reply = session
+                                .as_mut()
+                                .map_or(Reply::Nothing, |s| s.heard(&bytes, Instant::now().into_std()));
+                            match reply {
+                                Reply::Nothing => {}
+                                Reply::Send(frame) => {
+                                    let sent = send(&mut ws, Message::Binary(frame.into()), last_heard + quiet_limit);
+                                    if !sent.await {
+                                        return;
+                                    }
+                                }
+                                Reply::End => {
+                                    let _ = timeout_at(last_heard + quiet_limit, ws.close(None)).await;
+                                    return;
+                                }
+                            }
                         }
                         Message::Text(_) => {
                             log::debug!("server: {} sent a text frame", hello.device);
@@ -332,12 +362,17 @@ pub async fn serve<A, C>(
     state: watch::Receiver<Encoded>,
     context: C,
     timing: Timing,
+    offering: Option<Offering>,
 ) -> Infallible
 where
     A: Fn(&Hello, &Secret) -> bool + Send + Sync + 'static,
     C: Fn() -> Context + Send + Sync + 'static,
 {
-    let server = Arc::new(Server::new(allow, state, context, timing));
+    let mut server = Server::new(allow, state, context, timing);
+    if let Some(offering) = offering {
+        server = server.offering(offering);
+    }
+    let server = Arc::new(server);
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let started = Instant::now();
     let logged = AtomicU64::new(0);
