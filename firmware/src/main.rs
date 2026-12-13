@@ -341,7 +341,7 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
     let t = Instant::now();
     let make = move || {
         let began = Instant::now();
-        let app = ui::app();
+        let app = ui::app_with(fonts::strings());
         time_clock_text(&app);
         first.apply(&app);
         pages::started(&app);

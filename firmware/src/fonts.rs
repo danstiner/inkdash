@@ -7,7 +7,7 @@ use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::partition::{EspMemMapType, EspPartition};
 use esp_idf_svc::sys;
-use localepack::Pack;
+use localepack::{Pack, Strings};
 use ui::fonts::{Chosen, LoadError};
 
 const LABEL: &str = "locale";
@@ -38,6 +38,15 @@ static VERDICT: OnceLock<Result<Pack<'static>, LoadError>> = OnceLock::new();
 
 /// The stack of the checking thread: the hash, the font reader and the error text.
 const CHECK_STACK: usize = 6 * 1024;
+
+/// The strings of the pack the fonts came from, if they did; set by `install`.
+static STRINGS: OnceLock<Option<Strings<'static>>> = OnceLock::new();
+
+/// The device's strings for `ui::app_with`: the pack's, when `install` took its fonts, else none
+/// (all English).
+pub fn strings() -> Option<Strings<'static>> {
+    STRINGS.get().copied().flatten()
+}
 
 fn verdict() -> &'static Result<Pack<'static>, LoadError> {
     VERDICT.get_or_init(|| {
@@ -114,5 +123,12 @@ pub fn install() -> Result<Chosen, slint::PlatformError> {
         );
     }
     ui::fonts::install_collection(collection)?;
+    // Taken with the fonts or not at all; set once, read when the app is made.
+    let taken = ui::fonts::strings_of(verdict(), &chosen);
+    match taken {
+        Some(strings) => log::debug!("strings: {} keys from the pack", strings.len()),
+        None => log::debug!("strings: built-in English"),
+    }
+    let _ = STRINGS.set(taken);
     Ok(chosen)
 }
