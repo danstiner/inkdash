@@ -27,8 +27,19 @@ Designed to run for months on a battery, so you can put it wherever it's most us
 
 The firmware in `firmware/` builds with `cd firmware && cargo build --release` after `scripts/patch-crates.sh` (run once) has made the patched crates in `.patched/`, using the `esp` Rust toolchain: `cargo install espup espflash@4 ldproxy`, then `espup install --toolchain-version 1.97.0.0`.
 
-`scripts/provision.sh`, run in your own terminal with the E1003 plugged in, asks for the Wi-Fi network's name and password and the add-on's host, port and token, and writes them to the device's `nvs` partition. It prints no value, and `scripts/flash.sh` never erases that partition.
-`--dummy` writes made-up values without asking, and `--pin <file>` also stores a certificate.
+`scripts/provision.sh`, run in your own terminal with the E1003 plugged in, writes the Wi-Fi network's name and password and the add-on's host, port and token to the device's `nvs` partition. It prints no value, and `scripts/flash.sh` never erases that partition.
+
+```
+scripts/provision.sh --options ~/.inkdash-options.json
+scripts/provision.sh host
+scripts/provision.sh token --options ~/.inkdash-options.json
+scripts/provision.sh ssid psk
+scripts/provision.sh --show
+```
+
+With no keys it asks for every setting; `--options <file>` takes the token from the add-on options file's `device_token` instead (needs jq). Naming keys (`ssid`, `psk`, `host`, `port`, `token`) changes only those: the script reads the partition from the device, asks for the named values, and checks that nothing else changed before writing. That needs a fully provisioned device. Either way the Wi-Fi driver's own namespaces are dropped, and the firmware re-creates them.
+`KEY=-` reads one value from stdin (`scripts/provision.sh token=- < file`) and `port=9000` sets the port. The other values are never taken from the command line, which keeps them out of shell history.
+`--dummy` writes made-up values without asking, `--pin <file>` stores a certificate (when naming keys, name `pin` too; without `--pin` the device's pin is kept), and `--show` lists which settings the device has, never a value.
 
 After changing `firmware/sdkconfig.defaults`, delete the generated `firmware/sdkconfig` so the build picks the change up.
 
