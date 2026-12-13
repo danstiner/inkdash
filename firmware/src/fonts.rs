@@ -37,7 +37,7 @@ fn map() -> Result<&'static [u8], String> {
 static VERDICT: OnceLock<Result<Pack<'static>, LoadError>> = OnceLock::new();
 
 /// The stack of the checking thread: the hash, the font reader and the error text.
-const CHECK_STACK: usize = 12 * 1024;
+const CHECK_STACK: usize = 6 * 1024;
 
 fn verdict() -> &'static Result<Pack<'static>, LoadError> {
     VERDICT.get_or_init(|| {
