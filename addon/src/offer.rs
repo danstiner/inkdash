@@ -43,6 +43,10 @@ impl History {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.avoid.is_empty()
+    }
+
     pub fn avoids(&self, id: Id) -> bool {
         self.avoid.contains(&id)
     }
