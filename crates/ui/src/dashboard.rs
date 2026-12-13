@@ -398,6 +398,7 @@ mod tests {
             },
             weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
             digits: None,
+            minus: None,
         }
     }
 

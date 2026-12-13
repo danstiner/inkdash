@@ -296,6 +296,9 @@ pub struct Locale<'a> {
     /// What to write for 0 to 9; `None` for ASCII digits.
     #[b(2)]
     pub digits: Option<[&'a str; 10]>,
+    /// The minus sign; `None` for ASCII `-`.
+    #[b(3)]
+    pub minus: Option<&'a str>,
 }
 
 impl Locale<'static> {
@@ -310,6 +313,7 @@ impl Locale<'static> {
         },
         weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
         digits: None,
+        minus: None,
     };
 }
 

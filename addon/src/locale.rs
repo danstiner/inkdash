@@ -29,6 +29,8 @@ pub struct LocaleText {
     periods: Vec<u8>,
     weekdays: [String; 7],
     digits: Option<[String; 10]>,
+    /// The minus sign, when it is not ASCII `-`.
+    minus: Option<String>,
 }
 
 impl LocaleText {
@@ -43,6 +45,7 @@ impl LocaleText {
         let time = DateTimeFormatter::try_new(prefs, T::hm()).ok()?;
         let with_day = DateTimeFormatter::try_new(prefs, E::short().with_time_hm()).ok()?;
         let digits = digits(&locale)?;
+        let minus = minus(&locale)?;
 
         // Monday the 8th and the days after it.
         let days = (8..15)
@@ -94,6 +97,7 @@ impl LocaleText {
             periods,
             weekdays,
             digits: (!ascii).then(|| digits.map(|d| display(&d.to_string()))),
+            minus: (minus != "-").then_some(minus),
         })
     }
 
@@ -117,6 +121,7 @@ impl LocaleText {
                 .digits
                 .as_ref()
                 .map(|d| d.each_ref().map(String::as_str)),
+            minus: self.minus.as_deref(),
         }
     }
 }
@@ -222,6 +227,16 @@ fn digits(locale: &IcuLocale) -> Option<[char; 10]> {
         *digit = chars.next().filter(|_| chars.next().is_none())?;
     }
     Some(digits)
+}
+
+/// The locale's minus sign, as ICU writes it before a negative number. `None` for a language
+/// that writes a sign after the number or anything else around it, which the device cannot.
+fn minus(locale: &IcuLocale) -> Option<String> {
+    let formatter = DecimalFormatter::try_new(locale.into(), Default::default()).ok()?;
+    let written = spans(&formatter.format(&Decimal::from(-1i32)));
+    let sign = written.text_of(icu_decimal::parts::MINUS_SIGN)?;
+    let number = written.text_of(icu_decimal::parts::INTEGER)?;
+    (written.text == format!("{sign}{number}")).then(|| display(&sign))
 }
 
 /// The protocol's pattern for `items`: the same literals, and a token for each field. `None`
@@ -484,6 +499,22 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(0, "AM"), (720, "PM")]
         );
+    }
+
+    #[test]
+    fn the_minus_sign_is_ascii_or_the_locales_own() {
+        let minus = |tag| {
+            LocaleText::for_language(tag)
+                .unwrap()
+                .locale()
+                .minus
+                .map(str::to_owned)
+        };
+        assert_eq!(minus("en-US"), None);
+        assert_eq!(minus("sv").as_deref(), Some("\u{2212}"));
+        // Arabic puts a mark ahead of the hyphen so that it keeps its place in the line.
+        assert_eq!(minus("ar-EG").as_deref(), Some("\u{61c}-"));
+        assert_eq!(minus("fa").as_deref(), Some("\u{200e}\u{2212}"));
     }
 
     #[test]

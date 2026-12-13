@@ -55,6 +55,7 @@ fn english() -> Locale<'static> {
         },
         weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
         digits: None,
+        minus: None,
     }
 }
 
@@ -68,6 +69,7 @@ fn korean() -> Locale<'static> {
         },
         weekdays: ["월", "화", "수", "목", "금", "토", "일"],
         digits: None,
+        minus: None,
     }
 }
 
@@ -81,6 +83,7 @@ fn taiwan() -> Locale<'static> {
         },
         weekdays: ["週一", "週二", "週三", "週四", "週五", "週六", "週日"],
         digits: None,
+        minus: None,
     }
 }
 
@@ -94,6 +97,7 @@ fn persian() -> Locale<'static> {
         },
         weekdays: ["د", "س", "چ", "پ", "ج", "ش", "ی"],
         digits: Some(EASTERN_ARABIC),
+        minus: None,
     }
 }
 
@@ -275,7 +279,7 @@ fn locales_round_trip() {
 fn a_later_minor_may_add_to_a_locale_a_time_format_and_a_period() {
     let mut out = Vec::new();
     let mut e = Encoder::new(&mut out);
-    e.array(4).unwrap(); // locale
+    e.array(5).unwrap(); // locale
     e.array(5).unwrap(); // time format
     e.str("{h}:{mm} {p}")
         .unwrap()
@@ -298,6 +302,7 @@ fn a_later_minor_may_add_to_a_locale_a_time_format_and_a_period() {
         e.str(d).unwrap();
     }
     e.null().unwrap(); // digits
+    e.null().unwrap(); // minus
     e.str("locale extra").unwrap();
     let l: Locale = minicbor::decode(&out).unwrap();
     assert_eq!(l, english());

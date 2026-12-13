@@ -712,6 +712,7 @@ fn with_locale() -> DashState<'static> {
             },
             weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
             digits: None,
+            minus: None,
         }),
         ..state()
     }
