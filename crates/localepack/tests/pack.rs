@@ -7,13 +7,11 @@ fn sample() -> Vec<u8> {
         "v1.2.3",
         &[
             Font {
-                role: "sans",
-                weight: 400,
+                name: "sans-400",
                 bytes: b"abcde",
             },
             Font {
-                role: "serif",
-                weight: 700,
+                name: "serif-700",
                 bytes: b"xyz",
             },
         ],
@@ -35,17 +33,15 @@ fn what_is_packed_comes_back_in_order() {
     let bytes = sample();
     assert_eq!(bytes.len() % PAGE, 0);
     let pack = parse(&bytes).unwrap();
-    let got: Vec<_> = pack
-        .entries()
-        .map(|e| (e.kind, e.weight, e.name, e.bytes))
-        .collect();
-    assert_eq!(got[0], (KIND_FONT, 400, "sans", &b"abcde"[..]));
-    assert_eq!(got[1], (KIND_FONT, 700, "serif", &b"xyz"[..]));
-    assert_eq!((got[2].0, got[2].2), (KIND_STRINGS, "strings"));
+    let got: Vec<_> = pack.entries().map(|e| (e.kind, e.name, e.bytes)).collect();
+    assert_eq!(got[0], (KIND_FONT, "sans-400", &b"abcde"[..]));
+    assert_eq!(got[1], (KIND_FONT, "serif-700", &b"xyz"[..]));
+    assert_eq!((got[2].0, got[2].1), (KIND_STRINGS, "strings"));
     assert_eq!(got.len(), 3);
-    assert_eq!(pack.font("sans", 400), Some(&b"abcde"[..]));
-    assert_eq!(pack.font("sans", 700), None);
-    assert_eq!(pack.font("emoji", 400), None);
+    assert_eq!(pack.font("sans-400"), Some(&b"abcde"[..]));
+    assert_eq!(pack.font("sans-700"), None);
+    assert_eq!(pack.font("emoji-400"), None);
+    assert_eq!(pack.font("sans"), None);
 }
 
 #[test]
@@ -224,14 +220,13 @@ fn a_malformed_entry_is_an_error() {
 
 #[test]
 fn a_name_may_fill_its_field_without_a_nul() {
-    let role = "x".repeat(NAME);
+    let name = "x".repeat(NAME);
     let font = Font {
-        role: &role,
-        weight: 400,
+        name: &name,
         bytes: b"f",
     };
     let bytes = pack("en", "", &[font], &[]).unwrap();
-    assert_eq!(parse(&bytes).unwrap().font(&role, 400), Some(&b"f"[..]));
+    assert_eq!(parse(&bytes).unwrap().font(&name), Some(&b"f"[..]));
 }
 
 #[test]
@@ -239,8 +234,8 @@ fn unknown_kinds_are_skipped_by_those_who_look_for_a_kind() {
     let bytes = with_entry(1, |e| e[..2].copy_from_slice(&99u16.to_le_bytes()));
     let pack = parse(&bytes).unwrap();
     assert_eq!(pack.entries().count(), 3);
-    assert_eq!(pack.font("serif", 700), None);
-    assert_eq!(pack.font("sans", 400), Some(&b"abcde"[..]));
+    assert_eq!(pack.font("serif-700"), None);
+    assert_eq!(pack.font("sans-400"), Some(&b"abcde"[..]));
     assert!(pack.strings().is_some());
 }
 
@@ -305,12 +300,8 @@ fn the_text_fields_must_be_text() {
 
 #[test]
 fn the_builder_refuses_what_does_not_fit() {
-    let err = |tag: &str, build: &str, role: &str| {
-        let font = Font {
-            role,
-            weight: 400,
-            bytes: b"f",
-        };
+    let err = |tag: &str, build: &str, name: &str| {
+        let font = Font { name, bytes: b"f" };
         pack(tag, build, &[font], &[]).unwrap_err()
     };
     assert_eq!(err(&"x".repeat(17), "", "emoji"), BuildError::Text("tag"));
@@ -331,13 +322,12 @@ fn the_builder_refuses_what_does_not_fit() {
 fn a_big_font_pads_to_pages() {
     let font = vec![7u8; 10_001];
     let entry = Font {
-        role: "emoji",
-        weight: 400,
+        name: "emoji-500",
         bytes: &font,
     };
     let bytes = pack("en", "", &[entry], &[]).unwrap();
     assert_eq!(bytes.len(), 3 * PAGE);
-    assert_eq!(parse(&bytes).unwrap().font("emoji", 400), Some(&font[..]));
+    assert_eq!(parse(&bytes).unwrap().font("emoji-500"), Some(&font[..]));
 }
 
 #[test]
@@ -354,7 +344,7 @@ fn the_leading_fields_read_the_same_whatever_the_format() {
 
 #[test]
 fn an_entry_name_has_only_padding_after_its_first_nul() {
-    let bad = with_entry(0, |e| e[12 + 5] = b'x');
+    let bad = with_entry(0, |e| e[12 + 10] = b'x');
     assert_eq!(parse(&bad).unwrap_err(), Error::Entry(0));
 }
 
@@ -378,11 +368,20 @@ fn reserved_header_bytes_must_be_zero() {
 }
 
 #[test]
+fn an_entry_reserved_field_must_be_zero() {
+    for i in 0..3 {
+        let bad = with_entry(i, |e| e[2] = 1);
+        assert_eq!(parse(&bad).unwrap_err(), Error::Entry(i));
+        let bad = with_entry(i, |e| e[3] = 0x80);
+        assert_eq!(parse(&bad).unwrap_err(), Error::Entry(i));
+    }
+}
+
+#[test]
 fn a_second_strings_table_is_refused() {
     // A font whose bytes are an empty table, made a second table.
     let font = Font {
-        role: "sans",
-        weight: 400,
+        name: "sans-400",
         bytes: &[0; 4],
     };
     let mut bytes = pack("en", "", &[font], &[Some("a")]).unwrap();
@@ -393,24 +392,20 @@ fn a_second_strings_table_is_refused() {
 
 #[test]
 fn a_duplicate_font_is_refused() {
-    let font = |role, weight| Font {
-        role,
-        weight,
-        bytes: b"f",
-    };
-    let same = [font("sans", 400), font("serif", 400), font("sans", 400)];
+    let font = |name| Font { name, bytes: b"f" };
+    let same = [font("sans-400"), font("serif-400"), font("sans-400")];
     assert_eq!(
         pack("en", "", &same, &[]).unwrap_err(),
         BuildError::Duplicate
     );
     // The same role at another weight, and another role at the same one, are fine.
-    let fine = [font("sans", 400), font("sans", 700), font("serif", 400)];
+    let fine = [font("sans-400"), font("sans-700"), font("serif-400")];
     assert!(parse(&pack("en", "", &fine, &[]).unwrap()).is_ok());
     // A pack that has one anyway: entry 1 made a twin of entry 0.
     let mut bytes = pack("en", "", &fine, &[]).unwrap();
     let (a, b) = (HEADER, HEADER + ENTRY);
-    let twin = bytes[a + 2..a + 4].to_vec();
-    bytes[b + 2..b + 4].copy_from_slice(&twin);
+    let twin = bytes[a + 12..a + 12 + NAME].to_vec();
+    bytes[b + 12..b + 12 + NAME].copy_from_slice(&twin);
     rehash(&mut bytes);
     assert_eq!(parse(&bytes).unwrap_err(), Error::Entry(1));
 }
@@ -418,8 +413,7 @@ fn a_duplicate_font_is_refused() {
 #[test]
 fn a_font_of_no_bytes_is_refused() {
     let empty = Font {
-        role: "sans",
-        weight: 400,
+        name: "sans-400",
         bytes: b"",
     };
     assert_eq!(
