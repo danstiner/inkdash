@@ -61,8 +61,9 @@ where
         match source {
             Source::HomeAssistant { url, token } => {
                 let (states, _entities) = watch::channel(ha::states::States::default());
-                // No entity is wanted yet, so there is no subscription.
-                let ended = ha::run(&url, token, home_tx, states, Vec::new()).await;
+                // No entity is wanted yet, so there is no subscription. The weather entity joins
+                // with the add-on option that names it.
+                let ended = ha::run(&url, token, home_tx, states, Vec::new(), None).await;
                 format!("the Home Assistant client ended: {ended:?}")
             }
             // The sender stays, so the fixed home stays the home.

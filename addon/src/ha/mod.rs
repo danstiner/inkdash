@@ -1,5 +1,6 @@
 //! The Home Assistant client.
 
+pub mod forecast;
 pub mod session;
 pub mod states;
 
@@ -11,6 +12,7 @@ use tokio::sync::watch;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tokio_tungstenite::tungstenite::Message;
 
+use forecast::Forecast;
 use session::{Backoff, Event, Fail, Session};
 use states::{EntityId, States};
 
@@ -22,6 +24,12 @@ pub struct Home {
     pub time_zone: Option<String>,
 }
 
+/// A weather entity whose twice-daily forecast is kept in `out`.
+pub struct Weather {
+    pub entity: EntityId,
+    pub out: watch::Sender<Forecast>,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Fatal {
     TokenRefused,
@@ -30,17 +38,26 @@ pub enum Fatal {
 /// Reconnects by itself; returns only when the token is refused.
 ///
 /// `states` is cleared when a connection drops; the next subscription sends every state again.
+/// The forecast is kept across drops, and subscribed again on the next connection.
 pub async fn run(
     url: &str,
     token: Secret,
     home: watch::Sender<Home>,
     states: watch::Sender<States>,
     wanted: Vec<EntityId>,
+    weather: Option<Weather>,
 ) -> Fatal {
     let mut backoff = Backoff::new();
+    let mut said = Said::default();
+    let out = Out {
+        home: &home,
+        states: &states,
+        wanted: &wanted,
+        weather: weather.as_ref(),
+    };
     loop {
         let mut read_config = false;
-        let Err(ended) = converse(url, &token, &wanted, &home, &states, &mut read_config).await;
+        let Err(ended) = converse(url, &token, &out, &mut said, &mut read_config).await;
         home.send_modify(|h| h.connected = false);
         states.send_modify(|s| s.clear());
         match ended {
@@ -80,9 +97,8 @@ fn deadline(session: &Session) -> Instant {
 async fn converse(
     url: &str,
     token: &Secret,
-    wanted: &[EntityId],
-    home: &watch::Sender<Home>,
-    states: &watch::Sender<States>,
+    out: &Out<'_>,
+    said: &mut Said,
     read_config: &mut bool,
 ) -> Result<Infallible, Fail> {
     let connect = timeout(
@@ -95,7 +111,13 @@ async fn converse(
         Err(_) => return Err(Fail::Broken("cannot connect: timed out".into())),
     };
     let (mut tx, mut rx) = socket.split();
+    let Out {
+        wanted, weather, ..
+    } = *out;
     let mut session = Session::new(token, wanted, Instant::now().into_std());
+    if let Some(weather) = weather {
+        session = session.with_forecast(&weather.entity);
+    }
     // The first entities event holds every entity that exists, so it settles which are missing.
     let mut counted = wanted.is_empty();
     loop {
@@ -109,7 +131,7 @@ async fn converse(
             Ok(Some(Ok(_))) => continue,
             Ok(Some(Err(e))) => return Err(Fail::Broken(format!("socket error: {}", kind(&e)))),
         };
-        *read_config |= publish(step.events, home, states, wanted, &mut counted);
+        *read_config |= publish(step.events, out, &mut counted, said);
         for text in step.send {
             // A peer that stops reading must not hang the client.
             match timeout_at(deadline(&session), tx.send(Message::text(text))).await {
@@ -121,14 +143,43 @@ async fn converse(
     }
 }
 
+/// Where events go.
+struct Out<'a> {
+    home: &'a watch::Sender<Home>,
+    states: &'a watch::Sender<States>,
+    wanted: &'a [EntityId],
+    weather: Option<&'a Weather>,
+}
+
+/// What the forecast log lines last said: a line is for a change, not for every update.
+#[derive(Default)]
+struct Said {
+    last: Option<Status>,
+    unknown_condition: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Status {
+    Have,
+    Null,
+    Refused,
+}
+
+impl Said {
+    /// True when `now` differs from the last status, which it then becomes.
+    fn changed(&mut self, now: Status) -> bool {
+        self.last.replace(now) != Some(now)
+    }
+}
+
 /// True when the events include the config.
-fn publish(
-    events: Vec<Event>,
-    home: &watch::Sender<Home>,
-    states: &watch::Sender<States>,
-    wanted: &[EntityId],
-    counted: &mut bool,
-) -> bool {
+fn publish(events: Vec<Event>, out: &Out, counted: &mut bool, said: &mut Said) -> bool {
+    let Out {
+        home,
+        states,
+        wanted,
+        weather,
+    } = *out;
     let mut read_config = false;
     for event in events {
         match event {
@@ -139,6 +190,20 @@ fn publish(
             Event::TimeZone(zone) => {
                 read_config = true;
                 home.send_modify(|h| h.time_zone = Some(zone));
+            }
+            Event::Forecast(items) => {
+                if let Some(weather) = weather {
+                    forecast_arrived(&items, weather, said);
+                }
+            }
+            Event::ForecastRefused(code) => {
+                // The entity and the code's message are left out: the entity names the house.
+                if said.changed(Status::Refused) {
+                    log::warn!(
+                        "Home Assistant refused the forecast subscription ({code}): \
+                         the weather entity is missing or has no twice-daily forecast"
+                    );
+                }
             }
             Event::Entities(event) => {
                 let mut missing = 0;
@@ -157,4 +222,34 @@ fn publish(
         }
     }
     read_config
+}
+
+fn forecast_arrived(items: &serde_json::Value, weather: &Weather, said: &mut Said) {
+    let Some(parsed) = forecast::parse(items) else {
+        // `null` is what Home Assistant sends for a forecast it has gone without.
+        if said.changed(Status::Null) {
+            log::warn!("Home Assistant has no forecast now; keeping the last one");
+        }
+        return;
+    };
+    if parsed.skipped > 0 {
+        log::warn!(
+            "skipped {} forecast periods that lack a time or a day/night flag",
+            parsed.skipped
+        );
+    }
+    if parsed.unknown > 0 && !std::mem::replace(&mut said.unknown_condition, true) {
+        log::warn!(
+            "{} forecast periods have a condition word not known here; sent as none",
+            parsed.unknown
+        );
+    }
+    if said.changed(Status::Have) {
+        log::info!("the forecast arrived: {} periods", parsed.periods.len());
+    } else {
+        log::trace!("the forecast changed: {} periods", parsed.periods.len());
+    }
+    weather.out.send_replace(Forecast {
+        periods: parsed.periods,
+    });
 }

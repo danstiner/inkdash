@@ -29,6 +29,11 @@ pub enum Event {
     TimeZone(String),
     /// The `event` of a `subscribe_entities` message.
     Entities(Value),
+    /// The `forecast` of a forecast event: a list, or `null` when there is none.
+    Forecast(Value),
+    /// Home Assistant refused the forecast subscription, with its error code. The connection
+    /// stays up: the entity may be missing, or may not give twice-daily forecasts.
+    ForecastRefused(String),
 }
 
 /// What to do after a message or a tick.
@@ -43,6 +48,7 @@ enum Kind {
     Config,
     Subscribe,
     Entities,
+    Forecast,
     Ping,
 }
 
@@ -57,6 +63,9 @@ pub struct Session<'a> {
     wanted: &'a [EntityId],
     /// The `subscribe_entities` command's id, which its events carry.
     entities: Option<u64>,
+    /// The weather entity to subscribe a forecast for, and the command's id.
+    forecast: Option<&'a str>,
+    forecast_id: Option<u64>,
     stage: Stage,
     next_id: u64,
     pending: HashMap<u64, (Kind, Instant)>,
@@ -74,12 +83,20 @@ impl<'a> Session<'a> {
             token,
             wanted,
             entities: None,
+            forecast: None,
+            forecast_id: None,
             stage: Stage::AwaitRequired,
             next_id: 1,
             pending: HashMap::new(),
             sign_in_by: now + ANSWER_WITHIN,
             ping_at: now + PING_EVERY,
         }
+    }
+
+    /// Also subscribes to the twice-daily forecast of a weather entity.
+    pub fn with_forecast(mut self, entity: &'a str) -> Self {
+        self.forecast = Some(entity);
+        self
     }
 
     /// When `tick` next has something to do.
@@ -167,6 +184,17 @@ impl<'a> Session<'a> {
                         now,
                     ));
                 }
+                if let Some(entity) = self.forecast {
+                    self.forecast_id = Some(self.next_id);
+                    // `twice_daily` is what NWS gives: day and night periods.
+                    let forecast = json!({ "entity_id": entity, "forecast_type": "twice_daily" });
+                    step.send.push(self.command(
+                        Kind::Forecast,
+                        "weather/subscribe_forecast",
+                        forecast,
+                        now,
+                    ));
+                }
             }
             (Stage::AwaitOk, "auth_invalid") => return Err(Fail::Refused),
             (Stage::SignedIn, "result") => self.result(&message, &mut step)?,
@@ -181,6 +209,9 @@ impl<'a> Session<'a> {
             (Stage::SignedIn, "event") => {
                 if self.entities.is_some() && message["id"].as_u64() == self.entities {
                     step.events.push(Event::Entities(message["event"].clone()));
+                } else if self.forecast_id.is_some() && message["id"].as_u64() == self.forecast_id {
+                    step.events
+                        .push(Event::Forecast(message["event"]["forecast"].clone()));
                 } else if message["event"]["event_type"] == "core_config_updated" {
                     step.send
                         .push(self.command(Kind::Config, "get_config", json!({}), now));
@@ -202,6 +233,10 @@ impl<'a> Session<'a> {
         if message["success"] != true {
             // Only the code: the message can name an entity.
             let code = error_code(&message["error"]["code"]);
+            if kind == Kind::Forecast {
+                step.events.push(Event::ForecastRefused(code.into()));
+                return Ok(());
+            }
             return Err(Fail::Broken(format!(
                 "Home Assistant answered a command with an error ({code})"
             )));
