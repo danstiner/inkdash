@@ -553,13 +553,19 @@ fn the_add_on_starts_on_the_release_it_is_given_and_without_one_stops_loudly() {
     let (listening, log) = start("given", Some(&dir), "packs");
     assert!(listening, "{log}");
     assert!(log.contains("release: app "), "{log}");
-    assert!(log.contains("updates Packs"), "{log}");
+    assert!(log.contains("updates packs"), "{log}");
     // Without --release it reads the bundled /release, which a test machine lacks.
     let (listening, log) = start("bundled", None, "all");
     assert!(!listening, "{log}");
     assert!(log.contains("release /release"), "{log}");
     let (listening, log) = start("unknown", Some(&dir), "some");
     assert!(!listening && log.contains("updates"), "{log}");
+    // With updates off no release is read, so a missing one does not matter.
+    let (listening, log) = start("off", None, "off");
+    assert!(listening, "{log}");
+    assert!(log.contains("updates off"), "{log}");
+    assert!(!log.contains("release:"), "{log}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Runs the add-on binary on a release and the home fixture, and returns what it logs until it
@@ -581,7 +587,7 @@ fn start(name: &str, release: Option<&PathBuf>, updates: &str) -> (bool, String)
     command
         .args(["--options", options.to_str().unwrap(), "--data"])
         .arg(&dir)
-        .args(["--home", home, "--port", "0"]);
+        .args(["--home", home, "--bind", "127.0.0.1", "--port", "0"]);
     if let Some(release) = release {
         command.arg("--release").arg(release);
     }

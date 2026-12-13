@@ -22,6 +22,7 @@ fi
 out=out/release
 rm -rf "$out"
 mkdir -p "$out"
-espflash save-image --chip esp32s3 --flash-size 32mb --partition-table firmware/partitions.csv "$elf" "$out/app.bin" >/dev/null
+# Flash mode and speed as scripts/flash.sh writes them (sdkconfig.defaults), so the image matches.
+espflash save-image --chip esp32s3 -f 80mhz -m qio --flash-size 32mb --partition-table firmware/partitions.csv "$elf" "$out/app.bin" >/dev/null
 cp "$pack" "$out/locale-en.pack"
 echo "wrote $out"

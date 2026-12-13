@@ -15,6 +15,7 @@ use std::time::Duration;
 use addon::app::{self, Parts, Source};
 use addon::ha;
 use addon::home;
+use addon::offer::Updates;
 use addon::options::Options;
 use addon::server::Timing;
 use addon::update::Offering;
@@ -39,6 +40,8 @@ struct Args {
     /// A file with the time zone, in place of Home Assistant.
     home: Option<PathBuf>,
     port: u16,
+    /// The address to listen on.
+    bind: String,
     /// The directory of one build's `app.bin` and locale packs, in place of the bundled one.
     release: Option<PathBuf>,
 }
@@ -58,6 +61,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         ha_url: ha::DEFAULT_URL.into(),
         home: None,
         port: DEFAULT_PORT,
+        bind: "0.0.0.0".into(),
         release: None,
     };
     while let Some(arg) = args.next() {
@@ -68,6 +72,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--ha-url" => out.ha_url = value,
             "--home" => out.home = Some(value.into()),
             "--release" => out.release = Some(value.into()),
+            "--bind" => out.bind = value,
             "--port" => out.port = value.parse().map_err(|_| "--port needs a port number")?,
             other => return Err(format!("unknown argument {other}")),
         }
@@ -132,7 +137,7 @@ fn run() -> Result<(), String> {
         protocol::CURRENT
     );
     log::info!(
-        "options: device_token set ({:?}), log level {}, updates {:?}",
+        "options: device_token set ({:?}), log level {}, updates {}",
         options.device_token,
         options.log_level,
         options.updates
@@ -143,20 +148,28 @@ fn run() -> Result<(), String> {
         log::warn!("{}: not writable", args.data.display());
     }
 
-    let dir = args.release_dir();
-    let offering = match addon::release::read(dir) {
-        Ok(release) => {
-            log::info!("release: {release}");
-            // Until the house's language is read, the release is offered in English.
-            Some(Offering::new(release, "en".into(), options.updates))
+    let offering = match options.updates {
+        Updates::Off => {
+            log::info!("updates are off: no release is read or offered");
+            None
         }
-        Err(problems) => {
-            problems
-                .iter()
-                .for_each(|p| log::error!("release {}: {p}", dir.display()));
-            let n = problems.len();
-            let s = if n == 1 { "" } else { "s" };
-            return Err(format!("the release has {n} problem{s}"));
+        updates => {
+            let dir = args.release_dir();
+            match addon::release::read(dir) {
+                Ok(release) => {
+                    log::info!("release: {release}");
+                    // Until the house's language is read, the release is offered in English.
+                    Some(Offering::new(release, "en".into(), updates))
+                }
+                Err(problems) => {
+                    problems
+                        .iter()
+                        .for_each(|p| log::error!("release {}: {p}", dir.display()));
+                    let n = problems.len();
+                    let s = if n == 1 { "" } else { "s" };
+                    return Err(format!("the release has {n} problem{s}"));
+                }
+            }
         }
     };
 
@@ -167,7 +180,7 @@ fn run() -> Result<(), String> {
         .map_err(|e| format!("cannot handle SIGINT: {e}"))?;
     let runtime = addon::runtime().map_err(|e| format!("cannot start the runtime: {e}"))?;
     let outcome = runtime.block_on(async {
-        let listener = TcpListener::bind(("0.0.0.0", args.port))
+        let listener = TcpListener::bind((args.bind.as_str(), args.port))
             .await
             .map_err(|e| format!("cannot listen on port {}: {e}", args.port))?;
         let bound = listener.local_addr().map_err(|e| e.to_string())?;
