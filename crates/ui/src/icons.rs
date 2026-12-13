@@ -13,7 +13,7 @@ use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 use zeno::{Cap, Fill, Join, Mask, Point, Scratch, Stroke, Verb};
 
 /// Every icon by name, in the order the gallery shows them.
-pub const ICONS: [(&str, &str); 9] = [
+pub const ICONS: [(&str, &str); 10] = [
     lucide::PLUS,
     lucide::MINUS,
     lucide::BULB,
@@ -27,6 +27,7 @@ pub const ICONS: [(&str, &str); 9] = [
         "v1 24 24;s2 M4.63 4.63L19.38 19.38M19.38 4.63L4.63 19.38",
     ),
     lucide::CLOUD_OFF,
+    lucide::DOWNLOAD,
 ];
 
 #[derive(Clone, Copy)]
