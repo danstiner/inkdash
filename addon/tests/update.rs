@@ -9,7 +9,7 @@ use addon::offer::Updates;
 use addon::release;
 use addon::server::{Timing, serve, token_matches};
 use addon::update::Offering;
-use link::{Begin, Fault, Heard, Lost, Pace, Peer, Pulled, Target};
+use link::{Begin, Facts, Fault, Heard, Lost, Pace, Peer, Pulled, Target};
 use protocol::{
     AppSlot, CHUNK, CURRENT, Context, FromDevice, Held, Hello, Id, Kind, Offer, Outcome, Read,
     Reason, Report, Secret, SlotState, TimeZone, ToDevice, Using, UtcMillis, Verdict, Want, Why,
@@ -181,6 +181,18 @@ impl Device {
         }
     }
 
+    /// Closes the connection and waits for the add-on's answer. The add-on handles frames in
+    /// order, so by then it has dealt with everything sent before, an outcome included.
+    fn close(&mut self) {
+        let _ = self.ws.close(None);
+        let _ = self
+            .ws
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_secs(5)));
+        // Until the add-on's close, or the end of the stream, or the bound above.
+        while self.ws.read().is_ok() {}
+    }
+
     /// Whether the add-on has closed the connection.
     fn closed(&mut self) -> bool {
         matches!(self.recv(QUIET), Err(Lost))
@@ -189,7 +201,14 @@ impl Device {
     /// Takes the next offer into `target` the way the device does.
     fn pull(&mut self, target: &mut Memory) -> Option<Verdict> {
         let offer = self.offer()?;
-        match link::pull(self, target, &offer, &Pace::default(), &mut |_| {}) {
+        match link::pull(
+            self,
+            target,
+            &offer,
+            Facts { pending: false },
+            &Pace::default(),
+            &mut |_| {},
+        ) {
             Pulled::Ended(verdict) => Some(verdict),
             other => panic!("{other:?}"),
         }
@@ -327,7 +346,9 @@ async fn nothing_is_offered_again_after_a_failure() {
             fault: Some(Fault::Verify),
             ..Memory::default()
         };
-        first.pull(&mut target)
+        let verdict = first.pull(&mut target);
+        first.close();
+        verdict
     })
     .await
     .unwrap();
@@ -349,6 +370,37 @@ async fn nothing_is_offered_again_after_a_failure() {
         offer.map(|o| o.id),
         Some(rig.pack_id()),
         "history is per device"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_transfer_is_skipped_here_and_offered_on_the_next_connection() {
+    let rig = rig("transient", Updates::Packs).await;
+    let mut first = rig.device("a1b2c3", report(Id::new([1; 16]))).await;
+    let (verdict, then) = tokio::task::spawn_blocking(move || {
+        let mut target = Memory {
+            fault: Some(Fault::Flash),
+            ..Memory::default()
+        };
+        let verdict = first.pull(&mut target);
+        let then = first.offer();
+        first.close();
+        (verdict, then)
+    })
+    .await
+    .unwrap();
+    assert_eq!(verdict, Some(Verdict::Failed(Reason::Flash)));
+    assert_eq!(then, None, "skipped for the rest of the connection");
+
+    let mut again = rig.device("a1b2c3", report(Id::new([1; 16]))).await;
+    let pack = rig.pack_id();
+    assert_eq!(
+        tokio::task::spawn_blocking(move || again.offer())
+            .await
+            .unwrap()
+            .map(|o| o.id),
+        Some(pack),
+        "a flash fault does not make the image bad"
     );
 }
 
@@ -399,6 +451,7 @@ async fn a_device_that_waits_pulls_the_standing_offer_later() {
             &mut device,
             &mut target,
             &offer,
+            Facts { pending: false },
             &Pace::default(),
             &mut |_| {},
         );

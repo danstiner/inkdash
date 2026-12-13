@@ -138,8 +138,8 @@ fn run() -> Result<(), String> {
         Some(dir) => match addon::release::read(dir) {
             Ok(release) => {
                 log::info!("release: {release}");
-                // A release is offered whole, in English, until the options and the house's language
-                // choose what to offer (PRs 21 and 22).
+                // Until the options and the house's language choose what to offer, a release is
+                // offered whole, in English.
                 Some(Offering::new(release, "en".into(), Updates::All))
             }
             Err(problems) => {
