@@ -19,7 +19,7 @@ component Name inherits Label {
 
 // A font test: one line in a family and weight at 36 px (500 by default).
 component Test inherits Text {
-    in property <string> family: "Zen Kaku Gothic Antique";
+    in property <string> family: "sans";
     height: 56px;
     color: black;
     font-family: family;
@@ -53,7 +53,7 @@ export component TypePage inherits Rectangle {
     // Merged from Source Sans: the euro, a dagger and an arrow.
     Test { x: Grid.left(0); y: 728px; width: Grid.span(2); text: "€ † →"; }
     // Merged letters inside our own words, from Source Serif.
-    Test { x: Grid.left(2); y: 728px; width: Grid.span(4); height: 70px; family: "Shippori Mincho B1"; font-size: 45px; text: "Dvořák Łódź Tě Ŵ Șț"; }
+    Test { x: Grid.left(2); y: 728px; width: Grid.span(4); height: 70px; family: "serif"; font-size: 45px; text: "Dvořák Łódź Tě Ŵ Șț"; }
     // The same kind of words in the sans: accents are Source's marks on our own letters (ťď ľ keep their tick beside the stem), Ł is Source's whole letter.
     Test { x: Grid.left(6); y: 728px; width: Grid.span(6); text: "Dvořák Žluťoučký kůň ĚŠČŘŽ ěščřž Łódź"; }
 
@@ -73,31 +73,31 @@ export component TypePage inherits Rectangle {
     // Fallback in Latin text: each pair is a word, then the word with a symbol only the other family has (₿ only the serif files, ‽ only the sans files).
     Test { x: Grid.left(8); y: 808px; width: Grid.span(3); text: "ab"; }
     Test { x: Grid.left(10); y: 808px; width: Grid.span(2); text: "ab₿"; }
-    Test { x: Grid.left(8); y: 864px; width: Grid.span(3); family: "Shippori Mincho B1"; text: "ab"; }
-    Test { x: Grid.left(10); y: 864px; width: Grid.span(2); family: "Shippori Mincho B1"; text: "ab‽"; }
+    Test { x: Grid.left(8); y: 864px; width: Grid.span(3); family: "serif"; text: "ab"; }
+    Test { x: Grid.left(10); y: 864px; width: Grid.span(2); family: "serif"; text: "ab‽"; }
     // No file has these: nothing is drawn (Greek and Cyrillic; a kanji).
     Test { x: Grid.left(8); y: 920px; width: Grid.span(1); text: "αΩжЖ"; }
     Test { x: Grid.left(9); y: 920px; width: Grid.span(1); text: "日"; }
     // Shippori kerns "To"; the same letters as two texts, the second where the first ends, are not kerned.
-    Test { x: Grid.left(4); y: 920px; width: Grid.span(2); height: 125px; family: "Shippori Mincho B1"; font-weight: 700; font-size: 81px; text: "To"; }
-    first := Test { x: Grid.left(6); y: 920px; height: 125px; family: "Shippori Mincho B1"; font-weight: 700; font-size: 81px; text: "T"; }
-    Test { x: first.x + first.preferred-width; y: 920px; height: 125px; family: "Shippori Mincho B1"; font-weight: 700; font-size: 81px; text: "o"; }
+    Test { x: Grid.left(4); y: 920px; width: Grid.span(2); height: 125px; family: "serif"; font-weight: 700; font-size: 81px; text: "To"; }
+    first := Test { x: Grid.left(6); y: 920px; height: 125px; family: "serif"; font-weight: 700; font-size: 81px; text: "T"; }
+    Test { x: first.x + first.preferred-width; y: 920px; height: 125px; family: "serif"; font-weight: 700; font-size: 81px; text: "o"; }
 
     // Emoji, from Noto Emoji at weight 500: the 22 calendar emoji in each family, three event lines, and single emoji with nothing around them (☀ alone, ☀ with U+FE0F, 🎂).
     Test { x: Grid.left(0); y: 1080px; width: 1150px; text: "🎂❤️☀️🏠✈️✅🎁😀🐶🍕🛒🚗⚽🦷🎉🗓️🎄💊📚🗑️📞🍴"; }
-    Test { x: Grid.left(0); y: 1136px; width: 1150px; family: "Shippori Mincho B1"; text: "🎂❤️☀️🏠✈️✅🎁😀🐶🍕🛒🚗⚽🦷🎉🗓️🎄💊📚🗑️📞🍴"; }
+    Test { x: Grid.left(0); y: 1136px; width: 1150px; family: "serif"; text: "🎂❤️☀️🏠✈️✅🎁😀🐶🍕🛒🚗⚽🦷🎉🗓️🎄💊📚🗑️📞🍴"; }
     Test { x: Grid.left(0); y: 1200px; width: Grid.span(3); text: "🎂 Mum's birthday"; }
-    Test { x: Grid.left(3); y: 1200px; width: Grid.span(3); family: "Shippori Mincho B1"; text: "🎂 Mum's birthday"; }
+    Test { x: Grid.left(3); y: 1200px; width: Grid.span(3); family: "serif"; text: "🎂 Mum's birthday"; }
     Test { x: Grid.left(0); y: 1256px; width: Grid.span(3); text: "🦷 Dentist 14:30"; }
-    Test { x: Grid.left(3); y: 1256px; width: Grid.span(3); family: "Shippori Mincho B1"; text: "🦷 Dentist 14:30"; }
+    Test { x: Grid.left(3); y: 1256px; width: Grid.span(3); family: "serif"; text: "🦷 Dentist 14:30"; }
     Test { x: Grid.left(0); y: 1312px; width: Grid.span(3); text: "✈\u{fe0f} Flight to Oslo"; }
-    Test { x: Grid.left(3); y: 1312px; width: Grid.span(3); family: "Shippori Mincho B1"; text: "✈\u{fe0f} Flight to Oslo"; }
+    Test { x: Grid.left(3); y: 1312px; width: Grid.span(3); family: "serif"; text: "✈\u{fe0f} Flight to Oslo"; }
     Test { x: Grid.left(8); y: 1080px; width: 64px; text: "☀"; }
     Test { x: Grid.left(9); y: 1080px; width: 64px; text: "☀\u{fe0f}"; }
     Test { x: Grid.left(10); y: 1080px; width: 64px; text: "🎂"; }
-    Test { x: Grid.left(8); y: 1136px; width: 64px; family: "Shippori Mincho B1"; text: "☀"; }
-    Test { x: Grid.left(9); y: 1136px; width: 64px; family: "Shippori Mincho B1"; text: "☀\u{fe0f}"; }
-    Test { x: Grid.left(10); y: 1136px; width: 64px; family: "Shippori Mincho B1"; text: "🎂"; }
+    Test { x: Grid.left(8); y: 1136px; width: 64px; family: "serif"; text: "☀"; }
+    Test { x: Grid.left(9); y: 1136px; width: 64px; family: "serif"; text: "☀\u{fe0f}"; }
+    Test { x: Grid.left(10); y: 1136px; width: 64px; family: "serif"; text: "🎂"; }
 
     // The section label's capitals: the same word in both cases draws the same.
     SectionLabel { x: Grid.left(6); y: 1200px; width: Grid.span(4); text: "Today"; }

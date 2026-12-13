@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 
 use link::{Change, End, Link, Settings, Status, Stored, Timing, Wifi, plain, run, session};
 use protocol::{
-    Clock, Context, DashState, Day, LayoutId, Secret, Slot, Slots, TimeZone, ToDevice, UtcMillis,
-    Widget, encode, overview,
+    AppSlot, Clock, Context, DashState, Day, FromDevice, Held, Id, LayoutId, Read as Decoded,
+    Report, Secret, Slot, SlotState, Slots, TimeZone, ToDevice, Using, UtcMillis, Why, Widget,
+    decode, encode, overview,
 };
 use tungstenite::handshake::server::{Request, Response};
 use tungstenite::{Message, WebSocket, accept_hdr};
@@ -87,14 +88,37 @@ fn accept(listener: &TcpListener) -> (WebSocket<TcpStream>, Vec<(String, String)
 }
 
 fn client(port: u16, timing: Timing) -> thread::JoinHandle<(End, Link, Vec<Change>)> {
+    client_with(port, timing, None)
+}
+
+fn report() -> Report {
+    Report {
+        slot: AppSlot::Ota1,
+        state: SlotState::Pending,
+        app: Id::new([1; 16]),
+        locale: Held::Empty,
+        using: Using::BuiltIn(Why::NoPack),
+    }
+}
+
+fn client_with(
+    port: u16,
+    timing: Timing,
+    report: Option<Report>,
+) -> thread::JoinHandle<(End, Link, Vec<Change>)> {
     thread::spawn(move || {
         let settings = settings(port);
         let stream = plain(&settings, &timing).unwrap();
         let mut link = Link::new(4096);
         let mut changes = Vec::new();
-        let end = session(stream, &settings, &timing, &mut link, &mut |c, _| {
-            changes.push(c)
-        });
+        let end = session(
+            stream,
+            &settings,
+            &timing,
+            report,
+            &mut link,
+            &mut |c, _| changes.push(c),
+        );
         (end, link, changes)
     })
 }
@@ -130,7 +154,7 @@ fn the_token_and_the_hello_are_in_the_upgrade() {
 }
 
 #[test]
-fn nothing_is_sent_after_the_upgrade() {
+fn without_a_report_nothing_is_sent_after_the_upgrade() {
     let (listener, port) = listener();
     let handle = client(port, quick());
     let (ws, _) = accept(&listener);
@@ -265,6 +289,7 @@ fn a_closed_server_is_tried_again() {
             &settings,
             &quick(),
             |s| plain(s, &quick()),
+            || Some(report()),
             |_, _| {},
             Link::new(4096),
         )
@@ -282,9 +307,42 @@ fn a_closed_server_is_tried_again() {
         };
         stream.set_nonblocking(false).unwrap();
         let mut ws = accept_hdr(stream, |_: &Request, res: Response| Ok(res)).unwrap();
+        // Each connection opens with the report, once, and says nothing more.
+        let Message::Binary(frame) = ws.read().unwrap() else {
+            panic!("the first frame is not binary");
+        };
+        assert!(matches!(
+            decode::<FromDevice>(&frame),
+            Ok(Decoded::Message(FromDevice::Report(r))) if r == report()
+        ));
         ws.close(None).ok();
-        while ws.read().is_ok() {}
+        while let Ok(frame) = ws.read() {
+            assert!(!frame.is_binary(), "a second report");
+        }
     }
+}
+
+#[test]
+fn the_report_is_sent_once_and_first() {
+    let (listener, port) = listener();
+    let handle = client_with(port, quick(), Some(report()));
+    let (mut ws, _) = accept(&listener);
+    let Message::Binary(frame) = ws.read().unwrap() else {
+        panic!("the first frame is not binary");
+    };
+    assert!(matches!(
+        decode::<FromDevice>(&frame),
+        Ok(Decoded::Message(FromDevice::Report(r))) if r == report()
+    ));
+    // Frames from the add-on, and the time to act on them, bring no second report.
+    ws.send(Message::Binary(state().into())).unwrap();
+    let tcp = ws.get_ref();
+    tcp.set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    assert!(ws.read().is_err(), "the client said more");
+    ws.close(None).ok();
+    let (_, _, changes) = handle.join().unwrap();
+    assert!(changes.contains(&Change::State));
 }
 
 #[test]
