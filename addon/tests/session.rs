@@ -229,3 +229,130 @@ fn entities_are_emitted_only_for_the_subscription() {
     assert_eq!(mine.events.len(), 1);
     assert!(matches!(&mine.events[0], Event::Entities(e) if e["a"].is_object()));
 }
+
+/// A session signed in at `t0` that has been sent the forecast subscription, as id 3.
+fn with_forecast<'a>(token: &'a Secret, t0: Instant) -> Session<'a> {
+    let mut s = Session::new(token, &[], t0).with_forecast("weather.example");
+    feed(&mut s, "auth_required", 0, t0).unwrap();
+    let ok = feed(&mut s, "auth_ok", 0, t0).unwrap();
+    assert_eq!(sent(&ok)[2], (3, "weather/subscribe_forecast".to_string()));
+    feed(&mut s, "config_result", 1, t0).unwrap();
+    feed(&mut s, "subscribe_result", 2, t0).unwrap();
+    s
+}
+
+/// Ticks at `at`, answering a ping if one goes out, and returns what else was sent.
+fn tick_at(s: &mut Session, at: Instant) -> Vec<(u64, String)> {
+    let step = s.tick(at).unwrap();
+    let mut others = Vec::new();
+    for (id, kind) in sent(&step) {
+        if kind == "ping" {
+            feed(s, "pong", id, at).unwrap();
+        } else {
+            others.push((id, kind));
+        }
+    }
+    others
+}
+
+/// Ticks each second from `now` until something goes out, and returns when and the forecast
+/// subscription's id (a ping takes ids too).
+fn until_subscribed(s: &mut Session, mut now: Instant) -> (Instant, u64) {
+    loop {
+        now += secs(1);
+        let step = tick_at(s, now);
+        if let [(id, kind)] = step.as_slice() {
+            assert_eq!(kind, "weather/subscribe_forecast");
+            return (now, *id);
+        }
+        assert!(step.is_empty());
+    }
+}
+
+#[test]
+fn a_refused_forecast_is_asked_again_after_30_s_then_60_s_up_to_10_min() {
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let mut s = with_forecast(&token, t0);
+    let (mut now, mut id) = (t0, 3);
+    let mut waits = Vec::new();
+    for _ in 0..7 {
+        let refused = feed(&mut s, "forecast_not_found", id, now).unwrap();
+        assert_eq!(
+            refused.events,
+            [Event::ForecastRefused("invalid_entity_id".into())]
+        );
+        let (at, asked) = until_subscribed(&mut s, now);
+        waits.push((at - now).as_secs());
+        (now, id) = (at, asked);
+    }
+    assert_eq!(waits, [30, 60, 120, 240, 480, 600, 600]);
+}
+
+#[test]
+fn an_accepted_forecast_starts_the_waits_again() {
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let mut s = with_forecast(&token, t0);
+    feed(&mut s, "forecast_not_found", 3, t0).unwrap();
+    let (now, id) = until_subscribed(&mut s, t0);
+    feed(&mut s, "forecast_not_found", id, now).unwrap();
+    let (now, id) = until_subscribed(&mut s, now);
+    feed(&mut s, "subscribe_result", id, now).unwrap();
+    // Silent for 3 h, so asked again, and refused: the wait is the first one.
+    let at = now + secs(3 * 3600);
+    let step = tick_at(&mut s, at);
+    feed(&mut s, "subscribe_result", step[0].0, at).unwrap();
+    feed(&mut s, "forecast_not_found", step[1].0, at).unwrap();
+    let (later, _) = until_subscribed(&mut s, at);
+    assert_eq!((later - at).as_secs(), 30);
+}
+
+#[test]
+fn a_forecast_event_that_is_not_a_list_or_null_is_broken() {
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    for event in [
+        r#"{"id":3,"type":"event","event":{"type":"twice_daily"}}"#,
+        r#"{"id":3,"type":"event","event":{"type":"twice_daily","forecast":"none"}}"#,
+        r#"{"id":3,"type":"event","event":{"type":"twice_daily","forecast":{}}}"#,
+    ] {
+        let mut s = with_forecast(&token, t0);
+        assert!(
+            matches!(s.on_text(event, t0), Err(Fail::Broken(_))),
+            "{event}"
+        );
+    }
+    let mut s = with_forecast(&token, t0);
+    let null = r#"{"id":3,"type":"event","event":{"type":"twice_daily","forecast":null}}"#;
+    assert_eq!(
+        s.on_text(null, t0).unwrap().events,
+        [Event::Forecast(serde_json::Value::Null)]
+    );
+}
+
+#[test]
+fn a_silent_forecast_subscription_is_made_again_after_3_h() {
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let mut s = with_forecast(&token, t0);
+    feed(&mut s, "subscribe_result", 3, t0).unwrap();
+    feed(&mut s, "forecast_twice_daily", 3, t0).unwrap();
+    // An event 2 h in moves the 3 h on.
+    let t1 = t0 + secs(2 * 3600);
+    for at in (30..=2 * 3600).step_by(30) {
+        assert!(tick_at(&mut s, t0 + secs(at)).is_empty());
+    }
+    feed(&mut s, "forecast_changed", 3, t1).unwrap();
+    for at in (2 * 3600 + 30..=5 * 3600 - 30).step_by(30) {
+        assert!(tick_at(&mut s, t0 + secs(at)).is_empty());
+    }
+    let sent = tick_at(&mut s, t0 + secs(5 * 3600));
+    let [(gone, unsubscribe), (id, subscribe)] = sent.as_slice() else {
+        panic!("{sent:?}");
+    };
+    assert_eq!(unsubscribe, "unsubscribe_events");
+    assert_eq!(subscribe, "weather/subscribe_forecast");
+    // Events of the old subscription are no longer the forecast.
+    let old = feed(&mut s, "forecast_changed", 3, t0 + secs(5 * 3600)).unwrap();
+    assert!(old.events.is_empty());
+    assert_ne!(*gone, *id);
+    let new = feed(&mut s, "forecast_changed", *id, t0 + secs(5 * 3600)).unwrap();
+    assert_eq!(new.events.len(), 1);
+}
