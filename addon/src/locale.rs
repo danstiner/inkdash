@@ -2,8 +2,10 @@
 
 use std::fmt;
 
+use icu_datetime::fieldsets::enums::DateFieldSet;
 use icu_datetime::fieldsets::{E, T};
 use icu_datetime::input::{Date, DateTime, Time};
+use icu_datetime::pattern::{DateTimePattern, FixedCalendarDateTimeNames, WeekdayNameLength};
 use icu_datetime::provider::names::DatetimeNamesMonthGregorianV1;
 use icu_datetime::provider::semantic_skeletons::marker_attrs;
 use icu_datetime::{DateTimeFormatter, DateTimeFormatterPreferences, parts};
@@ -12,7 +14,7 @@ use icu_decimal::input::Decimal;
 use icu_locale::Locale as IcuLocale;
 use icu_provider::prelude::*;
 use protocol::{ClockFormat, HourFormat, Locale, Period, Periods, TimeFormat};
-use writeable::{Part, PartsWrite, Writeable};
+use writeable::{Part, PartsWrite, TryWriteable, Writeable};
 
 use crate::pattern::{self, Item};
 use crate::text::display;
@@ -27,7 +29,11 @@ pub struct LocaleText {
     separator: String,
     /// CBOR for [`Periods`] to borrow: a `Vec<Period>` here would borrow from its own struct.
     periods: Vec<u8>,
+    /// The stand-alone short names, for a label on its own.
     weekdays: [String; 7],
+    /// The names as the weekday-and-time pattern writes them (German has `Mo.` there);
+    /// `None` when they are the stand-alone ones.
+    weekdays_in_time: Option<[String; 7]>,
     digits: Option<[String; 10]>,
 }
 
@@ -72,11 +78,14 @@ impl LocaleText {
             .collect();
         let periods = minicbor::to_vec(Periods::from(&periods[..])).ok()?;
 
-        // As the weekday form writes them: German has `Mo.` there and `Mo` standing alone.
-        let mut weekdays: [String; 7] = Default::default();
-        for (day, name) in weekdays.iter_mut().enumerate() {
+        let weekdays = standalone_weekdays(prefs)?;
+        // As the weekday-and-time pattern writes them: German has `Mo.` there and `Mo`
+        // standing alone.
+        let mut in_time: [String; 7] = Default::default();
+        for (day, name) in in_time.iter_mut().enumerate() {
             *name = display(&at_day(day, 9, 5)?.text_of(parts::WEEKDAY)?);
         }
+        let weekdays_in_time = (in_time != weekdays).then_some(in_time);
         let ascii = digits.iter().zip('0'..='9').all(|(d, a)| *d == a);
         // The patterns ICU used, which the time of day does not change.
         let pattern = pattern_of(&time.format(&time_of(9, 5)?));
@@ -93,6 +102,7 @@ impl LocaleText {
             with_weekday: display(&template(&with_day_pattern)?),
             periods,
             weekdays,
+            weekdays_in_time,
             digits: (!ascii).then(|| digits.map(|d| display(&d.to_string()))),
         })
     }
@@ -113,12 +123,41 @@ impl LocaleText {
                 },
             },
             weekdays: self.weekdays.each_ref().map(String::as_str),
+            weekdays_in_time: self
+                .weekdays_in_time
+                .as_ref()
+                .map(|d| d.each_ref().map(String::as_str)),
             digits: self
                 .digits
                 .as_ref()
                 .map(|d| d.each_ref().map(String::as_str)),
         }
     }
+}
+
+/// The stand-alone abbreviated weekday names (CLDR's `ccc`), Monday first. ICU4X has no
+/// capitalization option, so they are as CLDR stores them.
+fn standalone_weekdays(prefs: DateTimeFormatterPreferences) -> Option<[String; 7]> {
+    let mut names: FixedCalendarDateTimeNames<_, DateFieldSet> =
+        FixedCalendarDateTimeNames::try_new(prefs).ok()?;
+    names
+        .include_weekday_names(WeekdayNameLength::StandaloneAbbreviated)
+        .ok()?;
+    let pattern: DateTimePattern = "ccc".parse().ok()?;
+    let mut out: [String; 7] = Default::default();
+    // Monday the 8th and the days after it.
+    for (name, day) in out.iter_mut().zip(8..) {
+        let date = Date::try_new_gregorian(2025, 12, day).ok()?;
+        let mut text = String::new();
+        names
+            .with_pattern_unchecked(&pattern)
+            .format(&date)
+            .try_write_to(&mut text)
+            .ok()?
+            .ok()?;
+        *name = display(&text);
+    }
+    Some(out)
 }
 
 /// The UTS 35 pattern ICU wrote `formatted` with.
@@ -484,6 +523,37 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(0, "AM"), (720, "PM")]
         );
+    }
+
+    /// A label on its own is the stand-alone form; beside a time, the pattern's own.
+    #[test]
+    fn weekday_labels_are_the_stand_alone_names() {
+        let week = |tag: &str| {
+            let text = LocaleText::for_language(tag).unwrap();
+            let l = text.locale();
+            (
+                l.weekdays.map(str::to_owned),
+                l.weekdays_in_time.map(|d| d.map(str::to_owned)),
+            )
+        };
+        let (de, de_time) = week("de");
+        assert_eq!(de[0], "Mo");
+        assert_eq!(de[6], "So");
+        assert_eq!(de_time.unwrap()[0], "Mo.");
+        // CLDR capitalizes French labels in this context (`Lun.`), but ICU4X has no
+        // context-transform data, so they are written as stored.
+        let (fr, fr_time) = week("fr");
+        assert_eq!(fr[0], "lun.");
+        assert_eq!(fr_time, None);
+        assert_eq!(week("es").0[0], "lun");
+        assert_eq!(week("es").0[2], "mié");
+        let (ja, ja_time) = week("ja");
+        assert_eq!(ja[0], "月");
+        assert_eq!(ja_time, None);
+        let (en, en_time) = week("en-US");
+        assert_eq!(en[0], "Mon");
+        assert_eq!(en[6], "Sun");
+        assert_eq!(en_time, None);
     }
 
     #[test]
