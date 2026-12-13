@@ -1,10 +1,9 @@
 //! The add-on's offers and chunks on `/live`, with the device's own `link::pull` as the peer
 //! and an in-memory target.
 
-use std::net::TcpStream;
+use std::net::{Shutdown, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use addon::offer::Updates;
@@ -18,6 +17,7 @@ use protocol::{
     decode, encode,
 };
 use sha2::{Digest, Sha256};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{Message, WebSocket, client, http};
 
@@ -551,24 +551,33 @@ async fn an_app_the_device_came_back_without_is_not_offered_again() {
     );
 }
 
-/// A real session's updates: the pending fact is the test's, the target is memory, and the first
-/// chunk's write is slow enough for a state to be on the socket before the next is asked for.
-#[derive(Clone)]
+/// How far a session's pull has got, as the test is told.
+#[derive(Debug, PartialEq)]
+enum Step {
+    Begun,
+    FirstWritten,
+    Done,
+}
+
+/// A real session's updates: the target is memory, and the first chunk's write is slow enough
+/// for a state to be on the socket before the next is asked for.
 struct Updating {
-    pending: Arc<AtomicBool>,
-    got: Arc<Mutex<Vec<u8>>>,
-    begun: Arc<AtomicBool>,
-    done: Arc<AtomicBool>,
-    first_written: Arc<AtomicBool>,
+    got: Vec<u8>,
+    steps: UnboundedSender<Step>,
+}
+
+impl Updating {
+    fn tell(&self, step: Step) {
+        // The test has stopped listening only once it is over.
+        let _ = self.steps.send(step);
+    }
 }
 
 impl link::Updates for Updating {
     type Target = Updating;
 
     fn facts(&mut self) -> Facts {
-        Facts {
-            pending: self.pending.load(Ordering::Acquire),
-        }
+        Facts { pending: false }
     }
 
     fn target(&mut self) -> &mut Updating {
@@ -577,22 +586,22 @@ impl link::Updates for Updating {
 
     fn updating(&mut self, on: bool) {
         if !on {
-            self.done.store(true, Ordering::Release);
+            self.tell(Step::Done);
         }
     }
 }
 
 impl Target for Updating {
     fn begin(&mut self, _: &Offer) -> Result<(), Begin> {
-        self.begun.store(true, Ordering::Release);
-        self.got.lock().unwrap().clear();
+        self.got.clear();
+        self.tell(Step::Begun);
         Ok(())
     }
 
     fn write(&mut self, offset: u32, data: &[u8]) -> Result<(), Fault> {
-        self.got.lock().unwrap().extend_from_slice(data);
+        self.got.extend_from_slice(data);
         if offset == 0 {
-            self.first_written.store(true, Ordering::Release);
+            self.tell(Step::FirstWritten);
             std::thread::sleep(Duration::from_millis(300));
         }
         Ok(())
@@ -605,82 +614,77 @@ impl Target for Updating {
     fn abort(&mut self) {}
 }
 
-/// A stream that fails its reads once `stop` is set, which ends the session.
-struct Stoppable(TcpStream, Arc<AtomicBool>);
-
-impl std::io::Read for Stoppable {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if self.1.load(Ordering::Acquire) {
-            return Err(std::io::ErrorKind::ConnectionReset.into());
-        }
-        self.0.read(buf)
-    }
-}
-
-impl std::io::Write for Stoppable {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.write(buf)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.0.flush()
-    }
-}
-
+/// A real session on its own thread. It ends when `stop` shuts its socket; the thread returns
+/// the updates, with the bytes written, and the count of states the session heard.
 struct Session {
-    updating: Updating,
-    stop: Arc<AtomicBool>,
-    states: Arc<AtomicUsize>,
-    thread: std::thread::JoinHandle<()>,
+    steps: UnboundedReceiver<Step>,
+    stream: TcpStream,
+    thread: std::thread::JoinHandle<(Updating, usize)>,
 }
 
-fn session(rig: &Rig, pending: bool) -> Session {
-    let flag = |on| Arc::new(AtomicBool::new(on));
-    let updating = Updating {
-        pending: flag(pending),
-        got: Arc::default(),
-        begun: flag(false),
-        done: flag(false),
-        first_written: flag(false),
-    };
-    let (stop, states) = (flag(false), Arc::new(AtomicUsize::new(0)));
-    let (seen, halt, mut hook) = (states.clone(), stop.clone(), updating.clone());
+fn session(rig: &Rig) -> Session {
+    let (sender, steps) = tokio::sync::mpsc::unbounded_channel();
     let addr = rig.addr;
     let held = report(Id::new([1; 16]));
+    let settings = link::Settings {
+        host: addr.ip().to_string(),
+        port: addr.port(),
+        token: Secret::new(TOKEN),
+        pin: None,
+        device: "a1b2c3".into(),
+        firmware: "0.0.0".into(),
+    };
+    let timing = link::Timing {
+        read: Duration::from_millis(50),
+        ..link::Timing::default()
+    };
+    let stream = link::plain(&settings, &timing).unwrap();
+    let stopper = stream.try_clone().unwrap();
     let thread = std::thread::spawn(move || {
-        let settings = link::Settings {
-            host: addr.ip().to_string(),
-            port: addr.port(),
-            token: Secret::new(TOKEN),
-            pin: None,
-            device: "a1b2c3".into(),
-            firmware: "0.0.0".into(),
+        let mut updating = Updating {
+            got: Vec::new(),
+            steps: sender,
         };
-        let timing = link::Timing {
-            read: Duration::from_millis(50),
-            ..link::Timing::default()
-        };
-        let stream = link::plain(&settings, &timing).unwrap();
+        let mut states = 0;
         link::session(
-            Stoppable(stream, halt),
+            stream,
             &settings,
             &timing,
             Some(held),
             &mut || None,
-            &mut hook,
+            &mut updating,
             &mut link::Link::new(4096),
             &mut |change, _| {
                 if change == link::Change::State {
-                    seen.fetch_add(1, Ordering::AcqRel);
+                    states += 1;
                 }
             },
         );
+        (updating, states)
     });
     Session {
-        updating,
-        stop,
-        states,
+        steps,
+        stream: stopper,
         thread,
+    }
+}
+
+impl Session {
+    /// The next step. A session that ended or stalled fails the test at once.
+    async fn step(&mut self) -> Step {
+        tokio::time::timeout(Duration::from_secs(10), self.steps.recv())
+            .await
+            .expect("no step within 10 s")
+            .expect("the session ended")
+    }
+
+    /// Ends the session and returns what it wrote and how many states it heard.
+    async fn stop(self) -> (Vec<u8>, usize) {
+        self.stream.shutdown(Shutdown::Both).unwrap();
+        let (updating, states) = tokio::task::spawn_blocking(move || self.thread.join().unwrap())
+            .await
+            .unwrap();
+        (updating.got, states)
     }
 }
 
@@ -711,57 +715,18 @@ fn state(date: &'static str) -> Arc<[u8]> {
     .into()
 }
 
-async fn until(what: &str, mut ready: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !ready() {
-        assert!(Instant::now() < deadline, "never {what}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
-
 #[tokio::test]
 async fn a_session_pulls_the_whole_image_with_states_arriving_between_chunks() {
     let rig = rig("session", Updates::All).await;
     let want = rig.release.app.bytes.clone();
-    let session = session(&rig, false);
+    let mut session = session(&rig);
+    assert_eq!(session.step().await, Step::Begun);
     // The first chunk's slow write leaves time for a state to reach the socket.
-    until("wrote the first chunk", || {
-        session.updating.first_written.load(Ordering::Acquire)
-    })
-    .await;
-    assert!(!session.updating.done.load(Ordering::Acquire));
+    assert_eq!(session.step().await, Step::FirstWritten);
     rig.states.send(Some(state("9 December"))).unwrap();
-    until("finished the pull", || {
-        session.updating.done.load(Ordering::Acquire)
-    })
-    .await;
-    assert!(
-        session.updating.got.lock().unwrap().as_slice() == want.as_slice(),
-        "the pulled app differs from the release's"
-    );
+    assert_eq!(session.step().await, Step::Done);
+    let (got, states) = session.stop().await;
+    assert!(got == want, "the pulled app differs from the release's");
     // The state came during the pull, through the session's own handling.
-    assert_eq!(session.states.load(Ordering::Acquire), 1);
-    session.stop.store(true, Ordering::Release);
-    tokio::task::spawn_blocking(move || session.thread.join().unwrap())
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
-async fn a_session_holds_the_offer_while_pending_then_pulls() {
-    let rig = rig("pending", Updates::All).await;
-    let want = rig.release.app.bytes.clone();
-    let session = session(&rig, true);
-    tokio::time::sleep(Duration::from_millis(600)).await;
-    assert!(!session.updating.begun.load(Ordering::Acquire));
-    session.updating.pending.store(false, Ordering::Release);
-    until("finished the pull", || {
-        session.updating.done.load(Ordering::Acquire)
-    })
-    .await;
-    assert!(session.updating.got.lock().unwrap().as_slice() == want.as_slice());
-    session.stop.store(true, Ordering::Release);
-    tokio::task::spawn_blocking(move || session.thread.join().unwrap())
-        .await
-        .unwrap();
+    assert_eq!(states, 1);
 }

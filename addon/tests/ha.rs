@@ -3,10 +3,11 @@ mod fixtures;
 
 use std::time::Duration;
 
+use addon::ha::forecast::{Forecast, Period};
 use addon::ha::states::{EntityId, States};
-use addon::ha::{Fatal, Home, run};
+use addon::ha::{Fatal, Home, Weather, run};
 use fake_ha::{Behaviour::*, Fake};
-use protocol::Secret;
+use protocol::{Secret, UtcMillis};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::sleep;
@@ -21,21 +22,49 @@ fn start_wanting(fake: &Fake, wanted: Vec<EntityId>) -> (JoinHandle<Fatal>, watc
     let (tx, rx) = watch::channel(Home::default());
     let (states, _) = watch::channel(States::default());
     let url = fake.url.clone();
-    let task = tokio::spawn(async move { run(&url, Secret::new(TOKEN), tx, states, wanted).await });
+    let task =
+        tokio::spawn(async move { run(&url, Secret::new(TOKEN), tx, states, wanted, None).await });
     (task, rx)
 }
 
 async fn zone_is(rx: &mut watch::Receiver<Home>, zone: &str) {
-    rx.wait_for(|h| h.time_zone.as_deref() == Some(zone))
+    let wait = rx.wait_for(|h| h.time_zone.as_deref() == Some(zone));
+    bounded("the time zone", wait).await.unwrap();
+}
+
+/// A wait that is not met in 10 s of real time is a failure, not a hang. The bound is a thread's
+/// sleep, as a paused clock would skip a timer while the runtime waits on a socket.
+async fn bounded<T>(what: &str, wait: impl Future<Output = T>) -> T {
+    let (late, expired) = tokio::sync::oneshot::channel::<()>();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(10));
+        let _ = late.send(());
+    });
+    tokio::select! {
+        got = wait => got,
+        _ = expired => panic!("{what} never came"),
+    }
+}
+
+/// The forecast, once `ok` holds for it.
+async fn forecast_is(
+    rx: &mut watch::Receiver<Forecast>,
+    ok: impl Fn(&Forecast) -> bool,
+) -> Forecast {
+    bounded("the awaited forecast", rx.wait_for(ok))
         .await
-        .unwrap();
+        .unwrap()
+        .clone()
 }
 
 /// Polling is instant: the paused clock jumps ahead while the runtime idles.
 async fn until_connects(fake: &Fake, n: usize) {
-    while fake.connects.lock().unwrap().len() < n {
-        sleep(Duration::from_millis(100)).await;
-    }
+    let wait = async {
+        while fake.connects.lock().unwrap().len() < n {
+            sleep(Duration::from_millis(100)).await;
+        }
+    };
+    bounded("the connection", wait).await;
 }
 
 #[tokio::test]
@@ -115,4 +144,179 @@ async fn a_client_that_reads_no_config_keeps_backing_off() {
     let at = fake.connects.lock().unwrap().clone();
     // 1 + 2 + 4 + 8 + 16 s; a reset on sign-in would give 5 s.
     assert!(at[5] - at[0] >= Duration::from_secs(31));
+}
+
+fn start_forecast(
+    fake: &Fake,
+) -> (
+    JoinHandle<Fatal>,
+    watch::Receiver<Home>,
+    watch::Receiver<Forecast>,
+) {
+    let (home, home_rx) = watch::channel(Home::default());
+    let (states, _) = watch::channel(States::default());
+    let (out, forecast_rx) = watch::channel(Forecast::default());
+    let weather = Weather {
+        entity: "weather.example".into(),
+        out,
+        retry_first: Duration::from_secs(1),
+    };
+    let url = fake.url.clone();
+    let task = tokio::spawn(async move {
+        run(
+            &url,
+            Secret::new(TOKEN),
+            home,
+            states,
+            Vec::new(),
+            Some(weather),
+        )
+        .await
+    });
+    (task, home_rx, forecast_rx)
+}
+
+async fn has_periods(rx: &mut watch::Receiver<Forecast>) -> Forecast {
+    forecast_is(rx, |f| !f.periods.is_empty()).await
+}
+
+fn period(
+    start: i64,
+    daytime: bool,
+    temperature: Option<i32>,
+    condition: Option<&'static str>,
+) -> Period {
+    Period {
+        start: UtcMillis(start),
+        daytime,
+        temperature,
+        condition,
+    }
+}
+
+#[tokio::test]
+async fn the_twice_daily_forecast_is_subscribed_and_kept() {
+    let fake = Fake::start(vec![Serve]).await;
+    let (_task, _home, mut forecast) = start_forecast(&fake);
+    let got = has_periods(&mut forecast).await;
+    // The last item has no day/night flag, so it is skipped; the unknown word is none.
+    assert_eq!(
+        got.periods,
+        [
+            period(1_797_080_400_000, true, Some(7), Some("partlycloudy")),
+            period(1_797_123_600_000, false, Some(1), Some("clear-night")),
+            period(1_797_166_800_000, true, Some(6), None),
+        ]
+    );
+    let seen = fake.seen.lock().unwrap();
+    let subscribe = seen
+        .iter()
+        .find(|m| m["type"] == "weather/subscribe_forecast");
+    let subscribe = subscribe.expect("no forecast subscription");
+    assert_eq!(subscribe["entity_id"], "weather.example");
+    assert_eq!(subscribe["forecast_type"], "twice_daily");
+}
+
+#[tokio::test]
+async fn a_new_forecast_replaces_the_last() {
+    let fake = Fake::start(vec![Serve]).await;
+    let (_task, _home, mut forecast) = start_forecast(&fake);
+    has_periods(&mut forecast).await;
+    fake.push_forecast("forecast_changed");
+    let got = forecast_is(&mut forecast, |f| f.periods.len() == 1).await;
+    assert_eq!(
+        got.periods,
+        [period(1_797_123_600_000, false, Some(-2), Some("snowy"))]
+    );
+}
+
+#[tokio::test]
+async fn a_null_forecast_means_none_and_leaves_the_connection() {
+    let fake = Fake::start(vec![Serve]).await;
+    let (_task, home, mut forecast) = start_forecast(&fake);
+    has_periods(&mut forecast).await;
+    fake.push_forecast("forecast_null");
+    forecast_is(&mut forecast, |f| f.periods.is_empty()).await;
+    sleep(Duration::from_millis(300)).await;
+    assert!(home.borrow().connected);
+    assert_eq!(fake.connects.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_null_forecast_at_the_start_is_empty() {
+    let fake = Fake::start(vec![Serve]).await;
+    fake.set_forecast("forecast_null");
+    let (_task, mut home, forecast) = start_forecast(&fake);
+    zone_is(&mut home, "Europe/Berlin").await;
+    sleep(Duration::from_millis(300)).await;
+    assert!(forecast.borrow().periods.is_empty());
+    assert!(home.borrow().connected);
+    assert_eq!(fake.connects.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_missing_entity_is_an_empty_forecast_and_no_reconnect() {
+    let fake = Fake::start(vec![Serve]).await;
+    fake.set_forecast("forecast_not_found");
+    let (_task, mut home, forecast) = start_forecast(&fake);
+    zone_is(&mut home, "Europe/Berlin").await;
+    sleep(Duration::from_millis(300)).await;
+    assert!(forecast.borrow().periods.is_empty());
+    assert!(home.borrow().connected);
+    assert_eq!(fake.connects.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_refused_subscription_is_tried_again_on_the_same_connection() {
+    let fake = Fake::start(vec![Serve]).await;
+    fake.set_forecast("forecast_not_found");
+    let (_task, _home, mut forecast) = start_forecast(&fake);
+    let wait = async {
+        while !fake
+            .seen_types()
+            .contains(&"weather/subscribe_forecast".into())
+        {
+            sleep(Duration::from_millis(10)).await;
+        }
+    };
+    bounded("the first subscription", wait).await;
+    // The entity has come back, as after a restart of Home Assistant.
+    fake.set_forecast("forecast_twice_daily");
+    let got = has_periods(&mut forecast).await;
+    assert_eq!(got.periods.len(), 3);
+    let subscriptions = fake
+        .seen_types()
+        .iter()
+        .filter(|t| *t == "weather/subscribe_forecast")
+        .count();
+    assert_eq!(subscriptions, 2);
+    assert_eq!(fake.connects.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_dropped_connection_means_no_forecast_until_resubscribed() {
+    // Every connection after the first is dropped, so none holds for as long as the test looks.
+    let fake = Fake::start(vec![Lose, Drop]).await;
+    let (_task, _home, mut forecast) = start_forecast(&fake);
+    has_periods(&mut forecast).await;
+    forecast_is(&mut forecast, |f| f.periods.is_empty()).await;
+    until_connects(&fake, 3).await;
+    assert!(forecast.borrow().periods.is_empty());
+}
+
+#[tokio::test]
+async fn a_reconnect_subscribes_again_and_serves_the_new_forecast() {
+    let fake = Fake::start(vec![Lose, Serve]).await;
+    let (_task, _home, mut forecast) = start_forecast(&fake);
+    has_periods(&mut forecast).await;
+    fake.set_forecast("forecast_changed");
+    until_connects(&fake, 2).await;
+    let got = forecast_is(&mut forecast, |f| f.periods.len() == 1).await;
+    assert_eq!(got.periods[0].condition, Some("snowy"));
+    let subscriptions = fake
+        .seen_types()
+        .iter()
+        .filter(|t| *t == "weather/subscribe_forecast")
+        .count();
+    assert_eq!(subscriptions, 2);
 }

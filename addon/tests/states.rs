@@ -127,10 +127,9 @@ mod states {
         let (states_tx, mut states) = watch::channel(States::default());
         let url = fake.url.clone();
         let wanted: Vec<EntityId> = vec![LAMP.into()];
-        let _task =
-            tokio::spawn(
-                async move { run(&url, Secret::new(TOKEN), home, states_tx, wanted).await },
-            );
+        let _task = tokio::spawn(async move {
+            run(&url, Secret::new(TOKEN), home, states_tx, wanted, None).await
+        });
 
         states.wait_for(|s| s.get(LAMP).is_some()).await.unwrap();
         states.wait_for(|s| s.is_empty()).await.unwrap();
