@@ -2,12 +2,15 @@
 # Build the firmware, flash it to the E1003 and record SECONDS of its log in out/device.log.
 # Usage: scripts/flash.sh [--first] [SECONDS]
 # Environment: FEATURES (cargo features to build with), LOG (the log's path), UNTIL (a line
-# that ends the recording early, as a regular expression).
+# that ends the recording early, as a regular expression), PACK (a file to write to the locale
+# partition instead of the build's pack, to see how the device copes with a damaged or empty
+# one; it must fit the partition as the build's pack must. A file of 0xFF bytes stands in for an
+# erased partition, and 4096 of them suffice, since the pack's magic is in the first sector).
 # It never erases nvs: the settings scripts/provision.sh wrote live there.
 # It flashes the bootloader esp-idf-sys built, which has app rollback; espflash's own does not.
 # It also writes the English locale pack this build made to the locale partition; espflash skips
 # the write when the flash already holds the same pack (its checksum matches) and verifies it
-# after writing. The pack's id (the first 8 bytes of its hash, in hex) goes to out/locale.id.
+# after writing. The first 8 bytes of the pack's 16-byte id, in hex, go to out/locale.id.
 # The partition table is written on every flash.
 # Every flash erases otadata, so the image flashed is the one that boots.
 # --first also erases coredump and log, which an earlier layout may have left data in.
@@ -52,6 +55,12 @@ for file in "${pack:-}" "${bootloader:-}"; do
         exit 1
     fi
 done
+
+if [ -n "${PACK:-}" ]; then
+    [ -f "$PACK" ] || { echo "error: PACK=$PACK is not a file." >&2; exit 1; }
+    pack=$PACK
+    echo "warning: writing $PACK to the locale partition instead of this build's pack." >&2
+fi
 
 if [ -n "${ESPFLASH_PORT:-}" ]; then
     port=$ESPFLASH_PORT

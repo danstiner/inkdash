@@ -100,13 +100,15 @@ pub fn collection() -> fontique::Collection {
 }
 
 /// Why the fonts in a partition cannot be used.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoadError {
+    /// The partition could not be read at all.
+    Unmapped(String),
     /// Not a pack, or damaged, or of a format this program does not read.
     Pack(localepack::Error),
     /// A pack without a font the styles need.
     Missing { role: &'static str, weight: u16 },
-    /// A font entry that is not one font of that family and weight.
+    /// A font entry that is not one font file.
     BadFont { role: String, weight: u16 },
     /// A font whose table the reader cannot read: one text drawing relies on.
     BadTable {
@@ -118,9 +120,11 @@ pub enum LoadError {
 }
 
 impl LoadError {
-    /// A short name for the report: `invalid`, `format`, `missing font` or `bad font`.
+    /// A short name for the report: `unmapped`, `invalid`, `format`, `missing font`, `bad font`
+    /// or `bad table`.
     pub fn kind(&self) -> &'static str {
         match self {
+            LoadError::Unmapped(_) => "unmapped",
             LoadError::Pack(localepack::Error::Format(_)) => "format",
             LoadError::Pack(_) => "invalid",
             LoadError::Missing { .. } => "missing font",
@@ -133,10 +137,11 @@ impl LoadError {
 impl std::fmt::Display for LoadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            LoadError::Unmapped(why) => f.write_str(why),
             LoadError::Pack(e) => e.fmt(f),
             LoadError::Missing { role, weight } => write!(f, "no font {role} {weight}"),
             LoadError::BadFont { role, weight } => {
-                write!(f, "{role} {weight} is not one font of that weight")
+                write!(f, "{role} {weight} is not one font")
             }
             LoadError::BadTable {
                 role,
@@ -150,20 +155,12 @@ impl std::fmt::Display for LoadError {
 
 impl std::error::Error for LoadError {}
 
-/// The fonts of a locale pack in a partition (it may be longer than the pack), whichever pack
-/// it is, if it is valid, of a format read here and has every font the styles need.
-pub fn load(
-    bytes: &'static [u8],
-) -> Result<(fontique::Collection, localepack::Pack<'static>), LoadError> {
+/// The pack in a partition (it may be longer than the pack), whichever pack it is, if it is
+/// valid, of a format read here and holds every font the styles need, each with tables the
+/// reader can read. This is the slow part (it hashes the whole pack), so a caller may run it
+/// on any thread, apart from the one that draws.
+pub fn check(bytes: &'static [u8]) -> Result<localepack::Pack<'static>, LoadError> {
     let pack = localepack::parse::<sha2::Sha256>(bytes).map_err(LoadError::Pack)?;
-    Ok((collection_from(&pack)?, pack))
-}
-
-/// The collection of an already checked `pack`: the fonts the styles need, or an error.
-pub fn collection_from(
-    pack: &localepack::Pack<'static>,
-) -> Result<fontique::Collection, LoadError> {
-    let mut fonts = Vec::new();
     for (role, weight) in REQUIRED {
         let bytes = pack
             .font(role, weight)
@@ -174,6 +171,28 @@ pub fn collection_from(
             table,
             why,
         })?;
+    }
+    Ok(pack)
+}
+
+/// The fonts of a locale pack in a partition: [`check`], then the collection.
+pub fn load(
+    bytes: &'static [u8],
+) -> Result<(fontique::Collection, localepack::Pack<'static>), LoadError> {
+    let pack = check(bytes)?;
+    Ok((collection_from(&pack)?, pack))
+}
+
+/// The collection of a pack [`check`] accepted: the fonts the styles need, each registered at
+/// its entry's weight, the slot the styles ask for.
+pub fn collection_from(
+    pack: &localepack::Pack<'static>,
+) -> Result<fontique::Collection, LoadError> {
+    let mut fonts = Vec::new();
+    for (role, weight) in REQUIRED {
+        let bytes = pack
+            .font(role, weight)
+            .ok_or(LoadError::Missing { role, weight })?;
         fonts.push(Font {
             role,
             weight,
@@ -181,6 +200,49 @@ pub fn collection_from(
         });
     }
     collection_of(fonts)
+}
+
+/// Which fonts the program draws with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Chosen {
+    /// The partition's locale pack, by its id (the first 16 bytes of its hash).
+    Pack { id: [u8; 16] },
+    /// The built-in font for every style, and why the partition was not used.
+    Fallback { kind: &'static str, why: String },
+}
+
+impl std::fmt::Display for Chosen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Chosen::Pack { id } => {
+                f.write_str("locale pack ")?;
+                id.iter().try_for_each(|b| write!(f, "{b:02x}"))
+            }
+            Chosen::Fallback { kind, why } => write!(f, "built-in fallback ({kind}: {why})"),
+        }
+    }
+}
+
+/// The collection to draw with, given the verdict of [`check`]: the pack's fonts, all or
+/// nothing, or on any error (the check's or the registering's) the built-in font for every
+/// style, never a mixed set.
+pub fn choose(
+    checked: &Result<localepack::Pack<'static>, LoadError>,
+) -> (fontique::Collection, Chosen) {
+    let loaded = match checked {
+        Ok(pack) => collection_from(pack).map(|collection| (collection, pack.header().id())),
+        Err(e) => Err(e.clone()),
+    };
+    match loaded {
+        Ok((collection, id)) => (collection, Chosen::Pack { id }),
+        Err(e) => (
+            fallback_collection(),
+            Chosen::Fallback {
+                kind: e.kind(),
+                why: e.to_string(),
+            },
+        ),
+    }
 }
 
 /// Reads, with the font library's checked reader, the tables shaping and rendering rely on: the
@@ -192,6 +254,11 @@ fn check_tables(bytes: &[u8]) -> Result<(), (&'static str, String)> {
     let e = |table| move |e: font_tables::ReadError| (table, e.to_string());
     let font = FontRef::new(bytes).map_err(e("directory"))?;
     let head = font.head().map_err(e("head"))?;
+    // The renderer divides by it, and an infinite scale panics it.
+    let upem = head.units_per_em();
+    if !(16..=16384).contains(&upem) {
+        return Err(("head", format!("unitsPerEm {upem} is outside 16..=16384")));
+    }
     let maxp = font.maxp().map_err(e("maxp"))?;
     font.hhea().map_err(e("hhea"))?;
     let hmtx = font.hmtx().map_err(e("hmtx"))?;
@@ -244,8 +311,8 @@ pub fn fallback_collection() -> fontique::Collection {
     .expect("the built-in font registers")
 }
 
-/// A collection of `fonts`, system fonts off, in the order given; an error if a file is not
-/// one font of its family and weight.
+/// A collection of `fonts`, system fonts off, in the order given, each at its weight (a slot,
+/// not the file's own); an error if a file is not exactly one font.
 pub fn collection_of<'a>(
     fonts: impl IntoIterator<Item = Font<'a>>,
 ) -> Result<fontique::Collection, LoadError> {
@@ -259,13 +326,15 @@ pub fn collection_of<'a>(
     for font in fonts {
         // The Arc holds the `&'static [u8]` itself: the blob points at the bytes, uncopied.
         let blob = fontique::Blob::new(Arc::new(font.bytes));
+        // The weight is the slot the styles ask for, whatever the file says of its own.
         let named = fontique::FontInfoOverride {
             family_name: Some(font.role),
+            weight: Some(fontique::FontWeight::new(f32::from(font.weight))),
             ..Default::default()
         };
         let added = collection.register_fonts(blob, Some(named));
         let id = match added.as_slice() {
-            [(id, fonts)] if weights(fonts) == [font.weight] => *id,
+            [(id, fonts)] if fonts.len() == 1 => *id,
             _ => {
                 return Err(LoadError::BadFont {
                     role: font.role.to_string(),
@@ -455,20 +524,22 @@ mod tests {
             ),
             "{err}"
         );
-        // And one that is a font, but of another weight than the entry says.
+    }
+
+    #[test]
+    fn a_font_is_registered_at_its_slot_not_at_its_own_weight() {
+        // The Medium file in the Bold slot: the weight is what the styles ask for.
         let fonts: Vec<_> = FILES
             .iter()
             .enumerate()
             .map(|(i, f)| localepack::Font {
                 role: f.role,
                 weight: f.weight,
-                bytes: if i == 2 { FILES[3].bytes } else { f.bytes },
+                bytes: if i == 2 { FILES[1].bytes } else { f.bytes },
             })
             .collect();
-        assert!(matches!(
-            load(pack_of(&fonts)),
-            Err(LoadError::BadFont { .. })
-        ));
+        let (collection, _) = load(pack_of(&fonts)).unwrap();
+        assert_eq!(registered_in(collection), registered());
     }
 
     /// `FILES[i]`'s font with its `tag` table cut to `keep` bytes, in a pack.
@@ -539,5 +610,177 @@ mod tests {
         ours.sort_unstable();
         ours.dedup();
         assert_eq!(ours, FAMILIES);
+    }
+
+    /// Where table `tag` is in `font`: (record's position, offset, length).
+    fn table_of(font: &[u8], tag: &[u8; 4]) -> (usize, usize, usize) {
+        let n = u16::from_be_bytes([font[4], font[5]]) as usize;
+        let at = (0..n)
+            .map(|r| 12 + 16 * r)
+            .find(|&at| &font[at..at + 4] == tag)
+            .expect("the font has the table");
+        let be = |i: usize| u32::from_be_bytes(font[at + i..at + i + 4].try_into().unwrap());
+        (at, be(8) as usize, be(12) as usize)
+    }
+
+    /// `FILES[2]`'s font, changed by `f`.
+    fn edited(f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+        let mut font = FILES[2].bytes.to_vec();
+        f(&mut font);
+        font
+    }
+
+    /// Renames a table, keeping the directory sorted as the reader's search needs.
+    fn retag(font: &mut [u8], from: &[u8; 4], to: &[u8; 4]) {
+        let n = u16::from_be_bytes([font[4], font[5]]) as usize;
+        let (at, ..) = table_of(font, from);
+        font[at..at + 4].copy_from_slice(to);
+        let mut records: Vec<[u8; 16]> = (0..n)
+            .map(|r| font[12 + 16 * r..28 + 16 * r].try_into().unwrap())
+            .collect();
+        records.sort_by_key(|r| [r[0], r[1], r[2], r[3]]);
+        for (r, record) in records.iter().enumerate() {
+            font[12 + 16 * r..28 + 16 * r].copy_from_slice(record);
+        }
+    }
+
+    fn set_be16(font: &mut [u8], at: usize, v: u16) {
+        font[at..at + 2].copy_from_slice(&v.to_be_bytes());
+    }
+
+    #[test]
+    fn units_per_em_outside_its_range_is_refused() {
+        for upem in [0, 15, 16385, u16::MAX] {
+            let font = edited(|f| {
+                let (_, head, _) = table_of(f, b"head");
+                set_be16(f, head + 18, upem);
+            });
+            let (table, why) = check_tables(&font).unwrap_err();
+            assert_eq!(table, "head", "{upem}");
+            assert!(why.contains("unitsPerEm"), "{why}");
+        }
+        for upem in [16, 1000, 16384] {
+            let font = edited(|f| {
+                let (_, head, _) = table_of(f, b"head");
+                set_be16(f, head + 18, upem);
+            });
+            check_tables(&font).expect("in range");
+        }
+    }
+
+    #[test]
+    fn a_font_without_readable_outlines_is_named() {
+        // No glyf, CFF or CFF2 at all.
+        let none = edited(|f| retag(f, b"glyf", b"glyg"));
+        let (table, why) = check_tables(&none).unwrap_err();
+        assert_eq!(table, "glyf");
+        assert!(why.contains("no outlines"), "{why}");
+        // A CFF or CFF2 table that is not one (the glyf's first bytes under another name).
+        for tag in [b"CFF ", b"CFF2"] {
+            let font = edited(|f| {
+                retag(f, b"glyf", tag);
+                let (at, ..) = table_of(f, tag);
+                f[at + 12..at + 16].copy_from_slice(&2u32.to_be_bytes());
+            });
+            let (table, _) = check_tables(&font).unwrap_err();
+            assert_eq!(table.as_bytes(), tag.trim_ascii_end());
+        }
+    }
+
+    #[test]
+    fn a_loca_shorter_than_the_glyph_count_is_refused() {
+        let font = edited(|f| {
+            let (at, ..) = table_of(f, b"loca");
+            f[at + 12..at + 16].copy_from_slice(&4u32.to_be_bytes());
+        });
+        let (table, why) = check_tables(&font).unwrap_err();
+        assert_eq!(table, "loca");
+        assert!(why.contains("shorter"), "{why}");
+    }
+
+    #[test]
+    fn no_horizontal_metrics_for_glyphs_that_exist_is_refused() {
+        let font = edited(|f| {
+            let (_, maxp, _) = table_of(f, b"maxp");
+            let glyphs = u16::from_be_bytes([f[maxp + 4], f[maxp + 5]]) as usize;
+            // No long metrics; the side bearings alone fill the table.
+            let (_, hhea, _) = table_of(f, b"hhea");
+            set_be16(f, hhea + 34, 0);
+            let (at, ..) = table_of(f, b"hmtx");
+            f[at + 12..at + 16].copy_from_slice(&((2 * glyphs) as u32).to_be_bytes());
+        });
+        let (table, why) = check_tables(&font).unwrap_err();
+        assert_eq!(table, "hmtx");
+        assert!(why.contains("no horizontal metrics"), "{why}");
+    }
+
+    fn checked_pack(bytes: &'static [u8]) -> Result<localepack::Pack<'static>, LoadError> {
+        check(bytes)
+    }
+
+    #[test]
+    fn choose_takes_the_pack_when_it_is_whole() {
+        let (collection, chosen) = choose(&checked_pack(PACK));
+        let Chosen::Pack { id } = chosen else {
+            panic!("{chosen}");
+        };
+        assert_eq!(
+            id,
+            localepack::parse::<sha2::Sha256>(PACK)
+                .unwrap()
+                .header()
+                .id()
+        );
+        assert_eq!(registered_in(collection), registered());
+    }
+
+    #[test]
+    fn choose_falls_back_to_the_built_in_font_on_every_error() {
+        let one = [localepack::Font {
+            role: SANS,
+            weight: 500,
+            bytes: FALLBACK,
+        }];
+        let unchecked = localepack::parse::<sha2::Sha256>(pack_of(&one)).unwrap();
+        let mut damaged = PACK.to_vec();
+        damaged[5000] ^= 1;
+        let cases = [
+            (Err(LoadError::Unmapped("no partition".into())), "unmapped"),
+            (checked_pack(&[0xff; 4096]), "invalid"),
+            (checked_pack(leaked(damaged)), "invalid"),
+            (checked_pack(pack_of(&one)), "missing font"),
+            // Checked, but the pack lacks fonts the collection needs.
+            (Ok(unchecked), "missing font"),
+            (
+                Err(LoadError::BadTable {
+                    role: SANS,
+                    weight: 400,
+                    table: "head",
+                    why: "x".into(),
+                }),
+                "bad table",
+            ),
+            (
+                Err(LoadError::BadFont {
+                    role: SANS.into(),
+                    weight: 400,
+                }),
+                "bad font",
+            ),
+        ];
+        for (checked, kind) in cases {
+            let (collection, chosen) = choose(&checked);
+            let Chosen::Fallback { kind: got, why } = chosen else {
+                panic!("{kind}: took a pack");
+            };
+            assert_eq!(got, kind);
+            assert!(!why.is_empty());
+            let names = registered_in(collection);
+            assert_eq!(
+                names.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(),
+                FAMILIES
+            );
+            assert!(names.iter().all(|(_, w)| *w == [500]));
+        }
     }
 }

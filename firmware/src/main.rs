@@ -89,6 +89,9 @@ fn start() -> anyhow::Result<()> {
     // The UI thread owns the board and Slint for good: dropping the board would release the
     // panel's bus. It is alone on core 1, off the I/O thread's, because the touch channel
     // spins on contention. It sets up while this task cycles the rails, and waits for `up`.
+    // The locale pack is checked on core 0 meanwhile; the UI thread takes the verdict when it
+    // first needs fonts.
+    fonts::start_check()?;
     let (up, rails_up) = sync_channel(1);
     let (io, worker) = io::pair();
     let waker = io.waker();
@@ -188,9 +191,6 @@ fn run(io: &io::Io, panel: board::PanelParts, rails_up: &Receiver<()>) -> anyhow
     #[cfg(feature = "bench")]
     alloc::mark("start");
     flash_check::run();
-    install_fonts()?;
-    #[cfg(feature = "bench")]
-    alloc::mark("fonts");
 
     // The panel's pins are driven only once its rail is up.
     rails_up.recv()?;
@@ -209,6 +209,11 @@ fn run(io: &io::Io, panel: board::PanelParts, rails_up: &Receiver<()>) -> anyhow
         }
         None => FALLBACK_C,
     };
+    // The pack's check has had the panel's setup to finish in, on core 0; this waits for it only
+    // if it has not.
+    install_fonts()?;
+    #[cfg(feature = "bench")]
+    alloc::mark("fonts");
     after_bring_up(board, io, declared)
 }
 

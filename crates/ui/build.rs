@@ -125,6 +125,19 @@ fn patch_fonts() {
     }
 }
 
+/// The weight class (usWeightClass of OS/2) of a font file.
+fn weight_class(font: &[u8]) -> Option<u16> {
+    let be16 = |at: usize| Some(u16::from_be_bytes(font.get(at..at + 2)?.try_into().ok()?));
+    let tables = usize::from(be16(4)?);
+    (0..tables)
+        .map(|i| 12 + 16 * i)
+        .find(|&at| font.get(at..at + 4) == Some(b"OS/2"))
+        .and_then(|at| {
+            let offset = u32::from_be_bytes(font.get(at + 8..at + 12)?.try_into().ok()?) as usize;
+            be16(offset + 4)
+        })
+}
+
 /// Writes the English locale pack of the patched fonts, which the firmware keeps in its `locale`
 /// partition (`locale-en.pack`).
 fn pack_fonts() {
@@ -133,6 +146,15 @@ fn pack_fonts() {
         .iter()
         .map(|&(_, _, file, _)| fs::read(out.join(file)).unwrap())
         .collect();
+    // The slot a font is registered at is the weight the styles ask for; ours are the fonts' own.
+    for (&(role, slot, file, _), bytes) in FILES.iter().zip(&bytes) {
+        let own = weight_class(bytes);
+        assert_eq!(
+            own,
+            Some(slot),
+            "{file} ({role}) is in slot {slot} but is {own:?}"
+        );
+    }
     let fonts: Vec<localepack::Font> = FILES
         .iter()
         .zip(&bytes)

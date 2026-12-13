@@ -3,15 +3,18 @@
 use std::sync::OnceLock;
 use std::time::Instant;
 
+use esp_idf_svc::hal::cpu::Core;
+use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::partition::{EspMemMapType, EspPartition};
+use esp_idf_svc::sys;
 use localepack::Pack;
-use ui::fonts::LoadError;
+use ui::fonts::{Chosen, LoadError};
 
 const LABEL: &str = "locale";
 
 /// The partition's content as memory, mapped for good.
 fn map() -> Result<&'static [u8], String> {
-    // SAFETY: only this function opens the partition, once, through `PACK`.
+    // SAFETY: only this function opens the partition, once, through `VERDICT`.
     let partition = unsafe { EspPartition::new(LABEL) }.map_err(|e| format!("{e:?}"))?;
     let Some(partition) = partition else {
         return Err(format!("no partition named {LABEL}"));
@@ -29,81 +32,88 @@ fn map() -> Result<&'static [u8], String> {
     Ok(unsafe { std::slice::from_raw_parts(start as *const u8, size) })
 }
 
-/// Which fonts Slint was given.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Fonts {
-    /// The partition's locale pack, by its id (the first 16 bytes of its hash).
-    Pack { id: [u8; 16] },
-    /// The built-in font for every style, and why the partition was not used.
-    Fallback { why: String },
-}
+/// What the pack check found, made once: by the thread `start_check` spawns, or by whichever
+/// thread needs it first. A thread that asks while another is checking waits for its verdict.
+static VERDICT: OnceLock<Result<Pack<'static>, LoadError>> = OnceLock::new();
 
-impl std::fmt::Display for Fonts {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Fonts::Pack { id } => write!(f, "locale pack {}", hex(id)),
-            Fonts::Fallback { why } => write!(f, "built-in fallback ({why})"),
-        }
-    }
-}
+/// The stack of the checking thread: the hash, the font reader and the error text.
+const CHECK_STACK: usize = 12 * 1024;
 
-fn hex(id: &[u8; 16]) -> String {
-    id.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// The pack in the partition, checked once, the first time fonts are installed: the check hashes
-/// the whole pack, and later threads that install fonts reuse its verdict.
-static PACK: OnceLock<Result<Pack<'static>, (&'static str, String)>> = OnceLock::new();
-
-fn checked() -> &'static Result<Pack<'static>, (&'static str, String)> {
-    PACK.get_or_init(|| {
-        let bytes = map().map_err(|e| ("unmapped", e))?;
+fn verdict() -> &'static Result<Pack<'static>, LoadError> {
+    VERDICT.get_or_init(|| {
+        let bytes = map().map_err(LoadError::Unmapped)?;
         let t = Instant::now();
-        let pack = localepack::parse::<sha2::Sha256>(bytes).map_err(LoadError::Pack);
+        let checked = ui::fonts::check(bytes);
         let ms = t.elapsed().as_millis();
-        if let Ok(pack) = &pack {
-            let header = pack.header();
-            log::info!(
-                "locale pack {} {} (format {}), {} entries, {} bytes, id {}, checked in {ms} ms",
-                header.tag.as_str(),
-                header.build.as_str(),
-                header.format,
-                header.count,
-                pack.size(),
-                &hex(&header.id())[..16]
-            );
-            for e in pack.entries() {
-                log::debug!("{} {}: {} bytes", e.name, e.weight, e.bytes.len());
+        match &checked {
+            Ok(pack) => {
+                let header = pack.header();
+                log::info!(
+                    "locale pack {} {} (format {}), {} entries, {} bytes, id {}, checked in {ms} ms",
+                    header.tag.as_str(),
+                    header.build.as_str(),
+                    header.format,
+                    header.count,
+                    pack.size(),
+                    header.id()[..8].iter().map(|b| format!("{b:02x}")).collect::<String>()
+                );
+                for e in pack.entries() {
+                    log::debug!("{} {}: {} bytes", e.name, e.weight, e.bytes.len());
+                }
             }
+            Err(e) => log::debug!("locale pack refused after {ms} ms: {e}"),
         }
-        pack.map_err(|e| (e.kind(), e.to_string()))
+        checked
     })
 }
 
-/// Gives Slint the fonts of the partition's locale pack, whichever valid pack of a format read
-/// here it is; if there is none, or it lacks a font the styles need, says so loudly and gives
-/// it the built-in font for every style, never a mixed set. Returns which of the two it did.
-pub fn install() -> Result<Fonts, slint::PlatformError> {
-    let loaded = match checked() {
-        Ok(pack) => ui::fonts::collection_from(pack)
-            .map(|collection| (collection, *pack))
-            .map_err(|e| (e.kind(), e.to_string())),
-        Err(e) => Err(e.clone()),
-    };
-    match loaded {
-        Ok((collection, pack)) => {
-            ui::fonts::install_collection(collection)?;
-            Ok(Fonts::Pack {
-                id: pack.header().id(),
-            })
-        }
-        Err((kind, why)) => {
-            log::warn!(
-                "LOCALE PACK UNUSABLE ({kind}: {why}); drawing every style in the built-in Latin \
-                 font. Flash the locale pack with scripts/flash.sh."
-            );
-            ui::fonts::install_collection(ui::fonts::fallback_collection())?;
-            Ok(Fonts::Fallback { why })
-        }
+/// Starts checking the pack on core 0, apart from the UI's core, so the panel's setup on core 1
+/// does not wait for it.
+///
+/// The thread drops its own priority to 0, which it shares with only the idle task. Everything
+/// else on core 0 is above it and preempts it at once: the main task (priority 1 before it
+/// becomes the I/O thread at 24), the rails' timing, Wi-Fi and the touch and sensor reads. It
+/// takes whatever core 0 leaves over, and the UI thread waits for its verdict only when it
+/// first needs fonts. It logs its stack's high-water mark once and ends.
+pub fn start_check() -> std::io::Result<()> {
+    ThreadSpawnConfiguration {
+        pin_to_core: Some(Core::Core0),
+        ..Default::default()
     }
+    .set()
+    .map_err(std::io::Error::other)?;
+    let spawned = std::thread::Builder::new()
+        .name("locale-check".into())
+        .stack_size(CHECK_STACK)
+        .spawn(|| {
+            // SAFETY: a null handle names the calling task, and 0 is a valid priority.
+            unsafe { sys::vTaskPrioritySet(std::ptr::null_mut(), 0) };
+            verdict();
+            // SAFETY: a null handle names the calling task.
+            let free = unsafe { sys::uxTaskGetStackHighWaterMark(std::ptr::null_mut()) } as usize;
+            log::info!(
+                "locale check stack: {} of {CHECK_STACK} bytes used",
+                CHECK_STACK.saturating_sub(free)
+            );
+        });
+    // Threads made later are not pinned.
+    ThreadSpawnConfiguration::default()
+        .set()
+        .map_err(std::io::Error::other)?;
+    spawned.map(drop)
+}
+
+/// Gives Slint the fonts of the partition's locale pack, whichever valid pack of a format read
+/// here it is; if there is none, or it cannot be used, says so loudly and gives it the built-in
+/// font for every style, never a mixed set. Returns which of the two it did.
+pub fn install() -> Result<Chosen, slint::PlatformError> {
+    let (collection, chosen) = ui::fonts::choose(verdict());
+    if let Chosen::Fallback { kind, why } = &chosen {
+        log::error!(
+            "LOCALE PACK UNUSABLE ({kind}: {why}); drawing every style in the built-in Latin \
+             font. Flash the locale pack with scripts/flash.sh."
+        );
+    }
+    ui::fonts::install_collection(collection)?;
+    Ok(chosen)
 }
