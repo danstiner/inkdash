@@ -4,6 +4,8 @@
 //! `rules` does no I/O and reads no clock; the caller passes in the time of each event.
 //! `client` is the blocking loop that feeds it.
 //!
+//! `pull` takes an offered image into a `Target`, one request at a time.
+//!
 //! The last state is kept as bytes, so this crate allocates nothing per frame.
 //!
 //! This crate logs no host and no token, but tungstenite traces the upgrade request, token
@@ -13,10 +15,12 @@
 
 mod client;
 pub mod confirm;
+mod pull;
 pub mod report;
 mod rules;
 mod streak;
 
 pub use client::{End, Settings, Stored, Timing, Wifi, connected_line, plain, run, session};
+pub use pull::{Begin, Fault, Heard, Lost, Pace, Peer, Pulled, Target, pull};
 pub use rules::{Change, Changes, GRACE, Link, Status, backoff};
 pub use streak::{NOTE_EVERY, Note, Streak};
