@@ -19,14 +19,13 @@
 //!
 //! Offsets are in bytes from the start of the pack. Entries are in pack order: each starts at or
 //! after the end of the one before it (the first after the directory), so none overlap. A font
-//! entry's name is its role: `sans`,
-//! `serif` or `emoji`, what the styles ask for rather than a typeface (the pack does not check
-//! them; the program that reads it knows which it needs). Its weight is the slot the text styles
-//! ask for (400, 500, 700), not necessarily the font's own weight, and its bytes are a font
-//! file, never empty. No two fonts share a role and weight. A strings entry (at most one) is a table, see [`Strings`]. Every entry must be well
-//! formed, whatever its kind; entries of a kind this crate does not know are then skipped. The
-//! pack's [`id`](Header::id) is the first 16 bytes of its hash. Bytes after the pack's length
-//! (the signature sector) are not covered.
+//! entry's name is its role (`sans`, `serif`, `emoji`) — what the styles ask for, not a typeface;
+//! the pack does not check them. Its weight is the slot the text styles ask for (400, 500, 700),
+//! not necessarily the font's own weight, and its bytes are a font file, never empty. No two
+//! fonts share a role and weight. A strings entry (at most one) is a table, see [`Strings`].
+//! Every entry must be well formed, whatever its kind; entries of a kind this crate does not know
+//! are then skipped. The pack's [`id`](Header::id) is the first 16 bytes of its hash. Bytes
+//! after the pack's length (the signature sector) are not covered.
 //!
 //! Reading allocates nothing. [`pack`] makes packs, for the tools and the tests.
 
