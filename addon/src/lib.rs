@@ -12,6 +12,7 @@ pub mod pattern;
 pub mod release;
 pub mod server;
 pub mod shape;
+mod standalone_titlecase;
 pub mod text;
 
 /// The add-on's runtime: one thread, with sockets and timers.

@@ -290,12 +290,17 @@ mod separator {
 pub struct Locale<'a> {
     #[b(0)]
     pub time: TimeFormat<'a>,
-    /// Short weekday names, Monday first (ISO 8601).
+    /// Short weekday names, Monday first (ISO 8601), in the stand-alone form, for a label
+    /// on its own.
     #[b(1)]
     pub weekdays: [&'a str; 7],
     /// What to write for 0 to 9; `None` for ASCII digits.
     #[b(2)]
     pub digits: Option<[&'a str; 10]>,
+    /// The names `{E}` writes beside a time, where the language writes them differently
+    /// (German has `Mo.` there and `Mo` alone); `None` when they are `weekdays`.
+    #[b(3)]
+    pub weekdays_in_time: Option<[&'a str; 7]>,
 }
 
 impl Locale<'static> {
@@ -310,6 +315,7 @@ impl Locale<'static> {
         },
         weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
         digits: None,
+        weekdays_in_time: None,
     };
 }
 
@@ -323,7 +329,8 @@ pub fn write_time(
     weekday: Option<usize>,
 ) -> fmt::Result {
     let locale = locale.unwrap_or(&Locale::FALLBACK);
-    let name = weekday.and_then(|day| locale.weekdays.get(day).copied());
+    let names = locale.weekdays_in_time.as_ref().unwrap_or(&locale.weekdays);
+    let name = weekday.and_then(|day| names.get(day).copied());
     let pattern = if name.is_some() {
         locale.time.with_weekday
     } else {
