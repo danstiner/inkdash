@@ -468,9 +468,8 @@ impl Spare for EspSpare {
         // the value holds no reference. That `EspOta` lives in a static and is never dropped,
         // so the update cannot outlive it. Exclusive use of the handle during a pull is the
         // session's: one pull at a time, on the link thread.
-        self.update = Some(unsafe {
-            std::mem::transmute::<EspOtaUpdate<'_>, EspOtaUpdate<'static>>(update)
-        });
+        self.update =
+            Some(unsafe { std::mem::transmute::<EspOtaUpdate<'_>, EspOtaUpdate<'static>>(update) });
         Ok(())
     }
 
