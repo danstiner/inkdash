@@ -3,9 +3,9 @@
 //! present, and every number is as wide as it goes.
 
 use protocol::{
-    AppSlot, Battery, Chunk, Context, FRAME_LIMIT, FRAME_TARGET, FromDevice, Held, Id, Kind,
-    MAX_CHUNK, Offer, Outcome, Reason, Report, SlotState, TAG_MAX, Tag, TimeZone, TimeZoneChange,
-    ToDevice, Using, UtcMillis, Verdict, Want, Why, encode,
+    AppSlot, Battery, CHUNK, Chunk, Context, FRAME_LIMIT, FRAME_TARGET, FromDevice, Held, Id, Kind,
+    Offer, Outcome, Reason, Report, SlotState, TAG_MAX, Tag, TimeZone, TimeZoneChange, ToDevice,
+    Using, UtcMillis, Verdict, Want, Why, encode,
 };
 
 fn id() -> Id {
@@ -25,8 +25,8 @@ fn context() -> Context {
     }
 }
 
-/// The last `u32` a span of `MAX_CHUNK` bytes may start at.
-const LAST_OFFSET: u32 = u32::MAX - MAX_CHUNK;
+/// The last chunk index whose first byte is within a `u32`.
+const LAST_INDEX: u32 = u32::MAX / CHUNK;
 
 #[test]
 fn heartbeat() {
@@ -51,11 +51,10 @@ fn offer() {
 fn want() {
     let n = encode(&FromDevice::Want(Want {
         kind: Kind::Locale,
-        offset: LAST_OFFSET,
-        length: MAX_CHUNK,
+        index: LAST_INDEX,
     }))
     .len();
-    assert_eq!(n, 16);
+    assert_eq!(n, 11);
     assert!(n <= FRAME_TARGET);
 }
 
@@ -97,14 +96,14 @@ fn report() {
 /// A chunk's size is its data plus this; not held to either limit, since it travels by Wi-Fi.
 #[test]
 fn chunk_overhead() {
-    let data = vec![0; MAX_CHUNK as usize];
+    let data = vec![0; CHUNK as usize];
     let n = encode(&ToDevice::Chunk(Chunk {
         kind: Kind::Locale,
-        offset: LAST_OFFSET,
+        index: LAST_INDEX,
         data: &data,
     }))
     .len();
-    assert_eq!(n - data.len(), 16);
+    assert_eq!(n - data.len(), 14);
 }
 
 /// A state has no largest size: its strings and slots are not bounded by the protocol, and
