@@ -8,6 +8,8 @@ publish = false
 
 [dependencies]
 protocol = { path = "../crates/protocol" }
+appimage = { path = "../crates/appimage", features = ["sha256"] }
+localepack = { path = "../crates/localepack" }
 # Reads the options file, as a `Value`: one key doesn't need serde's derive.
 serde_json = "1.0.157"
 # Sets a flag on SIGTERM, so the wait ends without unsafe code or an async runtime.
@@ -25,6 +27,7 @@ jiff = { version = "1.1.1", default-features = false, features = ["std", "tzdb-b
 unicode-normalization = "0.1.26"
 writeable = "0.6.4"
 minicbor = { version = "2.3.1", features = ["std"] }
+icu_casemap = "2.4.0"
 icu_datetime = "2.4.0"
 icu_decimal = "2.4.0"
 icu_locale = "2.4.0"
@@ -32,5 +35,6 @@ icu_properties = "2.4.0"
 icu_provider = "2.4.0"
 
 [dev-dependencies]
+sha2 = "0.11.3"
 link = { path = "../crates/link" }
 tokio = { version = "1.54.1", features = ["macros", "net", "rt", "test-util", "time"] }

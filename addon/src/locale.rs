@@ -2,8 +2,12 @@
 
 use std::fmt;
 
+use icu_casemap::TitlecaseMapper;
+use icu_casemap::options::{TitlecaseOptions, TrailingCase};
+use icu_datetime::fieldsets::enums::DateFieldSet;
 use icu_datetime::fieldsets::{E, T};
 use icu_datetime::input::{Date, DateTime, Time};
+use icu_datetime::pattern::{DateTimePattern, FixedCalendarDateTimeNames, WeekdayNameLength};
 use icu_datetime::provider::names::DatetimeNamesMonthGregorianV1;
 use icu_datetime::provider::semantic_skeletons::marker_attrs;
 use icu_datetime::{DateTimeFormatter, DateTimeFormatterPreferences, parts};
@@ -12,9 +16,10 @@ use icu_decimal::input::Decimal;
 use icu_locale::Locale as IcuLocale;
 use icu_provider::prelude::*;
 use protocol::{ClockFormat, HourFormat, Locale, Period, Periods, TimeFormat};
-use writeable::{Part, PartsWrite, Writeable};
+use writeable::{Part, PartsWrite, TryWriteable, Writeable};
 
 use crate::pattern::{self, Item};
+use crate::standalone_titlecase::TITLECASE_STANDALONE_WEEKDAYS;
 use crate::text::display;
 
 /// A language's way of writing times: the text, all in NFC, that [`Locale`] borrows.
@@ -27,7 +32,11 @@ pub struct LocaleText {
     separator: String,
     /// CBOR for [`Periods`] to borrow: a `Vec<Period>` here would borrow from its own struct.
     periods: Vec<u8>,
+    /// The stand-alone short names, for a label on its own.
     weekdays: [String; 7],
+    /// The names as the weekday-and-time pattern writes them;
+    /// `None` when they are the stand-alone ones.
+    weekdays_in_time: Option<[String; 7]>,
     digits: Option<[String; 10]>,
 }
 
@@ -72,11 +81,16 @@ impl LocaleText {
             .collect();
         let periods = minicbor::to_vec(Periods::from(&periods[..])).ok()?;
 
-        // As the weekday form writes them: German has `Mo.` there and `Mo` standing alone.
-        let mut weekdays: [String; 7] = Default::default();
-        for (day, name) in weekdays.iter_mut().enumerate() {
+        let mut in_time: [String; 7] = Default::default();
+        for (day, name) in in_time.iter_mut().enumerate() {
             *name = display(&at_day(day, 9, 5)?.text_of(parts::WEEKDAY)?);
         }
+        // A failure here costs the stand-alone form, not the language.
+        let weekdays = standalone_weekdays(&locale, prefs).unwrap_or_else(|step| {
+            log::warn!("the stand-alone weekday names of {tag} failed at {step}; using the ones beside a time");
+            in_time.clone()
+        });
+        let weekdays_in_time = (in_time != weekdays).then_some(in_time);
         let ascii = digits.iter().zip('0'..='9').all(|(d, a)| *d == a);
         // The patterns ICU used, which the time of day does not change.
         let pattern = pattern_of(&time.format(&time_of(9, 5)?));
@@ -93,6 +107,7 @@ impl LocaleText {
             with_weekday: display(&template(&with_day_pattern)?),
             periods,
             weekdays,
+            weekdays_in_time,
             digits: (!ascii).then(|| digits.map(|d| display(&d.to_string()))),
         })
     }
@@ -113,12 +128,69 @@ impl LocaleText {
                 },
             },
             weekdays: self.weekdays.each_ref().map(String::as_str),
+            weekdays_in_time: self
+                .weekdays_in_time
+                .as_ref()
+                .map(|d| d.each_ref().map(String::as_str)),
             digits: self
                 .digits
                 .as_ref()
                 .map(|d| d.each_ref().map(String::as_str)),
         }
     }
+}
+
+/// The stand-alone abbreviated weekday names (CLDR's `ccc`), Monday first, titlecased where
+/// CLDR says so (ICU4X has no context transforms). `Err` names the step that failed.
+fn standalone_weekdays(
+    locale: &IcuLocale,
+    prefs: DateTimeFormatterPreferences,
+) -> Result<[String; 7], &'static str> {
+    let mut names: FixedCalendarDateTimeNames<_, DateFieldSet> =
+        FixedCalendarDateTimeNames::try_new(prefs).map_err(|_| "creating the name loader")?;
+    names
+        .include_weekday_names(WeekdayNameLength::StandaloneAbbreviated)
+        .map_err(|_| "loading the names")?;
+    let pattern: DateTimePattern = "ccc".parse().map_err(|_| "parsing the pattern")?;
+    let mut out: [String; 7] = Default::default();
+    // Monday the 8th and the days after it.
+    for (name, day) in out.iter_mut().zip(8..) {
+        let date = Date::try_new_gregorian(2025, 12, day).map_err(|_| "building a date")?;
+        let mut text = String::new();
+        names
+            .with_pattern_unchecked(&pattern)
+            .format(&date)
+            .try_write_to(&mut text)
+            .map_err(|_| "writing a name")?
+            .map_err(|_| "formatting a name")?;
+        *name = display(&text);
+    }
+    if titlecased(locale) {
+        let mapper = TitlecaseMapper::new();
+        let mut options = TitlecaseOptions::default();
+        options.trailing_case = Some(TrailingCase::Unchanged);
+        for name in &mut out {
+            *name = display(&mapper.titlecase_segment_to_string(name, &locale.id, options));
+        }
+    }
+    Ok(out)
+}
+
+/// Whether CLDR titlecases the stand-alone weekdays of `tag`: the full identifier, the
+/// language and region, then the language alone, are looked up in the generated list.
+fn titlecased(locale: &IcuLocale) -> bool {
+    let id = &locale.id;
+    let lang = id.language.as_str();
+    let candidates = [
+        Some(id.to_string()),
+        id.region.map(|r| format!("{lang}-{r}")),
+        Some(lang.to_owned()),
+    ];
+    candidates.iter().flatten().any(|c| {
+        TITLECASE_STANDALONE_WEEKDAYS
+            .binary_search(&c.as_str())
+            .is_ok()
+    })
 }
 
 /// The UTS 35 pattern ICU wrote `formatted` with.
@@ -315,6 +387,10 @@ mod tests {
                 failures.push(format!("{tag}: no text"));
                 continue;
             };
+            // Full text: seven stand-alone names, none of them empty.
+            if text.weekdays.iter().any(|d| d.is_empty()) {
+                failures.push(format!("{tag}: an empty weekday name"));
+            }
             if let Some(why) = mismatch(tag, &text.locale()) {
                 failures.push(format!("{tag}: {why}"));
             }
@@ -483,6 +559,62 @@ mod tests {
                 .map(|p| (p.from, p.label))
                 .collect::<Vec<_>>(),
             [(0, "AM"), (720, "PM")]
+        );
+    }
+
+    /// A label on its own is the stand-alone form; beside a time, the pattern's own.
+    #[test]
+    fn weekday_labels_are_the_stand_alone_names() {
+        let week = |tag: &str| {
+            let text = LocaleText::for_language(tag).unwrap();
+            let l = text.locale();
+            (
+                l.weekdays.map(str::to_owned),
+                l.weekdays_in_time.map(|d| d.map(str::to_owned)),
+            )
+        };
+        let (de, de_time) = week("de");
+        assert_eq!(de[0], "Mo");
+        assert_eq!(de[6], "So");
+        assert_eq!(de_time.unwrap()[0], "Mo.");
+        // CLDR titlecases these stand-alone names, which ICU4X's data leaves lowercase.
+        let (fr, fr_time) = week("fr");
+        assert_eq!(fr[0], "Lun.");
+        // Beside a time, the pattern keeps its own lowercase.
+        assert_eq!(fr_time.unwrap()[0], "lun.");
+        assert_eq!(week("es").0[0], "Lun");
+        assert_eq!(week("es").0[2], "Mié");
+        assert_eq!(week("ru").0[0], "Пн");
+        assert_eq!(week("nl").0[0], "Ma");
+        let (ja, ja_time) = week("ja");
+        assert_eq!(ja[0], "月");
+        assert_eq!(ja_time, None);
+        let (en, en_time) = week("en-US");
+        assert_eq!(en[0], "Mon");
+        assert_eq!(en[6], "Sun");
+        assert_eq!(en_time, None);
+    }
+
+    #[test]
+    fn the_titlecase_list_is_sorted_and_within_the_tested_locales() {
+        let list = TITLECASE_STANDALONE_WEEKDAYS;
+        assert!(list.is_sorted_by(|a, b| a < b));
+        for tag in list {
+            assert!(LOCALES.contains(tag), "{tag} is not in LOCALES");
+        }
+    }
+
+    /// A language with no rule keeps ICU's names, and a region follows its language.
+    #[test]
+    fn titlecasing_follows_the_list() {
+        assert_eq!(LocaleText::for_language("de").unwrap().weekdays[0], "Mo");
+        assert_eq!(
+            LocaleText::for_language("fr-BE").unwrap().weekdays[0],
+            "Lun."
+        );
+        assert_eq!(
+            LocaleText::for_language("pt-BR").unwrap().weekdays[0],
+            "Seg."
         );
     }
 
