@@ -93,6 +93,7 @@ async fn a_devices_report_is_logged_at_info() {
             &settings,
             &timing,
             Some(device),
+            &mut || None,
             &mut Link::new(1024),
             &mut |_, _| {},
         );

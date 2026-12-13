@@ -106,6 +106,15 @@ fn client_with(
     timing: Timing,
     report: Option<Report>,
 ) -> thread::JoinHandle<(End, Link, Vec<Change>)> {
+    client_changing(port, timing, report, || None)
+}
+
+fn client_changing(
+    port: u16,
+    timing: Timing,
+    report: Option<Report>,
+    mut changed: impl FnMut() -> Option<Report> + Send + 'static,
+) -> thread::JoinHandle<(End, Link, Vec<Change>)> {
     thread::spawn(move || {
         let settings = settings(port);
         let stream = plain(&settings, &timing).unwrap();
@@ -116,6 +125,7 @@ fn client_with(
             &settings,
             &timing,
             report,
+            &mut changed,
             &mut link,
             &mut |c, _| changes.push(c),
         );
@@ -290,6 +300,7 @@ fn a_closed_server_is_tried_again() {
             &quick(),
             |s| plain(s, &quick()),
             || Some(report()),
+            || None,
             |_, _| {},
             Link::new(4096),
         )
@@ -343,6 +354,49 @@ fn the_report_is_sent_once_and_first() {
     ws.close(None).ok();
     let (_, _, changes) = handle.join().unwrap();
     assert!(changes.contains(&Change::State));
+}
+
+fn read_report(ws: &mut WebSocket<TcpStream>) -> Report {
+    let Message::Binary(frame) = ws.read().unwrap() else {
+        panic!("not a binary frame");
+    };
+    match decode::<FromDevice>(&frame) {
+        Ok(Decoded::Message(FromDevice::Report(r))) => r,
+        _ => panic!("not a report"),
+    }
+}
+
+#[test]
+fn a_changed_fact_is_reported_again_and_only_then() {
+    let confirmed = Report {
+        state: SlotState::Confirmed,
+        ..report()
+    };
+    let (listener, port) = listener();
+    let asks = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let n = asks.clone();
+    // Asked on every pass: nothing, the same report, then the confirmed one, then it again.
+    let handle = client_changing(port, quick(), Some(report()), move || {
+        match n.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {
+            1 => Some(report()),
+            3.. => Some(confirmed),
+            _ => None,
+        }
+    });
+    let (mut ws, _) = accept(&listener);
+    assert_eq!(read_report(&mut ws), report());
+    // Passes come with each read timeout; the add-on's frames drive them.
+    for _ in 0..6 {
+        ws.send(Message::Binary(state().into())).unwrap();
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(read_report(&mut ws), confirmed);
+    ws.get_ref()
+        .set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    assert!(ws.read().is_err(), "a third report, though nothing changed");
+    ws.close(None).ok();
+    handle.join().unwrap();
 }
 
 #[test]

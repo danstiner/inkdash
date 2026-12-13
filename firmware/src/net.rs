@@ -327,6 +327,7 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
         &timing,
         connect,
         running,
+        || ota::take_facts_changed().then(running).flatten(),
         sink,
         Link::new(STATE_BYTES),
     )

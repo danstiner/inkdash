@@ -125,5 +125,6 @@ pub fn install() -> Result<Chosen, slint::PlatformError> {
     }
     let _ = STRINGS.set(taken);
     let _ = USING.set(chosen.using());
+    crate::ota::facts_changed();
     Ok(chosen)
 }
