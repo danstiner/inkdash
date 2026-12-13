@@ -20,6 +20,6 @@ mod rules;
 mod streak;
 
 pub use client::{End, Settings, Stored, Timing, Wifi, connected_line, plain, run, session};
-pub use pull::{Fault, Heard, Lost, Pace, Peer, Pulled, Target, pull};
+pub use pull::{Begin, Fault, Heard, Lost, Pace, Peer, Pulled, Target, pull};
 pub use rules::{Change, Changes, GRACE, Link, Status, backoff};
 pub use streak::{NOTE_EVERY, Note, Streak};

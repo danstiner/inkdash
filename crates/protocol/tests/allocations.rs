@@ -6,8 +6,8 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use protocol::{
-    AppSlot, Battery, Chunk, FromDevice, Held, Id, Kind, Offer, Outcome, Read, Reason, Report,
-    SlotState, Tag, ToDevice, Using, UtcMillis, Verdict, Want, Why, Widget, decode, encode,
+    AppSlot, Battery, Chunk, FromDevice, Held, Id, Kind, MAX_CHUNK, Offer, Outcome, Read, Reason,
+    Report, SlotState, Tag, ToDevice, Using, UtcMillis, Verdict, Want, Why, Widget, decode, encode,
     encode_into, overview, write_time,
 };
 
@@ -97,7 +97,7 @@ fn updates_allocate_nothing() {
         FromDevice::Want(Want {
             kind: Kind::App,
             offset: 0,
-            length: 65_536,
+            length: MAX_CHUNK,
         }),
         FromDevice::Outcome(Outcome {
             kind: Kind::App,

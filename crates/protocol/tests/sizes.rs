@@ -55,7 +55,7 @@ fn want() {
         length: MAX_CHUNK,
     }))
     .len();
-    assert_eq!(n, 16);
+    assert_eq!(n, 14);
     assert!(n <= FRAME_TARGET);
 }
 
@@ -104,7 +104,7 @@ fn chunk_overhead() {
         data: &data,
     }))
     .len();
-    assert_eq!(n - data.len(), 16);
+    assert_eq!(n - data.len(), 14);
 }
 
 /// A state has no largest size: its strings and slots are not bounded by the protocol, and

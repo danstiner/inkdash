@@ -8,9 +8,11 @@ use minicbor::decode::{self, Decoder};
 use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
-/// The most bytes one chunk may carry. The device chooses the length it asks for; the
-/// add-on refuses more, and a message that has more does not decode.
-pub const MAX_CHUNK: u32 = 64 * 1024;
+/// The bytes the device asks for at a time, and the most a chunk may carry; the last chunk of
+/// an image is the remainder. The TCP receive window is 5760 bytes, so a bigger chunk goes
+/// no faster; 4 KiB is one flash sector and keeps the receive buffer small. A message that
+/// has more does not decode.
+pub const MAX_CHUNK: u32 = 4 * 1024;
 
 /// The bytes of an [`Id`].
 pub const ID_LEN: usize = 16;
@@ -387,6 +389,9 @@ pub enum Reason {
     /// The battery is too low to begin.
     #[n(11)]
     LowBattery,
+    /// A newer offer arrived while this one was being pulled.
+    #[n(12)]
+    Superseded,
 }
 
 /// How a transfer ended.

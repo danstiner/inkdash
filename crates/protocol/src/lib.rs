@@ -23,7 +23,7 @@ pub use update::{
 };
 pub use wire::{
     ADDON_HEADER, EncodeError, Error, FromDevice, Hello, Message, Read, ToDevice, decode, encode,
-    encode_into,
+    encode_into, is_chunk,
 };
 
 /// The most one message may take to be sure of crossing a low-power radio in one frame: a

@@ -2,7 +2,7 @@ use minicbor::Encoder;
 use protocol::{
     AppSlot, Battery, CURRENT, Chunk, EncodeError, FromDevice, Held, Id, Invalid, Kind, MAX_CHUNK,
     Offer, Outcome, Read, Reason, Report, SlotState, Tag, ToDevice, Using, Verdict, Want, Why,
-    decode, encode, encode_into,
+    decode, encode, encode_into, is_chunk,
 };
 
 /// An id of 16 bytes that all are `n`.
@@ -43,8 +43,8 @@ fn offer() -> Offer {
 fn want() -> Want {
     Want {
         kind: Kind::Locale,
-        offset: 65_536,
-        length: 65_536,
+        offset: 4_096,
+        length: 4_096,
     }
 }
 
@@ -133,7 +133,7 @@ fn messages_have_the_bytes_the_wire_pins() {
         (FromDevice::Report(report()), report_bytes),
         (
             FromDevice::Want(want()),
-            vec![0x84, 1, 0, 1, 0x83, 1, 0x1a, 0, 1, 0, 0, 0x1a, 0, 1, 0, 0],
+            vec![0x84, 1, 0, 1, 0x83, 1, 0x19, 0x10, 0, 0x19, 0x10, 0],
         ),
         (
             FromDevice::Outcome(outcome(Kind::App, Verdict::Written)),
@@ -300,6 +300,7 @@ fn every_message_round_trips() {
         Reason::Unreadable,
         Reason::Unsigned,
         Reason::LowBattery,
+        Reason::Superseded,
     ];
     for kind in [Kind::App, Kind::Locale] {
         messages.push(FromDevice::Outcome(outcome(kind, Verdict::Written)));
@@ -443,6 +444,50 @@ fn a_want_outside_the_limits_does_not_decode() {
 }
 
 #[test]
+fn a_chunk_is_told_by_its_envelope_whether_or_not_its_body_decodes() {
+    let body = |e: &mut Encoder<&mut Vec<u8>>| {
+        e.array(3)
+            .unwrap()
+            .u8(1)
+            .unwrap()
+            .u8(0)
+            .unwrap()
+            .bytes(&[])
+            .unwrap();
+    };
+    let empty = envelope(3, body);
+    assert!(to_device(&empty).is_err());
+    assert!(is_chunk(&empty));
+    let garbage = envelope(3, |e| {
+        e.str("x").unwrap();
+    });
+    assert!(is_chunk(&garbage));
+
+    let offer = encode(&ToDevice::Offer(Offer {
+        kind: Kind::App,
+        id: Id::new([1; 16]),
+        size: 1,
+    }));
+    assert!(!is_chunk(&offer));
+    assert!(!is_chunk(&[]));
+    assert!(!is_chunk(&[0xff, 0x03]));
+    // Another major is not read, so its type means nothing here.
+    let mut other = Vec::new();
+    Encoder::new(&mut other)
+        .array(4)
+        .unwrap()
+        .u16(CURRENT.major + 1)
+        .unwrap()
+        .u16(0)
+        .unwrap()
+        .u64(3)
+        .unwrap()
+        .u8(0)
+        .unwrap();
+    assert!(!is_chunk(&other));
+}
+
+#[test]
 fn a_chunk_outside_the_limits_does_not_decode() {
     let chunk = |offset: u64, data: &[u8]| {
         envelope(3, |e| {
@@ -504,8 +549,8 @@ fn an_unknown_kind_or_reason_is_an_error() {
             e.u8(2).unwrap().u8(reason).unwrap();
         })
     };
-    assert!(from_device(&failed(11)).is_ok());
-    assert!(from_device(&failed(12)).is_err());
+    assert!(from_device(&failed(12)).is_ok());
+    assert!(from_device(&failed(13)).is_err());
 }
 
 #[test]

@@ -7,8 +7,8 @@ use std::cell::Cell;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use link::{Fault, Heard, Lost, Pace, Peer, Pulled, Target, pull};
-use protocol::{Chunk, Id, Kind, Offer, Reason, ToDevice, Verdict, encode};
+use link::{Begin, Fault, Heard, Lost, Pace, Peer, Pulled, Target, pull};
+use protocol::{Chunk, Id, Kind, Offer, ToDevice, Verdict, encode};
 
 thread_local! {
     // Per thread, so that a neighbouring test, or the harness, is not counted. A `const`
@@ -52,7 +52,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-const CHUNK: usize = 1024;
+const CHUNK: usize = protocol::MAX_CHUNK as usize;
 const CHUNKS: usize = 8;
 
 /// Plays back one prepared frame per `Want`, without looking at what was asked.
@@ -85,7 +85,7 @@ struct Fixed {
 }
 
 impl Target for Fixed {
-    fn begin(&mut self, _: &Offer) -> Result<(), Reason> {
+    fn begin(&mut self, _: &Offer) -> Result<(), Begin> {
         self.at = 0;
         Ok(())
     }
@@ -135,10 +135,7 @@ fn pulling_allocates_nothing_per_chunk() {
         id: Id::new([9; 16]),
         size: image.len() as u32,
     };
-    let pace = Pace {
-        chunk: CHUNK as u32,
-        ..Pace::default()
-    };
+    let pace = Pace::default();
 
     let before = calls();
     let pulled = pull(
