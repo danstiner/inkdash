@@ -11,10 +11,12 @@ mod board;
 mod calibrate;
 mod clock;
 mod device;
+mod flash_check;
 mod fonts;
 mod heap;
 mod io;
 mod live;
+mod logger;
 #[cfg(not(feature = "bench"))]
 mod net;
 mod ota;
@@ -37,8 +39,8 @@ use esp_idf_svc::hal::delay::FreeRtos;
 use esp_idf_svc::hal::i2c::I2cDriver;
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
-use esp_idf_svc::log::EspLogger;
 use esp_idf_svc::sys;
+use link::{NOTE_EVERY, Note, Streak};
 use render::{E1003, PressTiming, Runner};
 use slint::ComponentHandle;
 
@@ -65,13 +67,13 @@ fn main() -> anyhow::Result<()> {
 
 fn start() -> anyhow::Result<()> {
     sys::link_patches();
-    EspLogger::initialize_default();
+    logger::init();
     #[cfg(not(feature = "bench"))]
     net::quiet_idf();
     // The sweep's threshold goes in before anything else allocates.
     #[cfg(feature = "sweep")]
     if let Err(e) = bench::begin_sweep() {
-        log::error!("sweep: {e:?}");
+        log::error!("bench sweep: {e:?}");
     }
 
     log::info!(
@@ -87,6 +89,9 @@ fn start() -> anyhow::Result<()> {
     // The UI thread owns the board and Slint for good: dropping the board would release the
     // panel's bus. It is alone on core 1, off the I/O thread's, because the touch channel
     // spins on contention. It sets up while this task cycles the rails, and waits for `up`.
+    // The locale pack is checked on core 0 meanwhile; the UI thread takes the verdict when it
+    // first needs fonts.
+    fonts::start_check()?;
     let (up, rails_up) = sync_channel(1);
     let (io, worker) = io::pair();
     let waker = io.waker();
@@ -109,9 +114,9 @@ fn start() -> anyhow::Result<()> {
     // Threads made later are not pinned.
     ThreadSpawnConfiguration::default().set()?;
     ui?;
-    log::info!("boot: UI thread spawned");
+    log::debug!("UI thread spawned");
     rails.cycle()?;
-    log::info!("boot: rails up");
+    log::debug!("rails up");
     // A UI thread that has already stopped has no use for it.
     let _ = up.send(());
     // Without the settings to reach the add-on, the first frame confirms the app.
@@ -122,20 +127,20 @@ fn start() -> anyhow::Result<()> {
             log::info!("settings: {}", settings::describe(&stored));
             #[cfg(not(feature = "bench"))]
             {
-                networked = start_net(stored, modem, waker);
+                networked = start_net(stored, modem, waker.clone());
             }
         }
         Err(e) => log::error!("settings: {e:?}"),
     }
     // The bench has no watcher: it confirms by itself when its cases end.
     #[cfg(not(feature = "bench"))]
-    ota::watch(networked)?;
+    ota::watch(networked, waker)?;
     let board::I2cSide { mut i2c, touch_int } = i2c.open()?;
     let Some(gt) = find_touch(&mut i2c) else {
         // The UI runs without touch; this task only keeps the bus.
         idle();
     };
-    log::info!("boot: touch controller found");
+    log::debug!("touch controller found");
     worker.run(i2c, gt, touch_int)
 }
 
@@ -148,11 +153,11 @@ fn start_net(
     waker: io::Waker,
 ) -> bool {
     let (Some(wifi), Some(addon)) = (stored.wifi, stored.addon) else {
-        log::info!("net: not set up; staying offline");
+        log::info!("wifi not set up; staying offline");
         return false;
     };
     if let Err(e) = net::start(modem, wifi, addon, waker) {
-        log::error!("net: {e:?}");
+        log::error!("wifi: {e:?}");
     }
     true
 }
@@ -185,9 +190,7 @@ fn run(io: &io::Io, panel: board::PanelParts, rails_up: &Receiver<()>) -> anyhow
     heap::log("start");
     #[cfg(feature = "bench")]
     alloc::mark("start");
-    install_fonts()?;
-    #[cfg(feature = "bench")]
-    alloc::mark("fonts");
+    flash_check::run();
 
     // The panel's pins are driven only once its rail is up.
     rails_up.recv()?;
@@ -199,13 +202,18 @@ fn run(io: &io::Io, panel: board::PanelParts, rails_up: &Receiver<()>) -> anyhow
         Some((c, _)) => {
             let declared = device::declared(c);
             match board.panel.set_temperature(declared) {
-                Ok(()) => log::info!("panel: {declared} C declared from the first reading"),
+                Ok(()) => log::info!("panel {declared} C declared from the first reading"),
                 Err(e) => log::error!("panel: {e:?}"),
             }
             declared
         }
         None => FALLBACK_C,
     };
+    // The pack's check has had the panel's setup to finish in, on core 0; this waits for it only
+    // if it has not.
+    install_fonts()?;
+    #[cfg(feature = "bench")]
+    alloc::mark("fonts");
     after_bring_up(board, io, declared)
 }
 
@@ -219,7 +227,7 @@ fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
     match result {
         Ok(()) => ota::confirm(),
         Err(e) => {
-            log::error!("bench: failed: {e:?}");
+            log::error!("bench failed: {e:?}");
             ota::fail("bench failed");
         }
     }
@@ -233,11 +241,11 @@ fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
         log::info!("touch: a finger is down at start; calibrating");
         match calibrate::run(&mut board, io) {
             Ok(()) => {
-                log::info!("calibrate: done");
+                log::info!("touch calibrate: done");
                 ota::first_frame();
             }
             Err(e) => {
-                log::error!("calibrate: {e:?}");
+                log::error!("touch calibrate: {e:?}");
                 ota::fail("calibration failed");
             }
         }
@@ -271,7 +279,7 @@ fn finger_held(io: &io::Io) -> bool {
 
 fn install_fonts() -> anyhow::Result<()> {
     let fonts = fonts::install()?;
-    log::info!("fonts: using the {fonts}");
+    log::debug!("using the {fonts}");
     heap::log("fonts");
     Ok(())
 }
@@ -281,11 +289,11 @@ const FALLBACK_C: u16 = 20;
 
 /// Initialises the panel controller and logs what it reports.
 fn init_panel(board: &mut board::Board) {
-    log::info!("boot: panel init starts");
+    log::debug!("panel init starts");
     let t = Instant::now();
     match board.panel.init(1400, FALLBACK_C) {
         Ok(info) => log::info!(
-            "panel: up in {} ms, {}x{}, firmware {}, waveform {}, {FALLBACK_C} C declared",
+            "panel up in {} ms, {}x{}, firmware {}, waveform {}, {FALLBACK_C} C declared",
             t.elapsed().as_millis(),
             info.width,
             info.height,
@@ -313,7 +321,7 @@ fn time_clock_text(app: &ui::App) {
     for call in ["first", "again"] {
         let t = Instant::now();
         let text = ui::dashboard::sample_clock_text(&mut widest);
-        log::info!(
+        log::debug!(
             "clock_text [sample, {call}]: {} us ({} widest {} and {})",
             t.elapsed().as_micros(),
             text.time,
@@ -332,31 +340,35 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
     dev.clear()?;
     let t = Instant::now();
     let make = move || {
+        let began = Instant::now();
         let app = ui::app();
         time_clock_text(&app);
         first.apply(&app);
         pages::started(&app);
         app.show().expect("the window shows");
+        log::debug!("app create {} ms", began.elapsed().as_millis());
         app
     };
     let before = 0;
     let mut runner = Runner::new(E1003, ui::INK_BLEED, make, ui::controls, ui::cuts, dev)?;
-    log::info!(
-        "page [start -> {}]: {} ms",
+    log::debug!(
+        "page start -> {}: render {} ms",
         page.name(),
-        t.elapsed().as_millis()
+        runner.first_render().as_millis()
     );
+    let mut looks = Looks::default();
+    looks.page(before, page.name());
+    looks.turn("start", t);
     runner.controller().settle();
     ota::first_frame();
     let mut live = pages::Live::new(&mut runner);
-    let mut looks = Looks::default();
-    looks.page(before, page.name());
     // Both are made here and never grow: `inks` is trimmed to `RECENT`, and the runner gives at
     // most `KEPT_TIMINGS` presses at a drain.
     let mut inks = VecDeque::with_capacity(RECENT);
     let mut unlogged = Vec::with_capacity(render::KEPT_TIMINGS);
     let mut dropped = 0;
     let mut failures = 0u32;
+    let mut failing = Streak::new(NOTE_EVERY);
 
     loop {
         live.poll(&mut runner, io);
@@ -366,16 +378,22 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
                 // Back off on every failure, longer as they repeat, and send the whole
                 // screen only for the first few.
                 failures += 1;
-                log::error!("step: {e:?} ({failures} in a row)");
+                match failing.failed(Instant::now()) {
+                    Some(Note::First) => log::error!("panel step: {e:?}"),
+                    Some(still) => log::error!("panel step: still failing, {still}"),
+                    None => {}
+                }
                 let before = runner.looks();
                 if failures <= REFRESHES {
                     match runner.refresh() {
-                        Err(e) => log::error!("refresh: {e:?}"),
+                        Err(e) => log::error!("panel refresh: {e:?}"),
                         Ok(()) if looks.waiting.is_none() => looks.page(before, "refresh"),
                         Ok(()) => {}
                     }
                 } else if failures == REFRESHES + 1 {
-                    log::error!("step: no more whole-screen refreshes until the panel settles");
+                    log::error!(
+                        "panel step: no more whole-screen refreshes until the panel settles"
+                    );
                 }
                 listen(&mut runner, Duration::from_millis(100) * failures.min(10));
                 continue;
@@ -391,13 +409,15 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
         }
         if runner.settled() {
             failures = 0;
+            if let Some(n) = failing.recovered() {
+                log::info!("panel step: working again after {n} failures");
+            }
             runner.drain_timings(&mut unlogged);
             // Logging holds up the UI thread, not the touch reads.
             for timing in unlogged.drain(..) {
                 log_press(&timing, &mut inks);
             }
             looks.settled(&runner);
-            live.settled(&mut runner);
         }
         if let Some(event) = step.event {
             pages::event(page, event);
@@ -411,13 +431,15 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
                 } else {
                     runner.redraw(|app| page.apply(app));
                 }
-                log::info!(
-                    "page [{from} -> {}]: drawn {} ms{}",
+                looks.page(before, page.name());
+                looks.turn(from, t);
+                // Rendered by Slint and streamed to the controller, so the two overlap.
+                log::debug!(
+                    "page {from} -> {}: render and send {} ms{}",
                     page.name(),
                     t.elapsed().as_millis(),
                     if CLEAR_GHOST { ", clearing ghosts" } else { "" }
                 );
-                looks.page(before, page.name());
                 pages::turned(page);
             }
         }
@@ -448,13 +470,20 @@ fn listen(runner: &mut Runner<ui::App, Device>, timeout: Duration) {
 struct Looks {
     /// The page being waited for, and the looks taken before it.
     waiting: Option<(&'static str, usize, Instant)>,
+    /// The page change being waited for: where from, and when it began.
+    turn: Option<(&'static str, Instant)>,
     most: usize,
 }
 
 impl Looks {
     /// `before`: the runner's looks before the page's change.
     fn page(&mut self, before: usize, name: &'static str) {
+        self.turn = None;
         self.waiting = Some((name, before, Instant::now()));
+    }
+
+    fn turn(&mut self, from: &'static str, began: Instant) {
+        self.turn = Some((from, began));
     }
 
     fn settled(&mut self, runner: &Runner<ui::App, Device>) {
@@ -462,23 +491,29 @@ impl Looks {
             return;
         };
         let taken = runner.looks() - before;
-        log::info!(
-            "looks [{name}]: {taken} prepared, settled after {} ms",
+        if let Some((from, began)) = self.turn.take() {
+            log::info!(
+                "page {from} -> {name}: {} ms in all",
+                began.elapsed().as_millis()
+            );
+        }
+        log::debug!(
+            "page looks [{name}]: {taken} prepared, settled after {} ms",
             at.elapsed().as_millis()
         );
         // A control with no look shows no press: say why, once for the page.
         let (overlapping, blank) = runner.bare();
         if overlapping > 0 {
             log::warn!(
-                "looks [{name}]: {overlapping} control(s) overlap one placed before and show no press"
+                "page looks [{name}]: {overlapping} control(s) overlap one placed before and show no press"
             );
         }
         if blank > 0 {
             log::warn!(
-                "looks [{name}]: {blank} control(s) redraw nothing when pressed and show no press"
+                "page looks [{name}]: {blank} control(s) redraw nothing when pressed and show no press"
             );
         }
-        heap::log("page drawn");
+        heap::log("page rendered");
         if taken > self.most {
             self.most = taken;
             heap::log("looks ready");
@@ -514,8 +549,8 @@ fn log_press(t: &PressTiming, inks: &mut VecDeque<Duration>) {
         .zip(inks.iter())
         .for_each(|(s, i)| *s = *i);
     sorted.sort();
-    log::info!(
-        "press [{}]: ink {} ms, shown {} ms, held {} ms, release ink {} ms, released {} ms{}{} \
+    log::debug!(
+        "touch press [{}]: ink {} ms, shown {} ms, held {} ms, release ink {} ms, released {} ms{}{} \
          (median ink {} ms over the last {})",
         t.control,
         ms(t.ink, t.touch),

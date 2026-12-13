@@ -3,12 +3,14 @@
 
 #![forbid(unsafe_code)]
 
+mod build;
 mod locale;
 mod secret;
 mod state;
 mod update;
 mod wire;
 
+pub use build::{BUILD_MAX, Build};
 pub use locale::{ClockFormat, HourFormat, Locale, Period, Periods, TimeFormat, write_time};
 pub use secret::Secret;
 pub use state::{
@@ -16,11 +18,22 @@ pub use state::{
     UtcMillis, Widget, overview,
 };
 pub use update::{
-    AppSlot, Chunk, Kind, MAX_CHUNK, Offer, Outcome, Reason, Report, SlotState, Verdict, Want,
+    AppSlot, Battery, Chunk, Held, ID_LEN, Id, Invalid, Kind, MAX_CHUNK, Offer, Outcome, Reason,
+    Report, SlotState, TAG_MAX, Tag, Using, Verdict, Want, Why,
 };
 pub use wire::{
-    EncodeError, Error, FromDevice, Hello, Message, Read, ToDevice, decode, encode, encode_into,
+    ADDON_HEADER, EncodeError, Error, FromDevice, Hello, Message, Read, ToDevice, decode, encode,
+    encode_into,
 };
+
+/// The most one message may take to be sure of crossing a low-power radio in one frame: a
+/// Zigbee frame with network security and a manufacturer-specific ZCL header leaves 76
+/// bytes of the 127. Thread carries it in at most two fragments.
+pub const FRAME_LIMIT: usize = 76;
+
+/// What a small message should stay under: one Thread frame (127 bytes, minus MAC and link
+/// security, compressed IPv6 to an off-mesh address, UDP, CoAP and a relay's mesh header) leaves 58.
+pub const FRAME_TARGET: usize = 58;
 
 /// The protocol version.
 ///

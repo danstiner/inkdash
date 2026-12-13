@@ -13,6 +13,7 @@ use esp_idf_svc::hal::i2c::I2cDriver;
 use esp_idf_svc::hal::task::asynch::Notification;
 use esp_idf_svc::sys;
 use gt911::Gt911;
+use link::{NOTE_EVERY, Note, Streak};
 use render::{Mailbox, Queue};
 use sht4x::schedule::{Schedule, Step};
 
@@ -38,6 +39,9 @@ struct Shared {
     reports: Queue<Stamped>,
     /// What the link thread last posted, for the UI loop.
     mail: Mailbox<Update>,
+    /// Whether the dashboard says the add-on is out of reach. Beside the mailbox because a post
+    /// must carry a whole `Update`, which the watcher has not got.
+    offline: AtomicBool,
     stats: Stats,
 }
 
@@ -62,11 +66,25 @@ impl Waker {
     }
 }
 
+impl Waker {
+    /// Says whether the add-on is out of reach, and wakes the UI loop if that changed.
+    pub fn set_offline(&self, offline: bool) {
+        if self.shared.offline.swap(offline, Ordering::AcqRel) != offline {
+            self.shared.reports.wake();
+        }
+    }
+
+    /// Ends the mark with no wake, for the post that follows it: the UI then takes both at once.
+    pub fn clear_offline(&self) {
+        self.shared.offline.store(false, Ordering::Release);
+    }
+}
+
 /// The I/O thread's end of the report queue and the shared state: it sends reports and readings.
 pub struct Worker {
     shared: Arc<Shared>,
     warned: Option<Instant>,
-    sensor_warned: Option<Instant>,
+    sensor: Streak,
 }
 
 pub fn pair() -> (Io, Worker) {
@@ -76,6 +94,7 @@ pub fn pair() -> (Io, Worker) {
         wake: Notification::new(),
         reports: Queue::new(QUEUE),
         mail: Mailbox::new(Update::new()),
+        offline: AtomicBool::new(false),
         stats: Stats::default(),
     });
     (
@@ -85,7 +104,7 @@ pub fn pair() -> (Io, Worker) {
         Worker {
             shared,
             warned: None,
-            sensor_warned: None,
+            sensor: Streak::new(NOTE_EVERY),
         },
     )
 }
@@ -101,6 +120,11 @@ impl Io {
     /// Swaps the link's last post for `into`, if there is one the UI has not taken.
     pub fn take_update(&self, into: &mut Update) -> bool {
         self.shared.mail.take(into)
+    }
+
+    /// Whether the add-on is out of reach, as the watcher last said.
+    pub fn offline(&self) -> bool {
+        self.shared.offline.load(Ordering::Acquire)
     }
 
     /// Waits up to `timeout` for a report or the link's wake, which ends the wait with `None`.
@@ -147,7 +171,7 @@ impl Worker {
         unsafe { sys::vTaskPrioritySet(std::ptr::null_mut(), PRIORITY) };
         // SAFETY: a null handle names the calling task.
         let priority = unsafe { sys::uxTaskPriorityGet(std::ptr::null_mut()) };
-        log::info!("io: core {:?}, priority {priority}", cpu::core());
+        log::info!("io thread on core {:?}, priority {priority}", cpu::core());
         let mut touch = match Touch::new(&mut i2c, pin, gt) {
             Ok(touch) => touch,
             Err(e) => {
@@ -159,16 +183,23 @@ impl Worker {
         // The first reading is taken now, so the UI has one before the first minute is out.
         let epoch = Instant::now();
         let mut sht = Schedule::new(Duration::ZERO);
-        let mut last_error: Option<Instant> = None;
+        let mut failing = Streak::new(NOTE_EVERY);
         loop {
             let wait = sht.deadline().saturating_sub(epoch.elapsed());
             match touch.next(&mut i2c, wait, &shared.wake, &shared.stats) {
-                Ok(Some(report)) => self.send(report),
-                Ok(None) => {}
+                Ok(report) => {
+                    if let Some(n) = failing.recovered() {
+                        log::info!("touch working again after {n} errors");
+                    }
+                    if let Some(report) = report {
+                        self.send(report);
+                    }
+                }
                 Err(e) => {
-                    if last_error.is_none_or(|t| t.elapsed() >= ERROR_EVERY) {
-                        last_error = Some(Instant::now());
-                        log::error!("touch: {e:?}");
+                    match failing.failed(Instant::now()) {
+                        Some(Note::First) => log::error!("touch: {e:?}"),
+                        Some(still) => log::error!("touch still failing, {still}"),
+                        None => {}
                     }
                     // A failing bus returns at once; do not spin on it.
                     std::thread::sleep(Duration::from_millis(10));
@@ -199,17 +230,21 @@ impl Worker {
                     .celsius
                     .lock()
                     .unwrap_or_else(|e| e.into_inner()) = Some((c, Instant::now()));
-                log::info!("temperature: {c:.1} C");
+                if let Some(n) = self.sensor.recovered() {
+                    log::info!("temperature: reading again after {n} errors");
+                }
+                log::debug!("temperature: {c:.1} C");
                 #[cfg(feature = "bench")]
                 stack();
             }
             Step::Failed(e) => {
-                if self
-                    .sensor_warned
-                    .is_none_or(|t| t.elapsed() >= ERROR_EVERY)
-                {
-                    self.sensor_warned = Some(Instant::now());
-                    log::error!("temperature: {e:?}; keeping the last reading");
+                // Handled: the last reading stands.
+                match self.sensor.failed(Instant::now()) {
+                    Some(Note::First) => {
+                        log::warn!("temperature: {e:?}; keeping the last reading");
+                    }
+                    Some(still) => log::warn!("temperature: still failing, {still}"),
+                    None => {}
                 }
             }
         }

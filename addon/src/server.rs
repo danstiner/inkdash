@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use protocol::{
-    AppSlot, CURRENT, Context, FromDevice, Hello, Read, Report, Secret, SlotState, ToDevice,
-    decode, encode,
+    ADDON_HEADER, AppSlot, CURRENT, Context, FromDevice, Held, Hello, Invalid, Read, Report,
+    Secret, SlotState, ToDevice, Using, Why, decode, encode,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
@@ -127,7 +127,7 @@ fn stamped(state: &[u8], context: Context) -> Vec<u8> {
     }
 }
 
-/// The line logged for a device's report, naming its builds — nothing of the house.
+/// The line logged for a device's report: its builds and its locale pack, nothing of the house.
 fn describe(hello: &Hello, report: &Report) -> String {
     let slot = match report.slot {
         AppSlot::Ota0 => "ota_0",
@@ -138,21 +138,39 @@ fn describe(hello: &Hello, report: &Report) -> String {
         SlotState::Pending => "pending",
         SlotState::NoRollbackState => "no rollback state",
     };
-    let id = |id: Option<u64>| id.map_or("none".into(), |id| format!("{id:016x}"));
-    let fonts = match report.fonts_found {
-        Some(found) if report.fonts_in_use => format!("fonts {found:016x} in use"),
-        found => format!(
-            "fonts built-in, wants {:016x}, has {}, staged {}",
-            report.fonts_wanted,
-            id(found),
-            id(report.fonts_staged)
-        ),
+    let held = match report.locale {
+        Held::Empty => "nothing".to_string(),
+        Held::Invalid(Invalid::Short) => "a pack that is too short".to_string(),
+        Held::Invalid(Invalid::Hash) => "a pack that does not hash".to_string(),
+        Held::Invalid(Invalid::Entry) => "a pack with a bad entry".to_string(),
+        Held::Header { format, tag, id } => format!("{tag} format {format} {id}"),
+    };
+    let locale = match (report.using, report.locale) {
+        (Using::Pack, Held::Header { format, tag, id }) => {
+            format!("locale {tag} format {format} {id} in use")
+        }
+        (Using::Pack, _) => format!("locale pack in use; partition holds {held}"),
+        (Using::BuiltIn(why), _) => {
+            let why = match why {
+                Why::NoPack => "no pack",
+                Why::Format => "format",
+                Why::MissingFont => "missing font",
+                Why::BadFont => "bad font",
+                Why::Guard => "guard",
+                Why::Updating => "updating",
+                Why::NotSettled => "not settled",
+            };
+            format!("locale built-in ({why}); partition holds {held}")
+        }
     };
     format!(
-        "device {}: app {:016x} {} on {slot}, {state}; {fonts}",
+        "device {}: app {} {} on {slot}, {state}; {locale}",
         hello.device, report.app, hello.firmware
     )
 }
+
+/// This add-on's build, `version+commit` (see build.rs), which the device logs.
+pub const VERSION: &str = env!("INKDASH_VERSION");
 
 /// Everything a connection needs, shared among connections.
 pub struct Server<A, C> {
@@ -194,9 +212,13 @@ where
         let (Ok(Ok(ws)), Some(hello)) = (upgrade, hello) else {
             return;
         };
-        log::debug!("server: {} connected", hello.device);
+        log::info!(
+            "server: {} connected, firmware {}",
+            hello.device,
+            hello.firmware
+        );
         self.talk(ws, &hello).await;
-        log::debug!("server: {} gone", hello.device);
+        log::info!("server: {} gone", hello.device);
     }
 
     /// The upgrade's rules: the path, then the hello, then [`Self::authorize`].
@@ -223,6 +245,10 @@ where
             return Err(reply(StatusCode::UNAUTHORIZED));
         }
         *hello = Some(found);
+        let mut response = response;
+        response
+            .headers_mut()
+            .insert(ADDON_HEADER, http::HeaderValue::from_static(VERSION));
         Ok(response)
     }
 
@@ -389,7 +415,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::{TimeZone, UtcMillis};
+    use protocol::{Id, Tag, TimeZone, UtcMillis};
 
     #[test]
     fn bytes_that_are_not_a_state_go_out_as_they_are() {
@@ -412,40 +438,61 @@ mod tests {
         }
     }
 
+    fn pack_held() -> Held {
+        Held::Header {
+            format: 1,
+            tag: Tag::new("en").unwrap(),
+            id: Id::new([0xcd; 16]),
+        }
+    }
+
     fn report() -> Report {
         Report {
             slot: AppSlot::Ota1,
             state: SlotState::Confirmed,
-            app: 0x00ab_cdef_0123_4567,
-            fonts_wanted: 0x1111,
-            fonts_found: Some(0x1111),
-            fonts_in_use: true,
-            fonts_staged: None,
+            app: Id::new([0xab; 16]),
+            locale: pack_held(),
+            using: Using::Pack,
+            battery: None,
         }
     }
 
     #[test]
-    fn the_report_line_names_the_build_and_its_fonts() {
+    fn the_report_line_names_the_build_and_the_pack_in_use() {
         assert_eq!(
             describe(&hello(), &report()),
-            "device inkdash-a1b2c3: app 00abcdef01234567 0.4.0 on ota_1, confirmed; \
-             fonts 0000000000001111 in use"
+            "device inkdash-a1b2c3: app abababababababab 0.4.0 on ota_1, confirmed; \
+             locale en format 1 cdcdcdcdcdcdcdcd in use"
         );
     }
 
     #[test]
-    fn the_report_line_says_what_the_fonts_lack() {
+    fn the_report_line_says_why_the_built_in_is_used_and_what_the_partition_holds() {
         let report = Report {
             state: SlotState::NoRollbackState,
-            fonts_found: None,
-            fonts_in_use: false,
-            fonts_staged: Some(0x2222),
+            using: Using::BuiltIn(Why::BadFont),
             ..report()
         };
         assert_eq!(
             describe(&hello(), &report),
-            "device inkdash-a1b2c3: app 00abcdef01234567 0.4.0 on ota_1, no rollback state; \
-             fonts built-in, wants 0000000000001111, has none, staged 0000000000002222"
+            "device inkdash-a1b2c3: app abababababababab 0.4.0 on ota_1, no rollback state; \
+             locale built-in (bad font); partition holds en format 1 cdcdcdcdcdcdcdcd"
+        );
+        let empty = Report {
+            locale: Held::Empty,
+            using: Using::BuiltIn(Why::NoPack),
+            ..report
+        };
+        assert!(
+            describe(&hello(), &empty)
+                .ends_with("locale built-in (no pack); partition holds nothing")
+        );
+        let damaged = Report {
+            locale: Held::Invalid(Invalid::Hash),
+            ..empty
+        };
+        assert!(
+            describe(&hello(), &damaged).ends_with("partition holds a pack that does not hash")
         );
     }
 

@@ -9,6 +9,7 @@ mod glyphs;
 mod icons;
 mod looks;
 mod navigation;
+mod offline;
 mod reach;
 mod runner;
 mod text;
@@ -555,6 +556,34 @@ fn main() {
                 clock::the_frame_after_many_minutes_equals_a_fresh_render,
             ),
             Case::new(
+                "the_mark_under_the_date_comes_and_goes_as_one_small_update",
+                offline::the_mark_under_the_date_comes_and_goes_as_one_small_update,
+            ),
+            Case::new(
+                "a_minute_and_the_mark_are_two_updates",
+                offline::a_minute_and_the_mark_are_two_updates,
+            ),
+            Case::new(
+                "the_mark_keeps_a_gap_wider_than_two_ink_bleeds_from_the_time",
+                offline::the_mark_keeps_a_gap_wider_than_two_ink_bleeds_from_the_time,
+            ),
+            Case::new(
+                "without_a_clock_the_mark_is_an_icon_in_the_margin_s_tray",
+                offline::without_a_clock_the_mark_is_an_icon_in_the_margin_s_tray,
+            ),
+            Case::new(
+                "the_mark_is_in_one_place_at_a_time",
+                offline::the_mark_is_in_one_place_at_a_time,
+            ),
+            Case::new(
+                "the_tray_is_empty_unless_something_is_wrong",
+                offline::the_tray_is_empty_unless_something_is_wrong,
+            ),
+            Case::new(
+                "dashboard_offline_golden",
+                offline::dashboard_offline_golden,
+            ),
+            Case::new(
                 "a_cut_reports_its_box_in_screen_pixels",
                 cuts::a_cut_reports_its_box_in_screen_pixels,
             ),
@@ -731,6 +760,18 @@ fn main() {
             Case::new(
                 "a_minute_ahead_of_a_page_change_is_replaced_by_it",
                 runner::a_minute_ahead_of_a_page_change_is_replaced_by_it,
+            ),
+            Case::new(
+                "all_seven_weekday_turns_are_one_gc16",
+                runner::all_seven_weekday_turns_are_one_gc16,
+            ),
+            Case::new(
+                "weekday_turns_in_other_languages_are_one_gc16",
+                runner::weekday_turns_in_other_languages_are_one_gc16,
+            ),
+            Case::new(
+                "midnight_and_its_cleanup_are_one_gc16_over_the_digits_and_the_names",
+                runner::midnight_and_its_cleanup_are_one_gc16_over_the_digits_and_the_names,
             ),
         ],
     )

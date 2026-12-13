@@ -2,31 +2,41 @@
 //! press or a release. The renderer's other stages (Slint, the pipeline's area lists) are not
 //! counted here: only the scheduler is.
 //!
-//! The counting allocator is global, so the tests take turns.
+//! The count is per thread, so a neighbouring test or the harness is not counted.
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::convert::Infallible;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Duration;
 
 use render::{ControlBox, Controller, E1003, Frame, Look, Rect, Scheduler, Update, Waveform};
 
-static CALLS: AtomicUsize = AtomicUsize::new(0);
-static TURN: Mutex<()> = Mutex::new(());
+thread_local! {
+    // Per thread, so that a neighbouring test, or the harness, is not counted. A `const`
+    // `Cell` needs no registration and no destructor, so reading it allocates nothing.
+    static CALLS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn calls() -> usize {
+    CALLS.try_with(Cell::get).unwrap_or(0)
+}
+
+fn count() {
+    let _ = CALLS.try_with(|c| c.set(c.get() + 1));
+}
 
 struct Counting;
 
 // SAFETY: every method forwards to `System` with the same arguments, so `System`'s
-// guarantees hold unchanged; the only addition is a relaxed counter bump.
+// guarantees hold unchanged; the only addition is a counter bump.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        CALLS.fetch_add(1, Relaxed);
+        count();
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        CALLS.fetch_add(1, Relaxed);
+        count();
         unsafe { System.alloc_zeroed(layout) }
     }
 
@@ -35,7 +45,7 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        CALLS.fetch_add(1, Relaxed);
+        count();
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 }
@@ -81,17 +91,13 @@ impl Controller for Idle {
 
 #[test]
 fn a_press_and_its_release_allocate_nothing() {
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let drawn = Rect::new(100, 100, 200, 80);
     let boxes = ControlBox {
         drawn,
         tap: Rect::new(84, 84, 232, 112),
     };
     let area = drawn.aligned(&E1003);
-    let look = Look {
-        area,
-        release: Waveform::Du,
-    };
+    let look = Look { area };
     let (shown, pressed) = (Frame::new(E1003), Frame::filled(E1003, 0));
     let (shown, pressed) = (&shown.levels, &pressed.levels);
     let mut s = Scheduler::new(E1003);
@@ -120,11 +126,11 @@ fn a_press_and_its_release_allocate_nothing() {
         press(&mut s, &mut c);
     }
     assert!(s.settled());
-    let before = CALLS.load(Relaxed);
+    let before = calls();
     for _ in 0..50 {
         press(&mut s, &mut c);
     }
-    assert_eq!(CALLS.load(Relaxed) - before, 0);
+    assert_eq!(calls() - before, 0);
 }
 
 fn control(x: u16, y: u16) -> (ControlBox, Look) {
@@ -132,7 +138,6 @@ fn control(x: u16, y: u16) -> (ControlBox, Look) {
     let tap = Rect::new(x - 16, y - 16, 232, 112);
     let look = Look {
         area: drawn.aligned(&E1003),
-        release: Waveform::Du,
     };
     (ControlBox { drawn, tap }, look)
 }
@@ -147,7 +152,6 @@ fn settle(s: &mut Scheduler, c: &mut Idle, shown: &[u16], pressed: &[u16]) {
 
 #[test]
 fn a_page_turn_a_change_and_a_page_of_looks_allocate_nothing() {
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let (shown, pressed) = (Frame::new(E1003), Frame::filled(E1003, 0));
     let (shown, pressed) = (&shown.levels, &pressed.levels);
     // Two pages of 40 controls each, side by side on a grid, no two overlapping.
@@ -208,9 +212,9 @@ fn a_page_turn_a_change_and_a_page_of_looks_allocate_nothing() {
     for _ in 0..2 {
         round(&mut s, &mut c);
     }
-    let before = CALLS.load(Relaxed);
+    let before = calls();
     for _ in 0..5 {
         round(&mut s, &mut c);
     }
-    assert_eq!(CALLS.load(Relaxed) - before, 0);
+    assert_eq!(calls() - before, 0);
 }

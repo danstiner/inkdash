@@ -69,7 +69,7 @@ The controller keeps an image in its own memory. A load changes that memory and 
 
 **The fast table.** Declaring 45 °C picks a warmer waveform table, on which DU takes about 180 ms in place of 0.30–0.33 s (measured), but under-drives the ink at room temperature. Presses use it (`Controller::fast_table`). It is left on between presses, so a touch does not pay for the switch, about 20 ms (measured).
 
-**A look.** `Look` is a control's area and the waveform that releases it. Its pixels are in the pressed frame, at the control's place. `Pipeline::looks` lays one down whole: the control's clip box (its drawn box on the grid) is copied from the kept frame, then Slint's rows for the pressed state are drawn over it, through the cut zone (`Zones::cut`) so that every pixel of the drawn box is black or white, text included, and DU can show it. The area is what Slint redrew within the clip box; the kept pixels around the control's ink are the same in both frames.
+**A look.** `Look` is a control's area. Its pixels are in the pressed frame, at the control's place. `Pipeline::looks` lays one down whole: the control's clip box (its drawn box on the grid) is copied from the kept frame, then Slint's rows for the pressed state are drawn over it, through the cut zone (`Zones::cut`) so that every pixel of the drawn box is black or white, text included, and DU can show it. The area is what Slint redrew within the clip box; the kept pixels around the control's ink are the same in both frames.
 
 Controls never overlap: a test holds the drawn boxes of every page apart. `Scheduler::set_controls` applies the rule to the drawn boxes on the grid, in two passes: the controls that stay first, then the new ones in order. A new control that overlaps one already placed is not asked for a look, so a touch on it shows no press; the log says so once for the page. Stale looks do not count, but a new control waits to load its look until an overlapping stale control still pressed on the panel has been released.
 
@@ -78,10 +78,21 @@ Controls never overlap: a test holds the drawn boxes of every page apart. `Sched
 | Before a touch | load the area from the pressed frame | fast |
 | Touch | display, DU | fast |
 | Once the pressed ink has run | switch table, load the area from the kept frame | real |
-| Lift | display, DU or GC16 | real |
+| Lift | display, DU (GC16 if a GC16 update went over the held control) | real |
 | After the release | load the area from the pressed frame, switch table | fast |
 
-- The release is GC16 when a pixel the press changed ends grey, as antialiased text does, and DU otherwise (`Slot` in `press.rs`). It runs on the real table, so the pixels the press under-drove are driven in full.
+**The release rule.** A page's first draw is antialiased, in GC16, and a press shows its black-and-white look in DU. From a control's first press until the next whole-screen draw, the control's box is black and white. A whole-screen draw is a page turn or an `advance` that sends the whole screen; a partial `redraw` ends it too, as it draws every pixel, but a GC16 update over the box does not, and neither does the scheduler's overflow GC16:
+
+- When the press's ink starts, the box (the drawn box inside the look's area) is thresholded in the kept frame, and listed in the pipeline (`Pipeline::black_and_white`, called by `Runner::step` from `Scheduler::take_inked`). Every later draw through the box is thresholded as it is compared (`black_and_white_row`), so the release, a checkbox tick or a counter inside the box ends black or white and goes out as DU on the real table.
+- The kept frame always equals what the panel shows, so the box is listed only once the press is inked. A press forgotten before its ink, because an update went over its control first, lists nothing.
+- A GC16 update over a held control makes its release GC16, and the queued updates that meet it.
+- A `redraw`, and an `advance` that sends the whole screen, draw every box antialiased again and empty the list; the second draws only the listed boxes again, not the page. A box whose control has gone or moved, and is not pressed on the panel, is dropped at the next change and drawn again too (`Pipeline::drop_boxes`). The list holds 64 boxes; a press that would be the 65th is not listed and its release is GC16.
+- A press under-drives on the fast table, and a DU release does not drive a pixel that keeps the level the press gave it. Those pixels stay slightly light until a GC16 of their area. This is accepted; the midnight cleanup restores them.
+
+**The DU areas.** The scheduler keeps the areas it has shown with DU since they last had a GC16 (`Scheduler::du_areas`, `DuAreas` in `du.rs`): press and release inks, and every DU update, such as the clock's digits. It is a list of 32 areas, made at start. An area that overlaps or touches another joins it, as their union. A GC16 show removes every area it holds; a whole-screen one empties the list. If the list is full, a `whole` flag says the whole screen may hold DU, and nothing is dropped. The boxes that are black and white are a separate list in the pipeline, as they must be exact: they end as above, not at a GC16 over them. So a cleanup reads both lists.
+
+**The midnight cleanup.** On the first draw of each new local day (`dashboard::cleanup_due`: the date is later than that of the last cleanup, whatever the labels say or the add-on has sent), in the same pass as the change, `Runner::clean_up` restores everything that is not antialiased. The boxes end and are drawn as the page is (`Pipeline::release_boxes`); nothing is sent for that draw, as the GC16 covers it. Then every box, every DU area and every update still waiting is aligned and sent as GC16. The caller names rects that join what meets them into one update: the dashboard passes the clock's slot, so the digits and the names are always one GC16, however far apart their first changed glyphs are. With more than four areas, half the screen covered, or the DU list overflowed, it is one GC16 of the whole screen instead. Once they are shown, both lists are empty, unless a press was inked meanwhile, which lists its box and its area again. The cleanup's own areas are in a buffer made at start; the draw of the boxes allocates as any change does.
+
 - A press is shown in full even if the finger lifts sooner (`Scheduler::wants`).
 - The kept frame always holds the screen with nothing pressed. A look is drawn into the pressed frame, and a touch does not reach the Slint component until it lifts as a tap (`Runner::step`). So nothing is swapped in or out of the kept frame, and a change during a hold is drawn into it like any other.
 - The firmware loads everything into one image buffer. An update over a control's area overwrites the look waiting there, so that control is out of date and takes no touch until its look is taken and loaded again (`Scheduler::update`, `Scheduler::set_controls`). A control with no update over it keeps its look.
@@ -109,12 +120,11 @@ A minute is one DU update, with no flash.
 - A new hour changes the hours, and the minutes if they change: one DU update over both, or one for each, inside the zone.
 - The runner takes a minute through `change`. Queued with a page's GC16, a minute inside it is absorbed into it, and one ahead of it is replaced by it.
 
-What flashes, as GC16: midnight, when the day's names change. The names' update is GC16 on its own, 32 px or more from the digits, which are one DU update over the hours and minutes; a change in the hours' digit count (10:00 and 1:00 in 12-hour, 0:00 in 24-hour with no leading zero) moves nothing outside the cut, so it is DU. Nothing else flashes.
+What flashes, as GC16: the midnight cleanup, one GC16 over the clock's digits and names (and any other area left in DU or black and white), which includes the day's names changing. Every other minute is DU over the hours and minutes; a change in the hours' digit count (10:00 and 1:00 in 12-hour, 0:00 in 24-hour with no leading zero) moves nothing outside the cut, so it is DU. Nothing else flashes.
 
 ## Text
 
-- The fonts are six files, packed by `crates/ui/build.rs` into one image (`crates/fontimage`). The desktop and the tests compile them in (`ui::fonts::FILES`); the firmware reads them from its `fonts` partition, mapped and registered where they lie in flash, uncopied. Slint rasterises glyphs from them as it draws. No glyphs are baked in at build time.
-- The firmware accepts the partition only if its hash is the one the build made. Otherwise it logs an error and draws every style in a built-in font (Zen Kaku Gothic Antique Medium, Latin only), never a mixed set.
+- The firmware accepts any valid locale pack in the partition that holds every font the styles need, by role (`sans`, `serif`, `emoji`) and weight slot (400, 500, 700: what the styles ask for, whatever weight the file itself has). A pack's fonts must also pass a check of their tables. The check runs on core 0 while the panel is set up, at a priority below everything but the idle task. Otherwise it logs an error and draws every style in a built-in Latin-only font, never a mixed set.
 - Text is antialiased. An edge pixel rounds to one of the 16 levels, so an update that draws text ends grey and is shown with GC16.
 - A pressed look is an exception, and so is text in one of the component's cut areas: the cut makes it black and white, and an update that changes only that text is DU.
 

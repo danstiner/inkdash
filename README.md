@@ -40,11 +40,13 @@ macOS's built-in CH34x driver names the port `/dev/cu.usbserial-*` instead; set 
 
 `scripts/flash.sh --first` builds and flashes the firmware; the first flash needs `--first`, after that `scripts/flash.sh` is enough.
 
-Every flash resets the update slot to `ota_0` and writes the fonts partition (espflash skips the write when the flash already holds the same image); `--first` also clears the crash-dump and log partitions.
+Every flash resets the update slot to `ota_0` and writes the `locale` partition with the English locale pack (espflash skips the write when the flash already holds the same pack); `--first` also clears the crash-dump and log partitions.
 
-The partition layout changed (fonts, a larger cache, `coredump` and `log` moved), so a device flashed under the old layout needs `--first` once: its new `coredump` and `log` partitions sit over stale bytes of the old `cache` and `storage`.
+The partition layout changed (`locale`, a larger cache, `coredump` and `log` moved), so a device flashed under the old layout needs `--first` once: its new `coredump` and `log` partitions sit over stale bytes of the old `cache` and `storage`.
 
 The device's log goes to `out/device.log` (`scripts/flash.sh [--first] [SECONDS]` records SECONDS of it, 30 by default) and is printed when the script ends.
+
+A line reads `     8.406 I firmware: page start -> dashboard: 2919 ms in all`: seconds since boot, the level (`E W I D T`), the module path, the message. The log shows info and above; `FEATURES=debug-log scripts/flash.sh` shows debug for everything.
 
 `scripts/bench.sh [SECONDS]` flashes a build with the benchmark cases, which run without a finger, records `out/bench.log` until `bench: done`, prints the `bench`, `turn`, `load`, `hash` and `cores` lines and fails if a page's hash differs from the desktop's. `FEATURES=bench,clock scripts/bench.sh 1500` adds the SPI clock test, which reads loads back at each clock and takes about ten minutes.
 

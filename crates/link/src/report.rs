@@ -1,11 +1,12 @@
 //! The device's report of itself, made from the facts the firmware reads.
 
-use protocol::{AppSlot, Report, SlotState};
+use protocol::{AppSlot, Battery, FRAME_LIMIT, Held, ID_LEN, Id, Report, SlotState, Using};
 
-/// Room for any encoded report: the envelope and seven fields, five of them 8-byte numbers.
-pub const REPORT_BYTES: usize = 48;
+/// Room for any encoded report: the one frame the protocol allows a message. The largest
+/// report is 72 bytes, which a test pins.
+pub const REPORT_BYTES: usize = FRAME_LIMIT;
 
-/// What the firmware reads from the bootloader, the app descriptor and the fonts.
+/// What the firmware reads from the bootloader, the app descriptor and the locale partition.
 #[derive(Clone, Copy, Debug)]
 pub struct Facts<'a> {
     /// The running partition's label.
@@ -13,10 +14,12 @@ pub struct Facts<'a> {
     pub state: SlotState,
     /// The app descriptor's ELF SHA-256, as espflash wrote it.
     pub elf_sha256: &'a [u8],
-    pub fonts_wanted: u64,
-    pub fonts_found: Option<u64>,
-    pub fonts_in_use: bool,
-    pub fonts_staged: Option<u64>,
+    /// What the `locale` partition holds.
+    pub locale: Held,
+    /// What the device draws with.
+    pub using: Using,
+    /// `None` until the firmware reads the battery.
+    pub battery: Option<Battery>,
 }
 
 /// Why a report could not be made.
@@ -46,10 +49,9 @@ pub fn app_slot(label: &str) -> Option<AppSlot> {
     }
 }
 
-/// An app's id: the first 8 bytes of its ELF's SHA-256, big-endian, so its hex is the hash's
-/// first 16 digits.
-pub fn app_id(elf_sha256: &[u8]) -> Option<u64> {
-    Some(u64::from_be_bytes(elf_sha256.get(..8)?.try_into().ok()?))
+/// An app's id: the first 16 bytes of its ELF's SHA-256.
+pub fn app_id(elf_sha256: &[u8]) -> Option<Id> {
+    Some(Id::new(elf_sha256.get(..ID_LEN)?.try_into().ok()?))
 }
 
 pub fn report(facts: &Facts) -> Result<Report, Unreported> {
@@ -57,16 +59,15 @@ pub fn report(facts: &Facts) -> Result<Report, Unreported> {
         slot: app_slot(facts.slot_label).ok_or(Unreported::UnknownSlot)?,
         state: facts.state,
         app: app_id(facts.elf_sha256).ok_or(Unreported::NoAppHash)?,
-        fonts_wanted: facts.fonts_wanted,
-        fonts_found: facts.fonts_found,
-        fonts_in_use: facts.fonts_in_use,
-        fonts_staged: facts.fonts_staged,
+        locale: facts.locale,
+        using: facts.using,
+        battery: facts.battery,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use protocol::{FromDevice, Read, decode, encode_into};
+    use protocol::{FromDevice, Invalid, Read, TAG_MAX, Tag, Why, decode, encode_into};
 
     use super::*;
 
@@ -74,15 +75,22 @@ mod tests {
         std::array::from_fn(|i| i as u8 + 0xa0)
     }
 
+    fn pack() -> Held {
+        Held::Header {
+            format: 1,
+            tag: Tag::new("en").unwrap(),
+            id: Id::new([7; ID_LEN]),
+        }
+    }
+
     fn facts(sha: &[u8]) -> Facts<'_> {
         Facts {
             slot_label: "ota_1",
             state: SlotState::Pending,
             elf_sha256: sha,
-            fonts_wanted: 0x0123_4567_89ab_cdef,
-            fonts_found: Some(0xfedc_ba98_7654_3210),
-            fonts_in_use: false,
-            fonts_staged: None,
+            locale: pack(),
+            using: Using::Pack,
+            battery: None,
         }
     }
 
@@ -94,22 +102,29 @@ mod tests {
             Ok(Report {
                 slot: AppSlot::Ota1,
                 state: SlotState::Pending,
-                app: 0xa0a1_a2a3_a4a5_a6a7,
-                fonts_wanted: 0x0123_4567_89ab_cdef,
-                fonts_found: Some(0xfedc_ba98_7654_3210),
-                fonts_in_use: false,
-                fonts_staged: None,
+                app: Id::new(sha[..ID_LEN].try_into().unwrap()),
+                locale: pack(),
+                using: Using::Pack,
+                battery: None,
             })
         );
     }
 
     #[test]
+    fn what_the_partition_lacks_and_why_the_built_in_is_used_pass_through() {
+        let sha = sha();
+        let mut f = facts(&sha);
+        f.locale = Held::Invalid(Invalid::Hash);
+        f.using = Using::BuiltIn(Why::NoPack);
+        let r = report(&f).unwrap();
+        assert_eq!(r.locale, Held::Invalid(Invalid::Hash));
+        assert_eq!(r.using, Using::BuiltIn(Why::NoPack));
+    }
+
+    #[test]
     fn the_app_id_is_the_hashs_first_digits() {
-        assert_eq!(
-            format!("{:016x}", app_id(&sha()).unwrap()),
-            "a0a1a2a3a4a5a6a7"
-        );
-        assert_eq!(app_id(&sha()[..7]), None);
+        assert_eq!(app_id(&sha()).unwrap().to_string(), "a0a1a2a3a4a5a6a7");
+        assert_eq!(app_id(&sha()[..ID_LEN - 1]), None);
     }
 
     #[test]
@@ -121,20 +136,28 @@ mod tests {
         assert_eq!(report(&facts(&sha[..3])), Err(Unreported::NoAppHash));
     }
 
+    /// The protocol pins this report at 72 bytes, within its frame limit; the buffer is that
+    /// limit, so no guess of ours can fall behind.
     #[test]
     fn the_biggest_report_fits_and_reads_back() {
         let r = Report {
             slot: AppSlot::Ota1,
             state: SlotState::NoRollbackState,
-            app: u64::MAX,
-            fonts_wanted: u64::MAX,
-            fonts_found: Some(u64::MAX),
-            fonts_in_use: true,
-            fonts_staged: Some(u64::MAX),
+            app: Id::new([0xff; ID_LEN]),
+            locale: Held::Header {
+                format: u16::MAX,
+                tag: Tag::new(&"a".repeat(TAG_MAX)).unwrap(),
+                id: Id::new([0xff; ID_LEN]),
+            },
+            using: Using::BuiltIn(Why::NotSettled),
+            battery: Some(Battery {
+                percent: 100,
+                charging: true,
+            }),
         };
         let mut buf = [0; REPORT_BYTES];
         let n = encode_into(&FromDevice::Report(r), &mut buf).unwrap();
-        assert!(n > REPORT_BYTES - 8, "the buffer is far too large: {n}");
+        assert_eq!(n, 72);
         assert!(matches!(
             decode::<FromDevice>(&buf[..n]),
             Ok(Read::Message(FromDevice::Report(back))) if back == r

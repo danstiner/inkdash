@@ -44,6 +44,8 @@ pub struct Seen<'a> {
     /// When the add-on was last heard, by its clock.
     pub last_heard: Option<UtcMillis>,
     pub now: Option<UtcMillis>,
+    /// The add-on has been out of reach long enough to say so (`link::confirm::offline`).
+    pub offline: bool,
 }
 
 /// The clock's text: the time, and the day the add-on sent.
@@ -148,6 +150,7 @@ fn sample_seen<'a>(home: &'a DashState<'a>, minutes: i64) -> Seen<'a> {
         heard: Heard::Online,
         last_heard: Some(home.context.now),
         now: Some(UtcMillis(home.context.now.0 + minutes * 60_000)),
+        offline: false,
     }
 }
 
@@ -170,12 +173,16 @@ pub fn show(app: &App, seen: &Seen, widest: &mut Widest) {
     );
     let (hours_width, rest_width) =
         widest.widths(&text.widest_hours, &widest_rest, |t| app.display_width(t));
+    let has_clock = !text.hours.is_empty();
     shown.set_hours(text.hours.into());
     shown.set_rest(rest.into());
     shown.set_hours_width(hours_width);
     shown.set_rest_width(rest_width);
     shown.set_weekday(text.weekday.into());
     shown.set_date(text.date.into());
+    let status = app.global::<crate::Status>();
+    status.set_offline(seen.offline);
+    status.set_clock(has_clock);
 }
 
 /// Shows `sample_state` at 09:41.
@@ -189,6 +196,30 @@ pub fn show_sample(app: &App) {
 pub fn show_sample_at(app: &App, widest: &mut Widest, minute: i64) {
     let home = sample_state();
     show(app, &sample_seen(&home, minute), widest);
+}
+
+/// The clock's slot, Top 1: its digits and its names both lie inside it.
+pub fn clock_slot(app: &App) -> render::Rect {
+    let g = app.global::<crate::Grid>();
+    render::Rect::new(
+        g.invoke_left(0) as u16,
+        g.get_top_y() as u16,
+        g.invoke_span(8) as u16,
+        g.get_top_height() as u16,
+    )
+}
+
+/// The local day at `seen.now`, in days since the epoch; none before a state and a clock reading.
+pub fn local_date(seen: &Seen) -> Option<i64> {
+    let (state, now) = (seen.state?, seen.now?);
+    Some(local_day(now, offset_ms(&state.context.tz, now)))
+}
+
+/// Whether the nightly cleanup is due: `today` is a later local day than `last_cleaned`, the
+/// day of the last cleanup or of the first look. A clock that steps back or stays on the day
+/// never makes it due again, and the labels, which come and go, do not matter.
+pub fn cleanup_due(today: i64, last_cleaned: Option<i64>) -> bool {
+    last_cleaned.is_some_and(|last| today > last)
 }
 
 /// How long until `changes_at`: nothing when no change is due, and no time when it is past.
@@ -376,7 +407,42 @@ mod tests {
             heard,
             last_heard: Some(UtcMillis(WEDNESDAY + last)),
             now: Some(UtcMillis(WEDNESDAY + now)),
+            offline: false,
         }
+    }
+
+    #[test]
+    fn the_cleanup_is_due_once_for_each_new_local_day() {
+        // The first look only notes the day.
+        assert!(!cleanup_due(100, None));
+        assert!(!cleanup_due(100, Some(100)));
+        assert!(cleanup_due(101, Some(100)));
+        // A gap of days is one cleanup, and a clock that steps back asks for none.
+        assert!(cleanup_due(105, Some(100)));
+        assert!(!cleanup_due(99, Some(100)));
+    }
+
+    #[test]
+    fn the_local_date_follows_the_offset_and_the_clock_not_the_labels() {
+        let home = state(None);
+        let at = |now: i64, heard| Seen {
+            state: Some(&home),
+            heard,
+            last_heard: Some(UtcMillis(WEDNESDAY)),
+            now: Some(UtcMillis(now)),
+            offline: false,
+        };
+        let local = |s: &Seen| local_date(s).unwrap();
+        // WEDNESDAY is the local midnight: 23:00 UTC, an hour ahead.
+        let midnight = at(WEDNESDAY, Heard::Online);
+        let before = at(WEDNESDAY - 1, Heard::Online);
+        assert_eq!(local(&midnight), local(&before) + 1);
+        // Lost for days, with the labels gone: the date still moves, as the minutes do.
+        let lost = at(WEDNESDAY + 9 * 24 * HOUR, Heard::Lost);
+        assert_eq!(local(&lost), local(&midnight) + 9);
+        assert_eq!(clock_text(&lost, &mut widest()).date, "");
+        assert!(cleanup_due(local(&lost), Some(local(&midnight))));
+        assert_eq!(local_date(&Seen::default()), None);
     }
 
     #[test]

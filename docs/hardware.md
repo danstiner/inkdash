@@ -87,7 +87,7 @@ I²C address `0x5d`. INT falls when a report is ready. Measured on the board:
 - On a Mac with the WCH driver the serial port is `/dev/cu.wchusbserial*`.
 - `scripts/flash.sh` writes the bootloader esp-idf-sys builds, which has app rollback; espflash's own does not.
 - A slot written by an update boots once as pending. It is confirmed (`ota: marked valid`) once the first frame is shown and, on a device with settings for the add-on, the add-on has made contact (its first state or a frame). A failed start-up marks it invalid and resets, and the bootloader boots the previous slot. A device without those settings confirms after the first frame.
-- A device with settings that fails to reach the add-on for 1 hour reboots, pending or not; a pending slot is rolled back by that reset. Each reboot in a row doubles the wait (2 h, 4 h, up to 24 h), and contact resets it to 1 hour. The count lives in RTC memory, not flash. Only failed attempts count, so a device that reaches the add-on rarely is not rebooted for silence, and a device without settings never is. The `short-backoff` feature shortens the times to 20 s and 80 s for testing.
+- A pending slot has 1 hour from boot to be confirmed; otherwise it is marked invalid and the device resets into the previous slot. That one deadline covers an add-on out of reach and a hang before the first frame, with or without settings. A confirmed app on a device with settings that fails to reach the add-on for 1 hour reboots. Each reboot in a row doubles the wait (2 h, 4 h, up to 24 h), and contact resets it to 1 hour. The count lives in RTC memory, not flash. Only failed attempts count, so a device that reaches the add-on rarely is not rebooted for silence, and a device without settings never is. The `short-backoff` feature shortens the waits to 20 s and 80 s, and the pending deadline to 30 s, for testing.
 
 ## Flash layout
 
@@ -97,9 +97,11 @@ I²C address `0x5d`. INT falls when a report is ready. Measured on the board:
 |---|---|---|
 | nvs, otadata, phy_init | 0x9000 | 24 KB, 8 KB, 4 KB |
 | ota_0, ota_1 | 0x20000, 0x620000 | 6 MB each |
-| fonts (mapped) | 0xC20000 | 3.5 MB |
+| locale (mapped) | 0xC20000 | 3.5 MB |
 | coredump | 0xFA0000 | 384 KB |
 | log, cache (above 16 MB) | 0x1000000, 0x1200000 | 2 MB, 12 MB |
 | storage (above 16 MB) | 0x1E00000 | the rest (2 MB) |
+
+At every start `firmware/src/flash_check.rs` verifies that addresses above 16 MB reach their own flash and do not wrap onto the same address 16 MB lower. When the check fails the firmware logs an error, and `flash_check::require()` tells every writer of `log`, `cache` and `storage` no.
 
 The log is 2 MB for capacity: it is kept until it is sent, so it must cover days without contact. The cache holds content from the add-on (pictures, recipes, other pages), stored compressed so the device can show it without Wi-Fi; it is safe to lose.

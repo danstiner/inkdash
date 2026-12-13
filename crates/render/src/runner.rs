@@ -4,8 +4,26 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
+use crate::du::{MAX_DU_AREAS, merge_through};
+use crate::pipeline::{BW_BOXES, covers_whole};
+use crate::press::{MAX_SHOWS, MAX_UPDATES};
 use crate::{ControlBox, Controller, Event, Frame, Gestures, Panel, Pipeline, PressTiming, Rect};
-use crate::{Scheduler, Update, Zones};
+use crate::{Scheduler, Update, Waveform, Zones};
+
+/// Past this many areas, after joining, a cleanup is one GC16 of the whole screen: each is a
+/// flash and a wait. Four are the clock's block and a few pressed controls.
+const CLEANUP_AREAS: usize = 4;
+
+/// Areas a cleanup gathers at most: every box, DU area, waiting update and waiting show.
+const CLEANUP_ROOM: usize = BW_BOXES + MAX_DU_AREAS + MAX_UPDATES + MAX_SHOWS;
+
+/// What `Runner::clean_up` sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cleanup {
+    /// This many GC16 updates, each over an area.
+    Areas(usize),
+    Whole,
+}
 
 /// A finger that moves this far, in px, no longer taps; this far along one axis, it swipes.
 const SLOP: u16 = 36;
@@ -74,6 +92,10 @@ pub struct Runner<T, C: Controller> {
     listened: Duration,
     events: Events,
     looks: usize,
+    /// The areas of a cleanup, in a buffer made at start.
+    cleaning: Vec<Rect>,
+    /// How long the first render took.
+    first_render: Duration,
 }
 
 impl<T, C: Controller> Runner<T, C> {
@@ -94,10 +116,13 @@ impl<T, C: Controller> Runner<T, C> {
         let mut pipeline = Pipeline::new(panel, bleed, make);
         let mut scheduler = Scheduler::new(panel);
         let cut = cuts(pipeline.next());
-        scheduler.update(pipeline.first(&Zones {
+        let began = std::time::Instant::now();
+        let first = pipeline.first(&Zones {
             pictures: &[],
             cut: &cut,
-        }));
+        });
+        let first_render = began.elapsed();
+        scheduler.update(first);
         let mut runner = Self {
             panel,
             pipeline,
@@ -112,6 +137,8 @@ impl<T, C: Controller> Runner<T, C> {
             listened: Duration::ZERO,
             events: Events::new(),
             looks: 0,
+            cleaning: Vec::with_capacity(CLEANUP_ROOM),
+            first_render,
         };
         runner.change(|_| {});
         while !runner.settled() {
@@ -129,6 +156,11 @@ impl<T, C: Controller> Runner<T, C> {
         Ok(runner)
     }
 
+    /// How long the first render took, as `new` measured it.
+    pub fn first_render(&self) -> Duration {
+        self.first_render
+    }
+
     /// The component. Change it through `change`.
     pub fn next(&self) -> &T {
         self.pipeline.next()
@@ -136,6 +168,17 @@ impl<T, C: Controller> Runner<T, C> {
 
     pub fn controller(&mut self) -> &mut C {
         &mut self.controller
+    }
+
+    /// What the panel shows with DU since it last had a GC16.
+    pub fn du_areas(&self) -> &crate::DuAreas {
+        self.scheduler.du_areas()
+    }
+
+    /// The boxes of the controls whose press was shown since the last whole-screen draw: the
+    /// kept frame is black and white in them, as the panel is.
+    pub fn black_and_white_boxes(&self) -> &[Rect] {
+        self.pipeline.black_and_white_boxes()
     }
 
     /// The pipeline's kept frame, with no control pressed.
@@ -218,6 +261,11 @@ impl<T, C: Controller> Runner<T, C> {
 
     fn apply(&mut self, change: impl FnOnce(&T), clear_ghost: bool) {
         change(self.pipeline.next());
+        // A box whose control has gone or moved, and is not pressed, is drawn antialiased again.
+        let controls = (self.controls)(self.pipeline.next());
+        let scheduler = &self.scheduler;
+        let kept = |b: &Rect| controls.iter().any(|c| c.drawn.holds(*b)) || scheduler.inked(b);
+        self.pipeline.drop_boxes(kept);
         let cut = (self.cuts)(self.pipeline.next());
         let zones = Zones {
             pictures: &[],
@@ -264,6 +312,55 @@ impl<T, C: Controller> Runner<T, C> {
         });
     }
 
+    /// Restores everything that is not antialiased. The black and white boxes end and are drawn
+    /// as the page is; then every box, every area shown with DU since its last GC16 and every
+    /// update still waiting is joined, and sent as GC16. Areas that meet a rect of `join` are
+    /// one update, however far apart their pixels: the clock's digits and its names, which
+    /// start where their text first differs. The whole screen is sent when `du_areas`
+    /// overflowed, more than four areas remain or they cover half of it.
+    ///
+    /// Call it right after the change that is due then, so one pass shows both. Once its
+    /// updates are shown, `du_areas` and `black_and_white_boxes` are empty and the kept frame is
+    /// the page antialiased in every box, unless a press was inked meanwhile: that press lists
+    /// its box and its area again. It keeps no store of its own beyond one made at start.
+    pub fn clean_up(&mut self, join: &[Rect]) -> Cleanup {
+        let cut = (self.cuts)(self.pipeline.next());
+        let zones = Zones {
+            pictures: &[],
+            cut: &cut,
+        };
+        let mut areas = std::mem::take(&mut self.cleaning);
+        self.pipeline.release_boxes(&zones, &mut areas);
+        let du = self.scheduler.du_areas();
+        let whole = du.whole();
+        areas.extend_from_slice(du.areas());
+        self.scheduler.pending_areas(&mut areas);
+        for a in areas.iter_mut() {
+            *a = a.aligned(&self.panel);
+        }
+        merge_through(&mut areas, join);
+        let covered = areas.iter().map(|a| u32::from(a.w) * u32::from(a.h)).sum();
+        let whole = whole || areas.len() > CLEANUP_AREAS || covers_whole(&self.panel, covered);
+        let gc16 = |area| Update {
+            area,
+            waveform: Waveform::Gc16,
+            clear_ghost: false,
+        };
+        let done = if whole {
+            self.scheduler.update(gc16(self.panel.screen()));
+            Cleanup::Whole
+        } else {
+            for area in &areas {
+                self.scheduler.update(gc16(*area));
+            }
+            Cleanup::Areas(areas.len())
+        };
+        areas.clear();
+        self.cleaning = areas;
+        self.prepare();
+        done
+    }
+
     /// The panel may be out of step with the component, after a command failed: the whole
     /// screen is drawn and sent again as GC16, and the controls are prepared again. A press
     /// in progress is dropped.
@@ -301,6 +398,13 @@ impl<T, C: Controller> Runner<T, C> {
             &self.pipeline.pressed().levels,
         );
         let sent = self.scheduler.step(&mut self.controller, shown, pressed)?;
+        // The panel shows a control's box black and white from its press's ink, so the kept
+        // frame does from then; before it, a press that is forgotten changes nothing.
+        if let Some((i, area)) = self.scheduler.take_inked()
+            && !self.pipeline.black_and_white(area)
+        {
+            self.scheduler.release_in_gc16(i);
+        }
         let event = self.events.pop();
         if let Some(Event::Tap((x, y))) = event {
             self.pipeline.tap(x, y);

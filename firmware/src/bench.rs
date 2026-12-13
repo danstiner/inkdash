@@ -179,7 +179,7 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     // bench's own and does not count toward the budget's floors.
     alloc::log_allocs("slint cases");
     log::info!("{}", heap::phase_text("slint cases"));
-    log::info!("bench: done");
+    log::info!("done");
     Ok(())
 }
 
@@ -211,7 +211,7 @@ fn unwatch_idle_tasks(board: &mut Board) -> anyhow::Result<TWDTDriver<'static>> 
 }
 
 fn pure_cases() {
-    heap::log("bench pure cases");
+    heap::report("bench pure cases");
     let mut samples = Vec::new();
     cores("pure", || {
         bench::pure(PURE_RUNS, &mut |sample| samples.push(sample));
@@ -230,7 +230,7 @@ const COLD_STACK: usize = 120 * 1024;
 /// thread, which has the fonts. They come before the cases that break the heap up, because a
 /// cold draw's thread needs a whole stack of internal RAM in one piece.
 fn draw_cases() -> anyhow::Result<()> {
-    heap::log("bench draw cases");
+    heap::report("bench draw cases");
     let mut samples = Vec::new();
     let mut counts = Vec::new();
     let ran = cores("draws", || {
@@ -249,21 +249,21 @@ fn draw_cases() -> anyhow::Result<()> {
     for line in counts {
         log::info!("{line}");
     }
-    heap::log("draw cases done");
+    heap::report("draw cases done");
     let used = COLD_USED.load(Ordering::Relaxed);
     log::info!(
         "stack: cold draw thread, {COLD_STACK} bytes, worst high-water {used} bytes used, {} free",
         COLD_STACK.saturating_sub(used)
     );
     let waits = ran.context("a cold draw's thread did not spawn")?;
-    log::info!("bench: spawn retries: {waits} waits of 10 ms");
+    log::info!("spawn retries: {waits} waits of 10 ms");
     Ok(())
 }
 
 /// The shared cases that need Slint, on this thread: a small change and a page's looks. The
 /// count lines carry the work behind each case.
 fn slint_cases() {
-    heap::log("bench slint cases");
+    heap::report("bench slint cases");
     let mut samples = Vec::new();
     let mut counts = Vec::new();
     cores("slint", || {
@@ -278,7 +278,7 @@ fn slint_cases() {
     for line in counts {
         log::info!("{line}");
     }
-    heap::log("slint cases done");
+    heap::report("slint cases done");
     stack("slint thread, after the slint cases");
 }
 
@@ -294,7 +294,7 @@ fn note_cold_stack() {
 
 /// The heap after a case's counts, and the largest block PSRAM could still give.
 fn heap_after_case() {
-    heap::log("slint case");
+    heap::report("slint case");
     // SAFETY: the call only reads allocator counters.
     let big = unsafe { sys::heap_caps_get_largest_free_block(sys::MALLOC_CAP_SPIRAM) };
     log::info!("heap [slint case]: largest psram block {big}");
@@ -597,7 +597,10 @@ impl Controller for Timed<'_, '_> {
     }
 
     fn wait(&mut self) -> anyhow::Result<()> {
-        self.waits.extend(self.dev.wait_quiet()?);
+        let shown = self.dev.wait_quiet()?;
+        self.waits.extend(
+            shown.map(|s| format!("show [{} {}x{}]: {} ms", s.what, s.area.w, s.area.h, s.ms)),
+        );
         Ok(())
     }
 
@@ -909,6 +912,6 @@ pub fn taps(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
          {longest_us} us",
         crate::io::QUEUE
     );
-    log::info!("bench: done");
+    log::info!("done");
     Ok(())
 }

@@ -5,13 +5,15 @@ use std::time::{Duration, Instant};
 
 use link::{Change, End, Link, Settings, Status, Stored, Timing, Wifi, plain, run, session};
 use protocol::{
-    AppSlot, Clock, Context, DashState, Day, FromDevice, LayoutId, Read as Decoded, Report, Secret,
-    Slot, SlotState, Slots, TimeZone, ToDevice, UtcMillis, Widget, decode, encode, overview,
+    AppSlot, Clock, Context, DashState, Day, FromDevice, Held, Id, LayoutId, Read as Decoded,
+    Report, Secret, Slot, SlotState, Slots, TimeZone, ToDevice, Using, UtcMillis, Why, Widget,
+    decode, encode, overview,
 };
 use tungstenite::handshake::server::{Request, Response};
 use tungstenite::{Message, WebSocket, accept_hdr};
 
 const TOKEN: &str = "invented-token-0000";
+const ADDON_BUILD: &str = "3.2.1+fedcba9";
 
 fn settings(port: u16) -> Settings {
     Settings {
@@ -72,11 +74,13 @@ fn state() -> Vec<u8> {
 fn accept(listener: &TcpListener) -> (WebSocket<TcpStream>, Vec<(String, String)>) {
     let (stream, _) = listener.accept().unwrap();
     let mut seen = Vec::new();
-    let ws = accept_hdr(stream, |req: &Request, res: Response| {
+    let ws = accept_hdr(stream, |req: &Request, mut res: Response| {
         seen.push((":path".into(), req.uri().path().to_owned()));
         for (name, value) in req.headers() {
             seen.push((name.as_str().to_owned(), value.to_str().unwrap().to_owned()));
         }
+        res.headers_mut()
+            .insert(protocol::ADDON_HEADER, ADDON_BUILD.parse().unwrap());
         Ok(res)
     })
     .unwrap();
@@ -91,11 +95,10 @@ fn report() -> Report {
     Report {
         slot: AppSlot::Ota1,
         state: SlotState::Pending,
-        app: 0x0102_0304_0506_0708,
-        fonts_wanted: 0x1111_1111_1111_1111,
-        fonts_found: None,
-        fonts_in_use: false,
-        fonts_staged: None,
+        app: Id::new([1; 16]),
+        locale: Held::Empty,
+        using: Using::BuiltIn(Why::NoPack),
+        battery: None,
     }
 }
 
@@ -119,6 +122,17 @@ fn client_with(
         );
         (end, link, changes)
     })
+}
+
+#[test]
+fn the_addon_names_its_build_when_the_handshake_ends() {
+    let (listener, port) = listener();
+    let handle = client(port, quick());
+    let (mut ws, _) = accept(&listener);
+    ws.close(None).ok();
+    let (_, link, changes) = handle.join().unwrap();
+    assert_eq!(changes.first(), Some(&Change::Connected));
+    assert_eq!(link.addon().as_str(), ADDON_BUILD);
 }
 
 #[test]
@@ -225,7 +239,12 @@ fn a_text_frame_is_dropped() {
     // `Heard` follows the binary frame only: the dropped text one carries no time.
     assert_eq!(
         changes,
-        [Change::Status(Status::Online), Change::State, Change::Heard]
+        [
+            Change::Connected,
+            Change::Status(Status::Online),
+            Change::State,
+            Change::Heard
+        ]
     );
     assert!(link.state().is_some());
 }
@@ -394,5 +413,6 @@ fn a_message_over_256_kb_ends_the_session() {
     ws.send(Message::Binary(vec![0; 300 * 1024].into())).ok();
     let (end, link, changes) = handle.join().unwrap();
     assert_eq!(end, End::Closed);
-    assert!(changes.is_empty() && link.state().is_none());
+    assert_eq!(changes, [Change::Connected]);
+    assert!(link.state().is_none());
 }

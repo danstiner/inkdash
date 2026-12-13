@@ -7,21 +7,25 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-fontimage = { path = "../fontimage" }
+localepack = { path = "../localepack" }
 protocol = { path = "../protocol" }
 render = { path = "../render" }
 zeno = "0.3.3"
+# The version fontique reads fonts with, so there is one copy of the reader; renamed because the
+# tests use a newer read-fonts under the plain name.
+font-tables = { package = "read-fonts", version = "0.41.0", default-features = false, features = ["std"] }
+sha2 = "0.11.3"
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software", "unstable-fontique-012"] }
 
 [build-dependencies]
 slint-build = "=1.19.1"
-fontimage = { path = "../fontimage" }
+localepack = { path = "../localepack" }
 fontprep = { path = "../fontprep" }
 
 [features]
 default = ["embedded-fonts"]
 # The patched fonts compiled into the program, for the desktop, the tests and the bench. The
-# production firmware reads them from its fonts partition instead.
+# production firmware reads them from its locale partition instead.
 embedded-fonts = []
 # The gallery's pages, for the desktop, the tests and the bench: the production firmware leaves
 # them out.

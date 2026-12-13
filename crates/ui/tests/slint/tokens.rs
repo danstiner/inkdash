@@ -48,7 +48,7 @@ pub fn every_text_style_names_a_registered_font() -> Result<(), String> {
     for s in styles {
         let on_board = FILES
             .iter()
-            .any(|f| f.family == s.family.as_str() && f.weight as i32 == s.weight);
+            .any(|f| f.role == s.family.as_str() && f.weight as i32 == s.weight);
         if !on_board || s.size < 1.0 || s.size.fract() != 0.0 {
             return Err(format!(
                 "{}: {} {} at {}",
@@ -202,7 +202,7 @@ pub fn every_style_holds_its_ink() -> Result<(), String> {
         // the box; the file's extremes then hang from it.
         let file = FILES
             .iter()
-            .find(|f| f.family == s.family.as_str() && f.weight as i32 == s.weight)
+            .find(|f| f.role == s.family.as_str() && f.weight as i32 == s.weight)
             .ok_or(format!("{}: no file", s.name))?;
         let sample = match s.name.as_str() {
             "Display" => "23",
@@ -241,7 +241,7 @@ pub fn every_style_holds_its_ink() -> Result<(), String> {
 fn file_of(s: &ui::TextStyle) -> Result<&'static ui::fonts::FontFile, String> {
     FILES
         .iter()
-        .find(|f| f.family == s.family.as_str() && f.weight as i32 == s.weight)
+        .find(|f| f.role == s.family.as_str() && f.weight as i32 == s.weight)
         .ok_or(format!("{}: no file", s.name))
 }
 

@@ -45,6 +45,10 @@ pub struct Hello {
     pub firmware: String,
 }
 
+/// The upgrade response's header naming the add-on's build, as the request's headers name the
+/// device's.
+pub const ADDON_HEADER: &str = "Addon";
+
 const H_PROTOCOL: &str = "Protocol";
 const H_DEVICE: &str = "Device";
 const H_FIRMWARE: &str = "Firmware";
@@ -130,7 +134,10 @@ impl<'b> Message<'b> for ToDevice<'b> {
         match self {
             ToDevice::State(state) => e.encode(state)?,
             ToDevice::Heartbeat(context) => e.encode(context)?,
-            ToDevice::Offer(offer) => e.encode(offer)?,
+            ToDevice::Offer(offer) => {
+                offer.check().map_err(encode::Error::message)?;
+                e.encode(offer)?
+            }
             ToDevice::Chunk(chunk) => {
                 chunk.check().map_err(encode::Error::message)?;
                 e.encode(chunk)?
@@ -146,7 +153,11 @@ impl<'b> Message<'b> for ToDevice<'b> {
         Ok(Some(match type_id {
             T_STATE => ToDevice::State(d.decode()?),
             T_HEARTBEAT => ToDevice::Heartbeat(d.decode()?),
-            T_OFFER => ToDevice::Offer(d.decode()?),
+            T_OFFER => {
+                let offer: Offer = d.decode()?;
+                offer.check().map_err(minicbor::decode::Error::message)?;
+                ToDevice::Offer(offer)
+            }
             T_CHUNK => {
                 let chunk: Chunk = d.decode()?;
                 chunk.check().map_err(minicbor::decode::Error::message)?;
@@ -223,7 +234,7 @@ pub fn encode<'b>(message: &impl Message<'b>) -> Vec<u8> {
 pub enum EncodeError {
     /// The buffer is too small. Nothing in it is a message.
     TooSmall,
-    /// The message is not one the wire may carry: a `Want` or `Chunk` of no bytes or of
+    /// The message is not one the wire may carry: an `Offer` of no bytes, a `Want` or `Chunk` of no bytes or of
     /// more than [`MAX_CHUNK`](crate::MAX_CHUNK), or a span ending past `u32`.
     Invalid,
 }

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use addon::server::{Encoded, Timing, serve};
 use link::Link;
 use link::report::{Facts, report};
-use protocol::{Context, Secret, SlotState, TimeZone, UtcMillis};
+use protocol::{Context, Held, Id, Secret, SlotState, Tag, TimeZone, Using, UtcMillis};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -70,10 +70,13 @@ async fn a_devices_report_is_logged_at_info() {
         slot_label: "ota_0",
         state: SlotState::Pending,
         elf_sha256: &sha,
-        fonts_wanted: 0xaaaa,
-        fonts_found: Some(0xaaaa),
-        fonts_in_use: true,
-        fonts_staged: None,
+        locale: Held::Header {
+            format: 1,
+            tag: Tag::new("en").unwrap(),
+            id: Id::new([0xaa; 16]),
+        },
+        using: Using::Pack,
+        battery: None,
     };
     let device = report(&facts).unwrap();
     // The client reads in real time on its own thread, as on the device.
@@ -99,7 +102,7 @@ async fn a_devices_report_is_logged_at_info() {
     });
 
     let want = "INFO device inkdash-a1b2c3: app 0102030405060708 0.4.0 on ota_0, pending; \
-                fonts 000000000000aaaa in use";
+                locale en format 1 aaaaaaaaaaaaaaaa in use";
     let deadline = Instant::now() + Duration::from_secs(10);
     while !lines().iter().any(|l| l == want) {
         assert!(Instant::now() < deadline, "no report line in {:?}", lines());

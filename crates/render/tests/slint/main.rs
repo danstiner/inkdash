@@ -1,9 +1,9 @@
 use golden::{Case, Image, eq, golden};
 use render::model::{Command, Model};
+use render::{Cleanup, Controller, Look, Runner, send};
 use render::{
     ControlBox, E1003, Frame, Panel, Pipeline, Rect, Surface, Update, Waveform, Work, Zones,
 };
-use render::{Controller, Look, Runner, send};
 
 slint::slint! {
     #[edition = "1.19"]
@@ -48,6 +48,9 @@ slint::slint! {
         in property <bool> wash;
         in property <bool> lit2;
         in property <bool> lit3;
+        in property <bool> tint;
+        in property <bool> side;
+        in property <bool> gone;
         in property <string> note;
         in property <string> accent: "Å";
         in-out property <bool> toggled;
@@ -77,6 +80,21 @@ slint::slint! {
             background: pad.pressed ? black : white;
             pad := TouchArea {}
         }
+        // A grey bar over the pad's left edge, as a neighbour's change reaches a control.
+        Rectangle {
+            x: 340px; y: 840px; width: 80px; height: 40px;
+            background: side ? rgb(110, 110, 110) : transparent;
+        }
+        // Grey content where the pad was, once it is gone.
+        Rectangle {
+            x: 460px; y: 860px; width: 30px; height: 30px;
+            background: gone ? rgb(110, 110, 110) : transparent;
+        }
+        // A grey mark inside the pad, as a tick is inside a checkbox.
+        Rectangle {
+            x: 440px; y: 832px; width: 24px; height: 24px;
+            background: tint ? rgb(110, 110, 110) : transparent;
+        }
     }
 }
 
@@ -91,6 +109,28 @@ slint::slint! {
         Rectangle { x: 404px; y: 1000px; width: 24px; height: 24px; background: t.pressed ? black : white; }
         Rectangle { x: 600px; y: 1060px; width: 40px; height: 24px; background: t.pressed ? black : white; }
         t := TouchArea { x: 380px; y: 980px; width: 260px; height: 120px; }
+    }
+}
+
+slint::slint! {
+    #[edition = "1.19"]
+    // Forty small squares far apart: each turns black on its own, with its own update.
+    export component Dots inherits Window {
+        background: white;
+        width: 1872px;
+        height: 1404px;
+        in property <int> count;
+        in property <bool> top;
+        in property <bool> bottom;
+        Rectangle { x: 0px; y: 0px; width: 1872px; height: 280px; background: top ? black : white; }
+        Rectangle { x: 0px; y: 900px; width: 1872px; height: 500px; background: bottom ? black : white; }
+        for n in 40: Rectangle {
+            x: 40px + mod(n, 18) * 100px;
+            y: 300px + floor(n / 18) * 100px;
+            width: 20px;
+            height: 20px;
+            background: n < count ? black : white;
+        }
     }
 }
 
@@ -640,8 +680,6 @@ fn a_look_is_what_a_press_redraws_through_the_cut() -> Result<(), String> {
     let (normal, pressed) = unpacked(&p, look);
     eq(pressed.iter().all(|&l| l == 0 || l == 15), true)?;
     eq(normal.iter().any(|&l| l != 0 && l != 15), true)?;
-    // The release ends grey where the press turned grey to black or white.
-    eq(look.release, Waveform::Gc16)?;
     // Asking again gives the same look, in the same pixels: the press was let go.
     let kept = p.pressed().area(look.area);
     let look = *look;
@@ -1147,7 +1185,7 @@ fn a_turn_during_a_waveform_streams_nothing() -> Result<(), String> {
     eq(m.memory.levels == kept, true)
 }
 
-fn commands(r: &mut Runner<Pipe, Model>, from: usize) -> Vec<Command> {
+fn commands<T>(r: &mut Runner<T, Model>, from: usize) -> Vec<Command> {
     r.controller().log[from..].iter().map(|(_, c)| *c).collect()
 }
 
@@ -1223,6 +1261,510 @@ fn a_runner_turn_during_a_waveform_loads_when_it_can() -> Result<(), String> {
     eq(panel == r.shown().levels, true)
 }
 
+/// A runner with the pad as its one control.
+fn pad_runner() -> Result<Runner<Pipe, Model>, String> {
+    let make = || {
+        let p = Pipe::new().unwrap();
+        slint::ComponentHandle::show(&p).unwrap();
+        p
+    };
+    let controls = |p: &Pipe| {
+        let pad = ControlBox {
+            drawn: PAD,
+            tap: Rect::new(380, 780, 144, 144),
+        };
+        if p.get_gone() { vec![] } else { vec![pad] }
+    };
+    let (cuts, panel) = (|_: &Pipe| Vec::new(), E1003);
+    Runner::new(panel, BLEED, make, controls, cuts, Model::new(panel)).map_err(|f| format!("{f:?}"))
+}
+
+fn finger(r: &mut Runner<Pipe, Model>, down: bool) {
+    let now = r.controller().now();
+    let at = (PAD.x + PAD.w / 2, PAD.y + PAD.h / 2);
+    r.report(u8::from(down), down.then_some(at), now);
+}
+
+/// Steps until the last command is a show of `waveform`.
+fn until_shown(r: &mut Runner<Pipe, Model>, waveform: Waveform) -> Result<(), String> {
+    while !matches!(r.controller().log.last(), Some((_, Command::Show(_, w))) if *w == waveform) {
+        if !r.step().map_err(|f| format!("{f:?}"))?.sent {
+            Controller::wait(r.controller()).map_err(|f| format!("{f:?}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// `frame` with the pad black and white.
+fn pad_thresholded(frame: &Frame) -> Vec<u16> {
+    let mut levels = E1003.unpack(E1003.width, &frame.levels);
+    for y in PAD.y..PAD.bottom() {
+        for x in PAD.x..PAD.right() {
+            let at = usize::from(y) * usize::from(E1003.width) + usize::from(x);
+            levels[at] = if levels[at] > 7 { 15 } else { 0 };
+        }
+    }
+    E1003.pack(E1003.width, &levels)
+}
+
+fn shows(r: &mut Runner<Pipe, Model>, from: usize) -> Vec<Waveform> {
+    let log = &r.controller().log[from..];
+    log.iter()
+        .filter_map(|(_, c)| match c {
+            Command::Show(_, w) => Some(*w),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The kept frame and the panel are black and white over a control from its press's ink, and its
+/// release is DU.
+fn a_control_is_black_and_white_from_the_ink_of_its_press() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    eq(r.black_and_white_boxes().is_empty(), true)?;
+    let before = r.controller().log.len();
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    eq(r.black_and_white_boxes(), &[PAD][..])?;
+    let calm = fresh(|_| {});
+    eq(r.shown().levels == pad_thresholded(&calm), true)?;
+    finger(&mut r, false);
+    settle(&mut r)?;
+    eq(shows(&mut r, before), vec![Waveform::Du, Waveform::Du])?;
+    eq(r.controller().panel.levels == pad_thresholded(&calm), true)?;
+    // The press's shape was drawn, and the release's: both inside the pad's area.
+    eq(r.du_areas().areas(), &[PAD.aligned(&E1003)][..])?;
+    eq(r.du_areas().whole(), false)
+}
+
+/// An update over a control after its touch and before its ink forgets the press: nothing is
+/// made black and white, and the panel, which never showed the press, matches the kept frame.
+fn a_press_forgotten_before_its_ink_leaves_the_control_antialiased() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    r.change(|c| c.set_lit(true));
+    until_shown(&mut r, Waveform::Du)?;
+    finger(&mut r, true);
+    r.change(|c| c.set_tint(true));
+    finger(&mut r, false);
+    settle(&mut r)?;
+    eq(r.black_and_white_boxes().is_empty(), true)?;
+    let expected = fresh(|c| {
+        c.set_lit(true);
+        c.set_tint(true);
+    });
+    eq(r.shown().levels == expected.levels, true)?;
+    eq(r.controller().panel.levels == expected.levels, true)
+}
+
+/// A mark that appears inside a pressed box is drawn black or white, so its update is DU.
+fn a_change_inside_a_pressed_box_is_du() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    let before = r.controller().log.len();
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    r.change(|c| c.set_tint(true));
+    finger(&mut r, false);
+    settle(&mut r)?;
+    eq(shows(&mut r, before), vec![Waveform::Du; 3])?;
+    let expected = pad_thresholded(&fresh(|c| c.set_tint(true)));
+    eq(r.shown().levels == expected, true)?;
+    eq(r.controller().panel.levels == expected, true)?;
+    eq(r.black_and_white_boxes(), &[PAD][..])
+}
+
+/// A grey change that reaches a held control from outside its box is GC16: the release is too, and
+/// the kept frame, black and white in the box and grey beyond it, is what both show.
+fn a_grey_change_over_a_held_control_makes_its_release_gc16() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    let before = r.controller().log.len();
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    r.change(|c| c.set_side(true));
+    finger(&mut r, false);
+    settle(&mut r)?;
+    eq(
+        shows(&mut r, before),
+        vec![Waveform::Du, Waveform::Gc16, Waveform::Gc16],
+    )?;
+    let expected = pad_thresholded(&fresh(|c| c.set_side(true)));
+    eq(r.shown().levels == expected, true)?;
+    eq(r.controller().panel.levels == expected, true)?;
+    eq(r.controller().under_driven(), 0)?;
+    eq(r.black_and_white_boxes(), &[PAD][..])
+}
+
+/// A change that sends the whole screen while a control is held: the box is antialiased again in
+/// the kept frame, so the release, which shows it, is GC16.
+fn a_whole_screen_advance_while_a_control_is_held_ends_with_the_page() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    let before = r.controller().log.len();
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    r.change(|c| c.set_wash(true));
+    eq(r.black_and_white_boxes().is_empty(), true)?;
+    finger(&mut r, false);
+    settle(&mut r)?;
+    let expected = fresh(|c| c.set_wash(true)).levels;
+    eq(r.shown().levels == expected, true)?;
+    eq(r.controller().panel.levels == expected, true)?;
+    eq(r.controller().under_driven(), 0)?;
+    eq(
+        shows(&mut r, before),
+        vec![Waveform::Du, Waveform::Gc16, Waveform::Gc16],
+    )?;
+    eq(
+        (r.du_areas().areas().len(), r.du_areas().whole()),
+        (0, false),
+    )
+}
+
+/// What the pad runner shows once a cleanup is shown: the page antialiased, in the kept frame
+/// and on the panel, with both lists empty and nothing under-driven.
+fn is_clean(r: &mut Runner<Pipe, Model>, expected: &Frame) -> Result<(), String> {
+    eq(r.shown().levels == expected.levels, true)?;
+    eq(r.controller().panel.levels == expected.levels, true)?;
+    eq(r.controller().under_driven(), 0)?;
+    eq(r.black_and_white_boxes().is_empty(), true)?;
+    eq(
+        (r.du_areas().areas().len(), r.du_areas().whole()),
+        (0, false),
+    )
+}
+
+/// After a press, ticks and a GC16 over the pressed box, a cleanup leaves both lists empty
+/// and the kept frame equal to a fresh antialiased render.
+fn a_cleanup_after_presses_ticks_and_a_gc16_leaves_both_lists_empty() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    finger(&mut r, false);
+    settle(&mut r)?;
+    r.change(|c| c.set_lit(true));
+    settle(&mut r)?;
+    // A grey bar reaching the box is a GC16 that does not end it.
+    r.change(|c| c.set_side(true));
+    settle(&mut r)?;
+    r.change(|c| c.set_lit2(true));
+    settle(&mut r)?;
+    eq(r.black_and_white_boxes(), &[PAD][..])?;
+    eq(r.du_areas().areas().is_empty(), false)?;
+    let done = r.clean_up(&[]);
+    // The pad with the bar that reaches it, and the two marks that overlap.
+    eq(done, Cleanup::Areas(2))?;
+    settle(&mut r)?;
+    let expected = fresh(|c| {
+        c.set_lit(true);
+        c.set_side(true);
+        c.set_lit2(true);
+    });
+    is_clean(&mut r, &expected)
+}
+
+/// A cleanup with a change waiting joins that change's DU update into its GC16.
+fn a_cleanup_takes_in_a_du_update_still_waiting() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    r.change(|c| c.set_lit(true));
+    let before = r.controller().log.len();
+    eq(r.clean_up(&[]), Cleanup::Areas(1))?;
+    settle(&mut r)?;
+    eq(shows(&mut r, before), vec![Waveform::Gc16])?;
+    is_clean(&mut r, &fresh(|c| c.set_lit(true)))
+}
+
+/// A cleanup with nothing to restore sends nothing.
+fn a_cleanup_with_nothing_to_restore_sends_nothing() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    let before = r.controller().log.len();
+    eq(r.clean_up(&[]), Cleanup::Areas(0))?;
+    settle(&mut r)?;
+    eq(commands(&mut r, before), vec![])
+}
+
+fn dots() -> Result<Runner<Dots, Model>, String> {
+    let make = || {
+        let d = Dots::new().unwrap();
+        slint::ComponentHandle::show(&d).unwrap();
+        d
+    };
+    let panel = E1003;
+    Runner::new(
+        panel,
+        0,
+        make,
+        |_| Vec::new(),
+        |_| Vec::new(),
+        Model::new(panel),
+    )
+    .map_err(|f| format!("{f:?}"))
+}
+
+/// Squares `from`+1 to `count` black, one more at a time, each shown before the next.
+fn dotted(r: &mut Runner<Dots, Model>, from: i32, count: i32) -> Result<(), String> {
+    for n in from + 1..=count {
+        r.change(|d| d.set_count(n));
+        while !r.settled() {
+            if !r.step().map_err(|f| format!("{f:?}"))?.sent {
+                Controller::wait(r.controller()).map_err(|f| format!("{f:?}"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn dots_clean(r: &mut Runner<Dots, Model>, count: i32) -> Result<(), String> {
+    while !r.settled() {
+        if !r.step().map_err(|f| format!("{f:?}"))?.sent {
+            Controller::wait(r.controller()).map_err(|f| format!("{f:?}"))?;
+        }
+    }
+    let (surface, dots) = Surface::new(E1003, || Dots::new().unwrap());
+    dots.set_count(count);
+    slint::ComponentHandle::show(&dots).unwrap();
+    let expected = surface.render(&Zones::default());
+    eq(r.shown().levels == expected.levels, true)?;
+    eq(r.controller().panel.levels == expected.levels, true)?;
+    eq(
+        (r.du_areas().areas().len(), r.du_areas().whole()),
+        (0, false),
+    )
+}
+
+/// More DU areas than the list holds: the whole screen is one GC16, and the list ends empty.
+fn an_overflowed_du_list_is_cleaned_with_the_whole_screen() -> Result<(), String> {
+    let mut r = dots()?;
+    dotted(&mut r, 0, 34)?;
+    eq(r.du_areas().whole(), true)?;
+    let before = r.controller().log.len();
+    eq(r.clean_up(&[]), Cleanup::Whole)?;
+    dots_clean(&mut r, 34)?;
+    let screen = E1003.screen();
+    eq(
+        commands(&mut r, before)
+            .into_iter()
+            .filter(|c| matches!(c, Command::Show(..)))
+            .collect::<Vec<_>>(),
+        vec![Command::Show(screen, Waveform::Gc16)],
+    )
+}
+
+/// Four areas far apart are a GC16 each; a fifth makes it the whole screen.
+fn four_areas_are_a_gc16_each_and_five_are_the_whole_screen() -> Result<(), String> {
+    let mut r = dots()?;
+    dotted(&mut r, 0, 4)?;
+    eq(r.du_areas().areas().len(), 4)?;
+    eq(r.clean_up(&[]), Cleanup::Areas(4))?;
+    dots_clean(&mut r, 4)?;
+    dotted(&mut r, 4, 9)?;
+    eq(r.du_areas().areas().len(), 5)?;
+    eq(r.clean_up(&[]), Cleanup::Whole)?;
+    dots_clean(&mut r, 9)
+}
+
+/// Areas that cover half the screen between them are the whole screen, though there are two.
+fn areas_covering_half_the_screen_are_the_whole_screen() -> Result<(), String> {
+    let mut r = dots()?;
+    // 280 and 500 rows of 1404: each is under half, and together they are over it.
+    r.change(|d| d.set_top(true));
+    settle_dots(&mut r)?;
+    r.change(|d| d.set_bottom(true));
+    settle_dots(&mut r)?;
+    eq(r.du_areas().areas().len(), 2)?;
+    eq(r.clean_up(&[]), Cleanup::Whole)?;
+    settle_dots(&mut r)?;
+    eq(r.du_areas().areas().is_empty(), true)?;
+    // One of them alone is under half.
+    let mut r = dots()?;
+    r.change(|d| d.set_top(true));
+    settle_dots(&mut r)?;
+    eq(r.clean_up(&[]), Cleanup::Areas(1))
+}
+
+fn settle_dots(r: &mut Runner<Dots, Model>) -> Result<(), String> {
+    while !r.settled() {
+        if !r.step().map_err(|f| format!("{f:?}"))?.sent {
+            Controller::wait(r.controller()).map_err(|f| format!("{f:?}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// A press held when the cleanup comes: its GC16 waits for the release, which shows the page
+/// antialiased, as GC16.
+fn a_cleanup_over_a_held_control_ends_with_its_release() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    eq(r.black_and_white_boxes(), &[PAD][..])?;
+    eq(r.clean_up(&[]), Cleanup::Areas(1))?;
+    finger(&mut r, false);
+    settle(&mut r)?;
+    is_clean(&mut r, &fresh(|_| {}))
+}
+
+/// A touch whose ink has not started is forgotten by the cleanup's GC16 over its control.
+fn a_cleanup_over_a_touch_not_yet_inked_forgets_it() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    finger(&mut r, false);
+    settle(&mut r)?;
+    // The second touch is not stepped: the scheduler has noted it, and has not inked it.
+    finger(&mut r, true);
+    eq(r.clean_up(&[]), Cleanup::Areas(1))?;
+    finger(&mut r, false);
+    settle(&mut r)?;
+    is_clean(&mut r, &fresh(|_| {}))
+}
+
+/// A release already on its way when the cleanup comes: the GC16 follows it.
+fn a_cleanup_during_a_release_follows_it() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    let before = r.controller().log.len();
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    finger(&mut r, false);
+    while shows(&mut r, before).len() < 2 {
+        if !r.step().map_err(|f| format!("{f:?}"))?.sent {
+            Controller::wait(r.controller()).map_err(|f| format!("{f:?}"))?;
+        }
+    }
+    eq(r.clean_up(&[]), Cleanup::Areas(1))?;
+    settle(&mut r)?;
+    eq(shows(&mut r, before).last(), Some(&Waveform::Gc16))?;
+    is_clean(&mut r, &fresh(|_| {}))
+}
+
+/// A press inked while the cleanup's GC16 is on the panel lists its box and its area again, and
+/// nothing else is left.
+fn a_press_inked_during_the_cleanup_s_gc16_is_listed_again() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    finger(&mut r, false);
+    settle(&mut r)?;
+    eq(r.clean_up(&[]), Cleanup::Areas(1))?;
+    until_shown(&mut r, Waveform::Gc16)?;
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    eq(r.black_and_white_boxes(), &[PAD][..])?;
+    finger(&mut r, false);
+    settle(&mut r)?;
+    let expected = pad_thresholded(&fresh(|_| {}));
+    eq(r.shown().levels == expected, true)?;
+    eq(r.controller().panel.levels == expected, true)?;
+    eq(r.black_and_white_boxes(), &[PAD][..])?;
+    eq(r.du_areas().areas(), &[PAD.aligned(&E1003)][..])?;
+    eq(r.du_areas().whole(), false)
+}
+
+/// A redraw that sends only what changed still draws the box antialiased again.
+fn a_partial_redraw_ends_the_black_and_white_boxes() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    finger(&mut r, false);
+    settle(&mut r)?;
+    eq(r.black_and_white_boxes(), &[PAD][..])?;
+    let before = r.controller().log.len();
+    r.redraw(|c| c.set_tint(true));
+    settle(&mut r)?;
+    eq(r.black_and_white_boxes().is_empty(), true)?;
+    let expected = fresh(|c| c.set_tint(true)).levels;
+    eq(r.shown().levels == expected, true)?;
+    eq(r.controller().panel.levels == expected, true)?;
+    // Only the pad's changed pixels were sent, not the whole screen.
+    let screen = Command::Show(E1003.screen(), Waveform::Gc16);
+    eq(commands(&mut r, before).contains(&screen), false)
+}
+
+/// A box outlives its press, not its control: once the page puts other content where the control
+/// was, that content is drawn as it is, not black and white.
+fn a_box_ends_when_its_control_is_gone() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    finger(&mut r, false);
+    settle(&mut r)?;
+    eq(r.black_and_white_boxes(), &[PAD][..])?;
+    r.change(|c| c.set_gone(true));
+    settle(&mut r)?;
+    eq(r.black_and_white_boxes().is_empty(), true)?;
+    let expected = fresh(|c| c.set_gone(true)).levels;
+    eq(r.shown().levels == expected, true)?;
+    eq(r.controller().panel.levels == expected, true)
+}
+
+/// A box whose control is still pressed on the panel stays, though the page has moved on.
+fn a_box_stays_while_its_control_is_still_pressed() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    r.change(|c| c.set_gone(true));
+    eq(r.black_and_white_boxes(), &[PAD][..])?;
+    finger(&mut r, false);
+    settle(&mut r)?;
+    // The next change ends it.
+    eq(r.black_and_white_boxes(), &[PAD][..])?;
+    r.change(|c| c.set_tint(true));
+    settle(&mut r)?;
+    eq(r.black_and_white_boxes().is_empty(), true)?;
+    let expected = fresh(|c| {
+        c.set_gone(true);
+        c.set_tint(true);
+    });
+    eq(r.shown().levels == expected.levels, true)?;
+    eq(r.controller().panel.levels == expected.levels, true)
+}
+
+/// A page turn brings the antialiasing back, and settles every DU area.
+fn a_page_turn_ends_the_black_and_white_boxes_and_the_du_areas() -> Result<(), String> {
+    let mut r = pad_runner()?;
+    finger(&mut r, true);
+    until_shown(&mut r, Waveform::Du)?;
+    finger(&mut r, false);
+    settle(&mut r)?;
+    eq(r.du_areas().areas().is_empty(), false)?;
+    r.redraw(|c| c.set_wash(true));
+    settle(&mut r)?;
+    eq(r.black_and_white_boxes().is_empty(), true)?;
+    eq(
+        (r.du_areas().areas().len(), r.du_areas().whole()),
+        (0, false),
+    )?;
+    eq(r.shown().levels == fresh(|c| c.set_wash(true)).levels, true)
+}
+
+/// A change that sends the whole screen draws every box antialiased, not only those it changed.
+fn a_whole_screen_advance_ends_the_black_and_white_boxes() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    eq(p.black_and_white(PAD), true)?;
+    // Only the pad's box is thresholded; the change below leaves it alone.
+    let sent = p.advance(|c| c.set_wash(true), &Zones::default());
+    eq(sent.len(), 1)?;
+    eq(sent[0].area == E1003.screen(), true)?;
+    eq(p.black_and_white_boxes().is_empty(), true)?;
+    eq(p.shown().levels == fresh(|c| c.set_wash(true)).levels, true)
+}
+
+/// The list holds so many boxes; past it the press is refused, and nothing is changed.
+fn a_full_list_of_boxes_refuses_one_more_and_leaves_the_frame() -> Result<(), String> {
+    let mut p = pipe();
+    p.first(&Zones::default());
+    let box_at = |n: u16| Rect::new(16 * (n % 100), 1000 + 16 * (n / 100), 8, 8);
+    for n in 0..64 {
+        eq(p.black_and_white(box_at(n)), true)?;
+    }
+    let kept = p.shown().levels.clone();
+    // One that a listed box holds is already so.
+    eq(p.black_and_white(Rect::new(0, 1000, 4, 4)), true)?;
+    eq(p.black_and_white(box_at(64)), false)?;
+    eq(
+        (p.black_and_white_boxes().len(), p.shown().levels == kept),
+        (64, true),
+    )
+}
+
 /// For `advance` and `redraw` alike. The scheduler's promotion of queued updates rests on it.
 fn changed_pixels_lie_inside_the_updates() -> Result<(), String> {
     type Change = fn(&Pipe);
@@ -1281,6 +1823,50 @@ fn main() {
         GOLDENS.as_ref(),
         vec![
             Case::new("on_the_main_thread", on_the_main_thread),
+            Case::new(
+                "a_grey_change_over_a_held_control_makes_its_release_gc16",
+                a_grey_change_over_a_held_control_makes_its_release_gc16,
+            ),
+            Case::new(
+                "a_whole_screen_advance_while_a_control_is_held_ends_with_the_page",
+                a_whole_screen_advance_while_a_control_is_held_ends_with_the_page,
+            ),
+            Case::new(
+                "a_partial_redraw_ends_the_black_and_white_boxes",
+                a_partial_redraw_ends_the_black_and_white_boxes,
+            ),
+            Case::new(
+                "a_box_ends_when_its_control_is_gone",
+                a_box_ends_when_its_control_is_gone,
+            ),
+            Case::new(
+                "a_box_stays_while_its_control_is_still_pressed",
+                a_box_stays_while_its_control_is_still_pressed,
+            ),
+            Case::new(
+                "a_control_is_black_and_white_from_the_ink_of_its_press",
+                a_control_is_black_and_white_from_the_ink_of_its_press,
+            ),
+            Case::new(
+                "a_press_forgotten_before_its_ink_leaves_the_control_antialiased",
+                a_press_forgotten_before_its_ink_leaves_the_control_antialiased,
+            ),
+            Case::new(
+                "a_change_inside_a_pressed_box_is_du",
+                a_change_inside_a_pressed_box_is_du,
+            ),
+            Case::new(
+                "a_page_turn_ends_the_black_and_white_boxes_and_the_du_areas",
+                a_page_turn_ends_the_black_and_white_boxes_and_the_du_areas,
+            ),
+            Case::new(
+                "a_whole_screen_advance_ends_the_black_and_white_boxes",
+                a_whole_screen_advance_ends_the_black_and_white_boxes,
+            ),
+            Case::new(
+                "a_full_list_of_boxes_refuses_one_more_and_leaves_the_frame",
+                a_full_list_of_boxes_refuses_one_more_and_leaves_the_frame,
+            ),
             Case::new(
                 "changed_pixels_lie_inside_the_updates",
                 changed_pixels_lie_inside_the_updates,
@@ -1456,6 +2042,46 @@ fn main() {
             Case::new(
                 "the_runner_draws_through_its_cuts",
                 the_runner_draws_through_its_cuts,
+            ),
+            Case::new(
+                "a_cleanup_after_presses_ticks_and_a_gc16_leaves_both_lists_empty",
+                a_cleanup_after_presses_ticks_and_a_gc16_leaves_both_lists_empty,
+            ),
+            Case::new(
+                "a_cleanup_takes_in_a_du_update_still_waiting",
+                a_cleanup_takes_in_a_du_update_still_waiting,
+            ),
+            Case::new(
+                "a_cleanup_with_nothing_to_restore_sends_nothing",
+                a_cleanup_with_nothing_to_restore_sends_nothing,
+            ),
+            Case::new(
+                "an_overflowed_du_list_is_cleaned_with_the_whole_screen",
+                an_overflowed_du_list_is_cleaned_with_the_whole_screen,
+            ),
+            Case::new(
+                "four_areas_are_a_gc16_each_and_five_are_the_whole_screen",
+                four_areas_are_a_gc16_each_and_five_are_the_whole_screen,
+            ),
+            Case::new(
+                "areas_covering_half_the_screen_are_the_whole_screen",
+                areas_covering_half_the_screen_are_the_whole_screen,
+            ),
+            Case::new(
+                "a_cleanup_over_a_held_control_ends_with_its_release",
+                a_cleanup_over_a_held_control_ends_with_its_release,
+            ),
+            Case::new(
+                "a_cleanup_over_a_touch_not_yet_inked_forgets_it",
+                a_cleanup_over_a_touch_not_yet_inked_forgets_it,
+            ),
+            Case::new(
+                "a_cleanup_during_a_release_follows_it",
+                a_cleanup_during_a_release_follows_it,
+            ),
+            Case::new(
+                "a_press_inked_during_the_cleanup_s_gc16_is_listed_again",
+                a_press_inked_during_the_cleanup_s_gc16_is_listed_again,
             ),
             Case::new(
                 "without_a_bleed_the_ring_stays",

@@ -43,7 +43,7 @@ fn no_slint_file_imports_a_font() {
 #[test]
 fn the_six_font_files_are_the_patched_ones_registered() {
     use read_fonts::{FontRef, TableProvider};
-    let files: Vec<_> = FILES.iter().map(|f| (f.file, f.family, f.weight)).collect();
+    let files: Vec<_> = FILES.iter().map(|f| (f.file, f.role, f.weight)).collect();
     assert_eq!(
         files,
         [
@@ -57,7 +57,7 @@ fn the_six_font_files_are_the_patched_ones_registered() {
     );
     // The bytes are the patched fonts, not the files in fonts/.
     // The emoji font is written from Noto Emoji, so it has no original to compare.
-    for f in FILES.iter().filter(|f| f.family != EMOJI) {
+    for f in FILES.iter().filter(|f| f.role != EMOJI) {
         let original = std::fs::read(format!("{}/fonts/{}", env!("CARGO_MANIFEST_DIR"), f.file));
         let original = original.unwrap();
         let (old, new) = (
@@ -70,7 +70,7 @@ fn the_six_font_files_are_the_patched_ones_registered() {
         };
         let (old, new) = (degree(&old), degree(&new));
         // Zen's degree sign is narrower; Shippori's is as it was.
-        assert_eq!(new < old, f.family == SANS, "{}: {old} then {new}", f.file);
+        assert_eq!(new < old, f.role == SANS, "{}: {old} then {new}", f.file);
         assert!(new <= old, "{}", f.file);
     }
     // What fontique made of them: (family, weights), sorted. Nothing else is in the collection.
@@ -78,8 +78,8 @@ fn the_six_font_files_are_the_patched_ones_registered() {
         ui::fonts::registered(),
         [
             (EMOJI.to_string(), vec![500]),
-            (SERIF.to_string(), vec![500, 700]),
-            (SANS.to_string(), vec![400, 500, 700])
+            (SANS.to_string(), vec![400, 500, 700]),
+            (SERIF.to_string(), vec![500, 700])
         ]
     );
 }
@@ -201,8 +201,14 @@ fn widgets_and_layouts_keep_to_their_contract() {
             if line.starts_with("import") {
                 let from = line.split('"').nth(1).unwrap_or_default();
                 // A layout names no widget: it places slots, and each shows what it is told to.
+                // The status tray is the margin's, not a slot's.
                 assert!(
-                    from == "../design/tokens.slint" || from == "../widgets/widget.slint",
+                    [
+                        "../design/tokens.slint",
+                        "../widgets/widget.slint",
+                        "../widgets/status.slint"
+                    ]
+                    .contains(&from),
                     "{file:?}: {line}"
                 );
             }
