@@ -70,7 +70,7 @@ fn updates_allocate_nothing() {
     let data = [9_u8; 4096];
     let chunk = ToDevice::Chunk(Chunk {
         kind: Kind::App,
-        offset: 4096,
+        index: 1,
         data: &data,
     });
     let offer = ToDevice::Offer(Offer {
@@ -96,8 +96,7 @@ fn updates_allocate_nothing() {
         }),
         FromDevice::Want(Want {
             kind: Kind::App,
-            offset: 0,
-            length: 65_536,
+            index: 0,
         }),
         FromDevice::Outcome(Outcome {
             kind: Kind::App,
