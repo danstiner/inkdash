@@ -116,25 +116,33 @@ fn hearing_frames_allocates_nothing() {
     link.closed(t);
     let lost = black_box(&mut link).tick(black_box(t + link::GRACE));
     // The snapshot's making and its confirmation, then the report from it, encoded.
-    let reported = Running::new(
+    let mut running = Running::new(
         black_box("ota_0"),
         black_box(Boot::Unverified),
         black_box(&sha),
     )
-    .ok()
-    .and_then(|mut running| {
-        running.confirmed();
-        let facts = Facts {
-            running,
-            locale: Held::Empty,
-            using: Using::BuiltIn(Why::NoPack),
-        };
+    .ok();
+    let facts = |running: Running| Facts {
+        running,
+        locale: Held::Empty,
+        using: Using::BuiltIn(Why::NoPack),
+    };
+    let reported = running.and_then(|r| {
         encode_into(
-            &FromDevice::Report(report(black_box(&facts))),
+            &FromDevice::Report(report(black_box(&facts(r)))),
             black_box(&mut buf),
         )
         .ok()
     });
+    // What the session does on each pass: ask, compare with what it sent, send on a difference.
+    let made = running.map(|r| report(black_box(&facts(r))));
+    let sent = made;
+    let again = made.is_some_and(|r| black_box(sent) != Some(r));
+    if let Some(r) = running.as_mut() {
+        r.confirmed();
+    }
+    let confirmed = running.map(|r| report(black_box(&facts(r))));
+    let differs = made.is_some_and(|r| confirmed != Some(r));
     let state_seen = link.state().is_some();
     let allocations = calls() - before;
 
@@ -142,6 +150,7 @@ fn hearing_frames_allocates_nothing() {
     assert_eq!(black_box(changed), 3);
     assert!(lost.contains(Change::Status(Status::Lost)));
     assert!(state_seen);
+    assert!(!again && differs);
     assert!(reported.is_some_and(|n| n > 0));
     assert_eq!(
         allocations, 0,

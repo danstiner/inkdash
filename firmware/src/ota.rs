@@ -51,6 +51,18 @@ const WATCH_STACK: usize = 8 * 1024;
 
 static FIRST_FRAME: AtomicBool = AtomicBool::new(false);
 static CONTACT: AtomicBool = AtomicBool::new(false);
+/// A fact the report carries may have changed since the link last looked.
+static FACTS_CHANGED: AtomicBool = AtomicBool::new(false);
+
+/// Says a reported fact may have changed: the slot is confirmed, or the fonts are settled.
+pub fn facts_changed() {
+    FACTS_CHANGED.store(true, Ordering::Release);
+}
+
+/// Whether a fact may have changed since the last call.
+pub fn take_facts_changed() -> bool {
+    FACTS_CHANGED.swap(false, Ordering::AcqRel)
+}
 /// Seconds after boot, plus one, when attempts to reach the add-on began failing; 0 for none.
 static FAILING_SINCE: AtomicU32 = AtomicU32::new(0);
 
@@ -320,6 +332,8 @@ pub fn confirm() {
                     .unwrap_or_else(PoisonError::into_inner)
                     .confirmed();
             }
+            // The report's state changed: the link sends it again.
+            facts_changed();
         }
         Err(e) => log::error!("confirming the slot: {e:?}"),
     }

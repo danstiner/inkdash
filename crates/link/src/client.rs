@@ -170,16 +170,19 @@ fn timed_out(e: &Error) -> bool {
 }
 
 /// The stream's reads must time out after `timing.read`, as `plain`'s do. Any frame counts
-/// as the add-on being alive. `report` is sent once, right after the upgrade.
+/// as the add-on being alive. `report` is sent right after the upgrade. `changed` is asked on
+/// each pass of the read loop and answers `Some` only when a fact may have changed; that report
+/// is sent if it differs from the last one sent.
 pub fn session<S: Read + Write>(
     stream: S,
     settings: &Settings,
     timing: &Timing,
     report: Option<Report>,
+    changed: &mut impl FnMut() -> Option<Report>,
     link: &mut Link,
     sink: &mut impl FnMut(Change, &Link),
 ) -> End {
-    let end = run_session(stream, settings, timing, report, link, sink);
+    let end = run_session(stream, settings, timing, report, changed, link, sink);
     match end {
         End::Closed => link.closed(Instant::now()),
         End::Refused => link.refused(Instant::now()),
@@ -192,6 +195,7 @@ fn run_session<S: Read + Write>(
     settings: &Settings,
     timing: &Timing,
     report: Option<Report>,
+    changed: &mut impl FnMut() -> Option<Report>,
     link: &mut Link,
     sink: &mut impl FnMut(Change, &Link),
 ) -> End {
@@ -258,6 +262,7 @@ fn run_session<S: Read + Write>(
     {
         return closed("the report could not be sent");
     }
+    let mut sent = report;
     let mut last_heard = opened;
     let mut pinged: Option<Instant> = None;
     loop {
@@ -280,6 +285,14 @@ fn run_session<S: Read + Write>(
             }
             Err(e) if timed_out(&e) => {}
             Err(_) => return closed("a read failed"),
+        }
+        if let Some(now) = changed()
+            && sent != Some(now)
+        {
+            if !send_report(&mut ws, now) {
+                return closed("the report could not be sent");
+            }
+            sent = Some(now);
         }
         let now = Instant::now();
         for change in link.tick(now) {
@@ -354,6 +367,7 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
     timing: &Timing,
     connect: &mut impl FnMut(&Settings) -> io::Result<S>,
     report: &mut impl FnMut() -> Option<Report>,
+    changed: &mut impl FnMut() -> Option<Report>,
     link: &mut Link,
     sink: &mut impl FnMut(Change, &Link),
     world: &mut World<N, Z>,
@@ -363,7 +377,7 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
         Ok(stream) => {
             // Asked once the connection is open, so it says what is known now.
             let report = report();
-            session(stream, settings, timing, report, link, sink);
+            session(stream, settings, timing, report, changed, link, sink);
         }
         Err(e) if e.kind() == io::ErrorKind::Unsupported => {
             if !*parked {
@@ -384,12 +398,15 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
 
 /// Never returns. `connect` opens a stream; `report` says what the device runs, asked after
 /// each connection opens (never for one that fails) and sent on it, and it must not block;
+/// `changed` says what it runs now, `Some` only when a fact may have changed, and a connection
+/// sends it again if it differs from what it sent;
 /// `sink` gets each change and must not block.
 pub fn run<S: Read + Write>(
     settings: &Settings,
     timing: &Timing,
     mut connect: impl FnMut(&Settings) -> io::Result<S>,
     mut report: impl FnMut() -> Option<Report>,
+    mut changed: impl FnMut() -> Option<Report>,
     mut sink: impl FnMut(Change, &Link),
     mut link: Link,
 ) -> ! {
@@ -404,6 +421,7 @@ pub fn run<S: Read + Write>(
             timing,
             &mut connect,
             &mut report,
+            &mut changed,
             &mut link,
             &mut sink,
             &mut world,
@@ -451,6 +469,7 @@ mod tests {
                 &Timing::default(),
                 &mut connect,
                 &mut || None,
+                &mut || None,
                 &mut link,
                 &mut |c, _| seen.push(c),
                 &mut world,
@@ -482,6 +501,7 @@ mod tests {
                     asked += 1;
                     None
                 },
+                &mut || None,
                 &mut link,
                 &mut |_, _| {},
                 &mut world,
@@ -518,6 +538,7 @@ mod tests {
                 &pinned,
                 &Timing::default(),
                 &mut connect,
+                &mut || None,
                 &mut || None,
                 &mut link,
                 &mut |c, _| seen.push(c),
