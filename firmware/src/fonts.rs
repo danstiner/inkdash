@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 use esp_idf_svc::partition::{EspMemMapType, EspPartition};
-use localepack::Pack;
+use localepack::{Pack, Strings};
 use protocol::{Held, Using, Why};
 use ui::fonts::{Chosen, LoadError};
 
@@ -33,6 +33,15 @@ fn map() -> Result<&'static [u8], String> {
 /// What the pack check found, made once: by the main task's `check`, or by whichever thread
 /// needs it first. A thread that asks while another is checking waits for its verdict.
 static VERDICT: OnceLock<Result<Pack<'static>, LoadError>> = OnceLock::new();
+
+/// The strings of the pack the fonts came from, if they did; set by `install`.
+static STRINGS: OnceLock<Option<Strings<'static>>> = OnceLock::new();
+
+/// The device's strings for `ui::app_with`: the pack's, when `install` took its fonts, else none
+/// (all English).
+pub fn strings() -> Option<Strings<'static>> {
+    STRINGS.get().copied().flatten()
+}
 
 /// What the partition holds, set with the verdict, and what the UI thread then drew with, set
 /// when it installs the fonts: the facts the report to the add-on carries.
@@ -108,6 +117,13 @@ pub fn install() -> Result<Chosen, slint::PlatformError> {
         );
     }
     ui::fonts::install_collection(collection)?;
+    // Taken with the fonts or not at all.
+    let taken = ui::fonts::strings_of(verdict(), &chosen);
+    match taken {
+        Some(strings) => log::debug!("strings: {} keys from the pack", strings.len()),
+        None => log::debug!("strings: built-in English"),
+    }
+    let _ = STRINGS.set(taken);
     let _ = USING.set(chosen.using());
     crate::ota::facts_changed();
     Ok(chosen)

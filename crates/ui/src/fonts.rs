@@ -323,6 +323,18 @@ pub fn choose(
     }
 }
 
+/// The strings of the pack `choose` took, if it took one: none when it fell back, so a pack
+/// whose fonts were refused gives no strings either, and the device is all English.
+pub fn strings_of<'a>(
+    checked: &Result<localepack::Pack<'a>, LoadError>,
+    chosen: &Chosen,
+) -> Option<localepack::Strings<'a>> {
+    match (checked, chosen) {
+        (Ok(pack), Chosen::Pack { .. }) => pack.strings(),
+        _ => None,
+    }
+}
+
 /// Reads, with the font library's checked reader, the tables shaping and rendering rely on: the
 /// directory, then `head`, `maxp`, `hhea`, `hmtx` and `cmap` (with each of its subtables), and the
 /// outlines, `glyf` with `loca` or else `CFF`. Errors name the table; nothing is allocated but the
@@ -528,7 +540,8 @@ mod tests {
     #[test]
     fn the_pack_loads_to_the_same_collection_as_the_files() {
         let (collection, pack) = load(PACK).expect("the pack this build made");
-        assert_eq!(pack.entries().count(), FILES.len());
+        // The fonts, and the strings entry.
+        assert_eq!(pack.entries().count(), FILES.len() + 1);
         assert_eq!(pack.header().tag.as_str(), "en");
         assert_eq!(registered_in(collection), registered());
     }
@@ -827,6 +840,29 @@ mod tests {
         };
         assert_eq!(id, localepack::parse(PACK).unwrap().header().id());
         assert_eq!(registered_in(collection), registered());
+    }
+
+    #[test]
+    fn strings_come_only_from_a_pack_whose_fonts_were_taken() {
+        let checked = checked_pack(PACK);
+        let (_, chosen) = choose(&checked);
+        let taken = strings_of(&checked, &chosen).expect("the build's pack has strings");
+        assert_eq!(taken.get(0), Some("Offline"));
+
+        // A pack with strings of its own but no fonts: `choose` falls back, so no strings.
+        let one = [localepack::Font {
+            name: "sans-500",
+            bytes: FALLBACK,
+        }];
+        let bytes = leaked(localepack::pack("xx", "t", &one, &[Some("Fora")]).unwrap());
+        let unchecked = Ok(localepack::parse(bytes).unwrap());
+        let (_, chosen) = choose(&unchecked);
+        assert!(matches!(chosen, Chosen::Fallback { .. }));
+        assert!(strings_of(&unchecked, &chosen).is_none());
+        // No pack at all.
+        let none = checked_pack(&[0xff; 4096]);
+        let (_, chosen) = choose(&none);
+        assert!(strings_of(&none, &chosen).is_none());
     }
 
     #[test]

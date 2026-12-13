@@ -3,6 +3,7 @@
 import { Size, Space, Type } from "../design/tokens.slint";
 import { BodySecondary } from "../design/type.slint";
 import { Icon } from "../design/icons.slint";
+import { Strings } from "strings.slint";
 
 export global Status {
     // The add-on has been out of reach for long enough to say so.
@@ -17,9 +18,8 @@ export global Status {
 // baseline of the word; the icon's middle is on the middle of its capitals.
 export component OfflineMark inherits Rectangle {
     in property <length> baseline;
-    // English only: the add-on cannot translate it when it is the one out of reach, and the
-    // device has no strings of its own yet.
-    property <string> word: "Offline";
+    // The device's own string: the add-on cannot translate it when it is the one out of reach.
+    property <string> word: Strings.offline;
     width: Size.up(icon.width + Space.xs + label.preferred-width);
     height: icon.height;
     y: Size.nearest(baseline - label.font-metrics.cap-height / 2 - icon.height / 2);
