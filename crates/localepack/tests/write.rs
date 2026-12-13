@@ -91,8 +91,7 @@ fn blob(tag: &str, filler: u8) -> Vec<u8> {
         tag,
         "v1",
         &[Font {
-            role: "sans",
-            weight: 400,
+            name: "sans-400",
             bytes: &font,
         }],
         &[Some("Offline")],
@@ -128,7 +127,7 @@ fn a_whole_install() {
         install(&mut flash, &new, chunk).unwrap();
         let pack = parse(&flash.bytes).unwrap();
         assert_eq!(pack.header().tag.as_str(), "de");
-        assert_eq!(pack.font("sans", 400).unwrap(), &[2; 6000][..]);
+        assert_eq!(pack.font("sans-400").unwrap(), &[2; 6000][..]);
         assert_eq!(pack.header().id(), offer(&new).id);
     }
 }
