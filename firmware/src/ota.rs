@@ -121,12 +121,10 @@ fn boot(state: SlotState) -> Boot {
 /// Reads the running slot from the bootloader. The error is logged here, once, as the snapshot
 /// keeps only that there is none.
 fn read_running() -> Result<Mutex<Running>, Unreported> {
-    let slot = ota()
-        .and_then(|ota| ota.get_running_slot())
-        .map_err(|e| {
-            log::error!("reading the running slot for the report: {e:?}");
-            Unreported::Unreadable
-        })?;
+    let slot = ota().and_then(|ota| ota.get_running_slot()).map_err(|e| {
+        log::error!("reading the running slot for the report: {e:?}");
+        Unreported::Unreadable
+    })?;
     let hash = slot
         .firmware
         .as_ref()

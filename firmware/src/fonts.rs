@@ -49,7 +49,10 @@ static USING: OnceLock<Using> = OnceLock::new();
 pub fn facts() -> (Held, Using) {
     (
         HELD.get().copied().unwrap_or(Held::NotChecked),
-        USING.get().copied().unwrap_or(Using::BuiltIn(Why::NotSettled)),
+        USING
+            .get()
+            .copied()
+            .unwrap_or(Using::BuiltIn(Why::NotSettled)),
     )
 }
 
