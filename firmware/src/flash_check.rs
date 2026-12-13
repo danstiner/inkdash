@@ -33,11 +33,11 @@ pub fn run() {
         let result = probe();
         match &result {
             Ok(how) => log::info!(
-                "flash: 4-byte addressing reaches log, cache and storage ({how}, {} ms)",
+                "4-byte flash addressing reaches log, cache and storage ({how}, {} ms)",
                 t.elapsed().as_millis()
             ),
             Err(why) => log::error!(
-                "flash: ABOVE 16 MB NOT CHECKED OK ({why}); log, cache and storage are not written"
+                "flash ABOVE 16 MB NOT CHECKED OK ({why}); log, cache and storage are not written"
             ),
         }
         result.map(|_| ())

@@ -64,7 +64,6 @@ fn checked() -> &'static Result<Pack<'static>, (&'static str, String)> {
         if let Ok(pack) = &pack {
             let header = pack.header();
             log::info!(
-                target: "fonts",
                 "locale pack {} {} (format {}), {} entries, {} bytes, id {}, checked in {ms} ms",
                 header.tag.as_str(),
                 header.build.as_str(),
@@ -74,7 +73,7 @@ fn checked() -> &'static Result<Pack<'static>, (&'static str, String)> {
                 &hex(&header.id())[..16]
             );
             for e in pack.entries() {
-                log::debug!(target: "fonts", "{} {}: {} bytes", e.name, e.weight, e.bytes.len());
+                log::debug!("{} {}: {} bytes", e.name, e.weight, e.bytes.len());
             }
         }
         pack.map_err(|e| (e.kind(), e.to_string()))
@@ -100,7 +99,6 @@ pub fn install() -> Result<Fonts, slint::PlatformError> {
         }
         Err((kind, why)) => {
             log::warn!(
-                target: "fonts",
                 "LOCALE PACK UNUSABLE ({kind}: {why}); drawing every style in the built-in Latin \
                  font. Flash the locale pack with scripts/flash.sh."
             );

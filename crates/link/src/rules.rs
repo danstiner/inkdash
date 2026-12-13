@@ -158,9 +158,9 @@ impl Link {
             }
             Ok(Read::Unknown) => {
                 match self.unknown.failed(now) {
-                    Some(Note::First) => log::warn!("link: ignored a frame of an unknown type"),
+                    Some(Note::First) => log::warn!("ignored a frame of an unknown type"),
                     Some(still) => {
-                        log::warn!("link: still ignoring frames of an unknown type, {still}")
+                        log::warn!("still ignoring frames of an unknown type, {still}")
                     }
                     None => {}
                 }
@@ -170,11 +170,11 @@ impl Link {
                 match self.unreadable.failed(now) {
                     Some(Note::First) => {
                         log::warn!(
-                            "link: ignored a frame that could not be read ({} bytes)",
+                            "ignored a frame that could not be read ({} bytes)",
                             frame.len()
                         );
                     }
-                    Some(still) => log::warn!("link: still ignoring unreadable frames, {still}"),
+                    Some(still) => log::warn!("still ignoring unreadable frames, {still}"),
                     None => {}
                 }
                 return changes;
@@ -196,10 +196,10 @@ impl Link {
     /// A readable message ends the streaks of failures that stood in its way.
     fn recovered(&mut self) {
         if let Some(n) = self.refusals.recovered() {
-            log::info!("link: the add-on accepts the device token again, after {n} refusals");
+            log::info!("the add-on accepts the device token again, after {n} refusals");
         }
         if let Some(n) = self.handshakes.recovered() {
-            log::info!("link: handshakes work again, after {n} failures");
+            log::info!("handshakes work again, after {n} failures");
         }
     }
 
@@ -230,8 +230,8 @@ impl Link {
     /// The add-on refused the token: wait the longest retry.
     pub fn refused(&mut self, now: Instant) {
         match self.refusals.failed(now) {
-            Some(Note::First) => log::error!("link: the add-on refused the device token"),
-            Some(still) => log::error!("link: the device token is still refused, {still}"),
+            Some(Note::First) => log::error!("the add-on refused the device token"),
+            Some(still) => log::error!("the device token is still refused, {still}"),
             None => {}
         }
         self.failures = FAILURES_AT_MAX;
@@ -242,8 +242,8 @@ impl Link {
     /// no token.
     pub(crate) fn handshake_failed(&mut self, what: std::fmt::Arguments<'_>, now: Instant) {
         match self.handshakes.failed(now) {
-            Some(Note::First) => log::warn!("link: {what}"),
-            Some(still) => log::warn!("link: still failing, {still}: {what}"),
+            Some(Note::First) => log::warn!("{what}"),
+            Some(still) => log::warn!("still failing, {still}: {what}"),
             None => {}
         }
     }

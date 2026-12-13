@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use esp_idf_svc::hal::spi::SpiError;
 use gt911::Report;
 use it8951::{Area, CHUNK, Error, Mode, Rows};
+use link::{NOTE_EVERY, Note, Streak};
 use render::{E1003, Rect, Waveform};
 
 use crate::board::{Board, Panel};
@@ -56,6 +57,8 @@ pub struct Device<'a> {
     /// A stream failed, so the controller may be mid-load: the next `wait`, `load`, `show` or
     /// `fast_table` fails once, as any failed command does, and the caller's recovery runs before anything is sent.
     stream_failed: bool,
+    /// The ready line's failures: `busy` is asked in a loop, and a broken line fails every time.
+    ready_failing: Streak,
 }
 
 impl<'a> Device<'a> {
@@ -68,6 +71,7 @@ impl<'a> Device<'a> {
             running: None,
             sent: None,
             stream_failed: false,
+            ready_failing: Streak::new(NOTE_EVERY),
         }
     }
 
@@ -322,10 +326,24 @@ impl render::Controller for Device<'_> {
 
     fn busy(&mut self) -> bool {
         // An error looks busy, so no command goes out on a line that failed.
-        let busy = self.board.panel.busy().unwrap_or_else(|e| {
-            log::error!("panel: ready line: {e:?}");
-            true
-        });
+        let busy = match self.board.panel.busy() {
+            Ok(busy) => {
+                if let Some(n) = self.ready_failing.recovered() {
+                    log::info!("ready line: working again after {n} failures");
+                }
+                busy
+            }
+            Err(e) => {
+                match self.ready_failing.failed(Instant::now()) {
+                    Some(Note::First) => log::error!("ready line: {e:?}"),
+                    Some(still) => {
+                        log::error!("ready line: still failing, {still}");
+                    }
+                    None => {}
+                }
+                true
+            }
+        };
         // The waveform ended by the time it was asked, so its time is an upper bound: it
         // includes the loop's polling slack.
         if !busy && let Some(shown) = self.end() {

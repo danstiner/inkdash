@@ -152,6 +152,7 @@ name = "appimage"
 version = "0.1.0"
 dependencies = [
  "appimage",
+ "crc32fast",
  "sha2",
 ]
 

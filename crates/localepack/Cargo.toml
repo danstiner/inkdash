@@ -10,8 +10,8 @@ publish = false
 sha2 = { version = "0.11.3", optional = true }
 
 [features]
-# Making packs and the host's SHA-256: for the tools, the desktop and the tests. The firmware
-# only reads packs and brings its own SHA-256.
+# Off, the crate is `no_std` and only reads packs, with the caller's SHA-256: the firmware. On,
+# it uses std to make packs and has the host's SHA-256: the tools, the desktop and the tests.
 build = ["dep:sha2"]
 
 [dev-dependencies]
