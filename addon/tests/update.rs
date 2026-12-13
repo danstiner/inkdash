@@ -547,6 +547,21 @@ async fn an_app_the_device_came_back_without_is_not_offered_again() {
     );
 }
 
+#[test]
+fn the_add_on_starts_on_the_release_it_is_given_and_without_one_stops_loudly() {
+    let dir = release_dir("start");
+    let (listening, log) = start("given", Some(&dir), "packs");
+    assert!(listening, "{log}");
+    assert!(log.contains("release: app "), "{log}");
+    assert!(log.contains("updates Packs"), "{log}");
+    // Without --release it reads the bundled /release, which a test machine lacks.
+    let (listening, log) = start("bundled", None, "all");
+    assert!(!listening, "{log}");
+    assert!(log.contains("release /release"), "{log}");
+    let (listening, log) = start("unknown", Some(&dir), "some");
+    assert!(!listening && log.contains("updates"), "{log}");
+}
+
 /// Runs the add-on binary on a release and the home fixture, and returns what it logs until it
 /// is listening (or has stopped). `release` is passed as `--release` when given.
 fn start(name: &str, release: Option<&PathBuf>, updates: &str) -> (bool, String) {
@@ -586,19 +601,4 @@ fn start(name: &str, release: Option<&PathBuf>, updates: &str) -> (bool, String)
     let _ = child.wait();
     let _ = std::fs::remove_dir_all(&dir);
     (listening, log)
-}
-
-#[test]
-fn the_add_on_starts_on_the_release_it_is_given_and_without_one_stops_loudly() {
-    let dir = release_dir("start");
-    let (listening, log) = start("given", Some(&dir), "packs");
-    assert!(listening, "{log}");
-    assert!(log.contains("release: app "), "{log}");
-    assert!(log.contains("updates Packs"), "{log}");
-    // Without --release it reads the bundled /release, which a test machine lacks.
-    let (listening, log) = start("bundled", None, "all");
-    assert!(!listening, "{log}");
-    assert!(log.contains("release /release"), "{log}");
-    let (listening, log) = start("unknown", Some(&dir), "some");
-    assert!(!listening && log.contains("updates"), "{log}");
 }
