@@ -34,11 +34,12 @@ scripts/provision.sh --options ~/.inkdash-options.json
 scripts/provision.sh host
 scripts/provision.sh token --options ~/.inkdash-options.json
 scripts/provision.sh ssid psk
+scripts/provision.sh --show
 ```
 
-With no keys it asks for every setting (the token from `--options <file>`'s `device_token` instead, which needs jq). Naming keys (`ssid`, `psk`, `host`, `port`, `token`) changes just those and keeps the rest: the script reads the partition from the device, decodes it with ESP-IDF's NVS parser, asks only for the named values, and checks that nothing else changed before writing. It needs a fully provisioned device, and like the full mode it drops the Wi-Fi driver's own namespaces, which the firmware re-creates.
-`KEY=-` reads that one value from stdin (`scripts/provision.sh token=- < file`), and `port=9000` sets the port; the other values are never taken from the command line, so they stay out of shell history.
-`--dummy` writes made-up values without asking, `--pin <file>` stores a certificate (name `pin` too when naming keys; a full provision otherwise keeps the device's pin), and `--show` lists which settings the device has, as set or missing, without a value.
+With no keys it asks for every setting; `--options <file>` takes the token from the add-on options file's `device_token` instead (needs jq). Naming keys (`ssid`, `psk`, `host`, `port`, `token`) changes only those: the script reads the partition from the device, asks for the named values, and checks that nothing else changed before writing. That needs a fully provisioned device. Either way the Wi-Fi driver's own namespaces are dropped, and the firmware re-creates them.
+`KEY=-` reads one value from stdin (`scripts/provision.sh token=- < file`) and `port=9000` sets the port. The other values are never taken from the command line, which keeps them out of shell history.
+`--dummy` writes made-up values without asking, `--pin <file>` stores a certificate (when naming keys, name `pin` too; without `--pin` the device's pin is kept), and `--show` lists which settings the device has, never a value.
 
 After changing `firmware/sdkconfig.defaults`, delete the generated `firmware/sdkconfig` so the build picks the change up.
 

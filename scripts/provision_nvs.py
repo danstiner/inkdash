@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Helper for `provision.sh`: decode, show, rebuild and check the `inkdash` NVS namespace.
 
-Run as `python -I provision_nvs.py COMMAND ...`. It never prints a value, only key names; the
-values live in files in provision.sh's private folder.
-  decode TOOLDIR IMAGE OUT   decode IMAGE with ESP-IDF's nvs_tool.py into OUT (checked)
-  show   TOOLDIR IMAGE OUT   decode IMAGE (unchecked) and print each key as set or missing
-  dump   TOOLDIR IMAGE PIN   decode IMAGE (unchecked) and write the blob `pin`, if any, to PIN
-  line   FILE KEY            check that a value read from stdin is one line of UTF-8
-  plan   DEVICE WORK KEYS    write WORK/nvs.csv: DEVICE's values, with KEYS (`pin` too) taken from WORK/new/
-  compare DEVICE NEW WORK KEYS  check the generated image against the device's; print each key
+Run as `python -I provision_nvs.py COMMAND ...`. It prints key names, never a value; the values
+stay in files in provision.sh's private folder.
+  decode TOOLDIR IMAGE OUT      decode IMAGE with ESP-IDF's nvs_tool.py into OUT; check its layout
+  show TOOLDIR IMAGE OUT        decode IMAGE and print each key as set or missing
+  dump TOOLDIR IMAGE PIN        decode IMAGE and write the blob `pin`, if any, to PIN
+  line FILE KEY                 check that FILE, KEY's value from stdin, is one line of UTF-8
+  plan DEVICE WORK KEYS         write WORK/nvs.csv: DEVICE's values, with KEYS' from WORK/new/
+  compare DEVICE NEW WORK KEYS  check that NEW differs from DEVICE in KEYS only; print each key
 """
 import base64
 import json
@@ -55,7 +55,7 @@ def run_tool(tooldir, image, out):
 
 
 def entries(path):
-    """The `inkdash` entries as {key: (encoding, data)}; stops on anything unexpected."""
+    """The `inkdash` entries as {key: (encoding, data)}; fails on a key stored twice."""
     try:
         with open(path) as f:
             raw = json.load(f)
@@ -191,7 +191,7 @@ def cmd_compare(device, new, work, keys):
 def main(argv):
     commands = {"decode": (cmd_decode, 3), "show": (cmd_show, 3), "dump": (cmd_dump, 3), "line": (cmd_line, 2), "plan": (cmd_plan, 3), "compare": (cmd_compare, 4)}
     if len(argv) < 2 or argv[1] not in commands or len(argv) != commands[argv[1]][1] + 2:
-        fail("usage: provision_nvs.py decode|plan|compare ...")
+        fail("usage: provision_nvs.py decode|show|dump|line|plan|compare ...")
     commands[argv[1]][0](*argv[2:])
 
 

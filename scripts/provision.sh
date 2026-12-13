@@ -1,41 +1,47 @@
 #!/bin/bash
-# Put the device's settings into its `nvs` partition: the Wi-Fi network's name and password and
-# the add-on's host, port and token. Nothing the script is given is printed, logged or put on a
-# command line; the values pass through files in a private folder that is removed on every exit.
+# Write the device's settings to its `nvs` partition: the Wi-Fi network's name and password and
+# the add-on's host, port and token. No value is printed or logged, and the script puts none on a
+# command line: they pass through files in a private folder that is removed on exit.
 # Usage: scripts/provision.sh [--dummy] [--pin FILE] [--options FILE] [KEY | KEY=- | port=N]...
 #        scripts/provision.sh --show
-# Run it in a terminal with the E1003 plugged in. Prompts always use the terminal (/dev/tty).
-# No keys named: it asks for each setting (ssid, psk, host, port, token) and writes them all; the
-#   password and the token are not echoed, and the port is 8766 unless you type another. The
-#   password cannot be empty (the firmware joins WPA2 networks only). An existing pin on the device
-#   is kept unless --pin replaces it.
-# Keys named: it changes just those and keeps the rest. It reads the partition from the device,
-#   decodes it with ESP-IDF's NVS parser, builds the new image, checks that no other key differs,
-#   then writes it; nothing is written when no value would change. It stops with an error if the
-#   device lacks the full settings; run a full provision then. Like the full mode it rewrites the
-#   whole partition, so the Wi-Fi driver's and PHY's own namespaces are dropped; they re-create
-#   them.
-#   KEY alone asks for that value; Enter on port keeps the device's port. KEY=- reads it from
-#   stdin (one line, UTF-8, one trailing newline stripped), for one key per run, so
-#   `token=- < FILE` works. port=N is the only key given as a value on the command line; the
-#   others are refused so a value never lands in shell history or `ps`.
-#   The key `pin` (with --pin FILE) replaces the pin blob; the pin is otherwise kept.
-# --dummy writes made-up values and asks nothing (no keys).
-# --pin FILE is the pin: a public certificate stored as the blob `pin`. With named keys, name pin.
-# --options FILE takes the token from the add-on options JSON's device_token (needs jq), in
-#   either mode; with named keys, name token; not with token=-.
-# --show lists each key in the device's partition as set or missing (pin: present or missing),
-#   never a value, and writes nothing.
-# --image FILE (for tests) uses a partition image file instead of the device: it is read (a full
-#   provision may start from a missing file), and the result is written back to it.
+# Examples:
+#   scripts/provision.sh --options ~/.inkdash-options.json
+#   scripts/provision.sh host
+#   scripts/provision.sh token --options ~/.inkdash-options.json
+#   scripts/provision.sh ssid psk
+# Run it in a terminal with the E1003 plugged in. Prompts read /dev/tty, so stdin stays free.
+# No keys: it asks for ssid, psk, host, port (8766 on Enter) and token, writes them all and keeps
+#   the device's pin.
+# Keys (those five and pin): it changes them and keeps the rest. It reads the partition from the
+#   device, builds the new image, checks that no other key differs, then writes it, or nothing
+#   when no value changes. The device must already hold all five.
+#   KEY asks for the value; Enter on port keeps the device's.
+#   KEY=- reads it from stdin, as one line of UTF-8; one key per run.
+#   port=N is the only value taken on the command line: the others would land in shell history
+#   and `ps`.
+# Either way the whole partition is rewritten, so the Wi-Fi driver and the PHY re-create their
+#   own namespaces. An empty ssid, psk, host or token is refused; the firmware joins WPA2
+#   networks only, so there is no empty password.
+# --dummy writes made-up values and asks nothing; no keys.
+# --pin FILE stores a public certificate as the blob `pin`; with keys, name pin too.
+# --options FILE takes the token from the add-on options JSON's device_token (needs jq); with
+#   keys, name token too.
+# --show lists which keys the device holds, never a value, and writes nothing.
+# --image FILE (for tests) uses a partition image file in place of the device.
 # Environment: ESPFLASH_PORT, as for flash.sh; INKDASH_EMBUILD for another firmware/.embuild.
 # The key names are firmware/src/settings.rs's; keep the two in step.
 set -eu
 # Never trace: under bash -x a prompted or stdin value would be printed.
 set +x
 
-usage="usage: $0 [--dummy] [--pin FILE] [--options FILE] [KEY | KEY=- | port=N]... | --show
-keys: ssid psk host port token pin (pin needs --pin FILE)"
+usage="usage: $0 [--dummy] [--pin FILE] [--options FILE] [KEY | KEY=- | port=N]...
+       $0 --show
+keys: ssid psk host port token pin (pin needs --pin FILE)
+examples:
+  $0 --options ~/.inkdash-options.json
+  $0 host
+  $0 token --options ~/.inkdash-options.json
+  $0 ssid psk"
 fail_usage() { echo "error: $1" >&2; echo "$usage" >&2; exit 2; }
 
 dummy=
@@ -71,7 +77,7 @@ while [ $# -gt 0 ]; do
             value=${1#*=}
             case "$key" in
                 ssid|psk|host|token)
-                    [ "$value" = - ] || fail_usage "a $key value on the command line would land in shell history; use the prompt ($key) or $key=- with the value on stdin."
+                    [ "$value" = - ] || fail_usage "a $key value on the command line would land in shell history; name $key alone to be asked for it, or use $key=- with the value on stdin."
                     ;;
                 pin) fail_usage "pin takes no value; name pin with --pin FILE." ;;
                 port)
@@ -105,17 +111,17 @@ elif [ -n "$dummy" ] && [ -n "$keys$options" ]; then
     fail_usage "--dummy goes with no keys and no --options (--pin is fine)."
 fi
 if [ -n "$pin" ] && [ ! -f "$pin" ]; then
-    fail_usage "the --pin file is not a file."
+    fail_usage "the --pin path is not a file."
 fi
 if [ -n "$keys" ]; then
     if have_key pin && [ -z "$pin" ]; then fail_usage "pin needs --pin FILE."; fi
-    if [ -n "$pin" ] && ! have_key pin; then fail_usage "--pin gives the pin; name pin or no keys."; fi
+    if [ -n "$pin" ] && ! have_key pin; then fail_usage "--pin gives the pin; name pin too, or name no keys."; fi
 fi
 if [ -n "$options" ]; then
-    [ -f "$options" ] || fail_usage "the --options file is not a file."
+    [ -f "$options" ] || fail_usage "the --options path is not a file."
     command -v jq > /dev/null || fail_usage "--options needs jq."
     if [ -n "$keys" ] && ! have_key token; then
-        fail_usage "--options gives the token; name token or no keys."
+        fail_usage "--options gives the token; name token too, or name no keys."
     fi
     [ "$stdin_key" != token ] || fail_usage "--options and token=- both give the token."
 fi
@@ -123,7 +129,7 @@ if [ -n "$stdin_key" ] && [ -t 0 ]; then
     fail_usage "$stdin_key=- reads stdin; pipe or redirect the value."
 fi
 
-# Which keys are written, and which of them need a prompt.
+# Which keys are written, and whether any needs a prompt.
 if [ -n "$show" ]; then
     all=
 elif [ -n "$keys" ]; then
@@ -155,8 +161,8 @@ cleanup() { restore_tty; rm -rf "$work"; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-# ask NAME PROMPT [secret]: reads a line from the terminal into the variable NAME, with no echo
-# for a secret. It always reads /dev/tty, so stdin stays free for a KEY=-.
+# ask NAME PROMPT [secret]: reads a line from /dev/tty into the variable NAME, with no echo for a
+# secret. stdin stays free for KEY=-.
 ask() {
     [ "${3:-}" = secret ] && hide=1 || hide=
     printf '%s: ' "$2" >&2
@@ -204,7 +210,7 @@ find_serial() {
 
 helper=$root/scripts/provision_nvs.py
 mkdir "$work/new"
-# A full provision without --pin reads the device too, to keep a pin it holds.
+# A full provision without --pin also reads the device, to keep its pin.
 if [ -n "$show$keys" ] || [ -z "$pin" ]; then
     # The parser that ships with the ESP-IDF the firmware builds with.
     tool=$(ls -d "$embuild"/esp-idf/*/components/nvs_flash/nvs_partition_tool \
@@ -218,7 +224,7 @@ if [ -n "$show$keys" ] || [ -z "$pin" ]; then
             [ "$(wc -c < "$image")" -eq $((size)) ] || { echo "error: the --image is not $size bytes." >&2; exit 2; }
             cp "$image" "$work/device.bin"
         elif [ -n "$show$keys" ]; then
-            echo "error: the --image is not a file." >&2
+            echo "error: the --image path is not a file." >&2
             exit 2
         fi
     else
@@ -234,7 +240,7 @@ if [ -n "$show$keys" ] || [ -z "$pin" ]; then
     fi
     if [ -z "$keys" ]; then
         if [ -f "$work/device.bin" ] && "$python" -I "$helper" dump "$tool" "$work/device.bin" "$work/new/pin" 2> /dev/null; then
-            if [ -f "$work/new/pin" ]; then echo "keeping the pin the device holds." >&2; fi
+            if [ -f "$work/new/pin" ]; then echo "keeping the device's pin." >&2; fi
         else
             echo "note: the device holds no readable settings; writing without a pin." >&2
         fi
@@ -312,7 +318,7 @@ if [ -n "$pin" ]; then cp "$pin" "$work/new/pin"; fi
 if [ -n "$keys" ]; then
     "$python" -I "$helper" plan "$work/device.json" "$work" "$named" || exit 1
 else
-    # Each string goes in as a file, so the CSV holds no value and needs no quoting.
+    # Each string goes in as a file, so the CSV holds none of them and needs no quoting.
     {
         echo "key,type,encoding,value"
         echo "inkdash,namespace,,"
