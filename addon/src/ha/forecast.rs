@@ -1,5 +1,4 @@
 //! The weather entity's twice-daily forecast: the periods as Home Assistant sends them.
-//! Pairing them into days is for a later step.
 
 use jiff::Timestamp;
 use protocol::UtcMillis;
