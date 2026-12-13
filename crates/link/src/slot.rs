@@ -1,9 +1,8 @@
 //! An app image written into the spare app slot: the [`Target`] for `Kind::App`.
 //!
 //! The slot itself is a [`Spare`], which the firmware backs with `EspOta`; this part holds the
-//! rules that need no hardware: the size must fit, a failed erase is a `Fault`, and `abort`
-//! reaches the slot only while a write is open, so it never follows `finish`, which releases
-//! the slot whether it succeeds or not. It also times the phases.
+//! rules that need no hardware. `abort` reaches the slot only while a write is open — `finish`
+//! releases it whether it succeeds or not.
 
 use std::time::{Duration, Instant};
 
