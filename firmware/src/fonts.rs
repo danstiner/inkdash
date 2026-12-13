@@ -83,7 +83,7 @@ fn verdict() -> &'static Result<Pack<'static>, LoadError> {
                     header.id()[..8].iter().map(|b| format!("{b:02x}")).collect::<String>()
                 );
                 for e in pack.entries() {
-                    log::debug!("{} {}: {} bytes", e.name, e.weight, e.bytes.len());
+                    log::debug!("{}: {} bytes", e.name, e.bytes.len());
                 }
             }
             Err(e) => log::debug!("locale pack refused after {ms} ms: {e}"),
