@@ -3,7 +3,7 @@ use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
 use crate::locale::Locale;
-use crate::weather::Forecast;
+use crate::weather::{Forecast, UtcSeconds};
 
 /// An instant in milliseconds since the Unix epoch, never a local time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Encode, Decode)]
@@ -67,6 +67,17 @@ impl TimeZone {
             Some(change) if now >= change.at => change.offset_s,
             _ => self.offset_s,
         }
+    }
+
+    /// The local weekday at `at`, 0 for Monday, by the offset in force at that instant.
+    ///
+    /// Index into [`Locale::weekdays`]. A day that starts at local midnight is its own
+    /// weekday here, whatever the weekday in UTC is.
+    pub fn weekday_at(&self, at: UtcSeconds) -> usize {
+        let offset = i64::from(self.offset_s_at(UtcMillis(at.0.saturating_mul(1000))));
+        let days = at.0.saturating_add(offset).div_euclid(86_400);
+        // Day 0 of the epoch was a Thursday, which is 3 from Monday.
+        (days + 3).rem_euclid(7) as usize
     }
 }
 

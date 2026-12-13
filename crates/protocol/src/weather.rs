@@ -1,4 +1,4 @@
-//! The forecast: up to seven days, each with a condition and a high and a low.
+//! The forecast: up to five days, each with a condition and a high and a low.
 
 use minicbor::data::Type;
 use minicbor::decode::{self, Decoder};
@@ -7,12 +7,14 @@ use minicbor::{Decode, Encode};
 
 use crate::state::write_instant;
 
-/// The most days a forecast carries.
-pub const DAYS_MAX: usize = 7;
+/// The most days a forecast carries: today, the three shown, and one spare for a missed
+/// contact.
+pub const DAYS_MAX: usize = 5;
 
-/// The most bytes (UTF-8) a day's label may take. The add-on shortens its labels to fit;
-/// the decoder refuses a longer one.
-pub const LABEL_MAX: usize = 12;
+/// How old a current reading may be and still be shown. NWS stations report about hourly,
+/// so two hours tolerates one missed report. Past it the device shows a dash, never an old
+/// value as if it were current.
+pub const CURRENT_MAX_AGE_S: i64 = 2 * 60 * 60;
 
 /// An instant in whole seconds since the Unix epoch, never a local time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Encode, Decode)]
@@ -97,50 +99,23 @@ mod condition {
     }
 }
 
-/// A label's length is checked in both directions: a longer one is a fault, never cut.
-mod label {
-    use super::*;
-
-    pub fn encode<C, W: Write>(
-        v: &&str,
-        e: &mut Encoder<W>,
-        _: &mut C,
-    ) -> Result<(), encode::Error<W::Error>> {
-        if v.len() > LABEL_MAX {
-            return Err(encode::Error::message("label too long"));
-        }
-        e.str(v)?;
-        Ok(())
-    }
-
-    pub fn decode<'b, C>(d: &mut Decoder<'b>, _: &mut C) -> Result<&'b str, decode::Error> {
-        let s = d.str()?;
-        if s.len() > LABEL_MAX {
-            return Err(decode::Error::message("label too long"));
-        }
-        Ok(s)
-    }
-}
-
-/// One local day's forecast. A missing high or low is `None`, and the wire says so exactly
-/// (null), so the device never guesses one.
+/// One local day's forecast. The device names the day itself, from `starts`, the time zone
+/// and the locale's weekdays ([`TimeZone::weekday_at`](crate::TimeZone::weekday_at)).
+/// A missing high or low is `None`, and the wire says so exactly (null), so the device never
+/// guesses one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
-pub struct Day<'a> {
+pub struct Day {
     /// The local midnight that begins the day.
     #[n(0)]
     pub starts: UtcSeconds,
-    /// The short weekday in the house's language, at most [`LABEL_MAX`] bytes.
     #[n(1)]
-    #[cbor(with = "label")]
-    pub label: &'a str,
-    #[n(2)]
     #[cbor(with = "condition")]
     pub condition: Option<Condition>,
     /// Whole degrees.
-    #[n(3)]
+    #[n(2)]
     pub high: Option<i16>,
     /// Whole degrees.
-    #[n(4)]
+    #[n(3)]
     pub low: Option<i16>,
 }
 
@@ -162,12 +137,12 @@ pub struct Days<'a>(Repr<'a>);
 
 #[derive(Clone, Copy)]
 enum Repr<'a> {
-    List(&'a [Day<'a>]),
+    List(&'a [Day]),
     Wire(&'a [u8]),
 }
 
 impl<'a> Days<'a> {
-    pub fn new(days: &'a [Day<'a>]) -> Result<Self, BadDays> {
+    pub fn new(days: &'a [Day]) -> Result<Self, BadDays> {
         if days.len() > DAYS_MAX {
             return Err(BadDays::TooMany);
         }
@@ -177,7 +152,7 @@ impl<'a> Days<'a> {
         Ok(Days(Repr::List(days)))
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = Day<'a>> + '_ {
+    pub fn iter(&self) -> impl Iterator<Item = Day> + '_ {
         match self.0 {
             Repr::List(days) => DaysIter::List(days.iter()),
             Repr::Wire(bytes) => {
@@ -193,14 +168,14 @@ impl<'a> Days<'a> {
 
 /// Walks [`Days`]; the bytes were checked, so it stops at the first fault.
 enum DaysIter<'a, 'l> {
-    List(std::slice::Iter<'l, Day<'a>>),
+    List(std::slice::Iter<'l, Day>),
     Wire { d: Decoder<'a>, left: u64 },
 }
 
 impl<'a> Iterator for DaysIter<'a, '_> {
-    type Item = Day<'a>;
+    type Item = Day;
 
-    fn next(&mut self) -> Option<Day<'a>> {
+    fn next(&mut self) -> Option<Day> {
         match self {
             DaysIter::List(days) => days.next().copied(),
             DaysIter::Wire { d, left } => {
@@ -241,7 +216,7 @@ impl<'b, C> Decode<'b, C> for Days<'b> {
         }
         let mut last = None;
         for _ in 0..n {
-            let day: Day<'b> = items.decode()?;
+            let day: Day = items.decode()?;
             if last.is_some_and(|l| l >= day.starts) {
                 return Err(decode::Error::message("days out of order"));
             }
@@ -265,6 +240,25 @@ impl<C> Encode<C> for Days<'_> {
     }
 }
 
+/// The temperature out of doors now, and when it was observed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+pub struct Reading {
+    /// Whole degrees.
+    #[n(0)]
+    pub degrees: i16,
+    /// When the station observed it, never when the add-on sent it.
+    #[n(1)]
+    pub observed: UtcSeconds,
+}
+
+impl Reading {
+    /// Whether the device may show it at `now`: observed at most [`CURRENT_MAX_AGE_S`]
+    /// ago. One dated in the future, as a clock slightly off would make it, still shows.
+    pub fn is_recent(&self, now: UtcSeconds) -> bool {
+        now.0.saturating_sub(self.observed.0) <= CURRENT_MAX_AGE_S
+    }
+}
+
 /// The forecast widget.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Forecast<'a> {
@@ -273,4 +267,7 @@ pub struct Forecast<'a> {
     pub as_of: UtcSeconds,
     #[b(1)]
     pub days: Days<'a>,
+    /// The temperature now, if Home Assistant has one. Shown only while it is recent.
+    #[n(2)]
+    pub current: Option<Reading>,
 }

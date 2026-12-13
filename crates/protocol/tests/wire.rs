@@ -647,6 +647,62 @@ fn a_zone_with_no_change_keeps_its_offset() {
     assert_eq!(tz.offset_s_at(UtcMillis(i64::MAX)), -18_000);
 }
 
+fn zone(offset_s: i32, next: Option<(i64, i32)>) -> TimeZone {
+    TimeZone {
+        offset_s,
+        next: next.map(|(at, offset_s)| TimeZoneChange {
+            at: UtcMillis(at * 1000),
+            offset_s,
+        }),
+    }
+}
+
+/// 0 is Monday, as in `Locale::weekdays`.
+#[test]
+fn the_weekday_is_the_local_one() {
+    use protocol::weather::UtcSeconds;
+    // 2026-12-14 08:00Z, Monday in UTC and at UTC-8.
+    let monday = 1_797_235_200;
+    assert_eq!(zone(0, None).weekday_at(UtcSeconds(monday)), 0);
+    assert_eq!(zone(-28_800, None).weekday_at(UtcSeconds(monday)), 0);
+    // 2026-12-15 02:00Z is Tuesday in UTC but still Monday at UTC-8, as a day that starts
+    // a little before local midnight is.
+    assert_eq!(zone(0, None).weekday_at(UtcSeconds(monday + 18 * 3600)), 1);
+    assert_eq!(
+        zone(-28_800, None).weekday_at(UtcSeconds(monday + 18 * 3600)),
+        0
+    );
+    // East of Greenwich the other way: 2026-12-13 15:00Z is Monday 00:00 at UTC+9.
+    assert_eq!(
+        zone(32_400, None).weekday_at(UtcSeconds(monday - 17 * 3600)),
+        0
+    );
+    assert_eq!(zone(0, None).weekday_at(UtcSeconds(monday - 17 * 3600)), 6);
+    // Before the epoch (Wednesday 1969-12-31), and the week wraps through all seven.
+    assert_eq!(zone(0, None).weekday_at(UtcSeconds(-1)), 2);
+    for n in 0..14 {
+        assert_eq!(
+            zone(0, None).weekday_at(UtcSeconds(monday + n * 86_400)),
+            (n % 7) as usize
+        );
+    }
+    // The extremes do not overflow.
+    zone(0, None).weekday_at(UtcSeconds(i64::MAX));
+    zone(0, None).weekday_at(UtcSeconds(i64::MIN));
+}
+
+/// US spring forward, 2026-03-08 07:00Z: the offset in force at each day's own start names it.
+#[test]
+fn a_day_across_a_clock_change_keeps_its_weekday() {
+    use protocol::weather::UtcSeconds;
+    let tz = zone(-18_000, Some((1_772_953_200, -14_400)));
+    // Sunday's midnight at UTC-5, before the change.
+    assert_eq!(tz.weekday_at(UtcSeconds(1_772_946_000)), 6);
+    // Monday's midnight at UTC-4, after it. At the old offset it would read Sunday.
+    assert_eq!(tz.weekday_at(UtcSeconds(1_773_028_800)), 0);
+    assert_eq!(zone(-18_000, None).weekday_at(UtcSeconds(1_773_028_800)), 6);
+}
+
 fn with_locale() -> DashState<'static> {
     DashState {
         locale: Some(Locale {
