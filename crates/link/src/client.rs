@@ -360,33 +360,21 @@ fn run_session<S: Read + Write>(
         {
             return closed("an outcome could not be sent");
         }
-        if let Some(offer) = link.held() {
-            let facts = updates.facts();
-            if may_start(facts) {
-                let started = Instant::now();
-                match pull_held(&mut ws, &offer, facts, updates, link, sink) {
-                    Pulled::NotYet => {}
-                    Pulled::Ended(verdict) => {
-                        log_verdict(&offer, verdict, started.elapsed());
-                        link.release();
-                        last_heard = Instant::now();
-                        pinged = None;
-                    }
-                    // As outside a pull: the status is set and the session carries on. The target
-                    // is aborted and no outcome goes out, so the offer is dropped.
-                    Pulled::UpdateNeeded(_) => {
-                        log::info!("the add-on speaks a newer protocol; dropping its offer");
-                        for change in link.update_needed() {
-                            sink(change, link);
-                        }
-                        sink(Change::Heard, link);
-                        link.release();
-                        last_heard = Instant::now();
-                        pinged = None;
-                    }
-                    Pulled::Lost => return closed("the link went during a pull"),
-                }
+        match offers(
+            &mut Socket {
+                ws: &mut ws,
+                heard: Bytes::new(),
+            },
+            updates,
+            link,
+            sink,
+        ) {
+            Ok(true) => {
+                last_heard = Instant::now();
+                pinged = None;
             }
+            Ok(false) => {}
+            Err(Lost) => return closed("the link went during a pull"),
         }
         if let Some(now) = changed()
             && sent != Some(now)
@@ -416,6 +404,60 @@ fn run_session<S: Read + Write>(
     }
 }
 
+/// One look at the offer the add-on holds: if the device may start, pull it. Whether a pull ran
+/// (it ended, or was dropped for a newer protocol); `Lost` if the link went during one. Frames
+/// that are not chunks are the dashboard's: they go to `link` and `sink` as in the main loop.
+pub fn offers(
+    peer: &mut impl Peer,
+    updates: &mut impl Updates,
+    link: &mut Link,
+    sink: &mut impl FnMut(Change, &Link),
+) -> Result<bool, Lost> {
+    let Some(offer) = link.held() else {
+        return Ok(false);
+    };
+    let facts = updates.facts();
+    if !may_start(facts) {
+        return Ok(false);
+    }
+    let started = Instant::now();
+    updates.updating(true);
+    let pulled = pull(
+        peer,
+        updates.target(),
+        &offer,
+        facts,
+        &Pace::default(),
+        &mut |frame| {
+            for change in link.heard(frame, Instant::now()) {
+                sink(change, link);
+            }
+            sink(Change::Heard, link);
+        },
+    );
+    updates.updating(false);
+    match pulled {
+        Pulled::NotYet => Ok(false),
+        Pulled::Ended(verdict) => {
+            log_verdict(&offer, verdict, started.elapsed());
+            link.release();
+            Ok(true)
+        }
+        // As outside a pull: the status is set and the session carries on. The target is
+        // aborted and no outcome goes out, so the offer is dropped.
+        Pulled::UpdateNeeded(_) => {
+            log::info!("the add-on speaks a newer protocol; dropping its offer");
+            for change in link.update_needed() {
+                sink(change, link);
+            }
+            sink(Change::Heard, link);
+            link.release();
+            Ok(true)
+        }
+        Pulled::Lost => Err(Lost),
+    }
+}
+
 fn log_verdict(offer: &Offer, verdict: Verdict, took: Duration) {
     match verdict {
         Verdict::Written => log::info!(
@@ -430,38 +472,6 @@ fn log_verdict(offer: &Offer, verdict: Verdict, took: Duration) {
             log::warn!("offer of {} bytes failed: {reason:?}", offer.size);
         }
     }
-}
-
-/// One pull over the socket. Frames that are not chunks are the dashboard's: they go to `link`
-/// and `sink` as in the main loop.
-fn pull_held<S: Read + Write>(
-    ws: &mut WebSocket<S>,
-    offer: &Offer,
-    facts: Facts,
-    updates: &mut impl Updates,
-    link: &mut Link,
-    sink: &mut impl FnMut(Change, &Link),
-) -> Pulled {
-    let mut socket = Socket {
-        ws,
-        heard: Bytes::new(),
-    };
-    updates.updating(true);
-    let pulled = pull(
-        &mut socket,
-        updates.target(),
-        offer,
-        facts,
-        &Pace::default(),
-        &mut |frame| {
-            for change in link.heard(frame, Instant::now()) {
-                sink(change, link);
-            }
-            sink(Change::Heard, link);
-        },
-    );
-    updates.updating(false);
-    pulled
 }
 
 /// The socket as `pull` reads it. Reads time out as the session's do.
