@@ -296,8 +296,9 @@ pub struct Locale<'a> {
     /// What to write for 0 to 9; `None` for ASCII digits.
     #[b(2)]
     pub digits: Option<[&'a str; 10]>,
+    // Index 3 is taken by the in-time weekday names in #207.
     /// The minus sign; `None` for ASCII `-`.
-    #[b(3)]
+    #[b(4)]
     pub minus: Option<&'a str>,
 }
 
