@@ -505,8 +505,8 @@ fn an_unknown_kind_or_reason_is_an_error() {
             e.u8(2).unwrap().u8(reason).unwrap();
         })
     };
-    assert!(from_device(&failed(12)).is_ok());
-    assert!(from_device(&failed(13)).is_err());
+    assert!(from_device(&failed(13)).is_ok());
+    assert!(from_device(&failed(14)).is_err());
 }
 
 #[test]
