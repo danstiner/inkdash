@@ -385,9 +385,9 @@ impl link::Updates for Updates {
     fn updating(&mut self, _on: bool) {}
 }
 
-/// Refuses every offer: writing the app slot is a later change, and until then nothing is
-/// erased or written. `TooLarge` is the nearest reason, and the add-on does not offer a refused
-/// image again on this connection.
+/// Refuses every offer: OTA writes are not built yet, so nothing is erased or written.
+/// `TooLarge` is the nearest reason, and the add-on does not offer a refused image again on
+/// this connection.
 impl Target for Updates {
     fn begin(&mut self, offer: &Offer) -> Result<(), Begin> {
         log::info!(
