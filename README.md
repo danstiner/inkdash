@@ -29,6 +29,7 @@ The firmware in `firmware/` builds with `cd firmware && cargo build --release` a
 
 `scripts/provision.sh`, run in your own terminal with the E1003 plugged in, asks for the Wi-Fi network's name and password and the add-on's host, port and token, and writes them to the device's `nvs` partition. It prints no value, and `scripts/flash.sh` never erases that partition.
 `--dummy` writes made-up values without asking, and `--pin <file>` also stores a certificate.
+`--only ssid,psk,host,port,token` (any of them) changes just those settings and keeps the rest: it reads the partition from the device, decodes it with ESP-IDF's NVS parser, asks only for the named values, and checks that nothing else changed before writing. `--token-file <path>` reads the token from a file instead of asking. It needs a fully provisioned device, and like the full mode it drops the Wi-Fi driver's own namespaces, which it re-creates.
 
 After changing `firmware/sdkconfig.defaults`, delete the generated `firmware/sdkconfig` so the build picks the change up.
 
