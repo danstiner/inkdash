@@ -44,11 +44,11 @@ static USING: OnceLock<Using> = OnceLock::new();
 
 /// What the report says of the fonts, from what is known now; it never waits. The pack check
 /// runs while the panel sets up and the UI thread installs the fonts early, and the link may
-/// beat either: the partition is then `Held::NotChecked` and the fonts
+/// beat either: the partition is then `Held::Checking` and the fonts
 /// `Using::BuiltIn(Why::NotSettled)`.
 pub fn facts() -> (Held, Using) {
     (
-        HELD.get().copied().unwrap_or(Held::NotChecked),
+        HELD.get().copied().unwrap_or(Held::Checking),
         USING
             .get()
             .copied()

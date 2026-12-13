@@ -204,9 +204,9 @@ pub enum Held {
         #[n(2)]
         id: Id,
     },
-    /// The device had not finished reading the partition when it reported.
+    /// The device is still checking the partition and has not finished reading it.
     #[n(3)]
-    NotChecked,
+    Checking,
 }
 
 /// Why the device draws with its built-in font and English.
@@ -290,7 +290,7 @@ impl fmt::Display for Held {
             Held::Invalid(Invalid::Hash) => f.write_str("a pack that does not hash"),
             Held::Invalid(Invalid::Entry) => f.write_str("a pack with a bad entry"),
             Held::Header { format, tag, id } => write!(f, "{tag} format {format} {id}"),
-            Held::NotChecked => f.write_str("not checked yet"),
+            Held::Checking => f.write_str("a pack still being checked"),
         }
     }
 }
