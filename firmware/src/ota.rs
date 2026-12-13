@@ -5,14 +5,24 @@
 //! `fail`, and a device that cannot reach the add-on for an hour resets, which rolls back a
 //! pending slot too (see `link::confirm`). No task watchdog panics for this: a long render or
 //! flash write could trip it in the product.
+//!
+//! ESP-IDF's `EspOta` is one handle for the whole program: a second `EspOta::new()` fails while
+//! it lives. Here it is made once, behind a mutex, and every use goes through `ota()`, so any
+//! thread may confirm, fail or ask without racing.
+//!
+//! The report to the add-on reads a snapshot of the running slot taken at boot and never the
+//! bootloader: `running`. `confirm` updates it.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use esp_idf_svc::hal::reset;
 use esp_idf_svc::ota::{EspOta, Slot, SlotState};
+use esp_idf_svc::sys::EspError;
 use esp_idf_svc::systime::EspSystemTime;
 use link::confirm::{Decision, Seen, decide, offline, wait};
+use link::report::{Boot, Running, Unreported};
 
 use crate::io::Waker;
 
@@ -41,6 +51,18 @@ const WATCH_STACK: usize = 8 * 1024;
 
 static FIRST_FRAME: AtomicBool = AtomicBool::new(false);
 static CONTACT: AtomicBool = AtomicBool::new(false);
+/// A fact the report carries may have changed since the link last looked.
+static FACTS_CHANGED: AtomicBool = AtomicBool::new(false);
+
+/// Says a reported fact may have changed: the slot is confirmed, or the fonts are settled.
+pub fn facts_changed() {
+    FACTS_CHANGED.store(true, Ordering::Release);
+}
+
+/// Whether a fact may have changed since the last call.
+pub fn take_facts_changed() -> bool {
+    FACTS_CHANGED.swap(false, Ordering::AcqRel)
+}
 /// Seconds after boot, plus one, when attempts to reach the add-on began failing; 0 for none.
 static FAILING_SINCE: AtomicU32 = AtomicU32::new(0);
 
@@ -70,6 +92,58 @@ fn show(d: Duration) -> String {
     format!("{} ms", d.as_millis())
 }
 
+/// The one `EspOta`, made on first use, which is at boot. Its error, if it failed, is kept: a
+/// retry could only collide with whatever holds the handle.
+static OTA: OnceLock<Result<Mutex<EspOta>, EspError>> = OnceLock::new();
+
+/// The handle, locked. Every `EspOta` use in the firmware goes through here, so uses are
+/// serialised. The caller holds nothing else that these functions lock.
+fn ota() -> Result<MutexGuard<'static, EspOta>, EspError> {
+    match OTA.get_or_init(|| EspOta::new().map(Mutex::new)) {
+        Ok(ota) => Ok(ota.lock().unwrap_or_else(PoisonError::into_inner)),
+        Err(e) => Err(*e),
+    }
+}
+
+/// The running slot as the report knows it, read once. A confirmation changes its state.
+static RUNNING: OnceLock<Result<Mutex<Running>, Unreported>> = OnceLock::new();
+
+fn boot(state: SlotState) -> Boot {
+    match state {
+        SlotState::Valid => Boot::Valid,
+        SlotState::Unverified => Boot::Unverified,
+        SlotState::Unknown => Boot::Unknown,
+        SlotState::Invalid => Boot::Invalid,
+        SlotState::Factory => Boot::Factory,
+    }
+}
+
+/// Reads the running slot from the bootloader. The error is logged here, once, as the snapshot
+/// keeps only that there is none.
+fn read_running() -> Result<Mutex<Running>, Unreported> {
+    let slot = ota().and_then(|ota| ota.get_running_slot()).map_err(|e| {
+        log::error!("reading the running slot for the report: {e:?}");
+        Unreported::Unreadable
+    })?;
+    let hash = slot
+        .firmware
+        .as_ref()
+        .and_then(|f| f.signature.as_ref())
+        .map_or(&[][..], |h| h.as_slice());
+    Running::new(slot.label.as_str(), boot(slot.state), hash)
+        .inspect_err(|e| log::error!("no report will be made, {e}"))
+        .map(Mutex::new)
+}
+
+/// The running slot as of boot, with a confirmation since. Does not touch the bootloader after
+/// the first call, which `log_running` makes at boot.
+pub fn running() -> Result<Running, Unreported> {
+    match RUNNING.get_or_init(read_running) {
+        Ok(running) => Ok(*running.lock().unwrap_or_else(PoisonError::into_inner)),
+        Err(e) => Err(*e),
+    }
+}
+
 /// A slot as `ota_0 (0.1.0, valid)`: its label, app version and state.
 struct Described<'a>(&'a Slot);
 
@@ -96,7 +170,9 @@ impl std::fmt::Display for Described<'_> {
 /// Logs the running slot's label and the app's version, and the slot a rollback left behind.
 /// Each query is logged on its own, so one failure does not hide the others.
 pub fn log_running() {
-    let ota = match EspOta::new() {
+    // The snapshot first, before any thread but this one exists to ask.
+    let _ = running();
+    let ota = match ota() {
         Ok(ota) => ota,
         Err(e) => return log::error!("opening the slot state: {e:?}"),
     };
@@ -156,8 +232,8 @@ pub fn attempt_failed() {
 }
 
 /// Whether the running slot awaits confirmation.
-fn pending() -> Result<bool, esp_idf_svc::sys::EspError> {
-    Ok(EspOta::new()?.get_running_slot()?.state == SlotState::Unverified)
+fn pending() -> Result<bool, EspError> {
+    Ok(ota()?.get_running_slot()?.state == SlotState::Unverified)
 }
 
 /// Confirms a pending slot on proof, and resets when the add-on stays out of reach, as
@@ -234,7 +310,8 @@ pub fn watch(networked: bool, waker: Waker) -> std::io::Result<()> {
 /// Tells the bootloader this start is healthy. A slot that was written by an update and is
 /// not confirmed before the next reset is replaced by the previous one.
 pub fn confirm() {
-    let result = EspOta::new().and_then(|mut ota| {
+    // The lock is held for the bootloader's calls only: `running` takes its own.
+    let result = ota().and_then(|mut ota| {
         Ok(match ota.get_running_slot()?.state {
             SlotState::Unverified => {
                 ota.mark_running_slot_valid()?;
@@ -246,7 +323,18 @@ pub fn confirm() {
         })
     });
     match result {
-        Ok(what) => log::info!("running slot: {what}"),
+        Ok(what) => {
+            log::info!("running slot: {what}");
+            // The slot is the bootloader's now; the report says so from here on.
+            if let Some(Ok(running)) = RUNNING.get() {
+                running
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .confirmed();
+            }
+            // The report's state changed: the link sends it again.
+            facts_changed();
+        }
         Err(e) => log::error!("confirming the slot: {e:?}"),
     }
 }
@@ -260,7 +348,7 @@ pub fn fail(why: &str) {
             // Returns only when ESP-IDF finds no confirmed slot to go back to, as after a USB
             // flash, which leaves the other slot with no state. The bootloader still replaces
             // a pending slot at any reset, so reset.
-            match EspOta::new().map(|mut ota| ota.mark_running_slot_invalid_and_reboot()) {
+            match ota().map(|mut ota| ota.mark_running_slot_invalid_and_reboot()) {
                 Ok(e) | Err(e) => {
                     log::error!("marking the slot invalid: {e}; resetting")
                 }
