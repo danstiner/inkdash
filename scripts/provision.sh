@@ -10,7 +10,8 @@
 # --pin also writes CERT_FILE (a public certificate) as the blob `pin`.
 # --only changes just the keys named (from ssid, psk, host, port, token) and keeps the rest: it
 #   reads the partition from the device, decodes it with ESP-IDF's NVS parser, asks only for the
-#   named keys, builds the new image, checks that no other key differs, then writes it. It stops
+#   named keys, builds the new image, checks that no other key differs, then writes it;
+#   nothing is written when no value would change. It stops
 #   with an error if the device lacks the full settings; run a full provision then. Like the full
 #   mode it rewrites the whole partition, so the Wi-Fi driver's and PHY's own namespaces are
 #   dropped; they re-create them. The blob `pin` is kept.
@@ -272,6 +273,10 @@ if [ -n "$only" ]; then
         exit 1
     fi
     cat "$work/compare.txt"
+    if ! grep -q ': changed$' "$work/compare.txt"; then
+        echo "nothing to change; nothing written."
+        exit 0
+    fi
 
     if [ -n "$image" ]; then
         cp "$work/nvs.bin" "$image"
