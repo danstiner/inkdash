@@ -139,7 +139,6 @@ impl Io {
     }
 
     /// Whether an update is under way, as the link thread last said.
-    #[allow(dead_code, reason = "the tray draws it")]
     pub fn updating(&self) -> bool {
         self.shared.updating.load(Ordering::Acquire)
     }

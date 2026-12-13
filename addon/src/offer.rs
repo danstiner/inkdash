@@ -25,6 +25,16 @@ pub enum Updates {
     All,
 }
 
+impl std::fmt::Display for Updates {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            Updates::Off => "off",
+            Updates::Packs => "packs",
+            Updates::All => "all",
+        })
+    }
+}
+
 /// What the add-on remembers of one device: the ids not to offer it again, because they failed
 /// to verify or the device came back without them. Never a refusal: a device that said not now
 /// or too large is offered the same id next time.
