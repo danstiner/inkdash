@@ -6,6 +6,7 @@ version = 4
 name = "addon"
 version = "0.1.0"
 dependencies = [
+ "appimage",
  "futures-util",
  "icu_casemap",
  "icu_datetime",
@@ -15,10 +16,12 @@ dependencies = [
  "icu_provider",
  "jiff",
  "link",
+ "localepack",
  "log",
  "minicbor",
  "protocol",
  "serde_json",
+ "sha2",
  "signal-hook",
  "tokio",
  "tokio-tungstenite",

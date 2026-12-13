@@ -36,6 +36,8 @@ struct Args {
     /// A file with the time zone, in place of Home Assistant.
     home: Option<PathBuf>,
     port: u16,
+    /// The directory of one build's `app.bin` and locale packs.
+    release: Option<PathBuf>,
 }
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -45,6 +47,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         ha_url: ha::DEFAULT_URL.into(),
         home: None,
         port: DEFAULT_PORT,
+        release: None,
     };
     while let Some(arg) = args.next() {
         let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
@@ -53,6 +56,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--data" => out.data = value.into(),
             "--ha-url" => out.ha_url = value,
             "--home" => out.home = Some(value.into()),
+            "--release" => out.release = Some(value.into()),
             "--port" => out.port = value.parse().map_err(|_| "--port needs a port number")?,
             other => return Err(format!("unknown argument {other}")),
         }
@@ -125,6 +129,18 @@ fn run() -> Result<(), String> {
         log::info!("{}: writable", args.data.display());
     } else {
         log::warn!("{}: not writable", args.data.display());
+    }
+
+    if let Some(dir) = &args.release {
+        match addon::release::read(dir) {
+            Ok(release) => log::info!("release: {release}"),
+            Err(problems) => {
+                problems.iter().for_each(|p| log::error!("release: {p}"));
+                let n = problems.len();
+                let s = if n == 1 { "" } else { "s" };
+                return Err(format!("the release has {n} problem{s}"));
+            }
+        }
     }
 
     let stop = Arc::new(AtomicBool::new(false));
