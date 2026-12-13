@@ -7,10 +7,8 @@
 //! flash write could trip it in the product.
 //!
 //! ESP-IDF's `EspOta` is one handle for the whole program: a second `EspOta::new()` fails while
-//! it lives. Here it is made once, behind a mutex, and every use locks it, so any thread may
-//! confirm, fail or ask, and none can lose a race for it. The users are `log_running` and the
-//! first `running` at boot (the main task), `watch`'s thread (`pending`, `confirm`, `fail`),
-//! and the UI thread and the main task for `fail` and, in the bench, `confirm`.
+//! it lives. Here it is made once, behind a mutex, and every use goes through `ota()`, so any
+//! thread may confirm, fail or ask without racing.
 //!
 //! The report to the add-on reads a snapshot of the running slot taken at boot and never the
 //! bootloader: `running`. `confirm` updates it.

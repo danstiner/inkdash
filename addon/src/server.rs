@@ -128,8 +128,8 @@ fn stamped(state: &[u8], context: Context) -> Vec<u8> {
 }
 
 /// The line logged for a device's report: its builds and its locale pack, nothing of the house.
-/// The report's text is fixed words, hex and a tag the decoder checked, so a device cannot put
-/// anything of its own choosing in the line.
+/// The report's text is fixed words, hex and a tag the decoder checked. The device name and
+/// firmware come from request headers, which cannot hold a line break.
 fn describe(hello: &Hello, report: &Report) -> String {
     format!(
         "device {}: firmware {}, {report}",
