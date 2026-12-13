@@ -20,6 +20,7 @@ pub mod confirm;
 mod pull;
 pub mod report;
 mod rules;
+mod slot;
 mod start;
 mod streak;
 
@@ -28,5 +29,6 @@ pub use client::{
 };
 pub use pull::{Begin, Fault, Heard, Lost, Pace, Peer, Pulled, Target, pull};
 pub use rules::{Change, Changes, GRACE, Link, Status, backoff};
+pub use slot::{Phases, SlotTarget, Spare};
 pub use start::{Facts, may_start};
 pub use streak::{NOTE_EVERY, Note, Streak};

@@ -42,6 +42,8 @@ struct Shared {
     /// Whether the dashboard says the add-on is out of reach. Beside the mailbox because a post
     /// must carry a whole `Update`, which the watcher has not got.
     offline: AtomicBool,
+    /// Whether an update is being fetched or installed, which the tray says with an icon.
+    updating: AtomicBool,
     stats: Stats,
 }
 
@@ -74,6 +76,14 @@ impl Waker {
         }
     }
 
+    /// Says whether an update is under way, and wakes the UI loop if that changed: the icon
+    /// comes or goes as one small update.
+    pub fn set_updating(&self, updating: bool) {
+        if self.shared.updating.swap(updating, Ordering::AcqRel) != updating {
+            self.shared.reports.wake();
+        }
+    }
+
     /// Ends the mark with no wake, for the post that follows it: the UI then takes both at once.
     pub fn clear_offline(&self) {
         self.shared.offline.store(false, Ordering::Release);
@@ -95,6 +105,7 @@ pub fn pair() -> (Io, Worker) {
         reports: Queue::new(QUEUE),
         mail: Mailbox::new(Update::new()),
         offline: AtomicBool::new(false),
+        updating: AtomicBool::new(false),
         stats: Stats::default(),
     });
     (
@@ -125,6 +136,12 @@ impl Io {
     /// Whether the add-on is out of reach, as the watcher last said.
     pub fn offline(&self) -> bool {
         self.shared.offline.load(Ordering::Acquire)
+    }
+
+    /// Whether an update is under way, as the link thread last said.
+    #[allow(dead_code, reason = "the tray draws it")]
+    pub fn updating(&self) -> bool {
+        self.shared.updating.load(Ordering::Acquire)
     }
 
     /// Waits up to `timeout` for a report or the link's wake, which ends the wait with `None`.

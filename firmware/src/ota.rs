@@ -18,13 +18,13 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use esp_idf_svc::hal::reset;
-use esp_idf_svc::ota::{EspOta, Slot, SlotState};
-use esp_idf_svc::sys::EspError;
+use esp_idf_svc::ota::{EspOta, EspOtaUpdate, Slot, SlotState};
+use esp_idf_svc::sys::{self, EspError};
 use esp_idf_svc::systime::EspSystemTime;
 use link::confirm::{Decision, Seen, decide, offline, wait};
 use link::report::{Boot, Running, Unreported};
-use link::{Begin, Facts, Fault, Target};
-use protocol::{Offer, Reason, SlotState as Reported};
+use link::{Facts, Fault, SlotTarget, Spare};
+use protocol::SlotState as Reported;
 
 use crate::io::Waker;
 
@@ -362,13 +362,94 @@ pub fn fail(why: &str) {
     }
 }
 
+/// The spare app slot through the one `EspOta`. The write in progress is kept here, since a
+/// pull spans many calls.
+pub struct EspSpare {
+    update: Option<EspOtaUpdate<'static>>,
+}
+
+impl Spare for EspSpare {
+    fn capacity(&mut self) -> Result<u32, Fault> {
+        // SAFETY: a null argument asks for the partition after the running one. The result is
+        // null or a pointer into the partition table, which lives for the whole program.
+        let partition = unsafe { sys::esp_ota_get_next_update_partition(std::ptr::null()) };
+        // SAFETY: just checked to be non-null, and the table entry is never written.
+        match unsafe { partition.as_ref() } {
+            Some(p) => Ok(p.size),
+            None => {
+                log::error!("no slot to update");
+                Err(Fault::Flash)
+            }
+        }
+    }
+
+    fn open(&mut self, size: u32) -> Result<(), Fault> {
+        let mut ota = ota().map_err(|e| {
+            log::error!("opening the slot: {e:?}");
+            Fault::Flash
+        })?;
+        let update = ota
+            .initiate_update_with_known_size(size as usize)
+            .map_err(|e| {
+                log::error!("erasing the slot: {e:?}");
+                Fault::Flash
+            })?;
+        // SAFETY: the `'a` of an `EspOtaUpdate` only ties it to the `&mut EspOta` it came from;
+        // the value holds no reference. That `EspOta` lives in a static and is never dropped,
+        // so the update cannot outlive it. Exclusive use of the handle during a pull is the
+        // session's: one pull at a time, on the link thread.
+        self.update = Some(unsafe {
+            std::mem::transmute::<EspOtaUpdate<'_>, EspOtaUpdate<'static>>(update)
+        });
+        Ok(())
+    }
+
+    fn write(&mut self, data: &[u8]) -> Result<(), Fault> {
+        let update = self.update.as_mut().ok_or(Fault::Flash)?;
+        update.write(data).map_err(|e| {
+            log::error!("writing the slot: {e:?}");
+            Fault::Flash
+        })
+    }
+
+    fn complete(&mut self) -> Result<(), Fault> {
+        let update = self.update.take().ok_or(Fault::Flash)?;
+        // ESP-IDF checks the image's structure and its appended SHA-256, then sets the boot
+        // slot. The write is closed whether it passes or not.
+        update.complete().map_err(|e| {
+            log::error!("the image does not check out: {e:?}");
+            Fault::Verify
+        })
+    }
+
+    fn abort(&mut self) {
+        // Dropping the write aborts it.
+        self.update = None;
+    }
+}
+
 /// What the link session needs to take an offered image. The facts come from the snapshot of the
 /// running slot, which `confirm` updates, so a pending app holds an offer back until it is
 /// confirmed.
-pub struct Updates;
+pub struct Updates {
+    waker: Waker,
+    target: SlotTarget<EspSpare>,
+}
+
+impl Updates {
+    pub fn new(waker: Waker) -> Updates {
+        Updates {
+            waker,
+            target: SlotTarget::new(EspSpare { update: None }),
+        }
+    }
+}
+
+/// How long the add-on's `Outcome` has to leave before the restart.
+const SEND_GRACE: Duration = Duration::from_millis(500);
 
 impl link::Updates for Updates {
-    type Target = Updates;
+    type Target = SlotTarget<EspSpare>;
 
     fn facts(&mut self) -> Facts {
         // A slot that cannot be read counts as pending: nothing is written without knowing
@@ -377,32 +458,33 @@ impl link::Updates for Updates {
         Facts { pending }
     }
 
-    fn target(&mut self) -> &mut Updates {
-        self
+    fn target(&mut self) -> &mut SlotTarget<EspSpare> {
+        &mut self.target
     }
 
-    // The UI is told here that a pull has begun or ended, once there is a pull to show.
-    fn updating(&mut self, _on: bool) {}
-}
-
-/// Refuses every offer: OTA writes are not built yet, so nothing is erased or written.
-/// The add-on does not offer a refused image again on this connection.
-impl Target for Updates {
-    fn begin(&mut self, offer: &Offer) -> Result<(), Begin> {
-        log::debug!(
-            "updates over Wi-Fi are not built yet; refusing an offer of {} bytes",
-            offer.size
-        );
-        Err(Begin::Refused(Reason::Unsupported))
+    /// The tray shows the icon from the start of a pull. After an image is written the icon
+    /// stays until the restart's first draw, and the restart follows the `Outcome`, which `pull`
+    /// has sent by now.
+    fn updating(&mut self, on: bool) {
+        if on {
+            self.waker.set_updating(true);
+            return;
+        }
+        // SAFETY: a null handle names the calling task.
+        let free = unsafe { sys::uxTaskGetStackHighWaterMark(std::ptr::null_mut()) };
+        log::info!("link stack: {free} bytes never used, to the end of a pull");
+        match self.target.phases() {
+            Some(p) if p.written => {
+                log::info!(
+                    "update written: erase {}, download {}, verify {}; restarting",
+                    show(p.erase),
+                    show(p.download),
+                    show(p.verify)
+                );
+                std::thread::sleep(SEND_GRACE);
+                reset::restart()
+            }
+            _ => self.waker.set_updating(false),
+        }
     }
-
-    fn write(&mut self, _: u32, _: &[u8]) -> Result<(), Fault> {
-        Err(Fault::Flash)
-    }
-
-    fn finish(&mut self) -> Result<(), Fault> {
-        Err(Fault::Flash)
-    }
-
-    fn abort(&mut self) {}
 }
