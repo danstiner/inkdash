@@ -4,7 +4,7 @@
 //! A standing offer waits until [`may_start`] says yes; then the device calls [`pull`](crate::pull),
 //! whose first `Want` starts the transfer. Waiting is not a refusal and sends nothing.
 //!
-//! The firmware gathers [`Facts`] and asks again when one changes (live session, plan PR 15).
+//! The firmware gathers [`Facts`] and asks again when one changes.
 //! A new reason to wait, such as a low battery, is a new field here and a new test.
 
 /// What the firmware knows that bears on starting.

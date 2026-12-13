@@ -1,7 +1,6 @@
 //! Pulling an image: the device takes the `Offer` it holds, when its own conditions allow
 //! (see [`may_start`](crate::may_start)), by sending `Want`s one at a time and writing each
-//! `Chunk` into a [`Target`]. The offer stands until the transfer's `Outcome`, so the device
-//! may hold it for as long as it likes before calling [`pull`].
+//! `Chunk` into a [`Target`].
 //!
 //! One request is in flight, always for one [`CHUNK`] (the last is the remainder). The next
 //! is asked for only once the last chunk is written, and each chunk must be exactly the
@@ -156,7 +155,7 @@ enum Stop {
     UpdateNeeded(Version),
 }
 
-/// Takes the held `offer` into `target`. The first `Want` starts it. Any frame that is not a chunk goes to `other`.
+/// Takes the held `offer` into `target`. Any frame that is not a chunk goes to `other`.
 pub fn pull(
     peer: &mut impl Peer,
     target: &mut impl Target,
