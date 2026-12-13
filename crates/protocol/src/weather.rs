@@ -101,8 +101,7 @@ mod condition {
 
 /// One local day's forecast. The device names the day itself, from `starts`, the time zone
 /// and the locale's weekdays ([`TimeZone::weekday_at`](crate::TimeZone::weekday_at)).
-/// A missing high or low is `None`, and the wire says so exactly (null), so the device never
-/// guesses one.
+/// A missing high or low is null on the wire; the device never guesses one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Day {
     /// The local midnight that begins the day.

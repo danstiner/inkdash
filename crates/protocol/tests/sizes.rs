@@ -111,8 +111,9 @@ fn state_examples() {
     assert_eq!(include_bytes!("fixtures/state-v1-locale.cbor").len(), 176);
 }
 
-/// Five full days and a current reading: the widest numbers and times. A state may fragment, so this is held to
-/// no frame limit. Ordinary days, with small degrees, take about 9 bytes each.
+/// Five full days and a current reading: the widest numbers and times. A state may
+/// fragment, so this is held to no frame limit. Ordinary days, with small degrees,
+/// take about 9 bytes each.
 #[test]
 fn full_forecast() {
     use protocol::weather::{Condition, DAYS_MAX, Day, Days, Forecast, Reading, UtcSeconds};
