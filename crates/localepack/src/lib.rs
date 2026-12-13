@@ -14,9 +14,14 @@
 //! | 84 | reserved, zero |
 //! | 96 | entries, 44 bytes each: kind (u16), weight (u16), offset (u32), length (u32), name (32 bytes) |
 //!
+//! The leading fields (magic, hash, length, format) are frozen across every format, so
+//! [`peek`] can report a pack of a format it does not read.
+//!
 //! Offsets are in bytes from the start of the pack. A font entry's name is its role, one of
-//! [`ROLES`] (`sans`, `serif`, `emoji`), and its bytes a font file; a strings entry (one) is a
-//! table, see [`Strings`]. Entries of a kind this crate does not know are skipped. The pack's
+//! [`ROLES`] (`sans`, `serif`, `emoji`), its weight the slot the text styles ask for (400, 500,
+//! 700), not necessarily the font's own weight, and its bytes a font file; a strings entry (at
+//! most one) is a table, see [`Strings`]. Every entry must be well formed, whatever its kind;
+//! entries of a kind this crate does not know are then skipped. The pack's
 //! [`id`](Header::id) is the first 16 bytes of its hash. Bytes after the pack's length (the
 //! signature sector) are not covered.
 //!
@@ -93,8 +98,10 @@ pub enum Error {
     Text,
     /// Entry `i` is malformed: its name, or its bytes outside the pack or inside the header.
     Entry(usize),
-    /// The strings table is malformed.
+    /// The strings table is malformed, or there is more than one.
     Strings,
+    /// The reserved header bytes are not zero.
+    Reserved,
 }
 
 impl fmt::Display for Error {
@@ -107,7 +114,8 @@ impl fmt::Display for Error {
             Error::Hash => write!(f, "content does not match its hash"),
             Error::Text => write!(f, "tag or build is not text"),
             Error::Entry(i) => write!(f, "entry {i} is malformed"),
-            Error::Strings => write!(f, "strings table is malformed"),
+            Error::Strings => write!(f, "strings table is malformed or repeated"),
+            Error::Reserved => write!(f, "reserved header bytes are not zero"),
         }
     }
 }
@@ -220,6 +228,7 @@ impl fmt::Debug for Pack<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry<'a> {
     pub kind: u16,
+    /// The slot the text styles ask for (400, 500, 700); not necessarily the font's own weight.
     pub weight: u16,
     pub name: &'a str,
     pub bytes: &'a [u8],
@@ -241,12 +250,20 @@ pub fn parse<H: Sha256>(bytes: &[u8]) -> Result<Pack<'_>, Error> {
     if header.format != FORMAT {
         return Err(Error::Format(header.format));
     }
+    if bytes[84..HEADER].iter().any(|&b| b != 0) {
+        return Err(Error::Reserved);
+    }
     let pack = Pack { bytes, header };
+    let mut tables = 0;
     for i in 0..header.count {
         let entry = pack.entry(i)?;
         if entry.kind == KIND_STRINGS {
             Strings::new(entry.bytes)?;
+            tables += 1;
         }
+    }
+    if tables > 1 {
+        return Err(Error::Strings);
     }
     Ok(pack)
 }
@@ -264,6 +281,8 @@ impl<'a> Pack<'a> {
     fn entry(&self, i: usize) -> Result<Entry<'a>, Error> {
         let at = HEADER + ENTRY * i;
         let name = &self.bytes[at + 12..at + 12 + NAME];
+        // Checked like the header's text: UTF-8, and nothing but NULs after the first.
+        Text::<NAME>::checked(name).map_err(|_| Error::Entry(i))?;
         let end = name.iter().position(|&b| b == 0).unwrap_or(NAME);
         let name = core::str::from_utf8(&name[..end]).map_err(|_| Error::Entry(i))?;
         let offset = u32_at(self.bytes, at + 4);

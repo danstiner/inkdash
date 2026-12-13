@@ -339,3 +339,58 @@ fn a_big_font_pads_to_pages() {
         Some(&font[..])
     );
 }
+
+#[test]
+fn the_leading_fields_read_the_same_whatever_the_format() {
+    let mut bytes = sample();
+    let before = peek(&bytes).unwrap();
+    bytes[40..42].copy_from_slice(&0xfffe_u16.to_le_bytes());
+    let after = peek(&bytes).unwrap();
+    assert_eq!(after.format, 0xfffe);
+    assert_eq!(after.hash, before.hash);
+    assert_eq!(after.length, before.length);
+    assert_eq!(&bytes[..4], &MAGIC);
+}
+
+#[test]
+fn an_entry_name_has_only_padding_after_its_first_nul() {
+    let bad = with_entry(0, |e| e[12 + 5] = b'x');
+    assert_eq!(parse::<H>(&bad).unwrap_err(), Error::Entry(0));
+}
+
+#[test]
+fn an_unknown_kind_that_is_malformed_is_still_refused() {
+    let bad = with_entry(1, |e| {
+        e[..2].copy_from_slice(&99u16.to_le_bytes());
+        set(e, 8, u32::MAX);
+    });
+    assert_eq!(parse::<H>(&bad).unwrap_err(), Error::Entry(1));
+}
+
+#[test]
+fn reserved_header_bytes_must_be_zero() {
+    for at in [84, 90, HEADER - 1] {
+        let mut bad = sample();
+        bad[at] = 1;
+        rehash(&mut bad);
+        assert_eq!(parse::<H>(&bad).unwrap_err(), Error::Reserved);
+    }
+}
+
+#[test]
+fn a_second_strings_table_is_refused() {
+    // The sample's entry 1 is a font; make it a second table by pointing it at the first.
+    let first = HEADER + ENTRY * 2;
+    let mut bytes = sample();
+    let (kind, off, len) = (
+        bytes[first..first + 2].to_vec(),
+        bytes[first + 4..first + 8].to_vec(),
+        bytes[first + 8..first + 12].to_vec(),
+    );
+    let second = HEADER + ENTRY;
+    bytes[second..second + 2].copy_from_slice(&kind);
+    bytes[second + 4..second + 8].copy_from_slice(&off);
+    bytes[second + 8..second + 12].copy_from_slice(&len);
+    rehash(&mut bytes);
+    assert_eq!(parse::<H>(&bytes).unwrap_err(), Error::Strings);
+}
