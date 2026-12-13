@@ -30,8 +30,8 @@ pub const ICONS: [(&str, &str); 24] = [
         "cloud-off",
         "v1 24 24;s2 M2 2L22 22M5.78 5.78C2.91 7.27 1.43 10.52 2.2 13.66C2.96 16.79 5.77 19 9 19L17.5 19C17.94 19 18.38 18.94 18.81 18.81M21.53 16.5C22.22 15.1 22.15 13.45 21.32 12.13C20.5 10.8 19.06 10 17.5 10L15.71 10C14.93 7.39 12.7 5.46 10 5.07",
     ),
-    // The weather conditions, in the protocol's order. The prototype's drawings, their arcs as
-    // cubics; a dot is a short round-capped stroke or a filled circle.
+    // The weather conditions, in the protocol's order; arcs as cubics, a dot as a
+    // short round-capped stroke or a filled circle.
     (
         "weather-clear-night",
         "v1 24 24;s2 M12 3C9.51 5.49 9.51 9.51 12 12C14.49 14.49 18.51 14.49 21 12C21 16.97 16.97 21 12 21C7.03 21 3 16.97 3 12C3 7.03 7.03 3 12 3Z",
