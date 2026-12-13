@@ -2,64 +2,14 @@ use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
-use protocol::{
-    ADDON_HEADER, Build, CURRENT, FromDevice, Hello, Offer, Outcome, Reason, Report, Secret,
-    Verdict, encode_into,
-};
+use protocol::{ADDON_HEADER, Build, CURRENT, FromDevice, Hello, Report, Secret, encode_into};
 use tungstenite::handshake::client::{ClientHandshake, generate_key};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Bytes, Error, HandshakeError, Message, WebSocket, http};
 
-use crate::pull::{Heard, Lost, Pace, Peer, Pulled, Target, pull};
 use crate::report::REPORT_BYTES;
-use crate::start::{Facts, may_start};
+use crate::session::{Dead, Event, Says, Session, Updates};
 use crate::{Change, Link};
-
-/// What the firmware gives a session for taking offered images.
-pub trait Updates {
-    type Target: Target;
-
-    /// The facts that bear on starting, asked on each pass while an offer stands.
-    fn facts(&mut self) -> Facts;
-
-    /// Where the offered image goes, asked once per pull.
-    fn target(&mut self) -> &mut Self::Target;
-
-    /// A pull is about to begin (`true`), or has ended (`false`).
-    fn updating(&mut self, _on: bool) {}
-}
-
-/// A device that takes no updates: a standing offer waits for ever.
-pub struct Idle;
-
-/// Never written to: `Idle` never starts.
-impl Target for Idle {
-    fn begin(&mut self, _: &Offer) -> Result<(), crate::Begin> {
-        Err(crate::Begin::Refused(Reason::Unsupported))
-    }
-
-    fn write(&mut self, _: u32, _: &[u8]) -> Result<(), crate::Fault> {
-        Err(crate::Fault::Flash)
-    }
-
-    fn finish(&mut self) -> Result<(), crate::Fault> {
-        Err(crate::Fault::Flash)
-    }
-
-    fn abort(&mut self) {}
-}
-
-impl Updates for Idle {
-    type Target = Idle;
-
-    fn facts(&mut self) -> Facts {
-        Facts { pending: true }
-    }
-
-    fn target(&mut self) -> &mut Idle {
-        self
-    }
-}
 
 /// The Wi-Fi network the device joins.
 pub struct Wifi {
@@ -220,16 +170,17 @@ fn timed_out(e: &Error) -> bool {
     matches!(e, Error::Io(io) if matches!(io.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut))
 }
 
-/// The stream's reads must time out after `timing.read`, as `plain`'s do. Any frame counts
-/// as the add-on being alive. `report` is sent right after the upgrade. `changed` is asked on
-/// each pass of the read loop and answers `Some` only when a fact may have changed; that report
-/// is sent if it differs from the last one sent.
+/// One connection: the upgrade, then a [`Session`] fed from the socket until it ends.
 ///
-/// An `Offer` stands until its `Outcome` or the close. On each pass `updates` is asked for the
-/// facts, and when `may_start` allows, the session pulls the image into `updates.target()`.
-/// A pull holds the loop, so the next pass waits for it; state frames that arrive between
-/// chunks go through the same `link` and `sink`, so the dashboard keeps updating. A second
-/// `Offer` while one stands, waiting or mid-pull, fails the first with `Protocol` and drops both.
+/// The stream's reads must time out after `timing.read`, as `plain`'s do: each read, a frame or
+/// a silence, is one step of the session, so that is how often `changed` and `updates` are
+/// asked and the rules' `tick` runs. `report` is sent right after the upgrade.
+///
+/// An `Offer` stands until its `Outcome` or the close, and is pulled into `updates.target()`
+/// once `may_start` allows. A pull does not hold the loop: each chunk is one step like any other
+/// frame, so states still reach `link` and `sink`, a changed report still goes out and a quiet
+/// add-on is still pinged while an image comes in. A second `Offer` while one stands, waiting or
+/// mid-pull, fails the first with `Protocol` and drops both.
 #[allow(
     clippy::too_many_arguments,
     reason = "each one is a different thing the session needs"
@@ -322,222 +273,80 @@ fn run_session<S: Read + Write>(
     let opened = Instant::now();
     link.connected(addon_build(response.headers()));
     sink(Change::Connected, link);
-    let closed = |why: &str| {
-        log::info!("closed after {} ms: {why}", opened.elapsed().as_millis());
-        End::Closed
-    };
-    if let Some(report) = report
-        && !send_report(&mut ws, report)
-    {
-        return closed("the report could not be sent");
-    }
-    let mut sent = report;
-    let mut last_heard = opened;
-    let mut pinged: Option<Instant> = None;
-    loop {
-        match ws.read() {
-            Ok(Message::Close(_)) => return closed("the add-on closed it"),
-            Ok(message) => {
-                let now = Instant::now();
-                last_heard = now;
-                pinged = None;
-                if let Message::Binary(frame) = message {
-                    for change in link.heard(&frame, now) {
-                        sink(change, link);
-                    }
-                    sink(Change::Heard, link);
-                }
-                // The read queued a pong for any ping.
-                if ws.flush().is_err_and(|e| !timed_out(&e)) {
-                    return closed("a write failed");
-                }
-            }
-            Err(e) if timed_out(&e) => {}
-            Err(_) => return closed("a read failed"),
-        }
-        if let Some(held) = link.take_conflict()
-            && !send_outcome(&mut ws, &held, Verdict::Failed(Reason::Protocol))
-        {
-            return closed("an outcome could not be sent");
-        }
-        match offers(
-            &mut Socket {
-                ws: &mut ws,
-                heard: Bytes::new(),
-            },
-            updates,
-            link,
-            sink,
-        ) {
-            Ok(true) => {
-                last_heard = Instant::now();
-                pinged = None;
-            }
-            Ok(false) => {}
-            Err(Lost) => return closed("the link went during a pull"),
-        }
-        if let Some(now) = changed()
-            && sent != Some(now)
-        {
-            if !send_report(&mut ws, now) {
-                return closed("the report could not be sent");
-            }
-            sent = Some(now);
-        }
-        let now = Instant::now();
-        for change in link.tick(now) {
-            sink(change, link);
-        }
-        match pinged {
-            Some(at) if now.duration_since(at) >= timing.pong_within => {
-                return closed("no answer to the ping");
-            }
-            Some(_) => {}
-            None if now.duration_since(last_heard) >= timing.ping_every => {
-                if ws.send(Message::Ping(Vec::new().into())).is_err() {
-                    return closed("a write failed");
-                }
-                pinged = Some(now);
-            }
-            None => {}
-        }
-    }
+    let (mut session, first) = Session::open(report, timing, opened);
+    let why = converse(&mut ws, &mut session, first, changed, updates, link, sink);
+    session.close(updates);
+    log::info!("closed after {} ms: {why}", opened.elapsed().as_millis());
+    End::Closed
 }
 
-/// One look at the offer the add-on holds: if the device may start, pull it. Whether a pull ran
-/// (it ended, or was dropped for a newer protocol); `Lost` if the link went during one. Frames
-/// that are not chunks are the dashboard's: they go to `link` and `sink` as in the main loop.
-pub fn offers(
-    peer: &mut impl Peer,
+/// Feeds `session` from the socket and sends what it says, until the connection ends. Returns
+/// why it ended.
+fn converse<S: Read + Write>(
+    ws: &mut WebSocket<S>,
+    session: &mut Session,
+    first: Says,
+    changed: &mut impl FnMut() -> Option<Report>,
     updates: &mut impl Updates,
     link: &mut Link,
     sink: &mut impl FnMut(Change, &Link),
-) -> Result<bool, Lost> {
-    let Some(offer) = link.held() else {
-        return Ok(false);
-    };
-    let facts = updates.facts();
-    if !may_start(facts) {
-        return Ok(false);
-    }
-    let started = Instant::now();
-    updates.updating(true);
-    let pulled = pull(
-        peer,
-        updates.target(),
-        &offer,
-        facts,
-        &Pace::default(),
-        &mut |frame| {
-            for change in link.heard(frame, Instant::now()) {
-                sink(change, link);
-            }
-            sink(Change::Heard, link);
-        },
-    );
-    updates.updating(false);
-    match pulled {
-        Pulled::NotYet => Ok(false),
-        Pulled::Ended(verdict) => {
-            log_verdict(&offer, verdict, started.elapsed());
-            link.release();
-            Ok(true)
+) -> &'static str {
+    let mut says = first;
+    loop {
+        if let Err(why) = say(ws, &says) {
+            return why;
         }
-        // As outside a pull: the status is set and the session carries on. The target is
-        // aborted and no outcome goes out, so the offer is dropped.
-        Pulled::UpdateNeeded(_) => {
-            log::info!("the add-on speaks a newer protocol; dropping its offer");
-            for change in link.update_needed() {
-                sink(change, link);
-            }
-            sink(Change::Heard, link);
-            link.release();
-            Ok(true)
+        let read = match ws.read() {
+            Ok(Message::Close(_)) => return "the add-on closed it",
+            Ok(message) => Some(message),
+            Err(e) if timed_out(&e) => None,
+            Err(_) => return "a read failed",
+        };
+        // The read queued a pong for any ping.
+        if read.is_some() && ws.flush().is_err_and(|e| !timed_out(&e)) {
+            return "a write failed";
         }
-        Pulled::Lost => Err(Lost),
+        let event = match &read {
+            Some(Message::Binary(frame)) => Event::Frame(frame),
+            Some(_) => Event::Alive,
+            None => Event::Silence,
+        };
+        says = match session.step(event, &mut Instant::now, changed, updates, link, sink) {
+            Ok(says) => says,
+            Err(Dead) => return "no answer to the ping",
+        };
     }
 }
 
-fn log_verdict(offer: &Offer, verdict: Verdict, took: Duration) {
-    match verdict {
-        Verdict::Written => log::info!(
-            "offer of {} bytes written in {} ms",
-            offer.size,
-            took.as_millis()
-        ),
-        Verdict::Refused(reason) => {
-            log::info!("offer of {} bytes refused: {reason:?}", offer.size);
-        }
-        Verdict::Failed(reason) => {
-            log::warn!("offer of {} bytes failed: {reason:?}", offer.size);
+/// Sends what a step said. `Err` is why the connection is over.
+fn say<S: Read + Write>(ws: &mut WebSocket<S>, says: &Says) -> Result<(), &'static str> {
+    for message in says.messages() {
+        if !send(ws, &message) {
+            return Err(match message {
+                FromDevice::Report(_) => "the report could not be sent",
+                FromDevice::Want(_) => "the link went during a pull",
+                FromDevice::Outcome(_) => "an outcome could not be sent",
+            });
         }
     }
+    if says.ping && ws.send(Message::Ping(Vec::new().into())).is_err() {
+        return Err("a write failed");
+    }
+    Ok(())
 }
 
-/// The socket as `pull` reads it. Reads time out as the session's do.
-struct Socket<'a, S> {
-    ws: &'a mut WebSocket<S>,
-    heard: Bytes,
-}
-
-impl<S: Read + Write> Peer for Socket<'_, S> {
-    fn now(&self) -> Instant {
-        Instant::now()
-    }
-
-    fn send(&mut self, frame: &[u8]) -> Result<(), Lost> {
-        match self.ws.send(Message::Binary(Bytes::copy_from_slice(frame))) {
-            Ok(()) => Ok(()),
-            Err(e) if timed_out(&e) => Ok(()),
-            Err(_) => Err(Lost),
-        }
-    }
-
-    /// One read, whatever `wait` says: the stream's own timeout bounds it.
-    fn recv(&mut self, _wait: Duration) -> Result<Heard<'_>, Lost> {
-        loop {
-            let read = self.ws.read();
-            // The read queued a pong for any ping.
-            if self.ws.flush().is_err_and(|e| !timed_out(&e)) {
-                return Err(Lost);
-            }
-            match read {
-                Ok(Message::Binary(bytes)) => {
-                    self.heard = bytes;
-                    return Ok(Heard::Frame(&self.heard));
-                }
-                Ok(Message::Close(_)) => return Err(Lost),
-                Ok(_) => {}
-                Err(e) if timed_out(&e) => return Ok(Heard::Silence),
-                Err(_) => return Err(Lost),
-            }
-        }
-    }
-}
-
-/// An `Outcome` for an offer, sent from the stack.
-fn send_outcome<S: Read + Write>(ws: &mut WebSocket<S>, offer: &Offer, verdict: Verdict) -> bool {
-    let mut buf = [0; 64];
-    let outcome = Outcome {
-        kind: offer.kind,
-        id: offer.id,
-        verdict,
-    };
-    let Ok(len) = encode_into(&FromDevice::Outcome(outcome), &mut buf) else {
-        unreachable!("an outcome fits {} bytes", buf.len());
-    };
-    match ws.send(Message::Binary(Bytes::copy_from_slice(&buf[..len]))) {
-        Ok(()) => true,
-        Err(e) => timed_out(&e),
-    }
-}
-
-/// Encodes into a buffer on the stack. Only the socket's copy of the message is made, once
-/// per connection. A write that would block stays queued and goes out with the next flush.
-fn send_report<S: Read + Write>(ws: &mut WebSocket<S>, report: Report) -> bool {
+/// Encodes into a buffer on the stack, so only the socket's copy of the message is made. A
+/// write that would block stays queued and goes out with the next flush. `false` when the
+/// connection is gone.
+fn send<S: Read + Write>(ws: &mut WebSocket<S>, message: &FromDevice) -> bool {
     let mut buf = [0; REPORT_BYTES];
-    let Ok(len) = encode_into(&FromDevice::Report(report), &mut buf) else {
-        log::error!("link: the report does not fit its buffer");
+    let Ok(len) = encode_into(message, &mut buf) else {
+        match message {
+            FromDevice::Report(_) => log::error!("link: the report does not fit its buffer"),
+            FromDevice::Want(_) | FromDevice::Outcome(_) => {
+                unreachable!("a want or outcome fits {} bytes", buf.len())
+            }
+        }
         return true;
     };
     match ws.send(Message::Binary(Bytes::copy_from_slice(&buf[..len]))) {
@@ -662,7 +471,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use crate::{GRACE, Status};
+    use crate::{GRACE, Idle, Status};
 
     fn settings() -> Settings {
         Settings {

@@ -1,4 +1,5 @@
-//! Pulling an image allocates nothing per chunk once the target is made.
+//! Pulling an image allocates nothing per chunk once the target is made, whether `pull` runs
+//! the transfer or a session steps it.
 //!
 //! The count is per thread, so a neighbouring test or the harness is not counted.
 
@@ -7,8 +8,11 @@ use std::cell::Cell;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use link::{Begin, Facts, Fault, Heard, Lost, Pace, Peer, Pulled, Target, pull};
-use protocol::{Chunk, Id, Kind, Offer, ToDevice, Verdict, encode};
+use link::{
+    Begin, Event, Facts, Fault, Heard, Link, Lost, Pace, Peer, Pulled, Session, Target, Timing,
+    Updates, pull,
+};
+use protocol::{Chunk, FromDevice, Id, Kind, Offer, ToDevice, Verdict, encode};
 
 thread_local! {
     // Per thread, so that a neighbouring test, or the harness, is not counted. A `const`
@@ -151,4 +155,76 @@ fn pulling_allocates_nothing_per_chunk() {
     assert_eq!(pulled, Pulled::Ended(Verdict::Written));
     assert_eq!(target.data, image);
     assert_eq!(allocations, 0, "pulling must not touch the heap");
+}
+
+impl Updates for Fixed {
+    type Target = Fixed;
+
+    fn facts(&mut self) -> Facts {
+        Facts { pending: false }
+    }
+
+    fn target(&mut self) -> &mut Fixed {
+        self
+    }
+}
+
+#[test]
+fn a_session_stepping_a_pull_allocates_nothing_per_chunk() {
+    let probe = calls();
+    drop(black_box(Box::new(1_u8)));
+    assert!(calls() > probe);
+
+    let image: Vec<u8> = (0..CHUNK * CHUNKS).map(|i| i as u8).collect();
+    let frames: Vec<Vec<u8>> = (0..CHUNKS)
+        .map(|i| {
+            encode(&ToDevice::Chunk(Chunk {
+                kind: Kind::App,
+                index: i as u32,
+                data: &image[i * CHUNK..(i + 1) * CHUNK],
+            }))
+        })
+        .collect();
+    let offer = encode(&ToDevice::Offer(Offer {
+        kind: Kind::App,
+        id: Id::new([9; 16]),
+        size: image.len() as u32,
+    }));
+    let mut target = Fixed {
+        data: vec![0; image.len()],
+        at: 0,
+    };
+    let mut link = Link::new(256);
+    let now = Instant::now();
+    let (mut session, _) = Session::open(None, &Timing::default(), now);
+
+    let before = calls();
+    let mut said = 0;
+    let mut last = None;
+    for frame in std::iter::once(&offer).chain(&frames) {
+        let says = black_box(&mut session)
+            .step(
+                Event::Frame(black_box(frame)),
+                &mut || now,
+                &mut || None,
+                &mut target,
+                &mut link,
+                &mut |_, _| {},
+            )
+            .unwrap();
+        for message in says.messages() {
+            said += 1;
+            last = Some(message);
+        }
+    }
+    let allocations = calls() - before;
+
+    // A want per chunk, then the outcome.
+    assert_eq!(said, CHUNKS + 1);
+    assert!(matches!(
+        last,
+        Some(FromDevice::Outcome(o)) if o.verdict == Verdict::Written
+    ));
+    assert_eq!(target.data, image);
+    assert_eq!(allocations, 0, "stepping a pull must not touch the heap");
 }
