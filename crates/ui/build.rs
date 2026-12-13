@@ -49,6 +49,9 @@ const COMPOSED: &[RangeInclusive<char>] = &['\u{100}'..='\u{17f}', '\u{218}'..='
 /// (role, weight, file, patches) of each registered font, from files.in.
 const FILES: &[(&str, u16, &str, Patches)] = include!("files.in");
 
+/// (name, English text) of each of the device's strings, from strings.in.
+const STRINGS: &[(&str, &str)] = include!("strings.in");
+
 /// The file built from scratch as an emoji font rather than patched, and the file whose
 /// vertical metrics it takes.
 const EMOJI_FILE: &str = "NotoEmoji-Medium.ttf";
@@ -138,7 +141,7 @@ fn weight_class(font: &[u8]) -> Option<u16> {
         })
 }
 
-/// Writes the English locale pack of the patched fonts, which the firmware keeps in its `locale`
+/// Writes the English locale pack of the patched fonts and strings, which the firmware keeps in its `locale`
 /// partition (`locale-en.pack`).
 fn pack_fonts() {
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
@@ -165,11 +168,60 @@ fn pack_fonts() {
         .map(|(name, bytes)| localepack::Font { name, bytes })
         .collect();
     let build = env::var("CARGO_PKG_VERSION").unwrap();
-    let pack = localepack::pack("en", &build, &fonts, &[]).expect("the fonts pack");
+    let english: Vec<Option<&str>> = STRINGS.iter().map(|&(_, text)| Some(text)).collect();
+    let pack = localepack::pack("en", &build, &fonts, &english).expect("the pack");
     fs::write(out.join("locale-en.pack"), &pack).unwrap();
 }
 
+/// Writes `strings.rs` into OUT_DIR: `Key`, `NAMES` and `ENGLISH` of strings.in, and `set`, which
+/// gives each key's text to the Slint global of the same name.
+fn write_strings() {
+    println!("cargo:rerun-if-changed=strings.in");
+    let camel = |name: &str| -> String {
+        name.split('_')
+            .map(|w| w[..1].to_uppercase() + &w[1..])
+            .collect()
+    };
+    let n = STRINGS.len();
+    let mut out = String::new();
+    out += "/// A string of the device's own, by its index in strings.in.\n";
+    out += "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub enum Key {\n";
+    for (i, &(name, _)) in STRINGS.iter().enumerate() {
+        out += &format!("    {} = {i},\n", camel(name));
+    }
+    out += "}\n\n";
+    out += &format!("/// Every key, in order.\npub const KEYS: [Key; {n}] = [");
+    for &(name, _) in STRINGS {
+        out += &format!("Key::{}, ", camel(name));
+    }
+    out += "];\n\n";
+    out += &format!("/// The name of each key, in order.\npub const NAMES: [&str; {n}] = [");
+    for &(name, _) in STRINGS {
+        out += &format!("{name:?}, ");
+    }
+    out += "];\n\n";
+    out += &format!(
+        "/// The built-in English of each key, in order.\npub const ENGLISH: [&str; {n}] = ["
+    );
+    for &(_, text) in STRINGS {
+        out += &format!("{text:?}, ");
+    }
+    out += "];\n\n";
+    out += "fn publish<'a>(app: &crate::App, text: impl Fn(Key) -> &'a str) {\n";
+    out += "    let strings = app.global::<crate::Strings>();\n";
+    for &(name, _) in STRINGS {
+        out += &format!(
+            "    strings.set_{name}(text(Key::{}).into());\n",
+            camel(name)
+        );
+    }
+    out += "}\n";
+    let to = PathBuf::from(env::var("OUT_DIR").unwrap()).join("strings.rs");
+    fs::write(to, out).unwrap();
+}
+
 fn main() {
+    write_strings();
     patch_fonts();
     pack_fonts();
     // Not EmbedForSoftwareRenderer: that mode bakes glyphs into the code, from the
