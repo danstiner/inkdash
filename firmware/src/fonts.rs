@@ -72,9 +72,8 @@ fn verdict() -> &'static Result<Pack<'static>, LoadError> {
 ///
 /// The thread drops its own priority to 0, which it shares with only the idle task. Everything
 /// else on core 0 is above it and preempts it at once: the main task (priority 1 before it
-/// becomes the I/O thread at 24), the rails' timing, Wi-Fi and the touch and sensor reads. It
-/// takes whatever core 0 leaves over, and the UI thread waits for its verdict only when it
-/// first needs fonts. It logs its stack's high-water mark once and ends.
+/// becomes the I/O thread at 24), the rails' timing, Wi-Fi and the touch and sensor reads. The
+/// UI thread waits for its verdict only when it first needs fonts.
 pub fn start_check() -> std::io::Result<()> {
     ThreadSpawnConfiguration {
         pin_to_core: Some(Core::Core0),
