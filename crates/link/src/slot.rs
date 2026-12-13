@@ -11,42 +11,7 @@ use protocol::{Kind, Offer, Reason};
 
 use crate::{Begin, Fault, Target};
 
-/// The spare slot, one write at a time.
-pub trait Spare {
-    /// The most an image may be.
-    fn capacity(&mut self) -> Result<u32, Fault>;
-
-    /// Erases room for `size` bytes and opens the write. Nothing is open after an `Err`.
-    fn open(&mut self, size: u32) -> Result<(), Fault>;
-
-    /// Appends `data` to the open write.
-    fn write(&mut self, data: &[u8]) -> Result<(), Fault>;
-
-    /// Checks the image, makes it the next boot's and closes the write, which is closed after
-    /// an `Err` too.
-    fn complete(&mut self) -> Result<(), Fault>;
-
-    /// Drops the open write.
-    fn abort(&mut self);
-}
-
-/// How long each phase of a pull took.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Phases {
-    pub erase: Duration,
-    pub download: Duration,
-    pub verify: Duration,
-    /// The image passed its checks and is the next boot's.
-    pub written: bool,
-}
-
-/// Where a pull is, with the time each phase began.
-#[derive(Clone, Copy)]
-enum Stage {
-    Closed,
-    Receiving { began: Instant, erase: Duration },
-}
-
+/// The target for an app image: writes it into the spare slot and times each phase.
 pub struct SlotTarget<S> {
     spare: S,
     stage: Stage,
@@ -125,6 +90,42 @@ impl<S: Spare> Target for SlotTarget<S> {
             self.spare.abort();
         }
     }
+}
+
+/// The spare slot, one write at a time.
+pub trait Spare {
+    /// The most an image may be.
+    fn capacity(&mut self) -> Result<u32, Fault>;
+
+    /// Erases room for `size` bytes and opens the write. Nothing is open after an `Err`.
+    fn open(&mut self, size: u32) -> Result<(), Fault>;
+
+    /// Appends `data` to the open write.
+    fn write(&mut self, data: &[u8]) -> Result<(), Fault>;
+
+    /// Checks the image, makes it the next boot's and closes the write, which is closed after
+    /// an `Err` too.
+    fn complete(&mut self) -> Result<(), Fault>;
+
+    /// Drops the open write.
+    fn abort(&mut self);
+}
+
+/// How long each phase of a pull took.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Phases {
+    pub erase: Duration,
+    pub download: Duration,
+    pub verify: Duration,
+    /// The image passed its checks and is the next boot's.
+    pub written: bool,
+}
+
+/// Where a pull is, with the time each phase began.
+#[derive(Clone, Copy)]
+enum Stage {
+    Closed,
+    Receiving { began: Instant, erase: Duration },
 }
 
 #[cfg(test)]

@@ -15,12 +15,11 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use esp_idf_svc::hal::reset;
 use esp_idf_svc::ota::{EspOta, EspOtaUpdate, Slot, SlotState};
 use esp_idf_svc::sys::{self, EspError};
-use esp_idf_svc::systime::EspSystemTime;
 use link::confirm::{Decision, Seen, decide, offline, wait};
 use link::report::{Boot, Running, Unreported};
 use link::{Facts, Fault, SlotTarget, Spare};
@@ -87,6 +86,15 @@ fn step() -> u32 {
 
 fn set_step(step: u32) {
     RTC_STEP.store(RTC_MAGIC << 8 | step.min(0xff), Ordering::Relaxed);
+}
+
+/// When the app started, noted at boot by `log_running`.
+static BOOT: OnceLock<Instant> = OnceLock::new();
+
+/// Time since boot. The wall clock is no use for the rules in `link::confirm`: once it is set,
+/// it keeps its value across a restart, so a pending app would read as long overdue.
+fn uptime() -> Duration {
+    BOOT.get_or_init(Instant::now).elapsed()
 }
 
 /// Whole milliseconds, as every duration in a log line.
@@ -172,6 +180,7 @@ impl std::fmt::Display for Described<'_> {
 /// Logs the running slot's label and the app's version, and the slot a rollback left behind.
 /// Each query is logged on its own, so one failure does not hide the others.
 pub fn log_running() {
+    uptime();
     // The snapshot first, before any thread but this one exists to ask.
     let _ = running();
     let ota = match ota() {
@@ -229,7 +238,7 @@ pub fn connected() {
 /// An attempt to reach the add-on failed (a Wi-Fi join, a connect or a lost link). Starts the
 /// clock if it is not running; time without attempts never counts.
 pub fn attempt_failed() {
-    let at = EspSystemTime.now().as_secs() as u32 + 1;
+    let at = uptime().as_secs() as u32 + 1;
     let _ = FAILING_SINCE.compare_exchange(0, at, Ordering::AcqRel, Ordering::Acquire);
 }
 
@@ -266,7 +275,7 @@ pub fn watch(networked: bool, waker: Waker) -> std::io::Result<()> {
                     contact: CONTACT.load(Ordering::Acquire),
                     failing_since,
                 };
-                let now = EspSystemTime.now();
+                let now = uptime();
                 let step = step();
                 waker.set_offline(offline(seen, now, step, OFFLINE_AFTER));
                 match decide(seen, now, step, FIRST, MAX, CONFIRM_WITHIN) {
@@ -362,6 +371,67 @@ pub fn fail(why: &str) {
     }
 }
 
+/// What the link session needs to take an offered image. The facts come from the snapshot of the
+/// running slot, which `confirm` updates, so a pending app holds an offer back until it is
+/// confirmed.
+pub struct Updates {
+    waker: Waker,
+    target: SlotTarget<EspSpare>,
+}
+
+impl Updates {
+    pub fn new(waker: Waker) -> Updates {
+        Updates {
+            waker,
+            target: SlotTarget::new(EspSpare { update: None }),
+        }
+    }
+}
+
+/// How long the add-on's `Outcome` has to leave before the restart.
+const SEND_GRACE: Duration = Duration::from_millis(500);
+
+impl link::Updates for Updates {
+    type Target = SlotTarget<EspSpare>;
+
+    fn facts(&mut self) -> Facts {
+        // A slot that cannot be read counts as pending: nothing is written without knowing
+        // what a rollback would return to.
+        let pending = running().map_or(true, |r| r.state() == Reported::Pending);
+        Facts { pending }
+    }
+
+    fn target(&mut self) -> &mut SlotTarget<EspSpare> {
+        &mut self.target
+    }
+
+    /// The tray shows the icon from the start of a pull. After an image is written the icon
+    /// stays until the restart's first draw, and the restart follows the `Outcome`, which `pull`
+    /// has sent by now.
+    fn updating(&mut self, on: bool) {
+        if on {
+            self.waker.set_updating(true);
+            return;
+        }
+        // SAFETY: a null handle names the calling task.
+        let free = unsafe { sys::uxTaskGetStackHighWaterMark(std::ptr::null_mut()) };
+        log::info!("link stack: {free} bytes never used, to the end of a pull");
+        match self.target.phases() {
+            Some(p) if p.written => {
+                log::info!(
+                    "update written: erase {}, download {}, verify {}; restarting",
+                    show(p.erase),
+                    show(p.download),
+                    show(p.verify)
+                );
+                std::thread::sleep(SEND_GRACE);
+                reset::restart()
+            }
+            _ => self.waker.set_updating(false),
+        }
+    }
+}
+
 /// The spare app slot through the one `EspOta`. The write in progress is kept here, since a
 /// pull spans many calls.
 pub struct EspSpare {
@@ -425,66 +495,5 @@ impl Spare for EspSpare {
     fn abort(&mut self) {
         // Dropping the write aborts it.
         self.update = None;
-    }
-}
-
-/// What the link session needs to take an offered image. The facts come from the snapshot of the
-/// running slot, which `confirm` updates, so a pending app holds an offer back until it is
-/// confirmed.
-pub struct Updates {
-    waker: Waker,
-    target: SlotTarget<EspSpare>,
-}
-
-impl Updates {
-    pub fn new(waker: Waker) -> Updates {
-        Updates {
-            waker,
-            target: SlotTarget::new(EspSpare { update: None }),
-        }
-    }
-}
-
-/// How long the add-on's `Outcome` has to leave before the restart.
-const SEND_GRACE: Duration = Duration::from_millis(500);
-
-impl link::Updates for Updates {
-    type Target = SlotTarget<EspSpare>;
-
-    fn facts(&mut self) -> Facts {
-        // A slot that cannot be read counts as pending: nothing is written without knowing
-        // what a rollback would return to.
-        let pending = running().map_or(true, |r| r.state() == Reported::Pending);
-        Facts { pending }
-    }
-
-    fn target(&mut self) -> &mut SlotTarget<EspSpare> {
-        &mut self.target
-    }
-
-    /// The tray shows the icon from the start of a pull. After an image is written the icon
-    /// stays until the restart's first draw, and the restart follows the `Outcome`, which `pull`
-    /// has sent by now.
-    fn updating(&mut self, on: bool) {
-        if on {
-            self.waker.set_updating(true);
-            return;
-        }
-        // SAFETY: a null handle names the calling task.
-        let free = unsafe { sys::uxTaskGetStackHighWaterMark(std::ptr::null_mut()) };
-        log::info!("link stack: {free} bytes never used, to the end of a pull");
-        match self.target.phases() {
-            Some(p) if p.written => {
-                log::info!(
-                    "update written: erase {}, download {}, verify {}; restarting",
-                    show(p.erase),
-                    show(p.download),
-                    show(p.verify)
-                );
-                std::thread::sleep(SEND_GRACE);
-                reset::restart()
-            }
-            _ => self.waker.set_updating(false),
-        }
     }
 }
