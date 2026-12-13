@@ -4,6 +4,7 @@
 //! `rules` does no I/O and reads no clock; the caller passes in the time of each event.
 //! `client` is the blocking loop that feeds it.
 //!
+//! A session holds the add-on's standing offer and pulls it when `may_start` allows.
 //! `pull` takes an offered image into a `Target`, one request at a time; `may_start` says
 //! whether the device is ready to begin.
 //!
@@ -22,7 +23,9 @@ mod rules;
 mod start;
 mod streak;
 
-pub use client::{End, Settings, Stored, Timing, Wifi, connected_line, plain, run, session};
+pub use client::{
+    End, Idle, Settings, Stored, Timing, Updates, Wifi, connected_line, plain, run, session,
+};
 pub use pull::{Begin, Fault, Heard, Lost, Pace, Peer, Pulled, Target, pull};
 pub use rules::{Change, Changes, GRACE, Link, Status, backoff};
 pub use start::{Facts, may_start};

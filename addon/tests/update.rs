@@ -3,6 +3,8 @@
 
 use std::net::TcpStream;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use addon::offer::Updates;
@@ -67,6 +69,8 @@ fn release_dir(name: &str) -> PathBuf {
 struct Rig {
     addr: std::net::SocketAddr,
     release: release::Release,
+    /// The state the add-on serves; none until the test sends one.
+    states: tokio::sync::watch::Sender<Option<std::sync::Arc<[u8]>>>,
 }
 
 /// A server offering the release under `updates`.
@@ -75,8 +79,7 @@ async fn rig(name: &str, updates: Updates) -> Rig {
     let offering = Offering::new(release::read(&dir).unwrap(), "en".into(), updates);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let (tx, rx) = tokio::sync::watch::channel(None);
-    std::mem::forget(tx);
+    let (states, rx) = tokio::sync::watch::channel(None);
     tokio::spawn(serve(
         listener,
         |_: &Hello, token: &Secret| token_matches(&Secret::new(TOKEN), token),
@@ -98,6 +101,7 @@ async fn rig(name: &str, updates: Updates) -> Rig {
     Rig {
         addr,
         release: release::read(&dir).unwrap(),
+        states,
     }
 }
 
@@ -545,4 +549,219 @@ async fn an_app_the_device_came_back_without_is_not_offered_again() {
         Some(Kind::Locale),
         "the app is left alone"
     );
+}
+
+/// A real session's updates: the pending fact is the test's, the target is memory, and the first
+/// chunk's write is slow enough for a state to be on the socket before the next is asked for.
+#[derive(Clone)]
+struct Updating {
+    pending: Arc<AtomicBool>,
+    got: Arc<Mutex<Vec<u8>>>,
+    begun: Arc<AtomicBool>,
+    done: Arc<AtomicBool>,
+    first_written: Arc<AtomicBool>,
+}
+
+impl link::Updates for Updating {
+    type Target = Updating;
+
+    fn facts(&mut self) -> Facts {
+        Facts {
+            pending: self.pending.load(Ordering::Acquire),
+        }
+    }
+
+    fn target(&mut self) -> &mut Updating {
+        self
+    }
+
+    fn updating(&mut self, on: bool) {
+        if !on {
+            self.done.store(true, Ordering::Release);
+        }
+    }
+}
+
+impl Target for Updating {
+    fn begin(&mut self, _: &Offer) -> Result<(), Begin> {
+        self.begun.store(true, Ordering::Release);
+        self.got.lock().unwrap().clear();
+        Ok(())
+    }
+
+    fn write(&mut self, offset: u32, data: &[u8]) -> Result<(), Fault> {
+        self.got.lock().unwrap().extend_from_slice(data);
+        if offset == 0 {
+            self.first_written.store(true, Ordering::Release);
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<(), Fault> {
+        Ok(())
+    }
+
+    fn abort(&mut self) {}
+}
+
+/// A stream that fails its reads once `stop` is set, which ends the session.
+struct Stoppable(TcpStream, Arc<AtomicBool>);
+
+impl std::io::Read for Stoppable {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.1.load(Ordering::Acquire) {
+            return Err(std::io::ErrorKind::ConnectionReset.into());
+        }
+        self.0.read(buf)
+    }
+}
+
+impl std::io::Write for Stoppable {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+struct Session {
+    updating: Updating,
+    stop: Arc<AtomicBool>,
+    states: Arc<AtomicUsize>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+fn session(rig: &Rig, pending: bool) -> Session {
+    let flag = |on| Arc::new(AtomicBool::new(on));
+    let updating = Updating {
+        pending: flag(pending),
+        got: Arc::default(),
+        begun: flag(false),
+        done: flag(false),
+        first_written: flag(false),
+    };
+    let (stop, states) = (flag(false), Arc::new(AtomicUsize::new(0)));
+    let (seen, halt, mut hook) = (states.clone(), stop.clone(), updating.clone());
+    let addr = rig.addr;
+    let held = report(Id::new([1; 16]));
+    let thread = std::thread::spawn(move || {
+        let settings = link::Settings {
+            host: addr.ip().to_string(),
+            port: addr.port(),
+            token: Secret::new(TOKEN),
+            pin: None,
+            device: "a1b2c3".into(),
+            firmware: "0.0.0".into(),
+        };
+        let timing = link::Timing {
+            read: Duration::from_millis(50),
+            ..link::Timing::default()
+        };
+        let stream = link::plain(&settings, &timing).unwrap();
+        link::session(
+            Stoppable(stream, halt),
+            &settings,
+            &timing,
+            Some(held),
+            &mut || None,
+            &mut hook,
+            &mut link::Link::new(4096),
+            &mut |change, _| {
+                if change == link::Change::State {
+                    seen.fetch_add(1, Ordering::AcqRel);
+                }
+            },
+        );
+    });
+    Session {
+        updating,
+        stop,
+        states,
+        thread,
+    }
+}
+
+fn state(date: &'static str) -> Arc<[u8]> {
+    let day = |starts| protocol::Day {
+        starts: UtcMillis(starts),
+        weekday: "Tuesday",
+        date,
+    };
+    encode(&ToDevice::State(protocol::DashState {
+        context: Context {
+            now: UtcMillis(0),
+            tz: TimeZone {
+                offset_s: 0,
+                next: None,
+            },
+        },
+        layout: protocol::LayoutId::OVERVIEW,
+        slots: protocol::Slots::from(vec![protocol::Slot {
+            id: protocol::overview::TOP_1,
+            widget: protocol::Widget::Clock(protocol::Clock {
+                today: day(0),
+                tomorrow: day(86_400_000),
+            }),
+        }]),
+        locale: None,
+    }))
+    .into()
+}
+
+async fn until(what: &str, mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !ready() {
+        assert!(Instant::now() < deadline, "never {what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_session_pulls_the_whole_image_with_states_arriving_between_chunks() {
+    let rig = rig("session", Updates::All).await;
+    let want = rig.release.app.bytes.clone();
+    let session = session(&rig, false);
+    // The first chunk's slow write leaves time for a state to reach the socket.
+    until("wrote the first chunk", || {
+        session.updating.first_written.load(Ordering::Acquire)
+    })
+    .await;
+    assert!(!session.updating.done.load(Ordering::Acquire));
+    rig.states.send(Some(state("9 December"))).unwrap();
+    until("finished the pull", || {
+        session.updating.done.load(Ordering::Acquire)
+    })
+    .await;
+    assert!(
+        session.updating.got.lock().unwrap().as_slice() == want.as_slice(),
+        "the pulled app differs from the release's"
+    );
+    // The state came during the pull, through the session's own handling.
+    assert_eq!(session.states.load(Ordering::Acquire), 1);
+    session.stop.store(true, Ordering::Release);
+    tokio::task::spawn_blocking(move || session.thread.join().unwrap())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_session_holds_the_offer_while_pending_then_pulls() {
+    let rig = rig("pending", Updates::All).await;
+    let want = rig.release.app.bytes.clone();
+    let session = session(&rig, true);
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(!session.updating.begun.load(Ordering::Acquire));
+    session.updating.pending.store(false, Ordering::Release);
+    until("finished the pull", || {
+        session.updating.done.load(Ordering::Acquire)
+    })
+    .await;
+    assert!(session.updating.got.lock().unwrap().as_slice() == want.as_slice());
+    session.stop.store(true, Ordering::Release);
+    tokio::task::spawn_blocking(move || session.thread.join().unwrap())
+        .await
+        .unwrap();
 }

@@ -157,3 +157,37 @@ fn hearing_frames_allocates_nothing() {
         "hearing frames and the report must not touch the heap"
     );
 }
+
+#[test]
+fn holding_offers_allocates_nothing() {
+    let probe = calls();
+    drop(black_box(Box::new(1_u8)));
+    assert!(calls() > probe);
+
+    let offer = |n: u8| {
+        encode(&ToDevice::Offer(protocol::Offer {
+            kind: protocol::Kind::App,
+            id: protocol::Id::new([n; 16]),
+            size: 9_000,
+        }))
+    };
+    let (first, second) = (offer(1), offer(2));
+    let mut link = Link::new(256);
+    let t = Instant::now();
+
+    let before = calls();
+    link.heard(black_box(&first), t);
+    let held = black_box(&link).held();
+    // A second one drops the first. The warning is the logger's, and none is set here.
+    link.heard(black_box(&second), t);
+    let dropped = black_box(&mut link).take_conflict();
+    link.heard(black_box(&first), t);
+    black_box(&mut link).release();
+    let after = black_box(&link).held();
+    let allocations = calls() - before;
+
+    assert_eq!(held.map(|o| o.id), Some(protocol::Id::new([1; 16])));
+    assert_eq!(dropped.map(|o| o.id), Some(protocol::Id::new([1; 16])));
+    assert!(after.is_none());
+    assert_eq!(allocations, 0, "holding an offer must not touch the heap");
+}

@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use crate::{NOTE_EVERY, Note, Streak};
 
-use protocol::{Build, Context, DashState, Read, ToDevice, UtcMillis, decode};
+use protocol::{Build, Context, DashState, Offer, Read, ToDevice, UtcMillis, decode};
 
 /// How long after a connection ends the add-on may stay unheard before it is `Lost`.
 pub const GRACE: Duration = Duration::from_secs(5 * 60);
@@ -91,6 +91,10 @@ pub struct Link {
     closed_at: Option<Instant>,
     /// The build the add-on named in the last handshake; empty before the first.
     addon: Build,
+    /// The offer that stands: from its `Offer` until its `Outcome` or the close.
+    held: Option<Offer>,
+    /// The offer that stood when a second one came, until `take_conflict`.
+    conflict: Option<Offer>,
 }
 
 impl Link {
@@ -108,6 +112,8 @@ impl Link {
             failures: 0,
             closed_at: None,
             addon: Build::new("").0,
+            held: None,
+            conflict: None,
         }
     }
 
@@ -162,8 +168,21 @@ impl Link {
                 log::debug!("dropped a chunk no transfer wants");
                 return changes;
             }
-            // Offers are not handled yet; they change nothing.
-            Ok(Read::Message(ToDevice::Offer(_))) => return changes,
+            // An offer changes nothing the dashboard shows; the session acts on it.
+            Ok(Read::Message(ToDevice::Offer(offer))) => {
+                match self.held.take() {
+                    None => self.held = Some(offer),
+                    Some(held) => {
+                        log::warn!(
+                            "an offer of {} arrived while {} stood; dropping both",
+                            offer.id,
+                            held.id
+                        );
+                        self.conflict = Some(held);
+                    }
+                }
+                return changes;
+            }
             Ok(Read::Unknown) => {
                 match self.unknown.failed(now) {
                     Some(Note::First) => log::warn!("ignored a frame of an unknown type"),
@@ -263,8 +282,27 @@ impl Link {
     }
 
     fn ended(&mut self, now: Instant) {
+        self.held = None;
+        self.conflict = None;
         // The grace runs from the first end, so failed retries do not extend it.
         self.closed_at.get_or_insert(now);
+    }
+
+    /// The offer that stands, if one does. It stands until `release` or the connection ends;
+    /// the add-on withdraws only by closing.
+    pub fn held(&self) -> Option<Offer> {
+        self.held
+    }
+
+    /// The offer's `Outcome` has been sent: nothing stands.
+    pub fn release(&mut self) {
+        self.held = None;
+    }
+
+    /// The offer that was dropped because a second one came, once. The caller answers it
+    /// `Failed(Protocol)`; the second is dropped too, and the add-on offers again afterwards.
+    pub fn take_conflict(&mut self) -> Option<Offer> {
+        self.conflict.take()
     }
 
     /// Call when `next_tick` has come.
@@ -602,5 +640,50 @@ mod tests {
         assert!(link.state().is_none());
         let mut link = Link::new(frame.len());
         assert!(link.heard(&frame, Instant::now()).contains(Change::State));
+    }
+
+    fn offer(n: u8) -> Vec<u8> {
+        encode(&ToDevice::Offer(Offer {
+            kind: protocol::Kind::App,
+            id: protocol::Id::new([n; 16]),
+            size: 10,
+        }))
+    }
+
+    #[test]
+    fn an_offer_stands_until_released() {
+        let mut link = link();
+        assert!(link.heard(&offer(1), Instant::now()).is_empty());
+        assert_eq!(link.held().map(|o| o.id), Some(protocol::Id::new([1; 16])));
+        link.release();
+        assert!(link.held().is_none());
+    }
+
+    #[test]
+    fn a_second_offer_drops_both() {
+        let mut link = link();
+        link.heard(&offer(1), Instant::now());
+        link.heard(&offer(2), Instant::now());
+        assert!(link.held().is_none());
+        assert_eq!(
+            link.take_conflict().map(|o| o.id),
+            Some(protocol::Id::new([1; 16]))
+        );
+        assert!(link.take_conflict().is_none());
+        // The add-on offers again afterwards.
+        link.heard(&offer(3), Instant::now());
+        assert_eq!(link.held().map(|o| o.id), Some(protocol::Id::new([3; 16])));
+    }
+
+    #[test]
+    fn the_connection_ending_drops_the_offer() {
+        let mut link = link();
+        link.heard(&offer(1), Instant::now());
+        link.closed(Instant::now());
+        assert!(link.held().is_none());
+        link.heard(&offer(1), Instant::now());
+        link.heard(&offer(2), Instant::now());
+        link.refused(Instant::now());
+        assert!(link.take_conflict().is_none());
     }
 }
