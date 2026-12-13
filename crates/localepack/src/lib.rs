@@ -17,13 +17,14 @@
 //! The leading fields (magic, hash, length, format) are frozen across every format, so
 //! [`peek`] can report a pack of a format it does not read.
 //!
-//! Offsets are in bytes from the start of the pack. A font entry's name is its role, one of
-//! [`ROLES`] (`sans`, `serif`, `emoji`), its weight the slot the text styles ask for (400, 500,
-//! 700), not necessarily the font's own weight, and its bytes a font file; a strings entry (at
-//! most one) is a table, see [`Strings`]. Every entry must be well formed, whatever its kind;
-//! entries of a kind this crate does not know are then skipped. The pack's
-//! [`id`](Header::id) is the first 16 bytes of its hash. Bytes after the pack's length (the
-//! signature sector) are not covered.
+//! Offsets are in bytes from the start of the pack. A font entry's name is its role: `sans`,
+//! `serif` or `emoji`, what the styles ask for rather than a typeface (the pack does not check
+//! them; the program that reads it knows which it needs). Its weight is the slot the text styles
+//! ask for (400, 500, 700), not necessarily the font's own weight, and its bytes are a font
+//! file. A strings entry (at most one) is a table, see [`Strings`]. Every entry must be well
+//! formed, whatever its kind; entries of a kind this crate does not know are then skipped. The
+//! pack's [`id`](Header::id) is the first 16 bytes of its hash. Bytes after the pack's length
+//! (the signature sector) are not covered.
 //!
 //! Reading allocates nothing. The SHA-256 is a parameter, see [`Sha256`].
 
@@ -51,10 +52,6 @@ pub const BODY: usize = 36;
 pub const TAG: usize = 16;
 pub const BUILD: usize = 24;
 pub const NAME: usize = 32;
-
-/// The roles a font entry's name may hold: what the styles ask for, not a typeface. The pack
-/// does not check them; the program that reads it knows which roles it needs.
-pub const ROLES: [&str; 3] = ["sans", "serif", "emoji"];
 
 /// Entry kind: a font file, named by its role.
 pub const KIND_FONT: u16 = 1;
