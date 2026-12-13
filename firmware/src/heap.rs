@@ -77,3 +77,9 @@ pub fn phase_text(when: &str) -> String {
 pub fn phase(when: &str) {
     log::info!("{}", phase_text(when));
 }
+
+/// Free bytes of this task's stack at its fullest so far.
+pub fn stack_left() -> usize {
+    // SAFETY: a null handle asks for the calling task.
+    unsafe { esp_idf_svc::sys::uxTaskGetStackHighWaterMark(core::ptr::null_mut()) as usize }
+}

@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 log = "0.4"
+appimage = { path = "../appimage" }
 protocol = { path = "../protocol" }
 # No TLS and no `url`: the add-on speaks plain `ws://`.
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }

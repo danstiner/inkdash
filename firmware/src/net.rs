@@ -210,7 +210,7 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, up_now: &AtomicBool, ready: &Sender
     heap::log("wifi up");
     log::debug!(
         "wifi stack high-water mark {} of {NET_STACK} bytes used",
-        NET_STACK - stack_left()
+        NET_STACK - heap::stack_left()
     );
     match net.mac() {
         Ok(m) => {
@@ -318,7 +318,7 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
             heap::log("linked");
             log::debug!(
                 "link stack high-water mark {} of {LINK_STACK} bytes used",
-                LINK_STACK - stack_left()
+                LINK_STACK - heap::stack_left()
             );
         }
     };
@@ -374,10 +374,4 @@ fn post(waker: &Waker, link: &Link) {
         };
         update.last_heard = link.context().map(|c| c.now);
     });
-}
-
-/// Free bytes of this task's stack at its fullest so far.
-fn stack_left() -> usize {
-    // SAFETY: a null handle asks for the calling task.
-    unsafe { esp_idf_svc::sys::uxTaskGetStackHighWaterMark(core::ptr::null_mut()) as usize }
 }
