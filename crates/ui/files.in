@@ -1,4 +1,4 @@
-// The font files: (family, weight, file, advances to set in thousandths of an em, glyphs to copy).
+// The font files: (role, weight, file, advances to set in thousandths of an em, glyphs to copy).
 // Read by build.rs, which patches each file, and by src/fonts.rs, which registers it.
 // A font's kerning is None, or a table from kern.in.
 // A copy is (source file in fonts/source/, axis values, characters): the signs there are
@@ -12,16 +12,16 @@
 // text families come first in every fallback list.
 // Zen's degree sign is narrower than the font draws it.
 files! {
-    ("Zen Kaku Gothic Antique", 400, "ZenKakuGothicAntique-Regular.ttf", [('°', 439)], None,
+    ("sans", 400, "ZenKakuGothicAntique-Regular.ttf", [('°', 439)], None,
         [("SourceSans3[wght].ttf", [("wght", 336.0)], "+−=×÷±<>")]),
-    ("Zen Kaku Gothic Antique", 500, "ZenKakuGothicAntique-Medium.ttf", [('°', 424)], None,
+    ("sans", 500, "ZenKakuGothicAntique-Medium.ttf", [('°', 424)], None,
         [("SourceSans3[wght].ttf", [("wght", 413.0)], "+−=×÷±<>")]),
-    ("Zen Kaku Gothic Antique", 700, "ZenKakuGothicAntique-Bold.ttf", [('°', 412)], None,
+    ("sans", 700, "ZenKakuGothicAntique-Bold.ttf", [('°', 412)], None,
         [("SourceSans3[wght].ttf", [("wght", 542.0)], "+−=×÷±<>")]),
-    ("Shippori Mincho B1", 500, "ShipporiMinchoB1-Medium.ttf", [], Some(SHIPPORI_KERNING),
+    ("serif", 500, "ShipporiMinchoB1-Medium.ttf", [], Some(SHIPPORI_KERNING),
         [("SourceSerif4[opsz,wght].ttf", [("opsz", 16.0), ("wght", 374.0)], "+−=×÷±<>")]),
-    ("Shippori Mincho B1", 700, "ShipporiMinchoB1-Bold.ttf", [], Some(SHIPPORI_KERNING),
+    ("serif", 700, "ShipporiMinchoB1-Bold.ttf", [], Some(SHIPPORI_KERNING),
         [("SourceSerif4[opsz,wght].ttf", [("opsz", 16.0), ("wght", 493.0)], "+−=×÷±<>")]),
-    ("Noto Emoji", 500, "NotoEmoji-Medium.ttf", [], None,
+    ("emoji", 500, "NotoEmoji-Medium.ttf", [], None,
         [("NotoEmoji[wght].ttf", [("wght", 500.0)], "")]),
 }

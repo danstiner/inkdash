@@ -116,6 +116,13 @@ fn start() -> anyhow::Result<()> {
     log::debug!("rails up");
     // A UI thread that has already stopped has no use for it.
     let _ = up.send(());
+    // The locale pack is checked here, on core 0, while the UI thread sets up the panel on
+    // core 1, and before Wi-Fi starts so the two do not compete. The UI thread takes the
+    // verdict when it first needs fonts, and waits only if this is not done by then.
+    fonts::check();
+    // SAFETY: a null handle names the calling task.
+    let free = unsafe { sys::uxTaskGetStackHighWaterMark(std::ptr::null_mut()) };
+    log::info!("main task stack: {free} bytes never used");
     // Without the settings to reach the add-on, the first frame confirms the app.
     #[cfg(not(feature = "bench"))]
     let mut networked = false;
@@ -188,9 +195,6 @@ fn run(io: &io::Io, panel: board::PanelParts, rails_up: &Receiver<()>) -> anyhow
     #[cfg(feature = "bench")]
     alloc::mark("start");
     flash_check::run();
-    install_fonts()?;
-    #[cfg(feature = "bench")]
-    alloc::mark("fonts");
 
     // The panel's pins are driven only once its rail is up.
     rails_up.recv()?;
@@ -209,6 +213,11 @@ fn run(io: &io::Io, panel: board::PanelParts, rails_up: &Receiver<()>) -> anyhow
         }
         None => FALLBACK_C,
     };
+    // The pack's check has had the panel's setup to finish in, on core 0; this waits for it only
+    // if it has not.
+    install_fonts()?;
+    #[cfg(feature = "bench")]
+    alloc::mark("fonts");
     after_bring_up(board, io, declared)
 }
 

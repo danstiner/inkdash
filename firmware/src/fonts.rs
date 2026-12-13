@@ -1,12 +1,17 @@
-//! The fonts, from the `fonts` partition; the built-in ASCII font when it cannot be used.
+//! The fonts, from the `locale` partition; the built-in Latin font when it cannot be used.
+
+use std::sync::OnceLock;
+use std::time::Instant;
 
 use esp_idf_svc::partition::{EspMemMapType, EspPartition};
+use localepack::Pack;
+use ui::fonts::{Chosen, LoadError};
 
-const LABEL: &str = "fonts";
+const LABEL: &str = "locale";
 
 /// The partition's content as memory, mapped for good.
 fn map() -> Result<&'static [u8], String> {
-    // SAFETY: only this function opens the partition, once, at start-up.
+    // SAFETY: only this function opens the partition, once, through `VERDICT`.
     let partition = unsafe { EspPartition::new(LABEL) }.map_err(|e| format!("{e:?}"))?;
     let Some(partition) = partition else {
         return Err(format!("no partition named {LABEL}"));
@@ -24,50 +29,56 @@ fn map() -> Result<&'static [u8], String> {
     Ok(unsafe { std::slice::from_raw_parts(start as *const u8, size) })
 }
 
-/// Which fonts Slint was given.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Fonts {
-    /// The partition's image, by its hash.
-    Partition { hash: u64 },
-    /// The built-in font for every style, and why the partition was not used.
-    Fallback { why: String },
-}
+/// What the pack check found, made once: by the main task's `check`, or by whichever thread
+/// needs it first. A thread that asks while another is checking waits for its verdict.
+static VERDICT: OnceLock<Result<Pack<'static>, LoadError>> = OnceLock::new();
 
-impl std::fmt::Display for Fonts {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Fonts::Partition { hash } => write!(f, "partition image {hash:016x}"),
-            Fonts::Fallback { why } => write!(f, "built-in fallback ({why})"),
-        }
-    }
-}
-
-/// Gives Slint the fonts of the partition if they are the set this firmware was built for;
-/// otherwise says so loudly and gives it the built-in font for every style, never a mixed or
-/// mismatched set. Returns which of the two it did.
-pub fn install() -> Result<Fonts, slint::PlatformError> {
-    let loaded = map().and_then(|bytes| ui::fonts::load(bytes).map_err(|e| e.to_string()));
-    match loaded {
-        Ok((collection, image)) => {
-            log::info!(
-                "{} fonts, {} bytes, image {:016x}",
-                image.len(),
-                image.size(),
-                image.hash()
-            );
-            for e in image.entries() {
-                log::debug!("{} {}: {} bytes", e.family, e.weight, e.bytes.len());
+fn verdict() -> &'static Result<Pack<'static>, LoadError> {
+    VERDICT.get_or_init(|| {
+        let bytes = map().map_err(LoadError::Unmapped)?;
+        let t = Instant::now();
+        let checked = ui::fonts::check(bytes);
+        let ms = t.elapsed().as_millis();
+        match &checked {
+            Ok(pack) => {
+                let header = pack.header();
+                log::info!(
+                    "locale pack {} {} (format {}), {} entries, {} bytes, id {}, checked in {ms} ms",
+                    header.tag.as_str(),
+                    header.build.as_str(),
+                    header.format,
+                    header.count,
+                    pack.size(),
+                    header.id()[..8].iter().map(|b| format!("{b:02x}")).collect::<String>()
+                );
+                for e in pack.entries() {
+                    log::debug!("{}: {} bytes", e.name, e.bytes.len());
+                }
             }
-            ui::fonts::install_collection(collection)?;
-            Ok(Fonts::Partition { hash: image.hash() })
+            Err(e) => log::debug!("locale pack refused after {ms} ms: {e}"),
         }
-        Err(why) => {
-            log::warn!(
-                "PARTITION UNUSABLE ({why}); drawing every style in the built-in ASCII font. \
-                 Flash the fonts with scripts/flash.sh."
-            );
-            ui::fonts::install_collection(ui::fonts::fallback_collection())?;
-            Ok(Fonts::Fallback { why })
-        }
+        checked
+    })
+}
+
+/// Checks the pack on the calling thread, which the UI thread's later request then finds
+/// done. The main task calls it while the UI thread sets up the panel on core 1, so the
+/// fonts do not wait, and before Wi-Fi starts, so the check does not share core 0 with it.
+pub fn check() {
+    verdict();
+}
+
+/// Gives Slint the fonts of the partition's locale pack, whichever valid pack of a format read
+/// here it is; if there is none, or it cannot be used, says so loudly and gives it the built-in
+/// font for every style, never a mixed set. Returns which of the two it did.
+pub fn install() -> Result<Chosen, slint::PlatformError> {
+    let (collection, chosen) = ui::fonts::choose(verdict());
+    if let Chosen::Fallback { kind, why } = &chosen {
+        log::error!(
+            "LOCALE PACK UNUSABLE ({kind}: {why}); drawing every style in the built-in Latin \
+             font. Flash the locale pack with scripts/flash.sh."
+        );
     }
+    ui::fonts::install_collection(collection)?;
+    Ok(chosen)
 }
