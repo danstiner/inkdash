@@ -21,7 +21,7 @@ pub enum Behaviour {
     Serve,
     /// Signs in, then fails every command.
     Fail,
-    /// Signs in and takes the entities, then closes.
+    /// Signs in and takes the entities or the forecast, then closes.
     Lose,
 }
 
@@ -31,6 +31,9 @@ pub struct Fake {
     pub connects: Arc<Mutex<Vec<Instant>>>,
     zone: Arc<Mutex<String>>,
     change: broadcast::Sender<()>,
+    /// The fixture answered to a forecast subscription; `forecast_not_found` is an error reply.
+    forecast: Arc<Mutex<&'static str>>,
+    forecasts: broadcast::Sender<&'static str>,
 }
 
 impl Fake {
@@ -43,9 +46,12 @@ impl Fake {
             connects: Arc::default(),
             zone: Arc::new(Mutex::new("Europe/Berlin".into())),
             change: broadcast::channel(8).0,
+            forecast: Arc::new(Mutex::new("forecast_twice_daily")),
+            forecasts: broadcast::channel(8).0,
         };
         let (seen, connects) = (fake.seen.clone(), fake.connects.clone());
         let (zone, change) = (fake.zone.clone(), fake.change.clone());
+        let (forecast, forecasts) = (fake.forecast.clone(), fake.forecasts.clone());
         tokio::spawn(async move {
             let mut n = 0;
             while let Ok((tcp, _)) = listener.accept().await {
@@ -59,6 +65,8 @@ impl Fake {
                     seen: seen.clone(),
                     zone: zone.clone(),
                     change: change.subscribe(),
+                    forecast: forecast.clone(),
+                    forecasts: forecasts.subscribe(),
                 };
                 tokio::spawn(async move {
                     if let Ok(ws) = tokio_tungstenite::accept_async(tcp).await {
@@ -72,6 +80,16 @@ impl Fake {
 
     pub fn set_time_zone(&self, zone: &str) {
         *self.zone.lock().unwrap() = zone.into();
+    }
+
+    /// What the next forecast subscription is answered with.
+    pub fn set_forecast(&self, fixture: &'static str) {
+        *self.forecast.lock().unwrap() = fixture;
+    }
+
+    /// Sends a forecast event to the connections that have subscribed.
+    pub fn push_forecast(&self, fixture: &'static str) {
+        let _ = self.forecasts.send(fixture);
     }
 
     pub fn push_config_change(&self) {
@@ -90,6 +108,8 @@ struct Conn {
     seen: Arc<Mutex<Vec<Value>>>,
     zone: Arc<Mutex<String>>,
     change: broadcast::Receiver<()>,
+    forecast: Arc<Mutex<&'static str>>,
+    forecasts: broadcast::Receiver<&'static str>,
 }
 
 type Ws = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
@@ -128,6 +148,7 @@ impl Conn {
     }
 
     async fn answer(&mut self, ws: &mut Ws, behaviour: Behaviour) {
+        let mut forecast_id = None;
         loop {
             tokio::select! {
                 request = receive(ws, &self.seen) => {
@@ -148,16 +169,37 @@ impl Conn {
                             }
                             continue;
                         }
+                        "weather/subscribe_forecast" => {
+                            let name = *self.forecast.lock().unwrap();
+                            if name == "forecast_not_found" {
+                                send(ws, fixture(name, id)).await;
+                                continue;
+                            }
+                            forecast_id = Some(id);
+                            send(ws, fixture("subscribe_result", id)).await;
+                            send(ws, fixture(name, id)).await;
+                            if matches!(behaviour, Behaviour::Lose) {
+                                sleep(std::time::Duration::from_millis(500)).await;
+                                return finish(ws).await;
+                            }
+                            continue;
+                        }
                         "get_config" => {
                             let mut reply = fixture("config_result", id);
                             reply["result"]["time_zone"] = self.zone.lock().unwrap().clone().into();
                             reply
                         }
                         "subscribe_events" => fixture("subscribe_result", id),
+                        "unsubscribe_events" => fixture("subscribe_result", id),
                         "ping" => fixture("pong", id),
                         _ => continue,
                     };
                     send(ws, reply).await;
+                }
+                Ok(name) = self.forecasts.recv() => {
+                    if let Some(id) = forecast_id {
+                        send(ws, fixture(name, id)).await;
+                    }
                 }
                 Ok(()) = self.change.recv() => send(ws, fixture("config_updated_event", 2)).await,
             }
