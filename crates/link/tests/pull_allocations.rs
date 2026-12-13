@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use link::{Begin, Fault, Heard, Lost, Pace, Peer, Pulled, Target, pull};
+use link::{Begin, Facts, Fault, Heard, Lost, Pace, Peer, Pulled, Target, pull};
 use protocol::{Chunk, Id, Kind, Offer, ToDevice, Verdict, encode};
 
 thread_local! {
@@ -142,6 +142,7 @@ fn pulling_allocates_nothing_per_chunk() {
         black_box(&mut peer),
         black_box(&mut target),
         black_box(&offer),
+        Facts { pending: false },
         &pace,
         &mut |_| {},
     );

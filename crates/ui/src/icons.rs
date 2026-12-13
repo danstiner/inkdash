@@ -1,6 +1,7 @@
-//! The prototype's icons, which follow Lucide's conventions (LICENSE-lucide.txt), in the
-//! normalised form: `v1 <w> <h>`, then layers separated by `;`. A layer is `f` (a fill), `e`
-//! (an even-odd fill) or `s<width>` (a stroke with round caps and joins), a space, and absolute
+//! The icons follow Lucide's conventions (a 24 grid, stroke 2, round caps and joins; the
+//! licence is LICENSE-lucide.txt). Those taken from Lucide say so in a comment; the rest are our
+//! own drawings in that style. The form is `v1 <w> <h>`, then layers separated by `;`. A layer is
+//! `f` (a fill), `e` (an even-odd fill) or `s<width>` (a stroke), a space, and absolute
 //! `M L Q C Z` commands whose numbers have at most two decimals.
 
 use std::cell::RefCell;
@@ -12,11 +13,13 @@ use zeno::{Cap, Fill, Join, Mask, Point, Scratch, Stroke, Verb};
 pub const ICONS: [(&str, &str); 10] = [
     ("plus", "v1 24 24;s2 M5 12L19 12M12 5L12 19"),
     ("minus", "v1 24 24;s2 M5 12L19 12"),
+    // Lucide's lightbulb, its arc as cubics.
     (
         "bulb",
-        "v1 24 24;s2 M9 18.5L15 18.5M10 21.75L14 21.75M12 3C9.5 2.99 7.25 4.53 6.36 6.86C5.47 9.2 6.12 11.85 8 13.5C8.8 14.3 9 15 9 16L15 16C15 15 15.2 14.3 16 13.5C17.88 11.85 18.53 9.2 17.64 6.86C16.75 4.53 14.5 2.99 12 3Z",
+        "v1 24 24;s2 M15 14C15.2 13 15.7 12.3 16.5 11.5C17.5 10.6 18 9.3 18 8C18 4.69 15.31 2 12 2C8.69 2 6 4.69 6 8C6 9 6.2 10.2 7.5 11.5C8.2 12.2 8.8 13 9 14M9 18L15 18M10 22L14 22",
     ),
-    ("check", "v1 24 24;s2 M5 12.5L9.5 17L19 7.5"),
+    // Lucide's check.
+    ("check", "v1 24 24;s2 M20 6L9 17L4 12"),
     ("chevron-up", "v1 24 24;s2 M4 17L12 7L20 17"),
     ("chevron-down", "v1 24 24;s2 M4 7L12 17L20 7"),
     // The up chevron with x and y swapped.
