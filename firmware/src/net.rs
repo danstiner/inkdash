@@ -332,9 +332,8 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
     )
 }
 
-/// How long the report waits for the UI thread to install the fonts, which it does at start-up
-/// and which decides what the device draws with. The pack's check is already in by then (it
-/// runs while the panel sets up), but the registering after it can still fall back.
+/// How long the report waits for the UI thread to install the fonts. The check is already in
+/// by then (it runs while the panel sets up), but registering can still fall back.
 const FONTS_WAIT: Duration = Duration::from_secs(5);
 
 /// What the device runs, for the add-on. Made on each attempt to connect, never per frame.
