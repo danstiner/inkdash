@@ -121,7 +121,7 @@ impl Running {
 #[derive(Clone, Copy, Debug)]
 pub struct Facts {
     pub running: Running,
-    /// What the `locale` partition holds; [`Held::NotChecked`] before the check finishes.
+    /// What the `locale` partition holds; [`Held::Checking`] before the check finishes.
     pub locale: Held,
     /// What the device draws with; `Using::BuiltIn(Why::NotSettled)` before the UI installs
     /// its fonts.

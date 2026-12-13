@@ -221,7 +221,7 @@ fn every_message_round_trips() {
             tag: tag(""),
             id: id(3),
         },
-        Held::NotChecked,
+        Held::Checking,
     ];
     let whys = [
         Why::NoPack,
@@ -701,7 +701,7 @@ fn a_report_reads_as_one_plain_line() {
         "app c5c5c5c5c5c5c5c5 on ota_0, confirmed; locale en format 1 9f9f9f9f9f9f9f9f, in use"
     );
     let built_in = Report {
-        locale: Held::NotChecked,
+        locale: Held::Checking,
         using: Using::BuiltIn(Why::NotSettled),
         state: SlotState::NoRollbackState,
         ..pack
@@ -709,7 +709,7 @@ fn a_report_reads_as_one_plain_line() {
     assert_eq!(
         built_in.to_string(),
         "app c5c5c5c5c5c5c5c5 on ota_0, no rollback state; \
-         locale built-in (not settled), partition holds not checked yet"
+         locale built-in (not settled), partition holds a pack still being checked"
     );
 }
 
