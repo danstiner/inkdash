@@ -5,7 +5,7 @@
 
 use std::fmt;
 
-use icu_locale::fallback::LocaleFallbackConfig;
+use icu_locale::fallback::{LocaleFallbackConfig, LocaleFallbackerWithConfig};
 use icu_locale::{Locale as IcuLocale, LocaleFallbacker};
 use icu_provider::DataLocale;
 use protocol::{Held, Id, Report, Using};
@@ -55,6 +55,9 @@ pub enum Why {
     Off,
     /// The device has what it should, and uses it.
     UpToDate,
+    /// The pack is current, but the device's app is not the release's and is not being offered:
+    /// `updates` is `packs`, or the app is avoided.
+    AppDiffers,
     /// The device holds the pack but has not settled on it, or is writing it.
     NotSettled,
     /// The device holds the pack and cannot use it: worth one error line.
@@ -71,6 +74,7 @@ impl fmt::Display for Why {
             Why::NoReport => write!(f, "no report yet"),
             Why::Off => write!(f, "updates are off"),
             Why::UpToDate => write!(f, "up to date"),
+            Why::AppDiffers => write!(f, "pack is current; the app differs and is not offered"),
             Why::NotSettled => write!(f, "the device is settling or updating"),
             Why::Unusable(id) => write!(f, "the device holds pack {id} and cannot use it"),
             Why::Avoided(id) => write!(f, "not offering {id} again"),
@@ -85,21 +89,29 @@ pub enum Decision<'r> {
     Nothing(Why),
 }
 
+/// The tag as the fallback chain spells it, so spellings of one locale agree (`pt-br` and
+/// `pt-BR`). `None` when the tag is not a locale.
+pub fn locale_key(tag: &str) -> Option<String> {
+    let fallbacker = LocaleFallbacker::new();
+    locale_key_with(&fallbacker.for_config(LocaleFallbackConfig::default()), tag)
+}
+
+fn locale_key_with(fallbacker: &LocaleFallbackerWithConfig<'_>, tag: &str) -> Option<String> {
+    let locale = IcuLocale::try_from_str(tag).ok()?;
+    Some(
+        fallbacker
+            .fallback_for(DataLocale::from(&locale))
+            .get()
+            .to_string(),
+    )
+}
+
 /// The pack for `language`: the first of its CLDR fallback chain (`pt-AO`, `pt-PT`, `pt`) that
 /// the release has, then `en`. Tags that are not locales never match.
 pub fn pick<'r>(release: &'r Release, language: &str) -> Option<&'r Image> {
     let fallbacker = LocaleFallbacker::new();
     let fallbacker = fallbacker.for_config(LocaleFallbackConfig::default());
-    // Normalised the way the chain's steps are, so spellings of one locale agree.
-    let key = |tag: &str| -> Option<String> {
-        let locale = IcuLocale::try_from_str(&tag.replace('_', "-")).ok()?;
-        Some(
-            fallbacker
-                .fallback_for(DataLocale::from(&locale))
-                .get()
-                .to_string(),
-        )
-    };
+    let key = |tag: &str| locale_key_with(&fallbacker, &tag.replace('_', "-"));
     let packs: Vec<(Option<String>, &Image)> = release
         .packs
         .iter()
@@ -149,10 +161,19 @@ pub fn decide<'r>(
         return Decision::Nothing(Why::NoPack);
     };
     let id = pack.offer.id;
+    // The device is still reading or writing its partition: what it holds is not yet known.
+    if report.locale == Held::Checking
+        || matches!(
+            report.using,
+            Using::BuiltIn(protocol::Why::Updating | protocol::Why::NotSettled)
+        )
+    {
+        return Decision::Nothing(Why::NotSettled);
+    }
     match (report.locale, report.using) {
         (Held::Header { id: held, .. }, using) if held == id => Decision::Nothing(match using {
+            Using::Pack if report.app != app => Why::AppDiffers,
             Using::Pack => Why::UpToDate,
-            Using::BuiltIn(protocol::Why::Updating | protocol::Why::NotSettled) => Why::NotSettled,
             Using::BuiltIn(_) => Why::Unusable(id),
         }),
         _ if history.avoids(id) => Decision::Nothing(Why::Avoided(id)),
@@ -278,12 +299,12 @@ mod tests {
             Row {
                 report: Some(|r| r.app = OLD_APP),
                 updates: Updates::Packs,
-                ..row("a different app, packs only", Nothing(Why::UpToDate))
+                ..row("a different app, packs only", Nothing(Why::AppDiffers))
             },
             Row {
                 report: Some(|r| r.app = OLD_APP),
                 avoid: &[APP],
-                ..row("the app failed: on to packs", Nothing(Why::UpToDate))
+                ..row("the app failed: on to packs", Nothing(Why::AppDiffers))
             },
             Row {
                 report: Some(|r| r.app = OLD_APP),
@@ -393,6 +414,27 @@ mod tests {
             Row {
                 report: Some(|r| r.using = Using::BuiltIn(protocol::Why::Updating)),
                 ..row("holds it, updating", Nothing(Why::NotSettled))
+            },
+            Row {
+                report: Some(|r| r.locale = Held::Checking),
+                ..row("checking the partition", Nothing(Why::NotSettled))
+            },
+            Row {
+                report: Some(|r| {
+                    r.locale = Held::Empty;
+                    r.using = Using::BuiltIn(protocol::Why::Updating);
+                }),
+                ..row(
+                    "updating: not even an empty partition is offered",
+                    Nothing(Why::NotSettled),
+                )
+            },
+            Row {
+                report: Some(|r| {
+                    r.locale = held(DE, "de");
+                    r.using = Using::BuiltIn(protocol::Why::NotSettled);
+                }),
+                ..row("another pack, not settled", Nothing(Why::NotSettled))
             },
             Row {
                 report: Some(|r| r.locale = Held::Empty),

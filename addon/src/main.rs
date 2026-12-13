@@ -144,7 +144,9 @@ fn run() -> Result<(), String> {
             }
             Err(problems) => {
                 problems.iter().for_each(|p| log::error!("release: {p}"));
-                return Err(format!("the release has {} problems", problems.len()));
+                let n = problems.len();
+                let s = if n == 1 { "" } else { "s" };
+                return Err(format!("the release has {n} problem{s}"));
             }
         },
     };
