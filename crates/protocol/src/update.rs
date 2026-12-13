@@ -76,7 +76,8 @@ impl<'b, C> Decode<'b, C> for Id {
 pub const TAG_MAX: usize = 16;
 
 /// A pack's language tag, BCP-47 text such as `en` or `pt-BR`, in a fixed size so
-/// [`Report`] stays `Copy`.
+/// [`Report`] stays `Copy`. Only ASCII letters, digits and `-` make a tag, so a tag is safe to
+/// log as it is.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Tag {
     bytes: [u8; TAG_MAX],
@@ -84,9 +85,11 @@ pub struct Tag {
 }
 
 impl Tag {
-    /// `None` when the text is longer than [`TAG_MAX`] bytes.
+    /// `None` when the text is longer than [`TAG_MAX`] bytes or has a character other than an
+    /// ASCII letter, digit or `-`. The empty tag is allowed: a pack of a format this app does
+    /// not read has none.
     pub fn new(text: &str) -> Option<Tag> {
-        if text.len() > TAG_MAX {
+        if text.len() > TAG_MAX || !text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
             return None;
         }
         let mut bytes = [0; TAG_MAX];
@@ -98,7 +101,7 @@ impl Tag {
     }
 
     pub fn as_str(&self) -> &str {
-        // The bytes are a whole `&str` copied in `new`.
+        // The bytes are ASCII, copied in `new`.
         std::str::from_utf8(&self.bytes[..usize::from(self.len)]).unwrap_or("")
     }
 }
@@ -128,7 +131,9 @@ impl<C> Encode<C> for Tag {
 
 impl<'b, C> Decode<'b, C> for Tag {
     fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
-        Tag::new(d.str()?).ok_or_else(|| decode::Error::message("a tag is at most 16 bytes"))
+        Tag::new(d.str()?).ok_or_else(|| {
+            decode::Error::message("a tag is at most 16 bytes of ASCII letters, digits and '-'")
+        })
     }
 }
 
@@ -199,6 +204,9 @@ pub enum Held {
         #[n(2)]
         id: Id,
     },
+    /// The device is still checking the partition and has not finished reading it.
+    #[n(3)]
+    Checking,
 }
 
 /// Why the device draws with its built-in font and English.
@@ -235,33 +243,6 @@ pub enum Using {
     BuiltIn(#[n(0)] Why),
 }
 
-/// The battery, when the device can read it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode)]
-pub struct Battery {
-    /// From 0 to 100; a larger number does not decode.
-    #[n(0)]
-    pub percent: u8,
-    #[n(1)]
-    pub charging: bool,
-}
-
-impl<'b, C> Decode<'b, C> for Battery {
-    fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
-        #[derive(Decode)]
-        struct Wire {
-            #[n(0)]
-            percent: u8,
-            #[n(1)]
-            charging: bool,
-        }
-        let Wire { percent, charging } = d.decode()?;
-        if percent > 100 {
-            return Err(decode::Error::message("a battery level is at most 100"));
-        }
-        Ok(Battery { percent, charging })
-    }
-}
-
 /// What the device says about itself after it connects, and again when it changes. Every
 /// field is a fact read from flash or from the running app; the device never says what it
 /// wants. The app's version is not repeated: the hello carries it.
@@ -280,9 +261,68 @@ pub struct Report {
     /// What the device draws with.
     #[n(4)]
     pub using: Using,
-    /// Absent until the device reads it.
-    #[n(5)]
-    pub battery: Option<Battery>,
+}
+
+impl fmt::Display for AppSlot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            AppSlot::Ota0 => "ota_0",
+            AppSlot::Ota1 => "ota_1",
+        })
+    }
+}
+
+impl fmt::Display for SlotState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            SlotState::Confirmed => "confirmed",
+            SlotState::Pending => "pending",
+            SlotState::NoRollbackState => "no rollback state",
+        })
+    }
+}
+
+impl fmt::Display for Held {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Held::Empty => f.write_str("nothing"),
+            Held::Invalid(Invalid::Short) => f.write_str("a pack that is too short"),
+            Held::Invalid(Invalid::Hash) => f.write_str("a pack that does not hash"),
+            Held::Invalid(Invalid::Entry) => f.write_str("a pack with a bad entry"),
+            Held::Header { format, tag, id } => write!(f, "{tag} format {format} {id}"),
+            Held::Checking => f.write_str("a pack still being checked"),
+        }
+    }
+}
+
+impl fmt::Display for Why {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Why::NoPack => "no pack",
+            Why::Format => "format",
+            Why::MissingFont => "missing font",
+            Why::BadFont => "bad font",
+            Why::Guard => "guard",
+            Why::Updating => "updating",
+            Why::NotSettled => "not settled",
+        })
+    }
+}
+
+/// `app <id> on <slot>, <state>; locale <pack>, in use`, or when the built-in font is used,
+/// `locale built-in (<why>), partition holds <pack>`. Only a few fixed words, hex and a
+/// validated tag, so a line is safe to log as it is.
+impl fmt::Display for Report {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "app {} on {}, {}; ", self.app, self.slot, self.state)?;
+        match (self.using, self.locale) {
+            (Using::Pack, Held::Header { .. }) => write!(f, "locale {}, in use", self.locale),
+            (Using::Pack, held) => write!(f, "locale pack in use, partition holds {held}"),
+            (Using::BuiltIn(why), held) => {
+                write!(f, "locale built-in ({why}), partition holds {held}")
+            }
+        }
+    }
 }
 
 /// The add-on has an image the device may take. The add-on sends no other offer until it has
