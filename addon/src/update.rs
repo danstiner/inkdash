@@ -4,7 +4,7 @@
 //!
 //! One offer is in flight at a time: nothing is offered again until the device's `Outcome`
 //! arrives or the connection ends. What a device refused or failed, and an app it came back
-//! without, are remembered by device name until the add-on restarts, so nothing is offered
+//! without, are remembered by device name, up to a few dozen devices, so nothing is offered
 //! twice. Logs name the device by its hello and never a host, address or token.
 
 use std::collections::HashMap;
