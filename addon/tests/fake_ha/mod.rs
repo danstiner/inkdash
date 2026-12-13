@@ -190,6 +190,7 @@ impl Conn {
                             reply
                         }
                         "subscribe_events" => fixture("subscribe_result", id),
+                        "unsubscribe_events" => fixture("subscribe_result", id),
                         "ping" => fixture("pong", id),
                         _ => continue,
                     };

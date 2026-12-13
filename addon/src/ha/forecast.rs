@@ -50,7 +50,7 @@ pub struct Parsed {
     pub unknown: usize,
 }
 
-/// The periods of a forecast event's `forecast`; None for `null`, or anything else but a list.
+/// The periods of a forecast event's `forecast`; None for `null`; the caller has checked that it is a list or `null`.
 pub fn parse(items: &Value) -> Option<Parsed> {
     let items = items.as_array()?;
     let mut parsed = Parsed {

@@ -13,6 +13,15 @@ pub const ANSWER_WITHIN: Duration = Duration::from_secs(30);
 /// How often a ping goes out.
 pub const PING_EVERY: Duration = Duration::from_secs(30);
 const PINGS_UNANSWERED: usize = 2;
+/// The wait before a refused forecast subscription is tried again; each refusal doubles it.
+pub const FORECAST_RETRY_FIRST: Duration = Duration::from_secs(30);
+pub const FORECAST_RETRY_LAST: Duration = Duration::from_secs(600);
+/// How long a forecast subscription may go without an event before it is made again.
+///
+/// Home Assistant sends nothing when the entity is removed or reloaded: the subscription just
+/// stops. Integrations push about hourly at the slowest, so three hours of silence is a dead
+/// subscription; a needless resubscribe costs one message and returns the current forecast.
+pub const FORECAST_SILENT_FOR: Duration = Duration::from_secs(3 * 3600);
 
 /// Why the conversation ends.
 #[derive(Debug, PartialEq)]
@@ -32,7 +41,7 @@ pub enum Event {
     /// The `forecast` of a forecast event: a list, or `null` when there is none.
     Forecast(Value),
     /// Home Assistant refused the forecast subscription, with its error code. The connection
-    /// stays up: the entity may be missing, or may not give twice-daily forecasts.
+    /// stays up and the subscription is tried again later: the entity may not exist yet.
     ForecastRefused(String),
 }
 
@@ -49,6 +58,7 @@ enum Kind {
     Subscribe,
     Entities,
     Forecast,
+    Unsubscribe,
     Ping,
 }
 
@@ -66,6 +76,11 @@ pub struct Session<'a> {
     /// The weather entity to subscribe a forecast for, and the command's id.
     forecast: Option<&'a str>,
     forecast_id: Option<u64>,
+    /// When a refused forecast subscription is sent again, and the wait after that one.
+    forecast_retry_at: Option<Instant>,
+    forecast_retry: Duration,
+    /// When the subscription counts as silent: set once it is accepted, moved by every event.
+    forecast_silent_at: Option<Instant>,
     stage: Stage,
     next_id: u64,
     pending: HashMap<u64, (Kind, Instant)>,
@@ -85,6 +100,9 @@ impl<'a> Session<'a> {
             entities: None,
             forecast: None,
             forecast_id: None,
+            forecast_retry_at: None,
+            forecast_retry: FORECAST_RETRY_FIRST,
+            forecast_silent_at: None,
             stage: Stage::AwaitRequired,
             next_id: 1,
             pending: HashMap::new(),
@@ -110,7 +128,16 @@ impl<'a> Session<'a> {
             .filter(|(kind, _)| *kind != Kind::Ping)
             .map(|(_, sent)| *sent + ANSWER_WITHIN)
             .min();
-        late.map_or(self.ping_at, |late| late.min(self.ping_at))
+        [
+            late,
+            Some(self.ping_at),
+            self.forecast_retry_at,
+            self.forecast_silent_at,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+        .unwrap_or(self.ping_at)
     }
 
     /// Acts on the clock: fails a late command, sends a due ping.
@@ -138,7 +165,34 @@ impl<'a> Session<'a> {
                 .push(self.command(Kind::Ping, "ping", json!({}), now));
             self.ping_at = now + PING_EVERY;
         }
+        if self.forecast_retry_at.is_some_and(|at| now >= at) {
+            self.subscribe_forecast(now, &mut step);
+        }
+        if self.forecast_silent_at.is_some_and(|at| now >= at) {
+            if let Some(id) = self.forecast_id {
+                let unsubscribe = json!({ "subscription": id });
+                step.send.push(self.command(
+                    Kind::Unsubscribe,
+                    "unsubscribe_events",
+                    unsubscribe,
+                    now,
+                ));
+            }
+            self.subscribe_forecast(now, &mut step);
+        }
         Ok(step)
+    }
+
+    /// Sends the forecast subscription, and waits for its answer.
+    fn subscribe_forecast(&mut self, now: Instant, step: &mut Step) {
+        let Some(entity) = self.forecast else { return };
+        self.forecast_id = Some(self.next_id);
+        self.forecast_retry_at = None;
+        self.forecast_silent_at = None;
+        // `twice_daily` is what NWS gives: day and night periods.
+        let forecast = json!({ "entity_id": entity, "forecast_type": "twice_daily" });
+        step.send
+            .push(self.command(Kind::Forecast, "weather/subscribe_forecast", forecast, now));
     }
 
     fn command(&mut self, kind: Kind, name: &str, extra: Value, now: Instant) -> String {
@@ -184,20 +238,10 @@ impl<'a> Session<'a> {
                         now,
                     ));
                 }
-                if let Some(entity) = self.forecast {
-                    self.forecast_id = Some(self.next_id);
-                    // `twice_daily` is what NWS gives: day and night periods.
-                    let forecast = json!({ "entity_id": entity, "forecast_type": "twice_daily" });
-                    step.send.push(self.command(
-                        Kind::Forecast,
-                        "weather/subscribe_forecast",
-                        forecast,
-                        now,
-                    ));
-                }
+                self.subscribe_forecast(now, &mut step);
             }
             (Stage::AwaitOk, "auth_invalid") => return Err(Fail::Refused),
-            (Stage::SignedIn, "result") => self.result(&message, &mut step)?,
+            (Stage::SignedIn, "result") => self.result(&message, now, &mut step)?,
             (Stage::SignedIn, "pong") => {
                 let known = message["id"]
                     .as_u64()
@@ -210,8 +254,15 @@ impl<'a> Session<'a> {
                 if self.entities.is_some() && message["id"].as_u64() == self.entities {
                     step.events.push(Event::Entities(message["event"].clone()));
                 } else if self.forecast_id.is_some() && message["id"].as_u64() == self.forecast_id {
-                    step.events
-                        .push(Event::Forecast(message["event"]["forecast"].clone()));
+                    // `null` is a forecast Home Assistant has gone without; a missing key or
+                    // anything but a list is not Home Assistant's doing.
+                    match message["event"].get("forecast") {
+                        Some(f) if f.is_null() || f.is_array() => {
+                            self.forecast_silent_at = Some(now + FORECAST_SILENT_FOR);
+                            step.events.push(Event::Forecast(f.clone()));
+                        }
+                        _ => return broken("a forecast event had no forecast list or null"),
+                    }
                 } else if message["event"]["event_type"] == "core_config_updated" {
                     step.send
                         .push(self.command(Kind::Config, "get_config", json!({}), now));
@@ -223,7 +274,7 @@ impl<'a> Session<'a> {
         Ok(step)
     }
 
-    fn result(&mut self, message: &Value, step: &mut Step) -> Result<(), Fail> {
+    fn result(&mut self, message: &Value, now: Instant, step: &mut Step) -> Result<(), Fail> {
         let Some((kind, _)) = message["id"]
             .as_u64()
             .and_then(|id| self.pending.remove(&id))
@@ -233,13 +284,24 @@ impl<'a> Session<'a> {
         if message["success"] != true {
             // Only the code: the message can name an entity.
             let code = error_code(&message["error"]["code"]);
-            if kind == Kind::Forecast {
-                step.events.push(Event::ForecastRefused(code.into()));
-                return Ok(());
+            match kind {
+                Kind::Forecast => {
+                    self.forecast_retry_at = Some(now + self.forecast_retry);
+                    self.forecast_retry = (self.forecast_retry * 2).min(FORECAST_RETRY_LAST);
+                    step.events.push(Event::ForecastRefused(code.into()));
+                    return Ok(());
+                }
+                // The subscription may be gone already, which is what was wanted.
+                Kind::Unsubscribe => return Ok(()),
+                _ => {}
             }
             return Err(Fail::Broken(format!(
                 "Home Assistant answered a command with an error ({code})"
             )));
+        }
+        if kind == Kind::Forecast {
+            self.forecast_retry = FORECAST_RETRY_FIRST;
+            self.forecast_silent_at = Some(now + FORECAST_SILENT_FOR);
         }
         if kind == Kind::Config {
             let Some(zone) = message["result"]["time_zone"].as_str() else {

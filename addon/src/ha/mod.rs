@@ -61,6 +61,8 @@ pub async fn run(
         let Err(ended) = converse(url, &token, &out, &mut said, &mut read_config).await;
         home.send_modify(|h| h.connected = false);
         states.send_modify(|s| s.clear());
+        // The forecast's return after a reconnect is news again.
+        said.last = None;
         if let Some(weather) = &weather {
             no_forecast(weather);
         }
@@ -160,19 +162,21 @@ struct Out<'a> {
 struct Said {
     last: Option<Status>,
     unknown_condition: bool,
+    skipped_periods: bool,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Status {
     Have,
     Null,
-    Refused,
+    /// Refused, with Home Assistant's error code: another code is another cause.
+    Refused(String),
 }
 
 impl Said {
     /// True when `now` differs from the last status, which it then becomes.
     fn changed(&mut self, now: Status) -> bool {
-        self.last.replace(now) != Some(now)
+        self.last.replace(now.clone()) != Some(now)
     }
 }
 
@@ -205,11 +209,19 @@ fn publish(events: Vec<Event>, out: &Out, counted: &mut bool, said: &mut Said) -
                     no_forecast(weather);
                 }
                 // The entity and the code's message are left out: the entity names the house.
-                if said.changed(Status::Refused) {
+                let why = match code.as_str() {
+                    "invalid_entity_id" | "forecast_not_supported" => {
+                        ": the weather entity is missing or has no twice-daily forecast"
+                    }
+                    _ => "",
+                };
+                if said.changed(Status::Refused(code.clone())) {
                     log::warn!(
-                        "Home Assistant refused the forecast subscription ({code}): \
-                         the weather entity is missing or has no twice-daily forecast"
+                        "Home Assistant refused the forecast subscription ({code}){why}; \
+                         trying again later"
                     );
+                } else {
+                    log::trace!("Home Assistant refused the forecast subscription again ({code})");
                 }
             }
             Event::Entities(event) => {
@@ -250,7 +262,7 @@ fn forecast_arrived(items: &serde_json::Value, weather: &Weather, said: &mut Sai
         }
         return;
     };
-    if parsed.skipped > 0 {
+    if parsed.skipped > 0 && !std::mem::replace(&mut said.skipped_periods, true) {
         log::warn!(
             "skipped {} forecast periods that lack a time or a day/night flag",
             parsed.skipped

@@ -249,6 +249,8 @@ async fn a_null_forecast_at_the_start_is_empty() {
     zone_is(&mut home, "Europe/Berlin").await;
     sleep(Duration::from_millis(300)).await;
     assert!(forecast.borrow().periods.is_empty());
+    assert!(home.borrow().connected);
+    assert_eq!(fake.connects.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -260,6 +262,33 @@ async fn a_missing_entity_is_an_empty_forecast_and_no_reconnect() {
     sleep(Duration::from_millis(300)).await;
     assert!(forecast.borrow().periods.is_empty());
     assert!(home.borrow().connected);
+    assert_eq!(fake.connects.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_subscription_is_tried_again_on_the_same_connection() {
+    let fake = Fake::start(vec![Serve]).await;
+    fake.set_forecast("forecast_not_found");
+    let (_task, _home, mut forecast) = start_forecast(&fake);
+    let wait = async {
+        while !fake
+            .seen_types()
+            .contains(&"weather/subscribe_forecast".into())
+        {
+            sleep(Duration::from_millis(100)).await;
+        }
+    };
+    bounded("the first subscription", wait).await;
+    // The entity has come back, as after a restart of Home Assistant.
+    fake.set_forecast("forecast_twice_daily");
+    let got = has_periods(&mut forecast).await;
+    assert_eq!(got.periods.len(), 3);
+    let subscriptions = fake
+        .seen_types()
+        .iter()
+        .filter(|t| *t == "weather/subscribe_forecast")
+        .count();
+    assert_eq!(subscriptions, 2);
     assert_eq!(fake.connects.lock().unwrap().len(), 1);
 }
 
