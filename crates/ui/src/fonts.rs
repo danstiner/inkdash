@@ -462,7 +462,8 @@ mod tests {
     #[test]
     fn the_pack_loads_to_the_same_collection_as_the_files() {
         let (collection, pack) = load(PACK).expect("the pack this build made");
-        assert_eq!(pack.entries().count(), FILES.len());
+        // The fonts, and the strings entry.
+        assert_eq!(pack.entries().count(), FILES.len() + 1);
         assert_eq!(pack.header().tag.as_str(), "en");
         assert_eq!(registered_in(collection), registered());
     }
