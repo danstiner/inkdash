@@ -260,7 +260,7 @@ pub fn dashboard_offline_golden() -> Result<(), String> {
 
 /// The tray's two 24-px icons side by side, centred on the screen: the offline mark, then the
 /// update's.
-const TRAY_PAIR: Rect = Rect::new(912, 1376, 48, 24);
+const TRAY_PAIR: Rect = Rect::new(904, 1376, 64, 24);
 
 /// The update icon is the tray's, with a clock or without, and comes and goes as one small
 /// update. Beside the offline mark, it is the tray's second icon.
