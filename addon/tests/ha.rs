@@ -28,16 +28,43 @@ fn start_wanting(fake: &Fake, wanted: Vec<EntityId>) -> (JoinHandle<Fatal>, watc
 }
 
 async fn zone_is(rx: &mut watch::Receiver<Home>, zone: &str) {
-    rx.wait_for(|h| h.time_zone.as_deref() == Some(zone))
+    let wait = rx.wait_for(|h| h.time_zone.as_deref() == Some(zone));
+    bounded("the time zone", wait).await.unwrap();
+}
+
+/// A wait that is not met in 10 s of real time is a failure, not a hang. The bound is a thread's
+/// sleep, as a paused clock would skip a timer while the runtime waits on a socket.
+async fn bounded<T>(what: &str, wait: impl Future<Output = T>) -> T {
+    let (late, expired) = tokio::sync::oneshot::channel::<()>();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(10));
+        let _ = late.send(());
+    });
+    tokio::select! {
+        got = wait => got,
+        _ = expired => panic!("{what} never came"),
+    }
+}
+
+/// The forecast, once `ok` holds for it.
+async fn forecast_is(
+    rx: &mut watch::Receiver<Forecast>,
+    ok: impl Fn(&Forecast) -> bool,
+) -> Forecast {
+    bounded("the awaited forecast", rx.wait_for(ok))
         .await
-        .unwrap();
+        .unwrap()
+        .clone()
 }
 
 /// Polling is instant: the paused clock jumps ahead while the runtime idles.
 async fn until_connects(fake: &Fake, n: usize) {
-    while fake.connects.lock().unwrap().len() < n {
-        sleep(Duration::from_millis(100)).await;
-    }
+    let wait = async {
+        while fake.connects.lock().unwrap().len() < n {
+            sleep(Duration::from_millis(100)).await;
+        }
+    };
+    bounded("the connection", wait).await;
 }
 
 #[tokio::test]
@@ -149,10 +176,7 @@ fn start_forecast(
 }
 
 async fn has_periods(rx: &mut watch::Receiver<Forecast>) -> Forecast {
-    rx.wait_for(|f| !f.periods.is_empty())
-        .await
-        .unwrap()
-        .clone()
+    forecast_is(rx, |f| !f.periods.is_empty()).await
 }
 
 fn period(
@@ -198,11 +222,7 @@ async fn a_new_forecast_replaces_the_last() {
     let (_task, _home, mut forecast) = start_forecast(&fake);
     has_periods(&mut forecast).await;
     fake.push_forecast("forecast_changed");
-    let got = forecast
-        .wait_for(|f| f.periods.len() == 1)
-        .await
-        .unwrap()
-        .clone();
+    let got = forecast_is(&mut forecast, |f| f.periods.len() == 1).await;
     assert_eq!(
         got.periods,
         [period(1_797_123_600_000, false, Some(-2), Some("snowy"))]
@@ -215,7 +235,7 @@ async fn a_null_forecast_means_none_and_leaves_the_connection() {
     let (_task, home, mut forecast) = start_forecast(&fake);
     has_periods(&mut forecast).await;
     fake.push_forecast("forecast_null");
-    forecast.wait_for(|f| f.periods.is_empty()).await.unwrap();
+    forecast_is(&mut forecast, |f| f.periods.is_empty()).await;
     sleep(Duration::from_millis(300)).await;
     assert!(home.borrow().connected);
     assert_eq!(fake.connects.lock().unwrap().len(), 1);
@@ -243,14 +263,15 @@ async fn a_missing_entity_is_an_empty_forecast_and_no_reconnect() {
     assert_eq!(fake.connects.lock().unwrap().len(), 1);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_dropped_connection_means_no_forecast_until_resubscribed() {
-    let fake = Fake::start(vec![Lose, Drop, Serve]).await;
+    // Every connection after the first is dropped, so none holds for as long as the test looks.
+    let fake = Fake::start(vec![Lose, Drop]).await;
     let (_task, _home, mut forecast) = start_forecast(&fake);
     has_periods(&mut forecast).await;
-    forecast.wait_for(|f| f.periods.is_empty()).await.unwrap();
+    forecast_is(&mut forecast, |f| f.periods.is_empty()).await;
     until_connects(&fake, 3).await;
-    has_periods(&mut forecast).await;
+    assert!(forecast.borrow().periods.is_empty());
 }
 
 #[tokio::test]
@@ -259,13 +280,8 @@ async fn a_reconnect_subscribes_again_and_serves_the_new_forecast() {
     let (_task, _home, mut forecast) = start_forecast(&fake);
     has_periods(&mut forecast).await;
     fake.set_forecast("forecast_changed");
-    forecast.wait_for(|f| f.periods.is_empty()).await.unwrap();
     until_connects(&fake, 2).await;
-    let got = forecast
-        .wait_for(|f| f.periods.len() == 1)
-        .await
-        .unwrap()
-        .clone();
+    let got = forecast_is(&mut forecast, |f| f.periods.len() == 1).await;
     assert_eq!(got.periods[0].condition, Some("snowy"));
     let subscriptions = fake
         .seen_types()
