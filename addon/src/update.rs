@@ -2,10 +2,12 @@
 //! for. [`Session`] is one connection's side of it and does no I/O, so the server only moves
 //! frames; [`crate::offer::decide`] says what to offer.
 //!
-//! One offer is in flight at a time: nothing is offered again until the device's `Outcome`
-//! arrives or the connection ends. What a device refused or failed, and an app it came back
-//! without, are remembered by device name, up to a few dozen devices, so nothing is offered
-//! twice. Logs name the device by its hello and never a host, address or token.
+//! One offer stands per connection until the device's `Outcome` or the close; the device takes
+//! it when its own conditions allow, by sending its first `Want`, and may wait as long as it
+//! likes. After an `Outcome` the next image is offered. Only what a device failed, and an app it
+//! came back without, are remembered by device name, up to a few dozen devices. A refusal is
+//! not: the image is skipped for the rest of that connection and offered again on the next.
+//! Logs name the device by its hello and never a host, address or token.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
@@ -71,7 +73,8 @@ pub enum Reply {
 
 struct Flight<'a> {
     image: &'a Image,
-    since: Instant,
+    /// When the device's first `Want` came; the transfer's clock starts there, not at the offer.
+    since: Option<Instant>,
 }
 
 /// One connection.
@@ -80,6 +83,8 @@ pub struct Session<'a> {
     device: &'a str,
     report: Option<Report>,
     flight: Option<Flight<'a>>,
+    /// Images the device refused on this connection; they are offered again on the next.
+    refused: Vec<Id>,
     /// An image was written on this connection; the device restarts, so nothing more is offered.
     done: bool,
 }
@@ -98,6 +103,7 @@ impl<'a> Session<'a> {
             device,
             report: None,
             flight: None,
+            refused: Vec::new(),
             done: false,
         }
     }
@@ -106,7 +112,7 @@ impl<'a> Session<'a> {
     pub fn heard(&mut self, frame: &[u8], now: Instant) -> Reply {
         match decode::<FromDevice>(frame) {
             Ok(Read::Message(FromDevice::Report(report))) => self.reported(report),
-            Ok(Read::Message(FromDevice::Want(want))) => self.wanted(want),
+            Ok(Read::Message(FromDevice::Want(want))) => self.wanted(want, now),
             Ok(Read::Message(FromDevice::Outcome(outcome))) => self.finished(outcome, now),
             _ => {
                 log::debug!(
@@ -130,22 +136,24 @@ impl<'a> Session<'a> {
             });
         }
         self.report = Some(report);
-        self.next(Instant::now())
+        self.next()
     }
 
-    /// Offers what comes next, unless an offer is in flight or an image was just written.
-    fn next(&mut self, now: Instant) -> Reply {
+    /// Offers what comes next, unless an offer stands or an image was just written.
+    fn next(&mut self) -> Reply {
         let o = self.offering;
         if self.flight.is_some() || self.done {
             return Reply::Nothing;
         }
         let image = o.with(self.device, |d| {
+            let mut history = d.history.clone();
+            self.refused.iter().for_each(|&id| history.avoid(id));
             match decide(
                 self.report.as_ref(),
                 &o.release,
                 &o.language,
                 o.updates,
-                &d.history,
+                &history,
             ) {
                 Decision::Offer(image) => Some(image),
                 Decision::Nothing(_) => None,
@@ -162,16 +170,17 @@ impl<'a> Session<'a> {
             offer.id,
             offer.size
         );
-        self.flight = Some(Flight { image, since: now });
+        self.flight = Some(Flight { image, since: None });
         Reply::Send(encode(&ToDevice::Offer(offer)))
     }
 
-    fn wanted(&mut self, want: Want) -> Reply {
-        let Some(Flight { image, .. }) = &self.flight else {
+    fn wanted(&mut self, want: Want, now: Instant) -> Reply {
+        let Some(Flight { image, since }) = &mut self.flight else {
             log::debug!("update: {} asked for a chunk with no offer", self.device);
             return Reply::Nothing;
         };
         let offer = image.offer;
+        since.get_or_insert(now);
         let start = u64::from(want.index) * u64::from(CHUNK);
         if want.kind != offer.kind || start >= u64::from(offer.size) {
             log::warn!(
@@ -212,7 +221,9 @@ impl<'a> Session<'a> {
         let (kind, id) = (outcome.kind, outcome.id);
         match outcome.verdict {
             Verdict::Written => {
-                let ms = now.saturating_duration_since(flight.since).as_millis();
+                let ms = flight
+                    .since
+                    .map_or(0, |since| now.saturating_duration_since(since).as_millis());
                 let restarts = if kind == Kind::App {
                     " and restarts"
                 } else {
@@ -235,6 +246,8 @@ impl<'a> Session<'a> {
                     self.device,
                     label(kind)
                 );
+                self.refused.push(id);
+                return self.next();
             }
             Verdict::Failed(reason) => {
                 log::warn!(
@@ -245,6 +258,6 @@ impl<'a> Session<'a> {
             }
         }
         self.offering.with(self.device, |d| d.history.avoid(id));
-        self.next(now)
+        self.next()
     }
 }

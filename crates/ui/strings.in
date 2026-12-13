@@ -1,0 +1,8 @@
+// The device's own strings: (name, English text), read by build.rs, which makes `Key` and
+// `ENGLISH` of them (src/strings.rs), and by the locale pack's builder.
+// A key is its index. Keys are only ever appended: a retired key stays in place, with its
+// number, so that any pack of a format reads in any app of that format. Each name is a
+// property of the Slint global `Strings` (widgets/strings.slint), with `_` as `-`.
+&[
+    ("offline", "Offline"),
+]

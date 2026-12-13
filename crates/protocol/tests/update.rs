@@ -1,8 +1,8 @@
 use minicbor::Encoder;
 use protocol::{
-    AppSlot, Battery, CHUNK, CURRENT, Chunk, EncodeError, FromDevice, Held, Id, Invalid, Kind,
-    Offer, Outcome, Read, Reason, Report, SlotState, Tag, ToDevice, Using, Verdict, Want, Why,
-    decode, encode, encode_into, is_chunk,
+    AppSlot, CHUNK, CURRENT, Chunk, EncodeError, FromDevice, Held, Id, Invalid, Kind, Offer,
+    Outcome, Read, Reason, Report, SlotState, Tag, ToDevice, Using, Verdict, Want, Why, decode,
+    encode, encode_into, is_chunk,
 };
 
 /// An id of 16 bytes that all are `n`.
@@ -25,10 +25,6 @@ fn report() -> Report {
             id: id(2),
         },
         using: Using::BuiltIn(Why::Guard),
-        battery: Some(Battery {
-            percent: 40,
-            charging: true,
-        }),
     }
 }
 
@@ -118,15 +114,13 @@ fn messages_have_the_bytes_the_wire_pins() {
         assert_eq!(to_device_read(&bytes), message);
     }
     let report_bytes = cat(&[
-        &[0x84, 1, 0, 0, 0x86, 1, 1],
+        &[0x84, 1, 0, 0, 0x85, 1, 1],
         &id_bytes(1),
         // Held::Header: variant 2, then format 1, the tag "pt-BR", the id.
         &[0x82, 2, 0x83, 1, 0x65, b'p', b't', b'-', b'B', b'R'],
         &id_bytes(2),
         // Using::BuiltIn(Guard): variant 1, then reason 4.
         &[0x82, 1, 0x81, 4],
-        // Battery: 40 %, charging.
-        &[0x82, 0x18, 40, 0xf5],
     ]);
     let heard: [(FromDevice, Vec<u8>); 5] = [
         (FromDevice::Report(report()), report_bytes),
@@ -136,8 +130,8 @@ fn messages_have_the_bytes_the_wire_pins() {
             cat(&[&[0x84, 1, 0, 2, 0x83, 0], &id_bytes(5), &[0]]),
         ),
         (
-            FromDevice::Outcome(outcome(Kind::Locale, Verdict::Refused(Reason::Pending))),
-            cat(&[&[0x84, 1, 0, 2, 0x84, 1], &id_bytes(5), &[1, 0]]),
+            FromDevice::Outcome(outcome(Kind::Locale, Verdict::Refused(Reason::TooLarge))),
+            cat(&[&[0x84, 1, 0, 2, 0x84, 1], &id_bytes(5), &[1, 1]]),
         ),
         (
             FromDevice::Outcome(outcome(Kind::App, Verdict::Failed(Reason::Verify))),
@@ -148,16 +142,15 @@ fn messages_have_the_bytes_the_wire_pins() {
         assert_eq!(encode(&message), bytes);
         assert_eq!(from_device(&bytes).unwrap(), Read::Message(message));
     }
-    // A reason that is new, and an empty locale, built-in-free, with no battery.
-    let low = outcome(Kind::App, Verdict::Refused(Reason::LowBattery));
+    // A reason that is new, and an empty locale, built-in-free.
+    let low = outcome(Kind::App, Verdict::Refused(Reason::Protocol));
     assert_eq!(
         encode(&FromDevice::Outcome(low)),
-        cat(&[&[0x84, 1, 0, 2, 0x84, 0], &id_bytes(5), &[1, 0x0b]])
+        cat(&[&[0x84, 1, 0, 2, 0x84, 0], &id_bytes(5), &[1, 0x0c]])
     );
     let bare = Report {
         locale: Held::Empty,
         using: Using::Pack,
-        battery: None,
         ..report()
     };
     assert_eq!(
@@ -165,7 +158,7 @@ fn messages_have_the_bytes_the_wire_pins() {
         cat(&[
             &[0x84, 1, 0, 0, 0x85, 1, 1],
             &id_bytes(1),
-            // A variant with nothing in it is `[n, []]`, and an absent battery is not sent.
+            // A variant with nothing in it is `[n, []]`.
             &[0x82, 0, 0x80, 0x82, 0, 0x80],
         ])
     );
@@ -228,6 +221,7 @@ fn every_message_round_trips() {
             tag: tag(""),
             id: id(3),
         },
+        Held::Checking,
     ];
     let whys = [
         Why::NoPack,
@@ -243,17 +237,6 @@ fn every_message_round_trips() {
         .map(Using::BuiltIn)
         .chain([Using::Pack])
         .collect::<Vec<_>>();
-    let batteries = [
-        None,
-        Some(Battery {
-            percent: 0,
-            charging: false,
-        }),
-        Some(Battery {
-            percent: 100,
-            charging: true,
-        }),
-    ];
     for slot in [AppSlot::Ota0, AppSlot::Ota1] {
         for state in [
             SlotState::Confirmed,
@@ -262,16 +245,13 @@ fn every_message_round_trips() {
         ] {
             for locale in held {
                 for using in &using {
-                    for battery in batteries {
-                        messages.push(FromDevice::Report(Report {
-                            slot,
-                            state,
-                            app: id(0xaa),
-                            locale,
-                            using: *using,
-                            battery,
-                        }));
-                    }
+                    messages.push(FromDevice::Report(Report {
+                        slot,
+                        state,
+                        app: id(0xaa),
+                        locale,
+                        using: *using,
+                    }));
                 }
             }
         }
@@ -283,7 +263,6 @@ fn every_message_round_trips() {
         }));
     }
     let reasons = [
-        Reason::Pending,
         Reason::TooLarge,
         Reason::AlreadyHere,
         Reason::WrongProject,
@@ -294,7 +273,6 @@ fn every_message_round_trips() {
         Reason::TimedOut,
         Reason::Unreadable,
         Reason::Unsigned,
-        Reason::LowBattery,
         Reason::Protocol,
     ];
     for kind in [Kind::App, Kind::Locale] {
@@ -593,9 +571,9 @@ fn an_outcome_has_a_reason_exactly_when_it_did_not_succeed() {
         })
     };
     assert!(from_device(&outcome(0, None)).is_ok());
-    assert!(from_device(&outcome(1, Some(0))).is_ok());
-    assert!(from_device(&outcome(2, Some(0))).is_ok());
-    assert!(from_device(&outcome(0, Some(0))).is_err());
+    assert!(from_device(&outcome(1, Some(1))).is_ok());
+    assert!(from_device(&outcome(2, Some(1))).is_ok());
+    assert!(from_device(&outcome(0, Some(1))).is_err());
     assert!(from_device(&outcome(1, None)).is_err());
     assert!(from_device(&outcome(2, None)).is_err());
     assert!(from_device(&outcome(3, None)).is_err());
@@ -661,24 +639,76 @@ fn a_tag_is_at_most_16_bytes_of_text() {
     assert!(from_device(&held(|e| drop(e.bytes(b"en")))).is_err());
 }
 
+/// A tag is logged as it is, so it holds no line break, space, escape or other text a log
+/// could be forged with.
 #[test]
-fn a_battery_level_is_at_most_100() {
-    let report = |percent: u8| {
+fn a_tag_is_ascii_letters_digits_and_hyphens() {
+    for ok in ["", "en", "pt-BR", "zh-Hant-TW", "es-419"] {
+        assert!(Tag::new(ok).is_some(), "{ok}");
+    }
+    for bad in [
+        "en\nINFO forged",
+        "en US",
+        "en_US",
+        "\u{1b}[31m",
+        "\0",
+        "caf\u{e9}",
+        "\u{202e}en",
+        "en.",
+    ] {
+        assert!(Tag::new(bad).is_none(), "{bad:?}");
+    }
+    let held = |tag: &str| {
         envelope(0, |e| {
-            e.array(6).unwrap().u8(0).unwrap().u8(0).unwrap();
+            e.array(5).unwrap().u8(0).unwrap().u8(0).unwrap();
             id_of_len(e, 16);
-            e.array(2).unwrap().u8(0).unwrap().array(0).unwrap();
-            e.array(2).unwrap().u8(0).unwrap().array(0).unwrap();
             e.array(2)
                 .unwrap()
-                .u8(percent)
+                .u8(2)
                 .unwrap()
-                .bool(false)
+                .array(3)
+                .unwrap()
+                .u8(1)
+                .unwrap()
+                .str(tag)
                 .unwrap();
+            id_of_len(e, 16);
+            e.array(2).unwrap().u8(0).unwrap().array(0).unwrap();
         })
     };
-    assert!(from_device(&report(100)).is_ok());
-    assert!(from_device(&report(101)).is_err());
+    assert!(from_device(&held("pt-BR")).is_ok());
+    assert!(from_device(&held("en\nINFO forged")).is_err());
+    assert!(from_device(&held("a b")).is_err());
+}
+
+#[test]
+fn a_report_reads_as_one_plain_line() {
+    let pack = Report {
+        slot: AppSlot::Ota0,
+        state: SlotState::Confirmed,
+        app: id(0xc5),
+        locale: Held::Header {
+            format: 1,
+            tag: tag("en"),
+            id: id(0x9f),
+        },
+        using: Using::Pack,
+    };
+    assert_eq!(
+        pack.to_string(),
+        "app c5c5c5c5c5c5c5c5 on ota_0, confirmed; locale en format 1 9f9f9f9f9f9f9f9f, in use"
+    );
+    let built_in = Report {
+        locale: Held::Checking,
+        using: Using::BuiltIn(Why::NotSettled),
+        state: SlotState::NoRollbackState,
+        ..pack
+    };
+    assert_eq!(
+        built_in.to_string(),
+        "app c5c5c5c5c5c5c5c5 on ota_0, no rollback state; \
+         locale built-in (not settled), partition holds a pack still being checked"
+    );
 }
 
 #[test]

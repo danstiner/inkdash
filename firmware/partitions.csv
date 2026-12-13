@@ -2,12 +2,12 @@
 nvs,      data, nvs,       0x9000,    0x6000
 otadata,  data, ota,       0xf000,    0x2000
 phy_init, data, phy,       0x11000,   0x1000
-# Code, fonts, crash dumps and anything memory-mapped must sit below 16 MB: the ESP32-S3
+# Code, the locale pack, crash dumps and anything memory-mapped must sit below 16 MB: the ESP32-S3
 # cannot map quad flash above that. These rows fill it exactly.
 ota_0,    app,  ota_0,     0x20000,   0x600000
 ota_1,    app,  ota_1,     0x620000,  0x600000
-# The fonts image (crates/fontimage), written by scripts/flash.sh and mapped at start-up.
-fonts,    data, undefined, 0xC20000,  0x380000
+# The locale pack (crates/localepack), written by scripts/flash.sh and mapped at start-up.
+locale,   data, undefined, 0xC20000,  0x380000
 # ESP-IDF writes a crash dump here, with room for RAM as well as task stacks.
 coredump, data, coredump,  0xFA0000,  0x60000
 # Above 16 MB only data read through the partition API goes: nothing mapped or executed.

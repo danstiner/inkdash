@@ -16,9 +16,9 @@ type Patches = (
 );
 
 macro_rules! files {
-    ($(($family:expr, $weight:expr, $file:literal, [$(($c:expr, $a:expr)),*],
+    ($(($role:expr, $weight:expr, $file:literal, [$(($c:expr, $a:expr)),*],
         $kern:expr, [$(($src:literal, [$(($axis:literal, $at:expr)),*], $chars:literal)),*])),* $(,)?) => {
-        &[$(($family, $weight as u16, $file, (
+        &[$(($role, $weight as u16, $file, (
             &[$(($c, $a as u16)),*] as &[(char, u16)],
             $kern as Option<&[Pair]>,
             &[$(($src, &[$(($axis, $at as f32)),*] as &[(&str, f32)], $chars)),*] as &[(&str, &[(&str, f32)], &str)],
@@ -46,8 +46,11 @@ const MERGED: &[RangeInclusive<char>] = &[
 /// (Latin Extended-A and the Romanian comma-below letters); the rest are copied whole.
 const COMPOSED: &[RangeInclusive<char>] = &['\u{100}'..='\u{17f}', '\u{218}'..='\u{21b}'];
 
-/// (family, weight, file, patches) of each registered font, from files.in.
+/// (role, weight, file, patches) of each registered font, from files.in.
 const FILES: &[(&str, u16, &str, Patches)] = include!("files.in");
+
+/// (name, English text) of each of the device's strings, from strings.in.
+const STRINGS: &[(&str, &str)] = include!("strings.in");
 
 /// The file built from scratch as an emoji font rather than patched, and the file whose
 /// vertical metrics it takes.
@@ -125,36 +128,100 @@ fn patch_fonts() {
     }
 }
 
-/// Writes the image of the patched fonts the firmware keeps in its fonts partition
-/// (`fonts.img`), and the hash the firmware expects of it (`fonts_hash.rs`).
+/// The weight class (usWeightClass of OS/2) of a font file.
+fn weight_class(font: &[u8]) -> Option<u16> {
+    let be16 = |at: usize| Some(u16::from_be_bytes(font.get(at..at + 2)?.try_into().ok()?));
+    let tables = usize::from(be16(4)?);
+    (0..tables)
+        .map(|i| 12 + 16 * i)
+        .find(|&at| font.get(at..at + 4) == Some(b"OS/2"))
+        .and_then(|at| {
+            let offset = u32::from_be_bytes(font.get(at + 8..at + 12)?.try_into().ok()?) as usize;
+            be16(offset + 4)
+        })
+}
+
+/// Writes the English locale pack of the patched fonts and strings, which the firmware keeps in its `locale`
+/// partition (`locale-en.pack`).
 fn pack_fonts() {
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let bytes: Vec<Vec<u8>> = FILES
         .iter()
         .map(|&(_, _, file, _)| fs::read(out.join(file)).unwrap())
         .collect();
-    let fonts: Vec<fontimage::Font> = FILES
+    // The slot a font is registered at is the weight the styles ask for; ours are the fonts' own.
+    for (&(role, slot, file, _), bytes) in FILES.iter().zip(&bytes) {
+        let own = weight_class(bytes);
+        assert_eq!(
+            own,
+            Some(slot),
+            "{file} ({role}) is in slot {slot} but is {own:?}"
+        );
+    }
+    let names: Vec<(String, &Vec<u8>)> = FILES
         .iter()
         .zip(&bytes)
-        .map(|(&(family, weight, ..), bytes)| fontimage::Font {
-            family,
-            weight,
-            bytes,
-        })
+        .map(|(&(role, weight, ..), bytes)| (format!("{role}-{weight}"), bytes))
         .collect();
-    let image = fontimage::pack(&fonts);
-    let hash = fontimage::parse(&image)
-        .expect("a packed image parses")
-        .hash();
-    fs::write(out.join("fonts.img"), &image).unwrap();
-    fs::write(
-        out.join("fonts_hash.rs"),
-        format!("/// What the firmware expects of its fonts partition.\npub const IMAGE_HASH: u64 = {hash:#018x};\n"),
-    )
-    .unwrap();
+    let fonts: Vec<localepack::Font> = names
+        .iter()
+        .map(|(name, bytes)| localepack::Font { name, bytes })
+        .collect();
+    let build = env::var("CARGO_PKG_VERSION").unwrap();
+    let english: Vec<Option<&str>> = STRINGS.iter().map(|&(_, text)| Some(text)).collect();
+    let pack = localepack::pack("en", &build, &fonts, &english).expect("the pack");
+    fs::write(out.join("locale-en.pack"), &pack).unwrap();
+}
+
+/// Writes `strings.rs` into OUT_DIR: `Key`, `NAMES` and `ENGLISH` of strings.in, and `set`, which
+/// gives each key's text to the Slint global of the same name.
+fn write_strings() {
+    println!("cargo:rerun-if-changed=strings.in");
+    let camel = |name: &str| -> String {
+        name.split('_')
+            .map(|w| w[..1].to_uppercase() + &w[1..])
+            .collect()
+    };
+    let n = STRINGS.len();
+    let mut out = String::new();
+    out += "/// A string of the device's own, by its index in strings.in.\n";
+    out += "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub enum Key {\n";
+    for (i, &(name, _)) in STRINGS.iter().enumerate() {
+        out += &format!("    {} = {i},\n", camel(name));
+    }
+    out += "}\n\n";
+    out += &format!("/// Every key, in order.\npub const KEYS: [Key; {n}] = [");
+    for &(name, _) in STRINGS {
+        out += &format!("Key::{}, ", camel(name));
+    }
+    out += "];\n\n";
+    out += &format!("/// The name of each key, in order.\npub const NAMES: [&str; {n}] = [");
+    for &(name, _) in STRINGS {
+        out += &format!("{name:?}, ");
+    }
+    out += "];\n\n";
+    out += &format!(
+        "/// The built-in English of each key, in order.\npub const ENGLISH: [&str; {n}] = ["
+    );
+    for &(_, text) in STRINGS {
+        out += &format!("{text:?}, ");
+    }
+    out += "];\n\n";
+    out += "fn publish<'a>(app: &crate::App, text: impl Fn(Key) -> &'a str) {\n";
+    out += "    let strings = app.global::<crate::Strings>();\n";
+    for &(name, _) in STRINGS {
+        out += &format!(
+            "    strings.set_{name}(text(Key::{}).into());\n",
+            camel(name)
+        );
+    }
+    out += "}\n";
+    let to = PathBuf::from(env::var("OUT_DIR").unwrap()).join("strings.rs");
+    fs::write(to, out).unwrap();
 }
 
 fn main() {
+    write_strings();
     patch_fonts();
     pack_fonts();
     // Not EmbedForSoftwareRenderer: that mode bakes glyphs into the code, from the

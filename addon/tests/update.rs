@@ -148,7 +148,6 @@ fn report(app: Id) -> Report {
         app,
         locale: Held::Empty,
         using: Using::BuiltIn(Why::NoPack),
-        battery: None,
     }
 }
 
@@ -320,7 +319,7 @@ async fn nothing_is_offered_to_a_device_already_on_the_image() {
 }
 
 #[tokio::test]
-async fn nothing_is_offered_again_after_a_failure_or_a_refusal() {
+async fn nothing_is_offered_again_after_a_failure() {
     let rig = rig("failed", Updates::Packs).await;
     let mut first = rig.device("a1b2c3", report(Id::new([1; 16]))).await;
     let verdict = tokio::task::spawn_blocking(move || {
@@ -354,12 +353,12 @@ async fn nothing_is_offered_again_after_a_failure_or_a_refusal() {
 }
 
 #[tokio::test]
-async fn a_refusal_counts_the_same_and_frees_the_next_image() {
+async fn a_refused_image_is_offered_again_on_the_next_connection() {
     let rig = rig("refused", Updates::All).await;
     let mut device = rig.device("a1b2c3", report(Id::new([1; 16]))).await;
     let (app, pack, then) = tokio::task::spawn_blocking(move || {
         let mut target = Memory {
-            refuse: Some(Reason::LowBattery),
+            refuse: Some(Reason::AlreadyHere),
             ..Memory::default()
         };
         let app = device.pull(&mut target);
@@ -369,16 +368,46 @@ async fn a_refusal_counts_the_same_and_frees_the_next_image() {
     })
     .await
     .unwrap();
-    assert_eq!(app, Some(Verdict::Refused(Reason::LowBattery)));
-    assert_eq!(pack, Some(Verdict::Refused(Reason::LowBattery)));
-    assert_eq!(then, None, "both refused: nothing is left to offer");
+    assert_eq!(app, Some(Verdict::Refused(Reason::AlreadyHere)));
+    assert_eq!(pack, Some(Verdict::Refused(Reason::AlreadyHere)));
+    assert_eq!(then, None, "both refused here: nothing is left to offer");
+
+    // A refusal is not remembered: the next connection is offered the app again.
     let mut again = rig.device("a1b2c3", report(Id::new([1; 16]))).await;
+    let app = rig.app_id();
     assert_eq!(
         tokio::task::spawn_blocking(move || again.offer())
             .await
-            .unwrap(),
-        None
+            .unwrap()
+            .map(|o| o.id),
+        Some(app)
     );
+}
+
+#[tokio::test]
+async fn a_device_that_waits_pulls_the_standing_offer_later() {
+    let rig = rig("waits", Updates::All).await;
+    let want = rig.release.app.bytes.clone();
+    let mut device = rig.device("a1b2c3", report(Id::new([1; 16]))).await;
+    let got = tokio::task::spawn_blocking(move || {
+        let offer = device.offer().unwrap();
+        // The device is not ready; the offer stands and nothing else arrives.
+        std::thread::sleep(3 * QUIET);
+        assert_eq!(device.offer(), None);
+        let mut target = Memory::default();
+        let pulled = link::pull(
+            &mut device,
+            &mut target,
+            &offer,
+            &Pace::default(),
+            &mut |_| {},
+        );
+        assert_eq!(pulled, Pulled::Ended(Verdict::Written));
+        target.got
+    })
+    .await
+    .unwrap();
+    assert!(got == want, "the app pulled after waiting differs");
 }
 
 #[tokio::test]
@@ -418,10 +447,7 @@ async fn one_offer_is_in_flight_at_a_time() {
         assert_eq!(first.id, app);
         // A changed report mid-offer gets no second offer, and the first is still served.
         let mut changed = report(Id::new([1; 16]));
-        changed.battery = Some(protocol::Battery {
-            percent: 90,
-            charging: false,
-        });
+        changed.state = SlotState::NoRollbackState;
         device.say(&FromDevice::Report(changed));
         assert_eq!(device.offer(), None);
         device.say(&FromDevice::Want(Want {
@@ -433,7 +459,7 @@ async fn one_offer_is_in_flight_at_a_time() {
         device.say(&FromDevice::Outcome(Outcome {
             kind: first.kind,
             id: first.id,
-            verdict: Verdict::Refused(Reason::Pending),
+            verdict: Verdict::Refused(Reason::TooLarge),
         }));
         assert_eq!(device.offer().map(|o| o.id), Some(pack));
     })
