@@ -1,8 +1,8 @@
 use minicbor::Encoder;
 use protocol::{
-    AppSlot, CURRENT, Chunk, EncodeError, FromDevice, Held, Id, Invalid, Kind, MAX_CHUNK, Offer,
+    AppSlot, CHUNK, CURRENT, Chunk, EncodeError, FromDevice, Held, Id, Invalid, Kind, Offer,
     Outcome, Read, Reason, Report, SlotState, Tag, ToDevice, Using, Verdict, Want, Why, decode,
-    encode, encode_into,
+    encode, encode_into, is_chunk,
 };
 
 /// An id of 16 bytes that all are `n`.
@@ -39,8 +39,7 @@ fn offer() -> Offer {
 fn want() -> Want {
     Want {
         kind: Kind::Locale,
-        offset: 65_536,
-        length: 65_536,
+        index: 1,
     }
 }
 
@@ -93,7 +92,7 @@ fn messages_have_the_bytes_the_wire_pins() {
     let data = [0xaa, 0xbb, 0xcc];
     let chunk = Chunk {
         kind: Kind::App,
-        offset: 0,
+        index: 0,
         data: &data,
     };
     let sent: [(ToDevice, Vec<u8>); 2] = [
@@ -125,10 +124,7 @@ fn messages_have_the_bytes_the_wire_pins() {
     ]);
     let heard: [(FromDevice, Vec<u8>); 5] = [
         (FromDevice::Report(report()), report_bytes),
-        (
-            FromDevice::Want(want()),
-            vec![0x84, 1, 0, 1, 0x83, 1, 0x1a, 0, 1, 0, 0, 0x1a, 0, 1, 0, 0],
-        ),
+        (FromDevice::Want(want()), vec![0x84, 1, 0, 1, 0x82, 1, 1]),
         (
             FromDevice::Outcome(outcome(Kind::App, Verdict::Written)),
             cat(&[&[0x84, 1, 0, 2, 0x83, 0], &id_bytes(5), &[0]]),
@@ -177,16 +173,16 @@ fn to_device_read(bytes: &[u8]) -> ToDevice<'_> {
 
 #[test]
 fn every_message_round_trips() {
-    let data = vec![7; MAX_CHUNK as usize];
+    let data = vec![7; CHUNK as usize];
     let chunks = [
         Chunk {
             kind: Kind::Locale,
-            offset: u32::MAX - 1,
+            index: u32::MAX / CHUNK,
             data: &data[..1],
         },
         Chunk {
             kind: Kind::App,
-            offset: 0,
+            index: 0,
             data: &data,
         },
     ];
@@ -260,11 +256,10 @@ fn every_message_round_trips() {
             }
         }
     }
-    for (offset, length) in [(0, 1), (u32::MAX - MAX_CHUNK, MAX_CHUNK), (5, 4096)] {
+    for index in [0, 5, u32::MAX / CHUNK] {
         messages.push(FromDevice::Want(Want {
             kind: Kind::App,
-            offset,
-            length,
+            index,
         }));
     }
     let reasons = [
@@ -280,6 +275,7 @@ fn every_message_round_trips() {
         Reason::Unreadable,
         Reason::Unsigned,
         Reason::LowBattery,
+        Reason::Protocol,
     ];
     for kind in [Kind::App, Kind::Locale] {
         messages.push(FromDevice::Outcome(outcome(kind, Verdict::Written)));
@@ -302,7 +298,7 @@ fn a_chunk_borrows_its_bytes_from_the_message() {
     let data = [3_u8; 100];
     let bytes = encode(&ToDevice::Chunk(Chunk {
         kind: Kind::App,
-        offset: 8,
+        index: 8,
         data: &data,
     }));
     let ToDevice::Chunk(chunk) = to_device_read(&bytes) else {
@@ -320,7 +316,7 @@ fn encode_into_writes_what_encode_does() {
         ToDevice::Offer(offer()),
         ToDevice::Chunk(Chunk {
             kind: Kind::Locale,
-            offset: 3,
+            index: 3,
             data: &data,
         }),
     ];
@@ -351,96 +347,117 @@ fn encode_into_writes_what_encode_does() {
 
 #[test]
 fn a_message_the_wire_may_not_carry_is_not_written() {
-    let big = vec![0; MAX_CHUNK as usize + 1];
-    let at = |offset, data: &'static [u8]| Chunk {
+    let big = vec![0; CHUNK as usize + 1];
+    let at = |index, data: &'static [u8]| Chunk {
         kind: Kind::App,
-        offset,
+        index,
         data,
     };
     let bad_chunks = [
         ToDevice::Chunk(at(0, &[])),
         ToDevice::Chunk(Chunk {
             kind: Kind::App,
-            offset: 0,
+            index: 0,
             data: &big,
         }),
-        ToDevice::Chunk(at(u32::MAX, &[1, 2])),
+        ToDevice::Chunk(at(u32::MAX / CHUNK + 1, &[1, 2])),
     ];
-    let mut buf = vec![0; 2 * MAX_CHUNK as usize];
+    let mut buf = vec![0; 2 * CHUNK as usize];
     for message in bad_chunks {
         assert_eq!(encode_into(&message, &mut buf), Err(EncodeError::Invalid));
     }
-    for (offset, length) in [
-        (0, 0),
-        (0, MAX_CHUNK + 1),
-        (u32::MAX, 1),
-        (u32::MAX, u32::MAX),
-    ] {
-        let message = FromDevice::Want(Want {
-            kind: Kind::App,
-            offset,
-            length,
-        });
-        assert_eq!(encode_into(&message, &mut buf), Err(EncodeError::Invalid));
-    }
+    let message = FromDevice::Want(Want {
+        kind: Kind::App,
+        index: u32::MAX / CHUNK + 1,
+    });
+    assert_eq!(encode_into(&message, &mut buf), Err(EncodeError::Invalid));
 }
 
 #[test]
 fn a_want_outside_the_limits_does_not_decode() {
-    let want = |offset: u64, length: u64| {
+    let want = |index: u64| {
         envelope(1, |e| {
-            e.array(3)
-                .unwrap()
-                .u8(1)
-                .unwrap()
-                .u64(offset)
-                .unwrap()
-                .u64(length)
-                .unwrap();
+            e.array(2).unwrap().u8(1).unwrap().u64(index).unwrap();
         })
     };
-    let max = u64::from(MAX_CHUNK);
-    assert!(matches!(
-        from_device(&want(0, max)),
-        Ok(Read::Message(FromDevice::Want(_)))
-    ));
-    assert!(from_device(&want(u64::from(u32::MAX) - max, max)).is_ok());
-    for (offset, length) in [
-        (0, 0),
-        (0, max + 1),
-        (0, u64::from(u32::MAX)),
-        (u64::from(u32::MAX), 1),
-        (u64::from(u32::MAX) - max + 1, max),
-        // Does not fit a `u32`.
-        (1 << 32, 1),
-        (0, 1 << 32),
-    ] {
-        assert!(
-            from_device(&want(offset, length)).is_err(),
-            "offset {offset}, length {length}"
-        );
+    let last = u64::from(u32::MAX / CHUNK);
+    for index in [0, 1, last] {
+        assert!(matches!(
+            from_device(&want(index)),
+            Ok(Read::Message(FromDevice::Want(_)))
+        ));
+    }
+    // Starts past `u32`, or does not fit one.
+    for index in [last + 1, u64::from(u32::MAX), 1 << 32] {
+        assert!(from_device(&want(index)).is_err(), "index {index}");
     }
 }
 
 #[test]
+fn a_chunk_is_told_by_its_envelope_whether_or_not_its_body_decodes() {
+    let body = |e: &mut Encoder<&mut Vec<u8>>| {
+        e.array(3)
+            .unwrap()
+            .u8(1)
+            .unwrap()
+            .u8(0)
+            .unwrap()
+            .bytes(&[])
+            .unwrap();
+    };
+    let empty = envelope(3, body);
+    assert!(to_device(&empty).is_err());
+    assert!(is_chunk(&empty));
+    let garbage = envelope(3, |e| {
+        e.str("x").unwrap();
+    });
+    assert!(is_chunk(&garbage));
+
+    let offer = encode(&ToDevice::Offer(Offer {
+        kind: Kind::App,
+        id: Id::new([1; 16]),
+        size: 1,
+    }));
+    assert!(!is_chunk(&offer));
+    assert!(!is_chunk(&[]));
+    assert!(!is_chunk(&[0xff, 0x03]));
+    // Another major is not read, so its type means nothing here.
+    let mut other = Vec::new();
+    Encoder::new(&mut other)
+        .array(4)
+        .unwrap()
+        .u16(CURRENT.major + 1)
+        .unwrap()
+        .u16(0)
+        .unwrap()
+        .u64(3)
+        .unwrap()
+        .u8(0)
+        .unwrap();
+    assert!(!is_chunk(&other));
+}
+
+#[test]
 fn a_chunk_outside_the_limits_does_not_decode() {
-    let chunk = |offset: u64, data: &[u8]| {
+    let chunk = |index: u64, data: &[u8]| {
         envelope(3, |e| {
             e.array(3)
                 .unwrap()
                 .u8(1)
                 .unwrap()
-                .u64(offset)
+                .u64(index)
                 .unwrap()
                 .bytes(data)
                 .unwrap();
         })
     };
-    let max = MAX_CHUNK as usize;
+    let max = CHUNK as usize;
     assert!(to_device(&chunk(0, &vec![0; max])).is_ok());
-    assert!(to_device(&chunk(u32::MAX as u64 - max as u64, &vec![0; max])).is_ok());
+    let last = u64::from(u32::MAX / CHUNK);
+    assert!(to_device(&chunk(last, &vec![0; max])).is_ok());
     assert!(to_device(&chunk(0, &[])).is_err());
     assert!(to_device(&chunk(0, &vec![0; max + 1])).is_err());
+    assert!(to_device(&chunk(last + 1, &[1])).is_err());
     assert!(to_device(&chunk(u64::from(u32::MAX), &[1])).is_err());
     assert!(to_device(&chunk(1 << 32, &[1])).is_err());
     // The data is a byte string, not an array of numbers or text, and not in pieces.
@@ -484,8 +501,8 @@ fn an_unknown_kind_or_reason_is_an_error() {
             e.u8(2).unwrap().u8(reason).unwrap();
         })
     };
-    assert!(from_device(&failed(11)).is_ok());
-    assert!(from_device(&failed(12)).is_err());
+    assert!(from_device(&failed(12)).is_ok());
+    assert!(from_device(&failed(13)).is_err());
 }
 
 #[test]
@@ -702,7 +719,7 @@ fn a_family_does_not_read_the_others_types() {
     // report from it.
     let chunk = encode(&ToDevice::Chunk(Chunk {
         kind: Kind::App,
-        offset: 0,
+        index: 0,
         data: &[1],
     }));
     assert_eq!(from_device(&chunk).unwrap(), Read::Unknown);

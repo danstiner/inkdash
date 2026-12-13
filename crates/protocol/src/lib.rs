@@ -18,12 +18,12 @@ pub use state::{
     UtcMillis, Widget, overview,
 };
 pub use update::{
-    AppSlot, Chunk, Held, ID_LEN, Id, Invalid, Kind, MAX_CHUNK, Offer, Outcome, Reason, Report,
+    AppSlot, CHUNK, Chunk, Held, ID_LEN, Id, Invalid, Kind, Offer, Outcome, Reason, Report,
     SlotState, TAG_MAX, Tag, Using, Verdict, Want, Why,
 };
 pub use wire::{
     ADDON_HEADER, EncodeError, Error, FromDevice, Hello, Message, Read, ToDevice, decode, encode,
-    encode_into,
+    encode_into, is_chunk,
 };
 
 /// The most one message may take to be sure of crossing a low-power radio in one frame: a

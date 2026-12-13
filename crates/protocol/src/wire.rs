@@ -219,7 +219,7 @@ fn write_envelope<'b, W: Write>(
 
 /// One CBOR array: `[major, minor, type, body]`.
 ///
-/// Panics on a message the wire may not carry, such as a `Want` for no bytes; use
+/// Panics on a message the wire may not carry, such as a `Chunk` of no bytes; use
 /// [`encode_into`] where that must be handled.
 pub fn encode<'b>(message: &impl Message<'b>) -> Vec<u8> {
     let mut out = Vec::new();
@@ -234,8 +234,8 @@ pub fn encode<'b>(message: &impl Message<'b>) -> Vec<u8> {
 pub enum EncodeError {
     /// The buffer is too small. Nothing in it is a message.
     TooSmall,
-    /// The message is not one the wire may carry: an `Offer` of no bytes, a `Want` or `Chunk` of no bytes or of
-    /// more than [`MAX_CHUNK`](crate::MAX_CHUNK), or a span ending past `u32`.
+    /// The message is not one the wire may carry: an `Offer` of no bytes, a `Chunk` of no bytes or of more
+    /// than [`CHUNK`](crate::CHUNK), or a `Want` or `Chunk` whose index starts past `u32`.
     Invalid,
 }
 
@@ -274,6 +274,26 @@ fn has_item(
         Some(n) => Ok(read < n),
         None => Ok(d.datatype()? != minicbor::data::Type::Break),
     }
+}
+
+/// Whether `bytes` is a [`ToDevice::Chunk`] by its envelope: a version this build reads and
+/// the chunk's type. It says nothing of whether the body decodes, so a frame that is a chunk
+/// and does not decode can be told from some other message.
+pub fn is_chunk(bytes: &[u8]) -> bool {
+    let mut d = Decoder::new(bytes);
+    let Ok(len) = d.array() else { return false };
+    if len.is_some_and(|n| n < 3) {
+        return false;
+    }
+    let (Ok(major), Ok(minor), Ok(type_id)) = (d.u64(), d.u64(), d.u64()) else {
+        return false;
+    };
+    let narrow = |n: u64| u16::try_from(n).unwrap_or(u16::MAX);
+    let written = Version {
+        major: narrow(major),
+        minor: narrow(minor),
+    };
+    CURRENT.can_read(written) && type_id == T_CHUNK
 }
 
 /// Reads the version first, so another major never needs the rest to parse.
