@@ -10,7 +10,7 @@ anyhow = "1"
 # tungstenite traces the upgrade request, token included, at `trace`: see main.rs.
 log = { version = "0.4", features = ["release_max_level_debug"] }
 # The fonts come from their partition (src/fonts.rs), not compiled in.
-localepack = { path = "../crates/localepack", features = ["build"] }
+localepack = { path = "../crates/localepack" }
 sha2 = "0.11.3"
 ui = { path = "../crates/ui", default-features = false }
 render = { path = "../crates/render" }

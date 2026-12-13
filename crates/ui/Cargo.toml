@@ -7,7 +7,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-localepack = { path = "../localepack", features = ["build"] }
+localepack = { path = "../localepack" }
 protocol = { path = "../protocol" }
 render = { path = "../render" }
 zeno = "0.3.3"
@@ -19,7 +19,7 @@ slint = { version = "=1.19.1", default-features = false, features = ["std", "com
 
 [build-dependencies]
 slint-build = "=1.19.1"
-localepack = { path = "../localepack", features = ["build"] }
+localepack = { path = "../localepack" }
 fontprep = { path = "../fontprep" }
 
 [features]

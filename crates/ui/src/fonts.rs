@@ -160,7 +160,7 @@ impl std::error::Error for LoadError {}
 /// reader can read. This is the slow part (it hashes the whole pack), so a caller may run it
 /// on any thread, apart from the one that draws.
 pub fn check(bytes: &'static [u8]) -> Result<localepack::Pack<'static>, LoadError> {
-    let pack = localepack::parse::<sha2::Sha256>(bytes).map_err(LoadError::Pack)?;
+    let pack = localepack::parse(bytes).map_err(LoadError::Pack)?;
     for (role, weight) in REQUIRED {
         let bytes = pack
             .font(role, weight)
@@ -724,13 +724,7 @@ mod tests {
         let Chosen::Pack { id } = chosen else {
             panic!("{chosen}");
         };
-        assert_eq!(
-            id,
-            localepack::parse::<sha2::Sha256>(PACK)
-                .unwrap()
-                .header()
-                .id()
-        );
+        assert_eq!(id, localepack::parse(PACK).unwrap().header().id());
         assert_eq!(registered_in(collection), registered());
     }
 
@@ -741,7 +735,7 @@ mod tests {
             weight: 500,
             bytes: FALLBACK,
         }];
-        let unchecked = localepack::parse::<sha2::Sha256>(pack_of(&one)).unwrap();
+        let unchecked = localepack::parse(pack_of(&one)).unwrap();
         let mut damaged = PACK.to_vec();
         damaged[5000] ^= 1;
         let cases = [
