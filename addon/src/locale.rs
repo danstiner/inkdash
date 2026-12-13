@@ -46,7 +46,7 @@ impl LocaleText {
     /// How `tag` (BCP-47, such as `zh-TW`) writes times. `None` for an invalid tag, a language
     /// ICU has no data for, or one the patterns cannot write: no digits, no day periods that
     /// serve both patterns, no clock style, or a pattern field no token writes. A minus sign
-    /// the device cannot write is not among these: the language keeps its text, with ASCII
+    /// that is not written directly before the number is not among these: the language keeps its text, with ASCII
     /// `-` and a warning.
     pub fn for_language(tag: &str) -> Option<Self> {
         let locale = IcuLocale::try_from_str(tag).ok()?;
@@ -57,12 +57,6 @@ impl LocaleText {
         let time = DateTimeFormatter::try_new(prefs, T::hm()).ok()?;
         let with_day = DateTimeFormatter::try_new(prefs, E::short().with_time_hm()).ok()?;
         let digits = digits(&locale)?;
-        // A sign the device cannot write costs the sign, not the language.
-        let minus = minus(&locale).unwrap_or_else(|why| {
-            log::warn!("the minus sign of {tag} {why}; using ASCII `-`");
-            "-".to_owned()
-        });
-
         // Monday the 8th and the days after it.
         let days = (8..15)
             .map(|day| Date::try_new_iso(2025, 12, day).ok())
@@ -110,11 +104,19 @@ impl LocaleText {
         };
         let with_day_pattern = pattern_of(&with_day.format(&with_day_pattern));
         let (hours, separator) = clock_format(tag, &pattern)?;
+        let pattern = display(&template(&pattern)?);
+        let with_weekday = display(&template(&with_day_pattern)?);
+        // Last, so that a language rejected above logs nothing. A sign not written directly
+        // before the number costs the sign, not the language.
+        let minus = minus(&locale).unwrap_or_else(|why| {
+            log::warn!("the minus sign of {tag} {why}; using ASCII `-`");
+            "-".to_owned()
+        });
         Some(LocaleText {
             hours,
             separator,
-            pattern: display(&template(&pattern)?),
-            with_weekday: display(&template(&with_day_pattern)?),
+            pattern,
+            with_weekday,
             periods,
             weekdays,
             weekdays_in_time,
@@ -309,8 +311,8 @@ fn digits(locale: &IcuLocale) -> Option<[char; 10]> {
 }
 
 /// The locale's minus sign, as ICU writes it before a negative number. `Err` says why not, for
-/// a language that writes a sign after the number or anything else around it, which the
-/// device cannot.
+/// a language that writes the sign anywhere but directly before the number, or anything
+/// else around it.
 fn minus(locale: &IcuLocale) -> Result<String, &'static str> {
     let formatter = DecimalFormatter::try_new(locale.into(), Default::default())
         .map_err(|_| "has no number formatter")?;
@@ -648,6 +650,33 @@ mod tests {
             LocaleText::for_language("pt-BR").unwrap().weekdays[0],
             "Seg."
         );
+    }
+
+    #[test]
+    fn minus_signs_match_icu_in_every_locale() {
+        let mut failures = Vec::new();
+        for tag in LOCALES {
+            let Some(text) = LocaleText::for_language(tag) else {
+                failures.push(format!("{tag}: no text"));
+                continue;
+            };
+            let locale = IcuLocale::try_from_str(tag).unwrap();
+            let formatter =
+                DecimalFormatter::try_new((&locale).into(), Default::default()).unwrap();
+            let written = spans(&formatter.format(&Decimal::from(-12i32)));
+            let number = written.text_of(icu_decimal::parts::INTEGER).unwrap();
+            let sign = text.locale().minus.unwrap_or("-").to_owned();
+            if sign.len() > Locale::MINUS_MAX {
+                failures.push(format!("{tag}: the sign {sign:?} is over the cap"));
+            }
+            if display(&written.text) != format!("{sign}{}", display(&number)) {
+                failures.push(format!(
+                    "{tag}: ICU writes {:?}, the sign is {sign:?}",
+                    written.text
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     #[test]
