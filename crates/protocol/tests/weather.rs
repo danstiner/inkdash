@@ -5,7 +5,8 @@ use std::cell::Cell;
 
 use minicbor::Encoder;
 use protocol::weather::{
-    BadDays, CURRENT_MAX_AGE_S, Condition, DAYS_MAX, Day, Days, Forecast, Reading, UtcSeconds,
+    BadDays, CURRENT_MAX_AGE_S, CURRENT_SKEW_S, Condition, DAYS_MAX, Day, Days, Forecast, Reading,
+    UtcSeconds,
 };
 use protocol::{
     Context, DashState, LayoutId, Read, Slot, Slots, TimeZone, ToDevice, UtcMillis, Widget, decode,
@@ -176,9 +177,13 @@ fn a_reading_is_recent_for_two_hours() {
     assert!(r.is_recent(at(0)));
     assert!(r.is_recent(at(CURRENT_MAX_AGE_S)));
     assert!(!r.is_recent(at(CURRENT_MAX_AGE_S + 1)));
+    // A reading a little ahead of the clock is current; one far ahead is not.
     assert!(r.is_recent(at(-60)));
+    assert!(r.is_recent(at(-CURRENT_SKEW_S)));
+    assert!(!r.is_recent(at(-CURRENT_SKEW_S - 1)));
+    assert!(!r.is_recent(at(-3 * 60 * 60)));
     assert!(!r.is_recent(UtcSeconds(i64::MAX)));
-    assert!(r.is_recent(UtcSeconds(i64::MIN)));
+    assert!(!r.is_recent(UtcSeconds(i64::MIN)));
 }
 
 #[test]
@@ -191,8 +196,8 @@ fn no_days_is_a_forecast() {
     );
 }
 
-/// `[1, [as_of, [day, day]]]`; a day is `[starts, condition, high, low]`, with null
-/// for a condition, high or low that is not there.
+/// `[1, [as_of, [day, day]]]`; a day is `[starts, condition, high, low]`, with null for a
+/// condition, high or low that is not there, and trailing missing values left off.
 #[test]
 fn the_bytes_are_pinned() {
     let days = two_days();
@@ -218,6 +223,23 @@ fn a_missing_high_is_null_not_zero() {
     };
     let got = f.days.iter().next().unwrap();
     assert_eq!((got.high, got.low), (None, Some(0)));
+}
+
+#[test]
+fn trailing_missing_values_are_left_off() {
+    let tail = |d: Day| {
+        let bytes = minicbor::to_vec(d).unwrap();
+        let back: Day = minicbor::decode(&bytes).unwrap();
+        assert_eq!(back, d);
+        bytes
+    };
+    let start = [0x1a, 0x69, 0x37, 0x66, 0x80];
+    // A high and no low: `[starts, condition, high]`.
+    let high_only = tail(day(0, Some(Condition::Sunny), Some(12), None));
+    assert_eq!(high_only, [&[0x83][..], &start, &[0x0c, 0x0c]].concat());
+    // Neither: `[starts, condition]`.
+    let neither = tail(day(0, Some(Condition::Sunny), None, None));
+    assert_eq!(neither, [&[0x82][..], &start, &[0x0c]].concat());
 }
 
 #[test]

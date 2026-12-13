@@ -660,13 +660,12 @@ fn zone(offset_s: i32, next: Option<(i64, i32)>) -> TimeZone {
 /// 0 is Monday, as in `Locale::weekdays`.
 #[test]
 fn the_weekday_is_the_local_one() {
-    use protocol::weather::UtcSeconds;
+    use protocol::UtcSeconds;
     // 2026-12-14 08:00Z, Monday in UTC and at UTC-8.
     let monday = 1_797_235_200;
     assert_eq!(zone(0, None).weekday_at(UtcSeconds(monday)), 0);
     assert_eq!(zone(-28_800, None).weekday_at(UtcSeconds(monday)), 0);
-    // 2026-12-15 02:00Z is Tuesday in UTC but still Monday at UTC-8, as a day that starts
-    // a little before local midnight is.
+    // 2026-12-15 02:00Z is Tuesday in UTC but Monday 18:00 at UTC-8.
     assert_eq!(zone(0, None).weekday_at(UtcSeconds(monday + 18 * 3600)), 1);
     assert_eq!(
         zone(-28_800, None).weekday_at(UtcSeconds(monday + 18 * 3600)),
@@ -694,13 +693,12 @@ fn the_weekday_is_the_local_one() {
 /// US spring forward, 2026-03-08 07:00Z: the offset in force at each day's own start names it.
 #[test]
 fn a_day_across_a_clock_change_keeps_its_weekday() {
-    use protocol::weather::UtcSeconds;
+    use protocol::UtcSeconds;
     let tz = zone(-18_000, Some((1_772_953_200, -14_400)));
     // Sunday's midnight at UTC-5, before the change.
-    assert_eq!(tz.weekday_at(UtcSeconds(1_772_946_000)), 6);
+    assert_eq!(tz.day_of(UtcSeconds(1_772_946_000)), 6);
     // Monday's midnight at UTC-4, after it. At the old offset it would read Sunday.
-    assert_eq!(tz.weekday_at(UtcSeconds(1_773_028_800)), 0);
-    assert_eq!(zone(-18_000, None).weekday_at(UtcSeconds(1_773_028_800)), 6);
+    assert_eq!(tz.day_of(UtcSeconds(1_773_028_800)), 0);
 }
 
 fn with_locale() -> DashState<'static> {
@@ -807,4 +805,22 @@ fn malformed_periods_fail_the_state_like_a_bad_clock() {
             "{periods:02x?}"
         );
     }
+}
+
+/// US fall back, 2026-11-01 06:00Z, with the state sent after the change: the zone holds
+/// only the new offset, which does not fit the midnight before it, so the day is named by
+/// its noon.
+#[test]
+fn a_day_is_named_across_the_clocks_going_back() {
+    use protocol::UtcSeconds;
+    // Sunday's midnight is 04:00Z, at UTC-4. At the new offset that is Saturday 23:00.
+    let starts = UtcSeconds(1_793_505_600);
+    let after = zone(-18_000, None);
+    assert_eq!(after.weekday_at(starts), 5);
+    assert_eq!(after.day_of(starts), 6);
+    // Sent before the change, with it still ahead.
+    let before = zone(-14_400, Some((1_793_512_800, -18_000)));
+    assert_eq!(before.day_of(starts), 6);
+    // Monday starts at 05:00Z.
+    assert_eq!(after.day_of(UtcSeconds(1_793_595_600)), 0);
 }

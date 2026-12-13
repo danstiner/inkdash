@@ -69,10 +69,18 @@ impl TimeZone {
         }
     }
 
-    /// The local weekday at `at`, 0 for Monday, by the offset in force at that instant.
+    /// The local weekday of the day that starts at `starts`, 0 for Monday: an index into
+    /// [`Locale::weekdays`].
     ///
-    /// Index into [`Locale::weekdays`]. A day that starts at local midnight is its own
-    /// weekday here, whatever the weekday in UTC is.
+    /// The zone knows only the offset now and the next change, so the offset at midnight can
+    /// be unknown or wrong: on the day the clocks go back, the new offset applied to a
+    /// midnight before the change names the day before. The day is named by its noon, well
+    /// inside it and clear of any change.
+    pub fn day_of(&self, starts: UtcSeconds) -> usize {
+        self.weekday_at(UtcSeconds(starts.0.saturating_add(12 * 3600)))
+    }
+
+    /// The local weekday at `at`, 0 for Monday, by the offset in force at that instant.
     pub fn weekday_at(&self, at: UtcSeconds) -> usize {
         let offset = i64::from(self.offset_s_at(UtcMillis(at.0.saturating_mul(1000))));
         let days = at.0.saturating_add(offset).div_euclid(86_400);

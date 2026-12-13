@@ -11,6 +11,11 @@ use crate::state::write_instant;
 /// contact.
 pub const DAYS_MAX: usize = 5;
 
+/// How far ahead of the device's clock a reading may be dated and still count as current:
+/// clocks drift, and a station's stamp and the device's are never quite in step. Anything
+/// further ahead is a wrong stamp, and the device shows a dash.
+pub const CURRENT_SKEW_S: i64 = 5 * 60;
+
 /// How old a current reading may be and still be shown. NWS stations report about hourly,
 /// so two hours tolerates one missed report. Past it the device shows a dash, never an old
 /// value as if it were current.
@@ -100,8 +105,10 @@ mod condition {
 }
 
 /// One local day's forecast. The device names the day itself, from `starts`, the time zone
-/// and the locale's weekdays ([`TimeZone::weekday_at`](crate::TimeZone::weekday_at)).
-/// A missing high or low is null on the wire; the device never guesses one.
+/// and the locale's weekdays ([`TimeZone::day_of`](crate::TimeZone::day_of)).
+/// A missing condition is null on the wire. A missing high or low is null too, unless
+/// nothing follows it, when it is left off and the array is shorter. The device never
+/// guesses one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Day {
     /// The local midnight that begins the day.
@@ -179,7 +186,11 @@ impl<'a> Iterator for DaysIter<'a, '_> {
             DaysIter::List(days) => days.next().copied(),
             DaysIter::Wire { d, left } => {
                 *left = left.checked_sub(1)?;
-                d.decode().ok()
+                let day = d.decode().ok();
+                if day.is_none() {
+                    *left = 0;
+                }
+                day
             }
         }
     }
@@ -252,13 +263,17 @@ pub struct Reading {
 
 impl Reading {
     /// Whether the device may show it at `now`: observed at most [`CURRENT_MAX_AGE_S`]
-    /// ago. One dated in the future, as a clock slightly off would make it, still shows.
+    /// ago, or at most [`CURRENT_SKEW_S`] ahead.
     pub fn is_recent(&self, now: UtcSeconds) -> bool {
-        now.0.saturating_sub(self.observed.0) <= CURRENT_MAX_AGE_S
+        let age = now.0.saturating_sub(self.observed.0);
+        (-CURRENT_SKEW_S..=CURRENT_MAX_AGE_S).contains(&age)
     }
 }
 
 /// The forecast widget.
+///
+/// Degrees are in the house's unit, as Home Assistant reports them. The device draws `°`
+/// with no unit letter, so it never needs to know the unit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Forecast<'a> {
     /// When Home Assistant gave the add-on this forecast, never when it was sent.
@@ -266,7 +281,8 @@ pub struct Forecast<'a> {
     pub as_of: UtcSeconds,
     #[b(1)]
     pub days: Days<'a>,
-    /// The temperature now, if Home Assistant has one. Shown only while it is recent.
+    /// The temperature now, if Home Assistant has one; left off the wire when not. Shown
+    /// only while it is recent.
     #[n(2)]
     pub current: Option<Reading>,
 }
