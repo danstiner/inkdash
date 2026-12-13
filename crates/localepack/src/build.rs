@@ -1,6 +1,8 @@
 //! Making a pack, for the tools and the tests.
 
-use core::fmt;
+use std::fmt;
+
+use sha2::{Digest, Sha256};
 
 use crate::*;
 
@@ -16,6 +18,10 @@ pub struct Font<'a> {
 pub enum BuildError {
     /// The named text does not fit its field, or holds a NUL.
     Text(&'static str),
+    /// A font with no bytes.
+    Empty,
+    /// Two fonts of the same role and weight.
+    Duplicate,
     /// More entries than a u16 counts, or a pack longer than a u32.
     TooBig,
 }
@@ -24,6 +30,8 @@ impl fmt::Display for BuildError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             BuildError::Text(what) => write!(f, "{what} does not fit"),
+            BuildError::Empty => write!(f, "a font has no bytes"),
+            BuildError::Duplicate => write!(f, "two fonts share a role and weight"),
             BuildError::TooBig => write!(f, "too big"),
         }
     }
@@ -48,6 +56,17 @@ pub fn pack(
     fonts: &[Font<'_>],
     strings: &[Option<&str>],
 ) -> Result<Vec<u8>, BuildError> {
+    for (i, font) in fonts.iter().enumerate() {
+        if font.bytes.is_empty() {
+            return Err(BuildError::Empty);
+        }
+        if fonts[..i]
+            .iter()
+            .any(|f| (f.role, f.weight) == (font.role, font.weight))
+        {
+            return Err(BuildError::Duplicate);
+        }
+    }
     let count = fonts.len() + usize::from(!strings.is_empty());
     let count16 = u16::try_from(count).map_err(|_| BuildError::TooBig)?;
     let mut out = vec![0u8; HEADER + ENTRY * count];
@@ -81,9 +100,8 @@ pub fn pack(
     out.resize(out.len().next_multiple_of(PAGE), 0);
     let length = u32::try_from(out.len()).map_err(|_| BuildError::TooBig)?;
     out[36..40].copy_from_slice(&length.to_le_bytes());
-    let mut sha = <sha2::Sha256 as Sha256>::new();
-    Sha256::update(&mut sha, &out[BODY..]);
-    out[4..BODY].copy_from_slice(&Sha256::finish(sha));
+    let hash = Sha256::digest(&out[BODY..]);
+    out[4..BODY].copy_from_slice(&hash);
     Ok(out)
 }
 
