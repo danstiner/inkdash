@@ -156,8 +156,14 @@ impl Link {
                 self.set_status(Status::UpdateNeeded, &mut changes);
                 return changes;
             }
-            // Transfer messages are not handled yet; they change nothing.
-            Ok(Read::Message(ToDevice::Offer(_) | ToDevice::Chunk(_))) => return changes,
+            // A chunk heard here is one no transfer wants: the link is ordered, so it is a late
+            // answer to a request that timed out.
+            Ok(Read::Message(ToDevice::Chunk(_))) => {
+                log::debug!("dropped a chunk no transfer wants");
+                return changes;
+            }
+            // Offers are not handled yet; they change nothing.
+            Ok(Read::Message(ToDevice::Offer(_))) => return changes,
             Ok(Read::Unknown) => {
                 match self.unknown.failed(now) {
                     Some(Note::First) => log::warn!("ignored a frame of an unknown type"),
