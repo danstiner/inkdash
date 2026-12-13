@@ -117,7 +117,7 @@ fn install(flash: &mut Fake, blob: &[u8], chunk: usize) -> Result<(), Error<Powe
     for c in blob.chunks(chunk) {
         w.push(c)?;
     }
-    w.finish::<Host>(&mut [0; PAGE], &mut Digest32)
+    w.finish(&mut [0; PAGE], &mut Digest32)
 }
 
 #[test]
@@ -126,7 +126,7 @@ fn a_whole_install() {
     for chunk in [1, 7, 95, 96, 97, 1000, PAGE, 1 << 20] {
         let mut flash = Fake::new(&old);
         install(&mut flash, &new, chunk).unwrap();
-        let pack = parse::<Host>(&flash.bytes).unwrap();
+        let pack = parse(&flash.bytes).unwrap();
         assert_eq!(pack.header().tag.as_str(), "de");
         assert_eq!(pack.font("sans", 400).unwrap(), &[2; 6000][..]);
         assert_eq!(pack.header().id(), offer(&new).id);
@@ -154,7 +154,7 @@ fn power_lost_after_every_step_is_never_a_valid_half() {
                     install(&mut flash, &new, chunk),
                     Err(Error::Flash(PowerLost))
                 );
-                let read = parse::<Host>(&flash.bytes);
+                let read = parse(&flash.bytes);
                 if budget == 0 {
                     // Nothing happened: the old pack stands.
                     assert_eq!(read.unwrap().header().tag.as_str(), "en");
@@ -171,10 +171,7 @@ fn power_lost_after_every_step_is_never_a_valid_half() {
         let mut flash = Fake::new(&old);
         flash.budget = steps;
         install(&mut flash, &new, chunk).unwrap();
-        assert_eq!(
-            parse::<Host>(&flash.bytes).unwrap().header().tag.as_str(),
-            "de"
-        );
+        assert_eq!(parse(&flash.bytes).unwrap().header().tag.as_str(), "de");
     }
 }
 
@@ -205,7 +202,7 @@ fn refusals_leave_the_partition_invalid() {
     let mut w = Writer::begin(&mut flash, wrong).unwrap();
     assert_eq!(w.push(&new[..HEADER]), Err(Error::Id));
     assert_eq!(w.push(&new[HEADER..200]), Err(Error::Failed));
-    assert!(parse::<Host>(&flash.bytes).is_err());
+    assert!(parse(&flash.bytes).is_err());
 
     // Wrong size: the offer says more or less than the pack and its signature sector.
     for size in [new.len() + PAGE, new.len() - PAGE] {
@@ -248,10 +245,10 @@ fn refusals_leave_the_partition_invalid() {
     let mut w = Writer::begin(&mut flash, offer(&new)).unwrap();
     w.push(&new[..new.len() - 1]).unwrap();
     assert_eq!(
-        w.finish::<Host>(&mut [0; PAGE], &mut Digest32),
+        w.finish(&mut [0; PAGE], &mut Digest32),
         Err(Error::Incomplete)
     );
-    assert!(parse::<Host>(&flash.bytes).is_err());
+    assert!(parse(&flash.bytes).is_err());
 
     // An offer that does not fit.
     let mut flash = Fake::new(&old);

@@ -7,12 +7,4 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-sha2 = { version = "0.11.3", optional = true }
-
-[features]
-# Off, the crate is `no_std` and only reads packs, with the caller's SHA-256: the firmware. On,
-# it uses std to make packs and has the host's SHA-256: the tools, the desktop and the tests.
-build = ["dep:sha2"]
-
-[dev-dependencies]
-localepack = { path = ".", features = ["build"] }
+sha2 = "0.11.3"

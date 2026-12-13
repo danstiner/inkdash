@@ -1,8 +1,6 @@
 use localepack::*;
 use sha2::{Digest, Sha256 as Host};
 
-type H = Host;
-
 fn sample() -> Vec<u8> {
     pack(
         "pt-BR",
@@ -16,7 +14,7 @@ fn sample() -> Vec<u8> {
             Font {
                 role: "serif",
                 weight: 700,
-                bytes: b"",
+                bytes: b"xyz",
             },
         ],
         &[Some("Offline"), None, Some("Olá"), Some("")],
@@ -36,13 +34,13 @@ fn rehash(bytes: &mut [u8]) {
 fn what_is_packed_comes_back_in_order() {
     let bytes = sample();
     assert_eq!(bytes.len() % PAGE, 0);
-    let pack = parse::<H>(&bytes).unwrap();
+    let pack = parse(&bytes).unwrap();
     let got: Vec<_> = pack
         .entries()
         .map(|e| (e.kind, e.weight, e.name, e.bytes))
         .collect();
     assert_eq!(got[0], (KIND_FONT, 400, "sans", &b"abcde"[..]));
-    assert_eq!(got[1], (KIND_FONT, 700, "serif", &b""[..]));
+    assert_eq!(got[1], (KIND_FONT, 700, "serif", &b"xyz"[..]));
     assert_eq!((got[2].0, got[2].2), (KIND_STRINGS, "strings"));
     assert_eq!(got.len(), 3);
     assert_eq!(pack.font("sans", 400), Some(&b"abcde"[..]));
@@ -78,7 +76,7 @@ fn the_hash_is_sha256_of_everything_after_it_and_the_id_its_first_16_bytes() {
 #[test]
 fn strings_are_found_by_key() {
     let bytes = sample();
-    let strings = parse::<H>(&bytes).unwrap().strings().unwrap();
+    let strings = parse(&bytes).unwrap().strings().unwrap();
     assert_eq!(strings.len(), 4);
     assert_eq!(strings.get(0), Some("Offline"));
     assert_eq!(strings.get(1), None);
@@ -91,7 +89,7 @@ fn strings_are_found_by_key() {
 #[test]
 fn a_pack_without_strings_has_none() {
     let bytes = pack("en", "", &[], &[]).unwrap();
-    let pack = parse::<H>(&bytes).unwrap();
+    let pack = parse(&bytes).unwrap();
     assert!(pack.strings().is_none());
     assert_eq!(pack.entries().count(), 0);
 }
@@ -101,22 +99,22 @@ fn a_longer_partition_is_read_to_the_pack_length() {
     let mut bytes = sample();
     let size = bytes.len();
     bytes.extend_from_slice(&[0xa5; 4096]);
-    assert_eq!(parse::<H>(&bytes).unwrap().size(), size);
+    assert_eq!(parse(&bytes).unwrap().size(), size);
     assert_eq!(peek(&bytes).unwrap().length, size);
     // The signature sector is not covered: any change there leaves the pack valid.
     for at in [size, size + 100, bytes.len() - 1] {
         let mut signed = bytes.clone();
         signed[at] ^= 1;
-        assert!(parse::<H>(&signed).is_ok());
+        assert!(parse(&signed).is_ok());
     }
 }
 
 #[test]
 fn an_erased_or_empty_partition_has_no_pack() {
-    assert_eq!(parse::<H>(&[0xff; 4096]).unwrap_err(), Error::Magic);
-    assert_eq!(parse::<H>(&[0; 4096]).unwrap_err(), Error::Magic);
-    assert_eq!(parse::<H>(&[0xff; 4]).unwrap_err(), Error::Short);
-    assert_eq!(parse::<H>(&[]).unwrap_err(), Error::Short);
+    assert_eq!(parse(&[0xff; 4096]).unwrap_err(), Error::Magic);
+    assert_eq!(parse(&[0; 4096]).unwrap_err(), Error::Magic);
+    assert_eq!(parse(&[0xff; 4]).unwrap_err(), Error::Short);
+    assert_eq!(parse(&[]).unwrap_err(), Error::Short);
 }
 
 #[test]
@@ -126,25 +124,22 @@ fn one_flipped_bit_anywhere_after_the_magic_is_refused() {
         for bit in [0, 3, 7] {
             let mut bad = good.clone();
             bad[at] ^= 1 << bit;
-            assert!(parse::<H>(&bad).is_err(), "byte {at} bit {bit}");
+            assert!(parse(&bad).is_err(), "byte {at} bit {bit}");
         }
     }
     for at in 0..4 {
         let mut bad = good.clone();
         bad[at] ^= 1;
-        assert_eq!(parse::<H>(&bad).unwrap_err(), Error::Magic);
+        assert_eq!(parse(&bad).unwrap_err(), Error::Magic);
     }
 }
 
 #[test]
 fn a_cut_off_pack_is_refused() {
     let good = sample();
-    assert_eq!(
-        parse::<H>(&good[..good.len() - 1]).unwrap_err(),
-        Error::Short
-    );
+    assert_eq!(parse(&good[..good.len() - 1]).unwrap_err(), Error::Short);
     for len in 0..HEADER {
-        assert_eq!(parse::<H>(&good[..len]).unwrap_err(), Error::Short, "{len}");
+        assert_eq!(parse(&good[..len]).unwrap_err(), Error::Short, "{len}");
         assert_eq!(peek(&good[..len]).unwrap_err(), Error::Short, "{len}");
     }
 }
@@ -159,15 +154,11 @@ fn a_length_that_cannot_be_right_is_refused() {
     };
     for length in [0, 1, 4095, good.len() as u32 + 1, 64, (PAGE * 3 + 4) as u32] {
         assert_eq!(peek(&with(length)).unwrap_err(), Error::Length, "{length}");
-        assert!(parse::<H>(&with(length)).is_err());
+        assert!(parse(&with(length)).is_err());
     }
     // A length past the partition, however well formed: short, and never read past.
     for length in [good.len() as u32 + PAGE as u32, !4095, 0x8000_0000] {
-        assert_eq!(
-            parse::<H>(&with(length)).unwrap_err(),
-            Error::Short,
-            "{length}"
-        );
+        assert_eq!(parse(&with(length)).unwrap_err(), Error::Short, "{length}");
     }
     // More entries than the length holds.
     let mut many = good.clone();
@@ -181,7 +172,22 @@ fn another_format_is_reported_by_peek_and_refused_by_parse() {
     bytes[40..42].copy_from_slice(&2u16.to_le_bytes());
     rehash(&mut bytes);
     assert_eq!(peek(&bytes).unwrap().format, 2);
-    assert_eq!(parse::<H>(&bytes).unwrap_err(), Error::Format(2));
+    assert_eq!(parse(&bytes).unwrap_err(), Error::Format(2));
+}
+
+#[test]
+fn another_format_is_reported_whatever_the_format_1_fields_hold() {
+    let mut bytes = sample();
+    bytes[40..42].copy_from_slice(&2u16.to_le_bytes());
+    // A count the length cannot hold, and tag and build that are not text.
+    bytes[42..44].copy_from_slice(&u16::MAX.to_le_bytes());
+    bytes[44..60].fill(0xff);
+    bytes[60..84].fill(0xff);
+    let h = peek(&bytes).unwrap();
+    assert_eq!(h.format, 2);
+    assert_eq!(h.length, bytes.len());
+    rehash(&mut bytes);
+    assert_eq!(parse(&bytes).unwrap_err(), Error::Format(2));
 }
 
 /// A pack with one entry rewritten and the hash made right again.
@@ -199,21 +205,21 @@ fn set(bytes: &mut [u8], at: usize, v: u32) {
 #[test]
 fn a_malformed_entry_is_an_error() {
     let past = with_entry(0, |e| set(e, 4, 4096 - 1));
-    assert_eq!(parse::<H>(&past).unwrap_err(), Error::Entry(0));
+    assert_eq!(parse(&past).unwrap_err(), Error::Entry(0));
     let long = with_entry(0, |e| set(e, 8, u32::MAX));
-    assert_eq!(parse::<H>(&long).unwrap_err(), Error::Entry(0));
+    assert_eq!(parse(&long).unwrap_err(), Error::Entry(0));
     let wrap = with_entry(0, |e| {
         set(e, 4, u32::MAX);
         set(e, 8, 8);
     });
-    assert_eq!(parse::<H>(&wrap).unwrap_err(), Error::Entry(0));
+    assert_eq!(parse(&wrap).unwrap_err(), Error::Entry(0));
     // Inside the header or the directory.
     let early = with_entry(0, |e| set(e, 4, 0));
-    assert_eq!(parse::<H>(&early).unwrap_err(), Error::Entry(0));
+    assert_eq!(parse(&early).unwrap_err(), Error::Entry(0));
     let early = with_entry(0, |e| set(e, 4, HEADER as u32));
-    assert_eq!(parse::<H>(&early).unwrap_err(), Error::Entry(0));
+    assert_eq!(parse(&early).unwrap_err(), Error::Entry(0));
     let name = with_entry(2, |e| e[12..14].copy_from_slice(&[0xff, 0xfe]));
-    assert_eq!(parse::<H>(&name).unwrap_err(), Error::Entry(2));
+    assert_eq!(parse(&name).unwrap_err(), Error::Entry(2));
 }
 
 #[test]
@@ -225,16 +231,13 @@ fn a_name_may_fill_its_field_without_a_nul() {
         bytes: b"f",
     };
     let bytes = pack("en", "", &[font], &[]).unwrap();
-    assert_eq!(
-        parse::<H>(&bytes).unwrap().font(&role, 400),
-        Some(&b"f"[..])
-    );
+    assert_eq!(parse(&bytes).unwrap().font(&role, 400), Some(&b"f"[..]));
 }
 
 #[test]
 fn unknown_kinds_are_skipped_by_those_who_look_for_a_kind() {
     let bytes = with_entry(1, |e| e[..2].copy_from_slice(&99u16.to_le_bytes()));
-    let pack = parse::<H>(&bytes).unwrap();
+    let pack = parse(&bytes).unwrap();
     assert_eq!(pack.entries().count(), 3);
     assert_eq!(pack.font("serif", 700), None);
     assert_eq!(pack.font("sans", 400), Some(&b"abcde"[..]));
@@ -257,30 +260,30 @@ fn a_malformed_strings_table_is_an_error() {
     // More keys than the entry holds slots for.
     for count in [1 << 30, u32::MAX, 5] {
         let bad = with_table(|t| set(t, 0, count));
-        assert_eq!(parse::<H>(&bad).unwrap_err(), Error::Strings, "{count}");
+        assert_eq!(parse(&bad).unwrap_err(), Error::Strings, "{count}");
     }
     // Text outside the table, wrapping, or inside the slots.
     let out = with_table(|t| set(t, 4, 1 << 20));
-    assert_eq!(parse::<H>(&out).unwrap_err(), Error::Strings);
+    assert_eq!(parse(&out).unwrap_err(), Error::Strings);
     let wrap = with_table(|t| {
         set(t, 4, u32::MAX);
         set(t, 8, 8);
     });
-    assert_eq!(parse::<H>(&wrap).unwrap_err(), Error::Strings);
+    assert_eq!(parse(&wrap).unwrap_err(), Error::Strings);
     let slots = with_table(|t| set(t, 4, 4));
-    assert_eq!(parse::<H>(&slots).unwrap_err(), Error::Strings);
+    assert_eq!(parse(&slots).unwrap_err(), Error::Strings);
     // Not UTF-8.
     let utf8 = with_table(|t| {
         let at = u32::from_le_bytes(t[4..8].try_into().unwrap()) as usize;
         t[at] = 0xff;
     });
-    assert_eq!(parse::<H>(&utf8).unwrap_err(), Error::Strings);
+    assert_eq!(parse(&utf8).unwrap_err(), Error::Strings);
     // An entry too short for its count, and one with no room for a count.
     for length in [12, 2] {
         let mut short = sample();
         set(&mut short, HEADER + ENTRY * 2 + 8, length);
         rehash(&mut short);
-        assert_eq!(parse::<H>(&short).unwrap_err(), Error::Strings, "{length}");
+        assert_eq!(parse(&short).unwrap_err(), Error::Strings, "{length}");
     }
 }
 
@@ -291,12 +294,12 @@ fn the_text_fields_must_be_text() {
         bad[at] = 0xff;
         rehash(&mut bad);
         assert_eq!(peek(&bad).unwrap_err(), Error::Text);
-        assert_eq!(parse::<H>(&bad).unwrap_err(), Error::Text);
+        assert_eq!(parse(&bad).unwrap_err(), Error::Text);
         // Text after the padding starts.
         let mut bad = sample();
         bad[at + 12] = b'x';
         rehash(&mut bad);
-        assert_eq!(parse::<H>(&bad).unwrap_err(), Error::Text);
+        assert_eq!(parse(&bad).unwrap_err(), Error::Text);
     }
 }
 
@@ -306,7 +309,7 @@ fn the_builder_refuses_what_does_not_fit() {
         let font = Font {
             role,
             weight: 400,
-            bytes: b"",
+            bytes: b"f",
         };
         pack(tag, build, &[font], &[]).unwrap_err()
     };
@@ -334,10 +337,7 @@ fn a_big_font_pads_to_pages() {
     };
     let bytes = pack("en", "", &[entry], &[]).unwrap();
     assert_eq!(bytes.len(), 3 * PAGE);
-    assert_eq!(
-        parse::<H>(&bytes).unwrap().font("emoji", 400),
-        Some(&font[..])
-    );
+    assert_eq!(parse(&bytes).unwrap().font("emoji", 400), Some(&font[..]));
 }
 
 #[test]
@@ -355,7 +355,7 @@ fn the_leading_fields_read_the_same_whatever_the_format() {
 #[test]
 fn an_entry_name_has_only_padding_after_its_first_nul() {
     let bad = with_entry(0, |e| e[12 + 5] = b'x');
-    assert_eq!(parse::<H>(&bad).unwrap_err(), Error::Entry(0));
+    assert_eq!(parse(&bad).unwrap_err(), Error::Entry(0));
 }
 
 #[test]
@@ -364,7 +364,7 @@ fn an_unknown_kind_that_is_malformed_is_still_refused() {
         e[..2].copy_from_slice(&99u16.to_le_bytes());
         set(e, 8, u32::MAX);
     });
-    assert_eq!(parse::<H>(&bad).unwrap_err(), Error::Entry(1));
+    assert_eq!(parse(&bad).unwrap_err(), Error::Entry(1));
 }
 
 #[test]
@@ -373,24 +373,86 @@ fn reserved_header_bytes_must_be_zero() {
         let mut bad = sample();
         bad[at] = 1;
         rehash(&mut bad);
-        assert_eq!(parse::<H>(&bad).unwrap_err(), Error::Reserved);
+        assert_eq!(parse(&bad).unwrap_err(), Error::Reserved);
     }
 }
 
 #[test]
 fn a_second_strings_table_is_refused() {
-    // The sample's entry 1 is a font; make it a second table by pointing it at the first.
-    let first = HEADER + ENTRY * 2;
-    let mut bytes = sample();
-    let (kind, off, len) = (
-        bytes[first..first + 2].to_vec(),
-        bytes[first + 4..first + 8].to_vec(),
-        bytes[first + 8..first + 12].to_vec(),
-    );
-    let second = HEADER + ENTRY;
-    bytes[second..second + 2].copy_from_slice(&kind);
-    bytes[second + 4..second + 8].copy_from_slice(&off);
-    bytes[second + 8..second + 12].copy_from_slice(&len);
+    // A font whose bytes are an empty table, made a second table.
+    let font = Font {
+        role: "sans",
+        weight: 400,
+        bytes: &[0; 4],
+    };
+    let mut bytes = pack("en", "", &[font], &[Some("a")]).unwrap();
+    bytes[HEADER..HEADER + 2].copy_from_slice(&KIND_STRINGS.to_le_bytes());
     rehash(&mut bytes);
-    assert_eq!(parse::<H>(&bytes).unwrap_err(), Error::Strings);
+    assert_eq!(parse(&bytes).unwrap_err(), Error::Strings);
+}
+
+#[test]
+fn a_duplicate_font_is_refused() {
+    let font = |role, weight| Font {
+        role,
+        weight,
+        bytes: b"f",
+    };
+    let same = [font("sans", 400), font("serif", 400), font("sans", 400)];
+    assert_eq!(
+        pack("en", "", &same, &[]).unwrap_err(),
+        BuildError::Duplicate
+    );
+    // The same role at another weight, and another role at the same one, are fine.
+    let fine = [font("sans", 400), font("sans", 700), font("serif", 400)];
+    assert!(parse(&pack("en", "", &fine, &[]).unwrap()).is_ok());
+    // A pack that has one anyway: entry 1 made a twin of entry 0.
+    let mut bytes = pack("en", "", &fine, &[]).unwrap();
+    let (a, b) = (HEADER, HEADER + ENTRY);
+    let twin = bytes[a + 2..a + 4].to_vec();
+    bytes[b + 2..b + 4].copy_from_slice(&twin);
+    rehash(&mut bytes);
+    assert_eq!(parse(&bytes).unwrap_err(), Error::Entry(1));
+}
+
+#[test]
+fn a_font_of_no_bytes_is_refused() {
+    let empty = Font {
+        role: "sans",
+        weight: 400,
+        bytes: b"",
+    };
+    assert_eq!(
+        pack("en", "", &[empty], &[]).unwrap_err(),
+        BuildError::Empty
+    );
+    let bad = with_entry(0, |e| set(e, 8, 0));
+    assert_eq!(parse(&bad).unwrap_err(), Error::Entry(0));
+}
+
+#[test]
+fn a_strings_slot_of_offset_zero_has_no_length() {
+    let bad = with_table(|t| set(t, 16, 1));
+    assert_eq!(parse(&bad).unwrap_err(), Error::Strings);
+    // (0, 0) is absent, as the sample's key 1 shows.
+    assert!(parse(&sample()).is_ok());
+}
+
+#[test]
+fn entries_do_not_overlap() {
+    // Entry 1 starts inside entry 0.
+    let inside = with_entry(1, |e| set(e, 4, HEADER as u32 + 3 * ENTRY as u32));
+    assert_eq!(parse(&inside).unwrap_err(), Error::Entry(1));
+    // Entry 0 reaches into entry 1.
+    let long = with_entry(0, |e| set(e, 8, 9));
+    assert_eq!(parse(&long).unwrap_err(), Error::Entry(1));
+    // Entries out of pack order.
+    let mut swapped = sample();
+    let (a, b) = (HEADER + 4, HEADER + ENTRY + 4);
+    let first = swapped[a..a + 8].to_vec();
+    let second = swapped[b..b + 8].to_vec();
+    swapped[a..a + 8].copy_from_slice(&second);
+    swapped[b..b + 8].copy_from_slice(&first);
+    rehash(&mut swapped);
+    assert!(parse(&swapped).is_err());
 }

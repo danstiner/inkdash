@@ -13,9 +13,11 @@
 //! hash does not cover. Both checks run on what the flash holds, with the held header standing
 //! in for the bytes not written yet. Nothing here allocates.
 
-use core::fmt;
+use std::fmt;
 
-use crate::{BODY, FORMAT, HEADER, PAGE, Sha256, peek};
+use sha2::{Digest, Sha256};
+
+use crate::{BODY, FORMAT, HEADER, PAGE, peek};
 
 /// The partition. Offsets are bytes from its start; sectors are [`PAGE`] bytes.
 pub trait Flash {
@@ -169,12 +171,12 @@ impl<'a, F: Flash> Writer<'a, F> {
         Ok(())
     }
 
-    /// Reads the partition back, checks the hash field with `H` and the signature with
+    /// Reads the partition back, checks the hash field and the signature with
     /// `verify`, then writes the header and reads it back. On `Ok` the pack is valid; an
     /// `Err` before the header write leaves the partition invalid. A failure of the write or of
     /// its read-back may leave the header there, and the next boot's `parse` decides.
     /// `scratch` is the one buffer the read-back uses.
-    pub fn finish<H: Sha256>(
+    pub fn finish(
         self,
         scratch: &mut [u8; PAGE],
         verify: &mut impl Verify,
@@ -186,23 +188,23 @@ impl<'a, F: Flash> Writer<'a, F> {
             return Err(Error::Incomplete);
         }
         let length = self.offer.size - PAGE;
-        let mut body = H::new();
-        let mut whole = H::new();
+        let mut body = Sha256::new();
+        let mut whole = Sha256::new();
         for at in (0..length).step_by(PAGE) {
             self.flash.read(at, scratch).map_err(Error::Flash)?;
             if at == 0 {
                 scratch[..HEADER].copy_from_slice(&self.held);
                 body.update(&scratch[BODY..]);
             } else {
-                body.update(scratch);
+                body.update(&scratch[..]);
             }
-            whole.update(scratch);
+            whole.update(&scratch[..]);
         }
-        if body.finish()[..] != self.held[4..BODY] {
+        if body.finalize()[..] != self.held[4..BODY] {
             return Err(Error::Hash);
         }
         self.flash.read(length, scratch).map_err(Error::Flash)?;
-        if !verify.verify(&whole.finish(), scratch) {
+        if !verify.verify(&whole.finalize().into(), scratch) {
             return Err(Error::Signature);
         }
         self.flash.write(0, &self.held).map_err(Error::Flash)?;
