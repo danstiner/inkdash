@@ -31,7 +31,7 @@ pub struct LocaleText {
     periods: Vec<u8>,
     /// The stand-alone short names, for a label on its own.
     weekdays: [String; 7],
-    /// The names as the weekday-and-time pattern writes them (German has `Mo.` there);
+    /// The names as the weekday-and-time pattern writes them;
     /// `None` when they are the stand-alone ones.
     weekdays_in_time: Option<[String; 7]>,
     digits: Option<[String; 10]>,
@@ -79,8 +79,6 @@ impl LocaleText {
         let periods = minicbor::to_vec(Periods::from(&periods[..])).ok()?;
 
         let weekdays = standalone_weekdays(prefs)?;
-        // As the weekday-and-time pattern writes them: German has `Mo.` there and `Mo`
-        // standing alone.
         let mut in_time: [String; 7] = Default::default();
         for (day, name) in in_time.iter_mut().enumerate() {
             *name = display(&at_day(day, 9, 5)?.text_of(parts::WEEKDAY)?);
