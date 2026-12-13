@@ -114,3 +114,29 @@ fn state_examples() {
     assert_eq!(include_bytes!("fixtures/state-v1.cbor").len(), 98);
     assert_eq!(include_bytes!("fixtures/state-v1-locale.cbor").len(), 176);
 }
+
+/// Seven full days: the widest label, the widest numbers, the widest times. A state may
+/// fragment, so this is held to no frame limit. An ordinary week, with times of 5 bytes,
+/// labels of 3 characters and small degrees, takes about 13 bytes a day.
+#[test]
+fn full_forecast() {
+    use protocol::weather::{Condition, DAYS_MAX, Day, Days, Forecast, LABEL_MAX, UtcSeconds};
+    let label = "é".repeat(LABEL_MAX / 2);
+    let days: Vec<Day> = (0..DAYS_MAX as i64)
+        .map(|n| Day {
+            starts: UtcSeconds(i64::MIN + n),
+            label: &label,
+            condition: Some(Condition::WindyVariant),
+            high: Some(i16::MIN),
+            low: Some(i16::MIN),
+        })
+        .collect();
+    let forecast = Forecast {
+        as_of: UtcSeconds(i64::MIN),
+        days: Days::new(&days).unwrap(),
+    };
+    let n = minicbor::to_vec(protocol::Widget::Weather(forecast))
+        .unwrap()
+        .len();
+    assert_eq!(n, 223);
+}

@@ -8,6 +8,7 @@ mod locale;
 mod secret;
 mod state;
 mod update;
+pub mod weather;
 mod wire;
 
 pub use build::{BUILD_MAX, Build};
