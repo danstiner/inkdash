@@ -4,33 +4,38 @@
 # command line; the values pass through files in a private folder that is removed on every exit.
 # Usage: scripts/provision.sh [--dummy] [--pin FILE] [--options FILE] [KEY | KEY=- | port=N]...
 #        scripts/provision.sh --show
-# Run it in a terminal with the E1003 plugged in.
+# Run it in a terminal with the E1003 plugged in. Prompts always use the terminal (/dev/tty).
 # No keys named: it asks for each setting (ssid, psk, host, port, token) and writes them all; the
-#   password and the token are not echoed, and the port is 8766 unless you type another.
+#   password and the token are not echoed, and the port is 8766 unless you type another. The
+#   password cannot be empty (the firmware joins WPA2 networks only). An existing pin on the device
+#   is kept unless --pin replaces it.
 # Keys named: it changes just those and keeps the rest. It reads the partition from the device,
 #   decodes it with ESP-IDF's NVS parser, builds the new image, checks that no other key differs,
 #   then writes it; nothing is written when no value would change. It stops with an error if the
 #   device lacks the full settings; run a full provision then. Like the full mode it rewrites the
 #   whole partition, so the Wi-Fi driver's and PHY's own namespaces are dropped; they re-create
-#   them. The blob `pin` is kept unless --pin replaces it.
-#   KEY alone asks for that value. KEY=- reads it from stdin (one trailing newline stripped), for
-#   one key per run; any prompts then read /dev/tty, so `token=- < FILE` works. port=N is the only
-#   key given as a value on the command line; the others are refused so a secret never lands in
-#   shell history or `ps`.
+#   them.
+#   KEY alone asks for that value; Enter on port keeps the device's port. KEY=- reads it from
+#   stdin (one line, UTF-8, one trailing newline stripped), for one key per run, so
+#   `token=- < FILE` works. port=N is the only key given as a value on the command line; the
+#   others are refused so a value never lands in shell history or `ps`.
+#   The key `pin` (with --pin FILE) replaces the pin blob; the pin is otherwise kept.
 # --dummy writes made-up values and asks nothing (no keys).
-# --pin FILE writes FILE (a public certificate) as the blob `pin`, in either mode.
+# --pin FILE is the pin: a public certificate stored as the blob `pin`. With named keys, name pin.
 # --options FILE takes the token from the add-on options JSON's device_token (needs jq), in
-#   either mode; naming token as well means the same; not with token=-.
+#   either mode; with named keys, name token; not with token=-.
 # --show lists each key in the device's partition as set or missing (pin: present or missing),
 #   never a value, and writes nothing.
-# --image FILE (for tests) uses a partition image file instead of the device: it is read, and
-#   the result is written back to it.
+# --image FILE (for tests) uses a partition image file instead of the device: it is read (a full
+#   provision may start from a missing file), and the result is written back to it.
 # Environment: ESPFLASH_PORT, as for flash.sh; INKDASH_EMBUILD for another firmware/.embuild.
 # The key names are firmware/src/settings.rs's; keep the two in step.
 set -eu
+# Never trace: under bash -x a prompted or stdin value would be printed.
+set +x
 
 usage="usage: $0 [--dummy] [--pin FILE] [--options FILE] [KEY | KEY=- | port=N]... | --show
-keys: ssid psk host port token"
+keys: ssid psk host port token pin (pin needs --pin FILE)"
 fail_usage() { echo "error: $1" >&2; echo "$usage" >&2; exit 2; }
 
 dummy=
@@ -66,8 +71,9 @@ while [ $# -gt 0 ]; do
             value=${1#*=}
             case "$key" in
                 ssid|psk|host|token)
-                    [ "$value" = - ] || fail_usage "$key is secret on the command line; use the prompt ($key) or $key=- on stdin."
+                    [ "$value" = - ] || fail_usage "a $key value on the command line would land in shell history; use the prompt ($key) or $key=- with the value on stdin."
                     ;;
+                pin) fail_usage "pin takes no value; name pin with --pin FILE." ;;
                 port)
                     if [ "$value" != - ]; then
                         case "$value" in
@@ -85,7 +91,7 @@ while [ $# -gt 0 ]; do
                 stdin_key=$key
             fi
             ;;
-        ssid|psk|host|port|token) add_key "$1" ;;
+        ssid|psk|host|port|token|pin) add_key "$1" ;;
         *) fail_usage "unknown key." ;;
     esac
     shift
@@ -93,13 +99,17 @@ done
 
 if [ -n "$show" ]; then
     if [ -n "$dummy$pin$options$keys" ]; then
-        fail_usage "--show goes with nothing but --image."
+        fail_usage "--show goes with no keys and no other option."
     fi
 elif [ -n "$dummy" ] && [ -n "$keys$options" ]; then
     fail_usage "--dummy goes with no keys and no --options (--pin is fine)."
 fi
 if [ -n "$pin" ] && [ ! -f "$pin" ]; then
     fail_usage "the --pin file is not a file."
+fi
+if [ -n "$keys" ]; then
+    if have_key pin && [ -z "$pin" ]; then fail_usage "pin needs --pin FILE."; fi
+    if [ -n "$pin" ] && ! have_key pin; then fail_usage "--pin gives the pin; name pin or no keys."; fi
 fi
 if [ -n "$options" ]; then
     [ -f "$options" ] || fail_usage "the --options file is not a file."
@@ -123,21 +133,14 @@ else
 fi
 prompts=
 for key in $all; do
-    if [ -n "$dummy" ] || [ "$key" = "$stdin_key" ]; then continue; fi
+    if [ -n "$dummy" ] || [ "$key" = "$stdin_key" ] || [ "$key" = pin ]; then continue; fi
     if [ "$key" = port ] && [ -n "$port_lit" ]; then continue; fi
     if [ "$key" = token ] && [ -n "$options" ]; then continue; fi
     prompts=1
 done
-if [ -n "$prompts" ]; then
-    if [ -n "$stdin_key" ]; then
-        if ! (: < /dev/tty) 2> /dev/null; then
-            echo "error: there is no terminal to ask on; run this in your own terminal." >&2
-            exit 1
-        fi
-    elif [ ! -t 0 ]; then
-        echo "error: input is not a terminal; run this in your own terminal (or use --dummy)." >&2
-        exit 1
-    fi
+if [ -n "$prompts" ] && ! (: < /dev/tty) 2> /dev/null; then
+    echo "error: there is no terminal to ask on; run this in your own terminal." >&2
+    exit 1
 fi
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -146,29 +149,20 @@ cd "$root"
 umask 077
 work=$(mktemp -d)
 restore_tty() {
-    [ -n "$prompts" ] || return 0
-    if [ -n "$stdin_key" ]; then { stty echo < /dev/tty; } 2>/dev/null || true
-    elif [ -t 0 ]; then stty echo 2>/dev/null || true; fi
+    [ -z "$prompts" ] || { stty echo < /dev/tty; } 2>/dev/null || true
 }
 cleanup() { restore_tty; rm -rf "$work"; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-# ask NAME PROMPT [secret]: reads into the variable NAME, with no echo for a secret. With stdin
-# taken by a KEY=-, it reads the terminal.
+# ask NAME PROMPT [secret]: reads a line from the terminal into the variable NAME, with no echo
+# for a secret. It always reads /dev/tty, so stdin stays free for a KEY=-.
 ask() {
     [ "${3:-}" = secret ] && hide=1 || hide=
     printf '%s: ' "$2" >&2
-    if [ -n "$stdin_key" ]; then
-        if [ -n "$hide" ]; then stty -echo < /dev/tty; fi
-        IFS= read -r "$1" < /dev/tty || true
-        if [ -n "$hide" ]; then stty echo < /dev/tty; fi
-    else
-        if [ -n "$hide" ] && [ -t 0 ]; then stty -echo; fi
-        IFS= read -r "$1" || true
-        if [ -n "$hide" ] && [ -t 0 ]; then stty echo; fi
-    fi
-    if [ -n "$hide" ]; then printf '\n' >&2; fi
+    if [ -n "$hide" ]; then stty -echo < /dev/tty; fi
+    IFS= read -r "$1" < /dev/tty || true
+    if [ -n "$hide" ]; then stty echo < /dev/tty; printf '\n' >&2; fi
 }
 
 # The partition's place comes from the table the firmware is flashed with.
@@ -209,7 +203,9 @@ find_serial() {
 }
 
 helper=$root/scripts/provision_nvs.py
-if [ -n "$show$keys" ]; then
+mkdir "$work/new"
+# A full provision without --pin reads the device too, to keep a pin it holds.
+if [ -n "$show$keys" ] || [ -z "$pin" ]; then
     # The parser that ships with the ESP-IDF the firmware builds with.
     tool=$(ls -d "$embuild"/esp-idf/*/components/nvs_flash/nvs_partition_tool \
         "$embuild"/espressif/esp-idf/*/components/nvs_flash/nvs_partition_tool 2>/dev/null | head -n 1 || true)
@@ -218,9 +214,13 @@ if [ -n "$show$keys" ]; then
         exit 1
     fi
     if [ -n "$image" ]; then
-        [ -f "$image" ] || { echo "error: the --image is not a file." >&2; exit 2; }
-        [ "$(wc -c < "$image")" -eq $((size)) ] || { echo "error: the --image is not $size bytes." >&2; exit 2; }
-        cp "$image" "$work/device.bin"
+        if [ -f "$image" ]; then
+            [ "$(wc -c < "$image")" -eq $((size)) ] || { echo "error: the --image is not $size bytes." >&2; exit 2; }
+            cp "$image" "$work/device.bin"
+        elif [ -n "$show$keys" ]; then
+            echo "error: the --image is not a file." >&2
+            exit 2
+        fi
     else
         find_serial
         espflash read-flash -p "$serial" -B 230400 "$offset" "$size" "$work/device.bin" > "$work/espflash.log" 2>&1 || {
@@ -232,12 +232,21 @@ if [ -n "$show$keys" ]; then
         "$python" -I "$helper" show "$tool" "$work/device.bin" "$work/device.json" || exit 1
         exit 0
     fi
-    "$python" -I "$helper" decode "$tool" "$work/device.bin" "$work/device.json" || exit 1
+    if [ -z "$keys" ]; then
+        if [ -f "$work/device.bin" ] && "$python" -I "$helper" dump "$tool" "$work/device.bin" "$work/new/pin" 2> /dev/null; then
+            if [ -f "$work/new/pin" ]; then echo "keeping the pin the device holds." >&2; fi
+        else
+            echo "note: the device holds no readable settings; writing without a pin." >&2
+        fi
+    else
+        "$python" -I "$helper" decode "$tool" "$work/device.bin" "$work/device.json" || exit 1
+    fi
 fi
 
 # The new values, one file per key in $work/new.
-mkdir "$work/new"
+named=$keys
 for key in $all; do
+    if [ "$key" = pin ]; then continue; fi
     if [ -n "$dummy" ]; then
         case "$key" in
             ssid) printf '%s' dummy-network ;;
@@ -257,6 +266,7 @@ for key in $all; do
             head -c $(($(wc -c < "$work/new/$key") - 1)) "$work/new/$key" > "$work/new/$key.cut"
             mv "$work/new/$key.cut" "$work/new/$key"
         fi
+        "$python" -I "$helper" line "$work/new/$key" "$key" || exit 1
     elif [ "$key" = port ] && [ -n "$port_lit" ]; then
         printf '%s' "$port_lit" > "$work/new/port"
     else
@@ -264,14 +274,21 @@ for key in $all; do
             ssid) ask val "Wi-Fi network name" ;;
             psk) ask val "Wi-Fi password" secret ;;
             host) ask val "Add-on host" ;;
-            port) ask val "Add-on port [8766]"; val=${val:-8766} ;;
+            port)
+                if [ -n "$keys" ]; then ask val "Add-on port [keep the device's]"; else ask val "Add-on port [8766]"; val=${val:-8766}; fi
+                ;;
             token) ask val "Add-on token" secret ;;
         esac
         printf '%s' "$val" > "$work/new/$key"
         val=
+        if [ "$key" = port ] && [ ! -s "$work/new/port" ]; then
+            # Named port answered with Enter: the device's port stays.
+            named=$(printf ',%s,' "$named" | sed 's/,port,/,/; s/^,//; s/,$//')
+            continue
+        fi
     fi
     case "$key" in
-        ssid|host|token)
+        ssid|psk|host|token)
             if [ ! -s "$work/new/$key" ]; then
                 echo "error: the value for $key is empty." >&2
                 exit 1
@@ -293,7 +310,6 @@ done
 if [ -n "$pin" ]; then cp "$pin" "$work/new/pin"; fi
 
 if [ -n "$keys" ]; then
-    named=$keys${pin:+,pin}
     "$python" -I "$helper" plan "$work/device.json" "$work" "$named" || exit 1
 else
     # Each string goes in as a file, so the CSV holds no value and needs no quoting.
@@ -306,7 +322,7 @@ else
         echo "host,file,string,$work/new/host"
         echo "port,data,u16,$(cat "$work/new/port")"
         echo "token,file,string,$work/new/token"
-        if [ -n "$pin" ]; then echo "pin,file,binary,$work/new/pin"; fi
+        if [ -f "$work/new/pin" ]; then echo "pin,file,binary,$work/new/pin"; fi
     } > "$work/nvs.csv"
 fi
 (cd "$work" && "$python" -I -m esp_idf_nvs_partition_gen generate --outdir "$work" nvs.csv nvs.bin "$size") > "$work/generator.log" 2>&1 || {

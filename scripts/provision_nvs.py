@@ -5,6 +5,8 @@ Run as `python -I provision_nvs.py COMMAND ...`. It never prints a value, only k
 values live in files in provision.sh's private folder.
   decode TOOLDIR IMAGE OUT   decode IMAGE with ESP-IDF's nvs_tool.py into OUT (checked)
   show   TOOLDIR IMAGE OUT   decode IMAGE (unchecked) and print each key as set or missing
+  dump   TOOLDIR IMAGE PIN   decode IMAGE (unchecked) and write the blob `pin`, if any, to PIN
+  line   FILE KEY            check that a value read from stdin is one line of UTF-8
   plan   DEVICE WORK KEYS    write WORK/nvs.csv: DEVICE's values, with KEYS (`pin` too) taken from WORK/new/
   compare DEVICE NEW WORK KEYS  check the generated image against the device's; print each key
 """
@@ -110,6 +112,27 @@ def cmd_show(tooldir, image, out):
         print("%s: %s" % (key, word))
 
 
+def cmd_dump(tooldir, image, pin):
+    out = pin + ".json"
+    run_tool(tooldir, image, out)
+    found = entries(out)
+    os.remove(out)
+    if "pin" in found:
+        with open(pin, "wb") as f:
+            f.write(base64.b64decode(found["pin"][1]))
+
+
+def cmd_line(path, key):
+    with open(path, "rb") as f:
+        raw = f.read()
+    if b"\n" in raw or b"\r" in raw:
+        fail("the value for %s on stdin must be one line, with no carriage return." % key)
+    try:
+        raw.decode("utf-8")
+    except UnicodeDecodeError:
+        fail("the value for %s on stdin is not UTF-8." % key)
+
+
 def cmd_plan(device, work, keys):
     found = entries(device)
     named = split(keys)
@@ -166,7 +189,7 @@ def cmd_compare(device, new, work, keys):
 
 
 def main(argv):
-    commands = {"decode": (cmd_decode, 3), "show": (cmd_show, 3), "plan": (cmd_plan, 3), "compare": (cmd_compare, 4)}
+    commands = {"decode": (cmd_decode, 3), "show": (cmd_show, 3), "dump": (cmd_dump, 3), "line": (cmd_line, 2), "plan": (cmd_plan, 3), "compare": (cmd_compare, 4)}
     if len(argv) < 2 or argv[1] not in commands or len(argv) != commands[argv[1]][1] + 2:
         fail("usage: provision_nvs.py decode|plan|compare ...")
     commands[argv[1]][0](*argv[2:])
