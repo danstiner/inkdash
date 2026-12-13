@@ -2,8 +2,12 @@
 //! what it runs. The device asks for one chunk at a time and writes it before asking for the
 //! next, so a transfer is `Offer`, then `Want` and `Chunk` in turn, then `Outcome`.
 //!
-//! One offer stands per connection: the add-on sends no `Offer` until it has the `Outcome`
-//! of the last. A device that is offered again mid-transfer fails the transfer.
+//! One offer stands at a time: until its `Outcome` or the close of the connection. The add-on
+//! offers again after an `Outcome`. A second `Offer` before the first's `Outcome`, whether
+//! the device is waiting or mid-transfer, is a protocol error, and the device answers
+//! `Failed(Protocol)` for the held offer. The add-on's only way to withdraw an offer is to
+//! close the connection; it learns whether the device is ready from the device's `Report`,
+//! which is sent again when the slot state changes.
 
 use std::fmt;
 
@@ -328,9 +332,9 @@ impl fmt::Display for Report {
 /// The add-on has an image the device should have. The offer stands until its [`Outcome`] or
 /// until the connection closes; the device starts it when its own conditions allow, by
 /// sending the first [`Want`], and may wait as long as it likes. One attempt uses the offer
-/// up, and the add-on offers again after the `Outcome`. The add-on sends no other offer
-/// before then; a device that gets one mid-transfer fails the transfer with
-/// [`Reason::Protocol`].
+/// up, and the add-on offers again after the `Outcome`. A second offer before then, waiting or
+/// mid-transfer, is a protocol error: the device answers `Failed(`[`Reason::Protocol`]`)` for
+/// the held offer. Only closing the connection withdraws an offer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Offer {
     #[n(0)]
@@ -431,7 +435,7 @@ pub enum Reason {
     /// No signature, or one by a key this app does not trust.
     #[n(10)]
     Unsigned,
-    /// The add-on broke a rule of the protocol, as by offering while a transfer was in flight.
+    /// The add-on broke a rule of the protocol, as by offering again before the outcome of the held offer.
     #[n(12)]
     Protocol,
 }

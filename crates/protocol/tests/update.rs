@@ -142,12 +142,17 @@ fn messages_have_the_bytes_the_wire_pins() {
         assert_eq!(encode(&message), bytes);
         assert_eq!(from_device(&bytes).unwrap(), Read::Message(message));
     }
-    // A reason that is new, and an empty locale, built-in-free.
-    let low = outcome(Kind::App, Verdict::Refused(Reason::Protocol));
+    // The highest reason index, `Protocol`; and 0 and 11, removed reasons, are not read.
+    let highest = outcome(Kind::App, Verdict::Refused(Reason::Protocol));
     assert_eq!(
-        encode(&FromDevice::Outcome(low)),
+        encode(&FromDevice::Outcome(highest)),
         cat(&[&[0x84, 1, 0, 2, 0x84, 0], &id_bytes(5), &[1, 0x0c]])
     );
+    for removed in [0, 0x0b] {
+        let bytes = cat(&[&[0x84, 1, 0, 2, 0x84, 0], &id_bytes(5), &[1, removed]]);
+        assert!(from_device(&bytes).is_err(), "reason {removed} is removed");
+    }
+    // An empty locale, built-in-free.
     let bare = Report {
         locale: Held::Empty,
         using: Using::Pack,

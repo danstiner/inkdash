@@ -10,11 +10,14 @@
 /// What the firmware knows that bears on starting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Facts {
-    /// The running app awaits confirmation.
+    /// The running app awaits confirmation. This holds back every image, language packs
+    /// included, on purpose: a pack update restarts the device, which must not get in the way
+    /// of confirming the app, and an app update would erase the slot a rollback needs.
     pub pending: bool,
 }
 
-/// Whether the device may start pulling the offer it holds.
+/// Whether the device may start pulling the offer it holds. A pending app holds back both
+/// kinds of image: an app, and a language pack whose update restarts the device.
 pub fn may_start(facts: Facts) -> bool {
     !facts.pending
 }
