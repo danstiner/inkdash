@@ -35,7 +35,7 @@ pub struct Idle;
 /// Never written to: `Idle` never starts.
 impl Target for Idle {
     fn begin(&mut self, _: &Offer) -> Result<(), crate::Begin> {
-        Err(crate::Begin::Refused(Reason::TooLarge))
+        Err(crate::Begin::Refused(Reason::Unsupported))
     }
 
     fn write(&mut self, _: u32, _: &[u8]) -> Result<(), crate::Fault> {
@@ -363,15 +363,27 @@ fn run_session<S: Read + Write>(
         if let Some(offer) = link.held() {
             let facts = updates.facts();
             if may_start(facts) {
+                let started = Instant::now();
                 match pull_held(&mut ws, &offer, facts, updates, link, sink) {
                     Pulled::NotYet => {}
                     Pulled::Ended(verdict) => {
-                        log::info!("pulled an offer of {} bytes: {verdict:?}", offer.size);
+                        log_verdict(&offer, verdict, started.elapsed());
                         link.release();
                         last_heard = Instant::now();
                         pinged = None;
                     }
-                    Pulled::UpdateNeeded(_) => return closed("the add-on needs a newer protocol"),
+                    // As outside a pull: the status is set and the session carries on. The target
+                    // is aborted and no outcome goes out, so the offer is dropped.
+                    Pulled::UpdateNeeded(_) => {
+                        log::info!("the add-on speaks a newer protocol; dropping its offer");
+                        for change in link.update_needed() {
+                            sink(change, link);
+                        }
+                        sink(Change::Heard, link);
+                        link.release();
+                        last_heard = Instant::now();
+                        pinged = None;
+                    }
                     Pulled::Lost => return closed("the link went during a pull"),
                 }
             }
@@ -400,6 +412,22 @@ fn run_session<S: Read + Write>(
                 pinged = Some(now);
             }
             None => {}
+        }
+    }
+}
+
+fn log_verdict(offer: &Offer, verdict: Verdict, took: Duration) {
+    match verdict {
+        Verdict::Written => log::info!(
+            "offer of {} bytes written in {} ms",
+            offer.size,
+            took.as_millis()
+        ),
+        Verdict::Refused(reason) => {
+            log::info!("offer of {} bytes refused: {reason:?}", offer.size);
+        }
+        Verdict::Failed(reason) => {
+            log::warn!("offer of {} bytes failed: {reason:?}", offer.size);
         }
     }
 }
@@ -486,8 +514,7 @@ fn send_outcome<S: Read + Write>(ws: &mut WebSocket<S>, offer: &Offer, verdict: 
         verdict,
     };
     let Ok(len) = encode_into(&FromDevice::Outcome(outcome), &mut buf) else {
-        log::error!("link: the outcome does not fit its buffer");
-        return true;
+        unreachable!("an outcome fits {} bytes", buf.len());
     };
     match ws.send(Message::Binary(Bytes::copy_from_slice(&buf[..len]))) {
         Ok(()) => true,

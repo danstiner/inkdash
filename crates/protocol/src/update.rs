@@ -438,6 +438,9 @@ pub enum Reason {
     /// The add-on broke a rule of the protocol, as by offering again before the outcome of the held offer.
     #[n(12)]
     Protocol,
+    /// This device cannot take updates of this kind yet.
+    #[n(13)]
+    Unsupported,
 }
 
 /// How a transfer ended.

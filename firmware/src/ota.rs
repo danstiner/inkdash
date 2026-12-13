@@ -386,15 +386,14 @@ impl link::Updates for Updates {
 }
 
 /// Refuses every offer: OTA writes are not built yet, so nothing is erased or written.
-/// `TooLarge` is the nearest reason, and the add-on does not offer a refused image again on
-/// this connection.
+/// The add-on does not offer a refused image again on this connection.
 impl Target for Updates {
     fn begin(&mut self, offer: &Offer) -> Result<(), Begin> {
-        log::info!(
+        log::debug!(
             "updates over Wi-Fi are not built yet; refusing an offer of {} bytes",
             offer.size
         );
-        Err(Begin::Refused(Reason::TooLarge))
+        Err(Begin::Refused(Reason::Unsupported))
     }
 
     fn write(&mut self, _: u32, _: &[u8]) -> Result<(), Fault> {

@@ -679,3 +679,29 @@ fn state_frames_between_chunks_reach_the_sink() {
     assert!(changes.contains(&Change::State));
     assert!(link.state().is_some());
 }
+
+#[test]
+fn a_newer_protocol_mid_pull_sets_the_status_and_the_session_carries_on() {
+    let (listener, port) = listener();
+    let handle = pulling(port, Rig::default());
+    let (mut ws, _) = accept(&listener);
+    say(&mut ws, &ToDevice::Offer(offer(1, 2 * CHUNK)));
+    assert!(matches!(next(&mut ws, LONG), Some(FromDevice::Want(w)) if w.index == 0));
+    // Another major than this build's, with a body it never reads.
+    ws.send(Message::Binary(vec![0x84, 2, 0, 3, 0].into()))
+        .unwrap();
+    // No outcome, and no second pull of the dropped offer.
+    assert!(next(&mut ws, SHORT).is_none(), "answered or pulled again");
+    // The session is up: a state frame is still heard.
+    ws.send(Message::Binary(state().into())).unwrap();
+    assert!(next(&mut ws, SHORT).is_none());
+    ws.close(None).ok();
+    let (end, link, changes) = handle.join().unwrap();
+    assert_eq!(end, End::Closed);
+    assert!(changes.contains(&Change::Status(Status::UpdateNeeded)));
+    assert!(
+        changes.contains(&Change::State),
+        "the session stopped hearing"
+    );
+    assert!(link.held().is_none());
+}

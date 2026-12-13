@@ -237,6 +237,14 @@ impl Link {
         self.set_status(Status::Online, changes);
     }
 
+    /// A newer protocol was heard where the link read it itself, as in a pull: the same
+    /// status as when `heard` reads it.
+    pub fn update_needed(&mut self) -> Changes {
+        let mut changes = Changes::default();
+        self.set_status(Status::UpdateNeeded, &mut changes);
+        changes
+    }
+
     fn set_status(&mut self, status: Status, changes: &mut Changes) {
         if self.status != status {
             self.status = status;
