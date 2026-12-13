@@ -10,8 +10,8 @@ use std::time::Instant;
 use link::report::{Facts, REPORT_BYTES, report};
 use link::{Change, Link, Status};
 use protocol::{
-    Clock, Context, DashState, Day, FromDevice, Held, LayoutId, Slot, SlotState, Slots, TimeZone,
-    ToDevice, Using, UtcMillis, Why, Widget, encode, encode_into, overview,
+    Clock, Context, DashState, Day, FromDevice, Held, LayoutId, Report, Slot, SlotState, Slots,
+    TimeZone, ToDevice, Using, UtcMillis, Why, Widget, encode, encode_into, overview,
 };
 
 thread_local! {
@@ -126,6 +126,15 @@ fn hearing_frames_allocates_nothing() {
     let reported = report(black_box(&facts))
         .ok()
         .and_then(|r| encode_into(&FromDevice::Report(r), black_box(&mut buf)).ok());
+    // What the session does on each pass: ask, compare with what it sent, send on a difference.
+    let made = report(black_box(&facts)).ok();
+    let mut sent = made;
+    let again = made.is_some_and(|r| black_box(sent) != Some(r));
+    sent = black_box(sent).map(|r| Report {
+        state: SlotState::Pending,
+        ..r
+    });
+    let differs = made.is_some_and(|r| sent != Some(r));
     let state_seen = link.state().is_some();
     let allocations = calls() - before;
 
@@ -133,6 +142,7 @@ fn hearing_frames_allocates_nothing() {
     assert_eq!(black_box(changed), 3);
     assert!(lost.contains(Change::Status(Status::Lost)));
     assert!(state_seen);
+    assert!(!again && differs);
     assert!(reported.is_some_and(|n| n > 0));
     assert_eq!(
         allocations, 0,

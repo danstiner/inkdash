@@ -149,5 +149,6 @@ pub fn install() -> Result<Chosen, slint::PlatformError> {
     }
     ui::fonts::install_collection(collection)?;
     let _ = USING.set(chosen.using());
+    crate::ota::facts_changed();
     Ok(chosen)
 }
