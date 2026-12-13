@@ -584,6 +584,18 @@ fn main() {
                 offline::dashboard_offline_golden,
             ),
             Case::new(
+                "the_update_icon_is_in_the_tray_as_one_small_update",
+                offline::the_update_icon_is_in_the_tray_as_one_small_update,
+            ),
+            Case::new(
+                "dashboard_updating_golden",
+                offline::dashboard_updating_golden,
+            ),
+            Case::new(
+                "dashboard_offline_updating_golden",
+                offline::dashboard_offline_updating_golden,
+            ),
+            Case::new(
                 "a_cut_reports_its_box_in_screen_pixels",
                 cuts::a_cut_reports_its_box_in_screen_pixels,
             ),

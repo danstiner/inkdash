@@ -23,21 +23,31 @@ struct Panel {
 struct Look {
     minute: Option<i64>,
     offline: bool,
+    updating: bool,
 }
 
 const CLOCK: Look = Look {
     minute: Some(9 * 60 + 41),
     offline: false,
+    updating: false,
 };
 const NO_CLOCK: Look = Look {
     minute: None,
     offline: false,
+    updating: false,
 };
 
 impl Look {
     fn offline(self) -> Look {
         Look {
             offline: true,
+            ..self
+        }
+    }
+
+    fn updating(self) -> Look {
+        Look {
+            updating: true,
             ..self
         }
     }
@@ -218,10 +228,12 @@ fn say_look(app: &ui::App, home: &DashState<'_>, look: Look, widest: &mut Widest
     let seen = match look.minute {
         Some(minute) => Seen {
             offline: look.offline,
+            updating: look.updating,
             ..seen(home, minute)
         },
         None => Seen {
             offline: look.offline,
+            updating: look.updating,
             ..Seen::default()
         },
     };
@@ -244,4 +256,40 @@ fn golden_of(look: Look, name: &str) -> Result<(), String> {
 /// The dashboard with a clock, and the mark under its date.
 pub fn dashboard_offline_golden() -> Result<(), String> {
     golden_of(CLOCK.offline(), "dashboard-offline")
+}
+
+/// The tray's two 24-px icons side by side, centred on the screen: the offline mark, then the
+/// update's.
+const TRAY_PAIR: Rect = Rect::new(912, 1376, 48, 24);
+
+/// The update icon is the tray's, with a clock or without, and comes and goes as one small
+/// update. Beside the offline mark, it is the tray's second icon.
+pub fn the_update_icon_is_in_the_tray_as_one_small_update() -> Result<(), String> {
+    for look in [CLOCK, NO_CLOCK] {
+        let mut panel = Panel::new(look);
+        let on = panel.to(look.updating());
+        eq(on.len(), 1)?;
+        eq(on[0].1, Waveform::Gc16)?;
+        eq(MARGIN_STRIP.holds(on[0].0), true)?;
+        eq(on[0].0.w <= 40 && on[0].0.h <= 32, true)?;
+        let off = panel.to(look);
+        eq(off.len(), 1)?;
+        eq(off[0].0, on[0].0)?;
+    }
+    // Without a clock the offline mark is already in the tray, and the icon joins it.
+    let mut panel = Panel::new(NO_CLOCK.offline());
+    let both = panel.to(NO_CLOCK.offline().updating());
+    eq(both.len(), 1)?;
+    eq(TRAY_PAIR.holds(both[0].0), true)?;
+    eq(both[0].0.w > 24, true)
+}
+
+/// The dashboard with a clock, and the update icon in the tray.
+pub fn dashboard_updating_golden() -> Result<(), String> {
+    golden_of(CLOCK.updating(), "dashboard-updating")
+}
+
+/// The dashboard with no clock, and the offline mark and the update icon in the tray.
+pub fn dashboard_offline_updating_golden() -> Result<(), String> {
+    golden_of(NO_CLOCK.offline().updating(), "dashboard-offline-updating")
 }

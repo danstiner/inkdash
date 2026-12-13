@@ -3,6 +3,8 @@
 
 use std::time::Duration;
 
+use slint::ComponentHandle;
+
 use crate::device::Device;
 use crate::io::Io;
 use render::{Direction, Event, Runner};
@@ -78,6 +80,8 @@ impl Page {
 /// Runs when the app is made: a tap on a button is logged by its name.
 pub fn started(app: &ui::App) {
     app.on_tapped(|name| log::info!("tap hit button {name}"));
+    // The update icon, for a look at it on the panel.
+    app.global::<ui::Status>().set_updating(true);
 }
 
 /// Runs for each event the runner hands over, before the page turns for it: a tap on the

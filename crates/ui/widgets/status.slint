@@ -9,8 +9,13 @@ export global Status {
     in property <bool> offline;
     // The clock is on the screen, and says so under its date; without one, the tray does.
     in property <bool> clock;
-    // The icons in the tray, left to right.
-    out property <[string]> tray: self.offline && !self.clock ? ["cloud-off"] : [];
+    // An update is being fetched or installed.
+    in property <bool> updating;
+    // The icons in the tray, left to right: the offline mark, when it is not under the clock's
+    // date, then the update's.
+    out property <[string]> tray: self.offline && !self.clock
+        ? (self.updating ? ["cloud-off", "download"] : ["cloud-off"])
+        : (self.updating ? ["download"] : []);
 }
 
 // The icon and the word after it, in the style of the clock's date. The caller gives x and the

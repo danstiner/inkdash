@@ -60,6 +60,8 @@ pub struct Live {
     drawn: ClockText,
     /// Whether the mark that the add-on is out of reach is on the panel.
     offline: bool,
+    /// Whether the update icon is on the panel.
+    updating: bool,
     /// When the clock next changes, as of the last look.
     due: Option<UtcMillis>,
     /// The local day of the last cleanup, or of the first look.
@@ -75,6 +77,7 @@ impl Live {
             widest,
             drawn: ClockText::default(),
             offline: false,
+            updating: false,
             due: None,
             cleaned: None,
         }
@@ -83,7 +86,7 @@ impl Live {
     /// How long the loop may wait with nothing to do: until the next visible change.
     pub fn wait(&self) -> Duration {
         let state = self.held.state();
-        let seen = seen(&self.held, state.as_ref(), self.offline);
+        let seen = seen(&self.held, state.as_ref(), (self.offline, self.updating));
         dashboard::change_in(&seen).map_or(IDLE, clock::real)
     }
 
@@ -96,12 +99,13 @@ impl Live {
         let ticked = matches!((self.due, clock::now()), (Some(due), Some(now)) if now >= due);
         // Read after the take: a post that ends the mark has cleared it already.
         let offline = io.offline();
-        let marked = offline != self.offline;
+        let updating = io.updating();
+        let marked = offline != self.offline || updating != self.updating;
         if !posted && !ticked && !marked {
             return;
         }
         let state = self.held.state();
-        let seen = seen(&self.held, state.as_ref(), offline);
+        let seen = seen(&self.held, state.as_ref(), (offline, updating));
         let text = dashboard::clock_text(&seen, &mut self.widest);
         self.due = dashboard::changes_at(&seen);
         if text == self.drawn && !marked {
@@ -116,10 +120,14 @@ impl Live {
         let midnight = today.is_some_and(|d| dashboard::cleanup_due(d, self.cleaned));
         self.cleaned = self.cleaned.max(today);
         self.drawn = text;
-        self.offline = offline;
-        if marked {
+        if offline != self.offline {
             log::info!("offline mark {}", if offline { "on" } else { "off" });
         }
+        if updating != self.updating {
+            log::info!("update icon {}", if updating { "on" } else { "off" });
+        }
+        self.offline = offline;
+        self.updating = updating;
         let device = runner.controller();
         device.refresh_temperature();
         let widest = &mut self.widest;
@@ -134,7 +142,7 @@ impl Live {
             log::debug!("time {}: render {ms} ms", self.drawn.time);
         }
         if marked {
-            log::debug!("offline mark: render {ms} ms");
+            log::debug!("tray marks: render {ms} ms");
         }
         if midnight {
             // One pass: the digits and the names, and with them everything left in DU or black
@@ -149,12 +157,17 @@ impl Live {
 }
 
 /// What the device has seen: the update, and the wall clock.
-fn seen<'a>(held: &'a Update, state: Option<&'a DashState<'a>>, offline: bool) -> Seen<'a> {
+fn seen<'a>(
+    held: &'a Update,
+    state: Option<&'a DashState<'a>>,
+    (offline, updating): (bool, bool),
+) -> Seen<'a> {
     Seen {
         state,
         heard: held.heard,
         last_heard: held.last_heard,
         now: clock::now(),
         offline,
+        updating,
     }
 }
