@@ -12,17 +12,18 @@
 //! | 44 | tag, 16 bytes, NUL-padded BCP-47 (`en`, `pt-BR`) |
 //! | 60 | build, 24 bytes, NUL-padded: the version of the tree that made it, for logs |
 //! | 84 | reserved, zero |
-//! | 96 | entries, 44 bytes each: kind (u16), weight (u16), offset (u32), length (u32), name (32 bytes) |
+//! | 96 | entries, 44 bytes each: kind (u16), reserved (u16, zero), offset (u32), length (u32), name (32 bytes) |
 //!
 //! The leading fields (magic, hash, length, format) are frozen across every format, so
 //! [`peek`] can report a pack of a format it does not read. The rest of the header is format 1's.
 //!
 //! Offsets are in bytes from the start of the pack. Entries are in pack order: each starts at or
-//! after the end of the one before it (the first after the directory), so none overlap. A font
-//! entry's name is its role (`sans`, `serif`, `emoji`) — what the styles ask for, not a typeface;
-//! the pack does not check them. Its weight is the slot the text styles ask for (400, 500, 700),
-//! not necessarily the font's own weight, and its bytes are a font file, never empty. No two
-//! fonts share a role and weight. A strings entry (at most one) is a table, see [`Strings`].
+//! after the end of the one before it (the first after the directory), so none overlap. A name
+//! is opaque and matched exactly. A font entry is named `<role>-<weight>` (`sans-400`,
+//! `serif-700`, `emoji-500`): the role and the slot the text styles ask for, not a typeface or
+//! necessarily the font's own weight. Its bytes are a font file, never empty. No two entries
+//! share a kind and name. A strings entry (named `strings`, at most one) is a table, see
+//! [`Strings`].
 //! Every entry must be well formed, whatever its kind; entries of a kind this crate does not know
 //! are then skipped. The pack's [`id`](Header::id) is the first 16 bytes of its hash. Bytes
 //! after the pack's length (the signature sector) are not covered.
@@ -52,7 +53,7 @@ pub const TAG: usize = 16;
 pub const BUILD: usize = 24;
 pub const NAME: usize = 32;
 
-/// Entry kind: a font file, named by its role.
+/// Entry kind: a font file, named `<role>-<weight>`.
 pub const KIND_FONT: u16 = 1;
 /// Entry kind: the strings table.
 pub const KIND_STRINGS: u16 = 2;
@@ -73,7 +74,7 @@ pub enum Error {
     /// The tag or the build is not text (format 1).
     Text,
     /// Entry `i` is malformed: its name, its bytes outside the pack, inside the header or the
-    /// entries before it, a font with no bytes or a second of a role and weight.
+    /// entries before it, a font with no bytes, a non-zero reserved field or a second of a kind and name.
     Entry(usize),
     /// The strings table is malformed, or there is more than one.
     Strings,
@@ -214,8 +215,6 @@ impl fmt::Debug for Pack<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry<'a> {
     pub kind: u16,
-    /// The slot the text styles ask for (400, 500, 700); not necessarily the font's own weight.
-    pub weight: u16,
     pub name: &'a str,
     pub bytes: &'a [u8],
 }
@@ -247,6 +246,9 @@ pub fn parse(bytes: &[u8]) -> Result<Pack<'_>, Error> {
         }
         taken = end;
         let entry = pack.entry(i)?;
+        if u16_at(pack.bytes, HEADER + ENTRY * i + 2) != 0 {
+            return Err(Error::Entry(i));
+        }
         match entry.kind {
             KIND_FONT => {
                 if entry.bytes.is_empty() {
@@ -254,9 +256,7 @@ pub fn parse(bytes: &[u8]) -> Result<Pack<'_>, Error> {
                 }
                 for j in 0..i {
                     let other = pack.entry(j)?;
-                    if (other.kind, other.weight, other.name)
-                        == (KIND_FONT, entry.weight, entry.name)
-                    {
+                    if (other.kind, other.name) == (KIND_FONT, entry.name) {
                         return Err(Error::Entry(i));
                     }
                 }
@@ -306,7 +306,6 @@ impl<'a> Pack<'a> {
         let (offset, end) = self.range(i)?;
         Ok(Entry {
             kind: u16_at(self.bytes, at),
-            weight: u16_at(self.bytes, at + 2),
             name,
             bytes: &self.bytes[offset..end],
         })
@@ -318,10 +317,10 @@ impl<'a> Pack<'a> {
         (0..self.header.count).filter_map(|i| self.entry(i).ok())
     }
 
-    /// The font for `role` at `weight`.
-    pub fn font(&self, role: &str, weight: u16) -> Option<&'a [u8]> {
+    /// The font entry named `name` (`sans-400`).
+    pub fn font(&self, name: &str) -> Option<&'a [u8]> {
         self.entries()
-            .find(|e| e.kind == KIND_FONT && e.name == role && e.weight == weight)
+            .find(|e| e.kind == KIND_FONT && e.name == name)
             .map(|e| e.bytes)
     }
 
