@@ -2,11 +2,16 @@
 # Build the firmware, flash it to the E1003 and record SECONDS of its log in out/device.log.
 # Usage: scripts/flash.sh [--first] [SECONDS]
 # Environment: FEATURES (cargo features to build with), LOG (the log's path), UNTIL (a line
-# that ends the recording early, as a regular expression).
+# that ends the recording early, as a regular expression), PACK (a file to write to the locale
+# partition instead of the build's pack, to see how the device copes with a damaged or empty
+# one; it must fit the partition as the build's pack must. A file of 0xFF bytes stands in for an
+# erased partition, and 4096 of them suffice, since the pack's magic is in the first sector).
 # It never erases nvs: the settings scripts/provision.sh wrote live there.
 # It flashes the bootloader esp-idf-sys built, which has app rollback; espflash's own does not.
-# It also writes the fonts image to the fonts partition; espflash skips the write when the flash
-# already holds the same image (its checksum matches) and verifies it after writing.
+# It also writes the English locale pack this build made to the locale partition; espflash skips
+# the write when the flash already holds the same pack (its checksum matches) and verifies it
+# after writing. The first 8 bytes of the pack's 16-byte id, in hex, go to out/locale.id.
+# The partition table is written on every flash.
 # Every flash erases otadata, so the image flashed is the one that boots.
 # --first also erases coredump and log, which an earlier layout may have left data in.
 set -eu
@@ -38,18 +43,24 @@ out_dir_of() {
     grep -F '"reason":"build-script-executed"' "$messages" | grep -F -- "$1" \
         | sed 's/.*"out_dir":"\([^"]*\)".*/\1/' | tail -n 1
 }
-fonts_dir=$(out_dir_of '/crates/ui#')
-fonts=${fonts_dir:+$fonts_dir/fonts.img}
-fonts_at=$(awk -F'[ ,]+' '$1 == "fonts" { print $4 }' firmware/partitions.csv)
+ui_dir=$(out_dir_of '/crates/ui#')
+pack=${ui_dir:+$ui_dir/locale-en.pack}
+locale_at=$(awk -F'[ ,]+' '$1 == "locale" { print $4 }' firmware/partitions.csv)
 sys_dir=$(out_dir_of 'esp-idf-sys')
 bootloader=${sys_dir:+$sys_dir/build/bootloader/bootloader.bin}
-for file in "${fonts:-}" "${bootloader:-}"; do
+for file in "${pack:-}" "${bootloader:-}"; do
     if [ ! -f "$file" ]; then
         echo "error: a file of this build is missing: ${file:-no out dir in the cargo output}." >&2
         echo "Flashing without the bootloader would leave espflash's, which has no app rollback." >&2
         exit 1
     fi
 done
+
+if [ -n "${PACK:-}" ]; then
+    [ -f "$PACK" ] || { echo "error: PACK=$PACK is not a file." >&2; exit 1; }
+    pack=$PACK
+    echo "warning: writing $PACK to the locale partition instead of this build's pack." >&2
+fi
 
 if [ -n "${ESPFLASH_PORT:-}" ]; then
     port=$ESPFLASH_PORT
@@ -73,15 +84,17 @@ for pid in $(lsof -t "$port" 2>/dev/null || true); do
 done
 sleep 1
 
-# The image must fit its partition. The fonts are written without a reset, so the old app does not
+# The pack must fit its partition. It is written without a reset, so the old app does not
 # boot between the steps; espflash skips a write whose checksum already matches.
-fonts_room=$(awk -F'[ ,]+' '$1 == "fonts" { print $5 }' firmware/partitions.csv)
-fonts_size=$(wc -c < "$fonts")
-if [ "$fonts_size" -gt "$((fonts_room))" ]; then
-    echo "error: the fonts image is $fonts_size bytes; the fonts partition holds $((fonts_room))." >&2
+locale_room=$(awk -F'[ ,]+' '$1 == "locale" { print $5 }' firmware/partitions.csv)
+pack_size=$(wc -c < "$pack")
+if [ "$pack_size" -gt "$((locale_room))" ]; then
+    echo "error: the locale pack is $pack_size bytes; the locale partition holds $((locale_room))." >&2
     exit 1
 fi
-espflash write-bin --after no-reset -p "$port" -B 230400 "$fonts_at" "$fonts"
+mkdir -p out
+od -An -tx1 -j4 -N8 "$pack" | tr -d ' \n' > out/locale.id
+espflash write-bin --after no-reset -p "$port" -B 230400 "$locale_at" "$pack"
 
 if [ -n "$first" ]; then
     set -- --erase-parts otadata,coredump,log

@@ -106,6 +106,8 @@ fn dial(addr: SocketAddr) -> Arc<Mutex<Receiver<String>>> {
             stream,
             &settings,
             &timing,
+            None,
+            &mut || None,
             &mut Link::new(8 * 1024),
             &mut sink,
         );

@@ -1,4 +1,4 @@
-//! Hearing frames allocates nothing once the link is made.
+//! Hearing frames, and making the report that is sent, allocate nothing once the link is made.
 //!
 //! The count is per thread, so a neighbouring test or the harness is not counted.
 
@@ -7,10 +7,11 @@ use std::cell::Cell;
 use std::hint::black_box;
 use std::time::Instant;
 
+use link::report::{Boot, Facts, REPORT_BYTES, Running, report};
 use link::{Change, Link, Status};
 use protocol::{
-    Clock, Context, DashState, Day, LayoutId, Slot, Slots, TimeZone, ToDevice, UtcMillis, Widget,
-    encode, overview,
+    Clock, Context, DashState, Day, FromDevice, Held, LayoutId, Slot, Slots, TimeZone, ToDevice,
+    Using, UtcMillis, Why, Widget, encode, encode_into, overview,
 };
 
 thread_local! {
@@ -101,6 +102,8 @@ fn hearing_frames_allocates_nothing() {
     let mut long = third.clone();
     long.push(0);
     let t = Instant::now();
+    let sha = [7_u8; 32];
+    let mut buf = [0_u8; REPORT_BYTES];
 
     let before = calls();
     let mut changed = 0;
@@ -112,6 +115,34 @@ fn hearing_frames_allocates_nothing() {
     }
     link.closed(t);
     let lost = black_box(&mut link).tick(black_box(t + link::GRACE));
+    // The snapshot's making and its confirmation, then the report from it, encoded.
+    let mut running = Running::new(
+        black_box("ota_0"),
+        black_box(Boot::Unverified),
+        black_box(&sha),
+    )
+    .ok();
+    let facts = |running: Running| Facts {
+        running,
+        locale: Held::Empty,
+        using: Using::BuiltIn(Why::NoPack),
+    };
+    let reported = running.and_then(|r| {
+        encode_into(
+            &FromDevice::Report(report(black_box(&facts(r)))),
+            black_box(&mut buf),
+        )
+        .ok()
+    });
+    // What the session does on each pass: ask, compare with what it sent, send on a difference.
+    let made = running.map(|r| report(black_box(&facts(r))));
+    let sent = made;
+    let again = made.is_some_and(|r| black_box(sent) != Some(r));
+    if let Some(r) = running.as_mut() {
+        r.confirmed();
+    }
+    let confirmed = running.map(|r| report(black_box(&facts(r))));
+    let differs = made.is_some_and(|r| confirmed != Some(r));
     let state_seen = link.state().is_some();
     let allocations = calls() - before;
 
@@ -119,5 +150,10 @@ fn hearing_frames_allocates_nothing() {
     assert_eq!(black_box(changed), 3);
     assert!(lost.contains(Change::Status(Status::Lost)));
     assert!(state_seen);
-    assert_eq!(allocations, 0, "hearing frames must not touch the heap");
+    assert!(!again && differs);
+    assert!(reported.is_some_and(|n| n > 0));
+    assert_eq!(
+        allocations, 0,
+        "hearing frames and the report must not touch the heap"
+    );
 }
