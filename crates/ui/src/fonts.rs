@@ -20,10 +20,11 @@ pub const FAMILIES: [&str; 3] = [EMOJI, SANS, SERIF];
 const SCRIPTS: [[u8; 4]; 1] = [*b"Latn"];
 
 /// The fonts the styles need, in fallback order, from files.in: a pack must hold every one.
-pub const REQUIRED: [(&str, u16); 6] = {
+/// Each is (the entry's name, `<role>-<weight>`; the family; the weight).
+pub const REQUIRED: [(&str, &str, u16); 6] = {
     macro_rules! files {
         ($(($role:expr, $weight:expr, $file:literal, $advances:tt, $kern:expr, $copies:tt)),* $(,)?) => {
-            [$(($role, $weight as u16)),*]
+            [$((concat!($role, "-", $weight), $role, $weight as u16)),*]
         };
     }
     include!("../files.in")
@@ -45,6 +46,8 @@ static FALLBACK: &[u8] =
 #[cfg(feature = "embedded-fonts")]
 pub struct FontFile {
     pub file: &'static str,
+    /// The pack entry's name, `<role>-<weight>`.
+    pub name: &'static str,
     pub role: &'static str,
     pub weight: u16,
     pub bytes: &'static [u8],
@@ -55,6 +58,7 @@ macro_rules! latin {
     ($role:expr, $weight:expr, $file:literal) => {
         FontFile {
             file: $file,
+            name: concat!($role, "-", $weight),
             role: $role,
             weight: $weight,
             // The patched file build.rs wrote.
@@ -106,8 +110,8 @@ pub enum LoadError {
     Unmapped(String),
     /// Not a pack, or damaged, or of a format this program does not read.
     Pack(localepack::Error),
-    /// A pack without a font the styles need.
-    Missing { role: &'static str, weight: u16 },
+    /// A pack without a font the styles need, by its entry's name.
+    Missing { name: &'static str },
     /// A font entry that is not one font file.
     BadFont { role: String, weight: u16 },
     /// A font whose table the reader cannot read: one text drawing relies on.
@@ -139,7 +143,7 @@ impl std::fmt::Display for LoadError {
         match self {
             LoadError::Unmapped(why) => f.write_str(why),
             LoadError::Pack(e) => e.fmt(f),
-            LoadError::Missing { role, weight } => write!(f, "no font {role} {weight}"),
+            LoadError::Missing { name } => write!(f, "no font {name}"),
             LoadError::BadFont { role, weight } => {
                 write!(f, "{role} {weight} is not one font")
             }
@@ -161,10 +165,8 @@ impl std::error::Error for LoadError {}
 /// on any thread, apart from the one that draws.
 pub fn check(bytes: &'static [u8]) -> Result<localepack::Pack<'static>, LoadError> {
     let pack = localepack::parse(bytes).map_err(LoadError::Pack)?;
-    for (role, weight) in REQUIRED {
-        let bytes = pack
-            .font(role, weight)
-            .ok_or(LoadError::Missing { role, weight })?;
+    for (name, role, weight) in REQUIRED {
+        let bytes = pack.font(name).ok_or(LoadError::Missing { name })?;
         check_tables(bytes).map_err(|(table, why)| LoadError::BadTable {
             role,
             weight,
@@ -184,15 +186,14 @@ pub fn load(
 }
 
 /// The collection of a pack [`check`] accepted: the fonts the styles need, each registered at
-/// its entry's weight, the slot the styles ask for.
+/// its family and weight, the slot the styles ask for. Any other entry is skipped, so a later
+/// pack of this format may add fonts.
 pub fn collection_from(
     pack: &localepack::Pack<'static>,
 ) -> Result<fontique::Collection, LoadError> {
     let mut fonts = Vec::new();
-    for (role, weight) in REQUIRED {
-        let bytes = pack
-            .font(role, weight)
-            .ok_or(LoadError::Missing { role, weight })?;
+    for (name, role, weight) in REQUIRED {
+        let bytes = pack.font(name).ok_or(LoadError::Missing { name })?;
         fonts.push(Font {
             role,
             weight,
@@ -474,14 +475,39 @@ mod tests {
         let fonts: Vec<_> = FILES
             .iter()
             .map(|f| localepack::Font {
-                role: f.role,
-                weight: f.weight,
+                name: f.name,
                 bytes: f.bytes,
             })
             .collect();
         let other = leaked(localepack::pack("pt-BR", "other", &fonts, &[Some("x")]).unwrap());
         let (collection, pack) = load(other).unwrap();
         assert_eq!(pack.header().tag.as_str(), "pt-BR");
+        assert_eq!(registered_in(collection), registered());
+    }
+
+    #[test]
+    fn a_font_entry_with_another_name_is_skipped() {
+        let mut fonts: Vec<_> = FILES
+            .iter()
+            .map(|f| localepack::Font {
+                name: f.name,
+                bytes: f.bytes,
+            })
+            .collect();
+        // A weight and a role this build does not ask for, one of them not even a font file.
+        fonts.insert(
+            1,
+            localepack::Font {
+                name: "sans-300",
+                bytes: FILES[0].bytes,
+            },
+        );
+        fonts.push(localepack::Font {
+            name: "mono-400",
+            bytes: b"not a font",
+        });
+        let (collection, pack) = load(pack_of(&fonts)).expect("extra entries are skipped");
+        assert_eq!(pack.entries().count(), FILES.len() + 2);
         assert_eq!(registered_in(collection), registered());
     }
 
@@ -505,12 +531,12 @@ mod tests {
         assert_eq!(err.kind(), "format");
         // A required font missing.
         let one = [localepack::Font {
-            role: SANS,
-            weight: 500,
+            name: "sans-500",
             bytes: FALLBACK,
         }];
         let err = failed(load(pack_of(&one)));
-        assert!(matches!(err, LoadError::Missing { .. }), "{err}");
+        assert_eq!(err, LoadError::Missing { name: "sans-400" });
+        assert_eq!(err.to_string(), "no font sans-400");
         assert_eq!(err.kind(), "missing font");
     }
 
@@ -520,8 +546,7 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(i, f)| localepack::Font {
-                role: f.role,
-                weight: f.weight,
+                name: f.name,
                 bytes: if i == 2 { b"not a font" } else { f.bytes },
             })
             .collect();
@@ -546,8 +571,7 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(i, f)| localepack::Font {
-                role: f.role,
-                weight: f.weight,
+                name: f.name,
                 bytes: if i == 2 { FILES[1].bytes } else { f.bytes },
             })
             .collect();
@@ -568,8 +592,7 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(j, f)| localepack::Font {
-                role: f.role,
-                weight: f.weight,
+                name: f.name,
                 bytes: if j == i { &bytes } else { f.bytes },
             })
             .collect();
@@ -609,8 +632,9 @@ mod tests {
 
     #[test]
     fn the_required_fonts_are_the_files() {
-        let files: Vec<(&str, u16)> = FILES.iter().map(|f| (f.role, f.weight)).collect();
+        let files: Vec<_> = FILES.iter().map(|f| (f.name, f.role, f.weight)).collect();
         assert_eq!(files, REQUIRED);
+        assert_eq!(REQUIRED[0].0, "sans-400");
     }
 
     #[test]
@@ -768,8 +792,7 @@ mod tests {
     #[test]
     fn choose_falls_back_to_the_built_in_font_on_every_error() {
         let one = [localepack::Font {
-            role: SANS,
-            weight: 500,
+            name: "sans-500",
             bytes: FALLBACK,
         }];
         let unchecked = localepack::parse(pack_of(&one)).unwrap();
