@@ -15,28 +15,31 @@
 #   mode it rewrites the whole partition, so the Wi-Fi driver's and PHY's own namespaces are
 #   dropped; they re-create them. The blob `pin` is kept.
 # --token-file reads the token from PATH (one trailing newline stripped) instead of asking;
-#   only with --only token.
+#   only with --only token. --options PATH instead reads the add-on options JSON file's
+#   device_token (needs jq); not together with --token-file.
 # --image FILE (for tests, with --only) uses a partition image file instead of the device, and
 #   writes the result back to it.
 # Environment: ESPFLASH_PORT, as for flash.sh; INKDASH_EMBUILD for another firmware/.embuild.
 # The key names are firmware/src/settings.rs's; keep the two in step.
 set -eu
 
-usage="usage: $0 [--dummy] [--pin CERT_FILE] | --only KEY[,KEY...] [--token-file PATH]"
+usage="usage: $0 [--dummy] [--pin CERT_FILE] | --only KEY[,KEY...] [--token-file PATH | --options PATH]"
 dummy=
 pin=
 only=
 token_file=
+options=
 image=
 while [ $# -gt 0 ]; do
     case "$1" in
         --dummy) dummy=1 ;;
-        --pin|--only|--token-file|--image)
+        --pin|--only|--token-file|--options|--image)
             [ $# -ge 2 ] || { echo "$usage" >&2; exit 2; }
             case "$1" in
                 --pin) pin=$2 ;;
                 --only) only=$2 ;;
                 --token-file) token_file=$2 ;;
+                --options) options=$2 ;;
                 --image) image=$2 ;;
             esac
             shift
@@ -69,17 +72,29 @@ if [ -n "$only" ]; then
         echo "error: --only names no key." >&2
         exit 2
     fi
-elif [ -n "$token_file" ] || [ -n "$image" ]; then
-    echo "error: --token-file and --image go with --only." >&2
+elif [ -n "$token_file" ] || [ -n "$options" ] || [ -n "$image" ]; then
+    echo "error: --token-file, --options and --image go with --only." >&2
     exit 2
 fi
-if [ -n "$token_file" ]; then
+if [ -n "$token_file" ] && [ -n "$options" ]; then
+    echo "error: --token-file and --options are alternatives." >&2
+    exit 2
+fi
+if [ -n "$token_file$options" ]; then
     case ",$only_keys," in
         *,token,*) ;;
-        *) echo "error: --token-file needs token in --only." >&2; exit 2 ;;
+        *) echo "error: --token-file and --options need token in --only." >&2; exit 2 ;;
     esac
-    if [ ! -f "$token_file" ]; then
+    if [ -n "$token_file" ] && [ ! -f "$token_file" ]; then
         echo "error: the --token-file is not a file." >&2
+        exit 2
+    fi
+    if [ -n "$options" ] && [ ! -f "$options" ]; then
+        echo "error: the --options file is not a file." >&2
+        exit 2
+    fi
+    if [ -n "$options" ] && ! command -v jq > /dev/null; then
+        echo "error: --options needs jq." >&2
         exit 2
     fi
 fi
@@ -183,7 +198,7 @@ if [ -n "$only" ]; then
         [ "$(wc -c < "$image")" -eq $((size)) ] || { echo "error: the --image is not $size bytes." >&2; exit 2; }
         cp "$image" "$work/device.bin"
     else
-        if [ ! -t 0 ] && { [ -z "$token_file" ] || [ "$only_keys" != token ]; }; then
+        if [ ! -t 0 ] && { [ -z "$token_file$options" ] || [ "$only_keys" != token ]; }; then
             echo "error: input is not a terminal; run this in your own terminal." >&2
             exit 1
         fi
@@ -205,6 +220,12 @@ if [ -n "$only" ]; then
         if [ -s "$work/new/token" ] && [ "$(tail -c 1 "$work/new/token" | od -An -tx1 | tr -d ' ')" = 0a ]; then
             head -c $(($(wc -c < "$work/new/token") - 1)) "$token_file" > "$work/new/token"
         fi
+    elif [ -n "$options" ]; then
+        jq -j '.device_token // empty | strings' "$options" > "$work/new/token" 2> /dev/null || {
+            echo "error: the --options file has no readable device_token." >&2
+            exit 1
+        }
+        token_file=$options
     else
         case ",$only_keys," in *,token,*) ask token "Add-on token" secret ;; esac
     fi
