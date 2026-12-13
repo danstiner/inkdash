@@ -2,7 +2,7 @@
 //! what it runs. The device asks for one chunk at a time and writes it before asking for the
 //! next, so a transfer is `Offer`, then `Want` and `Chunk` in turn, then `Outcome`.
 //!
-//! One offer is in flight at a time: the add-on sends no `Offer` until it has the `Outcome`
+//! One offer stands per connection: the add-on sends no `Offer` until it has the `Outcome`
 //! of the last. A device that is offered again mid-transfer fails the transfer.
 
 use std::fmt;
@@ -325,8 +325,11 @@ impl fmt::Display for Report {
     }
 }
 
-/// The add-on has an image the device may take. The add-on sends no other offer until it has
-/// the [`Outcome`] of this one; a device that gets one anyway fails the transfer with
+/// The add-on has an image the device should have. The offer stands until its [`Outcome`] or
+/// until the connection closes; the device starts it when its own conditions allow, by
+/// sending the first [`Want`], and may wait as long as it likes. One attempt uses the offer
+/// up, and the add-on offers again after the `Outcome`. The add-on sends no other offer
+/// before then; a device that gets one mid-transfer fails the transfer with
 /// [`Reason::Protocol`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Offer {
@@ -403,9 +406,6 @@ fn check_index(index: u32) -> Result<(), &'static str> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 #[cbor(index_only)]
 pub enum Reason {
-    /// The running app is not confirmed yet.
-    #[n(0)]
-    Pending,
     #[n(1)]
     TooLarge,
     /// The offered image is the one the device already has.
@@ -431,9 +431,6 @@ pub enum Reason {
     /// No signature, or one by a key this app does not trust.
     #[n(10)]
     Unsigned,
-    /// The battery is too low to begin.
-    #[n(11)]
-    LowBattery,
     /// The add-on broke a rule of the protocol, as by offering while a transfer was in flight.
     #[n(12)]
     Protocol,

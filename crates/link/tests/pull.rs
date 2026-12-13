@@ -292,7 +292,7 @@ fn an_offer_over_the_limit_is_refused_before_a_want() {
 
 #[test]
 fn a_target_that_will_not_begin_is_refused_with_its_reason() {
-    for reason in [Reason::Pending, Reason::AlreadyHere, Reason::LowBattery] {
+    for reason in [Reason::TooLarge, Reason::AlreadyHere] {
         let mut addon = Addon::new(image(100));
         let mut target = Memory::new(1 << 20);
         target.refuse = Some(reason);

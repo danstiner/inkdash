@@ -130,8 +130,8 @@ fn messages_have_the_bytes_the_wire_pins() {
             cat(&[&[0x84, 1, 0, 2, 0x83, 0], &id_bytes(5), &[0]]),
         ),
         (
-            FromDevice::Outcome(outcome(Kind::Locale, Verdict::Refused(Reason::Pending))),
-            cat(&[&[0x84, 1, 0, 2, 0x84, 1], &id_bytes(5), &[1, 0]]),
+            FromDevice::Outcome(outcome(Kind::Locale, Verdict::Refused(Reason::TooLarge))),
+            cat(&[&[0x84, 1, 0, 2, 0x84, 1], &id_bytes(5), &[1, 1]]),
         ),
         (
             FromDevice::Outcome(outcome(Kind::App, Verdict::Failed(Reason::Verify))),
@@ -143,10 +143,10 @@ fn messages_have_the_bytes_the_wire_pins() {
         assert_eq!(from_device(&bytes).unwrap(), Read::Message(message));
     }
     // A reason that is new, and an empty locale, built-in-free.
-    let low = outcome(Kind::App, Verdict::Refused(Reason::LowBattery));
+    let low = outcome(Kind::App, Verdict::Refused(Reason::Protocol));
     assert_eq!(
         encode(&FromDevice::Outcome(low)),
-        cat(&[&[0x84, 1, 0, 2, 0x84, 0], &id_bytes(5), &[1, 0x0b]])
+        cat(&[&[0x84, 1, 0, 2, 0x84, 0], &id_bytes(5), &[1, 0x0c]])
     );
     let bare = Report {
         locale: Held::Empty,
@@ -263,7 +263,6 @@ fn every_message_round_trips() {
         }));
     }
     let reasons = [
-        Reason::Pending,
         Reason::TooLarge,
         Reason::AlreadyHere,
         Reason::WrongProject,
@@ -274,7 +273,6 @@ fn every_message_round_trips() {
         Reason::TimedOut,
         Reason::Unreadable,
         Reason::Unsigned,
-        Reason::LowBattery,
         Reason::Protocol,
     ];
     for kind in [Kind::App, Kind::Locale] {
@@ -573,9 +571,9 @@ fn an_outcome_has_a_reason_exactly_when_it_did_not_succeed() {
         })
     };
     assert!(from_device(&outcome(0, None)).is_ok());
-    assert!(from_device(&outcome(1, Some(0))).is_ok());
-    assert!(from_device(&outcome(2, Some(0))).is_ok());
-    assert!(from_device(&outcome(0, Some(0))).is_err());
+    assert!(from_device(&outcome(1, Some(1))).is_ok());
+    assert!(from_device(&outcome(2, Some(1))).is_ok());
+    assert!(from_device(&outcome(0, Some(1))).is_err());
     assert!(from_device(&outcome(1, None)).is_err());
     assert!(from_device(&outcome(2, None)).is_err());
     assert!(from_device(&outcome(3, None)).is_err());
