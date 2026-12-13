@@ -123,7 +123,7 @@ pub fn install() -> Result<Chosen, slint::PlatformError> {
         );
     }
     ui::fonts::install_collection(collection)?;
-    // Taken with the fonts or not at all; set once, read when the app is made.
+    // Taken with the fonts or not at all.
     let taken = ui::fonts::strings_of(verdict(), &chosen);
     match taken {
         Some(strings) => log::debug!("strings: {} keys from the pack", strings.len()),
