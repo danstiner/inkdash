@@ -1,7 +1,7 @@
 //! The fonts, from the `locale` partition; the built-in Latin font when it cannot be used.
 
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
@@ -42,25 +42,15 @@ static VERDICT: OnceLock<Result<Pack<'static>, LoadError>> = OnceLock::new();
 static HELD: OnceLock<Held> = OnceLock::new();
 static USING: OnceLock<Using> = OnceLock::new();
 
-/// What the report says of the fonts, waiting up to `wait` for the UI thread to install them,
-/// which it does early in start-up and the link may beat it. `Using::BuiltIn(Why::NotSettled)`
-/// when it has not by then. `None` when not even the check has finished, so there is nothing
-/// to say about the partition.
-pub fn facts(wait: Duration) -> Option<(Held, Using)> {
-    let until = Instant::now() + wait;
-    loop {
-        if let Some(held) = HELD.get() {
-            if let Some(using) = USING.get() {
-                return Some((*held, *using));
-            }
-            if Instant::now() >= until {
-                return Some((*held, Using::BuiltIn(Why::NotSettled)));
-            }
-        } else if Instant::now() >= until {
-            return None;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
+/// What the report says of the fonts, from what is known now; it never waits. The pack check
+/// runs while the panel sets up and the UI thread installs the fonts early, and the link may
+/// beat either: the partition is then `Held::NotChecked` and the fonts
+/// `Using::BuiltIn(Why::NotSettled)`.
+pub fn facts() -> (Held, Using) {
+    (
+        HELD.get().copied().unwrap_or(Held::NotChecked),
+        USING.get().copied().unwrap_or(Using::BuiltIn(Why::NotSettled)),
+    )
 }
 
 /// The stack of the checking thread: the hash, the font reader and the error text.
@@ -76,8 +66,9 @@ fn verdict() -> &'static Result<Pack<'static>, LoadError> {
             }
         };
         let t = Instant::now();
+        let peeked = localepack::peek(bytes);
         let checked = ui::fonts::check(bytes);
-        let _ = HELD.set(ui::fonts::held(bytes, &checked));
+        let _ = HELD.set(ui::fonts::held(&peeked, &checked));
         let ms = t.elapsed().as_millis();
         match &checked {
             Ok(pack) => {
@@ -92,7 +83,7 @@ fn verdict() -> &'static Result<Pack<'static>, LoadError> {
                     header.id()[..8].iter().map(|b| format!("{b:02x}")).collect::<String>()
                 );
                 for e in pack.entries() {
-                    log::debug!("{} {}: {} bytes", e.name, e.weight, e.bytes.len());
+                    log::debug!("{}: {} bytes", e.name, e.bytes.len());
                 }
             }
             Err(e) => log::debug!("locale pack refused after {ms} ms: {e}"),

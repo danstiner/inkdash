@@ -333,48 +333,21 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
     )
 }
 
-/// How long the report waits for the UI thread to install the fonts. The check is already in
-/// by then (it runs while the panel sets up), but registering can still fall back.
-const FONTS_WAIT: Duration = Duration::from_secs(5);
-
-/// What the device runs, for the add-on. Made on each attempt to connect, never per frame.
-/// `None` says why in the log; the link then connects without a report.
+/// What the device runs, for the add-on. Made on each connection that opens, never per frame,
+/// and from what is known at once: the running slot from the snapshot taken at boot, and the
+/// fonts as far as they have settled (see `fonts::facts`). `None` only when the slot is
+/// unknown, which is logged as an error.
 fn running() -> Option<protocol::Report> {
-    // The watcher holds the one `EspOta` for a moment now and then.
-    let mut tries = 0;
-    let slot = loop {
-        match ota::running() {
-            Ok(slot) => break slot,
-            Err(e) if tries == 9 => {
-                log::warn!("link: no report, the running slot: {e:?}");
-                return None;
-            }
-            Err(_) => {
-                tries += 1;
-                std::thread::sleep(Duration::from_millis(50));
-            }
-        }
-    };
-    let (slot_label, state, elf_sha256) = slot;
-    let Some((locale, using)) = fonts::facts(FONTS_WAIT) else {
-        log::warn!("link: no report, the locale pack check has not finished");
-        return None;
-    };
-    let facts = Facts {
-        slot_label: &slot_label,
-        state,
-        elf_sha256: &elf_sha256,
+    let running = ota::running()
+        .inspect_err(|e| log::error!("link: no report, {e}"))
+        .ok()?;
+    let (locale, using) = fonts::facts();
+    let report = report(&Facts {
+        running,
         locale,
         using,
-        battery: None,
-    };
-    let report = report(&facts)
-        .inspect_err(|e| log::warn!("link: no report, {e}"))
-        .ok()?;
-    log::info!(
-        "link: reporting app {} in {slot_label} ({state:?}), locale {locale:?}, using {using:?}",
-        report.app
-    );
+    });
+    log::debug!("report: {report}");
     Some(report)
 }
 

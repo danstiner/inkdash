@@ -155,14 +155,14 @@ fn pack_fonts() {
             "{file} ({role}) is in slot {slot} but is {own:?}"
         );
     }
-    let fonts: Vec<localepack::Font> = FILES
+    let names: Vec<(String, &Vec<u8>)> = FILES
         .iter()
         .zip(&bytes)
-        .map(|(&(role, weight, ..), bytes)| localepack::Font {
-            role,
-            weight,
-            bytes,
-        })
+        .map(|(&(role, weight, ..), bytes)| (format!("{role}-{weight}"), bytes))
+        .collect();
+    let fonts: Vec<localepack::Font> = names
+        .iter()
+        .map(|(name, bytes)| localepack::Font { name, bytes })
         .collect();
     let build = env::var("CARGO_PKG_VERSION").unwrap();
     let pack = localepack::pack("en", &build, &fonts, &[]).expect("the fonts pack");

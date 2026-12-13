@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use protocol::{
-    ADDON_HEADER, AppSlot, CURRENT, Context, FromDevice, Held, Hello, Invalid, Read, Report,
-    Secret, SlotState, ToDevice, Using, Why, decode, encode,
+    ADDON_HEADER, CURRENT, Context, FromDevice, Hello, Read, Report, Secret, ToDevice, decode,
+    encode,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
@@ -128,44 +128,12 @@ fn stamped(state: &[u8], context: Context) -> Vec<u8> {
 }
 
 /// The line logged for a device's report: its builds and its locale pack, nothing of the house.
+/// The report's text is fixed words, hex and a tag the decoder checked. The device name and
+/// firmware come from request headers, which cannot hold a line break.
 fn describe(hello: &Hello, report: &Report) -> String {
-    let slot = match report.slot {
-        AppSlot::Ota0 => "ota_0",
-        AppSlot::Ota1 => "ota_1",
-    };
-    let state = match report.state {
-        SlotState::Confirmed => "confirmed",
-        SlotState::Pending => "pending",
-        SlotState::NoRollbackState => "no rollback state",
-    };
-    let held = match report.locale {
-        Held::Empty => "nothing".to_string(),
-        Held::Invalid(Invalid::Short) => "a pack that is too short".to_string(),
-        Held::Invalid(Invalid::Hash) => "a pack that does not hash".to_string(),
-        Held::Invalid(Invalid::Entry) => "a pack with a bad entry".to_string(),
-        Held::Header { format, tag, id } => format!("{tag} format {format} {id}"),
-    };
-    let locale = match (report.using, report.locale) {
-        (Using::Pack, Held::Header { format, tag, id }) => {
-            format!("locale {tag} format {format} {id} in use")
-        }
-        (Using::Pack, _) => format!("locale pack in use; partition holds {held}"),
-        (Using::BuiltIn(why), _) => {
-            let why = match why {
-                Why::NoPack => "no pack",
-                Why::Format => "format",
-                Why::MissingFont => "missing font",
-                Why::BadFont => "bad font",
-                Why::Guard => "guard",
-                Why::Updating => "updating",
-                Why::NotSettled => "not settled",
-            };
-            format!("locale built-in ({why}); partition holds {held}")
-        }
-    };
     format!(
-        "device {}: app {} {} on {slot}, {state}; {locale}",
-        hello.device, report.app, hello.firmware
+        "device {}: firmware {}, {report}",
+        hello.device, hello.firmware
     )
 }
 
@@ -415,7 +383,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::{Id, Tag, TimeZone, UtcMillis};
+    use protocol::{AppSlot, Held, Id, Invalid, SlotState, Tag, TimeZone, Using, UtcMillis, Why};
 
     #[test]
     fn bytes_that_are_not_a_state_go_out_as_they_are() {
@@ -453,7 +421,6 @@ mod tests {
             app: Id::new([0xab; 16]),
             locale: pack_held(),
             using: Using::Pack,
-            battery: None,
         }
     }
 
@@ -461,8 +428,8 @@ mod tests {
     fn the_report_line_names_the_build_and_the_pack_in_use() {
         assert_eq!(
             describe(&hello(), &report()),
-            "device inkdash-a1b2c3: app abababababababab 0.4.0 on ota_1, confirmed; \
-             locale en format 1 cdcdcdcdcdcdcdcd in use"
+            "device inkdash-a1b2c3: firmware 0.4.0, app abababababababab on ota_1, confirmed; \
+             locale en format 1 cdcdcdcdcdcdcdcd, in use"
         );
     }
 
@@ -475,8 +442,9 @@ mod tests {
         };
         assert_eq!(
             describe(&hello(), &report),
-            "device inkdash-a1b2c3: app abababababababab 0.4.0 on ota_1, no rollback state; \
-             locale built-in (bad font); partition holds en format 1 cdcdcdcdcdcdcdcd"
+            "device inkdash-a1b2c3: firmware 0.4.0, app abababababababab on ota_1, \
+             no rollback state; locale built-in (bad font), partition holds en format 1 \
+             cdcdcdcdcdcdcdcd"
         );
         let empty = Report {
             locale: Held::Empty,
@@ -485,7 +453,7 @@ mod tests {
         };
         assert!(
             describe(&hello(), &empty)
-                .ends_with("locale built-in (no pack); partition holds nothing")
+                .ends_with("locale built-in (no pack), partition holds nothing")
         );
         let damaged = Report {
             locale: Held::Invalid(Invalid::Hash),

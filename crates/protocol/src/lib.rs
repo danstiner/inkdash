@@ -18,8 +18,8 @@ pub use state::{
     UtcMillis, Widget, overview,
 };
 pub use update::{
-    AppSlot, Battery, Chunk, Held, ID_LEN, Id, Invalid, Kind, MAX_CHUNK, Offer, Outcome, Reason,
-    Report, SlotState, TAG_MAX, Tag, Using, Verdict, Want, Why,
+    AppSlot, Chunk, Held, ID_LEN, Id, Invalid, Kind, MAX_CHUNK, Offer, Outcome, Reason, Report,
+    SlotState, TAG_MAX, Tag, Using, Verdict, Want, Why,
 };
 pub use wire::{
     ADDON_HEADER, EncodeError, Error, FromDevice, Hello, Message, Read, ToDevice, decode, encode,

@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use addon::server::{Encoded, Timing, serve};
 use link::Link;
-use link::report::{Facts, report};
-use protocol::{Context, Held, Id, Secret, SlotState, Tag, TimeZone, Using, UtcMillis};
+use link::report::{Boot, Facts, Running, report};
+use protocol::{Context, Held, Id, Secret, Tag, TimeZone, Using, UtcMillis};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -67,18 +67,15 @@ async fn a_devices_report_is_logged_at_info() {
 
     let sha: [u8; 32] = std::array::from_fn(|i| i as u8 + 1);
     let facts = Facts {
-        slot_label: "ota_0",
-        state: SlotState::Pending,
-        elf_sha256: &sha,
+        running: Running::new("ota_0", Boot::Unverified, &sha).unwrap(),
         locale: Held::Header {
             format: 1,
             tag: Tag::new("en").unwrap(),
             id: Id::new([0xaa; 16]),
         },
         using: Using::Pack,
-        battery: None,
     };
-    let device = report(&facts).unwrap();
+    let device = report(&facts);
     // The client reads in real time on its own thread, as on the device.
     std::thread::spawn(move || {
         let settings = link::Settings {
@@ -102,8 +99,8 @@ async fn a_devices_report_is_logged_at_info() {
         );
     });
 
-    let want = "INFO device inkdash-a1b2c3: app 0102030405060708 0.4.0 on ota_0, pending; \
-                locale en format 1 aaaaaaaaaaaaaaaa in use";
+    let want = "INFO device inkdash-a1b2c3: firmware 0.4.0, app 0102030405060708 on ota_0, \
+                pending; locale en format 1 aaaaaaaaaaaaaaaa, in use";
     let deadline = Instant::now() + Duration::from_secs(10);
     while !lines().iter().any(|l| l == want) {
         assert!(Instant::now() < deadline, "no report line in {:?}", lines());
