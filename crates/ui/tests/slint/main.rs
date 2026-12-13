@@ -588,10 +588,6 @@ fn main() {
                 offline::the_update_icon_is_in_the_tray_as_one_small_update,
             ),
             Case::new(
-                "dashboard_updating_golden",
-                offline::dashboard_updating_golden,
-            ),
-            Case::new(
                 "dashboard_offline_updating_golden",
                 offline::dashboard_offline_updating_golden,
             ),

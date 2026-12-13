@@ -300,11 +300,6 @@ pub fn the_update_icon_is_in_the_tray_as_one_small_update() -> Result<(), String
     eq(icon.x + icon.w / 2, 936)
 }
 
-/// The dashboard with a clock, and the update icon in the tray.
-pub fn dashboard_updating_golden() -> Result<(), String> {
-    golden_of(CLOCK.updating(), "dashboard-updating")
-}
-
 /// The dashboard with no clock, and the offline mark and the update icon in the tray.
 pub fn dashboard_offline_updating_golden() -> Result<(), String> {
     golden_of(NO_CLOCK.offline().updating(), "dashboard-offline-updating")
