@@ -774,8 +774,7 @@ mod tests {
 
         // A pack with strings of its own but no fonts: `choose` falls back, so no strings.
         let one = [localepack::Font {
-            role: SANS,
-            weight: 500,
+            name: "sans-500",
             bytes: FALLBACK,
         }];
         let bytes = leaked(localepack::pack("xx", "t", &one, &[Some("Fora")]).unwrap());
