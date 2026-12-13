@@ -25,6 +25,7 @@ jiff = { version = "1.1.1", default-features = false, features = ["std", "tzdb-b
 unicode-normalization = "0.1.26"
 writeable = "0.6.4"
 minicbor = { version = "2.3.1", features = ["std"] }
+icu_casemap = "2.4.0"
 icu_datetime = "2.4.0"
 icu_decimal = "2.4.0"
 icu_locale = "2.4.0"
