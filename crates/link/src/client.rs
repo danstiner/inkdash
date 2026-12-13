@@ -145,7 +145,7 @@ pub fn connected_line(first: bool, took: Duration, addon: Build) -> String {
     } else {
         addon.as_str()
     };
-    format!("link: {what} in {} ms, add-on {addon}", took.as_millis())
+    format!("{what} in {} ms, add-on {addon}", took.as_millis())
 }
 
 /// The build the response names, cut with a warning when it is too long; empty when it names
@@ -157,7 +157,7 @@ fn addon_build(headers: &http::HeaderMap) -> Build {
     let (build, cut) = Build::new(text);
     if cut {
         log::warn!(
-            "link: the add-on's build is longer than {} bytes, cut to {build}",
+            "the add-on's build is longer than {} bytes, cut to {build}",
             protocol::BUILD_MAX
         );
     }
@@ -196,7 +196,7 @@ fn run_session<S: Read + Write>(
         Ok(request) => request,
         Err(e) => {
             // The error names the cause only, never the header value or the host.
-            log::warn!("link: the upgrade request cannot be built: {e}");
+            log::warn!("the upgrade request cannot be built: {e}");
             return End::Closed;
         }
     };
@@ -247,10 +247,7 @@ fn run_session<S: Read + Write>(
     link.connected(addon_build(response.headers()));
     sink(Change::Connected, link);
     let closed = |why: &str| {
-        log::info!(
-            "link: closed after {} ms: {why}",
-            opened.elapsed().as_millis()
-        );
+        log::info!("closed after {} ms: {why}", opened.elapsed().as_millis());
         End::Closed
     };
     let mut last_heard = opened;
@@ -342,7 +339,7 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
         Err(e) if e.kind() == io::ErrorKind::Unsupported => {
             if !*parked {
                 *parked = true;
-                log::error!("link: these settings cannot connect on this build; waiting");
+                log::error!("these settings cannot connect on this build; waiting");
             }
             // Only the rules' grace runs.
             link.closed((world.now)());
@@ -477,15 +474,15 @@ mod tests {
         let took = Duration::from_millis(212);
         assert_eq!(
             connected_line(true, took, build),
-            "link: connected in 212 ms, add-on 0.1.0+abc1234"
+            "connected in 212 ms, add-on 0.1.0+abc1234"
         );
         assert_eq!(
             connected_line(false, took, build),
-            "link: connected again in 212 ms, add-on 0.1.0+abc1234"
+            "connected again in 212 ms, add-on 0.1.0+abc1234"
         );
         assert_eq!(
             connected_line(true, took, Build::new("").0),
-            "link: connected in 212 ms, add-on unknown"
+            "connected in 212 ms, add-on unknown"
         );
     }
 

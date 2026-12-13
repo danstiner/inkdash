@@ -18,7 +18,7 @@ fn snapshot() -> [usize; 4] {
 pub fn log(when: &str) {
     let [i_free, i_low, p_free, p_low] = snapshot();
     log::debug!(
-        "heap [{when}]: internal free {i_free} (lowest {i_low}), psram free {p_free} (lowest {p_low})"
+        "{when}: internal free {i_free} (lowest {i_low}), psram free {p_free} (lowest {p_low})"
     );
 }
 
