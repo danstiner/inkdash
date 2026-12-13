@@ -142,7 +142,7 @@ impl Live {
             log::debug!("time {}: render {ms} ms", self.drawn.time);
         }
         if marked {
-            log::debug!("tray marks: render {ms} ms");
+            log::debug!("status marks: render {ms} ms");
         }
         if midnight {
             // One pass: the digits and the names, and with them everything left in DU or black

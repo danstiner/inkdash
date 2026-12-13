@@ -272,6 +272,8 @@ pub fn the_update_icon_is_in_the_tray_as_one_small_update() -> Result<(), String
         eq(on[0].1, Waveform::Gc16)?;
         eq(MARGIN_STRIP.holds(on[0].0), true)?;
         eq(on[0].0.w <= 40 && on[0].0.h <= 32, true)?;
+        // Alone, the icon is centred on the screen like the offline mark.
+        eq(on[0].0.x + on[0].0.w / 2, 936)?;
         let off = panel.to(look);
         eq(off.len(), 1)?;
         eq(off[0].0, on[0].0)?;
@@ -281,7 +283,21 @@ pub fn the_update_icon_is_in_the_tray_as_one_small_update() -> Result<(), String
     let both = panel.to(NO_CLOCK.offline().updating());
     eq(both.len(), 1)?;
     eq(TRAY_PAIR.holds(both[0].0), true)?;
-    eq(both[0].0.w > 24, true)
+    eq(both[0].0.w > 24, true)?;
+    // Updating ends while offline stays: the tray shrinks back to the cloud alone, centred.
+    let back = panel.to(NO_CLOCK.offline());
+    eq(back.len(), 1)?;
+    eq(TRAY_PAIR.holds(back[0].0), true)?;
+    let (surface, app) = crate::show(View::Dashboard);
+    let mut widest = Widest::new(app.measure_clock_digits());
+    say_look(&app, &sample_state(), NO_CLOCK.offline(), &mut widest);
+    let tray = crate::page(&surface)
+        .crop(TRAY_PAIR)
+        .ink()
+        .ok_or("nothing is drawn")?;
+    let icon = Rect::new(TRAY_PAIR.x + tray.x, TRAY_PAIR.y + tray.y, tray.w, tray.h);
+    eq(TRAY_ICON.holds(icon), true)?;
+    eq(icon.x + icon.w / 2, 936)
 }
 
 /// The dashboard with a clock, and the update icon in the tray.
