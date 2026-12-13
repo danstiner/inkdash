@@ -156,6 +156,8 @@ impl Link {
                 self.set_status(Status::UpdateNeeded, &mut changes);
                 return changes;
             }
+            // Transfer messages are not handled yet; they change nothing.
+            Ok(Read::Message(ToDevice::Offer(_) | ToDevice::Chunk(_))) => return changes,
             Ok(Read::Unknown) => {
                 match self.unknown.failed(now) {
                     Some(Note::First) => log::warn!("ignored a frame of an unknown type"),

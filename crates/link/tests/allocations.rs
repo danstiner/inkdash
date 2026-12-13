@@ -1,11 +1,10 @@
 //! Hearing frames allocates nothing once the link is made.
 //!
-//! This binary holds one test: a counting allocator is global, so a second test running
-//! beside it would be counted too.
+//! The count is per thread, so a neighbouring test or the harness is not counted.
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::hint::black_box;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
 use link::{Change, Link, Status};
@@ -14,20 +13,32 @@ use protocol::{
     encode, overview,
 };
 
-static CALLS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    // Per thread, so that a neighbouring test, or the harness, is not counted. A `const`
+    // `Cell` needs no registration and no destructor, so reading it allocates nothing.
+    static CALLS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn calls() -> usize {
+    CALLS.try_with(Cell::get).unwrap_or(0)
+}
+
+fn count() {
+    let _ = CALLS.try_with(|c| c.set(c.get() + 1));
+}
 
 struct Counting;
 
 // SAFETY: every method forwards to `System` with the same arguments, so `System`'s
-// guarantees hold unchanged; the only addition is a relaxed counter bump.
+// guarantees hold unchanged; the only addition is a counter bump.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        CALLS.fetch_add(1, Relaxed);
+        count();
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        CALLS.fetch_add(1, Relaxed);
+        count();
         unsafe { System.alloc_zeroed(layout) }
     }
 
@@ -36,7 +47,7 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        CALLS.fetch_add(1, Relaxed);
+        count();
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 }
@@ -77,9 +88,9 @@ fn state(at: i64, tomorrow: i64) -> Vec<u8> {
 #[test]
 fn hearing_frames_allocates_nothing() {
     // The counter is live: a plain allocation moves it.
-    let probe = CALLS.load(Relaxed);
+    let probe = calls();
     drop(black_box(Box::new(1_u8)));
-    assert!(CALLS.load(Relaxed) > probe);
+    assert!(calls() > probe);
 
     let first = state(1, 100);
     let second = state(2, 100);
@@ -91,7 +102,7 @@ fn hearing_frames_allocates_nothing() {
     long.push(0);
     let t = Instant::now();
 
-    let before = CALLS.load(Relaxed);
+    let before = calls();
     let mut changed = 0;
     for frame in [&first, &second, &third, &third, &heartbeat, &long, &long] {
         changed += black_box(&mut link)
@@ -102,7 +113,7 @@ fn hearing_frames_allocates_nothing() {
     link.closed(t);
     let lost = black_box(&mut link).tick(black_box(t + link::GRACE));
     let state_seen = link.state().is_some();
-    let allocations = CALLS.load(Relaxed) - before;
+    let allocations = calls() - before;
 
     // First state: Online + State; same slots with a newer now: nothing; third: State.
     assert_eq!(black_box(changed), 3);

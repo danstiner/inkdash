@@ -1,27 +1,42 @@
-//! Reading a state message allocates nothing.
+//! Reading a state message, and reading and writing the update messages, allocate nothing.
 //!
-//! This binary holds one test: a counting allocator is global, so a second test running
-//! beside it would be counted too.
+//! The count is per thread, so a neighbouring test or the harness is not counted.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::cell::Cell;
 
-use protocol::{Read, ToDevice, UtcMillis, Widget, decode, overview, write_time};
+use protocol::{
+    AppSlot, Battery, Chunk, FromDevice, Held, Id, Kind, Offer, Outcome, Read, Reason, Report,
+    SlotState, Tag, ToDevice, Using, UtcMillis, Verdict, Want, Why, Widget, decode, encode,
+    encode_into, overview, write_time,
+};
 
-static CALLS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    // Per thread, so that a neighbouring test, or the harness, is not counted. A `const`
+    // `Cell` needs no registration and no destructor, so reading it allocates nothing.
+    static CALLS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn calls() -> usize {
+    CALLS.try_with(Cell::get).unwrap_or(0)
+}
+
+fn count() {
+    let _ = CALLS.try_with(|c| c.set(c.get() + 1));
+}
 
 struct Counting;
 
 // SAFETY: every method forwards to `System` with the same arguments, so `System`'s
-// guarantees hold unchanged; the only addition is a relaxed counter bump.
+// guarantees hold unchanged; the only addition is a counter bump.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        CALLS.fetch_add(1, Relaxed);
+        count();
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        CALLS.fetch_add(1, Relaxed);
+        count();
         unsafe { System.alloc_zeroed(layout) }
     }
 
@@ -30,7 +45,7 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        CALLS.fetch_add(1, Relaxed);
+        count();
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 }
@@ -48,6 +63,83 @@ fn reading_a_state_allocates_nothing() {
     for (state, has_locale) in STATES {
         reads_without_allocating(state, has_locale);
     }
+    updates_allocate_nothing();
+}
+
+fn updates_allocate_nothing() {
+    let data = [9_u8; 4096];
+    let chunk = ToDevice::Chunk(Chunk {
+        kind: Kind::App,
+        offset: 4096,
+        data: &data,
+    });
+    let offer = ToDevice::Offer(Offer {
+        kind: Kind::Locale,
+        id: Id::new([2; 16]),
+        size: 1_000_000,
+    });
+    let device = [
+        FromDevice::Report(Report {
+            slot: AppSlot::Ota0,
+            state: SlotState::Confirmed,
+            app: Id::new([1; 16]),
+            locale: Held::Header {
+                format: 1,
+                tag: Tag::new("pt-BR").unwrap(),
+                id: Id::new([2; 16]),
+            },
+            using: Using::BuiltIn(Why::Guard),
+            battery: Some(Battery {
+                percent: 50,
+                charging: false,
+            }),
+        }),
+        FromDevice::Want(Want {
+            kind: Kind::App,
+            offset: 0,
+            length: 65_536,
+        }),
+        FromDevice::Outcome(Outcome {
+            kind: Kind::App,
+            id: Id::new([1; 16]),
+            verdict: Verdict::Failed(Reason::Flash),
+        }),
+    ];
+    // Encoded before the count starts, and read back from these bytes.
+    let chunk_bytes = encode(&chunk);
+    let offer_bytes = encode(&offer);
+    let device_bytes = device.map(|m| encode(&m));
+    let mut buf = [0_u8; 8192];
+
+    let before = calls();
+    let mut seen = 0;
+    for bytes in [&chunk_bytes, &offer_bytes] {
+        if let Ok(Read::Message(m)) = std::hint::black_box(decode::<ToDevice>(bytes)) {
+            seen += usize::from(matches!(m, ToDevice::Chunk(_) | ToDevice::Offer(_)));
+        }
+    }
+    for bytes in &device_bytes {
+        if let Ok(Read::Message(m)) = std::hint::black_box(decode::<FromDevice>(bytes)) {
+            seen += usize::from(matches!(
+                m,
+                FromDevice::Report(_) | FromDevice::Want(_) | FromDevice::Outcome(_)
+            ));
+        }
+    }
+    let mut written = 0;
+    for m in [&chunk, &offer] {
+        written += encode_into(std::hint::black_box(m), &mut buf).unwrap();
+    }
+    for m in &device {
+        written += encode_into(std::hint::black_box(m), &mut buf).unwrap();
+    }
+    let allocations = calls() - before;
+    assert_eq!(seen, 5);
+    assert_eq!(
+        written,
+        chunk_bytes.len() + offer_bytes.len() + device_bytes.iter().map(Vec::len).sum::<usize>()
+    );
+    assert_eq!(allocations, 0, "update messages must not touch the heap");
 }
 
 /// Counts what is written and keeps none of it.
@@ -66,7 +158,7 @@ fn formatting_allocates_nothing(locale: &protocol::Locale<'_>) {
     odd.time.pattern = &hostile;
     odd.time.with_weekday = &hostile;
     let mut sink = Sink(0);
-    let before = CALLS.load(Relaxed);
+    let before = calls();
     for minute in 0..1440 {
         for locale in [locale, &odd] {
             for weekday in [None, Some(0), Some(6), Some(7)] {
@@ -75,18 +167,18 @@ fn formatting_allocates_nothing(locale: &protocol::Locale<'_>) {
         }
         write_time(&mut sink, None, minute, Some(0)).unwrap();
     }
-    let allocations = CALLS.load(Relaxed) - before;
+    let allocations = calls() - before;
     assert!(std::hint::black_box(sink.0) > 0);
     assert_eq!(allocations, 0, "writing a time must not touch the heap");
 }
 
 fn reads_without_allocating(bytes: &[u8], has_locale: bool) {
     // The counter is live: a plain allocation moves it.
-    let probe = CALLS.load(Relaxed);
+    let probe = calls();
     drop(std::hint::black_box(Box::new(1_u8)));
-    assert!(CALLS.load(Relaxed) > probe);
+    assert!(calls() > probe);
 
-    let before = CALLS.load(Relaxed);
+    let before = calls();
     let read = std::hint::black_box(decode::<ToDevice>(std::hint::black_box(bytes)));
     let mut starts = UtcMillis(0);
     let mut weekdays = 0;
@@ -106,7 +198,7 @@ fn reads_without_allocating(bytes: &[u8], has_locale: bool) {
             }
         }
     }
-    let allocations = CALLS.load(Relaxed) - before;
+    let allocations = calls() - before;
     // Formatting is checked apart from the read: a `String` allocates.
     if let Ok(Read::Message(ToDevice::State(state))) = &read
         && let Some(locale) = &state.locale
