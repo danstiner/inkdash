@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use esp_idf_svc::partition::{EspMemMapType, EspPartition};
 use localepack::Pack;
+use protocol::{Held, Using, Why};
 use ui::fonts::{Chosen, LoadError};
 
 const LABEL: &str = "locale";
@@ -33,11 +34,38 @@ fn map() -> Result<&'static [u8], String> {
 /// needs it first. A thread that asks while another is checking waits for its verdict.
 static VERDICT: OnceLock<Result<Pack<'static>, LoadError>> = OnceLock::new();
 
+/// What the partition holds, set with the verdict, and what the UI thread then drew with, set
+/// when it installs the fonts: the facts the report to the add-on carries.
+static HELD: OnceLock<Held> = OnceLock::new();
+static USING: OnceLock<Using> = OnceLock::new();
+
+/// What the report says of the fonts, from what is known now; it never waits. The pack check
+/// runs on the main task while the panel sets up and the UI thread installs the fonts early, and
+/// the link may beat either: the partition is then `Held::Checking` and the fonts
+/// `Using::BuiltIn(Why::NotSettled)`.
+pub fn facts() -> (Held, Using) {
+    (
+        HELD.get().copied().unwrap_or(Held::Checking),
+        USING
+            .get()
+            .copied()
+            .unwrap_or(Using::BuiltIn(Why::NotSettled)),
+    )
+}
+
 fn verdict() -> &'static Result<Pack<'static>, LoadError> {
     VERDICT.get_or_init(|| {
-        let bytes = map().map_err(LoadError::Unmapped)?;
+        let bytes = match map() {
+            Ok(bytes) => bytes,
+            Err(why) => {
+                let _ = HELD.set(Held::Empty);
+                return Err(LoadError::Unmapped(why));
+            }
+        };
         let t = Instant::now();
+        let peeked = localepack::peek(bytes);
         let checked = ui::fonts::check(bytes);
+        let _ = HELD.set(ui::fonts::held(&peeked, &checked));
         let ms = t.elapsed().as_millis();
         match &checked {
             Ok(pack) => {
@@ -73,12 +101,13 @@ pub fn check() {
 /// font for every style, never a mixed set. Returns which of the two it did.
 pub fn install() -> Result<Chosen, slint::PlatformError> {
     let (collection, chosen) = ui::fonts::choose(verdict());
-    if let Chosen::Fallback { kind, why } = &chosen {
+    if let Chosen::Fallback { kind, why, .. } = &chosen {
         log::error!(
             "LOCALE PACK UNUSABLE ({kind}: {why}); drawing every style in the built-in Latin \
              font. Flash the locale pack with scripts/flash.sh."
         );
     }
     ui::fonts::install_collection(collection)?;
+    let _ = USING.set(chosen.using());
     Ok(chosen)
 }

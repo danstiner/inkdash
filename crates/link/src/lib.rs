@@ -16,6 +16,7 @@
 mod client;
 pub mod confirm;
 mod pull;
+pub mod report;
 mod rules;
 mod streak;
 

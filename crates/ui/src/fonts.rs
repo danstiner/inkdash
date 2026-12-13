@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use protocol::{Held, Id, Invalid, Tag, Using, Why};
 use slint::fontique_012::{self, fontique};
 
 /// The roles the styles ask for, and the names the fonts are registered under: the name of a
@@ -136,6 +137,18 @@ impl LoadError {
             LoadError::BadTable { .. } => "bad table",
         }
     }
+
+    /// Why the built-in font is drawn instead, in the report's words. A partition that is not
+    /// a pack, or is damaged, is "no pack": the report's `locale` says which.
+    pub fn reason(&self) -> Why {
+        match self {
+            LoadError::Unmapped(_) => Why::NoPack,
+            LoadError::Pack(localepack::Error::Format(_)) => Why::Format,
+            LoadError::Pack(_) => Why::NoPack,
+            LoadError::Missing { .. } => Why::MissingFont,
+            LoadError::BadFont { .. } | LoadError::BadTable { .. } => Why::BadFont,
+        }
+    }
 }
 
 impl std::fmt::Display for LoadError {
@@ -209,7 +222,70 @@ pub enum Chosen {
     /// The partition's locale pack, by its id (the first 16 bytes of its hash).
     Pack { id: [u8; 16] },
     /// The built-in font for every style, and why the partition was not used.
-    Fallback { kind: &'static str, why: String },
+    Fallback {
+        kind: &'static str,
+        why: String,
+        reason: Why,
+    },
+}
+
+impl Chosen {
+    /// What the device tells the add-on it draws with.
+    pub fn using(&self) -> Using {
+        match self {
+            Chosen::Pack { .. } => Using::Pack,
+            Chosen::Fallback { reason, .. } => Using::BuiltIn(*reason),
+        }
+    }
+}
+
+/// What the partition holds, as the check found it: nothing, why it is damaged, or the
+/// header of a pack that may still be unusable (a format not read here, a missing font).
+/// `peeked` is the header read from the partition's bytes before the check, and the header
+/// reported is that one, so it is the same read the check began with. `peeked` is an error only
+/// where the check could not have got past the header either.
+pub fn held(
+    peeked: &Result<localepack::Header, localepack::Error>,
+    checked: &Result<localepack::Pack<'static>, LoadError>,
+) -> Held {
+    use localepack::Error;
+    if let Err(LoadError::Unmapped(_)) = checked {
+        return Held::Empty;
+    }
+    let header = match peeked {
+        Ok(header) => header,
+        Err(Error::Magic) => return Held::Empty,
+        Err(Error::Short) => return Held::Invalid(Invalid::Short),
+        // Any other refusal of a header: a length that is no whole number of pages or too
+        // small for the directory, tag or build text that is not text.
+        Err(_) => return Held::Invalid(Invalid::Entry),
+    };
+    match checked {
+        Err(LoadError::Pack(Error::Magic)) => Held::Empty,
+        Err(LoadError::Pack(Error::Short)) => Held::Invalid(Invalid::Short),
+        Err(LoadError::Pack(Error::Hash)) => Held::Invalid(Invalid::Hash),
+        Err(LoadError::Pack(
+            Error::Length | Error::Text | Error::Entry(_) | Error::Strings | Error::Reserved,
+        )) => Held::Invalid(Invalid::Entry),
+        // The header read and the pack parsed, or it is of a format not read here, or a font
+        // is missing or unreadable: what is wrong is past the header.
+        Ok(_)
+        | Err(
+            LoadError::Pack(Error::Format(_))
+            | LoadError::Unmapped(_)
+            | LoadError::Missing { .. }
+            | LoadError::BadFont { .. }
+            | LoadError::BadTable { .. },
+        ) => match Tag::new(header.tag.as_str()) {
+            Some(tag) => Held::Header {
+                format: header.format,
+                tag,
+                id: Id::new(header.id()),
+            },
+            // A tag that is not BCP-47 text is a malformed header.
+            None => Held::Invalid(Invalid::Entry),
+        },
+    }
 }
 
 impl std::fmt::Display for Chosen {
@@ -219,7 +295,7 @@ impl std::fmt::Display for Chosen {
                 f.write_str("locale pack ")?;
                 id.iter().try_for_each(|b| write!(f, "{b:02x}"))
             }
-            Chosen::Fallback { kind, why } => write!(f, "built-in fallback ({kind}: {why})"),
+            Chosen::Fallback { kind, why, .. } => write!(f, "built-in fallback ({kind}: {why})"),
         }
     }
 }
@@ -241,6 +317,7 @@ pub fn choose(
             Chosen::Fallback {
                 kind: e.kind(),
                 why: e.to_string(),
+                reason: e.reason(),
             },
         ),
     }
@@ -787,7 +864,7 @@ mod tests {
         ];
         for (checked, kind) in cases {
             let (collection, chosen) = choose(&checked);
-            let Chosen::Fallback { kind: got, why } = chosen else {
+            let Chosen::Fallback { kind: got, why, .. } = chosen else {
                 panic!("{kind}: took a pack");
             };
             assert_eq!(got, kind);
@@ -799,5 +876,78 @@ mod tests {
             );
             assert!(names.iter().all(|(_, w)| *w == [500]));
         }
+    }
+
+    #[test]
+    fn the_report_says_what_the_partition_holds_and_why_the_built_in_is_used() {
+        let header = *localepack::parse(PACK).unwrap().header();
+        let whole = Held::Header {
+            format: 1,
+            tag: Tag::new("en").unwrap(),
+            id: Id::new(header.id()),
+        };
+        let one = [localepack::Font {
+            name: "sans-500",
+            bytes: FALLBACK,
+        }];
+        let missing = pack_of(&one);
+        let mut damaged = PACK.to_vec();
+        damaged[5000] ^= 1;
+        let mut other_format = PACK.to_vec();
+        other_format[40] = 9;
+        let hash = <sha2::Sha256 as sha2::Digest>::digest(&other_format[localepack::BODY..]);
+        other_format[4..36].copy_from_slice(&hash);
+        let cases = [
+            (PACK, whole, Using::Pack),
+            (&[0u8; 4096][..], Held::Empty, Using::BuiltIn(Why::NoPack)),
+            (
+                &PACK[..10],
+                Held::Invalid(Invalid::Short),
+                Using::BuiltIn(Why::NoPack),
+            ),
+            (
+                leaked(damaged),
+                Held::Invalid(Invalid::Hash),
+                Using::BuiltIn(Why::NoPack),
+            ),
+        ];
+        for (bytes, held_is, using) in cases {
+            let checked = check(bytes);
+            assert_eq!(held(&localepack::peek(bytes), &checked), held_is);
+            assert_eq!(choose(&checked).1.using(), using);
+        }
+        // A pack that reads but lacks a font: its header is still reported.
+        let checked = check(missing);
+        let Held::Header { format: 1, tag, .. } = held(&localepack::peek(missing), &checked) else {
+            panic!("no header");
+        };
+        assert_eq!(tag.as_str(), "xx");
+        assert_eq!(choose(&checked).1.using(), Using::BuiltIn(Why::MissingFont));
+        // Another format: the header's format and id, no tag.
+        let checked = check(leaked(other_format.clone()));
+        assert_eq!(
+            checked.as_ref().err().map(LoadError::reason),
+            Some(Why::Format)
+        );
+        let Held::Header { format: 9, tag, .. } = held(&localepack::peek(&other_format), &checked)
+        else {
+            panic!("no header");
+        };
+        assert_eq!(tag.as_str(), "");
+        // A tag that is not BCP-47 text is a malformed header, never one to report.
+        let mut odd_tag = PACK.to_vec();
+        odd_tag[44..47].copy_from_slice(b"a b");
+        let hash = <sha2::Sha256 as sha2::Digest>::digest(&odd_tag[localepack::BODY..]);
+        odd_tag[4..36].copy_from_slice(&hash);
+        let checked = check(leaked(odd_tag.clone()));
+        assert!(checked.is_ok(), "the pack itself is sound");
+        assert_eq!(
+            held(&localepack::peek(&odd_tag), &checked),
+            Held::Invalid(Invalid::Entry)
+        );
+        // Nothing mapped.
+        let gone = Err(LoadError::Unmapped("x".into()));
+        assert_eq!(held(&localepack::peek(&[]), &gone), Held::Empty);
+        assert_eq!(choose(&gone).1.using(), Using::BuiltIn(Why::NoPack));
     }
 }

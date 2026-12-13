@@ -20,13 +20,14 @@ use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::log::EspIdfLogFilter;
 use esp_idf_svc::sys::{ESP_ERR_INVALID_ARG, EspError};
 use esp_idf_svc::wifi::{AuthMethod, BlockingWifi, ClientConfiguration, Configuration, EspWifi};
+use link::report::{Facts, report};
 use link::{Change, Link, NOTE_EVERY, Note, Settings, Status, Streak, Timing, Wifi};
 use log::LevelFilter;
 use ui::dashboard::Heard;
 
 use crate::io::Waker;
 use crate::live::STATE_BYTES;
-use crate::{clock, heap};
+use crate::{clock, fonts, heap, ota};
 
 // Stacks are the measured high-water mark times 1.5, rounded up to 8 KB: the net thread used
 // 2,880 bytes, the link thread 7,540 (a handshake and a state frame).
@@ -321,7 +322,32 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
             );
         }
     };
-    link::run(settings, &timing, connect, sink, Link::new(STATE_BYTES))
+    link::run(
+        settings,
+        &timing,
+        connect,
+        running,
+        sink,
+        Link::new(STATE_BYTES),
+    )
+}
+
+/// What the device runs, for the add-on. Made on each connection that opens, never per frame,
+/// and from what is known at once: the running slot from the snapshot taken at boot, and the
+/// fonts as far as they have settled (see `fonts::facts`). `None` only when the slot is
+/// unknown, which is logged as an error.
+fn running() -> Option<protocol::Report> {
+    let running = ota::running()
+        .inspect_err(|e| log::error!("link: no report, {e}"))
+        .ok()?;
+    let (locale, using) = fonts::facts();
+    let report = report(&Facts {
+        running,
+        locale,
+        using,
+    });
+    log::debug!("report: {report}");
+    Some(report)
 }
 
 /// Says why the link could not connect, without the host.

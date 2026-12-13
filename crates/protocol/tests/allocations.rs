@@ -6,9 +6,9 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use protocol::{
-    AppSlot, Battery, Chunk, FromDevice, Held, Id, Kind, Offer, Outcome, Read, Reason, Report,
-    SlotState, Tag, ToDevice, Using, UtcMillis, Verdict, Want, Why, Widget, decode, encode,
-    encode_into, overview, write_time,
+    AppSlot, Chunk, FromDevice, Held, Id, Kind, Offer, Outcome, Read, Reason, Report, SlotState,
+    Tag, ToDevice, Using, UtcMillis, Verdict, Want, Why, Widget, decode, encode, encode_into,
+    overview, write_time,
 };
 
 thread_local! {
@@ -89,10 +89,6 @@ fn updates_allocate_nothing() {
                 id: Id::new([2; 16]),
             },
             using: Using::BuiltIn(Why::Guard),
-            battery: Some(Battery {
-                percent: 50,
-                charging: false,
-            }),
         }),
         FromDevice::Want(Want {
             kind: Kind::App,
