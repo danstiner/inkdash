@@ -3,10 +3,7 @@
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use esp_idf_svc::hal::cpu::Core;
-use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::partition::{EspMemMapType, EspPartition};
-use esp_idf_svc::sys;
 use localepack::Pack;
 use ui::fonts::{Chosen, LoadError};
 
@@ -32,12 +29,9 @@ fn map() -> Result<&'static [u8], String> {
     Ok(unsafe { std::slice::from_raw_parts(start as *const u8, size) })
 }
 
-/// What the pack check found, made once: by the thread `start_check` spawns, or by whichever
-/// thread needs it first. A thread that asks while another is checking waits for its verdict.
+/// What the pack check found, made once: by the main task's `check`, or by whichever thread
+/// needs it first. A thread that asks while another is checking waits for its verdict.
 static VERDICT: OnceLock<Result<Pack<'static>, LoadError>> = OnceLock::new();
-
-/// The stack of the checking thread: the hash, the font reader and the error text.
-const CHECK_STACK: usize = 6 * 1024;
 
 fn verdict() -> &'static Result<Pack<'static>, LoadError> {
     VERDICT.get_or_init(|| {
@@ -67,39 +61,11 @@ fn verdict() -> &'static Result<Pack<'static>, LoadError> {
     })
 }
 
-/// Starts checking the pack on core 0, apart from the UI's core, so the panel's setup on core 1
-/// does not wait for it.
-///
-/// The thread drops its own priority to 0, which it shares with only the idle task. Everything
-/// else on core 0 is above it and preempts it at once: the main task (priority 1 before it
-/// becomes the I/O thread at 24), the rails' timing, Wi-Fi and the touch and sensor reads. The
-/// UI thread waits for its verdict only when it first needs fonts.
-pub fn start_check() -> std::io::Result<()> {
-    ThreadSpawnConfiguration {
-        pin_to_core: Some(Core::Core0),
-        ..Default::default()
-    }
-    .set()
-    .map_err(std::io::Error::other)?;
-    let spawned = std::thread::Builder::new()
-        .name("locale-check".into())
-        .stack_size(CHECK_STACK)
-        .spawn(|| {
-            // SAFETY: a null handle names the calling task, and 0 is a valid priority.
-            unsafe { sys::vTaskPrioritySet(std::ptr::null_mut(), 0) };
-            verdict();
-            // SAFETY: a null handle names the calling task.
-            let free = unsafe { sys::uxTaskGetStackHighWaterMark(std::ptr::null_mut()) } as usize;
-            log::info!(
-                "locale check stack: {} of {CHECK_STACK} bytes used",
-                CHECK_STACK.saturating_sub(free)
-            );
-        });
-    // Threads made later are not pinned.
-    ThreadSpawnConfiguration::default()
-        .set()
-        .map_err(std::io::Error::other)?;
-    spawned.map(drop)
+/// Checks the pack on the calling thread, which the UI thread's later request then finds
+/// done. The main task calls it while the UI thread sets up the panel on core 1, so the
+/// fonts do not wait, and before Wi-Fi starts, so the check does not share core 0 with it.
+pub fn check() {
+    verdict();
 }
 
 /// Gives Slint the fonts of the partition's locale pack, whichever valid pack of a format read

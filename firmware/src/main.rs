@@ -89,9 +89,6 @@ fn start() -> anyhow::Result<()> {
     // The UI thread owns the board and Slint for good: dropping the board would release the
     // panel's bus. It is alone on core 1, off the I/O thread's, because the touch channel
     // spins on contention. It sets up while this task cycles the rails, and waits for `up`.
-    // The locale pack is checked on core 0 meanwhile; the UI thread takes the verdict when it
-    // first needs fonts.
-    fonts::start_check()?;
     let (up, rails_up) = sync_channel(1);
     let (io, worker) = io::pair();
     let waker = io.waker();
@@ -119,6 +116,13 @@ fn start() -> anyhow::Result<()> {
     log::debug!("rails up");
     // A UI thread that has already stopped has no use for it.
     let _ = up.send(());
+    // The locale pack is checked here, on core 0, while the UI thread sets up the panel on
+    // core 1, and before Wi-Fi starts so the two do not compete. The UI thread takes the
+    // verdict when it first needs fonts, and waits only if this is not done by then.
+    fonts::check();
+    // SAFETY: a null handle names the calling task.
+    let free = unsafe { sys::uxTaskGetStackHighWaterMark(std::ptr::null_mut()) };
+    log::info!("main task stack: {free} bytes never used");
     // Without the settings to reach the add-on, the first frame confirms the app.
     #[cfg(not(feature = "bench"))]
     let mut networked = false;
