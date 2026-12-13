@@ -8,8 +8,8 @@ use crate::*;
 
 /// One font as it goes in a pack.
 pub struct Font<'a> {
-    pub role: &'a str,
-    pub weight: u16,
+    /// `<role>-<weight>`, such as `sans-400`; the pack matches it exactly.
+    pub name: &'a str,
     pub bytes: &'a [u8],
 }
 
@@ -20,7 +20,7 @@ pub enum BuildError {
     Text(&'static str),
     /// A font with no bytes.
     Empty,
-    /// Two fonts of the same role and weight.
+    /// Two entries of the same kind and name.
     Duplicate,
     /// More entries than a u16 counts, or a pack longer than a u32.
     TooBig,
@@ -31,7 +31,7 @@ impl fmt::Display for BuildError {
         match self {
             BuildError::Text(what) => write!(f, "{what} does not fit"),
             BuildError::Empty => write!(f, "a font has no bytes"),
-            BuildError::Duplicate => write!(f, "two fonts share a role and weight"),
+            BuildError::Duplicate => write!(f, "two fonts share a name"),
             BuildError::TooBig => write!(f, "too big"),
         }
     }
@@ -60,10 +60,7 @@ pub fn pack(
         if font.bytes.is_empty() {
             return Err(BuildError::Empty);
         }
-        if fonts[..i]
-            .iter()
-            .any(|f| (f.role, f.weight) == (font.role, font.weight))
-        {
+        if fonts[..i].iter().any(|f| f.name == font.name) {
             return Err(BuildError::Duplicate);
         }
     }
@@ -77,20 +74,17 @@ pub fn pack(
     out[60..60 + BUILD].copy_from_slice(&text::<BUILD>("build", build)?);
 
     let table;
-    let mut entries: Vec<(u16, u16, &str, &[u8])> = fonts
-        .iter()
-        .map(|f| (KIND_FONT, f.weight, f.role, f.bytes))
-        .collect();
+    let mut entries: Vec<(u16, &str, &[u8])> =
+        fonts.iter().map(|f| (KIND_FONT, f.name, f.bytes)).collect();
     if !strings.is_empty() {
         table = strings_table(strings);
-        entries.push((KIND_STRINGS, 0, "strings", &table));
+        entries.push((KIND_STRINGS, "strings", &table));
     }
-    for (i, (kind, weight, name, bytes)) in entries.into_iter().enumerate() {
+    for (i, (kind, name, bytes)) in entries.into_iter().enumerate() {
         let at = HEADER + ENTRY * i;
         let offset = u32::try_from(out.len()).map_err(|_| BuildError::TooBig)?;
         let length = u32::try_from(bytes.len()).map_err(|_| BuildError::TooBig)?;
         out[at..at + 2].copy_from_slice(&kind.to_le_bytes());
-        out[at + 2..at + 4].copy_from_slice(&weight.to_le_bytes());
         out[at + 4..at + 8].copy_from_slice(&offset.to_le_bytes());
         out[at + 8..at + 12].copy_from_slice(&length.to_le_bytes());
         out[at + 12..at + 12 + NAME].copy_from_slice(&text::<NAME>("name", name)?);

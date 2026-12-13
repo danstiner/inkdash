@@ -27,15 +27,14 @@ static A: Counting = Counting;
 #[test]
 fn reading_allocates_nothing() {
     let font = Font {
-        role: "sans",
-        weight: 400,
+        name: "sans-400",
         bytes: b"abcde",
     };
     let bytes = pack("en", "v1", &[font], &[Some("Offline"), None]).unwrap();
     let before = COUNT.with(Cell::get);
     let _ = peek(&bytes).unwrap();
     let parsed = parse(&bytes).unwrap();
-    assert!(parsed.font("sans", 400).is_some());
+    assert!(parsed.font("sans-400").is_some());
     let strings = parsed.strings().unwrap();
     assert_eq!(strings.get(0), Some("Offline"));
     assert_eq!(strings.get(1), None);
@@ -79,18 +78,16 @@ fn reading_allocates_nothing() {
     // A duplicate font.
     let two = [
         Font {
-            role: "sans",
-            weight: 400,
+            name: "sans-400",
             bytes: b"a",
         },
         Font {
-            role: "sans",
-            weight: 700,
+            name: "sans-700",
             bytes: b"b",
         },
     ];
     let mut bad = pack("en", "v1", &two, &[]).unwrap();
-    bad[entry(1) + 2..entry(1) + 4].copy_from_slice(&400u16.to_le_bytes());
+    bad.copy_within(entry(0) + 12..entry(0) + 12 + NAME, entry(1) + 12);
     cases.push(bad);
     // The first is a flipped bit the hash catches; the rest are rehashed to get past it.
     for bad in &mut cases[1..] {
