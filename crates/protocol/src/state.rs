@@ -3,6 +3,7 @@ use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
 use crate::locale::Locale;
+use crate::weather::Forecast;
 
 /// An instant in milliseconds since the Unix epoch, never a local time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Encode, Decode)]
@@ -12,26 +13,38 @@ pub struct UtcMillis(#[n(0)] pub i64);
 /// As `2026-12-12T08:42:57.250Z`, for logs.
 impl std::fmt::Display for UtcMillis {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let days = self.0.div_euclid(86_400_000);
-        let ms = self.0.rem_euclid(86_400_000);
-        // Civil date from days since the epoch (Howard Hinnant's algorithm).
-        let z = days + 719_468;
-        let era = z.div_euclid(146_097);
-        let doe = z.rem_euclid(146_097);
-        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        let mp = (5 * doy + 2) / 153;
-        let day = doy - (153 * mp + 2) / 5 + 1;
-        let month = if mp < 10 { mp + 3 } else { mp - 9 };
-        let year = yoe + era * 400 + i64::from(month <= 2);
-        write!(
-            f,
-            "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
-            ms / 3_600_000,
-            ms / 60_000 % 60,
-            ms / 1000 % 60,
-            ms % 1000
-        )
+        write_instant(f, self.0.div_euclid(1000), Some(self.0.rem_euclid(1000)))
+    }
+}
+
+/// Writes seconds since the epoch as a UTC date and time, with milliseconds when given.
+pub(crate) fn write_instant(
+    f: &mut std::fmt::Formatter<'_>,
+    seconds: i64,
+    millis: Option<i64>,
+) -> std::fmt::Result {
+    let days = seconds.div_euclid(86_400);
+    let s = seconds.rem_euclid(86_400);
+    // Civil date from days since the epoch (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    write!(
+        f,
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}",
+        s / 3600,
+        s / 60 % 60,
+        s % 60
+    )?;
+    match millis {
+        Some(ms) => write!(f, ".{ms:03}Z"),
+        None => write!(f, "Z"),
     }
 }
 
@@ -111,10 +124,12 @@ impl<'a> Clock<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Widget<'a> {
     Clock(Clock<'a>),
+    Weather(Forecast<'a>),
     Unknown,
 }
 
 const KIND_CLOCK: u64 = 0;
+const KIND_WEATHER: u64 = 1;
 /// What `Unknown` is written as. No reader knows it, so it reads back as `Unknown`.
 const KIND_UNKNOWN: u64 = u16::MAX as u64;
 
@@ -144,6 +159,8 @@ impl<'b, C> Decode<'b, C> for Widget<'b> {
         }
         let widget = if kind == i128::from(KIND_CLOCK) {
             Widget::Clock(d.decode()?)
+        } else if kind == i128::from(KIND_WEATHER) {
+            Widget::Weather(d.decode()?)
         } else {
             d.skip()?;
             Widget::Unknown
@@ -175,6 +192,7 @@ impl<C> Encode<C> for Widget<'_> {
         e.array(2)?;
         match self {
             Widget::Clock(clock) => e.u64(KIND_CLOCK)?.encode(clock)?,
+            Widget::Weather(forecast) => e.u64(KIND_WEATHER)?.encode(forecast)?,
             Widget::Unknown => e.u64(KIND_UNKNOWN)?.null()?,
         };
         Ok(())

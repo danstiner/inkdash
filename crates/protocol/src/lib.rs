@@ -8,6 +8,8 @@ mod locale;
 mod secret;
 mod state;
 mod update;
+/// Public as a module: its `Day` is a forecast day, not the clock's [`Day`].
+pub mod weather;
 mod wire;
 
 pub use build::{BUILD_MAX, Build};
@@ -21,6 +23,7 @@ pub use update::{
     AppSlot, CHUNK, Chunk, Held, ID_LEN, Id, Invalid, Kind, Offer, Outcome, Reason, Report,
     SlotState, TAG_MAX, Tag, Using, Verdict, Want, Why,
 };
+pub use weather::UtcSeconds;
 pub use wire::{
     ADDON_HEADER, EncodeError, Error, FromDevice, Hello, Message, Read, ToDevice, decode, encode,
     encode_into, is_chunk,
