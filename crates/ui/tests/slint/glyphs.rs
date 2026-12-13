@@ -38,7 +38,7 @@ pub fn only_our_families_are_known() -> Result<(), String> {
     let (_surface, _app) = show(View::Type);
     eq(
         ui::fonts::families(),
-        vec![EMOJI.to_string(), SERIF.to_string(), SANS.to_string()], // sorted
+        vec![EMOJI.to_string(), SANS.to_string(), SERIF.to_string()], // sorted
     )
 }
 

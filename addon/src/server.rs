@@ -12,7 +12,10 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use protocol::{ADDON_HEADER, CURRENT, Context, Hello, Read, Secret, ToDevice, decode, encode};
+use protocol::{
+    ADDON_HEADER, CURRENT, Context, FromDevice, Hello, Read, Report, Secret, ToDevice, decode,
+    encode,
+};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, watch};
@@ -122,6 +125,16 @@ fn stamped(state: &[u8], context: Context) -> Vec<u8> {
             state.to_vec()
         }
     }
+}
+
+/// The line logged for a device's report: its builds and its locale pack, nothing of the house.
+/// The report's text is fixed words, hex and a tag the decoder checked. The device name and
+/// firmware come from request headers, which cannot hold a line break.
+fn describe(hello: &Hello, report: &Report) -> String {
+    format!(
+        "device {}: firmware {}, {report}",
+        hello.device, hello.firmware
+    )
 }
 
 /// This add-on's build, `version+commit` (see build.rs), which the device logs.
@@ -287,9 +300,12 @@ where
                             let _ = timeout_at(last_heard + quiet_limit, ws.flush()).await;
                             return;
                         }
-                        Message::Binary(_) => {
-                            log::debug!("server: {} sent a binary frame", hello.device);
-                        }
+                        Message::Binary(bytes) => match decode::<FromDevice>(&bytes) {
+                            Ok(Read::Message(FromDevice::Report(report))) => {
+                                log::info!("{}", describe(hello, &report));
+                            }
+                            _ => log::debug!("server: {} sent a binary frame", hello.device),
+                        },
                         Message::Text(_) => {
                             log::debug!("server: {} sent a text frame", hello.device);
                         }
@@ -367,7 +383,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::{TimeZone, UtcMillis};
+    use protocol::{AppSlot, Held, Id, Invalid, SlotState, Tag, TimeZone, Using, UtcMillis, Why};
 
     #[test]
     fn bytes_that_are_not_a_state_go_out_as_they_are() {
@@ -380,6 +396,72 @@ mod tests {
             },
         };
         assert_eq!(stamped(&junk, context), junk, "the explicit fallback");
+    }
+
+    fn hello() -> Hello {
+        Hello {
+            protocol: CURRENT,
+            device: "inkdash-a1b2c3".into(),
+            firmware: "0.4.0".into(),
+        }
+    }
+
+    fn pack_held() -> Held {
+        Held::Header {
+            format: 1,
+            tag: Tag::new("en").unwrap(),
+            id: Id::new([0xcd; 16]),
+        }
+    }
+
+    fn report() -> Report {
+        Report {
+            slot: AppSlot::Ota1,
+            state: SlotState::Confirmed,
+            app: Id::new([0xab; 16]),
+            locale: pack_held(),
+            using: Using::Pack,
+        }
+    }
+
+    #[test]
+    fn the_report_line_names_the_build_and_the_pack_in_use() {
+        assert_eq!(
+            describe(&hello(), &report()),
+            "device inkdash-a1b2c3: firmware 0.4.0, app abababababababab on ota_1, confirmed; \
+             locale en format 1 cdcdcdcdcdcdcdcd, in use"
+        );
+    }
+
+    #[test]
+    fn the_report_line_says_why_the_built_in_is_used_and_what_the_partition_holds() {
+        let report = Report {
+            state: SlotState::NoRollbackState,
+            using: Using::BuiltIn(Why::BadFont),
+            ..report()
+        };
+        assert_eq!(
+            describe(&hello(), &report),
+            "device inkdash-a1b2c3: firmware 0.4.0, app abababababababab on ota_1, \
+             no rollback state; locale built-in (bad font), partition holds en format 1 \
+             cdcdcdcdcdcdcdcd"
+        );
+        let empty = Report {
+            locale: Held::Empty,
+            using: Using::BuiltIn(Why::NoPack),
+            ..report
+        };
+        assert!(
+            describe(&hello(), &empty)
+                .ends_with("locale built-in (no pack), partition holds nothing")
+        );
+        let damaged = Report {
+            locale: Held::Invalid(Invalid::Hash),
+            ..empty
+        };
+        assert!(
+            describe(&hello(), &damaged).ends_with("partition holds a pack that does not hash")
+        );
     }
 
     #[test]
