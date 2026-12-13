@@ -1,9 +1,10 @@
 //! Pulling an image: the device answers an `Offer` with `Want`s, one at a time, and writes
 //! each `Chunk` into a [`Target`].
 //!
-//! One request is in flight, always for [`MAX_CHUNK`] bytes (the last is the remainder). The
-//! next is asked for only once the last chunk is written. There is no resume: any failure aborts the target and the next offer starts at offset 0,
-//! since only one writer (`EspOta`) may exist at a time.
+//! One request is in flight, always for [`MAX_CHUNK`] bytes (the last is the remainder).
+//! The next is asked for only once the last chunk is written. There is no resume: any
+//! failure aborts the target and the next offer starts at offset 0, since only one writer
+//! (`EspOta`) may exist at a time.
 //!
 //! The link is ordered, so a chunk that came too late for a transfer that timed out is read
 //! by the caller before the next offer, never during it. An unordered transport would need a
