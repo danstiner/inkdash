@@ -5,6 +5,7 @@ pub mod fonts;
 pub mod gallery;
 pub mod icons;
 pub mod strings;
+pub mod weather;
 
 use std::cell::RefCell;
 use std::rc::Rc;
