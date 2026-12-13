@@ -101,7 +101,7 @@ fn persian() -> Locale<'static> {
         weekdays: ["د", "س", "چ", "پ", "ج", "ش", "ی"],
         digits: Some(EASTERN_ARABIC),
         weekdays_in_time: None,
-        minus: None,
+        minus: Some("\u{200e}\u{2212}"),
     }
 }
 
@@ -279,7 +279,7 @@ fn encoded_sizes_of_the_hand_written_locales() {
     assert_eq!(size(&english()), 78);
     assert_eq!(size(&korean()), 88);
     assert_eq!(size(&taiwan()), 137);
-    assert_eq!(size(&persian()), 84);
+    assert_eq!(size(&persian()), 92);
 }
 
 #[test]

@@ -301,7 +301,8 @@ pub struct Locale<'a> {
     /// (German has `Mo.` there and `Mo` alone); `None` when they are `weekdays`.
     #[b(3)]
     pub weekdays_in_time: Option<[&'a str; 7]>,
-    /// The minus sign; `None` for ASCII `-`.
+    /// The minus sign; `None` for ASCII `-`. That includes a language whose sign the device
+    /// cannot write, which the add-on warns about when it substitutes `-`.
     #[b(4)]
     pub minus: Option<&'a str>,
 }

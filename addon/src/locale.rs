@@ -44,7 +44,10 @@ pub struct LocaleText {
 
 impl LocaleText {
     /// How `tag` (BCP-47, such as `zh-TW`) writes times. `None` for an invalid tag, a language
-    /// ICU has no data for, or one the patterns cannot write.
+    /// ICU has no data for, or one the patterns cannot write: no digits, no day periods that
+    /// serve both patterns, no clock style, or a pattern field no token writes. A minus sign
+    /// the device cannot write is not among these: the language keeps its text, with ASCII
+    /// `-` and a warning.
     pub fn for_language(tag: &str) -> Option<Self> {
         let locale = IcuLocale::try_from_str(tag).ok()?;
         if !has_data(&locale) {
@@ -54,7 +57,11 @@ impl LocaleText {
         let time = DateTimeFormatter::try_new(prefs, T::hm()).ok()?;
         let with_day = DateTimeFormatter::try_new(prefs, E::short().with_time_hm()).ok()?;
         let digits = digits(&locale)?;
-        let minus = minus(&locale)?;
+        // A sign the device cannot write costs the sign, not the language.
+        let minus = minus(&locale).unwrap_or_else(|why| {
+            log::warn!("the minus sign of {tag} {why}; using ASCII `-`");
+            "-".to_owned()
+        });
 
         // Monday the 8th and the days after it.
         let days = (8..15)
@@ -301,14 +308,24 @@ fn digits(locale: &IcuLocale) -> Option<[char; 10]> {
     Some(digits)
 }
 
-/// The locale's minus sign, as ICU writes it before a negative number. `None` for a language
-/// that writes a sign after the number or anything else around it, which the device cannot.
-fn minus(locale: &IcuLocale) -> Option<String> {
-    let formatter = DecimalFormatter::try_new(locale.into(), Default::default()).ok()?;
+/// The locale's minus sign, as ICU writes it before a negative number. `Err` says why not, for
+/// a language that writes a sign after the number or anything else around it, which the
+/// device cannot.
+fn minus(locale: &IcuLocale) -> Result<String, &'static str> {
+    let formatter = DecimalFormatter::try_new(locale.into(), Default::default())
+        .map_err(|_| "has no number formatter")?;
     let written = spans(&formatter.format(&Decimal::from(-1i32)));
-    let sign = written.text_of(icu_decimal::parts::MINUS_SIGN)?;
-    let number = written.text_of(icu_decimal::parts::INTEGER)?;
-    (written.text == format!("{sign}{number}")).then(|| display(&sign))
+    let sign = written
+        .text_of(icu_decimal::parts::MINUS_SIGN)
+        .ok_or("is not marked in a negative number")?;
+    let number = written
+        .text_of(icu_decimal::parts::INTEGER)
+        .ok_or("has no number beside it")?;
+    if written.text == format!("{sign}{number}") {
+        Ok(display(&sign))
+    } else {
+        Err("is not written directly before the number")
+    }
 }
 
 /// The protocol's pattern for `items`: the same literals, and a token for each field. `None`
