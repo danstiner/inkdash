@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use link::{Begin, Fault, Heard, Link, Lost, Pace, Peer, Pulled, Target, pull};
 use protocol::{
-    Chunk, FromDevice, Id, Kind, MAX_CHUNK, Offer, Read, Reason, ToDevice, Verdict, Want, decode,
-    encode,
+    CHUNK, Chunk, FromDevice, Id, Kind, Offer, Read, Reason, ToDevice, Verdict, Version, Want,
+    decode, encode,
 };
 
 const ID: Id = Id::new([0x11; 16]);
@@ -30,6 +30,12 @@ enum Step {
 
 type Responder = Box<dyn FnMut(&Want, &[u8]) -> Vec<Step>>;
 
+/// The bytes of chunk `index` of `image`: a whole chunk, or what is left.
+fn slice(image: &[u8], index: u32) -> &[u8] {
+    let from = (index * CHUNK) as usize;
+    &image[from..image.len().min(from + CHUNK as usize)]
+}
+
 /// Answers each `Want` with what `respond` says; with nothing queued the read times out and
 /// the clock moves by the wait.
 struct Addon {
@@ -43,12 +49,10 @@ struct Addon {
 }
 
 fn honest(want: &Want, image: &[u8]) -> Vec<Step> {
-    let from = want.offset as usize;
-    let data = &image[from..from + want.length as usize];
     vec![Step::Frame(encode(&ToDevice::Chunk(Chunk {
         kind: want.kind,
-        offset: want.offset,
-        data,
+        index: want.index,
+        data: slice(image, want.index),
     })))]
 }
 
@@ -194,7 +198,7 @@ fn run(addon: &mut Addon, target: &mut Memory, size: usize) -> Pulled {
     pull(addon, target, &offer(size), &Pace::default(), &mut |_| {})
 }
 
-const CHUNK: usize = MAX_CHUNK as usize;
+const SIZE: usize = CHUNK as usize;
 
 #[test]
 fn a_full_pull_writes_the_whole_image() {
@@ -208,15 +212,8 @@ fn a_full_pull_writes_the_whole_image() {
     assert_eq!(addon.outcome(), Verdict::Written);
     assert_eq!(target.data, img);
     assert_eq!((target.began, target.finished, target.aborted), (1, 1, 0));
-    let spans: Vec<_> = addon.wants().iter().map(|w| (w.offset, w.length)).collect();
-    assert_eq!(
-        spans,
-        [
-            (0, MAX_CHUNK),
-            (MAX_CHUNK, MAX_CHUNK),
-            (2 * MAX_CHUNK, 1808)
-        ]
-    );
+    let indexes: Vec<_> = addon.wants().iter().map(|w| w.index).collect();
+    assert_eq!(indexes, [0, 1, 2]);
     // One request at a time: every Want waited for its Chunk.
     assert_eq!(addon.sent.len(), 4);
 }
@@ -226,8 +223,8 @@ fn a_chunk_of_another_kind_is_refused() {
     let mut addon = Addon::new(image(100)).responding(|w, img| {
         vec![Step::Frame(encode(&ToDevice::Chunk(Chunk {
             kind: Kind::Locale,
-            offset: w.offset,
-            data: &img[..w.length as usize],
+            index: w.index,
+            data: slice(img, w.index),
         })))]
     });
     let mut target = Memory::new(1 << 20);
@@ -238,12 +235,12 @@ fn a_chunk_of_another_kind_is_refused() {
 }
 
 #[test]
-fn a_chunk_at_the_wrong_offset_is_refused() {
+fn a_chunk_of_the_wrong_index_is_refused() {
     let mut addon = Addon::new(image(200)).responding(|w, img| {
         vec![Step::Frame(encode(&ToDevice::Chunk(Chunk {
             kind: w.kind,
-            offset: w.offset + 1,
-            data: &img[1..=w.length as usize],
+            index: w.index + 1,
+            data: slice(img, w.index),
         })))]
     });
     let mut target = Memory::new(1 << 20);
@@ -256,20 +253,26 @@ fn a_chunk_at_the_wrong_offset_is_refused() {
 
 #[test]
 fn a_chunk_of_the_wrong_size_is_refused() {
-    for delta in [-1_i64, 1] {
-        let mut addon = Addon::new(image(300)).responding(move |w, img| {
-            let len = (i64::from(w.length) + delta) as usize;
+    // Short and long where the image ends, and short where a whole chunk is due.
+    for (size, delta) in [(200, -1_i64), (200, 1), (SIZE + 200, -1), (2 * SIZE, -1)] {
+        let mut addon = Addon::new(image(size + 1)).responding(move |w, img| {
+            let from = w.index as usize * SIZE;
+            let len = (SIZE.min(size - from) as i64 + delta) as usize;
             vec![Step::Frame(encode(&ToDevice::Chunk(Chunk {
                 kind: w.kind,
-                offset: w.offset,
-                data: &img[..len],
+                index: w.index,
+                data: &img[from..][..len],
             })))]
         });
         let mut target = Memory::new(1 << 20);
 
-        let pulled = run(&mut addon, &mut target, 200);
+        let pulled = run(&mut addon, &mut target, size);
 
-        assert_eq!(pulled, Pulled::Ended(Verdict::Failed(Reason::BadChunk)));
+        assert_eq!(
+            pulled,
+            Pulled::Ended(Verdict::Failed(Reason::BadChunk)),
+            "{size} bytes, {delta}"
+        );
         assert_eq!(target.finished, 0);
     }
 }
@@ -334,11 +337,11 @@ fn a_target_fault_is_its_reason() {
 
 #[test]
 fn a_write_error_is_a_flash_failure() {
-    let mut addon = Addon::new(image(2 * CHUNK));
+    let mut addon = Addon::new(image(2 * SIZE));
     let mut target = Memory::new(1 << 20);
-    target.fail_write_at = Some(MAX_CHUNK);
+    target.fail_write_at = Some(CHUNK);
 
-    let pulled = run(&mut addon, &mut target, 2 * CHUNK);
+    let pulled = run(&mut addon, &mut target, 2 * SIZE);
 
     assert_eq!(pulled, Pulled::Ended(Verdict::Failed(Reason::Flash)));
     assert_eq!(addon.outcome(), Verdict::Failed(Reason::Flash));
@@ -361,7 +364,7 @@ fn a_finish_that_does_not_verify_fails() {
 
 #[test]
 fn a_failure_midway_restarts_from_zero() {
-    let img = image(3 * CHUNK);
+    let img = image(3 * SIZE);
     let mut target = Memory::new(1 << 20);
 
     // The link goes after the second chunk.
@@ -383,16 +386,16 @@ fn a_failure_midway_restarts_from_zero() {
     let mut addon = Addon::new(img.clone());
     let second = run(&mut addon, &mut target, img.len());
     assert_eq!(second, Pulled::Ended(Verdict::Written));
-    assert_eq!(addon.wants()[0].offset, 0);
+    assert_eq!(addon.wants()[0].index, 0);
     assert_eq!(target.data, img);
     assert_eq!(target.began, 2);
 }
 
 #[test]
 fn a_failed_pull_does_not_resume() {
-    let img = image(3 * CHUNK);
+    let img = image(3 * SIZE);
     let mut target = Memory::new(1 << 20);
-    target.fail_write_at = Some(MAX_CHUNK);
+    target.fail_write_at = Some(CHUNK);
     let mut addon = Addon::new(img.clone());
     run(&mut addon, &mut target, img.len());
     target.fail_write_at = None;
@@ -400,7 +403,7 @@ fn a_failed_pull_does_not_resume() {
     let mut addon = Addon::new(img.clone());
     run(&mut addon, &mut target, img.len());
 
-    assert_eq!(addon.wants()[0].offset, 0);
+    assert_eq!(addon.wants()[0].index, 0);
     assert_eq!(target.data, img);
 }
 
@@ -455,7 +458,7 @@ fn frames_between_chunks_go_to_the_caller() {
         },
     }));
     let extra = beat.clone();
-    let img = image(CHUNK + 200);
+    let img = image(SIZE + 200);
     let mut addon = Addon::new(img.clone()).responding(move |w, img| {
         let mut steps = vec![Step::Frame(extra.clone())];
         steps.extend(honest(w, img));
@@ -507,7 +510,7 @@ fn a_target_that_cannot_get_ready_has_failed_not_refused() {
     assert_eq!((target.aborted, target.finished), (0, 0));
 }
 
-/// `[kind, offset, data]` as the body of a chunk's envelope, written by hand.
+/// `[kind, index, data]` as the body of a chunk's envelope, written by hand.
 fn raw_chunk(body: &[u8]) -> Vec<u8> {
     [&[0x84, 1, 0, 3][..], body].concat()
 }
@@ -516,15 +519,15 @@ fn raw_chunk(body: &[u8]) -> Vec<u8> {
 fn a_chunk_that_does_not_decode_fails_at_once() {
     let over = {
         let mut body = vec![0x83, 0, 0, 0x59, 0x10, 0x01];
-        body.extend(vec![0; CHUNK + 1]);
+        body.extend(vec![0; SIZE + 1]);
         body
     };
     let bodies = [
         // No bytes.
         vec![0x83, 0, 0, 0x40],
-        // More than the cap.
+        // More than a chunk.
         over,
-        // Ends past u32.
+        // Starts past u32.
         vec![0x83, 0, 0x1a, 0xff, 0xff, 0xff, 0xff, 0x42, 1, 2],
         // Not a chunk's body.
         vec![0x61, b'x'],
@@ -557,31 +560,79 @@ fn a_chunk_that_does_not_decode_fails_at_once() {
 }
 
 #[test]
-fn a_new_offer_ends_the_transfer_and_is_handed_back() {
-    let newer = Offer {
+fn an_offer_mid_transfer_fails_it_and_the_next_offer_pulls() {
+    let stray = Offer {
         kind: Kind::Locale,
         id: Id::new([0x22; 16]),
         size: 50,
     };
-    let frame = encode(&ToDevice::Offer(newer));
+    let frame = encode(&ToDevice::Offer(stray));
+    let img = image(SIZE + 10);
+    let mut target = Memory::new(1 << 20);
+    // The first want is answered with an offer; every later one honestly.
+    let mut asked = 0;
+    let mut addon = Addon::new(img.clone()).responding(move |w, img| {
+        asked += 1;
+        if asked == 1 {
+            vec![Step::Frame(frame.clone())]
+        } else {
+            honest(w, img)
+        }
+    });
+
+    let first = run(&mut addon, &mut target, img.len());
+
+    assert_eq!(first, Pulled::Ended(Verdict::Failed(Reason::Protocol)));
+    assert_eq!(addon.outcome(), Verdict::Failed(Reason::Protocol));
+    let Some(FromDevice::Outcome(o)) = addon.sent.last() else {
+        panic!("no outcome");
+    };
+    assert_eq!((o.kind, o.id), (Kind::App, ID), "it is the pulled offer's");
+    assert_eq!((target.aborted, target.finished), (1, 0));
+    assert!(target.data.is_empty());
+    assert_eq!(addon.wants().len(), 1, "the stray offer is not pulled");
+
+    // The add-on offers again after the outcome.
+    let second = run(&mut addon, &mut target, img.len());
+
+    assert_eq!(second, Pulled::Ended(Verdict::Written));
+    assert_eq!(target.data, img);
+}
+
+#[test]
+fn a_protocol_update_frame_stops_the_pull_without_an_outcome() {
+    // Another major than 1, with a body this build never reads.
+    assert_eq!(protocol::CURRENT.major, 1);
+    let version = Version { major: 2, minor: 0 };
+    let frame = vec![0x84, 2, 0, 3, 0];
     let mut addon = Addon::new(image(100)).responding(move |_, _| vec![Step::Frame(frame.clone())]);
     let mut target = Memory::new(1 << 20);
 
     let pulled = run(&mut addon, &mut target, 100);
 
-    assert_eq!(pulled, Pulled::Superseded(newer));
-    assert_eq!(addon.outcome(), Verdict::Failed(Reason::Superseded));
-    let Some(FromDevice::Outcome(o)) = addon.sent.last() else {
-        panic!("no outcome");
-    };
-    assert_eq!((o.kind, o.id), (Kind::App, ID), "it is the old offer's");
+    assert_eq!(pulled, Pulled::UpdateNeeded(version));
+    assert!(
+        addon
+            .sent
+            .iter()
+            .all(|m| !matches!(m, FromDevice::Outcome(_)))
+    );
     assert_eq!((target.aborted, target.finished), (1, 0));
-    assert!(target.data.is_empty());
+}
+
+#[test]
+fn a_pace_of_no_time_or_too_long_is_refused() {
+    use std::panic::catch_unwind;
+    assert!(catch_unwind(|| Pace::new(Duration::ZERO)).is_err());
+    assert!(catch_unwind(|| Pace::new(Pace::MAX_SILENT + Duration::from_nanos(1))).is_err());
+    assert!(catch_unwind(|| Pace::new(Duration::MAX)).is_err());
+    Pace::new(Duration::from_nanos(1));
+    Pace::new(Pace::MAX_SILENT);
 }
 
 #[test]
 fn a_late_chunk_is_dropped_and_the_next_offer_pulls_cleanly() {
-    let img = image(CHUNK + 10);
+    let img = image(SIZE + 10);
     let mut target = Memory::new(1 << 20);
     // The first want is never answered; every later one is.
     let mut asked = 0;
@@ -610,5 +661,5 @@ fn a_late_chunk_is_dropped_and_the_next_offer_pulls_cleanly() {
     let second = run(&mut addon, &mut target, img.len());
     assert_eq!(second, Pulled::Ended(Verdict::Written));
     assert_eq!(target.data, img);
-    assert_eq!(addon.wants().last().map(|w| w.offset), Some(MAX_CHUNK));
+    assert_eq!(addon.wants().last().map(|w| w.index), Some(1));
 }

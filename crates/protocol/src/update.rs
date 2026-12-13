@@ -1,6 +1,9 @@
 //! The messages that move an image from the add-on to the device, and the device's report of
 //! what it runs. The device asks for one chunk at a time and writes it before asking for the
 //! next, so a transfer is `Offer`, then `Want` and `Chunk` in turn, then `Outcome`.
+//!
+//! One offer is in flight at a time: the add-on sends no `Offer` until it has the `Outcome`
+//! of the last. A device that is offered again mid-transfer fails the transfer.
 
 use std::fmt;
 
@@ -8,11 +11,12 @@ use minicbor::decode::{self, Decoder};
 use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
-/// The bytes the device asks for at a time, and the most a chunk may carry; the last chunk of
-/// an image is the remainder. The TCP receive window is 5760 bytes, so a bigger chunk goes
-/// no faster; 4 KiB is one flash sector and keeps the receive buffer small. A message that
-/// has more does not decode.
-pub const MAX_CHUNK: u32 = 4 * 1024;
+/// The size of a chunk: the device asks for an image one chunk at a time, and every chunk is
+/// this many bytes except the last, which is the remainder. 4 KiB is one flash sector and
+/// keeps the receive buffer small. With one request in flight each chunk costs a round
+/// trip, so this is roughly 30% slower than a chunk the size of the TCP window (5760
+/// bytes); that trade was accepted.
+pub const CHUNK: u32 = 4 * 1024;
 
 /// The bytes of an [`Id`].
 pub const ID_LEN: usize = 16;
@@ -281,7 +285,9 @@ pub struct Report {
     pub battery: Option<Battery>,
 }
 
-/// The add-on has an image the device may take.
+/// The add-on has an image the device may take. The add-on sends no other offer until it has
+/// the [`Outcome`] of this one; a device that gets one anyway fails the transfer with
+/// [`Reason::Protocol`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Offer {
     #[n(0)]
@@ -303,32 +309,32 @@ impl Offer {
     }
 }
 
-/// The device asks for `length` bytes of the image from `offset`.
+/// The device asks for chunk `index` of the image: the [`CHUNK`] bytes from `index * CHUNK`,
+/// or what is left of the image if it ends first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Want {
     #[n(0)]
     pub kind: Kind,
+    /// `index * CHUNK` fits a `u32`.
     #[n(1)]
-    pub offset: u32,
-    /// From 1 to [`MAX_CHUNK`].
-    #[n(2)]
-    pub length: u32,
+    pub index: u32,
 }
 
 impl Want {
     pub(crate) fn check(&self) -> Result<(), &'static str> {
-        check_span(self.offset, self.length)
+        check_index(self.index)
     }
 }
 
-/// The bytes asked for. They borrow from the received message.
+/// Chunk `index` of the image, the answer to a [`Want`]. It borrows from the received
+/// message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Chunk<'a> {
     #[n(0)]
     pub kind: Kind,
     #[n(1)]
-    pub offset: u32,
-    /// From 1 to [`MAX_CHUNK`] bytes.
+    pub index: u32,
+    /// From 1 to [`CHUNK`] bytes: exactly [`CHUNK`] unless this is the image's last chunk.
     #[b(2)]
     #[cbor(with = "minicbor::bytes")]
     pub data: &'a [u8],
@@ -336,22 +342,21 @@ pub struct Chunk<'a> {
 
 impl Chunk<'_> {
     pub(crate) fn check(&self) -> Result<(), &'static str> {
-        let length = u32::try_from(self.data.len()).map_err(|_| "chunk too long")?;
-        check_span(self.offset, length)
+        if self.data.is_empty() {
+            Err("empty chunk")
+        } else if self.data.len() > CHUNK as usize {
+            Err("chunk over the chunk size")
+        } else {
+            check_index(self.index)
+        }
     }
 }
 
-/// A span of 1 to `MAX_CHUNK` bytes that ends within a `u32`.
-fn check_span(offset: u32, length: u32) -> Result<(), &'static str> {
-    if length == 0 {
-        Err("empty span")
-    } else if length > MAX_CHUNK {
-        Err("span over the chunk cap")
-    } else if offset.checked_add(length).is_none() {
-        Err("span ends past u32")
-    } else {
-        Ok(())
-    }
+fn check_index(index: u32) -> Result<(), &'static str> {
+    index
+        .checked_mul(CHUNK)
+        .map(drop)
+        .ok_or("chunk starts past u32")
 }
 
 /// Why a device did not take an image.
@@ -371,7 +376,7 @@ pub enum Reason {
     /// The image's own id is not the offered one.
     #[n(4)]
     WrongId,
-    /// A chunk of another kind, offset or length than the one asked for.
+    /// A chunk of another kind, index or length than the one asked for.
     #[n(5)]
     BadChunk,
     #[n(6)]
@@ -389,9 +394,9 @@ pub enum Reason {
     /// The battery is too low to begin.
     #[n(11)]
     LowBattery,
-    /// A newer offer arrived while this one was being pulled.
+    /// The add-on broke a rule of the protocol, as by offering while a transfer was in flight.
     #[n(12)]
-    Superseded,
+    Protocol,
 }
 
 /// How a transfer ended.

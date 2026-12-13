@@ -18,7 +18,7 @@ pub use state::{
     UtcMillis, Widget, overview,
 };
 pub use update::{
-    AppSlot, Battery, Chunk, Held, ID_LEN, Id, Invalid, Kind, MAX_CHUNK, Offer, Outcome, Reason,
+    AppSlot, Battery, CHUNK, Chunk, Held, ID_LEN, Id, Invalid, Kind, Offer, Outcome, Reason,
     Report, SlotState, TAG_MAX, Tag, Using, Verdict, Want, Why,
 };
 pub use wire::{

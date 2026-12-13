@@ -219,7 +219,7 @@ fn write_envelope<'b, W: Write>(
 
 /// One CBOR array: `[major, minor, type, body]`.
 ///
-/// Panics on a message the wire may not carry, such as a `Want` for no bytes; use
+/// Panics on a message the wire may not carry, such as a `Chunk` of no bytes; use
 /// [`encode_into`] where that must be handled.
 pub fn encode<'b>(message: &impl Message<'b>) -> Vec<u8> {
     let mut out = Vec::new();
@@ -234,8 +234,8 @@ pub fn encode<'b>(message: &impl Message<'b>) -> Vec<u8> {
 pub enum EncodeError {
     /// The buffer is too small. Nothing in it is a message.
     TooSmall,
-    /// The message is not one the wire may carry: an `Offer` of no bytes, a `Want` or `Chunk` of no bytes or of
-    /// more than [`MAX_CHUNK`](crate::MAX_CHUNK), or a span ending past `u32`.
+    /// The message is not one the wire may carry: an `Offer` of no bytes, a `Chunk` of no bytes or of more
+    /// than [`CHUNK`](crate::CHUNK), or a `Want` or `Chunk` whose index starts past `u32`.
     Invalid,
 }
 

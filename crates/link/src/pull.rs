@@ -1,10 +1,14 @@
 //! Pulling an image: the device answers an `Offer` with `Want`s, one at a time, and writes
 //! each `Chunk` into a [`Target`].
 //!
-//! One request is in flight, always for [`MAX_CHUNK`] bytes (the last is the remainder).
-//! The next is asked for only once the last chunk is written. There is no resume: any
-//! failure aborts the target and the next offer starts at offset 0, since only one writer
-//! (`EspOta`) may exist at a time.
+//! One request is in flight, always for one [`CHUNK`] (the last is the remainder). The next
+//! is asked for only once the last chunk is written, and each chunk must be exactly the
+//! length the offer's size implies. There is no resume: any failure aborts the target and
+//! the next offer starts at chunk 0, since only one writer (`EspOta`) may exist at a time.
+//!
+//! One offer is in flight at a time: the add-on sends none until it has the `Outcome`. An
+//! offer that arrives mid-transfer breaks that rule, so the transfer fails with
+//! [`Reason::Protocol`]; the add-on offers again after the outcome.
 //!
 //! The link is ordered, so a chunk that came too late for a transfer that timed out is read
 //! by the caller before the next offer, never during it. An unordered transport would need a
@@ -16,8 +20,8 @@
 use std::time::{Duration, Instant};
 
 use protocol::{
-    Chunk, EncodeError, FromDevice, MAX_CHUNK, Offer, Outcome, Read, Reason, ToDevice, Verdict,
-    Want, decode, encode_into, is_chunk,
+    CHUNK, Chunk, EncodeError, FromDevice, Offer, Outcome, Read, Reason, ToDevice, Verdict,
+    Version, Want, decode, encode_into, is_chunk,
 };
 
 /// Where an image goes: the app slot, or the `locale` partition in an update boot.
@@ -102,15 +106,30 @@ pub trait Peer {
 /// How a transfer is paced.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pace {
-    /// A chunk that has not come this long after it was asked for ends the transfer.
-    pub silent_for: Duration,
+    silent_for: Duration,
+}
+
+impl Pace {
+    /// The longest a chunk may be waited for.
+    pub const MAX_SILENT: Duration = Duration::from_secs(10 * 60);
+
+    /// A chunk that has not come `silent_for` after it was asked for ends the transfer.
+    ///
+    /// Panics if `silent_for` is zero, which would fail every transfer, or over
+    /// [`MAX_SILENT`](Self::MAX_SILENT), which would hold the link too long.
+    pub fn new(silent_for: Duration) -> Pace {
+        assert!(
+            !silent_for.is_zero() && silent_for <= Self::MAX_SILENT,
+            "a silence of {silent_for:?} is not above zero and at most {:?}",
+            Self::MAX_SILENT
+        );
+        Pace { silent_for }
+    }
 }
 
 impl Default for Pace {
     fn default() -> Self {
-        Pace {
-            silent_for: Duration::from_secs(30),
-        }
+        Pace::new(Duration::from_secs(30))
     }
 }
 
@@ -119,9 +138,9 @@ impl Default for Pace {
 pub enum Pulled {
     /// The target has a verdict and the add-on was sent it, if the link still held.
     Ended(Verdict),
-    /// A new offer came while this one was being pulled. The target is aborted, this offer
-    /// was answered `Failed(Superseded)`, and the caller starts the new one.
-    Superseded(Offer),
+    /// The add-on needs a newer version of the protocol than this build reads. The target is
+    /// aborted and no outcome was sent, since the add-on cannot read it.
+    UpdateNeeded(Version),
     /// The link went before there was a verdict. The target is aborted.
     Lost,
 }
@@ -132,10 +151,10 @@ const FRAME: usize = 64;
 enum Stop {
     Lost,
     Failed(Reason),
-    Superseded(Offer),
+    UpdateNeeded(Version),
 }
 
-/// Takes `offer` into `target`. Any frame that is not a chunk or an offer goes to `other`.
+/// Takes `offer` into `target`. Any frame that is not a chunk goes to `other`.
 pub fn pull(
     peer: &mut impl Peer,
     target: &mut impl Target,
@@ -160,10 +179,9 @@ pub fn pull(
                 target.abort();
                 return Pulled::Lost;
             }
-            Err(Stop::Superseded(newer)) => {
+            Err(Stop::UpdateNeeded(version)) => {
                 target.abort();
-                report(peer, offer, Verdict::Failed(Reason::Superseded));
-                return Pulled::Superseded(newer);
+                return Pulled::UpdateNeeded(version);
             }
         },
     };
@@ -201,36 +219,30 @@ fn receive(
     pace: &Pace,
     other: &mut impl FnMut(&[u8]),
 ) -> Result<(), Stop> {
-    let mut offset = 0;
-    while offset < offer.size {
+    for index in 0..offer.size.div_ceil(CHUNK) {
         let want = Want {
             kind: offer.kind,
-            offset,
-            length: MAX_CHUNK.min(offer.size - offset),
+            index,
         };
         send(peer, &FromDevice::Want(want)).map_err(|Lost| Stop::Lost)?;
-        // Past the end of time there is no deadline, and each wait is the whole pace.
-        let deadline = peer.now().checked_add(pace.silent_for);
-        await_chunk(peer, target, &want, (deadline, pace.silent_for), other)?;
-        offset += want.length;
+        let deadline = peer.now() + pace.silent_for;
+        await_chunk(peer, target, offer, &want, deadline, other)?;
     }
     Ok(())
 }
 
 /// Reads until the chunk for `want` is in the target. A chunk that does not decode ends the
-/// transfer, and a new offer supersedes it.
+/// transfer, and so does an offer.
 fn await_chunk(
     peer: &mut impl Peer,
     target: &mut impl Target,
+    offer: &Offer,
     want: &Want,
-    (deadline, slice): (Option<Instant>, Duration),
+    deadline: Instant,
     other: &mut impl FnMut(&[u8]),
 ) -> Result<(), Stop> {
     loop {
-        let wait = match deadline {
-            Some(at) => at.saturating_duration_since(peer.now()),
-            None => slice,
-        };
+        let wait = deadline.saturating_duration_since(peer.now());
         if wait.is_zero() {
             return Err(Stop::Failed(Reason::TimedOut));
         }
@@ -240,22 +252,37 @@ fn await_chunk(
             Err(Lost) => return Err(Stop::Lost),
         };
         match decode::<ToDevice>(frame) {
-            Ok(Read::Message(ToDevice::Chunk(chunk))) => return accept(target, want, &chunk),
-            Ok(Read::Message(ToDevice::Offer(newer))) => return Err(Stop::Superseded(newer)),
+            Ok(Read::Message(ToDevice::Chunk(chunk))) => {
+                return accept(target, offer, want, &chunk);
+            }
+            Ok(Read::Message(ToDevice::Offer(stray))) => {
+                log::warn!(
+                    "an offer of {} arrived mid-transfer; failing the transfer",
+                    stray.id
+                );
+                return Err(Stop::Failed(Reason::Protocol));
+            }
+            Ok(Read::UpdateNeeded(version)) => return Err(Stop::UpdateNeeded(version)),
             Err(_) if is_chunk(frame) => return Err(Stop::Failed(Reason::BadChunk)),
             _ => other(frame),
         }
     }
 }
 
-fn accept(target: &mut impl Target, want: &Want, chunk: &Chunk<'_>) -> Result<(), Stop> {
-    if chunk.kind != want.kind
-        || chunk.offset != want.offset
-        || chunk.data.len() != want.length as usize
+fn accept(
+    target: &mut impl Target,
+    offer: &Offer,
+    want: &Want,
+    chunk: &Chunk<'_>,
+) -> Result<(), Stop> {
+    // Chunk `index` starts within the offer, so this fits a `u32`.
+    let offset = want.index * CHUNK;
+    let expected = CHUNK.min(offer.size - offset);
+    if chunk.kind != want.kind || chunk.index != want.index || chunk.data.len() != expected as usize
     {
         return Err(Stop::Failed(Reason::BadChunk));
     }
     target
-        .write(chunk.offset, chunk.data)
+        .write(offset, chunk.data)
         .map_err(|f| Stop::Failed(f.into()))
 }

@@ -52,7 +52,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-const CHUNK: usize = protocol::MAX_CHUNK as usize;
+const CHUNK: usize = protocol::CHUNK as usize;
 const CHUNKS: usize = 8;
 
 /// Plays back one prepared frame per `Want`, without looking at what was asked.
@@ -116,7 +116,7 @@ fn pulling_allocates_nothing_per_chunk() {
         .map(|i| {
             encode(&ToDevice::Chunk(Chunk {
                 kind: Kind::App,
-                offset: (i * CHUNK) as u32,
+                index: i as u32,
                 data: &image[i * CHUNK..(i + 1) * CHUNK],
             }))
         })
