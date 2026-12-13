@@ -1,0 +1,6 @@
+{"id":0,"type":"event","event":{"type":"twice_daily","forecast":[
+{"datetime":"2026-12-12T13:00:00+00:00","is_daytime":true,"condition":"partlycloudy","temperature":7.4,"templow":2.0},
+{"datetime":"2026-12-13T01:00:00+00:00","is_daytime":false,"condition":"clear-night","temperature":1},
+{"datetime":"2026-12-13T13:00:00+00:00","is_daytime":true,"condition":"invented-weather","temperature":5.6},
+{"datetime":"2026-12-14T01:00:00+00:00","condition":"cloudy","temperature":0}
+]}}
