@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Helper for `provision.sh --only`: decode, rebuild and check the `inkdash` NVS namespace.
+"""Helper for `provision.sh`: decode, show, rebuild and check the `inkdash` NVS namespace.
 
 Run as `python -I provision_nvs.py COMMAND ...`. It never prints a value, only key names; the
 values live in files in provision.sh's private folder.
   decode TOOLDIR IMAGE OUT   decode IMAGE with ESP-IDF's nvs_tool.py into OUT (checked)
-  plan   DEVICE WORK KEYS    write WORK/nvs.csv: DEVICE's values, with KEYS taken from WORK/new/
+  show   TOOLDIR IMAGE OUT   decode IMAGE (unchecked) and print each key as set or missing
+  plan   DEVICE WORK KEYS    write WORK/nvs.csv: DEVICE's values, with KEYS (`pin` too) taken from WORK/new/
   compare DEVICE NEW WORK KEYS  check the generated image against the device's; print each key
 """
 import base64
@@ -89,6 +90,8 @@ def split(keys):
 def read_new(work, key):
     with open(os.path.join(work, "new", key), "rb") as f:
         raw = f.read()
+    if key == "pin":
+        return base64.b64encode(raw).decode()
     if TYPES[key] == "uint16_t":
         return int(raw.decode())
     return raw.decode()
@@ -99,6 +102,14 @@ def cmd_decode(tooldir, image, out):
     check_layout(entries(out))
 
 
+def cmd_show(tooldir, image, out):
+    run_tool(tooldir, image, out)
+    found = entries(out)
+    for key in ORDER:
+        word = ("present" if key == "pin" else "set") if key in found else "missing"
+        print("%s: %s" % (key, word))
+
+
 def cmd_plan(device, work, keys):
     found = entries(device)
     named = split(keys)
@@ -106,9 +117,9 @@ def cmd_plan(device, work, keys):
     os.makedirs(vals, exist_ok=True)
     lines = ["key,type,encoding,value", "inkdash,namespace,,"]
     for key in ORDER:
-        if key not in found:
+        if key not in found and key not in named:
             continue
-        enc, data = found[key]
+        enc, data = found.get(key, ("blob_data", None))
         if key in named:
             data = read_new(work, key)
         path = os.path.join(vals, key)
@@ -134,17 +145,17 @@ def cmd_compare(device, new, work, keys):
     named = split(keys)
     bad = False
     for key in ORDER:
-        if (key in old) != (key in cur):
+        if key in named:
+            if key not in cur or (key in old and cur[key][0] != old[key][0]) or cur[key][1] != read_new(work, key):
+                print("%s: wrong" % key)
+                bad = True
+            else:
+                print("%s: %s" % (key, "same" if key in old and cur[key] == old[key] else "changed"))
+        elif (key in old) != (key in cur):
             print("%s: presence differs" % key)
             bad = True
         elif key not in old:
             continue
-        elif key in named:
-            if cur[key][0] != old[key][0] or cur[key][1] != read_new(work, key):
-                print("%s: wrong" % key)
-                bad = True
-            else:
-                print("%s: %s" % (key, "same" if cur[key] == old[key] else "changed"))
         elif cur[key] != old[key]:
             print("%s: differs" % key)
             bad = True
@@ -155,7 +166,7 @@ def cmd_compare(device, new, work, keys):
 
 
 def main(argv):
-    commands = {"decode": (cmd_decode, 3), "plan": (cmd_plan, 3), "compare": (cmd_compare, 4)}
+    commands = {"decode": (cmd_decode, 3), "show": (cmd_show, 3), "plan": (cmd_plan, 3), "compare": (cmd_compare, 4)}
     if len(argv) < 2 or argv[1] not in commands or len(argv) != commands[argv[1]][1] + 2:
         fail("usage: provision_nvs.py decode|plan|compare ...")
     commands[argv[1]][0](*argv[2:])

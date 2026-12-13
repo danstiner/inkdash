@@ -27,9 +27,18 @@ Designed to run for months on a battery, so you can put it wherever it's most us
 
 The firmware in `firmware/` builds with `cd firmware && cargo build --release` after `scripts/patch-crates.sh` (run once) has made the patched crates in `.patched/`, using the `esp` Rust toolchain: `cargo install espup espflash@4 ldproxy`, then `espup install --toolchain-version 1.97.0.0`.
 
-`scripts/provision.sh`, run in your own terminal with the E1003 plugged in, asks for the Wi-Fi network's name and password and the add-on's host, port and token, and writes them to the device's `nvs` partition. It prints no value, and `scripts/flash.sh` never erases that partition.
-`--dummy` writes made-up values without asking, and `--pin <file>` also stores a certificate.
-`--only ssid,psk,host,port,token` (any of them) changes just those settings and keeps the rest: it reads the partition from the device, decodes it with ESP-IDF's NVS parser, asks only for the named values, and checks that nothing else changed before writing. `--token-file <path>` reads the token from a file instead of asking, and `--options <path>` from the add-on options JSON's `device_token` (needs jq). It needs a fully provisioned device, and like the full mode it drops the Wi-Fi driver's own namespaces, which it re-creates.
+`scripts/provision.sh`, run in your own terminal with the E1003 plugged in, writes the Wi-Fi network's name and password and the add-on's host, port and token to the device's `nvs` partition. It prints no value, and `scripts/flash.sh` never erases that partition.
+
+```
+scripts/provision.sh --options ~/.inkdash-options.json
+scripts/provision.sh host
+scripts/provision.sh token --options ~/.inkdash-options.json
+scripts/provision.sh ssid psk
+```
+
+With no keys it asks for every setting (the token from `--options <file>`'s `device_token` instead, which needs jq). Naming keys (`ssid`, `psk`, `host`, `port`, `token`) changes just those and keeps the rest: the script reads the partition from the device, decodes it with ESP-IDF's NVS parser, asks only for the named values, and checks that nothing else changed before writing. It needs a fully provisioned device, and like the full mode it drops the Wi-Fi driver's own namespaces, which the firmware re-creates.
+`KEY=-` reads that one value from stdin (`scripts/provision.sh token=- < file`), and `port=9000` sets the port; the other values are never taken from the command line, so they stay out of shell history.
+`--dummy` writes made-up values without asking, `--pin <file>` stores a certificate (also with named keys), and `--show` lists which settings the device has, as set or missing, without a value.
 
 After changing `firmware/sdkconfig.defaults`, delete the generated `firmware/sdkconfig` so the build picks the change up.
 
