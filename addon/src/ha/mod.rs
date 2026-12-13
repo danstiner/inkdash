@@ -5,6 +5,7 @@ pub mod session;
 pub mod states;
 
 use std::convert::Infallible;
+use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use protocol::Secret;
@@ -28,6 +29,8 @@ pub struct Home {
 pub struct Weather {
     pub entity: EntityId,
     pub out: watch::Sender<Forecast>,
+    /// The first wait before a refused subscription is tried again; it doubles up to 10 minutes.
+    pub retry_first: Duration,
 }
 
 #[derive(Debug, PartialEq)]
@@ -122,7 +125,9 @@ async fn converse(
     } = *out;
     let mut session = Session::new(token, wanted, Instant::now().into_std());
     if let Some(weather) = weather {
-        session = session.with_forecast(&weather.entity);
+        session = session
+            .with_forecast(&weather.entity)
+            .with_forecast_retry(weather.retry_first);
     }
     // The first entities event holds every entity that exists, so it settles which are missing.
     let mut counted = wanted.is_empty();

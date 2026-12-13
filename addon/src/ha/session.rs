@@ -79,6 +79,7 @@ pub struct Session<'a> {
     /// When a refused forecast subscription is sent again, and the wait after that one.
     forecast_retry_at: Option<Instant>,
     forecast_retry: Duration,
+    forecast_retry_first: Duration,
     /// When the subscription counts as silent: set once it is accepted, moved by every event.
     forecast_silent_at: Option<Instant>,
     stage: Stage,
@@ -102,6 +103,7 @@ impl<'a> Session<'a> {
             forecast_id: None,
             forecast_retry_at: None,
             forecast_retry: FORECAST_RETRY_FIRST,
+            forecast_retry_first: FORECAST_RETRY_FIRST,
             forecast_silent_at: None,
             stage: Stage::AwaitRequired,
             next_id: 1,
@@ -114,6 +116,13 @@ impl<'a> Session<'a> {
     /// Also subscribes to the twice-daily forecast of a weather entity.
     pub fn with_forecast(mut self, entity: &'a str) -> Self {
         self.forecast = Some(entity);
+        self
+    }
+
+    /// Sets the first wait before a refused forecast subscription is sent again.
+    pub fn with_forecast_retry(mut self, first: Duration) -> Self {
+        self.forecast_retry = first;
+        self.forecast_retry_first = first;
         self
     }
 
@@ -300,7 +309,7 @@ impl<'a> Session<'a> {
             )));
         }
         if kind == Kind::Forecast {
-            self.forecast_retry = FORECAST_RETRY_FIRST;
+            self.forecast_retry = self.forecast_retry_first;
             self.forecast_silent_at = Some(now + FORECAST_SILENT_FOR);
         }
         if kind == Kind::Config {

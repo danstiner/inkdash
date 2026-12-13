@@ -159,6 +159,7 @@ fn start_forecast(
     let weather = Weather {
         entity: "weather.example".into(),
         out,
+        retry_first: Duration::from_secs(1),
     };
     let url = fake.url.clone();
     let task = tokio::spawn(async move {
@@ -265,7 +266,7 @@ async fn a_missing_entity_is_an_empty_forecast_and_no_reconnect() {
     assert_eq!(fake.connects.lock().unwrap().len(), 1);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_refused_subscription_is_tried_again_on_the_same_connection() {
     let fake = Fake::start(vec![Serve]).await;
     fake.set_forecast("forecast_not_found");
@@ -275,7 +276,7 @@ async fn a_refused_subscription_is_tried_again_on_the_same_connection() {
             .seen_types()
             .contains(&"weather/subscribe_forecast".into())
         {
-            sleep(Duration::from_millis(100)).await;
+            sleep(Duration::from_millis(10)).await;
         }
     };
     bounded("the first subscription", wait).await;
