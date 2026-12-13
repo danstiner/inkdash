@@ -1,13 +1,15 @@
-//! Pulling an image: the device answers an `Offer` with `Want`s, one at a time, and writes
-//! each `Chunk` into a [`Target`].
+//! Pulling an image: the device takes the `Offer` it holds, when its own conditions allow
+//! (see [`may_start`](crate::may_start)), by sending `Want`s one at a time and writing each
+//! `Chunk` into a [`Target`]. The offer stands until the transfer's `Outcome`, so the device
+//! may hold it for as long as it likes before calling [`pull`].
 //!
 //! One request is in flight, always for one [`CHUNK`] (the last is the remainder). The next
 //! is asked for only once the last chunk is written, and each chunk must be exactly the
 //! length the offer's size implies. There is no resume: any failure aborts the target and
 //! the next offer starts at chunk 0, since only one writer (`EspOta`) may exist at a time.
 //!
-//! One offer is in flight at a time: the add-on sends none until it has the `Outcome`. An
-//! offer that arrives mid-transfer breaks that rule, so the transfer fails with
+//! One offer stands at a time: the add-on sends none until it has the `Outcome`. An offer
+//! that arrives mid-transfer breaks that rule, so the transfer fails with
 //! [`Reason::Protocol`]; the add-on offers again after the outcome.
 //!
 //! The link is ordered, so a chunk that came too late for a transfer that timed out is read
@@ -43,8 +45,8 @@ pub trait Target {
 /// Why a target did not begin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Begin {
-    /// The target would not take this image: `Pending`, `TooLarge`, `AlreadyHere` or
-    /// `LowBattery`.
+    /// The target would not take this image: `TooLarge` or `AlreadyHere`. A passing reason
+    /// not to start now is not a refusal; the device waits and does not call `pull`.
     Refused(Reason),
     /// The target could not get ready, as when an erase fails.
     Fault(Fault),
@@ -154,7 +156,7 @@ enum Stop {
     UpdateNeeded(Version),
 }
 
-/// Takes `offer` into `target`. Any frame that is not a chunk goes to `other`.
+/// Takes the held `offer` into `target`. The first `Want` starts it. Any frame that is not a chunk goes to `other`.
 pub fn pull(
     peer: &mut impl Peer,
     target: &mut impl Target,
