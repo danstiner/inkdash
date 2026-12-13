@@ -265,7 +265,7 @@ fn the_weekday_follows_the_date() {
     // 1969-12-29 was a Monday, 1969-12-31 a Wednesday.
     assert_eq!(Date(-3).weekday(), 0);
     assert_eq!(Date(-1).weekday(), 2);
-    // 2026-12-14 was a Monday; the week wraps through all seven.
+    // 2026-12-14 is a Monday; the week wraps through all seven.
     for n in 0..14 {
         assert_eq!(Date(20_801 + n).weekday(), (n % 7) as usize);
     }
@@ -296,16 +296,51 @@ fn more_than_five_days_do_not_decode() {
     assert!(minicbor::decode::<Forecast>(&bytes).is_ok());
 }
 
+/// Days with no set length are walked to the break, and still capped.
 #[test]
-fn an_unknown_condition_reads_as_none() {
-    let bytes = forecast_bytes(3, |e| {
+fn days_with_no_set_length_decode() {
+    let bytes_of = |n: usize| {
+        let mut out = Vec::new();
+        let mut e = Encoder::new(&mut out);
+        e.array(3).unwrap().i64(MIDNIGHT + 3600).unwrap();
+        e.i32(DATE.0).unwrap();
+        e.begin_array().unwrap();
+        (0..n).for_each(|_| put_day(&mut e, Some(12)));
+        e.end().unwrap();
+        out
+    };
+    let three = bytes_of(3);
+    let f = minicbor::decode::<Forecast>(&three).unwrap();
+    assert_eq!(f.days.iter().count(), 3);
+    assert_eq!(
+        f.days.iter().next().unwrap().condition,
+        Some(Condition::Sunny)
+    );
+    let empty = bytes_of(0);
+    let none = minicbor::decode::<Forecast>(&empty).unwrap();
+    assert_eq!(none.days.iter().count(), 0);
+    assert!(minicbor::decode::<Forecast>(&bytes_of(DAYS_MAX)).is_ok());
+    assert!(minicbor::decode::<Forecast>(&bytes_of(DAYS_MAX + 1)).is_err());
+    // No break before the bytes end.
+    let mut cut = bytes_of(2);
+    cut.pop();
+    assert!(minicbor::decode::<Forecast>(&cut).is_err());
+}
+
+#[test]
+fn an_unknown_condition_does_not_decode() {
+    for n in [15, 200, -1] {
+        let bytes = forecast_bytes(1, |e| put_day(e, Some(n)));
+        assert!(minicbor::decode::<Forecast>(&bytes).is_err());
+    }
+    // Null is no condition, and the last known number still reads.
+    let bytes = forecast_bytes(2, |e| {
         put_day(e, Some(14));
-        put_day(e, Some(15));
-        put_day(e, Some(-1));
+        put_day(e, None);
     });
     let f = minicbor::decode::<Forecast>(&bytes).unwrap();
     let got: Vec<_> = f.days.iter().map(|d| d.condition).collect();
-    assert_eq!(got, [Some(Condition::WindyVariant), None, None]);
+    assert_eq!(got, [Some(Condition::WindyVariant), None]);
 }
 
 #[test]

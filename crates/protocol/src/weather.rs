@@ -90,9 +90,9 @@ impl<'a> Days<'a> {
             Repr::List(days) => DaysIter::List(days.iter()),
             Repr::Wire(bytes) => {
                 let mut d = Decoder::new(bytes);
-                DaysIter::Wire {
-                    left: d.array().ok().flatten().unwrap_or(0),
-                    d,
+                match d.array() {
+                    Ok(left) => DaysIter::Wire { d, left },
+                    Err(_) => DaysIter::List([].iter()),
                 }
             }
         }
@@ -102,7 +102,11 @@ impl<'a> Days<'a> {
 /// Walks [`Days`]; the bytes were checked, so it stops at the first fault.
 enum DaysIter<'a, 'l> {
     List(std::slice::Iter<'l, Day>),
-    Wire { d: Decoder<'a>, left: u64 },
+    Wire {
+        d: Decoder<'a>,
+        /// Days to go; `None` when the array has no set length.
+        left: Option<u64>,
+    },
 }
 
 impl<'a> Iterator for DaysIter<'a, '_> {
@@ -112,10 +116,15 @@ impl<'a> Iterator for DaysIter<'a, '_> {
         match self {
             DaysIter::List(days) => days.next().copied(),
             DaysIter::Wire { d, left } => {
-                *left = left.checked_sub(1)?;
+                match left {
+                    Some(0) => return None,
+                    Some(n) => *n -= 1,
+                    None if d.datatype().ok()? == Type::Break => return None,
+                    None => {}
+                }
                 let day = d.decode().ok();
                 if day.is_none() {
-                    *left = 0;
+                    *left = Some(0);
                 }
                 day
             }
@@ -137,21 +146,32 @@ impl std::fmt::Debug for Days<'_> {
     }
 }
 
-/// On the wire: a definite array of days. More than [`DAYS_MAX`] do not decode.
+/// On the wire: an array of days, with or without a set length. More than [`DAYS_MAX`] do not decode.
 impl<'b, C> Decode<'b, C> for Days<'b> {
     fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
         let start = d.position();
         d.skip()?;
         let bytes = &d.input()[start..d.position()];
         let mut items = Decoder::new(bytes);
-        let n = items
-            .array()?
-            .ok_or_else(|| decode::Error::message("days must have a set length"))?;
-        if n > DAYS_MAX as u64 {
-            return Err(decode::Error::message("too many days"));
-        }
-        for _ in 0..n {
-            items.decode::<Day>()?;
+        let mut n = 0;
+        match items.array()? {
+            Some(len) => {
+                if len > DAYS_MAX as u64 {
+                    return Err(decode::Error::message("too many days"));
+                }
+                for _ in 0..len {
+                    items.decode::<Day>()?;
+                }
+            }
+            None => {
+                while items.datatype()? != Type::Break {
+                    n += 1;
+                    if n > DAYS_MAX {
+                        return Err(decode::Error::message("too many days"));
+                    }
+                    items.decode::<Day>()?;
+                }
+            }
         }
         Ok(Days(Repr::Wire(bytes)))
     }
@@ -173,8 +193,8 @@ impl<C> Encode<C> for Days<'_> {
 
 /// One local day's forecast, named by its place in the forecast: day *i* is the forecast's
 /// `date` plus *i*. A missing condition, high or low is null on the wire, unless nothing
-/// follows it, when it is left off and the array is shorter. The device never guesses one. A day with all three missing is a gap, and the device draws no row
-/// for it.
+/// follows it, when it is left off and the array is shorter. The device never guesses one.
+/// A day with all three missing is a gap, and the device draws no row for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Day {
     #[n(0)]
@@ -233,8 +253,9 @@ impl Condition {
     }
 }
 
-/// A day's condition on the wire: a number, or null for none. A number this build does not
-/// know reads as none, so a later minor can add conditions and an older device draws no icon.
+/// A day's condition on the wire: a number, or null for none, which the add-on sends for a
+/// Home Assistant word it does not know. A number this build does not know does not decode,
+/// so an add-on bug shows.
 mod condition {
     use super::*;
 
@@ -255,7 +276,9 @@ mod condition {
             d.null()?;
             return Ok(None);
         }
-        Ok(Condition::from_number(i128::from(d.int()?)))
+        Condition::from_number(i128::from(d.int()?))
+            .map(Some)
+            .ok_or_else(|| decode::Error::message("unknown condition"))
     }
 }
 
