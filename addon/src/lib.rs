@@ -12,6 +12,7 @@ pub mod pattern;
 pub mod release;
 pub mod server;
 pub mod shape;
+mod standalone_titlecase;
 pub mod text;
 pub mod update;
 
