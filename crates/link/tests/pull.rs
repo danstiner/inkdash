@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use link::{Begin, Fault, Heard, Link, Lost, Pace, Peer, Pulled, Target, pull};
+use link::{Begin, Facts, Fault, Heard, Link, Lost, Pace, Peer, Pulled, Target, pull};
 use protocol::{
     CHUNK, Chunk, FromDevice, Id, Kind, Offer, Read, Reason, ToDevice, Verdict, Version, Want,
     decode, encode,
@@ -195,7 +195,45 @@ impl Target for Memory {
 }
 
 fn run(addon: &mut Addon, target: &mut Memory, size: usize) -> Pulled {
-    pull(addon, target, &offer(size), &Pace::default(), &mut |_| {})
+    pull(
+        addon,
+        target,
+        &offer(size),
+        Facts { pending: false },
+        &Pace::default(),
+        &mut |_| {},
+    )
+}
+
+#[test]
+fn a_pending_app_does_not_start_a_pull_of_an_app_or_a_pack() {
+    let mut addon = Addon::new(image(SIZE));
+    let mut target = Memory::new(1 << 20);
+
+    for kind in [Kind::App, Kind::Locale] {
+        let pulled = pull(
+            &mut addon,
+            &mut target,
+            &Offer {
+                kind,
+                ..offer(SIZE)
+            },
+            Facts { pending: true },
+            &Pace::default(),
+            &mut |_| {},
+        );
+
+        assert_eq!(pulled, Pulled::NotYet);
+        assert!(addon.sent.is_empty(), "no want and no outcome");
+        assert_eq!((target.aborted, target.finished), (0, 0));
+        assert!(target.data.is_empty());
+    }
+
+    // The offer still stands: once confirmed, the same offer pulls.
+    assert_eq!(
+        run(&mut addon, &mut target, SIZE),
+        Pulled::Ended(Verdict::Written)
+    );
 }
 
 const SIZE: usize = CHUNK as usize;
@@ -440,6 +478,7 @@ fn other_frames_do_not_extend_the_wait() {
         &mut addon,
         &mut target,
         &offer(200),
+        Facts { pending: false },
         &Pace::default(),
         &mut |_| heard += 1,
     );
@@ -471,6 +510,7 @@ fn frames_between_chunks_go_to_the_caller() {
         &mut addon,
         &mut target,
         &offer(img.len()),
+        Facts { pending: false },
         &Pace::default(),
         &mut |f| seen.push(f.to_vec()),
     );
@@ -543,6 +583,7 @@ fn a_chunk_that_does_not_decode_fails_at_once() {
             &mut addon,
             &mut target,
             &offer(100),
+            Facts { pending: false },
             &Pace::default(),
             &mut |_| heard += 1,
         );

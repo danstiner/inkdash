@@ -1,15 +1,17 @@
 //! Pulling an image: the device takes the `Offer` it holds, when its own conditions allow
 //! (see [`may_start`](crate::may_start)), by sending `Want`s one at a time and writing each
-//! `Chunk` into a [`Target`].
+//! `Chunk` into a [`Target`]. `pull` takes the [`Facts`] and asks `may_start` itself, so a
+//! caller that forgets cannot start while the app is pending.
 //!
 //! One request is in flight, always for one [`CHUNK`] (the last is the remainder). The next
 //! is asked for only once the last chunk is written, and each chunk must be exactly the
 //! length the offer's size implies. There is no resume: any failure aborts the target and
 //! the next offer starts at chunk 0, since only one writer (`EspOta`) may exist at a time.
 //!
-//! One offer stands at a time: the add-on sends none until it has the `Outcome`. An offer
-//! that arrives mid-transfer breaks that rule, so the transfer fails with
-//! [`Reason::Protocol`]; the add-on offers again after the outcome.
+//! One offer stands at a time, until its `Outcome` or the close; the add-on offers again after
+//! an `Outcome`. A second `Offer` before the first's `Outcome`, waiting or mid-transfer, is a
+//! protocol error: a transfer fails with [`Reason::Protocol`], and so does the held offer.
+//! The add-on withdraws an offer only by closing the connection.
 //!
 //! The link is ordered, so a chunk that came too late for a transfer that timed out is read
 //! by the caller before the next offer, never during it. An unordered transport would need a
@@ -24,6 +26,8 @@ use protocol::{
     CHUNK, Chunk, EncodeError, FromDevice, Offer, Outcome, Read, Reason, ToDevice, Verdict,
     Version, Want, decode, encode_into, is_chunk,
 };
+
+use crate::start::{Facts, may_start};
 
 /// Where an image goes: the app slot, or the `locale` partition in an update boot.
 pub trait Target {
@@ -137,6 +141,9 @@ impl Default for Pace {
 /// How `pull` ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pulled {
+    /// The device may not start now (see [`may_start`]). Nothing was sent, the target was not
+    /// touched, and there is no `Want` and no `Outcome`; the offer still stands.
+    NotYet,
     /// The target has a verdict and the add-on was sent it, if the link still held.
     Ended(Verdict),
     /// The add-on needs a newer version of the protocol than this build reads. The target is
@@ -155,14 +162,20 @@ enum Stop {
     UpdateNeeded(Version),
 }
 
-/// Takes the held `offer` into `target`. Any frame that is not a chunk goes to `other`.
+/// Takes the held `offer` into `target`, if `facts` allow a start. Any frame that is not a
+/// chunk goes to `other`. When they do not, this is [`Pulled::NotYet`] and nothing happens:
+/// starting while the app is pending would erase the slot it may roll back to.
 pub fn pull(
     peer: &mut impl Peer,
     target: &mut impl Target,
     offer: &Offer,
+    facts: Facts,
     pace: &Pace,
     other: &mut impl FnMut(&[u8]),
 ) -> Pulled {
+    if !may_start(facts) {
+        return Pulled::NotYet;
+    }
     let verdict = match target.begin(offer) {
         Err(Begin::Refused(reason)) => Verdict::Refused(reason),
         Err(Begin::Fault(fault)) => Verdict::Failed(fault.into()),
