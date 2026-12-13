@@ -554,12 +554,18 @@ async fn an_app_the_device_came_back_without_is_not_offered_again() {
 /// A real session's updates: the pending fact is the test's, the target is memory, and the first
 /// chunk's write is slow enough for a state to be on the socket before the next is asked for.
 #[derive(Clone)]
-struct Updating {
-    pending: Arc<AtomicBool>,
-    got: Arc<Mutex<Vec<u8>>>,
-    begun: Arc<AtomicBool>,
-    done: Arc<AtomicBool>,
-    first_written: Arc<AtomicBool>,
+struct Updating(Arc<Shared>);
+
+/// What the session's thread and the test both see.
+#[derive(Default)]
+struct Shared {
+    pending: AtomicBool,
+    got: Mutex<Vec<u8>>,
+    begun: AtomicBool,
+    done: AtomicBool,
+    first_written: AtomicBool,
+    stop: AtomicBool,
+    states: AtomicUsize,
 }
 
 impl link::Updates for Updating {
@@ -567,7 +573,7 @@ impl link::Updates for Updating {
 
     fn facts(&mut self) -> Facts {
         Facts {
-            pending: self.pending.load(Ordering::Acquire),
+            pending: self.0.pending.load(Ordering::Acquire),
         }
     }
 
@@ -577,22 +583,22 @@ impl link::Updates for Updating {
 
     fn updating(&mut self, on: bool) {
         if !on {
-            self.done.store(true, Ordering::Release);
+            self.0.done.store(true, Ordering::Release);
         }
     }
 }
 
 impl Target for Updating {
     fn begin(&mut self, _: &Offer) -> Result<(), Begin> {
-        self.begun.store(true, Ordering::Release);
-        self.got.lock().unwrap().clear();
+        self.0.begun.store(true, Ordering::Release);
+        self.0.got.lock().unwrap().clear();
         Ok(())
     }
 
     fn write(&mut self, offset: u32, data: &[u8]) -> Result<(), Fault> {
-        self.got.lock().unwrap().extend_from_slice(data);
+        self.0.got.lock().unwrap().extend_from_slice(data);
         if offset == 0 {
-            self.first_written.store(true, Ordering::Release);
+            self.0.first_written.store(true, Ordering::Release);
             std::thread::sleep(Duration::from_millis(300));
         }
         Ok(())
@@ -606,11 +612,11 @@ impl Target for Updating {
 }
 
 /// A stream that fails its reads once `stop` is set, which ends the session.
-struct Stoppable(TcpStream, Arc<AtomicBool>);
+struct Stoppable(TcpStream, Arc<Shared>);
 
 impl std::io::Read for Stoppable {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if self.1.load(Ordering::Acquire) {
+        if self.1.stop.load(Ordering::Acquire) {
             return Err(std::io::ErrorKind::ConnectionReset.into());
         }
         self.0.read(buf)
@@ -628,23 +634,14 @@ impl std::io::Write for Stoppable {
 }
 
 struct Session {
-    updating: Updating,
-    stop: Arc<AtomicBool>,
-    states: Arc<AtomicUsize>,
+    shared: Arc<Shared>,
     thread: std::thread::JoinHandle<()>,
 }
 
 fn session(rig: &Rig, pending: bool) -> Session {
-    let flag = |on| Arc::new(AtomicBool::new(on));
-    let updating = Updating {
-        pending: flag(pending),
-        got: Arc::default(),
-        begun: flag(false),
-        done: flag(false),
-        first_written: flag(false),
-    };
-    let (stop, states) = (flag(false), Arc::new(AtomicUsize::new(0)));
-    let (seen, halt, mut hook) = (states.clone(), stop.clone(), updating.clone());
+    let shared = Arc::new(Shared::default());
+    shared.pending.store(pending, Ordering::Release);
+    let (seen, halt, mut hook) = (shared.clone(), shared.clone(), Updating(shared.clone()));
     let addr = rig.addr;
     let held = report(Id::new([1; 16]));
     let thread = std::thread::spawn(move || {
@@ -671,17 +668,12 @@ fn session(rig: &Rig, pending: bool) -> Session {
             &mut link::Link::new(4096),
             &mut |change, _| {
                 if change == link::Change::State {
-                    seen.fetch_add(1, Ordering::AcqRel);
+                    seen.states.fetch_add(1, Ordering::AcqRel);
                 }
             },
         );
     });
-    Session {
-        updating,
-        stop,
-        states,
-        thread,
-    }
+    Session { shared, thread }
 }
 
 fn state(date: &'static str) -> Arc<[u8]> {
@@ -726,22 +718,22 @@ async fn a_session_pulls_the_whole_image_with_states_arriving_between_chunks() {
     let session = session(&rig, false);
     // The first chunk's slow write leaves time for a state to reach the socket.
     until("wrote the first chunk", || {
-        session.updating.first_written.load(Ordering::Acquire)
+        session.shared.first_written.load(Ordering::Acquire)
     })
     .await;
-    assert!(!session.updating.done.load(Ordering::Acquire));
+    assert!(!session.shared.done.load(Ordering::Acquire));
     rig.states.send(Some(state("9 December"))).unwrap();
     until("finished the pull", || {
-        session.updating.done.load(Ordering::Acquire)
+        session.shared.done.load(Ordering::Acquire)
     })
     .await;
     assert!(
-        session.updating.got.lock().unwrap().as_slice() == want.as_slice(),
+        session.shared.got.lock().unwrap().as_slice() == want.as_slice(),
         "the pulled app differs from the release's"
     );
     // The state came during the pull, through the session's own handling.
-    assert_eq!(session.states.load(Ordering::Acquire), 1);
-    session.stop.store(true, Ordering::Release);
+    assert_eq!(session.shared.states.load(Ordering::Acquire), 1);
+    session.shared.stop.store(true, Ordering::Release);
     tokio::task::spawn_blocking(move || session.thread.join().unwrap())
         .await
         .unwrap();
@@ -753,14 +745,14 @@ async fn a_session_holds_the_offer_while_pending_then_pulls() {
     let want = rig.release.app.bytes.clone();
     let session = session(&rig, true);
     tokio::time::sleep(Duration::from_millis(600)).await;
-    assert!(!session.updating.begun.load(Ordering::Acquire));
-    session.updating.pending.store(false, Ordering::Release);
+    assert!(!session.shared.begun.load(Ordering::Acquire));
+    session.shared.pending.store(false, Ordering::Release);
     until("finished the pull", || {
-        session.updating.done.load(Ordering::Acquire)
+        session.shared.done.load(Ordering::Acquire)
     })
     .await;
-    assert!(session.updating.got.lock().unwrap().as_slice() == want.as_slice());
-    session.stop.store(true, Ordering::Release);
+    assert!(session.shared.got.lock().unwrap().as_slice() == want.as_slice());
+    session.shared.stop.store(true, Ordering::Release);
     tokio::task::spawn_blocking(move || session.thread.join().unwrap())
         .await
         .unwrap();

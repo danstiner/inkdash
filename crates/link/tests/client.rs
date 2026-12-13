@@ -479,10 +479,13 @@ fn a_message_over_256_kb_ends_the_session() {
 
 /// A device's updates: the facts are the test's to change, and the target is memory.
 #[derive(Clone, Default)]
-struct Rig {
-    pending: Arc<AtomicBool>,
-    got: Arc<Mutex<Vec<u8>>>,
-    began: Arc<Mutex<u32>>,
+struct Rig(Arc<Shared>);
+
+#[derive(Default)]
+struct Shared {
+    pending: AtomicBool,
+    got: Mutex<Vec<u8>>,
+    began: Mutex<u32>,
 }
 
 impl Updates for Rig {
@@ -490,7 +493,7 @@ impl Updates for Rig {
 
     fn facts(&mut self) -> Facts {
         Facts {
-            pending: self.pending.load(Ordering::Acquire),
+            pending: self.0.pending.load(Ordering::Acquire),
         }
     }
 
@@ -501,13 +504,13 @@ impl Updates for Rig {
 
 impl link::Target for Rig {
     fn begin(&mut self, _: &Offer) -> Result<(), Begin> {
-        *self.began.lock().unwrap() += 1;
-        self.got.lock().unwrap().clear();
+        *self.0.began.lock().unwrap() += 1;
+        self.0.got.lock().unwrap().clear();
         Ok(())
     }
 
     fn write(&mut self, _: u32, data: &[u8]) -> Result<(), Fault> {
-        self.got.lock().unwrap().extend_from_slice(data);
+        self.0.got.lock().unwrap().extend_from_slice(data);
         Ok(())
     }
 
@@ -570,14 +573,14 @@ const LONG: Duration = Duration::from_secs(5);
 fn a_held_offer_waits_for_the_pending_state_to_clear() {
     let (listener, port) = listener();
     let rig = Rig::default();
-    rig.pending.store(true, Ordering::Release);
+    rig.0.pending.store(true, Ordering::Release);
     let handle = pulling(port, rig.clone());
     let (mut ws, _) = accept(&listener);
     say(&mut ws, &ToDevice::Offer(offer(1, 10)));
     assert!(next(&mut ws, SHORT).is_none(), "asked while pending");
-    assert_eq!(*rig.began.lock().unwrap(), 0);
+    assert_eq!(*rig.0.began.lock().unwrap(), 0);
 
-    rig.pending.store(false, Ordering::Release);
+    rig.0.pending.store(false, Ordering::Release);
     let Some(FromDevice::Want(want)) = next(&mut ws, LONG) else {
         panic!("no Want once the pending state cleared");
     };
@@ -595,7 +598,7 @@ fn a_held_offer_waits_for_the_pending_state_to_clear() {
         panic!("no outcome");
     };
     assert_eq!((id, verdict), (offer(1, 10).id, Verdict::Written));
-    assert_eq!(*rig.got.lock().unwrap(), data);
+    assert_eq!(*rig.0.got.lock().unwrap(), data);
     ws.close(None).ok();
     let (_, link, _) = handle.join().unwrap();
     assert!(link.held().is_none());
@@ -605,7 +608,7 @@ fn a_held_offer_waits_for_the_pending_state_to_clear() {
 fn a_second_offer_while_held_fails_the_first_and_drops_both() {
     let (listener, port) = listener();
     let rig = Rig::default();
-    rig.pending.store(true, Ordering::Release);
+    rig.0.pending.store(true, Ordering::Release);
     let handle = pulling(port, rig.clone());
     let (mut ws, _) = accept(&listener);
     say(&mut ws, &ToDevice::Offer(offer(1, 10)));
@@ -618,9 +621,9 @@ fn a_second_offer_while_held_fails_the_first_and_drops_both() {
         (offer(1, 10).id, Verdict::Failed(Reason::Protocol))
     );
     // Neither stands: clearing the pending state starts nothing.
-    rig.pending.store(false, Ordering::Release);
+    rig.0.pending.store(false, Ordering::Release);
     assert!(next(&mut ws, SHORT).is_none(), "pulled a dropped offer");
-    assert_eq!(*rig.began.lock().unwrap(), 0);
+    assert_eq!(*rig.0.began.lock().unwrap(), 0);
     // The add-on offers again, and that one is taken.
     say(&mut ws, &ToDevice::Offer(offer(3, 10)));
     assert!(matches!(next(&mut ws, LONG), Some(FromDevice::Want(_))));
@@ -632,7 +635,7 @@ fn a_second_offer_while_held_fails_the_first_and_drops_both() {
 fn closing_drops_the_held_offer() {
     let (listener, port) = listener();
     let rig = Rig::default();
-    rig.pending.store(true, Ordering::Release);
+    rig.0.pending.store(true, Ordering::Release);
     let handle = pulling(port, rig);
     let (mut ws, _) = accept(&listener);
     say(&mut ws, &ToDevice::Offer(offer(1, 10)));
