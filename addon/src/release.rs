@@ -185,8 +185,7 @@ mod tests {
 
     fn pack(tag: &str) -> Vec<u8> {
         let font = localepack::Font {
-            role: "sans",
-            weight: 400,
+            name: "sans-400",
             bytes: b"font",
         };
         localepack::pack(tag, "test", &[font], &[]).unwrap()
