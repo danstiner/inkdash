@@ -1,15 +1,16 @@
 //! What to offer a device next: a pure function of its report, the release, the house's language
 //! and the `updates` setting. It only says what comes next; the caller does not ask again while
-//! an offer is in flight, and logs what it is told when there is nothing to offer.
+//! an offer stands, and logs what it is told when there is nothing to offer. When the device
+//! takes the offer is its own business: nothing here knows about its battery or its slot.
 
 use std::fmt;
 
-use protocol::{Held, Id, Report, SlotState, Using};
+use icu_locale::fallback::LocaleFallbackConfig;
+use icu_locale::{Locale as IcuLocale, LocaleFallbacker};
+use icu_provider::DataLocale;
+use protocol::{Held, Id, Report, Using};
 
 use crate::release::{Image, Release};
-
-/// Below this, and not charging, a device is offered nothing.
-pub const MIN_BATTERY: u8 = 20;
 
 /// The most ids a device's history keeps; the oldest goes first.
 const HISTORY: usize = 8;
@@ -24,8 +25,9 @@ pub enum Updates {
     All,
 }
 
-/// What the add-on remembers of one device: the ids not to offer it again, because it refused
-/// them, failed them or came back without them. The caller decides which outcomes count.
+/// What the add-on remembers of one device: the ids not to offer it again, because they failed
+/// to verify or the device came back without them. Never a refusal: a device that said not now
+/// or too large is offered the same id next time.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct History {
     avoid: Vec<Id>,
@@ -50,17 +52,14 @@ impl History {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
     NoReport,
-    /// The app is not confirmed yet.
-    Pending,
     Off,
-    LowBattery,
     /// The device has what it should, and uses it.
     UpToDate,
     /// The device holds the pack but has not settled on it, or is writing it.
     NotSettled,
     /// The device holds the pack and cannot use it: worth one error line.
     Unusable(Id),
-    /// The device refused, failed or came back without this pack.
+    /// The device failed this id, or came back without it.
     Avoided(Id),
     /// The release has no pack for the house's language, nor for `en`: worth one warning.
     NoPack,
@@ -70,9 +69,7 @@ impl fmt::Display for Why {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Why::NoReport => write!(f, "no report yet"),
-            Why::Pending => write!(f, "the app is pending"),
             Why::Off => write!(f, "updates are off"),
-            Why::LowBattery => write!(f, "the battery is low"),
             Why::UpToDate => write!(f, "up to date"),
             Why::NotSettled => write!(f, "the device is settling or updating"),
             Why::Unusable(id) => write!(f, "the device holds pack {id} and cannot use it"),
@@ -88,16 +85,46 @@ pub enum Decision<'r> {
     Nothing(Why),
 }
 
-/// The pack for `language` in the release: the exact tag, then the language alone, then `en`.
+/// The pack for `language`: the first of its CLDR fallback chain (`pt-AO`, `pt-PT`, `pt`) that
+/// the release has, then `en`. Tags that are not locales never match.
 pub fn pick<'r>(release: &'r Release, language: &str) -> Option<&'r Image> {
-    let base = language.split(['-', '_']).next().unwrap_or(language);
-    [language, base, "en"].into_iter().find_map(|want| {
-        release
-            .packs
+    let fallbacker = LocaleFallbacker::new();
+    let fallbacker = fallbacker.for_config(LocaleFallbackConfig::default());
+    // Normalised the way the chain's steps are, so spellings of one locale agree.
+    let key = |tag: &str| -> Option<String> {
+        let locale = IcuLocale::try_from_str(&tag.replace('_', "-")).ok()?;
+        Some(
+            fallbacker
+                .fallback_for(DataLocale::from(&locale))
+                .get()
+                .to_string(),
+        )
+    };
+    let packs: Vec<(Option<String>, &Image)> = release
+        .packs
+        .iter()
+        .map(|(tag, pack)| (key(tag.as_str()), pack))
+        .collect();
+    let find = |want: &str| {
+        packs
             .iter()
-            .find(|(tag, _)| tag.as_str().eq_ignore_ascii_case(want))
-            .map(|(_, pack)| pack)
-    })
+            .find(|(k, _)| k.as_deref() == Some(want))
+            .map(|&(_, pack)| pack)
+    };
+    if let Ok(locale) = IcuLocale::try_from_str(&language.replace('_', "-")) {
+        let mut chain = fallbacker.fallback_for(DataLocale::from(&locale));
+        loop {
+            let step = chain.get().to_string();
+            if step == "und" {
+                break;
+            }
+            if let Some(pack) = find(&step) {
+                return Some(pack);
+            }
+            chain.step();
+        }
+    }
+    find("en")
 }
 
 /// What to offer a device that last reported `report`.
@@ -111,17 +138,8 @@ pub fn decide<'r>(
     let Some(report) = report else {
         return Decision::Nothing(Why::NoReport);
     };
-    if report.state == SlotState::Pending {
-        return Decision::Nothing(Why::Pending);
-    }
     if updates == Updates::Off {
         return Decision::Nothing(Why::Off);
-    }
-    if report
-        .battery
-        .is_some_and(|b| b.percent < MIN_BATTERY && !b.charging)
-    {
-        return Decision::Nothing(Why::LowBattery);
     }
     let app = release.app.offer.id;
     if updates == Updates::All && app != report.app && !history.avoids(app) {
@@ -144,7 +162,7 @@ pub fn decide<'r>(
 
 #[cfg(test)]
 mod tests {
-    use protocol::{AppSlot, Battery, Invalid, Kind, Offer, Tag};
+    use protocol::{AppSlot, Invalid, Kind, Offer, SlotState, Tag};
 
     use super::*;
 
@@ -154,6 +172,9 @@ mod tests {
     const DE: Id = Id::new([11; 16]);
     const PT: Id = Id::new([12; 16]);
     const PT_BR: Id = Id::new([13; 16]);
+    const PT_PT: Id = Id::new([14; 16]);
+    const ES: Id = Id::new([15; 16]);
+    const ES_419: Id = Id::new([16; 16]);
 
     fn image(kind: Kind, id: Id) -> Image {
         Image {
@@ -185,7 +206,6 @@ mod tests {
             app: APP,
             locale: held(EN, "en"),
             using: Using::Pack,
-            battery: None,
         }
     }
 
@@ -195,10 +215,6 @@ mod tests {
             tag: Tag::new(tag).unwrap(),
             id,
         }
-    }
-
-    fn battery(percent: u8, charging: bool) -> Option<Battery> {
-        Some(Battery { percent, charging })
     }
 
     /// What a row expects.
@@ -245,64 +261,16 @@ mod tests {
     fn the_offer_table() {
         use Expect::*;
         let rows = vec![
-            // Rule 1.
             Row {
                 no_report: true,
                 ..row("no report", Nothing(Why::NoReport))
-            },
-            Row {
-                report: Some(|r| r.state = SlotState::Pending),
-                release: full(),
-                ..row("pending app", Nothing(Why::Pending))
             },
             Row {
                 report: Some(|r| r.app = OLD_APP),
                 updates: Updates::Off,
                 ..row("off, even with an old app", Nothing(Why::Off))
             },
-            Row {
-                report: Some(|r| {
-                    r.state = SlotState::Pending;
-                    r.app = OLD_APP;
-                }),
-                ..row("pending beats a different app", Nothing(Why::Pending))
-            },
-            Row {
-                report: Some(|r| r.state = SlotState::NoRollbackState),
-                language: "de",
-                ..row("no rollback state is not pending", Pack(DE))
-            },
             // Rule 2.
-            Row {
-                report: Some(|r| r.battery = battery(19, false)),
-                language: "de",
-                ..row("battery under 20", Nothing(Why::LowBattery))
-            },
-            Row {
-                report: Some(|r| r.battery = battery(20, false)),
-                language: "de",
-                ..row("battery at 20", Pack(DE))
-            },
-            Row {
-                report: Some(|r| r.battery = battery(3, true)),
-                language: "de",
-                ..row("low but charging", Pack(DE))
-            },
-            Row {
-                report: Some(|r| {
-                    r.battery = battery(5, false);
-                    r.app = OLD_APP;
-                }),
-                ..row(
-                    "low battery holds back the app too",
-                    Nothing(Why::LowBattery),
-                )
-            },
-            Row {
-                language: "de",
-                ..row("no battery reported", Pack(DE))
-            },
-            // Rule 3.
             Row {
                 report: Some(|r| r.app = OLD_APP),
                 ..row("a different app, all", App)
@@ -315,10 +283,7 @@ mod tests {
             Row {
                 report: Some(|r| r.app = OLD_APP),
                 avoid: &[APP],
-                ..row(
-                    "the app was refused or failed: on to packs",
-                    Nothing(Why::UpToDate),
-                )
+                ..row("the app failed: on to packs", Nothing(Why::UpToDate))
             },
             Row {
                 report: Some(|r| r.app = OLD_APP),
@@ -335,7 +300,7 @@ mod tests {
                 language: "de",
                 ..row("same app, all: pack only", Pack(DE))
             },
-            // Rule 4: which pack.
+            // Rule 3: which pack.
             Row {
                 language: "pt-BR",
                 ..row("the exact tag", Pack(PT_BR))
@@ -353,6 +318,31 @@ mod tests {
                 ..row("an underscore splits too", Pack(PT))
             },
             Row {
+                release: release(&[("en", EN), ("pt", PT), ("pt-PT", PT_PT)]),
+                language: "pt-AO",
+                ..row("pt-AO falls back to pt-PT before pt", Pack(PT_PT))
+            },
+            Row {
+                release: release(&[("en", EN), ("pt", PT)]),
+                language: "pt-AO",
+                ..row("pt-AO falls back to pt without pt-PT", Pack(PT))
+            },
+            Row {
+                release: release(&[("en", EN), ("es", ES), ("es-419", ES_419)]),
+                language: "es-MX",
+                ..row("es-MX falls back to es-419 before es", Pack(ES_419))
+            },
+            Row {
+                release: release(&[("en", EN), ("es", ES), ("es-419", ES_419)]),
+                language: "es-ES",
+                ..row("es-ES is es, not es-419", Pack(ES))
+            },
+            Row {
+                release: release(&[("en", EN), ("es", ES), ("es-419", ES_419)]),
+                language: "es_mx",
+                ..row("an underscore and lower case still fall back", Pack(ES_419))
+            },
+            Row {
                 report: Some(|r| {
                     r.locale = held(DE, "de");
                 }),
@@ -368,7 +358,7 @@ mod tests {
                 release: release(&[]),
                 ..row("a release without packs", Nothing(Why::NoPack))
             },
-            // Rule 4: the partition.
+            // Rule 3: the partition.
             Row {
                 language: "en",
                 ..row("holds it and uses it", Nothing(Why::UpToDate))
