@@ -1,5 +1,5 @@
 //! What the Home Assistant add-on and the device share: the state the add-on sends, the
-//! device's hello, and the protocol version.
+//! device's hello and report, the messages that move an update, and the protocol version.
 
 #![forbid(unsafe_code)]
 
@@ -7,6 +7,7 @@ mod build;
 mod locale;
 mod secret;
 mod state;
+mod update;
 mod wire;
 
 pub use build::{BUILD_MAX, Build};
@@ -16,7 +17,23 @@ pub use state::{
     Clock, Context, DashState, Day, LayoutId, Slot, SlotId, Slots, TimeZone, TimeZoneChange,
     UtcMillis, Widget, overview,
 };
-pub use wire::{ADDON_HEADER, Error, Hello, Message, Read, ToDevice, decode, encode};
+pub use update::{
+    AppSlot, Battery, Chunk, Held, ID_LEN, Id, Invalid, Kind, MAX_CHUNK, Offer, Outcome, Reason,
+    Report, SlotState, TAG_MAX, Tag, Using, Verdict, Want, Why,
+};
+pub use wire::{
+    ADDON_HEADER, EncodeError, Error, FromDevice, Hello, Message, Read, ToDevice, decode, encode,
+    encode_into,
+};
+
+/// The most one message may take to be sure of crossing a low-power radio in one frame: a
+/// Zigbee frame with network security and a manufacturer-specific ZCL header leaves 76
+/// bytes of the 127. Thread carries it in at most two fragments.
+pub const FRAME_LIMIT: usize = 76;
+
+/// What a small message should stay under: one Thread frame (127 bytes, minus MAC and link
+/// security, compressed IPv6 to an off-mesh address, UDP, CoAP and a relay's mesh header) leaves 58.
+pub const FRAME_TARGET: usize = 58;
 
 /// The protocol version.
 ///

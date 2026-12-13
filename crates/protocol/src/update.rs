@@ -1,0 +1,479 @@
+//! The messages that move an image from the add-on to the device, and the device's report of
+//! what it runs. The device asks for one chunk at a time and writes it before asking for the
+//! next, so a transfer is `Offer`, then `Want` and `Chunk` in turn, then `Outcome`.
+
+use std::fmt;
+
+use minicbor::decode::{self, Decoder};
+use minicbor::encode::{self, Encoder, Write};
+use minicbor::{Decode, Encode};
+
+/// The most bytes one chunk may carry. The device chooses the length it asks for; the
+/// add-on refuses more, and a message that has more does not decode.
+pub const MAX_CHUNK: u32 = 64 * 1024;
+
+/// The bytes of an [`Id`].
+pub const ID_LEN: usize = 16;
+
+/// Which image this is: for an app, the first 16 bytes of its ELF's SHA-256; for a locale
+/// pack, the first 16 bytes of its hash field. Identity only; integrity and authenticity
+/// are the full hash and the signature.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Id([u8; ID_LEN]);
+
+impl Id {
+    pub const fn new(bytes: [u8; ID_LEN]) -> Id {
+        Id(bytes)
+    }
+
+    pub const fn as_bytes(&self) -> &[u8; ID_LEN] {
+        &self.0
+    }
+}
+
+/// The first 16 hex digits, enough for a log line.
+impl fmt::Display for Id {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0[..8].iter().try_for_each(|b| write!(f, "{b:02x}"))
+    }
+}
+
+impl fmt::Debug for Id {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Id(")?;
+        self.0.iter().try_for_each(|b| write!(f, "{b:02x}"))?;
+        f.write_str(")")
+    }
+}
+
+/// A CBOR byte string of exactly [`ID_LEN`] bytes.
+impl<C> Encode<C> for Id {
+    fn encode<W: Write>(
+        &self,
+        e: &mut Encoder<W>,
+        _: &mut C,
+    ) -> Result<(), encode::Error<W::Error>> {
+        e.bytes(&self.0)?.ok()
+    }
+}
+
+impl<'b, C> Decode<'b, C> for Id {
+    fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
+        let bytes = d.bytes()?;
+        let bytes = <[u8; ID_LEN]>::try_from(bytes)
+            .map_err(|_| decode::Error::message("an id is 16 bytes"))?;
+        Ok(Id(bytes))
+    }
+}
+
+/// The most bytes of a locale pack's language tag.
+pub const TAG_MAX: usize = 16;
+
+/// A pack's language tag, BCP-47 text such as `en` or `pt-BR`, in a fixed size so
+/// [`Report`] stays `Copy`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Tag {
+    bytes: [u8; TAG_MAX],
+    len: u8,
+}
+
+impl Tag {
+    /// `None` when the text is longer than [`TAG_MAX`] bytes.
+    pub fn new(text: &str) -> Option<Tag> {
+        if text.len() > TAG_MAX {
+            return None;
+        }
+        let mut bytes = [0; TAG_MAX];
+        bytes[..text.len()].copy_from_slice(text.as_bytes());
+        Some(Tag {
+            bytes,
+            len: text.len() as u8,
+        })
+    }
+
+    pub fn as_str(&self) -> &str {
+        // The bytes are a whole `&str` copied in `new`.
+        std::str::from_utf8(&self.bytes[..usize::from(self.len)]).unwrap_or("")
+    }
+}
+
+impl fmt::Display for Tag {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl fmt::Debug for Tag {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Tag({:?})", self.as_str())
+    }
+}
+
+/// CBOR text of at most [`TAG_MAX`] bytes.
+impl<C> Encode<C> for Tag {
+    fn encode<W: Write>(
+        &self,
+        e: &mut Encoder<W>,
+        _: &mut C,
+    ) -> Result<(), encode::Error<W::Error>> {
+        e.str(self.as_str())?.ok()
+    }
+}
+
+impl<'b, C> Decode<'b, C> for Tag {
+    fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
+        Tag::new(d.str()?).ok_or_else(|| decode::Error::message("a tag is at most 16 bytes"))
+    }
+}
+
+/// What an image is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+#[cbor(index_only)]
+pub enum Kind {
+    #[n(0)]
+    App,
+    #[n(1)]
+    Locale,
+}
+
+/// The app slot the device runs from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+#[cbor(index_only)]
+pub enum AppSlot {
+    #[n(0)]
+    Ota0,
+    #[n(1)]
+    Ota1,
+}
+
+/// Whether the running app is confirmed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+#[cbor(index_only)]
+pub enum SlotState {
+    #[n(0)]
+    Confirmed,
+    /// Booted but not yet confirmed; no update can begin.
+    #[n(1)]
+    Pending,
+    /// The bootloader keeps no rollback state, as after a USB flash.
+    #[n(2)]
+    NoRollbackState,
+}
+
+/// Why the partition's content is not valid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+#[cbor(index_only)]
+pub enum Invalid {
+    /// Shorter than its header says, or than a header.
+    #[n(0)]
+    Short,
+    /// The hash does not match.
+    #[n(1)]
+    Hash,
+    /// A directory entry is out of bounds or malformed.
+    #[n(2)]
+    Entry,
+}
+
+/// What the `locale` partition holds, as read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+pub enum Held {
+    /// No pack: the magic is missing.
+    #[n(0)]
+    Empty,
+    #[n(1)]
+    Invalid(#[n(0)] Invalid),
+    /// A pack's header.
+    #[n(2)]
+    Header {
+        #[n(0)]
+        format: u16,
+        #[n(1)]
+        tag: Tag,
+        #[n(2)]
+        id: Id,
+    },
+}
+
+/// Why the device draws with its built-in font and English.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+#[cbor(index_only)]
+pub enum Why {
+    #[n(0)]
+    NoPack,
+    /// The pack is in a format this app does not read.
+    #[n(1)]
+    Format,
+    #[n(2)]
+    MissingFont,
+    #[n(3)]
+    BadFont,
+    /// The pack was the one loading when the device last reset.
+    #[n(4)]
+    Guard,
+    /// An update is being written.
+    #[n(5)]
+    Updating,
+    /// The report was sent before the UI had settled.
+    #[n(6)]
+    NotSettled,
+}
+
+/// What the device draws with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+pub enum Using {
+    /// The pack in the partition.
+    #[n(0)]
+    Pack,
+    #[n(1)]
+    BuiltIn(#[n(0)] Why),
+}
+
+/// The battery, when the device can read it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode)]
+pub struct Battery {
+    /// From 0 to 100; a larger number does not decode.
+    #[n(0)]
+    pub percent: u8,
+    #[n(1)]
+    pub charging: bool,
+}
+
+impl<'b, C> Decode<'b, C> for Battery {
+    fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
+        #[derive(Decode)]
+        struct Wire {
+            #[n(0)]
+            percent: u8,
+            #[n(1)]
+            charging: bool,
+        }
+        let Wire { percent, charging } = d.decode()?;
+        if percent > 100 {
+            return Err(decode::Error::message("a battery level is at most 100"));
+        }
+        Ok(Battery { percent, charging })
+    }
+}
+
+/// What the device says about itself after it connects, and again when it changes. Every
+/// field is a fact read from flash or from the running app; the device never says what it
+/// wants. The app's version is not repeated: the hello carries it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+pub struct Report {
+    #[n(0)]
+    pub slot: AppSlot,
+    #[n(1)]
+    pub state: SlotState,
+    /// The running app.
+    #[n(2)]
+    pub app: Id,
+    /// What the `locale` partition holds.
+    #[n(3)]
+    pub locale: Held,
+    /// What the device draws with.
+    #[n(4)]
+    pub using: Using,
+    /// Absent until the device reads it.
+    #[n(5)]
+    pub battery: Option<Battery>,
+}
+
+/// The add-on has an image the device may take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+pub struct Offer {
+    #[n(0)]
+    pub kind: Kind,
+    #[n(1)]
+    pub id: Id,
+    /// Bytes in the whole image, at least 1.
+    #[n(2)]
+    pub size: u32,
+}
+
+impl Offer {
+    pub(crate) fn check(&self) -> Result<(), &'static str> {
+        if self.size == 0 {
+            Err("empty image")
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// The device asks for `length` bytes of the image from `offset`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+pub struct Want {
+    #[n(0)]
+    pub kind: Kind,
+    #[n(1)]
+    pub offset: u32,
+    /// From 1 to [`MAX_CHUNK`].
+    #[n(2)]
+    pub length: u32,
+}
+
+impl Want {
+    pub(crate) fn check(&self) -> Result<(), &'static str> {
+        check_span(self.offset, self.length)
+    }
+}
+
+/// The bytes asked for. They borrow from the received message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+pub struct Chunk<'a> {
+    #[n(0)]
+    pub kind: Kind,
+    #[n(1)]
+    pub offset: u32,
+    /// From 1 to [`MAX_CHUNK`] bytes.
+    #[b(2)]
+    #[cbor(with = "minicbor::bytes")]
+    pub data: &'a [u8],
+}
+
+impl Chunk<'_> {
+    pub(crate) fn check(&self) -> Result<(), &'static str> {
+        let length = u32::try_from(self.data.len()).map_err(|_| "chunk too long")?;
+        check_span(self.offset, length)
+    }
+}
+
+/// A span of 1 to `MAX_CHUNK` bytes that ends within a `u32`.
+fn check_span(offset: u32, length: u32) -> Result<(), &'static str> {
+    if length == 0 {
+        Err("empty span")
+    } else if length > MAX_CHUNK {
+        Err("span over the chunk cap")
+    } else if offset.checked_add(length).is_none() {
+        Err("span ends past u32")
+    } else {
+        Ok(())
+    }
+}
+
+/// Why a device did not take an image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+#[cbor(index_only)]
+pub enum Reason {
+    /// The running app is not confirmed yet.
+    #[n(0)]
+    Pending,
+    #[n(1)]
+    TooLarge,
+    /// The offered image is the one the device already has.
+    #[n(2)]
+    AlreadyHere,
+    #[n(3)]
+    WrongProject,
+    /// The image's own id is not the offered one.
+    #[n(4)]
+    WrongId,
+    /// A chunk of another kind, offset or length than the one asked for.
+    #[n(5)]
+    BadChunk,
+    #[n(6)]
+    Flash,
+    #[n(7)]
+    Verify,
+    #[n(8)]
+    TimedOut,
+    /// Not a pack, or a format this app does not read.
+    #[n(9)]
+    Unreadable,
+    /// No signature, or one by a key this app does not trust.
+    #[n(10)]
+    Unsigned,
+    /// The battery is too low to begin.
+    #[n(11)]
+    LowBattery,
+}
+
+/// How a transfer ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// Every byte is written and checked.
+    Written,
+    /// The device would not begin.
+    Refused(Reason),
+    /// The device began and could not finish.
+    Failed(Reason),
+}
+
+/// The device's last word on an offer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Outcome {
+    pub kind: Kind,
+    pub id: Id,
+    pub verdict: Verdict,
+}
+
+#[derive(Encode, Decode)]
+#[cbor(index_only)]
+enum Status {
+    #[n(0)]
+    Written,
+    #[n(1)]
+    Refused,
+    #[n(2)]
+    Failed,
+}
+
+/// `Outcome` on the wire: a reason goes with `Refused` and `Failed` and with nothing else.
+#[derive(Encode, Decode)]
+struct OutcomeWire {
+    #[n(0)]
+    kind: Kind,
+    #[n(1)]
+    id: Id,
+    #[n(2)]
+    status: Status,
+    #[n(3)]
+    #[cbor(skip_if = "Option::is_none")]
+    reason: Option<Reason>,
+}
+
+impl<C> Encode<C> for Outcome {
+    fn encode<W: Write>(
+        &self,
+        e: &mut Encoder<W>,
+        ctx: &mut C,
+    ) -> Result<(), encode::Error<W::Error>> {
+        let (status, reason) = match self.verdict {
+            Verdict::Written => (Status::Written, None),
+            Verdict::Refused(r) => (Status::Refused, Some(r)),
+            Verdict::Failed(r) => (Status::Failed, Some(r)),
+        };
+        OutcomeWire {
+            kind: self.kind,
+            id: self.id,
+            status,
+            reason,
+        }
+        .encode(e, ctx)
+    }
+}
+
+impl<'b, C> Decode<'b, C> for Outcome {
+    fn decode(d: &mut decode::Decoder<'b>, ctx: &mut C) -> Result<Self, decode::Error> {
+        let wire = OutcomeWire::decode(d, ctx)?;
+        let verdict = match (wire.status, wire.reason) {
+            (Status::Written, None) => Verdict::Written,
+            (Status::Refused, Some(r)) => Verdict::Refused(r),
+            (Status::Failed, Some(r)) => Verdict::Failed(r),
+            (Status::Written, Some(_)) => {
+                return Err(decode::Error::message("a written outcome has a reason"));
+            }
+            _ => {
+                return Err(decode::Error::message(
+                    "an outcome that failed has no reason",
+                ));
+            }
+        };
+        Ok(Outcome {
+            kind: wire.kind,
+            id: wire.id,
+            verdict,
+        })
+    }
+}
