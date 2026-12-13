@@ -32,6 +32,8 @@
 
 use std::fmt;
 
+pub mod write;
+
 mod build;
 pub use build::{BuildError, Font, pack};
 
