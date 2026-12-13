@@ -887,8 +887,7 @@ mod tests {
             id: Id::new(header.id()),
         };
         let one = [localepack::Font {
-            role: SANS,
-            weight: 500,
+            name: "sans-500",
             bytes: FALLBACK,
         }];
         let missing = pack_of(&one);
