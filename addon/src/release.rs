@@ -11,6 +11,8 @@ use std::path::Path;
 
 use protocol::{Id, Kind, Offer, Tag};
 
+use crate::offer::locale_key;
+
 /// The app slot's size, and the most an app image may be.
 pub const APP_MAX: usize = 6_291_456;
 /// The `locale` partition's size, and the most a pack may be.
@@ -89,9 +91,17 @@ pub fn check_app(bytes: Vec<u8>) -> Result<(Image, String), String> {
 /// A pack named for `tag` by its file. Its header, its hash and its entries are checked, and its
 /// own tag must be the file's.
 pub fn check_pack(tag: &str, bytes: Vec<u8>) -> Result<(Tag, Image), String> {
-    let named = Tag::new(tag)
-        .filter(|t| !t.as_str().is_empty())
-        .ok_or("the tag in the file name is empty or too long")?;
+    if tag.is_empty() {
+        return Err("the tag in the file name is empty".into());
+    }
+    let named = Tag::new(tag).ok_or(if tag.len() > protocol::TAG_MAX {
+        "the tag in the file name is too long"
+    } else {
+        "the tag in the file name has characters that are not letters, digits and '-'"
+    })?;
+    if locale_key(tag).is_none() {
+        return Err(format!("the tag {tag:?} in the file name is not a locale"));
+    }
     let header = localepack::peek(&bytes).map_err(|e| e.to_string())?;
     localepack::parse(&bytes).map_err(|e| e.to_string())?;
     if header.tag.as_str() != tag {
@@ -104,16 +114,35 @@ pub fn check_pack(tag: &str, bytes: Vec<u8>) -> Result<(Tag, Image), String> {
     Ok((named, image(Kind::Locale, id, bytes, PACK_MAX)?))
 }
 
+/// A problem for each pack whose tag is the same locale as an earlier one's, since two files
+/// for one locale would leave the device's pack to the file order.
+fn same_locale(packs: &[(Tag, Image)]) -> Vec<String> {
+    let keys: Vec<Option<String>> = packs.iter().map(|(t, _)| locale_key(t.as_str())).collect();
+    let mut problems = Vec::new();
+    for (i, (tag, _)) in packs.iter().enumerate() {
+        if let Some(first) = (0..i).find(|&j| keys[j] == keys[i]) {
+            problems.push(format!(
+                "{PACK_PREFIX}{tag}{PACK_SUFFIX}: the same locale as {PACK_PREFIX}{}{PACK_SUFFIX}",
+                packs[first].0
+            ));
+        }
+    }
+    problems
+}
+
 /// Reads and checks every file of the release. All the bad files are reported, one line each.
 pub fn read(dir: &Path) -> Result<Release, Vec<String>> {
     let entries = std::fs::read_dir(dir)
         .map_err(|e| vec![format!("cannot read the release directory: {e}")])?;
-    let mut names: Vec<String> = entries
-        .filter_map(Result::ok)
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
-    names.sort();
     let mut problems = Vec::new();
+    let mut names = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(e) => names.push(e.file_name().to_string_lossy().into_owned()),
+            Err(e) => problems.push(format!("cannot list the release directory: {e}")),
+        }
+    }
+    names.sort();
     let mut app = None;
     let mut packs: Vec<(Tag, Image)> = Vec::new();
     for name in names {
@@ -138,14 +167,17 @@ pub fn read(dir: &Path) -> Result<Release, Vec<String>> {
             Err(why) => problems.push(format!("{name}: {why}")),
         }
     }
-    match (app, problems.is_empty()) {
-        (Some((app, version)), true) => Ok(Release {
+    problems.extend(same_locale(&packs));
+    if app.is_none() {
+        problems.push(format!("{APP_FILE}: missing"));
+    }
+    match app {
+        Some((app, version)) if problems.is_empty() => Ok(Release {
             app,
             version,
             packs,
         }),
-        (None, true) => Err(vec![format!("{APP_FILE}: missing")]),
-        (_, false) => Err(problems),
+        _ => Err(problems),
     }
 }
 
@@ -160,14 +192,19 @@ mod tests {
     /// An unsigned image as espflash writes one: header, one segment starting with the
     /// descriptor, the checksum row and the appended digest.
     fn app_with(project: &str) -> Vec<u8> {
+        app_of(project, 356)
+    }
+
+    /// The same, with a first segment of `segment` bytes (at least 356).
+    fn app_of(project: &str, segment: usize) -> Vec<u8> {
         let mut out = vec![0u8; 24];
         out[0] = 0xE9;
         out[1] = 1;
         out[12] = 9;
         out[23] = 1;
         out.extend(0x3c02_0020_u32.to_le_bytes());
-        out.extend(356u32.to_le_bytes());
-        let mut first = vec![0u8; 356];
+        out.extend((segment as u32).to_le_bytes());
+        let mut first = vec![0u8; segment];
         first[..4].copy_from_slice(&0xABCD_5432_u32.to_le_bytes());
         first[16..26].copy_from_slice(b"0.1.0-test");
         first[48..48 + project.len()].copy_from_slice(project.as_bytes());
@@ -217,10 +254,15 @@ mod tests {
     }
 
     #[test]
-    fn an_app_over_its_slot_is_refused() {
-        let mut big = app();
-        big.resize(APP_MAX + 1, 0);
-        assert!(check_app(big).is_err());
+    fn an_app_over_its_slot_is_refused_for_its_size() {
+        // Well formed and digested, so only its size is wrong.
+        let big = app_of("inkdash", APP_MAX + 1);
+        assert!(matches!(
+            appimage::verify(&big),
+            Err(appimage::Error::Unsigned)
+        ));
+        let err = check_app(big).unwrap_err();
+        assert!(err.contains("more than the 6291456 it may be"), "{err}");
     }
 
     #[test]
@@ -244,6 +286,19 @@ mod tests {
             ("flipped", "de", flipped, "hash"),
             ("tag", "fr", pack("de"), "own tag"),
             ("no name", "", pack("de"), "empty"),
+            ("not a locale", "x", pack("de"), "not a locale"),
+            (
+                "underscore",
+                "pt_BR",
+                pack("de"),
+                "not letters, digits and '-'",
+            ),
+            (
+                "too long",
+                "abcdefghijklmnopqrstuvwxyz0123456789",
+                pack("de"),
+                "too long",
+            ),
             ("not a pack", "de", app(), "no locale pack"),
             ("format", "de", other_format, "format 2"),
         ] {
@@ -252,7 +307,24 @@ mod tests {
         }
     }
 
-    fn dir(name: &str, files: &[(&str, Vec<u8>)]) -> std::path::PathBuf {
+    /// A temporary directory, removed when dropped.
+    struct TempDir(std::path::PathBuf);
+
+    impl std::ops::Deref for TempDir {
+        type Target = Path;
+
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn dir(name: &str, files: &[(&str, Vec<u8>)]) -> TempDir {
         let dir =
             std::env::temp_dir().join(format!("inkdash-release-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -260,7 +332,7 @@ mod tests {
         for (file, bytes) in files {
             std::fs::write(dir.join(file), bytes).unwrap();
         }
-        dir
+        TempDir(dir)
     }
 
     #[test]
@@ -299,6 +371,53 @@ mod tests {
         assert!(problems[0].starts_with("locale-de.pack: "));
         assert!(problems[1].starts_with("locale-en.pack: "));
         assert_eq!(problems[2], "notes.txt: not part of a release");
+    }
+
+    #[test]
+    fn a_missing_app_is_listed_with_the_file_problems() {
+        let path = dir("no-app-bad", &[("locale-en.pack", vec![0; 10])]);
+        let problems = read(&path).unwrap_err();
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(problems[0].starts_with("locale-en.pack: "));
+        assert_eq!(problems[1], "app.bin: missing");
+    }
+
+    #[test]
+    fn two_packs_for_one_locale_are_an_error() {
+        // A case-insensitive file system cannot hold both files, so this checks the tags.
+        let img = Image {
+            offer: Offer {
+                kind: Kind::Locale,
+                id: Id::new([1; 16]),
+                size: 1,
+            },
+            bytes: vec![0],
+        };
+        let tag = |t| Tag::new(t).unwrap();
+        let packs = [
+            (tag("pt-BR"), img.clone()),
+            (tag("de"), img.clone()),
+            (tag("pt-br"), img),
+        ];
+        assert_eq!(
+            same_locale(&packs),
+            ["locale-pt-br.pack: the same locale as locale-pt-BR.pack"]
+        );
+    }
+
+    #[test]
+    fn a_tag_that_is_not_a_locale_is_listed_with_the_rest() {
+        let path = dir(
+            "not-locale",
+            &[
+                ("app.bin", app()),
+                ("locale-x.pack", pack("x")),
+                ("locale-de.pack", pack("fr")),
+            ],
+        );
+        let problems = read(&path).unwrap_err();
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(problems[1].contains("not a locale"), "{problems:?}");
     }
 
     #[test]
