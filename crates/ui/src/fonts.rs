@@ -240,30 +240,50 @@ impl Chosen {
 
 /// What the partition holds, as the check found it: nothing, why it is damaged, or the
 /// header of a pack that may still be unusable (a format not read here, a missing font).
-/// `bytes` is the partition as mapped, empty if it was not.
-pub fn held(bytes: &[u8], checked: &Result<localepack::Pack<'static>, LoadError>) -> Held {
+/// `peeked` is the header read from the partition's bytes before the check, and the header
+/// reported is that one, so it is the same read the check began with. `peeked` is an error only
+/// where the check could not have got past the header either.
+pub fn held(
+    peeked: &Result<localepack::Header, localepack::Error>,
+    checked: &Result<localepack::Pack<'static>, LoadError>,
+) -> Held {
     use localepack::Error;
-    let header = |h: &localepack::Header| Held::Header {
-        format: h.format,
-        tag: Tag::new(h.tag.as_str()).expect("a pack's tag is at most 16 bytes"),
-        id: Id::new(h.id()),
+    if let Err(LoadError::Unmapped(_)) = checked {
+        return Held::Empty;
+    }
+    let header = match peeked {
+        Ok(header) => header,
+        Err(Error::Magic) => return Held::Empty,
+        Err(Error::Short) => return Held::Invalid(Invalid::Short),
+        // Any other refusal of a header: a length that is no whole number of pages or too
+        // small for the directory, tag or build text that is not text.
+        Err(_) => return Held::Invalid(Invalid::Entry),
     };
     match checked {
-        Ok(pack) => header(pack.header()),
-        Err(LoadError::Unmapped(_)) => Held::Empty,
         Err(LoadError::Pack(Error::Magic)) => Held::Empty,
         Err(LoadError::Pack(Error::Short)) => Held::Invalid(Invalid::Short),
         Err(LoadError::Pack(Error::Hash)) => Held::Invalid(Invalid::Hash),
         Err(LoadError::Pack(
             Error::Length | Error::Text | Error::Entry(_) | Error::Strings | Error::Reserved,
         )) => Held::Invalid(Invalid::Entry),
-        // The header read; what is wrong is past it.
-        Err(
+        // The header read and the pack parsed, or it is of a format not read here, or a font
+        // is missing or unreadable: what is wrong is past the header.
+        Ok(_)
+        | Err(
             LoadError::Pack(Error::Format(_))
+            | LoadError::Unmapped(_)
             | LoadError::Missing { .. }
             | LoadError::BadFont { .. }
             | LoadError::BadTable { .. },
-        ) => localepack::peek(bytes).map_or(Held::Invalid(Invalid::Short), |h| header(&h)),
+        ) => match Tag::new(header.tag.as_str()) {
+            Some(tag) => Held::Header {
+                format: header.format,
+                tag,
+                id: Id::new(header.id()),
+            },
+            // A tag that is not BCP-47 text is a malformed header.
+            None => Held::Invalid(Invalid::Entry),
+        },
     }
 }
 
@@ -871,12 +891,12 @@ mod tests {
         ];
         for (bytes, held_is, using) in cases {
             let checked = check(bytes);
-            assert_eq!(held(bytes, &checked), held_is);
+            assert_eq!(held(&localepack::peek(bytes), &checked), held_is);
             assert_eq!(choose(&checked).1.using(), using);
         }
         // A pack that reads but lacks a font: its header is still reported.
         let checked = check(missing);
-        let Held::Header { format: 1, tag, .. } = held(missing, &checked) else {
+        let Held::Header { format: 1, tag, .. } = held(&localepack::peek(missing), &checked) else {
             panic!("no header");
         };
         assert_eq!(tag.as_str(), "xx");
@@ -887,13 +907,25 @@ mod tests {
             checked.as_ref().err().map(LoadError::reason),
             Some(Why::Format)
         );
-        let Held::Header { format: 9, tag, .. } = held(&other_format, &checked) else {
+        let Held::Header { format: 9, tag, .. } = held(&localepack::peek(&other_format), &checked)
+        else {
             panic!("no header");
         };
         assert_eq!(tag.as_str(), "");
+        // A tag that is not BCP-47 text is a malformed header, never one to report.
+        let mut odd_tag = PACK.to_vec();
+        odd_tag[44..47].copy_from_slice(b"a b");
+        let hash = <sha2::Sha256 as sha2::Digest>::digest(&odd_tag[localepack::BODY..]);
+        odd_tag[4..36].copy_from_slice(&hash);
+        let checked = check(leaked(odd_tag.clone()));
+        assert!(checked.is_ok(), "the pack itself is sound");
+        assert_eq!(
+            held(&localepack::peek(&odd_tag), &checked),
+            Held::Invalid(Invalid::Entry)
+        );
         // Nothing mapped.
         let gone = Err(LoadError::Unmapped("x".into()));
-        assert_eq!(held(&[], &gone), Held::Empty);
+        assert_eq!(held(&localepack::peek(&[]), &gone), Held::Empty);
         assert_eq!(choose(&gone).1.using(), Using::BuiltIn(Why::NoPack));
     }
 }

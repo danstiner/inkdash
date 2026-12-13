@@ -98,7 +98,6 @@ fn report() -> Report {
         app: Id::new([1; 16]),
         locale: Held::Empty,
         using: Using::BuiltIn(Why::NoPack),
-        battery: None,
     }
 }
 

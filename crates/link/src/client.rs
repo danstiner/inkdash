@@ -359,9 +359,10 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
     world: &mut World<N, Z>,
     parked: &mut bool,
 ) {
-    let report = report();
     match connect(settings) {
         Ok(stream) => {
+            // Asked once the connection is open, so it says what is known now.
+            let report = report();
             session(stream, settings, timing, report, link, sink);
         }
         Err(e) if e.kind() == io::ErrorKind::Unsupported => {
@@ -381,8 +382,9 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
     wait(world, until, link, sink);
 }
 
-/// Never returns. `connect` opens a stream; `report` says what the device runs, asked before
-/// each attempt and sent on each connection; `sink` gets each change and must not block.
+/// Never returns. `connect` opens a stream; `report` says what the device runs, asked after
+/// each connection opens (never for one that fails) and sent on it, and it must not block;
+/// `sink` gets each change and must not block.
 pub fn run<S: Read + Write>(
     settings: &Settings,
     timing: &Timing,
@@ -457,6 +459,36 @@ mod tests {
         }
         assert_eq!(seen, [Change::Status(Status::Lost)]);
         assert!(elapsed.get() >= GRACE && elapsed.get() < GRACE + Duration::from_secs(120));
+    }
+
+    #[test]
+    fn a_connection_that_fails_never_asks_for_the_report() {
+        let start = Instant::now();
+        let elapsed = Cell::new(Duration::ZERO);
+        let mut world = World {
+            now: || start + elapsed.get(),
+            sleep: |d| elapsed.set(elapsed.get() + d),
+        };
+        let (mut link, mut parked, mut asked) = (Link::new(64), false, 0);
+        let mut connect = |_: &Settings| -> io::Result<TcpStream> {
+            Err(io::ErrorKind::ConnectionRefused.into())
+        };
+        for _ in 0..3 {
+            step(
+                &settings(),
+                &Timing::default(),
+                &mut connect,
+                &mut || {
+                    asked += 1;
+                    None
+                },
+                &mut link,
+                &mut |_, _| {},
+                &mut world,
+                &mut parked,
+            );
+        }
+        assert_eq!(asked, 0);
     }
 
     #[test]

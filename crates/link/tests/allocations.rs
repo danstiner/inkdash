@@ -7,11 +7,11 @@ use std::cell::Cell;
 use std::hint::black_box;
 use std::time::Instant;
 
-use link::report::{Facts, REPORT_BYTES, report};
+use link::report::{Boot, Facts, REPORT_BYTES, Running, report};
 use link::{Change, Link, Status};
 use protocol::{
-    Clock, Context, DashState, Day, FromDevice, Held, LayoutId, Slot, SlotState, Slots, TimeZone,
-    ToDevice, Using, UtcMillis, Why, Widget, encode, encode_into, overview,
+    Clock, Context, DashState, Day, FromDevice, Held, LayoutId, Slot, Slots, TimeZone, ToDevice,
+    Using, UtcMillis, Why, Widget, encode, encode_into, overview,
 };
 
 thread_local! {
@@ -103,14 +103,6 @@ fn hearing_frames_allocates_nothing() {
     long.push(0);
     let t = Instant::now();
     let sha = [7_u8; 32];
-    let facts = Facts {
-        slot_label: "ota_0",
-        state: SlotState::Confirmed,
-        elf_sha256: &sha,
-        locale: Held::Empty,
-        using: Using::BuiltIn(Why::NoPack),
-        battery: None,
-    };
     let mut buf = [0_u8; REPORT_BYTES];
 
     let before = calls();
@@ -123,9 +115,26 @@ fn hearing_frames_allocates_nothing() {
     }
     link.closed(t);
     let lost = black_box(&mut link).tick(black_box(t + link::GRACE));
-    let reported = report(black_box(&facts))
+    // The snapshot's making and its confirmation, then the report from it, encoded.
+    let reported = Running::new(
+        black_box("ota_0"),
+        black_box(Boot::Unverified),
+        black_box(&sha),
+    )
+    .ok()
+    .and_then(|mut running| {
+        running.confirmed();
+        let facts = Facts {
+            running,
+            locale: Held::Empty,
+            using: Using::BuiltIn(Why::NoPack),
+        };
+        encode_into(
+            &FromDevice::Report(report(black_box(&facts))),
+            black_box(&mut buf),
+        )
         .ok()
-        .and_then(|r| encode_into(&FromDevice::Report(r), black_box(&mut buf)).ok());
+    });
     let state_seen = link.state().is_some();
     let allocations = calls() - before;
 
