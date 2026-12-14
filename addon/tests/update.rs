@@ -1,8 +1,9 @@
 //! The add-on's offers and chunks on `/live`, with the device's own `link::pull` as the peer
 //! and an in-memory target.
 
-use std::net::TcpStream;
+use std::net::{Shutdown, TcpStream};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use addon::offer::Updates;
@@ -16,6 +17,7 @@ use protocol::{
     decode, encode,
 };
 use sha2::{Digest, Sha256};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{Message, WebSocket, client, http};
 
@@ -67,6 +69,8 @@ fn release_dir(name: &str) -> PathBuf {
 struct Rig {
     addr: std::net::SocketAddr,
     release: release::Release,
+    /// The state the add-on serves; none until the test sends one.
+    states: tokio::sync::watch::Sender<Option<std::sync::Arc<[u8]>>>,
 }
 
 /// A server offering the release under `updates`.
@@ -75,8 +79,7 @@ async fn rig(name: &str, updates: Updates) -> Rig {
     let offering = Offering::new(release::read(&dir).unwrap(), "en".into(), updates);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let (tx, rx) = tokio::sync::watch::channel(None);
-    std::mem::forget(tx);
+    let (states, rx) = tokio::sync::watch::channel(None);
     tokio::spawn(serve(
         listener,
         |_: &Hello, token: &Secret| token_matches(&Secret::new(TOKEN), token),
@@ -98,6 +101,7 @@ async fn rig(name: &str, updates: Updates) -> Rig {
     Rig {
         addr,
         release: release::read(&dir).unwrap(),
+        states,
     }
 }
 
@@ -199,7 +203,7 @@ impl Device {
     }
 
     /// Takes the next offer into `target` the way the device does.
-    fn pull(&mut self, target: &mut Memory) -> Option<Verdict> {
+    fn pull(&mut self, target: &mut impl Target) -> Option<Verdict> {
         let offer = self.offer()?;
         match link::pull(
             self,
@@ -316,6 +320,64 @@ async fn a_pack_is_pulled_byte_for_byte() {
     .await
     .unwrap();
     assert!(got == want, "the pulled pack differs from the release's");
+}
+
+/// A device in an update boot, which has read nothing of its partition.
+fn updating_report(app: Id) -> Report {
+    Report {
+        locale: Held::Checking,
+        using: Using::BuiltIn(Why::Updating),
+        ..report(app)
+    }
+}
+
+/// The `locale` partition as a fake of whole sectors.
+struct Partition(Vec<u8>);
+
+impl localepack::write::Flash for Partition {
+    type Error = ();
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn erase(&mut self, offset: usize, len: usize) -> Result<(), ()> {
+        self.0[offset..][..len].fill(0xFF);
+        Ok(())
+    }
+
+    fn write(&mut self, offset: usize, bytes: &[u8]) -> Result<(), ()> {
+        self.0[offset..][..bytes.len()].copy_from_slice(bytes);
+        Ok(())
+    }
+
+    fn read(&mut self, offset: usize, buf: &mut [u8]) -> Result<(), ()> {
+        buf.copy_from_slice(&self.0[offset..][..buf.len()]);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_device_in_an_update_boot_writes_the_pack_into_its_partition() {
+    let rig = rig("boot", Updates::All).await;
+    let want = rig.release.packs[0].1.bytes.clone();
+    // The device's app is not the release's, but an update boot takes a pack and nothing else.
+    let mut device = rig
+        .device("a1b2c3", updating_report(Id::new([1; 16])))
+        .await;
+    let held = tokio::task::spawn_blocking(move || {
+        let mut target = link::PackTarget::new(Partition(vec![0xFF; 16 * localepack::PAGE]));
+        assert_eq!(device.pull(&mut target), Some(Verdict::Written));
+        assert!(target.phases().is_some_and(|p| p.written));
+        target.flash().0.clone()
+    })
+    .await
+    .unwrap();
+    assert!(
+        held[..want.len()] == want[..],
+        "the partition differs from the release's pack"
+    );
+    assert!(localepack::parse(&held).is_ok());
 }
 
 #[tokio::test]
@@ -545,6 +607,189 @@ async fn an_app_the_device_came_back_without_is_not_offered_again() {
         Some(Kind::Locale),
         "the app is left alone"
     );
+}
+
+/// How far a session's pull has got, as the test is told.
+#[derive(Debug, PartialEq)]
+enum Step {
+    Begun,
+    FirstWritten,
+    Done,
+}
+
+/// A real session's updates: the target is memory, and the first chunk's write is slow enough
+/// for a state to be on the socket before the next is asked for.
+struct Updating {
+    got: Vec<u8>,
+    steps: UnboundedSender<Step>,
+}
+
+impl Updating {
+    fn tell(&self, step: Step) {
+        // The test has stopped listening only once it is over.
+        let _ = self.steps.send(step);
+    }
+}
+
+impl link::Updates for Updating {
+    type Target = Updating;
+
+    fn facts(&mut self) -> Facts {
+        Facts { pending: false }
+    }
+
+    fn parts(&mut self) -> link::Parts<'_, Updating> {
+        link::Parts {
+            target: self,
+            tray: None,
+        }
+    }
+
+    fn written(&mut self) {
+        self.tell(Step::Done);
+    }
+
+    fn restart(&mut self) {}
+}
+
+impl Target for Updating {
+    fn begin(&mut self, _: &Offer) -> Result<(), Begin> {
+        self.got.clear();
+        self.tell(Step::Begun);
+        Ok(())
+    }
+
+    fn write(&mut self, offset: u32, data: &[u8]) -> Result<(), Fault> {
+        self.got.extend_from_slice(data);
+        if offset == 0 {
+            self.tell(Step::FirstWritten);
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<(), Fault> {
+        Ok(())
+    }
+
+    fn abort(&mut self) {}
+}
+
+/// A real session on its own thread. It ends when `stop` shuts its socket; the thread returns
+/// the updates, with the bytes written, and the count of states the session heard.
+struct Session {
+    steps: UnboundedReceiver<Step>,
+    stream: TcpStream,
+    thread: std::thread::JoinHandle<(Updating, usize)>,
+}
+
+fn session(rig: &Rig) -> Session {
+    let (sender, steps) = tokio::sync::mpsc::unbounded_channel();
+    let addr = rig.addr;
+    let held = report(Id::new([1; 16]));
+    let settings = link::Settings {
+        host: addr.ip().to_string(),
+        port: addr.port(),
+        token: Secret::new(TOKEN),
+        pin: None,
+        device: "a1b2c3".into(),
+        firmware: "0.0.0".into(),
+    };
+    let timing = link::Timing {
+        read: Duration::from_millis(50),
+        ..link::Timing::default()
+    };
+    let stream = link::plain(&settings, &timing).unwrap();
+    let stopper = stream.try_clone().unwrap();
+    let thread = std::thread::spawn(move || {
+        let mut updating = Updating {
+            got: Vec::new(),
+            steps: sender,
+        };
+        let mut states = 0;
+        link::session(
+            stream,
+            &settings,
+            &timing,
+            Some(held),
+            &mut || None,
+            &mut updating,
+            &mut link::Link::new(4096),
+            &mut |change, _| {
+                if change == link::Change::State {
+                    states += 1;
+                }
+            },
+        );
+        (updating, states)
+    });
+    Session {
+        steps,
+        stream: stopper,
+        thread,
+    }
+}
+
+impl Session {
+    /// The next step. A session that ended or stalled fails the test at once.
+    async fn step(&mut self) -> Step {
+        tokio::time::timeout(Duration::from_secs(10), self.steps.recv())
+            .await
+            .expect("no step within 10 s")
+            .expect("the session ended")
+    }
+
+    /// Ends the session and returns what it wrote and how many states it heard.
+    async fn stop(self) -> (Vec<u8>, usize) {
+        self.stream.shutdown(Shutdown::Both).unwrap();
+        let (updating, states) = tokio::task::spawn_blocking(move || self.thread.join().unwrap())
+            .await
+            .unwrap();
+        (updating.got, states)
+    }
+}
+
+fn state(date: &'static str) -> Arc<[u8]> {
+    let day = |starts| protocol::Day {
+        starts: UtcMillis(starts),
+        weekday: "Tuesday",
+        date,
+    };
+    encode(&ToDevice::State(protocol::DashState {
+        context: Context {
+            now: UtcMillis(0),
+            tz: TimeZone {
+                offset_s: 0,
+                next: None,
+            },
+        },
+        layout: protocol::LayoutId::OVERVIEW,
+        slots: protocol::Slots::from(vec![protocol::Slot {
+            id: protocol::overview::TOP_1,
+            widget: protocol::Widget::Clock(protocol::Clock {
+                today: day(0),
+                tomorrow: day(86_400_000),
+            }),
+        }]),
+        locale: None,
+    }))
+    .into()
+}
+
+#[tokio::test]
+async fn a_session_pulls_the_whole_image_with_states_arriving_between_chunks() {
+    let rig = rig("session", Updates::All).await;
+    let want = rig.release.app.bytes.clone();
+    let mut session = session(&rig);
+    assert_eq!(session.step().await, Step::Begun);
+    // The first chunk's slow write leaves time for a state to reach the socket.
+    assert_eq!(session.step().await, Step::FirstWritten);
+    rig.states.send(Some(state("9 December"))).unwrap();
+    assert_eq!(session.step().await, Step::Done);
+    let (got, states) = session.stop().await;
+    assert!(got == want, "the pulled app differs from the release's");
+    // The state came during the pull, through the session's own handling.
+    assert_eq!(states, 1);
 }
 
 #[test]

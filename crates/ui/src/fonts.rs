@@ -122,11 +122,14 @@ pub enum LoadError {
         table: &'static str,
         why: String,
     },
+    /// The device went down while it was loading this pack's fonts, so it is not loaded again
+    /// (see `link::guard`).
+    Guarded,
 }
 
 impl LoadError {
-    /// A short name for the report: `unmapped`, `invalid`, `format`, `missing font`, `bad font`
-    /// or `bad table`.
+    /// A short name for the report: `unmapped`, `invalid`, `format`, `missing font`, `bad font`,
+    /// `bad table` or `guard`.
     pub fn kind(&self) -> &'static str {
         match self {
             LoadError::Unmapped(_) => "unmapped",
@@ -135,6 +138,7 @@ impl LoadError {
             LoadError::Missing { .. } => "missing font",
             LoadError::BadFont { .. } => "bad font",
             LoadError::BadTable { .. } => "bad table",
+            LoadError::Guarded => "guard",
         }
     }
 
@@ -147,6 +151,7 @@ impl LoadError {
             LoadError::Pack(_) => Why::NoPack,
             LoadError::Missing { .. } => Why::MissingFont,
             LoadError::BadFont { .. } | LoadError::BadTable { .. } => Why::BadFont,
+            LoadError::Guarded => Why::Guard,
         }
     }
 }
@@ -166,6 +171,7 @@ impl std::fmt::Display for LoadError {
                 table,
                 why,
             } => write!(f, "{role} {weight}: table {table}: {why}"),
+            LoadError::Guarded => f.write_str("the device went down while loading this pack"),
         }
     }
 }
@@ -268,14 +274,15 @@ pub fn held(
             Error::Length | Error::Text | Error::Entry(_) | Error::Strings | Error::Reserved,
         )) => Held::Invalid(Invalid::Entry),
         // The header read and the pack parsed, or it is of a format not read here, or a font
-        // is missing or unreadable: what is wrong is past the header.
+        // is missing or unreadable, or it is guarded: what is wrong is past the header.
         Ok(_)
         | Err(
             LoadError::Pack(Error::Format(_))
             | LoadError::Unmapped(_)
             | LoadError::Missing { .. }
             | LoadError::BadFont { .. }
-            | LoadError::BadTable { .. },
+            | LoadError::BadTable { .. }
+            | LoadError::Guarded,
         ) => match Tag::new(header.tag.as_str()) {
             Some(tag) => Held::Header {
                 format: header.format,
@@ -981,6 +988,11 @@ mod tests {
             held(&localepack::peek(&odd_tag), &checked),
             Held::Invalid(Invalid::Entry)
         );
+        // A guarded pack: its header is reported, and the built-in font is drawn for `guard`.
+        let guarded = Err(LoadError::Guarded);
+        assert_eq!(held(&localepack::peek(PACK), &guarded), whole);
+        assert_eq!(choose(&guarded).1.using(), Using::BuiltIn(Why::Guard));
+        assert_eq!(LoadError::Guarded.kind(), "guard");
         // Nothing mapped.
         let gone = Err(LoadError::Unmapped("x".into()));
         assert_eq!(held(&localepack::peek(&[]), &gone), Held::Empty);

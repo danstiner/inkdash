@@ -16,11 +16,11 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
 use protocol::{
-    CHUNK, Chunk, FromDevice, Id, Kind, Outcome, Read, Reason, Report, SlotState, ToDevice,
-    Verdict, Want, decode, encode, encode_into,
+    CHUNK, Chunk, FromDevice, Held, Id, Kind, Outcome, Read, Reason, Report, SlotState, ToDevice,
+    Using, Verdict, Want, decode, encode, encode_into,
 };
 
-use crate::offer::{Decision, History, Updates, Why, decide};
+use crate::offer::{Decision, History, Updates, Why, decide, pick};
 use crate::release::{Image, Release};
 
 /// The most devices remembered. A device is named by its hello, so past this one entry goes to
@@ -29,6 +29,10 @@ const DEVICES_MAX: usize = 64;
 
 /// The most reasons for offering nothing that are logged once and remembered as logged.
 const TOLD_MAX: usize = 2 * DEVICES_MAX;
+
+/// How many times a pack is offered to a device in an update boot before the add-on gives up on
+/// it: an update that keeps starting and not finishing is something the add-on cannot fix.
+const PACK_TRIES: u8 = 3;
 
 /// Room for a chunk's envelope: the versions, type, kind, index and byte string header.
 const ENVELOPE: usize = 32;
@@ -50,11 +54,14 @@ struct Device {
     /// The app written on its last connection, until a report shows it confirmed or gone: a
     /// pending app that is not confirmed rolls back, and must not be offered again.
     wrote: Option<Id>,
+    /// The pack last offered to the device in an update boot, and how many times, until it is
+    /// written or the device's report shows it in the partition.
+    tries: Option<(Id, u8)>,
 }
 
 impl Device {
     fn is_empty(&self) -> bool {
-        self.history.is_empty() && self.wrote.is_none()
+        self.history.is_empty() && self.wrote.is_none() && self.tries.is_none()
     }
 }
 
@@ -152,6 +159,8 @@ pub struct Session<'a> {
     refused: Vec<Id>,
     /// An image was written on this connection; the device restarts, so nothing more is offered.
     done: bool,
+    /// A try was counted on this connection: an update boot spends one, however many offers.
+    counted: bool,
 }
 
 /// Whether a failure says the image is bad for this device, so it is not offered again, rather
@@ -183,6 +192,7 @@ impl<'a> Session<'a> {
             flight: None,
             refused: Vec::new(),
             done: false,
+            counted: false,
         }
     }
 
@@ -203,6 +213,14 @@ impl<'a> Session<'a> {
     }
 
     fn reported(&mut self, report: Report) -> Reply {
+        // A pack that is in the partition is done with, whether or not its outcome got here.
+        if let Held::Header { id, .. } = report.locale {
+            self.offering.change(self.device, |d| {
+                if d.tries.is_some_and(|(tried, _)| tried == id) {
+                    d.tries = None;
+                }
+            });
+        }
         if !self.done {
             self.offering.change(self.device, |d| {
                 let Some(id) = d.wrote else { return };
@@ -221,11 +239,41 @@ impl<'a> Session<'a> {
         self.next()
     }
 
+    /// Whether the device is in an update boot, which is there to take a pack.
+    fn updating(&self) -> bool {
+        self.report
+            .is_some_and(|r| r.using == Using::BuiltIn(protocol::Why::Updating))
+    }
+
+    /// Stops offering a pack that has been offered to this device in an update boot
+    /// [`PACK_TRIES`] times without being written. One error line.
+    fn give_up_on_a_stuck_pack(&self) {
+        let o = self.offering;
+        let Some(pack) = pick(&o.release, &o.language) else {
+            return;
+        };
+        let id = pack.offer.id;
+        o.change(self.device, |d| {
+            if d.tries.is_some_and(|(tried, n)| tried == id && n >= PACK_TRIES) {
+                log::error!(
+                    "update: {}: pack {id} started {PACK_TRIES} times and did not finish; not offering it again",
+                    self.device
+                );
+                d.history.avoid(id);
+                d.tries = None;
+            }
+        });
+    }
+
     /// Offers what comes next, unless an offer stands or an image was just written.
     fn next(&mut self) -> Reply {
         let o = self.offering;
         if self.flight.is_some() || self.done {
             return Reply::Nothing;
+        }
+        let updating = self.updating();
+        if updating {
+            self.give_up_on_a_stuck_pack();
         }
         let image = o.read(self.device, |d| {
             let mut history = d.history.clone();
@@ -255,6 +303,16 @@ impl<'a> Session<'a> {
             offer.id,
             offer.size
         );
+        if updating && offer.kind == Kind::Locale && !self.counted {
+            self.counted = true;
+            o.change(self.device, |d| {
+                let n = match d.tries {
+                    Some((tried, n)) if tried == offer.id => n + 1,
+                    _ => 1,
+                };
+                d.tries = Some((offer.id, n));
+            });
+        }
         self.flight = Some(Flight { image, since: None });
         Reply::Send(encode(&ToDevice::Offer(offer)))
     }
@@ -322,6 +380,8 @@ impl<'a> Session<'a> {
                 self.done = true;
                 if kind == Kind::App {
                     self.offering.change(self.device, |d| d.wrote = Some(id));
+                } else {
+                    self.offering.change(self.device, |d| d.tries = None);
                 }
                 return Reply::Nothing;
             }
@@ -514,6 +574,98 @@ mod tests {
                 "{reason:?}: not offered again"
             );
         }
+    }
+
+    /// A device in an update boot, which has read nothing of its partition.
+    fn updating_report() -> Report {
+        Report {
+            slot: AppSlot::Ota0,
+            state: SlotState::Confirmed,
+            app: NEW,
+            locale: Held::Checking,
+            using: Using::BuiltIn(protocol::Why::Updating),
+        }
+    }
+
+    fn tries(o: &Offering) -> Option<(Id, u8)> {
+        o.read("d", |d| d.tries)
+    }
+
+    #[test]
+    fn a_pack_that_keeps_starting_and_not_finishing_is_offered_three_times() {
+        let o = offering(Updates::Packs);
+        for n in 1..=PACK_TRIES {
+            // Each connection is an update boot that is offered the pack and then goes away.
+            assert_eq!(offer_to(&o, updating_report()), Some(PACK), "try {n}");
+            assert_eq!(tries(&o), Some((PACK, n)));
+        }
+        assert_eq!(offer_to(&o, updating_report()), None, "the fourth");
+        assert!(o.read("d", |d| d.history.avoids(PACK)));
+        assert_eq!(tries(&o), None);
+        // And not in a normal boot either, where the device would only restart for it.
+        assert_eq!(offer_to(&o, report(NEW, SlotState::Confirmed)), None);
+    }
+
+    #[test]
+    fn a_failed_transfer_in_an_update_boot_is_a_try_too() {
+        let o = offering(Updates::Packs);
+        let mut s = Session::new(&o, "d");
+        let r = say(&mut s, &FromDevice::Report(updating_report()));
+        assert_eq!(offered(&r), Some(PACK));
+        say(
+            &mut s,
+            &outcome(Kind::Locale, PACK, Verdict::Failed(Reason::TimedOut)),
+        );
+        assert_eq!(tries(&o), Some((PACK, 1)));
+    }
+
+    #[test]
+    fn a_pack_that_is_written_is_forgotten() {
+        let o = offering(Updates::Packs);
+        for _ in 0..PACK_TRIES - 1 {
+            offer_to(&o, updating_report());
+        }
+        let mut s = Session::new(&o, "d");
+        say(&mut s, &FromDevice::Report(updating_report()));
+        say(&mut s, &outcome(Kind::Locale, PACK, Verdict::Written));
+        assert!(
+            o.devices.lock().unwrap().is_empty(),
+            "nothing left to remember"
+        );
+        // Nothing is offered on this connection after a write; the device restarts.
+        assert_eq!(
+            say(&mut s, &FromDevice::Report(updating_report())),
+            Reply::Nothing
+        );
+    }
+
+    #[test]
+    fn a_pack_found_in_the_partition_is_forgotten_even_without_an_outcome() {
+        let o = offering(Updates::Packs);
+        offer_to(&o, updating_report());
+        offer_to(&o, updating_report());
+        assert_eq!(tries(&o), Some((PACK, 2)));
+        let mut held = report(NEW, SlotState::Confirmed);
+        held.locale = Held::Header {
+            format: 1,
+            tag: Tag::new("en").unwrap(),
+            id: PACK,
+        };
+        held.using = Using::Pack;
+        assert_eq!(offer_to(&o, held), None);
+        assert_eq!(tries(&o), None);
+    }
+
+    #[test]
+    fn a_refused_pack_in_an_update_boot_is_not_offered_again_on_the_connection() {
+        let o = offering(Updates::Packs);
+        let mut s = Session::new(&o, "d");
+        say(&mut s, &FromDevice::Report(updating_report()));
+        let r = say(
+            &mut s,
+            &outcome(Kind::Locale, PACK, Verdict::Refused(Reason::TooLarge)),
+        );
+        assert_eq!(r, Reply::Nothing);
     }
 
     #[test]

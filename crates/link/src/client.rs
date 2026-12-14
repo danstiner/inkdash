@@ -2,13 +2,93 @@ use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
-use protocol::{ADDON_HEADER, Build, CURRENT, FromDevice, Hello, Report, Secret, encode_into};
+use protocol::{
+    ADDON_HEADER, Build, CURRENT, FromDevice, Hello, Offer, Outcome, Reason, Report, Secret,
+    Verdict, encode_into,
+};
 use tungstenite::handshake::client::{ClientHandshake, generate_key};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Bytes, Error, HandshakeError, Message, WebSocket, http};
 
+use crate::pull::{Heard, Lost, Pace, Peer, Pulled, Target, pull};
 use crate::report::REPORT_BYTES;
+use crate::start::{Facts, may_start};
 use crate::{Change, Link};
+
+/// What the firmware gives a session for taking offered images.
+pub trait Updates {
+    type Target: Target;
+
+    /// The facts that bear on starting, asked on each pass while an offer stands.
+    fn facts(&mut self) -> Facts;
+
+    /// Where the offered image goes, and what shows a download, asked once per pull.
+    fn parts(&mut self) -> Parts<'_, Self::Target>;
+
+    /// An image was written and its `Outcome` has been sent and flushed, or the flush failed
+    /// (the add-on then sees the link close instead). Nothing else is left to do for the
+    /// session: the firmware restarts here.
+    fn written(&mut self) {}
+
+    /// The target asked for a restart to take the image it was offered (`Begin::Restart`): the
+    /// device restarts. It does not return on a device; the link is gone with it.
+    fn restart(&mut self);
+
+    /// A pull ended, however it did, and before `written` or `restart`.
+    fn ended(&mut self, _pulled: &Pulled) {}
+}
+
+/// What `Updates::parts` lends for one pull.
+pub struct Parts<'a, T> {
+    pub target: &'a mut T,
+    /// `None` shows nothing.
+    pub tray: Option<&'a mut dyn Tray>,
+}
+
+/// What shows that a download is under way.
+pub trait Tray {
+    /// A download has begun (`true`): the target took the offer. It ends (`false`) with any
+    /// verdict but `Written`, which leaves it on for the restart that follows.
+    fn updating(&mut self, on: bool);
+}
+
+/// A device that takes no updates: a standing offer waits for ever.
+pub struct Idle;
+
+/// Never written to: `Idle` never starts.
+impl Target for Idle {
+    fn begin(&mut self, _: &Offer) -> Result<(), crate::Begin> {
+        Err(crate::Begin::Refused(Reason::Unsupported))
+    }
+
+    fn write(&mut self, _: u32, _: &[u8]) -> Result<(), crate::Fault> {
+        Err(crate::Fault::Flash)
+    }
+
+    fn finish(&mut self) -> Result<(), crate::Fault> {
+        Err(crate::Fault::Flash)
+    }
+
+    fn abort(&mut self) {}
+}
+
+impl Updates for Idle {
+    type Target = Idle;
+
+    /// Never asked: `Idle`'s target never asks for one.
+    fn restart(&mut self) {}
+
+    fn facts(&mut self) -> Facts {
+        Facts { pending: true }
+    }
+
+    fn parts(&mut self) -> Parts<'_, Idle> {
+        Parts {
+            target: self,
+            tray: None,
+        }
+    }
+}
 
 /// The Wi-Fi network the device joins.
 pub struct Wifi {
@@ -173,16 +253,29 @@ fn timed_out(e: &Error) -> bool {
 /// as the add-on being alive. `report` is sent right after the upgrade. `changed` is asked on
 /// each pass of the read loop and answers `Some` only when a fact may have changed; that report
 /// is sent if it differs from the last one sent.
+///
+/// An `Offer` stands until its `Outcome` or the close. On each pass `updates` is asked for the
+/// facts, and when `may_start` allows, the session pulls the image into `updates.target()`.
+/// A pull holds the loop, so the next pass waits for it; state frames that arrive between
+/// chunks go through the same `link` and `sink`, so the dashboard keeps updating. A second
+/// `Offer` while one stands, waiting or mid-pull, fails the first with `Protocol` and drops both.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each one is a different thing the session needs"
+)]
 pub fn session<S: Read + Write>(
     stream: S,
     settings: &Settings,
     timing: &Timing,
     report: Option<Report>,
     changed: &mut impl FnMut() -> Option<Report>,
+    updates: &mut impl Updates,
     link: &mut Link,
     sink: &mut impl FnMut(Change, &Link),
 ) -> End {
-    let end = run_session(stream, settings, timing, report, changed, link, sink);
+    let end = run_session(
+        stream, settings, timing, report, changed, updates, link, sink,
+    );
     match end {
         End::Closed => link.closed(Instant::now()),
         End::Refused => link.refused(Instant::now()),
@@ -190,12 +283,17 @@ pub fn session<S: Read + Write>(
     end
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each one is a different thing the session needs"
+)]
 fn run_session<S: Read + Write>(
     stream: S,
     settings: &Settings,
     timing: &Timing,
     report: Option<Report>,
     changed: &mut impl FnMut() -> Option<Report>,
+    updates: &mut impl Updates,
     link: &mut Link,
     sink: &mut impl FnMut(Change, &Link),
 ) -> End {
@@ -286,6 +384,27 @@ fn run_session<S: Read + Write>(
             Err(e) if timed_out(&e) => {}
             Err(_) => return closed("a read failed"),
         }
+        if let Some(held) = link.take_conflict()
+            && !send_outcome(&mut ws, &held, Verdict::Failed(Reason::Protocol))
+        {
+            return closed("an outcome could not be sent");
+        }
+        match offers(
+            &mut Socket {
+                ws: &mut ws,
+                heard: Bytes::new(),
+            },
+            updates,
+            link,
+            sink,
+        ) {
+            Ok(true) => {
+                last_heard = Instant::now();
+                pinged = None;
+            }
+            Ok(false) => {}
+            Err(Lost) => return closed("the link went during a pull"),
+        }
         if let Some(now) = changed()
             && sent != Some(now)
         {
@@ -311,6 +430,206 @@ fn run_session<S: Read + Write>(
             }
             None => {}
         }
+    }
+}
+
+/// One look at the offer the add-on holds: if the device may start, pull it. Whether a pull ran
+/// (it ended, or was dropped for a newer protocol); `Lost` if the link went during one. Frames
+/// that are not chunks are the dashboard's: they go to `link` and `sink` as in the main loop.
+pub fn offers(
+    peer: &mut impl Peer,
+    updates: &mut impl Updates,
+    link: &mut Link,
+    sink: &mut impl FnMut(Change, &Link),
+) -> Result<bool, Lost> {
+    let Some(offer) = link.held() else {
+        return Ok(false);
+    };
+    let facts = updates.facts();
+    if !may_start(facts) {
+        return Ok(false);
+    }
+    let started = Instant::now();
+    let Parts { target, mut tray } = updates.parts();
+    let mut shown = false;
+    let pulled = pull(
+        peer,
+        &mut Announce {
+            inner: target,
+            begun: || {
+                shown = true;
+                if let Some(tray) = &mut tray {
+                    tray.updating(true);
+                }
+            },
+        },
+        &offer,
+        facts,
+        &Pace::default(),
+        &mut |frame| {
+            for change in link.heard(frame, Instant::now()) {
+                sink(change, link);
+            }
+            sink(Change::Heard, link);
+        },
+    );
+    let written = matches!(pulled, Pulled::Ended(Verdict::Written));
+    // After a write the icon stays until the restart.
+    if shown
+        && !written
+        && let Some(tray) = &mut tray
+    {
+        tray.updating(false);
+    }
+    updates.ended(&pulled);
+    match pulled {
+        Pulled::NotYet => Ok(false),
+        Pulled::Restart => {
+            log::info!("restarting to take the offer of {} bytes", offer.size);
+            updates.restart();
+            link.release();
+            Ok(true)
+        }
+        Pulled::Ended(verdict) => {
+            log_verdict(&offer, verdict, started.elapsed());
+            link.release();
+            if written {
+                // `Socket::send` leaves a write that timed out queued: the restart waits for
+                // the `Outcome` to leave. A lost one is the add-on's to cope with.
+                if peer.flush(FLUSH_WITHIN).is_err() {
+                    log::warn!("the outcome of the written image could not be flushed");
+                }
+                updates.written();
+            }
+            Ok(true)
+        }
+        // As outside a pull: the status is set and the session carries on. The target is
+        // aborted and no outcome goes out, so the offer is dropped.
+        Pulled::UpdateNeeded(_) => {
+            log::info!("the add-on speaks a newer protocol; dropping its offer");
+            for change in link.update_needed() {
+                sink(change, link);
+            }
+            sink(Change::Heard, link);
+            link.release();
+            Ok(true)
+        }
+        Pulled::Lost => Err(Lost),
+    }
+}
+
+/// Calls `begun` once the inner target has taken the offer, so a refused offer shows nothing.
+struct Announce<'a, T, F> {
+    inner: &'a mut T,
+    begun: F,
+}
+
+impl<T: Target, F: FnMut()> Target for Announce<'_, T, F> {
+    fn begin(&mut self, offer: &Offer) -> Result<(), crate::Begin> {
+        self.inner.begin(offer)?;
+        (self.begun)();
+        Ok(())
+    }
+
+    fn write(&mut self, offset: u32, data: &[u8]) -> Result<(), crate::Fault> {
+        self.inner.write(offset, data)
+    }
+
+    fn finish(&mut self) -> Result<(), crate::Fault> {
+        self.inner.finish()
+    }
+
+    fn abort(&mut self) {
+        self.inner.abort();
+    }
+}
+
+/// How long the `Outcome` of a written image has to leave before the restart.
+const FLUSH_WITHIN: Duration = Duration::from_millis(500);
+
+fn log_verdict(offer: &Offer, verdict: Verdict, took: Duration) {
+    match verdict {
+        Verdict::Written => log::info!(
+            "offer of {} bytes written in {} ms",
+            offer.size,
+            took.as_millis()
+        ),
+        Verdict::Refused(reason) => {
+            log::info!("offer of {} bytes refused: {reason:?}", offer.size);
+        }
+        Verdict::Failed(reason) => {
+            log::warn!("offer of {} bytes failed: {reason:?}", offer.size);
+        }
+    }
+}
+
+/// The socket as `pull` reads it. Reads time out as the session's do.
+struct Socket<'a, S> {
+    ws: &'a mut WebSocket<S>,
+    heard: Bytes,
+}
+
+impl<S: Read + Write> Peer for Socket<'_, S> {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn send(&mut self, frame: &[u8]) -> Result<(), Lost> {
+        match self.ws.send(Message::Binary(Bytes::copy_from_slice(frame))) {
+            Ok(()) => Ok(()),
+            Err(e) if timed_out(&e) => Ok(()),
+            Err(_) => Err(Lost),
+        }
+    }
+
+    /// Writes what `send` left queued, trying again for up to `within`.
+    fn flush(&mut self, within: Duration) -> Result<(), Lost> {
+        let deadline = Instant::now() + within;
+        loop {
+            match self.ws.flush() {
+                Ok(()) => return Ok(()),
+                Err(e) if timed_out(&e) && Instant::now() < deadline => {}
+                Err(_) => return Err(Lost),
+            }
+        }
+    }
+
+    /// One read, whatever `wait` says: the stream's own timeout bounds it.
+    fn recv(&mut self, _wait: Duration) -> Result<Heard<'_>, Lost> {
+        loop {
+            let read = self.ws.read();
+            // The read queued a pong for any ping.
+            if self.ws.flush().is_err_and(|e| !timed_out(&e)) {
+                return Err(Lost);
+            }
+            match read {
+                Ok(Message::Binary(bytes)) => {
+                    self.heard = bytes;
+                    return Ok(Heard::Frame(&self.heard));
+                }
+                Ok(Message::Close(_)) => return Err(Lost),
+                Ok(_) => {}
+                Err(e) if timed_out(&e) => return Ok(Heard::Silence),
+                Err(_) => return Err(Lost),
+            }
+        }
+    }
+}
+
+/// An `Outcome` for an offer, sent from the stack.
+fn send_outcome<S: Read + Write>(ws: &mut WebSocket<S>, offer: &Offer, verdict: Verdict) -> bool {
+    let mut buf = [0; 64];
+    let outcome = Outcome {
+        kind: offer.kind,
+        id: offer.id,
+        verdict,
+    };
+    let Ok(len) = encode_into(&FromDevice::Outcome(outcome), &mut buf) else {
+        unreachable!("an outcome fits {} bytes", buf.len());
+    };
+    match ws.send(Message::Binary(Bytes::copy_from_slice(&buf[..len]))) {
+        Ok(()) => true,
+        Err(e) => timed_out(&e),
     }
 }
 
@@ -368,6 +687,7 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
     connect: &mut impl FnMut(&Settings) -> io::Result<S>,
     report: &mut impl FnMut() -> Option<Report>,
     changed: &mut impl FnMut() -> Option<Report>,
+    updates: &mut impl Updates,
     link: &mut Link,
     sink: &mut impl FnMut(Change, &Link),
     world: &mut World<N, Z>,
@@ -377,7 +697,9 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
         Ok(stream) => {
             // Asked once the connection is open, so it says what is known now.
             let report = report();
-            session(stream, settings, timing, report, changed, link, sink);
+            session(
+                stream, settings, timing, report, changed, updates, link, sink,
+            );
         }
         Err(e) if e.kind() == io::ErrorKind::Unsupported => {
             if !*parked {
@@ -399,14 +721,19 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
 /// Never returns. `connect` opens a stream; `report` says what the device runs, asked after
 /// each connection opens (never for one that fails) and sent on it, and it must not block;
 /// `changed` says what it runs now, `Some` only when a fact may have changed, and a connection
-/// sends it again if it differs from what it sent;
+/// sends it again if it differs from what it sent; `updates` takes offered images (see `session`);
 /// `sink` gets each change and must not block.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each one is a different thing the link needs"
+)]
 pub fn run<S: Read + Write>(
     settings: &Settings,
     timing: &Timing,
     mut connect: impl FnMut(&Settings) -> io::Result<S>,
     mut report: impl FnMut() -> Option<Report>,
     mut changed: impl FnMut() -> Option<Report>,
+    mut updates: impl Updates,
     mut sink: impl FnMut(Change, &Link),
     mut link: Link,
 ) -> ! {
@@ -422,6 +749,7 @@ pub fn run<S: Read + Write>(
             &mut connect,
             &mut report,
             &mut changed,
+            &mut updates,
             &mut link,
             &mut sink,
             &mut world,
@@ -470,6 +798,7 @@ mod tests {
                 &mut connect,
                 &mut || None,
                 &mut || None,
+                &mut Idle,
                 &mut link,
                 &mut |c, _| seen.push(c),
                 &mut world,
@@ -502,6 +831,7 @@ mod tests {
                     None
                 },
                 &mut || None,
+                &mut Idle,
                 &mut link,
                 &mut |_, _| {},
                 &mut world,
@@ -540,6 +870,7 @@ mod tests {
                 &mut connect,
                 &mut || None,
                 &mut || None,
+                &mut Idle,
                 &mut link,
                 &mut |c, _| seen.push(c),
                 &mut world,

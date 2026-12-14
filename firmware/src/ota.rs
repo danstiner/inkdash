@@ -19,11 +19,14 @@ use std::time::Duration;
 
 use esp_idf_svc::hal::reset;
 use esp_idf_svc::ota::{EspOta, Slot, SlotState};
-use esp_idf_svc::sys::EspError;
-use esp_idf_svc::systime::EspSystemTime;
+use esp_idf_svc::partition::EspPartition;
+use esp_idf_svc::sys::{self, EspError};
 use link::confirm::{Decision, Seen, decide, offline, wait};
 use link::report::{Boot, Running, Unreported};
+use link::{Facts, Fault, Handoff, Parts, Routed, SlotTarget, Spare, Tray};
+use protocol::{Held, SlotState as Reported};
 
+use crate::heap;
 use crate::io::Waker;
 
 /// The wait before the first reboot, the longest wait, and the time a pending app has to be
@@ -85,6 +88,15 @@ fn step() -> u32 {
 
 fn set_step(step: u32) {
     RTC_STEP.store(RTC_MAGIC << 8 | step.min(0xff), Ordering::Relaxed);
+}
+
+/// Time since boot, from the chip's timer. The wall clock is no use for the rules in
+/// `link::confirm`: once it is set, it keeps its value across a restart, so a pending app would
+/// read as long overdue.
+fn uptime() -> Duration {
+    // SAFETY: `esp_timer_get_time` has no preconditions; the timer runs from the first
+    // instructions of the app.
+    Duration::from_micros(unsafe { sys::esp_timer_get_time() }.max(0) as u64)
 }
 
 /// Whole milliseconds, as every duration in a log line.
@@ -205,9 +217,10 @@ pub fn log_running() {
     }
 }
 
-/// The first frame is shown.
+/// The first frame is shown. The fonts did no harm, so the pack's crash guard comes down.
 pub fn first_frame() {
     FIRST_FRAME.store(true, Ordering::Release);
+    crate::fonts::settled();
 }
 
 /// The add-on made contact: a state or a frame. Ends the failing and the backoff.
@@ -227,7 +240,7 @@ pub fn connected() {
 /// An attempt to reach the add-on failed (a Wi-Fi join, a connect or a lost link). Starts the
 /// clock if it is not running; time without attempts never counts.
 pub fn attempt_failed() {
-    let at = EspSystemTime.now().as_secs() as u32 + 1;
+    let at = uptime().as_secs() as u32 + 1;
     let _ = FAILING_SINCE.compare_exchange(0, at, Ordering::AcqRel, Ordering::Acquire);
 }
 
@@ -264,7 +277,7 @@ pub fn watch(networked: bool, waker: Waker) -> std::io::Result<()> {
                     contact: CONTACT.load(Ordering::Acquire),
                     failing_since,
                 };
-                let now = EspSystemTime.now();
+                let now = uptime();
                 let step = step();
                 waker.set_offline(offline(seen, now, step, OFFLINE_AFTER));
                 match decide(seen, now, step, FIRST, MAX, CONFIRM_WITHIN) {
@@ -357,5 +370,219 @@ pub fn fail(why: &str) {
         }
         Ok(false) => log::error!("{why}; nothing pending to roll back"),
         Err(e) => log::error!("{why}; slot state: {e:?}"),
+    }
+}
+
+/// What the link session needs to take an offered image in a normal boot: an app goes to the
+/// spare slot, and a pack makes the device restart into an update boot. The facts come from the
+/// snapshot of the running slot, which `confirm` updates, so a pending app holds an offer back
+/// until it is confirmed.
+pub struct Updates {
+    tray: UpdateIcon,
+    target: Routed<SlotTarget<EspSpare>, Handoff>,
+}
+
+impl Updates {
+    pub fn new(waker: Waker) -> Updates {
+        let held = match crate::fonts::facts().0 {
+            Held::Header { id, .. } => Some(id),
+            _ => None,
+        };
+        // A partition that cannot be found takes no pack: the size is 0, so every offer is too
+        // large.
+        let capacity = crate::locale::capacity().unwrap_or_else(|| {
+            log::error!("no locale partition in the table; refusing packs");
+            0
+        });
+        // After a few update boots in a row that got no offer, the handoff stops until a cold
+        // start: a loop of restarts is not an update.
+        let barred = link::update_boot::barred(crate::rtc::barren(crate::rtc::reset()));
+        Updates {
+            tray: UpdateIcon(waker),
+            target: Routed::new(
+                SlotTarget::new(
+                    EspSpare { partition: None },
+                    running().ok().map(|r| r.app()),
+                ),
+                Handoff::new(capacity, held, barred),
+            ),
+        }
+    }
+}
+
+impl link::Updates for Updates {
+    type Target = Routed<SlotTarget<EspSpare>, Handoff>;
+
+    fn facts(&mut self) -> Facts {
+        // A slot that cannot be read counts as pending: nothing is written without knowing
+        // what a rollback would return to.
+        let pending = running().map_or(true, |r| r.state() == Reported::Pending);
+        Facts { pending }
+    }
+
+    fn parts(&mut self) -> Parts<'_, Self::Target> {
+        Parts {
+            target: &mut self.target,
+            tray: Some(&mut self.tray),
+        }
+    }
+
+    /// A pack is taken in an update boot: the flag is set and the device restarts, with nothing
+    /// sent, so the add-on sees the link close and offers again to the update boot.
+    fn restart(&mut self) {
+        log::info!("restarting into an update boot for a locale pack");
+        // The restart is deliberate: the guard this boot may hold for the pack it loaded, if the
+        // first frame is not drawn yet, is not a crash's.
+        crate::fonts::settled();
+        crate::rtc::request_update();
+        reset::restart()
+    }
+
+    /// The `Outcome` has been flushed, or the flush failed and the add-on sees the link close.
+    fn written(&mut self) {
+        if let Some(p) = self.target.app.phases() {
+            log::info!(
+                "update written: erase {} ({} blocks, {} sectors, the longest {}), download {}, verify {}; restarting",
+                show(p.erase),
+                p.blocks,
+                p.sectors,
+                show(p.longest_erase),
+                show(p.download),
+                show(p.verify)
+            );
+        }
+        log::info!(
+            "link stack: {} bytes never used, to the end of a pull",
+            heap::stack_left()
+        );
+        reset::restart()
+    }
+}
+
+/// The tray shows the icon from the start of a download. After an image is written the icon
+/// stays until the restart's first draw.
+struct UpdateIcon(Waker);
+
+impl Tray for UpdateIcon {
+    fn updating(&mut self, on: bool) {
+        self.0.set_updating(on);
+    }
+}
+
+/// The spare app slot, through its partition: erased and written directly, each call under the
+/// `ota()` lock so none races a confirmation or rollback on another thread.
+///
+/// `link::SlotTarget` erases a block or a sector just ahead of its writes, so the long stall of
+/// erasing the whole image first is gone and no sector is erased twice. That is why this does
+/// not use `esp_ota_begin` and `esp_ota_write`: they erase on their own, up front or per sector.
+/// What they checked is kept (`open`), and `esp_ota_set_boot_partition` verifies the image and
+/// sets the boot slot.
+pub struct EspSpare {
+    partition: Option<EspPartition>,
+}
+
+/// The slot an update goes to, which is the one not running.
+fn spare_partition() -> *const sys::esp_partition_t {
+    // SAFETY: a null argument asks for the partition after the running one. The result is
+    // null or a pointer into the partition table, which lives for the whole program.
+    unsafe { sys::esp_ota_get_next_update_partition(std::ptr::null()) }
+}
+
+/// What a failed OTA call means for the pull: only the image's own checks are `Verify`.
+fn fault(e: &EspError) -> Fault {
+    if e.code() == sys::ESP_ERR_OTA_VALIDATE_FAILED {
+        Fault::Verify
+    } else {
+        Fault::Flash
+    }
+}
+
+/// The `ota()` lock, as a `Fault` when it cannot be had.
+fn locked() -> Result<MutexGuard<'static, EspOta>, Fault> {
+    ota().map_err(|e| {
+        log::error!("the slot's lock: {e:?}");
+        Fault::Flash
+    })
+}
+
+impl Spare for EspSpare {
+    fn capacity(&mut self) -> Result<u32, Fault> {
+        // SAFETY: the result is null or a pointer into the partition table, which is never
+        // written; null is checked by `as_ref`.
+        match unsafe { spare_partition().as_ref() } {
+            Some(p) => Ok(p.size),
+            None => {
+                log::error!("no slot to update");
+                Err(Fault::Flash)
+            }
+        }
+    }
+
+    fn open(&mut self) -> Result<(), Fault> {
+        let ota = locked()?;
+        // What `esp_ota_begin` refuses: an update while the running app is unconfirmed, which
+        // would erase the slot it rolls back to. `link::may_start` holds the pull back already.
+        match ota.get_running_slot() {
+            Ok(slot) if slot.state != SlotState::Unverified => {}
+            _ => {
+                log::error!("the running slot is unconfirmed or unreadable; not updating");
+                return Err(Fault::Flash);
+            }
+        }
+        let label = ota.get_update_slot().map_err(|e| {
+            log::error!("no slot to update: {e:?}");
+            Fault::Flash
+        })?;
+        // SAFETY: this is the only `EspPartition` for the spare slot's label, kept in `self`
+        // until `complete` or `abort`; the firmware makes none elsewhere.
+        let partition = unsafe { EspPartition::new(label.label.as_str()) };
+        self.partition = match partition {
+            Ok(Some(p)) => Some(p),
+            _ => {
+                log::error!("the slot's partition is not found");
+                return Err(Fault::Flash);
+            }
+        };
+        // SAFETY: no preconditions. It clears the bootloader's record of the other slot before
+        // the slot is overwritten, as `esp_ota_begin` does with rollback on.
+        unsafe { sys::esp_ota_invalidate_inactive_ota_data_slot() };
+        Ok(())
+    }
+
+    fn erase(&mut self, offset: u32, len: u32) -> Result<(), Fault> {
+        let _lock = locked()?;
+        let partition = self.partition.as_mut().ok_or(Fault::Flash)?;
+        partition.erase(offset as usize, len as usize).map_err(|e| {
+            log::error!("erasing the slot: {e:?}");
+            Fault::Flash
+        })
+    }
+
+    fn write(&mut self, offset: u32, data: &[u8]) -> Result<(), Fault> {
+        let _lock = locked()?;
+        let partition = self.partition.as_mut().ok_or(Fault::Flash)?;
+        partition.write(offset as usize, data).map_err(|e| {
+            log::error!("writing the slot: {e:?}");
+            Fault::Flash
+        })
+    }
+
+    fn complete(&mut self) -> Result<(), Fault> {
+        let _lock = locked()?;
+        // The slot is closed whether this passes or not.
+        self.partition.take().ok_or(Fault::Flash)?;
+        // SAFETY: `spare_partition` is null or a table entry, and the call rejects null. It
+        // checks the image's structure and its appended SHA-256, then sets the boot slot: only a
+        // failure of the checks is the image's.
+        let set = unsafe { sys::esp_ota_set_boot_partition(spare_partition()) };
+        EspError::convert(set).map_err(|e| {
+            log::error!("making the image the next boot's: {e:?}");
+            fault(&e)
+        })
+    }
+
+    fn abort(&mut self) {
+        // Nothing is open in ESP-IDF's own list: dropping the partition is all.
+        self.partition = None;
     }
 }
