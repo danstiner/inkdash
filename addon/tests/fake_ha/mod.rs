@@ -34,9 +34,6 @@ pub struct Fake {
     /// The fixture answered to a forecast subscription; `forecast_not_found` is an error reply.
     forecast: Arc<Mutex<&'static str>>,
     forecasts: broadcast::Sender<&'static str>,
-    /// The weather entity as `subscribe_entities` first sends it; none leaves it out.
-    weather: Arc<Mutex<Option<Value>>>,
-    entities: broadcast::Sender<Value>,
 }
 
 impl Fake {
@@ -51,13 +48,10 @@ impl Fake {
             change: broadcast::channel(8).0,
             forecast: Arc::new(Mutex::new("forecast_twice_daily")),
             forecasts: broadcast::channel(8).0,
-            weather: Arc::default(),
-            entities: broadcast::channel(8).0,
         };
         let (seen, connects) = (fake.seen.clone(), fake.connects.clone());
         let (zone, change) = (fake.zone.clone(), fake.change.clone());
         let (forecast, forecasts) = (fake.forecast.clone(), fake.forecasts.clone());
-        let (weather, entities) = (fake.weather.clone(), fake.entities.clone());
         tokio::spawn(async move {
             let mut n = 0;
             while let Ok((tcp, _)) = listener.accept().await {
@@ -73,8 +67,6 @@ impl Fake {
                     change: change.subscribe(),
                     forecast: forecast.clone(),
                     forecasts: forecasts.subscribe(),
-                    weather: weather.clone(),
-                    entities: entities.subscribe(),
                 };
                 tokio::spawn(async move {
                     if let Ok(ws) = tokio_tungstenite::accept_async(tcp).await {
@@ -100,17 +92,6 @@ impl Fake {
         let _ = self.forecasts.send(fixture);
     }
 
-    /// The weather entity's state in the first entities event: `weather.example`, in the
-    /// compressed form, with `updated` as seconds since the epoch.
-    pub fn set_weather(&self, state: &str, temperature: Option<f64>, updated: f64) {
-        *self.weather.lock().unwrap() = Some(weather_entity(state, temperature, updated));
-    }
-
-    /// Sends an entities event (`a`, `c` or `r`) to the connections that have subscribed.
-    pub fn push_entities(&self, event: Value) {
-        let _ = self.entities.send(event);
-    }
-
     pub fn push_config_change(&self) {
         let _ = self.change.send(());
     }
@@ -129,17 +110,6 @@ struct Conn {
     change: broadcast::Receiver<()>,
     forecast: Arc<Mutex<&'static str>>,
     forecasts: broadcast::Receiver<&'static str>,
-    weather: Arc<Mutex<Option<Value>>>,
-    entities: broadcast::Receiver<Value>,
-}
-
-/// `weather.example`, as an entities event adds it.
-pub fn weather_entity(state: &str, temperature: Option<f64>, updated: f64) -> Value {
-    let attributes = match temperature {
-        Some(t) => serde_json::json!({ "temperature": t }),
-        None => serde_json::json!({}),
-    };
-    serde_json::json!({ "s": state, "a": attributes, "lc": updated, "lu": updated })
 }
 
 /// How long a `Lose` connection serves after its first subscription.
@@ -182,7 +152,6 @@ impl Conn {
 
     async fn answer(&mut self, ws: &mut Ws, behaviour: Behaviour) {
         let mut forecast_id = None;
-        let mut entities_id = None;
         let mut close_at = None;
         loop {
             tokio::select! {
@@ -195,13 +164,8 @@ impl Conn {
                     }
                     let reply = match request["type"].as_str().unwrap() {
                         "subscribe_entities" => {
-                            entities_id = Some(id);
                             send(ws, fixture("subscribe_result", id)).await;
-                            let mut added = fixture("entities-added", id);
-                            if let Some(w) = self.weather.lock().unwrap().clone() {
-                                added["event"]["a"]["weather.example"] = w;
-                            }
-                            send(ws, added).await;
+                            send(ws, fixture("entities-added", id)).await;
                             if matches!(behaviour, Behaviour::Lose) {
                                 // Lets a test see the entities before the drop.
                                 close_at.get_or_insert(Instant::now() + LOSE_AFTER);
@@ -245,11 +209,6 @@ impl Conn {
                         None => std::future::pending().await,
                     }
                 } => return finish(ws).await,
-                Ok(event) = self.entities.recv() => {
-                    if let Some(id) = entities_id {
-                        send(ws, serde_json::json!({"id": id, "type": "event", "event": event})).await;
-                    }
-                }
                 Ok(()) = self.change.recv() => send(ws, fixture("config_updated_event", 2)).await,
             }
         }

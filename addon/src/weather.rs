@@ -13,15 +13,16 @@ use crate::ha::states::State;
 /// A night that starts before this local hour belongs to the day before.
 const NIGHT_ENDS_AT: i8 = 6;
 
-/// The forecast to send: `periods` as days from the house's local date at the entity's
-/// `last_updated`, with the entity's reading.
-///
-/// The entity's stamp dates the forecast, not the add-on's clock: after an add-on restart
-/// Home Assistant resends its cached forecast, which the clock would date as new.
-pub fn forecast(periods: &[Period], entity: &State, zone: &TimeZone) -> weather::Forecast {
-    let as_of = Timestamp::from_millisecond(entity.last_updated.0)
-        .expect("a state's last_updated was parsed from a timestamp");
-    let first = epoch_day(zone.to_datetime(as_of).date());
+/// The forecast from today: `periods` as days, with the entity's reading if there is one.
+/// It is rebuilt from what Home Assistant has now and today's date, so the same inputs give
+/// the same forecast.
+pub fn forecast(
+    periods: &[Period],
+    today: Date,
+    zone: &TimeZone,
+    entity: Option<&State>,
+) -> weather::Forecast {
+    let first = epoch_day(today);
     let by_day = days(periods, zone);
     let mut days = [Day::EMPTY; DAYS_MAX];
     for (i, day) in days.iter_mut().enumerate() {
@@ -30,10 +31,9 @@ pub fn forecast(periods: &[Period], entity: &State, zone: &TimeZone) -> weather:
         }
     }
     weather::Forecast {
-        as_of: UtcSeconds(as_of.as_second()),
         date: weather::Date(first),
         days,
-        current: reading(entity),
+        current: entity.and_then(reading),
     }
 }
 
@@ -197,8 +197,9 @@ mod tests {
         all
     }
 
+    /// The forecast on the local date of `now`, which is the first ten characters.
     fn weather(periods: &[Period], now: &str) -> weather::Forecast {
-        forecast(periods, &state_at("cloudy", json!({}), now), &zone())
+        forecast(periods, now[..10].parse().unwrap(), &zone(), None)
     }
 
     #[test]
@@ -300,14 +301,35 @@ mod tests {
     }
 
     #[test]
-    fn the_date_is_the_houses_at_as_of() {
-        // 23:30 in the house is already the next day in UTC.
+    fn the_date_is_today() {
         let w = weather(&feed(), "2026-11-26T23:30");
         assert_eq!(
             w.date,
             weather::Date(epoch_day("2026-11-26".parse().unwrap()))
         );
-        assert_eq!(w.as_of, UtcSeconds(at("2026-11-26T23:30").as_second()));
+    }
+
+    #[test]
+    fn the_fourth_day_is_today_plus_three() {
+        let w = weather(&feed(), "2026-11-26T08:00");
+        assert_eq!(w.days[3], day(Some(PartlyCloudy), Some(49), Some(38)));
+    }
+
+    #[test]
+    fn days_past_the_periods_are_empty() {
+        let w = weather(&feed(), "2026-11-28T08:00");
+        assert_eq!(w.days[2], Day::EMPTY);
+        assert_eq!(w.days[3], Day::EMPTY);
+    }
+
+    #[test]
+    fn the_next_day_shifts_the_days_by_one() {
+        let (today, tomorrow) = (
+            weather(&feed(), "2026-11-26T08:00"),
+            weather(&feed(), "2026-11-27T08:00"),
+        );
+        assert_eq!(tomorrow.days[..3], today.days[1..]);
+        assert_eq!(tomorrow.days[3], Day::EMPTY);
     }
 
     #[test]
@@ -392,22 +414,30 @@ mod tests {
 
     #[test]
     fn the_same_inputs_give_the_same_forecast() {
-        // A restart: Home Assistant resends the cache, and the entity's stamp is unchanged.
         let entity = state_at("cloudy", json!({"temperature": 7}), "2026-11-26T08:00");
-        let first = forecast(&feed(), &entity, &zone());
-        let again = forecast(&feed(), &entity, &zone());
+        let today = "2026-11-26".parse().unwrap();
+        let first = forecast(&feed(), today, &zone(), Some(&entity));
+        let again = forecast(&feed(), today, &zone(), Some(&entity));
         assert_eq!(first, again);
-        assert_eq!(first.as_of, UtcSeconds(at("2026-11-26T08:00").as_second()));
     }
 
     #[test]
-    fn the_forecast_carries_the_entitys_reading_and_encodes() {
+    fn current_is_the_entitys_reading() {
         let entity = state_at("cloudy", json!({"temperature": 7.6}), "2026-11-26T08:00");
-        let f = forecast(&feed(), &entity, &zone());
+        let today = "2026-11-26".parse().unwrap();
+        let f = forecast(&feed(), today, &zone(), Some(&entity));
         assert_eq!(f.current, reading(&entity));
         assert_eq!(f.current.map(|r| r.degrees), Some(8));
         let bytes = minicbor::to_vec(f).unwrap();
         assert_eq!(minicbor::decode::<weather::Forecast>(&bytes).unwrap(), f);
+    }
+
+    #[test]
+    fn no_entity_or_no_reading_means_no_current() {
+        let today = "2026-11-26".parse().unwrap();
+        assert_eq!(forecast(&feed(), today, &zone(), None).current, None);
+        let gone = state_at("unavailable", json!({"temperature": 7}), "2026-11-26T08:00");
+        assert_eq!(forecast(&feed(), today, &zone(), Some(&gone)).current, None);
     }
 
     fn state_at(s: &str, attributes: serde_json::Value, local: &str) -> State {
