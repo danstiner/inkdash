@@ -37,11 +37,10 @@ pub fn forecast(periods: &[Period], entity: &State, zone: &TimeZone) -> weather:
     }
 }
 
-/// The temperature in the entity's state, dated by its `last_updated`.
+/// The temperature in the entity's state, in whole degrees of Home Assistant's unit, dated by
+/// its `last_updated`.
 ///
-/// None when the entity is `unavailable` or `unknown`, or has no usable temperature. Whole
-/// degrees of Home Assistant's unit. The entity has no observation time, and its state is not
-/// rewritten while nothing changes, so a steady temperature can age out on the device.
+/// None when the entity is `unavailable` or `unknown`, or has no usable temperature.
 pub fn reading(entity: &State) -> Option<Reading> {
     if matches!(entity.state.as_str(), "unavailable" | "unknown") {
         return None;

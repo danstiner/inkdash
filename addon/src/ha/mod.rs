@@ -10,7 +10,6 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use jiff::tz::TimeZone;
 use protocol::Secret;
-use protocol::weather::Reading;
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tokio_tungstenite::tungstenite::Message;
@@ -57,7 +56,7 @@ pub async fn run(
 ) -> Fatal {
     let mut backoff = Backoff::new();
     let mut said = Said::default();
-    let mut kept = Kept::default();
+    let mut waiting = Waiting::default();
     let out = Out {
         home: &home,
         states: &states,
@@ -66,7 +65,8 @@ pub async fn run(
     };
     loop {
         let mut read_config = false;
-        let Err(ended) = converse(url, &token, &out, &mut said, &mut kept, &mut read_config).await;
+        let Err(ended) =
+            converse(url, &token, &out, &mut said, &mut waiting, &mut read_config).await;
         home.send_modify(|h| h.connected = false);
         states.send_modify(|s| s.clear());
         // The forecast's return after a reconnect is news again.
@@ -110,7 +110,7 @@ async fn converse(
     token: &Secret,
     out: &Out<'_>,
     said: &mut Said,
-    kept: &mut Kept,
+    waiting: &mut Waiting,
     read_config: &mut bool,
 ) -> Result<Infallible, Fail> {
     let connect = timeout(
@@ -150,7 +150,7 @@ async fn converse(
             Ok(Some(Ok(_))) => continue,
             Ok(Some(Err(e))) => return Err(Fail::Broken(format!("socket error: {}", kind(&e)))),
         };
-        *read_config |= publish(step.events, out, &mut counted, said, kept);
+        *read_config |= publish(step.events, out, &mut counted, said, waiting);
         for text in step.send {
             // A peer that stops reading must not hang the client.
             match timeout_at(deadline(&session), tx.send(Message::text(text))).await {
@@ -201,7 +201,7 @@ fn publish(
     out: &Out,
     counted: &mut bool,
     said: &mut Said,
-    kept: &mut Kept,
+    waiting: &mut Waiting,
 ) -> bool {
     let Out {
         home,
@@ -219,15 +219,16 @@ fn publish(
             Event::TimeZone(zone) => {
                 read_config = true;
                 if let Some(weather) = weather {
-                    kept.zone = zone_of(&zone, said);
-                    kept.send(weather);
+                    waiting.zone = zone_of(&zone, said);
+                    let entity = states.borrow().get(&weather.entity).cloned();
+                    waiting.build_if_ready(weather, entity.as_ref());
                 }
                 home.send_modify(|h| h.time_zone = Some(zone));
             }
             Event::Forecast(items) => {
                 if let Some(weather) = weather {
                     let entity = states.borrow().get(&weather.entity).cloned();
-                    forecast_arrived(&items, weather, entity, said, kept);
+                    forecast_arrived(&items, weather, entity, said, waiting);
                 }
             }
             Event::ForecastRefused(code) => {
@@ -258,8 +259,7 @@ fn publish(
                     }
                 });
                 if let (Some(weather), Some(entity)) = (weather, entity) {
-                    kept.entity_arrived(entity);
-                    kept.send(weather);
+                    waiting.entity_arrived(weather, &entity);
                 }
                 if !std::mem::replace(counted, true) && missing > 0 {
                     // No IDs: they name the house.
@@ -279,7 +279,7 @@ fn forecast_arrived(
     weather: &Weather,
     entity: Option<State>,
     said: &mut Said,
-    kept: &mut Kept,
+    waiting: &mut Waiting,
 ) {
     let Some(parsed) = forecast::parse(items) else {
         // `null` is what Home Assistant sends for a forecast it has gone without.
@@ -311,8 +311,8 @@ fn forecast_arrived(
     } else {
         log::trace!("the forecast changed: {} periods", parsed.periods.len());
     }
-    kept.forecast_arrived(parsed.periods, entity);
-    kept.send(weather);
+    waiting.periods = Some(parsed.periods);
+    waiting.build_if_ready(weather, entity.as_ref());
 }
 
 /// None, logged once, when the name is not in the tz database: never a guessed zone.
@@ -325,51 +325,48 @@ fn zone_of(name: &str, said: &mut Said) -> Option<TimeZone> {
     zone
 }
 
-/// What the forecast is built from, kept across connections.
+/// What a forecast waits for: the house's zone, and periods that could not be built yet.
 #[derive(Default)]
-struct Kept {
+struct Waiting {
     zone: Option<TimeZone>,
-    /// The latest non-empty forecast.
+    /// The latest non-empty periods, until the zone and the entity's state are known.
     periods: Option<Vec<Period>>,
-    /// The entity's state when `periods` arrived, which dates the forecast; none until the
-    /// state has arrived.
-    basis: Option<State>,
-    /// The latest temperature the entity gave.
-    current: Option<Reading>,
 }
 
-impl Kept {
-    fn forecast_arrived(&mut self, periods: Vec<Period>, entity: Option<State>) {
-        if !periods.is_empty() {
-            self.periods = Some(periods);
-            self.basis = entity;
-        }
-    }
-
-    /// A later state updates the temperature only; the forecast keeps its date.
-    fn entity_arrived(&mut self, entity: State) {
-        if let Some(reading) = reading(&entity) {
-            self.current = Some(reading);
-        }
-        if self.periods.is_some() && self.basis.is_none() {
-            self.basis = Some(entity);
-        }
-    }
-
-    /// Puts the forecast in `out` when it can be built and has changed.
-    fn send(&self, weather: &Weather) {
-        let (Some(zone), Some(periods), Some(basis)) = (&self.zone, &self.periods, &self.basis)
-        else {
+impl Waiting {
+    /// Builds the waiting periods into `out` once the zone and the entity's state are known.
+    fn build_if_ready(&mut self, weather: &Weather, entity: Option<&State>) {
+        let (Some(zone), Some(entity)) = (&self.zone, entity) else {
             return;
         };
-        let mut built = forecast_of(periods, basis, zone);
-        built.current = self.current;
+        let Some(periods) = self.periods.take() else {
+            return;
+        };
+        let mut built = forecast_of(&periods, entity, zone);
         weather.out.send_if_modified(|held| {
+            // An entity without a reading keeps the last one.
+            built.current = built.current.or(held.and_then(|f| f.current));
             let changed = *held != Some(built);
             if changed {
                 *held = Some(built);
             }
             changed
+        });
+    }
+
+    /// The entity's new state builds the waiting periods, or else updates the reading of the
+    /// held forecast; the forecast keeps its date.
+    fn entity_arrived(&mut self, weather: &Weather, entity: &State) {
+        if self.periods.is_some() && self.zone.is_some() {
+            return self.build_if_ready(weather, Some(entity));
+        }
+        let Some(now) = reading(entity) else { return };
+        weather.out.send_if_modified(|held| match held {
+            Some(f) if f.current != Some(now) => {
+                f.current = Some(now);
+                true
+            }
+            _ => false,
         });
     }
 }
