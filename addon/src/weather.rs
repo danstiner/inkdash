@@ -13,17 +13,12 @@ use crate::ha::states::State;
 /// A night that starts before this local hour belongs to the day before.
 const NIGHT_ENDS_AT: i8 = 6;
 
-/// The last good forecast and the last good reading.
+/// The last good forecast and current reading: an empty forecast or a missing reading leaves
+/// the held one in place.
 ///
-/// What Home Assistant says now is `Forecast` (empty for `null`, a missing entity or a lost
-/// connection) and `State`. Neither empties what is held, so nothing is ever stamped fresh
-/// that Home Assistant did not just give.
-///
-/// A forecast's `as_of` is the weather entity's `last_updated`, never the add-on's clock:
-/// Home Assistant sends its cached forecast again on every subscription, so after an add-on
-/// restart the add-on's clock would make an old forecast look new. The entity's own stamp is
-/// the same before and after a restart. A forecast that arrives before the entity's state
-/// waits for it.
+/// The forecast is dated by the weather entity's `last_updated`, not the add-on's clock:
+/// Home Assistant resends its cached forecast after an add-on restart, and the clock would
+/// date that old forecast as new.
 #[derive(Debug, Default)]
 pub struct Held {
     forecast: Option<Given>,
@@ -193,13 +188,10 @@ fn epoch_day(date: Date) -> i32 {
         .get_days()
 }
 
-/// The temperature in a weather entity's state, in whole degrees of Home Assistant's unit.
-///
-/// A weather entity has no observation time among its attributes, so the reading is
-/// stamped with the state's `last_updated`, not the add-on's clock (same reason as the
-/// forecast — see [`Held`]). A state that does not change for a while goes unwritten,
-/// so a steady temperature can age out on the device sooner than the station's own
-/// report does.
+/// The temperature in a weather entity's state, in whole degrees of Home Assistant's unit,
+/// dated by the state's `last_updated`, since the entity carries no observation time. The
+/// state isn't rewritten while nothing in it changes, so a steady temperature can age out on
+/// the device before the station's next report.
 ///
 /// None when the entity is `unavailable` or `unknown`, or has no usable temperature.
 fn reading(state: &State) -> Option<Reading> {
