@@ -191,7 +191,7 @@ component StateTile inherits Card {
     }
 }
 
-// The eight icons in ICONS' order, four to a row across the tile.
+// The first eight control icons, four to a row across the tile.
 component IconsTile inherits Card {
     property <length> pitch: (self.width - Size.icon) / 3;
     property <length> second: Size.icon + Space.m;
@@ -208,7 +208,7 @@ component IconsTile inherits Card {
 
 // The fifteen weather conditions in the protocol's order, eight to a row across the tile.
 component WeatherTile inherits Card {
-    property <length> pitch: (self.width - Size.icon) / 7;
+    property <length> pitch: floor((self.width - Size.icon) / 7 / 4px) * 4px; // whole pixels, on the 4 px grid
     property <length> second: Size.icon + Space.m;
     title: "Weather";
     Icon { x: 0; y: 0; name: "weather-clear-night"; }
@@ -236,7 +236,7 @@ export component Controls inherits Page {
     callback tapped(string);
     property <length> middle: Grid.middle-y - self.content-y;
     property <length> bottom: Grid.bottom-y - self.content-y;
-    // To Do and Lights end here, above the weather tile.
+    // To Do and Lights end here, a gap above the weather tile.
     property <length> upper: Grid.middle-height - Grid.bottom-height - Grid.block-gap;
     width: Screen.width;
     height: Screen.height;
@@ -293,7 +293,7 @@ export component Controls inherits Page {
     }
     WeatherTile {
         x: Grid.left(4) - Grid.margin;
-        y: root.middle + root.upper;
+        y: root.middle + root.upper + Grid.block-gap;
         width: Grid.span(8);
         height: Grid.bottom-height;
     }

@@ -42,15 +42,27 @@ fn all_writes_every_view_as_its_golden_shows_it() {
         env!("CARGO_MANIFEST_DIR"),
         "/../crates/ui/tests/goldens"
     ));
+    // A kept file from an earlier run must not be uploaded as this run's.
+    let keep = Path::new(env!("CARGO_TARGET_TMPDIR")).join("mismatches");
+    if let Ok(old) = std::fs::read_dir(&keep) {
+        for entry in old.flatten() {
+            if entry.file_name().to_string_lossy().starts_with("desktop-") {
+                std::fs::remove_file(entry.path()).unwrap();
+            }
+        }
+    }
     for file in expected {
         let written = read_png(&out.join(&file)).unwrap();
         if written != read_png(&goldens.join(&file)).unwrap() {
             // Kept where CI uploads the golden tests' mismatches, so a render that differs
             // on another platform can be seen.
-            let keep = Path::new(env!("CARGO_TARGET_TMPDIR")).join("mismatches");
             std::fs::create_dir_all(&keep).unwrap();
-            std::fs::copy(out.join(&file), keep.join(format!("desktop-{file}"))).unwrap();
-            panic!("{file} differs from its golden");
+            let kept = keep.join(format!("desktop-{file}"));
+            std::fs::copy(out.join(&file), &kept).unwrap();
+            panic!(
+                "{file} differs from its golden; the render is kept at {}",
+                kept.display()
+            );
         }
     }
 }
