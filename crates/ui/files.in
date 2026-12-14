@@ -14,11 +14,11 @@
 // Zen's degree sign is narrower than the font draws it.
 files! {
     ("sans", 400, "ZenKakuGothicAntique-Regular.ttf", [('°', 439)], None,
-        [("SourceSans3[wght].ttf", [("wght", 336.0)], "\u{2010}+−=×÷±<>")]),
+        [("SourceSans3[wght].ttf", [("wght", 336.0)], "+−=×÷±<>‐")]),
     ("sans", 500, "ZenKakuGothicAntique-Medium.ttf", [('°', 424)], None,
-        [("SourceSans3[wght].ttf", [("wght", 413.0)], "\u{2010}+−=×÷±<>")]),
+        [("SourceSans3[wght].ttf", [("wght", 413.0)], "+−=×÷±<>‐")]),
     ("sans", 700, "ZenKakuGothicAntique-Bold.ttf", [('°', 412)], None,
-        [("SourceSans3[wght].ttf", [("wght", 542.0)], "\u{2010}+−=×÷±<>")]),
+        [("SourceSans3[wght].ttf", [("wght", 542.0)], "+−=×÷±<>‐")]),
     ("serif", 500, "ShipporiMinchoB1-Medium.ttf", [], Some(SHIPPORI_KERNING),
         [("SourceSerif4[opsz,wght].ttf", [("opsz", 16.0), ("wght", 374.0)], "+−=×÷±<>")]),
     ("serif", 700, "ShipporiMinchoB1-Bold.ttf", [], Some(SHIPPORI_KERNING),
