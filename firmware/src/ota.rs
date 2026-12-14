@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use esp_idf_svc::hal::reset;
 use esp_idf_svc::ota::{EspOta, Slot, SlotState};
+use esp_idf_svc::partition::EspPartition;
 use esp_idf_svc::sys::{self, EspError};
 use link::confirm::{Decision, Seen, decide, offline, wait};
 use link::report::{Boot, Running, Unreported};
@@ -383,7 +384,10 @@ impl Updates {
     pub fn new(waker: Waker) -> Updates {
         Updates {
             waker,
-            target: SlotTarget::new(EspSpare { handle: None }, running().ok().map(|r| r.app())),
+            target: SlotTarget::new(
+                EspSpare { partition: None },
+                running().ok().map(|r| r.app()),
+            ),
         }
     }
 }
@@ -420,8 +424,11 @@ impl link::Updates for Updates {
         match self.target.phases() {
             Some(p) if p.written => {
                 log::info!(
-                    "update written: erase {}, download {}, verify {}; restarting",
+                    "update written: erase {} ({} blocks, {} sectors, the longest {}), download {}, verify {}; restarting",
                     show(p.erase),
+                    p.blocks,
+                    p.sectors,
+                    show(p.longest_erase),
                     show(p.download),
                     show(p.verify)
                 );
@@ -433,15 +440,16 @@ impl link::Updates for Updates {
     }
 }
 
-/// The spare app slot, written through ESP-IDF's OTA calls, each under the `ota()` lock so none
-/// races a confirmation or a rollback on another thread. The write in progress is kept here as
-/// its handle, since a pull spans many calls.
+/// The spare app slot, through its partition: erased and written directly, each call under the
+/// `ota()` lock so none races a confirmation or rollback on another thread.
 ///
-/// The slot is opened for sequential writes: each flash sector is erased as the write reaches
-/// it, not all at once at the start, which would hold the link thread for seconds. `EspOta`
-/// offers no such write, so these calls are made directly.
+/// `link::SlotTarget` erases a block or a sector just ahead of its writes, so the long stall of
+/// erasing the whole image first is gone and no sector is erased twice. That is why this does
+/// not use `esp_ota_begin` and `esp_ota_write`: they erase on their own, up front or per sector.
+/// What they checked is kept (`open`), and `esp_ota_set_boot_partition` verifies the image and
+/// sets the boot slot.
 pub struct EspSpare {
-    handle: Option<sys::esp_ota_handle_t>,
+    partition: Option<EspPartition>,
 }
 
 /// The slot an update goes to, which is the one not running.
@@ -481,35 +489,50 @@ impl Spare for EspSpare {
         }
     }
 
-    fn open(&mut self, _size: u32) -> Result<(), Fault> {
-        let _lock = locked()?;
-        let mut handle: sys::esp_ota_handle_t = 0;
-        // SAFETY: `spare_partition` is null or a table entry, and `esp_ota_begin` rejects null.
-        // `handle` is a local that it fills in. The `ota()` lock is held, so nothing else
-        // starts or ends an update meanwhile, and the handle is closed by `complete` or `abort`
-        // before it is dropped.
-        let err = unsafe {
-            sys::esp_ota_begin(
-                spare_partition(),
-                sys::OTA_WITH_SEQUENTIAL_WRITES as usize,
-                &mut handle,
-            )
-        };
-        EspError::convert(err).map_err(|e| {
-            log::error!("opening the slot: {e:?}");
+    fn open(&mut self) -> Result<(), Fault> {
+        let ota = locked()?;
+        // What `esp_ota_begin` refuses: an update while the running app is unconfirmed, which
+        // would erase the slot it rolls back to. `link::may_start` holds the pull back already.
+        match ota.get_running_slot() {
+            Ok(slot) if slot.state != SlotState::Unverified => {}
+            _ => {
+                log::error!("the running slot is unconfirmed or unreadable; not updating");
+                return Err(Fault::Flash);
+            }
+        }
+        let label = ota.get_update_slot().map_err(|e| {
+            log::error!("no slot to update: {e:?}");
             Fault::Flash
         })?;
-        self.handle = Some(handle);
+        // SAFETY: this is the only `EspPartition` for the spare slot's label, kept in `self`
+        // until `complete` or `abort`; the firmware makes none elsewhere.
+        let partition = unsafe { EspPartition::new(label.label.as_str()) };
+        self.partition = match partition {
+            Ok(Some(p)) => Some(p),
+            _ => {
+                log::error!("the slot's partition is not found");
+                return Err(Fault::Flash);
+            }
+        };
+        // SAFETY: no preconditions. It clears the bootloader's record of the other slot before
+        // the slot is overwritten, as `esp_ota_begin` does with rollback on.
+        unsafe { sys::esp_ota_invalidate_inactive_ota_data_slot() };
         Ok(())
     }
 
-    fn write(&mut self, data: &[u8]) -> Result<(), Fault> {
+    fn erase(&mut self, offset: u32, len: u32) -> Result<(), Fault> {
         let _lock = locked()?;
-        let handle = self.handle.ok_or(Fault::Flash)?;
-        // SAFETY: the handle came from `esp_ota_begin` and is still open (`complete` and
-        // `abort` clear it); the pointer and length are those of `data`.
-        let err = unsafe { sys::esp_ota_write(handle, data.as_ptr().cast(), data.len()) };
-        EspError::convert(err).map_err(|e| {
+        let partition = self.partition.as_mut().ok_or(Fault::Flash)?;
+        partition.erase(offset as usize, len as usize).map_err(|e| {
+            log::error!("erasing the slot: {e:?}");
+            Fault::Flash
+        })
+    }
+
+    fn write(&mut self, offset: u32, data: &[u8]) -> Result<(), Fault> {
+        let _lock = locked()?;
+        let partition = self.partition.as_mut().ok_or(Fault::Flash)?;
+        partition.write(offset as usize, data).map_err(|e| {
             log::error!("writing the slot: {e:?}");
             Fault::Flash
         })
@@ -517,36 +540,20 @@ impl Spare for EspSpare {
 
     fn complete(&mut self) -> Result<(), Fault> {
         let _lock = locked()?;
-        let handle = self.handle.take().ok_or(Fault::Flash)?;
-        // SAFETY: the handle is open; `esp_ota_end` closes it, whether it passes or not, and it
-        // is cleared above, so it is not used again.
-        let end = unsafe { sys::esp_ota_end(handle) };
-        // ESP-IDF checks the image's structure and its appended SHA-256 here: only a failure
-        // of those is the image's.
-        EspError::convert(end).map_err(|e| {
-            log::error!("the image does not check out: {e:?}");
-            fault(&e)
-        })?;
-        // SAFETY: `spare_partition` is null or a table entry; the call rejects null.
+        // The slot is closed whether this passes or not.
+        self.partition.take().ok_or(Fault::Flash)?;
+        // SAFETY: `spare_partition` is null or a table entry, and the call rejects null. It
+        // checks the image's structure and its appended SHA-256, then sets the boot slot: only a
+        // failure of the checks is the image's.
         let set = unsafe { sys::esp_ota_set_boot_partition(spare_partition()) };
         EspError::convert(set).map_err(|e| {
-            log::error!("setting the boot slot: {e:?}");
-            Fault::Flash
+            log::error!("making the image the next boot's: {e:?}");
+            fault(&e)
         })
     }
 
     fn abort(&mut self) {
-        let Some(handle) = self.handle.take() else {
-            return;
-        };
-        let _lock = ota();
-        // SAFETY: the handle is open and cleared above, so it is not used again.
-        unsafe { sys::esp_ota_abort(handle) };
-    }
-}
-
-impl Drop for EspSpare {
-    fn drop(&mut self) {
-        self.abort();
+        // Nothing is open in ESP-IDF's own list: dropping the partition is all.
+        self.partition = None;
     }
 }

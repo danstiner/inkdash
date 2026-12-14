@@ -1,8 +1,11 @@
 //! An app image written into the spare app slot: the [`Target`] for `Kind::App`.
 //!
-//! The slot itself is a [`Spare`], which the firmware backs with `EspOta`; this part holds the
-//! rules that need no hardware. `abort` reaches the slot only while a write is open — `finish`
-//! releases it whether it succeeds or not.
+//! The slot itself is a [`Spare`], which the firmware backs with the spare partition; this part
+//! holds the rules that need no hardware. The slot is erased just ahead of the write, a whole
+//! [`BLOCK`] at a time while the image has that much left and by [`SECTOR`] after, so no erase
+//! holds the link for long, every sector of the image is erased once and nothing past its end
+//! is touched. `abort` reaches the slot only while a write is open: `finish` releases it
+//! whether it succeeds or not.
 
 use std::time::{Duration, Instant};
 
@@ -10,6 +13,11 @@ use appimage::{Error as Image, peek};
 use protocol::{Id, Kind, Offer, Reason};
 
 use crate::{Begin, Fault, Target};
+
+/// The flash's erase sector.
+pub const SECTOR: u32 = 4 * 1024;
+/// The flash's erase block, which erases faster per byte than the sectors in it.
+pub const BLOCK: u32 = 64 * 1024;
 
 /// The target for an app image: writes it into the spare slot and times each phase.
 pub struct SlotTarget<S> {
@@ -39,6 +47,21 @@ impl<S: Spare> SlotTarget<S> {
     pub fn phases(&self) -> Option<Phases> {
         self.phases
     }
+
+    /// Erases ahead until the slot is clean up to `end`.
+    fn erase_to(&mut self, end: u32) -> Result<(), Fault> {
+        let Stage::Receiving { size, erased, .. } = &mut self.stage else {
+            return Err(Fault::Flash);
+        };
+        while erased.to < end {
+            let len = erase_len(erased.to, *size);
+            let began = Instant::now();
+            self.spare.erase(erased.to, len)?;
+            erased.note(len, began.elapsed());
+            log::trace!("erased {len} bytes at {}", erased.to - len);
+        }
+        Ok(())
+    }
 }
 
 impl<S: Spare> Target for SlotTarget<S> {
@@ -55,31 +78,37 @@ impl<S: Spare> Target for SlotTarget<S> {
         if offer.size > self.spare.capacity().map_err(Begin::Fault)? {
             return Err(Begin::Refused(Reason::TooLarge));
         }
-        let start = Instant::now();
         self.next = 0;
         self.offered = Some(offer.id);
-        self.spare.open(offer.size).map_err(Begin::Fault)?;
+        self.spare.open().map_err(Begin::Fault)?;
         self.stage = Stage::Receiving {
             began: Instant::now(),
-            erase: start.elapsed(),
+            size: offer.size,
+            erased: Erased::default(),
         };
         Ok(())
     }
 
     fn write(&mut self, offset: u32, data: &[u8]) -> Result<(), Fault> {
-        if !matches!(self.stage, Stage::Receiving { .. }) || offset != self.next {
+        let Stage::Receiving { size, .. } = self.stage else {
+            return Err(Fault::Flash);
+        };
+        let len = u32::try_from(data.len()).map_err(|_| Fault::Flash)?;
+        let end = offset.checked_add(len).ok_or(Fault::Flash)?;
+        if offset != self.next || end > size {
             return Err(Fault::Flash);
         }
         if offset == 0 {
             check_first(data, self.offered)?;
         }
-        self.spare.write(data)?;
-        self.next += u32::try_from(data.len()).map_err(|_| Fault::Flash)?;
+        self.erase_to(end)?;
+        self.spare.write(offset, data)?;
+        self.next = end;
         Ok(())
     }
 
     fn finish(&mut self) -> Result<(), Fault> {
-        let Stage::Receiving { began, erase } = self.stage else {
+        let Stage::Receiving { began, erased, .. } = self.stage else {
             return Err(Fault::Flash);
         };
         // Released from here, whatever `complete` says.
@@ -87,9 +116,12 @@ impl<S: Spare> Target for SlotTarget<S> {
         let verifying = Instant::now();
         let done = self.spare.complete();
         self.phases = Some(Phases {
-            erase,
-            download: verifying.duration_since(began),
+            erase: erased.time,
+            download: verifying.duration_since(began).saturating_sub(erased.time),
             verify: verifying.elapsed(),
+            blocks: erased.blocks,
+            sectors: erased.sectors,
+            longest_erase: erased.longest,
             written: done.is_ok(),
         });
         done
@@ -100,6 +132,91 @@ impl<S: Spare> Target for SlotTarget<S> {
             self.stage = Stage::Closed;
             self.spare.abort();
         }
+    }
+}
+
+/// The spare slot: erased ahead of the writes and written in order.
+pub trait Spare {
+    /// The most an image may be.
+    fn capacity(&mut self) -> Result<u32, Fault>;
+
+    /// Opens a write. Nothing is erased, and nothing is open after an `Err`.
+    fn open(&mut self) -> Result<(), Fault>;
+
+    /// Erases `len` bytes from `offset`, which are a sector or block aligned.
+    fn erase(&mut self, offset: u32, len: u32) -> Result<(), Fault>;
+
+    /// Writes `data` at `offset`, which is erased.
+    fn write(&mut self, offset: u32, data: &[u8]) -> Result<(), Fault>;
+
+    /// Checks the image, makes it the next boot's and closes the write, which is closed after
+    /// an `Err` too. [`Fault::Verify`] is for the image failing its own checks; a flash write
+    /// or setting the boot slot that fails is [`Fault::Flash`].
+    fn complete(&mut self) -> Result<(), Fault>;
+
+    /// Drops the open write.
+    fn abort(&mut self);
+}
+
+/// How long each phase of a pull took, and what the erasing was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Phases {
+    /// The time in erase calls, which `download` leaves out.
+    pub erase: Duration,
+    pub download: Duration,
+    pub verify: Duration,
+    pub blocks: u32,
+    pub sectors: u32,
+    /// The longest single erase call.
+    pub longest_erase: Duration,
+    /// The image passed its checks and is the next boot's.
+    pub written: bool,
+}
+
+/// Where a pull is.
+#[derive(Clone, Copy)]
+enum Stage {
+    Closed,
+    Receiving {
+        began: Instant,
+        /// The image's size.
+        size: u32,
+        erased: Erased,
+    },
+}
+
+/// What has been erased in the slot so far.
+#[derive(Clone, Copy, Default)]
+struct Erased {
+    /// Everything below this is erased.
+    to: u32,
+    blocks: u32,
+    sectors: u32,
+    time: Duration,
+    longest: Duration,
+}
+
+impl Erased {
+    fn note(&mut self, len: u32, took: Duration) {
+        self.to += len;
+        if len == BLOCK {
+            self.blocks += 1;
+        } else {
+            self.sectors += 1;
+        }
+        self.time += took;
+        self.longest = self.longest.max(took);
+    }
+}
+
+/// How much to erase next, with everything below `erased_to` done: a whole block while the
+/// image, rounded up to a sector, has one left, else one sector. `erased_to` is below that end.
+pub fn erase_len(erased_to: u32, size: u32) -> u32 {
+    let end = size.next_multiple_of(SECTOR);
+    if end - erased_to >= BLOCK {
+        BLOCK
+    } else {
+        SECTOR
     }
 }
 
@@ -116,43 +233,6 @@ fn check_first(data: &[u8], offered: Option<Id>) -> Result<(), Fault> {
     }
 }
 
-/// The spare slot, one write at a time.
-pub trait Spare {
-    /// The most an image may be.
-    fn capacity(&mut self) -> Result<u32, Fault>;
-
-    /// Opens a write of `size` bytes. The slot is erased as it is written, not here. Nothing is open after an `Err`.
-    fn open(&mut self, size: u32) -> Result<(), Fault>;
-
-    /// Appends `data` to the open write.
-    fn write(&mut self, data: &[u8]) -> Result<(), Fault>;
-
-    /// Checks the image, makes it the next boot's and closes the write, which is closed after
-    /// an `Err` too. [`Fault::Verify`] is for the image failing its own checks; a flash write
-    /// or setting the boot slot that fails is [`Fault::Flash`].
-    fn complete(&mut self) -> Result<(), Fault>;
-
-    /// Drops the open write.
-    fn abort(&mut self);
-}
-
-/// How long each phase of a pull took.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Phases {
-    pub erase: Duration,
-    pub download: Duration,
-    pub verify: Duration,
-    /// The image passed its checks and is the next boot's.
-    pub written: bool,
-}
-
-/// Where a pull is, with the time each phase began.
-#[derive(Clone, Copy)]
-enum Stage {
-    Closed,
-    Receiving { began: Instant, erase: Duration },
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,13 +244,16 @@ mod tests {
         complete_fails: Option<Fault>,
         calls: Vec<&'static str>,
         written: usize,
+        /// Each erase as (offset, len), and what is erased at each sector, to catch repeats.
+        erases: Vec<(u32, u32)>,
+        erase_fails: bool,
     }
 
     impl Spare for Fake {
         fn capacity(&mut self) -> Result<u32, Fault> {
             Ok(self.capacity)
         }
-        fn open(&mut self, _: u32) -> Result<(), Fault> {
+        fn open(&mut self) -> Result<(), Fault> {
             self.calls.push("open");
             if self.open_fails {
                 Err(Fault::Flash)
@@ -178,7 +261,18 @@ mod tests {
                 Ok(())
             }
         }
-        fn write(&mut self, data: &[u8]) -> Result<(), Fault> {
+        fn erase(&mut self, offset: u32, len: u32) -> Result<(), Fault> {
+            if self.erase_fails {
+                return Err(Fault::Flash);
+            }
+            self.erases.push((offset, len));
+            Ok(())
+        }
+        fn write(&mut self, offset: u32, data: &[u8]) -> Result<(), Fault> {
+            let end = offset + data.len() as u32;
+            // Every byte written is below what was erased.
+            let erased = self.erases.iter().map(|(o, l)| o + l).max().unwrap_or(0);
+            assert!(end <= erased, "wrote {end} with {erased} erased");
             self.written += data.len();
             Ok(())
         }
@@ -276,6 +370,7 @@ mod tests {
         let image = good();
         assert_eq!(t.write(0, &image[..290]), Ok(()));
         assert_eq!(t.write(300, &[0; 2]), Err(Fault::Flash));
+        assert_eq!(t.write(290, &[0; 11]), Err(Fault::Flash));
         assert_eq!(t.write(290, &image[290..]), Ok(()));
         assert_eq!(t.spare.written, 300);
     }
@@ -347,5 +442,116 @@ mod tests {
         t.begin(&offer(Kind::App, 4)).unwrap();
         t.begin(&offer(Kind::App, 4)).unwrap();
         assert_eq!(t.spare.calls, ["open", "abort", "open"]);
+    }
+
+    /// Pulls an image of `size` in chunks of 4 KiB, as the link does, and returns the target.
+    fn pulled(size: u32) -> SlotTarget<Fake> {
+        let mut t = target(|f| f.capacity = 8 * 1024 * 1024);
+        t.begin(&offer(Kind::App, size)).unwrap();
+        let mut image = image("inkdash", [1; 16], size as usize);
+        image.resize(size as usize, 0);
+        for (n, chunk) in image.chunks(4096).enumerate() {
+            t.write(n as u32 * 4096, chunk).unwrap();
+        }
+        t
+    }
+
+    const K: u32 = 1024;
+
+    #[test]
+    fn the_erase_sequence_for_each_size() {
+        let blocks = |n: u32| (0..n).map(|b| (b * BLOCK, BLOCK)).collect::<Vec<_>>();
+        let mut cases: Vec<(u32, Vec<(u32, u32)>)> = vec![
+            (4 * K, vec![(0, SECTOR)]),
+            (64 * K, blocks(1)),
+            (68 * K, [blocks(1), vec![(BLOCK, SECTOR)]].concat()),
+            (64 * K + 301, [blocks(1), vec![(BLOCK, SECTOR)]].concat()),
+        ];
+        // The bench size: 4,092,352 bytes is 998 sectors and a part, 62 blocks and 38 sectors.
+        let bench: u32 = 4_092_352;
+        let tail = (bench.next_multiple_of(SECTOR) - 62 * BLOCK) / SECTOR;
+        cases.push((
+            bench,
+            [
+                blocks(62),
+                (0..tail)
+                    .map(|n| (62 * BLOCK + n * SECTOR, SECTOR))
+                    .collect(),
+            ]
+            .concat(),
+        ));
+        for (size, want) in cases {
+            let t = pulled(size.max(300));
+            assert_eq!(t.spare.erases, want, "size {size}");
+        }
+    }
+
+    #[test]
+    fn a_tiny_image_erases_one_sector() {
+        // Too small for a first chunk that passes `peek`, so only the plan is checked.
+        assert_eq!(erase_len(0, 1), SECTOR);
+    }
+
+    #[test]
+    fn every_sector_is_erased_once_and_the_total_is_the_size_rounded_up() {
+        for size in [300, 4096, 4097, 65_536, 65_537, 69_632, 200_000, 4_092_352] {
+            let t = pulled(size);
+            let mut sectors = vec![0_u8; (size.next_multiple_of(SECTOR) / SECTOR) as usize];
+            for &(offset, len) in &t.spare.erases {
+                assert_eq!(offset % SECTOR, 0);
+                assert!(len == SECTOR || (len == BLOCK && offset % BLOCK == 0));
+                for n in offset / SECTOR..(offset + len) / SECTOR {
+                    sectors[n as usize] += 1;
+                }
+            }
+            assert!(sectors.iter().all(|&n| n == 1), "size {size}");
+            let total: u32 = t.spare.erases.iter().map(|e| e.1).sum();
+            assert_eq!(total, size.next_multiple_of(SECTOR));
+        }
+    }
+
+    #[test]
+    fn erasing_stays_one_step_ahead_of_the_writes() {
+        let mut t = target(|f| f.capacity = 1 << 20);
+        t.begin(&offer(Kind::App, 200_000)).unwrap();
+        let image = image("inkdash", [1; 16], 200_000);
+        t.write(0, &image[..4096]).unwrap();
+        // One block, not the image.
+        assert_eq!(t.spare.erases, [(0, BLOCK)]);
+        for n in 1..16 {
+            t.write(n * 4096, &image[n as usize * 4096..(n as usize + 1) * 4096])
+                .unwrap();
+        }
+        assert_eq!(t.spare.erases.len(), 1);
+        t.write(16 * 4096, &image[16 * 4096..17 * 4096]).unwrap();
+        assert_eq!(t.spare.erases.len(), 2);
+    }
+
+    #[test]
+    fn an_abort_midway_erases_nothing_more() {
+        let mut t = target(|f| f.capacity = 1 << 20);
+        t.begin(&offer(Kind::App, 200_000)).unwrap();
+        let image = image("inkdash", [1; 16], 200_000);
+        t.write(0, &image[..4096]).unwrap();
+        t.abort();
+        assert_eq!(t.spare.erases, [(0, BLOCK)]);
+        assert_eq!(t.write(4096, &image[4096..8192]), Err(Fault::Flash));
+        assert_eq!(t.spare.erases.len(), 1);
+    }
+
+    #[test]
+    fn a_failed_erase_is_a_flash_fault_and_writes_nothing() {
+        let mut t = target(|f| f.erase_fails = true);
+        t.begin(&offer(Kind::App, LEN)).unwrap();
+        assert_eq!(t.write(0, &good()), Err(Fault::Flash));
+        assert_eq!(t.spare.written, 0);
+    }
+
+    #[test]
+    fn the_phases_count_the_erases() {
+        let mut t = pulled(68 * K);
+        t.finish().unwrap();
+        let p = t.phases().unwrap();
+        assert_eq!((p.blocks, p.sectors), (1, 1));
     }
 }
