@@ -124,7 +124,7 @@ impl<'a> Clock<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Widget<'a> {
     Clock(Clock<'a>),
-    Weather(Forecast<'a>),
+    Weather(Forecast),
     Unknown,
 }
 

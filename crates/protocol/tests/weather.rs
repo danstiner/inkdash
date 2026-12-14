@@ -5,8 +5,8 @@ use std::cell::Cell;
 
 use minicbor::Encoder;
 use protocol::weather::{
-    BadDays, CURRENT_MAX_AGE_S, CURRENT_SKEW_S, Condition, DAYS_MAX, Date, Day, Days, Forecast,
-    Reading, UtcSeconds,
+    CURRENT_MAX_AGE_S, CURRENT_SKEW_S, Condition, DAYS_MAX, Date, Day, Forecast, Reading,
+    UtcSeconds,
 };
 use protocol::{
     Context, DashState, LayoutId, Read, Slot, Slots, TimeZone, ToDevice, UtcMillis, Widget, decode,
@@ -63,16 +63,19 @@ fn two_days() -> [Day; 2] {
     ]
 }
 
-fn forecast<'a>(days: &'a [Day]) -> Forecast<'a> {
+/// A forecast of `days`, with the days after them empty.
+fn forecast(days: &[Day]) -> Forecast {
+    let mut all = [Day::EMPTY; DAYS_MAX];
+    all[..days.len()].copy_from_slice(days);
     Forecast {
         as_of: UtcSeconds(MIDNIGHT + 3600),
         date: DATE,
-        days: Days::new(days).unwrap(),
+        days: all,
         current: None,
     }
 }
 
-fn state<'a>(widget: Widget<'a>) -> DashState<'a> {
+fn state(widget: Widget<'_>) -> DashState<'_> {
     DashState {
         context: Context {
             now: UtcMillis(MIDNIGHT * 1000),
@@ -128,7 +131,8 @@ fn a_forecast_round_trips() {
     };
     assert_eq!(f.as_of, UtcSeconds(MIDNIGHT + 3600));
     assert_eq!(f.date, DATE);
-    assert_eq!(f.days.iter().collect::<Vec<_>>(), days);
+    assert_eq!(f.days[..2], days);
+    assert_eq!(f.days[2..], [Day::EMPTY; 2]);
 }
 
 fn reading() -> Reading {
@@ -225,7 +229,7 @@ fn a_missing_high_is_null_not_zero() {
     let Widget::Weather(f) = minicbor::decode(&bytes).unwrap() else {
         panic!("not a forecast");
     };
-    let got = f.days.iter().next().unwrap();
+    let got = f.days[0];
     assert_eq!((got.high, got.low), (None, Some(0)));
 }
 
@@ -245,16 +249,91 @@ fn trailing_missing_values_are_left_off() {
     assert_eq!(neither, [0x81, 0x0c]);
 }
 
-/// A day with nothing known is a gap: it keeps its place, and the device draws no row.
+/// A day with nothing known is empty: it keeps its place in the array.
 #[test]
-fn a_day_with_nothing_is_a_gap() {
-    let gap = day(None, None, None);
-    // All three trail off, so the day is an empty array.
-    assert_eq!(minicbor::to_vec(gap).unwrap(), [0x80]);
-    let days = [day(Some(Condition::Sunny), Some(5), Some(1)), gap];
-    let bytes = minicbor::to_vec(forecast(&days)).unwrap();
-    let f: Forecast = minicbor::decode(&bytes).unwrap();
-    assert_eq!(f.days.iter().collect::<Vec<_>>(), days);
+fn an_empty_day_is_an_empty_array() {
+    assert_eq!(minicbor::to_vec(Day::EMPTY).unwrap(), [0x80]);
+    assert_eq!(Day::EMPTY, Day::default());
+}
+
+/// A forecast's first bytes: three items, then `as_of` and `date`; the days follow.
+const HEAD: &str = "831a69377490 194fcf";
+
+fn hex(s: &str) -> Vec<u8> {
+    let s: String = s.split_whitespace().collect();
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+/// Encodes `f`, checks the bytes are `HEAD` and `days`, and that they decode back to `f`.
+fn pin(f: Forecast, days: &str) {
+    let bytes = minicbor::to_vec(f).unwrap();
+    assert_eq!(bytes, hex(&format!("{HEAD} {days}")));
+    assert_eq!(minicbor::decode::<Forecast>(&bytes).unwrap(), f);
+}
+
+fn four_days() -> [Day; 4] {
+    [
+        day(Some(Condition::Sunny), Some(12), Some(4)),
+        day(Some(Condition::Rainy), Some(8), Some(2)),
+        day(Some(Condition::Snowy), Some(1), Some(-3)),
+        day(Some(Condition::Cloudy), Some(3), Some(0)),
+    ]
+}
+
+#[test]
+fn four_days_are_pinned() {
+    pin(
+        forecast(&four_days()),
+        "84 83 0c 0c 04  83 09 08 02  83 0a 01 22  83 01 03 00",
+    );
+}
+
+#[test]
+fn two_days_are_a_two_element_array() {
+    pin(forecast(&four_days()[..2]), "82 83 0c 0c 04  83 09 08 02");
+}
+
+#[test]
+fn an_empty_day_in_the_middle_keeps_its_place() {
+    let d = four_days();
+    pin(
+        forecast(&[d[0], Day::EMPTY, d[2]]),
+        "83 83 0c 0c 04  80  83 0a 01 22",
+    );
+}
+
+#[test]
+fn a_day_with_only_a_condition_is_pinned() {
+    pin(
+        forecast(&[day(Some(Condition::Fog), None, None)]),
+        "81 81 03",
+    );
+}
+
+#[test]
+fn trailing_empty_days_are_left_off() {
+    let d = four_days();
+    let f = forecast(&[d[0], d[1], Day::EMPTY, Day::EMPTY]);
+    assert_eq!(f.days.len(), DAYS_MAX);
+    pin(f, "82 83 0c 0c 04  83 09 08 02");
+}
+
+#[test]
+fn all_empty_days_are_an_empty_array() {
+    pin(forecast(&[]), "80");
+}
+
+#[test]
+fn a_forecast_with_days_round_trips() {
+    let f = Forecast {
+        current: Some(reading()),
+        ..forecast(&four_days())
+    };
+    let bytes = minicbor::to_vec(f).unwrap();
+    assert_eq!(minicbor::decode::<Forecast>(&bytes).unwrap(), f);
 }
 
 /// 1970-01-01 was a Thursday; 0 is Monday, as in `Locale::weekdays`.
@@ -286,17 +365,14 @@ fn the_date_is_a_plain_number_on_the_wire() {
 }
 
 #[test]
-fn more_than_five_days_do_not_decode() {
-    let many: Vec<Day> = (0..6).map(|_| day(None, None, None)).collect();
-    assert_eq!(Days::new(&many).err(), Some(BadDays::TooMany));
-    let bytes = forecast_bytes(6, |e| (0..6).for_each(|_| put_day(e, None)));
-    assert!(minicbor::decode::<Forecast>(&bytes).is_err());
-    assert!(Days::new(&many[..DAYS_MAX]).is_ok());
+fn five_days_do_not_decode() {
     let bytes = forecast_bytes(5, |e| (0..5).for_each(|_| put_day(e, None)));
+    assert!(minicbor::decode::<Forecast>(&bytes).is_err());
+    let bytes = forecast_bytes(4, |e| (0..4).for_each(|_| put_day(e, None)));
     assert!(minicbor::decode::<Forecast>(&bytes).is_ok());
 }
 
-/// Days with no set length are walked to the break, and still capped.
+/// Days with no set length are read to the break, and still capped.
 #[test]
 fn days_with_no_set_length_decode() {
     let bytes_of = |n: usize| {
@@ -309,16 +385,12 @@ fn days_with_no_set_length_decode() {
         e.end().unwrap();
         out
     };
-    let three = bytes_of(3);
-    let f = minicbor::decode::<Forecast>(&three).unwrap();
-    assert_eq!(f.days.iter().count(), 3);
-    assert_eq!(
-        f.days.iter().next().unwrap().condition,
-        Some(Condition::Sunny)
-    );
-    let empty = bytes_of(0);
-    let none = minicbor::decode::<Forecast>(&empty).unwrap();
-    assert_eq!(none.days.iter().count(), 0);
+    let f = minicbor::decode::<Forecast>(&bytes_of(3)).unwrap();
+    assert_eq!(f.days[0].condition, Some(Condition::Sunny));
+    assert_eq!(f.days[2].condition, Some(Condition::Sunny));
+    assert_eq!(f.days[3], Day::EMPTY);
+    let none = minicbor::decode::<Forecast>(&bytes_of(0)).unwrap();
+    assert_eq!(none.days, [Day::EMPTY; DAYS_MAX]);
     assert!(minicbor::decode::<Forecast>(&bytes_of(DAYS_MAX)).is_ok());
     assert!(minicbor::decode::<Forecast>(&bytes_of(DAYS_MAX + 1)).is_err());
     // No break before the bytes end.
@@ -339,8 +411,8 @@ fn an_unknown_condition_does_not_decode() {
         put_day(e, None);
     });
     let f = minicbor::decode::<Forecast>(&bytes).unwrap();
-    let got: Vec<_> = f.days.iter().map(|d| d.condition).collect();
-    assert_eq!(got, [Some(Condition::WindyVariant), None]);
+    assert_eq!(f.days[0].condition, Some(Condition::WindyVariant));
+    assert_eq!(f.days[1].condition, None);
 }
 
 #[test]
@@ -348,7 +420,7 @@ fn every_condition_round_trips() {
     for n in 0..15 {
         let bytes = forecast_bytes(1, |e| put_day(e, Some(n)));
         let f = minicbor::decode::<Forecast>(&bytes).unwrap();
-        let c = f.days.iter().next().unwrap().condition.unwrap();
+        let c = f.days[0].condition.unwrap();
         assert_eq!(c as i64, n);
         assert_eq!(
             minicbor::to_vec(c as u8).unwrap(),
@@ -399,7 +471,7 @@ fn reading_a_forecast_allocates_nothing() {
     if let Ok(Read::Message(ToDevice::State(s))) = &read {
         for slot in s.slots.iter() {
             if let Widget::Weather(f) = slot.widget {
-                for d in f.days.iter() {
+                for d in f.days {
                     high += i32::from(d.high.unwrap_or(0));
                 }
             }
