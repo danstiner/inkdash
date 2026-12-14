@@ -23,7 +23,7 @@ use esp_idf_svc::partition::EspPartition;
 use esp_idf_svc::sys::{self, EspError};
 use link::confirm::{Decision, Seen, decide, offline, wait};
 use link::report::{Boot, Running, Unreported};
-use link::{Facts, Fault, SlotTarget, Spare};
+use link::{Facts, Fault, Parts, SlotTarget, Spare, Tray};
 use protocol::SlotState as Reported;
 
 use crate::heap;
@@ -376,14 +376,14 @@ pub fn fail(why: &str) {
 /// running slot, which `confirm` updates, so a pending app holds an offer back until it is
 /// confirmed.
 pub struct Updates {
-    waker: Waker,
+    tray: UpdateIcon,
     target: SlotTarget<EspSpare>,
 }
 
 impl Updates {
     pub fn new(waker: Waker) -> Updates {
         Updates {
-            waker,
+            tray: UpdateIcon(waker),
             target: SlotTarget::new(
                 EspSpare { partition: None },
                 running().ok().map(|r| r.app()),
@@ -391,9 +391,6 @@ impl Updates {
         }
     }
 }
-
-/// How long the add-on's `Outcome` has to leave before the restart.
-const SEND_GRACE: Duration = Duration::from_millis(500);
 
 impl link::Updates for Updates {
     type Target = SlotTarget<EspSpare>;
@@ -405,38 +402,41 @@ impl link::Updates for Updates {
         Facts { pending }
     }
 
-    fn target(&mut self) -> &mut SlotTarget<EspSpare> {
-        &mut self.target
+    fn parts(&mut self) -> Parts<'_, SlotTarget<EspSpare>> {
+        Parts {
+            target: &mut self.target,
+            tray: Some(&mut self.tray),
+        }
     }
 
-    /// The tray shows the icon from the start of a pull. After an image is written the icon
-    /// stays until the restart's first draw, and the restart follows the `Outcome`, which `pull`
-    /// has sent by now.
-    fn updating(&mut self, on: bool) {
-        if on {
-            self.waker.set_updating(true);
-            return;
+    /// The `Outcome` has been flushed, or the flush failed and the add-on sees the link close.
+    fn written(&mut self) {
+        if let Some(p) = self.target.phases() {
+            log::info!(
+                "update written: erase {} ({} blocks, {} sectors, the longest {}), download {}, verify {}; restarting",
+                show(p.erase),
+                p.blocks,
+                p.sectors,
+                show(p.longest_erase),
+                show(p.download),
+                show(p.verify)
+            );
         }
         log::info!(
             "link stack: {} bytes never used, to the end of a pull",
             heap::stack_left()
         );
-        match self.target.phases() {
-            Some(p) if p.written => {
-                log::info!(
-                    "update written: erase {} ({} blocks, {} sectors, the longest {}), download {}, verify {}; restarting",
-                    show(p.erase),
-                    p.blocks,
-                    p.sectors,
-                    show(p.longest_erase),
-                    show(p.download),
-                    show(p.verify)
-                );
-                std::thread::sleep(SEND_GRACE);
-                reset::restart()
-            }
-            _ => self.waker.set_updating(false),
-        }
+        reset::restart()
+    }
+}
+
+/// The tray shows the icon from the start of a download. After an image is written the icon
+/// stays until the restart's first draw.
+struct UpdateIcon(Waker);
+
+impl Tray for UpdateIcon {
+    fn updating(&mut self, on: bool) {
+        self.0.set_updating(on);
     }
 }
 

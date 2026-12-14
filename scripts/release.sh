@@ -14,7 +14,7 @@ trap 'rm -f "$messages"' EXIT
 elf=firmware/target/xtensa-esp32s3-espidf/release/firmware
 # The pack comes from this build's cargo output: the newest out dir would be an old build's.
 ui_dir=$(grep -F '"reason":"build-script-executed"' "$messages" | grep -F -- '/crates/ui#' \
-    | sed 's/.*"out_dir":"\([^"]*\)".*/\1/' | tail -n 1)
+    | sed 's/.*"out_dir":"\([^"]*\)".*/\1/' | tail -n 1) || true
 pack=${ui_dir:+$ui_dir/locale-en.pack}
 if [ ! -f "${pack:-}" ]; then
     echo "error: this build's locale pack is missing: ${pack:-no out dir in the cargo output}." >&2
