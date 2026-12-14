@@ -13,20 +13,17 @@ use crate::state::write_instant;
 /// with no unit letter, so it never needs to know the unit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Forecast {
-    /// When Home Assistant gave the add-on this forecast, never when it was sent.
+    /// The house's local date of the first day, which is today when the add-on built the
+    /// forecast. The device names each day from it, so it needs no time zone for the past.
     #[n(0)]
-    pub as_of: UtcSeconds,
-    /// The house's local date of the first day. The device names each day from it, so it
-    /// needs no time zone for the past.
-    #[n(1)]
     pub date: Date,
     /// Day *i* is `date` plus *i*; a day the forecast lacks is [`Day::EMPTY`].
-    #[n(2)]
+    #[n(1)]
     #[cbor(with = "days")]
     pub days: [Day; DAYS_MAX],
     /// The temperature now, if Home Assistant has one; left off the wire when not. Shown
     /// only while it is recent.
-    #[n(3)]
+    #[n(2)]
     pub current: Option<Reading>,
 }
 
@@ -171,7 +168,7 @@ mod days {
     pub fn encode<C, W: Write>(
         v: &[Day; DAYS_MAX],
         e: &mut Encoder<W>,
-        _: &mut C,
+        ctx: &mut C,
     ) -> Result<(), encode::Error<W::Error>> {
         let len = v
             .iter()
@@ -179,18 +176,22 @@ mod days {
             .map_or(0, |i| i + 1);
         e.array(len as u64)?;
         for day in &v[..len] {
-            e.encode(day)?;
+            e.encode_with(day, ctx)?;
         }
         Ok(())
     }
 
-    pub fn decode<C>(d: &mut Decoder<'_>, _: &mut C) -> Result<[Day; DAYS_MAX], decode::Error> {
+    pub fn decode<C>(d: &mut Decoder<'_>, ctx: &mut C) -> Result<[Day; DAYS_MAX], decode::Error> {
+        let at = d.position();
+        let too_many = || decode::Error::message("too many days").at(at);
+        // A set length is refused before any day is read.
+        if d.probe().array()?.is_some_and(|n| n > DAYS_MAX as u64) {
+            return Err(too_many());
+        }
         let mut days = [Day::EMPTY; DAYS_MAX];
         let mut slots = days.iter_mut();
-        for day in d.array_iter::<Day>()? {
-            *slots
-                .next()
-                .ok_or_else(|| decode::Error::message("too many days"))? = day?;
+        for day in d.array_iter_with::<C, Day>(ctx)? {
+            *slots.next().ok_or_else(too_many)? = day?;
         }
         Ok(days)
     }
