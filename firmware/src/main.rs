@@ -16,6 +16,7 @@ mod fonts;
 mod heap;
 mod io;
 mod live;
+mod locale;
 mod logger;
 #[cfg(not(feature = "bench"))]
 mod net;
@@ -26,8 +27,11 @@ mod pages;
 #[cfg(not(feature = "gallery"))]
 #[path = "pages/dashboard.rs"]
 mod pages;
+mod rtc;
 mod settings;
 mod touch;
+#[cfg(not(feature = "bench"))]
+mod update_boot;
 mod wire;
 
 use std::collections::VecDeque;
@@ -70,6 +74,14 @@ fn start() -> anyhow::Result<()> {
     logger::init();
     #[cfg(not(feature = "bench"))]
     net::quiet_idf();
+    // The flag is read and cleared at once, so a crash on the way leads to a normal boot.
+    let update = rtc::take_update_flag(rtc::reset());
+    #[cfg(not(feature = "bench"))]
+    if update {
+        return update_boot::run();
+    }
+    #[cfg(feature = "bench")]
+    let _ = update;
     // The sweep's threshold goes in before anything else allocates.
     #[cfg(feature = "sweep")]
     if let Err(e) = bench::begin_sweep() {
@@ -160,7 +172,7 @@ fn start_net(
         log::info!("wifi not set up; staying offline");
         return false;
     };
-    if let Err(e) = net::start(modem, wifi, addon, waker) {
+    if let Err(e) = net::start(modem, wifi, addon, waker, net::Mode::Normal) {
         log::error!("wifi: {e:?}");
     }
     true
@@ -229,7 +241,10 @@ fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
     #[cfg(not(feature = "taps"))]
     let result = bench::run(&mut board, io, declared);
     match result {
-        Ok(()) => ota::confirm(),
+        Ok(()) => {
+            ota::first_frame();
+            ota::confirm();
+        }
         Err(e) => {
             log::error!("bench failed: {e:?}");
             ota::fail("bench failed");

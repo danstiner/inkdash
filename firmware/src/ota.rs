@@ -23,8 +23,8 @@ use esp_idf_svc::partition::EspPartition;
 use esp_idf_svc::sys::{self, EspError};
 use link::confirm::{Decision, Seen, decide, offline, wait};
 use link::report::{Boot, Running, Unreported};
-use link::{Facts, Fault, Parts, SlotTarget, Spare, Tray};
-use protocol::SlotState as Reported;
+use link::{Facts, Fault, Handoff, Parts, Routed, SlotTarget, Spare, Tray};
+use protocol::{Held, SlotState as Reported};
 
 use crate::heap;
 use crate::io::Waker;
@@ -217,9 +217,10 @@ pub fn log_running() {
     }
 }
 
-/// The first frame is shown.
+/// The first frame is shown. The fonts did no harm, so the pack's crash guard comes down.
 pub fn first_frame() {
     FIRST_FRAME.store(true, Ordering::Release);
+    crate::fonts::settled();
 }
 
 /// The add-on made contact: a state or a frame. Ends the failing and the backoff.
@@ -372,28 +373,45 @@ pub fn fail(why: &str) {
     }
 }
 
-/// What the link session needs to take an offered image. The facts come from the snapshot of the
-/// running slot, which `confirm` updates, so a pending app holds an offer back until it is
-/// confirmed.
+/// What the link session needs to take an offered image in a normal boot: an app goes to the
+/// spare slot, and a pack makes the device restart into an update boot. The facts come from the
+/// snapshot of the running slot, which `confirm` updates, so a pending app holds an offer back
+/// until it is confirmed.
 pub struct Updates {
     tray: UpdateIcon,
-    target: SlotTarget<EspSpare>,
+    target: Routed<SlotTarget<EspSpare>, Handoff>,
 }
 
 impl Updates {
     pub fn new(waker: Waker) -> Updates {
+        let held = match crate::fonts::facts().0 {
+            Held::Header { id, .. } => Some(id),
+            _ => None,
+        };
+        // A partition that cannot be found takes no pack: the size is 0, so every offer is too
+        // large.
+        let capacity = crate::locale::capacity().unwrap_or_else(|| {
+            log::error!("no locale partition in the table; refusing packs");
+            0
+        });
+        // After a few update boots in a row that got no offer, the handoff stops until a cold
+        // start: a loop of restarts is not an update.
+        let barred = link::update_boot::barred(crate::rtc::barren(crate::rtc::reset()));
         Updates {
             tray: UpdateIcon(waker),
-            target: SlotTarget::new(
-                EspSpare { partition: None },
-                running().ok().map(|r| r.app()),
+            target: Routed::new(
+                SlotTarget::new(
+                    EspSpare { partition: None },
+                    running().ok().map(|r| r.app()),
+                ),
+                Handoff::new(capacity, held, barred),
             ),
         }
     }
 }
 
 impl link::Updates for Updates {
-    type Target = SlotTarget<EspSpare>;
+    type Target = Routed<SlotTarget<EspSpare>, Handoff>;
 
     fn facts(&mut self) -> Facts {
         // A slot that cannot be read counts as pending: nothing is written without knowing
@@ -402,16 +420,27 @@ impl link::Updates for Updates {
         Facts { pending }
     }
 
-    fn parts(&mut self) -> Parts<'_, SlotTarget<EspSpare>> {
+    fn parts(&mut self) -> Parts<'_, Self::Target> {
         Parts {
             target: &mut self.target,
             tray: Some(&mut self.tray),
         }
     }
 
+    /// A pack is taken in an update boot: the flag is set and the device restarts, with nothing
+    /// sent, so the add-on sees the link close and offers again to the update boot.
+    fn restart(&mut self) {
+        log::info!("restarting into an update boot for a locale pack");
+        // The restart is deliberate: the guard this boot may hold for the pack it loaded, if the
+        // first frame is not drawn yet, is not a crash's.
+        crate::fonts::settled();
+        crate::rtc::request_update();
+        reset::restart()
+    }
+
     /// The `Outcome` has been flushed, or the flush failed and the add-on sees the link close.
     fn written(&mut self) {
-        if let Some(p) = self.target.phases() {
+        if let Some(p) = self.target.app.phases() {
             log::info!(
                 "update written: erase {} ({} blocks, {} sectors, the longest {}), download {}, verify {}; restarting",
                 show(p.erase),

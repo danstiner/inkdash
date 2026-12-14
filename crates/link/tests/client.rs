@@ -484,12 +484,15 @@ struct Rig {
     tray: Icon,
     /// How many times `written` was called.
     written: u32,
+    restarted: u32,
 }
 
 #[derive(Default)]
 struct Store {
     got: Vec<u8>,
     began: Vec<Offer>,
+    /// The target asks for a restart instead of beginning.
+    restarts: bool,
     refuse: Option<protocol::Reason>,
 }
 
@@ -522,12 +525,19 @@ impl Updates for Rig {
     fn written(&mut self) {
         self.written += 1;
     }
+
+    fn restart(&mut self) {
+        self.restarted += 1;
+    }
 }
 
 impl link::Target for Store {
     fn begin(&mut self, offer: &Offer) -> Result<(), Begin> {
         self.began.push(*offer);
         self.got.clear();
+        if self.restarts {
+            return Err(Begin::Restart);
+        }
         match self.refuse {
             Some(reason) => Err(Begin::Refused(reason)),
             None => Ok(()),
@@ -719,6 +729,38 @@ fn a_held_offer_waits_for_the_pending_state_to_clear() {
     assert!(link.held().is_none());
     // Nothing stands now.
     assert_eq!(offers(&mut peer, &mut rig, &mut link, &mut sink), Ok(false));
+}
+
+#[test]
+fn a_target_that_asks_for_a_restart_gets_it_with_no_want_and_no_outcome() {
+    let mut peer = Scripted::new(vec![9; 10]);
+    let mut rig = Rig::default();
+    rig.store.restarts = true;
+    let mut link = Link::new(4096);
+    let mut sink = |_: Change, _: &Link| {};
+    hear(&mut link, offer(1, 10));
+    assert_eq!(offers(&mut peer, &mut rig, &mut link, &mut sink), Ok(true));
+    assert_eq!(rig.restarted, 1);
+    assert!(peer.sent.is_empty(), "sent {:?}", peer.sent);
+    assert!(link.held().is_none());
+    // The icon is raised only once the target has taken the offer.
+    assert!(rig.tray.0.is_empty());
+}
+
+#[test]
+fn a_pending_app_holds_back_the_restart_too() {
+    let mut peer = Scripted::new(vec![9; 10]);
+    let mut rig = Rig {
+        pending: true,
+        ..Rig::default()
+    };
+    rig.store.restarts = true;
+    let mut link = Link::new(4096);
+    let mut sink = |_: Change, _: &Link| {};
+    hear(&mut link, offer(1, 10));
+    assert_eq!(offers(&mut peer, &mut rig, &mut link, &mut sink), Ok(false));
+    assert_eq!((rig.restarted, rig.store.began.len()), (0, 0));
+    assert!(link.held().is_some());
 }
 
 #[test]

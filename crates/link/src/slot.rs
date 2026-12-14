@@ -15,9 +15,9 @@ use protocol::{Id, Kind, Offer, Reason};
 use crate::{Begin, Fault, Target};
 
 /// The flash's erase sector.
-pub const SECTOR: u32 = 4 * 1024;
+pub const SECTOR: u32 = localepack::PAGE as u32;
 /// The flash's erase block, which erases faster per byte than the sectors in it.
-pub const BLOCK: u32 = 64 * 1024;
+pub const BLOCK: u32 = localepack::write::BLOCK as u32;
 
 /// The target for an app image: writes it into the spare slot and times each phase.
 pub struct SlotTarget<S> {
@@ -185,19 +185,19 @@ enum Stage {
     },
 }
 
-/// What has been erased in the slot so far.
+/// What has been erased so far, and what the erasing cost.
 #[derive(Clone, Copy, Default)]
-struct Erased {
+pub(crate) struct Erased {
     /// Everything below this is erased.
-    to: u32,
-    blocks: u32,
-    sectors: u32,
-    time: Duration,
-    longest: Duration,
+    pub(crate) to: u32,
+    pub(crate) blocks: u32,
+    pub(crate) sectors: u32,
+    pub(crate) time: Duration,
+    pub(crate) longest: Duration,
 }
 
 impl Erased {
-    fn note(&mut self, len: u32, took: Duration) {
+    pub(crate) fn note(&mut self, len: u32, took: Duration) {
         self.to += len;
         if len == BLOCK {
             self.blocks += 1;
@@ -211,13 +211,10 @@ impl Erased {
 
 /// How much to erase next, with everything below `erased_to` done: a whole block while the
 /// image, rounded up to a sector, has one left, else one sector. `erased_to` is below that end.
+/// The locale pack's writer plans its erases the same way.
 pub fn erase_len(erased_to: u32, size: u32) -> u32 {
-    let end = size.next_multiple_of(SECTOR);
-    if end - erased_to >= BLOCK {
-        BLOCK
-    } else {
-        SECTOR
-    }
+    // Each is below `size`, which is a `u32`, so neither conversion can fail.
+    localepack::write::erase_len(erased_to as usize, size as usize) as u32
 }
 
 /// Checks the image's first bytes against the offer: an inkDash app, and the one offered.

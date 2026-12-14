@@ -29,6 +29,13 @@ pub trait Updates {
     /// (the add-on then sees the link close instead). Nothing else is left to do for the
     /// session: the firmware restarts here.
     fn written(&mut self) {}
+
+    /// The target asked for a restart to take the image it was offered (`Begin::Restart`): the
+    /// device restarts. It does not return on a device; the link is gone with it.
+    fn restart(&mut self);
+
+    /// A pull ended, however it did, and before `written` or `restart`.
+    fn ended(&mut self, _pulled: &Pulled) {}
 }
 
 /// What `Updates::parts` lends for one pull.
@@ -67,6 +74,9 @@ impl Target for Idle {
 
 impl Updates for Idle {
     type Target = Idle;
+
+    /// Never asked: `Idle`'s target never asks for one.
+    fn restart(&mut self) {}
 
     fn facts(&mut self) -> Facts {
         Facts { pending: true }
@@ -471,8 +481,15 @@ pub fn offers(
     {
         tray.updating(false);
     }
+    updates.ended(&pulled);
     match pulled {
         Pulled::NotYet => Ok(false),
+        Pulled::Restart => {
+            log::info!("restarting to take the offer of {} bytes", offer.size);
+            updates.restart();
+            link.release();
+            Ok(true)
+        }
         Pulled::Ended(verdict) => {
             log_verdict(&offer, verdict, started.elapsed());
             link.release();
