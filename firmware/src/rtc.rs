@@ -1,0 +1,69 @@
+//! What the device keeps in RTC memory across a restart: the update flag and the crash guard.
+//!
+//! RTC memory survives a software restart, a panic and a watchdog reset, not a power cycle, and
+//! is not zeroed at power-on. Only plain loads and stores touch it, the initial values are never
+//! loaded, and each word is read as `link` says (the rules and the layout are in
+//! `link::update_boot` and `link::guard`; this module is the memory and the chip's reset reason).
+
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use esp_idf_svc::sys;
+use link::guard::{self, Reset, WORDS};
+use link::update_boot::{self, FLAG};
+use protocol::Id;
+
+/// The next boot is an update boot.
+#[unsafe(link_section = ".rtc_noinit")]
+static UPDATE: AtomicU32 = AtomicU32::new(0);
+
+/// The guard's record: the id of the pack whose fonts were being loaded.
+#[unsafe(link_section = ".rtc_noinit")]
+static GUARD: [AtomicU32; WORDS] = [const { AtomicU32::new(0) }; WORDS];
+
+/// How the chip came up this time.
+pub fn reset() -> Reset {
+    // SAFETY: `esp_reset_reason` has no preconditions.
+    let reason = unsafe { sys::esp_reset_reason() };
+    match reason {
+        sys::esp_reset_reason_t_ESP_RST_SW
+        | sys::esp_reset_reason_t_ESP_RST_PANIC
+        | sys::esp_reset_reason_t_ESP_RST_INT_WDT
+        | sys::esp_reset_reason_t_ESP_RST_TASK_WDT
+        | sys::esp_reset_reason_t_ESP_RST_WDT
+        | sys::esp_reset_reason_t_ESP_RST_DEEPSLEEP => Reset::Warm,
+        // A power-on, a pin, a brown-out, a reset by USB or JTAG, or one not known.
+        _ => Reset::Cold,
+    }
+}
+
+/// Reads and clears the update flag, at once, so a crash on the way to the update boot leads to a
+/// normal boot. Whether this boot is an update boot.
+pub fn take_update_flag(reset: Reset) -> bool {
+    let word = UPDATE.swap(0, Ordering::Relaxed);
+    update_boot::requested(word, reset)
+}
+
+/// Makes the next boot an update boot.
+pub fn request_update() {
+    UPDATE.store(FLAG, Ordering::Relaxed);
+}
+
+/// The guard's record as it stands.
+pub fn guard_words() -> [u32; WORDS] {
+    std::array::from_fn(|i| GUARD[i].load(Ordering::Relaxed))
+}
+
+/// Records that the fonts of the pack `id` are about to be read. The magic goes last, so a
+/// crash while the record is written leaves none.
+pub fn set_guard(id: Id) {
+    let words = guard::record(id);
+    for (slot, word) in GUARD.iter().zip(words).skip(1) {
+        slot.store(word, Ordering::Relaxed);
+    }
+    GUARD[0].store(words[0], Ordering::Release);
+}
+
+/// Takes the record away: the pack was loaded, or is being replaced.
+pub fn clear_guard() {
+    GUARD[0].store(0, Ordering::Release);
+}

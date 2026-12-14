@@ -2739,6 +2739,7 @@ name = "link"
 version = "0.1.0"
 dependencies = [
  "appimage",
+ "localepack",
  "log",
  "protocol",
  "tungstenite",

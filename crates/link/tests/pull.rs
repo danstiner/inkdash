@@ -704,3 +704,189 @@ fn a_late_chunk_is_dropped_and_the_next_offer_pulls_cleanly() {
     assert_eq!(target.data, img);
     assert_eq!(addon.wants().last().map(|w| w.index), Some(1));
 }
+
+/// The `locale` partition as a fake of whole sectors that can lose power.
+struct Partition {
+    bytes: Vec<u8>,
+    /// Steps left before the power goes.
+    steps: usize,
+}
+
+impl localepack::write::Flash for Partition {
+    type Error = ();
+
+    fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    fn erase(&mut self, offset: usize, len: usize) -> Result<(), ()> {
+        self.steps = self.steps.checked_sub(1).ok_or(())?;
+        self.bytes[offset..][..len].fill(0xFF);
+        Ok(())
+    }
+
+    fn write(&mut self, offset: usize, bytes: &[u8]) -> Result<(), ()> {
+        self.steps = self.steps.checked_sub(1).ok_or(())?;
+        let dst = &mut self.bytes[offset..][..bytes.len()];
+        assert!(dst.iter().all(|&b| b == 0xFF), "write onto unerased bytes");
+        dst.copy_from_slice(bytes);
+        Ok(())
+    }
+
+    fn read(&mut self, offset: usize, buf: &mut [u8]) -> Result<(), ()> {
+        buf.copy_from_slice(&self.bytes[offset..][..buf.len()]);
+        Ok(())
+    }
+}
+
+fn pack_of(tag: &str, font: usize) -> (Vec<u8>, Offer) {
+    let bytes = localepack::pack(
+        tag,
+        "v1",
+        &[localepack::Font {
+            name: "sans-400",
+            bytes: &vec![5; font],
+        }],
+        &[Some("Offline")],
+    )
+    .unwrap();
+    let offer = Offer {
+        kind: Kind::Locale,
+        id: Id::new(localepack::peek(&bytes).unwrap().id()),
+        size: bytes.len() as u32,
+    };
+    (bytes, offer)
+}
+
+fn partition(sectors: usize, steps: usize) -> link::PackTarget<Partition> {
+    link::PackTarget::new(Partition {
+        bytes: vec![0xFF; sectors * localepack::PAGE],
+        steps,
+    })
+}
+
+fn facts() -> Facts {
+    Facts { pending: false }
+}
+
+#[test]
+fn an_update_boot_takes_a_pack_in_chunks_and_it_reads_back_whole() {
+    let (bytes, offer) = pack_of("de", 150_000);
+    let mut addon = Addon::new(bytes.clone());
+    let mut target = partition(100, usize::MAX);
+    let pulled = pull(
+        &mut addon,
+        &mut target,
+        &offer,
+        facts(),
+        &Pace::default(),
+        &mut |_| {},
+    );
+    assert_eq!(pulled, Pulled::Ended(Verdict::Written));
+    assert_eq!(addon.outcome(), Verdict::Written);
+    assert_eq!(addon.wants().len(), bytes.len().div_ceil(CHUNK as usize));
+}
+
+#[test]
+fn a_pack_cut_off_midway_leaves_the_partition_invalid_and_the_write_dropped() {
+    let (bytes, offer) = pack_of("de", 150_000);
+    // Power for the first erase and a few chunks.
+    let mut addon = Addon::new(bytes);
+    let mut target = partition(100, 6);
+    let pulled = pull(
+        &mut addon,
+        &mut target,
+        &offer,
+        facts(),
+        &Pace::default(),
+        &mut |_| {},
+    );
+    assert_eq!(pulled, Pulled::Ended(Verdict::Failed(Reason::Flash)));
+    assert_eq!(addon.outcome(), Verdict::Failed(Reason::Flash));
+}
+
+#[test]
+fn a_link_lost_midway_aborts_the_pack_write() {
+    let (bytes, offer) = pack_of("de", 150_000);
+    let mut addon = Addon::new(bytes).responding(|want, image| {
+        if want.index == 3 {
+            vec![Step::Lost]
+        } else {
+            honest(want, image)
+        }
+    });
+    let mut target = partition(100, usize::MAX);
+    let pulled = pull(
+        &mut addon,
+        &mut target,
+        &offer,
+        facts(),
+        &Pace::default(),
+        &mut |_| {},
+    );
+    assert_eq!(pulled, Pulled::Lost);
+    // The partition holds no pack, and a second offer starts from zero.
+    assert!(target.phases().is_none());
+    let (bytes, offer) = pack_of("de", 150_000);
+    let mut addon = Addon::new(bytes);
+    let pulled = pull(
+        &mut addon,
+        &mut target,
+        &offer,
+        facts(),
+        &Pace::default(),
+        &mut |_| {},
+    );
+    assert_eq!(pulled, Pulled::Ended(Verdict::Written));
+}
+
+#[test]
+fn a_damaged_pack_is_failed_verify_and_never_valid() {
+    let (mut bytes, offer) = pack_of("de", 20_000);
+    bytes[10_000] ^= 1;
+    let mut addon = Addon::new(bytes);
+    let mut target = partition(100, usize::MAX);
+    let pulled = pull(
+        &mut addon,
+        &mut target,
+        &offer,
+        facts(),
+        &Pace::default(),
+        &mut |_| {},
+    );
+    assert_eq!(pulled, Pulled::Ended(Verdict::Failed(Reason::Verify)));
+}
+
+#[test]
+fn a_pack_offered_under_another_id_is_wrong_id() {
+    let (bytes, mut offer) = pack_of("de", 20_000);
+    offer.id = Id::new([0; 16]);
+    let mut addon = Addon::new(bytes);
+    let mut target = partition(100, usize::MAX);
+    let pulled = pull(
+        &mut addon,
+        &mut target,
+        &offer,
+        facts(),
+        &Pace::default(),
+        &mut |_| {},
+    );
+    assert_eq!(pulled, Pulled::Ended(Verdict::Failed(Reason::WrongId)));
+}
+
+#[test]
+fn a_normal_boot_asks_for_a_restart_and_sends_nothing() {
+    let (bytes, offer) = pack_of("de", 20_000);
+    let mut addon = Addon::new(bytes);
+    let mut target = link::Handoff::new(100 * localepack::PAGE as u32, None);
+    let pulled = pull(
+        &mut addon,
+        &mut target,
+        &offer,
+        facts(),
+        &Pace::default(),
+        &mut |_| {},
+    );
+    assert_eq!(pulled, Pulled::Restart);
+    assert!(addon.sent.is_empty());
+}

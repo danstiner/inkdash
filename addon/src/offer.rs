@@ -72,7 +72,7 @@ pub enum Why {
     /// The pack is current, but the device's app is not the release's and is not being offered:
     /// `updates` is `packs`, or the app is avoided.
     AppDiffers,
-    /// The device holds the pack but has not settled on it, or is writing it.
+    /// The device has not settled on what it holds.
     NotSettled,
     /// The device holds the pack and cannot use it: worth one error line.
     Unusable(Id),
@@ -89,7 +89,7 @@ impl fmt::Display for Why {
             Why::Off => write!(f, "updates are off"),
             Why::UpToDate => write!(f, "up to date"),
             Why::AppDiffers => write!(f, "pack is current; the app differs and is not offered"),
-            Why::NotSettled => write!(f, "the device is settling or updating"),
+            Why::NotSettled => write!(f, "the device is settling"),
             Why::Unusable(id) => write!(f, "the device holds pack {id} and cannot use it"),
             Why::Avoided(id) => write!(f, "not offering {id} again"),
             Why::NoPack => write!(f, "the release has no pack for the house's language"),
@@ -168,6 +168,18 @@ pub fn decide<'r>(
         return Decision::Nothing(Why::Off);
     }
     let app = release.app.offer.id;
+    // A device in an update boot is there to take a pack: it holds nothing the add-on can read
+    // yet, and no app goes to it.
+    if report.using == Using::BuiltIn(protocol::Why::Updating) {
+        let Some(pack) = pick(release, language) else {
+            return Decision::Nothing(Why::NoPack);
+        };
+        return if history.avoids(pack.offer.id) {
+            Decision::Nothing(Why::Avoided(pack.offer.id))
+        } else {
+            Decision::Offer(pack)
+        };
+    }
     if updates == Updates::All && app != report.app && !history.avoids(app) {
         return Decision::Offer(&release.app);
     }
@@ -175,12 +187,8 @@ pub fn decide<'r>(
         return Decision::Nothing(Why::NoPack);
     };
     let id = pack.offer.id;
-    // The device is still reading or writing its partition: what it holds is not yet known.
-    if report.locale == Held::Checking
-        || matches!(
-            report.using,
-            Using::BuiltIn(protocol::Why::Updating | protocol::Why::NotSettled)
-        )
+    // The device is still reading its partition: what it holds is not yet known.
+    if report.locale == Held::Checking || report.using == Using::BuiltIn(protocol::Why::NotSettled)
     {
         return Decision::Nothing(Why::NotSettled);
     }
@@ -426,8 +434,33 @@ mod tests {
                 ..row("holds it, not settled", Nothing(Why::NotSettled))
             },
             Row {
+                report: Some(|r| r.using = Using::BuiltIn(protocol::Why::Guard)),
+                ..row(
+                    "holds it, guarded: one error line, no loop",
+                    Nothing(Why::Unusable(EN)),
+                )
+            },
+            Row {
+                report: Some(|r| {
+                    r.locale = held(DE, "de");
+                    r.using = Using::BuiltIn(protocol::Why::Guard);
+                }),
+                ..row("holds another, guarded: the release's pack", Pack(EN))
+            },
+            Row {
+                report: Some(|r| {
+                    r.locale = held(DE, "de");
+                    r.using = Using::BuiltIn(protocol::Why::Guard);
+                }),
+                avoid: &[EN],
+                ..row(
+                    "holds another, guarded, and the release's is avoided",
+                    Nothing(Why::Avoided(EN)),
+                )
+            },
+            Row {
                 report: Some(|r| r.using = Using::BuiltIn(protocol::Why::Updating)),
-                ..row("holds it, updating", Nothing(Why::NotSettled))
+                ..row("holds it, in an update boot: offered it", Pack(EN))
             },
             Row {
                 report: Some(|r| r.locale = Held::Checking),
@@ -435,13 +468,55 @@ mod tests {
             },
             Row {
                 report: Some(|r| {
-                    r.locale = Held::Empty;
+                    r.locale = Held::Checking;
                     r.using = Using::BuiltIn(protocol::Why::Updating);
                 }),
+                ..row("an update boot has read nothing: offered", Pack(EN))
+            },
+            Row {
+                report: Some(|r| {
+                    r.app = OLD_APP;
+                    r.locale = Held::Checking;
+                    r.using = Using::BuiltIn(protocol::Why::Updating);
+                }),
+                language: "de",
+                ..row("an update boot is offered no app", Pack(DE))
+            },
+            Row {
+                updates: Updates::Packs,
+                report: Some(|r| {
+                    r.locale = Held::Checking;
+                    r.using = Using::BuiltIn(protocol::Why::Updating);
+                }),
+                ..row("an update boot under packs", Pack(EN))
+            },
+            Row {
+                report: Some(|r| {
+                    r.locale = Held::Checking;
+                    r.using = Using::BuiltIn(protocol::Why::Updating);
+                }),
+                avoid: &[EN],
                 ..row(
-                    "updating: not even an empty partition is offered",
-                    Nothing(Why::NotSettled),
+                    "an update boot is not offered what it failed",
+                    Nothing(Why::Avoided(EN)),
                 )
+            },
+            Row {
+                release: release(&[("de", DE)]),
+                language: "fr",
+                report: Some(|r| {
+                    r.locale = Held::Checking;
+                    r.using = Using::BuiltIn(protocol::Why::Updating);
+                }),
+                ..row("an update boot with no pack to give", Nothing(Why::NoPack))
+            },
+            Row {
+                updates: Updates::Off,
+                report: Some(|r| {
+                    r.locale = Held::Checking;
+                    r.using = Using::BuiltIn(protocol::Why::Updating);
+                }),
+                ..row("updates off, even in an update boot", Nothing(Why::Off))
             },
             Row {
                 report: Some(|r| {

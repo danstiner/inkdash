@@ -27,7 +27,7 @@ use ui::dashboard::Heard;
 
 use crate::io::Waker;
 use crate::live::STATE_BYTES;
-use crate::{clock, fonts, heap, ota};
+use crate::{clock, fonts, heap, ota, update_boot};
 
 // Stacks are the measured high-water mark times 1.5, rounded up to 8 KB: the net thread used
 // 2,880 bytes, the link thread 7,540 (a handshake and a state frame).
@@ -155,6 +155,15 @@ impl Net {
     }
 }
 
+/// What the link takes offers for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// A normal boot: an app goes to the spare slot, a pack makes the device restart.
+    Normal,
+    /// An update boot: a pack goes into the `locale` partition.
+    Update,
+}
+
 /// What the link thread is told when the network comes up.
 pub struct Ready {
     /// `inkdash-` and the last three bytes of the station's MAC address, in hex.
@@ -167,6 +176,7 @@ pub fn start(
     wifi: Wifi,
     mut addon: Settings,
     waker: Waker,
+    mode: Mode,
 ) -> anyhow::Result<()> {
     let up_now = Arc::new(AtomicBool::new(false));
     let (ready_tx, ready_rx) = channel();
@@ -189,7 +199,20 @@ pub fn start(
                 return;
             };
             addon.device = device;
-            hold(&addon, &up_now, &waker)
+            match mode {
+                Mode::Normal => {
+                    let updates = ota::Updates::new(waker.clone());
+                    hold(&addon, &up_now, &waker, updates)
+                }
+                Mode::Update => match update_boot::Updates::new() {
+                    Ok(updates) => hold(&addon, &up_now, &waker, updates),
+                    // The main task sees the boot has ended and restarts.
+                    Err(e) => {
+                        log::error!("opening the locale partition: {e:?}");
+                        update_boot::failed();
+                    }
+                },
+            }
         });
     // Threads made later are not pinned.
     ThreadSpawnConfiguration::default().set()?;
@@ -236,7 +259,12 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, up_now: &AtomicBool, ready: &Sender
 /// The link thread: runs `link::run` against the settings' address, logs what changes and
 /// drops it. A connect while the network is down fails at once and the link's own schedule
 /// goes on.
-fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
+fn hold(
+    settings: &Settings,
+    up_now: &AtomicBool,
+    waker: &Waker,
+    updates: impl link::Updates,
+) -> ! {
     let timing = Timing::default();
     let started = Instant::now();
     let connected = Cell::new(None::<Instant>);
@@ -328,7 +356,7 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker) -> ! {
         connect,
         running,
         || ota::take_facts_changed().then(running).flatten(),
-        ota::Updates::new(waker.clone()),
+        updates,
         sink,
         Link::new(STATE_BYTES),
     )

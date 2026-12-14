@@ -300,6 +300,20 @@ pub fn the_update_icon_is_in_the_tray_as_one_small_update() -> Result<(), String
     eq(icon.x + icon.w / 2, 936)
 }
 
+/// The update boot draws the update icon alone, with no dashboard: its box is the tray's icon
+/// on the dashboard, level for level, and paper around it.
+pub fn the_update_boot_draws_the_tray_s_icon() -> Result<(), String> {
+    let mark = ui::icons::update_mark();
+    let (surface, app) = crate::show(View::Dashboard);
+    let mut widest = Widest::new(app.measure_clock_digits());
+    say_look(&app, &sample_state(), NO_CLOCK.updating(), &mut widest);
+    let frame = surface.render(&Zones::default());
+    let packed = render::E1003.pack(mark.area.w, &mark.levels);
+    eq(frame.area(mark.area) == packed, true)?;
+    // The box is the margin's, so the dashboard draws nothing else in it.
+    eq(MARGIN_STRIP.holds(mark.area), true)
+}
+
 /// The dashboard with no clock, and the offline mark and the update icon in the tray.
 pub fn dashboard_offline_updating_golden() -> Result<(), String> {
     golden_of(NO_CLOCK.offline().updating(), "dashboard-offline-updating")

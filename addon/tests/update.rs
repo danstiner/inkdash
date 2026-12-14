@@ -203,7 +203,7 @@ impl Device {
     }
 
     /// Takes the next offer into `target` the way the device does.
-    fn pull(&mut self, target: &mut Memory) -> Option<Verdict> {
+    fn pull(&mut self, target: &mut impl Target) -> Option<Verdict> {
         let offer = self.offer()?;
         match link::pull(
             self,
@@ -320,6 +320,64 @@ async fn a_pack_is_pulled_byte_for_byte() {
     .await
     .unwrap();
     assert!(got == want, "the pulled pack differs from the release's");
+}
+
+/// A device in an update boot, which has read nothing of its partition.
+fn updating_report(app: Id) -> Report {
+    Report {
+        locale: Held::Checking,
+        using: Using::BuiltIn(Why::Updating),
+        ..report(app)
+    }
+}
+
+/// The `locale` partition as a fake of whole sectors.
+struct Partition(Vec<u8>);
+
+impl localepack::write::Flash for Partition {
+    type Error = ();
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn erase(&mut self, offset: usize, len: usize) -> Result<(), ()> {
+        self.0[offset..][..len].fill(0xFF);
+        Ok(())
+    }
+
+    fn write(&mut self, offset: usize, bytes: &[u8]) -> Result<(), ()> {
+        self.0[offset..][..bytes.len()].copy_from_slice(bytes);
+        Ok(())
+    }
+
+    fn read(&mut self, offset: usize, buf: &mut [u8]) -> Result<(), ()> {
+        buf.copy_from_slice(&self.0[offset..][..buf.len()]);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_device_in_an_update_boot_writes_the_pack_into_its_partition() {
+    let rig = rig("boot", Updates::All).await;
+    let want = rig.release.packs[0].1.bytes.clone();
+    // The device's app is not the release's, but an update boot takes a pack and nothing else.
+    let mut device = rig
+        .device("a1b2c3", updating_report(Id::new([1; 16])))
+        .await;
+    let held = tokio::task::spawn_blocking(move || {
+        let mut target = link::PackTarget::new(Partition(vec![0xFF; 16 * localepack::PAGE]));
+        assert_eq!(device.pull(&mut target), Some(Verdict::Written));
+        assert!(target.phases().is_some_and(|p| p.written));
+        target.flash().0.clone()
+    })
+    .await
+    .unwrap();
+    assert!(
+        held[..want.len()] == want[..],
+        "the partition differs from the release's pack"
+    );
+    assert!(localepack::parse(&held).is_ok());
 }
 
 #[tokio::test]
@@ -584,11 +642,13 @@ impl link::Updates for Updating {
         self
     }
 
-    fn updating(&mut self, on: bool) {
+    fn updating(&mut self, on: bool, _: Kind) {
         if !on {
             self.tell(Step::Done);
         }
     }
+
+    fn restart(&mut self) {}
 }
 
 impl Target for Updating {

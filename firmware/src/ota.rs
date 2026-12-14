@@ -23,8 +23,8 @@ use esp_idf_svc::partition::EspPartition;
 use esp_idf_svc::sys::{self, EspError};
 use link::confirm::{Decision, Seen, decide, offline, wait};
 use link::report::{Boot, Running, Unreported};
-use link::{Facts, Fault, SlotTarget, Spare};
-use protocol::SlotState as Reported;
+use link::{Facts, Fault, Handoff, Routed, SlotTarget, Spare};
+use protocol::{Held, Kind, SlotState as Reported};
 
 use crate::heap;
 use crate::io::Waker;
@@ -217,9 +217,10 @@ pub fn log_running() {
     }
 }
 
-/// The first frame is shown.
+/// The first frame is shown. The fonts did no harm, so the pack's crash guard comes down.
 pub fn first_frame() {
     FIRST_FRAME.store(true, Ordering::Release);
+    crate::fonts::settled();
 }
 
 /// The add-on made contact: a state or a frame. Ends the failing and the backoff.
@@ -372,21 +373,35 @@ pub fn fail(why: &str) {
     }
 }
 
-/// What the link session needs to take an offered image. The facts come from the snapshot of the
-/// running slot, which `confirm` updates, so a pending app holds an offer back until it is
-/// confirmed.
+/// What the link session needs to take an offered image in a normal boot: an app goes to the
+/// spare slot, and a pack makes the device restart into an update boot. The facts come from the
+/// snapshot of the running slot, which `confirm` updates, so a pending app holds an offer back
+/// until it is confirmed.
 pub struct Updates {
     waker: Waker,
-    target: SlotTarget<EspSpare>,
+    target: Routed<SlotTarget<EspSpare>, Handoff>,
 }
 
 impl Updates {
     pub fn new(waker: Waker) -> Updates {
+        let held = match crate::fonts::facts().0 {
+            Held::Header { id, .. } => Some(id),
+            _ => None,
+        };
+        // A partition that cannot be found takes no pack: the size is 0, so every offer is too
+        // large.
+        let capacity = crate::locale::capacity().unwrap_or_else(|| {
+            log::error!("no locale partition in the table; refusing packs");
+            0
+        });
         Updates {
             waker,
-            target: SlotTarget::new(
-                EspSpare { partition: None },
-                running().ok().map(|r| r.app()),
+            target: Routed::new(
+                SlotTarget::new(
+                    EspSpare { partition: None },
+                    running().ok().map(|r| r.app()),
+                ),
+                Handoff::new(capacity, held),
             ),
         }
     }
@@ -396,7 +411,7 @@ impl Updates {
 const SEND_GRACE: Duration = Duration::from_millis(500);
 
 impl link::Updates for Updates {
-    type Target = SlotTarget<EspSpare>;
+    type Target = Routed<SlotTarget<EspSpare>, Handoff>;
 
     fn facts(&mut self) -> Facts {
         // A slot that cannot be read counts as pending: nothing is written without knowing
@@ -405,14 +420,26 @@ impl link::Updates for Updates {
         Facts { pending }
     }
 
-    fn target(&mut self) -> &mut SlotTarget<EspSpare> {
+    fn target(&mut self) -> &mut Self::Target {
         &mut self.target
     }
 
-    /// The tray shows the icon from the start of a pull. After an image is written the icon
-    /// stays until the restart's first draw, and the restart follows the `Outcome`, which `pull`
-    /// has sent by now.
-    fn updating(&mut self, on: bool) {
+    /// A pack is taken in an update boot: the flag is set and the device restarts, with nothing
+    /// sent, so the add-on sees the link close and offers again to the update boot.
+    fn restart(&mut self) {
+        log::info!("restarting into an update boot for a locale pack");
+        crate::rtc::request_update();
+        reset::restart()
+    }
+
+    /// The tray shows the icon from the start of an app's pull; a pack's has none here, since
+    /// the restart that follows it shows its own. After an image is written the icon stays until
+    /// the restart's first draw, and the restart follows the `Outcome`, which `pull` has sent by
+    /// now.
+    fn updating(&mut self, on: bool, kind: Kind) {
+        if kind != Kind::App {
+            return;
+        }
         if on {
             self.waker.set_updating(true);
             return;
@@ -421,7 +448,7 @@ impl link::Updates for Updates {
             "link stack: {} bytes never used, to the end of a pull",
             heap::stack_left()
         );
-        match self.target.phases() {
+        match self.target.app.phases() {
             Some(p) if p.written => {
                 log::info!(
                     "update written: erase {} ({} blocks, {} sectors, the longest {}), download {}, verify {}; restarting",

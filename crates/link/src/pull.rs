@@ -53,6 +53,10 @@ pub enum Begin {
     Refused(Reason),
     /// The target could not get ready, as when an erase fails.
     Fault(Fault),
+    /// The target takes this image only after the device restarts, as a locale pack is taken
+    /// in an update boot. Nothing is erased or sent; the add-on is sent no outcome and sees the
+    /// link close.
+    Restart,
 }
 
 /// Why a target could not take what it was given.
@@ -149,6 +153,9 @@ pub enum Pulled {
     /// The add-on needs a newer version of the protocol than this build reads. The target is
     /// aborted and no outcome was sent, since the add-on cannot read it.
     UpdateNeeded(Version),
+    /// The target asked for a restart (see [`Begin::Restart`]). Nothing was sent; the caller
+    /// restarts the device.
+    Restart,
     /// The link went before there was a verdict. The target is aborted.
     Lost,
 }
@@ -177,6 +184,7 @@ pub fn pull(
         return Pulled::NotYet;
     }
     let verdict = match target.begin(offer) {
+        Err(Begin::Restart) => return Pulled::Restart,
         Err(Begin::Refused(reason)) => Verdict::Refused(reason),
         Err(Begin::Fault(fault)) => Verdict::Failed(fault.into()),
         Ok(()) => match receive(peer, target, offer, pace, other) {

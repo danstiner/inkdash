@@ -1,12 +1,15 @@
 //! The fonts, from the `locale` partition; the built-in Latin font when it cannot be used.
 
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use esp_idf_svc::partition::{EspMemMapType, EspPartition};
 use localepack::{Pack, Strings};
-use protocol::{Held, Using, Why};
+use protocol::{Held, Id, Using, Why};
 use ui::fonts::{Chosen, LoadError};
+
+use crate::rtc;
 
 const LABEL: &str = "locale";
 
@@ -46,6 +49,27 @@ pub fn strings() -> Option<Strings<'static>> {
 /// What the partition holds, set with the verdict, and what the UI thread then drew with, set
 /// when it installs the fonts: the facts the report to the add-on carries.
 static HELD: OnceLock<Held> = OnceLock::new();
+/// This boot is an update boot.
+static UPDATING: AtomicBool = AtomicBool::new(false);
+
+/// Says this boot is an update boot: the report says `built-in(updating)` from here.
+pub fn set_updating() {
+    UPDATING.store(true, Ordering::Release);
+}
+
+/// The guard is up: this boot recorded a pack's id before its fonts were read, and has not yet
+/// cleared it.
+static GUARDING: AtomicBool = AtomicBool::new(false);
+
+/// The first frame is drawn, or the pack was refused without a crash: the fonts did no harm, so
+/// the guard comes down. It stays up for a boot that did not take it (a guarded one, which loaded
+/// nothing).
+pub fn settled() {
+    if GUARDING.swap(false, Ordering::AcqRel) {
+        rtc::clear_guard();
+        log::debug!("locale pack guard cleared");
+    }
+}
 static USING: OnceLock<Using> = OnceLock::new();
 
 /// What the report says of the fonts, from what is known now; it never waits. The pack check
@@ -53,6 +77,10 @@ static USING: OnceLock<Using> = OnceLock::new();
 /// the link may beat either: the partition is then `Held::Checking` and the fonts
 /// `Using::BuiltIn(Why::NotSettled)`.
 pub fn facts() -> (Held, Using) {
+    // An update boot reads nothing of the partition, and says what it is there for.
+    if UPDATING.load(Ordering::Acquire) {
+        return (Held::Checking, Using::BuiltIn(Why::Updating));
+    }
     (
         HELD.get().copied().unwrap_or(Held::Checking),
         USING
@@ -73,7 +101,7 @@ fn verdict() -> &'static Result<Pack<'static>, LoadError> {
         };
         let t = Instant::now();
         let peeked = localepack::peek(bytes);
-        let checked = ui::fonts::check(bytes);
+        let checked = guarded_check(bytes, &peeked);
         let _ = HELD.set(ui::fonts::held(&peeked, &checked));
         let ms = t.elapsed().as_millis();
         match &checked {
@@ -96,6 +124,30 @@ fn verdict() -> &'static Result<Pack<'static>, LoadError> {
         }
         checked
     })
+}
+
+/// The check of `ui::fonts`, behind the crash guard. A pack the device went down loading is not
+/// read again. Any other readable header goes into the guard before the font code sees the pack,
+/// and comes out when the first frame is drawn, or at once if the pack was refused, which no
+/// crash can have done.
+fn guarded_check(
+    bytes: &'static [u8],
+    peeked: &Result<localepack::Header, localepack::Error>,
+) -> Result<Pack<'static>, LoadError> {
+    let Ok(header) = peeked else {
+        return ui::fonts::check(bytes);
+    };
+    let id = Id::new(header.id());
+    if link::guard::guarded(rtc::guard_words(), id, rtc::reset()) {
+        return Err(LoadError::Guarded);
+    }
+    rtc::set_guard(id);
+    GUARDING.store(true, Ordering::Release);
+    let checked = ui::fonts::check(bytes);
+    if checked.is_err() {
+        settled();
+    }
+    checked
 }
 
 /// Checks the pack on the calling thread, which the UI thread's later request then finds
