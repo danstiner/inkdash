@@ -3,6 +3,7 @@
 // A font's kerning is None, or a table from kern.in.
 // A copy is (source file in fonts/source/, axis values, characters): the signs there are
 // drawn at those values, scaled to this font's cap height, and replace its own.
+// Zen also takes U+2010, the hyphen, whose own is a full em wide.
 // Each copy also takes whatever its source has and this font lacks, within the blocks listed in
 // build.rs, bar spaces, combining marks, format characters and controls.
 // The weights match each font's stems: Source Sans 3 at 336 / 413 / 542 for Zen 400 / 500 / 700,
@@ -13,11 +14,11 @@
 // Zen's degree sign is narrower than the font draws it.
 files! {
     ("sans", 400, "ZenKakuGothicAntique-Regular.ttf", [('°', 439)], None,
-        [("SourceSans3[wght].ttf", [("wght", 336.0)], "+−=×÷±<>")]),
+        [("SourceSans3[wght].ttf", [("wght", 336.0)], "+−=×÷±<>‐")]),
     ("sans", 500, "ZenKakuGothicAntique-Medium.ttf", [('°', 424)], None,
-        [("SourceSans3[wght].ttf", [("wght", 413.0)], "+−=×÷±<>")]),
+        [("SourceSans3[wght].ttf", [("wght", 413.0)], "+−=×÷±<>‐")]),
     ("sans", 700, "ZenKakuGothicAntique-Bold.ttf", [('°', 412)], None,
-        [("SourceSans3[wght].ttf", [("wght", 542.0)], "+−=×÷±<>")]),
+        [("SourceSans3[wght].ttf", [("wght", 542.0)], "+−=×÷±<>‐")]),
     ("serif", 500, "ShipporiMinchoB1-Medium.ttf", [], Some(SHIPPORI_KERNING),
         [("SourceSerif4[opsz,wght].ttf", [("opsz", 16.0), ("wght", 374.0)], "+−=×÷±<>")]),
     ("serif", 700, "ShipporiMinchoB1-Bold.ttf", [], Some(SHIPPORI_KERNING),
