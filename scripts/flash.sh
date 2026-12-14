@@ -141,7 +141,7 @@ if [ -n "$wifi" ]; then
         exit 1
     fi
     echo "the add-on holds app $app_id."
-    want=": app $app_id on [^,]*, confirmed; locale "
+    want=", app $app_id on [^,]*, confirmed; locale "
     [ -z "${WAIT_PACK:-}" ] || want="$want.* $pack_id, in use"
     while :; do
         if tail -n "+$from" "$addon_log" | grep -q "^INFO: device .*$want"; then
