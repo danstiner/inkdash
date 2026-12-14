@@ -103,6 +103,12 @@ pub trait Peer {
 
     fn send(&mut self, frame: &[u8]) -> Result<(), Lost>;
 
+    /// Gets what `send` queued onto the wire, waiting up to `within`. `Lost` if it did not
+    /// leave. A peer that sends at once has nothing to do.
+    fn flush(&mut self, _within: Duration) -> Result<(), Lost> {
+        Ok(())
+    }
+
     /// Waits at most `wait` for the next binary frame. Pings, pongs and other non-binary
     /// messages are the peer's to handle.
     fn recv(&mut self, wait: Duration) -> Result<Heard<'_>, Lost>;
