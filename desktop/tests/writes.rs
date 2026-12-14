@@ -43,11 +43,15 @@ fn all_writes_every_view_as_its_golden_shows_it() {
         "/../crates/ui/tests/goldens"
     ));
     for file in expected {
-        assert_eq!(
-            read_png(&out.join(&file)).unwrap(),
-            read_png(&goldens.join(&file)).unwrap(),
-            "{file}"
-        );
+        let written = read_png(&out.join(&file)).unwrap();
+        if written != read_png(&goldens.join(&file)).unwrap() {
+            // Kept where CI uploads the golden tests' mismatches, so a render that differs
+            // on another platform can be seen.
+            let keep = Path::new(env!("CARGO_TARGET_TMPDIR")).join("mismatches");
+            std::fs::create_dir_all(&keep).unwrap();
+            std::fs::copy(out.join(&file), keep.join(format!("desktop-{file}"))).unwrap();
+            panic!("{file} differs from its golden");
+        }
     }
 }
 
