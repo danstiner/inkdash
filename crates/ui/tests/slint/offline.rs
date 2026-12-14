@@ -1,4 +1,4 @@
-use golden::{eq, golden};
+use golden::{Image, eq, golden};
 use protocol::DashState;
 use render::{Pipeline, Rect, Waveform, Zones};
 use slint::ComponentHandle;
@@ -288,10 +288,8 @@ pub fn the_update_icon_is_in_the_tray_as_one_small_update() -> Result<(), String
     let back = panel.to(NO_CLOCK.offline());
     eq(back.len(), 1)?;
     eq(TRAY_PAIR.holds(back[0].0), true)?;
-    let (surface, app) = crate::show(View::Dashboard);
-    let mut widest = Widest::new(app.measure_clock_digits());
-    say_look(&app, &sample_state(), NO_CLOCK.offline(), &mut widest);
-    let tray = crate::page(&surface)
+    // What the panel itself shows, so a download icon left over would be ink beside the cloud.
+    let tray = Image::of(panel.p.shown())
         .crop(TRAY_PAIR)
         .ink()
         .ok_or("nothing is drawn")?;

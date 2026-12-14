@@ -25,7 +25,8 @@ mod start;
 mod streak;
 
 pub use client::{
-    End, Idle, Settings, Stored, Timing, Updates, Wifi, connected_line, offers, plain, run, session,
+    End, Idle, Parts, Settings, Stored, Timing, Tray, Updates, Wifi, connected_line, offers, plain,
+    run, session,
 };
 pub use pull::{Begin, Fault, Heard, Lost, Pace, Peer, Pulled, Target, pull};
 pub use rules::{Change, Changes, GRACE, Link, Status, backoff};
