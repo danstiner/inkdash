@@ -26,7 +26,8 @@ pub struct Home {
     pub time_zone: Option<String>,
 }
 
-/// A weather entity whose twice-daily forecast periods are kept in `out`.
+/// A weather entity whose twice-daily forecast periods are kept in `out`: those of the latest
+/// forecast Home Assistant gave, none when it has none.
 pub struct Weather {
     pub entity: EntityId,
     pub out: watch::Sender<Option<Vec<Period>>>,
@@ -43,8 +44,8 @@ pub enum Fatal {
 ///
 /// `states` is cleared when a connection drops; the next subscription sends every state again.
 /// The weather entity is subscribed too, so its state reaches `states`. `weather.out` is the
-/// latest non-empty forecast's periods, none until the first; `null`, an empty forecast, a
-/// refused subscription and a lost connection leave it alone.
+/// latest forecast's periods; `null`, an empty forecast, a refused subscription and a lost
+/// connection make it none.
 pub async fn run(
     url: &str,
     token: Secret,
@@ -68,6 +69,9 @@ pub async fn run(
         states.send_modify(|s| s.clear());
         // The forecast's return after a reconnect is news again.
         said.last = None;
+        if let Some(weather) = &weather {
+            no_forecast(weather);
+        }
         match ended {
             Fail::Refused => {
                 log::error!("Home Assistant refused the token");
@@ -216,6 +220,9 @@ fn publish(events: Vec<Event>, out: &Out, counted: &mut bool, said: &mut Said) -
                 }
             }
             Event::ForecastRefused(code) => {
+                if let Some(weather) = weather {
+                    no_forecast(weather);
+                }
                 // The entity and the code's message are left out: the entity names the house.
                 let why = match code.as_str() {
                     "invalid_entity_id" | "forecast_not_supported" => {
@@ -263,6 +270,12 @@ fn publish(events: Vec<Event>, out: &Out, counted: &mut bool, said: &mut Said) -
     read_config
 }
 
+/// Makes the periods none. The device is not told yet: it keeps what it last received until its
+/// own staleness rule hides it.
+fn no_forecast(weather: &Weather) {
+    weather.out.send_if_modified(|p| p.take().is_some());
+}
+
 fn forecast_arrived(items: &serde_json::Value, weather: &Weather, said: &mut Said) {
     // `null` is what Home Assistant sends for a forecast it has gone without.
     let parsed = forecast::parse(items).unwrap_or_default();
@@ -285,7 +298,7 @@ fn forecast_arrived(items: &serde_json::Value, weather: &Weather, said: &mut Sai
         );
     }
     if parsed.periods.is_empty() {
-        // The held periods stay.
+        no_forecast(weather);
         if said.changed(Status::Null) {
             log::info!("Home Assistant has no forecast now");
         }

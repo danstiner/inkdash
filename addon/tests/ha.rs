@@ -266,26 +266,34 @@ async fn a_new_forecast_replaces_the_periods() {
     );
 }
 
-#[tokio::test]
-async fn a_null_forecast_keeps_the_periods_and_the_connection() {
-    let fake = Fake::start(vec![Serve]).await;
-    let (_task, home, mut periods) = start_forecast(&fake);
-    let held = has_periods(&mut periods).await;
-    fake.push_forecast("forecast_null");
-    settle().await;
-    assert_eq!(*periods.borrow(), Some(held));
-    assert!(home.borrow().connected);
-    assert_eq!(fake.connects.lock().unwrap().len(), 1);
+/// The periods, once they are none.
+async fn none_comes(rx: &mut watch::Receiver<Option<Vec<Period>>>) {
+    bounded("none periods", rx.wait_for(Option::is_none))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
-async fn an_empty_forecast_keeps_the_periods() {
+async fn a_null_forecast_makes_the_periods_none_and_a_new_one_replaces_none() {
+    let fake = Fake::start(vec![Serve]).await;
+    let (_task, home, mut periods) = start_forecast(&fake);
+    has_periods(&mut periods).await;
+    fake.push_forecast("forecast_null");
+    none_comes(&mut periods).await;
+    assert!(home.borrow().connected);
+    assert_eq!(fake.connects.lock().unwrap().len(), 1);
+    fake.push_forecast("forecast_changed");
+    let got = periods_are(&mut periods, |p| p.len() == 1).await;
+    assert_eq!(got[0].condition, Some(Condition::Snowy));
+}
+
+#[tokio::test]
+async fn an_empty_forecast_makes_the_periods_none() {
     let fake = Fake::start(vec![Serve]).await;
     let (_task, _home, mut periods) = start_forecast(&fake);
-    let held = has_periods(&mut periods).await;
+    has_periods(&mut periods).await;
     fake.push_forecast("forecast_empty");
-    settle().await;
-    assert_eq!(*periods.borrow(), Some(held));
+    none_comes(&mut periods).await;
 }
 
 #[tokio::test]
@@ -342,25 +350,26 @@ async fn a_refused_subscription_is_tried_again_on_the_same_connection() {
 }
 
 #[tokio::test]
-async fn a_refused_subscription_keeps_the_periods() {
+async fn a_refused_subscription_leaves_the_periods_none() {
     let fake = Fake::start(vec![Lose, Serve]).await;
     let (_task, _home, mut periods) = start_forecast(&fake);
-    let held = has_periods(&mut periods).await;
+    has_periods(&mut periods).await;
     // The next connection's subscription is refused.
     fake.set_forecast("forecast_not_found");
+    none_comes(&mut periods).await;
     until_connects(&fake, 2).await;
-    settle().await;
-    assert_eq!(*periods.borrow(), Some(held));
+    assert_eq!(*periods.borrow(), None);
 }
 
 #[tokio::test]
-async fn a_lost_connection_keeps_the_periods() {
+async fn a_lost_connection_makes_the_periods_none() {
     // Every connection after the first is dropped, so none holds for as long as the test looks.
     let fake = Fake::start(vec![Lose, Drop]).await;
     let (_task, _home, mut periods) = start_forecast(&fake);
-    let held = has_periods(&mut periods).await;
+    has_periods(&mut periods).await;
+    none_comes(&mut periods).await;
     until_connects(&fake, 3).await;
-    assert_eq!(*periods.borrow(), Some(held));
+    assert_eq!(*periods.borrow(), None);
 }
 
 #[tokio::test]

@@ -20,7 +20,7 @@ pub struct Period {
 #[derive(Debug, Default, PartialEq)]
 pub struct Parsed {
     pub periods: Vec<Period>,
-    /// Items without a usable time (before 1970 or after the year 7500) or a day/night flag.
+    /// Items without a usable time (before 1970 or after the year 8300) or a day/night flag.
     pub skipped: usize,
     /// Items whose condition is not a known word.
     pub unknown: usize,
