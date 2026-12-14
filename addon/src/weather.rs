@@ -1,126 +1,86 @@
-//! The forecast, shaped into days, and the current temperature.
+//! The forecast shaped into days, and the current temperature.
 
 use std::collections::BTreeMap;
 
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use protocol::weather::{self, BadDays, DAYS_MAX, Day, Reading, UtcSeconds};
+use protocol::weather::{self, DAYS_MAX, Day, Reading, UtcSeconds};
 
-use crate::ha::forecast::{Forecast, Period};
+use crate::ha::forecast::Period;
 use crate::ha::states::State;
 
 /// A night that starts before this local hour belongs to the day before.
 const NIGHT_ENDS_AT: i8 = 6;
 
-/// The last good forecast and current reading: an empty forecast or a missing reading leaves
-/// the held one in place.
+/// The forecast to send: `periods` as days from the house's local date at the entity's
+/// `last_updated`, with the entity's reading.
 ///
-/// The forecast is dated by the weather entity's `last_updated`, not the add-on's clock:
-/// Home Assistant resends its cached forecast after an add-on restart, and the clock would
-/// date that old forecast as new.
-#[derive(Debug, Default)]
-pub struct Held {
-    forecast: Option<Given>,
-    current: Option<Reading>,
-}
-
-#[derive(Debug)]
-struct Given {
-    /// None until the entity's state has arrived.
-    as_of: Option<Timestamp>,
-    periods: Vec<Period>,
-}
-
-impl Held {
-    /// Takes `latest` unless it is empty, stamped with `entity`'s `last_updated`.
-    pub fn forecast_given(&mut self, latest: &Forecast, entity: Option<&State>) {
-        if !latest.periods.is_empty() {
-            self.forecast = Some(Given {
-                as_of: entity.and_then(updated),
-                periods: latest.periods.clone(),
-            });
+/// The entity's stamp dates the forecast, not the add-on's clock: after an add-on restart
+/// Home Assistant resends its cached forecast, which the clock would date as new.
+pub fn forecast(periods: &[Period], entity: &State, zone: &TimeZone) -> weather::Forecast {
+    let as_of = Timestamp::from_millisecond(entity.last_updated.0)
+        .expect("a state's last_updated was parsed from a timestamp");
+    let first = epoch_day(zone.to_datetime(as_of).date());
+    let by_day = days(periods, zone);
+    let mut days = [Day::EMPTY; DAYS_MAX];
+    for (i, day) in days.iter_mut().enumerate() {
+        if let Some(found) = by_day.get(&(first + i as i32)) {
+            *day = *found;
         }
     }
-
-    /// Takes the reading in the weather entity's state, if it has one now.
-    pub fn state_given(&mut self, state: Option<&State>) {
-        if let Some(reading) = state.and_then(reading) {
-            self.current = Some(reading);
-        }
-        if let Some(given) = self.forecast.as_mut().filter(|g| g.as_of.is_none()) {
-            given.as_of = state.and_then(updated);
-        }
-    }
-
-    /// The weather to send; None until a forecast and the entity's state have been given.
-    pub fn weather(&self, zone: &TimeZone) -> Option<Weather> {
-        let given = self.forecast.as_ref()?;
-        Some(Weather::of(
-            &given.periods,
-            given.as_of?,
-            zone,
-            self.current,
-        ))
+    weather::Forecast {
+        as_of: UtcSeconds(as_of.as_second()),
+        date: weather::Date(first),
+        days,
+        current: reading(entity),
     }
 }
 
-fn updated(state: &State) -> Option<Timestamp> {
-    Timestamp::from_millisecond(state.last_updated.0).ok()
+/// The temperature in the entity's state, dated by its `last_updated`.
+///
+/// None when the entity is `unavailable` or `unknown`, or has no usable temperature. Whole
+/// degrees of Home Assistant's unit. The entity has no observation time, and its state is not
+/// rewritten while nothing changes, so a steady temperature can age out on the device.
+pub fn reading(entity: &State) -> Option<Reading> {
+    if matches!(entity.state.as_str(), "unavailable" | "unknown") {
+        return None;
+    }
+    let t = entity.attributes.get("temperature")?.as_f64()?.round();
+    if !(f64::from(i16::MIN)..=f64::from(i16::MAX)).contains(&t) {
+        return None;
+    }
+    Some(Reading {
+        degrees: t as i16,
+        observed: UtcSeconds(entity.last_updated.0.div_euclid(1000)),
+    })
 }
 
-/// A [`weather::Forecast`] that owns its days.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Weather {
-    pub as_of: UtcSeconds,
-    pub date: weather::Date,
-    pub days: Vec<Day>,
-    pub current: Option<Reading>,
-}
-
-impl Weather {
-    /// The days from the house's local date at `as_of`: earlier days are dropped, a day
-    /// without periods is a gap, and a trailing gap is left off. A pure function of its
-    /// arguments.
-    pub fn of(
-        periods: &[Period],
-        as_of: Timestamp,
-        zone: &TimeZone,
-        current: Option<Reading>,
-    ) -> Weather {
-        let today = zone.to_datetime(as_of).date();
-        let first = epoch_day(today);
-        let paired = pair(periods, zone);
-        let mut days: Vec<Day> = (0..DAYS_MAX as i32)
-            .map(|i| paired.get(&(first + i)).map_or(GAP, Paired::day))
-            .collect();
-        while days.last() == Some(&GAP) {
-            days.pop();
-        }
-        Weather {
-            as_of: UtcSeconds(as_of.as_second()),
-            date: weather::Date(first),
-            days,
-            current,
+/// Each local day with periods, by its number since the epoch.
+fn days(periods: &[Period], zone: &TimeZone) -> BTreeMap<i32, Day> {
+    let mut paired: BTreeMap<i32, Paired> = BTreeMap::new();
+    for period in periods {
+        let start = Timestamp::from_millisecond(period.start.0)
+            .expect("a period's start was parsed from a timestamp");
+        let local = zone.to_datetime(start);
+        let date = local.date();
+        if period.daytime {
+            paired.entry(epoch_day(date)).or_default().day = Some(period);
+        } else {
+            let owner = if local.hour() < NIGHT_ENDS_AT {
+                date.yesterday().expect("a forecast date has a day before")
+            } else {
+                date
+            };
+            paired
+                .entry(epoch_day(owner))
+                .or_default()
+                .nights
+                .push(period);
         }
     }
-
-    pub fn forecast(&self) -> Result<weather::Forecast<'_>, BadDays> {
-        Ok(weather::Forecast {
-            as_of: self.as_of,
-            date: self.date,
-            days: weather::Days::new(&self.days)?,
-            current: self.current,
-        })
-    }
+    paired.into_iter().map(|(n, p)| (n, p.day())).collect()
 }
-
-/// A day nothing is known about; the device draws no row for it.
-const GAP: Day = Day {
-    condition: None,
-    high: None,
-    low: None,
-};
 
 /// The periods of one local day.
 #[derive(Default)]
@@ -128,31 +88,6 @@ struct Paired<'p> {
     day: Option<&'p Period>,
     /// Every night; one without a temperature gives a condition but not a low.
     nights: Vec<&'p Period>,
-}
-
-/// By the day's number since the epoch.
-fn pair<'p>(periods: &'p [Period], zone: &TimeZone) -> BTreeMap<i32, Paired<'p>> {
-    let mut days: BTreeMap<i32, Paired> = BTreeMap::new();
-    for period in periods {
-        let start = Timestamp::from_millisecond(period.start.0)
-            .expect("a period's start was parsed from a timestamp");
-        let local = zone.to_datetime(start);
-        let date = local.date();
-        if period.daytime {
-            days.entry(epoch_day(date)).or_default().day = Some(period);
-        } else {
-            let owner = if local.hour() < NIGHT_ENDS_AT {
-                date.yesterday().expect("a forecast date has a day before")
-            } else {
-                date
-            };
-            days.entry(epoch_day(owner))
-                .or_default()
-                .nights
-                .push(period);
-        }
-    }
-    days
 }
 
 impl Paired<'_> {
@@ -186,26 +121,6 @@ fn epoch_day(date: Date) -> i32 {
         .until(date)
         .expect("a forecast date is in range")
         .get_days()
-}
-
-/// The temperature in a weather entity's state, in whole degrees of Home Assistant's unit,
-/// dated by the state's `last_updated`, since the entity carries no observation time. The
-/// state isn't rewritten while nothing in it changes, so a steady temperature can age out on
-/// the device before the station's next report.
-///
-/// None when the entity is `unavailable` or `unknown`, or has no usable temperature.
-fn reading(state: &State) -> Option<Reading> {
-    if matches!(state.state.as_str(), "unavailable" | "unknown") {
-        return None;
-    }
-    let t = state.attributes.get("temperature")?.as_f64()?.round();
-    if !(f64::from(i16::MIN)..=f64::from(i16::MAX)).contains(&t) {
-        return None;
-    }
-    Some(Reading {
-        degrees: t as i16,
-        observed: UtcSeconds(state.last_updated.0.div_euclid(1000)),
-    })
 }
 
 #[cfg(test)]
@@ -261,8 +176,15 @@ mod tests {
         ]
     }
 
-    fn weather(periods: &[Period], now: &str) -> Weather {
-        Weather::of(periods, at(now), &zone(), None)
+    /// Four days from `days`, the rest empty.
+    fn four(days: &[Day]) -> [Day; DAYS_MAX] {
+        let mut all = [Day::EMPTY; DAYS_MAX];
+        all[..days.len()].copy_from_slice(days);
+        all
+    }
+
+    fn weather(periods: &[Period], now: &str) -> weather::Forecast {
+        forecast(periods, &state_at("cloudy", json!({}), now), &zone())
     }
 
     #[test]
@@ -274,13 +196,13 @@ mod tests {
         );
         assert_eq!(
             w.days,
-            [
+            four(&[
                 // Thursday's low is the coldest of its evening and the night after midnight.
                 day(Some(Rainy), Some(54), Some(41)),
                 day(Some(Rainy), Some(50), Some(39)),
                 day(Some(Cloudy), Some(47), Some(36)),
                 day(Some(PartlyCloudy), Some(49), Some(38)),
-            ]
+            ])
         );
     }
 
@@ -296,10 +218,10 @@ mod tests {
         let w = weather(&p, "2026-11-26T08:00");
         assert_eq!(
             w.days,
-            [
+            four(&[
                 day(Some(Sunny), Some(50), Some(30)),
                 day(Some(Hail), None, Some(20)),
-            ]
+            ])
         );
     }
 
@@ -307,7 +229,7 @@ mod tests {
     fn a_night_only_day_takes_the_nights_condition() {
         let p = [period("2026-11-26T18:00", false, Some(Cloudy), 42)];
         let w = weather(&p, "2026-11-26T17:00");
-        assert_eq!(w.days, [day(Some(Cloudy), None, Some(42))]);
+        assert_eq!(w.days, four(&[day(Some(Cloudy), None, Some(42))]));
     }
 
     #[test]
@@ -325,13 +247,13 @@ mod tests {
         let mut night = period("2026-11-26T18:00", false, Some(Fog), 0);
         night.temperature = None;
         let w = weather(&[night], "2026-11-26T17:00");
-        assert_eq!(w.days, [day(Some(Fog), None, None)]);
+        assert_eq!(w.days, four(&[day(Some(Fog), None, None)]));
         // With a colder night that has a temperature, that one gives both.
         let mut unmeasured = period("2026-11-26T18:00", false, Some(Fog), 0);
         unmeasured.temperature = None;
         let measured = period("2026-11-27T00:00", false, Some(Hail), 30);
         let w = weather(&[unmeasured, measured], "2026-11-26T17:00");
-        assert_eq!(w.days, [day(Some(Hail), None, Some(30))]);
+        assert_eq!(w.days, four(&[day(Some(Hail), None, Some(30))]));
     }
 
     #[test]
@@ -341,7 +263,7 @@ mod tests {
         let mut night_p = period("2026-11-27T00:00", false, Some(Cloudy), 0);
         night_p.temperature = None;
         let w = weather(&[day_p, night_p], "2026-11-26T08:00");
-        assert_eq!(w.days, [day(Some(Rainy), None, None)]);
+        assert_eq!(w.days, four(&[day(Some(Rainy), None, None)]));
     }
 
     #[test]
@@ -349,7 +271,7 @@ mod tests {
         let mut p = period("2026-11-26T06:00", true, None, 50);
         p.condition = None;
         let w = weather(&[p], "2026-11-26T08:00");
-        assert_eq!(w.days, [day(None, Some(50), None)]);
+        assert_eq!(w.days, four(&[day(None, Some(50), None)]));
     }
 
     #[test]
@@ -359,8 +281,8 @@ mod tests {
             w.date,
             weather::Date(epoch_day("2026-11-28".parse().unwrap()))
         );
-        assert_eq!(w.days.len(), 2);
         assert_eq!(w.days[0], day(Some(Cloudy), Some(47), Some(36)));
+        assert_eq!(w.days[2], Day::EMPTY);
     }
 
     #[test]
@@ -375,7 +297,7 @@ mod tests {
     }
 
     #[test]
-    fn more_than_five_days_are_trimmed_to_five() {
+    fn days_past_the_fourth_are_left_out() {
         let p: Vec<Period> = (26..=30)
             .chain(1..=3)
             .map(|d| {
@@ -389,13 +311,11 @@ mod tests {
             })
             .collect();
         let w = weather(&p, "2026-11-26T08:00");
-        assert_eq!(w.days.len(), 5);
-        assert_eq!(w.days[4].high, Some(40 + 30));
-        assert!(w.forecast().is_ok());
+        assert_eq!(w.days[3].high, Some(40 + 29));
     }
 
     #[test]
-    fn a_gap_is_a_day_with_nothing_so_the_rest_keep_their_place() {
+    fn a_day_with_nothing_is_empty_and_the_rest_keep_their_place() {
         // Nothing for Friday: Saturday must still be day 2.
         let p = [
             period("2026-11-26T06:00", true, Some(Rainy), 54),
@@ -404,37 +324,28 @@ mod tests {
         let w = weather(&p, "2026-11-26T08:00");
         assert_eq!(
             w.days,
-            [
+            four(&[
                 day(Some(Rainy), Some(54), None),
-                day(None, None, None),
+                Day::EMPTY,
                 day(Some(Cloudy), Some(47), None),
-            ]
+            ])
         );
-        let sent = w.forecast().unwrap();
-        // Decoded, Saturday is still the third day of the forecast.
-        let bytes = minicbor::to_vec(sent).unwrap();
-        let sent: weather::Forecast = minicbor::decode(&bytes).unwrap();
-        assert_eq!(sent.days.iter().count(), 3);
-        let first = i64::from(sent.date.0);
-        let saturday = sent.days.iter().position(|d| d.high == Some(47)).unwrap();
-        assert_eq!(
-            first + saturday as i64,
-            i64::from(epoch_day("2026-11-28".parse().unwrap()))
-        );
+        let bytes = minicbor::to_vec(w).unwrap();
+        assert_eq!(minicbor::decode::<weather::Forecast>(&bytes).unwrap(), w);
     }
 
     #[test]
     fn a_first_day_without_periods_is_a_leading_gap() {
         let w = weather(&feed(), "2026-11-25T08:00");
-        assert_eq!(w.days[0], day(None, None, None));
+        assert_eq!(w.days[0], Day::EMPTY);
         assert_eq!(w.days[1], day(Some(Rainy), Some(54), Some(41)));
     }
 
     #[test]
-    fn a_trailing_gap_is_left_off() {
+    fn trailing_days_without_periods_are_empty() {
         let w = weather(&feed(), "2026-11-30T08:00");
         // Only Monday's night after midnight is left, and it belongs to Sunday.
-        assert!(w.days.is_empty());
+        assert_eq!(w.days, [Day::EMPTY; DAYS_MAX]);
     }
 
     #[test]
@@ -452,10 +363,10 @@ mod tests {
         let w = weather(&p, "2027-03-13T08:00");
         assert_eq!(
             w.days,
-            [
+            four(&[
                 day(Some(Sunny), Some(60), Some(40)),
                 day(Some(Rainy), Some(55), Some(43)),
-            ]
+            ])
         );
         // As of the evening before, the date is still the 13th, though in UTC it is the 14th.
         let w = weather(&p, "2027-03-13T20:00");
@@ -466,69 +377,23 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_forecast_is_not_held() {
-        let mut held = Held::default();
-        let entity = state_at("cloudy", json!({}), "2026-11-26T08:00");
-        held.forecast_given(&Forecast { periods: feed() }, Some(&entity));
-        // `null`, an unavailable entity and a lost connection all arrive as no periods, and
-        // the entity's later stamp does not move the held forecast's.
-        let later = state_at("unavailable", json!({}), "2026-11-26T09:00");
-        held.forecast_given(&Forecast::default(), Some(&later));
-        let w = held.weather(&zone()).unwrap();
-        assert_eq!(w.as_of, UtcSeconds(at("2026-11-26T08:00").as_second()));
-        assert_eq!(w.days.len(), 4);
-    }
-
-    #[test]
-    fn nothing_is_held_before_a_forecast() {
-        let mut held = Held::default();
-        let entity = state_at("cloudy", json!({}), "2026-11-26T09:00");
-        held.forecast_given(&Forecast::default(), Some(&entity));
-        assert_eq!(held.weather(&zone()), None);
-    }
-
-    #[test]
-    fn a_restart_gives_the_same_cached_forecast_the_same_stamp() {
+    fn the_same_inputs_give_the_same_forecast() {
+        // A restart: Home Assistant resends the cache, and the entity's stamp is unchanged.
         let entity = state_at("cloudy", json!({"temperature": 7}), "2026-11-26T08:00");
-        let cached = Forecast { periods: feed() };
-        let mut before = Held::default();
-        before.state_given(Some(&entity));
-        before.forecast_given(&cached, Some(&entity));
-        // The add-on restarts hours later; Home Assistant sends the same cache again.
-        let mut after = Held::default();
-        after.forecast_given(&cached, Some(&entity));
-        after.state_given(Some(&entity));
-        let (a, b) = (
-            before.weather(&zone()).unwrap(),
-            after.weather(&zone()).unwrap(),
-        );
-        assert_eq!(a.as_of, UtcSeconds(at("2026-11-26T08:00").as_second()));
-        assert_eq!((a.as_of, a.date), (b.as_of, b.date));
-        assert_eq!(a, b);
+        let first = forecast(&feed(), &entity, &zone());
+        let again = forecast(&feed(), &entity, &zone());
+        assert_eq!(first, again);
+        assert_eq!(first.as_of, UtcSeconds(at("2026-11-26T08:00").as_second()));
     }
 
     #[test]
-    fn a_forecast_before_the_entity_waits_for_its_stamp() {
-        let mut held = Held::default();
-        held.forecast_given(&Forecast { periods: feed() }, None);
-        assert_eq!(held.weather(&zone()), None);
-        held.state_given(Some(&state_at("cloudy", json!({}), "2026-11-26T08:00")));
-        assert_eq!(held.weather(&zone()).unwrap().days.len(), 4);
-    }
-
-    #[test]
-    fn the_latest_forecast_alone_decides_what_is_held() {
-        let entity = state_at("cloudy", json!({}), "2026-11-26T08:00");
-        let earlier = Forecast {
-            periods: vec![period("2026-11-26T06:00", true, Some(Snowy), 20)],
-        };
-        let latest = Forecast { periods: feed() };
-        let mut used = Held::default();
-        used.forecast_given(&earlier, Some(&entity));
-        used.forecast_given(&latest, Some(&entity));
-        let mut fresh = Held::default();
-        fresh.forecast_given(&latest, Some(&entity));
-        assert_eq!(used.weather(&zone()), fresh.weather(&zone()));
+    fn the_forecast_carries_the_entitys_reading_and_encodes() {
+        let entity = state_at("cloudy", json!({"temperature": 7.6}), "2026-11-26T08:00");
+        let f = forecast(&feed(), &entity, &zone());
+        assert_eq!(f.current, reading(&entity));
+        assert_eq!(f.current.map(|r| r.degrees), Some(8));
+        let bytes = minicbor::to_vec(f).unwrap();
+        assert_eq!(minicbor::decode::<weather::Forecast>(&bytes).unwrap(), f);
     }
 
     fn state_at(s: &str, attributes: serde_json::Value, local: &str) -> State {
@@ -575,29 +440,5 @@ mod tests {
         assert_eq!(reading(&state("sunny", json!({}))), None);
         assert_eq!(reading(&state("sunny", json!({"temperature": null}))), None);
         assert_eq!(reading(&state("sunny", json!({"temperature": 1e9}))), None);
-    }
-
-    #[test]
-    fn an_unavailable_entity_keeps_the_last_reading_with_its_own_time() {
-        let mut held = Held::default();
-        let entity = state_at("cloudy", json!({"temperature": 7}), "2026-11-26T08:00");
-        held.forecast_given(&Forecast { periods: feed() }, Some(&entity));
-        held.state_given(Some(&entity));
-        held.state_given(Some(&state("unavailable", json!({}))));
-        held.state_given(None);
-        let w = held.weather(&zone()).unwrap();
-        assert_eq!(w.current.map(|r| r.degrees), Some(7));
-    }
-
-    #[test]
-    fn the_weather_encodes_as_a_forecast() {
-        let mut w = weather(&feed(), "2026-11-26T08:00");
-        w.current = Some(Reading {
-            degrees: 8,
-            observed: w.as_of,
-        });
-        let sent = w.forecast().unwrap();
-        assert_eq!(sent.days.iter().count(), 4);
-        assert_eq!(sent.current, w.current);
     }
 }

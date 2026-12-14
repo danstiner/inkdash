@@ -17,12 +17,6 @@ pub struct Period {
     pub condition: Option<Condition>,
 }
 
-/// The latest forecast; empty until one arrives.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Forecast {
-    pub periods: Vec<Period>,
-}
-
 #[derive(Debug, PartialEq)]
 pub struct Parsed {
     pub periods: Vec<Period>,
