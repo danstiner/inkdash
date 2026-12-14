@@ -11,7 +11,7 @@
 // The emoji file is built from its source (fontprep::emoji_font) at the axis value given there:
 // the single-code-point emoji no text file has, with Zen Medium's vertical metrics. It is last, so
 // text families come first in every fallback list.
-// Zen's degree sign is followed by the space its quote marks have, not its own wider one.
+// Zen's degree sign is followed by the space its straight quote marks have, not its own wider one.
 files! {
     ("sans", 400, "ZenKakuGothicAntique-Regular.ttf", [('°', 339)], None,
         [("SourceSans3[wght].ttf", [("wght", 336.0)], "+−=×÷±<>‐")]),
