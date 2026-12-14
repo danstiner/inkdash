@@ -1,8 +1,10 @@
-//! The icons follow Lucide's conventions (a 24 grid, stroke 2, round caps and joins; the
-//! licence is LICENSE-lucide.txt). Those taken from Lucide say so in a comment; the rest are our
-//! own drawings in that style. The form is `v1 <w> <h>`, then layers separated by `;`. A layer is
-//! `f` (a fill), `e` (an even-odd fill) or `s<width>` (a stroke), a space, and absolute
-//! `M L Q C Z` commands whose numbers have at most two decimals.
+//! Our own icons follow Lucide's conventions (a 24 grid, stroke 2, round caps and joins). The icons
+//! taken from Lucide itself, with its licence, are in the `lucide` module. The form is `v1 <w>
+//! <h>`, then layers separated by `;`. A layer is `f` (a fill), `e` (an even-odd fill) or
+//! `s<width>` (a stroke), a space, and absolute `M L Q C Z` commands whose numbers have at most two
+//! decimals.
+
+mod lucide;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -10,16 +12,12 @@ use std::collections::HashMap;
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 use zeno::{Cap, Fill, Join, Mask, Point, Scratch, Stroke, Verb};
 
-pub const ICONS: [(&str, &str); 24] = [
-    ("plus", "v1 24 24;s2 M5 12L19 12M12 5L12 19"),
-    ("minus", "v1 24 24;s2 M5 12L19 12"),
-    // Lucide's lightbulb, its arc as cubics.
-    (
-        "bulb",
-        "v1 24 24;s2 M15 14C15.2 13 15.7 12.3 16.5 11.5C17.5 10.6 18 9.3 18 8C18 4.69 15.31 2 12 2C8.69 2 6 4.69 6 8C6 9 6.2 10.2 7.5 11.5C8.2 12.2 8.8 13 9 14M9 18L15 18M10 22L14 22",
-    ),
-    // Lucide's check.
-    ("check", "v1 24 24;s2 M20 6L9 17L4 12"),
+/// Every icon by name, in the order the gallery shows them.
+pub const ICONS: [(&str, &str); 25] = [
+    lucide::PLUS,
+    lucide::MINUS,
+    lucide::BULB,
+    lucide::CHECK,
     ("chevron-up", "v1 24 24;s2 M4 17L12 7L20 17"),
     ("chevron-down", "v1 24 24;s2 M4 7L12 17L20 7"),
     // The up chevron with x and y swapped.
@@ -28,87 +26,66 @@ pub const ICONS: [(&str, &str); 24] = [
         "close",
         "v1 24 24;s2 M4.63 4.63L19.38 19.38M19.38 4.63L4.63 19.38",
     ),
-    // Lucide's cloud-off, its arcs as cubics.
-    (
-        "cloud-off",
-        "v1 24 24;s2 M2 2L22 22M5.78 5.78C2.91 7.27 1.43 10.52 2.2 13.66C2.96 16.79 5.77 19 9 19L17.5 19C17.94 19 18.38 18.94 18.81 18.81M21.53 16.5C22.22 15.1 22.15 13.45 21.32 12.13C20.5 10.8 19.06 10 17.5 10L15.71 10C14.93 7.39 12.7 5.46 10 5.07",
-    ),
-    // The weather conditions, in the protocol's order; arcs as cubics, a dot as a
-    // short round-capped stroke or a filled circle.
-    // Lucide's moon in its earlier form.
-    (
-        "weather-clear-night",
-        "v1 24 24;s2 M12 3C9.51 5.49 9.51 9.51 12 12C14.49 14.49 18.51 14.49 21 12C21 16.97 16.97 21 12 21C7.03 21 3 16.97 3 12C3 7.03 7.03 3 12 3Z",
-    ),
-    // Ours: a cloud drawn in Lucide's style, a little smaller than its own.
+    lucide::CLOUD_OFF,
+    lucide::DOWNLOAD,
+    lucide::WEATHER_CLEAR_NIGHT,
+    // Ours, a cloud in Lucide's style, smaller than its own.
     (
         "weather-cloudy",
         "v1 24 24;s2 M7 18C4.51 17.83 2.63 15.69 2.8 13.2C2.97 10.71 5.11 8.83 7.6 9C8.72 6.99 10.98 5.88 13.26 6.24C15.54 6.6 17.35 8.34 17.8 10.6C19.51 11.07 20.67 12.65 20.59 14.42C20.52 16.19 19.24 17.67 17.5 18Z",
     ),
-    // Lucide's triangle-exclamation-point, its arcs as cubics.
-    (
-        "weather-exceptional",
-        "v1 24 24;s2 M21.73 18L13.73 4C13.37 3.37 12.71 2.99 11.99 2.99C11.27 2.99 10.61 3.37 10.25 4L2.25 18C1.89 18.62 1.89 19.39 2.25 20.01C2.62 20.63 3.28 21.01 4 21L20 21C20.71 21 21.37 20.62 21.73 20C22.09 19.38 22.09 18.62 21.73 18M12 9L12 13M12 17L12.01 17",
-    ),
-    // Ours: the cloud over two lines, after Lucide's cloud-fog.
+    lucide::WEATHER_EXCEPTIONAL,
+    // Ours, our cloud over two bars, after Lucide `cloud-fog`.
     (
         "weather-fog",
-        "v1 24 24;s2 M7 14C4.51 13.83 2.63 11.69 2.8 9.2C2.97 6.71 5.11 4.83 7.6 5C8.72 2.99 10.98 1.88 13.26 2.24C15.54 2.6 17.35 4.34 17.8 6.6C19.51 7.07 20.67 8.65 20.59 10.42C20.52 12.19 19.24 13.67 17.5 14ZM5 17L19 17M7 21L17 21",
+        "v1 24 24;s2 M4 13.58C3.18 12.7 2.71 11.5 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.56 12.11 20.35 12.76 20 13.31M7.18 16L17.04 16M9.18 20L18.04 20",
     ),
-    // Ours: the cloud over three dots, after Lucide's cloud-hail.
+    // Ours, our cloud over short strokes, after Lucide `cloud-hail`.
     (
         "weather-hail",
-        "v1 24 24;s2 M7 15C4.51 14.83 2.63 12.69 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.52 13.19 19.24 14.67 17.5 15Z;f M9.4 19C9.4 19.77 8.77 20.4 8 20.4C7.23 20.4 6.6 19.77 6.6 19C6.6 18.23 7.23 17.6 8 17.6C8.77 17.6 9.4 18.23 9.4 19Z;f M13.4 21C13.4 21.77 12.77 22.4 12 22.4C11.23 22.4 10.6 21.77 10.6 21C10.6 20.23 11.23 19.6 12 19.6C12.77 19.6 13.4 20.23 13.4 21Z;f M17.4 19C17.4 19.77 16.77 20.4 16 20.4C15.23 20.4 14.6 19.77 14.6 19C14.6 18.23 15.23 17.6 16 17.6C16.77 17.6 17.4 18.23 17.4 19Z",
+        "v1 24 24;s2 M4 13.58C3.18 12.7 2.71 11.5 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.56 12.11 20.35 12.76 20 13.31M8 12L8 14M8 18L8.01 18M12 14L12 16M12 20L12.01 20M16 12L16 14M16 18L16.01 18",
     ),
-    // Ours: the cloud over a bolt, after Lucide's cloud-lightning.
+    // Ours, our cloud over Lucide's `cloud-lightning` bolt shape, moved up one.
     (
         "weather-lightning",
-        "v1 24 24;s2 M7 15C4.51 14.83 2.63 12.69 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.52 13.19 19.24 14.67 17.5 15ZM13 16L10.5 19L13.5 19L11 22",
+        "v1 24 24;s2 M6.15 14.86C4.1 14.32 2.65 12.4 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.52 13.07 19.41 14.46 17.86 14.91M13 11L10 16L14 16L11 21",
     ),
-    // Ours: the same with two rain strokes.
+    // Ours, the lightning cloud with a slanted rain stroke each side.
     (
         "weather-lightning-rainy",
-        "v1 24 24;s2 M7 15C4.51 14.83 2.63 12.69 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.52 13.19 19.24 14.67 17.5 15ZM13 16L10.5 19L13.5 19L11 22M8 18L7 21M17 18L16 21",
+        "v1 24 24;s2 M4 13.58C3.18 12.7 2.71 11.5 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.56 12.11 20.35 12.76 20 13.31M13 11L10 16L14 16L11 21M6.6 17L4.89 21M18.2 17L16.49 21",
     ),
-    // Ours: after Lucide's cloud-sun, smaller.
+    // Ours, a small cloud and sun, after Lucide `cloud-sun`.
     (
         "weather-partly-cloudy",
-        "v1 24 24;s2 M12 8C12 9.66 10.66 11 9 11C7.34 11 6 9.66 6 8C6 6.34 7.34 5 9 5C10.66 5 12 6.34 12 8ZM9 2L9 3.5M3 8L4.5 8M4.8 3.8L5.8 4.8M13.2 3.8L12.2 4.8M9 20C7.07 19.86 5.61 18.18 5.75 16.25C5.89 14.32 7.57 12.86 9.5 13C10.4 11.31 12.27 10.37 14.16 10.66C16.05 10.96 17.55 12.42 17.9 14.3C19.11 14.78 19.87 15.99 19.78 17.3C19.69 18.6 18.77 19.69 17.5 20Z",
+        "v1 24 24;s2 M7 10.32C7.07 9.04 7.83 7.89 8.99 7.34C10.15 6.79 11.52 6.91 12.56 7.67M3.51 10.13L2.01 10.06M5.46 5.64L4.39 4.6M9.89 3.53L9.76 2.03M14.61 4.84L15.5 3.62M9 21C7.07 20.86 5.61 19.18 5.75 17.25C5.89 15.32 7.57 13.86 9.5 14C10.4 12.31 12.27 11.37 14.16 11.66C16.05 11.96 17.55 13.42 17.9 15.3C19.11 15.78 19.87 16.99 19.78 18.3C19.69 19.6 18.77 20.69 17.5 21Z",
     ),
-    // Ours: the cloud over three strokes, after Lucide's cloud-rain.
+    // Ours, our cloud over three slanted strokes, after Lucide `cloud-rain-wind`.
     (
         "weather-pouring",
-        "v1 24 24;s2 M7 15C4.51 14.83 2.63 12.69 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.52 13.19 19.24 14.67 17.5 15ZM8 18L6.5 22M12 18L10.5 22M16 18L14.5 22",
+        "v1 24 24;s2 M4 13.58C3.18 12.7 2.71 11.5 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.56 12.11 20.35 12.76 20 13.31M8.29 13.5L5.29 20.5M11.54 15L8.54 22M16.09 13.5L13.09 20.5",
     ),
-    // Ours: the cloud over two strokes, after Lucide's cloud-drizzle.
+    // Ours, our cloud over two slanted strokes, after Lucide `cloud-rain`.
     (
         "weather-rainy",
-        "v1 24 24;s2 M7 15C4.51 14.83 2.63 12.69 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.52 13.19 19.24 14.67 17.5 15ZM9 18L8 21M14 18L13 21",
+        "v1 24 24;s2 M5.35 14.57C3.73 13.79 2.67 12.1 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.55 12.53 20.03 13.53 19.21 14.2M10.8 12L8.23 18M15.8 12L13.23 18",
     ),
-    // Ours: the cloud over three dots, after Lucide's cloud-snow.
+    // Ours, our cloud over six dots, after Lucide `cloud-snow`.
     (
         "weather-snowy",
-        "v1 24 24;s2 M7 15C4.51 14.83 2.63 12.69 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.52 13.19 19.24 14.67 17.5 15Z;f M9.1 19C9.1 19.61 8.61 20.1 8 20.1C7.39 20.1 6.9 19.61 6.9 19C6.9 18.39 7.39 17.9 8 17.9C8.61 17.9 9.1 18.39 9.1 19Z;f M13.1 21C13.1 21.61 12.61 22.1 12 22.1C11.39 22.1 10.9 21.61 10.9 21C10.9 20.39 11.39 19.9 12 19.9C12.61 19.9 13.1 20.39 13.1 21Z;f M17.1 19C17.1 19.61 16.61 20.1 16 20.1C15.39 20.1 14.9 19.61 14.9 19C14.9 18.39 15.39 17.9 16 17.9C16.61 17.9 17.1 18.39 17.1 19Z",
+        "v1 24 24;s2 M4 13.58C3.18 12.7 2.71 11.5 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.56 12.11 20.35 12.76 20 13.31M8 13L8.01 13M8 17L8.01 17M12 15L12.01 15M12 19L12.01 19M16 13L16.01 13M16 17L16.01 17",
     ),
-    // Ours: the snowy cloud with one stroke and one dot.
+    // Ours, rain each side of two dots, after Lucide `cloud-snow`.
     (
         "weather-snowy-rainy",
-        "v1 24 24;s2 M7 15C4.51 14.83 2.63 12.69 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.52 13.19 19.24 14.67 17.5 15ZM9 18L8 21;f M15.1 20C15.1 20.61 14.61 21.1 14 21.1C13.39 21.1 12.9 20.61 12.9 20C12.9 19.39 13.39 18.9 14 18.9C14.61 18.9 15.1 19.39 15.1 20Z",
+        "v1 24 24;s2 M4 13.58C3.18 12.7 2.71 11.5 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.56 12.11 20.35 12.76 20 13.31M6.6 17L4.89 21M18.2 17L16.49 21M13 15L13.01 15M11 19L11.01 19",
     ),
-    // Lucide's sun, its numbers rounded.
-    (
-        "weather-sunny",
-        "v1 24 24;s2 M16 12C16 14.21 14.21 16 12 16C9.79 16 8 14.21 8 12C8 9.79 9.79 8 12 8C14.21 8 16 9.79 16 12ZM12 2L12 4M12 20L12 22M4.9 4.9L6.3 6.3M17.7 17.7L19.1 19.1M2 12L4 12M20 12L22 12M4.9 19.1L6.3 17.7M17.7 6.3L19.1 4.9",
-    ),
-    // Lucide's wind, its numbers rounded.
-    (
-        "weather-windy",
-        "v1 24 24;s2 M17.7 7.7C18.5 6.92 19.73 6.78 20.69 7.34C21.66 7.9 22.13 9.04 21.86 10.12C21.58 11.2 20.62 11.97 19.5 12L2 12M9.6 4.6C10.24 3.95 11.23 3.81 12.02 4.27C12.81 4.72 13.2 5.65 12.96 6.53C12.72 7.41 11.91 8.01 11 8L2 8M12.6 19.4C13.24 20.05 14.23 20.19 15.02 19.73C15.81 19.28 16.2 18.35 15.96 17.47C15.72 16.59 14.91 15.99 14 16L2 16",
-    ),
-    // Lucide's tornado, a distinct drawing from windy.
+    lucide::WEATHER_SUNNY,
+    lucide::WEATHER_WINDY,
+    // Ours, a small cloud over two wind strokes, after Lucide `wind`.
     (
         "weather-windy-variant",
-        "v1 24 24;s2 M21 4L3 4M18 8L6 8M19 12L9 12M16 16L10 16M11 20L9 20",
+        "v1 24 24;s2 M5.26 11.4C3.33 11.26 1.87 9.58 2.01 7.65C2.15 5.72 3.83 4.26 5.76 4.4C6.66 2.71 8.53 1.77 10.42 2.06C12.31 2.36 13.81 3.82 14.16 5.7C15.37 6.18 16.13 7.39 16.04 8.7C15.95 10 15.03 11.09 13.76 11.4ZM18.8 11.4C19.49 10.88 20.45 10.86 21.16 11.37C21.87 11.87 22.17 12.78 21.91 13.61C21.64 14.44 20.87 15 20 15L2 15M14.6 21.7C15.12 22.09 15.83 22.1 16.37 21.72C16.9 21.35 17.13 20.67 16.93 20.04C16.73 19.42 16.15 19 15.5 19L2 19",
     ),
 ];
 

@@ -441,6 +441,7 @@ async fn serve_gets_a_device_its_state() {
         rx,
         || context(NOW),
         timing,
+        None,
     ));
 
     let mut request = url.into_client_request().unwrap();
@@ -513,6 +514,7 @@ async fn serve_caps_connections_and_frees_slots() {
         rx,
         || context(NOW),
         timing,
+        None,
     ));
 
     // Silent connections: the server waits on each for an upgrade that never comes.

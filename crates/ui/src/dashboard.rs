@@ -46,6 +46,8 @@ pub struct Seen<'a> {
     pub now: Option<UtcMillis>,
     /// The add-on has been out of reach long enough to say so (`link::confirm::offline`).
     pub offline: bool,
+    /// An update is being fetched or installed.
+    pub updating: bool,
 }
 
 /// The clock's text: the time, and the day the add-on sent.
@@ -151,6 +153,7 @@ fn sample_seen<'a>(home: &'a DashState<'a>, minutes: i64) -> Seen<'a> {
         last_heard: Some(home.context.now),
         now: Some(UtcMillis(home.context.now.0 + minutes * 60_000)),
         offline: false,
+        updating: false,
     }
 }
 
@@ -182,6 +185,7 @@ pub fn show(app: &App, seen: &Seen, widest: &mut Widest) {
     shown.set_date(text.date.into());
     let status = app.global::<crate::Status>();
     status.set_offline(seen.offline);
+    status.set_updating(seen.updating);
     status.set_clock(has_clock);
 }
 
@@ -285,7 +289,7 @@ fn clock<'a>(state: &DashState<'a>) -> Option<Clock<'a>> {
     let filled = state.slots.iter().filter(|s| usize::from(s.id.0) == slot);
     match filled.last()?.widget {
         Widget::Clock(clock) => Some(clock),
-        Widget::Unknown => None,
+        Widget::Weather(_) | Widget::Unknown => None,
     }
 }
 
@@ -398,6 +402,7 @@ mod tests {
             },
             weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
             digits: None,
+            weekdays_in_time: None,
         }
     }
 
@@ -408,6 +413,7 @@ mod tests {
             last_heard: Some(UtcMillis(WEDNESDAY + last)),
             now: Some(UtcMillis(WEDNESDAY + now)),
             offline: false,
+            updating: false,
         }
     }
 
@@ -431,6 +437,7 @@ mod tests {
             last_heard: Some(UtcMillis(WEDNESDAY)),
             now: Some(UtcMillis(now)),
             offline: false,
+            updating: false,
         };
         let local = |s: &Seen| local_date(s).unwrap();
         // WEDNESDAY is the local midnight: 23:00 UTC, an hour ahead.

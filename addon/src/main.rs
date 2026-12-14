@@ -15,8 +15,10 @@ use std::time::Duration;
 use addon::app::{self, Parts, Source};
 use addon::ha;
 use addon::home;
+use addon::offer::Updates;
 use addon::options::Options;
 use addon::server::Timing;
+use addon::update::Offering;
 use jiff::Timestamp;
 use protocol::Secret;
 use tokio::net::TcpListener;
@@ -28,6 +30,8 @@ const QUIET_LIMIT: Duration = Duration::from_secs(5 * 60);
 const UPGRADE_WITHIN: Duration = Duration::from_secs(10);
 
 const DEFAULT_PORT: u16 = 8766;
+/// Where the image holds the release `scripts/addon-bundle.sh` put in the bundle.
+const BUNDLED_RELEASE: &str = "/release";
 
 struct Args {
     options: PathBuf,
@@ -36,6 +40,18 @@ struct Args {
     /// A file with the time zone, in place of Home Assistant.
     home: Option<PathBuf>,
     port: u16,
+    /// The address to listen on.
+    bind: String,
+    /// The directory of one build's `app.bin` and locale packs, in place of the bundled one.
+    release: Option<PathBuf>,
+}
+
+impl Args {
+    fn release_dir(&self) -> &Path {
+        self.release
+            .as_deref()
+            .unwrap_or(Path::new(BUNDLED_RELEASE))
+    }
 }
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -45,6 +61,8 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         ha_url: ha::DEFAULT_URL.into(),
         home: None,
         port: DEFAULT_PORT,
+        bind: "0.0.0.0".into(),
+        release: None,
     };
     while let Some(arg) = args.next() {
         let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
@@ -53,6 +71,8 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--data" => out.data = value.into(),
             "--ha-url" => out.ha_url = value,
             "--home" => out.home = Some(value.into()),
+            "--release" => out.release = Some(value.into()),
+            "--bind" => out.bind = value,
             "--port" => out.port = value.parse().map_err(|_| "--port needs a port number")?,
             other => return Err(format!("unknown argument {other}")),
         }
@@ -117,15 +137,41 @@ fn run() -> Result<(), String> {
         protocol::CURRENT
     );
     log::info!(
-        "options: device_token set ({:?}), log level {}",
+        "options: device_token set ({:?}), log level {}, updates {}",
         options.device_token,
-        options.log_level
+        options.log_level,
+        options.updates
     );
     if writable(&args.data) {
         log::info!("{}: writable", args.data.display());
     } else {
         log::warn!("{}: not writable", args.data.display());
     }
+
+    let offering = match options.updates {
+        Updates::Off => {
+            log::info!("updates are off: no release is read or offered");
+            None
+        }
+        updates => {
+            let dir = args.release_dir();
+            match addon::release::read(dir) {
+                Ok(release) => {
+                    log::info!("release: {release}");
+                    // Until the house's language is read, the release is offered in English.
+                    Some(Offering::new(release, "en".into(), updates))
+                }
+                Err(problems) => {
+                    problems
+                        .iter()
+                        .for_each(|p| log::error!("release {}: {p}", dir.display()));
+                    let n = problems.len();
+                    let s = if n == 1 { "" } else { "s" };
+                    return Err(format!("the release has {n} problem{s}"));
+                }
+            }
+        }
+    };
 
     let stop = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))
@@ -134,7 +180,7 @@ fn run() -> Result<(), String> {
         .map_err(|e| format!("cannot handle SIGINT: {e}"))?;
     let runtime = addon::runtime().map_err(|e| format!("cannot start the runtime: {e}"))?;
     let outcome = runtime.block_on(async {
-        let listener = TcpListener::bind(("0.0.0.0", args.port))
+        let listener = TcpListener::bind((args.bind.as_str(), args.port))
             .await
             .map_err(|e| format!("cannot listen on port {}: {e}", args.port))?;
         let bound = listener.local_addr().map_err(|e| e.to_string())?;
@@ -156,6 +202,7 @@ fn run() -> Result<(), String> {
                 quiet_limit: QUIET_LIMIT,
                 upgrade_within: UPGRADE_WITHIN,
             },
+            offering,
         }));
         while !stop.load(Ordering::Relaxed) {
             tokio::select! {
@@ -177,5 +224,23 @@ fn main() -> ExitCode {
             eprintln!("inkdash-addon: {message}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Args {
+        parse_args(list.iter().map(|s| s.to_string())).unwrap()
+    }
+
+    #[test]
+    fn the_bundled_release_is_used_unless_one_is_named() {
+        assert_eq!(args(&[]).release_dir(), Path::new(BUNDLED_RELEASE));
+        assert_eq!(
+            args(&["--release", "out/release"]).release_dir(),
+            Path::new("out/release")
+        );
     }
 }

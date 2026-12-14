@@ -37,8 +37,6 @@ jobs:
         run: cargo clippy -p ui --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
-      - name: Build the add-on bundle for the VM
-        run: rustup target add x86_64-unknown-linux-musl && scripts/addon-bundle.sh
       - name: Upload the renders that differ from their goldens
         if: failure()
         uses: actions/upload-artifact@v7
@@ -132,6 +130,18 @@ jobs:
       - name: Check the image's size
         shell: bash
         run: scripts/image-size.sh 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+      # The bundle carries this build's release, so it is made where the firmware builds.
+      - name: Make the release
+        run: . ~/exports && scripts/release.sh
+      # The root workspace builds with its pinned toolchain, not the ESP one.
+      - name: Install the pinned toolchain and the musl target
+        run: rustup toolchain install && rustup target add x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: bundle
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build the add-on bundle for the VM
+        run: scripts/addon-bundle.sh
       # Saved after the checks, so a failed build never becomes a PR's start.
       - name: Save the toolchain, ESP-IDF and the crates
         if: github.ref == 'refs/heads/main' && steps.deps.outputs.cache-hit != 'true'

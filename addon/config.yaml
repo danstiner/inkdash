@@ -12,6 +12,8 @@ ports:
 options:
   device_token: ""
   log_level: info
+  updates: packs
 schema:
   device_token: password
   log_level: list(debug|info|warning|error)
+  updates: list(off|packs|all)
