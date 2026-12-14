@@ -149,7 +149,6 @@ mod tests {
         assert_eq!(parsed.unknown, 0);
         for ((_, want), got) in words.iter().zip(&parsed.periods) {
             assert_eq!(got.condition, Some(*want));
-            // The wire number is the variant's place in Home Assistant's list.
         }
         assert_eq!(parsed.periods.len(), 15);
     }

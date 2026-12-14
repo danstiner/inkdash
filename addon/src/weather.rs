@@ -196,11 +196,10 @@ fn epoch_day(date: Date) -> i32 {
 /// The temperature in a weather entity's state, in whole degrees of Home Assistant's unit.
 ///
 /// A weather entity has no observation time among its attributes, so the reading is
-/// stamped with the state's `last_updated`: when Home Assistant last wrote the state, which
-/// a restart of the add-on does not change. (The add-on's own clock would make an old
-/// reading look new after a restart.) A state that does not change for a while goes
-/// unwritten, so a steady temperature can age out on the device sooner than the station's
-/// own report does.
+/// stamped with the state's `last_updated`, not the add-on's clock (same reason as the
+/// forecast — see [`Held`]). A state that does not change for a while goes unwritten,
+/// so a steady temperature can age out on the device sooner than the station's own
+/// report does.
 ///
 /// None when the entity is `unavailable` or `unknown`, or has no usable temperature.
 fn reading(state: &State) -> Option<Reading> {
