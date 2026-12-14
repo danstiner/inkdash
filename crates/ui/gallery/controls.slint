@@ -208,7 +208,7 @@ component IconsTile inherits Card {
 
 // The fifteen weather conditions in the protocol's order, eight to a row across the tile.
 component WeatherTile inherits Card {
-    property <length> pitch: floor((self.width - Size.icon) / 7 / 4px) * 4px; // whole pixels, on the 4 px grid
+    property <length> pitch: Grid.pitch(self.width, Size.icon, 7);
     property <length> second: Size.icon + Space.m;
     title: "Weather";
     Icon { x: 0; y: 0; name: "weather-clear-night"; }
