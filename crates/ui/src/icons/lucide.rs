@@ -25,3 +25,29 @@ pub const DOWNLOAD: (&str, &str) = (
     "download",
     "v1 24 24;s2 M21 15L21 19C21 20.1 20.1 21 19 21L5 21C3.9 21 3 20.1 3 19L3 15M7 10L12 15L17 10M12 15L12 3",
 );
+
+// The weather conditions' icons that are Lucide's own.
+
+// Lucide's `moon` in its earlier form.
+pub const WEATHER_CLEAR_NIGHT: (&str, &str) = (
+    "weather-clear-night",
+    "v1 24 24;s2 M12 3C9.51 5.49 9.51 9.51 12 12C14.49 14.49 18.51 14.49 21 12C21 16.97 16.97 21 12 21C7.03 21 3 16.97 3 12C3 7.03 7.03 3 12 3Z",
+);
+
+// Lucide's `triangle-alert`, its arcs as cubics and its dot a filled circle.
+pub const WEATHER_EXCEPTIONAL: (&str, &str) = (
+    "weather-exceptional",
+    "v1 24 24;s2 M21.73 18L13.73 4C13.37 3.37 12.71 2.99 11.99 2.99C11.27 2.99 10.61 3.37 10.25 4L2.25 18C1.89 18.62 1.89 19.39 2.25 20.01C2.62 20.63 3.28 21.01 4 21L20 21C20.71 21 21.37 20.62 21.73 20C22.09 19.38 22.09 18.62 21.73 18M12 9L12 13;d 12 17",
+);
+
+// Lucide's `sun`.
+pub const WEATHER_SUNNY: (&str, &str) = (
+    "weather-sunny",
+    "v1 24 24;s2 M16 12C16 14.21 14.21 16 12 16C9.79 16 8 14.21 8 12C8 9.79 9.79 8 12 8C14.21 8 16 9.79 16 12ZM12 2L12 4M12 20L12 22M4.93 4.93L6.34 6.34M17.66 17.66L19.07 19.07M2 12L4 12M20 12L22 12M6.34 17.66L4.93 19.07M19.07 4.93L17.66 6.34",
+);
+
+// Lucide's `wind`, its arcs as cubics and its numbers rounded.
+pub const WEATHER_WINDY: (&str, &str) = (
+    "weather-windy",
+    "v1 24 24;s2 M17.7 7.7C18.5 6.92 19.73 6.78 20.69 7.34C21.66 7.9 22.13 9.04 21.86 10.12C21.58 11.2 20.62 11.97 19.5 12L2 12M9.6 4.6C10.24 3.95 11.23 3.81 12.02 4.27C12.81 4.72 13.2 5.65 12.96 6.53C12.72 7.41 11.91 8.01 11 8L2 8M12.6 19.4C13.24 20.05 14.23 20.19 15.02 19.73C15.81 19.28 16.2 18.35 15.96 17.47C15.72 16.59 14.91 15.99 14 16L2 16",
+);

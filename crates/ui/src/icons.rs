@@ -2,7 +2,9 @@
 //! taken from Lucide itself, with its licence, are in the `lucide` module. The form is `v1 <w>
 //! <h>`, then layers separated by `;`. A layer is `f` (a fill), `e` (an even-odd fill) or
 //! `s<width>` (a stroke), a space, and absolute `M L Q C Z` commands whose numbers have at most two
-//! decimals.
+//! decimals. A layer `d` lists dots instead: a space, then the centres as `x y` pairs. Each dot is a
+//! filled circle as wide as the icon's strokes are at that size, which a zero-length stroke would
+//! also give but only through the stroker's trigonometry, whose last bit differs between platforms.
 
 mod lucide;
 
@@ -13,7 +15,7 @@ use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 use zeno::{Cap, Fill, Join, Mask, Point, Scratch, Stroke, Verb};
 
 /// Every icon by name, in the order the gallery shows them.
-pub const ICONS: [(&str, &str); 10] = [
+pub const ICONS: [(&str, &str); 25] = [
     lucide::PLUS,
     lucide::MINUS,
     lucide::BULB,
@@ -28,7 +30,71 @@ pub const ICONS: [(&str, &str); 10] = [
     ),
     lucide::CLOUD_OFF,
     lucide::DOWNLOAD,
+    lucide::WEATHER_CLEAR_NIGHT,
+    // Ours, a cloud in Lucide's style, smaller than its own.
+    (
+        "weather-cloudy",
+        "v1 24 24;s2 M7 18C4.51 17.83 2.63 15.69 2.8 13.2C2.97 10.71 5.11 8.83 7.6 9C8.72 6.99 10.98 5.88 13.26 6.24C15.54 6.6 17.35 8.34 17.8 10.6C19.51 11.07 20.67 12.65 20.59 14.42C20.52 16.19 19.24 17.67 17.5 18Z",
+    ),
+    lucide::WEATHER_EXCEPTIONAL,
+    // Ours, our cloud over two bars, after Lucide `cloud-fog`.
+    (
+        "weather-fog",
+        "v1 24 24;s2 M4 13.58C3.18 12.7 2.71 11.5 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.56 12.11 20.35 12.76 20 13.31M7.18 16L17.04 16M9.18 20L18.04 20",
+    ),
+    // Ours, our cloud over short strokes, after Lucide `cloud-hail`.
+    (
+        "weather-hail",
+        "v1 24 24;s2 M4 13.58C3.18 12.7 2.71 11.5 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.56 12.11 20.35 12.76 20 13.31M8 12L8 14M12 14L12 16M16 12L16 14;d 8 18 12 20 16 18",
+    ),
+    // Ours, our cloud over Lucide's `cloud-lightning` bolt shape, moved up one.
+    (
+        "weather-lightning",
+        "v1 24 24;s2 M6.15 14.86C4.1 14.32 2.65 12.4 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.52 13.07 19.41 14.46 17.86 14.91M13 11L10 16L14 16L11 21",
+    ),
+    // Ours, the lightning cloud with a slanted rain stroke each side.
+    (
+        "weather-lightning-rainy",
+        "v1 24 24;s2 M4 13.58C3.18 12.7 2.71 11.5 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.56 12.11 20.35 12.76 20 13.31M13 11L10 16L14 16L11 21M6.6 17L4.89 21M18.2 17L16.49 21",
+    ),
+    // Ours, a small cloud and sun, after Lucide `cloud-sun`.
+    (
+        "weather-partly-cloudy",
+        "v1 24 24;s2 M7 10.32C7.07 9.04 7.83 7.89 8.99 7.34C10.15 6.79 11.52 6.92 12.56 7.67M3.52 10.13L2.01 10.06M5.46 5.64L4.4 4.6M9.89 3.53L9.75 2.03M14.61 4.84L15.5 3.63M9 21C7.07 20.86 5.61 19.18 5.75 17.25C5.89 15.32 7.57 13.86 9.5 14C10.4 12.31 12.27 11.37 14.16 11.66C16.06 11.96 17.55 13.42 17.9 15.3C19.11 15.78 19.87 16.99 19.78 18.3C19.69 19.6 18.77 20.69 17.5 21Z",
+    ),
+    // Ours, our cloud over three slanted strokes, after Lucide `cloud-rain-wind`.
+    (
+        "weather-pouring",
+        "v1 24 24;s2 M4 13.58C3.18 12.7 2.71 11.5 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.56 12.11 20.35 12.76 20 13.31M8.29 13.5L5.29 20.5M11.54 15L8.54 22M16.09 13.5L13.09 20.5",
+    ),
+    // Ours, our cloud over two slanted strokes, after Lucide `cloud-rain`.
+    (
+        "weather-rainy",
+        "v1 24 24;s2 M5.35 14.57C3.73 13.79 2.67 12.1 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.55 12.53 20.03 13.53 19.21 14.2M10.8 12L8.23 18M15.8 12L13.23 18",
+    ),
+    // Ours, our cloud over six dots, after Lucide `cloud-snow`.
+    (
+        "weather-snowy",
+        "v1 24 24;s2 M4 13.58C3.18 12.7 2.71 11.5 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.56 12.11 20.35 12.76 20 13.31;d 8 13 8 17 12 15 12 19 16 13 16 17",
+    ),
+    // Ours, rain each side of two dots, after Lucide `cloud-snow`.
+    (
+        "weather-snowy-rainy",
+        "v1 24 24;s2 M4 13.58C3.18 12.7 2.71 11.5 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.56 12.11 20.35 12.76 20 13.31M6.6 17L4.89 21M18.2 17L16.49 21;d 13 15 11 19",
+    ),
+    lucide::WEATHER_SUNNY,
+    lucide::WEATHER_WINDY,
+    // Ours, a small cloud over two wind strokes, after Lucide `wind`.
+    (
+        "weather-windy-variant",
+        "v1 24 24;s2 M5.26 11.4C3.33 11.26 1.87 9.58 2.01 7.65C2.15 5.72 3.83 4.26 5.76 4.4C6.66 2.71 8.53 1.77 10.42 2.06C12.31 2.36 13.81 3.82 14.16 5.7C15.37 6.18 16.13 7.39 16.04 8.7C15.95 10 15.03 11.09 13.76 11.4ZM18.8 11.4C19.49 10.88 20.45 10.86 21.16 11.37C21.87 11.87 22.17 12.78 21.91 13.61C21.64 14.44 20.87 15 20 15L2 15M14.6 21.7C15.12 22.09 15.83 22.1 16.37 21.72C16.9 21.35 17.13 20.67 16.93 20.04C16.73 19.42 16.15 19 15.5 19L2 19",
+    ),
 ];
+
+/// The weather conditions' icons are the last fifteen of `ICONS`, in the protocol's order. An
+/// icon's name is `weather-` and the protocol condition's name in kebab case (`PartlyCloudy` is
+/// `weather-partly-cloudy`); nothing derives it from Home Assistant's words.
+pub const WEATHER: usize = 15;
 
 #[derive(Clone, Copy)]
 enum Style {
@@ -36,6 +102,8 @@ enum Style {
     EvenOdd,
     /// Drawn as wide as the caller says, whatever the icon's own width.
     Stroke,
+    /// Circles as wide as the caller's stroke, at the layer's points.
+    Dots,
 }
 
 struct Layer {
@@ -88,6 +156,7 @@ fn parse(text: &str) -> Result<Icon, String> {
         let style = match style {
             "f" => Style::Fill,
             "e" => Style::EvenOdd,
+            "d" => Style::Dots,
             s if s.starts_with('s') => {
                 number(&mut &s[1..])?;
                 Style::Stroke
@@ -95,6 +164,17 @@ fn parse(text: &str) -> Result<Icon, String> {
             s => return Err(format!("unknown style {s:?}")),
         };
         let (mut points, mut verbs) = (Vec::new(), Vec::new());
+        if matches!(style, Style::Dots) {
+            while !data.trim().is_empty() {
+                points.push(Point::new(number(&mut data)?, number(&mut data)?));
+            }
+            layers.push(Layer {
+                style,
+                points,
+                verbs,
+            });
+            continue;
+        }
         while let Some(letter) = data.trim_start().chars().next() {
             data = &data.trim_start()[letter.len_utf8()..];
             let (verb, n) = match letter {
@@ -125,22 +205,50 @@ fn parse(text: &str) -> Result<Icon, String> {
     Ok(Icon { w, h, layers })
 }
 
+/// A circle of radius `r` around each centre, as four cubics each: no trigonometry, so the same
+/// pixels on every platform.
+fn circles(centres: &[Point], r: f32) -> (Vec<Point>, Vec<Verb>) {
+    // The cubic through a quarter circle's ends has handles this fraction of the radius long.
+    let k = 0.552_284_8 * r;
+    let (mut points, mut verbs) = (Vec::new(), Vec::new());
+    for c in centres {
+        let p = |dx: f32, dy: f32| Point::new(c.x + dx, c.y + dy);
+        points.push(p(r, 0.0));
+        verbs.push(Verb::MoveTo);
+        for (a, b, to) in [
+            (p(r, k), p(k, r), p(0.0, r)),
+            (p(-k, r), p(-r, k), p(-r, 0.0)),
+            (p(-r, -k), p(-k, -r), p(0.0, -r)),
+            (p(k, -r), p(r, -k), p(r, 0.0)),
+        ] {
+            points.extend([a, b, to]);
+            verbs.push(Verb::CurveTo);
+        }
+        verbs.push(Verb::Close);
+    }
+    (points, verbs)
+}
+
 /// The icon scaled to a `size` px square, its strokes `stroke` px wide.
 fn render(icon: &Icon, size: u32, stroke: f32, scratch: &mut Scratch) -> Vec<u8> {
     let n = (size * size) as usize;
     let mut out = vec![0u8; n];
     let mut layer = vec![0u8; n];
     for (i, l) in icon.layers.iter().enumerate() {
-        let points: Vec<Point> = l
+        let mut points: Vec<Point> = l
             .points
             .iter()
             .map(|p| Point::new(p.x * size as f32 / icon.w, p.y * size as f32 / icon.h))
             .collect();
-        let mut mask = Mask::with_scratch((&points[..], &l.verbs[..]), scratch);
+        let mut verbs = l.verbs.clone();
+        if matches!(l.style, Style::Dots) {
+            (points, verbs) = circles(&points, stroke / 2.0);
+        }
+        let mut mask = Mask::with_scratch((&points[..], &verbs[..]), scratch);
         let mut line = Stroke::new(stroke);
         line.cap(Cap::Round).join(Join::Round);
         match l.style {
-            Style::Fill => mask.style(Fill::NonZero),
+            Style::Fill | Style::Dots => mask.style(Fill::NonZero),
             Style::EvenOdd => mask.style(Fill::EvenOdd),
             Style::Stroke => mask.style(line),
         };
@@ -291,6 +399,69 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
+    }
+
+    /// The widths of the strokes at the sizes icons are drawn in (`Size.stroke-for`).
+    const SIZES: [(u32, f32); 4] = [(24, 2.0), (32, 2.0), (56, 4.0), (112, 8.0)];
+
+    #[test]
+    fn every_icon_draws_at_each_size_inside_its_square() {
+        let mut scratch = Scratch::new();
+        for (name, text) in ICONS {
+            let icon = parse(text).unwrap();
+            for (size, stroke) in SIZES {
+                let mask = render(&icon, size, stroke, &mut scratch);
+                let side = size as usize;
+                assert!(mask.contains(&255), "{name} at {size}");
+                // No ink on the outer pixels: a clipped icon would have some.
+                for i in 0..side {
+                    let edges = [i, (side - 1) * side + i, i * side, i * side + side - 1];
+                    assert!(
+                        edges.iter().all(|&e| mask[e] == 0),
+                        "{name} at {size} touches the edge"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_dot_is_as_wide_as_the_stroke() {
+        let mut scratch = Scratch::new();
+        let icon = parse("v1 24 24;d 12 12").unwrap();
+        for (size, stroke) in SIZES {
+            let mask = render(&icon, size, stroke, &mut scratch);
+            let side = size as usize;
+            let inked = |line: &dyn Fn(usize) -> u8| (0..side).filter(|&i| line(i) >= 128).count();
+            let wide = inked(&|x| (0..side).map(|y| mask[y * side + x]).max().unwrap());
+            let tall = inked(&|y| (0..side).map(|x| mask[y * side + x]).max().unwrap());
+            assert_eq!(
+                (wide, tall),
+                (stroke as usize, stroke as usize),
+                "at {size}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_weather_icons_are_named_for_the_protocol_conditions() {
+        use protocol::weather::Condition;
+        let kebab = |c: Condition| {
+            let mut name = String::from("weather");
+            for ch in format!("{c:?}").chars() {
+                if ch.is_uppercase() {
+                    name.push('-');
+                }
+                name.extend(ch.to_lowercase());
+            }
+            name
+        };
+        let names: Vec<_> = ICONS[ICONS.len() - WEATHER..]
+            .iter()
+            .map(|i| i.0.to_string())
+            .collect();
+        let conditions: Vec<_> = Condition::ALL.into_iter().map(kebab).collect();
+        assert_eq!(names, conditions);
     }
 
     #[test]
