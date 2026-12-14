@@ -4,8 +4,10 @@
 //!      8.406 I firmware: page start -> dashboard: 2919 ms in all
 //! ```
 //!
-//! The logger prints every record it gets: the one global level, set in `init`, is the only
-//! filter. ESP-IDF's own lines come through its C logger, not this one.
+//! The logger prints every record it gets, at the one global level set in `init`, except those
+//! of ESP-IDF's Rust crates (`esp_idf_*`), which print only from WARN up. Their debug lines
+//! carry the Wi-Fi configuration, the network's name among it, and addresses. ESP-IDF's own C
+//! lines come through its C logger, not this one (see `net::quiet_idf`).
 
 use std::io::Write;
 
@@ -27,6 +29,9 @@ impl log::Log for Logger {
     }
 
     fn log(&self, record: &Record) {
+        if record.level() > Level::Warn && record.target().starts_with("esp_idf_") {
+            return;
+        }
         let letter = match record.level() {
             Level::Error => 'E',
             Level::Warn => 'W',
