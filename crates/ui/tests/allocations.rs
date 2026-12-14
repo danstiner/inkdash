@@ -6,7 +6,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::fmt::Write;
 
-use protocol::weather::{Condition, Date, Day, Days, Forecast, Reading};
+use protocol::weather::{Condition, Date, Day, Forecast, Reading};
 use protocol::{Locale, TimeZone, UtcSeconds};
 use ui::weather::{changes_at, view};
 
@@ -69,11 +69,11 @@ fn the_weather_view_allocates_nothing() {
             high: Some(10),
             low: Some(1),
         },
+        Day::EMPTY,
     ];
     let forecast = Forecast {
-        as_of: UtcSeconds(1_800_000_000),
         date: Date(20_800),
-        days: Days::new(&days).unwrap(),
+        days,
         current: Some(Reading {
             degrees: 23,
             observed: UtcSeconds(i64::from(20_800) * 86_400 + 12 * 3600),
