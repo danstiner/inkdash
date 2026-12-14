@@ -13,20 +13,17 @@ use crate::state::write_instant;
 /// with no unit letter, so it never needs to know the unit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Forecast {
-    /// When Home Assistant gave the add-on this forecast, never when it was sent.
+    /// The house's local date of the first day, which is today when the add-on built the
+    /// forecast. The device names each day from it, so it needs no time zone for the past.
     #[n(0)]
-    pub as_of: UtcSeconds,
-    /// The house's local date of the first day. The device names each day from it, so it
-    /// needs no time zone for the past.
-    #[n(1)]
     pub date: Date,
     /// Day *i* is `date` plus *i*; a day the forecast lacks is [`Day::EMPTY`].
-    #[n(2)]
+    #[n(1)]
     #[cbor(with = "days")]
     pub days: [Day; DAYS_MAX],
     /// The temperature now, if Home Assistant has one; left off the wire when not. Shown
     /// only while it is recent.
-    #[n(3)]
+    #[n(2)]
     pub current: Option<Reading>,
 }
 

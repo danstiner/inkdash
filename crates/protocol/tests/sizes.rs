@@ -123,7 +123,6 @@ fn full_forecast() {
         low: Some(i16::MIN),
     }; DAYS_MAX];
     let forecast = Forecast {
-        as_of: UtcSeconds(i64::MIN),
         date: Date(i32::MIN),
         days,
         current: Some(Reading {
@@ -134,5 +133,5 @@ fn full_forecast() {
     let n = minicbor::to_vec(protocol::Widget::Weather(forecast))
         .unwrap()
         .len();
-    assert_eq!(n, 63);
+    assert_eq!(n, 54);
 }
