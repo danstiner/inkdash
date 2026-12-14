@@ -45,14 +45,25 @@ pub fn reading(entity: &State) -> Option<Reading> {
     if matches!(entity.state.as_str(), "unavailable" | "unknown") {
         return None;
     }
-    let t = entity.attributes.get("temperature")?.as_f64()?.round();
-    if !(f64::from(i16::MIN)..=f64::from(i16::MAX)).contains(&t) {
-        return None;
-    }
     Some(Reading {
-        degrees: t as i16,
+        degrees: degrees(entity.attributes.get("temperature")?)?,
         observed: UtcSeconds(entity.last_updated.0.div_euclid(1000)),
     })
+}
+
+/// True when the entity has a `temperature` that is neither null nor usable.
+pub fn temperature_unusable(entity: &State) -> bool {
+    match entity.attributes.get("temperature") {
+        None | Some(serde_json::Value::Null) => false,
+        Some(t) => degrees(t).is_none(),
+    }
+}
+
+fn degrees(t: &serde_json::Value) -> Option<i16> {
+    let t = t.as_f64()?.round();
+    (f64::from(i16::MIN)..=f64::from(i16::MAX))
+        .contains(&t)
+        .then_some(t as i16)
 }
 
 /// Each local day with periods, by its number since the epoch.
@@ -67,7 +78,11 @@ fn days(periods: &[Period], zone: &TimeZone) -> BTreeMap<i32, Day> {
             paired.entry(epoch_day(date)).or_default().day = Some(period);
         } else {
             let owner = if local.hour() < NIGHT_ENDS_AT {
-                date.yesterday().expect("a forecast date has a day before")
+                // The parser leaves out periods too early to have a day before.
+                let Ok(owner) = date.yesterday() else {
+                    continue;
+                };
+                owner
             } else {
                 date
             };
@@ -427,6 +442,16 @@ mod tests {
                 .degrees,
             -3
         );
+    }
+
+    #[test]
+    fn a_temperature_present_but_unusable_is_told_apart() {
+        let bad = |t| temperature_unusable(&state("sunny", json!({"temperature": t})));
+        assert!(bad(json!("warm")));
+        assert!(bad(json!(1e9)));
+        assert!(!bad(json!(null)));
+        assert!(!bad(json!(7.5)));
+        assert!(!temperature_unusable(&state("sunny", json!({}))));
     }
 
     #[test]

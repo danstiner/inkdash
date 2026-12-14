@@ -14,7 +14,7 @@ use tokio::sync::watch;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::weather::{forecast as forecast_of, reading};
+use crate::weather::{forecast as forecast_of, reading, temperature_unusable};
 use forecast::Period;
 use session::{Backoff, Event, Fail, Session};
 use states::{EntityId, State, States};
@@ -69,8 +69,10 @@ pub async fn run(
             converse(url, &token, &out, &mut said, &mut waiting, &mut read_config).await;
         home.send_modify(|h| h.connected = false);
         states.send_modify(|s| s.clear());
-        // The forecast's return after a reconnect is news again.
+        // The forecast's return after a reconnect is news again, and periods that waited for
+        // the state are not the new connection's.
         said.last = None;
+        waiting.periods = None;
         match ended {
             Fail::Refused => {
                 log::error!("Home Assistant refused the token");
@@ -177,6 +179,7 @@ struct Said {
     unknown_condition: bool,
     skipped_periods: bool,
     bad_temperature: bool,
+    bad_reading: bool,
     bad_zone: bool,
 }
 
@@ -259,6 +262,14 @@ fn publish(
                     }
                 });
                 if let (Some(weather), Some(entity)) = (weather, entity) {
+                    if temperature_unusable(&entity)
+                        && !std::mem::replace(&mut said.bad_reading, true)
+                    {
+                        // The value is left out: it is the house's.
+                        log::warn!(
+                            "the weather entity's temperature is not a number, or is out of range"
+                        );
+                    }
                     waiting.entity_arrived(weather, &entity);
                 }
                 if !std::mem::replace(counted, true) && missing > 0 {
@@ -281,22 +292,17 @@ fn forecast_arrived(
     said: &mut Said,
     waiting: &mut Waiting,
 ) {
-    let Some(parsed) = forecast::parse(items) else {
-        // `null` is what Home Assistant sends for a forecast it has gone without.
-        if said.changed(Status::Null) {
-            log::info!("Home Assistant has no forecast now");
-        }
-        return;
-    };
+    // `null` is what Home Assistant sends for a forecast it has gone without.
+    let parsed = forecast::parse(items).unwrap_or_default();
     if parsed.skipped > 0 && !std::mem::replace(&mut said.skipped_periods, true) {
         log::warn!(
-            "skipped {} forecast periods that lack a time or a day/night flag",
+            "skipped {} forecast periods that lack a usable time or a day/night flag",
             parsed.skipped
         );
     }
     if parsed.bad_temperature > 0 && !std::mem::replace(&mut said.bad_temperature, true) {
         log::warn!(
-            "{} forecast periods have a temperature that is not whole degrees; sent as none",
+            "{} forecast periods have a temperature that is not a number, or is out of range; sent as none",
             parsed.bad_temperature
         );
     }
@@ -305,6 +311,14 @@ fn forecast_arrived(
             "{} forecast periods have a condition word not known here; sent as none",
             parsed.unknown
         );
+    }
+    if parsed.periods.is_empty() {
+        // The held forecast stays, and nothing waits for a state.
+        waiting.periods = None;
+        if said.changed(Status::Null) {
+            log::info!("Home Assistant has no forecast now");
+        }
+        return;
     }
     if said.changed(Status::Have) {
         log::info!("the forecast arrived: {} periods", parsed.periods.len());
@@ -342,10 +356,8 @@ impl Waiting {
         let Some(periods) = self.periods.take() else {
             return;
         };
-        let mut built = forecast_of(&periods, entity, zone);
+        let built = forecast_of(&periods, entity, zone);
         weather.out.send_if_modified(|held| {
-            // An entity without a reading keeps the last one.
-            built.current = built.current.or(held.and_then(|f| f.current));
             let changed = *held != Some(built);
             if changed {
                 *held = Some(built);
@@ -354,16 +366,16 @@ impl Waiting {
         });
     }
 
-    /// The entity's new state builds the waiting periods, or else updates the reading of the
-    /// held forecast; the forecast keeps its date.
+    /// The entity's new state builds the waiting periods, or else sets the reading of the held
+    /// forecast, none when the state has none; the forecast keeps its date.
     fn entity_arrived(&mut self, weather: &Weather, entity: &State) {
         if self.periods.is_some() && self.zone.is_some() {
             return self.build_if_ready(weather, Some(entity));
         }
-        let Some(now) = reading(entity) else { return };
+        let now = reading(entity);
         weather.out.send_if_modified(|held| match held {
-            Some(f) if f.current != Some(now) => {
-                f.current = Some(now);
+            Some(f) if f.current != now => {
+                f.current = now;
                 true
             }
             _ => false,

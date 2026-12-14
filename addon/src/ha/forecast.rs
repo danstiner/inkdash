@@ -17,17 +17,21 @@ pub struct Period {
     pub condition: Option<Condition>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Parsed {
     pub periods: Vec<Period>,
-    /// Items without a time or a day/night flag.
+    /// Items without a usable time (before 1970 or after the year 7500) or a day/night flag.
     pub skipped: usize,
     /// Items whose condition is not a known word.
     pub unknown: usize,
-    /// Items with a temperature that is not a number, or does not fit whole degrees; the
-    /// period is kept without it.
+    /// Items with a temperature that is not a number, or is out of range; the period is kept
+    /// without it.
     pub bad_temperature: usize,
 }
+
+/// The seconds since the epoch a period may start at; others are skipped, so that dates
+/// computed from a start stay in range.
+const USABLE: std::ops::Range<i64> = 0..200_000_000_000;
 
 /// The periods of a forecast event's `forecast`; None for `null`; the caller has checked that it is a list or `null`.
 pub fn parse(items: &Value) -> Option<Parsed> {
@@ -46,6 +50,10 @@ pub fn parse(items: &Value) -> Option<Parsed> {
             parsed.skipped += 1;
             continue;
         };
+        if !USABLE.contains(&start.as_second()) {
+            parsed.skipped += 1;
+            continue;
+        }
         let condition = match item["condition"].as_str() {
             None => None,
             Some(word) => {
@@ -148,7 +156,19 @@ mod tests {
     }
 
     #[test]
-    fn a_temperature_that_is_not_whole_degrees_is_counted_and_dropped() {
+    fn a_period_at_an_extreme_time_is_skipped() {
+        let items = json!([
+            {"datetime": "1969-12-31T00:00:00+00:00", "is_daytime": false},
+            {"datetime": "9999-12-31T00:00:00+00:00", "is_daytime": false},
+            {"datetime": "2026-12-12T13:00:00+00:00", "is_daytime": true},
+        ]);
+        let parsed = parse(&items).unwrap();
+        assert_eq!(parsed.skipped, 2);
+        assert_eq!(parsed.periods.len(), 1);
+    }
+
+    #[test]
+    fn a_temperature_that_is_not_a_number_or_out_of_range_is_counted_and_dropped() {
         let at = "2026-12-12T13:00:00+00:00";
         let items = json!([
             {"datetime": at, "is_daytime": true, "temperature": 7.6},

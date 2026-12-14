@@ -274,6 +274,42 @@ async fn a_null_forecast_keeps_the_held_one_and_the_connection() {
 }
 
 #[tokio::test]
+async fn an_empty_forecast_keeps_the_held_one() {
+    let fake = fake_with_weather(vec![Serve]).await;
+    let (_task, _home, mut forecast) = start_forecast(&fake);
+    let held = has_forecast(&mut forecast).await;
+    fake.push_forecast("forecast_empty");
+    settle().await;
+    assert_eq!(*forecast.borrow(), Some(held));
+}
+
+#[tokio::test]
+async fn an_empty_forecast_at_the_start_is_no_forecast() {
+    let fake = fake_with_weather(vec![Serve]).await;
+    fake.set_forecast("forecast_empty");
+    let (_task, mut home, forecast) = start_forecast(&fake);
+    zone_is(&mut home, "Europe/Berlin").await;
+    settle().await;
+    assert_eq!(*forecast.borrow(), None);
+}
+
+#[tokio::test]
+async fn periods_waiting_for_the_state_do_not_outlive_the_connection() {
+    // No weather state: the forecast waits for it, and then the connection drops.
+    let fake = Fake::start(vec![Lose, Serve]).await;
+    let (_task, _home, forecast) = start_forecast(&fake);
+    // The next connection has no forecast, so the state there has nothing to build.
+    fake.set_forecast("forecast_null");
+    until_connects(&fake, 2).await;
+    settle().await;
+    let added =
+        json!({"a": {"weather.example": fake_ha::weather_entity("cloudy", Some(3.0), UPDATED)}});
+    fake.push_entities(added);
+    settle().await;
+    assert_eq!(*forecast.borrow(), None);
+}
+
+#[tokio::test]
 async fn a_null_forecast_at_the_start_is_no_forecast() {
     let fake = fake_with_weather(vec![Serve]).await;
     fake.set_forecast("forecast_null");
@@ -415,14 +451,20 @@ async fn a_reading_updates_the_current_temperature_with_its_time() {
 }
 
 #[tokio::test]
-async fn a_state_without_a_reading_leaves_the_current_temperature() {
+async fn a_state_without_a_reading_clears_the_current_temperature() {
     let fake = fake_with_weather(vec![Serve]).await;
     let (_task, _home, mut forecast) = start_forecast(&fake);
     let held = has_forecast(&mut forecast).await;
     settle().await;
     push_change(&fake, UPDATED + 600.0, json!({"s": "unavailable"}));
-    settle().await;
-    assert_eq!(*forecast.borrow(), Some(held));
+    let got = forecast_is(&mut forecast, |f| f.current.is_none()).await;
+    assert_eq!(
+        Forecast {
+            current: None,
+            ..held
+        },
+        got
+    );
 }
 
 #[tokio::test]
