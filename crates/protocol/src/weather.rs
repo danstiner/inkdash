@@ -230,9 +230,10 @@ pub enum Condition {
 }
 
 impl Condition {
-    fn from_number(n: i128) -> Option<Condition> {
+    /// Every condition, in the order of its number on the wire.
+    pub const ALL: [Condition; 15] = {
         use Condition::*;
-        const ALL: [Condition; 15] = [
+        [
             ClearNight,
             Cloudy,
             Exceptional,
@@ -248,8 +249,11 @@ impl Condition {
             Sunny,
             Windy,
             WindyVariant,
-        ];
-        ALL.get(usize::try_from(n).ok()?).copied()
+        ]
+    };
+
+    fn from_number(n: i128) -> Option<Condition> {
+        Self::ALL.get(usize::try_from(n).ok()?).copied()
     }
 }
 
