@@ -209,7 +209,7 @@ fn parse(text: &str) -> Result<Icon, String> {
 /// pixels on every platform.
 fn circles(centres: &[Point], r: f32) -> (Vec<Point>, Vec<Verb>) {
     // The cubic through a quarter circle's ends has handles this fraction of the radius long.
-    let k = 0.552_284_75 * r;
+    let k = 0.552_284_8 * r;
     let (mut points, mut verbs) = (Vec::new(), Vec::new());
     for c in centres {
         let p = |dx: f32, dy: f32| Point::new(c.x + dx, c.y + dy);
