@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use crate::offer::Updates;
+
 /// The shortest `device_token` the add-on accepts.
 pub const MIN_TOKEN_LEN: usize = 32;
 
@@ -10,10 +12,12 @@ pub struct Options {
     pub device_token: protocol::Secret,
     /// The most detailed lines the log gets.
     pub log_level: log::LevelFilter,
+    /// What the add-on hands the device.
+    pub updates: Updates,
 }
 
 impl Options {
-    pub const NAMES: &'static [&'static str] = &["device_token", "log_level"];
+    pub const NAMES: &'static [&'static str] = &["device_token", "log_level", "updates"];
 
     pub fn read(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
@@ -40,6 +44,7 @@ impl Options {
         Ok(Self {
             device_token: protocol::Secret::new(token),
             log_level: log_level(&json)?,
+            updates: updates(&json)?,
         })
     }
 }
@@ -64,11 +69,25 @@ fn log_level(json: &serde_json::Value) -> Result<log::LevelFilter, String> {
         .ok_or_else(|| "the option log_level must be debug, info, warning or error".into())
 }
 
+/// `packs` when the option is absent.
+fn updates(json: &serde_json::Value) -> Result<Updates, String> {
+    match json.get("updates") {
+        None => Ok(Updates::Packs),
+        Some(v) => match v.as_str() {
+            Some("off") => Ok(Updates::Off),
+            Some("packs") => Ok(Updates::Packs),
+            Some("all") => Ok(Updates::All),
+            _ => Err("the option updates must be off, packs or all".into()),
+        },
+    }
+}
+
 impl std::fmt::Debug for Options {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Options")
             .field("device_token", &self.device_token)
             .field("log_level", &self.log_level)
+            .field("updates", &self.updates)
             .finish()
     }
 }
@@ -136,6 +155,26 @@ mod tests {
         assert_eq!(with("error").unwrap().log_level, log::LevelFilter::Error);
         let message = with("loud").err().unwrap();
         assert!(message.contains("log_level"), "{message}");
+    }
+
+    #[test]
+    fn updates_defaults_to_packs_and_takes_the_three_names() {
+        let with = |value: &str| {
+            Options::parse(&format!(
+                r#"{{"device_token":"{TOKEN}","updates":"{value}"}}"#
+            ))
+        };
+        let bare = Options::parse(&format!(r#"{{"device_token":"{TOKEN}"}}"#)).unwrap();
+        assert_eq!(bare.updates, Updates::Packs);
+        assert_eq!(with("off").unwrap().updates, Updates::Off);
+        assert_eq!(with("packs").unwrap().updates, Updates::Packs);
+        assert_eq!(with("all").unwrap().updates, Updates::All);
+        for bad in ["apps", "", "ALL"] {
+            let message = with(bad).err().unwrap();
+            assert!(message.contains("updates"), "{message}");
+        }
+        let number = Options::parse(&format!(r#"{{"device_token":"{TOKEN}","updates":1}}"#));
+        assert!(number.is_err());
     }
 
     #[test]

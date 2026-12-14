@@ -730,3 +730,65 @@ async fn a_session_pulls_the_whole_image_with_states_arriving_between_chunks() {
     // The state came during the pull, through the session's own handling.
     assert_eq!(states, 1);
 }
+
+#[test]
+fn the_add_on_starts_on_the_release_it_is_given_and_without_one_stops_loudly() {
+    let dir = release_dir("start");
+    let (listening, log) = start("given", Some(&dir), "packs");
+    assert!(listening, "{log}");
+    assert!(log.contains("release: app "), "{log}");
+    assert!(log.contains("updates packs"), "{log}");
+    // Without --release it reads the bundled /release, which a test machine lacks.
+    let (listening, log) = start("bundled", None, "all");
+    assert!(!listening, "{log}");
+    assert!(log.contains("release /release"), "{log}");
+    let (listening, log) = start("unknown", Some(&dir), "some");
+    assert!(!listening && log.contains("updates"), "{log}");
+    // With updates off no release is read, so a missing one does not matter.
+    let (listening, log) = start("off", None, "off");
+    assert!(listening, "{log}");
+    assert!(log.contains("updates off"), "{log}");
+    assert!(!log.contains("release:"), "{log}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Runs the add-on binary on a release and the home fixture, and returns what it logs until it
+/// is listening (or has stopped). `release` is passed as `--release` when given.
+fn start(name: &str, release: Option<&PathBuf>, updates: &str) -> (bool, String) {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    let dir = std::env::temp_dir().join(format!("inkdash-start-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let options = dir.join("options.json");
+    let token = "a".repeat(40);
+    std::fs::write(
+        &options,
+        format!(r#"{{"device_token":"{token}","updates":"{updates}"}}"#),
+    )
+    .unwrap();
+    let home = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/home.json");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_addon"));
+    command
+        .args(["--options", options.to_str().unwrap(), "--data"])
+        .arg(&dir)
+        .args(["--home", home, "--bind", "127.0.0.1", "--port", "0"]);
+    if let Some(release) = release {
+        command.arg("--release").arg(release);
+    }
+    let mut child = command.stderr(Stdio::piped()).spawn().unwrap();
+    let mut log = String::new();
+    let mut listening = false;
+    for line in BufReader::new(child.stderr.take().unwrap()).lines() {
+        let line = line.unwrap();
+        log.push_str(&line);
+        log.push('\n');
+        if line.contains("listening on port") {
+            listening = true;
+            break;
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    (listening, log)
+}
