@@ -273,6 +273,54 @@ fn alpha(text: &str, size: u32, stroke: f32) -> Result<Vec<u8>, String> {
     Ok(render(&parse(text)?, size, stroke, &mut Scratch::new()))
 }
 
+/// The update icon's size in the status tray, and its line.
+const TRAY_ICON: u32 = 24;
+const TRAY_STROKE: f32 = 2.0;
+/// The paper around the icon in the update boot's box, on every side.
+const MARK_PAD: u32 = 4;
+
+/// What an update boot draws, with no dashboard: the update icon alone, at the spot the tray puts
+/// it, in a small box of paper. `levels` is one panel level (0 black ..= 15 paper) a pixel, in
+/// rows of `area.w`, the form `Panel::pack` takes.
+pub struct Mark {
+    pub area: render::Rect,
+    pub levels: Vec<u8>,
+}
+
+/// The update icon as the tray draws it alone, which the layout centres across the screen and on
+/// the bottom margin's middle (see `layouts/overview.slint`): a test holds the two together.
+pub fn update_mark() -> Mark {
+    let panel = render::E1003;
+    let (_, text) = ICONS
+        .iter()
+        .find(|(name, _)| *name == "download")
+        .expect("the update icon is listed");
+    let icon = parse(text).expect("the update icon is well formed");
+    let coverage = render(&icon, TRAY_ICON, TRAY_STROKE, &mut Scratch::new());
+    // The margin is 32 px; the tray's x is the centre, rounded down to the panel's 4-px columns.
+    let x = (u32::from(panel.width) - TRAY_ICON) / 8 * 4;
+    let y = u32::from(panel.height) - 32 / 2 - TRAY_ICON / 2;
+    let side = TRAY_ICON + 2 * MARK_PAD;
+    let paper = panel.levels - 1;
+    let mut levels = vec![paper; (side * side) as usize];
+    for (i, &covered) in coverage.iter().enumerate() {
+        let (col, row) = (i as u32 % TRAY_ICON, i as u32 / TRAY_ICON);
+        // Black over paper, as Slint draws it, then reduced as the panel's plain areas are.
+        let grey = 255 - u32::from(covered);
+        levels[((row + MARK_PAD) * side + col + MARK_PAD) as usize] =
+            ((grey * u32::from(paper) + 127) / 255) as u8;
+    }
+    Mark {
+        area: render::Rect::new(
+            (x - MARK_PAD) as u16,
+            (y - MARK_PAD) as u16,
+            side as u16,
+            side as u16,
+        ),
+        levels,
+    }
+}
+
 /// The icons drawn so far, by (name, size, stroke) in px.
 #[derive(Default)]
 struct Cache {
@@ -435,6 +483,25 @@ mod tests {
             text("chevron-up").split(' ').next()
         );
         assert_eq!((left.layers.len(), left.w, left.h), (1, up.w, up.h));
+    }
+
+    #[test]
+    fn the_update_mark_is_a_small_padded_box_on_the_panel_s_grid() {
+        let mark = update_mark();
+        let panel = render::E1003;
+        assert_eq!(mark.levels.len(), usize::from(mark.area.w * mark.area.h));
+        assert_eq!(
+            (mark.area.x % panel.align_x, mark.area.w % panel.align_x),
+            (0, 0)
+        );
+        assert!(panel.screen().holds(mark.area));
+        // Paper at the corners, ink inside.
+        assert_eq!(mark.levels[0], 15);
+        assert!(mark.levels.contains(&0));
+        let ink = |i: usize| mark.levels[i] != 15;
+        let side = usize::from(mark.area.w);
+        let pad = MARK_PAD as usize;
+        assert!((0..side * pad).all(|i| !ink(i)), "ink in the top padding");
     }
 
     #[test]

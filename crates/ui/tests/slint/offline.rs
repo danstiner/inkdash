@@ -1,4 +1,4 @@
-use golden::{eq, golden};
+use golden::{Image, eq, golden};
 use protocol::DashState;
 use render::{Pipeline, Rect, Waveform, Zones};
 use slint::ComponentHandle;
@@ -288,16 +288,28 @@ pub fn the_update_icon_is_in_the_tray_as_one_small_update() -> Result<(), String
     let back = panel.to(NO_CLOCK.offline());
     eq(back.len(), 1)?;
     eq(TRAY_PAIR.holds(back[0].0), true)?;
-    let (surface, app) = crate::show(View::Dashboard);
-    let mut widest = Widest::new(app.measure_clock_digits());
-    say_look(&app, &sample_state(), NO_CLOCK.offline(), &mut widest);
-    let tray = crate::page(&surface)
+    // What the panel itself shows, so a download icon left over would be ink beside the cloud.
+    let tray = Image::of(panel.p.shown())
         .crop(TRAY_PAIR)
         .ink()
         .ok_or("nothing is drawn")?;
     let icon = Rect::new(TRAY_PAIR.x + tray.x, TRAY_PAIR.y + tray.y, tray.w, tray.h);
     eq(TRAY_ICON.holds(icon), true)?;
     eq(icon.x + icon.w / 2, 936)
+}
+
+/// The update boot draws the update icon alone, with no dashboard: its box is the tray's icon
+/// on the dashboard, level for level, and paper around it.
+pub fn the_update_boot_draws_the_tray_s_icon() -> Result<(), String> {
+    let mark = ui::icons::update_mark();
+    let (surface, app) = crate::show(View::Dashboard);
+    let mut widest = Widest::new(app.measure_clock_digits());
+    say_look(&app, &sample_state(), NO_CLOCK.updating(), &mut widest);
+    let frame = surface.render(&Zones::default());
+    let packed = render::E1003.pack(mark.area.w, &mark.levels);
+    eq(frame.area(mark.area) == packed, true)?;
+    // The box is the margin's, so the dashboard draws nothing else in it.
+    eq(MARGIN_STRIP.holds(mark.area), true)
 }
 
 /// The dashboard with no clock, and the offline mark and the update icon in the tray.

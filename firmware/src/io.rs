@@ -78,7 +78,6 @@ impl Waker {
 
     /// Says whether an update is under way, and wakes the UI loop if that changed: the icon
     /// comes or goes as one small update.
-    #[allow(dead_code, reason = "the app update sets it")]
     pub fn set_updating(&self, updating: bool) {
         if self.shared.updating.swap(updating, Ordering::AcqRel) != updating {
             self.shared.reports.wake();
