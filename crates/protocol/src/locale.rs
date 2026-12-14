@@ -301,54 +301,6 @@ pub struct Locale<'a> {
     /// (German has `Mo.` there and `Mo` alone); `None` when they are `weekdays`.
     #[b(3)]
     pub weekdays_in_time: Option<[&'a str; 7]>,
-    /// The minus sign, written directly before the number: 1 to
-    /// [`MINUS_MAX`](Self::MINUS_MAX) bytes; `None` for ASCII `-`. That includes a language
-    /// that writes its sign elsewhere, which the add-on warns about when it substitutes `-`.
-    #[b(4)]
-    #[cbor(with = "minus")]
-    pub minus: Option<&'a str>,
-}
-
-impl Locale<'_> {
-    /// The most bytes a minus sign may have. A real sign is a bidi mark (3 bytes)
-    /// and a sign (up to 3); 8 leaves room for one more character.
-    pub const MINUS_MAX: usize = 8;
-}
-
-mod minus {
-    use super::{Decoder, Encoder, Locale, Write, decode, encode};
-
-    pub fn encode<C, W: Write>(
-        s: &Option<&str>,
-        e: &mut Encoder<W>,
-        _: &mut C,
-    ) -> Result<(), encode::Error<W::Error>> {
-        match s {
-            Some(s) if s.is_empty() || s.len() > Locale::MINUS_MAX => {
-                Err(encode::Error::message("minus sign empty or too long"))
-            }
-            Some(s) => {
-                e.str(s)?;
-                Ok(())
-            }
-            None => {
-                e.null()?;
-                Ok(())
-            }
-        }
-    }
-
-    pub fn decode<'b, C>(d: &mut Decoder<'b>, _: &mut C) -> Result<Option<&'b str>, decode::Error> {
-        if d.datatype()? == minicbor::data::Type::Null {
-            d.null()?;
-            return Ok(None);
-        }
-        let s = d.str()?;
-        if s.is_empty() || s.len() > Locale::MINUS_MAX {
-            return Err(decode::Error::message("minus sign empty or too long"));
-        }
-        Ok(Some(s))
-    }
 }
 
 impl Locale<'static> {
@@ -364,7 +316,6 @@ impl Locale<'static> {
         weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
         digits: None,
         weekdays_in_time: None,
-        minus: None,
     };
 }
 

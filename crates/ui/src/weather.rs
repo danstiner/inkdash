@@ -102,6 +102,9 @@ pub struct Today<'a> {
 /// What is written for a missing number.
 pub const DASH: &str = "\u{2014}";
 
+/// What is written before a negative number, in every language: U+2212, the true minus.
+const MINUS: char = '\u{2212}';
+
 /// One of the next days.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Row<'a> {
@@ -112,8 +115,9 @@ pub struct Row<'a> {
     pub low: Degrees<'a>,
 }
 
-/// A temperature as the locale writes it, through [`Display`](fmt::Display): its digits and
-/// minus sign, then `°`; [`DASH`] for none. It holds the locale rather than the text, as the
+/// A temperature as the locale writes it, through [`Display`](fmt::Display): the locale's
+/// digits, with U+2212 (the true minus) before a negative number in every language, then `°`;
+/// [`DASH`] for none. It holds the locale rather than the text, as the
 /// locale's strings have no length limit a buffer could be sized by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Degrees<'a> {
@@ -133,7 +137,7 @@ impl fmt::Display for Degrees<'_> {
             return out.write_str(DASH);
         };
         if n < 0 {
-            out.write_str(self.locale.minus.unwrap_or("-"))?;
+            out.write_char(MINUS)?;
         }
         // At most five digits, written most significant first without a buffer.
         let n = n.unsigned_abs();
@@ -577,16 +581,19 @@ mod tests {
     }
 
     #[test]
-    fn the_minus_sign_comes_from_the_locale() {
-        let mut locale = Locale::FALLBACK;
-        locale.minus = Some("\u{2212}");
-        let days = [day(None, Some(-3), Some(5))];
+    fn a_negative_temperature_is_written_with_the_true_minus() {
+        let days = [day(None, Some(-5), Some(5))];
         let f = forecast(dec(9), &days, None);
-        let v = view(&f, Some(&locale), &zone(EST), at(utc(2026, 12, 9, 16, 0))).unwrap();
+        let now = at(utc(2026, 12, 9, 16, 0));
+        let v = view(&f, Some(&Locale::FALLBACK), &zone(EST), now).unwrap();
         assert_eq!(
             [v.today.high.to_string(), v.today.low.to_string()],
-            ["\u{2212}3°", "5°"]
+            ["\u{2212}5°", "5°"]
         );
+        let mut locale = Locale::FALLBACK;
+        locale.digits = Some(["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"]);
+        let v = view(&f, Some(&locale), &zone(EST), now).unwrap();
+        assert_eq!(v.today.high.to_string(), "\u{2212}٥°");
     }
 
     /// Santiago in 2026: the clocks go forward at local midnight, from 00:00 to 01:00 on

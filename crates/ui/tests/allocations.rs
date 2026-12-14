@@ -84,8 +84,7 @@ fn the_weather_view_allocates_nothing() {
         next: None,
     };
     let now = UtcSeconds(i64::from(forecast.date.0) * 86_400 + 12 * 3600);
-    let mut locale = Locale::FALLBACK;
-    locale.minus = Some("\u{2212}");
+    let locale = Locale::FALLBACK;
     let mut out = String::with_capacity(256);
 
     let before = calls();

@@ -38,16 +38,11 @@ pub struct LocaleText {
     /// `None` when they are the stand-alone ones.
     weekdays_in_time: Option<[String; 7]>,
     digits: Option<[String; 10]>,
-    /// The minus sign, when it is not ASCII `-`.
-    minus: Option<String>,
 }
 
 impl LocaleText {
     /// How `tag` (BCP-47, such as `zh-TW`) writes times. `None` for an invalid tag, a language
-    /// ICU has no data for, or one the patterns cannot write: no digits, no day periods that
-    /// serve both patterns, no clock style, or a pattern field no token writes. A minus sign
-    /// that is not written directly before the number is not among these: the language keeps its text, with ASCII
-    /// `-` and a warning.
+    /// ICU has no data for, or one the patterns cannot write.
     pub fn for_language(tag: &str) -> Option<Self> {
         let locale = IcuLocale::try_from_str(tag).ok()?;
         if !has_data(&locale) {
@@ -57,6 +52,7 @@ impl LocaleText {
         let time = DateTimeFormatter::try_new(prefs, T::hm()).ok()?;
         let with_day = DateTimeFormatter::try_new(prefs, E::short().with_time_hm()).ok()?;
         let digits = digits(&locale)?;
+
         // Monday the 8th and the days after it.
         let days = (8..15)
             .map(|day| Date::try_new_iso(2025, 12, day).ok())
@@ -104,24 +100,15 @@ impl LocaleText {
         };
         let with_day_pattern = pattern_of(&with_day.format(&with_day_pattern));
         let (hours, separator) = clock_format(tag, &pattern)?;
-        let pattern = display(&template(&pattern)?);
-        let with_weekday = display(&template(&with_day_pattern)?);
-        // Last, so that a language rejected above logs nothing. A sign not written directly
-        // before the number costs the sign, not the language.
-        let minus = minus(&locale).unwrap_or_else(|why| {
-            log::warn!("the minus sign of {tag} {why}; using ASCII `-`");
-            "-".to_owned()
-        });
         Some(LocaleText {
             hours,
             separator,
-            pattern,
-            with_weekday,
+            pattern: display(&template(&pattern)?),
+            with_weekday: display(&template(&with_day_pattern)?),
             periods,
             weekdays,
             weekdays_in_time,
             digits: (!ascii).then(|| digits.map(|d| display(&d.to_string()))),
-            minus: (minus != "-").then_some(minus),
         })
     }
 
@@ -149,7 +136,6 @@ impl LocaleText {
                 .digits
                 .as_ref()
                 .map(|d| d.each_ref().map(String::as_str)),
-            minus: self.minus.as_deref(),
         }
     }
 }
@@ -308,26 +294,6 @@ fn digits(locale: &IcuLocale) -> Option<[char; 10]> {
         *digit = chars.next().filter(|_| chars.next().is_none())?;
     }
     Some(digits)
-}
-
-/// The locale's minus sign, as ICU writes it before a negative number. `Err` says why not, for
-/// a language that writes the sign anywhere but directly before the number, or anything
-/// else around it.
-fn minus(locale: &IcuLocale) -> Result<String, &'static str> {
-    let formatter = DecimalFormatter::try_new(locale.into(), Default::default())
-        .map_err(|_| "has no number formatter")?;
-    let written = spans(&formatter.format(&Decimal::from(-1i32)));
-    let sign = written
-        .text_of(icu_decimal::parts::MINUS_SIGN)
-        .ok_or("is not marked in a negative number")?;
-    let number = written
-        .text_of(icu_decimal::parts::INTEGER)
-        .ok_or("has no number beside it")?;
-    if written.text == format!("{sign}{number}") {
-        Ok(display(&sign))
-    } else {
-        Err("is not written directly before the number")
-    }
 }
 
 /// The protocol's pattern for `items`: the same literals, and a token for each field. `None`
@@ -650,49 +616,6 @@ mod tests {
             LocaleText::for_language("pt-BR").unwrap().weekdays[0],
             "Seg."
         );
-    }
-
-    #[test]
-    fn minus_signs_match_icu_in_every_locale() {
-        let mut failures = Vec::new();
-        for tag in LOCALES {
-            let Some(text) = LocaleText::for_language(tag) else {
-                failures.push(format!("{tag}: no text"));
-                continue;
-            };
-            let locale = IcuLocale::try_from_str(tag).unwrap();
-            let formatter =
-                DecimalFormatter::try_new((&locale).into(), Default::default()).unwrap();
-            let written = spans(&formatter.format(&Decimal::from(-12i32)));
-            let number = written.text_of(icu_decimal::parts::INTEGER).unwrap();
-            let sign = text.locale().minus.unwrap_or("-").to_owned();
-            if sign.len() > Locale::MINUS_MAX {
-                failures.push(format!("{tag}: the sign {sign:?} is over the cap"));
-            }
-            if display(&written.text) != format!("{sign}{}", display(&number)) {
-                failures.push(format!(
-                    "{tag}: ICU writes {:?}, the sign is {sign:?}",
-                    written.text
-                ));
-            }
-        }
-        assert!(failures.is_empty(), "{}", failures.join("\n"));
-    }
-
-    #[test]
-    fn the_minus_sign_is_ascii_or_the_locales_own() {
-        let minus = |tag| {
-            LocaleText::for_language(tag)
-                .unwrap()
-                .locale()
-                .minus
-                .map(str::to_owned)
-        };
-        assert_eq!(minus("en-US"), None);
-        assert_eq!(minus("sv").as_deref(), Some("\u{2212}"));
-        // Arabic puts a mark ahead of the hyphen so that it keeps its place in the line.
-        assert_eq!(minus("ar-EG").as_deref(), Some("\u{61c}-"));
-        assert_eq!(minus("fa").as_deref(), Some("\u{200e}\u{2212}"));
     }
 
     #[test]

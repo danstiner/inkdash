@@ -56,7 +56,6 @@ fn english() -> Locale<'static> {
         weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
         digits: None,
         weekdays_in_time: None,
-        minus: None,
     }
 }
 
@@ -71,7 +70,6 @@ fn korean() -> Locale<'static> {
         weekdays: ["월", "화", "수", "목", "금", "토", "일"],
         digits: None,
         weekdays_in_time: None,
-        minus: None,
     }
 }
 
@@ -86,7 +84,6 @@ fn taiwan() -> Locale<'static> {
         weekdays: ["週一", "週二", "週三", "週四", "週五", "週六", "週日"],
         digits: None,
         weekdays_in_time: None,
-        minus: None,
     }
 }
 
@@ -101,7 +98,6 @@ fn persian() -> Locale<'static> {
         weekdays: ["د", "س", "چ", "پ", "ج", "ش", "ی"],
         digits: Some(EASTERN_ARABIC),
         weekdays_in_time: None,
-        minus: Some("\u{200e}\u{2212}"),
     }
 }
 
@@ -279,7 +275,7 @@ fn encoded_sizes_of_the_hand_written_locales() {
     assert_eq!(size(&english()), 78);
     assert_eq!(size(&korean()), 88);
     assert_eq!(size(&taiwan()), 137);
-    assert_eq!(size(&persian()), 92);
+    assert_eq!(size(&persian()), 84);
 }
 
 #[test]
@@ -294,7 +290,7 @@ fn locales_round_trip() {
 fn a_later_minor_may_add_to_a_locale_a_time_format_and_a_period() {
     let mut out = Vec::new();
     let mut e = Encoder::new(&mut out);
-    e.array(6).unwrap(); // locale
+    e.array(5).unwrap(); // locale
     e.array(5).unwrap(); // time format
     e.str("{h}:{mm} {p}")
         .unwrap()
@@ -318,7 +314,6 @@ fn a_later_minor_may_add_to_a_locale_a_time_format_and_a_period() {
     }
     e.null().unwrap(); // digits
     e.null().unwrap(); // weekdays in a time
-    e.null().unwrap(); // minus
     e.str("locale extra").unwrap();
     let l: Locale = minicbor::decode(&out).unwrap();
     assert_eq!(l, english());
@@ -470,36 +465,6 @@ fn a_separator_over_the_cap_is_refused() {
         separator: long,
     };
     assert!(minicbor::to_vec(clock).is_err());
-}
-
-#[test]
-fn a_minus_sign_that_is_empty_or_over_the_cap_is_refused() {
-    let with = |minus| Locale {
-        minus: Some(minus),
-        ..Locale::FALLBACK
-    };
-    let overlong = "123456789";
-    assert!(overlong.len() > Locale::MINUS_MAX);
-    for bad in ["", overlong] {
-        assert!(minicbor::to_vec(with(bad)).is_err(), "{bad:?}");
-        // The wire form of a locale with a good sign, with the sign swapped for `bad`.
-        let good = minicbor::to_vec(with("\u{2212}")).unwrap();
-        let mut sign = Vec::new();
-        Encoder::new(&mut sign).str("\u{2212}").unwrap();
-        let mut swapped = Vec::new();
-        Encoder::new(&mut swapped).str(bad).unwrap();
-        let at = good.len() - sign.len();
-        assert_eq!(good[at..], sign[..]);
-        let bytes = [&good[..at], &swapped[..]].concat();
-        assert!(minicbor::decode::<Locale>(&bytes).is_err(), "{bad:?}");
-    }
-    for ok in ["-", "\u{200e}\u{2212}", "12345678"] {
-        let locale = with(ok);
-        let bytes = minicbor::to_vec(locale).unwrap();
-        assert_eq!(minicbor::decode::<Locale>(&bytes).unwrap(), locale);
-    }
-    let none = minicbor::to_vec(Locale::FALLBACK).unwrap();
-    assert_eq!(minicbor::decode::<Locale>(&none).unwrap(), Locale::FALLBACK);
 }
 
 #[test]
