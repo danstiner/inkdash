@@ -496,7 +496,7 @@ mod tests {
     fn every_sector_is_erased_once_and_the_total_is_the_size_rounded_up() {
         for size in [300, 4096, 4097, 65_536, 65_537, 69_632, 200_000, 4_092_352] {
             let t = pulled(size);
-            let mut sectors = vec![0_u8; (size.next_multiple_of(SECTOR) / SECTOR) as usize];
+            let mut sectors = vec![0_u8; size.div_ceil(SECTOR) as usize];
             for &(offset, len) in &t.spare.erases {
                 assert_eq!(offset % SECTOR, 0);
                 assert!(len == SECTOR || (len == BLOCK && offset % BLOCK == 0));
