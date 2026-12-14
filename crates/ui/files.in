@@ -11,13 +11,13 @@
 // The emoji file is built from its source (fontprep::emoji_font) at the axis value given there:
 // the single-code-point emoji no text file has, with Zen Medium's vertical metrics. It is last, so
 // text families come first in every fallback list.
-// Zen's degree sign is narrower than the font draws it.
+// Zen's degree sign is followed by the space its quote marks have, not its own wider one.
 files! {
-    ("sans", 400, "ZenKakuGothicAntique-Regular.ttf", [('°', 439)], None,
+    ("sans", 400, "ZenKakuGothicAntique-Regular.ttf", [('°', 339)], None,
         [("SourceSans3[wght].ttf", [("wght", 336.0)], "+−=×÷±<>‐")]),
-    ("sans", 500, "ZenKakuGothicAntique-Medium.ttf", [('°', 424)], None,
+    ("sans", 500, "ZenKakuGothicAntique-Medium.ttf", [('°', 319)], None,
         [("SourceSans3[wght].ttf", [("wght", 413.0)], "+−=×÷±<>‐")]),
-    ("sans", 700, "ZenKakuGothicAntique-Bold.ttf", [('°', 412)], None,
+    ("sans", 700, "ZenKakuGothicAntique-Bold.ttf", [('°', 302)], None,
         [("SourceSans3[wght].ttf", [("wght", 542.0)], "+−=×÷±<>‐")]),
     ("serif", 500, "ShipporiMinchoB1-Medium.ttf", [], Some(SHIPPORI_KERNING),
         [("SourceSerif4[opsz,wght].ttf", [("opsz", 16.0), ("wght", 374.0)], "+−=×÷±<>")]),
