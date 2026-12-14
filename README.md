@@ -61,6 +61,18 @@ A line reads `     8.406 I firmware: page start -> dashboard: 2919 ms in all`: s
 
 `scripts/bench.sh [SECONDS]` flashes a build with the benchmark cases, which run without a finger, records `out/bench.log` until `bench: done`, prints the `bench`, `turn`, `load`, `hash` and `cores` lines and fails if a page's hash differs from the desktop's. `FEATURES=bench,clock scripts/bench.sh 1500` adds the SPI clock test, which reads loads back at each clock and takes about ten minutes.
 
+### Updating over Wi-Fi
+
+Flash over USB once, then update the app without the cable. Provision the device's host to this machine once (`scripts/provision.sh host`), start the add-on here in one terminal, and run `flash.sh --wifi` in another:
+
+```
+scripts/release.sh
+scripts/addon-local.sh
+scripts/flash.sh --wifi [SECONDS]
+```
+
+`addon-local.sh` runs the add-on with `out/release` and `updates` set to `all`, taking the device token from `~/.inkdash-options.json`, and logs to the terminal and `out/addon-local.log`. `flash.sh --wifi` builds, moves the release in, and waits (600 seconds by default) for the add-on's log to show the device on this build, confirmed. It refuses when the bootloader or the partition table differs from the last USB flash; flash over USB then. Waiting for the language pack as well comes with pack updates (`WAIT_PACK=1`). To point the device back, run `scripts/provision.sh host` with Home Assistant's address.
+
 [`tools/ppk2`](tools/ppk2/README.md) records a Nordic PPK2 in the battery path and reports energy per phase.
 
 [`docs/hardware.md`](docs/hardware.md) lists the E1003's pins and buses and what we measured of its panel controller.
