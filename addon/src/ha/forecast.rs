@@ -33,15 +33,13 @@ pub struct Parsed {
 /// computed from a start stay in range.
 const USABLE: std::ops::Range<i64> = 0..200_000_000_000;
 
-/// The periods of a forecast event's `forecast`; None for `null`; the caller has checked that it is a list or `null`.
-pub fn parse(items: &Value) -> Option<Parsed> {
-    let items = items.as_array()?;
-    let mut parsed = Parsed {
-        periods: Vec::new(),
-        skipped: 0,
-        unknown: 0,
-        bad_temperature: 0,
+/// The periods of a forecast event's `forecast`: none for `null`. The caller has checked that
+/// it is a list or `null`.
+pub fn parse(items: &Value) -> Parsed {
+    let Some(items) = items.as_array() else {
+        return Parsed::default();
     };
+    let mut parsed = Parsed::default();
     for item in items {
         let start = item["datetime"]
             .as_str()
@@ -65,12 +63,9 @@ pub fn parse(items: &Value) -> Option<Parsed> {
         let temperature = match &item["temperature"] {
             Value::Null => None,
             t => {
-                let whole = t
-                    .as_f64()
-                    .map(f64::round)
-                    .filter(|t| (f64::from(i16::MIN)..=f64::from(i16::MAX)).contains(t));
+                let whole = degrees(t);
                 parsed.bad_temperature += usize::from(whole.is_none());
-                whole.map(|t| t as i16)
+                whole
             }
         };
         parsed.periods.push(Period {
@@ -80,7 +75,15 @@ pub fn parse(items: &Value) -> Option<Parsed> {
             condition,
         });
     }
-    Some(parsed)
+    parsed
+}
+
+/// Whole degrees of a temperature; None when it is not a number or is out of range.
+pub fn degrees(t: &Value) -> Option<i16> {
+    let t = t.as_f64()?.round();
+    (f64::from(i16::MIN)..=f64::from(i16::MAX))
+        .contains(&t)
+        .then_some(t as i16)
 }
 
 /// A weather entity's condition word; None for a word this build does not know.
@@ -117,7 +120,7 @@ mod tests {
             {"datetime": "2026-12-12T13:00:00+00:00", "is_daytime": true, "condition": "invented-weather"},
             {"datetime": "2026-12-13T01:00:00+00:00", "is_daytime": false, "condition": "cloudy"},
         ]);
-        let parsed = parse(&items).unwrap();
+        let parsed = parse(&items);
         assert_eq!(parsed.unknown, 1);
         assert_eq!(parsed.periods[0].condition, None);
         assert_eq!(parsed.periods[1].condition, Some(Condition::Cloudy));
@@ -147,7 +150,7 @@ mod tests {
             .iter()
             .map(|(w, _)| json!({"datetime": "2026-12-12T13:00:00+00:00", "is_daytime": true, "condition": w}))
             .collect();
-        let parsed = parse(&Value::Array(items)).unwrap();
+        let parsed = parse(&Value::Array(items));
         assert_eq!(parsed.unknown, 0);
         for ((_, want), got) in words.iter().zip(&parsed.periods) {
             assert_eq!(got.condition, Some(*want));
@@ -162,7 +165,7 @@ mod tests {
             {"datetime": "9999-12-31T00:00:00+00:00", "is_daytime": false},
             {"datetime": "2026-12-12T13:00:00+00:00", "is_daytime": true},
         ]);
-        let parsed = parse(&items).unwrap();
+        let parsed = parse(&items);
         assert_eq!(parsed.skipped, 2);
         assert_eq!(parsed.periods.len(), 1);
     }
@@ -177,7 +180,7 @@ mod tests {
             {"datetime": at, "is_daytime": true, "temperature": null},
             {"datetime": at, "is_daytime": true},
         ]);
-        let parsed = parse(&items).unwrap();
+        let parsed = parse(&items);
         assert_eq!(parsed.bad_temperature, 2);
         let t: Vec<_> = parsed.periods.iter().map(|p| p.temperature).collect();
         assert_eq!(t, [Some(8), None, None, None, None]);

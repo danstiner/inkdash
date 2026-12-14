@@ -7,11 +7,8 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use protocol::weather::{self, DAYS_MAX, Day, Reading, UtcSeconds};
 
-use crate::ha::forecast::Period;
+use crate::ha::forecast::{Period, degrees};
 use crate::ha::states::State;
-
-/// A night that starts before this local hour belongs to the day before.
-const NIGHT_ENDS_AT: i8 = 6;
 
 /// The forecast from today: `periods` as days, with the entity's reading if there is one.
 /// It is rebuilt from what Home Assistant has now and today's date, so the same inputs give
@@ -38,7 +35,9 @@ pub fn forecast(
 }
 
 /// The temperature in the entity's state, in whole degrees of Home Assistant's unit, dated by
-/// its `last_updated`.
+/// its `last_updated`: Home Assistant's states carry no observation time. That moves only
+/// when the state or an attribute changes, so an entity that reports the same values for
+/// longer than the device's limit shows a dash there.
 ///
 /// None when the entity is `unavailable` or `unknown`, or has no usable temperature.
 pub fn reading(entity: &State) -> Option<Reading> {
@@ -59,12 +58,8 @@ pub fn temperature_unusable(entity: &State) -> bool {
     }
 }
 
-fn degrees(t: &serde_json::Value) -> Option<i16> {
-    let t = t.as_f64()?.round();
-    (f64::from(i16::MIN)..=f64::from(i16::MAX))
-        .contains(&t)
-        .then_some(t as i16)
-}
+/// A night that starts before this local hour belongs to the day before.
+const NIGHT_ENDS_AT: i8 = 6;
 
 /// Each local day with periods, by its number since the epoch.
 fn days(periods: &[Period], zone: &TimeZone) -> BTreeMap<i32, Day> {
@@ -75,7 +70,11 @@ fn days(periods: &[Period], zone: &TimeZone) -> BTreeMap<i32, Day> {
         let local = zone.to_datetime(start);
         let date = local.date();
         if period.daytime {
-            paired.entry(epoch_day(date)).or_default().day = Some(period);
+            paired
+                .entry(epoch_day(date))
+                .or_default()
+                .day
+                .get_or_insert(period);
         } else {
             let owner = if local.hour() < NIGHT_ENDS_AT {
                 // The parser leaves out periods too early to have a day before.
@@ -105,7 +104,7 @@ struct Paired<'p> {
 }
 
 impl Paired<'_> {
-    /// The high is the daytime period's, the low the coldest night's. The condition is the
+    /// The high is the first daytime period's, the low the coldest night's. The condition is the
     /// daytime period's, or the coldest night's (the first, if none has a temperature) when
     /// there is no daytime period.
     fn day(&self) -> Day {
@@ -141,11 +140,11 @@ fn epoch_day(date: Date) -> i32 {
 mod tests {
     use super::*;
     use protocol::UtcMillis;
-    use protocol::weather::Condition::*;
+    use protocol::weather::Condition::{self, *};
     use serde_json::json;
 
     fn zone() -> TimeZone {
-        TimeZone::get("America/Los_Angeles").unwrap()
+        TimeZone::get("America/New_York").unwrap()
     }
 
     fn at(local: &str) -> Timestamp {
@@ -161,8 +160,6 @@ mod tests {
             condition,
         }
     }
-
-    use weather::Condition;
 
     fn day(c: Option<Condition>, high: Option<i16>, low: Option<i16>) -> Day {
         Day {
@@ -283,8 +280,7 @@ mod tests {
 
     #[test]
     fn an_unknown_condition_is_none() {
-        let mut p = period("2026-11-26T06:00", true, None, 50);
-        p.condition = None;
+        let p = period("2026-11-26T06:00", true, None, 50);
         let w = weather(&[p], "2026-11-26T08:00");
         assert_eq!(w.days, four(&[day(None, Some(50), None)]));
     }
@@ -320,6 +316,16 @@ mod tests {
         let w = weather(&feed(), "2026-11-28T08:00");
         assert_eq!(w.days[2], Day::EMPTY);
         assert_eq!(w.days[3], Day::EMPTY);
+    }
+
+    #[test]
+    fn the_first_of_two_daytime_periods_on_a_date_is_the_day() {
+        let p = [
+            period("2026-11-26T06:00", true, Some(Rainy), 54),
+            period("2026-11-26T12:00", true, Some(Sunny), 50),
+        ];
+        let w = weather(&p, "2026-11-26T08:00");
+        assert_eq!(w.days[0], day(Some(Rainy), Some(54), None));
     }
 
     #[test]

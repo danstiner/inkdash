@@ -241,17 +241,15 @@ fn publish(events: Vec<Event>, out: &Out, counted: &mut bool, said: &mut Said) -
             }
             Event::Entities(event) => {
                 let mut missing = 0;
-                let mut weather_state = None;
+                let mut bad = false;
                 states.send_modify(|s| {
                     let changed = s.apply(&event);
                     missing = wanted.iter().filter(|id| s.get(id).is_none()).count();
                     if let Some(w) = weather.filter(|w| changed.contains(&w.entity)) {
-                        weather_state = s.get(&w.entity).cloned();
+                        bad = s.get(&w.entity).is_some_and(temperature_unusable);
                     }
                 });
-                if weather_state.is_some_and(|e| temperature_unusable(&e))
-                    && !std::mem::replace(&mut said.bad_reading, true)
-                {
+                if bad && !std::mem::replace(&mut said.bad_reading, true) {
                     // The value is left out: it is the house's.
                     log::warn!(
                         "the weather entity's temperature is not a number, or is out of range"
@@ -278,7 +276,7 @@ fn no_forecast(weather: &Weather) {
 
 fn forecast_arrived(items: &serde_json::Value, weather: &Weather, said: &mut Said) {
     // `null` is what Home Assistant sends for a forecast it has gone without.
-    let parsed = forecast::parse(items).unwrap_or_default();
+    let parsed = forecast::parse(items);
     if parsed.skipped > 0 && !std::mem::replace(&mut said.skipped_periods, true) {
         log::warn!(
             "skipped {} forecast periods that lack a usable time or a day/night flag",
@@ -310,4 +308,39 @@ fn forecast_arrived(items: &serde_json::Value, weather: &Weather, said: &mut Sai
         log::trace!("the forecast changed: {} periods", parsed.periods.len());
     }
     weather.out.send_replace(Some(parsed.periods));
+}
+
+#[cfg(test)]
+mod tests {
+    use protocol::UtcMillis;
+
+    use super::*;
+
+    /// As when the silence guard's new subscription is refused on a connection that stays up.
+    #[test]
+    fn a_refusal_makes_held_periods_none() {
+        let (home, _) = watch::channel(Home::default());
+        let (states, _) = watch::channel(States::default());
+        let held = vec![Period {
+            start: UtcMillis(0),
+            daytime: true,
+            temperature: Some(7),
+            condition: None,
+        }];
+        let (periods, held_rx) = watch::channel(Some(held));
+        let weather = Weather {
+            entity: "weather.example".into(),
+            out: periods,
+            retry_first: Duration::from_secs(1),
+        };
+        let out = Out {
+            home: &home,
+            states: &states,
+            wanted: &[],
+            weather: Some(&weather),
+        };
+        let refused = vec![Event::ForecastRefused("invalid_entity_id".into())];
+        publish(refused, &out, &mut true, &mut Said::default());
+        assert_eq!(*held_rx.borrow(), None);
+    }
 }

@@ -158,6 +158,17 @@ fn start_forecast(
     watch::Receiver<Home>,
     watch::Receiver<Option<Vec<Period>>>,
 ) {
+    start_forecast_wanting(fake, Vec::new())
+}
+
+fn start_forecast_wanting(
+    fake: &Fake,
+    wanted: Vec<EntityId>,
+) -> (
+    JoinHandle<Fatal>,
+    watch::Receiver<Home>,
+    watch::Receiver<Option<Vec<Period>>>,
+) {
     let (home, home_rx) = watch::channel(Home::default());
     let (states, _) = watch::channel(States::default());
     let (out, periods_rx) = watch::channel(None);
@@ -173,7 +184,7 @@ fn start_forecast(
             Secret::new(TOKEN),
             home,
             states,
-            Vec::new(),
+            wanted,
             Some(weather),
         )
         .await
@@ -241,6 +252,17 @@ async fn the_twice_daily_forecast_is_subscribed_and_kept() {
 async fn the_weather_entity_is_subscribed_with_the_forecast() {
     let fake = Fake::start(vec![Serve]).await;
     let (_task, _home, mut periods) = start_forecast(&fake);
+    has_periods(&mut periods).await;
+    let seen = fake.seen.lock().unwrap();
+    let subscribe = seen.iter().find(|m| m["type"] == "subscribe_entities");
+    let subscribe = subscribe.expect("no entities subscription");
+    assert_eq!(subscribe["entity_ids"], json!(["weather.example"]));
+}
+
+#[tokio::test]
+async fn a_wanted_weather_entity_is_subscribed_once() {
+    let fake = Fake::start(vec![Serve]).await;
+    let (_task, _home, mut periods) = start_forecast_wanting(&fake, vec!["weather.example".into()]);
     has_periods(&mut periods).await;
     let seen = fake.seen.lock().unwrap();
     let subscribe = seen.iter().find(|m| m["type"] == "subscribe_entities");
@@ -350,7 +372,7 @@ async fn a_refused_subscription_is_tried_again_on_the_same_connection() {
 }
 
 #[tokio::test]
-async fn a_refused_subscription_leaves_the_periods_none() {
+async fn a_refused_subscription_after_a_reconnect_gives_no_periods() {
     let fake = Fake::start(vec![Lose, Serve]).await;
     let (_task, _home, mut periods) = start_forecast(&fake);
     has_periods(&mut periods).await;
