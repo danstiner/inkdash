@@ -23,8 +23,8 @@ use esp_idf_svc::partition::EspPartition;
 use esp_idf_svc::sys::{self, EspError};
 use link::confirm::{Decision, Seen, decide, offline, wait};
 use link::report::{Boot, Running, Unreported};
-use link::{Facts, Fault, Handoff, Routed, SlotTarget, Spare};
-use protocol::{Held, Kind, SlotState as Reported};
+use link::{Facts, Fault, Handoff, Parts, Routed, SlotTarget, Spare, Tray};
+use protocol::{Held, SlotState as Reported};
 
 use crate::heap;
 use crate::io::Waker;
@@ -378,7 +378,7 @@ pub fn fail(why: &str) {
 /// snapshot of the running slot, which `confirm` updates, so a pending app holds an offer back
 /// until it is confirmed.
 pub struct Updates {
-    waker: Waker,
+    tray: UpdateIcon,
     target: Routed<SlotTarget<EspSpare>, Handoff>,
 }
 
@@ -395,7 +395,7 @@ impl Updates {
             0
         });
         Updates {
-            waker,
+            tray: UpdateIcon(waker),
             target: Routed::new(
                 SlotTarget::new(
                     EspSpare { partition: None },
@@ -407,9 +407,6 @@ impl Updates {
     }
 }
 
-/// How long the add-on's `Outcome` has to leave before the restart.
-const SEND_GRACE: Duration = Duration::from_millis(500);
-
 impl link::Updates for Updates {
     type Target = Routed<SlotTarget<EspSpare>, Handoff>;
 
@@ -420,8 +417,11 @@ impl link::Updates for Updates {
         Facts { pending }
     }
 
-    fn target(&mut self) -> &mut Self::Target {
-        &mut self.target
+    fn parts(&mut self) -> Parts<'_, Self::Target> {
+        Parts {
+            target: &mut self.target,
+            tray: Some(&mut self.tray),
+        }
     }
 
     /// A pack is taken in an update boot: the flag is set and the device restarts, with nothing
@@ -432,38 +432,34 @@ impl link::Updates for Updates {
         reset::restart()
     }
 
-    /// The tray shows the icon from the start of an app's pull; a pack's has none here, since
-    /// the restart that follows it shows its own. After an image is written the icon stays until
-    /// the restart's first draw, and the restart follows the `Outcome`, which `pull` has sent by
-    /// now.
-    fn updating(&mut self, on: bool, kind: Kind) {
-        if kind != Kind::App {
-            return;
-        }
-        if on {
-            self.waker.set_updating(true);
-            return;
+    /// The `Outcome` has been flushed, or the flush failed and the add-on sees the link close.
+    fn written(&mut self) {
+        if let Some(p) = self.target.app.phases() {
+            log::info!(
+                "update written: erase {} ({} blocks, {} sectors, the longest {}), download {}, verify {}; restarting",
+                show(p.erase),
+                p.blocks,
+                p.sectors,
+                show(p.longest_erase),
+                show(p.download),
+                show(p.verify)
+            );
         }
         log::info!(
             "link stack: {} bytes never used, to the end of a pull",
             heap::stack_left()
         );
-        match self.target.app.phases() {
-            Some(p) if p.written => {
-                log::info!(
-                    "update written: erase {} ({} blocks, {} sectors, the longest {}), download {}, verify {}; restarting",
-                    show(p.erase),
-                    p.blocks,
-                    p.sectors,
-                    show(p.longest_erase),
-                    show(p.download),
-                    show(p.verify)
-                );
-                std::thread::sleep(SEND_GRACE);
-                reset::restart()
-            }
-            _ => self.waker.set_updating(false),
-        }
+        reset::restart()
+    }
+}
+
+/// The tray shows the icon from the start of a download. After an image is written the icon
+/// stays until the restart's first draw.
+struct UpdateIcon(Waker);
+
+impl Tray for UpdateIcon {
+    fn updating(&mut self, on: bool) {
+        self.0.set_updating(on);
     }
 }
 

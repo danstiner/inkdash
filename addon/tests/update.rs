@@ -638,14 +638,15 @@ impl link::Updates for Updating {
         Facts { pending: false }
     }
 
-    fn target(&mut self) -> &mut Updating {
-        self
+    fn parts(&mut self) -> link::Parts<'_, Updating> {
+        link::Parts {
+            target: self,
+            tray: None,
+        }
     }
 
-    fn updating(&mut self, on: bool, _: Kind) {
-        if !on {
-            self.tell(Step::Done);
-        }
+    fn written(&mut self) {
+        self.tell(Step::Done);
     }
 
     fn restart(&mut self) {}

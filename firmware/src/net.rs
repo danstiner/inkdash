@@ -259,12 +259,7 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, up_now: &AtomicBool, ready: &Sender
 /// The link thread: runs `link::run` against the settings' address, logs what changes and
 /// drops it. A connect while the network is down fails at once and the link's own schedule
 /// goes on.
-fn hold(
-    settings: &Settings,
-    up_now: &AtomicBool,
-    waker: &Waker,
-    updates: impl link::Updates,
-) -> ! {
+fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl link::Updates) -> ! {
     let timing = Timing::default();
     let started = Instant::now();
     let connected = Cell::new(None::<Instant>);

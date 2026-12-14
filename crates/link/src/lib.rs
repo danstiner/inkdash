@@ -28,7 +28,8 @@ mod streak;
 pub mod update_boot;
 
 pub use client::{
-    End, Idle, Settings, Stored, Timing, Updates, Wifi, connected_line, offers, plain, run, session,
+    End, Idle, Parts, Settings, Stored, Timing, Tray, Updates, Wifi, connected_line, offers, plain,
+    run, session,
 };
 pub use pack::{Handoff, PackTarget, Routed};
 pub use pull::{Begin, Fault, Heard, Lost, Pace, Peer, Pulled, Target, pull};

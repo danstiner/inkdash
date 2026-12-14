@@ -22,15 +22,34 @@ pub trait Updates {
     /// The facts that bear on starting, asked on each pass while an offer stands.
     fn facts(&mut self) -> Facts;
 
-    /// Where the offered image goes, asked once per pull.
-    fn target(&mut self) -> &mut Self::Target;
+    /// Where the offered image goes, and what shows a download, asked once per pull.
+    fn parts(&mut self) -> Parts<'_, Self::Target>;
 
-    /// A pull of an image of `kind` is about to begin (`true`), or has ended (`false`).
-    fn updating(&mut self, _on: bool, _kind: Kind) {}
+    /// An image was written and its `Outcome` has been sent and flushed, or the flush failed
+    /// (the add-on then sees the link close instead). Nothing else is left to do for the
+    /// session: the firmware restarts here.
+    fn written(&mut self) {}
 
     /// The target asked for a restart to take the image it was offered (`Begin::Restart`): the
     /// device restarts. It does not return on a device; the link is gone with it.
     fn restart(&mut self);
+
+    /// A pull ended, however it did, and before `written` or `restart`.
+    fn ended(&mut self, _pulled: &Pulled) {}
+}
+
+/// What `Updates::parts` lends for one pull.
+pub struct Parts<'a, T> {
+    pub target: &'a mut T,
+    /// `None` shows nothing.
+    pub tray: Option<&'a mut dyn Tray>,
+}
+
+/// What shows that a download is under way.
+pub trait Tray {
+    /// A download has begun (`true`): the target took the offer. It ends (`false`) with any
+    /// verdict but `Written`, which leaves it on for the restart that follows.
+    fn updating(&mut self, on: bool);
 }
 
 /// A device that takes no updates: a standing offer waits for ever.
@@ -63,8 +82,11 @@ impl Updates for Idle {
         Facts { pending: true }
     }
 
-    fn target(&mut self) -> &mut Idle {
-        self
+    fn parts(&mut self) -> Parts<'_, Idle> {
+        Parts {
+            target: self,
+            tray: None,
+        }
     }
 }
 
@@ -428,10 +450,19 @@ pub fn offers(
         return Ok(false);
     }
     let started = Instant::now();
-    updates.updating(true, offer.kind);
+    let Parts { target, mut tray } = updates.parts();
+    let mut shown = false;
     let pulled = pull(
         peer,
-        updates.target(),
+        &mut Announce {
+            inner: target,
+            begun: || {
+                shown = true;
+                if let Some(tray) = &mut tray {
+                    tray.updating(true);
+                }
+            },
+        },
         &offer,
         facts,
         &Pace::default(),
@@ -442,7 +473,15 @@ pub fn offers(
             sink(Change::Heard, link);
         },
     );
-    updates.updating(false, offer.kind);
+    let written = matches!(pulled, Pulled::Ended(Verdict::Written));
+    // After a write the icon stays until the restart.
+    if shown
+        && !written
+        && let Some(tray) = &mut tray
+    {
+        tray.updating(false);
+    }
+    updates.ended(&pulled);
     match pulled {
         Pulled::NotYet => Ok(false),
         Pulled::Restart => {
@@ -454,6 +493,14 @@ pub fn offers(
         Pulled::Ended(verdict) => {
             log_verdict(&offer, verdict, started.elapsed());
             link.release();
+            if written {
+                // `Socket::send` leaves a write that timed out queued: the restart waits for
+                // the `Outcome` to leave. A lost one is the add-on's to cope with.
+                if peer.flush(FLUSH_WITHIN).is_err() {
+                    log::warn!("the outcome of the written image could not be flushed");
+                }
+                updates.written();
+            }
             Ok(true)
         }
         // As outside a pull: the status is set and the session carries on. The target is
@@ -470,6 +517,35 @@ pub fn offers(
         Pulled::Lost => Err(Lost),
     }
 }
+
+/// Calls `begun` once the inner target has taken the offer, so a refused offer shows nothing.
+struct Announce<'a, T, F> {
+    inner: &'a mut T,
+    begun: F,
+}
+
+impl<T: Target, F: FnMut()> Target for Announce<'_, T, F> {
+    fn begin(&mut self, offer: &Offer) -> Result<(), crate::Begin> {
+        self.inner.begin(offer)?;
+        (self.begun)();
+        Ok(())
+    }
+
+    fn write(&mut self, offset: u32, data: &[u8]) -> Result<(), crate::Fault> {
+        self.inner.write(offset, data)
+    }
+
+    fn finish(&mut self) -> Result<(), crate::Fault> {
+        self.inner.finish()
+    }
+
+    fn abort(&mut self) {
+        self.inner.abort();
+    }
+}
+
+/// How long the `Outcome` of a written image has to leave before the restart.
+const FLUSH_WITHIN: Duration = Duration::from_millis(500);
 
 fn log_verdict(offer: &Offer, verdict: Verdict, took: Duration) {
     match verdict {
@@ -503,6 +579,18 @@ impl<S: Read + Write> Peer for Socket<'_, S> {
             Ok(()) => Ok(()),
             Err(e) if timed_out(&e) => Ok(()),
             Err(_) => Err(Lost),
+        }
+    }
+
+    /// Writes what `send` left queued, trying again for up to `within`.
+    fn flush(&mut self, within: Duration) -> Result<(), Lost> {
+        let deadline = Instant::now() + within;
+        loop {
+            match self.ws.flush() {
+                Ok(()) => return Ok(()),
+                Err(e) if timed_out(&e) && Instant::now() < deadline => {}
+                Err(_) => return Err(Lost),
+            }
         }
     }
 

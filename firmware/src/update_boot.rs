@@ -16,8 +16,8 @@ use esp_idf_svc::hal::reset;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::sys::EspError;
 use link::update_boot::{Decision, Seen, Why, decide};
-use link::{Facts, PackTarget};
-use protocol::{Kind, SlotState};
+use link::{Facts, PackTarget, Parts, Pulled};
+use protocol::{SlotState, Verdict};
 use render::{Controller, E1003, Waveform};
 
 use crate::device::Device;
@@ -28,8 +28,6 @@ use crate::{board, fonts, heap, io, net, ota, settings};
 const DRAW_STACK: usize = 48 * 1024;
 /// How often the main task looks at what the link did.
 const POLL: Duration = Duration::from_millis(250);
-/// How long the `Outcome` has to leave before the restart.
-const SEND_GRACE: Duration = Duration::from_millis(500);
 
 /// A pull is in progress.
 static PULLING: AtomicBool = AtomicBool::new(false);
@@ -107,10 +105,7 @@ pub fn run() -> anyhow::Result<()> {
             Decision::Wait => FreeRtos::delay_ms(POLL.as_millis() as u32),
             Decision::Restart(why) => {
                 match why {
-                    Why::Written => {
-                        log::info!("update boot over: the pack is written; restarting");
-                        std::thread::sleep(SEND_GRACE);
-                    }
+                    Why::Written => log::info!("update boot over: the pack is written; restarting"),
                     Why::Failed => {
                         log::warn!("update boot over: the transfer did not finish; restarting")
                     }
@@ -176,16 +171,19 @@ impl link::Updates for Updates {
         Facts { pending }
     }
 
-    fn target(&mut self) -> &mut PackTarget<Locale> {
-        &mut self.target
+    /// Nothing shows a download: the boot's one icon is already up.
+    fn parts(&mut self) -> Parts<'_, PackTarget<Locale>> {
+        PULLING.store(true, Ordering::Release);
+        Parts {
+            target: &mut self.target,
+            tray: None,
+        }
     }
 
-    fn updating(&mut self, on: bool, _: Kind) {
-        if on {
-            PULLING.store(true, Ordering::Release);
-            return;
-        }
-        let written = self.target.phases().is_some_and(|p| p.written);
+    /// However a pull ended. A pack that is not written ends the boot; one that is waits for
+    /// `written`, which comes after its `Outcome` has left.
+    fn ended(&mut self, pulled: &Pulled) {
+        PULLING.store(false, Ordering::Release);
         log::info!(
             "link stack: {} bytes never used, to the end of a pull",
             heap::stack_left()
@@ -193,7 +191,7 @@ impl link::Updates for Updates {
         if let Some(p) = self.target.phases() {
             log::info!(
                 "locale pack {}: erase {} ms ({} blocks, {} sectors, the longest {} ms), download {} ms, verify {} ms",
-                if written { "written" } else { "not written" },
+                if p.written { "written" } else { "not written" },
                 p.erase.as_millis(),
                 p.blocks,
                 p.sectors,
@@ -202,9 +200,14 @@ impl link::Updates for Updates {
                 p.verify.as_millis()
             );
         }
-        // Whatever ended it, the boot is over: the main task restarts.
-        PULLING.store(false, Ordering::Release);
-        ENDED.store(if written { WRITTEN } else { FAILED }, Ordering::Release);
+        if !matches!(pulled, Pulled::Ended(Verdict::Written) | Pulled::NotYet) {
+            ENDED.store(FAILED, Ordering::Release);
+        }
+    }
+
+    /// The `Outcome` has been flushed, or the flush failed and the add-on sees the link close.
+    fn written(&mut self) {
+        ENDED.store(WRITTEN, Ordering::Release);
     }
 
     /// A `PackTarget` never asks for one.

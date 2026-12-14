@@ -480,17 +480,34 @@ fn a_message_over_256_kb_ends_the_session() {
 #[derive(Default)]
 struct Rig {
     pending: bool,
+    store: Store,
+    tray: Icon,
+    /// How many times `written` was called.
+    written: u32,
+    restarted: u32,
+}
+
+#[derive(Default)]
+struct Store {
     got: Vec<u8>,
     began: Vec<Offer>,
     /// The target asks for a restart instead of beginning.
     restarts: bool,
-    restarted: u32,
-    /// The pulls shown: (on, kind).
-    shown: Vec<(bool, protocol::Kind)>,
+    refuse: Option<protocol::Reason>,
+}
+
+/// Every call of the tray, in order.
+#[derive(Default)]
+struct Icon(Vec<&'static str>);
+
+impl link::Tray for Icon {
+    fn updating(&mut self, on: bool) {
+        self.0.push(if on { "on" } else { "off" });
+    }
 }
 
 impl Updates for Rig {
-    type Target = Rig;
+    type Target = Store;
 
     fn facts(&mut self) -> Facts {
         Facts {
@@ -498,12 +515,15 @@ impl Updates for Rig {
         }
     }
 
-    fn target(&mut self) -> &mut Rig {
-        self
+    fn parts(&mut self) -> link::Parts<'_, Store> {
+        link::Parts {
+            target: &mut self.store,
+            tray: Some(&mut self.tray),
+        }
     }
 
-    fn updating(&mut self, on: bool, kind: protocol::Kind) {
-        self.shown.push((on, kind));
+    fn written(&mut self) {
+        self.written += 1;
     }
 
     fn restart(&mut self) {
@@ -511,14 +531,17 @@ impl Updates for Rig {
     }
 }
 
-impl link::Target for Rig {
+impl link::Target for Store {
     fn begin(&mut self, offer: &Offer) -> Result<(), Begin> {
         self.began.push(*offer);
         self.got.clear();
         if self.restarts {
             return Err(Begin::Restart);
         }
-        Ok(())
+        match self.refuse {
+            Some(reason) => Err(Begin::Refused(reason)),
+            None => Ok(()),
+        }
     }
 
     fn write(&mut self, _: u32, data: &[u8]) -> Result<(), Fault> {
@@ -590,6 +613,9 @@ struct Scripted {
     queue: VecDeque<Vec<u8>>,
     current: Vec<u8>,
     sent: Vec<FromDevice>,
+    /// How many messages had been sent at each flush.
+    flushed_at: Vec<usize>,
+    fail_flush: bool,
     start: Instant,
     elapsed: Duration,
 }
@@ -603,6 +629,8 @@ impl Scripted {
             queue: VecDeque::new(),
             current: Vec::new(),
             sent: Vec::new(),
+            flushed_at: Vec::new(),
+            fail_flush: false,
             start: Instant::now(),
             elapsed: Duration::ZERO,
         }
@@ -650,6 +678,15 @@ impl link::Peer for Scripted {
         Ok(())
     }
 
+    fn flush(&mut self, _: Duration) -> Result<(), link::Lost> {
+        self.flushed_at.push(self.sent.len());
+        if self.fail_flush {
+            Err(link::Lost)
+        } else {
+            Ok(())
+        }
+    }
+
     fn recv(&mut self, wait: Duration) -> Result<link::Heard<'_>, link::Lost> {
         match self.queue.pop_front() {
             Some(frame) => {
@@ -681,13 +718,13 @@ fn a_held_offer_waits_for_the_pending_state_to_clear() {
     hear(&mut link, offer(1, 10));
     assert_eq!(offers(&mut peer, &mut rig, &mut link, &mut sink), Ok(false));
     assert!(peer.sent.is_empty(), "asked while pending");
-    assert!(rig.began.is_empty());
+    assert!(rig.store.began.is_empty());
     assert!(link.held().is_some());
 
     rig.pending = false;
     assert_eq!(offers(&mut peer, &mut rig, &mut link, &mut sink), Ok(true));
-    assert_eq!(rig.began, [offer(1, 10)]);
-    assert_eq!(rig.got, data);
+    assert_eq!(rig.store.began, [offer(1, 10)]);
+    assert_eq!(rig.store.got, data);
     assert_eq!(peer.outcomes(), [Verdict::Written]);
     assert!(link.held().is_none());
     // Nothing stands now.
@@ -697,10 +734,8 @@ fn a_held_offer_waits_for_the_pending_state_to_clear() {
 #[test]
 fn a_target_that_asks_for_a_restart_gets_it_with_no_want_and_no_outcome() {
     let mut peer = Scripted::new(vec![9; 10]);
-    let mut rig = Rig {
-        restarts: true,
-        ..Rig::default()
-    };
+    let mut rig = Rig::default();
+    rig.store.restarts = true;
     let mut link = Link::new(4096);
     let mut sink = |_: Change, _: &Link| {};
     hear(&mut link, offer(1, 10));
@@ -708,10 +743,8 @@ fn a_target_that_asks_for_a_restart_gets_it_with_no_want_and_no_outcome() {
     assert_eq!(rig.restarted, 1);
     assert!(peer.sent.is_empty(), "sent {:?}", peer.sent);
     assert!(link.held().is_none());
-    assert_eq!(
-        rig.shown,
-        [(true, protocol::Kind::App), (false, protocol::Kind::App)]
-    );
+    // The icon is raised only once the target has taken the offer.
+    assert!(rig.tray.0.is_empty());
 }
 
 #[test]
@@ -719,14 +752,14 @@ fn a_pending_app_holds_back_the_restart_too() {
     let mut peer = Scripted::new(vec![9; 10]);
     let mut rig = Rig {
         pending: true,
-        restarts: true,
         ..Rig::default()
     };
+    rig.store.restarts = true;
     let mut link = Link::new(4096);
     let mut sink = |_: Change, _: &Link| {};
     hear(&mut link, offer(1, 10));
     assert_eq!(offers(&mut peer, &mut rig, &mut link, &mut sink), Ok(false));
-    assert_eq!((rig.restarted, rig.began.len()), (0, 0));
+    assert_eq!((rig.restarted, rig.store.began.len()), (0, 0));
     assert!(link.held().is_some());
 }
 
@@ -741,11 +774,11 @@ fn a_second_offer_while_held_is_a_conflict_and_drops_both() {
     // The session answers the first `Failed(Protocol)`; neither is pulled.
     assert_eq!(link.take_conflict(), Some(offer(1, 10)));
     assert_eq!(offers(&mut peer, &mut rig, &mut link, &mut sink), Ok(false));
-    assert!(rig.began.is_empty(), "pulled a dropped offer");
+    assert!(rig.store.began.is_empty(), "pulled a dropped offer");
     // The add-on offers again, and that one is taken.
     hear(&mut link, offer(3, 10));
     assert_eq!(offers(&mut peer, &mut rig, &mut link, &mut sink), Ok(true));
-    assert_eq!(rig.began, [offer(3, 10)]);
+    assert_eq!(rig.store.began, [offer(3, 10)]);
 }
 
 #[test]
@@ -900,4 +933,75 @@ fn a_newer_protocol_mid_pull_sets_the_status_and_the_session_carries_on() {
         "the session stopped hearing"
     );
     assert!(link.held().is_none());
+}
+
+#[test]
+fn a_written_image_has_its_outcome_flushed_before_the_restart_hook() {
+    let mut peer = Scripted::new(vec![9; 10]);
+    let mut rig = Rig::default();
+    let mut link = Link::new(4096);
+    hear(&mut link, offer(1, 10));
+    assert_eq!(
+        offers(&mut peer, &mut rig, &mut link, &mut |_, _| {}),
+        Ok(true)
+    );
+    assert_eq!(peer.outcomes(), [Verdict::Written]);
+    // One flush, after the outcome (the want and the outcome are the two messages).
+    assert_eq!(peer.flushed_at, [peer.sent.len()]);
+    assert_eq!(rig.written, 1);
+    // The icon came on at the begin and is left on for the restart.
+    assert_eq!(rig.tray.0, ["on"]);
+}
+
+#[test]
+fn a_flush_that_fails_still_ends_in_the_restart_hook() {
+    let mut peer = Scripted::new(vec![9; 10]);
+    peer.fail_flush = true;
+    let mut rig = Rig::default();
+    let mut link = Link::new(4096);
+    hear(&mut link, offer(1, 10));
+    assert_eq!(
+        offers(&mut peer, &mut rig, &mut link, &mut |_, _| {}),
+        Ok(true)
+    );
+    assert_eq!(peer.flushed_at.len(), 1);
+    assert_eq!(rig.written, 1);
+}
+
+#[test]
+fn a_refused_offer_never_shows_the_icon_and_flushes_and_restarts_nothing() {
+    for reason in [
+        protocol::Reason::Unsupported,
+        protocol::Reason::AlreadyHere,
+        protocol::Reason::TooLarge,
+    ] {
+        let mut peer = Scripted::new(vec![9; 10]);
+        let mut rig = Rig::default();
+        rig.store.refuse = Some(reason);
+        let mut link = Link::new(4096);
+        hear(&mut link, offer(1, 10));
+        assert_eq!(
+            offers(&mut peer, &mut rig, &mut link, &mut |_, _| {}),
+            Ok(true)
+        );
+        assert_eq!(peer.outcomes(), [Verdict::Refused(reason)]);
+        assert!(rig.tray.0.is_empty(), "{reason:?}: {:?}", rig.tray.0);
+        assert!(peer.flushed_at.is_empty());
+        assert_eq!(rig.written, 0);
+    }
+}
+
+#[test]
+fn a_failed_download_clears_the_icon_and_does_not_restart() {
+    let mut peer = Scripted::new(vec![9; 10]);
+    peer.lose_at = Some(0);
+    let mut rig = Rig::default();
+    let mut link = Link::new(4096);
+    hear(&mut link, offer(1, 10));
+    assert_eq!(
+        offers(&mut peer, &mut rig, &mut link, &mut |_, _| {}),
+        Err(link::Lost)
+    );
+    assert_eq!(rig.tray.0, ["on", "off"]);
+    assert_eq!(rig.written, 0);
 }
