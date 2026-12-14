@@ -250,7 +250,6 @@ fn trailing_missing_values_are_left_off() {
 #[test]
 fn an_empty_day_is_an_empty_array() {
     assert_eq!(minicbor::to_vec(Day::EMPTY).unwrap(), [0x80]);
-    assert_eq!(Day::EMPTY, Day::default());
 }
 
 /// A forecast's first bytes: two items, then `date`; the days follow.
@@ -377,6 +376,20 @@ fn five_days_are_refused_before_a_bad_day_is_read() {
     assert!(err.to_string().contains("too many days"), "{err}");
 }
 
+/// With no set length, a fifth day is refused as one too many, whatever it holds.
+#[test]
+fn a_fifth_day_with_no_set_length_is_too_many_before_it_is_read() {
+    let mut bytes = Vec::new();
+    let mut e = Encoder::new(&mut bytes);
+    e.array(2).unwrap().i32(DATE.0).unwrap();
+    e.begin_array().unwrap();
+    (0..DAYS_MAX).for_each(|_| put_day(&mut e, Some(12)));
+    put_day(&mut e, Some(200));
+    e.end().unwrap();
+    let err = minicbor::decode::<Forecast>(&bytes).unwrap_err();
+    assert!(err.to_string().contains("too many days"), "{err}");
+}
+
 /// Days with no set length are read to the break, and still capped.
 #[test]
 fn days_with_no_set_length_decode() {
@@ -397,7 +410,8 @@ fn days_with_no_set_length_decode() {
     let none = minicbor::decode::<Forecast>(&bytes_of(0)).unwrap();
     assert_eq!(none.days, [Day::EMPTY; DAYS_MAX]);
     assert!(minicbor::decode::<Forecast>(&bytes_of(DAYS_MAX)).is_ok());
-    assert!(minicbor::decode::<Forecast>(&bytes_of(DAYS_MAX + 1)).is_err());
+    let err = minicbor::decode::<Forecast>(&bytes_of(DAYS_MAX + 1)).unwrap_err();
+    assert!(err.to_string().contains("too many days"), "{err}");
     // No break before the bytes end.
     let mut cut = bytes_of(2);
     cut.pop();

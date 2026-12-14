@@ -59,7 +59,7 @@ pub const DAYS_MAX: usize = 4;
 /// `date` plus *i*. A missing condition, high or low is null on the wire, unless nothing
 /// follows it, when it is left off and the array is shorter. The device never guesses one.
 /// A day with all three missing is empty, [`Day::EMPTY`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Encode, Decode)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Day {
     #[n(0)]
     #[cbor(with = "condition")]
@@ -191,7 +191,9 @@ mod days {
         let mut days = [Day::EMPTY; DAYS_MAX];
         let mut slots = days.iter_mut();
         for day in d.array_iter_with::<C, Day>(ctx)? {
-            *slots.next().ok_or_else(too_many)? = day?;
+            // The slot first, so a fifth day is refused before it is read.
+            let slot = slots.next().ok_or_else(too_many)?;
+            *slot = day?;
         }
         Ok(days)
     }
@@ -202,18 +204,18 @@ mod days {
 /// further ahead is a wrong stamp, and the device shows a dash.
 pub const CURRENT_SKEW_S: i64 = 5 * 60;
 
-/// How old a current reading may be and still be shown. NWS stations report about hourly,
-/// so two hours tolerates one missed report. Past it the device shows a dash, never an old
-/// value as if it were current.
+/// How old a current reading may be and still be shown. Past it the device shows a dash, never
+/// an old value as if it were current. The stamp is when the value last changed, so a
+/// temperature that holds steady for longer also becomes a dash.
 pub const CURRENT_MAX_AGE_S: i64 = 2 * 60 * 60;
 
-/// The temperature out of doors now, and when it was observed.
+/// The temperature out of doors now, and when its value last changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Reading {
     /// Whole degrees.
     #[n(0)]
     pub degrees: i16,
-    /// When the station observed it, never when the add-on sent it.
+    /// When Home Assistant last saw the value change, never when the add-on sent it.
     #[n(1)]
     pub observed: UtcSeconds,
 }
