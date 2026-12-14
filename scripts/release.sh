@@ -21,8 +21,9 @@ if [ ! -f "${pack:-}" ]; then
     exit 1
 fi
 
-rm -rf "$out"
+# Only a release's own files are replaced, so a wrong DIR loses nothing else.
 mkdir -p "$out"
+rm -f "$out/app.bin" "$out"/locale-*.pack
 # Flash mode and speed as scripts/flash.sh writes them (sdkconfig.defaults), so the image matches.
 espflash save-image --chip esp32s3 -f 80mhz -m qio --flash-size 32mb --partition-table firmware/partitions.csv "$elf" "$out/app.bin" >/dev/null
 cp "$pack" "$out/locale-en.pack"

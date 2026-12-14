@@ -49,6 +49,15 @@ cd "$root"
 
 addon_log=out/addon-local.log
 addon_pid=out/addon-local.pid
+# Whether the pid file names a live scripts/addon-local.sh; a stale file left by a kill -9 does not count.
+addon_running() {
+    pid=$(cat "$addon_pid" 2> /dev/null) || return 1
+    [ -n "$pid" ] || return 1
+    case $(ps -o command= -p "$pid" 2> /dev/null) in
+        *addon-local.sh*) return 0 ;;
+    esac
+    return 1
+}
 if [ -n "$wifi" ]; then
     if [ -n "${FEATURES:-}" ] || [ -n "${PACK:-}" ]; then
         echo "error: FEATURES and PACK are for USB flashes; --wifi sends the product build." >&2
@@ -58,7 +67,7 @@ if [ -n "$wifi" ]; then
         echo "error: no USB flash is recorded in out/usb-flash.sha256; flash over USB once first." >&2
         exit 1
     fi
-    if ! { [ -f "$addon_pid" ] && kill -0 "$(cat "$addon_pid")" 2> /dev/null; }; then
+    if ! addon_running; then
         echo "error: the add-on is not running; start scripts/addon-local.sh in another terminal." >&2
         exit 1
     fi
@@ -93,7 +102,14 @@ done
 
 # What a USB flash writes besides the app: a change to either cannot go over Wi-Fi.
 hash_of() { shasum -a 256 "$1" | cut -d' ' -f1; }
-flash_hashes() { printf 'bootloader %s\npartitions %s\n' "$(hash_of "$bootloader")" "$(hash_of firmware/partitions.csv)"; }
+# The bootloader image carries the time it was built (the 24 bytes at offset 72) and, at its end, the
+# checksum byte and SHA-256 that cover them, so a rebuild of the same source changes both. The hash
+# leaves them out: a rebuild gives the same hash, a change of code or config does not.
+bootloader_hash() {
+    size=$(wc -c < "$1")
+    { head -c 72 "$1"; tail -c +97 "$1" | head -c $((size - 33 - 96)); } | shasum -a 256 | cut -d' ' -f1
+}
+flash_hashes() { printf 'bootloader %s\npartitions %s\n' "$(bootloader_hash "$bootloader")" "$(hash_of firmware/partitions.csv)"; }
 
 if [ -n "$wifi" ]; then
     mine=$(flash_hashes)
@@ -109,20 +125,21 @@ if [ -n "$wifi" ]; then
     mkdir -p out/release
     # The log's length now, so only lines the move causes are read.
     from=$(($(wc -l < "$addon_log") + 1))
-    for file in "$staging"/locale-*.pack; do mv "$file" out/release/; done
+    # Packs the new release lacks go; the staged ones replace their namesakes.
     for file in out/release/locale-*.pack; do
-        [ "${file##*/}" = locale-en.pack ] || rm -f "$file"
+        [ -f "$staging/${file##*/}" ] || rm -f "$file"
     done
+    for file in "$staging"/locale-*.pack; do mv "$file" out/release/; done
     mv "$staging/app.bin" out/release/app.bin
     rmdir "$staging"
     echo "release moved to out/release; waiting up to $seconds s for the device."
-    [ -n "${WAIT_PACK:-}" ] || echo "note: waiting for the app only; the device's pack is not checked until packs update over Wi-Fi."
+    [ "${WAIT_PACK:-0}" = 1 ] || echo "note: waiting for the app only; the device's pack is not checked until packs update over Wi-Fi."
 
     # The add-on restarts on the new app and logs the release it read; the app's id is there.
     waited=0
     app_id=
     while [ -z "$app_id" ]; do
-        if ! kill -0 "$(cat "$addon_pid" 2> /dev/null)" 2> /dev/null; then
+        if ! addon_running; then
             echo "error: the add-on stopped; see $addon_log." >&2
             exit 1
         fi
@@ -141,14 +158,19 @@ if [ -n "$wifi" ]; then
         exit 1
     fi
     echo "the add-on holds app $app_id."
-    want=", app $app_id on [^,]*, confirmed; locale "
-    [ -z "${WAIT_PACK:-}" ] || want="$want.* $pack_id, in use"
+    # Confirmed, or a build flashed over USB, which reports no rollback state: either way it runs this app.
+    want=", app $app_id on [^,]*, (confirmed|no rollback state); locale "
+    [ "${WAIT_PACK:-0}" != 1 ] || want="$want.* $pack_id, in use"
     while :; do
-        if tail -n "+$from" "$addon_log" | grep -q "^INFO: device .*$want"; then
-            echo "the device runs app $app_id, confirmed."
+        if tail -n "+$from" "$addon_log" | grep -qE "^INFO: device .*$want"; then
+            if tail -n "+$from" "$addon_log" | grep -q "^INFO: update: .* took app $app_id "; then
+                echo "the device took app $app_id and runs it."
+            else
+                echo "the device already runs app $app_id; nothing needed updating."
+            fi
             exit 0
         fi
-        if ! kill -0 "$(cat "$addon_pid" 2> /dev/null)" 2> /dev/null; then
+        if ! addon_running; then
             echo "error: the add-on stopped; see $addon_log." >&2
             exit 1
         fi

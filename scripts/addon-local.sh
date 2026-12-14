@@ -26,10 +26,6 @@ if [ ! -f "$release/app.bin" ]; then
     echo "error: $release has no release; run scripts/release.sh first." >&2
     exit 1
 fi
-if [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2> /dev/null; then
-    echo "error: the add-on is already running (pid $(cat "$pidfile"))." >&2
-    exit 1
-fi
 
 umask 077
 work=$(mktemp -d)
@@ -44,6 +40,26 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
+
+# The pid file is taken before the build, atomically; one that names no live addon-local.sh (left
+# by a kill -9) is stale and replaced.
+running() {
+    case $(ps -o command= -p "${1:-0}" 2> /dev/null) in
+        *addon-local.sh*) return 0 ;;
+    esac
+    return 1
+}
+if ! (set -C; echo $$ > "$pidfile") 2> /dev/null; then
+    if running "$(cat "$pidfile" 2> /dev/null)"; then
+        echo "error: the add-on is already running (pid $(cat "$pidfile"))." >&2
+        exit 1
+    fi
+    rm -f "$pidfile"
+    if ! (set -C; echo $$ > "$pidfile") 2> /dev/null; then
+        echo "error: cannot take $pidfile." >&2
+        exit 1
+    fi
+fi
 
 # The token goes from one file to another, never through a command line.
 jq '{device_token, log_level: "info", updates: "all"}' "$options" > "$work/options.json" 2> /dev/null || {
@@ -60,8 +76,8 @@ mkdir -p out/addon-data
 cargo build --release --locked -p addon
 bin=target/release/addon
 
-echo $$ > "$pidfile"
-: > "$log"
+# The log is appended to, so a reader holding a line count stays right across restarts.
+touch "$log"
 tail -n 0 -f "$log" &
 tailer=$!
 
