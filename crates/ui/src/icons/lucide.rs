@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! Icons taken from Lucide (https://lucide.dev), under the ISC licence in
 //! `crates/ui/LICENSE-lucide.txt`. The paths are converted to our normalised form, with arcs as
 //! cubics. Each icon is a `(name, path data)` entry; where our name differs from Lucide's, a
