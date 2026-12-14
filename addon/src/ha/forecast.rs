@@ -2,26 +2,8 @@
 
 use jiff::Timestamp;
 use protocol::UtcMillis;
+use protocol::weather::Condition;
 use serde_json::Value;
-
-/// The condition words of a weather entity.
-const CONDITIONS: [&str; 15] = [
-    "clear-night",
-    "cloudy",
-    "exceptional",
-    "fog",
-    "hail",
-    "lightning",
-    "lightning-rainy",
-    "partlycloudy",
-    "pouring",
-    "rainy",
-    "snowy",
-    "snowy-rainy",
-    "sunny",
-    "windy",
-    "windy-variant",
-];
 
 /// A day or night period of the forecast.
 #[derive(Clone, Debug, PartialEq)]
@@ -32,7 +14,7 @@ pub struct Period {
     /// Whole degrees, in Home Assistant's unit.
     pub temperature: Option<i32>,
     /// None when the period has no condition, or one that is not a known word.
-    pub condition: Option<&'static str>,
+    pub condition: Option<Condition>,
 }
 
 /// The latest forecast; empty until one arrives.
@@ -69,9 +51,9 @@ pub fn parse(items: &Value) -> Option<Parsed> {
         let condition = match item["condition"].as_str() {
             None => None,
             Some(word) => {
-                let known = CONDITIONS.iter().find(|c| **c == word);
+                let known = condition(word);
                 parsed.unknown += usize::from(known.is_none());
-                known.copied()
+                known
             }
         };
         parsed.periods.push(Period {
@@ -82,4 +64,27 @@ pub fn parse(items: &Value) -> Option<Parsed> {
         });
     }
     Some(parsed)
+}
+
+/// A weather entity's condition word; None for a word this build does not know.
+fn condition(word: &str) -> Option<Condition> {
+    use Condition::*;
+    Some(match word {
+        "clear-night" => ClearNight,
+        "cloudy" => Cloudy,
+        "exceptional" => Exceptional,
+        "fog" => Fog,
+        "hail" => Hail,
+        "lightning" => Lightning,
+        "lightning-rainy" => LightningRainy,
+        "partlycloudy" => PartlyCloudy,
+        "pouring" => Pouring,
+        "rainy" => Rainy,
+        "snowy" => Snowy,
+        "snowy-rainy" => SnowyRainy,
+        "sunny" => Sunny,
+        "windy" => Windy,
+        "windy-variant" => WindyVariant,
+        _ => return None,
+    })
 }

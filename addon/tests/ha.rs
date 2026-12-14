@@ -7,6 +7,7 @@ use addon::ha::forecast::{Forecast, Period};
 use addon::ha::states::{EntityId, States};
 use addon::ha::{Fatal, Home, Weather, run};
 use fake_ha::{Behaviour::*, Fake};
+use protocol::weather::Condition;
 use protocol::{Secret, UtcMillis};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -184,7 +185,7 @@ fn period(
     start: i64,
     daytime: bool,
     temperature: Option<i32>,
-    condition: Option<&'static str>,
+    condition: Option<Condition>,
 ) -> Period {
     Period {
         start: UtcMillis(start),
@@ -203,8 +204,18 @@ async fn the_twice_daily_forecast_is_subscribed_and_kept() {
     assert_eq!(
         got.periods,
         [
-            period(1_797_080_400_000, true, Some(7), Some("partlycloudy")),
-            period(1_797_123_600_000, false, Some(1), Some("clear-night")),
+            period(
+                1_797_080_400_000,
+                true,
+                Some(7),
+                Some(Condition::PartlyCloudy)
+            ),
+            period(
+                1_797_123_600_000,
+                false,
+                Some(1),
+                Some(Condition::ClearNight)
+            ),
             period(1_797_166_800_000, true, Some(6), None),
         ]
     );
@@ -226,7 +237,12 @@ async fn a_new_forecast_replaces_the_last() {
     let got = forecast_is(&mut forecast, |f| f.periods.len() == 1).await;
     assert_eq!(
         got.periods,
-        [period(1_797_123_600_000, false, Some(-2), Some("snowy"))]
+        [period(
+            1_797_123_600_000,
+            false,
+            Some(-2),
+            Some(Condition::Snowy)
+        )]
     );
 }
 
@@ -312,7 +328,7 @@ async fn a_reconnect_subscribes_again_and_serves_the_new_forecast() {
     fake.set_forecast("forecast_changed");
     until_connects(&fake, 2).await;
     let got = forecast_is(&mut forecast, |f| f.periods.len() == 1).await;
-    assert_eq!(got.periods[0].condition, Some("snowy"));
+    assert_eq!(got.periods[0].condition, Some(Condition::Snowy));
     let subscriptions = fake
         .seen_types()
         .iter()
