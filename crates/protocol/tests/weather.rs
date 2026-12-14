@@ -372,6 +372,14 @@ fn five_days_do_not_decode() {
     assert!(minicbor::decode::<Forecast>(&bytes).is_ok());
 }
 
+/// A set length over the cap is the error, whatever the days hold.
+#[test]
+fn five_days_are_refused_before_a_bad_day_is_read() {
+    let bytes = forecast_bytes(5, |e| (0..5).for_each(|_| put_day(e, Some(200))));
+    let err = minicbor::decode::<Forecast>(&bytes).unwrap_err();
+    assert!(err.to_string().contains("too many days"), "{err}");
+}
+
 /// Days with no set length are read to the break, and still capped.
 #[test]
 fn days_with_no_set_length_decode() {
