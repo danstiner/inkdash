@@ -30,11 +30,20 @@ pub struct Handoff {
     capacity: u32,
     /// The pack the partition holds, if it holds one.
     here: Option<Id>,
+    /// Too many update boots in a row heard no offer (see `update_boot::barred`): no more
+    /// handoffs until a cold start.
+    barred: bool,
+    told: bool,
 }
 
 impl Handoff {
-    pub fn new(capacity: u32, here: Option<Id>) -> Self {
-        Handoff { capacity, here }
+    pub fn new(capacity: u32, here: Option<Id>, barred: bool) -> Self {
+        Handoff {
+            capacity,
+            here,
+            barred,
+            told: false,
+        }
     }
 }
 
@@ -54,6 +63,15 @@ impl Target for Handoff {
         // A pack is a whole number of sectors: the update boot would fail it after the restart.
         if offer.size == 0 || !(offer.size as usize).is_multiple_of(PAGE) {
             return Err(Begin::Fault(Fault::Unreadable));
+        }
+        if self.barred {
+            if !std::mem::replace(&mut self.told, true) {
+                log::warn!(
+                    "not restarting for a locale pack: {} update boots in a row heard no offer",
+                    crate::update_boot::BARREN_MAX
+                );
+            }
+            return Err(Begin::Refused(Reason::Unsupported));
         }
         Err(Begin::Restart)
     }
@@ -506,7 +524,11 @@ mod tests {
     fn a_normal_boot_refuses_what_it_could_not_take_or_holds() {
         let held = blob("en", 100);
         let new = blob("de", 100);
-        let mut h = Handoff::new(8 * PAGE as u32, Some(Id::new(peek(&held).unwrap().id())));
+        let mut h = Handoff::new(
+            8 * PAGE as u32,
+            Some(Id::new(peek(&held).unwrap().id())),
+            false,
+        );
         assert_eq!(
             h.begin(&offer_of(&held)),
             Err(Begin::Refused(Reason::AlreadyHere))
@@ -527,9 +549,22 @@ mod tests {
     }
 
     #[test]
+    fn a_barred_normal_boot_refuses_the_handoff_but_not_the_other_refusals_first() {
+        let new = blob("de", 100);
+        let mut h = Handoff::new(8 * PAGE as u32, None, true);
+        assert_eq!(
+            h.begin(&offer_of(&new)),
+            Err(Begin::Refused(Reason::Unsupported))
+        );
+        let mut big = offer_of(&new);
+        big.size = 9 * PAGE as u32;
+        assert_eq!(h.begin(&big), Err(Begin::Refused(Reason::TooLarge)));
+    }
+
+    #[test]
     fn a_normal_boot_with_no_pack_holds_nothing_against_the_offer() {
         let new = blob("de", 100);
-        let mut h = Handoff::new(8 * PAGE as u32, None);
+        let mut h = Handoff::new(8 * PAGE as u32, None, false);
         assert_eq!(h.begin(&offer_of(&new)), Err(Begin::Restart));
     }
 
@@ -576,7 +611,7 @@ mod tests {
 
     #[test]
     fn a_begin_drops_what_was_open_and_a_refusal_leaves_nothing_open() {
-        let mut r = Routed::new(Log::default(), Handoff::new(PAGE as u32, None));
+        let mut r = Routed::new(Log::default(), Handoff::new(PAGE as u32, None, false));
         let mut offer = offer_of(&blob("de", 100));
         offer.kind = Kind::App;
         r.begin(&offer).unwrap();

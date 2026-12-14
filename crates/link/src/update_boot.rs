@@ -25,6 +25,37 @@ pub fn requested(flag: u32, reset: Reset) -> bool {
     reset == Reset::Warm && flag == FLAG
 }
 
+/// How many update boots in a row may end with no offer before a normal boot stops handing off.
+/// The add-on counts a try only when an offer reaches an update boot, so a device whose update
+/// boots never hear an offer would otherwise restart for ever.
+pub const BARREN_MAX: u8 = 3;
+
+/// What the high bits of the barren-run word hold while it is a count.
+const BARREN_MAGIC: u32 = 0x00BA_77E0;
+
+/// The run's word for `count`.
+pub fn barren_word(count: u8) -> u32 {
+    BARREN_MAGIC << 8 | u32::from(count)
+}
+
+/// The update boots in a row that ended with no offer, from the word as it was found. A cold
+/// start, which leaves RTC memory as it was or garbled, begins again at 0, and so does a word
+/// that is not a count.
+pub fn barren(word: u32, reset: Reset) -> u8 {
+    if reset == Reset::Cold || word >> 8 != BARREN_MAGIC {
+        0
+    } else {
+        (word & 0xff) as u8
+    }
+}
+
+/// Whether the normal boot refuses to hand off: the run of barren update boots is as long as it
+/// may be. The offer is refused as `Unsupported`, which the add-on skips for the connection
+/// without holding it against the pack.
+pub fn barred(count: u8) -> bool {
+    count >= BARREN_MAX
+}
+
 /// What an update boot has seen so far.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Seen {
@@ -79,6 +110,20 @@ mod tests {
         assert!(!requested(FLAG, Reset::Cold));
         assert!(!requested(0, Reset::Warm));
         assert!(!requested(FLAG ^ 1, Reset::Warm));
+    }
+
+    #[test]
+    fn a_run_of_boots_with_no_offer_bars_the_handoff_until_a_cold_start() {
+        use Reset::{Cold, Warm};
+        for n in 0..BARREN_MAX {
+            assert!(!barred(barren(barren_word(n), Warm)), "{n}");
+        }
+        assert!(barred(barren(barren_word(BARREN_MAX), Warm)));
+        assert!(barred(barren(barren_word(200), Warm)));
+        // A cold start, or a word that is no count, begins again.
+        assert_eq!(barren(barren_word(BARREN_MAX), Cold), 0);
+        assert_eq!(barren(0, Warm), 0);
+        assert_eq!(barren(0xDEAD_BEEF, Warm), 0);
     }
 
     #[test]

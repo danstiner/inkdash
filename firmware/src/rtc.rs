@@ -16,6 +16,10 @@ use protocol::Id;
 #[unsafe(link_section = ".rtc_noinit")]
 static UPDATE: AtomicU32 = AtomicU32::new(0);
 
+/// The update boots in a row that ended with no offer (see `link::update_boot::barren`).
+#[unsafe(link_section = ".rtc_noinit")]
+static BARREN: AtomicU32 = AtomicU32::new(0);
+
 /// The guard's record: the id of the pack whose fonts were being loaded.
 #[unsafe(link_section = ".rtc_noinit")]
 static GUARD: [AtomicU32; WORDS] = [const { AtomicU32::new(0) }; WORDS];
@@ -39,7 +43,10 @@ pub fn reset() -> Reset {
 /// Reads and clears the update flag, at once, so a crash on the way to the update boot leads to a
 /// normal boot. Whether this boot is an update boot.
 pub fn take_update_flag(reset: Reset) -> bool {
-    let word = UPDATE.swap(0, Ordering::Relaxed);
+    // A plain load and store, not a swap: RTC memory is not promised atomic read-modify-write,
+    // and only the main task touches the word this early.
+    let word = UPDATE.load(Ordering::Relaxed);
+    UPDATE.store(0, Ordering::Relaxed);
     update_boot::requested(word, reset)
 }
 
@@ -66,4 +73,13 @@ pub fn set_guard(id: Id) {
 /// Takes the record away: the pack was loaded, or is being replaced.
 pub fn clear_guard() {
     GUARD[0].store(0, Ordering::Release);
+}
+
+/// How many update boots in a row ended with no offer, as of this boot.
+pub fn barren(reset: Reset) -> u8 {
+    update_boot::barren(BARREN.load(Ordering::Relaxed), reset)
+}
+
+pub fn set_barren(count: u8) {
+    BARREN.store(update_boot::barren_word(count), Ordering::Relaxed);
 }

@@ -49,6 +49,8 @@ pub fn strings() -> Option<Strings<'static>> {
 /// What the partition holds, set with the verdict, and what the UI thread then drew with, set
 /// when it installs the fonts: the facts the report to the add-on carries.
 static HELD: OnceLock<Held> = OnceLock::new();
+static USING: OnceLock<Using> = OnceLock::new();
+
 /// This boot is an update boot.
 static UPDATING: AtomicBool = AtomicBool::new(false);
 
@@ -70,7 +72,6 @@ pub fn settled() {
         log::debug!("locale pack guard cleared");
     }
 }
-static USING: OnceLock<Using> = OnceLock::new();
 
 /// What the report says of the fonts, from what is known now; it never waits. The pack check
 /// runs on the main task while the panel sets up and the UI thread installs the fonts early, and

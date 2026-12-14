@@ -22,7 +22,7 @@ use render::{Controller, E1003, Waveform};
 
 use crate::device::Device;
 use crate::locale::Locale;
-use crate::{board, fonts, heap, io, net, ota, settings};
+use crate::{board, fonts, heap, io, net, ota, rtc, settings};
 
 /// The drawing thread draws once and holds the board; it needs no more than the board's setup.
 const DRAW_STACK: usize = 48 * 1024;
@@ -110,7 +110,11 @@ pub fn run() -> anyhow::Result<()> {
                         log::warn!("update boot over: the transfer did not finish; restarting")
                     }
                     Why::NoOffer => {
-                        log::warn!("update boot over: no offer in time; restarting")
+                        let barren = rtc::barren(rtc::reset()).saturating_add(1);
+                        rtc::set_barren(barren);
+                        log::warn!(
+                            "update boot over: no offer in time (the {barren} in a row); restarting"
+                        )
                     }
                 }
                 reset::restart()
@@ -174,6 +178,8 @@ impl link::Updates for Updates {
     /// Nothing shows a download: the boot's one icon is already up.
     fn parts(&mut self) -> Parts<'_, PackTarget<Locale>> {
         PULLING.store(true, Ordering::Release);
+        // An offer came: this boot is not one of a run that got none.
+        rtc::set_barren(0);
         Parts {
             target: &mut self.target,
             tray: None,
@@ -183,7 +189,6 @@ impl link::Updates for Updates {
     /// However a pull ended. A pack that is not written ends the boot; one that is waits for
     /// `written`, which comes after its `Outcome` has left.
     fn ended(&mut self, pulled: &Pulled) {
-        PULLING.store(false, Ordering::Release);
         log::info!(
             "link stack: {} bytes never used, to the end of a pull",
             heap::stack_left()
@@ -200,14 +205,22 @@ impl link::Updates for Updates {
                 p.verify.as_millis()
             );
         }
-        if !matches!(pulled, Pulled::Ended(Verdict::Written) | Pulled::NotYet) {
-            ENDED.store(FAILED, Ordering::Release);
+        // The verdict is set before the pull stops counting, so the give-up cannot fire between
+        // the two. A write keeps the pull going until `written`.
+        match pulled {
+            Pulled::Ended(Verdict::Written) => {}
+            Pulled::NotYet => PULLING.store(false, Ordering::Release),
+            _ => {
+                ENDED.store(FAILED, Ordering::Release);
+                PULLING.store(false, Ordering::Release);
+            }
         }
     }
 
     /// The `Outcome` has been flushed, or the flush failed and the add-on sees the link close.
     fn written(&mut self) {
         ENDED.store(WRITTEN, Ordering::Release);
+        PULLING.store(false, Ordering::Release);
     }
 
     /// A `PackTarget` never asks for one.

@@ -394,6 +394,9 @@ impl Updates {
             log::error!("no locale partition in the table; refusing packs");
             0
         });
+        // After a few update boots in a row that got no offer, the handoff stops until a cold
+        // start: a loop of restarts is not an update.
+        let barred = link::update_boot::barred(crate::rtc::barren(crate::rtc::reset()));
         Updates {
             tray: UpdateIcon(waker),
             target: Routed::new(
@@ -401,7 +404,7 @@ impl Updates {
                     EspSpare { partition: None },
                     running().ok().map(|r| r.app()),
                 ),
-                Handoff::new(capacity, held),
+                Handoff::new(capacity, held, barred),
             ),
         }
     }
@@ -428,6 +431,9 @@ impl link::Updates for Updates {
     /// sent, so the add-on sees the link close and offers again to the update boot.
     fn restart(&mut self) {
         log::info!("restarting into an update boot for a locale pack");
+        // The restart is deliberate: the guard this boot may hold for the pack it loaded, if the
+        // first frame is not drawn yet, is not a crash's.
+        crate::fonts::settled();
         crate::rtc::request_update();
         reset::restart()
     }

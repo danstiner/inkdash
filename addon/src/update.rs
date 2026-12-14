@@ -159,6 +159,8 @@ pub struct Session<'a> {
     refused: Vec<Id>,
     /// An image was written on this connection; the device restarts, so nothing more is offered.
     done: bool,
+    /// A try was counted on this connection: an update boot spends one, however many offers.
+    counted: bool,
 }
 
 /// Whether a failure says the image is bad for this device, so it is not offered again, rather
@@ -190,6 +192,7 @@ impl<'a> Session<'a> {
             flight: None,
             refused: Vec::new(),
             done: false,
+            counted: false,
         }
     }
 
@@ -300,7 +303,8 @@ impl<'a> Session<'a> {
             offer.id,
             offer.size
         );
-        if updating && offer.kind == Kind::Locale {
+        if updating && offer.kind == Kind::Locale && !self.counted {
+            self.counted = true;
             o.change(self.device, |d| {
                 let n = match d.tries {
                     Some((tried, n)) if tried == offer.id => n + 1,

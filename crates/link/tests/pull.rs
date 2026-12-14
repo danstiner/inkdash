@@ -878,7 +878,7 @@ fn a_pack_offered_under_another_id_is_wrong_id() {
 fn a_normal_boot_asks_for_a_restart_and_sends_nothing() {
     let (bytes, offer) = pack_of("de", 20_000);
     let mut addon = Addon::new(bytes);
-    let mut target = link::Handoff::new(100 * localepack::PAGE as u32, None);
+    let mut target = link::Handoff::new(100 * localepack::PAGE as u32, None, false);
     let pulled = pull(
         &mut addon,
         &mut target,
