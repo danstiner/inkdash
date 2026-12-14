@@ -23,6 +23,8 @@ use esp_idf_svc::sys::EspError;
 use esp_idf_svc::systime::EspSystemTime;
 use link::confirm::{Decision, Seen, decide, offline, wait};
 use link::report::{Boot, Running, Unreported};
+use link::{Begin, Facts, Fault, Target};
+use protocol::{Offer, Reason, SlotState as Reported};
 
 use crate::io::Waker;
 
@@ -358,4 +360,49 @@ pub fn fail(why: &str) {
         Ok(false) => log::error!("{why}; nothing pending to roll back"),
         Err(e) => log::error!("{why}; slot state: {e:?}"),
     }
+}
+
+/// What the link session needs to take an offered image. The facts come from the snapshot of the
+/// running slot, which `confirm` updates, so a pending app holds an offer back until it is
+/// confirmed.
+pub struct Updates;
+
+impl link::Updates for Updates {
+    type Target = Updates;
+
+    fn facts(&mut self) -> Facts {
+        // A slot that cannot be read counts as pending: nothing is written without knowing
+        // what a rollback would return to.
+        let pending = running().map_or(true, |r| r.state() == Reported::Pending);
+        Facts { pending }
+    }
+
+    fn target(&mut self) -> &mut Updates {
+        self
+    }
+
+    // The UI is told here that a pull has begun or ended, once there is a pull to show.
+    fn updating(&mut self, _on: bool) {}
+}
+
+/// Refuses every offer: OTA writes are not built yet, so nothing is erased or written.
+/// The add-on does not offer a refused image again on this connection.
+impl Target for Updates {
+    fn begin(&mut self, offer: &Offer) -> Result<(), Begin> {
+        log::debug!(
+            "updates over Wi-Fi are not built yet; refusing an offer of {} bytes",
+            offer.size
+        );
+        Err(Begin::Refused(Reason::Unsupported))
+    }
+
+    fn write(&mut self, _: u32, _: &[u8]) -> Result<(), Fault> {
+        Err(Fault::Flash)
+    }
+
+    fn finish(&mut self) -> Result<(), Fault> {
+        Err(Fault::Flash)
+    }
+
+    fn abort(&mut self) {}
 }

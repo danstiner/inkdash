@@ -1,13 +1,17 @@
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use link::{Change, End, Link, Settings, Status, Stored, Timing, Wifi, plain, run, session};
+use link::{
+    Begin, Change, End, Facts, Fault, Link, Settings, Status, Stored, Timing, Updates, Wifi,
+    offers, plain, run, session,
+};
 use protocol::{
-    AppSlot, Clock, Context, DashState, Day, FromDevice, Held, Id, LayoutId, Read as Decoded,
-    Report, Secret, Slot, SlotState, Slots, TimeZone, ToDevice, Using, UtcMillis, Why, Widget,
-    decode, encode, overview,
+    AppSlot, CHUNK, Chunk, Clock, Context, DashState, Day, FromDevice, Held, Id, LayoutId, Offer,
+    Outcome, Read as Decoded, Reason, Report, Secret, Slot, SlotState, Slots, TimeZone, ToDevice,
+    Using, UtcMillis, Verdict, Why, Widget, decode, encode, overview,
 };
 use tungstenite::handshake::server::{Request, Response};
 use tungstenite::{Message, WebSocket, accept_hdr};
@@ -126,6 +130,7 @@ fn client_changing(
             &timing,
             report,
             &mut changed,
+            &mut link::Idle,
             &mut link,
             &mut |c, _| changes.push(c),
         );
@@ -301,6 +306,7 @@ fn a_closed_server_is_tried_again() {
             |s| plain(s, &quick()),
             || Some(report()),
             || None,
+            link::Idle,
             |_, _| {},
             Link::new(4096),
         )
@@ -468,4 +474,378 @@ fn a_message_over_256_kb_ends_the_session() {
     assert_eq!(end, End::Closed);
     assert_eq!(changes, [Change::Connected]);
     assert!(link.state().is_none());
+}
+
+/// A device's updates: the facts are the test's to change, and the target is memory.
+#[derive(Default)]
+struct Rig {
+    pending: bool,
+    got: Vec<u8>,
+    began: Vec<Offer>,
+}
+
+impl Updates for Rig {
+    type Target = Rig;
+
+    fn facts(&mut self) -> Facts {
+        Facts {
+            pending: self.pending,
+        }
+    }
+
+    fn target(&mut self) -> &mut Rig {
+        self
+    }
+}
+
+impl link::Target for Rig {
+    fn begin(&mut self, offer: &Offer) -> Result<(), Begin> {
+        self.began.push(*offer);
+        self.got.clear();
+        Ok(())
+    }
+
+    fn write(&mut self, _: u32, data: &[u8]) -> Result<(), Fault> {
+        self.got.extend_from_slice(data);
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<(), Fault> {
+        Ok(())
+    }
+
+    fn abort(&mut self) {}
+}
+
+fn pulling(port: u16, rig: Rig) -> thread::JoinHandle<(End, Link, Vec<Change>)> {
+    thread::spawn(move || {
+        let (settings, timing) = (settings(port), quick());
+        let stream = plain(&settings, &timing).unwrap();
+        let mut link = Link::new(4096);
+        let mut changes = Vec::new();
+        let mut rig = rig;
+        let end = session(
+            stream,
+            &settings,
+            &timing,
+            None,
+            &mut || None,
+            &mut rig,
+            &mut link,
+            &mut |c, _| changes.push(c),
+        );
+        (end, link, changes)
+    })
+}
+
+fn offer(n: u8, size: u32) -> Offer {
+    Offer {
+        kind: protocol::Kind::App,
+        id: protocol::Id::new([n; 16]),
+        size,
+    }
+}
+
+fn say(ws: &mut WebSocket<TcpStream>, message: &ToDevice) {
+    ws.send(Message::Binary(encode(message).into())).unwrap();
+}
+
+/// The next frame from the device, or `None` after `wait` of silence.
+fn next(ws: &mut WebSocket<TcpStream>, wait: Duration) -> Option<FromDevice> {
+    ws.get_ref().set_read_timeout(Some(wait)).unwrap();
+    match ws.read() {
+        Ok(Message::Binary(frame)) => match decode::<FromDevice>(&frame) {
+            Ok(Decoded::Message(m)) => Some(m),
+            _ => panic!("not a device message"),
+        },
+        _ => None,
+    }
+}
+
+const SHORT: Duration = Duration::from_millis(300);
+const LONG: Duration = Duration::from_secs(5);
+
+/// The add-on's end of a pull, as data: each `Want` is answered from `image`, and what is in
+/// `extra` for that chunk comes first. With nothing queued the read times out.
+struct Scripted {
+    image: Vec<u8>,
+    extra: Vec<(u32, Vec<u8>)>,
+    lose_at: Option<u32>,
+    queue: VecDeque<Vec<u8>>,
+    current: Vec<u8>,
+    sent: Vec<FromDevice>,
+    start: Instant,
+    elapsed: Duration,
+}
+
+impl Scripted {
+    fn new(image: Vec<u8>) -> Scripted {
+        Scripted {
+            image,
+            extra: Vec::new(),
+            lose_at: None,
+            queue: VecDeque::new(),
+            current: Vec::new(),
+            sent: Vec::new(),
+            start: Instant::now(),
+            elapsed: Duration::ZERO,
+        }
+    }
+
+    fn outcomes(&self) -> Vec<Verdict> {
+        self.sent
+            .iter()
+            .filter_map(|m| match m {
+                FromDevice::Outcome(o) => Some(o.verdict),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+impl link::Peer for Scripted {
+    fn now(&self) -> Instant {
+        self.start + self.elapsed
+    }
+
+    fn send(&mut self, frame: &[u8]) -> Result<(), link::Lost> {
+        let Ok(Decoded::Message(message)) = decode::<FromDevice>(frame) else {
+            panic!("not a device message");
+        };
+        if let FromDevice::Want(want) = message {
+            if self.lose_at == Some(want.index) {
+                return Err(link::Lost);
+            }
+            self.queue.extend(
+                self.extra
+                    .iter()
+                    .filter(|(index, _)| *index == want.index)
+                    .map(|(_, frame)| frame.clone()),
+            );
+            let from = (want.index * CHUNK) as usize;
+            let data = &self.image[from..self.image.len().min(from + CHUNK as usize)];
+            self.queue.push_back(encode(&ToDevice::Chunk(Chunk {
+                kind: want.kind,
+                index: want.index,
+                data,
+            })));
+        }
+        self.sent.push(message);
+        Ok(())
+    }
+
+    fn recv(&mut self, wait: Duration) -> Result<link::Heard<'_>, link::Lost> {
+        match self.queue.pop_front() {
+            Some(frame) => {
+                self.current = frame;
+                Ok(link::Heard::Frame(&self.current))
+            }
+            None => {
+                self.elapsed += wait;
+                Ok(link::Heard::Silence)
+            }
+        }
+    }
+}
+
+fn hear(link: &mut Link, offer: Offer) {
+    link.heard(&encode(&ToDevice::Offer(offer)), Instant::now());
+}
+
+#[test]
+fn a_held_offer_waits_for_the_pending_state_to_clear() {
+    let data = vec![9_u8; 10];
+    let mut peer = Scripted::new(data.clone());
+    let mut rig = Rig {
+        pending: true,
+        ..Rig::default()
+    };
+    let mut link = Link::new(4096);
+    let mut sink = |_: Change, _: &Link| {};
+    hear(&mut link, offer(1, 10));
+    assert_eq!(offers(&mut peer, &mut rig, &mut link, &mut sink), Ok(false));
+    assert!(peer.sent.is_empty(), "asked while pending");
+    assert!(rig.began.is_empty());
+    assert!(link.held().is_some());
+
+    rig.pending = false;
+    assert_eq!(offers(&mut peer, &mut rig, &mut link, &mut sink), Ok(true));
+    assert_eq!(rig.began, [offer(1, 10)]);
+    assert_eq!(rig.got, data);
+    assert_eq!(peer.outcomes(), [Verdict::Written]);
+    assert!(link.held().is_none());
+    // Nothing stands now.
+    assert_eq!(offers(&mut peer, &mut rig, &mut link, &mut sink), Ok(false));
+}
+
+#[test]
+fn a_second_offer_while_held_is_a_conflict_and_drops_both() {
+    let mut peer = Scripted::new(vec![9; 10]);
+    let mut rig = Rig::default();
+    let mut link = Link::new(4096);
+    let mut sink = |_: Change, _: &Link| {};
+    hear(&mut link, offer(1, 10));
+    hear(&mut link, offer(2, 10));
+    // The session answers the first `Failed(Protocol)`; neither is pulled.
+    assert_eq!(link.take_conflict(), Some(offer(1, 10)));
+    assert_eq!(offers(&mut peer, &mut rig, &mut link, &mut sink), Ok(false));
+    assert!(rig.began.is_empty(), "pulled a dropped offer");
+    // The add-on offers again, and that one is taken.
+    hear(&mut link, offer(3, 10));
+    assert_eq!(offers(&mut peer, &mut rig, &mut link, &mut sink), Ok(true));
+    assert_eq!(rig.began, [offer(3, 10)]);
+}
+
+#[test]
+fn a_second_offer_while_held_is_answered_failed_on_the_wire() {
+    let (listener, port) = listener();
+    let handle = pulling(
+        port,
+        Rig {
+            pending: true,
+            ..Rig::default()
+        },
+    );
+    let (mut ws, _) = accept(&listener);
+    say(&mut ws, &ToDevice::Offer(offer(1, 10)));
+    say(&mut ws, &ToDevice::Offer(offer(2, 10)));
+    let Some(FromDevice::Outcome(Outcome { id, verdict, .. })) = next(&mut ws, LONG) else {
+        panic!("no outcome for the held offer");
+    };
+    assert_eq!(
+        (id, verdict),
+        (offer(1, 10).id, Verdict::Failed(Reason::Protocol))
+    );
+    ws.close(None).ok();
+    handle.join().unwrap();
+}
+
+#[test]
+fn closing_drops_the_held_offer() {
+    let (listener, port) = listener();
+    let handle = pulling(
+        port,
+        Rig {
+            pending: true,
+            ..Rig::default()
+        },
+    );
+    let (mut ws, _) = accept(&listener);
+    say(&mut ws, &ToDevice::Offer(offer(1, 10)));
+    assert!(next(&mut ws, SHORT).is_none());
+    ws.close(None).ok();
+    let (end, link, _) = handle.join().unwrap();
+    assert_eq!(end, End::Closed);
+    assert!(link.held().is_none());
+}
+
+#[test]
+fn losing_the_link_mid_pull_is_lost() {
+    let size = 2 * CHUNK;
+    let mut peer = Scripted::new(vec![0; size as usize]);
+    peer.lose_at = Some(1);
+    let mut rig = Rig::default();
+    let mut link = Link::new(4096);
+    hear(&mut link, offer(1, size));
+    assert_eq!(
+        offers(&mut peer, &mut rig, &mut link, &mut |_, _| {}),
+        Err(link::Lost)
+    );
+}
+
+#[test]
+fn state_frames_mid_pull_reach_the_link_and_the_sink() {
+    let size = 2 * CHUNK + 5;
+    let mut peer = Scripted::new((0..size).map(|i| (i % 251) as u8).collect());
+    peer.extra.push((1, state()));
+    let mut rig = Rig::default();
+    let mut link = Link::new(4096);
+    let mut changes = Vec::new();
+    hear(&mut link, offer(1, size));
+    let mut sink = |c: Change, _: &Link| changes.push(c);
+    assert_eq!(offers(&mut peer, &mut rig, &mut link, &mut sink), Ok(true));
+    assert_eq!(peer.outcomes(), [Verdict::Written]);
+    assert!(changes.contains(&Change::State));
+    assert!(link.state().is_some());
+}
+
+#[test]
+fn a_newer_protocol_mid_pull_drops_the_offer_and_sets_the_status() {
+    let size = 2 * CHUNK;
+    let mut peer = Scripted::new(vec![0; size as usize]);
+    // Another major than this build's, with a body it never reads.
+    peer.extra.push((0, vec![0x84, 2, 0, 3, 0]));
+    let mut rig = Rig::default();
+    let mut link = Link::new(4096);
+    let mut changes = Vec::new();
+    hear(&mut link, offer(1, size));
+    let mut sink = |c: Change, _: &Link| changes.push(c);
+    assert_eq!(offers(&mut peer, &mut rig, &mut link, &mut sink), Ok(true));
+    assert_eq!(offers(&mut peer, &mut rig, &mut link, &mut sink), Ok(false));
+    assert!(peer.outcomes().is_empty(), "answered");
+    assert!(changes.contains(&Change::Status(Status::UpdateNeeded)));
+    assert!(link.held().is_none());
+}
+
+#[test]
+fn state_frames_between_chunks_reach_the_sink() {
+    let (listener, port) = listener();
+    let handle = pulling(port, Rig::default());
+    let (mut ws, _) = accept(&listener);
+    let size = 2 * CHUNK + 5;
+    say(&mut ws, &ToDevice::Offer(offer(1, size)));
+    let image: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+    for index in 0..3 {
+        assert!(matches!(next(&mut ws, LONG), Some(FromDevice::Want(w)) if w.index == index));
+        if index == 1 {
+            ws.send(Message::Binary(state().into())).unwrap();
+        }
+        let at = (index * CHUNK) as usize;
+        let data = &image[at..(at + CHUNK as usize).min(image.len())];
+        say(
+            &mut ws,
+            &ToDevice::Chunk(Chunk {
+                kind: protocol::Kind::App,
+                index,
+                data,
+            }),
+        );
+    }
+    assert!(matches!(
+        next(&mut ws, LONG),
+        Some(FromDevice::Outcome(Outcome {
+            verdict: Verdict::Written,
+            ..
+        }))
+    ));
+    ws.close(None).ok();
+    let (_, link, changes) = handle.join().unwrap();
+    assert!(changes.contains(&Change::State));
+    assert!(link.state().is_some());
+}
+
+#[test]
+fn a_newer_protocol_mid_pull_sets_the_status_and_the_session_carries_on() {
+    let (listener, port) = listener();
+    let handle = pulling(port, Rig::default());
+    let (mut ws, _) = accept(&listener);
+    say(&mut ws, &ToDevice::Offer(offer(1, 2 * CHUNK)));
+    assert!(matches!(next(&mut ws, LONG), Some(FromDevice::Want(w)) if w.index == 0));
+    // Another major than this build's, with a body it never reads.
+    ws.send(Message::Binary(vec![0x84, 2, 0, 3, 0].into()))
+        .unwrap();
+    // No outcome, and no second pull of the dropped offer.
+    assert!(next(&mut ws, SHORT).is_none(), "answered or pulled again");
+    // The session is up: a state frame is still heard.
+    ws.send(Message::Binary(state().into())).unwrap();
+    assert!(next(&mut ws, SHORT).is_none());
+    ws.close(None).ok();
+    let (end, link, changes) = handle.join().unwrap();
+    assert_eq!(end, End::Closed);
+    assert!(changes.contains(&Change::Status(Status::UpdateNeeded)));
+    assert!(
+        changes.contains(&Change::State),
+        "the session stopped hearing"
+    );
+    assert!(link.held().is_none());
 }
