@@ -184,7 +184,7 @@ async fn has_periods(rx: &mut watch::Receiver<Forecast>) -> Forecast {
 fn period(
     start: i64,
     daytime: bool,
-    temperature: Option<i32>,
+    temperature: Option<i16>,
     condition: Option<Condition>,
 ) -> Period {
     Period {

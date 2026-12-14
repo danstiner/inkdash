@@ -12,7 +12,7 @@ pub struct Period {
     pub start: UtcMillis,
     pub daytime: bool,
     /// Whole degrees, in Home Assistant's unit.
-    pub temperature: Option<i32>,
+    pub temperature: Option<i16>,
     /// None when the period has no condition, or one that is not a known word.
     pub condition: Option<Condition>,
 }
@@ -30,6 +30,9 @@ pub struct Parsed {
     pub skipped: usize,
     /// Items whose condition is not a known word.
     pub unknown: usize,
+    /// Items with a temperature that is not a number, or does not fit whole degrees; the
+    /// period is kept without it.
+    pub bad_temperature: usize,
 }
 
 /// The periods of a forecast event's `forecast`; None for `null`; the caller has checked that it is a list or `null`.
@@ -39,6 +42,7 @@ pub fn parse(items: &Value) -> Option<Parsed> {
         periods: Vec::new(),
         skipped: 0,
         unknown: 0,
+        bad_temperature: 0,
     };
     for item in items {
         let start = item["datetime"]
@@ -56,10 +60,21 @@ pub fn parse(items: &Value) -> Option<Parsed> {
                 known
             }
         };
+        let temperature = match &item["temperature"] {
+            Value::Null => None,
+            t => {
+                let whole = t
+                    .as_f64()
+                    .map(f64::round)
+                    .filter(|t| (f64::from(i16::MIN)..=f64::from(i16::MAX)).contains(t));
+                parsed.bad_temperature += usize::from(whole.is_none());
+                whole.map(|t| t as i16)
+            }
+        };
         parsed.periods.push(Period {
             start: UtcMillis(start.as_millisecond()),
             daytime,
-            temperature: item["temperature"].as_f64().map(|t| t.round() as i32),
+            temperature,
             condition,
         });
     }
@@ -87,4 +102,71 @@ fn condition(word: &str) -> Option<Condition> {
         "windy-variant" => WindyVariant,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn an_unknown_word_is_counted_and_is_no_condition() {
+        let items = json!([
+            {"datetime": "2026-12-12T13:00:00+00:00", "is_daytime": true, "condition": "invented-weather"},
+            {"datetime": "2026-12-13T01:00:00+00:00", "is_daytime": false, "condition": "cloudy"},
+        ]);
+        let parsed = parse(&items).unwrap();
+        assert_eq!(parsed.unknown, 1);
+        assert_eq!(parsed.periods[0].condition, None);
+        assert_eq!(parsed.periods[1].condition, Some(Condition::Cloudy));
+    }
+
+    #[test]
+    fn every_known_word_is_its_condition() {
+        use Condition::*;
+        let words = [
+            ("clear-night", ClearNight),
+            ("cloudy", Cloudy),
+            ("exceptional", Exceptional),
+            ("fog", Fog),
+            ("hail", Hail),
+            ("lightning", Lightning),
+            ("lightning-rainy", LightningRainy),
+            ("partlycloudy", PartlyCloudy),
+            ("pouring", Pouring),
+            ("rainy", Rainy),
+            ("snowy", Snowy),
+            ("snowy-rainy", SnowyRainy),
+            ("sunny", Sunny),
+            ("windy", Windy),
+            ("windy-variant", WindyVariant),
+        ];
+        let items: Vec<Value> = words
+            .iter()
+            .map(|(w, _)| json!({"datetime": "2026-12-12T13:00:00+00:00", "is_daytime": true, "condition": w}))
+            .collect();
+        let parsed = parse(&Value::Array(items)).unwrap();
+        assert_eq!(parsed.unknown, 0);
+        for ((_, want), got) in words.iter().zip(&parsed.periods) {
+            assert_eq!(got.condition, Some(*want));
+            // The wire number is the variant's place in Home Assistant's list.
+        }
+        assert_eq!(parsed.periods.len(), 15);
+    }
+
+    #[test]
+    fn a_temperature_that_is_not_whole_degrees_is_counted_and_dropped() {
+        let at = "2026-12-12T13:00:00+00:00";
+        let items = json!([
+            {"datetime": at, "is_daytime": true, "temperature": 7.6},
+            {"datetime": at, "is_daytime": true, "temperature": 99999},
+            {"datetime": at, "is_daytime": true, "temperature": "warm"},
+            {"datetime": at, "is_daytime": true, "temperature": null},
+            {"datetime": at, "is_daytime": true},
+        ]);
+        let parsed = parse(&items).unwrap();
+        assert_eq!(parsed.bad_temperature, 2);
+        let t: Vec<_> = parsed.periods.iter().map(|p| p.temperature).collect();
+        assert_eq!(t, [Some(8), None, None, None, None]);
+    }
 }

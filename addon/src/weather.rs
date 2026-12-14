@@ -17,8 +17,13 @@ const NIGHT_ENDS_AT: i8 = 6;
 ///
 /// What Home Assistant says now is `Forecast` (empty for `null`, a missing entity or a lost
 /// connection) and `State`. Neither empties what is held, so nothing is ever stamped fresh
-/// that Home Assistant did not just give; a restart starts empty and is filled by what Home
-/// Assistant gives next.
+/// that Home Assistant did not just give.
+///
+/// A forecast's `as_of` is the weather entity's `last_updated`, never the add-on's clock:
+/// Home Assistant sends its cached forecast again on every subscription, so after an add-on
+/// restart the add-on's clock would make an old forecast look new. The entity's own stamp is
+/// the same before and after a restart. A forecast that arrives before the entity's state
+/// waits for it.
 #[derive(Debug, Default)]
 pub struct Held {
     forecast: Option<Given>,
@@ -27,16 +32,17 @@ pub struct Held {
 
 #[derive(Debug)]
 struct Given {
-    as_of: Timestamp,
+    /// None until the entity's state has arrived.
+    as_of: Option<Timestamp>,
     periods: Vec<Period>,
 }
 
 impl Held {
-    /// Takes `latest`, given by Home Assistant at `now`, unless it is empty.
-    pub fn forecast_given(&mut self, latest: &Forecast, now: Timestamp) {
+    /// Takes `latest` unless it is empty, stamped with `entity`'s `last_updated`.
+    pub fn forecast_given(&mut self, latest: &Forecast, entity: Option<&State>) {
         if !latest.periods.is_empty() {
             self.forecast = Some(Given {
-                as_of: now,
+                as_of: entity.and_then(updated),
                 periods: latest.periods.clone(),
             });
         }
@@ -47,13 +53,25 @@ impl Held {
         if let Some(reading) = state.and_then(reading) {
             self.current = Some(reading);
         }
+        if let Some(given) = self.forecast.as_mut().filter(|g| g.as_of.is_none()) {
+            given.as_of = state.and_then(updated);
+        }
     }
 
-    /// The weather to send; None until a forecast has been given.
+    /// The weather to send; None until a forecast and the entity's state have been given.
     pub fn weather(&self, zone: &TimeZone) -> Option<Weather> {
         let given = self.forecast.as_ref()?;
-        Some(Weather::of(&given.periods, given.as_of, zone, self.current))
+        Some(Weather::of(
+            &given.periods,
+            given.as_of?,
+            zone,
+            self.current,
+        ))
     }
+}
+
+fn updated(state: &State) -> Option<Timestamp> {
+    Timestamp::from_millisecond(state.last_updated.0).ok()
 }
 
 /// A [`weather::Forecast`] that owns its days.
@@ -113,7 +131,7 @@ const GAP: Day = Day {
 #[derive(Default)]
 struct Paired<'p> {
     day: Option<&'p Period>,
-    /// Only the nights with a temperature.
+    /// Every night; one without a temperature gives a condition but not a low.
     nights: Vec<&'p Period>,
 }
 
@@ -121,14 +139,13 @@ struct Paired<'p> {
 fn pair<'p>(periods: &'p [Period], zone: &TimeZone) -> BTreeMap<i32, Paired<'p>> {
     let mut days: BTreeMap<i32, Paired> = BTreeMap::new();
     for period in periods {
-        let Ok(start) = Timestamp::from_millisecond(period.start.0) else {
-            continue;
-        };
+        let start = Timestamp::from_millisecond(period.start.0)
+            .expect("a period's start was parsed from a timestamp");
         let local = zone.to_datetime(start);
         let date = local.date();
         if period.daytime {
             days.entry(epoch_day(date)).or_default().day = Some(period);
-        } else if period.temperature.is_some() {
+        } else {
             let owner = if local.hour() < NIGHT_ENDS_AT {
                 date.yesterday().expect("a forecast date has a day before")
             } else {
@@ -145,22 +162,26 @@ fn pair<'p>(periods: &'p [Period], zone: &TimeZone) -> BTreeMap<i32, Paired<'p>>
 
 impl Paired<'_> {
     /// The high is the daytime period's, the low the coldest night's. The condition is the
-    /// daytime period's, or the coldest night's when there is no daytime period.
+    /// daytime period's, or the coldest night's (the first, if none has a temperature) when
+    /// there is no daytime period.
     fn day(&self) -> Day {
-        let coldest = self.nights.iter().copied().min_by_key(|p| p.temperature);
+        let coldest = self
+            .nights
+            .iter()
+            .copied()
+            .filter(|p| p.temperature.is_some())
+            .min_by_key(|p| p.temperature);
         Day {
             condition: match self.day {
                 Some(day) => day.condition,
-                None => coldest.and_then(|n| n.condition),
+                None => coldest
+                    .or_else(|| self.nights.first().copied())
+                    .and_then(|n| n.condition),
             },
-            high: self.day.and_then(|d| degrees(d.temperature)),
-            low: coldest.and_then(|n| degrees(n.temperature)),
+            high: self.day.and_then(|d| d.temperature),
+            low: coldest.and_then(|n| n.temperature),
         }
     }
-}
-
-fn degrees(t: Option<i32>) -> Option<i16> {
-    i16::try_from(t?).ok()
 }
 
 /// Days since 1970-01-01.
@@ -212,7 +233,7 @@ mod tests {
         zone().to_timestamp(t).unwrap()
     }
 
-    fn period(local: &str, daytime: bool, condition: Option<weather::Condition>, t: i32) -> Period {
+    fn period(local: &str, daytime: bool, condition: Option<weather::Condition>, t: i16) -> Period {
         Period {
             start: UtcMillis(at(local).as_millisecond()),
             daytime,
@@ -299,7 +320,7 @@ mod tests {
     }
 
     #[test]
-    fn the_afternoon_drop_takes_todays_high_and_its_condition() {
+    fn the_afternoon_drop_leaves_no_high_and_takes_the_coldest_nights_condition() {
         // The feed has dropped Thursday's daytime period; the night is what is left.
         let later: Vec<Period> = feed().into_iter().skip(1).collect();
         let w = weather(&later, "2026-11-26T15:00");
@@ -309,10 +330,17 @@ mod tests {
     }
 
     #[test]
-    fn the_result_does_not_depend_on_what_came_before() {
-        let early = weather(&feed(), "2026-11-26T08:00");
-        let again = weather(&feed(), "2026-11-26T08:00");
-        assert_eq!(early, again);
+    fn a_night_without_a_temperature_still_gives_the_condition() {
+        let mut night = period("2026-11-26T18:00", false, Some(Fog), 0);
+        night.temperature = None;
+        let w = weather(&[night], "2026-11-26T17:00");
+        assert_eq!(w.days, [day(Some(Fog), None, None)]);
+        // With a colder night that has a temperature, that one gives both.
+        let mut unmeasured = period("2026-11-26T18:00", false, Some(Fog), 0);
+        unmeasured.temperature = None;
+        let measured = period("2026-11-27T00:00", false, Some(Hail), 30);
+        let w = weather(&[unmeasured, measured], "2026-11-26T17:00");
+        assert_eq!(w.days, [day(Some(Hail), None, Some(30))]);
     }
 
     #[test]
@@ -449,21 +477,74 @@ mod tests {
     #[test]
     fn an_empty_forecast_is_not_held() {
         let mut held = Held::default();
-        let now = at("2026-11-26T08:00");
-        let good = Forecast { periods: feed() };
-        held.forecast_given(&good, now);
-        // `null`, an unavailable entity and a lost connection all arrive as no periods.
-        held.forecast_given(&Forecast::default(), at("2026-11-26T09:00"));
+        let entity = state_at("cloudy", json!({}), "2026-11-26T08:00");
+        held.forecast_given(&Forecast { periods: feed() }, Some(&entity));
+        // `null`, an unavailable entity and a lost connection all arrive as no periods, and
+        // the entity's later stamp does not move the held forecast's.
+        let later = state_at("unavailable", json!({}), "2026-11-26T09:00");
+        held.forecast_given(&Forecast::default(), Some(&later));
         let w = held.weather(&zone()).unwrap();
-        assert_eq!(w.as_of, UtcSeconds(now.as_second()));
+        assert_eq!(w.as_of, UtcSeconds(at("2026-11-26T08:00").as_second()));
         assert_eq!(w.days.len(), 4);
     }
 
     #[test]
     fn nothing_is_held_before_a_forecast() {
         let mut held = Held::default();
-        held.forecast_given(&Forecast::default(), at("2026-11-26T09:00"));
+        let entity = state_at("cloudy", json!({}), "2026-11-26T09:00");
+        held.forecast_given(&Forecast::default(), Some(&entity));
         assert_eq!(held.weather(&zone()), None);
+    }
+
+    #[test]
+    fn a_restart_gives_the_same_cached_forecast_the_same_stamp() {
+        let entity = state_at("cloudy", json!({"temperature": 7}), "2026-11-26T08:00");
+        let cached = Forecast { periods: feed() };
+        let mut before = Held::default();
+        before.state_given(Some(&entity));
+        before.forecast_given(&cached, Some(&entity));
+        // The add-on restarts hours later; Home Assistant sends the same cache again.
+        let mut after = Held::default();
+        after.forecast_given(&cached, Some(&entity));
+        after.state_given(Some(&entity));
+        let (a, b) = (
+            before.weather(&zone()).unwrap(),
+            after.weather(&zone()).unwrap(),
+        );
+        assert_eq!(a.as_of, UtcSeconds(at("2026-11-26T08:00").as_second()));
+        assert_eq!((a.as_of, a.date), (b.as_of, b.date));
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn a_forecast_before_the_entity_waits_for_its_stamp() {
+        let mut held = Held::default();
+        held.forecast_given(&Forecast { periods: feed() }, None);
+        assert_eq!(held.weather(&zone()), None);
+        held.state_given(Some(&state_at("cloudy", json!({}), "2026-11-26T08:00")));
+        assert_eq!(held.weather(&zone()).unwrap().days.len(), 4);
+    }
+
+    #[test]
+    fn the_latest_forecast_alone_decides_what_is_held() {
+        let entity = state_at("cloudy", json!({}), "2026-11-26T08:00");
+        let earlier = Forecast {
+            periods: vec![period("2026-11-26T06:00", true, Some(Snowy), 20)],
+        };
+        let latest = Forecast { periods: feed() };
+        let mut used = Held::default();
+        used.forecast_given(&earlier, Some(&entity));
+        used.forecast_given(&latest, Some(&entity));
+        let mut fresh = Held::default();
+        fresh.forecast_given(&latest, Some(&entity));
+        assert_eq!(used.weather(&zone()), fresh.weather(&zone()));
+    }
+
+    fn state_at(s: &str, attributes: serde_json::Value, local: &str) -> State {
+        State {
+            last_updated: UtcMillis(at(local).as_millisecond()),
+            ..state(s, attributes)
+        }
     }
 
     fn state(s: &str, attributes: serde_json::Value) -> State {
@@ -508,8 +589,9 @@ mod tests {
     #[test]
     fn an_unavailable_entity_keeps_the_last_reading_with_its_own_time() {
         let mut held = Held::default();
-        held.forecast_given(&Forecast { periods: feed() }, at("2026-11-26T08:00"));
-        held.state_given(Some(&state("cloudy", json!({"temperature": 7}))));
+        let entity = state_at("cloudy", json!({"temperature": 7}), "2026-11-26T08:00");
+        held.forecast_given(&Forecast { periods: feed() }, Some(&entity));
+        held.state_given(Some(&entity));
         held.state_given(Some(&state("unavailable", json!({}))));
         held.state_given(None);
         let w = held.weather(&zone()).unwrap();

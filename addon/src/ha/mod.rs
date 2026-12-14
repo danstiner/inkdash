@@ -168,6 +168,7 @@ struct Said {
     last: Option<Status>,
     unknown_condition: bool,
     skipped_periods: bool,
+    bad_temperature: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -271,6 +272,12 @@ fn forecast_arrived(items: &serde_json::Value, weather: &Weather, said: &mut Sai
         log::warn!(
             "skipped {} forecast periods that lack a time or a day/night flag",
             parsed.skipped
+        );
+    }
+    if parsed.bad_temperature > 0 && !std::mem::replace(&mut said.bad_temperature, true) {
+        log::warn!(
+            "{} forecast periods have a temperature that is not whole degrees; sent as none",
+            parsed.bad_temperature
         );
     }
     if parsed.unknown > 0 && !std::mem::replace(&mut said.unknown_condition, true) {
