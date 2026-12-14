@@ -87,6 +87,11 @@ export global Grid {
     pure public function wide(width: length) -> length {
         return ceil(width / 4px) * 4px;
     }
+    // The step between `gaps` icons of width `inner` across `outer`, rounded down to the panel's
+    // 4-px columns, so every icon sits on whole pixels.
+    pure public function pitch(outer: length, inner: length, gaps: int) -> length {
+        return floor((outer - inner) / gaps / 4px) * 4px;
+    }
     pure public function span(columns: int) -> length {
         return columns * self.column + (columns - 1) * self.gutter;
     }
