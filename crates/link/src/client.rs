@@ -3,7 +3,7 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 use protocol::{
-    ADDON_HEADER, Build, CURRENT, FromDevice, Hello, Kind, Offer, Outcome, Reason, Report, Secret,
+    ADDON_HEADER, Build, CURRENT, FromDevice, Hello, Offer, Outcome, Reason, Report, Secret,
     Verdict, encode_into,
 };
 use tungstenite::handshake::client::{ClientHandshake, generate_key};
