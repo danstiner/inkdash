@@ -11,6 +11,7 @@ use tokio::time::{Instant, sleep_until};
 
 use crate::ha::Home;
 use crate::ha::forecast::Period;
+use crate::ha::session::ANSWER_WITHIN;
 use crate::ha::states::{EntityId, States};
 use crate::pushes::Sent;
 use crate::server::Encoded;
@@ -60,7 +61,7 @@ pub struct Weather {
 
 /// Shapes a state when the time zone is first known, when it changes and when the home's
 /// day or offset changes, until `home`'s sender is dropped. Each of those carries the whole
-/// weather. A change of the weather alone goes as `pushes` allows.
+/// weather; the first waits for it, up to `ANSWER_WITHIN`. A change of the weather alone goes as `pushes` allows.
 ///
 /// `zone` follows the home's zone, for the heartbeats' context. While Home Assistant is away
 /// the last zone stands.
@@ -75,6 +76,9 @@ pub async fn run(
     let mut due: Option<Instant> = None;
     let mut reshape = false;
     let mut look = false;
+    // The first state is held for the weather: until when, and whether it is held now.
+    let mut settle: Option<Instant> = None;
+    let mut waiting = false;
     let mut sent = Sent::default();
     let mut again: Option<Instant> = None;
     loop {
@@ -95,42 +99,52 @@ pub async fn run(
                 }
             }
         }
+        if look {
+            look = false;
+            // A whole state in the same pass reads the weather itself.
+            if !reshape {
+                let (zone, at) = (zone.borrow().clone(), now());
+                // Reading the weather marks it seen, even before there is a state to follow.
+                let current = weather.as_mut().and_then(|w| weather_now(&zone, at, w));
+                if due.is_none() {
+                    reshape = waiting && current.is_some();
+                } else {
+                    again = None;
+                    // With no weather the device keeps what it has.
+                    if let Some(current) = current {
+                        let offer = sent.offer(current, at.as_second());
+                        if let Some(forecast) = offer.send {
+                            state.send_replace(shaped(&zone, at, Some(forecast)));
+                            log::info!(
+                                "weather sent: days {}, temperature {}",
+                                if offer.days { "changed" } else { "same" },
+                                if offer.degree { "changed" } else { "same" },
+                            );
+                        }
+                        again = offer.again.map(|wait| {
+                            log::debug!("weather: a change waits {} s", wait.as_secs());
+                            Instant::now() + wait + MARGIN
+                        });
+                    }
+                }
+            }
+        }
         if reshape {
             let (zone, at) = (zone.borrow().clone(), now());
             let current = weather.as_mut().and_then(|w| weather_now(&zone, at, w));
-            sent.whole(current, at.as_second());
-            state.send_replace(shaped(&zone, at, current));
-            // The deadline moves only here: a change of `home` must not defer it.
-            due = Some(Instant::now() + wait(&zone, at) + MARGIN);
-            reshape = false;
-            // The whole state read the weather already.
-            look = false;
-            again = None;
-        }
-        if look {
-            look = false;
-            let (zone, at) = (zone.borrow().clone(), now());
-            // Reading the weather marks it seen, even before there is a state to follow.
-            let current = weather.as_mut().and_then(|w| weather_now(&zone, at, w));
-            if due.is_some() {
+            // The first state waits for the weather, so a restart does not show the panel
+            // without it first; Home Assistant has as long as it has to answer anything.
+            let until = *settle.get_or_insert_with(|| Instant::now() + ANSWER_WITHIN);
+            waiting =
+                due.is_none() && weather.is_some() && current.is_none() && Instant::now() < until;
+            if !waiting {
+                sent.whole(current, at.as_second());
+                state.send_replace(shaped(&zone, at, current));
+                // The deadline moves only here: a change of `home` must not defer it.
+                due = Some(Instant::now() + wait(&zone, at) + MARGIN);
                 again = None;
-                // With no weather the device keeps what it has.
-                if let Some(current) = current {
-                    let offer = sent.offer(current, at.as_second());
-                    if let Some(forecast) = offer.send {
-                        state.send_replace(shaped(&zone, at, Some(forecast)));
-                        log::info!(
-                            "weather sent: days {}, temperature {}",
-                            if offer.days { "changed" } else { "same" },
-                            if offer.degree { "changed" } else { "same" },
-                        );
-                    }
-                    again = offer.again.map(|wait| {
-                        log::debug!("weather: a change waits {} s", wait.as_secs());
-                        Instant::now() + wait + MARGIN
-                    });
-                }
             }
+            reshape = false;
         }
         let (periods, states) = match &mut weather {
             Some(w) => (Some(&mut w.periods), Some(&mut w.states)),
@@ -142,6 +156,7 @@ pub async fn run(
             changed = changed(periods) => if changed.is_err() { return } else { look = true },
             changed = changed(states) => if changed.is_err() { return } else { look = true },
             () = sleep_until(again.unwrap_or_else(Instant::now)), if again.is_some() => look = true,
+            () = sleep_until(settle.unwrap_or_else(Instant::now)), if waiting => reshape = true,
         }
     }
 }
@@ -404,14 +419,33 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn the_forecast_waits_for_the_entitys_state() {
-        let mut rig = rig(Some(periods()), States::default()).await;
-        assert!(rig.changed());
-        assert_eq!(rig.weather(), None);
+    async fn the_first_state_waits_for_the_weather() {
+        // The zone is known at once; the forecast and the entity's state come after.
+        let mut rig = rig(None, States::default()).await;
+        assert!(rig.state.borrow().is_none());
+        rig.periods.send_replace(Some(periods()));
+        sleep(Duration::from_secs(1)).await;
+        assert!(rig.state.borrow().is_none());
         rig.states.send_replace(states(7.4, 0));
         sleep(Duration::from_secs(1)).await;
         assert!(rig.changed());
         assert_eq!(rig.weather().unwrap().current.unwrap().degrees, 7);
+        sleep(Duration::from_secs(60)).await;
+        assert!(!rig.changed());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_first_state_goes_without_weather_when_none_comes() {
+        let mut rig = rig(Some(periods()), States::default()).await;
+        assert!(rig.state.borrow().is_none());
+        sleep(ANSWER_WITHIN).await;
+        assert!(rig.changed());
+        assert_eq!(rig.weather(), None);
+        // The weather that arrives later is sent whole.
+        rig.states.send_replace(states(7.4, 0));
+        sleep(Duration::from_secs(1)).await;
+        assert!(rig.changed());
+        assert!(rig.weather().is_some());
     }
 
     #[tokio::test(start_paused = true)]

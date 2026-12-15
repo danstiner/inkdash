@@ -6,16 +6,15 @@
 
 use std::time::Duration;
 
-use protocol::weather::Forecast;
+use protocol::weather::{CURRENT_MAX_AGE_S, Forecast};
 
 /// Changed days: at most 8 in any 24 hours.
 pub const DAYS_EVERY_S: i64 = 3 * 3600;
 /// A changed whole degree.
 pub const DEGREE_EVERY_S: i64 = 3600;
-/// The device shows a reading for two hours from its `observed`; a same-degree reading with a
-/// newer stamp goes once the sent one is this old, so the temperature does not become a dash
-/// while Home Assistant has a fresh one.
-pub const REFRESH_AFTER_S: i64 = 90 * 60;
+/// A newer reading goes once the sent one is this old, half an hour before the device stops
+/// showing it, so the temperature does not become a dash while Home Assistant has a fresh one.
+pub const REFRESH_AFTER_S: i64 = CURRENT_MAX_AGE_S - 30 * 60;
 
 /// What the last state carried of the weather, and when each part last went for a change.
 #[derive(Default)]
@@ -61,14 +60,24 @@ impl Sent {
             return Offer {
                 send: Some(new),
                 days: true,
-                degree: true,
+                degree: new.current.is_some(),
                 again: None,
             };
         };
         let days_differ = days_differ(&new, &old);
         let degree_differs = degree_differs(&new, &old);
         let days_wait = remaining(self.days_at, now, DAYS_EVERY_S).filter(|_| days_differ);
-        let degree_wait = remaining(self.degree_at, now, DEGREE_EVERY_S).filter(|_| degree_differs);
+        // A changed degree never waits past the sent reading's refresh age.
+        let old_age = old
+            .current
+            .map(|r| remaining(Some(r.observed.0), now, REFRESH_AFTER_S));
+        let degree_wait = remaining(self.degree_at, now, DEGREE_EVERY_S)
+            .filter(|_| degree_differs)
+            .and_then(|hourly| match old_age {
+                Some(None) => None,
+                Some(Some(age)) => Some(hourly.min(age)),
+                None => Some(hourly),
+            });
         let days = days_differ && days_wait.is_none();
         let degree = degree_differs && degree_wait.is_none();
         // The same degree under a newer stamp, once the sent reading is old.
@@ -243,6 +252,26 @@ mod tests {
     }
 
     #[test]
+    fn a_new_degree_does_not_wait_past_the_sent_readings_refresh_age() {
+        // The first state went with a reading already 100 minutes old.
+        let mut sent = sent(forecast(1, Some(7), T0 - 100 * MIN));
+        let warmer = forecast(1, Some(8), T0 + 5 * MIN);
+        let went = sent.offer(warmer, T0 + 5 * MIN);
+        assert_eq!(went.send, Some(warmer));
+        assert!(went.degree);
+        // A reading 80 minutes old waits only the 10 minutes left of its age.
+        let mut sent = self::sent(forecast(1, Some(7), T0 - 80 * MIN));
+        let held = sent.offer(warmer, T0 + 5 * MIN);
+        assert_eq!((held.send, held.again), (None, secs(5 * MIN)));
+    }
+
+    #[test]
+    fn the_first_forecast_without_a_reading_does_not_claim_a_degree() {
+        let offer = Sent::default().offer(forecast(1, None, 0), T0);
+        assert!(offer.days && !offer.degree);
+    }
+
+    #[test]
     fn changed_days_wait_for_three_hours_while_a_degree_goes() {
         let mut sent = sent(forecast(1, Some(7), T0));
         let both = forecast(2, Some(8), T0 + 61 * MIN);
@@ -273,17 +302,16 @@ mod tests {
         assert_eq!(went.send, Some(stamp));
         assert!(went.days && !went.degree);
 
-        let mut sent = self::sent(forecast(1, Some(7), T0));
+        let mut sent = Sent::default();
+        let fresh = forecast(1, Some(7), T0 + 3 * 3600 - 10 * MIN);
+        sent.whole(Some(fresh), T0);
         sent.degree_at = Some(T0 + 3 * 3600 - 60);
         let both = forecast(2, Some(9), T0 + 3 * 3600);
         let went = sent.offer(both, T0 + 3 * 3600);
         assert_eq!(
             went.send,
             Some(Forecast {
-                current: Some(Reading {
-                    degrees: 7,
-                    observed: UtcSeconds(T0)
-                }),
+                current: fresh.current,
                 ..both
             })
         );
