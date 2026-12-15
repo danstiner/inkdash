@@ -5,10 +5,14 @@ use std::time::Duration;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use protocol::ToDevice;
-use tokio::sync::watch;
+use protocol::weather::Forecast;
+use tokio::sync::watch::{self, error::RecvError};
 use tokio::time::{Instant, sleep_until};
 
 use crate::ha::Home;
+use crate::ha::forecast::Period;
+use crate::ha::states::{EntityId, States};
+use crate::pushes::Sent;
 use crate::server::Encoded;
 use crate::shape::{self, ClockLabels};
 
@@ -41,14 +45,22 @@ pub fn wait(zone: &TimeZone, now: Timestamp) -> Duration {
         .max(LEAST_WAIT)
 }
 
-fn shaped(zone: &TimeZone, now: Timestamp) -> Encoded {
+fn shaped(zone: &TimeZone, now: Timestamp, weather: Option<Forecast>) -> Encoded {
     let labels = ClockLabels::at(zone, now);
-    let state = shape::state(shape::context(zone, now), labels.clock());
+    let state = shape::state(shape::context(zone, now), labels.clock(), weather);
     Some(protocol::encode(&ToDevice::State(state)).into())
 }
 
+/// Where the weather comes from: the entity, its forecast's periods and the entities' states.
+pub struct Weather {
+    pub entity: EntityId,
+    pub periods: watch::Receiver<Option<Vec<Period>>>,
+    pub states: watch::Receiver<States>,
+}
+
 /// Shapes a state when the time zone is first known, when it changes and when the home's
-/// day or offset changes, until `home`'s sender is dropped.
+/// day or offset changes, until `home`'s sender is dropped. Each of those carries the whole
+/// weather. A change of the weather alone goes as `pushes` allows.
 ///
 /// `zone` follows the home's zone, for the heartbeats' context. While Home Assistant is away
 /// the last zone stands.
@@ -56,11 +68,15 @@ pub async fn run(
     mut home: watch::Receiver<Home>,
     zone: watch::Sender<TimeZone>,
     state: watch::Sender<Encoded>,
+    mut weather: Option<Weather>,
     now: impl Fn() -> Timestamp,
 ) {
     let mut seen: Option<String> = None;
     let mut due: Option<Instant> = None;
     let mut reshape = false;
+    let mut look = false;
+    let mut sent = Sent::default();
+    let mut again: Option<Instant> = None;
     loop {
         let name = home.borrow_and_update().time_zone.clone();
         if name != seen {
@@ -81,15 +97,75 @@ pub async fn run(
         }
         if reshape {
             let (zone, at) = (zone.borrow().clone(), now());
-            state.send_replace(shaped(&zone, at));
+            let current = weather.as_mut().and_then(|w| weather_now(&zone, at, w));
+            sent.whole(current, at.as_second());
+            state.send_replace(shaped(&zone, at, current));
             // The deadline moves only here: a change of `home` must not defer it.
             due = Some(Instant::now() + wait(&zone, at) + MARGIN);
             reshape = false;
+            // The whole state read the weather already.
+            look = false;
+            again = None;
         }
+        if look {
+            look = false;
+            let (zone, at) = (zone.borrow().clone(), now());
+            // Reading the weather marks it seen, even before there is a state to follow.
+            let current = weather.as_mut().and_then(|w| weather_now(&zone, at, w));
+            if due.is_some() {
+                again = None;
+                // With no weather the device keeps what it has.
+                if let Some(current) = current {
+                    let offer = sent.offer(current, at.as_second());
+                    if let Some(forecast) = offer.send {
+                        state.send_replace(shaped(&zone, at, Some(forecast)));
+                        log::info!(
+                            "weather sent: days {}, temperature {}",
+                            if offer.days { "changed" } else { "same" },
+                            if offer.degree { "changed" } else { "same" },
+                        );
+                    }
+                    again = offer.again.map(|wait| {
+                        log::debug!("weather: a change waits {} s", wait.as_secs());
+                        Instant::now() + wait + MARGIN
+                    });
+                }
+            }
+        }
+        let (periods, states) = match &mut weather {
+            Some(w) => (Some(&mut w.periods), Some(&mut w.states)),
+            None => (None, None),
+        };
         tokio::select! {
             changed = home.changed() => if changed.is_err() { return },
             () = sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => reshape = true,
+            changed = changed(periods) => if changed.is_err() { return } else { look = true },
+            changed = changed(states) => if changed.is_err() { return } else { look = true },
+            () = sleep_until(again.unwrap_or_else(Instant::now)), if again.is_some() => look = true,
         }
+    }
+}
+
+/// The forecast the home has now: none while the periods are none, and none until the
+/// entity's state has arrived (after a reconnect they come separately, and a forecast without
+/// a reading would cost a push and a dash). Marks both as seen.
+fn weather_now(zone: &TimeZone, now: Timestamp, weather: &mut Weather) -> Option<Forecast> {
+    let periods = weather.periods.borrow_and_update();
+    let states = weather.states.borrow_and_update();
+    let entity = states.get(&weather.entity)?;
+    Some(shape::forecast(
+        zone,
+        now,
+        periods.as_deref()?,
+        Some(entity),
+    ))
+}
+
+/// Resolves when `receiver` changes, never when there is none; an error when its sender is gone.
+async fn changed<T>(receiver: Option<&mut watch::Receiver<T>>) -> Result<(), RecvError> {
+    match receiver {
+        Some(receiver) => receiver.changed().await,
+        None => std::future::pending().await,
     }
 }
 
@@ -144,7 +220,7 @@ mod tests {
         let (home_tx, home_rx) = watch::channel(known("America/New_York"));
         let (zone_tx, zone_rx) = watch::channel(TimeZone::UTC);
         let (state_tx, state_rx) = watch::channel(None);
-        let task = tokio::spawn(run(home_rx, zone_tx, state_tx, || {
+        let task = tokio::spawn(run(home_rx, zone_tx, state_tx, None, || {
             at("2025-12-09T03:00:00Z")
         }));
         sleep(Duration::from_secs(1)).await;
@@ -156,5 +232,226 @@ mod tests {
         assert_eq!(*state_rx.borrow(), state);
         assert_eq!(*zone_rx.borrow(), zone);
         task.abort();
+    }
+
+    // The weather: the home is New York, and the clock starts at 22:00 on the 8th.
+    const START: &str = "2025-12-09T03:00:00Z";
+    const ENTITY: &str = "weather.example";
+
+    fn new_york() -> Home {
+        Home {
+            connected: true,
+            time_zone: Some("America/New_York".into()),
+        }
+    }
+
+    fn period(start: &str, daytime: bool, high: i16) -> Period {
+        Period {
+            start: protocol::UtcMillis(at(start).as_millisecond()),
+            daytime,
+            temperature: Some(high),
+            condition: Some(protocol::weather::Condition::Cloudy),
+        }
+    }
+
+    /// Three local days of daytime periods, each a degree warmer than the last.
+    fn periods() -> Vec<Period> {
+        vec![
+            period("2025-12-08T13:00:00Z", true, 5),
+            period("2025-12-09T13:00:00Z", true, 6),
+            period("2025-12-10T13:00:00Z", true, 7),
+        ]
+    }
+
+    /// The entity's state at `degrees`, last updated `seconds` after the start.
+    fn states(degrees: f64, seconds: i64) -> States {
+        let updated = at(START).as_second() + seconds;
+        let mut states = States::default();
+        states.apply(&serde_json::json!({"a": {ENTITY: {
+            "s": "cloudy",
+            "a": {"temperature": degrees},
+            "lc": updated,
+            "lu": updated,
+        }}}));
+        states
+    }
+
+    /// The forecast in the state's Top 2, if it has one.
+    fn weather_of(state: &Encoded) -> Option<Forecast> {
+        let bytes = state.as_ref()?;
+        let Ok(protocol::Read::Message(ToDevice::State(state))) =
+            protocol::decode::<ToDevice>(bytes)
+        else {
+            panic!("not a state");
+        };
+        let mut found = None;
+        for slot in state.slots.iter() {
+            match slot.widget {
+                protocol::Widget::Weather(forecast) => {
+                    assert_eq!(slot.id, protocol::overview::TOP_2);
+                    found = Some(forecast);
+                }
+                _ => assert_eq!(slot.id, protocol::overview::TOP_1),
+            }
+        }
+        found
+    }
+
+    struct Rig {
+        periods: watch::Sender<Option<Vec<Period>>>,
+        states: watch::Sender<States>,
+        state: watch::Receiver<Encoded>,
+        _home: watch::Sender<Home>,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+
+    /// The task, started with `periods` and `states`, on a clock that runs with the paused time.
+    async fn rig(periods: Option<Vec<Period>>, states: States) -> Rig {
+        let (home_tx, home_rx) = watch::channel(new_york());
+        let (zone_tx, _) = watch::channel(TimeZone::UTC);
+        let (state_tx, state_rx) = watch::channel(None);
+        let (periods_tx, periods_rx) = watch::channel(periods);
+        let (states_tx, states_rx) = watch::channel(states);
+        let (begun, start) = (Instant::now(), at(START));
+        let weather = Weather {
+            entity: ENTITY.into(),
+            periods: periods_rx,
+            states: states_rx,
+        };
+        let task = tokio::spawn(run(home_rx, zone_tx, state_tx, Some(weather), move || {
+            start + begun.elapsed()
+        }));
+        sleep(Duration::from_secs(1)).await;
+        Rig {
+            periods: periods_tx,
+            states: states_tx,
+            state: state_rx,
+            _home: home_tx,
+            task,
+        }
+    }
+
+    impl Rig {
+        /// The forecast of the latest state; marks it seen.
+        fn weather(&mut self) -> Option<Forecast> {
+            weather_of(&self.state.borrow_and_update())
+        }
+
+        /// Whether a state was published since the last look.
+        fn changed(&mut self) -> bool {
+            let changed = self.state.has_changed().unwrap();
+            self.state.mark_unchanged();
+            changed
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_restart_gives_the_same_bytes() {
+        let run_once = || async {
+            let (_home_tx, home_rx) = watch::channel(new_york());
+            let (zone_tx, _) = watch::channel(TimeZone::UTC);
+            let (state_tx, state_rx) = watch::channel(None);
+            let (_periods_tx, periods_rx) = watch::channel(Some(periods()));
+            let (_states_tx, states_rx) = watch::channel(states(7.4, 0));
+            let weather = Weather {
+                entity: ENTITY.into(),
+                periods: periods_rx,
+                states: states_rx,
+            };
+            let task = tokio::spawn(run(home_rx, zone_tx, state_tx, Some(weather), || at(START)));
+            sleep(Duration::from_secs(1)).await;
+            task.abort();
+            state_rx
+        };
+        let (first, second) = (run_once().await, run_once().await);
+        let (first, second) = (first.borrow().clone(), second.borrow().clone());
+        let zone = TimeZone::get("America/New_York").unwrap();
+        let entity = states(7.4, 0);
+        let expected = shaped(
+            &zone,
+            at(START),
+            Some(shape::forecast(
+                &zone,
+                at(START),
+                &periods(),
+                entity.get(ENTITY),
+            )),
+        );
+        assert!(first.is_some());
+        assert_eq!(first, second);
+        assert_eq!(first, expected);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn no_forecast_sends_nothing_and_its_return_is_not_news() {
+        let mut rig = rig(Some(periods()), states(7.4, 0)).await;
+        let first = rig.weather();
+        assert!(first.is_some());
+        rig.periods.send_replace(None);
+        rig.states.send_replace(States::default());
+        sleep(Duration::from_secs(5)).await;
+        assert!(!rig.changed());
+        rig.periods.send_replace(Some(periods()));
+        rig.states.send_replace(states(7.4, 0));
+        sleep(Duration::from_secs(5)).await;
+        assert!(!rig.changed());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_forecast_waits_for_the_entitys_state() {
+        let mut rig = rig(Some(periods()), States::default()).await;
+        assert!(rig.changed());
+        assert_eq!(rig.weather(), None);
+        rig.states.send_replace(states(7.4, 0));
+        sleep(Duration::from_secs(1)).await;
+        assert!(rig.changed());
+        assert_eq!(rig.weather().unwrap().current.unwrap().degrees, 7);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn midnight_moves_the_date_and_no_periods_leave_no_weather() {
+        let mut rig = rig(Some(periods()), states(7.4, 0)).await;
+        let before = rig.weather().unwrap();
+        sleep(Duration::from_secs(2 * 3600 + 2)).await;
+        assert!(rig.changed());
+        let after = rig.weather().unwrap();
+        assert_eq!(after.date.0, before.date.0 + 1);
+        assert_eq!(after.days[0], before.days[1]);
+        assert_eq!(after.days[1], before.days[2]);
+        sleep(Duration::from_secs(60)).await;
+        assert!(!rig.changed());
+        // With no periods at the next midnight, that state has no weather.
+        rig.periods.send_replace(None);
+        sleep(Duration::from_secs(24 * 3600)).await;
+        assert!(rig.changed());
+        assert_eq!(rig.weather(), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_reading_goes_on_a_whole_degree_at_most_hourly() {
+        let mut rig = rig(Some(periods()), states(7.4, 0)).await;
+        let first = rig.weather().unwrap();
+        // The same degree, a newer stamp.
+        rig.states.send_replace(states(7.3, 600));
+        sleep(Duration::from_secs(600)).await;
+        assert!(!rig.changed());
+        // Another degree, inside the hour.
+        rig.states.send_replace(states(8.6, 1200));
+        sleep(Duration::from_secs(50 * 60)).await;
+        assert!(!rig.changed());
+        sleep(Duration::from_secs(15 * 60)).await;
+        assert!(rig.changed());
+        let sent = rig.weather().unwrap();
+        assert_eq!(sent.current.unwrap().degrees, 9);
+        assert_eq!(sent.days, first.days);
+        // Nothing follows before midnight.
+        sleep(Duration::from_secs(30 * 60)).await;
+        assert!(!rig.changed());
     }
 }

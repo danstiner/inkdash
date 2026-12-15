@@ -137,11 +137,19 @@ fn run() -> Result<(), String> {
         protocol::CURRENT
     );
     log::info!(
-        "options: device_token set ({:?}), log level {}, updates {}",
+        "options: device_token set ({:?}), log level {}, updates {}, weather entity {}",
         options.device_token,
         options.log_level,
-        options.updates
+        options.updates,
+        if options.weather_entity.is_some() {
+            "set"
+        } else {
+            "not set"
+        }
     );
+    if args.home.is_some() && options.weather_entity.is_some() {
+        log::warn!("the option weather_entity needs Home Assistant; no weather is sent");
+    }
     if writable(&args.data) {
         log::info!("{}: writable", args.data.display());
     } else {
@@ -189,6 +197,7 @@ fn run() -> Result<(), String> {
             (Some(token), _) => Source::HomeAssistant {
                 url: args.ha_url.clone(),
                 token,
+                weather: options.weather_entity,
             },
             (None, fixed) => Source::Fixed(fixed.unwrap_or_default()),
         };

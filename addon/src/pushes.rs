@@ -325,7 +325,6 @@ mod tests {
         assert!(went.degree && !went.days);
 
         // The same forecast whole moves no time.
-        let mut sent = sent;
         let at = sent.days_at;
         sent.whole(sent.weather, T0 + 5 * 3600);
         assert_eq!(sent.days_at, at);

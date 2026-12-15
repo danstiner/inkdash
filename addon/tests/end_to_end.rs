@@ -17,7 +17,8 @@ use addon::server::Timing;
 use fake_ha::{Behaviour::Serve, Fake};
 use jiff::Timestamp;
 use link::{Change, Link};
-use protocol::{Secret, Widget};
+use protocol::weather::{Condition, Date, Day, Forecast, Reading, UtcSeconds};
+use protocol::{Secret, Widget, overview};
 use tokio::net::TcpListener;
 use tokio::time::{Instant, advance, pause};
 
@@ -37,17 +38,19 @@ struct Rig {
     fake: Fake,
     /// The date the clock calls today, as each state arrives.
     dates: Arc<Mutex<Receiver<String>>>,
+    /// The forecast in each state's Top 2, or none, as each state arrives.
+    forecasts: Arc<Mutex<Receiver<Option<Forecast>>>>,
 }
 
-/// The paused clock, from `START`.
-fn clock() -> impl Fn() -> Timestamp + Clone + Send + Sync + 'static {
+/// The paused clock, from `start`.
+fn clock(start: &str) -> impl Fn() -> Timestamp + Clone + Send + Sync + 'static {
     let begun = Instant::now();
-    let start: Timestamp = START.parse().unwrap();
+    let start: Timestamp = start.parse().unwrap();
     move || start + begun.elapsed()
 }
 
 /// Runs the add-on as `main` does, and a client that dials it.
-async fn run_with(source: impl FnOnce(&Fake) -> Source, fake: Fake) -> Rig {
+async fn run_with(source: impl FnOnce(&Fake) -> Source, fake: Fake, start: &str) -> Rig {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let home = source(&fake);
@@ -55,32 +58,46 @@ async fn run_with(source: impl FnOnce(&Fake) -> Source, fake: Fake) -> Rig {
         listener,
         token: Secret::new(TOKEN),
         home,
-        now: clock(),
+        now: clock(start),
         timing: TIMING,
         offering: None,
     }));
+    let (dates, forecasts) = dial(addr);
     Rig {
         fake,
-        dates: dial(addr),
+        dates,
+        forecasts,
     }
 }
 
 async fn start(zone: &str) -> Rig {
+    start_at(zone, START, None).await
+}
+
+/// The add-on from `at`, showing the weather entity if one is named.
+async fn start_at(zone: &str, at: &str, weather: Option<&str>) -> Rig {
     let fake = Fake::start(vec![Serve]).await;
     fake.set_time_zone(zone);
+    fake.set_entities("weather-added");
     run_with(
         |fake| Source::HomeAssistant {
             url: fake.url.clone(),
             token: Secret::new("invented-supervisor"),
+            weather: weather.map(Into::into),
         },
         fake,
+        at,
     )
     .await
 }
 
-/// A device on its own thread; each new state's date goes to the receiver.
-fn dial(addr: SocketAddr) -> Arc<Mutex<Receiver<String>>> {
+type Dates = Arc<Mutex<Receiver<String>>>;
+type Forecasts = Arc<Mutex<Receiver<Option<Forecast>>>>;
+
+/// A device on its own thread; each new state's date and forecast go to the receivers.
+fn dial(addr: SocketAddr) -> (Dates, Forecasts) {
     let (tx, rx) = channel();
+    let (forecast_tx, forecast_rx) = channel();
     std::thread::spawn(move || {
         let settings = link::Settings {
             host: addr.ip().to_string(),
@@ -97,11 +114,17 @@ fn dial(addr: SocketAddr) -> Arc<Mutex<Receiver<String>>> {
                 return;
             }
             let state = link.state().unwrap();
+            let mut forecast = None;
             for slot in state.slots.iter() {
-                if let Widget::Clock(clock) = slot.widget {
-                    let _ = tx.send(clock.today.date.to_string());
+                match slot.widget {
+                    Widget::Clock(clock) => {
+                        let _ = tx.send(clock.today.date.to_string());
+                    }
+                    Widget::Weather(f) if slot.id == overview::TOP_2 => forecast = Some(f),
+                    _ => {}
                 }
             }
+            let _ = forecast_tx.send(forecast);
         };
         link::session(
             stream,
@@ -114,7 +137,7 @@ fn dial(addr: SocketAddr) -> Arc<Mutex<Receiver<String>>> {
             &mut sink,
         );
     });
-    Arc::new(Mutex::new(rx))
+    (Arc::new(Mutex::new(rx)), Arc::new(Mutex::new(forecast_rx)))
 }
 
 impl Rig {
@@ -123,6 +146,25 @@ impl Rig {
         tokio::task::spawn_blocking(move || dates.lock().unwrap().recv_timeout(wait).ok())
             .await
             .unwrap()
+    }
+
+    /// The next state's forecast: none when no state comes, some(none) when it has no weather.
+    async fn next_forecast(&self, wait: Duration) -> Option<Option<Forecast>> {
+        let forecasts = self.forecasts.clone();
+        tokio::task::spawn_blocking(move || forecasts.lock().unwrap().recv_timeout(wait).ok())
+            .await
+            .unwrap()
+    }
+
+    /// The first forecast a state carries.
+    async fn first_forecast(&self) -> Forecast {
+        loop {
+            match self.next_forecast(REAL_WAIT).await {
+                Some(Some(forecast)) => return forecast,
+                Some(None) => {}
+                None => panic!("no state carried a forecast"),
+            }
+        }
     }
 }
 
@@ -195,8 +237,93 @@ async fn a_fixed_home_needs_no_home_assistant() {
             })
         },
         fake,
+        START,
     )
     .await;
     assert_eq!(rig.next(REAL_WAIT).await.as_deref(), Some("9 December"));
     assert!(rig.fake.seen.lock().unwrap().is_empty());
+}
+
+const WEATHER_START: &str = "2026-12-12T15:00:00Z";
+
+/// The fake's default forecast, as the device receives it from `WEATHER_START`.
+fn first_days() -> [Day; 4] {
+    let day = |condition, high, low| Day {
+        condition,
+        high,
+        low,
+    };
+    [
+        day(Some(Condition::PartlyCloudy), Some(7), Some(1)),
+        day(None, Some(6), None),
+        Day::EMPTY,
+        Day::EMPTY,
+    ]
+}
+
+async fn start_with_weather() -> Rig {
+    start_at("America/New_York", WEATHER_START, Some("weather.example")).await
+}
+
+#[tokio::test]
+async fn the_forecast_reaches_a_device_in_top_2() {
+    let rig = start_with_weather().await;
+    let forecast = rig.first_forecast().await;
+    assert_eq!(forecast.date, Date(20799));
+    assert_eq!(forecast.days, first_days());
+    assert_eq!(
+        forecast.current,
+        Some(Reading {
+            degrees: 7,
+            observed: UtcSeconds(1797086400)
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_lost_forecast_sends_nothing() {
+    let rig = start_with_weather().await;
+    rig.first_forecast().await;
+    // The state with the clock, shaped by the first forecast, has gone by.
+    assert_eq!(rig.next_forecast(QUIET).await, None);
+    rig.fake.push_forecast("forecast_null");
+    assert_eq!(rig.next_forecast(QUIET).await, None);
+    rig.fake.push_forecast("forecast_twice_daily");
+    assert_eq!(rig.next_forecast(QUIET).await, None);
+}
+
+#[tokio::test]
+async fn a_reading_goes_on_a_whole_degree_at_most_hourly() {
+    let rig = start_with_weather().await;
+    let first = rig.first_forecast().await;
+    assert_eq!(rig.next_forecast(QUIET).await, None);
+    pause();
+    rig.fake.push_entities("weather-same-degree");
+    assert_eq!(rig.next_forecast(QUIET).await, None);
+    rig.fake.push_entities("weather-warmer");
+    assert_eq!(rig.next_forecast(QUIET).await, None);
+    advance(Duration::from_secs(3600 + 2)).await;
+    let sent = rig.next_forecast(REAL_WAIT).await.unwrap().unwrap();
+    assert_eq!(
+        sent.current,
+        Some(Reading {
+            degrees: 9,
+            observed: UtcSeconds(1797091800)
+        })
+    );
+    assert_eq!(sent.days, first.days);
+    assert_eq!(rig.next_forecast(QUIET).await, None);
+}
+
+#[tokio::test]
+async fn no_entity_no_weather() {
+    let rig = start("America/New_York").await;
+    assert_eq!(rig.next(REAL_WAIT).await.as_deref(), Some("8 December"));
+    assert_eq!(rig.next_forecast(REAL_WAIT).await, Some(None));
+    let seen = rig.fake.seen_types();
+    assert!(!seen.contains(&"subscribe_entities".into()), "{seen:?}");
+    assert!(
+        !seen.contains(&"weather/subscribe_forecast".into()),
+        "{seen:?}"
+    );
 }

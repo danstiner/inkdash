@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use crate::ha::states::EntityId;
 use crate::offer::Updates;
 
 /// The shortest `device_token` the add-on accepts.
@@ -14,10 +15,13 @@ pub struct Options {
     pub log_level: log::LevelFilter,
     /// What the add-on hands the device.
     pub updates: Updates,
+    /// The weather entity whose forecast the screen shows; none for no weather.
+    pub weather_entity: Option<EntityId>,
 }
 
 impl Options {
-    pub const NAMES: &'static [&'static str] = &["device_token", "log_level", "updates"];
+    pub const NAMES: &'static [&'static str] =
+        &["device_token", "log_level", "updates", "weather_entity"];
 
     pub fn read(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
@@ -45,6 +49,7 @@ impl Options {
             device_token: protocol::Secret::new(token),
             log_level: log_level(&json)?,
             updates: updates(&json)?,
+            weather_entity: weather_entity(&json)?,
         })
     }
 }
@@ -82,12 +87,37 @@ fn updates(json: &serde_json::Value) -> Result<Updates, String> {
     }
 }
 
+/// None when the option is absent, null or empty; else `weather.` and the entity's name. The
+/// value is not in the message: it names the house's entity.
+fn weather_entity(json: &serde_json::Value) -> Result<Option<EntityId>, String> {
+    let refused = || {
+        "the option weather_entity must be empty or a weather entity's ID, such as weather.home"
+            .to_string()
+    };
+    match json.get("weather_entity") {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::String(id)) if id.is_empty() => Ok(None),
+        Some(serde_json::Value::String(id)) => id
+            .strip_prefix("weather.")
+            .filter(|name| {
+                !name.is_empty()
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            })
+            .map(|_| Some(id.clone()))
+            .ok_or_else(refused),
+        Some(_) => Err(refused()),
+    }
+}
+
 impl std::fmt::Debug for Options {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Options")
             .field("device_token", &self.device_token)
             .field("log_level", &self.log_level)
             .field("updates", &self.updates)
+            .field("weather_entity_set", &self.weather_entity.is_some())
             .finish()
     }
 }
@@ -175,6 +205,53 @@ mod tests {
         }
         let number = Options::parse(&format!(r#"{{"device_token":"{TOKEN}","updates":1}}"#));
         assert!(number.is_err());
+    }
+
+    #[test]
+    fn the_weather_entity_is_empty_or_a_weather_id() {
+        let with = |value: &str| {
+            Options::parse(&format!(
+                r#"{{"device_token":"{TOKEN}","weather_entity":{value}}}"#
+            ))
+        };
+        let bare = Options::parse(&format!(r#"{{"device_token":"{TOKEN}"}}"#)).unwrap();
+        assert_eq!(bare.weather_entity, None);
+        assert_eq!(with("null").unwrap().weather_entity, None);
+        assert_eq!(with(r#""""#).unwrap().weather_entity, None);
+        assert_eq!(
+            with(r#""weather.example""#)
+                .unwrap()
+                .weather_entity
+                .as_deref(),
+            Some("weather.example")
+        );
+        assert!(with(r#""weather.example_2""#).is_ok());
+        for bad in [
+            r#""sensor.example""#,
+            r#""weather.""#,
+            r#""Weather.Example""#,
+            r#"" weather.example""#,
+            r#""weather.exam ple""#,
+            "7",
+        ] {
+            let message = with(bad).err().unwrap();
+            // One message for all, so none holds the value.
+            assert!(
+                message.starts_with("the option weather_entity must be"),
+                "{message}"
+            );
+            assert!(!message.contains("example"), "{message}");
+        }
+    }
+
+    #[test]
+    fn options_never_print_the_weather_entity() {
+        let options = Options::parse(&format!(
+            r#"{{"device_token":"{TOKEN}","weather_entity":"weather.example"}}"#
+        ))
+        .unwrap();
+        assert!(!format!("{options:?}").contains("weather.example"));
+        assert!(!format!("{options:#?}").contains("weather.example"));
     }
 
     #[test]
