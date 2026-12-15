@@ -8,14 +8,13 @@ use render::model::{Command, Model};
 use render::{Controller, E1003, Event, Frame, Rect, Runner, Surface, Waveform, Zones};
 use slint::{ComponentHandle, Model as _};
 use ui::View;
-use ui::clock::Widest;
-use ui::dashboard::{sample_state, show as say};
+use ui::dashboard::sample_state;
 use ui::gallery::Gallery;
 
 use crate::buttons::BUTTONS;
 use crate::clock::seen;
 use crate::navigation::{DOWN, UP};
-use crate::{centre, taps_of};
+use crate::{Kept, centre, say, taps_of};
 
 fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
@@ -849,8 +848,8 @@ pub fn an_ordinary_tap_changes_nothing_under_the_held_control() -> Result<(), St
 /// `view` with the clock at `minute`, drawn whole through the app's cuts.
 fn fresh_through_cuts(view: View, minute: i64) -> Frame {
     let (surface, app) = Surface::new(E1003, ui::app);
-    let mut widest = Widest::new(app.measure_clock_digits());
-    say(&app, &seen(&sample_state(), minute), &mut widest);
+    let mut kept = Kept::new(&app);
+    say(&app, &seen(&sample_state(), minute), &mut kept);
     app.set_view(view);
     app.show().unwrap();
     let cut = ui::cuts(&app);
@@ -868,22 +867,22 @@ fn sent(rig: &mut Rig) -> Vec<Command> {
 }
 
 /// A runner on `view`, saying minute `from`, with the clock's widest times.
-fn ticking(view: View, from: i64) -> Result<(Rig, Widest), String> {
+fn ticking(view: View, from: i64) -> Result<(Rig, Kept), String> {
     let mut rig = rig(|app| app.set_view(view))?;
-    let mut widest = Widest::new(rig.r.next().measure_clock_digits());
+    let mut kept = Kept::new(rig.r.next());
     rig.r
-        .change(|app| say(app, &seen(&sample_state(), from), &mut widest));
+        .change(|app| say(app, &seen(&sample_state(), from), &mut kept));
     rig.settle()?;
     rig.r.controller().log.clear();
-    Ok((rig, widest))
+    Ok((rig, kept))
 }
 
 const MINUTE: i64 = 9 * 60 + 41;
 
 pub fn a_minute_on_the_runner_is_one_load_and_one_du_show() -> Result<(), String> {
-    let (mut rig, mut widest) = ticking(View::Dashboard, MINUTE)?;
+    let (mut rig, mut kept) = ticking(View::Dashboard, MINUTE)?;
     rig.r
-        .change(|app| say(app, &seen(&sample_state(), MINUTE + 1), &mut widest));
+        .change(|app| say(app, &seen(&sample_state(), MINUTE + 1), &mut kept));
     rig.settle()?;
     let sent = sent(&mut rig);
     let [Command::Load(load), Command::Show(area, Waveform::Du)] = sent[..] else {
@@ -899,11 +898,11 @@ pub fn a_minute_on_the_runner_is_one_load_and_one_du_show() -> Result<(), String
 }
 
 pub fn a_minute_behind_a_page_change_is_folded_into_its_gc16() -> Result<(), String> {
-    let (mut rig, mut widest) = ticking(View::Controls, MINUTE)?;
+    let (mut rig, mut kept) = ticking(View::Controls, MINUTE)?;
     // The page change is queued, and the minute comes while it waits.
     rig.redraw(|app| app.set_view(View::Dashboard));
     rig.r
-        .change(|app| say(app, &seen(&sample_state(), MINUTE + 1), &mut widest));
+        .change(|app| say(app, &seen(&sample_state(), MINUTE + 1), &mut kept));
     rig.settle()?;
     let shows: Vec<Waveform> = sent(&mut rig)
         .iter()
@@ -920,9 +919,9 @@ pub fn a_minute_behind_a_page_change_is_folded_into_its_gc16() -> Result<(), Str
 }
 
 pub fn a_minute_ahead_of_a_page_change_is_replaced_by_it() -> Result<(), String> {
-    let (mut rig, mut widest) = ticking(View::Dashboard, MINUTE)?;
+    let (mut rig, mut kept) = ticking(View::Dashboard, MINUTE)?;
     rig.r
-        .change(|app| say(app, &seen(&sample_state(), MINUTE + 1), &mut widest));
+        .change(|app| say(app, &seen(&sample_state(), MINUTE + 1), &mut kept));
     rig.redraw(|app| app.set_view(View::Controls));
     rig.settle()?;
     let shows: Vec<Waveform> = sent(&mut rig)
@@ -965,8 +964,8 @@ fn named(
 /// The dashboard of `home` at `minute`, drawn whole through the app's cuts.
 fn fresh_home(home: &DashState<'static>, minute: i64) -> Frame {
     let (surface, app) = Surface::new(E1003, ui::app);
-    let mut widest = Widest::new(app.measure_clock_digits());
-    say(&app, &seen(home, minute), &mut widest);
+    let mut kept = Kept::new(&app);
+    say(&app, &seen(home, minute), &mut kept);
     app.set_view(View::Dashboard);
     app.show().unwrap();
     let cut = ui::cuts(&app);
@@ -982,16 +981,14 @@ fn fresh_home(home: &DashState<'static>, minute: i64) -> Frame {
 fn midnight_cleaned(home: &DashState<'static>) -> Result<(), String> {
     const H: i64 = 60;
     let mut rig = rig(|app| app.set_view(View::Dashboard))?;
-    let mut widest = Widest::new(rig.r.next().measure_clock_digits());
+    let mut kept = Kept::new(rig.r.next());
     for minute in 23 * H + 55..24 * H {
-        rig.r
-            .change(|app| say(app, &seen(home, minute), &mut widest));
+        rig.r.change(|app| say(app, &seen(home, minute), &mut kept));
         rig.settle()?;
     }
     eq(rig.r.du_areas().areas().is_empty(), false)?;
     rig.r.controller().log.clear();
-    rig.r
-        .change(|app| say(app, &seen(home, 24 * H), &mut widest));
+    rig.r.change(|app| say(app, &seen(home, 24 * H), &mut kept));
     let slot = ui::dashboard::clock_slot(rig.r.next());
     eq(rig.r.clean_up(&[slot]), render::Cleanup::Areas(1))?;
     rig.settle()?;
@@ -1022,7 +1019,7 @@ fn midnight_cleaned(home: &DashState<'static>) -> Result<(), String> {
 }
 
 pub fn midnight_and_its_cleanup_are_one_gc16_over_the_digits_and_the_names() -> Result<(), String> {
-    midnight_cleaned(&sample_state())
+    midnight_cleaned(&crate::clock::clock_only(sample_state()))
 }
 
 /// Each weekday's turn in English, the dates running on, one GC16 each.

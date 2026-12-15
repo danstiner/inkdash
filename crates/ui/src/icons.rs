@@ -96,6 +96,11 @@ pub const ICONS: [(&str, &str); 25] = [
 /// `weather-partly-cloudy`); nothing derives it from Home Assistant's words.
 pub const WEATHER: usize = 15;
 
+/// The name of the icon that draws `condition`.
+pub fn weather(condition: protocol::weather::Condition) -> &'static str {
+    ICONS[ICONS.len() - WEATHER + condition as usize].0
+}
+
 #[derive(Clone, Copy)]
 enum Style {
     Fill,

@@ -32,11 +32,20 @@ export component App inherits Window {
     // The Display style's width of `display-probe-text`, for `App::display_width`.
     in property <string> display-probe-text;
     out property <length> display-text-width: probes.display-width;
+    // The same for Headline and Body Secondary, for `App::headline_width` and `body_secondary_width`.
+    in property <string> headline-probe-text;
+    out property <length> headline-text-width: probes.headline-width;
+    in property <string> body-secondary-probe-text;
+    out property <length> body-secondary-text-width: probes.body-secondary-width;
     width: Screen.width;
     height: Screen.height;
     background: white;
     default-font-family: Type.sans;
-    probes := Probes { display-text: root.display-probe-text; }
+    probes := Probes {
+        display-text: root.display-probe-text;
+        headline-text: root.headline-probe-text;
+        body-secondary-text: root.body-secondary-probe-text;
+    }
     // The widget View.sized-widgets shows; none is the stand-in.
     in property <WidgetKind> probe-widget;
     // Whether View.cuts has its second cut.

@@ -27,12 +27,21 @@ pub fn slots(app: &ui::App) -> Vec<Rect> {
 pub fn the_slots_sit_on_the_grid() -> Result<(), String> {
     let (surface, app) = show(View::Dashboard);
     let p = page(&surface);
-    // Top 1 holds the clock, which has no outline.
-    for s in slots(&app).into_iter().skip(1) {
+    // Top 1 and Top 2 hold widgets that have no outline, and draw nothing with no state.
+    for s in slots(&app).into_iter().skip(2) {
         // A stand-in's outline is its slot, no more and no less.
         eq(ink_inside(&p, s)?, whole(s))?;
     }
     Ok(())
+}
+
+/// The weather's width is the one `Shown` takes from the grid: four columns.
+pub fn the_weather_s_slot_is_four_columns_wide() -> Result<(), String> {
+    let (_surface, app) = show(View::Dashboard);
+    eq(
+        f32::from(slots(&app)[1].w),
+        app.global::<ui::Grid>().invoke_span(4),
+    )
 }
 
 /// The slots in pixels: 1184 x 152 and 560 x 152 at y 32, three of 560 x 836 at y 248, four of

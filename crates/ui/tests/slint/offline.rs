@@ -3,18 +3,18 @@ use protocol::DashState;
 use render::{Pipeline, Rect, Waveform, Zones};
 use slint::ComponentHandle;
 use ui::View;
-use ui::clock::Widest;
-use ui::dashboard::{Seen, sample_state, show as say};
+use ui::dashboard::{Seen, sample_state};
 
 use crate::clock::seen;
 use crate::dashboard::slots;
 use crate::looks::pipeline;
+use crate::{Kept, say};
 
 /// The dashboard on a pipeline with the app's cuts, saying the sample home's minutes, or nothing
 /// when the device has no clock.
 struct Panel {
     p: Pipeline<ui::App>,
-    widest: Widest,
+    kept: Kept,
     home: DashState<'static>,
 }
 
@@ -62,16 +62,16 @@ impl Look {
 
 impl Panel {
     fn say(&mut self, look: Look) {
-        say_look(self.p.next(), &self.home, look, &mut self.widest);
+        say_look(self.p.next(), &self.home, look, &mut self.kept);
     }
 
     /// Shows `look` and draws the first page.
     fn new(look: Look) -> Panel {
         let p = pipeline(View::Dashboard);
-        let widest = Widest::new(p.next().measure_clock_digits());
+        let kept = Kept::new(p.next());
         let mut panel = Panel {
             p,
-            widest,
+            kept,
             home: sample_state(),
         };
         panel.say(look);
@@ -200,8 +200,8 @@ pub fn without_a_clock_the_mark_is_an_icon_in_the_margin_s_tray() -> Result<(), 
 pub fn the_mark_is_in_one_place_at_a_time() -> Result<(), String> {
     let ink = |look: Look, r: Rect| {
         let (surface, app) = crate::show(View::Dashboard);
-        let mut widest = Widest::new(app.measure_clock_digits());
-        say_look(&app, &sample_state(), look, &mut widest);
+        let mut kept = Kept::new(&app);
+        say_look(&app, &sample_state(), look, &mut kept);
         crate::page(&surface).crop(r).ink()
     };
     let panel = Panel::new(CLOCK);
@@ -217,14 +217,14 @@ pub fn the_mark_is_in_one_place_at_a_time() -> Result<(), String> {
 pub fn the_tray_is_empty_unless_something_is_wrong() -> Result<(), String> {
     for look in [CLOCK, NO_CLOCK] {
         let (surface, app) = crate::show(View::Dashboard);
-        let mut widest = Widest::new(app.measure_clock_digits());
-        say_look(&app, &sample_state(), look, &mut widest);
+        let mut kept = Kept::new(&app);
+        say_look(&app, &sample_state(), look, &mut kept);
         eq(crate::page(&surface).crop(MARGIN_STRIP).ink(), None)?;
     }
     Ok(())
 }
 
-fn say_look(app: &ui::App, home: &DashState<'_>, look: Look, widest: &mut Widest) {
+fn say_look(app: &ui::App, home: &DashState<'_>, look: Look, kept: &mut Kept) {
     let seen = match look.minute {
         Some(minute) => Seen {
             offline: look.offline,
@@ -237,13 +237,13 @@ fn say_look(app: &ui::App, home: &DashState<'_>, look: Look, widest: &mut Widest
             ..Seen::default()
         },
     };
-    say(app, &seen, widest);
+    say(app, &seen, kept);
 }
 
 fn golden_of(look: Look, name: &str) -> Result<(), String> {
     let (surface, app) = crate::show(View::Dashboard);
-    let mut widest = Widest::new(app.measure_clock_digits());
-    say_look(&app, &sample_state(), look, &mut widest);
+    let mut kept = Kept::new(&app);
+    say_look(&app, &sample_state(), look, &mut kept);
     // As the panel draws it, the digits black and white.
     let cut = ui::cuts(&app);
     let zones = Zones {
@@ -303,8 +303,8 @@ pub fn the_update_icon_is_in_the_tray_as_one_small_update() -> Result<(), String
 pub fn the_update_boot_draws_the_tray_s_icon() -> Result<(), String> {
     let mark = ui::icons::update_mark();
     let (surface, app) = crate::show(View::Dashboard);
-    let mut widest = Widest::new(app.measure_clock_digits());
-    say_look(&app, &sample_state(), NO_CLOCK.updating(), &mut widest);
+    let mut kept = Kept::new(&app);
+    say_look(&app, &sample_state(), NO_CLOCK.updating(), &mut kept);
     let frame = surface.render(&Zones::default());
     let packed = render::E1003.pack(mark.area.w, &mark.levels);
     eq(frame.area(mark.area) == packed, true)?;

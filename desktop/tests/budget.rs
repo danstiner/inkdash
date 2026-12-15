@@ -105,8 +105,9 @@ fn a_minute_tick() {
     let mut model = Model::new(E1003);
     let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, || show(View::Dashboard));
     let mut widest = Widest::new(pipe.next().measure_clock_digits());
+    let mut weather = ui::weather_widget::Shown::of(pipe.next());
     let minute = 9 * 60 + 41;
-    ui::dashboard::show(pipe.next(), &seen(minute), &mut widest);
+    ui::dashboard::show(pipe.next(), &seen(minute), &mut widest, &mut weather);
     let cut = ui::cuts(pipe.next());
     let zones = Zones {
         pictures: &[],
@@ -115,7 +116,7 @@ fn a_minute_tick() {
     let first = pipe.first(&zones);
     to_panel(&mut model, &[first], pipe.shown());
     let (before, sent) = (pipe.work(), model.log.len());
-    ui::dashboard::show(pipe.next(), &seen(minute + 1), &mut widest);
+    ui::dashboard::show(pipe.next(), &seen(minute + 1), &mut widest, &mut weather);
     let updates = pipe.advance(|_| {}, &zones);
     assert!(
         updates.iter().all(|u| u.waveform == Waveform::Du),

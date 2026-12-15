@@ -10,6 +10,7 @@ use protocol::{DashState, UtcMillis};
 use render::{Cleanup, Event, Runner};
 use ui::clock::Widest;
 use ui::dashboard::{self, ClockText, Seen};
+use ui::weather_widget::Shown;
 
 use crate::clock;
 use crate::device::Device;
@@ -57,6 +58,8 @@ pub struct Live {
     /// The buffer a take swaps the mailbox's with.
     spare: Update,
     widest: Widest,
+    /// The weather widget's texts, the ones on the panel.
+    weather: Shown,
     drawn: ClockText,
     /// Whether the mark that the add-on is out of reach is on the panel.
     offline: bool,
@@ -71,10 +74,12 @@ pub struct Live {
 impl Live {
     pub fn new(runner: &mut Runner<ui::App, Device>) -> Live {
         let widest = Widest::new(runner.next().measure_clock_digits());
+        let weather = Shown::of(runner.next());
         Live {
             held: Update::new(),
             spare: Update::new(),
             widest,
+            weather,
             drawn: ClockText::default(),
             offline: false,
             updating: false,
@@ -108,7 +113,9 @@ impl Live {
         let seen = seen(&self.held, state.as_ref(), (offline, updating));
         let text = dashboard::clock_text(&seen, &mut self.widest);
         self.due = dashboard::changes_at(&seen);
-        if text == self.drawn && !marked {
+        // `show` gives the app what this keeps.
+        let weather = self.weather.update(dashboard::weather_view(&seen).as_ref());
+        if text == self.drawn && !marked && !weather {
             if posted {
                 log::debug!("state: unchanged");
             }
@@ -130,9 +137,9 @@ impl Live {
         self.updating = updating;
         let device = runner.controller();
         device.refresh_temperature();
-        let widest = &mut self.widest;
+        let (widest, shown) = (&mut self.widest, &mut self.weather);
         let t = Instant::now();
-        runner.change(|app| dashboard::show(app, &seen, widest));
+        runner.change(|app| dashboard::show(app, &seen, widest, shown));
         let ms = t.elapsed().as_millis();
         // One render serves every cause, and each says so: a state that clears the mark and a
         // tick that coincides with it show up as separate lines.
@@ -140,6 +147,8 @@ impl Live {
             log::debug!("state update: render {ms} ms");
         } else if changed {
             log::debug!("time {}: render {ms} ms", self.drawn.time);
+        } else if weather {
+            log::debug!("weather: render {ms} ms");
         }
         if marked {
             log::debug!("status marks: render {ms} ms");
