@@ -29,29 +29,19 @@ pub struct Parsed {
     pub bad_temperature: usize,
 }
 
-/// The seconds since the epoch a period may start at; others are skipped, so that dates
-/// computed from a start stay in range.
-const USABLE: std::ops::Range<i64> = 0..200_000_000_000;
-
 /// The periods of a forecast event's `forecast`: none for `null`. The caller has checked that
 /// it is a list or `null`.
 pub fn parse(items: &Value) -> Parsed {
-    let Some(items) = items.as_array() else {
-        return Parsed::default();
-    };
     let mut parsed = Parsed::default();
-    for item in items {
+    for item in items.as_array().into_iter().flatten() {
         let start = item["datetime"]
             .as_str()
-            .and_then(|t| t.parse::<Timestamp>().ok());
+            .and_then(|t| t.parse::<Timestamp>().ok())
+            .filter(|t| USABLE.contains(&t.as_second()));
         let (Some(start), Some(daytime)) = (start, item["is_daytime"].as_bool()) else {
             parsed.skipped += 1;
             continue;
         };
-        if !USABLE.contains(&start.as_second()) {
-            parsed.skipped += 1;
-            continue;
-        }
         let condition = match item["condition"].as_str() {
             None => None,
             Some(word) => {
@@ -60,14 +50,9 @@ pub fn parse(items: &Value) -> Parsed {
                 known
             }
         };
-        let temperature = match &item["temperature"] {
-            Value::Null => None,
-            t => {
-                let whole = degrees(t);
-                parsed.bad_temperature += usize::from(whole.is_none());
-                whole
-            }
-        };
+        let t = &item["temperature"];
+        let temperature = degrees(t);
+        parsed.bad_temperature += usize::from(!t.is_null() && temperature.is_none());
         parsed.periods.push(Period {
             start: UtcMillis(start.as_millisecond()),
             daytime,
@@ -77,6 +62,10 @@ pub fn parse(items: &Value) -> Parsed {
     }
     parsed
 }
+
+/// The seconds since the epoch a period may start at; others are skipped, so that dates
+/// computed from a start stay in range.
+const USABLE: std::ops::Range<i64> = 0..200_000_000_000;
 
 /// Whole degrees of a temperature; None when it is not a number or is out of range.
 pub fn degrees(t: &Value) -> Option<i16> {

@@ -1,7 +1,5 @@
 //! The forecast shaped into days, and the current temperature.
 
-use std::collections::BTreeMap;
-
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -10,9 +8,8 @@ use protocol::weather::{self, DAYS_MAX, Day, Reading, UtcSeconds};
 use crate::ha::forecast::{Period, degrees};
 use crate::ha::states::State;
 
-/// The forecast from today: `periods` as days, with the entity's reading if there is one.
-/// It is rebuilt from what Home Assistant has now and today's date, so the same inputs give
-/// the same forecast.
+/// The forecast from `today`: the periods paired into local days, with the entity's reading if
+/// there is one. It reads no clock and keeps nothing, so the same inputs give the same forecast.
 pub fn forecast(
     periods: &[Period],
     today: Date,
@@ -20,16 +17,32 @@ pub fn forecast(
     entity: Option<&State>,
 ) -> weather::Forecast {
     let first = epoch_day(today);
-    let by_day = days(periods, zone);
-    let mut days = [Day::EMPTY; DAYS_MAX];
-    for (i, day) in days.iter_mut().enumerate() {
-        if let Some(found) = by_day.get(&(first + i as i32)) {
-            *day = *found;
+    let mut paired: [Paired; DAYS_MAX] = Default::default();
+    for period in periods {
+        // A start out of range: the parser leaves these out, and a period built elsewhere is
+        // skipped the same way.
+        let Ok(start) = Timestamp::from_millisecond(period.start.0) else {
+            continue;
+        };
+        let local = zone.to_datetime(start);
+        let night_before = !period.daytime && local.hour() < NIGHT_ENDS_AT;
+        let day = epoch_day(local.date()) - i32::from(night_before);
+        // Days before today, and past the last one carried, are left out.
+        let Some(pair) = usize::try_from(day - first)
+            .ok()
+            .and_then(|i| paired.get_mut(i))
+        else {
+            continue;
+        };
+        if period.daytime {
+            pair.day.get_or_insert(period);
+        } else {
+            pair.nights.push(period);
         }
     }
     weather::Forecast {
         date: weather::Date(first),
-        days,
+        days: paired.map(|p| p.day()),
         current: entity.and_then(reading),
     }
 }
@@ -52,77 +65,36 @@ pub fn reading(entity: &State) -> Option<Reading> {
 
 /// True when the entity has a `temperature` that is neither null nor usable.
 pub fn temperature_unusable(entity: &State) -> bool {
-    match entity.attributes.get("temperature") {
-        None | Some(serde_json::Value::Null) => false,
-        Some(t) => degrees(t).is_none(),
-    }
+    let t = entity.attributes.get("temperature");
+    t.is_some_and(|t| !t.is_null() && degrees(t).is_none())
 }
 
 /// A night that starts before this local hour belongs to the day before.
 const NIGHT_ENDS_AT: i8 = 6;
 
-/// Each local day with periods, by its number since the epoch.
-fn days(periods: &[Period], zone: &TimeZone) -> BTreeMap<i32, Day> {
-    let mut paired: BTreeMap<i32, Paired> = BTreeMap::new();
-    for period in periods {
-        // The parser leaves these out; a period built elsewhere is skipped the same way.
-        let Ok(start) = Timestamp::from_millisecond(period.start.0) else {
-            continue;
-        };
-        let local = zone.to_datetime(start);
-        let date = local.date();
-        if period.daytime {
-            paired
-                .entry(epoch_day(date))
-                .or_default()
-                .day
-                .get_or_insert(period);
-        } else {
-            let owner = if local.hour() < NIGHT_ENDS_AT {
-                // The parser leaves out periods too early to have a day before.
-                let Ok(owner) = date.yesterday() else {
-                    continue;
-                };
-                owner
-            } else {
-                date
-            };
-            paired
-                .entry(epoch_day(owner))
-                .or_default()
-                .nights
-                .push(period);
-        }
-    }
-    paired.into_iter().map(|(n, p)| (n, p.day())).collect()
-}
-
 /// The periods of one local day.
 #[derive(Default)]
 struct Paired<'p> {
+    /// The first daytime period.
     day: Option<&'p Period>,
     /// Every night; one without a temperature gives a condition but not a low.
     nights: Vec<&'p Period>,
 }
 
 impl Paired<'_> {
-    /// The high is the first daytime period's, the low the coldest night's. The condition is the
-    /// daytime period's, or the coldest night's (the first, if none has a temperature) when
-    /// there is no daytime period.
+    /// The high is the daytime period's, the low the coldest night's. The condition is the
+    /// daytime period's, else the coldest night's, else the first night's when none has a
+    /// temperature.
     fn day(&self) -> Day {
         let coldest = self
             .nights
             .iter()
             .copied()
-            .filter(|p| p.temperature.is_some())
-            .min_by_key(|p| p.temperature);
+            .filter(|n| n.temperature.is_some())
+            .min_by_key(|n| n.temperature);
+        let named = self.day.or(coldest).or(self.nights.first().copied());
         Day {
-            condition: match self.day {
-                Some(day) => day.condition,
-                None => coldest
-                    .or_else(|| self.nights.first().copied())
-                    .and_then(|n| n.condition),
-            },
+            condition: named.and_then(|p| p.condition),
             high: self.day.and_then(|d| d.temperature),
             low: coldest.and_then(|n| n.temperature),
         }
@@ -131,11 +103,7 @@ impl Paired<'_> {
 
 /// Days since 1970-01-01.
 fn epoch_day(date: Date) -> i32 {
-    let epoch = Date::constant(1970, 1, 1);
-    epoch
-        .until(date)
-        .expect("a forecast date is in range")
-        .get_days()
+    (date - Date::constant(1970, 1, 1)).get_days()
 }
 
 #[cfg(test)]
@@ -149,17 +117,21 @@ mod tests {
         TimeZone::get("America/New_York").unwrap()
     }
 
-    fn at(local: &str) -> Timestamp {
-        let t: jiff::civil::DateTime = local.parse().unwrap();
-        zone().to_timestamp(t).unwrap()
-    }
-
-    fn period(local: &str, daytime: bool, condition: Option<weather::Condition>, t: i16) -> Period {
+    fn period(local: &str, daytime: bool, condition: Option<Condition>, t: i16) -> Period {
+        let start: jiff::civil::DateTime = local.parse().unwrap();
         Period {
-            start: UtcMillis(at(local).as_millisecond()),
+            start: UtcMillis(zone().to_timestamp(start).unwrap().as_millisecond()),
             daytime,
             temperature: Some(t),
             condition,
+        }
+    }
+
+    /// A period with no temperature.
+    fn unmeasured(local: &str, daytime: bool, condition: Condition) -> Period {
+        Period {
+            temperature: None,
+            ..period(local, daytime, Some(condition), 0)
         }
     }
 
@@ -196,18 +168,19 @@ mod tests {
         all
     }
 
-    /// The forecast on the local date of `now`, which is the first ten characters.
-    fn weather(periods: &[Period], now: &str) -> weather::Forecast {
-        forecast(periods, now[..10].parse().unwrap(), &zone(), None)
+    fn date(today: &str) -> weather::Date {
+        weather::Date(epoch_day(today.parse().unwrap()))
+    }
+
+    /// The forecast on the local date `today`, with no entity.
+    fn on(today: &str, periods: &[Period]) -> weather::Forecast {
+        forecast(periods, today.parse().unwrap(), &zone(), None)
     }
 
     #[test]
     fn days_pair_by_local_date() {
-        let w = weather(&feed(), "2026-11-26T08:00");
-        assert_eq!(
-            w.date,
-            weather::Date(epoch_day("2026-11-26".parse().unwrap()))
-        );
+        let w = on("2026-11-26", &feed());
+        assert_eq!(w.date, date("2026-11-26"));
         assert_eq!(
             w.days,
             four(&[
@@ -229,9 +202,8 @@ mod tests {
             period("2026-11-27T05:59", false, Some(Fog), 30),
             period("2026-11-27T06:00", false, Some(Hail), 20),
         ];
-        let w = weather(&p, "2026-11-26T08:00");
         assert_eq!(
-            w.days,
+            on("2026-11-26", &p).days,
             four(&[
                 day(Some(Sunny), Some(50), Some(30)),
                 day(Some(Hail), None, Some(20)),
@@ -242,15 +214,14 @@ mod tests {
     #[test]
     fn a_night_only_day_takes_the_nights_condition() {
         let p = [period("2026-11-26T18:00", false, Some(Cloudy), 42)];
-        let w = weather(&p, "2026-11-26T17:00");
+        let w = on("2026-11-26", &p);
         assert_eq!(w.days, four(&[day(Some(Cloudy), None, Some(42))]));
     }
 
     #[test]
     fn the_afternoon_drop_leaves_no_high_and_takes_the_coldest_nights_condition() {
         // The feed has dropped Thursday's daytime period; the night is what is left.
-        let later: Vec<Period> = feed().into_iter().skip(1).collect();
-        let w = weather(&later, "2026-11-26T15:00");
+        let w = on("2026-11-26", &feed()[1..]);
         // The coldest night's condition: the one after midnight, at 41.
         assert_eq!(w.days[0], day(Some(Rainy), None, Some(41)));
         assert_eq!(w.days[1], day(Some(Rainy), Some(50), Some(39)));
@@ -258,66 +229,43 @@ mod tests {
 
     #[test]
     fn a_night_without_a_temperature_still_gives_the_condition() {
-        let mut night = period("2026-11-26T18:00", false, Some(Fog), 0);
-        night.temperature = None;
-        let w = weather(&[night], "2026-11-26T17:00");
+        let night = unmeasured("2026-11-26T18:00", false, Fog);
+        let w = on("2026-11-26", std::slice::from_ref(&night));
         assert_eq!(w.days, four(&[day(Some(Fog), None, None)]));
         // With a colder night that has a temperature, that one gives both.
-        let mut unmeasured = period("2026-11-26T18:00", false, Some(Fog), 0);
-        unmeasured.temperature = None;
         let measured = period("2026-11-27T00:00", false, Some(Hail), 30);
-        let w = weather(&[unmeasured, measured], "2026-11-26T17:00");
+        let w = on("2026-11-26", &[night, measured]);
         assert_eq!(w.days, four(&[day(Some(Hail), None, Some(30))]));
     }
 
     #[test]
     fn periods_without_temperatures_give_no_numbers() {
-        let mut day_p = period("2026-11-26T06:00", true, Some(Rainy), 0);
-        day_p.temperature = None;
-        let mut night_p = period("2026-11-27T00:00", false, Some(Cloudy), 0);
-        night_p.temperature = None;
-        let w = weather(&[day_p, night_p], "2026-11-26T08:00");
+        let p = [
+            unmeasured("2026-11-26T06:00", true, Rainy),
+            unmeasured("2026-11-27T00:00", false, Cloudy),
+        ];
+        let w = on("2026-11-26", &p);
         assert_eq!(w.days, four(&[day(Some(Rainy), None, None)]));
     }
 
     #[test]
     fn an_unknown_condition_is_none() {
-        let p = period("2026-11-26T06:00", true, None, 50);
-        let w = weather(&[p], "2026-11-26T08:00");
+        let p = [period("2026-11-26T06:00", true, None, 50)];
+        let w = on("2026-11-26", &p);
         assert_eq!(w.days, four(&[day(None, Some(50), None)]));
     }
 
     #[test]
-    fn earlier_days_are_dropped() {
-        let w = weather(&feed(), "2026-11-28T08:00");
+    fn earlier_days_are_dropped_and_days_past_the_periods_are_empty() {
+        let w = on("2026-11-28", &feed());
+        assert_eq!(w.date, date("2026-11-28"));
         assert_eq!(
-            w.date,
-            weather::Date(epoch_day("2026-11-28".parse().unwrap()))
+            w.days,
+            four(&[
+                day(Some(Cloudy), Some(47), Some(36)),
+                day(Some(PartlyCloudy), Some(49), Some(38)),
+            ])
         );
-        assert_eq!(w.days[0], day(Some(Cloudy), Some(47), Some(36)));
-        assert_eq!(w.days[2], Day::EMPTY);
-    }
-
-    #[test]
-    fn the_date_is_today() {
-        let w = weather(&feed(), "2026-11-26T23:30");
-        assert_eq!(
-            w.date,
-            weather::Date(epoch_day("2026-11-26".parse().unwrap()))
-        );
-    }
-
-    #[test]
-    fn the_fourth_day_is_today_plus_three() {
-        let w = weather(&feed(), "2026-11-26T08:00");
-        assert_eq!(w.days[3], day(Some(PartlyCloudy), Some(49), Some(38)));
-    }
-
-    #[test]
-    fn days_past_the_periods_are_empty() {
-        let w = weather(&feed(), "2026-11-28T08:00");
-        assert_eq!(w.days[2], Day::EMPTY);
-        assert_eq!(w.days[3], Day::EMPTY);
     }
 
     #[test]
@@ -326,16 +274,14 @@ mod tests {
             period("2026-11-26T06:00", true, Some(Rainy), 54),
             period("2026-11-26T12:00", true, Some(Sunny), 50),
         ];
-        let w = weather(&p, "2026-11-26T08:00");
+        let w = on("2026-11-26", &p);
         assert_eq!(w.days[0], day(Some(Rainy), Some(54), None));
     }
 
     #[test]
     fn the_next_day_shifts_the_days_by_one() {
-        let (today, tomorrow) = (
-            weather(&feed(), "2026-11-26T08:00"),
-            weather(&feed(), "2026-11-27T08:00"),
-        );
+        let today = on("2026-11-26", &feed());
+        let tomorrow = on("2026-11-27", &feed());
         assert_eq!(tomorrow.days[..3], today.days[1..]);
         assert_eq!(tomorrow.days[3], Day::EMPTY);
     }
@@ -343,18 +289,9 @@ mod tests {
     #[test]
     fn days_past_the_fourth_are_left_out() {
         let p: Vec<Period> = (26..=30)
-            .chain(1..=3)
-            .map(|d| {
-                let (m, d) = if d >= 26 { (11, d) } else { (12, d) };
-                period(
-                    &format!("2026-{m:02}-{d:02}T06:00"),
-                    true,
-                    Some(Sunny),
-                    40 + d,
-                )
-            })
+            .map(|d| period(&format!("2026-11-{d}T06:00"), true, Some(Sunny), 40 + d))
             .collect();
-        let w = weather(&p, "2026-11-26T08:00");
+        let w = on("2026-11-26", &p);
         assert_eq!(w.days[3].high, Some(40 + 29));
     }
 
@@ -365,7 +302,7 @@ mod tests {
             period("2026-11-26T06:00", true, Some(Rainy), 54),
             period("2026-11-28T06:00", true, Some(Cloudy), 47),
         ];
-        let w = weather(&p, "2026-11-26T08:00");
+        let w = on("2026-11-26", &p);
         assert_eq!(
             w.days,
             four(&[
@@ -380,14 +317,14 @@ mod tests {
 
     #[test]
     fn a_first_day_without_periods_is_a_leading_gap() {
-        let w = weather(&feed(), "2026-11-25T08:00");
+        let w = on("2026-11-25", &feed());
         assert_eq!(w.days[0], Day::EMPTY);
         assert_eq!(w.days[1], day(Some(Rainy), Some(54), Some(41)));
     }
 
     #[test]
     fn trailing_days_without_periods_are_empty() {
-        let w = weather(&feed(), "2026-11-30T08:00");
+        let w = on("2026-11-30", &feed());
         // Only Monday's night after midnight is left, and it belongs to Sunday.
         assert_eq!(w.days, [Day::EMPTY; DAYS_MAX]);
     }
@@ -404,7 +341,8 @@ mod tests {
             period("2027-03-14T18:00", false, Some(Rainy), 44),
             period("2027-03-15T00:00", false, Some(Rainy), 43),
         ];
-        let w = weather(&p, "2027-03-13T08:00");
+        let w = on("2027-03-13", &p);
+        assert_eq!(w.date, date("2027-03-13"));
         assert_eq!(
             w.days,
             four(&[
@@ -412,17 +350,20 @@ mod tests {
                 day(Some(Rainy), Some(55), Some(43)),
             ])
         );
-        // As of the evening before, the date is still the 13th, though in UTC it is the 14th.
-        let w = weather(&p, "2027-03-13T20:00");
-        assert_eq!(
-            w.date,
-            weather::Date(epoch_day("2027-03-13".parse().unwrap()))
-        );
+    }
+
+    fn state(s: &str, attributes: serde_json::Value) -> State {
+        State {
+            state: s.into(),
+            attributes: attributes.as_object().unwrap().clone(),
+            last_changed: UtcMillis(1_000_000),
+            last_updated: UtcMillis(1_797_081_234_567),
+        }
     }
 
     #[test]
     fn the_same_inputs_give_the_same_forecast() {
-        let entity = state_at("cloudy", json!({"temperature": 7}), "2026-11-26T08:00");
+        let entity = state("cloudy", json!({"temperature": 7}));
         let today = "2026-11-26".parse().unwrap();
         let first = forecast(&feed(), today, &zone(), Some(&entity));
         let again = forecast(&feed(), today, &zone(), Some(&entity));
@@ -431,7 +372,7 @@ mod tests {
 
     #[test]
     fn current_is_the_entitys_reading() {
-        let entity = state_at("cloudy", json!({"temperature": 7.6}), "2026-11-26T08:00");
+        let entity = state("cloudy", json!({"temperature": 7.6}));
         let today = "2026-11-26".parse().unwrap();
         let f = forecast(&feed(), today, &zone(), Some(&entity));
         assert_eq!(f.current, reading(&entity));
@@ -444,24 +385,8 @@ mod tests {
     fn no_entity_or_no_reading_means_no_current() {
         let today = "2026-11-26".parse().unwrap();
         assert_eq!(forecast(&feed(), today, &zone(), None).current, None);
-        let gone = state_at("unavailable", json!({"temperature": 7}), "2026-11-26T08:00");
+        let gone = state("unavailable", json!({"temperature": 7}));
         assert_eq!(forecast(&feed(), today, &zone(), Some(&gone)).current, None);
-    }
-
-    fn state_at(s: &str, attributes: serde_json::Value, local: &str) -> State {
-        State {
-            last_updated: UtcMillis(at(local).as_millisecond()),
-            ..state(s, attributes)
-        }
-    }
-
-    fn state(s: &str, attributes: serde_json::Value) -> State {
-        State {
-            state: s.into(),
-            attributes: attributes.as_object().unwrap().clone(),
-            last_changed: UtcMillis(1_000_000),
-            last_updated: UtcMillis(1_797_081_234_567),
-        }
     }
 
     #[test]

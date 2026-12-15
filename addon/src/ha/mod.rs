@@ -251,16 +251,14 @@ fn publish(events: Vec<Event>, out: &Out, counted: &mut bool, said: &mut Said) -
                         bad = Some(s.get(&w.entity).is_some_and(temperature_unusable));
                     }
                 });
-                // Warned once while it lasts; a usable temperature lets the next fault be said.
-                match bad {
-                    Some(true) if !std::mem::replace(&mut said.bad_reading, true) => {
-                        // The value is left out: it is the house's.
+                if let Some(bad) = bad {
+                    // Warned once while it lasts. The value is left out: it is the house's.
+                    if bad && !said.bad_reading {
                         log::warn!(
                             "the weather entity's temperature is not a number, or is out of range"
                         );
                     }
-                    Some(false) => said.bad_reading = false,
-                    _ => {}
+                    said.bad_reading = bad;
                 }
                 if !std::mem::replace(counted, true) && missing > 0 {
                     // No IDs: they name the house.
@@ -282,7 +280,6 @@ fn no_forecast(weather: &Weather) {
 }
 
 fn forecast_arrived(items: &serde_json::Value, weather: &Weather, said: &mut Said) {
-    // `null` is what Home Assistant sends for a forecast it has gone without.
     let parsed = forecast::parse(items);
     if parsed.skipped > 0 && !std::mem::replace(&mut said.skipped_periods, true) {
         log::warn!(
@@ -309,6 +306,7 @@ fn forecast_arrived(items: &serde_json::Value, weather: &Weather, said: &mut Sai
                 log::info!("Home Assistant's forecast has no usable periods now");
             }
         } else if said.changed(Status::Null) {
+            // `null` is what Home Assistant sends for a forecast it has gone without.
             log::info!("Home Assistant has no forecast now");
         }
         return;
