@@ -378,7 +378,7 @@ fn five_days_are_refused_before_a_bad_day_is_read() {
 
 /// With no set length, a fifth day is refused as one too many, whatever it holds.
 #[test]
-fn a_fifth_day_with_no_set_length_is_too_many_before_it_is_read() {
+fn a_fifth_day_with_no_set_length_is_too_many_whatever_it_holds() {
     let mut bytes = Vec::new();
     let mut e = Encoder::new(&mut bytes);
     e.array(2).unwrap().i32(DATE.0).unwrap();

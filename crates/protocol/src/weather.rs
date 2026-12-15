@@ -191,7 +191,7 @@ mod days {
         let mut days = [Day::EMPTY; DAYS_MAX];
         let mut slots = days.iter_mut();
         for day in d.array_iter_with::<C, Day>(ctx)? {
-            // The slot first, so a fifth day is refused before it is read.
+            // The slot first: a fifth day is refused as one too many, whatever its own error.
             let slot = slots.next().ok_or_else(too_many)?;
             *slot = day?;
         }
