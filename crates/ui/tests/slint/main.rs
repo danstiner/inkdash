@@ -456,6 +456,10 @@ fn main() {
                 dashboard::the_slots_have_these_places,
             ),
             Case::new(
+                "the_weather_s_slot_is_four_columns_wide",
+                dashboard::the_weather_s_slot_is_four_columns_wide,
+            ),
+            Case::new(
                 "the_blocks_fill_the_screen",
                 dashboard::the_blocks_fill_the_screen,
             ),

@@ -281,8 +281,13 @@ pub fn clock_only(mut home: DashState<'static>) -> DashState<'static> {
 
 /// What the dashboard sends when `home`'s clock goes from minute `from` to `to`, the digits
 /// cut: each update's area, grown by two bleeds, clears the slots with no widget of the
-/// clock's, which are all but Top 2 when `home` has a forecast.
-fn sent(home: &DashState<'static>, from: i64, to: i64) -> Result<Vec<(Rect, Waveform)>, String> {
+/// clock's, and Top 2 unless the weather moves too.
+fn sent(
+    home: &DashState<'static>,
+    from: i64,
+    to: i64,
+    weather_moves: bool,
+) -> Result<Vec<(Rect, Waveform)>, String> {
     let mut p = pipeline(View::Dashboard);
     let mut kept = Kept::new(p.next());
     say(p.next(), &seen(home, from), &mut kept);
@@ -295,8 +300,7 @@ fn sent(home: &DashState<'static>, from: i64, to: i64) -> Result<Vec<(Rect, Wave
     let updates = p.advance(|app| say(app, &seen(home, to), &mut kept), &zones);
     eq(updates.is_empty(), false)?;
     let slots = slots(p.next());
-    let weather = home.slots.iter().count() > 1;
-    let others = &slots[if weather { 2 } else { 1 }..];
+    let others = &slots[if weather_moves { 2 } else { 1 }..];
     let bleed = 2 * ui::INK_BLEED;
     for u in &updates {
         let grown = Rect::new(
@@ -317,7 +321,7 @@ fn sent(home: &DashState<'static>, from: i64, to: i64) -> Result<Vec<(Rect, Wave
 /// The same time on the next day: only the clock's names change, and they are grey. The
 /// weather's today moves with the day, in its own slot.
 pub fn a_new_day_redraws_only_the_clock_and_the_weather() -> Result<(), String> {
-    let sent = sent(&sample_state(), 9 * 60 + 41, 33 * 60 + 41)?;
+    let sent = sent(&sample_state(), 9 * 60 + 41, 33 * 60 + 41, true)?;
     let mut d = desk();
     d.at(9 * 60 + 41);
     let (slot, names) = (d.slot(), d.names());
@@ -328,6 +332,10 @@ pub fn a_new_day_redraws_only_the_clock_and_the_weather() -> Result<(), String> 
         eq(waveform, &Waveform::Gc16)?;
         if area.intersects(&top_2) {
             moved += 1;
+            let b = ui::INK_BLEED;
+            let reach = Rect::new(top_2.x - b, top_2.y - b, top_2.w + 2 * b, top_2.h + 2 * b);
+            eq(reach.holds(area.aligned(&render::E1003)), true)
+                .map_err(|e| format!("{area:?} leaves Top 2: {e}"))?;
         } else {
             eq(region.holds(*area), true)?;
         }
@@ -338,9 +346,13 @@ pub fn a_new_day_redraws_only_the_clock_and_the_weather() -> Result<(), String> 
 pub fn the_clock_s_boxes_stay_clear_of_the_other_slots() -> Result<(), String> {
     // Midnight changes the time and both names; 9:41 to 9:42 only the time.
     let home = clock_only(sample_state());
-    sent(&home, 23 * 60 + 59, 24 * 60)?;
-    sent(&home, 9 * 60 + 41, 9 * 60 + 42)?;
-    sent(&home, 9 * 60 + 59, 10 * 60).map(|_| ())
+    sent(&home, 23 * 60 + 59, 24 * 60, false)?;
+    sent(&home, 9 * 60 + 41, 9 * 60 + 42, false)?;
+    sent(&home, 9 * 60 + 59, 10 * 60, false)?;
+    // With the weather showing, a minute that does not change it still stays out of Top 2.
+    let full = sample_state();
+    sent(&full, 9 * 60 + 41, 9 * 60 + 42, false)?;
+    sent(&full, 9 * 60 + 59, 10 * 60, false).map(|_| ())
 }
 
 /// A pipeline on the dashboard with the app's cuts, saying the sample home's minutes.

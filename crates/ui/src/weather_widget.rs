@@ -51,7 +51,7 @@ impl Shown {
         }
     }
 
-    /// The widget for the slot of the app's Top 2.
+    /// The widget for the app's Top 2, four columns wide (`the_weather_s_slot_is_four_columns_wide`).
     pub fn of(app: &App) -> Self {
         let (grid, size) = (app.global::<crate::Grid>(), app.global::<crate::Size>());
         let today_left = app.global::<WeatherText>().get_today_left();
