@@ -276,11 +276,12 @@ async fn a_null_or_empty_forecast_means_none_and_a_new_one_replaces_it() {
         has_periods(&mut forecast).await;
         fake.push_forecast(fixture);
         forecast_is(&mut forecast, Option::is_none).await;
-        assert!(home.borrow().connected, "{fixture}");
-        assert_eq!(fake.connects.lock().unwrap().len(), 1);
         fake.push_forecast("forecast_changed");
         let got = periods_are(&mut forecast, |p| p.len() == 1).await;
         assert_eq!(got[0].condition, Some(Snowy));
+        // Had it dropped the socket, the new forecast could only come over a second connection.
+        assert!(home.borrow().connected, "{fixture}");
+        assert_eq!(fake.connects.lock().unwrap().len(), 1, "{fixture}");
     }
 }
 
