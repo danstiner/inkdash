@@ -22,7 +22,10 @@ pub fn view<'a>(
         return None;
     }
     let locale = locale.unwrap_or(&Locale::FALLBACK);
-    let degrees = |n| Degrees { locale, n };
+    let degrees = |value| Degrees {
+        digits: locale.digits.as_ref(),
+        value,
+    };
     // Today's place in the forecast's days: negative when the forecast is dated ahead.
     let shift = local_day(tz, now.0) - i64::from(forecast.date.0);
     // The day `ahead` days after today, if the forecast has anything for it, and its weekday.
@@ -92,19 +95,19 @@ pub struct Row<'a> {
     pub low: Degrees<'a>,
 }
 
-/// A temperature as the locale writes it, through [`Display`](fmt::Display): the locale's
-/// digits, after U+2212 (the true minus, in every language) for a negative number, then
-/// `°`; [`DASH`] for none. It holds the locale rather than the text, as the locale's strings
-/// have no length limit a buffer could be sized by.
+/// A temperature, written when shown through [`Display`](fmt::Display): U+2212 (the true
+/// minus, in every language) before a negative value, its digits, then `°`; [`DASH`] for none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Degrees<'a> {
-    locale: &'a Locale<'a>,
-    n: Option<i16>,
+    /// The locale's digit set, for a language that doesn't write 0 to 9; none for ASCII.
+    digits: Option<&'a [&'a str; 10]>,
+    /// Whole degrees.
+    value: Option<i16>,
 }
 
 impl fmt::Display for Degrees<'_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Some(n) = self.n else {
+        let Some(n) = self.value else {
             return out.write_str(DASH);
         };
         if n < 0 {
@@ -115,7 +118,7 @@ impl fmt::Display for Degrees<'_> {
         for place in [10_000, 1000, 100, 10, 1] {
             if n >= place || place == 1 {
                 let d = usize::from(n / place % 10);
-                match self.locale.digits {
+                match self.digits {
                     Some(set) => out.write_str(set[d])?,
                     None => out.write_char(char::from(b'0' + d as u8))?,
                 }
@@ -345,10 +348,10 @@ mod tests {
         })
     }
 
-    fn degrees(n: Option<i16>) -> Degrees<'static> {
+    fn degrees(value: Option<i16>) -> Degrees<'static> {
         Degrees {
-            locale: &Locale::FALLBACK,
-            n,
+            digits: None,
+            value,
         }
     }
 
