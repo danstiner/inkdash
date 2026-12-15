@@ -55,42 +55,34 @@ static ALLOCATOR: Counting = Counting;
 
 #[test]
 fn the_weather_view_allocates_nothing() {
-    let days = [
-        Day {
-            condition: Some(Condition::Sunny),
-            high: Some(-3),
-            low: Some(-12),
-        },
-        Day {
-            condition: None,
-            high: Some(7),
-            low: None,
-        },
-        Day {
-            condition: Some(Condition::Sunny),
-            high: Some(10),
-            low: Some(1),
-        },
-        Day::EMPTY,
-    ];
+    let day = |condition, high, low| Day {
+        condition,
+        high,
+        low,
+    };
+    let date = Date(20_800);
+    let now = UtcSeconds(i64::from(date.0) * 86_400 + 12 * 3600);
     let forecast = Forecast {
-        date: Date(20_800),
-        days,
+        date,
+        days: [
+            day(Some(Condition::Sunny), Some(-3), Some(-12)),
+            day(None, Some(7), None),
+            day(Some(Condition::Sunny), Some(10), Some(1)),
+            Day::EMPTY,
+        ],
         current: Some(Reading {
             degrees: 23,
-            observed: UtcSeconds(i64::from(20_800) * 86_400 + 12 * 3600),
+            observed: now,
         }),
     };
     let tz = TimeZone {
         offset_s: 0,
         next: None,
     };
-    let now = UtcSeconds(i64::from(forecast.date.0) * 86_400 + 12 * 3600);
-    let locale = Locale::FALLBACK;
     let mut out = String::with_capacity(256);
 
     let before = calls();
-    let shown = view(&forecast, Some(&locale), &tz, now).unwrap();
+    let shown = view(&forecast, Some(&Locale::FALLBACK), &tz, now).unwrap();
     let _ = changes_at(&forecast, &tz, now);
     write!(
         out,
