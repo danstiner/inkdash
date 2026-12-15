@@ -34,6 +34,9 @@ pub struct Fake {
     /// The fixture answered to a forecast subscription; `forecast_not_found` is an error reply.
     forecast: Arc<Mutex<&'static str>>,
     forecasts: broadcast::Sender<&'static str>,
+    /// The fixture answered to an entities subscription.
+    entities: Arc<Mutex<&'static str>>,
+    entity_events: broadcast::Sender<&'static str>,
 }
 
 impl Fake {
@@ -48,10 +51,13 @@ impl Fake {
             change: broadcast::channel(8).0,
             forecast: Arc::new(Mutex::new("forecast_twice_daily")),
             forecasts: broadcast::channel(8).0,
+            entities: Arc::new(Mutex::new("entities-added")),
+            entity_events: broadcast::channel(8).0,
         };
         let (seen, connects) = (fake.seen.clone(), fake.connects.clone());
         let (zone, change) = (fake.zone.clone(), fake.change.clone());
         let (forecast, forecasts) = (fake.forecast.clone(), fake.forecasts.clone());
+        let (entities, entity_events) = (fake.entities.clone(), fake.entity_events.clone());
         tokio::spawn(async move {
             let mut n = 0;
             while let Ok((tcp, _)) = listener.accept().await {
@@ -67,6 +73,8 @@ impl Fake {
                     change: change.subscribe(),
                     forecast: forecast.clone(),
                     forecasts: forecasts.subscribe(),
+                    entities: entities.clone(),
+                    entity_events: entity_events.subscribe(),
                 };
                 tokio::spawn(async move {
                     if let Ok(ws) = tokio_tungstenite::accept_async(tcp).await {
@@ -92,6 +100,16 @@ impl Fake {
         let _ = self.forecasts.send(fixture);
     }
 
+    /// What the next entities subscription is answered with.
+    pub fn set_entities(&self, fixture: &'static str) {
+        *self.entities.lock().unwrap() = fixture;
+    }
+
+    /// Sends an entities event to the connections that have subscribed.
+    pub fn push_entities(&self, fixture: &'static str) {
+        let _ = self.entity_events.send(fixture);
+    }
+
     pub fn push_config_change(&self) {
         let _ = self.change.send(());
     }
@@ -110,6 +128,8 @@ struct Conn {
     change: broadcast::Receiver<()>,
     forecast: Arc<Mutex<&'static str>>,
     forecasts: broadcast::Receiver<&'static str>,
+    entities: Arc<Mutex<&'static str>>,
+    entity_events: broadcast::Receiver<&'static str>,
 }
 
 /// How long a `Lose` connection serves after its first subscription.
@@ -152,6 +172,7 @@ impl Conn {
 
     async fn answer(&mut self, ws: &mut Ws, behaviour: Behaviour) {
         let mut forecast_id = None;
+        let mut entities_id = None;
         let mut close_at = None;
         loop {
             tokio::select! {
@@ -165,7 +186,9 @@ impl Conn {
                     let reply = match request["type"].as_str().unwrap() {
                         "subscribe_entities" => {
                             send(ws, fixture("subscribe_result", id)).await;
-                            send(ws, fixture("entities-added", id)).await;
+                            entities_id = Some(id);
+                            let name = *self.entities.lock().unwrap();
+                            send(ws, fixture(name, id)).await;
                             if matches!(behaviour, Behaviour::Lose) {
                                 // Lets a test see the entities before the drop.
                                 close_at.get_or_insert(Instant::now() + LOSE_AFTER);
@@ -197,6 +220,11 @@ impl Conn {
                         _ => continue,
                     };
                     send(ws, reply).await;
+                }
+                Ok(name) = self.entity_events.recv() => {
+                    if let Some(id) = entities_id {
+                        send(ws, fixture(name, id)).await;
+                    }
                 }
                 Ok(name) = self.forecasts.recv() => {
                     if let Some(id) = forecast_id {

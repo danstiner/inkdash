@@ -1,0 +1,14 @@
+{
+  "id": 0,
+  "type": "event",
+  "event": {
+    "c": {
+      "weather.example": {
+        "+": {
+          "a": {"temperature": 7.3, "humidity": 64},
+          "lu": 1797087000.0
+        }
+      }
+    }
+  }
+}

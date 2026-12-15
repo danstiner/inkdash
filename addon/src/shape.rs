@@ -5,12 +5,16 @@
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use protocol::weather::Forecast;
 use protocol::{
     Clock, Context, DashState, Day, LayoutId, Slot, Slots, TimeZoneChange, UtcMillis, Widget,
     overview,
 };
 
+use crate::ha::forecast::Period;
+use crate::ha::states::State;
 use crate::text::display;
+use crate::weather;
 
 /// The clock's labels for today and tomorrow. It owns the text that [`Clock`] borrows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,17 +118,34 @@ pub fn context(zone: &TimeZone, now: Timestamp) -> Context {
     }
 }
 
-/// The state to send: the overview layout, with the clock in the top row's wide slot.
-pub fn state(context: Context, clock: Clock<'_>) -> DashState<'_> {
+/// The state to send: the overview layout, with the clock in the top row's wide slot and, when
+/// there is one, the weather in the slot beside it.
+pub fn state(context: Context, clock: Clock<'_>, weather: Option<Forecast>) -> DashState<'_> {
+    let mut slots = vec![Slot {
+        id: overview::TOP_1,
+        widget: Widget::Clock(clock),
+    }];
+    slots.extend(weather.map(|forecast| Slot {
+        id: overview::TOP_2,
+        widget: Widget::Weather(forecast),
+    }));
     DashState {
         context,
         layout: LayoutId::OVERVIEW,
-        slots: Slots::from(vec![Slot {
-            id: overview::TOP_1,
-            widget: Widget::Clock(clock),
-        }]),
+        slots: Slots::from(slots),
         locale: None,
     }
+}
+
+/// The forecast starting on today's date in the home's zone at `now`, the same date the clock
+/// shows.
+pub fn forecast(
+    zone: &TimeZone,
+    now: Timestamp,
+    periods: &[Period],
+    entity: Option<&State>,
+) -> Forecast {
+    weather::forecast(periods, date_at(zone, now), zone, entity)
 }
 
 /// When to send again: the next local midnight or offset change.
@@ -151,7 +172,7 @@ mod tests {
         let z = zone("America/New_York");
         let now = at("2025-12-09T03:00:00Z");
         let l = ClockLabels::at(&z, now);
-        let s = state(context(&z, now), l.clock());
+        let s = state(context(&z, now), l.clock(), None);
         assert_eq!(s.context, context(&z, now));
         assert_eq!(s.layout, LayoutId::OVERVIEW);
         assert_eq!(
@@ -161,6 +182,37 @@ mod tests {
                 widget: Widget::Clock(l.clock()),
             }]
         );
+    }
+
+    #[test]
+    fn the_weather_is_in_top_2_after_the_clock() {
+        let z = zone("America/New_York");
+        let now = at("2025-12-09T03:00:00Z");
+        let l = ClockLabels::at(&z, now);
+        let f = forecast(&z, now, &[], None);
+        let s = state(context(&z, now), l.clock(), Some(f));
+        assert_eq!(
+            s.slots.iter().collect::<Vec<_>>(),
+            [
+                Slot {
+                    id: overview::TOP_1,
+                    widget: Widget::Clock(l.clock()),
+                },
+                Slot {
+                    id: overview::TOP_2,
+                    widget: Widget::Weather(f),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn the_forecast_starts_on_the_homes_date() {
+        // Still the 8th in New York, already the 9th in UTC.
+        let now = at("2025-12-09T03:00:00Z");
+        let in_new_york = forecast(&zone("America/New_York"), now, &[], None);
+        let in_utc = forecast(&TimeZone::UTC, now, &[], None);
+        assert_eq!(in_utc.date.0 - in_new_york.date.0, 1);
     }
 
     #[test]

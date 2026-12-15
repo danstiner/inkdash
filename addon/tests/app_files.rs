@@ -38,11 +38,17 @@ fn the_schema_lists_what_options_reads() {
         [
             "device_token: password",
             "log_level: list(debug|info|warning|error)",
-            "updates: list(off|packs|all)"
+            "updates: list(off|packs|all)",
+            "weather_entity: str?"
         ]
     );
     assert_eq!(
         block(&text, "options"),
-        [r#"device_token: """#, "log_level: info", "updates: packs"]
+        [
+            r#"device_token: """#,
+            "log_level: info",
+            "updates: packs",
+            r#"weather_entity: """#
+        ]
     );
 }

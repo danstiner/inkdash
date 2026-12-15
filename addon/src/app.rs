@@ -6,6 +6,7 @@ use protocol::Secret;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
+use crate::ha::states::{EntityId, States};
 use crate::ha::{self, Home};
 use crate::server::{self, Timing};
 use crate::update::Offering;
@@ -16,6 +17,8 @@ pub enum Source {
     HomeAssistant {
         url: String,
         token: Secret,
+        /// The weather entity whose forecast the screen shows; none for no weather.
+        weather_entity: Option<EntityId>,
     },
     /// No Home Assistant: the home stays as given.
     Fixed(Home),
@@ -52,6 +55,19 @@ where
     });
     let (zone_tx, zone_rx) = watch::channel(TimeZone::UTC);
     let (state_tx, state_rx) = watch::channel(None);
+    let (periods_tx, periods_rx) = watch::channel(None);
+    let (states_tx, states_rx) = watch::channel(States::default());
+    let weather_source = match &source {
+        Source::HomeAssistant {
+            weather_entity: Some(entity),
+            ..
+        } => Some(home::WeatherSource {
+            entity: entity.clone(),
+            periods: periods_rx,
+            states: states_rx,
+        }),
+        _ => None,
+    };
     let context_now = now.clone();
     let serving = server::serve(
         listener,
@@ -61,13 +77,20 @@ where
         timing,
         offering,
     );
-    let shaping = home::run(home_rx, zone_tx, state_tx, now);
+    let shaping = home::run(home_rx, zone_tx, state_tx, weather_source, now);
     let client = async {
         match source {
-            Source::HomeAssistant { url, token } => {
-                let (states, _entities) = watch::channel(ha::states::States::default());
-                // No entity is wanted yet, so there is no subscription.
-                let ended = ha::run(&url, token, home_tx, states, Vec::new(), None).await;
+            Source::HomeAssistant {
+                url,
+                token,
+                weather_entity,
+            } => {
+                let weather = weather_entity.map(|entity| ha::Weather {
+                    entity,
+                    out: periods_tx,
+                    retry_first: ha::session::FORECAST_RETRY_FIRST,
+                });
+                let ended = ha::run(&url, token, home_tx, states_tx, Vec::new(), weather).await;
                 format!("the Home Assistant client ended: {ended:?}")
             }
             // The sender stays, so the fixed home stays the home.

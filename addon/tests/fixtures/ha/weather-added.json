@@ -1,0 +1,14 @@
+{
+  "id": 0,
+  "type": "event",
+  "event": {
+    "a": {
+      "weather.example": {
+        "s": "partlycloudy",
+        "a": {"temperature": 7.4, "humidity": 61},
+        "lc": 1797086400.0,
+        "lu": 1797086400.0
+      }
+    }
+  }
+}
