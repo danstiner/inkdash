@@ -175,7 +175,11 @@ pub fn changes_at(forecast: &Forecast, tz: &TimeZone, now: UtcSeconds) -> Option
 fn reading_shown(tz: &TimeZone, r: &Reading) -> (i64, i64) {
     let minute_after = |at: i64| {
         let offset = i64::from(tz.offset_s_at(UtcMillis(at.saturating_mul(1000))));
-        (at.saturating_add(offset) + 59).div_euclid(60) * 60 - offset
+        let local = at.saturating_add(offset).saturating_add(59);
+        local
+            .div_euclid(60)
+            .saturating_mul(60)
+            .saturating_sub(offset)
     };
     (
         minute_after(r.observed.0.saturating_sub(CURRENT_SKEW_S)),
@@ -211,7 +215,8 @@ fn day_starts_after(tz: &TimeZone, after: i64, day: i64) -> i64 {
 
 /// The change's instant in whole seconds, rounded up.
 fn change_at(change: TimeZoneChange) -> i64 {
-    -(-change.at.0).div_euclid(1000)
+    let ms = change.at.0;
+    ms.div_euclid(1000) + i64::from(ms.rem_euclid(1000) != 0)
 }
 
 /// The local day holding `at`, in days since the epoch.
@@ -296,6 +301,27 @@ mod tests {
     }
 
     /// `count` sunny days. Day `i` has a high of `10 + i` and a low of `i`.
+    /// Instants at the ends of the range do not panic.
+    #[test]
+    fn extreme_instants_do_not_panic() {
+        let far = TimeZone {
+            offset_s: -5 * 3600,
+            next: Some(TimeZoneChange {
+                at: UtcMillis(i64::MIN),
+                offset_s: -4 * 3600,
+            }),
+        };
+        for observed in [i64::MAX, i64::MAX - 100, i64::MIN, i64::MIN + 100] {
+            let f = forecast(Date(20_440), &days(4), reading(3, observed));
+            for tz in [EST, far] {
+                for now in [i64::MIN, -1, 0, 1_766_000_000, i64::MAX] {
+                    let _ = view_at(&f, &tz, now);
+                    let _ = next_change(&f, &tz, now);
+                }
+            }
+        }
+    }
+
     fn days(count: i16) -> Vec<Day> {
         (0..count)
             .map(|i| day(Some(Condition::Sunny), Some(10 + i), Some(i)))
