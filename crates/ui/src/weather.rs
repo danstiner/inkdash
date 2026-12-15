@@ -3,7 +3,7 @@
 
 use std::fmt::{self, Write as _};
 
-use protocol::weather::{CURRENT_MAX_AGE_S, CURRENT_SKEW_S, Condition, Day, Forecast};
+use protocol::weather::{CURRENT_MAX_AGE_S, CURRENT_SKEW_S, Condition, Day, Forecast, Reading};
 use protocol::{Locale, TimeZone, TimeZoneChange, UtcMillis, UtcSeconds};
 
 /// What the widget says at `now`, or `None` when there is nothing it may show: the forecast
@@ -52,7 +52,10 @@ pub fn view<'a>(
     }
     let current = forecast
         .current
-        .filter(|r| r.is_recent(now))
+        .filter(|r| {
+            let (from, until) = reading_shown(tz, r);
+            (from..until).contains(&now.0)
+        })
         .map(|r| r.degrees);
     let (high, low) = today_day.map_or((None, None), |d| (d.high, d.low));
     Some(View {
@@ -178,12 +181,8 @@ pub fn changes_at(forecast: &Forecast, tz: &TimeZone, now: UtcSeconds) -> Option
     }
     let midnight = day_starts_after(tz, now.0, today + 1);
     let reading = forecast.current.map(|r| {
-        let age = now.0.saturating_sub(r.observed.0);
-        if age < -CURRENT_SKEW_S {
-            r.observed.0 - CURRENT_SKEW_S
-        } else {
-            r.observed.0.saturating_add(CURRENT_MAX_AGE_S + 1)
-        }
+        let (from, until) = reading_shown(tz, &r);
+        if now.0 < from { from } else { until }
     });
     [
         Some(midnight),
@@ -196,6 +195,21 @@ pub fn changes_at(forecast: &Forecast, tz: &TimeZone, now: UtcSeconds) -> Option
     .filter(|at| *at > now.0)
     .min()
     .map(UtcSeconds)
+}
+
+/// When a current reading is shown, from its first instant to the one after its last. Both
+/// are the next local minute boundary, so the reading changes with the clock's minute and
+/// not a few seconds after it.
+fn reading_shown(tz: &TimeZone, r: &Reading) -> (i64, i64) {
+    let from = r.observed.0.saturating_sub(CURRENT_SKEW_S);
+    let until = r.observed.0.saturating_add(CURRENT_MAX_AGE_S + 1);
+    (minute_after(tz, from), minute_after(tz, until))
+}
+
+/// The first local minute boundary at or after `at`.
+fn minute_after(tz: &TimeZone, at: i64) -> i64 {
+    let offset = i64::from(tz.offset_s_at(UtcMillis(at.saturating_mul(1000))));
+    (at.saturating_add(offset) + 59).div_euclid(60) * 60 - offset
 }
 
 /// When the forecast goes stale: the first instant of the second local day after its `date`,
@@ -250,7 +264,7 @@ const DAY_S: i64 = 86_400;
 
 #[cfg(test)]
 mod tests {
-    use protocol::weather::{DAYS_MAX, Date, Reading};
+    use protocol::weather::{DAYS_MAX, Date};
 
     use super::*;
 
@@ -488,7 +502,7 @@ mod tests {
         let now = utc(2026, 12, 9, 18, 0);
         let f = forecast(dec(9), &days, reading(5, now - 1800));
         let out = changes_at(&f, &tz, at(now)).unwrap();
-        assert_eq!(out.0, now - 1800 + CURRENT_MAX_AGE_S + 1);
+        assert_eq!(out.0, now - 1800 + CURRENT_MAX_AGE_S + 60);
         assert_ne!(view(&f, None, &tz, at(out.0 - 1)), view(&f, None, &tz, out));
         // A stamp an hour ahead shows from five minutes before it.
         let f = forecast(dec(9), &days, reading(5, now + 3600));
@@ -573,7 +587,7 @@ mod tests {
         );
         // A reading that ages out before midnight.
         let f = forecast(dec(10), &days, reading(1, now - CURRENT_MAX_AGE_S + 60));
-        assert_eq!(changes_at(&f, &tz, at(now)), Some(at(now + 61)));
+        assert_eq!(changes_at(&f, &tz, at(now)), Some(at(now + 120)));
     }
 
     #[test]
@@ -586,6 +600,35 @@ mod tests {
         let v = view(&f, Some(&locale), &zone(EST), at(utc(2026, 12, 9, 16, 0))).unwrap();
         assert_eq!(v.today.current.to_string(), "٢٣°");
         assert_eq!(v.rows[0].as_ref().unwrap().weekday.to_string(), "d");
+    }
+
+    #[test]
+    fn a_reading_ages_out_with_the_minute_not_after_it() {
+        let days = days(4);
+        let tz = zone(EST);
+        // Observed at 09:00:37 local, it is two hours old at 11:00:37 and out at 11:00:38;
+        // the minute that shows that is 11:01:00.
+        let observed = utc(2026, 12, 9, 14, 0) + 37;
+        let f = forecast(dec(9), &days, reading(5, observed));
+        let now = at(utc(2026, 12, 9, 15, 30));
+        let out = at(utc(2026, 12, 9, 16, 1));
+        assert_eq!(changes_at(&f, &tz, now), Some(out));
+        assert_eq!(
+            view(&f, None, &tz, at(out.0 - 1))
+                .unwrap()
+                .today
+                .current
+                .to_string(),
+            "5°"
+        );
+        assert_eq!(
+            view(&f, None, &tz, out).unwrap().today.current.to_string(),
+            DASH
+        );
+        // A stamp ahead comes in with a minute too: from 5 minutes before 09:00:37.
+        let into = at(utc(2026, 12, 9, 13, 56));
+        let f = forecast(dec(9), &days, reading(5, observed));
+        assert_eq!(changes_at(&f, &tz, at(utc(2026, 12, 9, 13, 0))), Some(into));
     }
 
     #[test]
@@ -640,7 +683,7 @@ mod tests {
                 let date = Date(changes.0 + back);
                 for days in shapes {
                     let noon = i64::from(date.0) * DAY_S + 12 * 3600;
-                    for current in [None, reading(5, noon), reading(5, noon + DAY_S)] {
+                    for current in [None, reading(5, noon + 37), reading(5, noon + DAY_S)] {
                         let f = forecast(date, days, current);
                         let end = noon + 3 * DAY_S;
                         let mut t = noon - 2 * DAY_S;
