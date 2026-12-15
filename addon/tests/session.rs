@@ -301,7 +301,11 @@ fn an_accepted_forecast_starts_the_waits_again() {
     let at = now + secs(3 * 3600);
     let step = tick_at(&mut s, at);
     feed(&mut s, "subscribe_result", step[0].0, at).unwrap();
-    feed(&mut s, "forecast_not_found", step[1].0, at).unwrap();
+    let refused = feed(&mut s, "forecast_not_found", step[1].0, at).unwrap();
+    assert_eq!(
+        refused.events,
+        [Event::ForecastRefused("invalid_entity_id".into())]
+    );
     let (later, _) = until_subscribed(&mut s, at);
     assert_eq!((later - at).as_secs(), 30);
 }
