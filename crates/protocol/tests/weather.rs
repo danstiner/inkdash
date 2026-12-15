@@ -4,10 +4,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use minicbor::Encoder;
-use protocol::weather::{
-    CURRENT_MAX_AGE_S, CURRENT_SKEW_S, Condition, DAYS_MAX, Date, Day, Forecast, Reading,
-    UtcSeconds,
-};
+use protocol::weather::{Condition, DAYS_MAX, Date, Day, Forecast, Reading, UtcSeconds};
 use protocol::{
     Context, DashState, LayoutId, Read, Slot, Slots, TimeZone, ToDevice, UtcMillis, Widget, decode,
     encode, overview,
@@ -173,22 +170,6 @@ fn a_reading_is_pinned_and_a_missing_one_is_left_off() {
     let without = minicbor::to_vec(forecast(&days)).unwrap();
     // A trailing reading that is not there is left off, not written as null.
     assert_eq!(without[0], 0x82);
-}
-
-#[test]
-fn a_reading_is_recent_for_two_hours() {
-    let r = reading();
-    let at = |s| UtcSeconds(r.observed.0 + s);
-    assert!(r.is_recent(at(0)));
-    assert!(r.is_recent(at(CURRENT_MAX_AGE_S)));
-    assert!(!r.is_recent(at(CURRENT_MAX_AGE_S + 1)));
-    // A reading a little ahead of the clock is current; one far ahead is not.
-    assert!(r.is_recent(at(-60)));
-    assert!(r.is_recent(at(-CURRENT_SKEW_S)));
-    assert!(!r.is_recent(at(-CURRENT_SKEW_S - 1)));
-    assert!(!r.is_recent(at(-3 * 60 * 60)));
-    assert!(!r.is_recent(UtcSeconds(i64::MAX)));
-    assert!(!r.is_recent(UtcSeconds(i64::MIN)));
 }
 
 #[test]

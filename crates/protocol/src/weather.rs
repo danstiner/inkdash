@@ -220,12 +220,3 @@ pub struct Reading {
     #[n(1)]
     pub observed: UtcSeconds,
 }
-
-impl Reading {
-    /// Whether the device may show it at `now`: observed at most [`CURRENT_MAX_AGE_S`]
-    /// ago, or at most [`CURRENT_SKEW_S`] ahead.
-    pub fn is_recent(&self, now: UtcSeconds) -> bool {
-        let age = now.0.saturating_sub(self.observed.0);
-        (-CURRENT_SKEW_S..=CURRENT_MAX_AGE_S).contains(&age)
-    }
-}
