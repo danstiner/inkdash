@@ -32,6 +32,29 @@ pub struct Forecast {
 #[cbor(transparent)]
 pub struct UtcSeconds(#[n(0)] pub i64);
 
+impl UtcSeconds {
+    /// The earliest instant.
+    pub const MIN: Self = Self(i64::MIN);
+}
+
+/// The instant `seconds` later, stopping at the ends of the range.
+impl std::ops::Add<i64> for UtcSeconds {
+    type Output = Self;
+
+    fn add(self, seconds: i64) -> Self {
+        Self(self.0.saturating_add(seconds))
+    }
+}
+
+/// The instant `seconds` earlier, stopping at the ends of the range.
+impl std::ops::Sub<i64> for UtcSeconds {
+    type Output = Self;
+
+    fn sub(self, seconds: i64) -> Self {
+        Self(self.0.saturating_sub(seconds))
+    }
+}
+
 /// As `2026-12-12T08:42:57Z`, for logs.
 impl std::fmt::Display for UtcSeconds {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -45,6 +68,17 @@ impl std::fmt::Display for UtcSeconds {
 pub struct Date(#[n(0)] pub i32);
 
 impl Date {
+    /// The date `days` later, or earlier when negative, stopping at the ends of the range.
+    pub fn saturating_add(self, days: i64) -> Self {
+        let days = i64::from(self.0).saturating_add(days);
+        Self(days.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
+    }
+
+    /// How many days after `earlier` this date is, negative when it is before.
+    pub fn days_since(self, earlier: Self) -> i64 {
+        i64::from(self.0) - i64::from(earlier.0)
+    }
+
     /// The weekday, 0 for Monday: an index into [`Locale::weekdays`](crate::Locale).
     pub fn weekday(self) -> usize {
         // Day 0 of the epoch was a Thursday, which is 3 from Monday.
