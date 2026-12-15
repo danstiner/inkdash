@@ -3,19 +3,22 @@
 
 use std::time::Duration;
 
-use protocol::{Clock, DashState, Day, TimeZone, UtcMillis, Widget};
+use protocol::weather::Forecast;
+use protocol::{Clock, DashState, Day, TimeZone, UtcMillis, UtcSeconds, Widget};
 
 use slint::ComponentHandle;
 
 use crate::App;
 use crate::WidgetKind;
 use crate::clock::{self, Widest};
+use crate::weather::{self, View};
+use crate::weather_widget::Shown;
 
 /// The widget in each slot of the overview layout, by the slot's number (`protocol::overview`).
 /// `None` is the stand-in.
 pub const WIDGETS: [WidgetKind; 9] = {
-    use WidgetKind::{Clock, None as N};
-    [Clock, N, N, N, N, N, N, N, N]
+    use WidgetKind::{Clock, None as N, Weather};
+    [Clock, Weather, N, N, N, N, N, N, N]
 };
 
 const DAY_MS: i64 = 86_400_000;
@@ -91,10 +94,11 @@ pub fn clock_text(seen: &Seen, widest: &mut Widest) -> ClockText {
     }
 }
 
-/// A made-up 12-hour home whose clock starts on a Thursday at the epoch: for the pages the
-/// desktop writes, the goldens and the tests. A device that has heard from no add-on shows no
-/// such home.
+/// A made-up 12-hour home whose clock starts on a Thursday at the epoch, with a forecast from
+/// that day and a reading at 09:00: for the pages the desktop writes, the goldens and the
+/// tests. A device that has heard from no add-on shows no such home.
 pub fn sample_state() -> DashState<'static> {
+    use protocol::weather::{Condition, Date, Reading};
     use protocol::{
         ClockFormat, Context, HourFormat, LayoutId, Locale, Period, Slot, TimeFormat, overview,
     };
@@ -113,6 +117,24 @@ pub fn sample_state() -> DashState<'static> {
         weekday,
         date,
     };
+    let forecast_day = |condition, high, low| protocol::weather::Day {
+        condition: Some(condition),
+        high: Some(high),
+        low: Some(low),
+    };
+    let forecast = Forecast {
+        date: Date(0),
+        days: [
+            forecast_day(Condition::PartlyCloudy, 27, 16),
+            forecast_day(Condition::Sunny, 29, 17),
+            forecast_day(Condition::Rainy, 21, 14),
+            forecast_day(Condition::Cloudy, 24, 15),
+        ],
+        current: Some(Reading {
+            degrees: 23,
+            observed: UtcSeconds(9 * 3600),
+        }),
+    };
     DashState {
         context: Context {
             now: UtcMillis(0),
@@ -122,13 +144,19 @@ pub fn sample_state() -> DashState<'static> {
             },
         },
         layout: LayoutId::OVERVIEW,
-        slots: vec![Slot {
-            id: overview::TOP_1,
-            widget: Widget::Clock(Clock {
-                today: day(0, "Thursday", "1 January"),
-                tomorrow: day(DAY_MS, "Friday", "2 January"),
-            }),
-        }]
+        slots: vec![
+            Slot {
+                id: overview::TOP_1,
+                widget: Widget::Clock(Clock {
+                    today: day(0, "Thursday", "1 January"),
+                    tomorrow: day(DAY_MS, "Friday", "2 January"),
+                }),
+            },
+            Slot {
+                id: overview::TOP_2,
+                widget: Widget::Weather(forecast),
+            },
+        ]
         .into(),
         locale: Some(Locale {
             time: TimeFormat {
@@ -164,9 +192,9 @@ pub fn sample_clock_text(widest: &mut Widest) -> ClockText {
     clock_text(&sample_seen(&home, 13 * 60 + 5), widest)
 }
 
-/// Sets the clock's text from what the device has seen. Slint redraws only what a text that
-/// changed holds.
-pub fn show(app: &App, seen: &Seen, widest: &mut Widest) {
+/// Sets the clock's text and the weather's from what the device has seen. Slint redraws only
+/// what a text that changed holds.
+pub fn show(app: &App, seen: &Seen, widest: &mut Widest, weather: &mut Shown) {
     let (text, shown) = (clock_text(seen, widest), app.global::<crate::ClockText>());
     // The separator and the minutes are one text, and the widest of them is measured for the
     // block. Their widths are measured when the format changes, not at each minute.
@@ -187,19 +215,27 @@ pub fn show(app: &App, seen: &Seen, widest: &mut Widest) {
     status.set_offline(seen.offline);
     status.set_updating(seen.updating);
     status.set_clock(has_clock);
+    weather.update(weather_view(seen).as_ref());
+    weather.apply(app);
 }
 
 /// Shows `sample_state` at 09:41.
 pub fn show_sample(app: &App) {
     let home = sample_state();
     let mut widest = Widest::new(app.measure_clock_digits());
-    show(app, &sample_seen(&home, 9 * 60 + 41), &mut widest);
+    let mut weather = Shown::of(app);
+    show(
+        app,
+        &sample_seen(&home, 9 * 60 + 41),
+        &mut widest,
+        &mut weather,
+    );
 }
 
 /// Shows `sample_state` at `minute` of its first day: the same call as a tick, for the bench.
-pub fn show_sample_at(app: &App, widest: &mut Widest, minute: i64) {
+pub fn show_sample_at(app: &App, widest: &mut Widest, weather: &mut Shown, minute: i64) {
     let home = sample_state();
-    show(app, &sample_seen(&home, minute), widest);
+    show(app, &sample_seen(&home, minute), widest, weather);
 }
 
 /// The clock's slot, Top 1: its digits and its names both lie inside it.
@@ -234,13 +270,42 @@ pub fn change_in(seen: &Seen) -> Option<Duration> {
     ))
 }
 
-/// When the clock next changes with no word from the add-on: the next local minute, or a day
-/// of the clock starting or ending.
+/// When what the dashboard shows next changes with no word from the add-on: the clock's next
+/// minute or day, or the weather's next change.
 pub fn changes_at(seen: &Seen) -> Option<UtcMillis> {
-    [minute_changes_at(seen), labels_change_at(seen)]
-        .into_iter()
-        .flatten()
-        .min()
+    [
+        minute_changes_at(seen),
+        labels_change_at(seen),
+        weather_changes_at(seen),
+    ]
+    .into_iter()
+    .flatten()
+    .min()
+}
+
+/// What the weather says at `seen.now`: none before a state and a clock reading, and none when
+/// the state has no forecast for the slot.
+pub fn weather_view<'a>(seen: &Seen<'a>) -> Option<View<'a>> {
+    let (state, now) = (seen.state?, seen.now?);
+    let forecast = weather(state)?;
+    weather::view(
+        &forecast,
+        state.locale.as_ref(),
+        &state.context.tz,
+        seconds(now),
+    )
+}
+
+/// When the weather next changes with no word from the add-on.
+fn weather_changes_at(seen: &Seen) -> Option<UtcMillis> {
+    let (state, now) = (seen.state?, seen.now?);
+    let at = weather::changes_at(&weather(state)?, &state.context.tz, seconds(now))?;
+    Some(UtcMillis(at.0.saturating_mul(1000)))
+}
+
+/// `at` in whole seconds, as the weather has its instants.
+fn seconds(at: UtcMillis) -> UtcSeconds {
+    UtcSeconds(at.0.div_euclid(1000))
 }
 
 /// The next local minute, or the change of offset that comes first: the time moves then.
@@ -290,6 +355,16 @@ fn clock<'a>(state: &DashState<'a>) -> Option<Clock<'a>> {
     match filled.last()?.widget {
         Widget::Clock(clock) => Some(clock),
         Widget::Weather(_) | Widget::Unknown => None,
+    }
+}
+
+/// The forecast in the weather's slot: the last widget there, when the state fills the slot twice.
+fn weather(state: &DashState<'_>) -> Option<Forecast> {
+    let slot = WIDGETS.iter().position(|w| *w == WidgetKind::Weather)?;
+    let filled = state.slots.iter().filter(|s| usize::from(s.id.0) == slot);
+    match filled.last()?.widget {
+        Widget::Weather(forecast) => Some(forecast),
+        Widget::Clock(_) | Widget::Unknown => None,
     }
 }
 

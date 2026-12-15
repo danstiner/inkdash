@@ -15,6 +15,7 @@ mod runner;
 mod text;
 mod tokens;
 mod touch;
+mod weather;
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -43,6 +44,26 @@ fn taps_of(app: &ui::App) -> Rc<RefCell<Vec<String>>> {
     let log = taps.clone();
     app.on_tapped(move |name| log.borrow_mut().push(name.to_string()));
     taps
+}
+
+/// What the dashboard keeps between says: the clock's widest times and the weather's texts.
+struct Kept {
+    widest: ui::clock::Widest,
+    weather: ui::weather_widget::Shown,
+}
+
+impl Kept {
+    fn new(app: &ui::App) -> Kept {
+        Kept {
+            widest: ui::clock::Widest::new(app.measure_clock_digits()),
+            weather: ui::weather_widget::Shown::of(app),
+        }
+    }
+}
+
+/// Says what `seen` has on the dashboard, as the firmware does.
+fn say(app: &ui::App, seen: &ui::dashboard::Seen, kept: &mut Kept) {
+    ui::dashboard::show(app, seen, &mut kept.widest, &mut kept.weather);
 }
 
 /// A press: the bounds of what it changed on the page, and `within` before it and during it.
@@ -516,12 +537,12 @@ fn main() {
                 clock::a_device_not_set_up_draws_nothing_in_top_1,
             ),
             Case::new(
-                "top_1_shows_the_clock_and_the_rest_stand_in",
-                clock::top_1_shows_the_clock_and_the_rest_stand_in,
+                "top_1_shows_the_clock_top_2_the_weather_and_the_rest_stand_in",
+                clock::top_1_shows_the_clock_top_2_the_weather_and_the_rest_stand_in,
             ),
             Case::new(
-                "a_new_day_redraws_only_the_clock",
-                clock::a_new_day_redraws_only_the_clock,
+                "a_new_day_redraws_only_the_clock_and_the_weather",
+                clock::a_new_day_redraws_only_the_clock_and_the_weather,
             ),
             Case::new(
                 "the_clock_s_boxes_stay_clear_of_the_other_slots",
@@ -594,6 +615,54 @@ fn main() {
             Case::new(
                 "dashboard_offline_updating_golden",
                 offline::dashboard_offline_updating_golden,
+            ),
+            Case::new(
+                "the_widest_numbers_fit_the_slot",
+                weather::the_widest_numbers_fit_the_slot,
+            ),
+            Case::new(
+                "the_figure_and_the_rows_have_their_places",
+                weather::the_figure_and_the_rows_have_their_places,
+            ),
+            Case::new(
+                "the_sun_s_rays_touch_the_slot_s_left_edge",
+                weather::the_sun_s_rays_touch_the_slot_s_left_edge,
+            ),
+            Case::new(
+                "all_the_ink_is_inside_the_slot_and_the_slashes_line_up",
+                weather::all_the_ink_is_inside_the_slot_and_the_slashes_line_up,
+            ),
+            Case::new(
+                "without_a_view_the_slot_is_empty",
+                weather::without_a_view_the_slot_is_empty,
+            ),
+            Case::new(
+                "a_missing_third_row_leaves_its_place_blank",
+                weather::a_missing_third_row_leaves_its_place_blank,
+            ),
+            Case::new(
+                "a_clock_minute_sends_nothing_inside_top_2",
+                weather::a_clock_minute_sends_nothing_inside_top_2,
+            ),
+            Case::new(
+                "a_changed_forecast_stays_in_top_2",
+                weather::a_changed_forecast_stays_in_top_2,
+            ),
+            Case::new(
+                "the_same_forecast_again_sends_nothing",
+                weather::the_same_forecast_again_sends_nothing,
+            ),
+            Case::new("weather_summer_golden", weather::weather_summer_golden),
+            Case::new("weather_cold_golden", weather::weather_cold_golden),
+            Case::new("weather_hot_golden", weather::weather_hot_golden),
+            Case::new("weather_evening_golden", weather::weather_evening_golden),
+            Case::new(
+                "weather_after_midnight_golden",
+                weather::weather_after_midnight_golden,
+            ),
+            Case::new(
+                "weather_no_reading_golden",
+                weather::weather_no_reading_golden,
             ),
             Case::new(
                 "a_cut_reports_its_box_in_screen_pixels",

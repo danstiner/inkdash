@@ -6,6 +6,7 @@ pub mod gallery;
 pub mod icons;
 pub mod strings;
 pub mod weather;
+pub mod weather_widget;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -36,6 +37,19 @@ impl App {
     pub fn display_width(&self, text: &str) -> f32 {
         self.set_display_probe_text(text.into());
         self.get_display_text_width()
+    }
+
+    /// The width, in px, `text` has in the Headline style. It sets a hidden probe and draws
+    /// nothing.
+    pub fn headline_width(&self, text: &str) -> f32 {
+        self.set_headline_probe_text(text.into());
+        self.get_headline_text_width()
+    }
+
+    /// The width, in px, `text` has in the Body Secondary style, as [`Self::headline_width`].
+    pub fn body_secondary_width(&self, text: &str) -> f32 {
+        self.set_body_secondary_probe_text(text.into());
+        self.get_body_secondary_text_width()
     }
 
     /// What each ASCII digit advances in the Display style, measured once.

@@ -3,12 +3,11 @@ use protocol::{DashState, UtcMillis};
 use render::{Rect, Surface, Waveform, Zones};
 use slint::ComponentHandle;
 use ui::View;
-use ui::clock::Widest;
-use ui::dashboard::{Heard, Seen, sample_state, show as say};
+use ui::dashboard::{Heard, Seen, sample_state};
 
 use crate::dashboard::slots;
 use crate::looks::pipeline;
-use crate::{MARGIN, ink_inside, page, show, whole};
+use crate::{Kept, MARGIN, ink_inside, page, say, show, whole};
 
 /// The Display digits' right side bearings, in 1000ths of the 192 px size, for 0 to 9.
 const BEARINGS: [f32; 10] = [44.0, 72.0, 47.0, 49.0, 24.0, 42.0, 40.0, 65.0, 50.0, 43.0];
@@ -29,23 +28,19 @@ pub fn seen<'a>(home: &'a DashState<'a>, minute: i64) -> Seen<'a> {
 struct Desk {
     surface: Surface,
     app: ui::App,
-    widest: Widest,
+    kept: Kept,
 }
 
 fn desk() -> Desk {
     let (surface, app) = show(View::Dashboard);
-    let widest = Widest::new(app.measure_clock_digits());
-    Desk {
-        surface,
-        app,
-        widest,
-    }
+    let kept = Kept::new(&app);
+    Desk { surface, app, kept }
 }
 
 impl Desk {
     /// Says the sample home `minute` minutes into its first day.
     fn at(&mut self, minute: i64) {
-        say(&self.app, &seen(&sample_state(), minute), &mut self.widest);
+        say(&self.app, &seen(&sample_state(), minute), &mut self.kept);
     }
 
     /// Says these texts as the 12-hour home would: the hours and minutes, with a colon.
@@ -238,15 +233,12 @@ pub fn a_device_not_set_up_draws_nothing_in_top_1() -> Result<(), String> {
     eq(ui::cuts(&d.app), Vec::new())
 }
 
-pub fn top_1_shows_the_clock_and_the_rest_stand_in() -> Result<(), String> {
+pub fn top_1_shows_the_clock_top_2_the_weather_and_the_rest_stand_in() -> Result<(), String> {
     eq(ui::dashboard::WIDGETS[0], ui::WidgetKind::Clock)?;
     let d = desk();
     // A new app says what a device that is not set up does, and no sample.
-    let (said, mut widest) = (
-        d.app.global::<ui::ClockText>(),
-        Widest::new(d.app.measure_clock_digits()),
-    );
-    let unset = ui::dashboard::clock_text(&Seen::default(), &mut widest);
+    let (said, mut kept) = (d.app.global::<ui::ClockText>(), Kept::new(&d.app));
+    let unset = ui::dashboard::clock_text(&Seen::default(), &mut kept.widest);
     eq(
         (
             said.get_hours(),
@@ -272,28 +264,39 @@ pub fn top_1_shows_the_clock_and_the_rest_stand_in() -> Result<(), String> {
     let ink = ink_inside(&p, slots[0])?;
     eq(ink.w < slots[0].w - 100, true)?;
     eq(d.ink(&p, d.names()).is_some(), true)?;
-    for s in &slots[1..] {
+    // The weather has no outline either; the other slots hold a stand-in, which is its outline.
+    ink_inside(&p, slots[1])?;
+    for s in &slots[2..] {
         eq(ink_inside(&p, *s)?, whole(*s))?;
     }
     Ok(())
 }
 
-/// What the dashboard sends when the clock goes from minute `from` to `to`, the digits cut:
-/// each update's area, grown by two bleeds, clears the other slots.
-fn sent(from: i64, to: i64) -> Result<Vec<(Rect, Waveform)>, String> {
+/// `home` with the clock alone, for a test of what the clock sends.
+pub fn clock_only(mut home: DashState<'static>) -> DashState<'static> {
+    let clock = home.slots.iter().next().expect("the sample has a clock");
+    home.slots = vec![clock].into();
+    home
+}
+
+/// What the dashboard sends when `home`'s clock goes from minute `from` to `to`, the digits
+/// cut: each update's area, grown by two bleeds, clears the slots with no widget of the
+/// clock's, which are all but Top 2 when `home` has a forecast.
+fn sent(home: &DashState<'static>, from: i64, to: i64) -> Result<Vec<(Rect, Waveform)>, String> {
     let mut p = pipeline(View::Dashboard);
-    let mut widest = Widest::new(p.next().measure_clock_digits());
-    let home = sample_state();
-    say(p.next(), &seen(&home, from), &mut widest);
+    let mut kept = Kept::new(p.next());
+    say(p.next(), &seen(home, from), &mut kept);
     let cut = ui::cuts(p.next());
     let zones = Zones {
         pictures: &[],
         cut: &cut,
     };
     p.first(&zones);
-    let updates = p.advance(|app| say(app, &seen(&home, to), &mut widest), &zones);
+    let updates = p.advance(|app| say(app, &seen(home, to), &mut kept), &zones);
     eq(updates.is_empty(), false)?;
     let slots = slots(p.next());
+    let weather = home.slots.iter().count() > 1;
+    let others = &slots[if weather { 2 } else { 1 }..];
     let bleed = 2 * ui::INK_BLEED;
     for u in &updates {
         let grown = Rect::new(
@@ -302,7 +305,7 @@ fn sent(from: i64, to: i64) -> Result<Vec<(Rect, Waveform)>, String> {
             u.area.w + 2 * bleed,
             u.area.h + 2 * bleed,
         );
-        for other in &slots[1..] {
+        for other in others {
             if grown.intersects(other) {
                 return Err(format!("{:?} reaches {other:?}", u.area));
             }
@@ -311,31 +314,39 @@ fn sent(from: i64, to: i64) -> Result<Vec<(Rect, Waveform)>, String> {
     Ok(updates.into_iter().map(|u| (u.area, u.waveform)).collect())
 }
 
-pub fn a_new_day_redraws_only_the_clock() -> Result<(), String> {
-    // The same time on the next day: only the names change, and they are grey.
-    let sent = sent(9 * 60 + 41, 33 * 60 + 41)?;
+/// The same time on the next day: only the clock's names change, and they are grey. The
+/// weather's today moves with the day, in its own slot.
+pub fn a_new_day_redraws_only_the_clock_and_the_weather() -> Result<(), String> {
+    let sent = sent(&sample_state(), 9 * 60 + 41, 33 * 60 + 41)?;
     let mut d = desk();
     d.at(9 * 60 + 41);
     let (slot, names) = (d.slot(), d.names());
     let region = Rect::new(names.x - 4, slot.y, names.w + 4, slot.h);
+    let top_2 = slots(&d.app)[1];
+    let mut moved = 0;
     for (area, waveform) in &sent {
         eq(waveform, &Waveform::Gc16)?;
-        eq(region.holds(*area), true)?;
+        if area.intersects(&top_2) {
+            moved += 1;
+        } else {
+            eq(region.holds(*area), true)?;
+        }
     }
-    Ok(())
+    eq(moved > 0, true)
 }
 
 pub fn the_clock_s_boxes_stay_clear_of_the_other_slots() -> Result<(), String> {
     // Midnight changes the time and both names; 9:41 to 9:42 only the time.
-    sent(23 * 60 + 59, 24 * 60)?;
-    sent(9 * 60 + 41, 9 * 60 + 42)?;
-    sent(9 * 60 + 59, 10 * 60).map(|_| ())
+    let home = clock_only(sample_state());
+    sent(&home, 23 * 60 + 59, 24 * 60)?;
+    sent(&home, 9 * 60 + 41, 9 * 60 + 42)?;
+    sent(&home, 9 * 60 + 59, 10 * 60).map(|_| ())
 }
 
 /// A pipeline on the dashboard with the app's cuts, saying the sample home's minutes.
 struct Ticker {
     p: render::Pipeline<ui::App>,
-    widest: Widest,
+    kept: Kept,
     home: DashState<'static>,
 }
 
@@ -343,9 +354,9 @@ impl Ticker {
     /// Shows `home` at `minute`; the first page is drawn.
     fn new(home: DashState<'static>, minute: i64) -> Self {
         let p = pipeline(View::Dashboard);
-        let mut widest = Widest::new(p.next().measure_clock_digits());
-        say(p.next(), &seen(&home, minute), &mut widest);
-        let mut t = Ticker { p, widest, home };
+        let mut kept = Kept::new(p.next());
+        say(p.next(), &seen(&home, minute), &mut kept);
+        let mut t = Ticker { p, kept, home };
         let cut = ui::cuts(t.p.next());
         t.p.first(&Zones {
             pictures: &[],
@@ -356,9 +367,9 @@ impl Ticker {
 
     /// Says `minute`; what it sends.
     fn to(&mut self, minute: i64) -> Vec<(Rect, Waveform)> {
-        let Ticker { p, widest, home } = self;
+        let Ticker { p, kept, home } = self;
         // The runner asks for the cuts after the change, as here.
-        say(p.next(), &seen(home, minute), widest);
+        say(p.next(), &seen(home, minute), kept);
         let cut = ui::cuts(p.next());
         let zones = Zones {
             pictures: &[],
@@ -468,13 +479,13 @@ fn midnight_in(home: DashState<'static>) -> Result<(), String> {
 }
 
 pub fn midnight_is_du_over_the_digits_and_gc16_over_the_names() -> Result<(), String> {
-    midnight_in(sample_state())
+    midnight_in(clock_only(sample_state()))
 }
 
 /// 23:59 to 0:00 in 24-hour with no leading zero drops a hours digit: the block is fixed, so
 /// the names stay and the update is the same as with a leading zero.
 pub fn midnight_without_a_leading_zero_is_still_du_over_the_digits() -> Result<(), String> {
-    midnight_in(twenty_four())
+    midnight_in(clock_only(twenty_four()))
 }
 
 pub fn ten_o_clock_is_one_du_update_and_leaves_no_grey_in_the_cut() -> Result<(), String> {
@@ -586,7 +597,7 @@ pub fn the_block_holds_the_widest_hours_and_minutes() -> Result<(), String> {
         home.locale.as_mut().unwrap().time.clock.hours = format;
         let shown = d.app.global::<ui::ClockText>();
         for minute in 0..24 * H {
-            say(&d.app, &seen(&home, minute), &mut d.widest);
+            say(&d.app, &seen(&home, minute), &mut d.kept);
             let width = |t: slint::SharedString| d.app.display_width(&t);
             let (hours, rest) = (shown.get_hours(), shown.get_rest());
             let tag = format!("{format:?} {hours}{rest}");

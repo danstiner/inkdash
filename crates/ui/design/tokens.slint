@@ -105,6 +105,13 @@ export global Grid {
     out property <length> middle-height: self.bottom-y - self.block-gap - self.middle-y;
 }
 
+// Where the weather widget puts today's figure in its slot. Slint does not report a text's digit
+// height, so the baseline is a token: the serif digits' tops (0.747 em above it, 63.5 px) are on
+// the capitals' tops of the first row of Body Secondary (its baseline 40 less its cap height).
+export global WeatherPlace {
+    out property <length> figure-baseline: 78px;
+}
+
 export struct TextStyle {
     name: string,
     family: string,
