@@ -352,6 +352,22 @@ fn the_weekday_follows_the_date() {
 }
 
 #[test]
+fn dates_and_instants_move_by_whole_units_and_stop_at_the_ends() {
+    assert_eq!(Date(10).saturating_add(-12), Date(-2));
+    assert_eq!(Date(i32::MAX).saturating_add(1), Date(i32::MAX));
+    assert_eq!(Date(i32::MIN).saturating_add(i64::MIN), Date(i32::MIN));
+    assert_eq!(Date(5).days_since(Date(-3)), 8);
+    assert_eq!(
+        Date(i32::MIN).days_since(Date(i32::MAX)),
+        -(u32::MAX as i64)
+    );
+    assert_eq!(UtcSeconds(10) + 5, UtcSeconds(15));
+    assert_eq!(UtcSeconds(10) - 20, UtcSeconds(-10));
+    assert_eq!(UtcSeconds(i64::MAX) + 1, UtcSeconds(i64::MAX));
+    assert_eq!(UtcSeconds::MIN - 1, UtcSeconds::MIN);
+}
+
+#[test]
 fn the_date_is_a_plain_number_on_the_wire() {
     for d in [Date(0), Date(-1), Date(i32::MIN), Date(i32::MAX)] {
         let bytes = minicbor::to_vec(d).unwrap();
