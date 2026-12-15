@@ -13,7 +13,8 @@ use tokio::sync::watch;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tokio_tungstenite::tungstenite::Message;
 
-use forecast::Forecast;
+use crate::weather::temperature_unusable;
+use forecast::Period;
 use session::{Backoff, Event, Fail, Session};
 use states::{EntityId, States};
 
@@ -25,10 +26,11 @@ pub struct Home {
     pub time_zone: Option<String>,
 }
 
-/// A weather entity whose twice-daily forecast is kept in `out`.
+/// A weather entity whose twice-daily forecast periods are kept in `out`: those of the latest
+/// forecast Home Assistant gave, none when it has none.
 pub struct Weather {
     pub entity: EntityId,
-    pub out: watch::Sender<Forecast>,
+    pub out: watch::Sender<Option<Vec<Period>>>,
     /// The first wait before a refused subscription is tried again; it doubles up to 10 minutes.
     pub retry_first: Duration,
 }
@@ -41,8 +43,9 @@ pub enum Fatal {
 /// Reconnects by itself; returns only when the token is refused.
 ///
 /// `states` is cleared when a connection drops; the next subscription sends every state again.
-/// `weather.out` holds only the latest forecast received, and is empty when a connection drops, when
-/// Home Assistant sends none or refuses the subscription; the next connection subscribes again.
+/// The weather entity is subscribed too, so its state reaches `states`. `weather.out` is the
+/// latest forecast's periods; `null`, an empty forecast, a refused subscription and a lost
+/// connection make it none.
 pub async fn run(
     url: &str,
     token: Secret,
@@ -123,7 +126,12 @@ async fn converse(
     let Out {
         wanted, weather, ..
     } = *out;
-    let mut session = Session::new(token, wanted, Instant::now().into_std());
+    // The weather entity's state is subscribed too, for the current temperature.
+    let mut subscribed = wanted.to_vec();
+    if let Some(weather) = weather.filter(|w| !wanted.contains(&w.entity)) {
+        subscribed.push(weather.entity.clone());
+    }
+    let mut session = Session::new(token, &subscribed, Instant::now().into_std());
     if let Some(weather) = weather {
         session = session
             .with_forecast(&weather.entity)
@@ -168,12 +176,16 @@ struct Said {
     last: Option<Status>,
     unknown_condition: bool,
     skipped_periods: bool,
+    bad_temperature: bool,
+    bad_reading: bool,
 }
 
 #[derive(Clone, PartialEq)]
 enum Status {
     Have,
     Null,
+    /// A forecast came, but none of its periods could be used.
+    Unusable,
     /// Refused, with Home Assistant's error code: another code is another cause.
     Refused(String),
 }
@@ -231,10 +243,23 @@ fn publish(events: Vec<Event>, out: &Out, counted: &mut bool, said: &mut Said) -
             }
             Event::Entities(event) => {
                 let mut missing = 0;
+                let mut bad = None;
                 states.send_modify(|s| {
-                    s.apply(&event);
+                    let changed = s.apply(&event);
                     missing = wanted.iter().filter(|id| s.get(id).is_none()).count();
+                    if let Some(w) = weather.filter(|w| changed.contains(&w.entity)) {
+                        bad = Some(s.get(&w.entity).is_some_and(temperature_unusable));
+                    }
                 });
+                if let Some(bad) = bad {
+                    // Warned once while it lasts. The value is left out: it is the house's.
+                    if bad && !said.bad_reading {
+                        log::warn!(
+                            "the weather entity's temperature is not a number, or is out of range"
+                        );
+                    }
+                    said.bad_reading = bad;
+                }
                 if !std::mem::replace(counted, true) && missing > 0 {
                     // No IDs: they name the house.
                     log::warn!(
@@ -248,29 +273,24 @@ fn publish(events: Vec<Event>, out: &Out, counted: &mut bool, said: &mut Said) -
     read_config
 }
 
-/// Makes the forecast none. The device is not told yet: it keeps what it last received until its
+/// Makes the periods none. The device is not told yet: it keeps what it last received until its
 /// own staleness rule hides it.
 fn no_forecast(weather: &Weather) {
-    weather.out.send_if_modified(|f| {
-        let had = !f.periods.is_empty();
-        f.periods.clear();
-        had
-    });
+    weather.out.send_if_modified(|p| p.take().is_some());
 }
 
 fn forecast_arrived(items: &serde_json::Value, weather: &Weather, said: &mut Said) {
-    let Some(parsed) = forecast::parse(items) else {
-        // `null` is what Home Assistant sends for a forecast it has gone without.
-        no_forecast(weather);
-        if said.changed(Status::Null) {
-            log::info!("Home Assistant has no forecast now");
-        }
-        return;
-    };
+    let parsed = forecast::parse(items);
     if parsed.skipped > 0 && !std::mem::replace(&mut said.skipped_periods, true) {
         log::warn!(
-            "skipped {} forecast periods that lack a time or a day/night flag",
+            "skipped {} forecast periods that lack a usable time or a day/night flag",
             parsed.skipped
+        );
+    }
+    if parsed.bad_temperature > 0 && !std::mem::replace(&mut said.bad_temperature, true) {
+        log::warn!(
+            "{} forecast periods have a temperature that is not a number, or is out of range; sent as none",
+            parsed.bad_temperature
         );
     }
     if parsed.unknown > 0 && !std::mem::replace(&mut said.unknown_condition, true) {
@@ -279,12 +299,57 @@ fn forecast_arrived(items: &serde_json::Value, weather: &Weather, said: &mut Sai
             parsed.unknown
         );
     }
+    if parsed.periods.is_empty() {
+        no_forecast(weather);
+        if parsed.skipped > 0 {
+            if said.changed(Status::Unusable) {
+                log::info!("Home Assistant's forecast has no usable periods now");
+            }
+        } else if said.changed(Status::Null) {
+            // `null` is what Home Assistant sends for a forecast it has gone without.
+            log::info!("Home Assistant has no forecast now");
+        }
+        return;
+    }
     if said.changed(Status::Have) {
         log::info!("the forecast arrived: {} periods", parsed.periods.len());
     } else {
         log::trace!("the forecast changed: {} periods", parsed.periods.len());
     }
-    weather.out.send_replace(Forecast {
-        periods: parsed.periods,
-    });
+    weather.out.send_replace(Some(parsed.periods));
+}
+
+#[cfg(test)]
+mod tests {
+    use protocol::UtcMillis;
+
+    use super::*;
+
+    /// As when the silence guard's new subscription is refused on a connection that stays up.
+    #[test]
+    fn a_refusal_makes_held_periods_none() {
+        let (home, _) = watch::channel(Home::default());
+        let (states, _) = watch::channel(States::default());
+        let held = vec![Period {
+            start: UtcMillis(0),
+            daytime: true,
+            temperature: Some(7),
+            condition: None,
+        }];
+        let (periods, held_rx) = watch::channel(Some(held));
+        let weather = Weather {
+            entity: "weather.example".into(),
+            out: periods,
+            retry_first: Duration::from_secs(1),
+        };
+        let out = Out {
+            home: &home,
+            states: &states,
+            wanted: &[],
+            weather: Some(&weather),
+        };
+        let refused = vec![Event::ForecastRefused("invalid_entity_id".into())];
+        publish(refused, &out, &mut true, &mut Said::default());
+        assert_eq!(*held_rx.borrow(), None);
+    }
 }

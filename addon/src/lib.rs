@@ -15,6 +15,7 @@ pub mod shape;
 mod standalone_titlecase;
 pub mod text;
 pub mod update;
+pub mod weather;
 
 /// The add-on's runtime: one thread, with sockets and timers.
 pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {

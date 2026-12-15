@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::fixtures::fixture;
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, sleep_until};
 use tokio_tungstenite::tungstenite::Message;
 
 #[derive(Clone, Copy)]
@@ -112,6 +112,9 @@ struct Conn {
     forecasts: broadcast::Receiver<&'static str>,
 }
 
+/// How long a `Lose` connection serves after its first subscription.
+const LOSE_AFTER: std::time::Duration = std::time::Duration::from_millis(500);
+
 type Ws = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
 
 async fn send(ws: &mut Ws, value: Value) {
@@ -149,6 +152,7 @@ impl Conn {
 
     async fn answer(&mut self, ws: &mut Ws, behaviour: Behaviour) {
         let mut forecast_id = None;
+        let mut close_at = None;
         loop {
             tokio::select! {
                 request = receive(ws, &self.seen) => {
@@ -164,8 +168,7 @@ impl Conn {
                             send(ws, fixture("entities-added", id)).await;
                             if matches!(behaviour, Behaviour::Lose) {
                                 // Lets a test see the entities before the drop.
-                                sleep(std::time::Duration::from_millis(500)).await;
-                                return finish(ws).await;
+                                close_at.get_or_insert(Instant::now() + LOSE_AFTER);
                             }
                             continue;
                         }
@@ -179,8 +182,7 @@ impl Conn {
                             send(ws, fixture("subscribe_result", id)).await;
                             send(ws, fixture(name, id)).await;
                             if matches!(behaviour, Behaviour::Lose) {
-                                sleep(std::time::Duration::from_millis(500)).await;
-                                return finish(ws).await;
+                                close_at.get_or_insert(Instant::now() + LOSE_AFTER);
                             }
                             continue;
                         }
@@ -201,6 +203,12 @@ impl Conn {
                         send(ws, fixture(name, id)).await;
                     }
                 }
+                () = async {
+                    match close_at {
+                        Some(at) => sleep_until(at).await,
+                        None => std::future::pending().await,
+                    }
+                } => return finish(ws).await,
                 Ok(()) = self.change.recv() => send(ws, fixture("config_updated_event", 2)).await,
             }
         }
