@@ -372,7 +372,7 @@ async fn a_refused_subscription_is_tried_again_on_the_same_connection() {
 }
 
 #[tokio::test]
-async fn a_refused_subscription_after_a_reconnect_gives_no_periods() {
+async fn a_reconnect_whose_subscription_is_refused_stays_without_periods() {
     let fake = Fake::start(vec![Lose, Serve]).await;
     let (_task, _home, mut periods) = start_forecast(&fake);
     has_periods(&mut periods).await;

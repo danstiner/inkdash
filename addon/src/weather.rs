@@ -65,8 +65,10 @@ const NIGHT_ENDS_AT: i8 = 6;
 fn days(periods: &[Period], zone: &TimeZone) -> BTreeMap<i32, Day> {
     let mut paired: BTreeMap<i32, Paired> = BTreeMap::new();
     for period in periods {
-        let start = Timestamp::from_millisecond(period.start.0)
-            .expect("a period's start was parsed from a timestamp");
+        // The parser leaves these out; a period built elsewhere is skipped the same way.
+        let Ok(start) = Timestamp::from_millisecond(period.start.0) else {
+            continue;
+        };
         let local = zone.to_datetime(start);
         let date = local.date();
         if period.daytime {

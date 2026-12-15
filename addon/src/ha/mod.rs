@@ -184,6 +184,8 @@ struct Said {
 enum Status {
     Have,
     Null,
+    /// A forecast came, but none of its periods could be used.
+    Unusable,
     /// Refused, with Home Assistant's error code: another code is another cause.
     Refused(String),
 }
@@ -241,19 +243,24 @@ fn publish(events: Vec<Event>, out: &Out, counted: &mut bool, said: &mut Said) -
             }
             Event::Entities(event) => {
                 let mut missing = 0;
-                let mut bad = false;
+                let mut bad = None;
                 states.send_modify(|s| {
                     let changed = s.apply(&event);
                     missing = wanted.iter().filter(|id| s.get(id).is_none()).count();
                     if let Some(w) = weather.filter(|w| changed.contains(&w.entity)) {
-                        bad = s.get(&w.entity).is_some_and(temperature_unusable);
+                        bad = Some(s.get(&w.entity).is_some_and(temperature_unusable));
                     }
                 });
-                if bad && !std::mem::replace(&mut said.bad_reading, true) {
-                    // The value is left out: it is the house's.
-                    log::warn!(
-                        "the weather entity's temperature is not a number, or is out of range"
-                    );
+                // Warned once while it lasts; a usable temperature lets the next fault be said.
+                match bad {
+                    Some(true) if !std::mem::replace(&mut said.bad_reading, true) => {
+                        // The value is left out: it is the house's.
+                        log::warn!(
+                            "the weather entity's temperature is not a number, or is out of range"
+                        );
+                    }
+                    Some(false) => said.bad_reading = false,
+                    _ => {}
                 }
                 if !std::mem::replace(counted, true) && missing > 0 {
                     // No IDs: they name the house.
@@ -297,7 +304,11 @@ fn forecast_arrived(items: &serde_json::Value, weather: &Weather, said: &mut Sai
     }
     if parsed.periods.is_empty() {
         no_forecast(weather);
-        if said.changed(Status::Null) {
+        if parsed.skipped > 0 {
+            if said.changed(Status::Unusable) {
+                log::info!("Home Assistant's forecast has no usable periods now");
+            }
+        } else if said.changed(Status::Null) {
             log::info!("Home Assistant has no forecast now");
         }
         return;
