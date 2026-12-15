@@ -15,6 +15,6 @@ Copy the folder `scripts/addon-bundle.sh` writes to `/local_apps/inkdash` (as th
 
 ## How it works
 
-The add-on signs in to Home Assistant with the token the Supervisor gives it, and reads the home's time zone. The date the screen is sent follows the home's time zone and day. With `weather_entity` set, the add-on reads that entity's forecast and temperature and sends today and the next three days; a changed forecast goes at most every three hours and a changed temperature at most hourly. To run it elsewhere for development, set `SUPERVISOR_TOKEN` in the environment and pass `--ha-url` with Home Assistant's WebSocket address; no flag takes a token.
+The add-on signs in to Home Assistant with the token the Supervisor gives it, and reads the home's time zone. The date the screen is sent follows the home's time zone and day. With `weather_entity` set, the add-on reads that entity's forecast and temperature and sends today and the next three days; a changed forecast is sent at most every three hours and a changed temperature at most once an hour. To run it elsewhere for development, set `SUPERVISOR_TOKEN` in the environment and pass `--ha-url` with Home Assistant's WebSocket address; no flag takes a token.
 
 The add-on listens on port 8766.

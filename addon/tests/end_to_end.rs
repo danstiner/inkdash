@@ -74,8 +74,8 @@ async fn start(zone: &str) -> Rig {
     start_at(zone, START, None).await
 }
 
-/// The add-on from `at`, showing the weather entity if one is named.
-async fn start_at(zone: &str, at: &str, weather: Option<&str>) -> Rig {
+/// Starts the add-on with its clock at `at`, and with the weather entity if one is given.
+async fn start_at(zone: &str, at: &str, weather_entity: Option<&str>) -> Rig {
     let fake = Fake::start(vec![Serve]).await;
     fake.set_time_zone(zone);
     fake.set_entities("weather-added");
@@ -83,7 +83,7 @@ async fn start_at(zone: &str, at: &str, weather: Option<&str>) -> Rig {
         |fake| Source::HomeAssistant {
             url: fake.url.clone(),
             token: Secret::new("invented-supervisor"),
-            weather: weather.map(Into::into),
+            weather_entity: weather_entity.map(Into::into),
         },
         fake,
         at,
@@ -148,7 +148,8 @@ impl Rig {
             .unwrap()
     }
 
-    /// The next state's forecast: none when no state comes, some(none) when it has no weather.
+    /// The forecast in the next state. None when no state arrives within `wait`; `Some(None)`
+    /// when the state has no weather.
     async fn next_forecast(&self, wait: Duration) -> Option<Option<Forecast>> {
         let forecasts = self.forecasts.clone();
         tokio::task::spawn_blocking(move || forecasts.lock().unwrap().recv_timeout(wait).ok())
@@ -156,7 +157,7 @@ impl Rig {
             .unwrap()
     }
 
-    /// The first forecast a state carries.
+    /// Waits for the first state that has a forecast, and returns that forecast.
     async fn first_forecast(&self) -> Forecast {
         loop {
             match self.next_forecast(REAL_WAIT).await {
@@ -246,7 +247,8 @@ async fn a_fixed_home_needs_no_home_assistant() {
 
 const WEATHER_START: &str = "2026-12-12T15:00:00Z";
 
-/// The fake's default forecast, as the device receives it from `WEATHER_START`.
+/// The days the device receives for the fake's default forecast when the clock starts at
+/// `WEATHER_START`.
 fn first_days() -> [Day; 4] {
     let day = |condition, high, low| Day {
         condition,
@@ -281,10 +283,10 @@ async fn the_forecast_reaches_a_device_in_top_2() {
 }
 
 #[tokio::test]
-async fn a_lost_forecast_sends_nothing() {
+async fn a_lost_forecast_and_its_return_send_nothing() {
     let rig = start_with_weather().await;
     rig.first_forecast().await;
-    // The state with the clock, shaped by the first forecast, has gone by.
+    // No other state follows the one with the first forecast.
     assert_eq!(rig.next_forecast(QUIET).await, None);
     rig.fake.push_forecast("forecast_null");
     assert_eq!(rig.next_forecast(QUIET).await, None);
@@ -293,7 +295,7 @@ async fn a_lost_forecast_sends_nothing() {
 }
 
 #[tokio::test]
-async fn a_reading_goes_on_a_whole_degree_at_most_hourly() {
+async fn a_changed_whole_degree_is_sent_at_most_hourly() {
     let rig = start_with_weather().await;
     let first = rig.first_forecast().await;
     assert_eq!(rig.next_forecast(QUIET).await, None);
@@ -316,7 +318,7 @@ async fn a_reading_goes_on_a_whole_degree_at_most_hourly() {
 }
 
 #[tokio::test]
-async fn no_entity_no_weather() {
+async fn without_a_weather_entity_nothing_is_subscribed_and_no_weather_is_sent() {
     let rig = start("America/New_York").await;
     assert_eq!(rig.next(REAL_WAIT).await.as_deref(), Some("8 December"));
     assert_eq!(rig.next_forecast(REAL_WAIT).await, Some(None));

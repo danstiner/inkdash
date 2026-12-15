@@ -87,8 +87,9 @@ fn updates(json: &serde_json::Value) -> Result<Updates, String> {
     }
 }
 
-/// None when the option is absent, null or empty; else `weather.` and the entity's name. The
-/// value is not in the message: it names the house's entity.
+/// None when the option is absent, null or empty. Any other value must be `weather.` followed
+/// by the entity's name. The error does not repeat the value, because an entity's name can say
+/// where the home is.
 fn weather_entity(json: &serde_json::Value) -> Result<Option<EntityId>, String> {
     let refused = || {
         "the option weather_entity must be empty or a weather entity's ID, such as weather.home"
@@ -235,7 +236,7 @@ mod tests {
             "7",
         ] {
             let message = with(bad).err().unwrap();
-            // One message for all, so none holds the value.
+            // Every bad value gets the same message, so the message cannot hold the value.
             assert!(
                 message.starts_with("the option weather_entity must be"),
                 "{message}"

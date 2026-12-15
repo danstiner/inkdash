@@ -17,8 +17,8 @@ pub enum Source {
     HomeAssistant {
         url: String,
         token: Secret,
-        /// The weather entity to show; none for no weather.
-        weather: Option<EntityId>,
+        /// The weather entity whose forecast the screen shows; none for no weather.
+        weather_entity: Option<EntityId>,
     },
     /// No Home Assistant: the home stays as given.
     Fixed(Home),
@@ -57,11 +57,11 @@ where
     let (state_tx, state_rx) = watch::channel(None);
     let (periods_tx, periods_rx) = watch::channel(None);
     let (states_tx, states_rx) = watch::channel(States::default());
-    let shaping_weather = match &source {
+    let weather_source = match &source {
         Source::HomeAssistant {
-            weather: Some(entity),
+            weather_entity: Some(entity),
             ..
-        } => Some(home::Weather {
+        } => Some(home::WeatherSource {
             entity: entity.clone(),
             periods: periods_rx,
             states: states_rx,
@@ -77,15 +77,15 @@ where
         timing,
         offering,
     );
-    let shaping = home::run(home_rx, zone_tx, state_tx, shaping_weather, now);
+    let shaping = home::run(home_rx, zone_tx, state_tx, weather_source, now);
     let client = async {
         match source {
             Source::HomeAssistant {
                 url,
                 token,
-                weather,
+                weather_entity,
             } => {
-                let weather = weather.map(|entity| ha::Weather {
+                let weather = weather_entity.map(|entity| ha::Weather {
                     entity,
                     out: periods_tx,
                     retry_first: ha::session::FORECAST_RETRY_FIRST,

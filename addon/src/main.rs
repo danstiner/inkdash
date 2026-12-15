@@ -197,7 +197,7 @@ fn run() -> Result<(), String> {
             (Some(token), _) => Source::HomeAssistant {
                 url: args.ha_url.clone(),
                 token,
-                weather: options.weather_entity,
+                weather_entity: options.weather_entity,
             },
             (None, fixed) => Source::Fixed(fixed.unwrap_or_default()),
         };

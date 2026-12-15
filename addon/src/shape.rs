@@ -137,7 +137,8 @@ pub fn state(context: Context, clock: Clock<'_>, weather: Option<Forecast>) -> D
     }
 }
 
-/// The forecast from the home's today at `now`, as the clock's date is.
+/// The forecast starting on today's date in the home's zone at `now`, the same date the clock
+/// shows.
 pub fn forecast(
     zone: &TimeZone,
     now: Timestamp,
@@ -184,7 +185,7 @@ mod tests {
     }
 
     #[test]
-    fn the_weather_goes_in_top_2_after_the_clock() {
+    fn the_weather_is_in_top_2_after_the_clock() {
         let z = zone("America/New_York");
         let now = at("2025-12-09T03:00:00Z");
         let l = ClockLabels::at(&z, now);
@@ -206,7 +207,7 @@ mod tests {
     }
 
     #[test]
-    fn the_forecast_dates_by_the_home() {
+    fn the_forecast_starts_on_the_homes_date() {
         // Still the 8th in New York, already the 9th in UTC.
         let now = at("2025-12-09T03:00:00Z");
         let in_new_york = forecast(&zone("America/New_York"), now, &[], None);

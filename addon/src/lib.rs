@@ -9,7 +9,6 @@ pub mod locale;
 pub mod offer;
 pub mod options;
 pub mod pattern;
-pub mod pushes;
 pub mod release;
 pub mod server;
 pub mod shape;
