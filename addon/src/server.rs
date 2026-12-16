@@ -28,6 +28,7 @@ use tokio_tungstenite::tungstenite::http::{self, StatusCode};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 
+use crate::devicelog::DeviceLogs;
 use crate::update::{Offering, Reply, Session};
 
 const PATH: &str = "/live";
@@ -151,6 +152,7 @@ pub struct Server<A, C> {
     started: Instant,
     refusals: Refusals,
     offering: Option<Offering>,
+    logs: DeviceLogs,
 }
 
 impl<A, C> Server<A, C>
@@ -167,6 +169,7 @@ where
             started: Instant::now(),
             refusals: Refusals::default(),
             offering: None,
+            logs: DeviceLogs::default(),
         }
     }
 
@@ -319,8 +322,13 @@ where
                                 Ok(Read::Message(FromDevice::Report(report))) => {
                                     log::info!("{}", describe(hello, &report));
                                 }
-                                // The add-on does not keep log lines yet: they go unanswered.
-                                Ok(Read::Message(FromDevice::Log(_))) => {}
+                                Ok(Read::Message(FromDevice::Log(batch))) => {
+                                    let logged = self.logs.receive(&hello.device, &batch);
+                                    let frame = Message::Binary(encode(&ToDevice::Logged(logged)).into());
+                                    if !send(&mut ws, frame, last_heard + quiet_limit).await {
+                                        return;
+                                    }
+                                }
                                 _ => log::debug!("server: {} sent a binary frame", hello.device),
                             }
                             let reply = session

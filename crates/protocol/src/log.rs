@@ -60,7 +60,8 @@ impl<'a> Log<'a> {
 /// One line of a [`Log`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Record<'a> {
-    /// The level the device gave the line, as its own code.
+    /// The level the device gave the line: the value of its `log::Level`, 1 for error, 2 for
+    /// warn, 3 for info, 4 for debug and 5 for trace.
     pub level: u8,
     pub text: &'a [u8],
 }
