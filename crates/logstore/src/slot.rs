@@ -3,7 +3,7 @@
 use crate::ring::{crc, get_u32, put_u32};
 
 /// The bytes of one header slot.
-pub(crate) const SLOT_LEN: usize = 40;
+pub(crate) const SLOT_LEN: usize = 44;
 
 /// Where the ring starts: after the two header slots.
 pub(crate) const RING_START: usize = 2 * SLOT_LEN;
@@ -28,6 +28,8 @@ pub(crate) struct State {
     /// The number the next record gets.
     pub next: u32,
     pub lost: u32,
+    /// The reader's acknowledged mark: every number below it was delivered or is gone.
+    pub acked: u32,
 }
 
 impl State {
@@ -54,6 +56,7 @@ impl State {
             self.count,
             self.next,
             self.lost,
+            self.acked,
         ]
         .into_iter()
         .enumerate()
@@ -83,7 +86,9 @@ impl State {
             count: f(5),
             next: f(6),
             lost: f(7),
+            acked: f(8),
         };
-        (f(0) == cap && state.head < cap && state.used <= cap).then_some(state)
+        (f(0) == cap && state.head < cap && state.used <= cap && state.acked <= state.next)
+            .then_some(state)
     }
 }

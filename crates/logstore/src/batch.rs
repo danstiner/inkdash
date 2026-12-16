@@ -63,10 +63,11 @@ pub struct Batch<'a> {
     first: u32,
     lost: u32,
     next: u32,
+    restarted: bool,
 }
 
 impl<'a> Batch<'a> {
-    pub(crate) fn new(ring: &'a [u8], scan: Scan, from: u32) -> Self {
+    pub(crate) fn new(ring: &'a [u8], scan: Scan, from: u32, restarted: bool) -> Self {
         let Some((rec, start)) = scan.first else {
             return Self {
                 ring,
@@ -77,6 +78,7 @@ impl<'a> Batch<'a> {
                 first: from,
                 lost: 0,
                 next: from,
+                restarted,
             };
         };
         Self {
@@ -87,7 +89,8 @@ impl<'a> Batch<'a> {
             boot: rec.boot,
             first: rec.seq,
             lost: rec.seq - from,
-            next: scan.last.wrapping_add(1),
+            next: scan.last + 1,
+            restarted,
         }
     }
 
@@ -106,19 +109,26 @@ impl<'a> Batch<'a> {
         self.boot
     }
 
-    /// The number of the first record. If the batch is empty, the number it was asked from.
+    /// The number of the first record. If the batch is empty, the number it started from.
     pub fn first(&self) -> u32 {
         self.first
     }
 
+    /// Whether the reader asked from a number above the store's next one, which means the
+    /// store was started afresh and numbers began again. The batch then starts from the oldest
+    /// record held, and the reader should tell whoever it reports to.
+    pub fn restarted(&self) -> bool {
+        self.restarted
+    }
+
     /// How many numbers from the one asked for to the first record have no record, because
-    /// the store dropped them.
+    /// the store dropped them. Numbers below the acknowledged mark are not counted.
     pub fn lost(&self) -> u32 {
         self.lost
     }
 
     /// The number after the last record: what to ask for next, and to acknowledge once the
-    /// batch is kept. If the batch is empty, the number it was asked from.
+    /// batch is kept. If the batch is empty, the number it started from.
     pub fn next(&self) -> u32 {
         self.next
     }

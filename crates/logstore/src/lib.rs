@@ -2,12 +2,19 @@
 //!
 //! The store never grows and never allocates. It keeps the newest records that fit; when it is
 //! full, the oldest record is dropped and counted. Every record has a number, which rises by
-//! one for each record pushed and is never reused, and a check over the record's bytes.
+//! one for each record pushed and is never reused within one store, and a check over the
+//! record's bytes. A store started afresh, after a power loss that left no readable header,
+//! unreadable bytes or a change of layout or size, numbers from the start again. The numbers
+//! would run out only after 2^32 records, and the store then panics rather than reuse one.
 //!
 //! A record counts only once the store's header, which has its own check and is written to
-//! one of two slots in turn, names it. A write stopped at any byte therefore leaves either the
-//! store as it was or the store with the record, never a half record. Opening a slice that
-//! holds a store from an earlier run keeps its records and starts a new boot.
+//! one of two slots in turn, names it. A write stopped at any byte leaves the store as it was
+//! or with the whole change, never a half record: a torn header fails its CRC-16 and the other
+//! slot is used, though a CRC-16 misses a torn header with a small chance. A push that needs
+//! room first publishes the drop of one or more oldest records and only then writes the new
+//! one, so a stop in between leaves the store without those records and without the new one.
+//! Opening a slice that holds a store from an earlier run keeps its records and starts a new
+//! boot.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -32,6 +39,9 @@ pub const MAX_TEXT: usize = 240;
 
 /// The smallest slice [`Store::open`] accepts.
 pub const MIN_BYTES: usize = RING_START + 4 * (REC_HEAD + MAX_TEXT);
+
+/// The largest slice [`Store::open`] accepts, so that sums of ring positions fit a `u32`.
+pub const MAX_BYTES: usize = (u32::MAX / 2) as usize;
 
 /// What [`Store::open`] found in the bytes it was given.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,13 +78,17 @@ impl<'a> Store<'a> {
     ///
     /// # Panics
     ///
-    /// Panics if `buf` is shorter than [`MIN_BYTES`] or longer than `u32::MAX`.
+    /// Panics if `buf` is shorter than [`MIN_BYTES`] or longer than [`MAX_BYTES`].
     pub fn open(buf: &'a mut [u8]) -> (Self, Opened) {
         assert!(
             buf.len() >= MIN_BYTES,
             "a log store needs {MIN_BYTES} bytes"
         );
-        let cap = u32::try_from(buf.len() - RING_START).expect("a log store is under 4 GiB");
+        assert!(
+            buf.len() <= MAX_BYTES,
+            "a log store is at most {MAX_BYTES} bytes"
+        );
+        let cap = (buf.len() - RING_START) as u32;
         let a = State::decode(&buf[..SLOT_LEN], cap);
         let b = State::decode(&buf[SLOT_LEN..RING_START], cap);
         let found = match (a, b) {
@@ -104,7 +118,7 @@ impl<'a> Store<'a> {
                 store.state = state;
                 store.slot = slot;
                 let damaged = store.verify();
-                store.state.boot = state.boot.wrapping_add(1);
+                store.state.boot = state.boot.saturating_add(1);
                 Opened::Kept {
                     records: store.state.count,
                     damaged,
@@ -118,7 +132,16 @@ impl<'a> Store<'a> {
     /// Adds a record, cutting its text to [`MAX_TEXT`] bytes if it is longer, and returns its
     /// number. If the store is full, the oldest records are dropped and counted as lost. The
     /// `level` is the caller's own code and is kept as given.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the store has already numbered 2^32 - 1 records, since a number is never
+    /// reused.
     pub fn push(&mut self, level: u8, text: &str) -> u32 {
+        let seq = self.state.next;
+        let after = seq
+            .checked_add(1)
+            .expect("a log store numbers under 2^32 records");
         let cut = Cut::new(text);
         let size = REC_HEAD + cut.len();
         let cap = self.cap();
@@ -130,20 +153,22 @@ impl<'a> Store<'a> {
         if dropped {
             self.publish();
         }
-        let seq = self.state.next;
         let at = self.tail();
         write_rec(self, at, seq, level, &cut);
         self.state.used += size as u32;
         self.state.count += 1;
-        self.state.next = seq.wrapping_add(1);
+        self.state.next = after;
         self.publish();
         seq
     }
 
     /// Frees every record numbered below `next`. A reader calls it with the number after the
-    /// last record it has safely kept. The freed records are not counted as lost.
+    /// last record it has safely kept. The freed records are not counted as lost. The mark
+    /// never goes down and never passes [`Store::next`].
     pub fn acknowledge(&mut self, next: u32) {
-        let mut freed = false;
+        let mark = next.min(self.state.next);
+        let mut freed = mark > self.state.acked;
+        self.state.acked = self.state.acked.max(mark);
         while self.state.count > 0 {
             match self.head_rec() {
                 Some(rec) if rec.seq < next => {
@@ -164,17 +189,35 @@ impl<'a> Store<'a> {
 
     /// The records numbered `from` or higher, as many as fit `budget` bytes once encoded
     /// (see [`Batch::encoded_len`]) and all of the same boot. The batch is empty if no such
-    /// record is held, or if the first does not fit.
+    /// record is held.
     ///
+    /// Numbers below the acknowledged mark were delivered, so [`Batch::lost`] counts from the
+    /// higher of `from` and the mark. If `from` is above [`Store::next`], the store was
+    /// started afresh and its numbers began again: the batch then starts from the oldest
+    /// record held and [`Batch::restarted`] is true.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `budget` is less than `2 + MAX_TEXT`, the encoded size of the longest record.
     /// A record found damaged ends the walk: it and every record after it are dropped and
     /// counted as lost.
     pub fn batch(&mut self, from: u32, budget: usize) -> Batch<'_> {
-        let scan = batch::scan(self.ring(), &self.state, from, budget);
+        assert!(
+            budget >= 2 + MAX_TEXT,
+            "a batch budget must hold the longest record"
+        );
+        let restarted = from > self.state.next;
+        let base = if restarted {
+            self.state.acked
+        } else {
+            from.max(self.state.acked)
+        };
+        let scan = batch::scan(self.ring(), &self.state, base, budget);
         if let Some((off, seen)) = scan.damaged {
             self.truncate(off, seen);
             self.publish();
         }
-        Batch::new(self.ring(), scan, from)
+        Batch::new(self.ring(), scan, base, restarted)
     }
 
     /// The boot number: 1 for a new store, and one more each time a store is kept by
@@ -186,6 +229,12 @@ impl<'a> Store<'a> {
     /// The number the next record will get.
     pub fn next(&self) -> u32 {
         self.state.next
+    }
+
+    /// The acknowledged mark: the highest number passed to [`Store::acknowledge`], at most
+    /// [`Store::next`]. A reader that restarts asks for records from here.
+    pub fn acknowledged(&self) -> u32 {
+        self.state.acked
     }
 
     /// How many records are held.

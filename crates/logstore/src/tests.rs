@@ -6,7 +6,7 @@ use std::vec::Vec;
 
 use crate::ring::crc;
 use crate::slot::{RING_START, SLOT_LEN};
-use crate::{MAX_TEXT, MIN_BYTES, Opened, Store};
+use crate::{MAX_BYTES, MAX_TEXT, MIN_BYTES, Opened, Store};
 
 /// A slice with room for about eleven 100-byte records.
 const SIZE: usize = RING_START + 1200;
@@ -166,33 +166,123 @@ fn a_batch_never_mixes_boots() {
 fn a_batch_fits_its_budget_and_encodes_to_it() {
     let mut bytes = vec![0; SIZE];
     let (mut store, _) = Store::open(&mut bytes);
+    let body = "0123456789".repeat(12);
     for n in 0..6 {
-        store.push(n, "0123456789");
+        store.push(n, &body);
     }
-    // Each record encodes to 2 + 10 bytes.
-    assert!(store.batch(0, 11).is_empty());
-    assert_eq!(store.batch(0, 12).len(), 1);
-    assert_eq!(store.batch(0, 35).len(), 2);
-    let batch = store.batch(2, 36);
+    // Each record encodes to 2 + 120 bytes.
+    assert_eq!(store.batch(0, 2 + MAX_TEXT).len(), 1);
+    assert_eq!(store.batch(0, 243).len(), 1);
+    assert_eq!(store.batch(0, 244).len(), 2);
+    let batch = store.batch(2, 366);
     assert_eq!(
         (batch.first(), batch.len(), batch.next(), batch.lost()),
         (2, 3, 5, 0)
     );
-    assert_eq!(batch.encoded_len(), 36);
-    let mut small = [0; 35];
+    assert_eq!(batch.encoded_len(), 366);
+    let mut small = [0; 365];
     assert_eq!(batch.encode_into(&mut small), None);
-    let mut out = [0; 40];
-    assert_eq!(batch.encode_into(&mut out), Some(36));
+    let mut out = [0; 400];
+    assert_eq!(batch.encode_into(&mut out), Some(366));
     let mut expected = Vec::new();
     for level in 2..5 {
-        expected.extend_from_slice(&[level, 10]);
-        expected.extend_from_slice(b"0123456789");
+        expected.extend_from_slice(&[level, 120]);
+        expected.extend_from_slice(body.as_bytes());
     }
-    assert_eq!(&out[..36], expected);
+    assert_eq!(&out[..366], expected);
     // An empty batch asks for what it was asked from.
-    let empty = store.batch(6, 100);
+    let empty = store.batch(6, 300);
     assert!(empty.is_empty());
     assert_eq!((empty.first(), empty.next(), empty.lost()), (6, 6, 0));
+    assert!(!empty.restarted());
+}
+
+#[test]
+fn the_longest_record_fits_the_smallest_budget() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes);
+    store.push(1, &"x".repeat(MAX_TEXT));
+    let batch = store.batch(0, 2 + MAX_TEXT);
+    assert_eq!((batch.len(), batch.encoded_len()), (1, 2 + MAX_TEXT));
+}
+
+#[test]
+#[should_panic(expected = "budget")]
+fn a_budget_below_the_longest_record_is_refused() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes);
+    store.batch(0, 1 + MAX_TEXT);
+}
+
+#[test]
+#[should_panic(expected = "at most")]
+fn a_slice_over_the_limit_is_refused() {
+    // The zeroed pages are never touched, since the length is checked first.
+    let mut bytes = vec![0; MAX_BYTES + 1];
+    Store::open(&mut bytes);
+}
+
+#[test]
+fn the_acknowledged_mark_survives_a_reopen() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes);
+    for n in 0..8 {
+        store.push(1, &text(n));
+    }
+    store.acknowledge(3);
+    assert_eq!(store.acknowledged(), 3);
+    store.acknowledge(2);
+    assert_eq!(store.acknowledged(), 3);
+    let (mut store, _) = reopen(&mut bytes);
+    assert_eq!(store.acknowledged(), 3);
+    let batch = store.batch(0, 4000);
+    assert_eq!(
+        (batch.first(), batch.lost(), batch.restarted()),
+        (3, 0, false)
+    );
+    // A record dropped for room above the mark is still lost.
+    for n in 8..30 {
+        store.push(1, &text(n));
+    }
+    let first = store.batch(0, 4000).first();
+    let batch = store.batch(0, 4000);
+    assert!(first > 3);
+    assert_eq!(batch.lost(), first - 3);
+    // The mark never passes the next number.
+    store.acknowledge(1000);
+    assert_eq!(store.acknowledged(), store.next());
+    let empty = store.batch(0, 4000);
+    assert_eq!((empty.first(), empty.next(), empty.lost()), (30, 30, 0));
+}
+
+#[test]
+fn a_reader_ahead_of_a_fresh_store_starts_from_its_oldest_record() {
+    let mut bytes = vec![0; SIZE];
+    {
+        let (mut store, _) = Store::open(&mut bytes);
+        for n in 0..8 {
+            store.push(1, &text(n));
+        }
+    }
+    bytes.fill(0);
+    let (mut store, opened) = Store::open(&mut bytes);
+    assert_eq!(opened, Opened::Fresh);
+    for n in 0..3 {
+        store.push(1, &text(n));
+    }
+    let batch = store.batch(8, 4000);
+    assert!(batch.restarted());
+    assert_eq!(
+        (batch.first(), batch.len(), batch.lost(), batch.next()),
+        (0, 3, 0, 3)
+    );
+    // Asking from the next number is not a restart.
+    assert!(!store.batch(3, 4000).restarted());
+    // With nothing held, the batch is empty and still says so.
+    store.acknowledge(3);
+    let empty = store.batch(8, 4000);
+    assert!(empty.is_empty() && empty.restarted());
+    assert_eq!((empty.first(), empty.next()), (3, 3));
 }
 
 #[test]
