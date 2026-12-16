@@ -11,11 +11,6 @@ use crate::dashboard::slots;
 use crate::looks::pipeline;
 use crate::{Kept, ink_inside, page, say, show};
 
-/// The temperatures, in whole degrees, that the widget is checked to fit in its slot, today and
-/// in the rows. The widest of them is a cold figure such as −38° with Wed and −40° in the rows.
-/// A temperature outside this range still shows; the rows may run past the slot's edge.
-const FITS: std::ops::RangeInclusive<i16> = -40..=140;
-
 /// The sample home's forecast with its first day on `date`, in the sample's clock. The
 /// reading is from 09:00 that day.
 fn forecast(date: i32, days: &[Day], reading: Option<i16>) -> Forecast {
@@ -133,6 +128,10 @@ fn summer() -> Forecast {
 /// number is a whole degree in the envelope or a dash. The weekdays are the seven of the
 /// fallback locale.
 fn widest(app: &ui::App) -> Widths {
+    // The temperatures, in whole degrees, checked to fit in the slot, today and in the rows. The
+    // widest of them is a cold figure such as −38° with Wed and −40° in the rows. A temperature
+    // outside this range still shows; the rows may run past the slot's edge.
+    const FITS: std::ops::RangeInclusive<i16> = -40..=140;
     let text = |n: Option<i16>| -> String {
         // The widget's own words for a number, through the view that makes them.
         let f = forecast(0, &[day(Condition::Sunny, 0, 0), Day::EMPTY], None);
