@@ -3,7 +3,9 @@ use std::convert::Infallible;
 use minicbor::encode::{self, Write, write::Cursor};
 use minicbor::{Decoder, Encoder};
 
-use crate::{CURRENT, Chunk, Context, DashState, Offer, Outcome, Report, Version, Want};
+use crate::{
+    CURRENT, Chunk, Context, DashState, Log, Logged, Offer, Outcome, Report, Version, Want,
+};
 
 /// What the add-on sends the device. Reading borrows from the received bytes.
 // A state is read in place and dropped; boxing it would allocate on every read.
@@ -16,24 +18,31 @@ pub enum ToDevice<'a> {
     Offer(Offer),
     /// Bytes of an offered image, the answer to a [`FromDevice::Want`].
     Chunk(Chunk<'a>),
+    /// The add-on has kept the device's log lines up to a number.
+    Logged(Logged),
 }
 
 /// What the device sends the add-on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FromDevice {
+pub enum FromDevice<'a> {
     Report(Report),
     Want(Want),
     Outcome(Outcome),
+    /// Log lines for the add-on to keep. The device sends them unasked, when it has some. It
+    /// borrows from the received message.
+    Log(Log<'a>),
 }
 
 const T_STATE: u64 = 0;
 const T_HEARTBEAT: u64 = 1;
 const T_OFFER: u64 = 2;
 const T_CHUNK: u64 = 3;
+const T_LOGGED: u64 = 4;
 
 const T_REPORT: u64 = 0;
 const T_WANT: u64 = 1;
 const T_OUTCOME: u64 = 2;
+const T_LOG: u64 = 3;
 
 /// What a device says about itself when it connects, as request headers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,6 +136,7 @@ impl<'b> Message<'b> for ToDevice<'b> {
             ToDevice::Heartbeat(_) => T_HEARTBEAT,
             ToDevice::Offer(_) => T_OFFER,
             ToDevice::Chunk(_) => T_CHUNK,
+            ToDevice::Logged(_) => T_LOGGED,
         }
     }
 
@@ -142,6 +152,7 @@ impl<'b> Message<'b> for ToDevice<'b> {
                 chunk.check().map_err(encode::Error::message)?;
                 e.encode(chunk)?
             }
+            ToDevice::Logged(logged) => e.encode(logged)?,
         };
         Ok(())
     }
@@ -163,17 +174,19 @@ impl<'b> Message<'b> for ToDevice<'b> {
                 chunk.check().map_err(minicbor::decode::Error::message)?;
                 ToDevice::Chunk(chunk)
             }
+            T_LOGGED => ToDevice::Logged(d.decode()?),
             _ => return Ok(None),
         }))
     }
 }
 
-impl<'b> Message<'b> for FromDevice {
+impl<'b> Message<'b> for FromDevice<'b> {
     fn type_id(&self) -> u64 {
         match self {
             FromDevice::Report(_) => T_REPORT,
             FromDevice::Want(_) => T_WANT,
             FromDevice::Outcome(_) => T_OUTCOME,
+            FromDevice::Log(_) => T_LOG,
         }
     }
 
@@ -185,6 +198,10 @@ impl<'b> Message<'b> for FromDevice {
                 e.encode(want)?
             }
             FromDevice::Outcome(outcome) => e.encode(outcome)?,
+            FromDevice::Log(log) => {
+                log.check().map_err(encode::Error::message)?;
+                e.encode(log)?
+            }
         };
         Ok(())
     }
@@ -201,6 +218,11 @@ impl<'b> Message<'b> for FromDevice {
                 FromDevice::Want(want)
             }
             T_OUTCOME => FromDevice::Outcome(d.decode()?),
+            T_LOG => {
+                let log: Log = d.decode()?;
+                log.check().map_err(minicbor::decode::Error::message)?;
+                FromDevice::Log(log)
+            }
             _ => return Ok(None),
         }))
     }
@@ -235,7 +257,8 @@ pub enum EncodeError {
     /// The buffer is too small. Nothing in it is a message.
     TooSmall,
     /// The message is not one the wire may carry: an `Offer` of no bytes, a `Chunk` of no bytes or of more
-    /// than [`CHUNK`](crate::CHUNK), or a `Want` or `Chunk` whose index starts past `u32`.
+    /// than [`CHUNK`](crate::CHUNK), a `Want` or `Chunk` whose index starts past `u32`, or a `Log`
+    /// that is empty, over [`LOG_MAX`](crate::LOG_MAX) or not whole records.
     Invalid,
 }
 

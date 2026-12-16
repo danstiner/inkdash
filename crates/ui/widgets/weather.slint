@@ -1,39 +1,59 @@
-// The weather: today's reading and its icon, its high and low, and the next three days in
-// rows. `ui::weather_widget::Shown` sets `WeatherText`, texts and columns alike; the widget
-// only places them. With nothing shown it draws nothing.
+// The weather: today's icon, today's reading over its high and low, and the next three days in
+// rows. `ui::weather_widget::Shown` sets `WeatherText`, and `WeatherPlace` says where each
+// column is. With nothing shown it draws nothing.
 import { Size, Space, Type, WeatherPlace } from "../design/tokens.slint";
 import { BodySecondary, Headline } from "../design/type.slint";
 import { Icon } from "../design/icons.slint";
 
-// One of the next days. The icon is a condition's name, empty for none; `rest` is the slash
-// with the low, so the slashes line up when every rest starts at the same x.
+// One of the next days. The icon is a condition's name, empty for none.
 export struct WeatherRow {
     weekday: string,
     icon: string,
     high: string,
-    rest: string,
+    low: string,
 }
 
 export global WeatherText {
     in property <bool> shown;
-    // Today's condition icon (empty for none), its reading, and its high and low in one line.
+    // Today's condition icon (empty for none), its reading, and its high and low.
     in property <string> icon;
     in property <string> figure;
-    in property <string> high-low;
+    in property <string> high;
+    in property <string> low;
     in property <WeatherRow> row-1;
     in property <WeatherRow> row-2;
     in property <WeatherRow> row-3;
-    // Where the columns are, from the slot's left: where today's texts end, where the weekdays
-    // start, where the rows' icons start and where each row's slash starts.
-    in property <length> today-end;
-    in property <length> weekday-x;
-    in property <length> rows-icon-x;
-    in property <length> slash-x;
-    // Today's icon is twice a standard one and moved a grid unit (a 24th) left, so the sun's
-    // rays reach the slot's edge. Today's texts start against the icon's square.
-    out property <length> icon-size: 2 * Size.icon;
-    out property <length> icon-x: Size.nearest(-self.icon-size / 24);
-    out property <length> today-left: self.icon-x + self.icon-size;
+}
+
+// A high and a low with a slash between them, on one line. They are three texts, so the gaps
+// either side of the slash are `WeatherPlace`'s and belong to this format alone. With no high
+// there is no slash.
+component HighLow inherits Rectangle {
+    in property <string> high;
+    in property <string> low;
+    // Where the high ends, from this box's left.
+    in property <length> high-end;
+    out property <length> high-width: high-text.preferred-width;
+    // The width of the three texts with their gaps.
+    out property <length> text-width: high-text.preferred-width + WeatherPlace.high-to-slash + WeatherPlace.slash + WeatherPlace.slash-to-low + low-text.preferred-width;
+    out property <length> cap-height: high-text.font-metrics.cap-height;
+    property <length> slash-x: self.high-end + WeatherPlace.high-to-slash;
+    height: Type.body-secondary.line-pitch;
+    high-text := BodySecondary {
+        x: Size.nearest(root.high-end - self.preferred-width);
+        y: 0;
+        text: root.high;
+    }
+    BodySecondary {
+        x: root.slash-x;
+        y: 0;
+        text: root.high == "" ? "" : "/";
+    }
+    low-text := BodySecondary {
+        x: root.slash-x + WeatherPlace.slash + WeatherPlace.slash-to-low;
+        y: 0;
+        text: root.low;
+    }
 }
 
 // A row's weekday, its condition's icon, and its high and low. The row's box is one line pitch.
@@ -41,53 +61,52 @@ component DayRow inherits Rectangle {
     in property <WeatherRow> day;
     height: Type.body-secondary.line-pitch;
     weekday := BodySecondary {
-        x: WeatherText.weekday-x;
+        x: WeatherPlace.weekday-x;
         y: 0;
         text: root.day.weekday;
     }
     // The icon's middle is on the middle of the weekday's capitals.
     if root.day.icon != "": Icon {
-        x: WeatherText.rows-icon-x;
+        x: WeatherPlace.row-icon-x;
         y: Size.nearest(Type.body-secondary.baseline - weekday.font-metrics.cap-height / 2 - Size.mark / 2);
         name: root.day.icon;
         size: Size.mark;
     }
-    BodySecondary {
-        x: Size.nearest(WeatherText.slash-x - self.preferred-width);
+    // The high is right-aligned in its column.
+    HighLow {
         y: 0;
-        text: root.day.high;
-    }
-    BodySecondary {
-        x: WeatherText.slash-x;
-        y: 0;
-        text: root.day.rest;
+        high-end: WeatherPlace.high-x + WeatherPlace.high;
+        high: root.day.high;
+        low: root.day.low;
     }
 }
 
 export component Weather inherits Rectangle {
-    property <length> figure-baseline: WeatherPlace.figure-baseline;
     // The height of the figure's digits.
     property <length> digits-height: 0.747 * Type.headline.size;
+    // The middle of today's box: the figure and the high and low under it are centered on it.
+    property <length> today-middle: WeatherPlace.today-x + WeatherPlace.today / 2;
     if WeatherText.shown: Rectangle {
         width: parent.width;
         height: parent.height;
         // The top of the icon's drawing (a 12th of its size down) is on the digits' tops.
         if WeatherText.icon != "": Icon {
-            x: WeatherText.icon-x;
-            y: Size.nearest(root.figure-baseline - root.digits-height - WeatherText.icon-size / 12);
+            x: WeatherPlace.icon-x;
+            y: Size.nearest(WeatherPlace.figure-baseline - root.digits-height - WeatherPlace.icon-size / 12);
             name: WeatherText.icon;
-            size: WeatherText.icon-size;
+            size: WeatherPlace.icon-size;
         }
         Headline {
-            x: Size.nearest(WeatherText.today-end - self.preferred-width);
-            y: root.figure-baseline - Type.headline.baseline;
+            x: Size.nearest(root.today-middle - self.preferred-width / 2);
+            y: WeatherPlace.figure-baseline - Type.headline.baseline;
             text: WeatherText.figure;
         }
         // Its capitals start a step under the figure's baseline.
-        BodySecondary {
-            x: Size.nearest(WeatherText.today-end - self.preferred-width);
-            y: Size.nearest(root.figure-baseline + Space.s + self.font-metrics.cap-height) - Type.body-secondary.baseline;
-            text: WeatherText.high-low;
+        HighLow {
+            y: Size.nearest(WeatherPlace.figure-baseline + Space.s + self.cap-height) - Type.body-secondary.baseline;
+            high-end: Size.nearest(root.today-middle - self.text-width / 2 + self.high-width);
+            high: WeatherText.high;
+            low: WeatherText.low;
         }
         DayRow {
             y: 0 * Type.body-secondary.line-pitch;

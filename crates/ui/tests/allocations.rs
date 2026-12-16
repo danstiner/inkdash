@@ -118,7 +118,7 @@ fn the_weather_widget_keeps_a_view_without_allocating() {
     let now = UtcSeconds(i64::from(20_800) * 86_400 + 12 * 3600);
     let locale = Locale::FALLBACK;
     let (first, same, other) = (forecast(23, 9), forecast(23, 9), forecast(-4, 10));
-    let mut shown = Shown::new(560.0, 107.0, 32.0);
+    let mut shown = Shown::new();
 
     // A first look keeps its texts in the room made at start, so even it needs no more.
     let v = view(&first, Some(&locale), &tz, now).unwrap();

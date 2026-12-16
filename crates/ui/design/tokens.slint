@@ -105,11 +105,43 @@ export global Grid {
     out property <length> middle-height: self.bottom-y - self.block-gap - self.middle-y;
 }
 
-// Where the weather widget puts today's figure in its slot. Slint does not report a text's digit
-// height, so the baseline is a token: the serif digits' tops (0.747 em above it, 63.5 px) are on
-// the capitals' tops of the first row of Body Secondary (its baseline 40 less its cap height).
+// Where the weather widget puts its parts in its slot, in px from the slot's left. The slot is
+// four grid columns wide, 560 px. The columns are fixed: each is as wide as the widest text
+// tests/slint/weather.rs checks, and a wider text overlaps its neighbour or runs past the slot.
 export global WeatherPlace {
+    // Slint does not report a text's digit height, so the figure's baseline is a token: the
+    // serif digits' tops (0.747 em above it, 63.5 px) are on the capitals' tops of the first row
+    // of Body Secondary (its baseline 40 less its cap height).
     out property <length> figure-baseline: 78px;
+    // Today's icon is twice a standard one and moved a grid unit (a 24th) left, so the sun's
+    // rays reach the slot's edge.
+    out property <length> icon-size: 2 * Size.icon;
+    out property <length> icon-x: Size.nearest(-self.icon-size / 24);
+
+    // The columns' widths, from left to right.
+    // Today's box holds the figure with today's high and low under it, both centered. The
+    // widest figure, −38°, is 193 px, which leaves 1 px each side.
+    out property <length> today: 195px;
+    // The widest weekday, Wed, is 69 px, which leaves 1 px before the row's icon.
+    out property <length> weekday: 70px;
+    // A row's icon, and 1 px before the high.
+    out property <length> row-icon: Size.mark + 1px;
+    // The widest high and the widest low, such as −38°, are 67 px each.
+    out property <length> high: 67px;
+    out property <length> low: 67px;
+    // The slash's advance, 19.75 px, in whole pixels.
+    out property <length> slash: 20px;
+    // The gaps either side of the slash. It starts 2 px before the high ends, in the space the
+    // degree sign has after it, and the low starts 4 px after the slash's advance.
+    out property <length> high-to-slash: -2px;
+    out property <length> slash-to-low: 4px;
+
+    // Where the columns start. Today's box starts in the last pixel of the icon's square: no
+    // icon draws in the last 5 px of its square.
+    out property <length> today-x: self.icon-x + self.icon-size - 1px;
+    out property <length> weekday-x: self.today-x + self.today;
+    out property <length> row-icon-x: self.weekday-x + self.weekday;
+    out property <length> high-x: self.row-icon-x + self.row-icon;
 }
 
 export struct TextStyle {

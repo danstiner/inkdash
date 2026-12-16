@@ -44,8 +44,18 @@ struct Addon {
     elapsed: Duration,
     queue: VecDeque<Step>,
     current: Vec<u8>,
-    sent: Vec<FromDevice>,
+    sent: Vec<FromDevice<'static>>,
     respond: Responder,
+}
+
+/// A message with nothing borrowed, to keep after its frame is gone. These tests send no logs.
+fn owned(message: FromDevice<'_>) -> FromDevice<'static> {
+    match message {
+        FromDevice::Report(report) => FromDevice::Report(report),
+        FromDevice::Want(want) => FromDevice::Want(want),
+        FromDevice::Outcome(outcome) => FromDevice::Outcome(outcome),
+        FromDevice::Log(_) => panic!("the device sent a log"),
+    }
 }
 
 fn honest(want: &Want, image: &[u8]) -> Vec<Step> {
@@ -105,7 +115,7 @@ impl Peer for Addon {
             let steps = (self.respond)(&want, &self.image);
             self.queue.extend(steps);
         }
-        self.sent.push(message);
+        self.sent.push(owned(message));
         Ok(())
     }
 
