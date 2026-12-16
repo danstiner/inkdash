@@ -180,7 +180,7 @@ fn reason_to_send(sent: Option<&Forecast>, latest: &Forecast) -> Option<&'static
 
 /// The forecast built from the latest periods and the entity's latest state. It marks both as
 /// seen. None while either is missing: after a reconnect they arrive separately, and a forecast
-/// sent before its reading would spend a push to show a dash for the temperature.
+/// sent before its reading would spend a push to show no temperature.
 fn latest_forecast(
     zone: &TimeZone,
     now: Timestamp,

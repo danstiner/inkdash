@@ -50,7 +50,7 @@ pub fn forecast(
 /// The temperature in the entity's state, in whole degrees of Home Assistant's unit, dated by
 /// its `last_updated`: Home Assistant's states carry no observation time. That moves only
 /// when the state or an attribute changes, so an entity that reports the same values for
-/// longer than `READING_MAX_AGE_S` goes stale.
+/// longer than `READING_STALE_AFTER_S` goes stale.
 ///
 /// None when the entity is `unavailable` or `unknown`, or has no usable temperature.
 pub fn reading(entity: &State) -> Option<Reading> {
@@ -64,16 +64,17 @@ pub fn reading(entity: &State) -> Option<Reading> {
 }
 
 /// `forecast` without its reading when that is stale at `now`. A stale reading counts as no
-/// reading, so the device shows a dash and never an old value as if it were current. The stamp
-/// is whatever number Home Assistant gave, so the difference saturates.
+/// reading, so the device shows no temperature and never an old value as if it were current.
+/// The stamp is whatever number Home Assistant gave, so the difference saturates.
 pub fn without_stale_reading(mut forecast: weather::Forecast, now: Timestamp) -> weather::Forecast {
     let age = |r: &Reading| now.as_second().saturating_sub(r.observed.0);
-    forecast.current = forecast.current.filter(|r| age(r) <= READING_MAX_AGE_S);
+    forecast.current = forecast.current.filter(|r| age(r) <= READING_STALE_AFTER_S);
     forecast
 }
 
-/// How old a reading may be before it is stale.
-pub const READING_MAX_AGE_S: i64 = 2 * 60 * 60;
+/// How old a reading may be, by Home Assistant's stamp, before the add-on counts it as no
+/// reading. The device's own limit, `protocol::weather::CURRENT_SHOWN_FOR_S`, is much longer.
+pub const READING_STALE_AFTER_S: i64 = 2 * 60 * 60;
 
 /// True when the entity has a `temperature` that is neither null nor usable.
 pub fn temperature_unusable(entity: &State) -> bool {
@@ -407,8 +408,8 @@ mod tests {
             assert_eq!(kept.days, f.days);
             kept.current.is_none()
         };
-        assert!(!stale(READING_MAX_AGE_S));
-        assert!(stale(READING_MAX_AGE_S + 1));
+        assert!(!stale(READING_STALE_AFTER_S));
+        assert!(stale(READING_STALE_AFTER_S + 1));
         // A stamp ahead of the clock is not stale, and one at either end of the range does
         // not overflow.
         assert!(!stale(-3600));
