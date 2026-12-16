@@ -589,7 +589,7 @@ fn log_press(t: &PressTiming, inks: &mut VecDeque<Duration>) {
     );
 }
 
-/// Seconds after start-up that the `crash-test` build panics, by which time the link is up.
+/// How long after the UI thread starts that the `crash-test` build panics.
 #[cfg(feature = "crash-test")]
 const CRASH_AFTER: std::time::Duration = std::time::Duration::from_secs(20);
 
