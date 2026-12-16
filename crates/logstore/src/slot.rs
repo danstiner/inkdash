@@ -10,8 +10,9 @@ pub(crate) const RING_START: usize = 2 * SLOT_LEN;
 
 const MAGIC: [u8; 4] = *b"iLog";
 
-/// The layout version. A slot of another version is not read.
-const VERSION: u16 = 2;
+/// The layout version. A slot of another version is not read, so any change to the layout of
+/// a slot or a record bumps it.
+const VERSION: u16 = 3;
 
 /// What a store knows about itself, as kept in a header slot.
 #[derive(Clone, Copy, Debug, Default)]

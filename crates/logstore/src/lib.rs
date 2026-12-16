@@ -160,10 +160,10 @@ impl<'a> Store<'a> {
     /// number. If the store is full, the oldest records are dropped and counted as lost. The
     /// `level` is the caller's own code and is kept as given.
     ///
-    /// If the numbers have run out, after 2^32 - 1 records, the store starts afresh first:
-    /// every record held is dropped and counted as lost as usual, numbering begins again at 0,
-    /// and the store id becomes the next one (wrapping), so that readers see a new store by
-    /// [`Batch::store`].
+    /// If the numbers have run out, after 2^32 - 1 records, the store starts afresh first, as
+    /// a new store: every record held is dropped, boot is 1, the lost count and the
+    /// acknowledged mark are 0, numbering begins again at 0, and the store id becomes the next
+    /// one (wrapping), so that readers see a new store by [`Batch::store`].
     pub fn push(&mut self, level: u8, text: &str) -> u32 {
         self.push_with(level, text, text.len(), &mut |_| {})
     }
@@ -220,23 +220,24 @@ impl<'a> Store<'a> {
         seq
     }
 
-    /// Frees every record numbered below `next`. A reader calls it with the number after the
-    /// last record it has safely kept. The freed records are not counted as lost. The mark
-    /// never goes down. An acknowledgement above [`Store::next`] is ignored, since it names
-    /// numbers this store never had, such as a mark the reader kept from before the store was
-    /// started afresh.
+    /// Frees every record numbered below `next`. A reader calls it with the id of the store
+    /// it last saw in a batch ([`Batch::store`]) and the number after the last record it has
+    /// safely kept. The freed records are not counted as lost. The mark never goes down,
+    /// except when the store starts afresh. An acknowledgement does nothing if `store` is not
+    /// this store's id ([`Store::id`]), since its numbers belong to another store, or if
+    /// `next` is above [`Store::next`], since it names numbers this store never had.
     ///
     /// If the oldest record fails its check, every record held is dropped. Those numbered
     /// `next` or higher are counted as lost; those below it were already kept by the reader.
-    pub fn acknowledge(&mut self, next: u32) {
-        self.acknowledge_with(next, &mut |_| {});
+    pub fn acknowledge(&mut self, store: u32, next: u32) {
+        self.acknowledge_with(store, next, &mut |_| {});
     }
 
     /// Acknowledges like [`Store::acknowledge`] and calls `sync` with each range of the slice
     /// it writes, as [`Store::push_with`] does.
-    pub fn acknowledge_with(&mut self, next: u32, sync: &mut impl FnMut(Range<usize>)) {
+    pub fn acknowledge_with(&mut self, store: u32, next: u32, sync: &mut impl FnMut(Range<usize>)) {
         let sync: OnWrite<'_> = sync;
-        if next > self.state.next {
+        if store != self.state.id || next > self.state.next {
             return;
         }
         let mut freed = next > self.state.acked;
@@ -264,16 +265,19 @@ impl<'a> Store<'a> {
     /// record is held. A record found damaged drops every record held, which are counted
     /// as lost if not acknowledged; the batch is then empty.
     ///
-    /// Numbers below the acknowledged mark were delivered, so [`Batch::lost`] counts from the
-    /// higher of `from` and the mark. If `from` is above [`Store::next`], the store was
-    /// started afresh and its numbers began again: the batch then starts from the oldest
-    /// record held and [`Batch::restarted`] is true.
+    /// `store` is the id of the store the reader last saw in a batch ([`Batch::store`]), or
+    /// `None` if it has seen none yet. A reader with no id starts from the oldest record held.
+    /// If `store` is another id than this store's ([`Store::id`]), the store was started
+    /// afresh and its numbers began again, so `from` means nothing: the batch starts from the
+    /// oldest record held and [`Batch::restarted`] is true. Otherwise, numbers below the
+    /// acknowledged mark were delivered, so [`Batch::lost`] counts from the higher of `from`
+    /// and the mark.
     ///
     /// # Panics
     ///
     /// Panics if `budget` is less than `2 + MAX_TEXT`, the encoded size of the longest record.
-    pub fn batch(&mut self, from: u32, budget: usize) -> Batch<'_> {
-        self.batch_with(from, budget, &mut |_| {})
+    pub fn batch(&mut self, store: Option<u32>, from: u32, budget: usize) -> Batch<'_> {
+        self.batch_with(store, from, budget, &mut |_| {})
     }
 
     /// Takes a batch like [`Store::batch`] and calls `sync` with each range of the slice it
@@ -284,6 +288,7 @@ impl<'a> Store<'a> {
     /// Panics as [`Store::batch`] does.
     pub fn batch_with(
         &mut self,
+        store: Option<u32>,
         from: u32,
         budget: usize,
         sync: &mut impl FnMut(Range<usize>),
@@ -293,8 +298,8 @@ impl<'a> Store<'a> {
             budget >= 2 + MAX_TEXT,
             "a batch budget must hold the longest record"
         );
-        let restarted = from > self.state.next;
-        let base = if restarted {
+        let restarted = store.is_some_and(|id| id != self.state.id);
+        let base = if restarted || store.is_none() {
             self.state.acked
         } else {
             from.max(self.state.acked)
@@ -313,8 +318,8 @@ impl<'a> Store<'a> {
         self.state.id
     }
 
-    /// The boot number: 1 for a new store, and one more each time a store is kept by
-    /// [`Store::open`].
+    /// The boot number: 1 for a new store, including one started afresh because its numbers
+    /// ran out, and one more each time a store is kept by [`Store::open`].
     pub fn boot(&self) -> u32 {
         self.state.boot
     }
@@ -324,8 +329,9 @@ impl<'a> Store<'a> {
         self.state.next
     }
 
-    /// The acknowledged mark: the highest number passed to [`Store::acknowledge`], at most
-    /// [`Store::next`]. A reader that restarts asks for records from here.
+    /// The acknowledged mark: the highest number passed to [`Store::acknowledge`] for this
+    /// store, at most [`Store::next`]; 0 for a new store, including one started afresh because
+    /// its numbers ran out. A reader that restarts asks for records from here.
     pub fn acknowledged(&self) -> u32 {
         self.state.acked
     }
@@ -341,7 +347,8 @@ impl<'a> Store<'a> {
     }
 
     /// How many records were dropped before anyone acknowledged them, since the store was
-    /// started: pushed out by newer ones, or damaged.
+    /// started: pushed out by newer ones, or damaged. A store started afresh, including one
+    /// whose numbers ran out, begins at 0.
     pub fn lost(&self) -> u32 {
         self.state.lost
     }
@@ -412,10 +419,12 @@ impl<'a> Store<'a> {
     }
 
     /// Starts the store afresh when the numbers have run out: drops every record held, as
-    /// [`Store::drop_all`] does, numbers from 0 again with nothing acknowledged, and takes the
-    /// next id.
+    /// [`Store::drop_all`] does, and then is a new store: boot 1, nothing lost, numbers from 0
+    /// with nothing acknowledged, and the next id.
     fn restart_numbers(&mut self) {
         self.drop_all();
+        self.state.boot = 1;
+        self.state.lost = 0;
         self.state.next = 0;
         self.state.acked = 0;
         self.state.id = self.state.id.wrapping_add(1);

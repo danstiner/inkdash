@@ -25,7 +25,7 @@ fn text(n: u32) -> String {
 fn read(store: &mut Store<'_>, mut from: u32) -> Vec<(u32, u32, Got)> {
     let mut all = Vec::new();
     loop {
-        let batch = store.batch(from, 4000);
+        let batch = store.batch(Some(store.id()), from, 4000);
         if batch.is_empty() {
             return all;
         }
@@ -152,13 +152,13 @@ fn a_batch_never_mixes_boots() {
     }
     let (mut store, _) = Store::open(&mut bytes, ID);
     store.push(1, "c");
-    let first = store.batch(0, 4000);
+    let first = store.batch(Some(store.id()), 0, 4000);
     assert_eq!(
         (first.boot(), first.len(), first.first(), first.next()),
         (1, 2, 0, 2)
     );
     let next = first.next();
-    let second = store.batch(next, 4000);
+    let second = store.batch(Some(store.id()), next, 4000);
     assert_eq!(
         (second.boot(), second.len(), second.first(), second.next()),
         (2, 1, 2, 3)
@@ -174,10 +174,10 @@ fn a_batch_fits_its_budget_and_encodes_to_it() {
         store.push(n, &body);
     }
     // Each record encodes to 2 + 120 bytes.
-    assert_eq!(store.batch(0, 2 + MAX_TEXT).len(), 1);
-    assert_eq!(store.batch(0, 243).len(), 1);
-    assert_eq!(store.batch(0, 244).len(), 2);
-    let batch = store.batch(2, 366);
+    assert_eq!(store.batch(Some(store.id()), 0, 2 + MAX_TEXT).len(), 1);
+    assert_eq!(store.batch(Some(store.id()), 0, 243).len(), 1);
+    assert_eq!(store.batch(Some(store.id()), 0, 244).len(), 2);
+    let batch = store.batch(Some(store.id()), 2, 366);
     assert_eq!(
         (batch.first(), batch.len(), batch.next(), batch.lost()),
         (2, 3, 5, 0)
@@ -194,7 +194,7 @@ fn a_batch_fits_its_budget_and_encodes_to_it() {
     }
     assert_eq!(&out[..366], expected);
     // An empty batch asks for what it was asked from.
-    let empty = store.batch(6, 300);
+    let empty = store.batch(Some(store.id()), 6, 300);
     assert!(empty.is_empty());
     assert_eq!((empty.first(), empty.next(), empty.lost()), (6, 6, 0));
     assert!(!empty.restarted());
@@ -205,7 +205,7 @@ fn the_longest_record_fits_the_smallest_budget() {
     let mut bytes = vec![0; SIZE];
     let (mut store, _) = Store::open(&mut bytes, ID);
     store.push(1, &"x".repeat(MAX_TEXT));
-    let batch = store.batch(0, 2 + MAX_TEXT);
+    let batch = store.batch(Some(store.id()), 0, 2 + MAX_TEXT);
     assert_eq!((batch.len(), batch.encoded_len()), (1, 2 + MAX_TEXT));
 }
 
@@ -214,7 +214,7 @@ fn the_longest_record_fits_the_smallest_budget() {
 fn a_budget_below_the_longest_record_is_refused() {
     let mut bytes = vec![0; SIZE];
     let (mut store, _) = Store::open(&mut bytes, ID);
-    store.batch(0, 1 + MAX_TEXT);
+    store.batch(Some(store.id()), 0, 1 + MAX_TEXT);
 }
 
 #[test]
@@ -231,13 +231,13 @@ fn the_acknowledged_mark_survives_a_reopen() {
     for n in 0..8 {
         store.push(1, &text(n));
     }
-    store.acknowledge(3);
+    store.acknowledge(store.id(), 3);
     assert_eq!(store.acknowledged(), 3);
-    store.acknowledge(2);
+    store.acknowledge(store.id(), 2);
     assert_eq!(store.acknowledged(), 3);
     let (mut store, _) = reopen(&mut bytes);
     assert_eq!(store.acknowledged(), 3);
-    let batch = store.batch(0, 4000);
+    let batch = store.batch(Some(store.id()), 0, 4000);
     assert_eq!(
         (batch.first(), batch.lost(), batch.restarted()),
         (3, 0, false)
@@ -246,14 +246,14 @@ fn the_acknowledged_mark_survives_a_reopen() {
     for n in 8..30 {
         store.push(1, &text(n));
     }
-    let first = store.batch(0, 4000).first();
-    let batch = store.batch(0, 4000);
+    let first = store.batch(Some(store.id()), 0, 4000).first();
+    let batch = store.batch(Some(store.id()), 0, 4000);
     assert!(first > 3);
     assert_eq!(batch.lost(), first - 3);
     // The mark reaches the next number, and no further.
-    store.acknowledge(30);
+    store.acknowledge(store.id(), 30);
     assert_eq!(store.acknowledged(), store.next());
-    let empty = store.batch(0, 4000);
+    let empty = store.batch(Some(store.id()), 0, 4000);
     assert_eq!((empty.first(), empty.next(), empty.lost()), (30, 30, 0));
 }
 
@@ -266,15 +266,15 @@ fn the_store_id_is_kept_across_reopens_and_replaced_by_a_new_store() {
     assert!(matches!(opened, Opened::Kept { .. }));
     assert_eq!(store.id(), 11);
     store.push(1, "a");
-    assert_eq!(store.batch(0, 4000).store(), 11);
+    assert_eq!(store.batch(Some(store.id()), 0, 4000).store(), 11);
     bytes.fill(0xFF);
     let (mut store, opened) = Store::open(&mut bytes, 33);
     assert_eq!((opened, store.id()), (Opened::Fresh, 33));
-    assert_eq!(store.batch(0, 4000).store(), 33);
+    assert_eq!(store.batch(Some(store.id()), 0, 4000).store(), 33);
 }
 
 #[test]
-fn a_reader_ahead_of_a_fresh_store_starts_from_its_oldest_record() {
+fn a_reader_with_the_id_of_an_older_store_starts_from_the_oldest_record() {
     let mut bytes = vec![0; SIZE];
     {
         let (mut store, _) = Store::open(&mut bytes, ID);
@@ -283,24 +283,63 @@ fn a_reader_ahead_of_a_fresh_store_starts_from_its_oldest_record() {
         }
     }
     bytes.fill(0);
-    let (mut store, opened) = Store::open(&mut bytes, ID);
+    let (mut store, opened) = Store::open(&mut bytes, ID + 1);
     assert_eq!(opened, Opened::Fresh);
-    for n in 0..3 {
+    for n in 0..8 {
         store.push(1, &text(n));
     }
-    let batch = store.batch(8, 4000);
+    // The new store's numbers have already reached the reader's mark, and the id still says
+    // it is another store.
+    let batch = store.batch(Some(ID), 5, 4000);
     assert!(batch.restarted());
     assert_eq!(
-        (batch.first(), batch.len(), batch.lost(), batch.next()),
-        (0, 3, 0, 3)
+        (
+            batch.store(),
+            batch.first(),
+            batch.len(),
+            batch.lost(),
+            batch.next()
+        ),
+        (ID + 1, 0, 8, 0, 8)
     );
-    // Asking from the next number is not a restart.
-    assert!(!store.batch(3, 4000).restarted());
+    // The id the batch carries is the one to ask with from then on.
+    assert!(!store.batch(Some(ID + 1), 5, 4000).restarted());
+    assert_eq!(store.batch(Some(ID + 1), 5, 4000).first(), 5);
     // With nothing held, the batch is empty and still says so.
-    store.acknowledge(3);
-    let empty = store.batch(8, 4000);
+    store.acknowledge(ID + 1, 8);
+    let empty = store.batch(Some(ID), 20, 4000);
     assert!(empty.is_empty() && empty.restarted());
-    assert_eq!((empty.first(), empty.next()), (3, 3));
+    assert_eq!((empty.first(), empty.next()), (8, 8));
+}
+
+#[test]
+fn a_reader_with_no_id_starts_from_the_oldest_record() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes, ID);
+    for n in 0..5 {
+        store.push(1, &text(n));
+    }
+    store.acknowledge(ID, 2);
+    let batch = store.batch(None, 4, 4000);
+    assert!(!batch.restarted());
+    assert_eq!(
+        (batch.store(), batch.first(), batch.len(), batch.lost()),
+        (ID, 2, 3, 0)
+    );
+}
+
+#[test]
+fn an_acknowledgement_with_the_id_of_an_older_store_is_ignored() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes, ID);
+    for n in 0..5 {
+        store.push(1, &text(n));
+    }
+    store.acknowledge_with(ID + 1, 3, &mut |r| panic!("wrote {r:?}"));
+    store.acknowledge(ID - 1, 5);
+    assert_eq!((store.acknowledged(), store.len()), (0, 5));
+    store.acknowledge(ID, 3);
+    assert_eq!((store.acknowledged(), store.len()), (3, 2));
 }
 
 #[test]
@@ -370,14 +409,14 @@ fn acknowledging_frees_everything_below_without_losing_it() {
         store.push(1, &text(n));
     }
     let used = store.used();
-    store.acknowledge(3);
+    store.acknowledge(store.id(), 3);
     assert_eq!((store.len(), store.lost()), (5, 0));
     assert!(store.used() < used);
     assert_eq!(numbers(&mut store), [3, 4, 5, 6, 7]);
-    store.acknowledge(2);
+    store.acknowledge(store.id(), 2);
     assert_eq!(store.len(), 5);
     // The next number frees all, and numbers go on.
-    store.acknowledge(8);
+    store.acknowledge(store.id(), 8);
     assert!(store.is_empty());
     assert_eq!(store.push(1, "again"), 8);
     // The acknowledgement survives a reopen.
@@ -392,7 +431,7 @@ fn a_batch_asked_from_a_number_skips_the_records_below_it() {
     for n in 0..8 {
         store.push(1, &text(n));
     }
-    let batch = store.batch(5, 4000);
+    let batch = store.batch(Some(store.id()), 5, 4000);
     assert_eq!(
         (batch.first(), batch.len(), batch.next(), batch.lost()),
         (5, 3, 8, 0)
@@ -565,12 +604,12 @@ fn an_acknowledgement_reports_its_slot_only_when_it_writes() {
         store.push(1, &text(n));
     }
     let mut ranges = Ranges::new();
-    store.acknowledge_with(2, &mut |r| ranges.push(r));
+    store.acknowledge_with(store.id(), 2, &mut |r| ranges.push(r));
     assert_eq!(ranges.len(), 1);
     assert_eq!(ranges[0].len(), SLOT_LEN);
     // Nothing new to free: nothing is written, or reported.
-    store.acknowledge_with(2, &mut |r| panic!("wrote {r:?}"));
-    store.acknowledge_with(1, &mut |r| panic!("wrote {r:?}"));
+    store.acknowledge_with(store.id(), 2, &mut |r| panic!("wrote {r:?}"));
+    store.acknowledge_with(store.id(), 1, &mut |r| panic!("wrote {r:?}"));
 }
 
 #[test]
@@ -580,10 +619,10 @@ fn a_batch_that_drops_a_damaged_record_reports_its_slot() {
     for n in 0..6 {
         store.push(1, &text(n));
     }
-    store.batch_with(0, 4000, &mut |r| panic!("wrote {r:?}"));
+    store.batch_with(Some(store.id()), 0, 4000, &mut |r| panic!("wrote {r:?}"));
     store.buf[RING_START + 3 * 92 + 12 + 5] ^= 0x01;
     let mut ranges = Ranges::new();
-    let batch = store.batch_with(0, 4000, &mut |r| ranges.push(r));
+    let batch = store.batch_with(Some(store.id()), 0, 4000, &mut |r| ranges.push(r));
     assert!(batch.is_empty());
     assert_eq!(ranges.len(), 1);
     assert_eq!(ranges[0].len(), SLOT_LEN);
@@ -596,7 +635,7 @@ fn many_acknowledgements_then_a_push_keep_their_order() {
     let mut all = Ranges::new();
     for n in 0..40 {
         store.push_with(1, "a", 1, &mut |r| all.push(r));
-        store.acknowledge_with(n, &mut |r| all.push(r));
+        store.acknowledge_with(store.id(), n, &mut |r| all.push(r));
     }
     // Every range is one write: a slot (one slot length) or a record (13 bytes).
     assert!(
@@ -618,12 +657,12 @@ fn an_acknowledgement_above_the_next_number_is_ignored() {
     for n in 0..5 {
         store.push(1, &text(n));
     }
-    store.acknowledge_with(6, &mut |r| panic!("wrote {r:?}"));
-    store.acknowledge(1000);
+    store.acknowledge_with(store.id(), 6, &mut |r| panic!("wrote {r:?}"));
+    store.acknowledge(store.id(), 1000);
     assert_eq!((store.len(), store.lost(), store.acknowledged()), (5, 0, 0));
     assert_eq!(numbers(&mut store), [0, 1, 2, 3, 4]);
     // The next number itself frees everything.
-    store.acknowledge(5);
+    store.acknowledge(store.id(), 5);
     assert!(store.is_empty());
 }
 
@@ -636,7 +675,7 @@ fn a_damaged_oldest_record_loses_only_those_at_or_above_the_mark() {
             store.push(1, &text(n));
         }
         store.buf[RING_START + damage * 92 + 12 + 5] ^= 0x01;
-        store.acknowledge(mark);
+        store.acknowledge(store.id(), mark);
         assert!(store.is_empty());
         assert_eq!((store.lost(), store.acknowledged()), (lost, mark));
     }
@@ -651,7 +690,7 @@ fn a_damaged_oldest_record_counts_lost_from_the_numbers_held() {
         store.push(1, &text(n));
     }
     store.buf[RING_START + 12 + 5] ^= 0x01;
-    store.acknowledge(2);
+    store.acknowledge(store.id(), 2);
     assert_eq!((store.lost(), store.len()), (4, 0));
 }
 
@@ -678,7 +717,7 @@ fn damage_found_on_open_drops_every_record_and_counts_the_unacknowledged() {
             for n in 0..6 {
                 store.push(1, &text(n));
             }
-            store.acknowledge(mark);
+            store.acknowledge(store.id(), mark);
             damage(&mut store, 2);
         }
         let (mut store, opened) = reopen(&mut bytes);
@@ -702,7 +741,7 @@ fn numbering_carries_on_after_a_drop() {
     assert_eq!(store.push(1, &text(6)), 6);
     assert_eq!(numbers(&mut store), [6]);
     // A reader that has seen nothing is told the six numbers before it were lost.
-    let batch = store.batch(0, 4000);
+    let batch = store.batch(Some(store.id()), 0, 4000);
     assert_eq!((batch.first(), batch.lost(), batch.next()), (6, 6, 7));
     // A reopen keeps the record and loses nothing more.
     let (mut store, opened) = reopen(&mut bytes);
@@ -738,9 +777,9 @@ fn a_second_drop_counts_only_the_records_held_since_the_first() {
     );
     assert_eq!((store.lost(), store.next()), (9, 9));
     // Nothing already counted as lost is handed back.
-    assert!(store.batch(0, 4000).is_empty());
+    assert!(store.batch(Some(store.id()), 0, 4000).is_empty());
     assert_eq!(store.push(1, "new"), 9);
-    let batch = store.batch(0, 4000);
+    let batch = store.batch(Some(store.id()), 0, 4000);
     assert_eq!((batch.first(), batch.lost(), batch.len()), (9, 9, 1));
 }
 
@@ -751,10 +790,10 @@ fn damage_found_in_a_batch_drops_every_record_held() {
     for n in 0..6 {
         store.push(1, &text(n));
     }
-    store.acknowledge(1);
+    store.acknowledge(store.id(), 1);
     damage(&mut store, 3);
     // The records before the damaged one are not handed out either.
-    let batch = store.batch(0, 4000);
+    let batch = store.batch(Some(store.id()), 0, 4000);
     assert!(batch.is_empty());
     assert_eq!((batch.first(), batch.next()), (1, 1));
     assert_eq!((store.len(), store.lost(), store.next()), (0, 5, 6));
@@ -776,11 +815,28 @@ fn a_batch_that_stops_before_the_damage_is_whole_and_the_next_one_drops_all() {
     for n in 0..6 {
         store.push(1, &text(n));
     }
-    let small = store.batch(0, 245);
+    let small = store.batch(Some(store.id()), 0, 245);
     assert_eq!((small.len(), small.lost(), small.next()), (2, 0, 2));
     damage(&mut store, 4);
-    assert!(store.batch(2, 4000).is_empty());
+    assert!(store.batch(Some(store.id()), 2, 4000).is_empty());
     assert_eq!((store.lost(), store.len()), (6, 0));
+}
+
+#[test]
+fn damage_right_after_the_end_of_a_batch_does_not_empty_it() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes, ID);
+    for n in 0..6 {
+        store.push(1, &text(n));
+    }
+    damage(&mut store, 2);
+    // The third record fails its check, but the budget ends the batch before it is read.
+    let batch = store.batch(Some(ID), 0, 245);
+    assert_eq!((batch.len(), batch.next()), (2, 2));
+    assert_eq!((store.len(), store.lost()), (6, 0));
+    // A batch that reaches it drops every record.
+    assert!(store.batch(Some(ID), 2, 4000).is_empty());
+    assert_eq!((store.len(), store.lost()), (0, 6));
 }
 
 #[test]
@@ -800,7 +856,7 @@ fn damage_found_when_making_room_drops_every_record_held() {
 
 #[test]
 fn a_store_with_the_older_wider_header_is_started_afresh() {
-    // Slots of 60 bytes: the magic, version 2, the ring size, a valid check.
+    // Slots of 60 bytes: the magic, version 2 (not read by this build), the ring size, a valid check.
     let old = 60;
     let mut bytes = vec![0; SIZE + 2 * (old - SLOT_LEN)];
     for slot in 0..2 {
@@ -916,7 +972,7 @@ fn an_acknowledgement_stopped_at_any_byte() {
             store.push(1, &text(n));
         }
     }
-    survives_every_stop(&base, |s| s.acknowledge(3));
+    survives_every_stop(&base, |s| s.acknowledge(s.id(), 3));
 }
 
 thread_local! {
@@ -997,13 +1053,13 @@ fn eight(bytes: &mut [u8]) -> Store<'_> {
 fn a_batch_from_the_middle_returns_those_records_only() {
     let mut bytes = vec![0; SIZE];
     let mut store = eight(&mut bytes);
-    store.acknowledge(2);
+    store.acknowledge(store.id(), 2);
     for n in 8..14 {
         store.push(1, &text(n));
     }
     // The ring has wrapped by now.
     let from = store.next() - 3;
-    let batch = store.batch(from, 4000);
+    let batch = store.batch(Some(store.id()), from, 4000);
     let seqs: Vec<u32> = batch.lines().map(|line| line.seq()).collect();
     assert_eq!(seqs, [from, from + 1, from + 2]);
     assert_eq!((batch.first(), batch.next(), batch.lost()), (from, 14, 0));
@@ -1013,7 +1069,7 @@ fn a_batch_from_the_middle_returns_those_records_only() {
 fn staged(bytes: &mut [u8]) -> Store<'_> {
     let mut store = eight(bytes);
     damage(&mut store, 1);
-    assert_eq!(store.batch(4, 4000).len(), 4);
+    assert_eq!(store.batch(Some(store.id()), 4, 4000).len(), 4);
     assert_eq!((store.len(), store.lost()), (8, 0));
     store
 }
@@ -1024,12 +1080,12 @@ fn damage_below_the_number_asked_from_is_caught_by_a_full_read_acknowledge_or_op
     // first read from lower down, by the acknowledgement that frees it, or by an open.
     let mut bytes = vec![0; SIZE];
     let mut store = staged(&mut bytes);
-    assert!(store.batch(0, 4000).is_empty());
+    assert!(store.batch(Some(store.id()), 0, 4000).is_empty());
     assert_eq!((store.len(), store.lost()), (0, 8));
 
     let mut bytes = vec![0; SIZE];
     let mut store = staged(&mut bytes);
-    store.acknowledge(4);
+    store.acknowledge(store.id(), 4);
     assert_eq!((store.len(), store.lost(), store.acknowledged()), (0, 4, 4));
 
     let mut bytes = vec![0; SIZE];
@@ -1050,7 +1106,7 @@ fn a_length_that_runs_past_the_records_below_the_number_asked_from_is_damage() {
     let mut bytes = vec![0; SIZE];
     let mut store = eight(&mut bytes);
     store.buf[RING_START + 92 + 3] = 255;
-    assert!(store.batch(5, 4000).is_empty());
+    assert!(store.batch(Some(store.id()), 5, 4000).is_empty());
     assert_eq!((store.len(), store.lost()), (0, 8));
 }
 
@@ -1063,12 +1119,14 @@ fn numbers_that_run_out_start_the_store_afresh_with_the_next_id() {
     store.publish(&mut |_| {});
     assert_eq!(store.push(1, &text(0)), u32::MAX - 2);
     assert_eq!(store.push(2, &text(1)), u32::MAX - 1);
-    store.acknowledge(u32::MAX - 1);
     assert_eq!(store.push(3, &text(2)), 0);
     assert_eq!((store.id(), store.next(), store.len()), (ID + 1, 1, 1));
-    assert_eq!((store.lost(), store.acknowledged()), (1, 0));
+    assert_eq!(
+        (store.boot(), store.lost(), store.acknowledged()),
+        (1, 0, 0)
+    );
     assert_eq!(store.push(4, &text(3)), 1);
-    let batch = store.batch(u32::MAX - 1, 4000);
+    let batch = store.batch(Some(ID), u32::MAX - 1, 4000);
     assert_eq!(
         (batch.store(), batch.restarted(), batch.first()),
         (ID + 1, true, 0)
