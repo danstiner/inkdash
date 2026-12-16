@@ -258,7 +258,7 @@ pub fn needs_draw(due: Option<UtcMillis>, now: Option<UtcMillis>) -> bool {
 }
 
 /// When the minute holding `seen.now` ends; none before a clock reading. It is the local
-/// minute, by the offset in force, for the clock's digits turn with it. Before a state it is
+/// minute, by the offset in force, because the clock's digits turn with it. Before a state it is
 /// UTC's minute.
 ///
 /// Everything the time alone changes on the dashboard changes at the end of a local minute.
