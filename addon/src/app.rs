@@ -31,7 +31,8 @@ pub struct Parts<N> {
     pub home: Source,
     /// The wall clock.
     pub now: N,
-    /// Seconds added to the time in every context sent to a device; nothing else moves with it.
+    /// Seconds added to the time every context is made for, so a device's clock and zone offset
+    /// move together. The home's dates, the weather and the day labels stay on the real clock.
     pub clock_skew_s: i64,
     pub timing: Timing,
     /// The images to offer, if any.
@@ -77,9 +78,9 @@ where
         move |_, given| server::token_matches(&token, given),
         state_rx,
         move || {
-            shape::skewed(
-                shape::context(&zone_rx.borrow(), context_now()),
-                clock_skew_s,
+            shape::context(
+                &zone_rx.borrow(),
+                shape::skewed(context_now(), clock_skew_s),
             )
         },
         timing,

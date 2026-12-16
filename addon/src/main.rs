@@ -30,6 +30,8 @@ const QUIET_LIMIT: Duration = Duration::from_secs(5 * 60);
 const UPGRADE_WITHIN: Duration = Duration::from_secs(10);
 
 const DEFAULT_PORT: u16 = 8766;
+/// The largest clock skew the flag takes, in seconds: a year.
+const SKEW_MAX_S: u64 = 366 * 24 * 60 * 60;
 /// Where the image holds the release `scripts/addon-bundle.sh` put in the bundle.
 const BUNDLED_RELEASE: &str = "/release";
 
@@ -77,9 +79,12 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--release" => out.release = Some(value.into()),
             "--bind" => out.bind = value,
             "--dev-clock-skew-s" => {
-                let skew = value
+                let skew: i64 = value
                     .parse()
                     .map_err(|_| "--dev-clock-skew-s needs whole seconds")?;
+                if skew.unsigned_abs() > SKEW_MAX_S {
+                    return Err("--dev-clock-skew-s must be within a year".into());
+                }
                 out.clock_skew_s = Some(skew);
             }
             "--port" => out.port = value.parse().map_err(|_| "--port needs a port number")?,
@@ -271,5 +276,12 @@ mod tests {
         assert_eq!(args(&[]).clock_skew_s, None);
         assert_eq!(args(&["--dev-clock-skew-s", "-90"]).clock_skew_s, Some(-90));
         assert!(parse_args(["--dev-clock-skew-s", "x"].map(String::from).into_iter()).is_err());
+        let a_year = SKEW_MAX_S.to_string();
+        assert_eq!(
+            args(&["--dev-clock-skew-s", &a_year]).clock_skew_s,
+            Some(366 * 86_400)
+        );
+        let past = (SKEW_MAX_S + 1).to_string();
+        assert!(parse_args(["--dev-clock-skew-s", &past].map(String::from).into_iter()).is_err());
     }
 }
