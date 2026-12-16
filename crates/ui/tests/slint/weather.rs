@@ -159,7 +159,7 @@ fn widest(app: &ui::App) -> Widths {
     );
     let lines = numbers
         .iter()
-        .flat_map(|h| numbers.iter().map(move |l| format!("{h} / {l}")));
+        .flat_map(|h| numbers.iter().map(move |l| format!("{h}/{l}")));
     Widths {
         figure: most(&mut numbers.iter().cloned(), &headline),
         high_low: most(&mut lines.collect::<Vec<_>>().into_iter(), &body),

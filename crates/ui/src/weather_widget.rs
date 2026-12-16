@@ -75,8 +75,9 @@ impl Shown {
         }
         changed |= self.figure.keep(&scratch);
         scratch.clear();
+        // Today's high and low are written like a row's: no spaces around the slash.
         if let Some(t) = today {
-            let _ = write!(scratch, "{} / {}", t.high, t.low);
+            let _ = write!(scratch, "{}/{}", t.high, t.low);
         }
         changed |= self.high_low.keep(&scratch);
         for (kept, row) in self.rows.iter_mut().zip(view_rows(view)) {
@@ -462,7 +463,7 @@ mod tests {
         assert!(s.update(Some(&v)));
         assert!(!s.update(Some(&v)));
         assert_eq!(s.figure.text, "23°");
-        assert_eq!(s.high_low.text, "20° / 10°");
+        assert_eq!(s.high_low.text, "20°/10°");
         assert_eq!(s.rows[2].rest.text, "/13°");
     }
 
@@ -471,7 +472,7 @@ mod tests {
         let mut s = shown();
         s.update(at_hour(&forecast(None), 10).as_ref());
         assert_eq!(s.figure.text, "");
-        assert_eq!(s.high_low.text, "20° / 10°");
+        assert_eq!(s.high_low.text, "20°/10°");
         let w = widths(0.0, 140.7, 71.9, 66.1, 86.4);
         let at = layout(SLOT, TODAY_LEFT, MARK, &w);
         assert_eq!(at.today_end, (TODAY_LEFT + w.high_low).round());
