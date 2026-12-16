@@ -4727,6 +4727,7 @@ dependencies = [
  "skrifa 0.50.0",
  "slint",
  "slint-build",
+ "timesync",
  "zeno",
 ]
 

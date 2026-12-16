@@ -312,14 +312,14 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
         let cleared = speaking && waker.clear_offline();
         if change == Change::Time
             && let Some(sample) = link.time()
-            && clock::set(sample.at(Instant::now()))
+            && clock::heard(sample).wake
         {
             owed.borrow_mut().wake();
         }
-        let due = owed.borrow_mut().change(change, cleared);
-        // A wake with no new data is a post until the UI has a bare wake.
-        if due != Due::Nothing {
-            post(waker, link);
+        match owed.borrow_mut().change(change, cleared) {
+            Due::Nothing => {}
+            Due::Wake => waker.wake(),
+            Due::Post => post(waker, link),
         }
         match change {
             Change::Connected => {

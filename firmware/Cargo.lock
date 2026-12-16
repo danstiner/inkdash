@@ -1456,6 +1456,7 @@ dependencies = [
  "sha2",
  "sht4x",
  "slint",
+ "timesync",
  "ui",
 ]
 

@@ -91,31 +91,43 @@ impl Live {
     /// How long the loop may wait with nothing to do: until the next visible change.
     pub fn wait(&self) -> Duration {
         let state = self.held.state();
-        let seen = seen(&self.held, state.as_ref(), (self.offline, self.updating));
+        let now = clock::now();
+        let seen = seen(
+            &self.held,
+            state.as_ref(),
+            now,
+            (self.offline, self.updating),
+        );
         dashboard::change_in(&seen).map_or(IDLE, clock::real)
     }
 
-    /// Draws what a post or the time has changed since the last call.
+    /// Draws what a post or the time has changed since the last call. The clock is stepped
+    /// first, so the cycle reads one time and the clock does not move under it.
     pub fn poll(&mut self, runner: &mut Runner<ui::App, Device>, io: &Io) {
+        let reading = clock::wake();
+        let now = reading.now;
         let posted = io.take_update(&mut self.spare);
         if posted {
             std::mem::swap(&mut self.held, &mut self.spare);
         }
-        let ticked = matches!((self.due, clock::now()), (Some(due), Some(now)) if now >= due);
+        let ticked = matches!((self.due, now), (Some(due), Some(now)) if now >= due);
         // Read after the take: a post that ends the mark has cleared it already.
         let offline = io.offline();
         let updating = io.updating();
         let marked = offline != self.offline || updating != self.updating;
-        if !posted && !ticked && !marked {
+        if !posted && !ticked && !marked && !reading.stepped {
             return;
         }
         let state = self.held.state();
-        let seen = seen(&self.held, state.as_ref(), (offline, updating));
+        let seen = seen(&self.held, state.as_ref(), now, (offline, updating));
         let text = dashboard::clock_text(&seen, &mut self.widest);
         self.due = dashboard::changes_at(&seen);
         // `show` gives the app what this keeps.
         let weather = self.weather.update(dashboard::weather_view(&seen).as_ref());
         if text == self.drawn && !marked && !weather {
+            if reading.stepped {
+                log::debug!("clock stepped: unchanged");
+            }
             if posted {
                 log::debug!("state: unchanged");
             }
@@ -169,13 +181,14 @@ impl Live {
 fn seen<'a>(
     held: &'a Update,
     state: Option<&'a DashState<'a>>,
+    now: Option<UtcMillis>,
     (offline, updating): (bool, bool),
 ) -> Seen<'a> {
     Seen {
         state,
         heard: held.heard,
         last_heard: held.last_heard,
-        now: clock::now(),
+        now,
         offline,
         updating,
     }
