@@ -4497,6 +4497,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "timesync"
+version = "0.1.0"
+dependencies = [
+ "protocol",
+]
+
+[[package]]
 name = "tiny-skia"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
