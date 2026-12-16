@@ -244,10 +244,11 @@ pub fn cleanup_due(today: i64, last_cleaned: Option<i64>) -> bool {
     last_cleaned.is_some_and(|last| today > last)
 }
 
-/// Whether the dashboard is to be drawn again at `now`. `due` is the end of the minute it was
-/// last drawn for, and it is drawn again once `now` is outside that minute: past its end, or
-/// before its start when the clock was stepped back. With only one of the two set the clock
-/// has just been set, and it is drawn; with neither there is nothing to draw.
+/// Whether the dashboard is to be drawn again at `now`. `due` is the end of the minute drawn,
+/// the one it was last drawn for, and it is drawn again once `now` is outside that minute:
+/// past its end, or before its start when the clock was stepped back. With only one of the
+/// two set the clock has just been set, and it is drawn; with neither there is nothing to
+/// draw.
 pub fn needs_draw(due: Option<UtcMillis>, now: Option<UtcMillis>) -> bool {
     match (due, now) {
         (None, None) => false,

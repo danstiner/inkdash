@@ -2,7 +2,7 @@
 //! clock. `pages/gallery.rs` has the same interface.
 //!
 //! The loop wakes for a touch, a post from the link thread (`io::Waker`), a bare wake from it
-//! (the clock was stepped) and the end of the minute on the panel (`Live::wait`).
+//! (the clock was stepped) and the end of the minute drawn (`Live::wait`).
 
 use std::time::{Duration, Instant};
 
@@ -16,10 +16,6 @@ use crate::clock;
 use crate::device::Device;
 use crate::io::Io;
 use crate::live::Update;
-
-/// A wait that ends only with a wake. An hour, for `pthread_cond_timedwait` counts the wait
-/// in milliseconds of a 32-bit `long` (24 days at most) and a larger one wraps and returns at once.
-const IDLE: Duration = Duration::from_secs(3600);
 
 /// The only page.
 #[derive(Clone, Copy, PartialEq)]
@@ -60,12 +56,13 @@ pub struct Live {
     widest: Widest,
     /// The weather widget's texts, the ones on the panel.
     weather: Shown,
+    /// The clock's text, as it is on the panel.
     drawn: ClockText,
     /// Whether the mark that the add-on is out of reach is on the panel.
     offline: bool,
     /// Whether the update icon is on the panel.
     updating: bool,
-    /// The end of the minute the dashboard was last drawn for.
+    /// The end of the minute drawn, the one the dashboard was last drawn for.
     due: Option<UtcMillis>,
     /// The local day of the last cleanup, or of the first look.
     cleaned: Option<i64>,
@@ -88,18 +85,9 @@ impl Live {
         }
     }
 
-    /// How long the loop may wait with nothing to do: until the minute on the panel ends, by
-    /// the clock as it is now. A minute that has ended waits no time.
-    pub fn wait(&self) -> Duration {
-        match (self.due, clock::now()) {
-            (Some(due), Some(now)) => dashboard::wait_until(due, now),
-            _ => IDLE,
-        }
-    }
-
     /// Draws what a post or the time has changed since the last call. The clock is read once,
     /// at the top, and the cycle draws from that time. The time changes something only when it
-    /// leaves the minute on the panel: at the minute's end, or when the clock is stepped.
+    /// leaves the minute drawn: at the minute's end, or when the clock is stepped.
     pub fn poll(&mut self, runner: &mut Runner<ui::App, Device>, io: &Io) {
         let now = clock::now();
         let posted = io.take_update(&mut self.spare);
@@ -172,4 +160,17 @@ impl Live {
             }
         }
     }
+
+    /// How long the loop may wait with nothing to do: until the minute drawn ends, by the
+    /// clock as it is now. A minute that has ended waits no time.
+    pub fn wait(&self) -> Duration {
+        match (self.due, clock::now()) {
+            (Some(due), Some(now)) => dashboard::wait_until(due, now),
+            _ => IDLE,
+        }
+    }
 }
+
+/// A wait that ends only with a wake. An hour, for `pthread_cond_timedwait` counts the wait
+/// in milliseconds of a 32-bit `long` (24 days at most) and a larger one wraps and returns at once.
+const IDLE: Duration = Duration::from_secs(3600);

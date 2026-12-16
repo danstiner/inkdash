@@ -32,10 +32,10 @@ pub fn now() -> Option<UtcMillis> {
     })))
 }
 
-/// For the link thread: measures `beacon` against the clock. A first time, or one far off,
-/// steps the clock now and says so, for the caller to wake the UI. A small offset is kept for
-/// `apply_pending`.
-pub fn heard(beacon: TimeBeacon) -> bool {
+/// For the link thread: measures `beacon` against the clock and returns whether it stepped the
+/// clock. A first time, or one far off, steps the clock now, and the caller wakes the UI. A
+/// small offset is kept for `apply_pending`.
+pub fn measure(beacon: TimeBeacon) -> bool {
     let (local, stepped) = {
         let mut sync = lock();
         let local = now();
