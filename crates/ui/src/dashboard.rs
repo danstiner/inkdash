@@ -22,9 +22,7 @@ pub const WIDGETS: [WidgetKind; 9] = {
 };
 
 const DAY_MS: i64 = 86_400_000;
-
-/// Days back from which the line stops dating the last word.
-const STALE_DAYS: i64 = 7;
+const MINUTE_MS: i64 = 60_000;
 
 /// How the link to the add-on stands: `link::Status`, and having no settings (`NotSetUp`).
 /// `ui` has its own enum so that it need not build `link`.
@@ -262,22 +260,40 @@ pub fn cleanup_due(today: i64, last_cleaned: Option<i64>) -> bool {
     last_cleaned.is_some_and(|last| today > last)
 }
 
+/// Whether the dashboard is to be drawn again at `now`. `due` is the end of the minute it was
+/// last drawn for, and it is drawn again once `now` is outside that minute: past its end, or
+/// before its start when the clock was stepped back. With only one of the two set the clock
+/// has just been set, and it is drawn; with neither there is nothing to draw.
+pub fn needs_draw(due: Option<UtcMillis>, now: Option<UtcMillis>) -> bool {
+    match (due, now) {
+        (None, None) => false,
+        (Some(due), Some(now)) => now.0 >= due.0 || now.0 < due.0.saturating_sub(MINUTE_MS),
+        _ => true,
+    }
+}
+
+/// When the minute holding `seen.now` ends; none before a clock reading. It is the local
+/// minute, by the offset in force, for the clock's digits turn with it. Before a state it is
+/// UTC's minute.
+///
+/// Everything the time alone changes on the dashboard changes at the end of a local minute.
+/// The digits do. The clock's labels and the weather's days change at a local midnight or a
+/// change of offset, and the weather's reading comes and goes at the minute its times are
+/// rounded to. A change that fell inside a minute would show at the minute's end.
+pub fn minute_ends(seen: &Seen) -> Option<UtcMillis> {
+    let now = seen.now?;
+    let offset = seen
+        .state
+        .map_or(0, |state| offset_ms(&state.context.tz, now));
+    let next = now.0.saturating_add(offset).div_euclid(MINUTE_MS) + 1;
+    Some(UtcMillis(
+        next.saturating_mul(MINUTE_MS).saturating_sub(offset),
+    ))
+}
+
 /// How long from `now` until `due`: no time when it is already past.
 pub fn wait_until(due: UtcMillis, now: UtcMillis) -> Duration {
     Duration::from_millis(due.0.saturating_sub(now.0).max(0) as u64)
-}
-
-/// When what the dashboard shows next changes with no word from the add-on: the clock's next
-/// minute or day, or the weather's next change.
-pub fn changes_at(seen: &Seen) -> Option<UtcMillis> {
-    [
-        minute_changes_at(seen),
-        labels_change_at(seen),
-        weather_changes_at(seen),
-    ]
-    .into_iter()
-    .flatten()
-    .min()
 }
 
 /// What the weather says at `seen.now`: none before a state and a clock reading, and none when
@@ -293,56 +309,9 @@ pub fn weather_view<'a>(seen: &Seen<'a>) -> Option<View<'a>> {
     )
 }
 
-/// When the weather next changes with no word from the add-on.
-fn weather_changes_at(seen: &Seen) -> Option<UtcMillis> {
-    let (state, now) = (seen.state?, seen.now?);
-    let at = weather::changes_at(&weather(state)?, &state.context.tz, seconds(now))?;
-    Some(UtcMillis(at.0.saturating_mul(1000)))
-}
-
 /// `at` in whole seconds, as the weather has its instants.
 fn seconds(at: UtcMillis) -> UtcSeconds {
     UtcSeconds(at.0.div_euclid(1000))
-}
-
-/// The next local minute, or the change of offset that comes first: the time moves then.
-fn minute_changes_at(seen: &Seen) -> Option<UtcMillis> {
-    let (state, now) = (seen.state?, seen.now?);
-    let tz = &state.context.tz;
-    let offset = offset_ms(tz, now);
-    let minute = (now.0.saturating_add(offset).div_euclid(60_000) + 1) * 60_000 - offset;
-    let change = tz.next.map(|change| change.at.0).filter(|at| *at > now.0);
-    Some(UtcMillis(change.map_or(minute, |at| at.min(minute))))
-}
-
-/// When the clock next changes with no word from the add-on: a day of the clock starts,
-/// its last one ends or, while the add-on is lost, the line gains its weekday, goes stale or
-/// moves with a change of offset, for it is written in the offset in force. Waking then
-/// recomputes the midnights in the new offset. It changes at no other time, and a wake
-/// costs power.
-fn labels_change_at(seen: &Seen) -> Option<UtcMillis> {
-    let (state, now) = (seen.state?, seen.now?);
-    let tz = &state.context.tz;
-    let days = clock(state).map(|c| [c.today.starts, c.tomorrow.starts, tomorrow_ends(&c, tz)]);
-    let offset = offset_ms(tz, now);
-    let lost = (seen.heard == Heard::Lost)
-        .then_some(seen.last_heard)
-        .flatten();
-    let line = lost.and_then(|heard| {
-        let (today, heard) = (local_day(now, offset), local_day(heard, offset));
-        let day = match today.saturating_sub(heard) {
-            ..=0 => heard + 1,
-            back if back < STALE_DAYS => heard + STALE_DAYS,
-            _ => return None,
-        };
-        let midnight = UtcMillis(day.saturating_mul(DAY_MS).saturating_sub(offset));
-        Some([Some(midnight), tz.next.map(|change| change.at)])
-    });
-    let all = days
-        .into_iter()
-        .flatten()
-        .chain(line.into_iter().flatten().flatten());
-    all.filter(|at| *at > now).min()
 }
 
 /// The clock widget in its slot: the last one, when the state fills the slot twice.
@@ -546,7 +515,6 @@ mod tests {
         let mut seen = seen(&state, Heard::Online, 0, 0);
         seen.now = None;
         assert_eq!(clock_text(&seen, &mut widest()), ClockText::default());
-        assert_eq!(changes_at(&seen), None);
         assert_eq!(
             clock_text(&Seen::default(), &mut widest()),
             ClockText::default()
@@ -635,14 +603,10 @@ mod tests {
         });
         assert_eq!(time_at(&state, HOUR - 60_000), "00:59");
         assert_eq!(time_at(&state, HOUR), "02:00");
-        // The time moves at the change, not at the minute after it.
-        let next = |now| minute_changes_at(&seen(&state, Heard::Online, 0, now));
-        assert_eq!(
-            next(HOUR - 90_000),
-            Some(UtcMillis(WEDNESDAY + HOUR - 60_000))
-        );
-        assert_eq!(next(HOUR - 30_000), Some(UtcMillis(change)));
-        assert_eq!(next(HOUR), Some(UtcMillis(change + 60_000)));
+        // The change falls on a minute's end, so the time moves with it.
+        let ends = |now| minute_ends(&seen(&state, Heard::Online, 0, now));
+        assert_eq!(ends(HOUR - 30_000), Some(UtcMillis(change)));
+        assert_eq!(ends(HOUR), Some(UtcMillis(change + 60_000)));
     }
 
     #[test]
@@ -708,20 +672,54 @@ mod tests {
     }
 
     #[test]
-    fn it_changes_at_the_next_local_minute() {
+    fn the_dashboard_is_drawn_again_outside_the_minute_it_was_drawn_for() {
+        // Drawn for the minute from 60 s to 120 s.
+        let needs = |now| needs_draw(Some(UtcMillis(120_000)), Some(UtcMillis(now)));
+        assert!(!needs(60_000));
+        assert!(!needs(119_999));
+        assert!(needs(120_000));
+        assert!(needs(7_200_000));
+        // A clock that stepped back is before the minute.
+        assert!(needs(59_999));
+        assert!(needs(-7_200_000));
+        // The clock's first setting: there is a time, and nothing was drawn for one.
+        assert!(needs_draw(None, Some(UtcMillis(60_000))));
+        assert!(needs_draw(Some(UtcMillis(120_000)), None));
+        // Before it there is no time to draw for.
+        assert!(!needs_draw(None, None));
+        // The ends of the range do not panic.
+        assert!(needs_draw(Some(UtcMillis(i64::MIN)), Some(UtcMillis(0))));
+        assert!(needs_draw(Some(UtcMillis(i64::MAX)), Some(UtcMillis(0))));
+    }
+
+    #[test]
+    fn the_minute_ends_at_the_next_local_minute() {
         let state = state(None);
-        let at = |now| changes_at(&seen(&state, Heard::Online, 0, now)).map(|at| at.0 - WEDNESDAY);
+        let at = |now| minute_ends(&seen(&state, Heard::Online, 0, now)).map(|at| at.0 - WEDNESDAY);
         assert_eq!(at(0), Some(60_000));
         assert_eq!(at(59_999), Some(60_000));
         assert_eq!(at(60_000), Some(120_000));
         assert_eq!(at(-1), Some(0));
-        // Past tomorrow's end there is still a next minute.
-        assert_eq!(at(60 * HOUR + 1), Some(60 * HOUR + 60_000));
+        // A day of the clock starts at a minute's end, and so does the day after its last.
+        assert_eq!(at(24 * HOUR - 1), Some(24 * HOUR));
+        assert_eq!(at(48 * HOUR - 1), Some(48 * HOUR));
         // A clock off the minute by 30 s has its boundaries 30 s from UTC's.
         let mut odd = state;
         odd.context.tz.offset_s = 30;
-        let next = changes_at(&seen(&odd, Heard::Online, 0, 0)).map(|at| at.0 - WEDNESDAY);
-        assert_eq!(next, Some(30_000));
+        let ends = minute_ends(&seen(&odd, Heard::Online, 0, 0)).map(|at| at.0 - WEDNESDAY);
+        assert_eq!(ends, Some(30_000));
+        // Before a state the minute is UTC's, and before a clock reading there is none.
+        let unset = |now| Seen {
+            now,
+            ..Seen::default()
+        };
+        assert_eq!(
+            minute_ends(&unset(Some(UtcMillis(90_000)))),
+            Some(UtcMillis(120_000))
+        );
+        assert_eq!(minute_ends(&unset(None)), None);
+        // The end of the range does not panic.
+        let _ = minute_ends(&unset(Some(UtcMillis(i64::MAX))));
     }
 
     #[test]
@@ -733,90 +731,5 @@ mod tests {
         // A due time that passed while the cycle ran waits no time.
         assert_eq!(wait(60_000, 60_020), 0);
         assert_eq!(wait(i64::MIN, i64::MAX), 0);
-    }
-
-    #[test]
-    fn a_lost_link_still_changes_at_midnight() {
-        let state = state(None);
-        let mut lost = seen(&state, Heard::Lost, 0, 24 * HOUR - 30_000);
-        assert_eq!(
-            changes_at(&lost).map(|at| at.0 - WEDNESDAY),
-            Some(24 * HOUR)
-        );
-        lost.now = None;
-        assert_eq!(changes_at(&lost), None);
-        assert_eq!(changes_at(&Seen::default()), None);
-    }
-
-    #[test]
-    fn a_day_turning_is_also_a_minute() {
-        let state = state(None);
-        let at = |now| changes_at(&seen(&state, Heard::Online, 0, now)).map(|at| at.0 - WEDNESDAY);
-        assert_eq!(at(24 * HOUR - 1), Some(24 * HOUR));
-        // Online, the labels never wake before the minute does.
-        assert_eq!(
-            labels_change_at(&seen(&state, Heard::Online, 0, 0)).map(|at| at.0 - WEDNESDAY),
-            Some(24 * HOUR)
-        );
-        assert_eq!(at(0), Some(60_000));
-    }
-
-    #[test]
-    fn the_labels_change_when_a_day_turns() {
-        let state = state(None);
-        let at =
-            |heard, now| labels_change_at(&seen(&state, heard, 0, now)).map(|at| at.0 - WEDNESDAY);
-        assert_eq!(at(Heard::Online, -HOUR), Some(0));
-        assert_eq!(at(Heard::Online, 0), Some(24 * HOUR));
-        assert_eq!(at(Heard::Online, 24 * HOUR), Some(48 * HOUR));
-        assert_eq!(at(Heard::Online, 48 * HOUR), None);
-        // Lost two days on, the line next changes when it goes stale, not at each midnight.
-        assert_eq!(at(Heard::Lost, 50 * HOUR), Some(7 * 24 * HOUR));
-        // Lost the same day, it next changes at midnight, when it gains its weekday.
-        assert_eq!(
-            labels_change_at(&seen(&state, Heard::Lost, 0, HOUR)).map(|at| at.0 - WEDNESDAY),
-            Some(24 * HOUR)
-        );
-    }
-
-    #[test]
-    fn stale_labels_have_no_midnight_wake() {
-        let state = state(None);
-        let at = |last, now| labels_change_at(&seen(&state, Heard::Lost, last, now));
-        // Heard at Wednesday 00:00. Six days on, the line still goes stale at midnight.
-        assert_eq!(
-            at(0, 6 * 24 * HOUR + HOUR),
-            Some(UtcMillis(WEDNESDAY + 7 * 24 * HOUR))
-        );
-        // From the seventh day the line is fixed, and no clock day is left to turn.
-        assert_eq!(at(0, 7 * 24 * HOUR), None);
-        assert_eq!(at(0, 9 * 24 * HOUR + HOUR), None);
-    }
-
-    #[test]
-    fn lost_labels_wake_when_the_offset_changes() {
-        // The clocks go forward an hour at 02:00 on Friday, after the clock's days are over.
-        let mut state = state(None);
-        let change = UtcMillis(WEDNESDAY + 48 * HOUR + HOUR);
-        state.context.tz.next = Some(TimeZoneChange {
-            at: change,
-            offset_s: 7_200,
-        });
-        // Friday 00:30, lost since Wednesday: the line's time moves at the change.
-        assert_eq!(
-            labels_change_at(&seen(&state, Heard::Lost, 0, 48 * HOUR + HOUR / 2)),
-            Some(change)
-        );
-        // After it, the line next goes stale at next Wednesday's midnight in the new offset.
-        let after = 48 * HOUR + 2 * HOUR;
-        assert_eq!(
-            labels_change_at(&seen(&state, Heard::Lost, 0, after)),
-            Some(UtcMillis(WEDNESDAY + 7 * 24 * HOUR - HOUR))
-        );
-        // Online, a change of offset wakes nothing.
-        assert_eq!(
-            labels_change_at(&seen(&state, Heard::Online, 0, 48 * HOUR + HOUR / 2)),
-            None
-        );
     }
 }

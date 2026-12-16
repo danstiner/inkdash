@@ -2,7 +2,7 @@
 //! clock. `pages/gallery.rs` has the same interface.
 //!
 //! The loop wakes for a touch, a post from the link thread (`io::Waker`), a bare wake from it
-//! (the clock was stepped) and the next visible change (`Live::wait`); nothing repeats.
+//! (the clock was stepped) and the end of the minute on the panel (`Live::wait`).
 
 use std::time::{Duration, Instant};
 
@@ -65,7 +65,7 @@ pub struct Live {
     offline: bool,
     /// Whether the update icon is on the panel.
     updating: bool,
-    /// When the clock next changes, as of the last look.
+    /// The end of the minute the dashboard was last drawn for.
     due: Option<UtcMillis>,
     /// The local day of the last cleanup, or of the first look.
     cleaned: Option<i64>,
@@ -88,8 +88,8 @@ impl Live {
         }
     }
 
-    /// How long the loop may wait with nothing to do: until the next visible change, as the
-    /// last cycle found it. A change that came due since then waits no time.
+    /// How long the loop may wait with nothing to do: until the minute on the panel ends, by
+    /// the clock as it is now. A minute that has ended waits no time.
     pub fn wait(&self) -> Duration {
         match (self.due, clock::now()) {
             (Some(due), Some(now)) => dashboard::wait_until(due, now),
@@ -98,25 +98,25 @@ impl Live {
     }
 
     /// Draws what a post or the time has changed since the last call. The clock is read once,
-    /// at the top, and the cycle draws from that time.
+    /// at the top, and the cycle draws from that time. The time changes something only when it
+    /// leaves the minute on the panel: at the minute's end, or when the clock is stepped.
     pub fn poll(&mut self, runner: &mut Runner<ui::App, Device>, io: &Io) {
         let now = clock::now();
         let posted = io.take_update(&mut self.spare);
         if posted {
             std::mem::swap(&mut self.held, &mut self.spare);
         }
-        let ticked = matches!((self.due, now), (Some(due), Some(now)) if now >= due);
         // Read after the take: a post that ends the mark has cleared it already.
         let offline = io.offline();
         let updating = io.updating();
         let marked = offline != self.offline || updating != self.updating;
-        if !posted && !ticked && !marked {
+        if !posted && !dashboard::needs_draw(self.due, now) && !marked {
             return;
         }
         let state = self.held.state();
         let seen = seen(&self.held, state.as_ref(), now, (offline, updating));
         let text = dashboard::clock_text(&seen, &mut self.widest);
-        self.due = dashboard::changes_at(&seen);
+        self.due = dashboard::minute_ends(&seen);
         // `show` gives the app what this keeps.
         let weather = self.weather.update(dashboard::weather_view(&seen).as_ref());
         if text == self.drawn && !marked && !weather {

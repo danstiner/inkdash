@@ -629,6 +629,47 @@ mod tests {
         assert_eq!(changes_at(&f, &EST, utc(2026, 12, 9, 13, 0)), Some(into));
     }
 
+    /// The dashboard looks again at the end of each local minute and at no other time.
+    #[test]
+    fn the_view_changes_only_at_the_end_of_a_local_minute() {
+        let mut gapped = days(4);
+        gapped[1] = Day::EMPTY;
+        let shapes = [days(4), gapped, days(1)];
+        // Each zone with the date its change falls on, so the sweep steps across the change.
+        let zones = [
+            (EST, dec(9)),
+            (spring_forward(), date(2026, 9, 6)),
+            (fall_back(), date(2026, 4, 5)),
+            (half_past_midnight_back(), date(2026, 4, 5)),
+            (skipped_day(), date(2026, 12, 30)),
+        ];
+        for (tz, changes) in zones {
+            for back in -3..=1 {
+                let date = changes.saturating_add(back);
+                let noon = UtcSeconds(i64::from(date.0) * DAY_S + 12 * 3600);
+                for days in &shapes {
+                    for current in [None, reading(5, noon + 37), reading(5, noon + DAY_S)] {
+                        let f = forecast(date, days, current);
+                        // The zones are whole hours from UTC, so each step starts a minute.
+                        let mut t = noon - 2 * DAY_S;
+                        while t < noon + 3 * DAY_S {
+                            let first = view_at(&f, &tz, t);
+                            for s in [1, 30, 59] {
+                                assert_eq!(
+                                    view_at(&f, &tz, t + s),
+                                    first,
+                                    "date {} at {t}",
+                                    date.0
+                                );
+                            }
+                            t = t + 60;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_view_does_not_change_before_changes_at() {
         let mut gapped = days(4);
