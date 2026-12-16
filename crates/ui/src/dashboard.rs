@@ -245,35 +245,27 @@ pub fn cleanup_due(today: i64, last_cleaned: Option<i64>) -> bool {
 }
 
 /// Whether the dashboard is to be drawn again at `now`. `due` is the end of the minute drawn,
-/// the one it was last drawn for, and it is drawn again once `now` is outside that minute:
-/// past its end, or before its start when the clock was stepped back. With only one of the
-/// two set the clock has just been set, and it is drawn; with neither there is nothing to
-/// draw.
-pub fn needs_draw(due: Option<UtcMillis>, now: Option<UtcMillis>) -> bool {
+/// the one it was last drawn for, and it is drawn again once `now` reaches `due`.
+///
+/// A clock that was set back is before `due`. It holds the minute drawn while it is no more
+/// than `correction` before that minute's start, and is drawn again when it is further back.
+/// `correction` is the largest offset the clock is corrected by without a step. Such a
+/// correction comes at the end of a cycle, often one that has just drawn, and drawing for it
+/// would put the minute before on the panel and then the same minute again. A clock further
+/// back than that was stepped, and the dashboard is drawn for its time.
+///
+/// With only one of `due` and `now` set the clock has just been set, and the dashboard is
+/// drawn; with neither there is nothing to draw.
+pub fn needs_draw(due: Option<UtcMillis>, now: Option<UtcMillis>, correction: Duration) -> bool {
     match (due, now) {
         (None, None) => false,
-        (Some(due), Some(now)) => now.0 >= due.0 || now.0 < due.0.saturating_sub(MINUTE_MS),
+        (Some(due), Some(now)) => {
+            let start = due.0.saturating_sub(MINUTE_MS);
+            let correction = i64::try_from(correction.as_millis()).unwrap_or(i64::MAX);
+            now.0 >= due.0 || now.0 < start.saturating_sub(correction)
+        }
         _ => true,
     }
-}
-
-/// When the minute holding `seen.now` ends; none before a clock reading. It is the local
-/// minute, by the offset in force, because the clock's digits turn with it. Before a state it is
-/// UTC's minute.
-///
-/// Everything the time alone changes on the dashboard changes at the end of a local minute.
-/// The digits do. The clock's labels and the weather's days change at a local midnight or a
-/// change of offset, and the weather's reading comes and goes at the minute its times are
-/// rounded to. A change that fell inside a minute would show at the minute's end.
-pub fn minute_ends(seen: &Seen) -> Option<UtcMillis> {
-    let now = seen.now?;
-    let offset = seen
-        .state
-        .map_or(0, |state| offset_ms(&state.context.tz, now));
-    let next = now.0.saturating_add(offset).div_euclid(MINUTE_MS) + 1;
-    Some(UtcMillis(
-        next.saturating_mul(MINUTE_MS).saturating_sub(offset),
-    ))
 }
 
 /// How long from `now` until `due`: no time when it is already past.
@@ -581,10 +573,6 @@ mod tests {
         });
         assert_eq!(time_at(&state, HOUR - 60_000), "00:59");
         assert_eq!(time_at(&state, HOUR), "02:00");
-        // The change falls on a minute's end, so the time moves with it.
-        let ends = |now| minute_ends(&seen(&state, now));
-        assert_eq!(ends(HOUR - 30_000), Some(UtcMillis(change)));
-        assert_eq!(ends(HOUR), Some(UtcMillis(change + 60_000)));
     }
 
     #[test]
@@ -650,54 +638,36 @@ mod tests {
     }
 
     #[test]
-    fn the_dashboard_is_drawn_again_outside_the_minute_it_was_drawn_for() {
-        // Drawn for the minute from 60 s to 120 s.
-        let needs = |now| needs_draw(Some(UtcMillis(120_000)), Some(UtcMillis(now)));
-        assert!(!needs(60_000));
-        assert!(!needs(119_999));
-        assert!(needs(120_000));
-        assert!(needs(7_200_000));
-        // A clock that stepped back is before the minute.
-        assert!(needs(59_999));
-        assert!(needs(-7_200_000));
+    fn the_dashboard_is_drawn_again_when_the_clock_leaves_the_minute_drawn() {
+        // Drawn for the minute from 600 s to 660 s, with corrections of up to 60 s.
+        let (start, due, correction) = (600_000, 660_000, Duration::from_secs(60));
+        let needs = |now| needs_draw(Some(UtcMillis(due)), Some(UtcMillis(now)), correction);
+        assert!(!needs(start));
+        assert!(!needs(due - 1));
+        assert!(needs(due));
+        // A correction forward past the minute's end draws.
+        assert!(needs(due + 30_000));
+        // A correction back holds the minute drawn, up to the largest one from its start.
+        assert!(!needs(start - 1));
+        assert!(!needs(start - 60_000));
+        // A millisecond further back the clock was stepped, and the dashboard is drawn.
+        assert!(needs(start - 60_001));
+        assert!(needs(start - 7_200_000));
+        // With no correction allowed for, the minute drawn holds only inside itself.
+        let exact = |now| needs_draw(Some(UtcMillis(due)), Some(UtcMillis(now)), Duration::ZERO);
+        assert!(!exact(start));
+        assert!(exact(start - 1));
         // The clock's first setting: there is a time, and nothing was drawn for one.
-        assert!(needs_draw(None, Some(UtcMillis(60_000))));
-        assert!(needs_draw(Some(UtcMillis(120_000)), None));
+        assert!(needs_draw(None, Some(UtcMillis(start)), correction));
+        assert!(needs_draw(Some(UtcMillis(due)), None, correction));
         // Before it there is no time to draw for.
-        assert!(!needs_draw(None, None));
+        assert!(!needs_draw(None, None, correction));
         // The ends of the range do not panic.
-        assert!(needs_draw(Some(UtcMillis(i64::MIN)), Some(UtcMillis(0))));
-        assert!(needs_draw(Some(UtcMillis(i64::MAX)), Some(UtcMillis(0))));
-    }
-
-    #[test]
-    fn the_minute_ends_at_the_next_local_minute() {
-        let state = state(None);
-        let at = |now| minute_ends(&seen(&state, now)).map(|at| at.0 - WEDNESDAY);
-        assert_eq!(at(0), Some(60_000));
-        assert_eq!(at(59_999), Some(60_000));
-        assert_eq!(at(60_000), Some(120_000));
-        assert_eq!(at(-1), Some(0));
-        // A day of the clock starts at a minute's end, and so does the day after its last.
-        assert_eq!(at(24 * HOUR - 1), Some(24 * HOUR));
-        assert_eq!(at(48 * HOUR - 1), Some(48 * HOUR));
-        // A clock off the minute by 30 s has its boundaries 30 s from UTC's.
-        let mut odd = state;
-        odd.context.tz.offset_s = 30;
-        let ends = minute_ends(&seen(&odd, 0)).map(|at| at.0 - WEDNESDAY);
-        assert_eq!(ends, Some(30_000));
-        // Before a state the minute is UTC's, and before a clock reading there is none.
-        let unset = |now| Seen {
-            now,
-            ..Seen::default()
-        };
-        assert_eq!(
-            minute_ends(&unset(Some(UtcMillis(90_000)))),
-            Some(UtcMillis(120_000))
-        );
-        assert_eq!(minute_ends(&unset(None)), None);
-        // The end of the range does not panic.
-        let _ = minute_ends(&unset(Some(UtcMillis(i64::MAX))));
+        for due in [i64::MIN, i64::MAX] {
+            for correction in [Duration::ZERO, correction, Duration::MAX] {
+                let _ = needs_draw(Some(UtcMillis(due)), Some(UtcMillis(0)), correction);
+            }
+        }
     }
 
     #[test]

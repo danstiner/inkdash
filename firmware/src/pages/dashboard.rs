@@ -6,6 +6,7 @@
 
 use std::time::{Duration, Instant};
 
+use link::STEP_THRESHOLD;
 use protocol::UtcMillis;
 use render::{Cleanup, Event, Runner};
 use ui::clock::Widest;
@@ -62,7 +63,8 @@ pub struct Live {
     offline: bool,
     /// Whether the update icon is on the panel.
     updating: bool,
-    /// The end of the minute drawn, the one the dashboard was last drawn for.
+    /// The end of the minute drawn, the one the dashboard was last drawn for. None before a
+    /// state and a clock reading.
     due: Option<UtcMillis>,
     /// The local day of the last cleanup, or of the first look.
     cleaned: Option<i64>,
@@ -98,7 +100,7 @@ impl Live {
         let offline = io.offline();
         let updating = io.updating();
         let marked = offline != self.offline || updating != self.updating;
-        if !posted && !dashboard::needs_draw(self.due, now) && !marked {
+        if !posted && !dashboard::needs_draw(self.due, now, STEP_THRESHOLD) && !marked {
             return;
         }
         let state = self.held.state();
@@ -109,7 +111,15 @@ impl Live {
             updating,
         };
         let text = dashboard::clock_text(&seen, &mut self.widest);
-        self.due = dashboard::minute_ends(&seen);
+        // Everything the time alone changes falls on a minute: the digits, the clock's labels
+        // and the weather's days at a local midnight or a change of offset, and the weather's
+        // reading at the minute its times are rounded to. A change that fell inside a minute
+        // would show at the next one. With no state the time changes nothing, and the loop
+        // waits for a wake.
+        self.due = match (&state, now) {
+            (Some(_), Some(now)) => Some(now.next_minute()),
+            _ => None,
+        };
         // `show` gives the app what this keeps.
         let weather = self.weather.update(dashboard::weather_view(&seen).as_ref());
         if text == self.drawn && !marked && !weather {
@@ -162,7 +172,8 @@ impl Live {
     }
 
     /// How long the loop may wait with nothing to do: until the minute drawn ends, by the
-    /// clock as it is now. A minute that has ended waits no time.
+    /// clock as it is now. A minute that has ended waits no time, and with no minute drawn
+    /// the wait ends only with a wake.
     pub fn wait(&self) -> Duration {
         match (self.due, clock::now()) {
             (Some(due), Some(now)) => dashboard::wait_until(due, now),
