@@ -11,10 +11,10 @@ use crate::dashboard::slots;
 use crate::looks::pipeline;
 use crate::{Kept, ink_inside, page, say, show};
 
-/// The coldest and hottest temperatures the widget must hold, in whole degrees, today and in
-/// the rows. The widest case is a cold one: a figure such as −38° with Wed and −40° in the rows.
-const COLDEST: i16 = -40;
-const HOTTEST: i16 = 140;
+/// The temperatures, in whole degrees, that the widget is checked to fit in its slot, today and
+/// in the rows. The widest of them is a cold figure such as −38° with Wed and −40° in the rows.
+/// A temperature outside this range still shows; the rows may run past the slot's edge.
+const FITS: std::ops::RangeInclusive<i16> = -40..=140;
 
 /// The sample home's forecast with its first day on `date`, in the sample's clock. The
 /// reading is from 09:00 that day.
@@ -147,7 +147,7 @@ fn widest(app: &ui::App) -> Widths {
     };
     // Today and the rows hold the same range, so one list serves both.
     let numbers: Vec<String> = std::iter::once(None)
-        .chain((COLDEST..=HOTTEST).map(Some))
+        .chain(FITS.map(Some))
         .map(text)
         .collect();
     let most = |texts: &mut dyn Iterator<Item = String>, width: &dyn Fn(&str) -> f32| -> f32 {
