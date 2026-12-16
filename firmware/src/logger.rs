@@ -12,9 +12,14 @@
 //! Each line this logger prints also goes into the kept store once `kept_log::open` has run,
 //! at the same level rule, cut to `logstore::MAX_TEXT` bytes. ESP-IDF's own C log lines and the
 //! lines printed before the store opens are not kept.
+//!
+//! [`install_panic_hook`] puts a panic's message through the same path, and the task watchdog's
+//! firing is reported on the next line logged after it (see [`esp_task_wdt_isr_user_handler`]).
 
 use std::fmt::{self, Write as _};
 use std::io::Write;
+use std::panic::PanicHookInfo;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, TryLockError};
 
 use esp_idf_svc::systime::EspSystemTime;
@@ -39,6 +44,11 @@ impl log::Log for Logger {
     fn log(&self, record: &Record) {
         if record.level() > Level::Warn && record.target().starts_with("esp_idf_") {
             return;
+        }
+        // Before this line takes the console's lock: the report is a line of its own, and the
+        // flag is cleared first, so it is made once.
+        if WATCHDOG_FIRED.swap(false, Ordering::AcqRel) {
+            log::error!(target: "task_wdt", "the task watchdog fired: a task did not run in time");
         }
         let letter = match record.level() {
             Level::Error => 'E',
@@ -88,6 +98,43 @@ pub fn init() {
     // A second install fails and leaves the first.
     let _ = log::set_logger(&Logger);
     log::set_max_level(LEVEL);
+}
+
+/// Installs a panic hook that logs the panic's place and message at error level, through the
+/// logger, so the line is on the console and in the store before the abort. Call it once the
+/// store is open. The default hook is not chained: it would print the same text a second time.
+///
+/// The hook cannot hang. The console's lock is re-entrant for the panicking thread, and another
+/// thread holds it only for the length of a line. The copy buffer's and the store's locks are
+/// only tried, so a panic inside a push, or while the buffer is in use, prints the line and
+/// skips the store. Either way the hook returns and the panic aborts.
+pub fn install_panic_hook() {
+    std::panic::set_hook(Box::new(log_panic));
+}
+
+/// The panic hook: one line, `panicked at <file>:<line>:<column>: <message>`.
+fn log_panic(info: &PanicHookInfo<'_>) {
+    let message = info.payload_as_str().unwrap_or("(not a string)");
+    match info.location() {
+        Some(at) => log::error!(target: "panic", "panicked at {at}: {message}"),
+        None => log::error!(target: "panic", "panicked: {message}"),
+    }
+}
+
+/// Set by the task watchdog's interrupt, cleared by the next line logged.
+static WATCHDOG_FIRED: AtomicBool = AtomicBool::new(false);
+
+/// ESP-IDF's task watchdog calls this, in its interrupt, when a task has not run in time. With
+/// this configuration it then prints its own report and does not restart. The report does not
+/// pass through this logger, so the interrupt only sets a flag, which is all it can do: no lock,
+/// no allocation, no logging. The next line logged first reports the firing, in the log and
+/// the store.
+///
+/// The function sits in IRAM so that it runs when the flash cache is off.
+#[unsafe(no_mangle)]
+#[unsafe(link_section = ".iram1.task_wdt_user")]
+extern "C" fn esp_task_wdt_isr_user_handler() {
+    WATCHDOG_FIRED.store(true, Ordering::Release);
 }
 
 /// How much of a line the store's copy holds: the most the store keeps of one. It may keep less,

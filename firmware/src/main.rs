@@ -74,6 +74,7 @@ fn start() -> anyhow::Result<()> {
     sys::link_patches();
     logger::init();
     kept_log::open();
+    logger::install_panic_hook();
     #[cfg(not(feature = "bench"))]
     net::quiet_idf();
     // The flag is read and cleared at once, so a crash on the way leads to a normal boot.
@@ -126,6 +127,8 @@ fn start() -> anyhow::Result<()> {
     ThreadSpawnConfiguration::default().set()?;
     ui?;
     log::debug!("UI thread spawned");
+    #[cfg(feature = "crash-test")]
+    crash_test()?;
     rails.cycle()?;
     log::debug!("rails up");
     // A UI thread that has already stopped has no use for it.
@@ -584,4 +587,21 @@ fn log_press(t: &PressTiming, inks: &mut VecDeque<Duration>) {
         sorted[sorted.len() / 2].as_millis(),
         sorted.len()
     );
+}
+
+/// Seconds after start-up that the `crash-test` build panics, by which time the link is up.
+#[cfg(feature = "crash-test")]
+const CRASH_AFTER: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Starts a thread that panics once, [`CRASH_AFTER`] from now.
+#[cfg(feature = "crash-test")]
+fn crash_test() -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("crash-test".into())
+        .stack_size(8 * 1024)
+        .spawn(|| {
+            std::thread::sleep(CRASH_AFTER);
+            panic!("crash-test: the panic the build is for");
+        })
+        .map(drop)
 }

@@ -50,6 +50,9 @@ short-backoff = []
 profile = ["bench", "bench/profile", "dep:profile", "profile?/on"]
 # A second GC16 after each page change, to clear ghosts.
 clear-ghost = []
+# Test builds only: panics once, 20 s after start-up, to see the panic's message kept across the
+# restart: FEATURES=crash-test scripts/flash.sh. Never in the default features or a product build.
+crash-test = []
 # The log at debug, for every crate: FEATURES=debug-log scripts/flash.sh.
 debug-log = []
 
