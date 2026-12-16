@@ -82,7 +82,7 @@ fn the_weather_view_allocates_nothing() {
     let mut out = String::with_capacity(256);
 
     let before = calls();
-    let shown = view(&forecast, Some(&Locale::FALLBACK), &tz, now, Some(now)).unwrap();
+    let shown = view(&forecast, Some(&Locale::FALLBACK), &tz, now).unwrap();
     let _ = changes_at(&forecast, &tz, now);
     write!(
         out,
@@ -125,17 +125,17 @@ fn the_weather_widget_keeps_a_view_without_allocating() {
     let mut shown = Shown::new(560.0, 107.0, 32.0);
 
     // A first look keeps its texts in the room made at start, so even it needs no more.
-    let v = view(&first, Some(&locale), &tz, now, None).unwrap();
+    let v = view(&first, Some(&locale), &tz, now).unwrap();
     let before = calls();
     assert!(shown.update(Some(&v)));
     assert_eq!(calls(), before);
 
     // The same texts again, and a look where only numbers changed.
-    let v = view(&same, Some(&locale), &tz, now, None).unwrap();
+    let v = view(&same, Some(&locale), &tz, now).unwrap();
     let before = calls();
     assert!(!shown.update(Some(&v)));
     assert_eq!(calls(), before);
-    let v = view(&other, Some(&locale), &tz, now, None).unwrap();
+    let v = view(&other, Some(&locale), &tz, now).unwrap();
     let before = calls();
     assert!(shown.update(Some(&v)));
     assert_eq!(calls(), before);

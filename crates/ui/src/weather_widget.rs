@@ -427,7 +427,6 @@ mod tests {
             Some(&Locale::FALLBACK),
             &tz,
             UtcSeconds(hour * 3600),
-            None,
         )
     }
 
@@ -466,15 +465,14 @@ mod tests {
     }
 
     #[test]
-    fn a_reading_stamped_ahead_that_comes_in_changes_only_the_figure() {
-        let f = forecast(reading(23, 11 * 3600));
+    fn a_reading_that_ages_out_changes_only_the_figure() {
+        let f = forecast(reading(23, 9 * 3600));
         let mut s = shown();
         s.update(at_hour(&f, 10).as_ref());
         s.settle();
-        assert_eq!(s.figure.text, "\u{2014}");
-        assert!(s.update(at_hour(&f, 11).as_ref()));
+        assert!(s.update(at_hour(&f, 12).as_ref()));
         assert_eq!(stale(&s), ["figure"]);
-        assert_eq!(s.figure.text, "23°");
+        assert_eq!(s.figure.text, "\u{2014}");
     }
 
     #[test]

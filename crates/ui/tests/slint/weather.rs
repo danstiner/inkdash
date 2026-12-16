@@ -4,7 +4,6 @@ use protocol::{DashState, Locale, Slot, TimeZone, UtcSeconds, Widget, overview};
 use render::{Rect, Waveform, Zones};
 use slint::ComponentHandle;
 use ui::View;
-use ui::dashboard::{Heard, Seen};
 use ui::weather_widget::{Layout, Widths, layout};
 
 use crate::clock::seen;
@@ -148,7 +147,7 @@ fn widest(app: &ui::App) -> Widths {
             offset_s: 0,
             next: None,
         };
-        let v = ui::weather::view(&f, None, &tz, UtcSeconds(0), None).expect("a day to show");
+        let v = ui::weather::view(&f, None, &tz, UtcSeconds(0)).expect("a day to show");
         v.today.high.to_string()
     };
     let numbers = |coldest: i16, hottest: i16| -> Vec<String> {
@@ -450,16 +449,10 @@ pub fn weather_evening_golden() -> Result<(), String> {
     )
 }
 
-/// The add-on was lost yesterday. The forecast dated then has no third row, and its reading
-/// went at midnight.
+/// A forecast dated yesterday has no third row.
 pub fn weather_after_midnight_golden() -> Result<(), String> {
     let mut board = board();
-    let home = home_with(Some(summer()));
-    let lost = Seen {
-        heard: Heard::Lost,
-        ..seen(&home, on(1, 0, 5))
-    };
-    say(&board.app, &lost, &mut board.kept);
+    board.say(&home_with(Some(summer())), on(1, 0, 5));
     golden!(board.crop(), "weather-after-midnight")
 }
 

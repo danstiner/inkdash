@@ -288,17 +288,11 @@ pub fn changes_at(seen: &Seen) -> Option<UtcMillis> {
 pub fn weather_view<'a>(seen: &Seen<'a>) -> Option<View<'a>> {
     let (state, now) = (seen.state?, seen.now?);
     let forecast = weather(state)?;
-    // The add-on is in reach until the link says otherwise. Between two heartbeats it still
-    // is, so a midnight that falls there does not take the reading away.
-    let lost_since = (seen.heard != Heard::Online)
-        .then_some(seen.last_heard)
-        .flatten();
     weather::view(
         &forecast,
         state.locale.as_ref(),
         &state.context.tz,
         seconds(now),
-        lost_since.map(seconds),
     )
 }
 
@@ -496,27 +490,6 @@ mod tests {
             offline: false,
             updating: false,
         }
-    }
-
-    #[test]
-    fn the_reading_goes_at_midnight_only_when_the_add_on_is_lost() {
-        let home = sample_state();
-        // Last heard at 00:00 on the first day; `minute` counts from then.
-        let current = |heard, minute| {
-            let seen = Seen {
-                heard,
-                ..sample_seen(&home, minute)
-            };
-            weather_view(&seen).unwrap().today.current.to_string()
-        };
-        assert_eq!(current(Heard::Online, 24 * 60), "23°");
-        assert_eq!(current(Heard::Lost, 24 * 60 - 1), "23°");
-        assert_eq!(current(Heard::Lost, 24 * 60), weather::DASH);
-        let lost = Seen {
-            heard: Heard::Lost,
-            ..sample_seen(&home, 23 * 60 + 59)
-        };
-        assert_eq!(changes_at(&lost), Some(UtcMillis(DAY_MS)));
     }
 
     #[test]
