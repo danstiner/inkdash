@@ -302,9 +302,9 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
             change,
             Change::Heard | Change::State | Change::Status(Status::Online | Status::UpdateNeeded)
         );
+        let was_offline = speaking && waker.clear_offline();
         if speaking {
             crate::ota::contact();
-            waker.clear_offline();
         }
         match change {
             Change::Connected => {
@@ -318,16 +318,23 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
                 log::info!("link {}", link::connected_line(first, took, link.addon()));
                 return;
             }
-            // A frame came in, and the changes it made have been told: the time is fresh.
-            Change::Heard => {
-                if let Some(now) = link.utc(Instant::now()) {
-                    clock::set(now);
+            // A state or a heartbeat carried the add-on's time. The UI wakes if the clock moved.
+            Change::Time => {
+                if let Some(sample) = link.time()
+                    && clock::set(sample.at(Instant::now()))
+                {
+                    post(waker, link);
                 }
-                post(waker, link);
                 return;
             }
-            Change::Status(_) => post(waker, link),
-            Change::State => {}
+            // Contact alone: the UI wakes only to drop the offline mark.
+            Change::Heard => {
+                if was_offline {
+                    post(waker, link);
+                }
+                return;
+            }
+            Change::Status(_) | Change::State => post(waker, link),
         }
         log::info!("link {change:?}");
         if change == Change::State && !first_state.get() {

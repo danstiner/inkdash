@@ -39,15 +39,16 @@ pub fn now() -> Option<UtcMillis> {
     Some(UtcMillis(start.saturating_add((wall - start) * SCALE)))
 }
 
-/// Sets the wall clock to `to`, unless it is within `STEP` of it already.
-pub fn set(to: UtcMillis) {
+/// Sets the wall clock to `to`, unless it is within `STEP` of it already. Says whether it
+/// was set.
+pub fn set(to: UtcMillis) -> bool {
     let set = SET.load(Ordering::Acquire);
     if SCALE != 1 && set {
-        return;
+        return false;
     }
     let jump = now().map_or(i64::MAX, |n| to.0 - n.0);
     if jump.abs() <= STEP {
-        return;
+        return false;
     }
     let tv = sys::timeval {
         tv_sec: (to.0.div_euclid(1000)) as _,
@@ -57,7 +58,7 @@ pub fn set(to: UtcMillis) {
     let rc = unsafe { sys::settimeofday(&tv, std::ptr::null()) };
     if rc != 0 {
         log::error!("settimeofday failed ({rc})");
-        return;
+        return false;
     }
     *START.lock().unwrap_or_else(|e| e.into_inner()) = to.0;
     SET.store(true, Ordering::Release);
@@ -66,6 +67,7 @@ pub fn set(to: UtcMillis) {
     } else {
         log::info!("set to {to}");
     }
+    true
 }
 
 /// How long to wait, in real time, for `reading` to pass: rounded up to a millisecond.
