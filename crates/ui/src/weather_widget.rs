@@ -11,7 +11,7 @@ use crate::{App, WeatherRow, WeatherText, icons};
 
 /// The least gap between the columns, in px. Under it the rows run past the slot's right
 /// edge into the screen's margin; nothing shrinks, elides or moves left.
-pub const GAP_MIN: f32 = 4.0;
+pub const GAP_MIN: f32 = 1.0;
 
 /// The bytes made at start for each text: any ASCII number text fits, and a short weekday.
 /// A locale whose digits or weekdays are longer grows a buffer once.
@@ -361,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn without_room_the_gaps_stay_four_and_the_rows_run_past_the_slot() {
+    fn without_room_the_gaps_stay_at_the_least_and_the_rows_run_past_the_slot() {
         let w = widths(120.0, 200.0, 80.0, 70.0, 90.0);
         let at = layout(SLOT, TODAY_LEFT, MARK, &w);
         assert!(!at.fits);

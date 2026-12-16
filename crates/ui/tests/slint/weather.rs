@@ -4,22 +4,17 @@ use protocol::{DashState, Locale, Slot, TimeZone, UtcSeconds, Widget, overview};
 use render::{Rect, Waveform, Zones};
 use slint::ComponentHandle;
 use ui::View;
-use ui::weather_widget::{Layout, Widths, layout};
+use ui::weather_widget::{GAP_MIN, Layout, Widths, layout};
 
 use crate::clock::seen;
 use crate::dashboard::slots;
 use crate::looks::pipeline;
 use crate::{Kept, ink_inside, page, say, show};
 
-/// The coldest today the widget must hold, in whole degrees: its figure, and its high and low.
-const TODAY_COLDEST: i16 = -14;
-/// The coldest a row's high and low the widget must hold.
-const ROWS_COLDEST: i16 = -24;
-/// The hottest today it holds: a three-digit figure in Headline is the widest text, and one
-/// digit more of 8 (105 to 129 have one) leaves the gaps under 4 px.
-const TODAY_HOTTEST: i16 = 104;
-/// The hottest a row's high and low it holds.
-const ROWS_HOTTEST: i16 = 129;
+/// The coldest and hottest temperatures the widget must hold, in whole degrees, today and in
+/// the rows. The widest case is a cold one: a figure such as −38° with Wed and −40° in the rows.
+const COLDEST: i16 = -40;
+const HOTTEST: i16 = 140;
 
 /// The sample home's forecast with its first day on `date`, in the sample's clock. The
 /// reading is from 09:00 that day.
@@ -156,10 +151,7 @@ fn widest(app: &ui::App) -> Widths {
             .map(text)
             .collect()
     };
-    let (today, rows) = (
-        numbers(TODAY_COLDEST, TODAY_HOTTEST),
-        numbers(ROWS_COLDEST, ROWS_HOTTEST),
-    );
+    let (today, rows) = (numbers(COLDEST, HOTTEST), numbers(COLDEST, HOTTEST));
     let most = |texts: &mut dyn Iterator<Item = String>, width: &dyn Fn(&str) -> f32| -> f32 {
         texts.map(|t| width(&t)).fold(0.0, f32::max)
     };
@@ -197,7 +189,7 @@ pub fn the_widest_numbers_fit_the_slot() -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "the gaps are under 4 px, the spare width {:.2} px: {w:?}",
+            "the gaps are under {GAP_MIN} px, the spare width {:.2} px: {w:?}",
             at.spare
         ))
     }
@@ -399,12 +391,12 @@ pub fn weather_cold_golden() -> Result<(), String> {
         forecast(
             0,
             &[
-                day(Condition::Snowy, -10, -22),
-                day(Condition::Snowy, -12, -20),
-                day(Condition::Snowy, -15, -24),
-                day(Condition::Snowy, -11, -19),
+                day(Condition::Snowy, -38, -40),
+                day(Condition::Snowy, -38, -40),
+                day(Condition::Snowy, -30, -38),
+                day(Condition::Snowy, -36, -40),
             ],
-            Some(-14),
+            Some(-38),
         ),
         "weather-cold",
     )
@@ -415,12 +407,12 @@ pub fn weather_hot_golden() -> Result<(), String> {
         forecast(
             0,
             &[
-                day(Condition::Sunny, 109, 86),
-                day(Condition::Sunny, 109, 86),
-                day(Condition::Sunny, 107, 88),
-                day(Condition::Sunny, 105, 85),
+                day(Condition::Sunny, 140, 108),
+                day(Condition::Sunny, 138, 108),
+                day(Condition::Sunny, 140, 106),
+                day(Condition::Sunny, 108, 100),
             ],
-            Some(104),
+            Some(108),
         ),
         "weather-hot",
     )
