@@ -4,7 +4,7 @@ use std::thread_local;
 use std::vec;
 use std::vec::Vec;
 
-use crate::ring::crc;
+use crate::ring::{REC_HEAD, crc};
 use crate::slot::{RING_START, SLOT_LEN};
 use crate::{MAX_BYTES, MAX_TEXT, MIN_BYTES, Opened, Store};
 
@@ -429,6 +429,97 @@ fn a_text_over_the_limit_is_cut_and_marked() {
     for (_, _, (_, _, t)) in &got {
         assert!(t.len() <= MAX_TEXT);
     }
+}
+
+#[test]
+fn a_marker_counts_the_whole_line_when_only_its_start_is_given() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes, ID);
+    let start = "d".repeat(600);
+    // A start that fits alone, of a line that does not.
+    store.push_with(1, "short", 1000, &mut |_| {});
+    // A start over the limit, of a longer line: the marker counts from the cut, not from
+    // the start's end.
+    store.push_with(1, &start, 100_000, &mut |_| {});
+    // A start in the middle of what the marker's room allows, cut at a character boundary.
+    store.push_with(1, &"€".repeat(200), 5_000, &mut |_| {});
+    // The whole line is as given.
+    store.push_with(1, "whole", 5, &mut |_| {});
+    let got = read(&mut store, 0);
+    assert_eq!(
+        got[0].2.2,
+        std::format!("short [+{} cut]", 1000 - "short".len())
+    );
+    assert_eq!(
+        got[1].2.2,
+        std::format!("{} [+{} cut]", "d".repeat(226), 100_000 - 226)
+    );
+    assert_eq!(
+        got[2].2.2,
+        std::format!("{} [+{} cut]", "€".repeat(76), 5_000 - 228)
+    );
+    assert_eq!(got[3].2.2, "whole");
+    for (_, _, (_, _, t)) in &got {
+        assert!(t.len() <= MAX_TEXT);
+    }
+}
+
+#[test]
+#[should_panic(expected = "at least as long")]
+fn a_line_is_not_shorter_than_its_start() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes, ID);
+    store.push_with(1, "four", 3, &mut |_| {});
+}
+
+/// The ranges a push reports, in order.
+fn pushed(store: &mut Store<'_>, text: &str) -> std::vec::Vec<core::ops::Range<usize>> {
+    let mut ranges = std::vec::Vec::new();
+    store.push_with(1, text, text.len(), &mut |r| ranges.push(r));
+    ranges
+}
+
+#[test]
+fn a_push_reports_its_record_and_then_the_slot_that_names_it() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes, ID);
+    // The first push also reports what `open` wrote.
+    let first = pushed(&mut store, "one");
+    assert_eq!(first[0], 0..RING_START);
+    let ranges = pushed(&mut store, "two");
+    let rec = REC_HEAD + 3;
+    assert_eq!(ranges.len(), 2);
+    assert_eq!(ranges[0], RING_START + rec..RING_START + 2 * rec);
+    assert!(ranges[1].end <= RING_START && ranges[1].len() == SLOT_LEN);
+    // Nothing is left to report.
+    store.sync_writes(&mut |_| panic!("nothing pending"));
+}
+
+#[test]
+fn a_push_that_wraps_or_drops_reports_every_byte_it_wrote_with_the_slot_last() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes, ID);
+    let long = "x".repeat(MAX_TEXT);
+    let mut wrapped = false;
+    let mut dropped = false;
+    for _ in 0..2 * SIZE / (REC_HEAD + MAX_TEXT) {
+        let lost = store.lost();
+        let ranges = pushed(&mut store, &long);
+        dropped |= store.lost() > lost;
+        wrapped |= ranges.iter().filter(|r| r.start >= RING_START).count() == 2;
+        let last = ranges.last().unwrap();
+        assert!(last.end <= RING_START, "the header slot is written last");
+        assert!(ranges.len() <= 4);
+        // Together the ranges cover the whole record and nothing outside the store.
+        let in_ring: usize = ranges
+            .iter()
+            .filter(|r| r.start >= RING_START)
+            .map(|r| r.len())
+            .sum();
+        assert_eq!(in_ring, REC_HEAD + MAX_TEXT);
+        assert!(ranges.iter().all(|r| r.end <= SIZE));
+    }
+    assert!(wrapped && dropped);
 }
 
 #[test]
