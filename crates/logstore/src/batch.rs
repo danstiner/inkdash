@@ -11,9 +11,8 @@ pub(crate) struct Scan {
     encoded: usize,
     /// The number of the last record of the batch.
     last: u32,
-    /// Where the walk met a damaged record: its offset from the head and the number of
-    /// records before it.
-    pub damaged: Option<(u32, u32)>,
+    /// Whether the walk met a damaged record.
+    pub damaged: bool,
 }
 
 /// Walks the records from the head for the batch at `from` within `budget` bytes.
@@ -24,13 +23,15 @@ pub(crate) fn scan(ring: &[u8], state: &State, from: u32, budget: usize) -> Scan
         records: 0,
         encoded: 0,
         last: 0,
-        damaged: None,
+        damaged: false,
     };
     let (mut off, mut seen) = (0, 0);
+    let first = state.first();
     while seen < state.count {
         let pos = (state.head + off) % cap;
-        let Some(rec) = read_rec(ring, pos, state.used - off) else {
-            scan.damaged = Some((off, seen));
+        let sound = read_rec(ring, pos, state.used - off).filter(|rec| rec.seq == first + seen);
+        let Some(rec) = sound else {
+            scan.damaged = true;
             break;
         };
         if rec.seq >= from {
@@ -51,8 +52,7 @@ pub(crate) fn scan(ring: &[u8], state: &State, from: u32, budget: usize) -> Scan
     scan
 }
 
-/// Records for a reader: all of one boot, in order, in a run of numbers with no record
-/// missing except those the store lost. It borrows the store, so it is read before the store
+/// Records for a reader: all of one boot, in order, with consecutive numbers. It borrows the store, so it is read before the store
 /// is written again.
 pub struct Batch<'a> {
     ring: &'a [u8],

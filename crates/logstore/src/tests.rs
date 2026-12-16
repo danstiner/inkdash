@@ -584,7 +584,7 @@ fn a_batch_that_drops_a_damaged_record_reports_its_slot() {
     store.buf[RING_START + 3 * 92 + 12 + 5] ^= 0x01;
     let mut ranges = Ranges::new();
     let batch = store.batch_with(0, 4000, &mut |r| ranges.push(r));
-    assert_eq!(batch.len(), 3);
+    assert!(batch.is_empty());
     assert_eq!(ranges.len(), 1);
     assert_eq!(ranges[0].len(), SLOT_LEN);
 }
@@ -655,104 +655,136 @@ fn a_damaged_oldest_record_counts_lost_from_the_numbers_held() {
     assert_eq!((store.lost(), store.len()), (4, 0));
 }
 
-#[test]
-fn a_cut_off_tail_does_not_move_the_oldest_held_number() {
-    // Records 2 to 5 are cut off by a damaged record 2; then record 0 is damaged and 0 and 1
-    // are both below the mark.
-    let mut bytes = vec![0; SIZE];
-    {
-        let (mut store, _) = Store::open(&mut bytes, ID);
-        for n in 0..6 {
-            store.push(1, &text(n));
-        }
-        store.buf[RING_START + 2 * 92 + 12 + 5] ^= 0x01;
+/// Flips a byte in the text of the record that is `n`th in a ring of 92-byte records.
+fn damage(store: &mut Store<'_>, n: usize) {
+    store.buf[RING_START + n * 92 + 12 + 5] ^= 0x01;
+}
+
+/// Opens a store, pushes records 0 to 5 and damages record `bad`.
+fn damaged_six(bytes: &mut [u8], bad: usize) {
+    let (mut store, _) = Store::open(bytes, ID);
+    for n in 0..6 {
+        store.push(1, &text(n));
     }
-    let (mut store, opened) = reopen(&mut bytes);
-    assert_eq!(
-        opened,
-        Opened::Kept {
-            records: 2,
-            damaged: 4
-        }
-    );
-    assert_eq!((store.next(), store.lost()), (6, 4));
-    store.buf[RING_START + 12 + 5] ^= 0x01;
-    store.acknowledge(2);
-    assert_eq!((store.lost(), store.len()), (4, 0));
+    damage(&mut store, bad);
 }
 
 #[test]
-fn a_gap_left_by_a_cut_is_counted_around() {
-    // Held 0, 1 and 6 after a cut and a push; record 6 is damaged and the mark is 5, so
-    // 0 and 1 are freed and 6 is lost.
-    let mut bytes = vec![0; SIZE];
-    {
-        let (mut store, _) = Store::open(&mut bytes, ID);
-        for n in 0..6 {
-            store.push(1, &text(n));
+fn damage_found_on_open_drops_every_record_and_counts_the_unacknowledged() {
+    for (mark, lost) in [(0, 6), (2, 4), (6, 0)] {
+        let mut bytes = vec![0; SIZE];
+        {
+            let (mut store, _) = Store::open(&mut bytes, ID);
+            for n in 0..6 {
+                store.push(1, &text(n));
+            }
+            store.acknowledge(mark);
+            damage(&mut store, 2);
         }
-        store.buf[RING_START + 2 * 92 + 12 + 5] ^= 0x01;
+        let (mut store, opened) = reopen(&mut bytes);
+        assert_eq!(
+            opened,
+            Opened::Kept {
+                records: 0,
+                damaged: 6 - mark
+            }
+        );
+        assert_eq!((store.len(), store.lost(), store.next()), (0, lost, 6));
+        assert!(read(&mut store, 0).is_empty());
     }
+}
+
+#[test]
+fn numbering_carries_on_after_a_drop() {
+    let mut bytes = vec![0; SIZE];
+    damaged_six(&mut bytes, 2);
     let (mut store, _) = reopen(&mut bytes);
     assert_eq!(store.push(1, &text(6)), 6);
-    assert_eq!(numbers(&mut store), [0, 1, 6]);
-    store.buf[RING_START + 2 * 92 + 12 + 5] ^= 0x01;
-    store.acknowledge(5);
-    assert_eq!((store.lost(), store.len()), (5, 0));
-}
-
-#[test]
-fn a_record_that_fails_its_check_is_dropped_with_those_after_it() {
-    let mut bytes = vec![0; SIZE];
-    {
-        let (mut store, _) = Store::open(&mut bytes, ID);
-        for n in 0..6 {
-            store.push(1, &text(n));
-        }
-    }
-    // Flip a byte in the text of the third record (80 + 12 bytes each).
-    bytes[RING_START + 2 * 92 + 12 + 5] ^= 0x40;
+    assert_eq!(numbers(&mut store), [6]);
+    // A reader that has seen nothing is told the six numbers before it were lost.
+    let batch = store.batch(0, 4000);
+    assert_eq!((batch.first(), batch.lost(), batch.next()), (6, 6, 7));
+    // A reopen keeps the record and loses nothing more.
     let (mut store, opened) = reopen(&mut bytes);
     assert_eq!(
         opened,
         Opened::Kept {
-            records: 2,
-            damaged: 4
+            records: 1,
+            damaged: 0
         }
     );
-    assert_eq!(store.lost(), 4);
-    assert_eq!(numbers(&mut store), [0, 1]);
-    // Numbers are not reused: the next record skips what was dropped.
-    assert_eq!(store.push(1, "new"), 6);
-    let got = read(&mut store, 2);
-    assert_eq!(got.len(), 1);
-    assert_eq!((got[0].1, got[0].2.0), (4, 6));
+    assert_eq!((store.lost(), store.len()), (6, 1));
+    assert_eq!(numbers(&mut store), [6]);
 }
 
 #[test]
-fn a_record_that_turns_bad_while_open_is_dropped_by_the_next_batch() {
+fn a_second_drop_counts_only_the_records_held_since_the_first() {
+    let mut bytes = vec![0; SIZE];
+    damaged_six(&mut bytes, 2);
+    {
+        let (mut store, _) = reopen(&mut bytes);
+        for n in 6..9 {
+            store.push(1, &text(n));
+        }
+        damage(&mut store, 1);
+    }
+    let (mut store, opened) = reopen(&mut bytes);
+    assert_eq!(
+        opened,
+        Opened::Kept {
+            records: 0,
+            damaged: 3
+        }
+    );
+    assert_eq!((store.lost(), store.next()), (9, 9));
+    // Nothing already counted as lost is handed back.
+    assert!(store.batch(0, 4000).is_empty());
+    assert_eq!(store.push(1, "new"), 9);
+    let batch = store.batch(0, 4000);
+    assert_eq!((batch.first(), batch.lost(), batch.len()), (9, 9, 1));
+}
+
+#[test]
+fn damage_found_in_a_batch_drops_every_record_held() {
     let mut bytes = vec![0; SIZE];
     let (mut store, _) = Store::open(&mut bytes, ID);
     for n in 0..6 {
         store.push(1, &text(n));
     }
-    store.buf[RING_START + 3 * 92 + 12 + 5] ^= 0x01;
-    assert_eq!(numbers(&mut store), [0, 1, 2]);
-    assert_eq!((store.len(), store.lost()), (3, 3));
-    // The drop is published: a reopen finds the same.
+    store.acknowledge(1);
+    damage(&mut store, 3);
+    // The records before the damaged one are not handed out either.
+    let batch = store.batch(0, 4000);
+    assert!(batch.is_empty());
+    assert_eq!((batch.first(), batch.next()), (1, 1));
+    assert_eq!((store.len(), store.lost(), store.next()), (0, 5, 6));
     let (store, opened) = reopen(&mut bytes);
     assert_eq!(
         opened,
         Opened::Kept {
-            records: 3,
+            records: 0,
             damaged: 0
         }
     );
-    assert_eq!(store.lost(), 3);
+    assert_eq!(store.lost(), 5);
 }
 
 #[test]
-fn a_damaged_oldest_record_is_dropped_with_the_rest_when_room_is_needed() {
+fn a_batch_that_stops_before_the_damage_is_whole_and_the_next_one_drops_all() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes, ID);
+    for n in 0..6 {
+        store.push(1, &text(n));
+    }
+    let small = store.batch(0, 245);
+    assert_eq!((small.len(), small.lost(), small.next()), (2, 0, 2));
+    damage(&mut store, 4);
+    assert!(store.batch(2, 4000).is_empty());
+    assert_eq!((store.lost(), store.len()), (6, 0));
+}
+
+#[test]
+fn damage_found_when_making_room_drops_every_record_held() {
     let mut bytes = vec![0; SIZE];
     let (mut store, _) = Store::open(&mut bytes, ID);
     let size = 12 + text(0).len() as u32;
@@ -760,10 +792,29 @@ fn a_damaged_oldest_record_is_dropped_with_the_rest_when_room_is_needed() {
         store.push(1, &text(n));
     }
     let len = store.len();
-    store.buf[RING_START + 12 + 5] ^= 0x01;
+    damage(&mut store, 0);
     store.push(1, "after");
     assert_eq!((store.len(), store.lost()), (1, len));
     assert_eq!(numbers(&mut store), [len]);
+}
+
+#[test]
+fn a_store_with_the_older_wider_header_is_started_afresh() {
+    // Slots of 60 bytes: the magic, version 2, the ring size, a valid check.
+    let old = 60;
+    let mut bytes = vec![0; SIZE + 2 * (old - SLOT_LEN)];
+    for slot in 0..2 {
+        let s = &mut bytes[slot * old..(slot + 1) * old];
+        s[0..4].copy_from_slice(b"iLog");
+        s[4..6].copy_from_slice(&2u16.to_le_bytes());
+        s[6..10].copy_from_slice(&1200u32.to_le_bytes());
+        s[10..14].copy_from_slice(&(slot as u32 + 1).to_le_bytes());
+        let check = crc(0xFFFF, &s[..old - 2]);
+        s[old - 2..].copy_from_slice(&check.to_le_bytes());
+    }
+    let (store, opened) = Store::open(&mut bytes, ID);
+    assert_eq!(opened, Opened::Fresh);
+    assert_eq!((store.len(), store.next()), (0, 0));
 }
 
 /// Runs `act` on a store opened over `base`, with writes stopped after `n` bytes, and
