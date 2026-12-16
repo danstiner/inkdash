@@ -138,14 +138,15 @@ pub fn state(context: Context, clock: Clock<'_>, weather: Option<Forecast>) -> D
 }
 
 /// The forecast starting on today's date in the home's zone at `now`, the same date the clock
-/// shows.
+/// shows. A reading that is stale at `now` is left out.
 pub fn forecast(
     zone: &TimeZone,
     now: Timestamp,
     periods: &[Period],
     entity: Option<&State>,
 ) -> Forecast {
-    weather::forecast(periods, date_at(zone, now), zone, entity)
+    let forecast = weather::forecast(periods, date_at(zone, now), zone, entity);
+    weather::without_stale_reading(forecast, now)
 }
 
 /// When to send again: the next local midnight or offset change.

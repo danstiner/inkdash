@@ -4,7 +4,7 @@
 use std::fmt::{self, Write as _};
 
 use protocol::weather::{
-    CURRENT_MAX_AGE_S, CURRENT_SKEW_S, Condition, Date, Day, Forecast, Reading,
+    CURRENT_SHOWN_FOR_S, CURRENT_SKEW_S, Condition, Date, Day, Forecast, Reading,
 };
 use protocol::{Locale, TimeZone, TimeZoneChange, UtcMillis, UtcSeconds};
 
@@ -55,7 +55,7 @@ pub fn view<'a>(
     Some(View {
         today: Today {
             condition: today.condition,
-            current: degrees(current.map(|r| r.degrees)),
+            current: current.map(|r| degrees(Some(r.degrees))),
             high: degrees(today.high),
             low: degrees(today.low),
         },
@@ -63,8 +63,9 @@ pub fn view<'a>(
     })
 }
 
-/// The widget's words. Numbers are written whole with `°` and no unit; a missing one is
-/// [`DASH`]. They are written on demand, so building the view allocates nothing.
+/// The widget's words. Numbers are written whole with `°` and no unit; a missing high or low
+/// is [`DASH`], and with no current reading there is no figure at all. They are written on
+/// demand, so building the view allocates nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct View<'a> {
     pub today: Today<'a>,
@@ -76,13 +77,14 @@ pub struct View<'a> {
 /// The next days shown after today.
 pub const ROWS: usize = 3;
 
-/// Today's figure and its high and low. With no day for today in the forecast, no icon and
-/// dashes.
+/// Today's figure and its high and low. With no day for today in the forecast, no icon, no
+/// figure and dashes for the high and low.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Today<'a> {
     pub condition: Option<Condition>,
-    /// The current reading while it is recent, else [`DASH`].
-    pub current: Degrees<'a>,
+    /// The current reading while it is shown. With none the widget draws no figure, not a
+    /// dash: no reading was sent, or it is older than `CURRENT_SHOWN_FOR_S`.
+    pub current: Option<Degrees<'a>>,
     pub high: Degrees<'a>,
     pub low: Degrees<'a>,
 }
@@ -184,7 +186,7 @@ fn reading_shown(tz: &TimeZone, r: &Reading) -> (UtcSeconds, UtcSeconds) {
     };
     (
         minute_after(r.observed - CURRENT_SKEW_S),
-        minute_after(r.observed + (CURRENT_MAX_AGE_S + 1)),
+        minute_after(r.observed + (CURRENT_SHOWN_FOR_S + 1)),
     )
 }
 
@@ -364,6 +366,11 @@ mod tests {
         v.rows.map(|row| row.map(|row| row.weekday))
     }
 
+    /// Today's figure as the widget writes it: nothing when no reading is shown.
+    fn figure(v: &View) -> String {
+        v.today.current.map(|c| c.to_string()).unwrap_or_default()
+    }
+
     /// Today's high and low.
     fn high_low(v: &View) -> [String; 2] {
         [v.today.high.to_string(), v.today.low.to_string()]
@@ -406,7 +413,7 @@ mod tests {
             v.today,
             Today {
                 condition: None,
-                current: degrees(None),
+                current: None,
                 high: degrees(None),
                 low: degrees(None)
             }
@@ -471,27 +478,32 @@ mod tests {
     }
 
     #[test]
-    fn the_current_reading_is_shown_while_recent() {
+    fn the_current_reading_is_shown_while_recent_and_nothing_stands_in_for_it() {
         let now = utc(2026, 12, 9, 18, 0);
         let current = |current| {
             let f = forecast(dec(9), &days(4), current);
-            view_at(&f, &EST, now).unwrap().today.current.to_string()
+            figure(&view_at(&f, &EST, now).unwrap())
         };
         let observed = |at| current(reading(-3, at));
         assert_eq!(observed(now - 1800), "\u{2212}3°");
-        assert_eq!(observed(now - CURRENT_MAX_AGE_S), "\u{2212}3°");
-        assert_eq!(observed(now - CURRENT_MAX_AGE_S - 1), DASH);
+        assert_eq!(observed(now - CURRENT_SHOWN_FOR_S), "\u{2212}3°");
+        assert_eq!(observed(now - CURRENT_SHOWN_FOR_S - 1), "");
         assert_eq!(observed(now + CURRENT_SKEW_S), "\u{2212}3°");
-        assert_eq!(observed(now + CURRENT_SKEW_S + 1), DASH);
-        assert_eq!(current(None), DASH);
+        assert_eq!(observed(now + CURRENT_SKEW_S + 1), "");
+        assert_eq!(current(None), "");
     }
 
     #[test]
     fn the_reading_changes_the_view_when_it_ages_out_or_comes_in() {
         let now = utc(2026, 12, 9, 18, 0);
-        let f = forecast(dec(9), &days(4), reading(5, now - 1800));
+        // A reading that is half an hour short of its limit.
+        let f = forecast(
+            dec(9),
+            &days(4),
+            reading(5, now + 1800 - CURRENT_SHOWN_FOR_S),
+        );
         let out = changes_at(&f, &EST, now).unwrap();
-        assert_eq!(out, now - 1800 + CURRENT_MAX_AGE_S + 60);
+        assert_eq!(out, now + 1800 + 60);
         assert_ne!(view_at(&f, &EST, out - 1), view_at(&f, &EST, out));
         // A stamp an hour ahead shows from five minutes before it.
         let f = forecast(dec(9), &days(4), reading(5, now + 3600));
@@ -509,7 +521,7 @@ mod tests {
             v.today,
             Today {
                 condition: None,
-                current: degrees(None),
+                current: None,
                 high: degrees(None),
                 low: degrees(Some(-12))
             }
@@ -543,7 +555,7 @@ mod tests {
 
     #[test]
     fn changes_at_is_the_earliest_of_midnight_the_reading_and_staleness() {
-        // 23:00 local on the 10th, a reading from 22:30 ages out at 00:30, after midnight.
+        // 23:00 local on the 10th, a reading from 22:30 ages out at 10:30, after midnight.
         let now = utc(2026, 12, 11, 4, 0);
         let midnight = Some(utc(2026, 12, 11, 5, 0));
         let f = forecast(dec(10), &days(4), reading(1, now - 1800));
@@ -552,7 +564,11 @@ mod tests {
         let f = forecast(dec(9), &days(4), None);
         assert_eq!(changes_at(&f, &EST, now), midnight);
         // A reading that ages out before midnight.
-        let f = forecast(dec(10), &days(4), reading(1, now - CURRENT_MAX_AGE_S + 60));
+        let f = forecast(
+            dec(10),
+            &days(4),
+            reading(1, now - CURRENT_SHOWN_FOR_S + 60),
+        );
         assert_eq!(changes_at(&f, &EST, now), Some(now + 120));
     }
 
@@ -566,7 +582,7 @@ mod tests {
         let now = utc(2026, 12, 9, 16, 0);
         let f = forecast(dec(9), &days(4), reading(23, now));
         let v = view(&f, Some(&locale), &EST, now).unwrap();
-        assert_eq!(v.today.current.to_string(), "٢٣°");
+        assert_eq!(figure(&v), "٢٣°");
         assert_eq!(v.rows[0].unwrap().weekday, "d");
     }
 
@@ -600,14 +616,14 @@ mod tests {
 
     #[test]
     fn a_reading_ages_out_with_the_minute_not_after_it() {
-        // Observed at 09:00:37 local, it is two hours old at 11:00:37 and out at 11:00:38;
-        // the minute that shows that is 11:01:00.
+        // Observed at 09:00:37 local, it is twelve hours old at 21:00:37 and out at 21:00:38;
+        // the minute that shows that is 21:01:00.
         let f = forecast(dec(9), &days(4), reading(5, utc(2026, 12, 9, 14, 0) + 37));
-        let current = |now| view_at(&f, &EST, now).unwrap().today.current.to_string();
-        let out = utc(2026, 12, 9, 16, 1);
+        let current = |now| figure(&view_at(&f, &EST, now).unwrap());
+        let out = utc(2026, 12, 10, 2, 1);
         assert_eq!(changes_at(&f, &EST, utc(2026, 12, 9, 15, 30)), Some(out));
         assert_eq!(current(out - 1), "5°");
-        assert_eq!(current(out), DASH);
+        assert_eq!(current(out), "");
         // A stamp ahead comes in with a minute too: from 5 minutes before 09:00:37.
         let into = utc(2026, 12, 9, 13, 56);
         assert_eq!(changes_at(&f, &EST, utc(2026, 12, 9, 13, 0)), Some(into));

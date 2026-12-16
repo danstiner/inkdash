@@ -68,8 +68,9 @@ impl Shown {
         let today = view.map(|v| &v.today);
         changed |= self.today_icon.keep(today.and_then(|t| t.condition));
         scratch.clear();
-        if let Some(t) = today {
-            let _ = write!(scratch, "{}", t.current);
+        // With no reading there is no figure, and today's column is as wide as its high and low.
+        if let Some(current) = today.and_then(|t| t.current) {
+            let _ = write!(scratch, "{current}");
         }
         changed |= self.figure.keep(&scratch);
         scratch.clear();
@@ -465,14 +466,25 @@ mod tests {
     }
 
     #[test]
+    fn with_no_reading_there_is_no_figure_and_the_high_and_low_set_todays_width() {
+        let mut s = shown();
+        s.update(at_hour(&forecast(None), 10).as_ref());
+        assert_eq!(s.figure.text, "");
+        assert_eq!(s.high_low.text, "20° / 10°");
+        let w = widths(0.0, 140.7, 71.9, 66.1, 86.4);
+        let at = layout(SLOT, TODAY_LEFT, MARK, &w);
+        assert_eq!(at.today_end, (TODAY_LEFT + w.high_low).round());
+    }
+
+    #[test]
     fn a_reading_that_ages_out_changes_only_the_figure() {
         let f = forecast(reading(23, 9 * 3600));
         let mut s = shown();
         s.update(at_hour(&f, 10).as_ref());
         s.settle();
-        assert!(s.update(at_hour(&f, 12).as_ref()));
+        assert!(s.update(at_hour(&f, 22).as_ref()));
         assert_eq!(stale(&s), ["figure"]);
-        assert_eq!(s.figure.text, "\u{2014}");
+        assert_eq!(s.figure.text, "");
     }
 
     #[test]

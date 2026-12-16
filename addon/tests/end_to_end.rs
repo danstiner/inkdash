@@ -290,12 +290,16 @@ async fn a_lost_forecast_and_its_return_send_nothing() {
     assert_eq!(rig.next_forecast(QUIET).await, None);
     rig.fake.push_forecast("forecast_null");
     assert_eq!(rig.next_forecast(QUIET).await, None);
+    // The hourly check finds no forecast, and the device keeps what it has.
+    pause();
+    advance(Duration::from_secs(3600 + 2)).await;
+    assert_eq!(rig.next_forecast(QUIET).await, None);
     rig.fake.push_forecast("forecast_twice_daily");
     assert_eq!(rig.next_forecast(QUIET).await, None);
 }
 
 #[tokio::test]
-async fn a_changed_whole_degree_is_sent_at_most_hourly() {
+async fn a_changed_whole_degree_is_sent_at_the_hourly_check() {
     let rig = start_with_weather().await;
     let first = rig.first_forecast().await;
     assert_eq!(rig.next_forecast(QUIET).await, None);
@@ -310,7 +314,7 @@ async fn a_changed_whole_degree_is_sent_at_most_hourly() {
         sent.current,
         Some(Reading {
             degrees: 9,
-            observed: UtcSeconds(1797091800)
+            observed: UtcSeconds(1797090600)
         })
     );
     assert_eq!(sent.days, first.days);
