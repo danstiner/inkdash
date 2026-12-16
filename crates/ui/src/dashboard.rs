@@ -248,25 +248,30 @@ pub fn cleanup_due(today: i64, last_cleaned: Option<i64>) -> bool {
 /// the one it was last drawn for, and it is drawn again once `now` reaches `due`.
 ///
 /// A clock that was set back is before `due`. It holds the minute drawn while it is no more
-/// than `correction` before that minute's start, and is drawn again when it is further back.
-/// `correction` is the largest offset the clock is corrected by without a step. Such a
-/// correction comes at the end of a cycle, often one that has just drawn, and drawing for it
-/// would put the minute before on the panel and then the same minute again. A clock further
-/// back than that was stepped, and the dashboard is drawn for its time.
+/// than `HOLD_BEFORE_MS` before that minute's start, and is drawn again when it is further
+/// back.
 ///
 /// With only one of `due` and `now` set the clock has just been set, and the dashboard is
 /// drawn; with neither there is nothing to draw.
-pub fn needs_draw(due: Option<UtcMillis>, now: Option<UtcMillis>, correction: Duration) -> bool {
+pub fn needs_draw(due: Option<UtcMillis>, now: Option<UtcMillis>) -> bool {
     match (due, now) {
         (None, None) => false,
         (Some(due), Some(now)) => {
             let start = due.0.saturating_sub(MINUTE_MS);
-            let correction = i64::try_from(correction.as_millis()).unwrap_or(i64::MAX);
-            now.0 >= due.0 || now.0 < start.saturating_sub(correction)
+            now.0 >= due.0 || now.0 < start.saturating_sub(HOLD_BEFORE_MS)
         }
         _ => true,
     }
 }
+
+/// How far before the start of the minute drawn the clock may be while that minute holds.
+///
+/// The clock is set to the add-on's time at each contact. A clock that ran a little fast is
+/// set back, and just after a minute turned that leaves it before the minute drawn. Drawing
+/// for it would put the minute before on the panel and then the same minute again, so the
+/// minute drawn holds until the clock reaches its end. A step back that lands further before
+/// the minute's start than this is drawn.
+const HOLD_BEFORE_MS: i64 = MINUTE_MS;
 
 /// How long from `now` until `due`: no time when it is already past.
 pub fn wait_until(due: UtcMillis, now: UtcMillis) -> Duration {
@@ -639,34 +644,28 @@ mod tests {
 
     #[test]
     fn the_dashboard_is_drawn_again_when_the_clock_leaves_the_minute_drawn() {
-        // Drawn for the minute from 600 s to 660 s, with corrections of up to 60 s.
-        let (start, due, correction) = (600_000, 660_000, Duration::from_secs(60));
-        let needs = |now| needs_draw(Some(UtcMillis(due)), Some(UtcMillis(now)), correction);
+        // Drawn for the minute from 600 s to 660 s.
+        let (start, due) = (600_000, 660_000);
+        let needs = |now| needs_draw(Some(UtcMillis(due)), Some(UtcMillis(now)));
         assert!(!needs(start));
         assert!(!needs(due - 1));
         assert!(needs(due));
-        // A correction forward past the minute's end draws.
+        // A clock set forward past the minute's end is drawn.
         assert!(needs(due + 30_000));
-        // A correction back holds the minute drawn, up to the largest one from its start.
+        // A clock set back holds the minute drawn, up to the bound before its start.
         assert!(!needs(start - 1));
-        assert!(!needs(start - 60_000));
-        // A millisecond further back the clock was stepped, and the dashboard is drawn.
-        assert!(needs(start - 60_001));
+        assert!(!needs(start - HOLD_BEFORE_MS));
+        // A millisecond further back it is drawn.
+        assert!(needs(start - HOLD_BEFORE_MS - 1));
         assert!(needs(start - 7_200_000));
-        // With no correction allowed for, the minute drawn holds only inside itself.
-        let exact = |now| needs_draw(Some(UtcMillis(due)), Some(UtcMillis(now)), Duration::ZERO);
-        assert!(!exact(start));
-        assert!(exact(start - 1));
         // The clock's first setting: there is a time, and nothing was drawn for one.
-        assert!(needs_draw(None, Some(UtcMillis(start)), correction));
-        assert!(needs_draw(Some(UtcMillis(due)), None, correction));
+        assert!(needs_draw(None, Some(UtcMillis(start))));
+        assert!(needs_draw(Some(UtcMillis(due)), None));
         // Before it there is no time to draw for.
-        assert!(!needs_draw(None, None, correction));
+        assert!(!needs_draw(None, None));
         // The ends of the range do not panic.
         for due in [i64::MIN, i64::MAX] {
-            for correction in [Duration::ZERO, correction, Duration::MAX] {
-                let _ = needs_draw(Some(UtcMillis(due)), Some(UtcMillis(0)), correction);
-            }
+            let _ = needs_draw(Some(UtcMillis(due)), Some(UtcMillis(0)));
         }
     }
 

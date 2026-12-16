@@ -468,9 +468,6 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
             continue;
         }
         let timeout = if runner.settled() {
-            // The end of the cycle: the one place a small offset moves the clock. The wait
-            // that follows is worked out on the corrected clock.
-            clock::apply_pending();
             live.wait()
         } else {
             BRIEFLY

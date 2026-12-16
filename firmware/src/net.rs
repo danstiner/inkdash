@@ -309,12 +309,11 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
             crate::ota::contact();
         }
         let cleared = speaking && waker.clear_offline();
-        // The add-on's time is measured against the clock. A step wakes the UI, which draws
-        // for the new time.
-        if change == Change::Time
-            && let Some(beacon) = link.time_beacon()
-            && clock::measure(beacon)
-        {
+        // The add-on's time sets the clock, and the UI is woken to work out its wait on it.
+        if change == Change::Time {
+            if let Some(beacon) = link.time_beacon() {
+                clock::set(beacon);
+            }
             owed.borrow_mut().wake();
         }
         match owed.borrow_mut().change(change, cleared) {

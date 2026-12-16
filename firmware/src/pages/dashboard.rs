@@ -2,11 +2,10 @@
 //! clock. `pages/gallery.rs` has the same interface.
 //!
 //! The loop wakes for a touch, a post from the link thread (`io::Waker`), a bare wake from it
-//! (the clock was stepped) and the end of the minute drawn (`Live::wait`).
+//! (the clock was set) and the end of the minute drawn (`Live::wait`).
 
 use std::time::{Duration, Instant};
 
-use link::STEP_THRESHOLD;
 use protocol::UtcMillis;
 use render::{Cleanup, Event, Runner};
 use ui::clock::Widest;
@@ -88,8 +87,9 @@ impl Live {
     }
 
     /// Draws what a post or the time has changed since the last call. The clock is read once,
-    /// at the top, and the cycle draws from that time. The time changes something only when it
-    /// leaves the minute drawn: at the minute's end, or when the clock is stepped.
+    /// at the top, and the cycle draws from that reading: the link thread may set the clock at
+    /// any time. The time changes something only when it leaves the minute drawn: at the
+    /// minute's end, or when the clock is set far from it.
     pub fn poll(&mut self, runner: &mut Runner<ui::App, Device>, io: &Io) {
         let now = clock::now();
         let posted = io.take_update(&mut self.spare);
@@ -100,7 +100,7 @@ impl Live {
         let offline = io.offline();
         let updating = io.updating();
         let marked = offline != self.offline || updating != self.updating;
-        if !posted && !dashboard::needs_draw(self.due, now, STEP_THRESHOLD) && !marked {
+        if !posted && !dashboard::needs_draw(self.due, now) && !marked {
             return;
         }
         let state = self.held.state();
