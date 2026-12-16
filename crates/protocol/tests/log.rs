@@ -127,10 +127,11 @@ fn a_log_numbered_past_the_last_number_is_refused() {
         ..log(&lines)
     };
     let mut buf = [0; 64];
-    // Two lines from u32::MAX - 1 end on the last number; from u32::MAX they would run past it.
-    assert!(encode_into(&FromDevice::Log(numbered(u32::MAX - 1)), &mut buf).is_ok());
+    // The number after the last line must fit, since a Logged names it: two lines from
+    // u32::MAX - 2 leave u32::MAX as the next; from u32::MAX - 1 the next would run past it.
+    assert!(encode_into(&FromDevice::Log(numbered(u32::MAX - 2)), &mut buf).is_ok());
     assert_eq!(
-        encode_into(&FromDevice::Log(numbered(u32::MAX)), &mut buf),
+        encode_into(&FromDevice::Log(numbered(u32::MAX - 1)), &mut buf),
         Err(EncodeError::Invalid)
     );
 }
