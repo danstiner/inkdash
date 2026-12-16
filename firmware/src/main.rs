@@ -15,6 +15,7 @@ mod flash_check;
 mod fonts;
 mod heap;
 mod io;
+mod kept_log;
 mod live;
 mod locale;
 mod logger;
@@ -72,6 +73,7 @@ fn main() -> anyhow::Result<()> {
 fn start() -> anyhow::Result<()> {
     sys::link_patches();
     logger::init();
+    kept_log::open();
     #[cfg(not(feature = "bench"))]
     net::quiet_idf();
     // The flag is read and cleared at once, so a crash on the way leads to a normal boot.

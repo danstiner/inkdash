@@ -18,6 +18,7 @@ it8951 = { path = "../crates/it8951" }
 gt911 = { path = "../crates/gt911" }
 sht4x = { path = "../crates/sht4x" }
 embedded-hal = "1.0.0"
+logstore = { path = "../crates/logstore" }
 link = { path = "../crates/link" }
 protocol = { path = "../crates/protocol" }
 bench = { path = "../crates/bench", default-features = false, optional = true }
