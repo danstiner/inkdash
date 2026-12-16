@@ -105,7 +105,7 @@ fn a_minute_tick() {
     let mut model = Model::new(E1003);
     let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, || show(View::Dashboard));
     let mut widest = Widest::new(pipe.next().measure_clock_digits());
-    let mut weather = ui::weather_widget::Shown::of(pipe.next());
+    let mut weather = ui::weather_widget::Shown::new();
     let minute = 9 * 60 + 41;
     ui::dashboard::show(pipe.next(), &seen(minute), &mut widest, &mut weather);
     let cut = ui::cuts(pipe.next());

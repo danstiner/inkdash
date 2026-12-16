@@ -357,7 +357,7 @@ fn minute(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(Strin
 
     let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, || show(View::Dashboard));
     let mut widest = ui::clock::Widest::new(pipe.next().measure_clock_digits());
-    let mut weather = ui::weather_widget::Shown::of(pipe.next());
+    let mut weather = ui::weather_widget::Shown::new();
     ui::dashboard::show_sample_at(pipe.next(), &mut widest, &mut weather, 9 * 60 + 41);
     pipe.first(&Zones {
         pictures: &[],
