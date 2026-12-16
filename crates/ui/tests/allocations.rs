@@ -84,12 +84,8 @@ fn the_weather_view_allocates_nothing() {
     let before = calls();
     let shown = view(&forecast, Some(&Locale::FALLBACK), &tz, now).unwrap();
     let _ = changes_at(&forecast, &tz, now);
-    write!(
-        out,
-        "{}{}{}",
-        shown.today.current, shown.today.high, shown.today.low
-    )
-    .unwrap();
+    let current = shown.today.current.unwrap();
+    write!(out, "{current}{}{}", shown.today.high, shown.today.low).unwrap();
     for row in shown.rows.iter().flatten() {
         write!(out, "{}{}", row.high, row.low).unwrap();
     }

@@ -235,13 +235,15 @@ mod days {
 
 /// How far ahead of the device's clock a reading may be dated and still count as current:
 /// clocks drift, and a station's stamp and the device's are never quite in step. Anything
-/// further ahead is a wrong stamp, and the device shows a dash.
+/// further ahead is a wrong stamp, and the device shows no temperature.
 pub const CURRENT_SKEW_S: i64 = 5 * 60;
 
-/// How old a current reading may be and still be shown. Past it the device shows a dash, never
-/// an old value as if it were current. The stamp is when the entity last changed, so a steady
-/// temperature on an entity whose other values hold steady too also becomes a dash.
-pub const CURRENT_MAX_AGE_S: i64 = 2 * 60 * 60;
+/// How long the device shows a current reading, counted from its stamp. After that it shows no
+/// temperature, never an old value as if it were current. The add-on takes a reading back much
+/// sooner, once Home Assistant's stamp is stale, so this limit is for a device the add-on
+/// cannot reach. The add-on sends a newer reading only when its whole degree changed, so a
+/// temperature that holds its degree for this long also goes until it moves.
+pub const CURRENT_SHOWN_FOR_S: i64 = 12 * 60 * 60;
 
 /// The temperature out of doors now, and when its entity last changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
