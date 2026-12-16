@@ -40,13 +40,15 @@ impl App {
     }
 
     /// The width, in px, `text` has in the Headline style. It sets a hidden probe and draws
-    /// nothing.
+    /// nothing. Only the gallery's app has the probe: the tests measure with it.
+    #[cfg(feature = "gallery")]
     pub fn headline_width(&self, text: &str) -> f32 {
         self.set_headline_probe_text(text.into());
         self.get_headline_text_width()
     }
 
     /// The width, in px, `text` has in the Body Secondary style, as [`Self::headline_width`].
+    #[cfg(feature = "gallery")]
     pub fn body_secondary_width(&self, text: &str) -> f32 {
         self.set_body_secondary_probe_text(text.into());
         self.get_body_secondary_text_width()

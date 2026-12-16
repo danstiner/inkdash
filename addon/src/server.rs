@@ -28,6 +28,7 @@ use tokio_tungstenite::tungstenite::http::{self, StatusCode};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 
+use crate::devicelog::DeviceLogs;
 use crate::update::{Offering, Reply, Session};
 
 const PATH: &str = "/live";
@@ -37,7 +38,7 @@ const ACCEPT_RETRY_AFTER: Duration = Duration::from_millis(100);
 /// Refused tokens, and accept errors, are logged at most this often; tokens with how many there
 /// were.
 const REFUSALS_LOGGED_EVERY: Duration = Duration::from_secs(60);
-/// What the device may send: pings and the like.
+/// What the device may send: pings, log lines and the like.
 const MAX_INCOMING: usize = 4 * 1024;
 // The upgrade request is bounded by tungstenite itself: 124 headers, 64 KiB and 512 reads
 // (0.30.0, `handshake`), so only its time needs a limit here.
@@ -151,6 +152,7 @@ pub struct Server<A, C> {
     started: Instant,
     refusals: Refusals,
     offering: Option<Offering>,
+    logs: DeviceLogs,
 }
 
 impl<A, C> Server<A, C>
@@ -167,6 +169,7 @@ where
             started: Instant::now(),
             refusals: Refusals::default(),
             offering: None,
+            logs: DeviceLogs::default(),
         }
     }
 
@@ -319,6 +322,13 @@ where
                                 Ok(Read::Message(FromDevice::Report(report))) => {
                                     log::info!("{}", describe(hello, &report));
                                 }
+                                Ok(Read::Message(FromDevice::Log(batch))) => {
+                                    let logged = self.logs.receive(&hello.device, &batch);
+                                    let frame = Message::Binary(encode(&ToDevice::Logged(logged)).into());
+                                    if !send(&mut ws, frame, last_heard + quiet_limit).await {
+                                        return;
+                                    }
+                                }
                                 _ => log::debug!("server: {} sent a binary frame", hello.device),
                             }
                             let reply = session
@@ -421,6 +431,20 @@ where
 mod tests {
     use super::*;
     use protocol::{AppSlot, Held, Id, Invalid, SlotState, Tag, TimeZone, Using, UtcMillis, Why};
+
+    #[test]
+    fn the_largest_log_fits_the_incoming_limit() {
+        let lines = [0; protocol::LOG_MAX];
+        let largest = protocol::encode(&FromDevice::Log(protocol::Log {
+            store: u32::MAX,
+            boot: u32::MAX,
+            // The last first number that leaves room for the 2,000 records: as wide as u32::MAX.
+            first: u32::MAX - (protocol::LOG_MAX / 2) as u32,
+            lost: u32::MAX,
+            lines: &lines,
+        }));
+        assert!(largest.len() <= MAX_INCOMING);
+    }
 
     #[test]
     fn bytes_that_are_not_a_state_go_out_as_they_are() {

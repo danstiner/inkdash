@@ -35,7 +35,7 @@ pub fn the_slots_sit_on_the_grid() -> Result<(), String> {
     Ok(())
 }
 
-/// The weather's width is the one `Shown` takes from the grid: four columns.
+/// The weather's slot is four grid columns wide, the width `WeatherPlace`'s columns fill.
 pub fn the_weather_s_slot_is_four_columns_wide() -> Result<(), String> {
     let (_surface, app) = show(View::Dashboard);
     eq(

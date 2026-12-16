@@ -202,6 +202,7 @@ impl<'a> Session<'a> {
             Ok(Read::Message(FromDevice::Report(report))) => self.reported(report),
             Ok(Read::Message(FromDevice::Want(want))) => self.wanted(want, now),
             Ok(Read::Message(FromDevice::Outcome(outcome))) => self.finished(outcome, now),
+            Ok(Read::Message(FromDevice::Log(_))) => Reply::Nothing,
             _ => {
                 log::debug!(
                     "update: {} sent a frame that is not for updates",
@@ -462,7 +463,7 @@ mod tests {
         }
     }
 
-    fn outcome(kind: Kind, id: Id, verdict: Verdict) -> FromDevice {
+    fn outcome(kind: Kind, id: Id, verdict: Verdict) -> FromDevice<'static> {
         FromDevice::Outcome(Outcome { kind, id, verdict })
     }
 

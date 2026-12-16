@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod app;
+pub mod devicelog;
 pub mod ha;
 pub mod home;
 pub mod locale;
