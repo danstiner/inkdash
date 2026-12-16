@@ -1,0 +1,556 @@
+use std::cell::Cell;
+use std::string::String;
+use std::thread_local;
+use std::vec;
+use std::vec::Vec;
+
+use crate::ring::crc;
+use crate::slot::{RING_START, SLOT_LEN};
+use crate::{MAX_TEXT, MIN_BYTES, Opened, Store};
+
+/// A slice with room for about eleven 100-byte records.
+const SIZE: usize = RING_START + 1200;
+
+/// What a record looks like to a reader: its number, level and text.
+type Got = (u32, u8, String);
+
+fn text(n: u32) -> String {
+    std::format!("line {n:04} {}", "x".repeat(80 - 10))
+}
+
+/// Every record from `from` on, read in batches the way a reader would.
+fn read(store: &mut Store<'_>, mut from: u32) -> Vec<(u32, u32, Got)> {
+    let mut all = Vec::new();
+    loop {
+        let batch = store.batch(from, 4000);
+        if batch.is_empty() {
+            return all;
+        }
+        for line in batch.lines() {
+            let (a, b) = line.text();
+            let text = String::from_utf8([a, b].concat()).unwrap();
+            all.push((batch.boot(), batch.lost(), (line.seq(), line.level(), text)));
+        }
+        from = batch.next();
+    }
+}
+
+fn numbers(store: &mut Store<'_>) -> Vec<u32> {
+    read(store, 0).iter().map(|(_, _, (n, _, _))| *n).collect()
+}
+
+fn reopen(bytes: &mut [u8]) -> (Store<'_>, Opened) {
+    Store::open(bytes)
+}
+
+#[test]
+fn garbage_zeroes_and_ones_start_a_new_store() {
+    let mut garbage = vec![0; SIZE];
+    let mut x = 0x2545_F491_4F6C_DD1Du64;
+    for b in &mut garbage {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        *b = x as u8;
+    }
+    for mut bytes in [garbage, vec![0; SIZE], vec![0xFF; SIZE]] {
+        let (mut store, opened) = Store::open(&mut bytes);
+        assert_eq!(opened, Opened::Fresh);
+        assert_eq!(store.boot(), 1);
+        assert!(store.is_empty());
+        assert_eq!(store.next(), 0);
+        assert_eq!(store.lost(), 0);
+        assert!(read(&mut store, 0).is_empty());
+        store.push(1, "first");
+        assert_eq!(numbers(&mut store), [0]);
+    }
+}
+
+#[test]
+fn another_layout_version_or_size_starts_a_new_store() {
+    let mut bytes = vec![0; SIZE];
+    {
+        let (mut store, _) = Store::open(&mut bytes);
+        store.push(1, "kept");
+    }
+    // The same slots with another version, and a check that is right for it.
+    let mut other = bytes.clone();
+    for slot in 0..2 {
+        let s = &mut other[slot * SLOT_LEN..(slot + 1) * SLOT_LEN];
+        s[4] = 2;
+        let check = crc(0xFFFF, &s[..SLOT_LEN - 2]);
+        s[SLOT_LEN - 2..].copy_from_slice(&check.to_le_bytes());
+    }
+    assert_eq!(Store::open(&mut other).1, Opened::Fresh);
+
+    let mut longer = bytes.clone();
+    longer.resize(SIZE + 100, 0);
+    assert_eq!(Store::open(&mut longer).1, Opened::Fresh);
+    assert!(matches!(
+        Store::open(&mut bytes).1,
+        Opened::Kept {
+            records: 1,
+            damaged: 0
+        }
+    ));
+}
+
+#[test]
+#[should_panic(expected = "needs")]
+fn a_slice_that_is_too_small_is_refused() {
+    let mut bytes = vec![0; MIN_BYTES - 1];
+    let _ = Store::open(&mut bytes);
+}
+
+#[test]
+fn records_come_back_in_order_with_their_levels() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes);
+    for n in 0..5 {
+        assert_eq!(store.push(n as u8, &text(n)), n);
+    }
+    let got = read(&mut store, 0);
+    assert_eq!(got.len(), 5);
+    for (n, (boot, lost, (seq, level, t))) in got.into_iter().enumerate() {
+        assert_eq!((boot, lost, seq, level), (1, 0, n as u32, n as u8));
+        assert_eq!(t, text(n as u32));
+    }
+}
+
+#[test]
+fn the_boot_rises_across_a_reopen_and_records_are_kept() {
+    let mut bytes = vec![0; SIZE];
+    for boot in 1..=4 {
+        let (mut store, opened) = reopen(&mut bytes);
+        assert_eq!(store.boot(), boot);
+        if boot == 1 {
+            assert_eq!(opened, Opened::Fresh);
+        } else {
+            assert_eq!(
+                opened,
+                Opened::Kept {
+                    records: boot - 1,
+                    damaged: 0
+                }
+            );
+        }
+        assert_eq!(numbers(&mut store), (0..boot - 1).collect::<Vec<_>>());
+        store.push(1, &text(boot));
+    }
+}
+
+#[test]
+fn a_batch_never_mixes_boots() {
+    let mut bytes = vec![0; SIZE];
+    {
+        let (mut store, _) = Store::open(&mut bytes);
+        store.push(1, "a");
+        store.push(1, "b");
+    }
+    let (mut store, _) = Store::open(&mut bytes);
+    store.push(1, "c");
+    let first = store.batch(0, 4000);
+    assert_eq!(
+        (first.boot(), first.len(), first.first(), first.next()),
+        (1, 2, 0, 2)
+    );
+    let next = first.next();
+    let second = store.batch(next, 4000);
+    assert_eq!(
+        (second.boot(), second.len(), second.first(), second.next()),
+        (2, 1, 2, 3)
+    );
+}
+
+#[test]
+fn a_batch_fits_its_budget_and_encodes_to_it() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes);
+    for n in 0..6 {
+        store.push(n, "0123456789");
+    }
+    // Each record encodes to 2 + 10 bytes.
+    assert!(store.batch(0, 11).is_empty());
+    assert_eq!(store.batch(0, 12).len(), 1);
+    assert_eq!(store.batch(0, 35).len(), 2);
+    let batch = store.batch(2, 36);
+    assert_eq!(
+        (batch.first(), batch.len(), batch.next(), batch.lost()),
+        (2, 3, 5, 0)
+    );
+    assert_eq!(batch.encoded_len(), 36);
+    let mut small = [0; 35];
+    assert_eq!(batch.encode_into(&mut small), None);
+    let mut out = [0; 40];
+    assert_eq!(batch.encode_into(&mut out), Some(36));
+    let mut expected = Vec::new();
+    for level in 2..5 {
+        expected.extend_from_slice(&[level, 10]);
+        expected.extend_from_slice(b"0123456789");
+    }
+    assert_eq!(&out[..36], expected);
+    // An empty batch asks for what it was asked from.
+    let empty = store.batch(6, 100);
+    assert!(empty.is_empty());
+    assert_eq!((empty.first(), empty.next(), empty.lost()), (6, 6, 0));
+}
+
+#[test]
+fn a_full_store_drops_the_oldest_and_counts_them() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes);
+    let size = 12 + text(0).len() as u32;
+    let fits = store.capacity() / size;
+    for n in 0..fits {
+        store.push(1, &text(n));
+    }
+    assert_eq!((store.len(), store.lost()), (fits, 0));
+    store.push(1, &text(fits));
+    assert_eq!((store.len(), store.lost()), (fits, 1));
+    for n in fits + 1..fits + 20 {
+        store.push(1, &text(n));
+    }
+    assert_eq!(store.lost(), 20);
+    assert_eq!(store.next(), fits + 20);
+    let got = read(&mut store, 0);
+    assert_eq!(got.len() as u32, fits);
+    // A reader starting from 0 is told how many numbers were dropped before the first.
+    assert_eq!(got[0].1, 20);
+    assert_eq!(got[0].2.0, 20);
+    for (i, (_, _, (seq, _, t))) in got.iter().enumerate() {
+        assert_eq!(*seq, 20 + i as u32);
+        assert_eq!(*t, text(*seq));
+    }
+    // The store survives a reopen in this state.
+    let (mut store, opened) = reopen(&mut bytes);
+    assert_eq!(
+        opened,
+        Opened::Kept {
+            records: fits,
+            damaged: 0
+        }
+    );
+    assert_eq!(store.lost(), 20);
+    assert_eq!(read(&mut store, 0).len() as u32, fits);
+}
+
+#[test]
+fn records_wrap_the_end_of_the_ring_whole() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes);
+    // Texts of varying lengths so that records straddle the end at every offset.
+    for n in 0..400u32 {
+        let t = "abcdefghij".repeat(1 + (n as usize * 7) % 20);
+        store.push(n as u8, &t);
+        let got = read(&mut store, 0);
+        let last = got.last().unwrap();
+        assert_eq!((last.2.0, last.2.2.as_str()), (n, t.as_str()));
+        for (_, _, (seq, level, text)) in &got {
+            assert_eq!(*level, *seq as u8);
+            let want = "abcdefghij".repeat(1 + (*seq as usize * 7) % 20);
+            assert_eq!(*text, want);
+        }
+    }
+    assert!(store.lost() > 0);
+}
+
+#[test]
+fn acknowledging_frees_everything_below_without_losing_it() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes);
+    for n in 0..8 {
+        store.push(1, &text(n));
+    }
+    let used = store.used();
+    store.acknowledge(3);
+    assert_eq!((store.len(), store.lost()), (5, 0));
+    assert!(store.used() < used);
+    assert_eq!(numbers(&mut store), [3, 4, 5, 6, 7]);
+    store.acknowledge(2);
+    assert_eq!(store.len(), 5);
+    // Past the newest frees all, and numbers go on.
+    store.acknowledge(100);
+    assert!(store.is_empty());
+    assert_eq!(store.push(1, "again"), 8);
+    // The acknowledgement survives a reopen.
+    let (mut store, _) = reopen(&mut bytes);
+    assert_eq!(numbers(&mut store), [8]);
+}
+
+#[test]
+fn a_batch_asked_from_a_number_skips_the_records_below_it() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes);
+    for n in 0..8 {
+        store.push(1, &text(n));
+    }
+    let batch = store.batch(5, 4000);
+    assert_eq!(
+        (batch.first(), batch.len(), batch.next(), batch.lost()),
+        (5, 3, 8, 0)
+    );
+    assert_eq!(store.len(), 8);
+}
+
+#[test]
+fn a_text_over_the_limit_is_cut_and_marked() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes);
+    let whole = "a".repeat(MAX_TEXT);
+    let over = "b".repeat(MAX_TEXT + 1);
+    // Three bytes each, so the cut falls inside a character at every offset.
+    let wide = "€".repeat(200);
+    let huge = "c".repeat(100_000);
+    for t in [&whole, &over, &wide, &huge] {
+        store.push(1, t);
+    }
+    let got = read(&mut store, 0);
+    assert_eq!(got[0].2.2, whole);
+    assert_eq!(
+        got[1].2.2,
+        std::format!("{} [+{} cut]", "b".repeat(229), 12)
+    );
+    assert_eq!(
+        got[2].2.2,
+        std::format!("{} [+{} cut]", "€".repeat(76), 600 - 228)
+    );
+    assert_eq!(
+        got[3].2.2,
+        std::format!("{} [+{} cut]", "c".repeat(226), 100_000 - 226)
+    );
+    for (_, _, (_, _, t)) in &got {
+        assert!(t.len() <= MAX_TEXT);
+    }
+}
+
+#[test]
+fn a_record_that_fails_its_check_is_dropped_with_those_after_it() {
+    let mut bytes = vec![0; SIZE];
+    {
+        let (mut store, _) = Store::open(&mut bytes);
+        for n in 0..6 {
+            store.push(1, &text(n));
+        }
+    }
+    // Flip a byte in the text of the third record (80 + 12 bytes each).
+    bytes[RING_START + 2 * 92 + 12 + 5] ^= 0x40;
+    let (mut store, opened) = reopen(&mut bytes);
+    assert_eq!(
+        opened,
+        Opened::Kept {
+            records: 2,
+            damaged: 4
+        }
+    );
+    assert_eq!(store.lost(), 4);
+    assert_eq!(numbers(&mut store), [0, 1]);
+    // Numbers are not reused: the next record skips what was dropped.
+    assert_eq!(store.push(1, "new"), 6);
+    let got = read(&mut store, 2);
+    assert_eq!(got.len(), 1);
+    assert_eq!((got[0].1, got[0].2.0), (4, 6));
+}
+
+#[test]
+fn a_record_that_turns_bad_while_open_is_dropped_by_the_next_batch() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes);
+    for n in 0..6 {
+        store.push(1, &text(n));
+    }
+    store.buf[RING_START + 3 * 92 + 12 + 5] ^= 0x01;
+    assert_eq!(numbers(&mut store), [0, 1, 2]);
+    assert_eq!((store.len(), store.lost()), (3, 3));
+    // The drop is published: a reopen finds the same.
+    let (store, opened) = reopen(&mut bytes);
+    assert_eq!(
+        opened,
+        Opened::Kept {
+            records: 3,
+            damaged: 0
+        }
+    );
+    assert_eq!(store.lost(), 3);
+}
+
+#[test]
+fn a_damaged_oldest_record_is_dropped_with_the_rest_when_room_is_needed() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes);
+    let size = 12 + text(0).len() as u32;
+    for n in 0..store.capacity() / size {
+        store.push(1, &text(n));
+    }
+    let len = store.len();
+    store.buf[RING_START + 12 + 5] ^= 0x01;
+    store.push(1, "after");
+    assert_eq!((store.len(), store.lost()), (1, len));
+    assert_eq!(numbers(&mut store), [len]);
+}
+
+/// Runs `act` on a store opened over `base`, with writes stopped after `n` bytes, and
+/// returns the bytes left behind.
+fn stopped_at(base: &[u8], n: usize, act: impl FnOnce(&mut Store<'_>)) -> Vec<u8> {
+    let mut bytes = base.to_vec();
+    let (mut store, _) = Store::open(&mut bytes);
+    // The open's own writes are done; the stop counts from here.
+    store.writes_left = Some(n);
+    act(&mut store);
+    bytes
+}
+
+/// How many bytes `act` writes when nothing stops it.
+fn bytes_written(base: &[u8], act: impl FnOnce(&mut Store<'_>)) -> usize {
+    let mut bytes = base.to_vec();
+    let (mut store, _) = Store::open(&mut bytes);
+    store.written = 0;
+    act(&mut store);
+    store.written
+}
+
+/// After a stop at any byte of `act`, the reopened store holds either what it held before
+/// or what it holds after, with no record damaged.
+fn survives_every_stop(base: &[u8], act: impl Fn(&mut Store<'_>) + Copy) {
+    let before: Vec<Got> = {
+        let mut bytes = base.to_vec();
+        let (mut store, _) = Store::open(&mut bytes);
+        read(&mut store, 0).into_iter().map(|r| r.2).collect()
+    };
+    let after: Vec<Got> = {
+        let mut bytes = stopped_at(base, usize::MAX, act);
+        let (mut store, _) = Store::open(&mut bytes);
+        read(&mut store, 0).into_iter().map(|r| r.2).collect()
+    };
+    let total = bytes_written(base, act);
+    assert!(total > 0);
+    let (mut as_before, mut as_after) = (0, 0);
+    for n in 0..=total {
+        let mut bytes = stopped_at(base, n, act);
+        let (mut store, opened) = Store::open(&mut bytes);
+        let Opened::Kept { damaged, .. } = opened else {
+            panic!("stopped at {n}: the store was not kept");
+        };
+        assert_eq!(damaged, 0, "stopped at {n}");
+        let got: Vec<Got> = read(&mut store, 0).into_iter().map(|r| r.2).collect();
+        // Dropping the oldest to make room is published before the new record is written,
+        // so a stop in between leaves the old records without the oldest.
+        let is_before = got == before;
+        let is_after = got == after;
+        let is_trimmed = got.len() < before.len() && got == before[before.len() - got.len()..];
+        assert!(
+            is_before || is_after || is_trimmed,
+            "stopped at {n}: {got:?}"
+        );
+        as_before += usize::from(is_before);
+        as_after += usize::from(is_after);
+    }
+    // The last byte of a write is the one that publishes it.
+    assert!(as_before > 0 && as_after > 0);
+}
+
+#[test]
+fn a_push_stopped_at_any_byte_loses_that_record_only() {
+    let mut base = vec![0; SIZE];
+    {
+        let (mut store, _) = Store::open(&mut base);
+        for n in 0..3 {
+            store.push(1, &text(n));
+        }
+    }
+    survives_every_stop(&base, |s| {
+        s.push(7, "the record being written");
+    });
+}
+
+#[test]
+fn a_push_that_drops_the_oldest_stopped_at_any_byte() {
+    let mut base = vec![0; SIZE];
+    {
+        let (mut store, _) = Store::open(&mut base);
+        let size = 12 + text(0).len() as u32;
+        // Full, and the wrap in the middle of the next record.
+        for n in 0..store.capacity() / size + 3 {
+            store.push(1, &text(n));
+        }
+    }
+    survives_every_stop(&base, |s| {
+        s.push(7, &"a longer record than the one it pushes out, ".repeat(3));
+    });
+}
+
+#[test]
+fn an_acknowledgement_stopped_at_any_byte() {
+    let mut base = vec![0; SIZE];
+    {
+        let (mut store, _) = Store::open(&mut base);
+        for n in 0..5 {
+            store.push(1, &text(n));
+        }
+    }
+    survives_every_stop(&base, |s| s.acknowledge(3));
+}
+
+thread_local! {
+    /// How many bytes the next [`Store::open`] on this thread may write.
+    pub(crate) static OPEN_LIMIT: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+/// Opens `bytes` with the open's own writes stopped after `n` bytes.
+fn open_stopped_at(bytes: &mut [u8], n: usize) -> Opened {
+    OPEN_LIMIT.set(Some(n));
+    let (_, opened) = Store::open(bytes);
+    OPEN_LIMIT.set(None);
+    opened
+}
+
+#[test]
+fn starting_a_store_stopped_at_any_byte_leaves_one_that_opens() {
+    for base in [vec![0; SIZE], vec![0xFF; SIZE], vec![0x5A; SIZE]] {
+        for n in 0..=RING_START + SLOT_LEN {
+            let mut bytes = base.clone();
+            open_stopped_at(&mut bytes, n);
+            let (mut store, opened) = Store::open(&mut bytes);
+            assert!(matches!(
+                opened,
+                Opened::Fresh
+                    | Opened::Kept {
+                        records: 0,
+                        damaged: 0
+                    }
+            ));
+            store.push(1, "x");
+            assert_eq!(numbers(&mut store), [0]);
+        }
+    }
+}
+
+#[test]
+fn reopening_stopped_at_any_byte_keeps_the_records() {
+    let mut base = vec![0; SIZE];
+    {
+        let (mut store, _) = Store::open(&mut base);
+        store.push(1, "a");
+        store.push(1, "b");
+    }
+    for n in 0..=SLOT_LEN {
+        let mut bytes = base.clone();
+        assert_eq!(
+            open_stopped_at(&mut bytes, n),
+            Opened::Kept {
+                records: 2,
+                damaged: 0
+            }
+        );
+        let (mut store, opened) = Store::open(&mut bytes);
+        assert_eq!(
+            opened,
+            Opened::Kept {
+                records: 2,
+                damaged: 0
+            }
+        );
+        assert_eq!(numbers(&mut store), [0, 1]);
+        // The boot is the next one, or the one after if the first open got to publish.
+        assert!((2..=3).contains(&store.boot()), "stopped at {n}");
+    }
+}
