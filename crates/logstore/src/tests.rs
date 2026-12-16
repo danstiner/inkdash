@@ -80,7 +80,7 @@ fn another_layout_version_or_size_starts_a_new_store() {
     let mut other = bytes.clone();
     for slot in 0..2 {
         let s = &mut other[slot * SLOT_LEN..(slot + 1) * SLOT_LEN];
-        s[4] = 2;
+        s[4] ^= 0x7F;
         let check = crc(0xFFFF, &s[..SLOT_LEN - 2]);
         s[SLOT_LEN - 2..].copy_from_slice(&check.to_le_bytes());
     }
@@ -640,6 +640,65 @@ fn a_damaged_oldest_record_loses_only_those_at_or_above_the_mark() {
         assert!(store.is_empty());
         assert_eq!((store.lost(), store.acknowledged()), (lost, mark));
     }
+}
+
+#[test]
+fn a_damaged_oldest_record_counts_lost_from_the_numbers_held() {
+    // Nothing damaged but the oldest: all six were held, those below the mark were kept.
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes, ID);
+    for n in 0..6 {
+        store.push(1, &text(n));
+    }
+    store.buf[RING_START + 12 + 5] ^= 0x01;
+    store.acknowledge(2);
+    assert_eq!((store.lost(), store.len()), (4, 0));
+}
+
+#[test]
+fn a_cut_off_tail_does_not_move_the_oldest_held_number() {
+    // Records 2 to 5 are cut off by a damaged record 2; then record 0 is damaged and 0 and 1
+    // are both below the mark.
+    let mut bytes = vec![0; SIZE];
+    {
+        let (mut store, _) = Store::open(&mut bytes, ID);
+        for n in 0..6 {
+            store.push(1, &text(n));
+        }
+        store.buf[RING_START + 2 * 92 + 12 + 5] ^= 0x01;
+    }
+    let (mut store, opened) = reopen(&mut bytes);
+    assert_eq!(
+        opened,
+        Opened::Kept {
+            records: 2,
+            damaged: 4
+        }
+    );
+    assert_eq!((store.next(), store.lost()), (6, 4));
+    store.buf[RING_START + 12 + 5] ^= 0x01;
+    store.acknowledge(2);
+    assert_eq!((store.lost(), store.len()), (4, 0));
+}
+
+#[test]
+fn a_gap_left_by_a_cut_is_counted_around() {
+    // Held 0, 1 and 6 after a cut and a push; record 6 is damaged and the mark is 5, so
+    // 0 and 1 are freed and 6 is lost.
+    let mut bytes = vec![0; SIZE];
+    {
+        let (mut store, _) = Store::open(&mut bytes, ID);
+        for n in 0..6 {
+            store.push(1, &text(n));
+        }
+        store.buf[RING_START + 2 * 92 + 12 + 5] ^= 0x01;
+    }
+    let (mut store, _) = reopen(&mut bytes);
+    assert_eq!(store.push(1, &text(6)), 6);
+    assert_eq!(numbers(&mut store), [0, 1, 6]);
+    store.buf[RING_START + 2 * 92 + 12 + 5] ^= 0x01;
+    store.acknowledge(5);
+    assert_eq!((store.lost(), store.len()), (5, 0));
 }
 
 #[test]
