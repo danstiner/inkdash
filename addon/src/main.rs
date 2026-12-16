@@ -44,6 +44,8 @@ struct Args {
     bind: String,
     /// The directory of one build's `app.bin` and locale packs, in place of the bundled one.
     release: Option<PathBuf>,
+    /// Seconds added to the time the devices are told, for exercising their clock sync.
+    clock_skew_s: Option<i64>,
 }
 
 impl Args {
@@ -63,6 +65,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         port: DEFAULT_PORT,
         bind: "0.0.0.0".into(),
         release: None,
+        clock_skew_s: None,
     };
     while let Some(arg) = args.next() {
         let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
@@ -73,6 +76,12 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--home" => out.home = Some(value.into()),
             "--release" => out.release = Some(value.into()),
             "--bind" => out.bind = value,
+            "--dev-clock-skew-s" => {
+                let skew = value
+                    .parse()
+                    .map_err(|_| "--dev-clock-skew-s needs whole seconds")?;
+                out.clock_skew_s = Some(skew);
+            }
             "--port" => out.port = value.parse().map_err(|_| "--port needs a port number")?,
             other => return Err(format!("unknown argument {other}")),
         }
@@ -150,6 +159,9 @@ fn run() -> Result<(), String> {
     if args.home.is_some() && options.weather_entity.is_some() {
         log::warn!("the option weather_entity needs Home Assistant; no weather is sent");
     }
+    if let Some(skew) = args.clock_skew_s {
+        log::warn!("the clock sent to devices is skewed by {skew} seconds");
+    }
     if writable(&args.data) {
         log::info!("{}: writable", args.data.display());
     } else {
@@ -206,6 +218,7 @@ fn run() -> Result<(), String> {
             token: options.device_token,
             home,
             now: Timestamp::now,
+            clock_skew_s: args.clock_skew_s.unwrap_or(0),
             timing: Timing {
                 heartbeat_every: HEARTBEAT_EVERY,
                 quiet_limit: QUIET_LIMIT,
@@ -251,5 +264,12 @@ mod tests {
             args(&["--release", "out/release"]).release_dir(),
             Path::new("out/release")
         );
+    }
+
+    #[test]
+    fn the_clock_skew_is_off_unless_set_and_may_be_negative() {
+        assert_eq!(args(&[]).clock_skew_s, None);
+        assert_eq!(args(&["--dev-clock-skew-s", "-90"]).clock_skew_s, Some(-90));
+        assert!(parse_args(["--dev-clock-skew-s", "x"].map(String::from).into_iter()).is_err());
     }
 }

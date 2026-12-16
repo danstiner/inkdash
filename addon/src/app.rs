@@ -31,6 +31,8 @@ pub struct Parts<N> {
     pub home: Source,
     /// The wall clock.
     pub now: N,
+    /// Seconds added to the time in every context sent to a device; nothing else moves with it.
+    pub clock_skew_s: i64,
     pub timing: Timing,
     /// The images to offer, if any.
     pub offering: Option<Offering>,
@@ -46,6 +48,7 @@ where
         token,
         home: source,
         now,
+        clock_skew_s,
         timing,
         offering,
     } = parts;
@@ -73,7 +76,12 @@ where
         listener,
         move |_, given| server::token_matches(&token, given),
         state_rx,
-        move || shape::context(&zone_rx.borrow(), context_now()),
+        move || {
+            shape::skewed(
+                shape::context(&zone_rx.borrow(), context_now()),
+                clock_skew_s,
+            )
+        },
         timing,
         offering,
     );

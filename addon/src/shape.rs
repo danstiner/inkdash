@@ -118,6 +118,12 @@ pub fn context(zone: &TimeZone, now: Timestamp) -> Context {
     }
 }
 
+/// `context` with its time moved by `skew_s` seconds, which may be negative.
+pub fn skewed(mut context: Context, skew_s: i64) -> Context {
+    context.now = UtcMillis(context.now.0 + skew_s * 1000);
+    context
+}
+
 /// The state to send: the overview layout, with the clock in the top row's wide slot and, when
 /// there is one, the weather in the slot beside it.
 pub fn state(context: Context, clock: Clock<'_>, weather: Option<Forecast>) -> DashState<'_> {
@@ -221,6 +227,17 @@ mod tests {
         let now = at("2025-12-09T03:00:00Z");
         let c = context(&zone("America/New_York"), now);
         assert_eq!(c.now, UtcMillis(now.as_millisecond()));
+    }
+
+    #[test]
+    fn a_skew_moves_only_the_context_time() {
+        let now = at("2025-12-09T03:00:00Z");
+        let c = context(&TimeZone::UTC, now);
+        let at_ms = c.now.0;
+        assert_eq!(skewed(c, 0), c);
+        assert_eq!(skewed(c, 90).now, UtcMillis(at_ms + 90_000));
+        assert_eq!(skewed(c, -90).now, UtcMillis(at_ms - 90_000));
+        assert_eq!(skewed(c, 90).tz, c.tz);
     }
 
     #[test]

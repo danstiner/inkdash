@@ -8,7 +8,8 @@
 # options file that is removed on exit. The token is never printed. Home Assistant is not used:
 # the add-on gets a fixed time zone, so no Home Assistant token is needed.
 # Usage: scripts/addon-local.sh
-# Environment: OPTIONS (the options file to take device_token from), PORT (default 8766).
+# Environment: OPTIONS (the options file to take device_token from), PORT (default 8766),
+# CLOCK_SKEW_S (seconds, may be negative: skews the clock sent to the device).
 set -eu
 # Never trace: the options file holds the token.
 set +x
@@ -86,7 +87,8 @@ stamp() { stat -f '%m:%z' "$release/app.bin" 2> /dev/null || echo none; }
 while :; do
     seen=$(stamp)
     "$bin" --options "$work/options.json" --data out/addon-data --home "$work/home.json" \
-        --release "$release" --port "${PORT:-8766}" >> "$log" 2>&1 &
+        --release "$release" --port "${PORT:-8766}" \
+        ${CLOCK_SKEW_S:+--dev-clock-skew-s "$CLOCK_SKEW_S"} >> "$log" 2>&1 &
     addon=$!
     while kill -0 "$addon" 2> /dev/null; do
         if [ "$(stamp)" != "$seen" ]; then
