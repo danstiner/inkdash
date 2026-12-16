@@ -390,7 +390,8 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
     let mut failing = Streak::new(NOTE_EVERY);
 
     loop {
-        live.poll(&mut runner, io);
+        // The one place the clock is stepped, before any page reads it.
+        live.poll(&mut runner, io, clock::wake());
         let step = match runner.step() {
             Ok(step) => step,
             Err(e) => {

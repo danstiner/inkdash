@@ -12,6 +12,8 @@ use ui::clock::Widest;
 use ui::dashboard::{self, ClockText, Seen};
 use ui::weather_widget::Shown;
 
+use timesync::Reading;
+
 use crate::clock;
 use crate::device::Device;
 use crate::io::Io;
@@ -101,10 +103,9 @@ impl Live {
         dashboard::change_in(&seen).map_or(IDLE, clock::real)
     }
 
-    /// Draws what a post or the time has changed since the last call. The clock is stepped
-    /// first, so the cycle reads one time and the clock does not move under it.
-    pub fn poll(&mut self, runner: &mut Runner<ui::App, Device>, io: &Io) {
-        let reading = clock::wake();
+    /// Draws what a post or the time has changed since the last call. `reading` is the clock
+    /// as stepped for this cycle, the one time the cycle reads.
+    pub fn poll(&mut self, runner: &mut Runner<ui::App, Device>, io: &Io, reading: Reading) {
         let now = reading.now;
         let posted = io.take_update(&mut self.spare);
         if posted {
@@ -125,9 +126,6 @@ impl Live {
         // `show` gives the app what this keeps.
         let weather = self.weather.update(dashboard::weather_view(&seen).as_ref());
         if text == self.drawn && !marked && !weather {
-            if reading.stepped {
-                log::debug!("clock stepped: unchanged");
-            }
             if posted {
                 log::debug!("state: unchanged");
             }

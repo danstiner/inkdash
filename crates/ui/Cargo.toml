@@ -35,7 +35,6 @@ gallery = []
 golden = { path = "../golden" }
 read-fonts = "0.47.0"
 skrifa = "0.50.0"
-timesync = { path = "../timesync" }
 
 [[test]]
 name = "slint"

@@ -13,6 +13,8 @@ use esp_idf_svc::sys;
 use protocol::UtcMillis;
 use timesync::{ClockSync, Measured, Reading, Sample, WallClock};
 
+/// A step over this many milliseconds is logged at info; smaller ones show in the offsets.
+const JUMP_LOGGED: i64 = 1_000;
 /// Reading seconds per second of wall clock.
 const SCALE: i64 = if cfg!(feature = "fast-clock") { 60 } else { 1 };
 
@@ -61,8 +63,21 @@ pub fn heard(sample: Sample) -> Measured {
 /// Applies the time waiting to be applied, if any, and gives the time this cycle reads. Called
 /// from the UI thread alone, at the top of its cycle.
 pub fn wake() -> Reading {
-    let mut sync = lock();
-    sync.wake(&mut System, Instant::now())
+    let before = System.now();
+    let reading = {
+        let mut sync = lock();
+        sync.wake(&mut System, Instant::now())
+    };
+    if reading.stepped {
+        match (before, reading.now) {
+            (None, Some(to)) => log::info!("set to {to}"),
+            (Some(from), Some(to)) if (to.0 - from.0).abs() > JUMP_LOGGED => {
+                log::info!("synced, jump {:+} ms", to.0 - from.0);
+            }
+            _ => {}
+        }
+    }
+    reading
 }
 
 fn lock() -> std::sync::MutexGuard<'static, ClockSync> {
@@ -91,7 +106,6 @@ impl WallClock for System {
         if SCALE != 1 && set {
             return false;
         }
-        let jump = self.now().map(|now| to.0 - now.0);
         let tv = sys::timeval {
             tv_sec: (to.0.div_euclid(1000)) as _,
             tv_usec: (to.0.rem_euclid(1000) * 1000) as _,
@@ -104,10 +118,6 @@ impl WallClock for System {
         }
         *START.lock().unwrap_or_else(|e| e.into_inner()) = to.0;
         SET.store(true, Ordering::Release);
-        match jump {
-            Some(jump) => log::info!("synced, jump {jump:+} ms"),
-            None => log::info!("set to {to}"),
-        }
         true
     }
 }

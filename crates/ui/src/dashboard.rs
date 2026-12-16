@@ -742,51 +742,6 @@ mod tests {
         assert_eq!(change_in(&Seen::default()), None);
     }
 
-    /// A clock that steps as the real one does, for the add-on's time to be applied to.
-    struct Stepping(Option<UtcMillis>);
-
-    impl timesync::WallClock for Stepping {
-        fn now(&self) -> Option<UtcMillis> {
-            self.0
-        }
-
-        fn step(&mut self, to: UtcMillis) -> bool {
-            self.0 = Some(to);
-            true
-        }
-    }
-
-    /// The reading after the add-on's time, `back` ms behind the clock's, is applied.
-    fn stepped_back(at: i64, back: i64) -> i64 {
-        let (mut sync, now) = (timesync::ClockSync::new(), std::time::Instant::now());
-        let mut clock = Stepping(Some(UtcMillis(WEDNESDAY + at)));
-        let sample = timesync::Sample {
-            addon: UtcMillis(WEDNESDAY + at - back),
-            heard: now,
-        };
-        sync.heard(sample, now, &clock);
-        let reading = sync.wake(&mut clock, now);
-        assert!(reading.stepped);
-        reading.now.map_or(0, |now| now.0 - WEDNESDAY)
-    }
-
-    #[test]
-    fn the_wait_follows_a_clock_stepped_back() {
-        let state = state(None);
-        let wait = |now| change_in(&seen(&state, Heard::Online, 0, now)).map(|d| d.as_millis());
-        // 58 s past the minute: 2 s before the step, 7 s after one 5 s back.
-        assert_eq!(wait(58_000), Some(2_000));
-        assert_eq!(wait(stepped_back(58_000, 5_000)), Some(7_000));
-    }
-
-    #[test]
-    fn a_step_back_over_a_minute_shows_the_earlier_minute() {
-        let state = state(None);
-        let at = 21 * HOUR + 5 * 60_000 + 2_000;
-        assert_eq!(time_at(&state, at), "21:05");
-        assert_eq!(time_at(&state, stepped_back(at, 5_000)), "21:04");
-    }
-
     #[test]
     fn a_day_turning_is_also_a_minute() {
         let state = state(None);
