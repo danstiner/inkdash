@@ -37,8 +37,9 @@ impl Owed {
     }
 
     /// Takes a change. `cleared` says the offline mark was on and the sink ended it for this
-    /// change, which the UI learns only from a post. Gives what is due now: a state or a status
-    /// of the add-on's speaking waits for the frame's `Heard`, and so does the time.
+    /// change, which the UI learns only from a post. Gives what is due now: a state, a status
+    /// that comes from the add-on speaking (online, or an update needed) and the time all wait
+    /// for the frame's `Heard`; a lost link is due at once.
     pub fn change(&mut self, change: Change, cleared: bool) -> Due {
         self.post |= cleared;
         match change {
