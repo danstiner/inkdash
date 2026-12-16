@@ -1,6 +1,6 @@
 //! A batch: the records a reader takes next, from one boot, within a byte budget.
 
-use crate::ring::{Rec, read_head, read_rec, text_parts};
+use crate::ring::{Rec, read_head, read_rec, read_size, text_parts};
 use crate::slot::State;
 
 /// What walking the records for a batch found.
@@ -15,7 +15,9 @@ pub(crate) struct Scan {
     pub damaged: bool,
 }
 
-/// Walks the records from the head for the batch at `from` within `budget` bytes.
+/// Walks the records from the head for the batch at `from` within `budget` bytes. Only the
+/// records the batch returns have their check read; those below `from` are stepped over by
+/// the length in their header, which still has to fit the bytes held.
 pub(crate) fn scan(ring: &[u8], state: &State, from: u32, budget: usize) -> Scan {
     let cap = ring.len() as u32;
     let mut scan = Scan {
@@ -29,23 +31,29 @@ pub(crate) fn scan(ring: &[u8], state: &State, from: u32, budget: usize) -> Scan
     let first = state.first();
     while seen < state.count {
         let pos = (state.head + off) % cap;
+        if first + seen < from {
+            let Some(size) = read_size(ring, pos, state.used - off) else {
+                scan.damaged = true;
+                break;
+            };
+            off += size;
+            seen += 1;
+            continue;
+        }
         let sound = read_rec(ring, pos, state.used - off).filter(|rec| rec.seq == first + seen);
         let Some(rec) = sound else {
             scan.damaged = true;
             break;
         };
-        if rec.seq >= from {
-            let first_boot = scan.first.map(|(first, _)| first.boot);
-            if first_boot.is_some_and(|boot| boot != rec.boot)
-                || scan.encoded + rec.encoded() > budget
-            {
-                break;
-            }
-            scan.first.get_or_insert((rec, pos));
-            scan.records += 1;
-            scan.last = rec.seq;
-            scan.encoded += rec.encoded();
+        let first_boot = scan.first.map(|(first, _)| first.boot);
+        if first_boot.is_some_and(|boot| boot != rec.boot) || scan.encoded + rec.encoded() > budget
+        {
+            break;
         }
+        scan.first.get_or_insert((rec, pos));
+        scan.records += 1;
+        scan.last = rec.seq;
+        scan.encoded += rec.encoded();
         off += rec.size();
         seen += 1;
     }
@@ -135,8 +143,9 @@ impl<'a> Batch<'a> {
         self.restarted
     }
 
-    /// How many numbers from the one asked for to the first record have no record, because
-    /// the store dropped them. Numbers below the acknowledged mark are not counted.
+    /// How many numbers from the first record back to the start have no record, because the
+    /// store dropped them. The start is the number asked for or the acknowledged mark,
+    /// whichever is higher, so a batch asked from below the mark counts from the mark.
     pub fn lost(&self) -> u32 {
         self.lost
     }

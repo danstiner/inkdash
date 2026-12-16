@@ -138,6 +138,17 @@ pub(crate) fn read_rec(ring: &[u8], pos: u32, remaining: u32) -> Option<Rec> {
     (check.to_le_bytes() == head[..2]).then_some(rec)
 }
 
+/// The bytes the record at `pos` fills, by the length in its header alone and without its
+/// check, if that header is whole and the record fits the `remaining` bytes of records from
+/// there on.
+pub(crate) fn read_size(ring: &[u8], pos: u32, remaining: u32) -> Option<u32> {
+    if (remaining as usize) < REC_HEAD {
+        return None;
+    }
+    let rec = read_head(ring, pos);
+    (usize::from(rec.len) <= MAX_TEXT && rec.size() <= remaining).then(|| rec.size())
+}
+
 /// Reads the header of a record whose check has passed.
 pub(crate) fn read_head(ring: &[u8], pos: u32) -> Rec {
     read_header(ring, pos).0
@@ -171,7 +182,8 @@ fn copy_out(ring: &[u8], pos: u32, out: &mut [u8]) {
     out[first..].copy_from_slice(&ring[..rest]);
 }
 
-/// The CRC-16/CCITT-FALSE of `data`, continuing from `crc`.
+/// The CRC-16/CCITT-FALSE of `data`, continuing from `crc`. It is computed bit by bit: a
+/// table would take 512 bytes of flash to save time only on records that are checked once.
 pub(crate) fn crc(mut crc: u16, data: &[u8]) -> u16 {
     for &byte in data {
         crc ^= u16::from(byte) << 8;
