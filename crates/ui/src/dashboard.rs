@@ -223,7 +223,7 @@ pub fn show(app: &App, seen: &Seen, widest: &mut Widest, weather: &mut Shown) {
 pub fn show_sample(app: &App) {
     let home = sample_state();
     let mut widest = Widest::new(app.measure_clock_digits());
-    let mut weather = Shown::of(app);
+    let mut weather = Shown::new();
     show(
         app,
         &sample_seen(&home, 9 * 60 + 41),
