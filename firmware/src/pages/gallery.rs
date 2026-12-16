@@ -141,5 +141,5 @@ impl Live {
         Duration::from_secs(1)
     }
 
-    pub fn poll(&mut self, _: &mut Runner<ui::App, Device>, _: &Io, _: timesync::Reading) {}
+    pub fn poll(&mut self, _: &mut Runner<ui::App, Device>, _: &Io) {}
 }

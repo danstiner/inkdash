@@ -2,7 +2,7 @@
 //! clock. `pages/gallery.rs` has the same interface.
 //!
 //! The loop wakes for a touch, a post from the link thread (`io::Waker`), a bare wake from it
-//! (a time to apply) and the next visible change (`Live::wait`); nothing repeats.
+//! (the clock was stepped) and the next visible change (`Live::wait`); nothing repeats.
 
 use std::time::{Duration, Instant};
 
@@ -11,8 +11,6 @@ use render::{Cleanup, Event, Runner};
 use ui::clock::Widest;
 use ui::dashboard::{self, ClockText, Seen};
 use ui::weather_widget::Shown;
-
-use timesync::Reading;
 
 use crate::clock;
 use crate::device::Device;
@@ -94,15 +92,15 @@ impl Live {
     /// last cycle found it. A change that came due since then waits no time.
     pub fn wait(&self) -> Duration {
         match (self.due, clock::now()) {
-            (Some(due), Some(now)) => clock::real(dashboard::wait_until(due, now)),
+            (Some(due), Some(now)) => dashboard::wait_until(due, now),
             _ => IDLE,
         }
     }
 
-    /// Draws what a post or the time has changed since the last call. `reading` is the clock
-    /// as stepped for this cycle, the time the cycle draws from.
-    pub fn poll(&mut self, runner: &mut Runner<ui::App, Device>, io: &Io, reading: Reading) {
-        let now = reading.now;
+    /// Draws what a post or the time has changed since the last call. The clock is read once,
+    /// at the top, and the cycle draws from that time.
+    pub fn poll(&mut self, runner: &mut Runner<ui::App, Device>, io: &Io) {
+        let now = clock::now();
         let posted = io.take_update(&mut self.spare);
         if posted {
             std::mem::swap(&mut self.held, &mut self.spare);
@@ -112,7 +110,7 @@ impl Live {
         let offline = io.offline();
         let updating = io.updating();
         let marked = offline != self.offline || updating != self.updating;
-        if !posted && !ticked && !marked && !reading.stepped {
+        if !posted && !ticked && !marked {
             return;
         }
         let state = self.held.state();

@@ -390,8 +390,7 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
     let mut failing = Streak::new(NOTE_EVERY);
 
     loop {
-        // The one place the clock is stepped, before any page reads it.
-        live.poll(&mut runner, io, clock::wake());
+        live.poll(&mut runner, io);
         let step = match runner.step() {
             Ok(step) => step,
             Err(e) => {
@@ -467,6 +466,8 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
             continue;
         }
         let timeout = if runner.settled() {
+            // The end of the cycle: the one place a small offset moves the clock.
+            clock::apply_pending();
             live.wait()
         } else {
             BRIEFLY
