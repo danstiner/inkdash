@@ -311,8 +311,8 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
         }
         let cleared = speaking && waker.clear_offline();
         if change == Change::Time
-            && let Some(sample) = link.time()
-            && clock::heard(sample).wake
+            && let Some(beacon) = link.time_beacon()
+            && clock::heard(beacon)
         {
             owed.borrow_mut().wake();
         }

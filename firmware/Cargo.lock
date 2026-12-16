@@ -2743,7 +2743,6 @@ dependencies = [
  "localepack",
  "log",
  "protocol",
- "timesync",
  "tungstenite",
 ]
 
@@ -4687,13 +4686,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "timesync"
-version = "0.1.0"
-dependencies = [
- "protocol",
 ]
 
 [[package]]
