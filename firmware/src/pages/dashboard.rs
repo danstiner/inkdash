@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use protocol::{DashState, UtcMillis};
+use protocol::UtcMillis;
 use render::{Cleanup, Event, Runner};
 use ui::clock::Widest;
 use ui::dashboard::{self, ClockText, Seen};
@@ -114,7 +114,12 @@ impl Live {
             return;
         }
         let state = self.held.state();
-        let seen = seen(&self.held, state.as_ref(), now, (offline, updating));
+        let seen = Seen {
+            state: state.as_ref(),
+            now,
+            offline,
+            updating,
+        };
         let text = dashboard::clock_text(&seen, &mut self.widest);
         self.due = dashboard::minute_ends(&seen);
         // `show` gives the app what this keeps.
@@ -166,22 +171,5 @@ impl Live {
                 Cleanup::Whole => log::debug!("midnight cleanup: whole screen"),
             }
         }
-    }
-}
-
-/// What the device has seen: the update, and the wall clock.
-fn seen<'a>(
-    held: &'a Update,
-    state: Option<&'a DashState<'a>>,
-    now: Option<UtcMillis>,
-    (offline, updating): (bool, bool),
-) -> Seen<'a> {
-    Seen {
-        state,
-        heard: held.heard,
-        last_heard: held.last_heard,
-        now,
-        offline,
-        updating,
     }
 }

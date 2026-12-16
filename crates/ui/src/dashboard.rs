@@ -24,26 +24,12 @@ pub const WIDGETS: [WidgetKind; 9] = {
 const DAY_MS: i64 = 86_400_000;
 const MINUTE_MS: i64 = 60_000;
 
-/// How the link to the add-on stands: `link::Status`, and having no settings (`NotSetUp`).
-/// `ui` has its own enum so that it need not build `link`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Heard {
-    #[default]
-    NotSetUp,
-    Never,
-    Online,
-    Lost,
-    UpdateNeeded,
-}
-
-/// The default is a device that is not set up.
+/// The default is a device that has seen nothing.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Seen<'a> {
     /// The last state heard.
     pub state: Option<&'a DashState<'a>>,
-    pub heard: Heard,
-    /// When the add-on was last heard, by its clock.
-    pub last_heard: Option<UtcMillis>,
+    /// The time by the device's clock, none before the clock was set.
     pub now: Option<UtcMillis>,
     /// The add-on has been out of reach long enough to say so (`link::confirm::offline`).
     pub offline: bool,
@@ -171,12 +157,10 @@ pub fn sample_state() -> DashState<'static> {
     }
 }
 
-/// `sample_state` at `minutes` past its start, with the add-on heard.
+/// `sample_state` at `minutes` past its start.
 fn sample_seen<'a>(home: &'a DashState<'a>, minutes: i64) -> Seen<'a> {
     Seen {
         state: Some(home),
-        heard: Heard::Online,
-        last_heard: Some(home.context.now),
         now: Some(UtcMillis(home.context.now.0 + minutes * 60_000)),
         offline: false,
         updating: false,
@@ -447,11 +431,9 @@ mod tests {
         }
     }
 
-    fn seen<'a>(state: &'a DashState<'a>, heard: Heard, last: i64, now: i64) -> Seen<'a> {
+    fn seen<'a>(state: &'a DashState<'a>, now: i64) -> Seen<'a> {
         Seen {
             state: Some(state),
-            heard,
-            last_heard: Some(UtcMillis(WEDNESDAY + last)),
             now: Some(UtcMillis(WEDNESDAY + now)),
             offline: false,
             updating: false,
@@ -472,24 +454,22 @@ mod tests {
     #[test]
     fn the_local_date_follows_the_offset_and_the_clock_not_the_labels() {
         let home = state(None);
-        let at = |now: i64, heard| Seen {
+        let at = |now: i64| Seen {
             state: Some(&home),
-            heard,
-            last_heard: Some(UtcMillis(WEDNESDAY)),
             now: Some(UtcMillis(now)),
             offline: false,
             updating: false,
         };
         let local = |s: &Seen| local_date(s).unwrap();
         // WEDNESDAY is the local midnight: 23:00 UTC, an hour ahead.
-        let midnight = at(WEDNESDAY, Heard::Online);
-        let before = at(WEDNESDAY - 1, Heard::Online);
+        let midnight = at(WEDNESDAY);
+        let before = at(WEDNESDAY - 1);
         assert_eq!(local(&midnight), local(&before) + 1);
-        // Lost for days, with the labels gone: the date still moves, as the minutes do.
-        let lost = at(WEDNESDAY + 9 * 24 * HOUR, Heard::Lost);
-        assert_eq!(local(&lost), local(&midnight) + 9);
-        assert_eq!(clock_text(&lost, &mut widest()).date, "");
-        assert!(cleanup_due(local(&lost), Some(local(&midnight))));
+        // Days on, with the labels gone: the date still moves, as the minutes do.
+        let later = at(WEDNESDAY + 9 * 24 * HOUR);
+        assert_eq!(local(&later), local(&midnight) + 9);
+        assert_eq!(clock_text(&later, &mut widest()).date, "");
+        assert!(cleanup_due(local(&later), Some(local(&midnight))));
         assert_eq!(local_date(&Seen::default()), None);
     }
 
@@ -497,7 +477,7 @@ mod tests {
     fn the_day_holding_now_is_shown() {
         let state = state(None);
         let at = |now| {
-            let m = clock_text(&seen(&state, Heard::Online, 0, now), &mut widest());
+            let m = clock_text(&seen(&state, now), &mut widest());
             (m.weekday, m.date)
         };
         let named = |weekday: &str, date: &str| (weekday.to_string(), date.to_string());
@@ -512,7 +492,7 @@ mod tests {
     #[test]
     fn nothing_is_shown_before_a_state() {
         let state = state(None);
-        let mut seen = seen(&state, Heard::Online, 0, 0);
+        let mut seen = seen(&state, 0);
         seen.now = None;
         assert_eq!(clock_text(&seen, &mut widest()), ClockText::default());
         assert_eq!(
@@ -527,10 +507,7 @@ mod tests {
             let mut locale = Locale::FALLBACK;
             locale.time.clock = ClockFormat { hours, separator };
             let state = state(Some(locale));
-            let text = clock_text(
-                &seen(&state, Heard::Online, 0, 21 * HOUR + 5 * 60_000),
-                &mut widest(),
-            );
+            let text = clock_text(&seen(&state, 21 * HOUR + 5 * 60_000), &mut widest());
             (text.hours, text.separator, text.minutes, text.time)
         };
         let row = |h: &str, s: &str, m: &str| (h.into(), s.into(), m.into(), format!("{h}{s}{m}"));
@@ -552,7 +529,7 @@ mod tests {
             widget: Widget::Clock(clock),
         }]
         .into();
-        let m = clock_text(&seen(&state, Heard::Online, 0, 0), &mut widest());
+        let m = clock_text(&seen(&state, 0), &mut widest());
         assert_eq!(
             (m.weekday, m.date),
             (" Wednes\tday ".into(), "30\u{3000}September 健".into())
@@ -560,7 +537,7 @@ mod tests {
     }
 
     fn time_at(state: &DashState, now: i64) -> String {
-        clock_text(&seen(state, Heard::Online, 0, now), &mut widest()).time
+        clock_text(&seen(state, now), &mut widest()).time
     }
 
     #[test]
@@ -577,7 +554,7 @@ mod tests {
     #[test]
     fn no_time_before_a_state_or_a_clock_reading() {
         let state = state(None);
-        let mut seen = seen(&state, Heard::Online, 0, 0);
+        let mut seen = seen(&state, 0);
         seen.now = None;
         assert_eq!(clock_text(&seen, &mut widest()).time, "");
         let text = clock_text(&seen, &mut widest());
@@ -604,7 +581,7 @@ mod tests {
         assert_eq!(time_at(&state, HOUR - 60_000), "00:59");
         assert_eq!(time_at(&state, HOUR), "02:00");
         // The change falls on a minute's end, so the time moves with it.
-        let ends = |now| minute_ends(&seen(&state, Heard::Online, 0, now));
+        let ends = |now| minute_ends(&seen(&state, now));
         assert_eq!(ends(HOUR - 30_000), Some(UtcMillis(change)));
         assert_eq!(ends(HOUR), Some(UtcMillis(change + 60_000)));
     }
@@ -612,7 +589,7 @@ mod tests {
     #[test]
     fn the_time_outlives_the_day_labels() {
         let state = state(None);
-        let m = clock_text(&seen(&state, Heard::Online, 0, 49 * HOUR), &mut widest());
+        let m = clock_text(&seen(&state, 49 * HOUR), &mut widest());
         assert_eq!((m.weekday.as_str(), m.date.as_str()), ("", ""));
         assert_eq!(m.time, "01:00");
         assert_eq!(
@@ -626,7 +603,7 @@ mod tests {
         let mut state = state(Some(locale()));
         let digits = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
         state.locale.as_mut().unwrap().digits = Some(digits);
-        let m = clock_text(&seen(&state, Heard::Online, 0, 14 * HOUR), &mut widest());
+        let m = clock_text(&seen(&state, 14 * HOUR), &mut widest());
         assert_eq!(
             (
                 m.time.as_str(),
@@ -695,7 +672,7 @@ mod tests {
     #[test]
     fn the_minute_ends_at_the_next_local_minute() {
         let state = state(None);
-        let at = |now| minute_ends(&seen(&state, Heard::Online, 0, now)).map(|at| at.0 - WEDNESDAY);
+        let at = |now| minute_ends(&seen(&state, now)).map(|at| at.0 - WEDNESDAY);
         assert_eq!(at(0), Some(60_000));
         assert_eq!(at(59_999), Some(60_000));
         assert_eq!(at(60_000), Some(120_000));
@@ -706,7 +683,7 @@ mod tests {
         // A clock off the minute by 30 s has its boundaries 30 s from UTC's.
         let mut odd = state;
         odd.context.tz.offset_s = 30;
-        let ends = minute_ends(&seen(&odd, Heard::Online, 0, 0)).map(|at| at.0 - WEDNESDAY);
+        let ends = minute_ends(&seen(&odd, 0)).map(|at| at.0 - WEDNESDAY);
         assert_eq!(ends, Some(30_000));
         // Before a state the minute is UTC's, and before a clock reading there is none.
         let unset = |now| Seen {

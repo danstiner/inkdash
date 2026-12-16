@@ -23,7 +23,6 @@ use esp_idf_svc::wifi::{AuthMethod, BlockingWifi, ClientConfiguration, Configura
 use link::report::{Facts, report};
 use link::{Change, Due, Link, NOTE_EVERY, Note, Owed, Settings, Status, Streak, Timing, Wifi};
 use log::LevelFilter;
-use ui::dashboard::Heard;
 
 use crate::io::Waker;
 use crate::live::STATE_BYTES;
@@ -391,17 +390,10 @@ fn log_connect_failed(s: &Settings, e: &io::Error) {
     }
 }
 
-/// Gives the UI the last state and how the add-on stands.
+/// Gives the UI the last state.
 fn post(waker: &Waker, link: &Link) {
     waker.post(|update| {
         update.bytes.clear();
         update.bytes.extend_from_slice(link.state_bytes());
-        update.heard = match link.status() {
-            Status::NeverHeard => Heard::Never,
-            Status::Online => Heard::Online,
-            Status::Lost => Heard::Lost,
-            Status::UpdateNeeded => Heard::UpdateNeeded,
-        };
-        update.last_heard = link.context().map(|c| c.now);
     });
 }
