@@ -546,8 +546,14 @@ mod tests {
             link.time().map(|sample| sample.at(t + s(3))),
             Some(UtcMillis(3_000))
         );
-        // A state with an older time still replaces the stored one.
-        link.heard(&state(500), t + s(4));
+    }
+
+    #[test]
+    fn a_state_with_only_an_older_now_replaces_the_stored_one_and_says_time() {
+        let (mut link, t) = (link(), Instant::now());
+        link.heard(&state(2_000), t);
+        let changes = link.heard(&state(500), t + s(1));
+        assert_eq!(changes.iter().collect::<Vec<_>>(), [Change::Time]);
         assert_eq!(link.state().map(|s| s.context.now), Some(UtcMillis(500)));
     }
 
