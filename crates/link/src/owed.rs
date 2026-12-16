@@ -1,5 +1,5 @@
-//! What the UI is owed for each frame: the sink feeds in the changes a frame made and the
-//! facts the device learns, and is told once, at the frame's `Heard`, whether to wake the UI.
+//! What the UI is owed for each frame: the sink feeds in the changes a frame made and whether
+//! it ended the offline mark, and is told once, at the frame's `Heard`, whether to wake the UI.
 
 use crate::{Change, Status};
 
@@ -31,20 +31,16 @@ impl Owed {
         }
     }
 
-    /// The frame's time needs the UI awake.
-    pub fn wake(&mut self) {
-        self.wake = true;
-    }
-
     /// Takes a change. `cleared` says the offline mark was on and the sink ended it for this
     /// change, which the UI learns only from a post. Gives what is due now: a state, a status
     /// that comes from the add-on speaking (online, or an update needed) and the time all wait
-    /// for the frame's `Heard`; a lost link is due at once.
+    /// for the frame's `Heard`; a lost link is due at once. The time is a wake: the clock is
+    /// set to it, and the UI has to run on that clock.
     pub fn change(&mut self, change: Change, cleared: bool) -> Due {
         self.post |= cleared;
         match change {
             Change::Connected => *self = Owed::new(),
-            Change::Time => {}
+            Change::Time => self.wake = true,
             Change::State | Change::Status(Status::Online | Status::UpdateNeeded) => {
                 self.post = true;
             }
@@ -88,15 +84,8 @@ mod tests {
     }
 
     #[test]
-    fn time_with_no_step_wakes_nothing() {
+    fn the_time_wakes_once_at_the_end() {
         let mut owed = Owed::new();
-        only_at_the_end(&frame(&mut owed, &[Change::Time], false), Due::Nothing);
-    }
-
-    #[test]
-    fn time_with_a_step_wakes_once_at_the_end() {
-        let mut owed = Owed::new();
-        owed.wake();
         only_at_the_end(&frame(&mut owed, &[Change::Time], false), Due::Wake);
     }
 
@@ -110,7 +99,6 @@ mod tests {
     #[test]
     fn a_post_covers_a_wake() {
         let mut owed = Owed::new();
-        owed.wake();
         let changes = [Change::Time, Change::State];
         only_at_the_end(&frame(&mut owed, &changes, false), Due::Post);
     }
@@ -118,7 +106,6 @@ mod tests {
     #[test]
     fn a_heartbeat_with_the_mark_on_posts_once() {
         let mut owed = Owed::new();
-        owed.wake();
         let dues = frame(&mut owed, &[Change::Time], true);
         only_at_the_end(&dues, Due::Post);
     }
@@ -146,19 +133,17 @@ mod tests {
     #[test]
     fn nothing_carries_over_to_the_next_frame() {
         let mut owed = Owed::new();
-        owed.wake();
         // A frame with the mark on takes the wake along with its post.
         only_at_the_end(&frame(&mut owed, &[Change::Time], true), Due::Post);
-        only_at_the_end(&frame(&mut owed, &[Change::Time], false), Due::Nothing);
-        owed.wake();
+        only_at_the_end(&frame(&mut owed, &[], false), Due::Nothing);
         only_at_the_end(&frame(&mut owed, &[Change::Time], false), Due::Wake);
-        only_at_the_end(&frame(&mut owed, &[Change::Time], false), Due::Nothing);
+        only_at_the_end(&frame(&mut owed, &[], false), Due::Nothing);
     }
 
     #[test]
     fn a_new_connection_starts_empty() {
         let mut owed = Owed::new();
-        owed.wake();
+        owed.change(Change::Time, false);
         owed.change(Change::State, false);
         assert_eq!(owed.change(Change::Connected, false), Due::Nothing);
         only_at_the_end(&frame(&mut owed, &[], false), Due::Nothing);
