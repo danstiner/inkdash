@@ -39,18 +39,17 @@ pub fn measure(beacon: TimeBeacon) -> bool {
     let (local, stepped) = {
         let mut sync = lock();
         let local = now();
-        match sync.measure(beacon, local, Instant::now()) {
-            Some(to) => (local, step(to).then_some(to)),
-            None => (local, None),
-        }
+        let to = sync.measure(beacon, local, Instant::now());
+        (local, to.and_then(|to| Some((to, step(to)?))))
     };
-    let Some(to) = stepped else {
+    let Some((to, result)) = stepped else {
         return false;
     };
     match local {
         None => log::info!("clock set to {to}"),
         Some(from) => log::info!("clock stepped by {:+} ms", to.0.saturating_sub(from.0)),
     }
+    log::trace!("settimeofday returned {result}");
     true
 }
 
@@ -60,11 +59,11 @@ pub fn apply_pending() {
         let mut sync = lock();
         sync.take().and_then(|offset| {
             let to = offset.apply(now()?);
-            step(to).then_some(offset)
+            Some((offset, step(to)?))
         })
     };
-    if let Some(offset) = applied {
-        log::trace!("clock offset {offset} applied");
+    if let Some((offset, result)) = applied {
+        log::trace!("clock offset {offset} applied, settimeofday returned {result}");
     }
 }
 
@@ -72,19 +71,22 @@ fn lock() -> std::sync::MutexGuard<'static, TimeSync> {
     SYNC.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Sets the clock to `to` and says whether it did. A time before 1970 is refused.
-fn step(to: UtcMillis) -> bool {
+/// Sets the clock to `to` and returns what `settimeofday` returned, for the caller to log once
+/// it has dropped the lock. A time before 1970 is refused, and none is returned.
+fn step(to: UtcMillis) -> Option<i32> {
     if to.0 < 0 {
         log::error!("not setting the clock to {} ms, before 1970", to.0);
-        return false;
+        return None;
     }
     let tv = sys::timeval {
         tv_sec: (to.0.div_euclid(1000)) as _,
         tv_usec: (to.0.rem_euclid(1000) * 1000) as _,
     };
     // SAFETY: `tv` is a valid timeval for the call's duration; a null time zone is allowed.
-    // ESP-IDF's `settimeofday` always returns 0, so there is no result to read.
-    unsafe { sys::settimeofday(&tv, std::ptr::null()) };
+    let result = unsafe { sys::settimeofday(&tv, std::ptr::null()) };
+    // ESP-IDF's `settimeofday` returns 0 on this build. It returns -1 only when the time
+    // functions are built out (`LIBC_TIME_SYSCALL_USE_NONE`), which the firmware's
+    // configuration does not ask for, so the clock is marked set whatever it returned.
     SET.store(true, Ordering::Release);
-    true
+    Some(result)
 }
