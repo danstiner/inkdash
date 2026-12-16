@@ -27,9 +27,9 @@ pub fn now() -> Option<UtcMillis> {
         return None;
     }
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    Some(UtcMillis(
-        since.map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX)),
-    ))
+    Some(UtcMillis(since.map_or(0, |d| {
+        i64::try_from(d.as_millis()).unwrap_or(i64::MAX)
+    })))
 }
 
 /// For the link thread: measures `beacon` against the clock. A first time, or one far off,
