@@ -9,8 +9,9 @@ use slint::ComponentHandle;
 use crate::weather::{ROWS, View};
 use crate::{App, WeatherRow, WeatherText, icons};
 
-/// The least gap between the columns, in px. Under it the rows run past the slot's right
-/// edge into the screen's margin; nothing shrinks, elides or moves left.
+/// The least gap between the columns, in px, before the columns are rounded to whole pixels,
+/// which can take up to 1 px off a gap. Under it the rows run past the slot's right edge into
+/// the screen's margin; nothing shrinks, elides or moves left.
 pub const GAP_MIN: f32 = 1.0;
 
 /// The bytes made at start for each text: any ASCII number text fits, and a short weekday.

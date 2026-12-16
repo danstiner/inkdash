@@ -145,13 +145,11 @@ fn widest(app: &ui::App) -> Widths {
         let v = ui::weather::view(&f, None, &tz, UtcSeconds(0)).expect("a day to show");
         v.today.high.to_string()
     };
-    let numbers = |coldest: i16, hottest: i16| -> Vec<String> {
-        std::iter::once(None)
-            .chain((coldest..=hottest).map(Some))
-            .map(text)
-            .collect()
-    };
-    let (today, rows) = (numbers(COLDEST, HOTTEST), numbers(COLDEST, HOTTEST));
+    // Today and the rows hold the same range, so one list serves both.
+    let numbers: Vec<String> = std::iter::once(None)
+        .chain((COLDEST..=HOTTEST).map(Some))
+        .map(text)
+        .collect();
     let most = |texts: &mut dyn Iterator<Item = String>, width: &dyn Fn(&str) -> f32| -> f32 {
         texts.map(|t| width(&t)).fold(0.0, f32::max)
     };
@@ -159,18 +157,18 @@ fn widest(app: &ui::App) -> Widths {
         |t: &str| app.headline_width(t),
         |t: &str| app.body_secondary_width(t),
     );
-    let lines = today
+    let lines = numbers
         .iter()
-        .flat_map(|h| today.iter().map(move |l| format!("{h} / {l}")));
+        .flat_map(|h| numbers.iter().map(move |l| format!("{h} / {l}")));
     Widths {
-        figure: most(&mut today.iter().cloned(), &headline),
+        figure: most(&mut numbers.iter().cloned(), &headline),
         high_low: most(&mut lines.collect::<Vec<_>>().into_iter(), &body),
         weekday: most(
             &mut Locale::FALLBACK.weekdays.iter().map(|d| d.to_string()),
             &body,
         ),
-        high: most(&mut rows.iter().cloned(), &body),
-        rest: most(&mut rows.iter().map(|n| format!("/{n}")), &body),
+        high: most(&mut numbers.iter().cloned(), &body),
+        rest: most(&mut numbers.iter().map(|n| format!("/{n}")), &body),
     }
 }
 
@@ -386,10 +384,11 @@ pub fn weather_summer_golden() -> Result<(), String> {
     golden_of(summer(), "weather-summer")
 }
 
+/// The widest case: a cold figure, with Wed and −40° in the rows (day 5 is a Tuesday).
 pub fn weather_cold_golden() -> Result<(), String> {
     golden_of(
         forecast(
-            0,
+            5,
             &[
                 day(Condition::Snowy, -38, -40),
                 day(Condition::Snowy, -38, -40),
