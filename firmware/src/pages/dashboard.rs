@@ -1,8 +1,8 @@
 //! The production build's pages: the dashboard, which `Live` fills from the add-on and the
 //! clock. `pages/gallery.rs` has the same interface.
 //!
-//! The loop wakes for a touch, a post from the link thread (`io::Waker`) and the next visible
-//! change (`Live::wait`); nothing repeats.
+//! The loop wakes for a touch, a post from the link thread (`io::Waker`), a bare wake from it
+//! (a time to apply) and the next visible change (`Live::wait`); nothing repeats.
 
 use std::time::{Duration, Instant};
 
@@ -90,21 +90,17 @@ impl Live {
         }
     }
 
-    /// How long the loop may wait with nothing to do: until the next visible change.
+    /// How long the loop may wait with nothing to do: until the next visible change, as the
+    /// last cycle found it. A change that came due since then waits no time.
     pub fn wait(&self) -> Duration {
-        let state = self.held.state();
-        let now = clock::now();
-        let seen = seen(
-            &self.held,
-            state.as_ref(),
-            now,
-            (self.offline, self.updating),
-        );
-        dashboard::change_in(&seen).map_or(IDLE, clock::real)
+        match (self.due, clock::now()) {
+            (Some(due), Some(now)) => clock::real(dashboard::wait_until(due, now)),
+            _ => IDLE,
+        }
     }
 
     /// Draws what a post or the time has changed since the last call. `reading` is the clock
-    /// as stepped for this cycle, the one time the cycle reads.
+    /// as stepped for this cycle, the time the cycle draws from.
     pub fn poll(&mut self, runner: &mut Runner<ui::App, Device>, io: &Io, reading: Reading) {
         let now = reading.now;
         let posted = io.take_update(&mut self.spare);

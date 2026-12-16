@@ -262,12 +262,9 @@ pub fn cleanup_due(today: i64, last_cleaned: Option<i64>) -> bool {
     last_cleaned.is_some_and(|last| today > last)
 }
 
-/// How long until `changes_at`: nothing when no change is due, and no time when it is past.
-pub fn change_in(seen: &Seen) -> Option<Duration> {
-    let (at, now) = (changes_at(seen)?, seen.now?);
-    Some(Duration::from_millis(
-        at.0.saturating_sub(now.0).max(0) as u64
-    ))
+/// How long from `now` until `due`: no time when it is already past.
+pub fn wait_until(due: UtcMillis, now: UtcMillis) -> Duration {
+    Duration::from_millis(due.0.saturating_sub(now.0).max(0) as u64)
 }
 
 /// When what the dashboard shows next changes with no word from the add-on: the clock's next
@@ -728,18 +725,27 @@ mod tests {
     }
 
     #[test]
-    fn the_wait_is_the_time_left_to_the_next_change() {
+    fn the_wait_is_the_time_left_to_the_due_time() {
+        let wait = |due, now| wait_until(UtcMillis(due), UtcMillis(now)).as_millis();
+        assert_eq!(wait(60_000, 0), 60_000);
+        assert_eq!(wait(60_000, 59_999), 1);
+        assert_eq!(wait(60_000, 60_000), 0);
+        // A due time that passed while the cycle ran waits no time.
+        assert_eq!(wait(60_000, 60_020), 0);
+        assert_eq!(wait(i64::MIN, i64::MAX), 0);
+    }
+
+    #[test]
+    fn a_lost_link_still_changes_at_midnight() {
         let state = state(None);
-        let wait = |now| change_in(&seen(&state, Heard::Online, 0, now)).map(|d| d.as_millis());
-        assert_eq!(wait(0), Some(60_000));
-        assert_eq!(wait(59_999), Some(1));
-        assert_eq!(wait(60_000), Some(60_000));
-        // Lost or not, a midnight is a minute too.
         let mut lost = seen(&state, Heard::Lost, 0, 24 * HOUR - 30_000);
-        assert_eq!(change_in(&lost).map(|d| d.as_millis()), Some(30_000));
+        assert_eq!(
+            changes_at(&lost).map(|at| at.0 - WEDNESDAY),
+            Some(24 * HOUR)
+        );
         lost.now = None;
-        assert_eq!(change_in(&lost), None);
-        assert_eq!(change_in(&Seen::default()), None);
+        assert_eq!(changes_at(&lost), None);
+        assert_eq!(changes_at(&Seen::default()), None);
     }
 
     #[test]

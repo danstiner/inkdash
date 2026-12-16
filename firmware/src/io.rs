@@ -53,7 +53,7 @@ pub struct Io {
     shared: Arc<Shared>,
 }
 
-/// The link thread's end of the mailbox: a post wakes the UI loop.
+/// The link thread's end of the mailbox: a post wakes the UI loop, and so does a bare wake.
 #[derive(Clone)]
 pub struct Waker {
     shared: Arc<Shared>,
