@@ -3,9 +3,10 @@
 //! The store never grows and never allocates. It keeps the newest records that fit; when it is
 //! full, the oldest record is dropped and counted. Every record has a number, which rises by
 //! one for each record pushed and is never reused within one store, and a check over the
-//! record's bytes. A store started afresh, after a power loss that left no readable header,
-//! unreadable bytes or a change of layout or size, numbers from the start again. The numbers
-//! would run out only after 2^32 records, and the store then panics rather than reuse one.
+//! record's bytes. A store started afresh, after unreadable bytes or a change of layout or
+//! size, numbers from the start again. So does a store whose numbers have run out, after
+//! 2^32 - 1 records: it drops every record held and takes the next id, so that a reader sees
+//! a new store.
 //!
 //! A record counts only once the store's header, which has its own check and is written to
 //! one of two slots in turn, names it. A write stopped at any byte leaves the store as it was
@@ -159,10 +160,10 @@ impl<'a> Store<'a> {
     /// number. If the store is full, the oldest records are dropped and counted as lost. The
     /// `level` is the caller's own code and is kept as given.
     ///
-    /// # Panics
-    ///
-    /// Panics if the store has already numbered 2^32 - 1 records, since a number is never
-    /// reused.
+    /// If the numbers have run out, after 2^32 - 1 records, the store starts afresh first:
+    /// every record held is dropped and counted as lost as usual, numbering begins again at 0,
+    /// and the store id becomes the next one (wrapping), so that readers see a new store by
+    /// [`Batch::store`].
     pub fn push(&mut self, level: u8, text: &str) -> u32 {
         self.push_with(level, text, text.len(), &mut |_| {})
     }
@@ -181,7 +182,7 @@ impl<'a> Store<'a> {
     ///
     /// # Panics
     ///
-    /// Panics if `full_len` is less than `text.len()`, or as [`Store::push`] does.
+    /// Panics if `full_len` is less than `text.len()`.
     pub fn push_with(
         &mut self,
         level: u8,
@@ -194,14 +195,15 @@ impl<'a> Store<'a> {
             full_len >= text.len(),
             "a line is at least as long as its start"
         );
+        let mut dropped = false;
+        if self.state.next.checked_add(1).is_none() {
+            self.restart_numbers();
+            dropped = true;
+        }
         let seq = self.state.next;
-        let after = seq
-            .checked_add(1)
-            .expect("a log store numbers under 2^32 records");
         let cut = Cut::new(text, full_len);
         let size = REC_HEAD + cut.len();
         let cap = self.cap();
-        let mut dropped = false;
         while cap - self.state.used < size as u32 {
             self.drop_oldest();
             dropped = true;
@@ -213,7 +215,7 @@ impl<'a> Store<'a> {
         write_rec(self, at, seq, level, &cut, sync);
         self.state.used += size as u32;
         self.state.count += 1;
-        self.state.next = after;
+        self.state.next = seq + 1;
         self.publish(sync);
         seq
     }
@@ -372,7 +374,8 @@ impl<'a> Store<'a> {
     }
 
     /// Walks the records held and drops all of them if any fails its check or is not the
-    /// number it should be. Returns how many were dropped.
+    /// number it should be, or if their sizes do not add up to the bytes the header says they
+    /// fill. Returns how many were dropped.
     fn verify(&mut self) -> u32 {
         let cap = self.cap();
         let State {
@@ -391,6 +394,9 @@ impl<'a> Store<'a> {
                 _ => return self.drop_all(),
             }
         }
+        if off != used {
+            return self.drop_all();
+        }
         0
     }
 
@@ -403,6 +409,16 @@ impl<'a> Store<'a> {
         self.state.used = 0;
         self.state.count = 0;
         dropped
+    }
+
+    /// Starts the store afresh when the numbers have run out: drops every record held, as
+    /// [`Store::drop_all`] does, numbers from 0 again with nothing acknowledged, and takes the
+    /// next id.
+    fn restart_numbers(&mut self) {
+        self.drop_all();
+        self.state.next = 0;
+        self.state.acked = 0;
+        self.state.id = self.state.id.wrapping_add(1);
     }
 
     /// Drops the oldest record as lost, or all of them if the oldest fails its check.

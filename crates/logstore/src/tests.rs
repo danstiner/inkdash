@@ -983,3 +983,133 @@ fn reopening_stopped_at_any_byte_keeps_the_records() {
         assert!((2..=3).contains(&store.boot()), "stopped at {n}");
     }
 }
+
+/// Pushes records 0 to 7, which fit the ring.
+fn eight(bytes: &mut [u8]) -> Store<'_> {
+    let (mut store, _) = Store::open(bytes, ID);
+    for n in 0..8 {
+        store.push(1, &text(n));
+    }
+    store
+}
+
+#[test]
+fn a_batch_from_the_middle_returns_those_records_only() {
+    let mut bytes = vec![0; SIZE];
+    let mut store = eight(&mut bytes);
+    store.acknowledge(2);
+    for n in 8..14 {
+        store.push(1, &text(n));
+    }
+    // The ring has wrapped by now.
+    let from = store.next() - 3;
+    let batch = store.batch(from, 4000);
+    let seqs: Vec<u32> = batch.lines().map(|line| line.seq()).collect();
+    assert_eq!(seqs, [from, from + 1, from + 2]);
+    assert_eq!((batch.first(), batch.next(), batch.lost()), (from, 14, 0));
+}
+
+/// Eight records, the second damaged, and a batch from 4 that does not see the damage.
+fn staged(bytes: &mut [u8]) -> Store<'_> {
+    let mut store = eight(bytes);
+    damage(&mut store, 1);
+    assert_eq!(store.batch(4, 4000).len(), 4);
+    assert_eq!((store.len(), store.lost()), (8, 0));
+    store
+}
+
+#[test]
+fn damage_below_the_number_asked_from_is_caught_by_a_full_read_acknowledge_or_open() {
+    // A batch checks only the records it returns, so damage below `from` is found by the
+    // first read from lower down, by the acknowledgement that frees it, or by an open.
+    let mut bytes = vec![0; SIZE];
+    let mut store = staged(&mut bytes);
+    assert!(store.batch(0, 4000).is_empty());
+    assert_eq!((store.len(), store.lost()), (0, 8));
+
+    let mut bytes = vec![0; SIZE];
+    let mut store = staged(&mut bytes);
+    store.acknowledge(4);
+    assert_eq!((store.len(), store.lost(), store.acknowledged()), (0, 4, 4));
+
+    let mut bytes = vec![0; SIZE];
+    staged(&mut bytes);
+    let (store, opened) = reopen(&mut bytes);
+    assert_eq!(
+        opened,
+        Opened::Kept {
+            records: 0,
+            damaged: 8
+        }
+    );
+    assert_eq!(store.lost(), 8);
+}
+
+#[test]
+fn a_length_that_runs_past_the_records_below_the_number_asked_from_is_damage() {
+    let mut bytes = vec![0; SIZE];
+    let mut store = eight(&mut bytes);
+    store.buf[RING_START + 92 + 3] = 255;
+    assert!(store.batch(5, 4000).is_empty());
+    assert_eq!((store.len(), store.lost()), (0, 8));
+}
+
+#[test]
+fn numbers_that_run_out_start_the_store_afresh_with_the_next_id() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes, ID);
+    store.state.next = u32::MAX - 2;
+    store.state.acked = u32::MAX - 2;
+    store.publish(&mut |_| {});
+    assert_eq!(store.push(1, &text(0)), u32::MAX - 2);
+    assert_eq!(store.push(2, &text(1)), u32::MAX - 1);
+    store.acknowledge(u32::MAX - 1);
+    assert_eq!(store.push(3, &text(2)), 0);
+    assert_eq!((store.id(), store.next(), store.len()), (ID + 1, 1, 1));
+    assert_eq!((store.lost(), store.acknowledged()), (1, 0));
+    assert_eq!(store.push(4, &text(3)), 1);
+    let batch = store.batch(u32::MAX - 1, 4000);
+    assert_eq!(
+        (batch.store(), batch.restarted(), batch.first()),
+        (ID + 1, true, 0)
+    );
+    assert_eq!(numbers(&mut store), [0, 1]);
+    let (mut store, _) = reopen(&mut bytes);
+    assert_eq!((store.id(), store.next()), (ID + 1, 2));
+    assert_eq!(store.push(5, &text(4)), 2);
+}
+
+#[test]
+fn the_id_wraps_when_numbers_run_out() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes, u32::MAX);
+    store.state.next = u32::MAX;
+    store.publish(&mut |_| {});
+    assert_eq!(store.push(1, "a"), 0);
+    assert_eq!((store.id(), store.lost()), (0, 0));
+}
+
+#[test]
+fn sizes_that_do_not_add_up_to_the_bytes_used_are_damage_on_open() {
+    for (records, extra) in [(3, 5), (3, 0), (0, 5)] {
+        let mut bytes = vec![0; SIZE];
+        {
+            let (mut store, _) = Store::open(&mut bytes, ID);
+            for n in 0..records {
+                store.push(1, &text(n));
+            }
+            store.state.used += extra;
+            store.publish(&mut |_| {});
+        }
+        let (store, opened) = reopen(&mut bytes);
+        let damaged = if extra == 0 { 0 } else { records };
+        assert_eq!(
+            opened,
+            Opened::Kept {
+                records: if extra == 0 { records } else { 0 },
+                damaged
+            }
+        );
+        assert_eq!((store.used() == 0), extra != 0 || records == 0);
+    }
+}
