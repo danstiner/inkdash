@@ -56,7 +56,7 @@ impl Kept {
     fn new(app: &ui::App) -> Kept {
         Kept {
             widest: ui::clock::Widest::new(app.measure_clock_digits()),
-            weather: ui::weather_widget::Shown::of(app),
+            weather: ui::weather_widget::Shown::new(),
         }
     }
 }
@@ -621,8 +621,24 @@ fn main() {
                 offline::dashboard_offline_updating_golden,
             ),
             Case::new(
-                "the_widest_numbers_fit_the_slot",
-                weather::the_widest_numbers_fit_the_slot,
+                "every_temperature_and_weekday_fits_its_column",
+                weather::every_temperature_and_weekday_fits_its_column,
+            ),
+            Case::new(
+                "no_ink_crosses_a_column_s_edge",
+                weather::no_ink_crosses_a_column_s_edge,
+            ),
+            Case::new(
+                "the_rows_slashes_share_one_x_and_the_highs_end_together",
+                weather::the_rows_slashes_share_one_x_and_the_highs_end_together,
+            ),
+            Case::new(
+                "today_s_figure_and_its_high_and_low_are_centered_on_one_axis",
+                weather::today_s_figure_and_its_high_and_low_are_centered_on_one_axis,
+            ),
+            Case::new(
+                "today_s_high_and_low_are_drawn_like_a_row_s",
+                weather::today_s_high_and_low_are_drawn_like_a_row_s,
             ),
             Case::new(
                 "the_figure_and_the_rows_have_their_places",
@@ -633,16 +649,28 @@ fn main() {
                 weather::the_sun_s_rays_touch_the_slot_s_left_edge,
             ),
             Case::new(
-                "all_the_ink_is_inside_the_slot_and_the_slashes_line_up",
-                weather::all_the_ink_is_inside_the_slot_and_the_slashes_line_up,
+                "no_icon_draws_in_today_s_box",
+                weather::no_icon_draws_in_today_s_box,
             ),
             Case::new(
                 "without_a_view_the_slot_is_empty",
                 weather::without_a_view_the_slot_is_empty,
             ),
             Case::new(
-                "a_missing_third_row_leaves_its_place_blank",
-                weather::a_missing_third_row_leaves_its_place_blank,
+                "with_no_reading_there_is_no_figure",
+                weather::with_no_reading_there_is_no_figure,
+            ),
+            Case::new(
+                "a_missing_high_or_low_is_a_dash",
+                weather::a_missing_high_or_low_is_a_dash,
+            ),
+            Case::new(
+                "after_midnight_the_forecast_s_second_day_is_today",
+                weather::after_midnight_the_forecast_s_second_day_is_today,
+            ),
+            Case::new(
+                "a_day_with_nothing_leaves_its_row_blank",
+                weather::a_day_with_nothing_leaves_its_row_blank,
             ),
             Case::new(
                 "a_clock_minute_sends_nothing_inside_top_2",
@@ -655,18 +683,6 @@ fn main() {
             Case::new(
                 "the_same_forecast_again_sends_nothing",
                 weather::the_same_forecast_again_sends_nothing,
-            ),
-            Case::new("weather_summer_golden", weather::weather_summer_golden),
-            Case::new("weather_cold_golden", weather::weather_cold_golden),
-            Case::new("weather_hot_golden", weather::weather_hot_golden),
-            Case::new("weather_evening_golden", weather::weather_evening_golden),
-            Case::new(
-                "weather_after_midnight_golden",
-                weather::weather_after_midnight_golden,
-            ),
-            Case::new(
-                "weather_no_reading_golden",
-                weather::weather_no_reading_golden,
             ),
             Case::new(
                 "a_cut_reports_its_box_in_screen_pixels",

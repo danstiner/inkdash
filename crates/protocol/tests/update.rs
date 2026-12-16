@@ -1,8 +1,8 @@
 use minicbor::Encoder;
 use protocol::{
-    AppSlot, CHUNK, CURRENT, Chunk, EncodeError, FromDevice, Held, Id, Invalid, Kind, Offer,
-    Outcome, Read, Reason, Report, SlotState, Tag, ToDevice, Using, Verdict, Want, Why, decode,
-    encode, encode_into, is_chunk,
+    AppSlot, CHUNK, CURRENT, Chunk, EncodeError, FromDevice, Held, Id, Invalid, Kind, Logged,
+    Offer, Outcome, Read, Reason, Report, SlotState, Tag, ToDevice, Using, Verdict, Want, Why,
+    decode, encode, encode_into, is_chunk,
 };
 
 /// An id of 16 bytes that all are `n`.
@@ -67,7 +67,7 @@ fn envelope(type_id: u64, body: impl FnOnce(&mut Encoder<&mut Vec<u8>>)) -> Vec<
     out
 }
 
-fn from_device(bytes: &[u8]) -> Result<Read<FromDevice>, protocol::Error> {
+fn from_device(bytes: &[u8]) -> Result<Read<FromDevice<'_>>, protocol::Error> {
     decode(bytes)
 }
 
@@ -719,14 +719,10 @@ fn a_report_reads_as_one_plain_line() {
 
 #[test]
 fn a_family_does_not_read_the_others_types() {
-    // Type 3 is a chunk to the device and nothing from it; type 0 is a state to it and a
-    // report from it.
-    let chunk = encode(&ToDevice::Chunk(Chunk {
-        kind: Kind::App,
-        index: 0,
-        data: &[1],
-    }));
-    assert_eq!(from_device(&chunk).unwrap(), Read::Unknown);
+    // Type 4 is an acknowledgement of log lines to the device and nothing from it; type 0 is
+    // a state to it and a report from it.
+    let logged = encode(&ToDevice::Logged(Logged { store: 1, next: 2 }));
+    assert_eq!(from_device(&logged).unwrap(), Read::Unknown);
     let report = encode(&FromDevice::Report(report()));
     assert!(to_device(&report).is_err());
 }

@@ -74,7 +74,7 @@ pub struct Live {
 impl Live {
     pub fn new(runner: &mut Runner<ui::App, Device>) -> Live {
         let widest = Widest::new(runner.next().measure_clock_digits());
-        let weather = Shown::of(runner.next());
+        let weather = Shown::new();
         Live {
             held: Update::new(),
             spare: Update::new(),
