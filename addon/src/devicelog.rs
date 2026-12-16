@@ -1,7 +1,8 @@
-//! What the add-on has kept of each device's log, and the lines it writes into its own log.
+//! What the add-on has taken of each device's log, and the lines it writes into its own log.
 //!
-//! A device sends its lines in batches and sends them again until it hears they were kept, so
-//! the same line can arrive more than once. A device's store id and the next line number it
+//! A device sends its lines in batches and sends them again until it hears they were taken, so
+//! the same line can arrive more than once. The add-on takes every new line and writes those
+//! at or below its own log level; lines above that level are taken and not written. A device's store id and the next line number it
 //! expects are kept in memory by device name, up to [`DEVICES_MAX`] devices; they are gone when
 //! the add-on restarts, and the lines the device sends again then are logged again.
 
@@ -10,13 +11,20 @@ use std::sync::{Mutex, PoisonError};
 
 use protocol::{Log, Logged};
 
-/// The most devices remembered. Past this one entry goes to make room, so nothing grows.
+/// The most devices remembered. Past this, the device seen least recently is forgotten to make room, so nothing grows.
 const DEVICES_MAX: usize = 64;
 
-/// The devices' logs the add-on has kept.
+/// The devices' logs the add-on has taken.
 #[derive(Default)]
 pub struct DeviceLogs {
-    kept: Mutex<HashMap<String, Kept>>,
+    kept: Mutex<Devices>,
+}
+
+/// The devices remembered, and a counter that ticks once per batch.
+#[derive(Default)]
+struct Devices {
+    map: HashMap<String, Kept>,
+    clock: u64,
 }
 
 /// One log line, ready for the add-on's log.
@@ -26,36 +34,43 @@ pub struct Entry {
     pub text: String,
 }
 
-/// What is kept of one device: the store the lines came from and the number of the next line
-/// the add-on has not seen.
+/// What is kept of one device: the store the lines came from, the number of the next line the
+/// add-on has not seen, and when the device was last seen (a value of the clock).
 #[derive(Clone, Copy)]
 struct Kept {
     store: u32,
     next: u32,
+    seen: u64,
 }
 
 impl DeviceLogs {
     /// Writes the new lines of `batch` from `device` into the add-on's log, each at its own
-    /// level, and returns what the device is told is kept.
+    /// level, and returns what the device is told the add-on has taken.
     pub fn receive(&self, device: &str, batch: &Log) -> Logged {
-        let (logged, entries) = self.admit(device, batch);
+        let (logged, entries, lines) = self.admit(device, batch);
         for Entry { level, text } in &entries {
             log::log!(*level, "{text}");
         }
-        log::debug!(
-            "devicelog: {device} sent {} bytes of lines, {} logged",
+        log::trace!(
+            "devicelog: {device} sent {} bytes of lines, {lines} new",
             batch.lines.len(),
-            entries.len()
         );
         logged
     }
 
-    /// The lines of `batch` that are new, in order, and what the device is told is kept. A
+    /// The lines of `batch` that are new, in order, what the device is told is taken, and how
+    /// many of the entries are the device's records (the rest is a warning of lost lines). A
     /// batch from a store not seen before, or from another store than the last, starts the
     /// device's log afresh. Lines below the next number kept are repeats and are left out.
-    pub fn admit(&self, device: &str, batch: &Log) -> (Logged, Vec<Entry>) {
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        let before = kept.get(device).copied().filter(|k| k.store == batch.store);
+    pub(crate) fn admit(&self, device: &str, batch: &Log) -> (Logged, Vec<Entry>, usize) {
+        let mut guard = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let devices = &mut *guard;
+        devices.clock += 1;
+        let before = devices
+            .map
+            .get(device)
+            .copied()
+            .filter(|k| k.store == batch.store);
         let mut entries = Vec::new();
         let prefix = format!("{device} #{} | ", batch.boot);
 
@@ -73,6 +88,7 @@ impl DeviceLogs {
             });
         }
 
+        let warnings = entries.len();
         let next = before.map_or(batch.first, |k| k.next.max(batch.first));
         let mut number = batch.first;
         for record in batch.records() {
@@ -83,36 +99,44 @@ impl DeviceLogs {
         }
         let next = next.max(number);
 
-        if !kept.contains_key(device)
-            && kept.len() >= DEVICES_MAX
-            && let Some(old) = kept.keys().next().cloned()
+        if !devices.map.contains_key(device)
+            && devices.map.len() >= DEVICES_MAX
+            && let Some(old) = devices
+                .map
+                .iter()
+                .min_by_key(|(_, k)| k.seen)
+                .map(|(name, _)| name.clone())
         {
-            kept.remove(&old);
+            devices.map.remove(&old);
         }
-        kept.insert(
+        devices.map.insert(
             device.to_owned(),
             Kept {
                 store: batch.store,
                 next,
+                seen: devices.clock,
             },
         );
+        let lines = entries.len() - warnings;
         (
             Logged {
                 store: batch.store,
                 next,
             },
             entries,
+            lines,
         )
     }
 }
 
 /// The add-on's log line for one of a device's records. The text is made UTF-8 by replacing
-/// what is not, and a control character is replaced too, so a device cannot start a line of
-/// its own in the add-on's log.
+/// what is not. Control characters, the Unicode line and paragraph separators and the bidi
+/// controls are replaced too, so a device cannot start a line of its own in the add-on's log
+/// or reverse the text around it in a viewer.
 fn entry(prefix: &str, level: u8, text: &[u8]) -> Entry {
     let text: String = String::from_utf8_lossy(text)
         .chars()
-        .map(|c| if c.is_control() { '\u{fffd}' } else { c })
+        .map(|c| if is_unsafe(c) { '\u{fffd}' } else { c })
         .collect();
     match level_of(level) {
         Some(level) => Entry {
@@ -124,6 +148,15 @@ fn entry(prefix: &str, level: u8, text: &[u8]) -> Entry {
             text: format!("{prefix}(level {level}) {text}"),
         },
     }
+}
+
+/// Whether a character could start a line or reorder text in a log viewer.
+fn is_unsafe(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
 }
 
 /// The `log::Level` a device's level byte stands for: its numeric value, 1 for error to 5 for
@@ -171,7 +204,8 @@ mod tests {
             lost,
             lines: &bytes,
         };
-        logs.admit(DEVICE, &batch)
+        let (logged, entries, _) = logs.admit(DEVICE, &batch);
+        (logged, entries)
     }
 
     #[test]
@@ -274,6 +308,18 @@ mod tests {
     }
 
     #[test]
+    fn separators_and_bidi_controls_are_replaced() {
+        let logs = DeviceLogs::default();
+        let text =
+            "a\u{2028}b\u{2029}c\u{200e}\u{200f}\u{202a}\u{202e}\u{2066}\u{2069}d".as_bytes();
+        let (_, entries) = admit(&logs, (7, 1, 0, 0), &[(3, text)]);
+        assert_eq!(
+            entries[0].text,
+            "inkdash-a1b2c3 #1 | a\u{fffd}b\u{fffd}c\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}d"
+        );
+    }
+
+    #[test]
     fn a_level_that_is_not_known_is_a_warning_that_names_it() {
         let logs = DeviceLogs::default();
         let (_, entries) = admit(&logs, (7, 1, 0, 0), &[(9, b"x")]);
@@ -292,7 +338,7 @@ mod tests {
             lost: 0,
             lines: &bytes,
         };
-        let (_, entries) = logs.admit("inkdash-other", &batch);
+        let (_, entries, _) = logs.admit("inkdash-other", &batch);
         assert_eq!(entries.len(), 1);
     }
 
@@ -310,6 +356,46 @@ mod tests {
         for i in 0..DEVICES_MAX * 2 {
             logs.admit(&format!("device-{i}"), &batch);
         }
-        assert_eq!(logs.kept.lock().unwrap().len(), DEVICES_MAX);
+        assert_eq!(logs.kept.lock().unwrap().map.len(), DEVICES_MAX);
+    }
+
+    #[test]
+    fn the_device_seen_least_recently_is_forgotten() {
+        let logs = DeviceLogs::default();
+        let bytes = records(&[(3, b"a")]);
+        let batch = Log {
+            store: 1,
+            boot: 1,
+            first: 0,
+            lost: 0,
+            lines: &bytes,
+        };
+        for i in 0..DEVICES_MAX {
+            logs.admit(&format!("device-{i}"), &batch);
+        }
+        // The oldest is seen again, so the next oldest goes.
+        logs.admit("device-0", &batch);
+        logs.admit("newcomer", &batch);
+        let devices = logs.kept.lock().unwrap();
+        assert_eq!(devices.map.len(), DEVICES_MAX);
+        assert!(devices.map.contains_key("device-0"));
+        assert!(devices.map.contains_key("newcomer"));
+        assert!(!devices.map.contains_key("device-1"));
+    }
+
+    #[test]
+    fn the_count_of_lines_leaves_out_the_lost_warning() {
+        let logs = DeviceLogs::default();
+        let bytes = records(&[(3, b"a"), (3, b"b")]);
+        let batch = Log {
+            store: 1,
+            boot: 1,
+            first: 5,
+            lost: 5,
+            lines: &bytes,
+        };
+        let (_, entries, lines) = logs.admit(DEVICE, &batch);
+        assert_eq!(entries.len(), 3);
+        assert_eq!(lines, 2);
     }
 }

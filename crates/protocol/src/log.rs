@@ -1,6 +1,6 @@
 //! The messages that carry the device's log lines to the add-on and the add-on's answer. The
 //! device sends a [`Log`] of the lines it holds, oldest first; the add-on keeps them and
-//! answers with a [`Logged`] naming what it now has, and the device may drop those lines.
+//! answers with a [`Logged`] naming what it has taken, and the device may drop those lines.
 
 use minicbor::{Decode, Encode};
 
@@ -107,8 +107,9 @@ impl<'a> Iterator for Records<'a> {
     }
 }
 
-/// The add-on has kept every line of store `store` numbered below `next`, so the device may
-/// drop them and send from `next`.
+/// The add-on has taken every line of store `store` numbered below `next`, so the device may
+/// drop them and send from `next`. Taken is not kept: the add-on may not have written a line
+/// that is above its own log level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Logged {
     #[n(0)]
