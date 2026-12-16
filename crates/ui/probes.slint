@@ -1,7 +1,8 @@
 import { Body, Display } from "design/type.slint";
 
-// Hidden texts the app measures. The two entries (app.slint, app-gallery.slint) share them and
-// declare the same `App` properties, as Slint's Rust API has no inherited ones.
+// Hidden texts the app measures. Both entries (app.slint, app-gallery.slint) have these and
+// declare their `App` properties, as Slint's Rust API has no inherited ones; only the gallery's
+// entry also has the Headline and Body Secondary probes, which the tests measure with.
 export component Probes {
     in property <string> display-text;
     out property <length> lead-width: lead-probe.preferred-width;
