@@ -82,14 +82,7 @@ impl<'a> Store<'a> {
     ///
     /// Panics if `buf` is shorter than [`MIN_BYTES`] or longer than [`MAX_BYTES`].
     pub fn open(buf: &'a mut [u8], id: u32) -> (Self, Opened) {
-        assert!(
-            buf.len() >= MIN_BYTES,
-            "a log store needs {MIN_BYTES} bytes"
-        );
-        assert!(
-            buf.len() <= MAX_BYTES,
-            "a log store is at most {MAX_BYTES} bytes"
-        );
+        check_len(buf.len());
         let cap = (buf.len() - RING_START) as u32;
         let a = State::decode(&buf[..SLOT_LEN], cap);
         let b = State::decode(&buf[SLOT_LEN..RING_START], cap);
@@ -387,4 +380,10 @@ impl<'a> Store<'a> {
         self.put(RING_START + pos, &data[..first]);
         self.put(RING_START, &data[first..]);
     }
+}
+
+/// Panics unless a store's bytes are at least [`MIN_BYTES`] and at most [`MAX_BYTES`].
+fn check_len(len: usize) {
+    assert!(len >= MIN_BYTES, "a log store needs {MIN_BYTES} bytes");
+    assert!(len <= MAX_BYTES, "a log store is at most {MAX_BYTES} bytes");
 }

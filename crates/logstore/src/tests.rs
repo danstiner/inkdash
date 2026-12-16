@@ -220,9 +220,8 @@ fn a_budget_below_the_longest_record_is_refused() {
 #[test]
 #[should_panic(expected = "at most")]
 fn a_slice_over_the_limit_is_refused() {
-    // The zeroed pages are never touched, since the length is checked first.
-    let mut bytes = vec![0; MAX_BYTES + 1];
-    Store::open(&mut bytes, ID);
+    // The length check alone, so the test needs no 2 GiB buffer.
+    crate::check_len(MAX_BYTES + 1);
 }
 
 #[test]
