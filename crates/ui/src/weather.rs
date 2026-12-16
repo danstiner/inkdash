@@ -1,5 +1,4 @@
-//! What the weather widget says: today by the clock, the next three days, and when it next
-//! changes with no new data. No drawing.
+//! What the weather widget says: today by the clock and the next three days. No drawing.
 
 use std::fmt::{self, Write as _};
 
@@ -134,46 +133,6 @@ impl fmt::Display for Degrees<'_> {
 
 /// What is written for a missing number.
 pub const DASH: &str = "\u{2014}";
-
-/// When the view next changes with no new data, or `None` when it never will: at the next
-/// local midnight, which moves today along; when the clocks go back to the day before; when
-/// the current reading comes into date or ages out of it; and when the forecast goes stale.
-/// While no day is in range the view is `None`, and the midnight is the one that brings a
-/// day into range.
-pub fn changes_at(forecast: &Forecast, tz: &TimeZone, now: UtcSeconds) -> Option<UtcSeconds> {
-    let stale = stale_at(forecast, tz);
-    if now >= stale {
-        return None;
-    }
-    let today = local_day(tz, now);
-    // Each day with how many days after today it is. The first with anything in it, past
-    // days aside, is the first the view can show; with none it stays `None`.
-    let (_, first) = forecast
-        .days
-        .iter()
-        .zip(forecast.date.days_since(today)..)
-        .find(|(day, ahead)| **day != Day::EMPTY && *ahead >= 0)?;
-    // With that day past the last row the view is `None`, whatever the reading, until the
-    // midnight that makes it the last row's day.
-    let shown = first <= ROWS as i64;
-    let next_day = today.saturating_add(if shown { 1 } else { first - ROWS as i64 });
-    let midnight = day_starts_after(tz, now, next_day);
-    let (from, until) = forecast
-        .current
-        .filter(|_| shown)
-        .map(|r| reading_shown(tz, &r))
-        .unzip();
-    // A change of offset that takes the local date back moves today too.
-    let back = tz
-        .next
-        .map(change_at)
-        .filter(|at| local_day(tz, *at) < today);
-    [Some(midnight), back, from, until, Some(stale)]
-        .into_iter()
-        .flatten()
-        .filter(|at| *at > now)
-        .min()
-}
 
 /// When a current reading is shown, from its first instant to the one after its last. Both
 /// are rounded up to a local minute boundary, so the reading changes with the clock's minute
@@ -324,7 +283,6 @@ mod tests {
             for tz in [EST, far] {
                 for now in [i64::MIN, -1, 0, 1_766_000_000, i64::MAX].map(UtcSeconds) {
                     let _ = view_at(&f, &tz, now);
-                    let _ = changes_at(&f, &tz, now);
                 }
             }
         }
@@ -398,9 +356,8 @@ mod tests {
         let v = view_at(&f, &EST, now).unwrap();
         assert_eq!(high_low(&v), ["11°", "1°"]);
         assert_eq!(weekdays(&v), [Some("Fri"), Some("Sat"), None]);
-        // The third row is the accepted cost. The midnight that starts the 11th is the next
-        // change, and also when the forecast goes stale.
-        assert_eq!(changes_at(&f, &EST, now), Some(utc(2026, 12, 11, 5, 0)));
+        // The third row is the accepted cost. The forecast goes stale at the midnight that
+        // starts the 11th.
         assert_eq!(stale_at(&f, &EST), utc(2026, 12, 11, 5, 0));
     }
 
@@ -439,15 +396,17 @@ mod tests {
         // A forecast with nothing in any day shows nothing.
         let f = forecast(dec(9), &[], None);
         assert_eq!(view_at(&f, &EST, utc(2026, 12, 9, 16, 0)), None);
-        assert_eq!(changes_at(&f, &EST, utc(2026, 12, 9, 16, 0)), None);
     }
 
     #[test]
     fn midnight_moves_today_along() {
         let f = forecast(dec(9), &days(4), None);
-        let next = changes_at(&f, &EST, utc(2026, 12, 10, 20, 0)).unwrap();
-        assert_eq!(next, utc(2026, 12, 11, 5, 0));
-        assert_ne!(view_at(&f, &EST, next - 1), view_at(&f, &EST, next));
+        // The 9th ends at 05:00Z on the 10th.
+        let midnight = utc(2026, 12, 10, 5, 0);
+        let before = view_at(&f, &EST, midnight - 1).unwrap();
+        let after = view_at(&f, &EST, midnight).unwrap();
+        assert_eq!(before.today.high.to_string(), "10°");
+        assert_eq!(after.today.high.to_string(), "11°");
     }
 
     /// The clocks go back at 06:00Z on Sunday 2026-11-01. The days are named from the date,
@@ -469,8 +428,8 @@ mod tests {
             assert_eq!(v.today.high.to_string(), "2°");
             assert_eq!(v.today.condition, Some(Condition::Rainy));
             assert_eq!(v.rows[0].unwrap().weekday, "Mon");
-            // The next midnight is at 05:00Z, which is also when the forecast goes stale.
-            assert_eq!(changes_at(&f, &tz, now), Some(utc(2026, 11, 2, 5, 0)));
+            // The forecast goes stale at the next midnight, at 05:00Z.
+            assert_eq!(stale_at(&f, &tz), utc(2026, 11, 2, 5, 0));
         }
         // Before the change it is still the 31st.
         let v = view_at(&f, &before, utc(2026, 11, 1, 3, 0)).unwrap();
@@ -502,13 +461,13 @@ mod tests {
             &days(4),
             reading(5, now + 1800 - CURRENT_SHOWN_FOR_S),
         );
-        let out = changes_at(&f, &EST, now).unwrap();
-        assert_eq!(out, now + 1800 + 60);
+        let out = now + 1800 + 60;
+        assert_eq!(view_at(&f, &EST, out - 1), view_at(&f, &EST, now));
         assert_ne!(view_at(&f, &EST, out - 1), view_at(&f, &EST, out));
         // A stamp an hour ahead shows from five minutes before it.
         let f = forecast(dec(9), &days(4), reading(5, now + 3600));
-        let into = changes_at(&f, &EST, now).unwrap();
-        assert_eq!(into, now + 3600 - CURRENT_SKEW_S);
+        let into = now + 3600 - CURRENT_SKEW_S;
+        assert_eq!(view_at(&f, &EST, into - 1), view_at(&f, &EST, now));
         assert_ne!(view_at(&f, &EST, into - 1), view_at(&f, &EST, into));
     }
 
@@ -548,28 +507,6 @@ mod tests {
         let stale = utc(2026, 12, 11, 5, 0);
         assert!(view_at(&f, &EST, stale - 1).is_some());
         assert_eq!(view_at(&f, &EST, stale), None);
-        assert_eq!(changes_at(&f, &EST, stale), None);
-        // The midnight and the staleness are the same instant; the reading comes later.
-        assert_eq!(changes_at(&f, &EST, stale - 1), Some(stale));
-    }
-
-    #[test]
-    fn changes_at_is_the_earliest_of_midnight_the_reading_and_staleness() {
-        // 23:00 local on the 10th, a reading from 22:30 ages out at 10:30, after midnight.
-        let now = utc(2026, 12, 11, 4, 0);
-        let midnight = Some(utc(2026, 12, 11, 5, 0));
-        let f = forecast(dec(10), &days(4), reading(1, now - 1800));
-        assert_eq!(changes_at(&f, &EST, now), midnight);
-        // Stale first: made on the 9th, now the evening of the 10th is the last evening.
-        let f = forecast(dec(9), &days(4), None);
-        assert_eq!(changes_at(&f, &EST, now), midnight);
-        // A reading that ages out before midnight.
-        let f = forecast(
-            dec(10),
-            &days(4),
-            reading(1, now - CURRENT_SHOWN_FOR_S + 60),
-        );
-        assert_eq!(changes_at(&f, &EST, now), Some(now + 120));
     }
 
     const ARABIC: [&str; 10] = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
@@ -621,12 +558,12 @@ mod tests {
         let f = forecast(dec(9), &days(4), reading(5, utc(2026, 12, 9, 14, 0) + 37));
         let current = |now| figure(&view_at(&f, &EST, now).unwrap());
         let out = utc(2026, 12, 10, 2, 1);
-        assert_eq!(changes_at(&f, &EST, utc(2026, 12, 9, 15, 30)), Some(out));
         assert_eq!(current(out - 1), "5°");
         assert_eq!(current(out), "");
         // A stamp ahead comes in with a minute too: from 5 minutes before 09:00:37.
         let into = utc(2026, 12, 9, 13, 56);
-        assert_eq!(changes_at(&f, &EST, utc(2026, 12, 9, 13, 0)), Some(into));
+        assert_eq!(current(into - 1), "");
+        assert_eq!(current(into), "5°");
     }
 
     /// The dashboard looks again at the end of each local minute and at no other time.
@@ -671,54 +608,16 @@ mod tests {
     }
 
     #[test]
-    fn the_view_does_not_change_before_changes_at() {
-        let mut gapped = days(4);
-        gapped[1] = Day::EMPTY;
-        let shapes = [days(4), gapped, days(1)];
-        // Each zone with the date its change falls on, so the sweep steps across the change.
-        let zones = [
-            (EST, dec(9)),
-            (spring_forward(), date(2026, 9, 6)),
-            (fall_back(), date(2026, 4, 5)),
-            (half_past_midnight_back(), date(2026, 4, 5)),
-            (skipped_day(), date(2026, 12, 30)),
-        ];
-        for (tz, changes) in zones {
-            for back in -3..=1 {
-                let date = changes.saturating_add(back);
-                let noon = UtcSeconds(i64::from(date.0) * DAY_S + 12 * 3600);
-                for days in &shapes {
-                    for current in [None, reading(5, noon + 37), reading(5, noon + DAY_S)] {
-                        let f = forecast(date, days, current);
-                        let mut t = noon - 2 * DAY_S;
-                        while t < noon + 3 * DAY_S {
-                            let next = changes_at(&f, &tz, t).map_or(t + 600, |c| c.min(t + 600));
-                            assert!(next > t, "date {} at {t}", date.0);
-                            assert_eq!(
-                                view_at(&f, &tz, next - 1),
-                                view_at(&f, &tz, t),
-                                "date {} at {t}",
-                                date.0
-                            );
-                            t = next;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn clocks_going_back_after_midnight_wake_at_the_second_midnight() {
+    fn clocks_going_back_after_midnight_go_back_to_the_day_before() {
         let tz = half_past_midnight_back();
         let f = forecast(date(2026, 4, 4), &days(4), None);
         // Ten minutes after the change it is 23:40 on the 4th, and the 5th starts again at 04:00Z.
         let now = utc(2026, 4, 5, 3, 40);
         assert_eq!(local_day(&tz, now), local_day(&tz, utc(2026, 4, 4, 12, 0)));
-        assert_eq!(changes_at(&f, &tz, now), Some(utc(2026, 4, 5, 4, 0)));
+        let again = utc(2026, 4, 5, 4, 0);
+        assert_ne!(view_at(&f, &tz, again - 1), view_at(&f, &tz, again));
         // Going back is itself a change of what is shown: today is the 4th again.
         let back = utc(2026, 4, 5, 3, 30);
-        assert_eq!(changes_at(&f, &tz, back - 60), Some(back));
         assert_ne!(view_at(&f, &tz, back - 60), view_at(&f, &tz, back));
     }
 
@@ -730,8 +629,7 @@ mod tests {
         assert_eq!(day_starts_after(&tz, UtcSeconds::MIN, skipped), change);
         assert_eq!(local_day(&tz, change), skipped.saturating_add(1));
         let f = forecast(date(2026, 12, 28), &days(4), None);
-        // From the 29th the next change is the change itself, and the view agrees.
-        assert_eq!(changes_at(&f, &tz, utc(2026, 12, 30, 9, 0)), Some(change));
+        // The view changes at the change itself.
         assert_ne!(view_at(&f, &tz, change - 1), view_at(&f, &tz, change));
         // Staleness takes the same instant when the second day after the date is skipped.
         assert_eq!(stale_at(&f, &tz), change);
@@ -744,9 +642,10 @@ mod tests {
         let day = local_day(&tz, utc(2026, 9, 6, 12, 0));
         assert_eq!(day_starts_after(&tz, UtcSeconds::MIN, day), change);
         assert_eq!(local_day(&tz, change - 1), day.saturating_add(-1));
-        // From the evening before, the roll is the change, not an hour earlier.
+        // The roll is the change, not an hour earlier.
         let f = forecast(date(2026, 9, 5), &days(4), None);
-        assert_eq!(changes_at(&f, &tz, utc(2026, 9, 6, 2, 0)), Some(change));
+        let evening = utc(2026, 9, 6, 2, 0);
+        assert_eq!(view_at(&f, &tz, change - 1), view_at(&f, &tz, evening));
         assert_ne!(view_at(&f, &tz, change - 1), view_at(&f, &tz, change));
         // A forecast made the day before goes stale at the end of the day after.
         assert_eq!(
@@ -764,29 +663,25 @@ mod tests {
         assert_eq!(day_starts_after(&tz, UtcSeconds::MIN, day), midnight);
         assert_eq!(local_day(&tz, midnight - 1), day.saturating_add(-1));
         let f = forecast(date(2026, 4, 4), &days(4), None);
-        assert_eq!(changes_at(&f, &tz, utc(2026, 4, 5, 2, 0)), Some(midnight));
+        let evening = utc(2026, 4, 5, 2, 0);
+        assert_eq!(view_at(&f, &tz, midnight - 1), view_at(&f, &tz, evening));
+        assert_ne!(view_at(&f, &tz, midnight - 1), view_at(&f, &tz, midnight));
     }
 
     #[test]
-    fn with_no_day_in_range_only_a_coming_day_changes_anything() {
-        // Only the 9th, seen on the 10th: nothing shows now, and nothing comes.
+    fn with_no_day_in_range_nothing_shows_until_a_day_comes_into_it() {
+        // Only the 9th, seen on the 10th: nothing shows.
         let f = forecast(dec(9), &days(1), None);
-        let now = utc(2026, 12, 10, 16, 0);
-        assert_eq!(view_at(&f, &EST, now), None);
-        assert_eq!(changes_at(&f, &EST, now), None);
+        assert_eq!(view_at(&f, &EST, utc(2026, 12, 10, 16, 0)), None);
         // Only the 13th, seen on the 9th: it is the third day ahead from the 10th, local
-        // midnight, so that is when the view changes, whatever the reading.
+        // midnight, so that is when the view comes, whatever the reading.
         let now = utc(2026, 12, 9, 16, 0);
         let midnight = utc(2026, 12, 10, 5, 0);
         for current in [None, reading(5, now)] {
             let f = forecast(dec(13), &days(1), current);
             assert_eq!(view_at(&f, &EST, now), None);
-            assert_eq!(changes_at(&f, &EST, now), Some(midnight));
+            assert_eq!(view_at(&f, &EST, midnight - 1), None);
             assert!(view_at(&f, &EST, midnight).is_some());
         }
-        // Four days from the 14th, seen on the 9th: the first comes in on the 11th, as the
-        // third day ahead, well before the forecast goes stale at the end of the 15th.
-        let f = forecast(dec(14), &days(4), None);
-        assert_eq!(changes_at(&f, &EST, now), Some(utc(2026, 12, 11, 5, 0)));
     }
 }
