@@ -70,6 +70,40 @@ pub struct Store<'a> {
     writes_left: Option<usize>,
     #[cfg(test)]
     written: usize,
+    /// The byte ranges written since [`Store::sync_writes`] last ran, in order.
+    writes: Writes,
+}
+
+/// How many separate ranges of writes are remembered. A push writes a header slot, a record
+/// (two ranges when it wraps) and a header slot, so eight is room to spare.
+const WRITES: usize = 8;
+
+/// The ranges of the slice written, in the order they were written. A range that touches the
+/// one before it joins it.
+#[derive(Clone, Copy)]
+struct Writes {
+    ranges: [(usize, usize); WRITES],
+    len: usize,
+}
+
+impl Writes {
+    fn add(&mut self, start: usize, end: usize) {
+        if start == end {
+            return;
+        }
+        match self.len.checked_sub(1) {
+            Some(last) if self.ranges[last].1 == start => self.ranges[last].1 = end,
+            // Never reached by a push; if it were, one range that covers both is still correct.
+            Some(last) if self.len == WRITES => {
+                let (s, e) = self.ranges[last];
+                self.ranges[last] = (s.min(start), e.max(end));
+            }
+            _ => {
+                self.ranges[self.len] = (start, end);
+                self.len += 1;
+            }
+        }
+    }
 }
 
 impl<'a> Store<'a> {
@@ -102,6 +136,10 @@ impl<'a> Store<'a> {
             writes_left: tests::OPEN_LIMIT.get(),
             #[cfg(test)]
             written: 0,
+            writes: Writes {
+                ranges: [(0, 0); WRITES],
+                len: 0,
+            },
         };
         let opened = match found {
             None => {
@@ -133,11 +171,37 @@ impl<'a> Store<'a> {
     /// Panics if the store has already numbered 2^32 - 1 records, since a number is never
     /// reused.
     pub fn push(&mut self, level: u8, text: &str) -> u32 {
+        self.push_with(level, text, text.len(), &mut |_| {})
+    }
+
+    /// Adds a record like [`Store::push`], for a line that is `full_len` bytes long of which
+    /// the caller has only `text`, its start. The marker of a cut line counts the bytes of the
+    /// whole line that are not kept, the ones the caller left out included. A `full_len` over
+    /// `text.len()` always gives a marker, even if `text` alone would fit.
+    ///
+    /// Then calls `sync` with each range of the slice the push wrote (see
+    /// [`Store::sync_writes`]), so that a caller whose slice sits behind a write-back cache
+    /// can write those bytes back, in that order.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `full_len` is less than `text.len()`, or as [`Store::push`] does.
+    pub fn push_with(
+        &mut self,
+        level: u8,
+        text: &str,
+        full_len: usize,
+        sync: &mut impl FnMut(core::ops::Range<usize>),
+    ) -> u32 {
+        assert!(
+            full_len >= text.len(),
+            "a line is at least as long as its start"
+        );
         let seq = self.state.next;
         let after = seq
             .checked_add(1)
             .expect("a log store numbers under 2^32 records");
-        let cut = Cut::new(text);
+        let cut = Cut::new(text, full_len);
         let size = REC_HEAD + cut.len();
         let cap = self.cap();
         let mut dropped = false;
@@ -154,7 +218,20 @@ impl<'a> Store<'a> {
         self.state.count += 1;
         self.state.next = after;
         self.publish();
+        self.sync_writes(sync);
         seq
+    }
+
+    /// Calls `sync` with each range of the slice written since the last call, in the order
+    /// the writes were made, and forgets them. [`Store::open`]'s writes are reported by the
+    /// first call. In every push the writes go record first and the header slot that names it
+    /// last, so a caller that makes each range durable before the next keeps that order.
+    pub fn sync_writes(&mut self, sync: &mut impl FnMut(core::ops::Range<usize>)) {
+        let Writes { ranges, len } = self.writes;
+        self.writes.len = 0;
+        for &(start, end) in &ranges[..len] {
+            sync(start..end);
+        }
     }
 
     /// Frees every record numbered below `next`. A reader calls it with the number after the
@@ -369,6 +446,7 @@ impl<'a> Store<'a> {
         {
             self.written += data.len();
         }
+        self.writes.add(at, at + data.len());
         self.buf[at..at + data.len()].copy_from_slice(data);
     }
 

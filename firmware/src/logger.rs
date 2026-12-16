@@ -9,11 +9,13 @@
 //! carry the Wi-Fi configuration, the network's name among it, and addresses. ESP-IDF's own C
 //! lines come through its C logger, not this one (see `net::quiet_idf`).
 //!
-//! Each line goes to the console and, once `kept_log::open` has run, into the kept store, by
-//! the same rule: what the console shows is what the store keeps.
+//! Each line this logger prints also goes into the kept store once `kept_log::open` has run,
+//! at the same level rule, cut to `logstore::MAX_TEXT` bytes. ESP-IDF's own C log lines and the
+//! lines printed before the store opens are not kept.
 
 use std::fmt::{self, Write as _};
 use std::io::Write;
+use std::sync::{Mutex, TryLockError};
 
 use esp_idf_svc::systime::EspSystemTime;
 use log::{Level, LevelFilter, Metadata, Record};
@@ -49,9 +51,21 @@ impl log::Log for Logger {
         let mut out = std::io::stdout().lock();
         let up = EspSystemTime.now();
         // The line is formatted once, straight to the console, and copied as it goes into a
-        // buffer on the stack for the store. The store is pushed under the console's lock too,
-        // so it holds the lines in the order they were printed.
-        let mut line = Tee::new(&mut out);
+        // buffer for the store. The store is pushed under the console's lock too, so it holds
+        // the lines in the order they were printed, and the one buffer is used by one thread
+        // at a time. The console's lock is re-entrant, so the buffer's own is tried: a log
+        // call from inside this one (a panic hook) gets no copy and is not kept.
+        let mut copy = match COPY_BUF.try_lock() {
+            Ok(copy) => Some(copy),
+            Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        };
+        let kept = copy.is_some();
+        let room: &mut [u8] = match copy.as_mut() {
+            Some(copy) => &mut copy[..],
+            None => &mut [],
+        };
+        let mut line = Tee::new(&mut out, room);
         let _ = write!(
             line,
             "{:6}.{:03} {letter} {}: {}",
@@ -61,7 +75,9 @@ impl log::Log for Logger {
             record.args()
         );
         let _ = line.console.write_all(b"\n");
-        kept_log::push(record.level(), line.text());
+        if kept {
+            kept_log::push(record.level(), line.text(), line.total);
+        }
     }
 
     fn flush(&self) {}
@@ -74,24 +90,30 @@ pub fn init() {
     log::set_max_level(LEVEL);
 }
 
-/// How much of a line the store's copy holds. A longer line is cut here, so the store's marker
-/// counts the bytes from here on, and the console still shows it whole.
-const COPY: usize = 512;
+/// How much of a line the store's copy holds: the most the store keeps of one. It may keep less,
+/// to make room for its cut marker, never more.
+const COPY: usize = logstore::MAX_TEXT;
 
-/// A writer that passes what it is given to the console and keeps the start of it, up to
-/// [`COPY`] bytes, as the store's copy.
+/// The store's copy of the line being printed, filled by [`Tee`]. Used under the console's lock.
+static COPY_BUF: Mutex<[u8; COPY]> = Mutex::new([0; COPY]);
+
+/// A writer that passes what it is given to the console and keeps the start of it, as the
+/// store's copy, and counts all of it.
 struct Tee<'a, W: Write> {
     console: &'a mut W,
-    copy: [u8; COPY],
+    copy: &'a mut [u8],
     len: usize,
+    /// The bytes written in all, the copy's or not.
+    total: usize,
 }
 
 impl<'a, W: Write> Tee<'a, W> {
-    fn new(console: &'a mut W) -> Self {
+    fn new(console: &'a mut W, copy: &'a mut [u8]) -> Self {
         Self {
             console,
-            copy: [0; COPY],
+            copy,
             len: 0,
+            total: 0,
         }
     }
 
@@ -109,10 +131,10 @@ impl<'a, W: Write> Tee<'a, W> {
 impl<W: Write> fmt::Write for Tee<'_, W> {
     fn write_str(&mut self, piece: &str) -> fmt::Result {
         let _ = self.console.write_all(piece.as_bytes());
-        let room = COPY - self.len;
-        let take = piece.len().min(room);
+        let take = piece.len().min(self.copy.len() - self.len);
         self.copy[self.len..self.len + take].copy_from_slice(&piece.as_bytes()[..take]);
         self.len += take;
+        self.total += piece.len();
         Ok(())
     }
 }

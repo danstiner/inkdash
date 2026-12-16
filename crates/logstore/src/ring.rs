@@ -27,7 +27,8 @@ impl Rec {
     }
 }
 
-/// A text as stored: the text itself if it fits, otherwise its start and a marker.
+/// A text as stored: the text itself if it is whole and fits, otherwise its start and a marker
+/// that says how many bytes of the whole line are not kept.
 pub(crate) struct Cut<'t> {
     kept: &'t str,
     marker: [u8; MARKER_MAX],
@@ -38,24 +39,24 @@ pub(crate) struct Cut<'t> {
 const MARKER_MAX: usize = 8 + 20;
 
 impl<'t> Cut<'t> {
-    pub fn new(text: &'t str) -> Self {
+    /// `text` is the start of a line that is `full_len` bytes long in all.
+    pub fn new(text: &'t str, full_len: usize) -> Self {
         let mut cut = Self {
             kept: text,
             marker: [0; MARKER_MAX],
             marker_len: 0,
         };
-        if text.len() <= MAX_TEXT {
+        if full_len == text.len() && full_len <= MAX_TEXT {
             return cut;
         }
-        // The marker's number is never longer than the text's length, so room for that many
+        // The marker's number is never longer than the line's length, so room for that many
         // digits is enough.
-        let room = MAX_TEXT - (8 + digits(text.len()));
-        let mut end = room;
+        let mut end = text.len().min(MAX_TEXT - (8 + digits(full_len)));
         while !text.is_char_boundary(end) {
             end -= 1;
         }
         cut.kept = &text[..end];
-        let mut n = text.len() - end;
+        let mut n = full_len - end;
         let mut number = [0; 20];
         let mut i = number.len();
         while n > 0 || i == number.len() {
