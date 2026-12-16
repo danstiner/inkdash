@@ -110,7 +110,8 @@ fn log_overhead() {
     let n = encode(&FromDevice::Log(Log {
         store: u32::MAX,
         boot: u32::MAX,
-        first: u32::MAX,
+        // The last first number that leaves room for the 2,000 records: as wide as u32::MAX.
+        first: u32::MAX - (LOG_MAX / 2) as u32,
         lost: u32::MAX,
         lines: &lines,
     }))

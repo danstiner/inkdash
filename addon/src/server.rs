@@ -319,6 +319,8 @@ where
                                 Ok(Read::Message(FromDevice::Report(report))) => {
                                     log::info!("{}", describe(hello, &report));
                                 }
+                                // The add-on does not keep log lines yet: they go unanswered.
+                                Ok(Read::Message(FromDevice::Log(_))) => {}
                                 _ => log::debug!("server: {} sent a binary frame", hello.device),
                             }
                             let reply = session
@@ -428,7 +430,8 @@ mod tests {
         let largest = protocol::encode(&FromDevice::Log(protocol::Log {
             store: u32::MAX,
             boot: u32::MAX,
-            first: u32::MAX,
+            // The last first number that leaves room for the 2,000 records: as wide as u32::MAX.
+            first: u32::MAX - (protocol::LOG_MAX / 2) as u32,
             lost: u32::MAX,
             lines: &lines,
         }));

@@ -28,8 +28,8 @@ pub enum FromDevice<'a> {
     Report(Report),
     Want(Want),
     Outcome(Outcome),
-    /// Log lines for the add-on to keep, the answer to nothing: the device sends them when it
-    /// has some. It borrows from the received message.
+    /// Log lines for the add-on to keep. The device sends them unasked, when it has some. It
+    /// borrows from the received message.
     Log(Log<'a>),
 }
 

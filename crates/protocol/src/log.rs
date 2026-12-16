@@ -26,7 +26,7 @@ pub struct Log<'a> {
     /// How many lines the device dropped before the first, because it had no room.
     #[n(3)]
     pub lost: u32,
-    /// From 1 to [`LOG_MAX`] bytes of whole records.
+    /// From 2 to [`LOG_MAX`] bytes of whole records.
     #[b(4)]
     #[cbor(with = "minicbor::bytes")]
     pub lines: &'a [u8],
@@ -45,6 +45,12 @@ impl<'a> Log<'a> {
             Err("log over the size limit")
         } else if Records::parse(self.lines).is_err() {
             Err("log with a record that does not fit")
+        } else if u32::try_from(self.records().count())
+            .ok()
+            .and_then(|n| self.first.checked_add(n))
+            .is_none()
+        {
+            Err("log numbered past the last number")
         } else {
             Ok(())
         }

@@ -120,6 +120,22 @@ fn an_empty_log_is_refused() {
 }
 
 #[test]
+fn a_log_numbered_past_the_last_number_is_refused() {
+    let lines = [record(1, "a"), record(1, "b")].concat();
+    let numbered = |first| Log {
+        first,
+        ..log(&lines)
+    };
+    let mut buf = [0; 64];
+    // Two lines from u32::MAX - 1 end on the last number; from u32::MAX they would run past it.
+    assert!(encode_into(&FromDevice::Log(numbered(u32::MAX - 1)), &mut buf).is_ok());
+    assert_eq!(
+        encode_into(&FromDevice::Log(numbered(u32::MAX)), &mut buf),
+        Err(EncodeError::Invalid)
+    );
+}
+
+#[test]
 fn a_log_over_the_limit_is_refused() {
     // Whole records throughout: only the size is wrong.
     let lines = [0; LOG_MAX + 2];
