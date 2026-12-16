@@ -293,7 +293,7 @@ fn frames_without_a_context_say_heard_and_nothing_about_time() {
             Change::Heard
         ]
     );
-    assert!(link.time().is_none());
+    assert!(link.time_beacon().is_none());
 }
 
 #[test]

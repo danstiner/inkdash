@@ -26,6 +26,7 @@ mod rules;
 mod slot;
 mod start;
 mod streak;
+mod timesync;
 pub mod update_boot;
 
 pub use client::{
@@ -39,3 +40,4 @@ pub use rules::{Change, Changes, GRACE, Link, Status, backoff};
 pub use slot::{BLOCK, Phases, SECTOR, SlotTarget, Spare};
 pub use start::{Facts, may_start};
 pub use streak::{NOTE_EVERY, Note, Streak};
+pub use timesync::{ClockOffset, STEP_THRESHOLD, TimeBeacon, TimeSync};

@@ -11,6 +11,5 @@ log = "0.4"
 appimage = { path = "../appimage" }
 localepack = { path = "../localepack" }
 protocol = { path = "../protocol" }
-timesync = { path = "../timesync" }
 # No TLS and no `url`: the add-on speaks plain `ws://`.
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }

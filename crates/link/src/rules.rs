@@ -1,7 +1,6 @@
 use std::time::{Duration, Instant};
 
-use crate::{NOTE_EVERY, Note, Streak};
-use timesync::Sample;
+use crate::{NOTE_EVERY, Note, Streak, TimeBeacon};
 
 use protocol::{Build, Context, DashState, Offer, Read, ToDevice, decode};
 
@@ -37,7 +36,7 @@ pub enum Change {
     Connected,
     State,
     Status(Status),
-    /// A state or a heartbeat carried the add-on's time: `Link::time` is fresh.
+    /// A state or a heartbeat carried the add-on's time: `Link::time_beacon` is fresh.
     Time,
     /// A binary frame the session loop read came in, whatever it held, and its other changes
     /// have been told. It says the add-on is in contact and nothing about time. Text frames,
@@ -367,12 +366,12 @@ impl Link {
         self.context.map(|(context, _)| context)
     }
 
-    /// The last time heard and the instant it was heard at.
-    pub fn time(&self) -> Option<Sample> {
-        let (context, heard) = self.context?;
-        Some(Sample {
-            addon: context.now,
-            heard,
+    /// The time the last context carried, and the instant it was heard.
+    pub fn time_beacon(&self) -> Option<TimeBeacon> {
+        let (context, received) = self.context?;
+        Some(TimeBeacon {
+            remote_time: context.now,
+            received,
         })
     }
 }
@@ -450,7 +449,7 @@ mod tests {
             [Change::Time]
         );
         assert_eq!(
-            link.time().map(|sample| sample.at(t + s(2))),
+            link.time_beacon().map(|beacon| beacon.at(t + s(2))),
             Some(UtcMillis(1_001))
         );
     }
@@ -466,7 +465,7 @@ mod tests {
         assert_eq!(link.state().unwrap().context, context(2));
         assert_eq!(link.context(), Some(context(2)));
         assert_eq!(
-            link.time().map(|sample| sample.at(t + s(2))),
+            link.time_beacon().map(|beacon| beacon.at(t + s(2))),
             Some(UtcMillis(1_002))
         );
     }
@@ -553,7 +552,7 @@ mod tests {
         link.heard(&state(2_000), t + s(2));
         assert_eq!(link.context(), Some(context(5_000)));
         assert_eq!(
-            link.time().map(|sample| sample.at(t + s(3))),
+            link.time_beacon().map(|beacon| beacon.at(t + s(3))),
             Some(UtcMillis(8_000))
         );
     }
@@ -680,19 +679,19 @@ mod tests {
     }
 
     #[test]
-    fn time_is_the_sample_the_last_context_carried() {
+    fn the_time_beacon_is_the_last_context_carried() {
         let (mut link, t) = (link(), Instant::now());
-        assert_eq!(link.time(), None);
+        assert_eq!(link.time_beacon(), None);
         link.heard(&heartbeat(1_000), t);
-        let sample = link.time().unwrap();
-        assert_eq!(sample.addon, UtcMillis(1_000));
-        assert_eq!(sample.heard, t);
+        let beacon = link.time_beacon().unwrap();
+        assert_eq!(beacon.remote_time, UtcMillis(1_000));
+        assert_eq!(beacon.received, t);
         assert_eq!(
-            sample.at(t + Duration::from_millis(2_500)),
+            beacon.at(t + Duration::from_millis(2_500)),
             UtcMillis(3_500)
         );
         link.heard(&heartbeat(9_000), t + s(10));
-        assert_eq!(link.time().unwrap().at(t + s(11)), UtcMillis(10_000));
+        assert_eq!(link.time_beacon().unwrap().at(t + s(11)), UtcMillis(10_000));
     }
 
     #[test]
@@ -720,7 +719,7 @@ mod tests {
         ] {
             assert!(!link.heard(&frame, t + s(1)).contains(Change::Time));
         }
-        assert_eq!(link.time().unwrap().addon, UtcMillis(1));
+        assert_eq!(link.time_beacon().unwrap().remote_time, UtcMillis(1));
     }
 
     #[test]
