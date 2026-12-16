@@ -238,19 +238,16 @@ mod days {
 /// further ahead is a wrong stamp, and the device shows a dash.
 pub const CURRENT_SKEW_S: i64 = 5 * 60;
 
-/// How old a current reading may be and still be shown. Past it the device shows a dash, never
-/// an old value as if it were current. The stamp is when the entity last changed, so a steady
-/// temperature on an entity whose other values hold steady too also becomes a dash.
-pub const CURRENT_MAX_AGE_S: i64 = 2 * 60 * 60;
-
-/// The temperature out of doors now, and when its entity last changed.
+/// The temperature out of doors now, and when its entity last changed. The add-on leaves out a
+/// reading that has gone stale, so the device does not judge its age.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Reading {
     /// Whole degrees.
     #[n(0)]
     pub degrees: i16,
     /// When the entity's state last changed in Home Assistant (any of its values, not only the
-    /// temperature), never when the add-on sent it.
+    /// temperature), never when the add-on sent it. The device only checks that it is not ahead
+    /// of its clock by more than `CURRENT_SKEW_S`.
     #[n(1)]
     pub observed: UtcSeconds,
 }
