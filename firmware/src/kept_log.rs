@@ -27,10 +27,16 @@ use logstore::{Opened, Store};
 
 use crate::rtc;
 
-/// The store's size in bytes.
+/// The size in bytes of the PSRAM the log is kept in.
 const SIZE: usize = 64 * 1024;
 
-const _: () = assert!(SIZE >= logstore::MIN_BYTES && SIZE <= logstore::MAX_BYTES);
+/// The bytes at the start of that PSRAM the store leaves alone. The segment starts at the first
+/// byte of the PSRAM chip, and at every start-up ESP-IDF's PSRAM timing tuning writes a 64-byte
+/// test pattern there (`MSPI_TIMING_PSRAM_TEST_DATA_ADDR` is 0 on the S3), which would wipe the
+/// store's header. A kilobyte keeps well clear of it and stays a whole number of cache lines.
+const GUARD: usize = 1024;
+
+const _: () = assert!(SIZE - GUARD >= logstore::MIN_BYTES && SIZE - GUARD <= logstore::MAX_BYTES);
 
 /// Opens the store over the kept bytes and logs one line saying what was found. Call it once,
 /// right after the logger is installed.
@@ -105,8 +111,9 @@ unsafe extern "C" {
 /// is widened to whole lines. A line that also holds the bytes next to it writes them back too,
 /// which does no harm.
 fn write_back(range: core::ops::Range<usize>) {
-    let start = range.start / LINE * LINE;
-    let end = range.end.div_ceil(LINE) * LINE;
+    // The store's bytes start `GUARD` bytes into the static, a whole number of lines.
+    let start = GUARD + range.start / LINE * LINE;
+    let end = GUARD + range.end.div_ceil(LINE) * LINE;
     // The static is `LINE`-aligned and `SIZE` is a multiple of `LINE`, so the widened range
     // stays inside it.
     debug_assert!(end <= SIZE);
@@ -150,7 +157,9 @@ static mut BYTES: Aligned = Aligned([0; SIZE]);
 #[repr(align(64))]
 struct Aligned([u8; SIZE]);
 
-const _: () = assert!(SIZE.is_multiple_of(LINE) && align_of::<Aligned>() == LINE);
+const _: () = assert!(
+    SIZE.is_multiple_of(LINE) && GUARD.is_multiple_of(LINE) && align_of::<Aligned>() == LINE
+);
 
 /// Set once the bytes are lent out.
 static TAKEN: AtomicBool = AtomicBool::new(false);
@@ -162,8 +171,11 @@ fn take_bytes() -> &'static mut [u8] {
         "the log's bytes are lent out once"
     );
     // SAFETY: `TAKEN` was clear, so this is the only reference ever made to `BYTES`, and it is
-    // `'static`. The bytes hold whatever the last run or the power-on left; every `u8` pattern
-    // is valid and `Store::open` reads them as untrusted. The section is NOLOAD, so the
-    // initialiser above is never copied in and does not overwrite what a restart kept.
-    unsafe { std::slice::from_raw_parts_mut((&raw mut BYTES.0).cast::<u8>(), SIZE) }
+    // `'static`. `GUARD` is inside `BYTES`, so the slice from it to the end is too. The bytes
+    // hold whatever the last run or the power-on left; every `u8` pattern is valid and
+    // `Store::open` reads them as untrusted. The section is NOLOAD, so the initialiser above is
+    // never copied in and does not overwrite what a restart kept.
+    unsafe {
+        std::slice::from_raw_parts_mut((&raw mut BYTES.0).cast::<u8>().add(GUARD), SIZE - GUARD)
+    }
 }
