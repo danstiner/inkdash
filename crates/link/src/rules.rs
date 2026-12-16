@@ -142,20 +142,14 @@ impl Link {
                 self.oversize_logged = false;
                 // Only the layout, slots, locale and zone count as a change: every state
                 // carries a fresh `now`.
-                let (changed, newer) = match self.state() {
-                    Some(old) => (
-                        old.layout != state.layout
-                            || old.slots != state.slots
-                            || old.locale != state.locale
-                            || old.context.tz != state.context.tz,
-                        state.context.now >= old.context.now,
-                    ),
-                    None => (true, true),
-                };
-                if changed || newer {
-                    self.state.clear();
-                    self.state.extend_from_slice(frame);
-                }
+                let changed = self.state().is_none_or(|old| {
+                    old.layout != state.layout
+                        || old.slots != state.slots
+                        || old.locale != state.locale
+                        || old.context.tz != state.context.tz
+                });
+                self.state.clear();
+                self.state.extend_from_slice(frame);
                 self.hear_context(state.context, now, &mut changes);
                 self.go_online(&mut changes);
                 if changed {
@@ -218,13 +212,12 @@ impl Link {
         changes
     }
 
-    /// Moves the time anchor and says `Time`, unless the message is older than the anchor's: a
-    /// repeat or a reordered message must not step the clock back.
+    /// Moves the time anchor to this message's and says `Time`. The link is one ordered
+    /// connection and the add-on stamps each message as it sends it, so a time earlier than the
+    /// last means the add-on's clock went back, and the device follows it.
     fn hear_context(&mut self, context: Context, now: Instant, changes: &mut Changes) {
-        if self.context.is_none_or(|(held, _)| context.now >= held.now) {
-            self.context = Some((context, now));
-            changes.push(Change::Time);
-        }
+        self.context = Some((context, now));
+        changes.push(Change::Time);
     }
 
     /// A readable message ends the streaks of failures that stood in its way.
@@ -543,16 +536,19 @@ mod tests {
     }
 
     #[test]
-    fn an_older_now_never_steps_the_clock_back() {
+    fn an_older_now_is_followed() {
         let (mut link, t) = (link(), Instant::now());
         link.heard(&heartbeat(5_000), t);
-        link.heard(&heartbeat(1_000), t + s(1));
-        link.heard(&state(2_000), t + s(2));
-        assert_eq!(link.context(), Some(context(5_000)));
+        let changes = link.heard(&heartbeat(1_000), t + s(1));
+        assert!(changes.iter().any(|c| c == Change::Time));
+        assert_eq!(link.context(), Some(context(1_000)));
         assert_eq!(
             link.time().map(|sample| sample.at(t + s(3))),
-            Some(UtcMillis(8_000))
+            Some(UtcMillis(3_000))
         );
+        // A state with an older time still replaces the stored one.
+        link.heard(&state(500), t + s(4));
+        assert_eq!(link.state().map(|s| s.context.now), Some(UtcMillis(500)));
     }
 
     #[test]
