@@ -64,10 +64,11 @@ pub struct Batch<'a> {
     lost: u32,
     next: u32,
     restarted: bool,
+    store: u32,
 }
 
 impl<'a> Batch<'a> {
-    pub(crate) fn new(ring: &'a [u8], scan: Scan, from: u32, restarted: bool) -> Self {
+    pub(crate) fn new(ring: &'a [u8], scan: Scan, from: u32, restarted: bool, store: u32) -> Self {
         let Some((rec, start)) = scan.first else {
             return Self {
                 ring,
@@ -79,6 +80,7 @@ impl<'a> Batch<'a> {
                 lost: 0,
                 next: from,
                 restarted,
+                store,
             };
         };
         Self {
@@ -91,6 +93,7 @@ impl<'a> Batch<'a> {
             lost: rec.seq - from,
             next: scan.last + 1,
             restarted,
+            store,
         }
     }
 
@@ -102,6 +105,11 @@ impl<'a> Batch<'a> {
     /// How many records the batch holds.
     pub fn len(&self) -> u32 {
         self.records
+    }
+
+    /// The id of the store the batch comes from. Numbers are only comparable within one id.
+    pub fn store(&self) -> u32 {
+        self.store
     }
 
     /// The boot all of the batch's records are from. Meaningless if the batch is empty.

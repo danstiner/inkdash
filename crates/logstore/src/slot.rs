@@ -3,7 +3,7 @@
 use crate::ring::{crc, get_u32, put_u32};
 
 /// The bytes of one header slot.
-pub(crate) const SLOT_LEN: usize = 44;
+pub(crate) const SLOT_LEN: usize = 48;
 
 /// Where the ring starts: after the two header slots.
 pub(crate) const RING_START: usize = 2 * SLOT_LEN;
@@ -30,13 +30,16 @@ pub(crate) struct State {
     pub lost: u32,
     /// The reader's acknowledged mark: every number below it was delivered or is gone.
     pub acked: u32,
+    /// The id the store was given when it was started.
+    pub id: u32,
 }
 
 impl State {
     /// The state of a store that has just been started.
-    pub fn fresh() -> Self {
+    pub fn fresh(id: u32) -> Self {
         Self {
             boot: 1,
+            id,
             ..Self::default()
         }
     }
@@ -57,6 +60,7 @@ impl State {
             self.next,
             self.lost,
             self.acked,
+            self.id,
         ]
         .into_iter()
         .enumerate()
@@ -87,6 +91,7 @@ impl State {
             next: f(6),
             lost: f(7),
             acked: f(8),
+            id: f(9),
         };
         (f(0) == cap && state.head < cap && state.used <= cap && state.acked <= state.next)
             .then_some(state)

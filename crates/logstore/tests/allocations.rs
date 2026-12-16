@@ -7,6 +7,8 @@ use std::cell::Cell;
 
 use logstore::{MIN_BYTES, Store};
 
+const ID: u32 = 7;
+
 thread_local! {
     // A `const` `Cell` needs no registration and no destructor, so reading it allocates nothing.
     static CALLS: Cell<usize> = const { Cell::new(0) };
@@ -55,7 +57,7 @@ fn opening_pushing_reading_and_acknowledging_allocate_nothing() {
     let mut out = [0; 4000];
 
     let before = calls();
-    let (mut store, _) = Store::open(&mut bytes);
+    let (mut store, _) = Store::open(&mut bytes, ID);
     let mut from = 0;
     for n in 0..5_000u32 {
         // Short, long and cut texts, enough to wrap and to drop many times over.

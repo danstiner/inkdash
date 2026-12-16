@@ -11,6 +11,9 @@ use crate::{MAX_BYTES, MAX_TEXT, MIN_BYTES, Opened, Store};
 /// A slice with room for about eleven 100-byte records.
 const SIZE: usize = RING_START + 1200;
 
+/// The store id the tests open with.
+const ID: u32 = 0x5EED;
+
 /// What a record looks like to a reader: its number, level and text.
 type Got = (u32, u8, String);
 
@@ -40,7 +43,7 @@ fn numbers(store: &mut Store<'_>) -> Vec<u32> {
 }
 
 fn reopen(bytes: &mut [u8]) -> (Store<'_>, Opened) {
-    Store::open(bytes)
+    Store::open(bytes, ID)
 }
 
 #[test]
@@ -54,7 +57,7 @@ fn garbage_zeroes_and_ones_start_a_new_store() {
         *b = x as u8;
     }
     for mut bytes in [garbage, vec![0; SIZE], vec![0xFF; SIZE]] {
-        let (mut store, opened) = Store::open(&mut bytes);
+        let (mut store, opened) = Store::open(&mut bytes, ID);
         assert_eq!(opened, Opened::Fresh);
         assert_eq!(store.boot(), 1);
         assert!(store.is_empty());
@@ -70,7 +73,7 @@ fn garbage_zeroes_and_ones_start_a_new_store() {
 fn another_layout_version_or_size_starts_a_new_store() {
     let mut bytes = vec![0; SIZE];
     {
-        let (mut store, _) = Store::open(&mut bytes);
+        let (mut store, _) = Store::open(&mut bytes, ID);
         store.push(1, "kept");
     }
     // The same slots with another version, and a check that is right for it.
@@ -81,13 +84,13 @@ fn another_layout_version_or_size_starts_a_new_store() {
         let check = crc(0xFFFF, &s[..SLOT_LEN - 2]);
         s[SLOT_LEN - 2..].copy_from_slice(&check.to_le_bytes());
     }
-    assert_eq!(Store::open(&mut other).1, Opened::Fresh);
+    assert_eq!(Store::open(&mut other, ID).1, Opened::Fresh);
 
     let mut longer = bytes.clone();
     longer.resize(SIZE + 100, 0);
-    assert_eq!(Store::open(&mut longer).1, Opened::Fresh);
+    assert_eq!(Store::open(&mut longer, ID).1, Opened::Fresh);
     assert!(matches!(
-        Store::open(&mut bytes).1,
+        Store::open(&mut bytes, ID).1,
         Opened::Kept {
             records: 1,
             damaged: 0
@@ -99,13 +102,13 @@ fn another_layout_version_or_size_starts_a_new_store() {
 #[should_panic(expected = "needs")]
 fn a_slice_that_is_too_small_is_refused() {
     let mut bytes = vec![0; MIN_BYTES - 1];
-    let _ = Store::open(&mut bytes);
+    let _ = Store::open(&mut bytes, ID);
 }
 
 #[test]
 fn records_come_back_in_order_with_their_levels() {
     let mut bytes = vec![0; SIZE];
-    let (mut store, _) = Store::open(&mut bytes);
+    let (mut store, _) = Store::open(&mut bytes, ID);
     for n in 0..5 {
         assert_eq!(store.push(n as u8, &text(n)), n);
     }
@@ -143,11 +146,11 @@ fn the_boot_rises_across_a_reopen_and_records_are_kept() {
 fn a_batch_never_mixes_boots() {
     let mut bytes = vec![0; SIZE];
     {
-        let (mut store, _) = Store::open(&mut bytes);
+        let (mut store, _) = Store::open(&mut bytes, ID);
         store.push(1, "a");
         store.push(1, "b");
     }
-    let (mut store, _) = Store::open(&mut bytes);
+    let (mut store, _) = Store::open(&mut bytes, ID);
     store.push(1, "c");
     let first = store.batch(0, 4000);
     assert_eq!(
@@ -165,7 +168,7 @@ fn a_batch_never_mixes_boots() {
 #[test]
 fn a_batch_fits_its_budget_and_encodes_to_it() {
     let mut bytes = vec![0; SIZE];
-    let (mut store, _) = Store::open(&mut bytes);
+    let (mut store, _) = Store::open(&mut bytes, ID);
     let body = "0123456789".repeat(12);
     for n in 0..6 {
         store.push(n, &body);
@@ -200,7 +203,7 @@ fn a_batch_fits_its_budget_and_encodes_to_it() {
 #[test]
 fn the_longest_record_fits_the_smallest_budget() {
     let mut bytes = vec![0; SIZE];
-    let (mut store, _) = Store::open(&mut bytes);
+    let (mut store, _) = Store::open(&mut bytes, ID);
     store.push(1, &"x".repeat(MAX_TEXT));
     let batch = store.batch(0, 2 + MAX_TEXT);
     assert_eq!((batch.len(), batch.encoded_len()), (1, 2 + MAX_TEXT));
@@ -210,7 +213,7 @@ fn the_longest_record_fits_the_smallest_budget() {
 #[should_panic(expected = "budget")]
 fn a_budget_below_the_longest_record_is_refused() {
     let mut bytes = vec![0; SIZE];
-    let (mut store, _) = Store::open(&mut bytes);
+    let (mut store, _) = Store::open(&mut bytes, ID);
     store.batch(0, 1 + MAX_TEXT);
 }
 
@@ -219,13 +222,13 @@ fn a_budget_below_the_longest_record_is_refused() {
 fn a_slice_over_the_limit_is_refused() {
     // The zeroed pages are never touched, since the length is checked first.
     let mut bytes = vec![0; MAX_BYTES + 1];
-    Store::open(&mut bytes);
+    Store::open(&mut bytes, ID);
 }
 
 #[test]
 fn the_acknowledged_mark_survives_a_reopen() {
     let mut bytes = vec![0; SIZE];
-    let (mut store, _) = Store::open(&mut bytes);
+    let (mut store, _) = Store::open(&mut bytes, ID);
     for n in 0..8 {
         store.push(1, &text(n));
     }
@@ -256,16 +259,32 @@ fn the_acknowledged_mark_survives_a_reopen() {
 }
 
 #[test]
+fn the_store_id_is_kept_across_reopens_and_replaced_by_a_new_store() {
+    let mut bytes = vec![0; SIZE];
+    let (store, _) = Store::open(&mut bytes, 11);
+    assert_eq!(store.id(), 11);
+    let (mut store, opened) = Store::open(&mut bytes, 22);
+    assert!(matches!(opened, Opened::Kept { .. }));
+    assert_eq!(store.id(), 11);
+    store.push(1, "a");
+    assert_eq!(store.batch(0, 4000).store(), 11);
+    bytes.fill(0xFF);
+    let (mut store, opened) = Store::open(&mut bytes, 33);
+    assert_eq!((opened, store.id()), (Opened::Fresh, 33));
+    assert_eq!(store.batch(0, 4000).store(), 33);
+}
+
+#[test]
 fn a_reader_ahead_of_a_fresh_store_starts_from_its_oldest_record() {
     let mut bytes = vec![0; SIZE];
     {
-        let (mut store, _) = Store::open(&mut bytes);
+        let (mut store, _) = Store::open(&mut bytes, ID);
         for n in 0..8 {
             store.push(1, &text(n));
         }
     }
     bytes.fill(0);
-    let (mut store, opened) = Store::open(&mut bytes);
+    let (mut store, opened) = Store::open(&mut bytes, ID);
     assert_eq!(opened, Opened::Fresh);
     for n in 0..3 {
         store.push(1, &text(n));
@@ -288,7 +307,7 @@ fn a_reader_ahead_of_a_fresh_store_starts_from_its_oldest_record() {
 #[test]
 fn a_full_store_drops_the_oldest_and_counts_them() {
     let mut bytes = vec![0; SIZE];
-    let (mut store, _) = Store::open(&mut bytes);
+    let (mut store, _) = Store::open(&mut bytes, ID);
     let size = 12 + text(0).len() as u32;
     let fits = store.capacity() / size;
     for n in 0..fits {
@@ -327,7 +346,7 @@ fn a_full_store_drops_the_oldest_and_counts_them() {
 #[test]
 fn records_wrap_the_end_of_the_ring_whole() {
     let mut bytes = vec![0; SIZE];
-    let (mut store, _) = Store::open(&mut bytes);
+    let (mut store, _) = Store::open(&mut bytes, ID);
     // Texts of varying lengths so that records straddle the end at every offset.
     for n in 0..400u32 {
         let t = "abcdefghij".repeat(1 + (n as usize * 7) % 20);
@@ -347,7 +366,7 @@ fn records_wrap_the_end_of_the_ring_whole() {
 #[test]
 fn acknowledging_frees_everything_below_without_losing_it() {
     let mut bytes = vec![0; SIZE];
-    let (mut store, _) = Store::open(&mut bytes);
+    let (mut store, _) = Store::open(&mut bytes, ID);
     for n in 0..8 {
         store.push(1, &text(n));
     }
@@ -370,7 +389,7 @@ fn acknowledging_frees_everything_below_without_losing_it() {
 #[test]
 fn a_batch_asked_from_a_number_skips_the_records_below_it() {
     let mut bytes = vec![0; SIZE];
-    let (mut store, _) = Store::open(&mut bytes);
+    let (mut store, _) = Store::open(&mut bytes, ID);
     for n in 0..8 {
         store.push(1, &text(n));
     }
@@ -385,7 +404,7 @@ fn a_batch_asked_from_a_number_skips_the_records_below_it() {
 #[test]
 fn a_text_over_the_limit_is_cut_and_marked() {
     let mut bytes = vec![0; SIZE];
-    let (mut store, _) = Store::open(&mut bytes);
+    let (mut store, _) = Store::open(&mut bytes, ID);
     let whole = "a".repeat(MAX_TEXT);
     let over = "b".repeat(MAX_TEXT + 1);
     // Three bytes each, so the cut falls inside a character at every offset.
@@ -417,7 +436,7 @@ fn a_text_over_the_limit_is_cut_and_marked() {
 fn a_record_that_fails_its_check_is_dropped_with_those_after_it() {
     let mut bytes = vec![0; SIZE];
     {
-        let (mut store, _) = Store::open(&mut bytes);
+        let (mut store, _) = Store::open(&mut bytes, ID);
         for n in 0..6 {
             store.push(1, &text(n));
         }
@@ -444,7 +463,7 @@ fn a_record_that_fails_its_check_is_dropped_with_those_after_it() {
 #[test]
 fn a_record_that_turns_bad_while_open_is_dropped_by_the_next_batch() {
     let mut bytes = vec![0; SIZE];
-    let (mut store, _) = Store::open(&mut bytes);
+    let (mut store, _) = Store::open(&mut bytes, ID);
     for n in 0..6 {
         store.push(1, &text(n));
     }
@@ -466,7 +485,7 @@ fn a_record_that_turns_bad_while_open_is_dropped_by_the_next_batch() {
 #[test]
 fn a_damaged_oldest_record_is_dropped_with_the_rest_when_room_is_needed() {
     let mut bytes = vec![0; SIZE];
-    let (mut store, _) = Store::open(&mut bytes);
+    let (mut store, _) = Store::open(&mut bytes, ID);
     let size = 12 + text(0).len() as u32;
     for n in 0..store.capacity() / size {
         store.push(1, &text(n));
@@ -482,7 +501,7 @@ fn a_damaged_oldest_record_is_dropped_with_the_rest_when_room_is_needed() {
 /// returns the bytes left behind.
 fn stopped_at(base: &[u8], n: usize, act: impl FnOnce(&mut Store<'_>)) -> Vec<u8> {
     let mut bytes = base.to_vec();
-    let (mut store, _) = Store::open(&mut bytes);
+    let (mut store, _) = Store::open(&mut bytes, ID);
     // The open's own writes are done; the stop counts from here.
     store.writes_left = Some(n);
     act(&mut store);
@@ -492,7 +511,7 @@ fn stopped_at(base: &[u8], n: usize, act: impl FnOnce(&mut Store<'_>)) -> Vec<u8
 /// How many bytes `act` writes when nothing stops it.
 fn bytes_written(base: &[u8], act: impl FnOnce(&mut Store<'_>)) -> usize {
     let mut bytes = base.to_vec();
-    let (mut store, _) = Store::open(&mut bytes);
+    let (mut store, _) = Store::open(&mut bytes, ID);
     store.written = 0;
     act(&mut store);
     store.written
@@ -503,12 +522,12 @@ fn bytes_written(base: &[u8], act: impl FnOnce(&mut Store<'_>)) -> usize {
 fn survives_every_stop(base: &[u8], act: impl Fn(&mut Store<'_>) + Copy) {
     let before: Vec<Got> = {
         let mut bytes = base.to_vec();
-        let (mut store, _) = Store::open(&mut bytes);
+        let (mut store, _) = Store::open(&mut bytes, ID);
         read(&mut store, 0).into_iter().map(|r| r.2).collect()
     };
     let after: Vec<Got> = {
         let mut bytes = stopped_at(base, usize::MAX, act);
-        let (mut store, _) = Store::open(&mut bytes);
+        let (mut store, _) = Store::open(&mut bytes, ID);
         read(&mut store, 0).into_iter().map(|r| r.2).collect()
     };
     let total = bytes_written(base, act);
@@ -516,7 +535,7 @@ fn survives_every_stop(base: &[u8], act: impl Fn(&mut Store<'_>) + Copy) {
     let (mut as_before, mut as_after) = (0, 0);
     for n in 0..=total {
         let mut bytes = stopped_at(base, n, act);
-        let (mut store, opened) = Store::open(&mut bytes);
+        let (mut store, opened) = Store::open(&mut bytes, ID);
         let Opened::Kept { damaged, .. } = opened else {
             panic!("stopped at {n}: the store was not kept");
         };
@@ -542,7 +561,7 @@ fn survives_every_stop(base: &[u8], act: impl Fn(&mut Store<'_>) + Copy) {
 fn a_push_stopped_at_any_byte_loses_that_record_only() {
     let mut base = vec![0; SIZE];
     {
-        let (mut store, _) = Store::open(&mut base);
+        let (mut store, _) = Store::open(&mut base, ID);
         for n in 0..3 {
             store.push(1, &text(n));
         }
@@ -556,7 +575,7 @@ fn a_push_stopped_at_any_byte_loses_that_record_only() {
 fn a_push_that_drops_the_oldest_stopped_at_any_byte() {
     let mut base = vec![0; SIZE];
     {
-        let (mut store, _) = Store::open(&mut base);
+        let (mut store, _) = Store::open(&mut base, ID);
         let size = 12 + text(0).len() as u32;
         // Full, and the wrap in the middle of the next record.
         for n in 0..store.capacity() / size + 3 {
@@ -572,7 +591,7 @@ fn a_push_that_drops_the_oldest_stopped_at_any_byte() {
 fn an_acknowledgement_stopped_at_any_byte() {
     let mut base = vec![0; SIZE];
     {
-        let (mut store, _) = Store::open(&mut base);
+        let (mut store, _) = Store::open(&mut base, ID);
         for n in 0..5 {
             store.push(1, &text(n));
         }
@@ -588,7 +607,7 @@ thread_local! {
 /// Opens `bytes` with the open's own writes stopped after `n` bytes.
 fn open_stopped_at(bytes: &mut [u8], n: usize) -> Opened {
     OPEN_LIMIT.set(Some(n));
-    let (_, opened) = Store::open(bytes);
+    let (_, opened) = Store::open(bytes, ID);
     OPEN_LIMIT.set(None);
     opened
 }
@@ -599,7 +618,7 @@ fn starting_a_store_stopped_at_any_byte_leaves_one_that_opens() {
         for n in 0..=RING_START + SLOT_LEN {
             let mut bytes = base.clone();
             open_stopped_at(&mut bytes, n);
-            let (mut store, opened) = Store::open(&mut bytes);
+            let (mut store, opened) = Store::open(&mut bytes, ID);
             assert!(matches!(
                 opened,
                 Opened::Fresh
@@ -618,7 +637,7 @@ fn starting_a_store_stopped_at_any_byte_leaves_one_that_opens() {
 fn reopening_stopped_at_any_byte_keeps_the_records() {
     let mut base = vec![0; SIZE];
     {
-        let (mut store, _) = Store::open(&mut base);
+        let (mut store, _) = Store::open(&mut base, ID);
         store.push(1, "a");
         store.push(1, "b");
     }
@@ -631,7 +650,7 @@ fn reopening_stopped_at_any_byte_keeps_the_records() {
                 damaged: 0
             }
         );
-        let (mut store, opened) = Store::open(&mut bytes);
+        let (mut store, opened) = Store::open(&mut bytes, ID);
         assert_eq!(
             opened,
             Opened::Kept {

@@ -74,12 +74,14 @@ pub struct Store<'a> {
 
 impl<'a> Store<'a> {
     /// Opens the store held in `buf`, or starts a new one if it holds none this build can
-    /// read. A kept store gets the next boot number.
+    /// read. A kept store gets the next boot number and keeps its own id, ignoring `id`. A new
+    /// store takes `id`, which the caller draws at random, so that a reader can tell a new
+    /// store from the old one by [`Store::id`].
     ///
     /// # Panics
     ///
     /// Panics if `buf` is shorter than [`MIN_BYTES`] or longer than [`MAX_BYTES`].
-    pub fn open(buf: &'a mut [u8]) -> (Self, Opened) {
+    pub fn open(buf: &'a mut [u8], id: u32) -> (Self, Opened) {
         assert!(
             buf.len() >= MIN_BYTES,
             "a log store needs {MIN_BYTES} bytes"
@@ -111,7 +113,7 @@ impl<'a> Store<'a> {
         let opened = match found {
             None => {
                 store.put(0, &[0; RING_START]);
-                store.state = State::fresh();
+                store.state = State::fresh(id);
                 Opened::Fresh
             }
             Some((state, slot)) => {
@@ -217,7 +219,12 @@ impl<'a> Store<'a> {
             self.truncate(off, seen);
             self.publish();
         }
-        Batch::new(self.ring(), scan, base, restarted)
+        Batch::new(self.ring(), scan, base, restarted, self.state.id)
+    }
+
+    /// The id the store was started with, kept across reopens.
+    pub fn id(&self) -> u32 {
+        self.state.id
     }
 
     /// The boot number: 1 for a new store, and one more each time a store is kept by
