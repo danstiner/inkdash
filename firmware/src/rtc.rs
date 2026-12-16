@@ -40,6 +40,25 @@ pub fn reset() -> Reset {
     }
 }
 
+/// Why the chip restarted, as one word for the log.
+pub fn reset_reason() -> &'static str {
+    // SAFETY: `esp_reset_reason` has no preconditions.
+    match unsafe { sys::esp_reset_reason() } {
+        sys::esp_reset_reason_t_ESP_RST_POWERON => "power-on",
+        sys::esp_reset_reason_t_ESP_RST_EXT => "pin",
+        sys::esp_reset_reason_t_ESP_RST_SW => "software",
+        sys::esp_reset_reason_t_ESP_RST_PANIC => "panic",
+        sys::esp_reset_reason_t_ESP_RST_INT_WDT
+        | sys::esp_reset_reason_t_ESP_RST_TASK_WDT
+        | sys::esp_reset_reason_t_ESP_RST_WDT => "watchdog",
+        sys::esp_reset_reason_t_ESP_RST_DEEPSLEEP => "deep-sleep",
+        sys::esp_reset_reason_t_ESP_RST_BROWNOUT => "brownout",
+        sys::esp_reset_reason_t_ESP_RST_USB => "usb",
+        sys::esp_reset_reason_t_ESP_RST_JTAG => "jtag",
+        _ => "other",
+    }
+}
+
 /// Reads and clears the update flag, at once, so a crash on the way to the update boot leads to a
 /// normal boot. Whether this boot is an update boot.
 pub fn take_update_flag(reset: Reset) -> bool {

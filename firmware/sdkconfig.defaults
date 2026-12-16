@@ -69,3 +69,7 @@ CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=n
 
 # The streamed load's SAFETY reasoning needs the SPI master interrupt handler in IRAM.
 CONFIG_SPI_MASTER_ISR_IN_IRAM=y
+
+# The log's store (src/kept_log.rs) lives in PSRAM and survives a restart: the no-init segment,
+# which start-up neither zeroes nor loads.
+CONFIG_SPIRAM_ALLOW_NOINIT_SEG_EXTERNAL_MEMORY=y
