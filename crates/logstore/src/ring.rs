@@ -1,6 +1,6 @@
 //! A record in the ring: its bytes, its check, and reading and writing it across the wrap.
 
-use crate::{MAX_TEXT, Store};
+use crate::{MAX_TEXT, Store, Sync};
 
 /// The bytes before a record's text: the check, level, text length, number and boot.
 pub(crate) const REC_HEAD: usize = 12;
@@ -91,9 +91,16 @@ fn digits(mut n: usize) -> usize {
     d
 }
 
-/// Writes a record at `pos` in the ring. Its check goes in first, but the record counts only
-/// once the store's state names it.
-pub(crate) fn write_rec(store: &mut Store<'_>, pos: u32, seq: u32, level: u8, cut: &Cut<'_>) {
+/// Writes a record at `pos` in the ring, reporting each range written to `sync`. The record
+/// counts only once the store's state names it.
+pub(crate) fn write_rec(
+    store: &mut Store<'_>,
+    pos: u32,
+    seq: u32,
+    level: u8,
+    cut: &Cut<'_>,
+    sync: Sync<'_>,
+) {
     let mut head = [0; REC_HEAD];
     head[2] = level;
     head[3] = cut.len() as u8;
@@ -105,10 +112,15 @@ pub(crate) fn write_rec(store: &mut Store<'_>, pos: u32, seq: u32, level: u8, cu
         check = crc(check, part);
     }
     head[..2].copy_from_slice(&check.to_le_bytes());
-    store.put_ring(pos, &head);
-    let text_at = (pos + REC_HEAD as u32) % store.cap();
-    store.put_ring(text_at, parts[0]);
-    store.put_ring((text_at + parts[0].len() as u32) % store.cap(), parts[1]);
+    // The record goes out as one write, or two where it wraps the end of the ring.
+    let mut rec = [0; REC_HEAD + MAX_TEXT];
+    rec[..REC_HEAD].copy_from_slice(&head);
+    let mut len = REC_HEAD;
+    for part in parts {
+        rec[len..len + part.len()].copy_from_slice(part);
+        len += part.len();
+    }
+    store.put_ring(pos, &rec[..len], sync);
 }
 
 /// Reads the record at `pos`, which has `remaining` bytes of records from there on, if it is

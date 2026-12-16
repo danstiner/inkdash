@@ -1,4 +1,4 @@
-//! Pushing, batching and acknowledging allocate nothing.
+//! Opening, pushing, batching and acknowledging allocate nothing.
 //!
 //! The count is per thread, so a neighbouring test or the harness is not counted.
 
@@ -56,8 +56,9 @@ fn opening_pushing_reading_and_acknowledging_allocate_nothing() {
     let long = "y".repeat(500);
     let mut out = [0; 4000];
 
+    let mut reported = 0usize;
     let before = calls();
-    let (mut store, _) = Store::open(&mut bytes, ID);
+    let (mut store, _) = Store::open_with(&mut bytes, ID, &mut |r| reported += r.len());
     let mut from = 0;
     for n in 0..5_000u32 {
         // Short, long and cut texts, enough to wrap and to drop many times over.
@@ -66,19 +67,22 @@ fn opening_pushing_reading_and_acknowledging_allocate_nothing() {
         } else {
             "an ordinary line of a log"
         };
-        store.push((n % 5) as u8, text);
+        store.push_with((n % 5) as u8, text, text.len(), &mut |r| {
+            reported += r.len()
+        });
         if n % 50 == 49 {
-            let batch = store.batch(from, 1000);
+            let batch = store.batch_with(from, 1000, &mut |r| reported += r.len());
             assert!(batch.encode_into(&mut out).is_some());
             assert!(batch.lines().count() as u32 == batch.len());
             from = batch.next();
             if n % 250 == 249 {
-                store.acknowledge(from);
+                store.acknowledge_with(from, &mut |r| reported += r.len());
             }
         }
     }
     let after = calls();
 
     assert_eq!(after - before, 0, "the store allocated");
+    assert!(reported > 0, "the writes were reported");
     assert!(store.lost() > 0, "the test should have wrapped and dropped");
 }
