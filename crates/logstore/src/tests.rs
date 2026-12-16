@@ -250,8 +250,8 @@ fn the_acknowledged_mark_survives_a_reopen() {
     let batch = store.batch(0, 4000);
     assert!(first > 3);
     assert_eq!(batch.lost(), first - 3);
-    // The mark never passes the next number.
-    store.acknowledge(1000);
+    // The mark reaches the next number, and no further.
+    store.acknowledge(30);
     assert_eq!(store.acknowledged(), store.next());
     let empty = store.batch(0, 4000);
     assert_eq!((empty.first(), empty.next(), empty.lost()), (30, 30, 0));
@@ -376,8 +376,8 @@ fn acknowledging_frees_everything_below_without_losing_it() {
     assert_eq!(numbers(&mut store), [3, 4, 5, 6, 7]);
     store.acknowledge(2);
     assert_eq!(store.len(), 5);
-    // Past the newest frees all, and numbers go on.
-    store.acknowledge(100);
+    // The next number frees all, and numbers go on.
+    store.acknowledge(8);
     assert!(store.is_empty());
     assert_eq!(store.push(1, "again"), 8);
     // The acknowledgement survives a reopen.
@@ -479,47 +479,167 @@ fn pushed(store: &mut Store<'_>, text: &str) -> std::vec::Vec<core::ops::Range<u
     ranges
 }
 
+/// Ranges of the slice, in the order reported.
+type Ranges = Vec<core::ops::Range<usize>>;
+
+#[test]
+fn open_reports_what_it_wrote() {
+    let mut bytes = vec![0; SIZE];
+    let mut ranges = Ranges::new();
+    Store::open_with(&mut bytes, ID, &mut |r| ranges.push(r));
+    // A new store clears its header slots, then publishes one.
+    assert_eq!(ranges.len(), 2);
+    assert_eq!(ranges[0], 0..RING_START);
+    assert!(ranges[1].end <= RING_START);
+    // A kept store only publishes.
+    let mut ranges = Ranges::new();
+    Store::open_with(&mut bytes, ID, &mut |r| ranges.push(r));
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges[0].len(), SLOT_LEN);
+}
+
 #[test]
 fn a_push_reports_its_record_and_then_the_slot_that_names_it() {
     let mut bytes = vec![0; SIZE];
     let (mut store, _) = Store::open(&mut bytes, ID);
-    // The first push also reports what `open` wrote.
-    let first = pushed(&mut store, "one");
-    assert_eq!(first[0], 0..RING_START);
+    pushed(&mut store, "one");
     let ranges = pushed(&mut store, "two");
     let rec = REC_HEAD + 3;
+    // The record starts where the one before ended and the slot is not joined to it.
     assert_eq!(ranges.len(), 2);
     assert_eq!(ranges[0], RING_START + rec..RING_START + 2 * rec);
     assert!(ranges[1].end <= RING_START && ranges[1].len() == SLOT_LEN);
-    // Nothing is left to report.
-    store.sync_writes(&mut |_| panic!("nothing pending"));
 }
 
 #[test]
-fn a_push_that_wraps_or_drops_reports_every_byte_it_wrote_with_the_slot_last() {
+fn a_wrapped_push_reports_two_record_ranges_then_the_slot() {
     let mut bytes = vec![0; SIZE];
     let (mut store, _) = Store::open(&mut bytes, ID);
     let long = "x".repeat(MAX_TEXT);
-    let mut wrapped = false;
+    let mut seen = false;
+    for _ in 0..2 * SIZE / (REC_HEAD + MAX_TEXT) {
+        let ranges = pushed(&mut store, &long);
+        let in_ring: Vec<_> = ranges.iter().filter(|r| r.start >= RING_START).collect();
+        if in_ring.len() == 2 {
+            seen = true;
+            // The first ends at the end of the ring, the second starts at its start.
+            assert_eq!(in_ring[0].end, SIZE);
+            assert_eq!(in_ring[1].start, RING_START);
+            assert!(ranges.last().unwrap().end <= RING_START);
+        }
+    }
+    assert!(seen);
+}
+
+#[test]
+fn a_push_that_drops_reports_the_slot_that_publishes_the_drop_first() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes, ID);
+    let long = "x".repeat(MAX_TEXT);
     let mut dropped = false;
     for _ in 0..2 * SIZE / (REC_HEAD + MAX_TEXT) {
         let lost = store.lost();
         let ranges = pushed(&mut store, &long);
-        dropped |= store.lost() > lost;
-        wrapped |= ranges.iter().filter(|r| r.start >= RING_START).count() == 2;
-        let last = ranges.last().unwrap();
-        assert!(last.end <= RING_START, "the header slot is written last");
-        assert!(ranges.len() <= 4);
-        // Together the ranges cover the whole record and nothing outside the store.
-        let in_ring: usize = ranges
-            .iter()
-            .filter(|r| r.start >= RING_START)
-            .map(|r| r.len())
-            .sum();
-        assert_eq!(in_ring, REC_HEAD + MAX_TEXT);
+        let in_ring = ranges.iter().filter(|r| r.start >= RING_START).count();
+        if store.lost() > lost {
+            dropped = true;
+            // Slot, the record (one or two ranges), slot; none joined to another.
+            assert_eq!(ranges.len(), in_ring + 2);
+            assert!(ranges[0].end <= RING_START && ranges[0].len() == SLOT_LEN);
+            assert!(ranges[1].start >= RING_START);
+            assert!(ranges[in_ring + 1].end <= RING_START);
+            assert_ne!(ranges[0], ranges[in_ring + 1]);
+        } else {
+            assert_eq!(ranges.len(), in_ring + 1);
+        }
         assert!(ranges.iter().all(|r| r.end <= SIZE));
     }
-    assert!(wrapped && dropped);
+    assert!(dropped);
+}
+
+#[test]
+fn an_acknowledgement_reports_its_slot_only_when_it_writes() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes, ID);
+    for n in 0..4 {
+        store.push(1, &text(n));
+    }
+    let mut ranges = Ranges::new();
+    store.acknowledge_with(2, &mut |r| ranges.push(r));
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges[0].len(), SLOT_LEN);
+    // Nothing new to free: nothing is written, or reported.
+    store.acknowledge_with(2, &mut |r| panic!("wrote {r:?}"));
+    store.acknowledge_with(1, &mut |r| panic!("wrote {r:?}"));
+}
+
+#[test]
+fn a_batch_that_drops_a_damaged_record_reports_its_slot() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes, ID);
+    for n in 0..6 {
+        store.push(1, &text(n));
+    }
+    store.batch_with(0, 4000, &mut |r| panic!("wrote {r:?}"));
+    store.buf[RING_START + 3 * 92 + 12 + 5] ^= 0x01;
+    let mut ranges = Ranges::new();
+    let batch = store.batch_with(0, 4000, &mut |r| ranges.push(r));
+    assert_eq!(batch.len(), 3);
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges[0].len(), SLOT_LEN);
+}
+
+#[test]
+fn many_acknowledgements_then_a_push_keep_their_order() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes, ID);
+    let mut all = Ranges::new();
+    for n in 0..40 {
+        store.push_with(1, "a", 1, &mut |r| all.push(r));
+        store.acknowledge_with(n, &mut |r| all.push(r));
+    }
+    // Every range is one write: a slot (one slot length) or a record (13 bytes).
+    assert!(
+        all.iter()
+            .all(|r| r.len() == SLOT_LEN || r.len() == REC_HEAD + 1)
+    );
+    // Each record is followed by a slot, never preceded by a merge with one.
+    let after_record: Vec<_> = all
+        .windows(2)
+        .filter(|w| w[0].start >= RING_START)
+        .collect();
+    assert!(after_record.iter().all(|w| w[1].end <= RING_START));
+}
+
+#[test]
+fn an_acknowledgement_above_the_next_number_is_ignored() {
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes, ID);
+    for n in 0..5 {
+        store.push(1, &text(n));
+    }
+    store.acknowledge_with(6, &mut |r| panic!("wrote {r:?}"));
+    store.acknowledge(1000);
+    assert_eq!((store.len(), store.lost(), store.acknowledged()), (5, 0, 0));
+    assert_eq!(numbers(&mut store), [0, 1, 2, 3, 4]);
+    // The next number itself frees everything.
+    store.acknowledge(5);
+    assert!(store.is_empty());
+}
+
+#[test]
+fn a_damaged_oldest_record_loses_only_those_at_or_above_the_mark() {
+    for (damage, mark, lost) in [(0, 3, 3), (2, 3, 3), (0, 0, 6), (1, 6, 0)] {
+        let mut bytes = vec![0; SIZE];
+        let (mut store, _) = Store::open(&mut bytes, ID);
+        for n in 0..6 {
+            store.push(1, &text(n));
+        }
+        store.buf[RING_START + damage * 92 + 12 + 5] ^= 0x01;
+        store.acknowledge(mark);
+        assert!(store.is_empty());
+        assert_eq!((store.lost(), store.acknowledged()), (lost, mark));
+    }
 }
 
 #[test]

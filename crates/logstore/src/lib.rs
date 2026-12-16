@@ -30,6 +30,8 @@ mod tests;
 
 pub use batch::{Batch, Line, Lines};
 
+use core::ops::Range;
+
 use ring::{Cut, REC_HEAD, Rec, read_rec, write_rec};
 use slot::{RING_START, SLOT_LEN, State};
 
@@ -70,41 +72,10 @@ pub struct Store<'a> {
     writes_left: Option<usize>,
     #[cfg(test)]
     written: usize,
-    /// The byte ranges written since [`Store::sync_writes`] last ran, in order.
-    writes: Writes,
 }
 
-/// How many separate ranges of writes are remembered. A push writes a header slot, a record
-/// (two ranges when it wraps) and a header slot, so eight is room to spare.
-const WRITES: usize = 8;
-
-/// The ranges of the slice written, in the order they were written. A range that touches the
-/// one before it joins it.
-#[derive(Clone, Copy)]
-struct Writes {
-    ranges: [(usize, usize); WRITES],
-    len: usize,
-}
-
-impl Writes {
-    fn add(&mut self, start: usize, end: usize) {
-        if start == end {
-            return;
-        }
-        match self.len.checked_sub(1) {
-            Some(last) if self.ranges[last].1 == start => self.ranges[last].1 = end,
-            // Never reached by a push; if it were, one range that covers both is still correct.
-            Some(last) if self.len == WRITES => {
-                let (s, e) = self.ranges[last];
-                self.ranges[last] = (s.min(start), e.max(end));
-            }
-            _ => {
-                self.ranges[self.len] = (start, end);
-                self.len += 1;
-            }
-        }
-    }
-}
+/// Told each range of the slice right after it is written. See [`Store::push_with`].
+type Sync<'s> = &'s mut dyn FnMut(Range<usize>);
 
 impl<'a> Store<'a> {
     /// Opens the store held in `buf`, or starts a new one if it holds none this build can
@@ -116,6 +87,23 @@ impl<'a> Store<'a> {
     ///
     /// Panics if `buf` is shorter than [`MIN_BYTES`] or longer than [`MAX_BYTES`].
     pub fn open(buf: &'a mut [u8], id: u32) -> (Self, Opened) {
+        Self::open_with(buf, id, &mut |_| {})
+    }
+
+    /// Opens the store like [`Store::open`] and calls `sync` with each range of `buf` it
+    /// writes, right after writing it and in the order written, so that a caller whose slice
+    /// sits behind a write-back cache can write each range back before the next is made. A
+    /// range is never joined with another.
+    ///
+    /// # Panics
+    ///
+    /// Panics as [`Store::open`] does.
+    pub fn open_with(
+        buf: &'a mut [u8],
+        id: u32,
+        sync: &mut impl FnMut(Range<usize>),
+    ) -> (Self, Opened) {
+        let sync: Sync<'_> = sync;
         check_len(buf.len());
         let cap = (buf.len() - RING_START) as u32;
         let a = State::decode(&buf[..SLOT_LEN], cap);
@@ -136,14 +124,10 @@ impl<'a> Store<'a> {
             writes_left: tests::OPEN_LIMIT.get(),
             #[cfg(test)]
             written: 0,
-            writes: Writes {
-                ranges: [(0, 0); WRITES],
-                len: 0,
-            },
         };
         let opened = match found {
             None => {
-                store.put(0, &[0; RING_START]);
+                store.put(0, &[0; RING_START], sync);
                 store.state = State::fresh(id);
                 Opened::Fresh
             }
@@ -158,7 +142,7 @@ impl<'a> Store<'a> {
                 }
             }
         };
-        store.publish();
+        store.publish(sync);
         (store, opened)
     }
 
@@ -179,9 +163,12 @@ impl<'a> Store<'a> {
     /// whole line that are not kept, the ones the caller left out included. A `full_len` over
     /// `text.len()` always gives a marker, even if `text` alone would fit.
     ///
-    /// Then calls `sync` with each range of the slice the push wrote (see
-    /// [`Store::sync_writes`]), so that a caller whose slice sits behind a write-back cache
-    /// can write those bytes back, in that order.
+    /// Calls `sync` with each range of the slice the push writes, right after writing it and
+    /// in the order the store relies on: a header slot that publishes the drop of the oldest
+    /// records, if any are dropped; the record, in two ranges if it wraps the end of the ring;
+    /// and the header slot that names it. A range is never joined with another, so a caller
+    /// whose slice sits behind a write-back cache can write each range back before the next
+    /// is made.
     ///
     /// # Panics
     ///
@@ -191,8 +178,9 @@ impl<'a> Store<'a> {
         level: u8,
         text: &str,
         full_len: usize,
-        sync: &mut impl FnMut(core::ops::Range<usize>),
+        sync: &mut impl FnMut(Range<usize>),
     ) -> u32 {
+        let sync: Sync<'_> = sync;
         assert!(
             full_len >= text.len(),
             "a line is at least as long as its start"
@@ -210,58 +198,67 @@ impl<'a> Store<'a> {
             dropped = true;
         }
         if dropped {
-            self.publish();
+            self.publish(sync);
         }
         let at = self.tail();
-        write_rec(self, at, seq, level, &cut);
+        write_rec(self, at, seq, level, &cut, sync);
         self.state.used += size as u32;
         self.state.count += 1;
         self.state.next = after;
-        self.publish();
-        self.sync_writes(sync);
+        self.publish(sync);
         seq
-    }
-
-    /// Calls `sync` with each range of the slice written since the last call, in the order
-    /// the writes were made, and forgets them. [`Store::open`]'s writes are reported by the
-    /// first call. In every push the writes go record first and the header slot that names it
-    /// last, so a caller that makes each range durable before the next keeps that order.
-    pub fn sync_writes(&mut self, sync: &mut impl FnMut(core::ops::Range<usize>)) {
-        let Writes { ranges, len } = self.writes;
-        self.writes.len = 0;
-        for &(start, end) in &ranges[..len] {
-            sync(start..end);
-        }
     }
 
     /// Frees every record numbered below `next`. A reader calls it with the number after the
     /// last record it has safely kept. The freed records are not counted as lost. The mark
-    /// never goes down and never passes [`Store::next`].
+    /// never goes down. An acknowledgement above [`Store::next`] is ignored, since it names
+    /// numbers this store never had, such as a mark the reader kept from before the store was
+    /// started afresh.
+    ///
+    /// If the oldest record fails its check, every record held is dropped. Those numbered
+    /// `next` or higher are counted as lost; those below it were already kept by the reader.
     pub fn acknowledge(&mut self, next: u32) {
-        let mark = next.min(self.state.next);
-        let mut freed = mark > self.state.acked;
-        self.state.acked = self.state.acked.max(mark);
+        self.acknowledge_with(next, &mut |_| {});
+    }
+
+    /// Acknowledges like [`Store::acknowledge`] and calls `sync` with each range of the slice
+    /// it writes, as [`Store::push_with`] does.
+    pub fn acknowledge_with(&mut self, next: u32, sync: &mut impl FnMut(Range<usize>)) {
+        let sync: Sync<'_> = sync;
+        if next > self.state.next {
+            return;
+        }
+        let mut freed = next > self.state.acked;
+        self.state.acked = self.state.acked.max(next);
+        // The number of the oldest record held, when the records held are one run up to the
+        // newest.
+        let mut oldest = self.state.next - self.state.count;
         while self.state.count > 0 {
             match self.head_rec() {
                 Some(rec) if rec.seq < next => {
+                    oldest = rec.seq + 1;
                     self.advance(&rec);
                     freed = true;
                 }
                 Some(_) => break,
                 None => {
-                    self.lose_all();
+                    let kept = next.saturating_sub(oldest).min(self.state.count);
+                    self.truncate(0, 0);
+                    // `truncate` counted every record held; those below the mark were not lost.
+                    self.state.lost -= kept;
                     freed = true;
                 }
             }
         }
         if freed {
-            self.publish();
+            self.publish(sync);
         }
     }
 
     /// The records numbered `from` or higher, as many as fit `budget` bytes once encoded
     /// (see [`Batch::encoded_len`]) and all of the same boot. The batch is empty if no such
-    /// record is held.
+    /// record is held. A record found damaged ends the walk: it and every record after it are
+    /// dropped and counted as lost.
     ///
     /// Numbers below the acknowledged mark were delivered, so [`Batch::lost`] counts from the
     /// higher of `from` and the mark. If `from` is above [`Store::next`], the store was
@@ -271,9 +268,23 @@ impl<'a> Store<'a> {
     /// # Panics
     ///
     /// Panics if `budget` is less than `2 + MAX_TEXT`, the encoded size of the longest record.
-    /// A record found damaged ends the walk: it and every record after it are dropped and
-    /// counted as lost.
     pub fn batch(&mut self, from: u32, budget: usize) -> Batch<'_> {
+        self.batch_with(from, budget, &mut |_| {})
+    }
+
+    /// Takes a batch like [`Store::batch`] and calls `sync` with each range of the slice it
+    /// writes, as [`Store::push_with`] does. Only a batch that drops a damaged record writes.
+    ///
+    /// # Panics
+    ///
+    /// Panics as [`Store::batch`] does.
+    pub fn batch_with(
+        &mut self,
+        from: u32,
+        budget: usize,
+        sync: &mut impl FnMut(Range<usize>),
+    ) -> Batch<'_> {
+        let sync: Sync<'_> = sync;
         assert!(
             budget >= 2 + MAX_TEXT,
             "a batch budget must hold the longest record"
@@ -287,7 +298,7 @@ impl<'a> Store<'a> {
         let scan = batch::scan(self.ring(), &self.state, base, budget);
         if let Some((off, seen)) = scan.damaged {
             self.truncate(off, seen);
-            self.publish();
+            self.publish(sync);
         }
         Batch::new(self.ring(), scan, base, restarted, self.state.id)
     }
@@ -405,12 +416,10 @@ impl<'a> Store<'a> {
                 self.advance(&rec);
                 self.state.lost = self.state.lost.saturating_add(1);
             }
-            None => self.lose_all(),
+            None => {
+                self.truncate(0, 0);
+            }
         }
-    }
-
-    fn lose_all(&mut self) {
-        self.truncate(0, 0);
     }
 
     /// Moves the head past `rec`, the oldest record.
@@ -423,16 +432,17 @@ impl<'a> Store<'a> {
 
     /// Writes the state to the slot not in use, then makes that slot the one in use. Until the
     /// last byte is written the slot fails its check, so the old state stays the one found.
-    fn publish(&mut self) {
+    fn publish(&mut self, sync: Sync<'_>) {
         self.state.generation = self.state.generation.wrapping_add(1);
         let slot = self.slot ^ 1;
         let bytes = self.state.encode(self.cap());
-        self.put(slot * SLOT_LEN, &bytes);
+        self.put(slot * SLOT_LEN, &bytes, sync);
         self.slot = slot;
     }
 
-    /// Writes `data` to the slice at `at`. Every write to the slice goes through here.
-    fn put(&mut self, at: usize, data: &[u8]) {
+    /// Writes `data` to the slice at `at` and reports the range to `sync`. Every write to the
+    /// slice goes through here.
+    fn put(&mut self, at: usize, data: &[u8], sync: Sync<'_>) {
         #[cfg(test)]
         let data = match &mut self.writes_left {
             None => data,
@@ -446,17 +456,19 @@ impl<'a> Store<'a> {
         {
             self.written += data.len();
         }
-        self.writes.add(at, at + data.len());
         self.buf[at..at + data.len()].copy_from_slice(data);
+        if !data.is_empty() {
+            sync(at..at + data.len());
+        }
     }
 
     /// Writes `data` into the ring at `pos`, wrapping at its end.
-    fn put_ring(&mut self, pos: u32, data: &[u8]) {
+    fn put_ring(&mut self, pos: u32, data: &[u8], sync: Sync<'_>) {
         let cap = self.cap() as usize;
         let pos = pos as usize;
         let first = data.len().min(cap - pos);
-        self.put(RING_START + pos, &data[..first]);
-        self.put(RING_START, &data[first..]);
+        self.put(RING_START + pos, &data[..first], sync);
+        self.put(RING_START, &data[first..], sync);
     }
 }
 

@@ -117,7 +117,8 @@ impl<'a> Batch<'a> {
         self.boot
     }
 
-    /// The number of the first record. If the batch is empty, the number it started from.
+    /// The number of the first record. If the batch is empty, the higher of the number asked
+    /// from and the acknowledged mark.
     pub fn first(&self) -> u32 {
         self.first
     }
@@ -136,7 +137,8 @@ impl<'a> Batch<'a> {
     }
 
     /// The number after the last record: what to ask for next, and to acknowledge once the
-    /// batch is kept. If the batch is empty, the number it started from.
+    /// batch is kept. If the batch is empty, the higher of the number asked from and the
+    /// acknowledged mark.
     pub fn next(&self) -> u32 {
         self.next
     }
