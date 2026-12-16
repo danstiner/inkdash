@@ -43,11 +43,10 @@ pub fn open() {
     // up; a kept store keeps its own id.
     // SAFETY: `esp_random` has no preconditions.
     let id = unsafe { sys::esp_random() };
-    let (store, opened) = Store::open(take_bytes(), id);
+    // What `open` writes (the header, and the zeroed slots of a new store) goes to PSRAM as it
+    // is written.
+    let (store, opened) = Store::open_with(take_bytes(), id, &mut write_back);
     let (id, boot) = (store.id(), store.boot());
-    let mut store = store;
-    // What `open` wrote (the header, and the zeroed slots of a new store) goes to PSRAM now.
-    store.sync_writes(&mut write_back);
     *lock() = Some(store);
     let reason = rtc::reset_reason();
     match opened {
