@@ -71,12 +71,13 @@ fn opening_pushing_reading_and_acknowledging_allocate_nothing() {
             reported += r.len()
         });
         if n % 50 == 49 {
-            let batch = store.batch_with(from, 1000, &mut |r| reported += r.len());
+            let batch =
+                store.batch_with(Some(store.id()), from, 1000, &mut |r| reported += r.len());
             assert!(batch.encode_into(&mut out).is_some());
             assert!(batch.lines().count() as u32 == batch.len());
             from = batch.next();
             if n % 250 == 249 {
-                store.acknowledge_with(from, &mut |r| reported += r.len());
+                store.acknowledge_with(store.id(), from, &mut |r| reported += r.len());
             }
         }
     }

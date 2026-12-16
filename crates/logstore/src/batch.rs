@@ -16,8 +16,9 @@ pub(crate) struct Scan {
 }
 
 /// Walks the records from the head for the batch at `from` within `budget` bytes. Only the
-/// records the batch returns have their check read; those below `from` are stepped over by
-/// the length in their header, which still has to fit the bytes held.
+/// records the batch returns have their check read. Those below `from` are stepped over by
+/// the length in their header, which still has to fit the bytes held, and the record that
+/// ends the batch, by budget or boot, is judged by its header alone.
 pub(crate) fn scan(ring: &[u8], state: &State, from: u32, budget: usize) -> Scan {
     let cap = ring.len() as u32;
     let mut scan = Scan {
@@ -40,16 +41,24 @@ pub(crate) fn scan(ring: &[u8], state: &State, from: u32, budget: usize) -> Scan
             seen += 1;
             continue;
         }
+        // A header that cannot be read ends a batch that has records, and is damage in one
+        // that has none.
+        if read_size(ring, pos, state.used - off).is_none() {
+            scan.damaged = scan.records == 0;
+            break;
+        }
+        let head = read_head(ring, pos);
+        let first_boot = scan.first.map(|(first, _)| first.boot);
+        if first_boot.is_some_and(|boot| boot != head.boot)
+            || scan.encoded + head.encoded() > budget
+        {
+            break;
+        }
         let sound = read_rec(ring, pos, state.used - off).filter(|rec| rec.seq == first + seen);
         let Some(rec) = sound else {
             scan.damaged = true;
             break;
         };
-        let first_boot = scan.first.map(|(first, _)| first.boot);
-        if first_boot.is_some_and(|boot| boot != rec.boot) || scan.encoded + rec.encoded() > budget
-        {
-            break;
-        }
         scan.first.get_or_insert((rec, pos));
         scan.records += 1;
         scan.last = rec.seq;
@@ -60,8 +69,8 @@ pub(crate) fn scan(ring: &[u8], state: &State, from: u32, budget: usize) -> Scan
     scan
 }
 
-/// Records for a reader: all of one boot, in order, with consecutive numbers. It borrows the store, so it is read before the store
-/// is written again.
+/// Records for a reader: all of one boot, in order, with consecutive numbers. It borrows the
+/// store, so it is read before the store is written again.
 pub struct Batch<'a> {
     ring: &'a [u8],
     start: u32,
@@ -125,20 +134,16 @@ impl<'a> Batch<'a> {
         self.boot
     }
 
-    /// The number of the first record. If the batch is empty, the higher of the number asked
-    /// from and the acknowledged mark; for an empty batch asked from above the store's next
-    /// number (see [`Batch::restarted`]) that is the acknowledged mark.
+    /// The number of the first record. If the batch is empty, the number it would start from:
+    /// the higher of the number asked from and the acknowledged mark, or the mark alone for a
+    /// restarted batch (see [`Batch::restarted`]) or a reader that gave no store id.
     pub fn first(&self) -> u32 {
         self.first
     }
 
-    /// Whether the reader asked from a number above the store's next one, which means the
-    /// store was started afresh and numbers began again. The batch then starts from the oldest
-    /// record held, and the reader should tell whoever it reports to.
-    ///
-    /// This is a hint: it catches a fresh store only while its numbers are still below the
-    /// reader's. A reader tells a fresh store from the one it knew by [`Batch::store`], the
-    /// store id.
+    /// Whether the reader named a store id other than this store's, which means the store was
+    /// started afresh and numbers began again. The batch then starts from the oldest record
+    /// held, and the reader should tell whoever it reports to.
     pub fn restarted(&self) -> bool {
         self.restarted
     }
@@ -151,8 +156,7 @@ impl<'a> Batch<'a> {
     }
 
     /// The number after the last record: what to ask for next, and to acknowledge once the
-    /// batch is kept. If the batch is empty, the higher of the number asked from and the
-    /// acknowledged mark.
+    /// batch is kept. If the batch is empty, the same as [`Batch::first`].
     pub fn next(&self) -> u32 {
         self.next
     }
