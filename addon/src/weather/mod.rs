@@ -1,7 +1,5 @@
 //! The forecast shaped into days, and the current temperature.
 
-pub mod push_limits;
-
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -52,7 +50,7 @@ pub fn forecast(
 /// The temperature in the entity's state, in whole degrees of Home Assistant's unit, dated by
 /// its `last_updated`: Home Assistant's states carry no observation time. That moves only
 /// when the state or an attribute changes, so an entity that reports the same values for
-/// longer than the device's limit shows a dash there.
+/// longer than `READING_MAX_AGE_S` goes stale.
 ///
 /// None when the entity is `unavailable` or `unknown`, or has no usable temperature.
 pub fn reading(entity: &State) -> Option<Reading> {
@@ -64,6 +62,18 @@ pub fn reading(entity: &State) -> Option<Reading> {
         observed: UtcSeconds(entity.last_updated.0.div_euclid(1000)),
     })
 }
+
+/// `forecast` without its reading when that is stale at `now`. A stale reading counts as no
+/// reading, so the device shows a dash and never an old value as if it were current. The stamp
+/// is whatever number Home Assistant gave, so the difference saturates.
+pub fn without_stale_reading(mut forecast: weather::Forecast, now: Timestamp) -> weather::Forecast {
+    let age = |r: &Reading| now.as_second().saturating_sub(r.observed.0);
+    forecast.current = forecast.current.filter(|r| age(r) <= READING_MAX_AGE_S);
+    forecast
+}
+
+/// How old a reading may be before it is stale.
+pub const READING_MAX_AGE_S: i64 = 2 * 60 * 60;
 
 /// True when the entity has a `temperature` that is neither null nor usable.
 pub fn temperature_unusable(entity: &State) -> bool {
@@ -381,6 +391,29 @@ mod tests {
         assert_eq!(f.current.map(|r| r.degrees), Some(8));
         let bytes = minicbor::to_vec(f).unwrap();
         assert_eq!(minicbor::decode::<weather::Forecast>(&bytes).unwrap(), f);
+    }
+
+    #[test]
+    fn a_reading_is_stale_once_it_is_more_than_two_hours_old() {
+        let now = Timestamp::from_second(1_797_081_234).unwrap();
+        // True when a reading of this age is left out.
+        let stale = |age: i64| {
+            let mut f = on("2026-11-26", &feed());
+            f.current = Some(Reading {
+                degrees: 7,
+                observed: UtcSeconds(now.as_second().saturating_sub(age)),
+            });
+            let kept = without_stale_reading(f, now);
+            assert_eq!(kept.days, f.days);
+            kept.current.is_none()
+        };
+        assert!(!stale(READING_MAX_AGE_S));
+        assert!(stale(READING_MAX_AGE_S + 1));
+        // A stamp ahead of the clock is not stale, and one at either end of the range does
+        // not overflow.
+        assert!(!stale(-3600));
+        assert!(!stale(i64::MIN));
+        assert!(stale(i64::MAX));
     }
 
     #[test]
