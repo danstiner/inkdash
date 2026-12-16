@@ -18,18 +18,19 @@ pub const URGENT: Duration = Duration::from_secs(60);
 ///
 /// It holds no allocation and can be made in a `const` context.
 #[derive(Debug, Default)]
-pub struct Sync {
+pub struct ClockSync {
     pending: Option<Sample>,
 }
 
-impl Sync {
+impl ClockSync {
     /// A clock with nothing pending.
-    pub const fn new() -> Sync {
-        Sync { pending: None }
+    pub const fn new() -> ClockSync {
+        ClockSync { pending: None }
     }
 
-    /// Takes a sample heard at `now`, measures the clock's offset from it and
-    /// keeps it as pending in place of any earlier one.
+    /// Takes a sample, measures the clock's offset from it and keeps it as
+    /// pending in place of any earlier one. `now` is the current instant: the
+    /// clock is read at the same moment.
     pub fn heard(&mut self, sample: Sample, now: Instant, clock: &impl Clock) -> Heard {
         let offset_ms = clock
             .now()
@@ -44,15 +45,20 @@ impl Sync {
 
     /// Applies the pending sample, once, and returns the clock as the UI's
     /// cycle reads it. The target is the sample's time carried forward to
-    /// `now`.
+    /// `now`, the current instant, taken once the caller holds this value (so
+    /// no sample heard later can be older than it).
     pub fn wake(&mut self, clock: &mut impl Clock, now: Instant) -> Reading {
-        let pending = self.pending.take();
-        if let Some(sample) = &pending {
-            clock.step(sample.at(now));
+        let mut stepped = false;
+        if let Some(sample) = self.pending.take() {
+            let to = sample.at(now);
+            if clock.now() != Some(to) {
+                clock.step(to);
+                stepped = true;
+            }
         }
         Reading {
             now: clock.now(),
-            stepped: pending.is_some(),
+            stepped,
         }
     }
 }
@@ -92,7 +98,7 @@ pub struct Heard {
 pub struct Reading {
     /// The clock, after any step; `None` until it was set.
     pub now: Option<UtcMillis>,
-    /// Whether this wake stepped the clock.
+    /// Whether this wake moved the clock.
     pub stepped: bool,
 }
 
@@ -149,7 +155,7 @@ mod tests {
 
     #[test]
     fn the_first_time_is_applied_and_wakes() {
-        let (mut sync, mut clock, t) = (Sync::new(), Fake::default(), Instant::now());
+        let (mut sync, mut clock, t) = (ClockSync::new(), Fake::default(), Instant::now());
         let heard = sync.heard(sample(5_000, t), t, &clock);
         assert_eq!(
             heard,
@@ -178,7 +184,7 @@ mod tests {
             (100_000, -60_001, true),
             (100_000, 0, false),
         ] {
-            let mut sync = Sync::new();
+            let mut sync = ClockSync::new();
             let clock = Fake::at(clock_at);
             let heard = sync.heard(sample(clock_at + offset, t), t, &clock);
             assert_eq!(heard.offset_ms, Some(offset));
@@ -188,7 +194,7 @@ mod tests {
 
     #[test]
     fn the_offset_is_measured_at_the_moment_it_is_heard() {
-        let (mut sync, t) = (Sync::new(), Instant::now());
+        let (mut sync, t) = (ClockSync::new(), Instant::now());
         let clock = Fake::at(10_000);
         let heard = sync.heard(sample(10_000, t), t + ms(250), &clock);
         assert_eq!(heard.offset_ms, Some(250));
@@ -196,7 +202,7 @@ mod tests {
 
     #[test]
     fn a_pending_sample_is_applied_once_at_the_next_wake() {
-        let (mut sync, mut clock, t) = (Sync::new(), Fake::at(1_000), Instant::now());
+        let (mut sync, mut clock, t) = (ClockSync::new(), Fake::at(1_000), Instant::now());
         sync.heard(sample(1_500, t), t, &clock);
         assert!(clock.steps.is_empty());
         assert!(sync.wake(&mut clock, t).stepped);
@@ -206,7 +212,7 @@ mod tests {
 
     #[test]
     fn the_step_is_carried_forward_to_when_it_is_applied() {
-        let (mut sync, mut clock, t) = (Sync::new(), Fake::at(1_000), Instant::now());
+        let (mut sync, mut clock, t) = (ClockSync::new(), Fake::at(1_000), Instant::now());
         sync.heard(sample(2_000, t), t, &clock);
         let reading = sync.wake(&mut clock, t + ms(42_000));
         assert_eq!(clock.steps, [UtcMillis(44_000)]);
@@ -215,7 +221,7 @@ mod tests {
 
     #[test]
     fn a_newer_sample_replaces_the_pending_one() {
-        let (mut sync, mut clock, t) = (Sync::new(), Fake::at(1_000), Instant::now());
+        let (mut sync, mut clock, t) = (ClockSync::new(), Fake::at(1_000), Instant::now());
         sync.heard(sample(1_100, t), t, &clock);
         sync.heard(sample(1_900, t + ms(800)), t + ms(800), &clock);
         sync.wake(&mut clock, t + ms(1_000));
@@ -223,8 +229,18 @@ mod tests {
     }
 
     #[test]
+    fn a_sample_that_agrees_with_the_clock_does_not_step() {
+        let (mut sync, mut clock, t) = (ClockSync::new(), Fake::at(5_000), Instant::now());
+        sync.heard(sample(5_000, t), t, &clock);
+        let reading = sync.wake(&mut clock, t);
+        assert!(!reading.stepped);
+        assert!(clock.steps.is_empty());
+        assert_eq!(reading.now, Some(UtcMillis(5_000)));
+    }
+
+    #[test]
     fn a_wake_with_nothing_pending_does_not_step() {
-        let (mut sync, mut clock, t) = (Sync::new(), Fake::at(7_000), Instant::now());
+        let (mut sync, mut clock, t) = (ClockSync::new(), Fake::at(7_000), Instant::now());
         let reading = sync.wake(&mut clock, t);
         assert_eq!(
             reading,
@@ -247,7 +263,7 @@ mod tests {
 
     #[test]
     fn the_reading_is_the_stepped_clock() {
-        let (mut sync, mut clock, t) = (Sync::new(), Fake::at(1_000), Instant::now());
+        let (mut sync, mut clock, t) = (ClockSync::new(), Fake::at(1_000), Instant::now());
         sync.heard(sample(900_000, t), t, &clock);
         assert_eq!(sync.wake(&mut clock, t).now, clock.now());
         assert_eq!(clock.now(), Some(UtcMillis(900_000)));
@@ -255,7 +271,7 @@ mod tests {
 
     #[test]
     fn an_older_addon_time_is_applied() {
-        let (mut sync, mut clock, t) = (Sync::new(), Fake::at(100_000), Instant::now());
+        let (mut sync, mut clock, t) = (ClockSync::new(), Fake::at(100_000), Instant::now());
         sync.heard(sample(200_000, t), t, &clock);
         sync.wake(&mut clock, t);
         // The add-on's clock was set back: 90 s earlier than the last time.
@@ -268,8 +284,8 @@ mod tests {
     }
 
     #[test]
-    fn a_sync_can_be_made_in_a_static() {
-        static SYNC: std::sync::Mutex<Sync> = std::sync::Mutex::new(Sync::new());
+    fn a_clock_sync_can_be_made_in_a_static() {
+        static SYNC: std::sync::Mutex<ClockSync> = std::sync::Mutex::new(ClockSync::new());
         assert!(SYNC.lock().unwrap().pending.is_none());
     }
 }
