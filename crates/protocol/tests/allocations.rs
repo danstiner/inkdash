@@ -1,4 +1,5 @@
-//! Reading a state message, and reading and writing the update messages, allocate nothing.
+//! Reading a state message, and reading and writing the update and log messages, allocate
+//! nothing.
 //!
 //! The count is per thread, so a neighbouring test or the harness is not counted.
 
@@ -6,9 +7,9 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use protocol::{
-    AppSlot, Chunk, FromDevice, Held, Id, Kind, Offer, Outcome, Read, Reason, Report, SlotState,
-    Tag, ToDevice, Using, UtcMillis, Verdict, Want, Why, Widget, decode, encode, encode_into,
-    overview, write_time,
+    AppSlot, Chunk, FromDevice, Held, Id, Kind, Log, Logged, Offer, Outcome, Read, Reason, Report,
+    SlotState, Tag, ToDevice, Using, UtcMillis, Verdict, Want, Why, Widget, decode, encode,
+    encode_into, overview, write_time,
 };
 
 thread_local! {
@@ -100,10 +101,21 @@ fn updates_allocate_nothing() {
             verdict: Verdict::Failed(Reason::Flash),
         }),
     ];
+    let lines = [2, 4, b'b', b'o', b'o', b't', 3, 0];
+    let log = FromDevice::Log(Log {
+        store: 1,
+        boot: 2,
+        first: 3,
+        lost: 4,
+        lines: &lines,
+    });
+    let logged = ToDevice::Logged(Logged { store: 1, next: 5 });
     // Encoded before the count starts, and read back from these bytes.
     let chunk_bytes = encode(&chunk);
     let offer_bytes = encode(&offer);
     let device_bytes = device.map(|m| encode(&m));
+    let log_bytes = encode(&log);
+    let logged_bytes = encode(&logged);
     let mut buf = [0_u8; 8192];
 
     let before = calls();
@@ -121,7 +133,19 @@ fn updates_allocate_nothing() {
             ));
         }
     }
+    if let Ok(Read::Message(FromDevice::Log(l))) =
+        std::hint::black_box(decode::<FromDevice>(&log_bytes))
+    {
+        seen += l.records().count();
+    }
+    if let Ok(Read::Message(ToDevice::Logged(_))) =
+        std::hint::black_box(decode::<ToDevice>(&logged_bytes))
+    {
+        seen += 10;
+    }
     let mut written = 0;
+    written += encode_into(std::hint::black_box(&log), &mut buf).unwrap();
+    written += encode_into(std::hint::black_box(&logged), &mut buf).unwrap();
     for m in [&chunk, &offer] {
         written += encode_into(std::hint::black_box(m), &mut buf).unwrap();
     }
@@ -129,10 +153,14 @@ fn updates_allocate_nothing() {
         written += encode_into(std::hint::black_box(m), &mut buf).unwrap();
     }
     let allocations = calls() - before;
-    assert_eq!(seen, 5);
+    assert_eq!(seen, 5 + 2 + 10);
     assert_eq!(
         written,
-        chunk_bytes.len() + offer_bytes.len() + device_bytes.iter().map(Vec::len).sum::<usize>()
+        chunk_bytes.len()
+            + offer_bytes.len()
+            + log_bytes.len()
+            + logged_bytes.len()
+            + device_bytes.iter().map(Vec::len).sum::<usize>()
     );
     assert_eq!(allocations, 0, "update messages must not touch the heap");
 }

@@ -175,6 +175,8 @@ impl Link {
                 log::debug!("dropped a chunk no transfer wants");
                 return changes;
             }
+            // An acknowledgement of log lines changes nothing the dashboard shows.
+            Ok(Read::Message(ToDevice::Logged(_))) => return changes,
             // An offer changes nothing the dashboard shows; the session acts on it.
             Ok(Read::Message(ToDevice::Offer(offer))) => {
                 match self.held.take() {

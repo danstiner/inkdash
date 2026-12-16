@@ -622,12 +622,22 @@ fn say(ws: &mut WebSocket<TcpStream>, message: &ToDevice) {
     ws.send(Message::Binary(encode(message).into())).unwrap();
 }
 
+/// A message with nothing borrowed, to keep after its frame is gone. These tests send no logs.
+fn owned(message: FromDevice<'_>) -> FromDevice<'static> {
+    match message {
+        FromDevice::Report(report) => FromDevice::Report(report),
+        FromDevice::Want(want) => FromDevice::Want(want),
+        FromDevice::Outcome(outcome) => FromDevice::Outcome(outcome),
+        FromDevice::Log(_) => panic!("the device sent a log"),
+    }
+}
+
 /// The next frame from the device, or `None` after `wait` of silence.
-fn next(ws: &mut WebSocket<TcpStream>, wait: Duration) -> Option<FromDevice> {
+fn next(ws: &mut WebSocket<TcpStream>, wait: Duration) -> Option<FromDevice<'static>> {
     ws.get_ref().set_read_timeout(Some(wait)).unwrap();
     match ws.read() {
         Ok(Message::Binary(frame)) => match decode::<FromDevice>(&frame) {
-            Ok(Decoded::Message(m)) => Some(m),
+            Ok(Decoded::Message(m)) => Some(owned(m)),
             _ => panic!("not a device message"),
         },
         _ => None,
@@ -645,7 +655,7 @@ struct Scripted {
     lose_at: Option<u32>,
     queue: VecDeque<Vec<u8>>,
     current: Vec<u8>,
-    sent: Vec<FromDevice>,
+    sent: Vec<FromDevice<'static>>,
     /// How many messages had been sent at each flush.
     flushed_at: Vec<usize>,
     fail_flush: bool,
@@ -707,7 +717,7 @@ impl link::Peer for Scripted {
                 data,
             })));
         }
-        self.sent.push(message);
+        self.sent.push(owned(message));
         Ok(())
     }
 
