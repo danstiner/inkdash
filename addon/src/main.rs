@@ -283,5 +283,19 @@ mod tests {
         );
         let past = (SKEW_MAX_S + 1).to_string();
         assert!(parse_args(["--dev-clock-skew-s", &past].map(String::from).into_iter()).is_err());
+        let back_a_year = format!("-{SKEW_MAX_S}");
+        assert_eq!(
+            args(&["--dev-clock-skew-s", &back_a_year]).clock_skew_s,
+            Some(-366 * 86_400)
+        );
+        let past_back = format!("-{}", SKEW_MAX_S + 1);
+        assert!(
+            parse_args(
+                ["--dev-clock-skew-s", &past_back]
+                    .map(String::from)
+                    .into_iter()
+            )
+            .is_err()
+        );
     }
 }

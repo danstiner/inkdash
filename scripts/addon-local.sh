@@ -9,7 +9,8 @@
 # the add-on gets a fixed time zone, so no Home Assistant token is needed.
 # Usage: scripts/addon-local.sh
 # Environment: OPTIONS (the options file to take device_token from), PORT (default 8766),
-# CLOCK_SKEW_S (seconds, may be negative: skews the clock sent to the device).
+# CLOCK_SKEW_S (seconds, may be negative: skews the clock sent to the device; its dates stay on
+# the real clock, so near midnight they can disagree with its clock).
 set -eu
 # Never trace: the options file holds the token.
 set +x

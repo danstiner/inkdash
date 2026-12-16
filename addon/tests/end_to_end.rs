@@ -55,11 +55,11 @@ async fn run_with(source: impl FnOnce(&Fake) -> Source, fake: Fake, start: &str)
     let addr = listener.local_addr().unwrap();
     let home = source(&fake);
     tokio::spawn(app::run(Parts {
-        clock_skew_s: 0,
         listener,
         token: Secret::new(TOKEN),
         home,
         now: clock(start),
+        clock_skew_s: 0,
         timing: TIMING,
         offering: None,
     }));

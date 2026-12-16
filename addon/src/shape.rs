@@ -118,12 +118,14 @@ pub fn context(zone: &TimeZone, now: Timestamp) -> Context {
     }
 }
 
-/// `now` moved by `skew_s` seconds, which may be negative: the time a device is told when the
-/// add-on's clock is skewed for testing. The flag keeps `skew_s` within a year, so the result
-/// stays well inside jiff's range.
-pub fn skewed(now: Timestamp, skew_s: i64) -> Timestamp {
-    now.checked_add(SignedDuration::from_secs(skew_s))
-        .expect("a skew within a year stays in range")
+/// The context a device is told at `now` with the add-on's clock skewed by `skew_s` seconds,
+/// which may be negative: the time and the zone offset in force then move together. The flag
+/// keeps `skew_s` within a year, so the skewed time stays well inside jiff's range.
+pub fn skewed_context(zone: &TimeZone, now: Timestamp, skew_s: i64) -> Context {
+    let skewed = now
+        .checked_add(SignedDuration::from_secs(skew_s))
+        .expect("a skew within a year stays in range");
+    context(zone, skewed)
 }
 
 /// The state to send: the overview layout, with the clock in the top row's wide slot and, when
@@ -233,10 +235,14 @@ mod tests {
 
     #[test]
     fn a_skew_moves_the_time_either_way() {
-        let now = at("2025-12-09T03:00:00Z");
-        assert_eq!(skewed(now, 0), now);
-        assert_eq!(skewed(now, 90), at("2025-12-09T03:01:30Z"));
-        assert_eq!(skewed(now, -90), at("2025-12-09T02:58:30Z"));
+        let (now, utc) = (at("2025-12-09T03:00:00Z"), &TimeZone::UTC);
+        assert_eq!(skewed_context(utc, now, 0), context(utc, now));
+        let ms = |s: &str| UtcMillis(at(s).as_millisecond());
+        assert_eq!(skewed_context(utc, now, 90).now, ms("2025-12-09T03:01:30Z"));
+        assert_eq!(
+            skewed_context(utc, now, -90).now,
+            ms("2025-12-09T02:58:30Z")
+        );
     }
 
     #[test]
@@ -244,7 +250,7 @@ mod tests {
         // Half an hour after New York's clocks went forward, skewed back an hour: before the
         // change, so the offset is still standard time and the change is still to come.
         let z = zone("America/New_York");
-        let c = context(&z, skewed(at("2026-03-08T07:30:00Z"), -3600));
+        let c = skewed_context(&z, at("2026-03-08T07:30:00Z"), -3600);
         assert_eq!(
             c.now,
             UtcMillis(at("2026-03-08T06:30:00Z").as_millisecond())
