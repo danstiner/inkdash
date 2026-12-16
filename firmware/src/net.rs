@@ -265,6 +265,8 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
     let connected = Cell::new(None::<Instant>);
     let tcp_began = Cell::new(None::<Instant>);
     let first_state = Cell::new(false);
+    // The clock was stepped by the frame in hand and the UI has not been told yet.
+    let stepped = Cell::new(false);
     let mut failing = Streak::new(NOTE_EVERY);
     let connect = |s: &Settings| -> io::Result<_> {
         if !up_now.load(Ordering::Acquire) {
@@ -323,18 +325,22 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
                 if let Some(sample) = link.time()
                     && clock::set(sample.at(Instant::now()))
                 {
-                    post(waker, link);
+                    stepped.set(true);
                 }
                 return;
             }
-            // Contact alone: the UI wakes only to drop the offline mark.
+            // The last change of a binary frame. A state or status has posted for the frame
+            // already; otherwise the UI wakes here, if the clock stepped or the mark was on.
             Change::Heard => {
-                if was_offline {
+                if was_offline || stepped.take() {
                     post(waker, link);
                 }
                 return;
             }
-            Change::Status(_) | Change::State => post(waker, link),
+            Change::Status(_) | Change::State => {
+                stepped.set(false);
+                post(waker, link);
+            }
         }
         log::info!("link {change:?}");
         if change == Change::State && !first_state.get() {

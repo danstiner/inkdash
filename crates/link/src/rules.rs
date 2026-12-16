@@ -51,7 +51,9 @@ pub struct Changes([Option<Change>; 3]);
 
 impl Changes {
     fn push(&mut self, change: Change) {
-        if let Some(slot) = self.0.iter_mut().find(|slot| slot.is_none()) {
+        let free = self.0.iter_mut().find(|slot| slot.is_none());
+        debug_assert!(free.is_some(), "no room for {change:?}");
+        if let Some(slot) = free {
             *slot = Some(change);
         }
     }
@@ -138,13 +140,14 @@ impl Link {
                     return changes;
                 }
                 self.oversize_logged = false;
-                // Only the layout, slots and locale count as a change: every state carries
-                // a fresh context.
+                // Only the layout, slots, locale and zone count as a change: every state
+                // carries a fresh `now`.
                 let (changed, newer) = match self.state() {
                     Some(old) => (
                         old.layout != state.layout
                             || old.slots != state.slots
-                            || old.locale != state.locale,
+                            || old.locale != state.locale
+                            || old.context.tz != state.context.tz,
                         state.context.now >= old.context.now,
                     ),
                     None => (true, true),
@@ -505,6 +508,31 @@ mod tests {
         }));
         assert!(link.heard(&other, t).contains(Change::State));
         assert!(link.state().unwrap().locale.is_some());
+    }
+
+    #[test]
+    fn a_changed_zone_is_a_change_and_a_newer_now_alone_is_not() {
+        let (mut link, t) = (link(), Instant::now());
+        link.heard(&state(1), t);
+        let newer = state(2);
+        let decoded = decode_state(&newer);
+        let moved = encode(&ToDevice::State(DashState {
+            context: Context {
+                tz: TimeZone {
+                    offset_s: 7_200,
+                    next: None,
+                },
+                ..decoded.context
+            },
+            ..decoded
+        }));
+        assert!(
+            link.heard(&state(2), t + s(1))
+                .iter()
+                .all(|c| c != Change::State)
+        );
+        assert!(link.heard(&moved, t + s(2)).contains(Change::State));
+        assert_eq!(link.state().unwrap().context.tz.offset_s, 7_200);
     }
 
     fn decode_state(bytes: &[u8]) -> DashState<'_> {
