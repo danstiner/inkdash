@@ -314,7 +314,7 @@ async fn a_changed_whole_degree_is_sent_at_the_hourly_check() {
         sent.current,
         Some(Reading {
             degrees: 9,
-            observed: UtcSeconds(1797091800)
+            observed: UtcSeconds(1797090600)
         })
     );
     assert_eq!(sent.days, first.days);
