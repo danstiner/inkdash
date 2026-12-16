@@ -118,7 +118,8 @@ impl<'a> Batch<'a> {
     }
 
     /// The number of the first record. If the batch is empty, the higher of the number asked
-    /// from and the acknowledged mark.
+    /// from and the acknowledged mark; for an empty batch asked from above the store's next
+    /// number (see [`Batch::restarted`]) that is the acknowledged mark.
     pub fn first(&self) -> u32 {
         self.first
     }
@@ -126,6 +127,10 @@ impl<'a> Batch<'a> {
     /// Whether the reader asked from a number above the store's next one, which means the
     /// store was started afresh and numbers began again. The batch then starts from the oldest
     /// record held, and the reader should tell whoever it reports to.
+    ///
+    /// This is a hint: it catches a fresh store only while its numbers are still below the
+    /// reader's. A reader tells a fresh store from the one it knew by [`Batch::store`], the
+    /// store id.
     pub fn restarted(&self) -> bool {
         self.restarted
     }

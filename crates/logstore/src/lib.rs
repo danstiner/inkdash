@@ -230,22 +230,18 @@ impl<'a> Store<'a> {
         }
         let mut freed = next > self.state.acked;
         self.state.acked = self.state.acked.max(next);
-        // The number of the oldest record held, when the records held are one run up to the
-        // newest.
-        let mut oldest = self.state.next - self.state.count;
         while self.state.count > 0 {
             match self.head_rec() {
                 Some(rec) if rec.seq < next => {
-                    oldest = rec.seq + 1;
                     self.advance(&rec);
                     freed = true;
                 }
                 Some(_) => break,
                 None => {
-                    let kept = next.saturating_sub(oldest).min(self.state.count);
+                    // Those below the mark were already kept by the reader, not lost.
+                    let kept = self.state.held_below(next);
                     self.truncate(0, 0);
-                    // `truncate` counted every record held; those below the mark were not lost.
-                    self.state.lost -= kept;
+                    self.state.lost = self.state.lost.saturating_sub(kept);
                     freed = true;
                 }
             }
@@ -400,11 +396,14 @@ impl<'a> Store<'a> {
     }
 
     /// Keeps the first `seen` records, which fill `off` bytes, and drops the rest as lost.
-    /// Returns how many were dropped.
+    /// Returns how many were dropped. The numbers cut off leave a gap among those held, which
+    /// the state records; if one is already there and the cut falls after it, all are dropped.
     fn truncate(&mut self, off: u32, seen: u32) -> u32 {
-        let dropped = self.state.count - seen;
+        let kept = self.state.cut_back(seen);
+        let off = if kept == seen { off } else { 0 };
+        let dropped = self.state.count - kept;
         self.state.used = off;
-        self.state.count = seen;
+        self.state.count = kept;
         self.state.lost = self.state.lost.saturating_add(dropped);
         dropped
     }
@@ -428,6 +427,7 @@ impl<'a> Store<'a> {
         self.state.head = (self.state.head + size) % self.cap();
         self.state.used -= size;
         self.state.count -= 1;
+        self.state.freed_front(rec.seq);
     }
 
     /// Writes the state to the slot not in use, then makes that slot the one in use. Until the
