@@ -39,9 +39,11 @@ pub enum Change {
     Status(Status),
     /// A state or a heartbeat carried the add-on's time: `Link::time` is fresh.
     Time,
-    /// A binary frame came in, whatever it held. It says the add-on is in contact and nothing
-    /// about time. Text frames, pings and pongs do not send it. The rules never return it; the
-    /// client calls the sink with it after the frame's own changes.
+    /// A binary frame the session loop read came in, whatever it held, and its other changes
+    /// have been told. It says the add-on is in contact and nothing about time. Text frames,
+    /// pings and pongs do not send it, and neither do the frames a pull takes for itself: its
+    /// chunks and an offer that arrives mid-transfer. The rules never
+    /// return it; the client calls the sink with it after the frame's own changes.
     Heard,
 }
 
@@ -352,7 +354,8 @@ impl Link {
         }
     }
 
-    /// The last context heard: where the time zone comes from.
+    /// The last context heard, which says when the add-on was last heard. The time zone the UI
+    /// draws in is the one in the stored state's context.
     pub fn context(&self) -> Option<Context> {
         self.context.map(|(context, _)| context)
     }
@@ -432,7 +435,7 @@ mod tests {
     }
 
     #[test]
-    fn the_same_state_twice_is_one_change() {
+    fn the_same_state_twice_is_one_change_and_a_time() {
         let (mut link, t) = (link(), Instant::now());
         link.heard(&state(1), t);
         assert_eq!(
@@ -446,7 +449,7 @@ mod tests {
     }
 
     #[test]
-    fn a_state_with_only_a_newer_now_is_no_change() {
+    fn a_state_with_only_a_newer_now_says_time_only() {
         let (mut link, t) = (link(), Instant::now());
         link.heard(&state(1), t);
         assert_eq!(

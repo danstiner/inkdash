@@ -5,7 +5,7 @@
 //! ESP-IDF's INFO lines can name the network and its addresses, so `quiet_idf` holds every
 //! ESP-IDF tag at WARN before anything starts.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::io;
 use std::net::ToSocketAddrs;
 use std::sync::Arc;
@@ -21,7 +21,7 @@ use esp_idf_svc::log::EspIdfLogFilter;
 use esp_idf_svc::sys::{ESP_ERR_INVALID_ARG, EspError};
 use esp_idf_svc::wifi::{AuthMethod, BlockingWifi, ClientConfiguration, Configuration, EspWifi};
 use link::report::{Facts, report};
-use link::{Change, Link, NOTE_EVERY, Note, Settings, Status, Streak, Timing, Wifi};
+use link::{Change, Due, Link, NOTE_EVERY, Note, Owed, Settings, Status, Streak, Timing, Wifi};
 use log::LevelFilter;
 use ui::dashboard::Heard;
 
@@ -265,8 +265,8 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
     let connected = Cell::new(None::<Instant>);
     let tcp_began = Cell::new(None::<Instant>);
     let first_state = Cell::new(false);
-    // The clock was stepped by the frame in hand and the UI has not been told yet.
-    let stepped = Cell::new(false);
+    // What the frame in hand owes the UI.
+    let owed = RefCell::new(Owed::new());
     let mut failing = Streak::new(NOTE_EVERY);
     let connect = |s: &Settings| -> io::Result<_> {
         if !up_now.load(Ordering::Acquire) {
@@ -304,9 +304,22 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
             change,
             Change::Heard | Change::State | Change::Status(Status::Online | Status::UpdateNeeded)
         );
-        let was_offline = speaking && waker.clear_offline();
+        // The contact is noted before the mark is cleared, so the watcher cannot set it again
+        // in between.
         if speaking {
             crate::ota::contact();
+        }
+        let cleared = speaking && waker.clear_offline();
+        if change == Change::Time
+            && let Some(sample) = link.time()
+            && clock::set(sample.at(Instant::now()))
+        {
+            owed.borrow_mut().wake();
+        }
+        let due = owed.borrow_mut().change(change, cleared);
+        // A wake with no new data is a post until the UI has a bare wake.
+        if due != Due::Nothing {
+            post(waker, link);
         }
         match change {
             Change::Connected => {
@@ -320,27 +333,8 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
                 log::info!("link {}", link::connected_line(first, took, link.addon()));
                 return;
             }
-            // A state or a heartbeat carried the add-on's time. The UI wakes if the clock moved.
-            Change::Time => {
-                if let Some(sample) = link.time()
-                    && clock::set(sample.at(Instant::now()))
-                {
-                    stepped.set(true);
-                }
-                return;
-            }
-            // The last change of a binary frame. A state or status has posted for the frame
-            // already; otherwise the UI wakes here, if the clock stepped or the mark was on.
-            Change::Heard => {
-                if was_offline || stepped.take() {
-                    post(waker, link);
-                }
-                return;
-            }
-            Change::Status(_) | Change::State => {
-                stepped.set(false);
-                post(waker, link);
-            }
+            Change::Time | Change::Heard => return,
+            Change::Status(_) | Change::State => {}
         }
         log::info!("link {change:?}");
         if change == Change::State && !first_state.get() {
