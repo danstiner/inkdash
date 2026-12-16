@@ -37,7 +37,7 @@ const ACCEPT_RETRY_AFTER: Duration = Duration::from_millis(100);
 /// Refused tokens, and accept errors, are logged at most this often; tokens with how many there
 /// were.
 const REFUSALS_LOGGED_EVERY: Duration = Duration::from_secs(60);
-/// What the device may send: pings and the like.
+/// What the device may send: pings, log lines and the like.
 const MAX_INCOMING: usize = 4 * 1024;
 // The upgrade request is bounded by tungstenite itself: 124 headers, 64 KiB and 512 reads
 // (0.30.0, `handshake`), so only its time needs a limit here.
@@ -421,6 +421,19 @@ where
 mod tests {
     use super::*;
     use protocol::{AppSlot, Held, Id, Invalid, SlotState, Tag, TimeZone, Using, UtcMillis, Why};
+
+    #[test]
+    fn the_largest_log_fits_the_incoming_limit() {
+        let lines = [0; protocol::LOG_MAX];
+        let largest = protocol::encode(&FromDevice::Log(protocol::Log {
+            store: u32::MAX,
+            boot: u32::MAX,
+            first: u32::MAX,
+            lost: u32::MAX,
+            lines: &lines,
+        }));
+        assert!(largest.len() <= MAX_INCOMING);
+    }
 
     #[test]
     fn bytes_that_are_not_a_state_go_out_as_they_are() {

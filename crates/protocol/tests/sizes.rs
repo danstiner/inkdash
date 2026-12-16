@@ -3,9 +3,9 @@
 //! present, and every number is as wide as it goes.
 
 use protocol::{
-    AppSlot, CHUNK, Chunk, Context, FRAME_LIMIT, FRAME_TARGET, FromDevice, Held, Id, Kind, Offer,
-    Outcome, Reason, Report, SlotState, TAG_MAX, Tag, TimeZone, TimeZoneChange, ToDevice, Using,
-    UtcMillis, Verdict, Want, Why, encode,
+    AppSlot, CHUNK, Chunk, Context, FRAME_LIMIT, FRAME_TARGET, FromDevice, Held, Id, Kind, LOG_MAX,
+    Log, Logged, Offer, Outcome, Reason, Report, SlotState, TAG_MAX, Tag, TimeZone, TimeZoneChange,
+    ToDevice, Using, UtcMillis, Verdict, Want, Why, encode,
 };
 
 fn id() -> Id {
@@ -100,6 +100,35 @@ fn chunk_overhead() {
     }))
     .len();
     assert_eq!(n - data.len(), 14);
+}
+
+/// A log's size is its lines plus this; not held to either limit, since it travels by Wi-Fi.
+/// The largest log, every number at its widest, fits 4 KiB.
+#[test]
+fn log_overhead() {
+    let lines = vec![0; LOG_MAX];
+    let n = encode(&FromDevice::Log(Log {
+        store: u32::MAX,
+        boot: u32::MAX,
+        first: u32::MAX,
+        lost: u32::MAX,
+        lines: &lines,
+    }))
+    .len();
+    assert_eq!(n - lines.len(), 28);
+    assert_eq!(n, 4028);
+    assert!(n <= 4 * 1024);
+}
+
+#[test]
+fn logged() {
+    let n = encode(&ToDevice::Logged(Logged {
+        store: u32::MAX,
+        next: u32::MAX,
+    }))
+    .len();
+    assert_eq!(n, 15);
+    assert!(n <= FRAME_TARGET);
 }
 
 /// A state has no largest size: its strings and slots are not bounded by the protocol, and

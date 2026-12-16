@@ -462,7 +462,7 @@ mod tests {
         }
     }
 
-    fn outcome(kind: Kind, id: Id, verdict: Verdict) -> FromDevice {
+    fn outcome(kind: Kind, id: Id, verdict: Verdict) -> FromDevice<'static> {
         FromDevice::Outcome(Outcome { kind, id, verdict })
     }
 
