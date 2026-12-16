@@ -1,6 +1,6 @@
 //! A record in the ring: its bytes, its check, and reading and writing it across the wrap.
 
-use crate::{MAX_TEXT, Store, Sync};
+use crate::{MAX_TEXT, OnWrite, Store};
 
 /// The bytes before a record's text: the check, level, text length, number and boot.
 pub(crate) const REC_HEAD: usize = 12;
@@ -99,7 +99,7 @@ pub(crate) fn write_rec(
     seq: u32,
     level: u8,
     cut: &Cut<'_>,
-    sync: Sync<'_>,
+    sync: OnWrite<'_>,
 ) {
     let mut head = [0; REC_HEAD];
     head[2] = level;

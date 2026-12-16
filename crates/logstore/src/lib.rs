@@ -15,6 +15,15 @@
 //! one, so a stop in between leaves the store without those records and without the new one.
 //! Opening a slice that holds a store from an earlier run keeps its records and starts a new
 //! boot.
+//!
+//! A record that fails its check, whether found on open, while a batch is read, when an
+//! acknowledgement reaches it or when room is made, cannot be trusted, nor can the lengths
+//! after it. The store then drops every record it holds. Those numbered at or above the
+//! acknowledged mark are counted as lost, and numbering carries on from the next number. So
+//! the records held are always one run of consecutive numbers, `next - len .. next`, and
+//! every count is exact. A write stopped at any byte never produces such damage, since the
+//! header names a record only after it is written; records are lost this way only when the
+//! memory was really corrupted.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -55,8 +64,8 @@ pub enum Opened {
     Kept {
         /// How many records were kept.
         records: u32,
-        /// How many records failed their check and were dropped, with every record after
-        /// the first one that failed.
+        /// How many records were dropped because one of them failed its check: all that
+        /// were held, since a damaged record drops every record.
         damaged: u32,
     },
 }
@@ -75,7 +84,7 @@ pub struct Store<'a> {
 }
 
 /// Told each range of the slice right after it is written. See [`Store::push_with`].
-type Sync<'s> = &'s mut dyn FnMut(Range<usize>);
+type OnWrite<'s> = &'s mut dyn FnMut(Range<usize>);
 
 impl<'a> Store<'a> {
     /// Opens the store held in `buf`, or starts a new one if it holds none this build can
@@ -103,7 +112,7 @@ impl<'a> Store<'a> {
         id: u32,
         sync: &mut impl FnMut(Range<usize>),
     ) -> (Self, Opened) {
-        let sync: Sync<'_> = sync;
+        let sync: OnWrite<'_> = sync;
         check_len(buf.len());
         let cap = (buf.len() - RING_START) as u32;
         let a = State::decode(&buf[..SLOT_LEN], cap);
@@ -180,7 +189,7 @@ impl<'a> Store<'a> {
         full_len: usize,
         sync: &mut impl FnMut(Range<usize>),
     ) -> u32 {
-        let sync: Sync<'_> = sync;
+        let sync: OnWrite<'_> = sync;
         assert!(
             full_len >= text.len(),
             "a line is at least as long as its start"
@@ -224,7 +233,7 @@ impl<'a> Store<'a> {
     /// Acknowledges like [`Store::acknowledge`] and calls `sync` with each range of the slice
     /// it writes, as [`Store::push_with`] does.
     pub fn acknowledge_with(&mut self, next: u32, sync: &mut impl FnMut(Range<usize>)) {
-        let sync: Sync<'_> = sync;
+        let sync: OnWrite<'_> = sync;
         if next > self.state.next {
             return;
         }
@@ -238,10 +247,7 @@ impl<'a> Store<'a> {
                 }
                 Some(_) => break,
                 None => {
-                    // Those below the mark were already kept by the reader, not lost.
-                    let kept = self.state.held_below(next);
-                    self.truncate(0, 0);
-                    self.state.lost = self.state.lost.saturating_sub(kept);
+                    self.drop_all();
                     freed = true;
                 }
             }
@@ -253,8 +259,8 @@ impl<'a> Store<'a> {
 
     /// The records numbered `from` or higher, as many as fit `budget` bytes once encoded
     /// (see [`Batch::encoded_len`]) and all of the same boot. The batch is empty if no such
-    /// record is held. A record found damaged ends the walk: it and every record after it are
-    /// dropped and counted as lost.
+    /// record is held. A record found damaged drops every record held, which are counted
+    /// as lost if not acknowledged; the batch is then empty.
     ///
     /// Numbers below the acknowledged mark were delivered, so [`Batch::lost`] counts from the
     /// higher of `from` and the mark. If `from` is above [`Store::next`], the store was
@@ -280,7 +286,7 @@ impl<'a> Store<'a> {
         budget: usize,
         sync: &mut impl FnMut(Range<usize>),
     ) -> Batch<'_> {
-        let sync: Sync<'_> = sync;
+        let sync: OnWrite<'_> = sync;
         assert!(
             budget >= 2 + MAX_TEXT,
             "a batch budget must hold the longest record"
@@ -291,10 +297,11 @@ impl<'a> Store<'a> {
         } else {
             from.max(self.state.acked)
         };
-        let scan = batch::scan(self.ring(), &self.state, base, budget);
-        if let Some((off, seen)) = scan.damaged {
-            self.truncate(off, seen);
+        let mut scan = batch::scan(self.ring(), &self.state, base, budget);
+        if scan.damaged {
+            self.drop_all();
             self.publish(sync);
+            scan = batch::scan(self.ring(), &self.state, base, budget);
         }
         Batch::new(self.ring(), scan, base, restarted, self.state.id)
     }
@@ -364,47 +371,37 @@ impl<'a> Store<'a> {
         read_rec(self.ring(), self.state.head, self.state.used)
     }
 
-    /// Walks the kept records and drops the first that fails its check, and all after it.
-    /// Returns how many were dropped.
+    /// Walks the records held and drops all of them if any fails its check or is not the
+    /// number it should be. Returns how many were dropped.
     fn verify(&mut self) -> u32 {
         let cap = self.cap();
         let State {
             head,
             used,
             count,
-            next,
             boot,
             ..
         } = self.state;
+        let first = self.state.first();
         let mut off = 0;
-        let mut seen = 0;
-        let mut prev: Option<u32> = None;
-        while seen < count {
+        for seen in 0..count {
             let pos = (head + off) % cap;
             match read_rec(self.ring(), pos, used - off) {
-                Some(rec)
-                    if rec.seq < next && rec.boot <= boot && prev.is_none_or(|p| rec.seq > p) =>
-                {
-                    prev = Some(rec.seq);
-                    off += rec.size();
-                    seen += 1;
-                }
-                _ => break,
+                Some(rec) if rec.seq == first + seen && rec.boot <= boot => off += rec.size(),
+                _ => return self.drop_all(),
             }
         }
-        self.truncate(off, seen)
+        0
     }
 
-    /// Keeps the first `seen` records, which fill `off` bytes, and drops the rest as lost.
-    /// Returns how many were dropped. The numbers cut off leave a gap among those held, which
-    /// the state records; if one is already there and the cut falls after it, all are dropped.
-    fn truncate(&mut self, off: u32, seen: u32) -> u32 {
-        let kept = self.state.cut_back(seen);
-        let off = if kept == seen { off } else { 0 };
-        let dropped = self.state.count - kept;
-        self.state.used = off;
-        self.state.count = kept;
-        self.state.lost = self.state.lost.saturating_add(dropped);
+    /// Drops every record held. Those numbered at or above the acknowledged mark are counted
+    /// as lost; the rest were kept by the reader. Numbering carries on from the next number.
+    /// Returns how many were dropped.
+    fn drop_all(&mut self) -> u32 {
+        let dropped = self.state.count;
+        self.state.lost = self.state.lost.saturating_add(self.state.unacknowledged());
+        self.state.used = 0;
+        self.state.count = 0;
         dropped
     }
 
@@ -416,7 +413,7 @@ impl<'a> Store<'a> {
                 self.state.lost = self.state.lost.saturating_add(1);
             }
             None => {
-                self.truncate(0, 0);
+                self.drop_all();
             }
         }
     }
@@ -427,12 +424,11 @@ impl<'a> Store<'a> {
         self.state.head = (self.state.head + size) % self.cap();
         self.state.used -= size;
         self.state.count -= 1;
-        self.state.freed_front(rec.seq);
     }
 
     /// Writes the state to the slot not in use, then makes that slot the one in use. Until the
     /// last byte is written the slot fails its check, so the old state stays the one found.
-    fn publish(&mut self, sync: Sync<'_>) {
+    fn publish(&mut self, sync: OnWrite<'_>) {
         self.state.generation = self.state.generation.wrapping_add(1);
         let slot = self.slot ^ 1;
         let bytes = self.state.encode(self.cap());
@@ -442,7 +438,7 @@ impl<'a> Store<'a> {
 
     /// Writes `data` to the slice at `at` and reports the range to `sync`. Every write to the
     /// slice goes through here.
-    fn put(&mut self, at: usize, data: &[u8], sync: Sync<'_>) {
+    fn put(&mut self, at: usize, data: &[u8], sync: OnWrite<'_>) {
         #[cfg(test)]
         let data = match &mut self.writes_left {
             None => data,
@@ -463,7 +459,7 @@ impl<'a> Store<'a> {
     }
 
     /// Writes `data` into the ring at `pos`, wrapping at its end.
-    fn put_ring(&mut self, pos: u32, data: &[u8], sync: Sync<'_>) {
+    fn put_ring(&mut self, pos: u32, data: &[u8], sync: OnWrite<'_>) {
         let cap = self.cap() as usize;
         let pos = pos as usize;
         let first = data.len().min(cap - pos);
