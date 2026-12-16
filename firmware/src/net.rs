@@ -312,9 +312,8 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
         let cleared = speaking && waker.clear_offline();
         if change == Change::Time
             && let Some(beacon) = link.time_beacon()
-            && clock::set(beacon.at(Instant::now()))
         {
-            owed.borrow_mut().wake();
+            clock::set(beacon.at(Instant::now()));
         }
         let due = owed.borrow_mut().change(change, cleared);
         // A wake with no new data is a post until the UI has a bare wake.
