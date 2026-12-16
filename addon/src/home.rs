@@ -165,10 +165,10 @@ pub async fn run(
     }
 }
 
-/// Why `latest` is sent at an hourly check to a device that was last sent `sent`, or None when
-/// it is not sent. It is sent when its days changed, or when the whole degree of its temperature
-/// did. A reading that appears or goes counts as a changed degree, and a stale reading has gone.
-/// A newer reading with the same degree is not sent.
+/// The reason to send `latest` at an hourly check, or None to send nothing. `sent` is the weather
+/// the device was last sent. `latest` is sent when its days changed or its temperature's whole
+/// degree changed. A reading that appears or disappears, including one that went stale, counts
+/// as a changed degree. A newer reading with the same degree is not sent.
 fn reason_to_send(sent: Option<&Forecast>, latest: &Forecast) -> Option<&'static str> {
     let degrees = |forecast: &Forecast| forecast.current.map(|reading| reading.degrees);
     match sent {
@@ -290,8 +290,8 @@ mod tests {
         task.abort();
     }
 
-    /// A forecast whose days differ from another's when `high` does. It has a reading unless
-    /// `degrees` is none.
+    /// A forecast for the tests. Two forecasts have the same days only if they have the same
+    /// `high`. It has a reading unless `degrees` is None.
     fn forecast(high: i16, degrees: Option<i16>, observed: i64) -> Forecast {
         let mut days = [Day::EMPTY; 4];
         days[0].high = Some(high);
@@ -315,7 +315,7 @@ mod tests {
             ..sent
         };
         assert!(reason_to_send(Some(&sent), &tomorrow).is_some());
-        // A device that was last sent no weather is sent the first there is.
+        // When the device was sent no weather yet, any weather is sent.
         assert!(reason_to_send(None, &sent).is_some());
     }
 
@@ -572,7 +572,7 @@ mod tests {
         }));
         sleep(Duration::from_secs(1)).await;
         assert!(state_rx.borrow_and_update().is_some());
-        // The clock is read once, for the first state, and not at any hour after it.
+        // The clock is read for the first state only: no hourly check runs without an entity.
         sleep(2 * HOUR).await;
         assert_eq!(calls.load(Ordering::Relaxed), 1);
         task.abort();

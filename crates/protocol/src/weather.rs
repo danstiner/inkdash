@@ -242,7 +242,7 @@ pub const CURRENT_SKEW_S: i64 = 5 * 60;
 /// temperature, never an old value as if it were current. The add-on takes a reading back much
 /// sooner, once Home Assistant's stamp is stale, so this limit is for a device the add-on
 /// cannot reach. The add-on sends a newer reading only when its whole degree changed, so a
-/// temperature that holds its degree for this long also goes until it moves.
+/// temperature that keeps the same whole degree for this long disappears until it changes.
 pub const CURRENT_SHOWN_FOR_S: i64 = 12 * 60 * 60;
 
 /// The temperature out of doors now, and when its entity last changed.
