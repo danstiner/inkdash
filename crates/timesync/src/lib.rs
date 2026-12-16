@@ -10,34 +10,45 @@ use std::time::{Duration, Instant};
 
 use protocol::UtcMillis;
 
-/// An offset over this wakes the UI to apply it; a smaller one waits for the
-/// UI's next wake.
+/// An offset over this wakes the UI to apply it; one of this size or smaller
+/// waits for the UI's next wake.
 pub const URGENT: Duration = Duration::from_secs(60);
 
-/// The device's clock against the add-on's: the sample still to apply.
+/// The device's clock against the add-on's: the sample still to apply, and
+/// when the last one was heard.
 ///
 /// It holds no allocation and can be made in a `const` context.
 #[derive(Debug, Default)]
 pub struct ClockSync {
     pending: Option<Sample>,
+    last: Option<Instant>,
 }
 
 impl ClockSync {
-    /// A clock with nothing pending.
+    /// A `ClockSync` with nothing heard yet.
     pub const fn new() -> ClockSync {
-        ClockSync { pending: None }
+        ClockSync {
+            pending: None,
+            last: None,
+        }
     }
 
     /// Takes a sample, measures the clock's offset from it and keeps it as
     /// pending in place of any earlier one. `now` is the current instant: the
     /// clock is read at the same moment.
-    pub fn heard(&mut self, sample: Sample, now: Instant, clock: &impl Clock) -> Heard {
+    pub fn heard(&mut self, sample: Sample, now: Instant, clock: &impl WallClock) -> Measured {
         let offset_ms = clock
             .now()
             .map(|clock| sample.at(now).0.saturating_sub(clock.0));
-        self.pending = Some(sample);
-        Heard {
+        let since_last = self
+            .last
+            .map(|last| sample.heard.saturating_duration_since(last));
+        let unapplied = self.pending.replace(sample).is_some();
+        self.last = Some(sample.heard);
+        Measured {
             offset_ms,
+            since_last,
+            unapplied,
             wake: offset_ms
                 .is_none_or(|offset| u128::from(offset.unsigned_abs()) > URGENT.as_millis()),
         }
@@ -45,15 +56,15 @@ impl ClockSync {
 
     /// Applies the pending sample, once, and returns the clock as the UI's
     /// cycle reads it. The target is the sample's time carried forward to
-    /// `now`, the current instant, taken once the caller holds this value (so
-    /// no sample heard later can be older than it).
-    pub fn wake(&mut self, clock: &mut impl Clock, now: Instant) -> Reading {
+    /// `now`, the current instant. Take `now` once this value is locked, so the
+    /// pending sample was heard before it; a sample heard after `now` is
+    /// applied with no carry.
+    pub fn wake(&mut self, clock: &mut impl WallClock, now: Instant) -> Reading {
         let mut stepped = false;
         if let Some(sample) = self.pending.take() {
             let to = sample.at(now);
             if clock.now() != Some(to) {
-                clock.step(to);
-                stepped = true;
+                stepped = clock.step(to);
             }
         }
         Reading {
@@ -85,10 +96,16 @@ impl Sample {
 
 /// What the link thread learns from a sample.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Heard {
+pub struct Measured {
     /// The add-on's time minus the clock's, in milliseconds; `None` when the
     /// clock was never set.
     pub offset_ms: Option<i64>,
+    /// The time since the sample before this one was heard; `None` for the
+    /// first.
+    pub since_last: Option<Duration>,
+    /// Whether the sample before this one was still pending, never applied:
+    /// then `offset_ms` still holds the offset it measured.
+    pub unapplied: bool,
     /// Whether the UI should wake now to apply the sample.
     pub wake: bool,
 }
@@ -103,12 +120,12 @@ pub struct Reading {
 }
 
 /// The device's wall clock.
-pub trait Clock {
+pub trait WallClock {
     /// The time, or `None` until the clock was set.
     fn now(&self) -> Option<UtcMillis>;
 
-    /// Sets the clock to `to`.
-    fn step(&mut self, to: UtcMillis);
+    /// Sets the clock to `to`, and says whether it moved: a clock may refuse.
+    fn step(&mut self, to: UtcMillis) -> bool;
 }
 
 #[cfg(test)]
@@ -131,14 +148,15 @@ mod tests {
         }
     }
 
-    impl Clock for Fake {
+    impl WallClock for Fake {
         fn now(&self) -> Option<UtcMillis> {
             self.time
         }
 
-        fn step(&mut self, to: UtcMillis) {
+        fn step(&mut self, to: UtcMillis) -> bool {
             self.time = Some(to);
             self.steps.push(to);
+            true
         }
     }
 
@@ -159,8 +177,10 @@ mod tests {
         let heard = sync.heard(sample(5_000, t), t, &clock);
         assert_eq!(
             heard,
-            Heard {
+            Measured {
                 offset_ms: None,
+                since_last: None,
+                unapplied: false,
                 wake: true
             }
         );
@@ -223,9 +243,52 @@ mod tests {
     fn a_newer_sample_replaces_the_pending_one() {
         let (mut sync, mut clock, t) = (ClockSync::new(), Fake::at(1_000), Instant::now());
         sync.heard(sample(1_100, t), t, &clock);
-        sync.heard(sample(1_900, t + ms(800)), t + ms(800), &clock);
+        sync.heard(sample(5_000, t + ms(800)), t + ms(800), &clock);
         sync.wake(&mut clock, t + ms(1_000));
-        assert_eq!(clock.steps, [UtcMillis(2_100)]);
+        // Keeping the first sample would have stepped to 2 100.
+        assert_eq!(clock.steps, [UtcMillis(5_200)]);
+    }
+
+    #[test]
+    fn a_sample_says_how_long_since_the_last_and_whether_that_one_was_applied() {
+        let (mut sync, mut clock, t) = (ClockSync::new(), Fake::at(1_000), Instant::now());
+        let first = sync.heard(sample(1_040, t), t, &clock);
+        assert_eq!((first.since_last, first.unapplied), (None, false));
+        let second = sync.heard(sample(21_040, t + ms(20_000)), t + ms(20_000), &clock);
+        assert_eq!(
+            (second.since_last, second.unapplied),
+            (Some(ms(20_000)), true)
+        );
+        sync.wake(&mut clock, t + ms(20_000));
+        let third = sync.heard(sample(81_040, t + ms(80_000)), t + ms(80_000), &clock);
+        assert_eq!(
+            (third.since_last, third.unapplied),
+            (Some(ms(60_000)), false)
+        );
+    }
+
+    #[test]
+    fn a_step_the_clock_refuses_is_not_stepped() {
+        struct Refusing(UtcMillis);
+        impl WallClock for Refusing {
+            fn now(&self) -> Option<UtcMillis> {
+                Some(self.0)
+            }
+            fn step(&mut self, _: UtcMillis) -> bool {
+                false
+            }
+        }
+        let (mut sync, mut clock, t) =
+            (ClockSync::new(), Refusing(UtcMillis(1_000)), Instant::now());
+        sync.heard(sample(90_000, t), t, &clock);
+        let reading = sync.wake(&mut clock, t);
+        assert_eq!(
+            reading,
+            Reading {
+                now: Some(UtcMillis(1_000)),
+                stepped: false
+            }
+        );
     }
 
     #[test]
