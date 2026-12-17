@@ -5,7 +5,7 @@
 //
 // Kept shallow: the page is the Page frame itself, a card's controls are its own children, in
 // no row or layout of their own, and nothing is repeated with `for`.
-import { Grid, Screen, Size, Space } from "../design/tokens.slint";
+import { Grid, Screen, Size, Space, WeatherPlace } from "../design/tokens.slint";
 import { Card } from "../design/card.slint";
 import { CheckboxRow, CircleButton, IconButton, TextButton } from "../design/controls.slint";
 import { Icon } from "../design/icons.slint";
@@ -206,26 +206,33 @@ component IconsTile inherits Card {
     Icon { x: 3 * root.pitch; y: root.second; name: "close"; }
 }
 
+// A weather condition's icon in a box as tall as a standard icon.
+component Condition inherits Icon {
+    size: Size.condition;
+    tall: Size.icon;
+    stroke: WeatherPlace.icon-line;
+}
+
 // The fifteen weather conditions in the protocol's order, eight to a row across the tile.
 component WeatherTile inherits Card {
-    property <length> pitch: Grid.pitch(self.width, Size.icon, 7);
+    property <length> pitch: Grid.pitch(self.width, Size.condition, 7);
     property <length> second: Size.icon + Space.m;
     title: "Weather";
-    Icon { x: 0; y: 0; name: "weather-clear-night"; }
-    Icon { x: 1 * root.pitch; y: 0; name: "weather-cloudy"; }
-    Icon { x: 2 * root.pitch; y: 0; name: "weather-exceptional"; }
-    Icon { x: 3 * root.pitch; y: 0; name: "weather-fog"; }
-    Icon { x: 4 * root.pitch; y: 0; name: "weather-hail"; }
-    Icon { x: 5 * root.pitch; y: 0; name: "weather-lightning"; }
-    Icon { x: 6 * root.pitch; y: 0; name: "weather-lightning-rainy"; }
-    Icon { x: 7 * root.pitch; y: 0; name: "weather-partly-cloudy"; }
-    Icon { x: 0; y: root.second; name: "weather-pouring"; }
-    Icon { x: 1 * root.pitch; y: root.second; name: "weather-rainy"; }
-    Icon { x: 2 * root.pitch; y: root.second; name: "weather-snowy"; }
-    Icon { x: 3 * root.pitch; y: root.second; name: "weather-snowy-rainy"; }
-    Icon { x: 4 * root.pitch; y: root.second; name: "weather-sunny"; }
-    Icon { x: 5 * root.pitch; y: root.second; name: "weather-windy"; }
-    Icon { x: 6 * root.pitch; y: root.second; name: "weather-windy-variant"; }
+    Condition { x: 0; y: 0; name: "weather-clear-night"; }
+    Condition { x: 1 * root.pitch; y: 0; name: "weather-cloudy"; }
+    Condition { x: 2 * root.pitch; y: 0; name: "weather-exceptional"; }
+    Condition { x: 3 * root.pitch; y: 0; name: "weather-fog"; }
+    Condition { x: 4 * root.pitch; y: 0; name: "weather-hail"; }
+    Condition { x: 5 * root.pitch; y: 0; name: "weather-lightning"; }
+    Condition { x: 6 * root.pitch; y: 0; name: "weather-lightning-rainy"; }
+    Condition { x: 7 * root.pitch; y: 0; name: "weather-partly-cloudy"; }
+    Condition { x: 0; y: root.second; name: "weather-pouring"; }
+    Condition { x: 1 * root.pitch; y: root.second; name: "weather-rainy"; }
+    Condition { x: 2 * root.pitch; y: root.second; name: "weather-snowy"; }
+    Condition { x: 3 * root.pitch; y: root.second; name: "weather-snowy-rainy"; }
+    Condition { x: 4 * root.pitch; y: root.second; name: "weather-sunny"; }
+    Condition { x: 5 * root.pitch; y: root.second; name: "weather-windy"; }
+    Condition { x: 6 * root.pitch; y: root.second; name: "weather-windy-variant"; }
 }
 
 // The page is the Page frame itself, and each card its child: no box between them. `middle` and
