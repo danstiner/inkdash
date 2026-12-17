@@ -86,7 +86,7 @@ pub fn app_with(pack: Option<localepack::Strings<'_>>) -> App {
     icons::install(&app);
     strings::set(&app, pack);
     app.set_widgets(ModelRc::new(VecModel::from(
-        slots::Layout::FRESH.kinds.to_vec(),
+        slots::Layout::FRESH.widgets.to_vec(),
     )));
     app
 }

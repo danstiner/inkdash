@@ -12,8 +12,8 @@ pub const SLOTS: usize = 9;
 /// What each slot draws, and the kinds a slot was given that it cannot draw.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layout {
-    /// The kind drawn in each slot; `None` is the stand-in.
-    pub kinds: [WidgetKind; SLOTS],
+    /// The widget each slot draws; `None` is the stand-in.
+    pub widgets: [WidgetKind; SLOTS],
     /// The kind the state put in each slot that cannot draw it, which leaves the slot empty.
     pub refused: [Option<WidgetKind>; SLOTS],
     /// The layout the state asks for when it is not the overview. This build knows only the
@@ -26,7 +26,7 @@ impl Layout {
     pub const FRESH: Layout = {
         use WidgetKind::{Clock, None as N, Weather};
         Layout {
-            kinds: [Clock, Weather, N, N, N, N, N, N, N],
+            widgets: [Clock, Weather, N, N, N, N, N, N, N],
             refused: [None; SLOTS],
             unknown: None,
         }
@@ -40,7 +40,7 @@ impl Layout {
             return Layout::FRESH;
         };
         let mut layout = Layout {
-            kinds: [WidgetKind::None; SLOTS],
+            widgets: [WidgetKind::None; SLOTS],
             refused: [None; SLOTS],
             unknown: (state.layout != LayoutId::OVERVIEW).then_some(state.layout),
         };
@@ -50,7 +50,7 @@ impl Layout {
                 continue;
             }
             if can_draw(slot, kind) {
-                layout.kinds[slot] = kind;
+                layout.widgets[slot] = kind;
             } else {
                 layout.refused[slot] = Some(kind);
             }
@@ -60,7 +60,7 @@ impl Layout {
 
     /// Whether a clock is drawn in some slot.
     pub fn has_clock(&self) -> bool {
-        self.kinds.contains(&WidgetKind::Clock)
+        self.widgets.contains(&WidgetKind::Clock)
     }
 }
 
@@ -159,7 +159,7 @@ mod tests {
     fn a_slot_draws_what_the_state_puts_in_it() {
         let (clock, weather) = sample_widgets();
         let layout = Layout::of(Some(&with(&[(TOP_1, clock), (TOP_2, weather)])));
-        assert_eq!(layout.kinds, Layout::FRESH.kinds);
+        assert_eq!(layout.widgets, Layout::FRESH.widgets);
         assert_eq!(layout.refused, [None; SLOTS]);
     }
 
@@ -167,7 +167,7 @@ mod tests {
     fn a_slot_the_state_leaves_out_or_fills_with_an_unknown_kind_is_empty() {
         let (clock, _) = sample_widgets();
         let layout = Layout::of(Some(&with(&[(TOP_1, clock), (TOP_2, Widget::Unknown)])));
-        assert_eq!(layout.kinds[1], WidgetKind::None);
+        assert_eq!(layout.widgets[1], WidgetKind::None);
         assert_eq!(layout.refused, [None; SLOTS]);
     }
 
@@ -175,7 +175,7 @@ mod tests {
     fn a_kind_in_a_slot_that_cannot_draw_it_is_empty_and_refused() {
         let (clock, weather) = sample_widgets();
         let layout = Layout::of(Some(&with(&[(TOP_1, clock), (MIDDLE_2, weather)])));
-        assert_eq!(layout.kinds[3], WidgetKind::None);
+        assert_eq!(layout.widgets[3], WidgetKind::None);
         assert_eq!(layout.refused[3], Some(WidgetKind::Weather));
         assert_eq!(layout.refused.iter().flatten().count(), 1);
         // The weather in a slot that cannot draw it has no forecast to show.
@@ -188,7 +188,7 @@ mod tests {
         let mut state = with(&[(TOP_1, clock), (TOP_2, weather)]);
         state.layout = LayoutId(1);
         let layout = Layout::of(Some(&state));
-        assert_eq!(layout.kinds, [WidgetKind::None; SLOTS]);
+        assert_eq!(layout.widgets, [WidgetKind::None; SLOTS]);
         assert_eq!(layout.refused, [None; SLOTS]);
         assert_eq!(layout.unknown, Some(LayoutId(1)));
         assert!(!layout.has_clock());
@@ -201,7 +201,7 @@ mod tests {
     fn ids_beyond_the_layout_are_left_out() {
         let (clock, _) = sample_widgets();
         let state = with(&[(SlotId(9), clock), (SlotId(200), clock)]);
-        assert_eq!(Layout::of(Some(&state)).kinds, [WidgetKind::None; SLOTS]);
+        assert_eq!(Layout::of(Some(&state)).widgets, [WidgetKind::None; SLOTS]);
         assert!(super::clock(&state).is_none());
     }
 
@@ -210,7 +210,7 @@ mod tests {
         let (clock, weather) = sample_widgets();
         let state = with(&[(TOP_1, clock), (TOP_1, weather)]);
         let layout = Layout::of(Some(&state));
-        assert_eq!(layout.kinds[0], WidgetKind::None);
+        assert_eq!(layout.widgets[0], WidgetKind::None);
         assert_eq!(layout.refused[0], Some(WidgetKind::Weather));
         assert!(super::clock(&state).is_none());
     }

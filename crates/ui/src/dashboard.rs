@@ -199,7 +199,7 @@ pub fn show(app: &App, seen: &Seen, widest: &mut Widest, weather: &mut Shown) {
 /// Sets the rows of the app's model that differ from `layout`: the model keeps its nine rows.
 fn set_slots(app: &App, layout: &Layout) {
     let model = app.get_widgets();
-    for (row, kind) in layout.kinds.iter().enumerate() {
+    for (row, kind) in layout.widgets.iter().enumerate() {
         if model.row_data(row) != Some(*kind) {
             model.set_row_data(row, *kind);
         }

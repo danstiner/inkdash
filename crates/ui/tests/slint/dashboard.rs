@@ -157,7 +157,7 @@ pub fn the_slots_take_their_widgets_in_protocol_order() -> Result<(), String> {
     use slint::Model;
     let (_surface, app) = show(View::Dashboard);
     let given: Vec<_> = app.get_widgets().iter().collect();
-    eq(given, ui::slots::Layout::FRESH.kinds.to_vec())?;
+    eq(given, ui::slots::Layout::FRESH.widgets.to_vec())?;
     let layout = include_str!("../../layouts/overview.slint");
     let field = |key: &str| -> Vec<String> {
         layout
@@ -239,11 +239,11 @@ pub fn a_device_with_no_state_shows_the_fresh_layout() -> Result<(), String> {
     use slint::Model;
     let (_surface, app) = show(View::Dashboard);
     let given: Vec<_> = app.get_widgets().iter().collect();
-    eq(given, ui::slots::Layout::FRESH.kinds.to_vec())?;
+    eq(given, ui::slots::Layout::FRESH.widgets.to_vec())?;
     let mut kept = crate::Kept::new(&app);
     crate::say(&app, &ui::dashboard::Seen::default(), &mut kept);
     let given: Vec<_> = app.get_widgets().iter().collect();
-    eq(given, ui::slots::Layout::FRESH.kinds.to_vec())
+    eq(given, ui::slots::Layout::FRESH.widgets.to_vec())
 }
 
 /// Showing the same state again changes no row, so nothing is redrawn.
