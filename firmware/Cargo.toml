@@ -51,9 +51,9 @@ clear-ghost = []
 # restart: FEATURES=crash-test scripts/flash.sh. Never in the default features or a product build.
 crash-test = []
 # Test builds only: installs the bench's counting allocator in a normal boot, and logs one line
-# with the allocations, internal and PSRAM, that the log source's own calls made over 100 log
-# batches sent in a row, each acknowledged by the add-on and followed by one line of its own to
-# send. The session's per-frame allocations are not in it: FEATURES=count-allocs scripts/flash.sh --wifi.
+# with the allocations, internal and PSRAM, that the link thread made inside the log source's
+# calls (the other threads' are not counted) over 100 log batches sent in a row, each
+# acknowledged by the add-on and followed by one line of its own to send. The session's per-frame allocations are not in it: FEATURES=count-allocs scripts/flash.sh --wifi.
 count-allocs = []
 # The log at debug, for every crate: FEATURES=debug-log scripts/flash.sh.
 debug-log = []

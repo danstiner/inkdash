@@ -5,6 +5,8 @@
 //! the stack before it logs.
 
 use std::alloc::{GlobalAlloc, Layout, System};
+#[cfg(feature = "count-allocs")]
+use std::sync::atomic::AtomicPtr;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use esp_idf_svc::sys;
@@ -60,10 +62,48 @@ fn counts(ptr: *const u8, size: usize) -> &'static Counts {
 }
 
 fn added(ptr: *const u8, size: usize) {
+    #[cfg(feature = "count-allocs")]
+    watched_added(ptr);
     let c = counts(ptr, size);
     c.calls.fetch_add(1, Relaxed);
     let live = c.live.fetch_add(size, Relaxed) + size;
     c.peak.fetch_max(live, Relaxed);
+}
+
+/// The FreeRTOS task whose allocations are counted apart, or null.
+#[cfg(feature = "count-allocs")]
+static WATCHED: AtomicPtr<sys::tskTaskControlBlock> = AtomicPtr::new(core::ptr::null_mut());
+
+/// The watched task's allocations since [`watch`], internal and PSRAM.
+#[cfg(feature = "count-allocs")]
+static WATCHED_CALLS: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+
+/// Counts an allocation made by the watched task: one atomic load and compare per allocation.
+#[cfg(feature = "count-allocs")]
+fn watched_added(ptr: *const u8) {
+    // SAFETY: `xTaskGetCurrentTaskHandle` has no preconditions and does not allocate.
+    let me = unsafe { sys::xTaskGetCurrentTaskHandle() };
+    if WATCHED.load(Relaxed) == me {
+        WATCHED_CALLS[usize::from(in_psram(ptr as usize))].fetch_add(1, Relaxed);
+    }
+}
+
+/// Counts the calling task's allocations apart from now until [`unwatch`]. One task at a
+/// time: the caller holds a lock that makes it so.
+#[cfg(feature = "count-allocs")]
+pub fn watch() {
+    for c in &WATCHED_CALLS {
+        c.store(0, Relaxed);
+    }
+    // SAFETY: `xTaskGetCurrentTaskHandle` has no preconditions.
+    WATCHED.store(unsafe { sys::xTaskGetCurrentTaskHandle() }, Relaxed);
+}
+
+/// Stops the watch and returns the watched task's allocations, internal and PSRAM.
+#[cfg(feature = "count-allocs")]
+pub fn unwatch() -> [usize; 2] {
+    WATCHED.store(core::ptr::null_mut(), Relaxed);
+    WATCHED_CALLS.each_ref().map(|c| c.load(Relaxed))
 }
 
 fn removed(ptr: *const u8, size: usize) {

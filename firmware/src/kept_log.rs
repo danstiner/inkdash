@@ -196,9 +196,9 @@ fn take(store: Option<u32>, from: u32, out: &mut [u8]) -> Option<Taken> {
     })
 }
 
-/// The allocations, internal and PSRAM, made by the source's calls while they hold the lock,
-/// since the warm-up ended. Other threads can allocate meanwhile, so these are counts of every
-/// thread's allocations in those windows, which the lock keeps short.
+/// The allocations, internal and PSRAM, made by the link thread inside the source's calls,
+/// while it holds the lock, since the warm-up ended. Other threads' allocations meanwhile are
+/// not counted.
 #[cfg(feature = "count-allocs")]
 static SOURCE_ALLOCS: [std::sync::atomic::AtomicUsize; 2] = [
     std::sync::atomic::AtomicUsize::new(0),
@@ -225,7 +225,7 @@ fn count_batch() {
     } else if n == WARM + WINDOW {
         let [internal, psram] = SOURCE_ALLOCS.each_ref().map(|t| t.load(Ordering::Relaxed));
         log::info!(
-            "log: the source's calls made {internal} allocations in internal memory and {psram} in PSRAM over {WINDOW} batches"
+            "log: the link thread's allocations inside the source's calls: {internal} internal, {psram} PSRAM over {WINDOW} batches"
         );
     }
     if n <= WARM + WINDOW {
@@ -306,25 +306,26 @@ fn hold() -> Option<Held> {
     Some(Held {
         store,
         #[cfg(feature = "count-allocs")]
-        allocs_from: None,
+        counting: false,
     })
 }
 
 /// The store under its lock, held by the task that [`HOLDER`] names until this is dropped.
 struct Held {
     store: MutexGuard<'static, Option<Store<'static>>>,
-    /// The allocation counts when [`Held::count_allocs`] was called.
+    /// Whether [`Held::count_allocs`] was called, so this task's allocations are watched.
     #[cfg(feature = "count-allocs")]
-    allocs_from: Option<[usize; 2]>,
+    counting: bool,
 }
 
 impl Held {
-    /// In a `count-allocs` build, adds the allocations made from here until the lock is
-    /// released to [`SOURCE_ALLOCS`]. Does nothing in other builds.
+    /// In a `count-allocs` build, adds the allocations this thread makes from here until the
+    /// lock is released to [`SOURCE_ALLOCS`]. Does nothing in other builds.
     fn count_allocs(&mut self) {
         #[cfg(feature = "count-allocs")]
         {
-            self.allocs_from = Some(crate::alloc::calls());
+            crate::alloc::watch();
+            self.counting = true;
         }
     }
 }
@@ -335,10 +336,9 @@ impl Drop for Held {
     /// A held lock that was counting adds its allocations here, still under the lock.
     fn drop(&mut self) {
         #[cfg(feature = "count-allocs")]
-        if let Some(before) = self.allocs_from {
-            let after = crate::alloc::calls();
-            for ((total, before), after) in SOURCE_ALLOCS.iter().zip(before).zip(after) {
-                total.fetch_add(after.wrapping_sub(before), Ordering::Relaxed);
+        if self.counting {
+            for (total, made) in SOURCE_ALLOCS.iter().zip(crate::alloc::unwatch()) {
+                total.fetch_add(made, Ordering::Relaxed);
             }
         }
         HOLDER.store(ptr::null_mut(), Ordering::Relaxed);
