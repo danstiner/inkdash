@@ -42,10 +42,10 @@ impl Pages {
     }
 
     /// Restarts the idle time at `now` if a page is open, whatever was touched. Nothing
-    /// happens when none is open.
+    /// happens when none is open, or when `now` is before the last touch.
     pub fn touched(&mut self, now: Duration) {
         if let Some((_, last)) = &mut self.open {
-            *last = now;
+            *last = (*last).max(now);
         }
     }
 
@@ -55,13 +55,13 @@ impl Pages {
         self.open.map(|(_, last)| last.saturating_add(self.idle))
     }
 
-    /// Closes the open page if the idle time has passed since the last touch, and says whether
-    /// it did. A `now` before the last touch counts as no time passed.
+    /// Closes the open page once `now` reaches [`closes_at`](Self::closes_at), and says whether
+    /// it did.
     pub fn tick(&mut self, now: Duration) -> bool {
         let Some((_, last)) = self.open else {
             return false;
         };
-        if now.saturating_sub(last) >= self.idle {
+        if now >= last.saturating_add(self.idle) {
             self.open = None;
             true
         } else {
@@ -177,16 +177,19 @@ mod tests {
         assert!(!pages.tick(s(10)));
         assert!(!pages.tick(Duration::ZERO));
         assert_eq!(pages.page(), Some(PageKind::Calendar));
-        // A touch from before the last one restarts the idle time there.
+        // A touch reported with a time before the last one leaves the idle time as it was.
         pages.touched(s(500));
-        assert_eq!(pages.closes_at(), Some(s(560)));
-        assert!(!pages.tick(s(100)));
+        assert_eq!(pages.closes_at(), Some(s(1060)));
+        assert!(!pages.tick(s(1059)));
+        assert!(pages.tick(s(1060)));
     }
 
     #[test]
     fn the_largest_times_do_not_overflow() {
-        let pages = open_at(Duration::MAX, Duration::MAX);
+        let mut pages = open_at(Duration::MAX, Duration::MAX);
         assert_eq!(pages.closes_at(), Some(Duration::MAX));
+        // It closes at the time `closes_at` names, even when that time is the largest there is.
+        assert!(pages.tick(Duration::MAX));
     }
 
     // Every time taken is a `Duration`, so a wall-clock time (`SystemTime`) cannot be passed:
