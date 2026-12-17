@@ -33,7 +33,10 @@
 //! - The check-in boot with the done flag found stays up instead of running again: the link
 //!   drains the store so the results reach the add-on, and the next offer is taken. With no
 //!   settings it waits, too: its results are on the serial console for a USB bench, and a power
-//!   cycle starts another run. The done flag is gone once this boot has read it.
+//!   cycle starts another run. It writes the done flag again on entry, so a reset that writes no
+//!   words (the watcher's reboot after an hour without contact, a panic) leads to another
+//!   check-in after a run, never to the cases again. Only the restart for an offer clears it, by
+//!   writing both words, so the new build checks in plainly.
 //! - A check-in after a cold reset (a power-on, or the reset after a flash over USB) takes no
 //!   offers, see [`takes_offers`]: the device is new, and the run it was flashed for comes first.
 //!   Check-ins after a software restart, which a Wi-Fi update and a run both end in, take them.
@@ -56,8 +59,9 @@ pub const CONFIRMED_WAIT: Duration = Duration::from_secs(10);
 /// pending waits before it restarts into a run.
 pub const SILENT_WAIT: Duration = Duration::from_secs(30);
 
-/// How long a run boot may take before it restarts so that the results so far are sent.
-pub const RUN_LIMIT: Duration = Duration::from_secs(20 * 60);
+/// How long a run boot may take before it restarts so that the results so far are sent. The
+/// longest run measured, the clock build's, takes about 16 minutes; the limit only catches a hang.
+pub const RUN_LIMIT: Duration = Duration::from_secs(30 * 60);
 
 /// Which boot this is, from the two words as they were found. The run flag wins if both are set.
 /// The caller then clears both words and writes [`entry_words`] for the boot it got.
@@ -83,12 +87,14 @@ pub enum Boot {
 /// The words, `(run, done)`, a boot writes right after it has read and cleared both. A run boot
 /// sets the done flag so that a reset before the run ends leads to a report, not another run;
 /// one that is a threshold of a sweep (`sweeping`) sets the run flag, so that a reset before it
-/// ends leads to the next threshold's run.
+/// ends leads to the next threshold's run. A check-in after a run keeps the done flag, so that
+/// any reset before it ends leads to another such check-in.
 pub fn entry_words(boot: Boot, sweeping: bool) -> (u32, u32) {
     match (boot, sweeping) {
         (Boot::Run, true) => (RUN_FLAG, 0),
         (Boot::Run, false) => (0, DONE_FLAG),
-        (Boot::CheckIn | Boot::CheckInDone, _) => (0, 0),
+        (Boot::CheckIn, _) => (0, 0),
+        (Boot::CheckInDone, _) => (0, DONE_FLAG),
     }
 }
 
@@ -124,7 +130,7 @@ pub struct CheckIn {
 pub enum Why {
     /// The next boot is a run boot: the run flag is set first.
     Run,
-    /// The offer is written; the restart loads it. No flag is set.
+    /// The offer is written; the restart loads it. Both flags are cleared.
     Offer,
     /// The cases ended: the done flag is set first.
     Done,
@@ -133,7 +139,7 @@ pub enum Why {
 }
 
 impl Why {
-    /// The words, `(run, done)`, to write just before the restart.
+    /// The words, `(run, done)`, to write just before the restart. They replace both words.
     pub fn words(self) -> (u32, u32) {
         match self {
             Why::Run => (RUN_FLAG, 0),
@@ -255,9 +261,23 @@ mod tests {
         assert_eq!(next(Why::Done), Done);
         assert_eq!(next(Why::TimedOut), Done);
         assert_eq!(next(Why::Offer), Plain);
-        // A check-in boot writes no flag on entry, so a warm reset in it gives a plain check-in.
+        // A plain check-in writes no flag on entry, so a warm reset in it gives a plain check-in.
         assert_eq!(entry_words(Plain, false), (0, 0));
-        assert_eq!(entry_words(Done, false), (0, 0));
+        assert_eq!(boot(0, 0, Warm), Plain);
+    }
+
+    #[test]
+    fn a_check_in_after_a_run_stays_one_across_any_warm_reset() {
+        // Its entry words keep the done flag, so a reset that writes none (the watcher's reboot
+        // after an hour without contact, a panic) leads to the same kind of check-in again.
+        let (run, done) = entry_words(Done, false);
+        assert_eq!((run, done), (0, DONE_FLAG));
+        assert_eq!(boot(run, done, Warm), Done);
+        // A power cycle ignores it.
+        assert_eq!(boot(run, done, Cold), Plain);
+        // The restart for an offer replaces both words, so the new build checks in plainly.
+        let (run, done) = Why::Offer.words();
+        assert_eq!(boot(run, done, Warm), Plain);
     }
 
     #[test]
@@ -265,8 +285,7 @@ mod tests {
         // A power cycle leaves the done word; the check-in boot ignores it and clears it, then
         // takes an offer and restarts warm with no flag: the new build checks in plainly.
         assert_eq!(boot(0, DONE_FLAG, Cold), Plain);
-        let (run, done) = entry_words(Plain, false);
-        let (run, done) = (run | Why::Offer.words().0, done | Why::Offer.words().1);
+        let (run, done) = Why::Offer.words();
         assert_eq!(boot(run, done, Warm), Plain);
     }
 
@@ -664,11 +683,11 @@ mod tests {
         let cases = [
             ("started", 0, false, false, Wait),
             ("running", 600, false, false, Wait),
-            ("one second short", 20 * 60 - 1, false, false, Wait),
-            ("the limit", 20 * 60, false, false, Restart(Why::TimedOut)),
+            ("one second short", 30 * 60 - 1, false, false, Wait),
+            ("the limit", 30 * 60, false, false, Restart(Why::TimedOut)),
             (
                 "past the limit",
-                21 * 60,
+                31 * 60,
                 false,
                 false,
                 Restart(Why::TimedOut),
@@ -676,13 +695,13 @@ mod tests {
             ("ended early", 60, true, false, Restart(Why::Done)),
             (
                 "ended at the limit",
-                20 * 60,
+                30 * 60,
                 true,
                 false,
                 Restart(Why::Done),
             ),
             ("sweep, running", 600, false, true, Wait),
-            ("sweep, the limit", 20 * 60, false, true, Restart(Why::Run)),
+            ("sweep, the limit", 30 * 60, false, true, Restart(Why::Run)),
         ];
         for (name, s, ended, sweeping, want) in cases {
             let seen = Run {
