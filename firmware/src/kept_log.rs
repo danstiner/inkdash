@@ -20,6 +20,10 @@
 //! on. Without it the newest lines, or the header that counts them, could be lost at a panic or
 //! a watchdog reset, or reach PSRAM in the wrong order.
 //!
+//! The store keeps lines in the order they reach [`push`], which can differ from the order on
+//! the console when two threads log at once: each line carries its own time, and a line's
+//! sequence number is not an ordering by time.
+//!
 //! One lock guards the store, and a push waits for it, so no line is left out because the link
 //! is reading. See [`hold`] for why no task can wait on it for ever.
 
@@ -59,11 +63,10 @@ pub fn open() {
     // is written.
     let (store, opened) = Store::open_with(take_bytes(), id, &mut write_back);
     let (id, boot) = (store.id(), store.boot());
-    // Nothing holds the lock yet, so this always gets it. The lines below are logged after it
-    // is released.
-    if let Some(mut held) = hold() {
-        *held.store = Some(store);
-    }
+    // The lines below are logged after the lock is released.
+    let mut held = hold().expect("nothing holds the log's lock at open");
+    *held.store = Some(store);
+    drop(held);
     let reason = rtc::reset_reason();
     match opened {
         Opened::Kept {
@@ -123,18 +126,13 @@ impl Logs for Source {
         if out.len() < 2 + logstore::MAX_TEXT {
             return None;
         }
-        let taken = counted(|| take(store, from, out))?;
+        let taken = take(store, from, out)?;
         self.taken = Some(taken);
         Some(taken)
     }
 
     fn acknowledge(&mut self, store: u32, next: u32) {
-        let now = counted(|| {
-            let mut held = hold()?;
-            let kept = held.store.as_mut()?;
-            kept.acknowledge_with(store, next, &mut write_back);
-            Some((kept.id(), kept.boot()))
-        });
+        let now = acknowledged(store, next);
         // The lock is released: from here the call may log.
         #[cfg(feature = "count-allocs")]
         count_batch();
@@ -168,9 +166,20 @@ impl Source {
     }
 }
 
+/// Acknowledges the lines before `next` of the store `store`, under its lock. Returns the
+/// store's id and boot, if the store is open.
+fn acknowledged(store: u32, next: u32) -> Option<(u32, u32)> {
+    let mut held = hold()?;
+    held.count_allocs();
+    let kept = held.store.as_mut()?;
+    kept.acknowledge_with(store, next, &mut write_back);
+    Some((kept.id(), kept.boot()))
+}
+
 /// Takes the next batch out of the store, under its lock, if a line waits.
 fn take(store: Option<u32>, from: u32, out: &mut [u8]) -> Option<Taken> {
     let mut held = hold()?;
+    held.count_allocs();
     let kept = held.store.as_mut()?;
     let batch = kept.batch_with(store, from, out.len(), &mut write_back);
     if batch.is_empty() {
@@ -187,26 +196,9 @@ fn take(store: Option<u32>, from: u32, out: &mut [u8]) -> Option<Taken> {
     })
 }
 
-/// Runs a call of the source. In a `count-allocs` build, adds the allocations it made to
-/// [`SOURCE_ALLOCS`].
-#[cfg(not(feature = "count-allocs"))]
-fn counted<T>(call: impl FnOnce() -> T) -> T {
-    call()
-}
-
-#[cfg(feature = "count-allocs")]
-fn counted<T>(call: impl FnOnce() -> T) -> T {
-    let before = crate::alloc::calls();
-    let out = call();
-    let after = crate::alloc::calls();
-    for ((total, before), after) in SOURCE_ALLOCS.iter().zip(before).zip(after) {
-        total.fetch_add(after.wrapping_sub(before), Ordering::Relaxed);
-    }
-    out
-}
-
-/// The allocations, internal and PSRAM, made inside the source's calls since the warm-up ended.
-/// Allocations of other threads during a call count too, but the calls are short.
+/// The allocations, internal and PSRAM, made by the source's calls while they hold the lock,
+/// since the warm-up ended. Other threads can allocate meanwhile, so these are counts of every
+/// thread's allocations in those windows, which the lock keeps short.
 #[cfg(feature = "count-allocs")]
 static SOURCE_ALLOCS: [std::sync::atomic::AtomicUsize; 2] = [
     std::sync::atomic::AtomicUsize::new(0),
@@ -311,18 +303,44 @@ fn hold() -> Option<Held> {
     }
     let store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
     HOLDER.store(me, Ordering::Relaxed);
-    Some(Held { store })
+    Some(Held {
+        store,
+        #[cfg(feature = "count-allocs")]
+        allocs_from: None,
+    })
 }
 
 /// The store under its lock, held by the task that [`HOLDER`] names until this is dropped.
 struct Held {
     store: MutexGuard<'static, Option<Store<'static>>>,
+    /// The allocation counts when [`Held::count_allocs`] was called.
+    #[cfg(feature = "count-allocs")]
+    allocs_from: Option<[usize; 2]>,
+}
+
+impl Held {
+    /// In a `count-allocs` build, adds the allocations made from here until the lock is
+    /// released to [`SOURCE_ALLOCS`]. Does nothing in other builds.
+    fn count_allocs(&mut self) {
+        #[cfg(feature = "count-allocs")]
+        {
+            self.allocs_from = Some(crate::alloc::calls());
+        }
+    }
 }
 
 impl Drop for Held {
     /// Clears [`HOLDER`] while the lock is still held: the guard is dropped, and the lock
     /// released, after this returns. Cleared any later, it could wipe the next holder's mark.
+    /// A held lock that was counting adds its allocations here, still under the lock.
     fn drop(&mut self) {
+        #[cfg(feature = "count-allocs")]
+        if let Some(before) = self.allocs_from {
+            let after = crate::alloc::calls();
+            for ((total, before), after) in SOURCE_ALLOCS.iter().zip(before).zip(after) {
+                total.fetch_add(after.wrapping_sub(before), Ordering::Relaxed);
+            }
+        }
         HOLDER.store(ptr::null_mut(), Ordering::Relaxed);
     }
 }

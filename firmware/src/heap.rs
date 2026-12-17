@@ -83,3 +83,21 @@ pub fn stack_left() -> usize {
     // SAFETY: a null handle asks for the calling task.
     unsafe { esp_idf_svc::sys::uxTaskGetStackHighWaterMark(core::ptr::null_mut()) as usize }
 }
+
+/// Logs how much of the system event loop task's stack has been used. Its callbacks, which
+/// include esp-idf-svc's, run on that stack and may log, and ESP-IDF's size for it is
+/// `CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE`. Logs nothing if the task is not running.
+pub fn log_event_task_stack() {
+    // SAFETY: the name is a NUL-terminated string; the lookup only reads the task list.
+    let task = unsafe { sys::xTaskGetHandle(c"sys_evt".as_ptr()) };
+    if task.is_null() {
+        return;
+    }
+    // SAFETY: `task` is a live task's handle, and the event loop task is never deleted.
+    let free = unsafe { sys::uxTaskGetStackHighWaterMark(task) } as usize;
+    let size = sys::CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE as usize;
+    log::info!(
+        "stack: event task, {size} bytes, high-water {} bytes used, {free} free",
+        size.saturating_sub(free)
+    );
+}

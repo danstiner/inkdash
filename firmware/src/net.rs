@@ -348,6 +348,7 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
                 );
             }
             heap::log("linked");
+            heap::log_event_task_stack();
             log::debug!(
                 "link stack high-water mark {} of {LINK_STACK} bytes used",
                 LINK_STACK - heap::stack_left()
