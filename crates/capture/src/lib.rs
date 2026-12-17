@@ -6,7 +6,7 @@
 //! so a reader of the bytes needs no knowledge of the panel.
 //!
 //! [`Encoder`] codes those bytes into pieces of at most a given size, one piece at a time into
-//! the caller's buffer. It allocates nothing and stages nothing: it reads the words in place.
+//! the caller's buffer. It allocates nothing: it reads the source through a small fixed window.
 //! [`Decoder`] puts the pieces back, checks the length, and hashes the bytes with
 //! 32-bit FNV-1a ([`Fnv`]), the hash the encoder keeps as it goes, so the receiver can check the
 //! end.

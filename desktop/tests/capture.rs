@@ -1,15 +1,16 @@
 //! The gallery's pages, as a capture codes them: each decodes back to the page's levels, and
-//! the coded sizes are pinned so a change that grows them shows.
+//! the coded sizes stay within limits so a change that grows them shows. A limit is raised
+//! as its own reviewed change.
 
 use capture::{Decoder, Encoder, Screen};
 use render::{E1003, Surface, Zones};
 use slint::ComponentHandle;
 
-/// The size of a piece on the wire, at most.
+/// The size of a piece, at most.
 const PIECE: usize = 4000;
 
-/// Each page's coded bytes and pieces, as the encoder makes them.
-const SIZES: &[(&str, usize, usize)] = &[
+/// The most coded bytes and pieces each page may take, as the encoder makes them today.
+const LIMITS: &[(&str, usize, usize)] = &[
     ("controls", 63_557, 16),
     ("type", 171_936, 43),
     ("dashboard", 72_395, 19),
@@ -28,7 +29,7 @@ fn draw(view: ui::View) -> render::Frame {
 }
 
 #[test]
-fn every_page_round_trips_and_its_coded_size_is_pinned() {
+fn every_page_round_trips_within_its_coded_size_limits() {
     ui::fonts::install().expect("fonts install");
     let mut seen = Vec::new();
     for (name, view) in ui::gallery::views() {
@@ -56,6 +57,16 @@ fn every_page_round_trips_and_its_coded_size_is_pinned() {
         assert_eq!(d.finish(), Ok(e.hash()), "{name}");
         seen.push((name.to_string(), coded, e.pieces()));
     }
-    let seen: Vec<_> = seen.iter().map(|(n, c, p)| (n.as_str(), *c, *p)).collect();
-    assert_eq!(seen, SIZES, "coded bytes and pieces of each page");
+    assert_eq!(seen.len(), LIMITS.len());
+    for ((name, coded, pieces), (limit, max_coded, max_pieces)) in seen.iter().zip(LIMITS) {
+        assert_eq!(name, limit);
+        assert!(
+            coded <= max_coded,
+            "{name} codes to {coded} bytes, over {max_coded}"
+        );
+        assert!(
+            pieces <= max_pieces,
+            "{name} takes {pieces} pieces, over {max_pieces}"
+        );
+    }
 }

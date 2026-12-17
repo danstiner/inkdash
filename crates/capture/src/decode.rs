@@ -9,6 +9,8 @@ pub enum Error {
     Long,
     /// The pieces ended with `have` of the `want` bytes.
     Short { have: usize, want: usize },
+    /// The caller's buffer holds `have` bytes, fewer than the frame's `want`.
+    Room { have: usize, want: usize },
 }
 
 /// Decodes one piece into `out`, which must hold what it decodes to; returns that length.
@@ -16,22 +18,27 @@ pub fn decode_piece(piece: &[u8], out: &mut [u8]) -> Result<usize, Error> {
     let (mut r, mut w) = (0, 0);
     while r < piece.len() {
         let first = piece[r];
-        let (n, token) = match first {
-            0..=0x7F => (usize::from(first) + 1, 1),
+        // The token's size in the piece, and what it decodes to: a literal span or a run.
+        let (size, n, literal) = match first {
+            0..=0x7F => (usize::from(first) + 2, usize::from(first) + 1, true),
             LONG => match piece.get(r + 1..r + 4) {
-                Some(&[_, lo, hi]) => (usize::from(u16::from_le_bytes([lo, hi])) + MIN_LONG, 2),
+                Some(&[_, lo, hi]) => (
+                    4,
+                    usize::from(u16::from_le_bytes([lo, hi])) + MIN_LONG,
+                    false,
+                ),
                 _ => return Err(Error::Cut),
             },
-            _ => (usize::from(first) - RUN_BASE, 2),
+            _ => (2, usize::from(first) - RUN_BASE, false),
         };
+        let token = piece.get(r..r + size).ok_or(Error::Cut)?;
         let dest = out.get_mut(w..w + n).ok_or(Error::Long)?;
-        if first <= 0x7F {
-            dest.copy_from_slice(piece.get(r + 1..r + 1 + n).ok_or(Error::Cut)?);
-            r += 1 + n;
+        if literal {
+            dest.copy_from_slice(&token[1..]);
         } else {
-            dest.fill(*piece.get(r + 1).ok_or(Error::Cut)?);
-            r += token + usize::from(first == LONG) * 2;
+            dest.fill(token[1]);
         }
+        r += size;
         w += n;
     }
     Ok(w)
@@ -54,9 +61,18 @@ impl Decoder {
         }
     }
 
-    /// Decodes the next piece into `frame[..len]`, after what the earlier pieces gave.
+    /// Decodes the next piece into `frame[..len]`, after what the earlier pieces gave. `frame`
+    /// must hold the whole frame.
     pub fn feed(&mut self, piece: &[u8], frame: &mut [u8]) -> Result<(), Error> {
-        let rest = frame[..self.len].get_mut(self.at..).ok_or(Error::Long)?;
+        let have = frame.len();
+        let rest = frame
+            .get_mut(..self.len)
+            .ok_or(Error::Room {
+                have,
+                want: self.len,
+            })?
+            .get_mut(self.at..)
+            .ok_or(Error::Long)?;
         let n = decode_piece(piece, rest)?;
         self.hash.update(&rest[..n]);
         self.at += n;

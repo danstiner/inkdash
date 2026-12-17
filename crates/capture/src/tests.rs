@@ -146,6 +146,20 @@ fn a_frame_in_pieces_is_equal_to_the_panels_own_unpack() {
         let mut row = vec![0; screen.row_bytes()];
         screen.row(3, &mut row);
         assert_eq!(row, want[3 * row.len()..4 * row.len()]);
+        // Fills from any start, across rows, agree with `at`.
+        for from in [
+            0,
+            1,
+            row.len() - 1,
+            row.len(),
+            row.len() + 1,
+            want.len() - 5,
+        ] {
+            let mut got = [0; 7];
+            let n = screen.fill(from, &mut got);
+            assert_eq!(n, 7.min(want.len() - from));
+            assert_eq!(got[..n], want[from..from + n]);
+        }
         round_trip_screen(&screen, &want);
     }
 }
@@ -211,4 +225,31 @@ fn a_frame_of_a_panel_is_the_same_bytes_as_its_unpacked_levels() {
     let screen = Screen::new(&frame.levels, E1003.width, E1003.mirror_x).unwrap();
     assert_eq!(screen.len(), 1_314_144);
     assert!((0..screen.len()).all(|i| screen.at(i) == 0xFF));
+}
+
+#[test]
+#[should_panic(expected = "a row buffer is a row long")]
+fn a_row_buffer_of_the_wrong_length_panics() {
+    let words = [0u16; 8];
+    let screen = Screen::new(&words, 8, true).unwrap();
+    screen.row(1, &mut [0; 5]);
+}
+
+#[test]
+fn a_frame_buffer_shorter_than_the_frame_is_an_error() {
+    let mut d = Decoder::new(10);
+    assert_eq!(
+        d.feed(&[0, 1], &mut [0; 9]),
+        Err(Error::Room { have: 9, want: 10 })
+    );
+}
+
+#[test]
+fn a_literal_cut_near_the_frames_end_is_cut_not_long() {
+    // Room for three bytes, a literal of four with only two in the piece.
+    assert_eq!(decode_piece(&[3, 1, 2], &mut [0; 3]), Err(Error::Cut));
+    assert_eq!(
+        decode_piece(&[3, 1, 2, 3, 4], &mut [0; 3]),
+        Err(Error::Long)
+    );
 }

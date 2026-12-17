@@ -17,4 +17,4 @@ order, are the frame:
 | `0x80..=0xFE` | one byte `b`                          | `b`, `first - 0x7D` times (3 to 129) |
 | `0xFF`        | `b`, then `m` as 16 bits, low byte first | `b`, `m + 130` times (130 to 65,665) |
 
-The smallest piece the encoder works in is 2 bytes; the link sends them at most 4,000 bytes.
+The smallest piece the encoder works in is 2 bytes; the largest is the caller's buffer.
