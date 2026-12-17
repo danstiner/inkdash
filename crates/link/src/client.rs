@@ -10,6 +10,7 @@ use tungstenite::handshake::client::{ClientHandshake, generate_key};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Bytes, Error, HandshakeError, Message, WebSocket, http};
 
+use crate::logs::{Feed, Logs};
 use crate::pull::{Heard, Lost, Pace, Peer, Pulled, Target, pull};
 use crate::report::REPORT_BYTES;
 use crate::start::{Facts, may_start};
@@ -259,6 +260,10 @@ fn timed_out(e: &Error) -> bool {
 /// A pull holds the loop, so the next pass waits for it; state frames that arrive between
 /// chunks go through the same `link` and `sink`, so the dashboard keeps updating. A second
 /// `Offer` while one stands, waiting or mid-pull, fails the first with `Protocol` and drops both.
+///
+/// `logs` sends the device's log lines from its source, one batch in flight at a time, as its
+/// mode says and never during a pull. Each connection starts from the first line the add-on has
+/// not acknowledged.
 #[allow(
     clippy::too_many_arguments,
     reason = "each one is a different thing the session needs"
@@ -270,11 +275,12 @@ pub fn session<S: Read + Write>(
     report: Option<Report>,
     changed: &mut impl FnMut() -> Option<Report>,
     updates: &mut impl Updates,
+    logs: &mut Feed<impl Logs>,
     link: &mut Link,
     sink: &mut impl FnMut(Change, &Link),
 ) -> End {
     let end = run_session(
-        stream, settings, timing, report, changed, updates, link, sink,
+        stream, settings, timing, report, changed, updates, logs, link, sink,
     );
     match end {
         End::Closed => link.closed(Instant::now()),
@@ -294,6 +300,7 @@ fn run_session<S: Read + Write>(
     report: Option<Report>,
     changed: &mut impl FnMut() -> Option<Report>,
     updates: &mut impl Updates,
+    logs: &mut Feed<impl Logs>,
     link: &mut Link,
     sink: &mut impl FnMut(Change, &Link),
 ) -> End {
@@ -363,7 +370,9 @@ fn run_session<S: Read + Write>(
     let mut sent = report;
     let mut last_heard = opened;
     let mut pinged: Option<Instant> = None;
+    logs.begin();
     loop {
+        let mut heard = false;
         match ws.read() {
             Ok(Message::Close(_)) => return closed("the add-on closed it"),
             Ok(message) => {
@@ -371,6 +380,7 @@ fn run_session<S: Read + Write>(
                 last_heard = now;
                 pinged = None;
                 if let Message::Binary(frame) = message {
+                    heard = true;
                     for change in link.heard(&frame, now) {
                         sink(change, link);
                     }
@@ -412,6 +422,16 @@ fn run_session<S: Read + Write>(
                 return closed("the report could not be sent");
             }
             sent = Some(now);
+        }
+        // A batch goes before the redraw a frame caused, so its acknowledgement can come back
+        // during it.
+        if let Some(logged) = link.take_logged() {
+            logs.logged(logged);
+        }
+        if let Some(frame) = logs.next(heard, Instant::now())
+            && !send_frame(&mut ws, frame)
+        {
+            return closed("a log batch could not be sent");
         }
         let now = Instant::now();
         for change in link.tick(now) {
@@ -633,6 +653,15 @@ fn send_outcome<S: Read + Write>(ws: &mut WebSocket<S>, offer: &Offer, verdict: 
     }
 }
 
+/// Sends one encoded frame. A write that would block stays queued and goes out with the next
+/// flush.
+fn send_frame<S: Read + Write>(ws: &mut WebSocket<S>, frame: &[u8]) -> bool {
+    match ws.send(Message::Binary(Bytes::copy_from_slice(frame))) {
+        Ok(()) => true,
+        Err(e) => timed_out(&e),
+    }
+}
+
 /// Encodes into a buffer on the stack. Only the socket's copy of the message is made, once
 /// per connection. A write that would block stays queued and goes out with the next flush.
 fn send_report<S: Read + Write>(ws: &mut WebSocket<S>, report: Report) -> bool {
@@ -688,6 +717,7 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
     report: &mut impl FnMut() -> Option<Report>,
     changed: &mut impl FnMut() -> Option<Report>,
     updates: &mut impl Updates,
+    logs: &mut Feed<impl Logs>,
     link: &mut Link,
     sink: &mut impl FnMut(Change, &Link),
     world: &mut World<N, Z>,
@@ -698,7 +728,7 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
             // Asked once the connection is open, so it says what is known now.
             let report = report();
             session(
-                stream, settings, timing, report, changed, updates, link, sink,
+                stream, settings, timing, report, changed, updates, logs, link, sink,
             );
         }
         Err(e) if e.kind() == io::ErrorKind::Unsupported => {
@@ -722,7 +752,7 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
 /// each connection opens (never for one that fails) and sent on it, and it must not block;
 /// `changed` says what it runs now, `Some` only when a fact may have changed, and a connection
 /// sends it again if it differs from what it sent; `updates` takes offered images (see `session`);
-/// `sink` gets each change and must not block.
+/// `logs` sends the device's log lines (see `session`); `sink` gets each change and must not block.
 #[allow(
     clippy::too_many_arguments,
     reason = "each one is a different thing the link needs"
@@ -734,6 +764,7 @@ pub fn run<S: Read + Write>(
     mut report: impl FnMut() -> Option<Report>,
     mut changed: impl FnMut() -> Option<Report>,
     mut updates: impl Updates,
+    mut logs: Feed<impl Logs>,
     mut sink: impl FnMut(Change, &Link),
     mut link: Link,
 ) -> ! {
@@ -750,6 +781,7 @@ pub fn run<S: Read + Write>(
             &mut report,
             &mut changed,
             &mut updates,
+            &mut logs,
             &mut link,
             &mut sink,
             &mut world,
@@ -799,6 +831,7 @@ mod tests {
                 &mut || None,
                 &mut || None,
                 &mut Idle,
+                &mut Feed::off(),
                 &mut link,
                 &mut |c, _| seen.push(c),
                 &mut world,
@@ -832,6 +865,7 @@ mod tests {
                 },
                 &mut || None,
                 &mut Idle,
+                &mut Feed::off(),
                 &mut link,
                 &mut |_, _| {},
                 &mut world,
@@ -871,6 +905,7 @@ mod tests {
                 &mut || None,
                 &mut || None,
                 &mut Idle,
+                &mut Feed::off(),
                 &mut link,
                 &mut |c, _| seen.push(c),
                 &mut world,

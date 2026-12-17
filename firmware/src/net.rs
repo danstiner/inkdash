@@ -361,6 +361,7 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
         running,
         || ota::take_facts_changed().then(running).flatten(),
         updates,
+        link::Feed::off(),
         sink,
         Link::new(STATE_BYTES),
     )
