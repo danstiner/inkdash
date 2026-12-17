@@ -1,11 +1,11 @@
 pub mod clock;
 pub mod dashboard;
+pub mod empty_day;
 pub mod fonts;
 #[cfg(feature = "gallery")]
 pub mod gallery;
 pub mod icons;
 pub mod pages;
-pub mod quote;
 pub mod strings;
 pub mod weather;
 pub mod weather_widget;

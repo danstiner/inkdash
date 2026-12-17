@@ -1,4 +1,5 @@
-//! The quote of the day: one of the public-domain quotes of strings.in, by the local date.
+//! The quote an empty calendar day shows: one of the public-domain quotes about an idle day in
+//! strings.in, by the local date.
 
 use localepack::Strings;
 use protocol::Date;
@@ -26,14 +27,14 @@ pub fn quote<'a>(pack: Option<Strings<'a>>, date: Date) -> Quote<'a> {
 /// The quotes, in order, as (text key, author key). A quote is added or dropped here and in
 /// strings.in.
 const QUOTES: [(Key, Key); 8] = [
-    (Key::PackQuote1, Key::PackQuote1Author),
-    (Key::PackQuote2, Key::PackQuote2Author),
-    (Key::PackQuote3, Key::PackQuote3Author),
-    (Key::PackQuote4, Key::PackQuote4Author),
-    (Key::PackQuote5, Key::PackQuote5Author),
-    (Key::PackQuote6, Key::PackQuote6Author),
-    (Key::PackQuote7, Key::PackQuote7Author),
-    (Key::PackQuote8, Key::PackQuote8Author),
+    (Key::PackEmptyDayQuote1, Key::PackEmptyDayQuote1Author),
+    (Key::PackEmptyDayQuote2, Key::PackEmptyDayQuote2Author),
+    (Key::PackEmptyDayQuote3, Key::PackEmptyDayQuote3Author),
+    (Key::PackEmptyDayQuote4, Key::PackEmptyDayQuote4Author),
+    (Key::PackEmptyDayQuote5, Key::PackEmptyDayQuote5Author),
+    (Key::PackEmptyDayQuote6, Key::PackEmptyDayQuote6Author),
+    (Key::PackEmptyDayQuote7, Key::PackEmptyDayQuote7Author),
+    (Key::PackEmptyDayQuote8, Key::PackEmptyDayQuote8Author),
 ];
 
 #[cfg(test)]
