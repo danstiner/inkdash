@@ -289,7 +289,8 @@ impl Output {
         Output { path, last: None }
     }
 
-    /// Writes `image` unless it is the one already written, and says so at info.
+    /// Writes `image` unless it is the one already written. A write for a new minute is routine
+    /// and logged at trace; one for a state or the offline mark at info.
     fn put(&mut self, image: Image, at: UtcMillis, cause: Cause) -> io::Result<()> {
         if self.last.as_ref() == Some(&image) {
             log::trace!("{cause}: the picture is unchanged");
@@ -299,7 +300,16 @@ impl Output {
         let part = self.path.with_extension("part.png");
         write_png(&part, &image)?;
         std::fs::rename(&part, &self.path)?;
-        log::info!("wrote {} at {}: {cause}", self.path.display(), utc(at));
+        let level = match cause {
+            Cause::Minute => log::Level::Trace,
+            Cause::State | Cause::Offline => log::Level::Info,
+        };
+        log::log!(
+            level,
+            "wrote {} at {}: {cause}",
+            self.path.display(),
+            utc(at)
+        );
         self.last = Some(image);
         Ok(())
     }
