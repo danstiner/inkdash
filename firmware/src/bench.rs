@@ -121,8 +121,11 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     }
     #[cfg(feature = "sweep")]
     if let Some(&limit) = THRESHOLD.get() {
-        if let Err(e) = sweep_draws(limit) {
-            log::error!("sweep [{limit}]: failed: {e:?}");
+        match sweep_draws(limit) {
+            // The pages drew, so the pack did no harm: its crash guard comes down before the
+            // restart, or the next threshold would refuse the pack.
+            Ok(()) => crate::ota::first_frame(),
+            Err(e) => log::error!("sweep [{limit}]: failed: {e:?}"),
         }
         // The next boot takes the next threshold.
         esp_idf_svc::hal::delay::FreeRtos::delay_ms(200);
