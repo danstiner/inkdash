@@ -390,7 +390,9 @@ where
     /// are dropped and the others are packed to four bits a pixel, one row at a time. The area's
     /// x is mirrored as a load's is, and no pixels are reordered.
     ///
-    /// A read keeps about 1.4 KB on the stack: one packed row and the bytes of one chunk.
+    /// Measured on the board, a whole screen (1,314,144 words) takes about 2.7 s and a 400 x 100
+    /// area about 180 ms. A read keeps about 1.4 KB on the stack: one packed row and the bytes
+    /// of one chunk.
     pub fn read_area<E>(
         &mut self,
         area: Area,

@@ -47,12 +47,14 @@ Measured on the board:
 Measured on the board:
 
 - The memory holds a byte a pixel, the level in the high nibble, in rows of the screen's width. A 16-bit word read holds two pixels, the first in the low byte.
+- A whole screen (1,314,144 words) reads in about 2.7 s and a 400 x 100 area in about 180 ms.
 
 `It8951::read_area` reads an area back at 10 MHz, a row at a time:
 
 - It calls back once per row, top to bottom, with the row's words as a load sends them, four pixels to a word. The rows of an area just loaded are the loaded words, mirrored panel or not.
 - A burst is a command with the address and the length in words, a start command, one frame of words, and an end command. The words from the area's first to its last are read in bursts of up to 4,096 words and those between its rows are dropped, so a narrow area costs the clock of the rows it spans, not a command pair a row.
 - A row callback that fails ends the read with its error, after the burst in progress is read to its end and dropped.
+- The callback runs inside a burst with chip-select held, so a caller that waits in it holds the bus.
 - A read holds one row and keeps about 1.4 KB on the stack.
 - The `bench,clock` build's clock steps use it to compare what each load left in the memory with a reference read.
 
