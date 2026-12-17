@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use crate::{NOTE_EVERY, Note, Streak, TimeBeacon};
 
-use protocol::{Build, Context, DashState, Offer, Read, ToDevice, decode};
+use protocol::{Build, Context, DashState, Logged, Offer, Read, ToDevice, decode};
 
 /// How long after a connection ends the add-on may stay unheard before it is `Lost`.
 pub const GRACE: Duration = Duration::from_secs(5 * 60);
@@ -99,6 +99,8 @@ pub struct Link {
     held: Option<Offer>,
     /// The offer that stood when a second one came, until `take_conflict`.
     conflict: Option<Offer>,
+    /// The add-on's last acknowledgement of log lines, until `take_logged`.
+    logged: Option<Logged>,
 }
 
 impl Link {
@@ -118,6 +120,7 @@ impl Link {
             addon: Build::new("").0,
             held: None,
             conflict: None,
+            logged: None,
         }
     }
 
@@ -167,8 +170,12 @@ impl Link {
                 log::debug!("dropped a chunk no transfer wants");
                 return changes;
             }
-            // An acknowledgement of log lines changes nothing the dashboard shows.
-            Ok(Read::Message(ToDevice::Logged(_))) => return changes,
+            // An acknowledgement of log lines changes nothing the dashboard shows; the session
+            // takes it.
+            Ok(Read::Message(ToDevice::Logged(logged))) => {
+                self.logged = Some(logged);
+                return changes;
+            }
             // An offer changes nothing the dashboard shows; the session acts on it.
             Ok(Read::Message(ToDevice::Offer(offer))) => {
                 match self.held.take() {
@@ -293,6 +300,7 @@ impl Link {
     fn ended(&mut self, now: Instant) {
         self.held = None;
         self.conflict = None;
+        self.logged = None;
         // The grace runs from the first end, so failed retries do not extend it.
         self.closed_at.get_or_insert(now);
     }
@@ -312,6 +320,12 @@ impl Link {
     /// `Failed(Protocol)`; the second is dropped too, and the add-on offers again afterwards.
     pub fn take_conflict(&mut self) -> Option<Offer> {
         self.conflict.take()
+    }
+
+    /// The add-on's last acknowledgement of log lines, once. At most one batch is in flight, so
+    /// at most one is waiting.
+    pub fn take_logged(&mut self) -> Option<Logged> {
+        self.logged.take()
     }
 
     /// Call when `next_tick` has come.
@@ -766,6 +780,19 @@ mod tests {
         // The add-on offers again afterwards.
         link.heard(&offer(3), Instant::now());
         assert_eq!(link.held().map(|o| o.id), Some(protocol::Id::new([3; 16])));
+    }
+
+    #[test]
+    fn an_acknowledgement_of_log_lines_is_taken_once_and_changes_nothing() {
+        let mut link = link();
+        let logged = protocol::Logged { store: 7, next: 50 };
+        let changes = link.heard(&encode(&ToDevice::Logged(logged)), Instant::now());
+        assert!(changes.is_empty());
+        assert_eq!(link.take_logged(), Some(logged));
+        assert_eq!(link.take_logged(), None);
+        link.heard(&encode(&ToDevice::Logged(logged)), Instant::now());
+        link.closed(Instant::now());
+        assert_eq!(link.take_logged(), None);
     }
 
     #[test]
