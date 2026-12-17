@@ -184,10 +184,18 @@ impl<'a> Device<'a> {
         Ok(())
     }
 
-    /// Reads the area of image memory back at the base clock; see `it8951::It8951::read_area`.
+    /// Reads the area of image memory back at the base clock, a row at a time; see `it8951::It8951::read_area`.
     #[cfg(feature = "clock")]
-    pub fn read_area(&mut self, area: Rect, out: &mut [u16]) -> anyhow::Result<()> {
-        Ok(self.board.panel.read_area(self::area(area), out)?)
+    pub fn read_area(
+        &mut self,
+        area: Rect,
+        row: impl FnMut(&[u16]) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        match self.board.panel.read_area(self::area(area), row) {
+            Err(it8951::ReadError::Driver(e)) => Err(e.into()),
+            Err(it8951::ReadError::Row(e)) => Err(e),
+            Ok(()) => Ok(()),
+        }
     }
 
     /// Sets the longest run of words one memory read command asks for.

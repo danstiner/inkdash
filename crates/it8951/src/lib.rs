@@ -38,6 +38,8 @@ pub const CHUNK: usize = 4092;
 pub const READ_BURST: usize = 4096;
 /// Words copied out of the bus at a time in a read.
 const READ_CHUNK: usize = 256;
+/// Words in the widest row of the screen (1872 px), which a read assembles before handing it on.
+const ROW_WORDS: usize = 468;
 
 const READY_TIMEOUT_NS: u64 = 5_000_000_000;
 const SHORT_WAIT_NS: u64 = 5_000_000;
@@ -58,6 +60,15 @@ pub enum Error<S> {
     NotReady,
     /// The area is off the 4 px grid or the screen, or its words are not `w / 4 * h`.
     Area,
+}
+
+/// Why `read_area` stopped.
+#[derive(Debug)]
+pub enum ReadError<S, E> {
+    /// The controller or the bus failed, or the area was refused.
+    Driver(Error<S>),
+    /// The caller's row callback failed.
+    Row(E),
 }
 
 /// Waveform numbers of this panel's firmware.
@@ -289,14 +300,16 @@ where
         self.read_words(out.len(), |words| {
             out[filled..][..words.len()].copy_from_slice(words);
             filled += words.len();
+            true
         })
     }
 
-    /// Reads `len` words in one frame, handing them to `sink` in runs of up to `READ_CHUNK`.
+    /// Reads `len` words in one frame, handing them to `sink` in runs of up to `READ_CHUNK`. The
+    /// read ends early when `sink` returns false.
     fn read_words(
         &mut self,
         len: usize,
-        sink: impl FnMut(&[u16]),
+        sink: impl FnMut(&[u16]) -> bool,
     ) -> Result<(), Error<SPI::Error>> {
         self.wait_ready()?;
         self.select()?;
@@ -309,7 +322,7 @@ where
     fn read_frame(
         &mut self,
         len: usize,
-        mut sink: impl FnMut(&[u16]),
+        mut sink: impl FnMut(&[u16]) -> bool,
     ) -> Result<(), Error<SPI::Error>> {
         self.spi
             .write(&PREAMBLE_READ.to_be_bytes())
@@ -326,7 +339,9 @@ where
             for (slot, pair) in words.iter_mut().zip(bytes[..n * 2].as_chunks::<2>().0) {
                 *slot = u16::from_be_bytes(*pair);
             }
-            sink(&words[..n]);
+            if !sink(&words[..n]) {
+                break;
+            }
             left -= n;
         }
         Ok(())
@@ -378,50 +393,74 @@ where
         self.read_burst = words.clamp(1, u32::MAX as usize);
     }
 
-    /// Reads the area of the image memory back, at the bus's own clock. `out` takes the words in
-    /// the packing a load of the area sends: four pixels to a word, row after row. If the memory
-    /// holds four bits a pixel in rows of the screen's width, a read of an area just loaded gives
-    /// back the loaded words, mirrored panel or not. The mirror is undone only in the area's
+    /// Reads the area of the image memory back, at the bus's own clock, one row at a time. `row`
+    /// is called once per row of the area, top to bottom, with that row's words in the packing a
+    /// load of the area sends: four pixels to a word, left to right in the area. If the memory
+    /// holds four bits a pixel in rows of the screen's width, the rows of an area just loaded
+    /// are the loaded words, mirrored panel or not. The mirror is undone only in the area's
     /// position, as a load does it: the words are never reordered. The area must fit the screen
-    /// on the 4 px grid and `out` must hold `w / 4 * h` words, or this is `Error::Area` before
-    /// anything is sent.
+    /// on the 4 px grid, or this is `Error::Area` before anything is sent. If `row` fails, the
+    /// read stops and its error comes back.
     ///
     /// The memory is read as one run of words, a row after another. The words from the area's
-    /// first to its last are read in bursts, and those between its rows are dropped.
-    pub fn read_area(&mut self, area: Area, out: &mut [u16]) -> Result<(), Error<SPI::Error>> {
-        let sent = self.controller_area(area, Some(out.len()))?;
+    /// first to its last are read in bursts, which may span many rows, and those between its
+    /// rows are dropped. Only one row is held, in a buffer of the screen's widest row.
+    pub fn read_area<E>(
+        &mut self,
+        area: Area,
+        mut row: impl FnMut(&[u16]) -> Result<(), E>,
+    ) -> Result<(), ReadError<SPI::Error, E>> {
+        let sent = self
+            .controller_area(area, None)
+            .map_err(ReadError::Driver)?;
         let stride = usize::from(self.width / 4);
         let width = usize::from(sent.w / 4);
+        if stride > ROW_WORDS {
+            return Err(ReadError::Driver(Error::Area));
+        }
         let first = usize::from(sent.y) * stride + usize::from(sent.x / 4);
         let span = (usize::from(sent.h) - 1) * stride + width;
         let mut at = self.image_buffer + 2 * first as u32;
         let mut done = 0;
-        // Where the next word of the span goes: its row's first slot in `out` and its column.
-        let (mut row, mut col) = (0, 0);
+        let mut cells = [0u16; ROW_WORDS];
+        // Where the next word of the span goes: its column in the memory's row.
+        let mut col = 0;
+        let mut failed = None;
         while done < span {
             let len = (span - done).min(self.read_burst);
             let n = len as u32;
             self.command(
                 CMD_READ_MEMORY,
                 &[at as u16, (at >> 16) as u16, n as u16, (n >> 16) as u16],
-            )?;
+            )
+            .map_err(ReadError::Driver)?;
             // From here the burst is ended whatever fails.
             let started = self.command(CMD_READ_MEMORY_START, &[]);
             let read = started.and_then(|()| {
                 self.read_words(len, |words| {
                     for word in words {
                         if col < width {
-                            out[row + col] = *word;
+                            cells[col] = *word;
                         }
                         col += 1;
+                        if col == width
+                            && let Err(e) = row(&cells[..width])
+                        {
+                            failed = Some(e);
+                            return false;
+                        }
                         if col == stride {
-                            (row, col) = (row + width, 0);
+                            col = 0;
                         }
                     }
+                    true
                 })
             });
             let ended = self.command(CMD_READ_MEMORY_END, &[]);
-            read.and(ended)?;
+            read.and(ended).map_err(ReadError::Driver)?;
+            if let Some(e) = failed {
+                return Err(ReadError::Row(e));
+            }
             at += 2 * n;
             done += len;
         }

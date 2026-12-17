@@ -44,7 +44,7 @@ Measured on the board:
 
 ### Reading the image memory
 
-- `It8951::read_area` reads an area of the image memory back, at 10 MHz. It returns the words in the packing a load sends (four pixels to a word, row after row), so, if the memory holds four bits a pixel in rows of the screen's width, a read of an area just loaded gives back the loaded words, on a mirrored panel too: the mirror is only in the area's position, and words are never reordered.
+- `It8951::read_area` reads an area of the image memory back, at 10 MHz, a row at a time: it calls back once per row, top to bottom, with that row's words in the packing a load sends (four pixels to a word), and holds only one row. A row that fails stops the read. If the memory holds four bits a pixel in rows of the screen's width, the rows of an area just loaded are the loaded words, on a mirrored panel too: the mirror is only in the area's position, and words are never reordered. The bench's memory read checks that layout.
 - A read is a command (address, length as 32 bits), a start command, one frame of words, and an end command. The words from the area's first to its last are read in bursts and those between its rows are dropped, so a narrow area costs the clock of the rows it spans, not a command pair a row.
 
 ## Update areas

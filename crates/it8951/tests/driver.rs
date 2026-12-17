@@ -2,7 +2,7 @@ mod fake;
 
 use embedded_hal::spi::SpiBus;
 use fake::{Event, Fake};
-use it8951::{Area, CHUNK, Error, It8951, Mode};
+use it8951::{Area, CHUNK, Error, It8951, Mode, ReadError};
 
 type Driver = It8951<fake::Spi, fake::Cs, fake::Rdy, fake::Rst, fake::Delay>;
 
@@ -223,6 +223,17 @@ fn noise(n: usize, seed: u32) -> Vec<u16> {
         .collect()
 }
 
+/// The rows of a read, in the order they came, and how many words each had.
+fn rows(d: &mut Driver, a: Area) -> Vec<Vec<u16>> {
+    let mut rows = Vec::new();
+    d.read_area(a, |row| {
+        rows.push(row.to_vec());
+        Ok::<(), ()>(())
+    })
+    .unwrap();
+    rows
+}
+
 #[test]
 fn an_area_reads_back_what_was_loaded() {
     let areas = [
@@ -241,9 +252,11 @@ fn an_area_reads_back_what_was_loaded() {
             let mut d = ready_driver(&fake).mirror_x(mirror);
             let words = noise(usize::from(a.w / 4) * usize::from(a.h), u32::from(a.x));
             d.load(a, &words, || {}).unwrap();
-            let mut back = vec![0u16; words.len()];
-            d.read_area(a, &mut back).unwrap();
-            assert!(back == words, "{a:?} mirror {mirror}");
+            let back = rows(&mut d, a);
+            let width = usize::from(a.w / 4);
+            assert_eq!(back.len(), usize::from(a.h), "{a:?} mirror {mirror}");
+            assert!(back.iter().all(|r| r.len() == width), "{a:?}");
+            assert!(back.concat() == words, "{a:?} mirror {mirror}");
             assert!(!fake.read_went_fast());
         }
     }
@@ -255,11 +268,11 @@ fn a_read_leaves_the_words_around_the_area() {
     let mut d = ready_driver(&fake);
     let outer = noise(468 * 6, 1);
     d.load(area(0, 10, 1872, 6), &outer, || {}).unwrap();
-    let mut inner = vec![0u16; 5 * 2];
-    d.read_area(area(40, 12, 20, 2), &mut inner).unwrap();
-    for row in 0..2 {
+    let inner = rows(&mut d, area(40, 12, 20, 2));
+    assert_eq!(inner.len(), 2);
+    for (row, got) in inner.iter().enumerate() {
         let from = (2 + row) * 468 + 10;
-        assert!(inner[row * 5..][..5] == outer[from..][..5]);
+        assert!(got[..] == outer[from..][..5]);
     }
 }
 
@@ -272,16 +285,14 @@ fn a_burst_of_any_length_reads_the_same_words() {
         let mut d = ready_driver(&fake);
         d.load(a, &words, || {}).unwrap();
         d.set_read_burst(burst);
-        let mut back = vec![0u16; words.len()];
-        d.read_area(a, &mut back).unwrap();
-        assert!(back == words, "burst {burst}");
+        assert!(rows(&mut d, a).concat() == words, "burst {burst}");
     }
     // The longest burst is one command pair for the whole span.
     let fake = Fake::new();
     let mut d = ready_driver(&fake);
     d.set_read_burst(usize::MAX);
     fake.clear_events();
-    d.read_area(a, &mut vec![0u16; words.len()]).unwrap();
+    rows(&mut d, a);
     let commands: Vec<u16> = fake
         .pairs()
         .iter()
@@ -296,34 +307,61 @@ fn a_read_waits_for_ready() {
     let fake = Fake::new();
     let mut d = ready_driver(&fake);
     fake.busy_polls_after_word(3);
-    let mut back = [0u16; 2];
-    d.read_area(area(0, 0, 8, 1), &mut back).unwrap();
+    rows(&mut d, area(0, 0, 8, 1));
     assert!(fake.every_frame_opened_ready());
     fake.stuck_busy();
     assert!(matches!(
-        d.read_area(area(0, 0, 8, 1), &mut back),
-        Err(Error::NotReady)
+        d.read_area(area(0, 0, 8, 1), |_| Ok::<(), ()>(())),
+        Err(ReadError::Driver(Error::NotReady))
     ));
 }
 
 #[test]
-fn a_read_of_the_wrong_size_or_place_is_an_area_error_before_anything_is_sent() {
+fn a_row_that_fails_stops_the_read_and_the_burst_is_ended() {
+    let a = area(8, 5, 400, 50);
+    for burst in [3, 4096, usize::MAX] {
+        let fake = Fake::new();
+        let mut d = ready_driver(&fake);
+        d.load(a, &noise(100 * 50, 4), || {}).unwrap();
+        d.set_read_burst(burst);
+        fake.clear_events();
+        let mut seen = 0;
+        let result = d.read_area(a, |_| {
+            seen += 1;
+            if seen == 3 { Err("stop") } else { Ok(()) }
+        });
+        assert!(
+            matches!(result, Err(ReadError::Row("stop"))),
+            "burst {burst}"
+        );
+        assert_eq!(seen, 3, "burst {burst}");
+        let commands: Vec<u16> = fake
+            .pairs()
+            .iter()
+            .filter(|p| p.0 == 0x6000)
+            .map(|p| p.1)
+            .collect();
+        assert_eq!(commands.last(), Some(&0x0015), "burst {burst}");
+        assert!(fake.every_frame_flushed());
+    }
+}
+
+#[test]
+fn a_read_of_the_wrong_place_is_an_area_error_before_anything_is_sent() {
     let fake = Fake::new();
     let mut d = ready_driver(&fake);
-    for (a, n) in [
-        (area(0, 0, 8, 2), 3),
-        (area(0, 0, 8, 2), 5),
-        (area(0, 0, 8, 2), 0),
-        (area(2, 0, 8, 1), 2),
-        (area(0, 0, 6, 1), 1),
-        (area(1868, 0, 8, 1), 2),
-        (area(0, 1404, 8, 1), 2),
-        (area(0, 0, 0, 1), 0),
+    for a in [
+        area(2, 0, 8, 1),
+        area(0, 0, 6, 1),
+        area(1868, 0, 8, 1),
+        area(0, 1404, 8, 1),
+        area(0, 0, 0, 1),
+        area(0, 0, 8, 0),
     ] {
-        let mut back = vec![0u16; n];
+        let result = d.read_area(a, |_| Ok::<(), ()>(()));
         assert!(
-            matches!(d.read_area(a, &mut back), Err(Error::Area)),
-            "{a:?} with {n} words"
+            matches!(result, Err(ReadError::Driver(Error::Area))),
+            "{a:?}"
         );
     }
     assert!(fake.words().is_empty());
