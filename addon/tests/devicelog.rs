@@ -57,14 +57,12 @@ async fn a_devices_lines_are_logged_in_order_and_acknowledged() {
     log::set_max_level(log::LevelFilter::Info);
 
     let (_states, rx) = watch::channel::<Encoded>(None);
-    let context = || {
-        Some(Context {
-            now: UtcMillis(0),
-            tz: TimeZone {
-                offset_min: 0,
-                next: None,
-            },
-        })
+    let context = || Context {
+        now: UtcMillis(0),
+        tz: TimeZone {
+            offset_min: 0,
+            next: None,
+        },
     };
     let allow = |_: &Hello, token: &Secret| token_matches(&Secret::new(TOKEN), token);
     let server = Arc::new(Server::new(allow, rx, context, TIMING));

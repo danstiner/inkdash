@@ -76,8 +76,10 @@ fn millis(t: Timestamp) -> UtcMillis {
 /// whole minutes, and the add-on does not round either.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refused {
-    /// An offset of this many seconds is not a whole number of minutes, or does not fit.
+    /// An offset of this many seconds is not a whole number of minutes.
     Offset(i32),
+    /// An offset of this many seconds is a whole number of minutes, but too many for an `i16`.
+    OffsetRange(i32),
     /// An instant with a fraction of a second.
     Fraction(Timestamp),
 }
@@ -87,6 +89,12 @@ impl std::fmt::Display for Refused {
         match self {
             Refused::Offset(s) => {
                 write!(f, "a UTC offset of {s} s is not a whole number of minutes")
+            }
+            Refused::OffsetRange(s) => {
+                write!(
+                    f,
+                    "a UTC offset of {s} s is more minutes than the wire holds"
+                )
             }
             Refused::Fraction(t) => write!(f, "the instant {t} has a fraction of a second"),
         }
@@ -103,12 +111,13 @@ fn seconds(t: Timestamp) -> Result<UtcSeconds, Refused> {
     }
 }
 
-/// `seconds` of offset in whole minutes, or `Refused` when it is not a whole number of them.
+/// `seconds` of offset in whole minutes, or `Refused` when it is not a whole number of them or
+/// they do not fit.
 fn minutes(seconds: i32) -> Result<i16, Refused> {
     if seconds % 60 != 0 {
         return Err(Refused::Offset(seconds));
     }
-    i16::try_from(seconds / 60).map_err(|_| Refused::Offset(seconds))
+    i16::try_from(seconds / 60).map_err(|_| Refused::OffsetRange(seconds))
 }
 
 /// The home's date at `now`.
@@ -441,7 +450,7 @@ mod tests {
         assert_eq!(minutes(60 * i32::from(i16::MAX)), Ok(i16::MAX));
         assert_eq!(
             minutes(60 * (i32::from(i16::MAX) + 1)),
-            Err(Refused::Offset(60 * (i32::from(i16::MAX) + 1)))
+            Err(Refused::OffsetRange(60 * (i32::from(i16::MAX) + 1)))
         );
     }
 

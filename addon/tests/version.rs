@@ -55,14 +55,12 @@ async fn each_end_learns_the_others_build() {
         listener,
         allow,
         rx,
-        || {
-            Some(Context {
-                now: UtcMillis(0),
-                tz: TimeZone {
-                    offset_min: 0,
-                    next: None,
-                },
-            })
+        || Context {
+            now: UtcMillis(0),
+            tz: TimeZone {
+                offset_min: 0,
+                next: None,
+            },
         },
         timing,
         None,

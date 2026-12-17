@@ -84,14 +84,12 @@ async fn rig(name: &str, updates: Updates) -> Rig {
         listener,
         |_: &Hello, token: &Secret| token_matches(&Secret::new(TOKEN), token),
         rx,
-        || {
-            Some(Context {
-                now: UtcMillis(0),
-                tz: TimeZone {
-                    offset_min: 0,
-                    next: None,
-                },
-            })
+        || Context {
+            now: UtcMillis(0),
+            tz: TimeZone {
+                offset_min: 0,
+                next: None,
+            },
         },
         Timing {
             heartbeat_every: Duration::from_secs(60),

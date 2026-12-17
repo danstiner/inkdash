@@ -36,6 +36,7 @@ const QUIET: Duration = Duration::from_millis(300);
 
 struct Rig {
     fake: Fake,
+    addr: SocketAddr,
     /// The date the clock calls today, as each state arrives.
     dates: Arc<Mutex<Receiver<String>>>,
     /// The forecast in each state's Top 2, or none, as each state arrives.
@@ -65,6 +66,7 @@ async fn run_with(source: impl FnOnce(&Fake) -> Source, fake: Fake, start: &str)
     let (dates, forecasts) = dial(addr);
     Rig {
         fake,
+        addr,
         dates,
         forecasts,
     }
@@ -212,6 +214,20 @@ async fn an_unknown_time_zone_sends_nothing() {
     rig.fake.set_time_zone("America/New_York");
     rig.fake.push_config_change();
     assert_eq!(rig.next(REAL_WAIT).await.as_deref(), Some("8 December"));
+}
+
+#[tokio::test]
+async fn a_zone_the_wire_cannot_carry_leaves_the_previous_one_in_place() {
+    // In 1880 New York keeps local mean time, which is not whole minutes of offset.
+    let rig = start_at("Etc/GMT-3", "1880-01-01T12:00:00Z", None).await;
+    assert_eq!(rig.next(REAL_WAIT).await.as_deref(), Some("1 January"));
+    rig.fake.set_time_zone("America/New_York");
+    rig.fake.push_config_change();
+    assert_eq!(rig.next(QUIET).await, None);
+    // A device that connects after the refusal is still sent the state, with a time.
+    let (dates, _) = dial(rig.addr);
+    let date = tokio::task::spawn_blocking(move || dates.lock().unwrap().recv_timeout(REAL_WAIT));
+    assert_eq!(date.await.unwrap().as_deref(), Ok("1 January"));
 }
 
 #[tokio::test]

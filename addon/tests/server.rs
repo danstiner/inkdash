@@ -94,21 +94,20 @@ impl Default for Upgrade {
 }
 
 type Allow = fn(&Hello, &Secret) -> bool;
-type Now = fn() -> Option<Context>;
 
 struct Rig {
-    server: Arc<Server<Allow, Now>>,
+    server: Arc<Server<Allow, fn() -> Context>>,
     states: watch::Sender<Encoded>,
 }
 
 fn rig(first: Encoded) -> Rig {
-    fn now() -> Option<Context> {
-        Some(context(NOW))
+    fn now() -> Context {
+        context(NOW)
     }
     rig_at(first, now)
 }
 
-fn rig_at(first: Encoded, now: Now) -> Rig {
+fn rig_at(first: Encoded, now: fn() -> Context) -> Rig {
     fn allow(_: &Hello, token: &Secret) -> bool {
         token_matches(&Secret::new(TOKEN), token)
     }
@@ -272,8 +271,8 @@ async fn an_upgrade_gets_the_state() {
 #[tokio::test(start_paused = true)]
 async fn the_first_state_is_stamped_when_sent() {
     const HOUR: i64 = 3_600_000;
-    fn an_hour_on() -> Option<Context> {
-        Some(context(HOUR))
+    fn an_hour_on() -> Context {
+        context(HOUR)
     }
     let r = rig_at(Some(encoded(1, context(0)).into()), an_hour_on);
     let mut ws = r.join("a1b2c3").await;
@@ -328,23 +327,6 @@ async fn a_heartbeat_and_a_ping_every_period() {
         };
         assert_eq!(message, ToDevice::Heartbeat(context(NOW)));
         assert_eq!(start.elapsed(), secs(60 * n));
-    }
-}
-
-/// With no context to send there is no state and no heartbeat, but the ping still goes.
-#[tokio::test(start_paused = true)]
-async fn nothing_with_a_time_is_sent_while_the_context_is_refused() {
-    fn none() -> Option<Context> {
-        None
-    }
-    let r = rig_at(state(1), none);
-    let mut ws = r.join("a1b2c3").await;
-    loop {
-        match ws.next().await.expect("open").expect("frame") {
-            Message::Ping(_) => break,
-            Message::Binary(_) => panic!("sent without a time"),
-            _ => {}
-        }
     }
 }
 
@@ -457,7 +439,7 @@ async fn serve_gets_a_device_its_state() {
         listener,
         allow,
         rx,
-        || Some(context(NOW)),
+        || context(NOW),
         timing,
         None,
     ));
@@ -530,7 +512,7 @@ async fn serve_caps_connections_and_frees_slots() {
         listener,
         allow,
         rx,
-        || Some(context(NOW)),
+        || context(NOW),
         timing,
         None,
     ));

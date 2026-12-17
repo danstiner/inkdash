@@ -116,10 +116,18 @@ pub async fn run(
             seen = name;
             if let Some(name) = &seen {
                 match TimeZone::get(name) {
-                    Ok(known) => {
-                        zone.send_replace(known);
-                        reshape = true;
-                    }
+                    // A zone the wire cannot carry stays out, as the server needs a context
+                    // from every zone in the watch.
+                    Ok(known) => match shape::context(&known, now()) {
+                        Ok(_) => {
+                            zone.send_replace(known);
+                            reshape = true;
+                        }
+                        Err(refused) => log::error!(
+                            "Home Assistant's time zone cannot be sent: {refused}; \
+                             the previous zone stays (UTC until one is known)"
+                        ),
+                    },
                     // The name is not logged: it can say where the home is.
                     Err(_) => log::warn!(
                         "Home Assistant's time zone is not in the tz database; \
@@ -307,6 +315,31 @@ mod tests {
         assert!(state.is_some());
         assert_ne!(zone, TimeZone::UTC);
         home_tx.send_replace(known("Not/A_Zone"));
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(*state_rx.borrow(), state);
+        assert_eq!(*zone_rx.borrow(), zone);
+        task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_zone_the_wire_cannot_carry_changes_nothing() {
+        // In 1880 New York keeps local mean time, an offset of -4:56:02, which is not whole
+        // minutes; a zone of whole hours is carried then.
+        let known = |name: &str| Home {
+            connected: true,
+            time_zone: Some(name.into()),
+        };
+        let (home_tx, home_rx) = watch::channel(known("Etc/GMT-3"));
+        let (zone_tx, zone_rx) = watch::channel(TimeZone::UTC);
+        let (state_tx, state_rx) = watch::channel(None);
+        let task = tokio::spawn(run(home_rx, zone_tx, state_tx, None, || {
+            at("1880-01-01T12:00:00Z")
+        }));
+        sleep(Duration::from_secs(1)).await;
+        let (state, zone) = (state_rx.borrow().clone(), zone_rx.borrow().clone());
+        assert!(state.is_some());
+        assert_eq!(zone, TimeZone::get("Etc/GMT-3").unwrap());
+        home_tx.send_replace(known("America/New_York"));
         sleep(Duration::from_secs(1)).await;
         assert_eq!(*state_rx.borrow(), state);
         assert_eq!(*zone_rx.borrow(), zone);
@@ -596,9 +629,10 @@ mod tests {
         }));
         sleep(Duration::from_secs(1)).await;
         assert!(state_rx.borrow_and_update().is_some());
-        // The clock is read for the first state only: no hourly check runs without an entity.
+        // The clock is read to check the zone and to shape the first state: no hourly check
+        // runs without an entity.
         sleep(2 * HOUR).await;
-        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
         task.abort();
     }
 

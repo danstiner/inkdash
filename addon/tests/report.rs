@@ -55,14 +55,12 @@ async fn a_devices_report_is_logged_at_info() {
         listener,
         |_, token| addon::server::token_matches(&Secret::new(TOKEN), token),
         rx,
-        || {
-            Some(Context {
-                now: UtcMillis(0),
-                tz: TimeZone {
-                    offset_min: 0,
-                    next: None,
-                },
-            })
+        || Context {
+            now: UtcMillis(0),
+            tz: TimeZone {
+                offset_min: 0,
+                next: None,
+            },
         },
         TIMING,
         None,
