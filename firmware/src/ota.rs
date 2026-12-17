@@ -93,7 +93,7 @@ fn set_step(step: u32) {
 /// Time since boot, from the chip's timer. The wall clock is no use for the rules in
 /// `link::confirm`: once it is set, it keeps its value across a restart, so a pending app would
 /// read as long overdue.
-fn uptime() -> Duration {
+pub fn uptime() -> Duration {
     // SAFETY: `esp_timer_get_time` has no preconditions; the timer runs from the first
     // instructions of the app.
     Duration::from_micros(unsafe { sys::esp_timer_get_time() }.max(0) as u64)
@@ -244,8 +244,8 @@ pub fn attempt_failed() {
     let _ = FAILING_SINCE.compare_exchange(0, at, Ordering::AcqRel, Ordering::Acquire);
 }
 
-/// Whether the running slot awaits confirmation.
-fn pending() -> Result<bool, EspError> {
+/// Whether the running slot awaits confirmation, as the bootloader has it.
+pub fn pending() -> Result<bool, EspError> {
     Ok(ota()?.get_running_slot()?.state == SlotState::Unverified)
 }
 
@@ -328,6 +328,8 @@ pub fn confirm() {
         Ok(match ota.get_running_slot()?.state {
             SlotState::Unverified => {
                 ota.mark_running_slot_valid()?;
+                #[cfg(feature = "bench")]
+                crate::bench_boot::confirmed();
                 "marked valid"
             }
             SlotState::Valid => "valid already",
@@ -414,6 +416,11 @@ impl link::Updates for Updates {
     type Target = Routed<SlotTarget<EspSpare>, Handoff>;
 
     fn facts(&mut self) -> Facts {
+        // A bench check-in after a cold reset takes no offer: holding back is what `pending` does.
+        #[cfg(feature = "bench")]
+        if crate::bench_boot::defers_offers() {
+            return Facts { pending: true };
+        }
         // A slot that cannot be read counts as pending: nothing is written without knowing
         // what a rollback would return to.
         let pending = running().map_or(true, |r| r.state() == Reported::Pending);
@@ -421,10 +428,17 @@ impl link::Updates for Updates {
     }
 
     fn parts(&mut self) -> Parts<'_, Self::Target> {
+        #[cfg(feature = "bench")]
+        crate::bench_boot::pull_began();
         Parts {
             target: &mut self.target,
             tray: Some(&mut self.tray),
         }
+    }
+
+    #[cfg(feature = "bench")]
+    fn ended(&mut self, pulled: &link::Pulled) {
+        crate::bench_boot::pull_ended(pulled);
     }
 
     /// A pack is taken in an update boot: the flag is set and the device restarts, with nothing
@@ -455,6 +469,10 @@ impl link::Updates for Updates {
             "link stack: {} bytes never used, to the end of a pull",
             heap::stack_left()
         );
+        // The check-in loop restarts into the offer; this gives it time to, and returns if it did
+        // not.
+        #[cfg(feature = "bench")]
+        crate::bench_boot::pull_written();
         reset::restart()
     }
 }
