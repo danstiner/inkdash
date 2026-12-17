@@ -1,7 +1,4 @@
 //! The calendar: a few days of events, as the add-on read them.
-//!
-//! The add-on drops exact duplicates before it builds the events, so the same event in two
-//! calendars is sent once; see [`Events`].
 
 use std::cmp::Ordering;
 
@@ -16,13 +13,12 @@ use crate::time::{Date, UtcSeconds};
 /// day.
 ///
 /// Encoded as `[date, event_counts, events]`. Reading checks every bound, so a received
-/// calendar is always within them; building one that is not is refused when it is encoded, and
-/// a state that holds one is refused with it. The array may have no set length, and a reader
-/// skips items after the third, which a later minor may add.
+/// calendar is always within them; building one that is not is refused when it is encoded.
+/// The array may have no set length, and a reader skips items after the third, which a later
+/// minor may add.
 ///
-/// The events of a day follow one rule, for the add-on that counts and sends them and for the
-/// device that splits them. A timed event belongs to every local day it overlaps, one of no
-/// length to the day of its start. An all-day event belongs to each of its dates.
+/// A day's events follow one rule. A timed event belongs to every local day it overlaps, one
+/// of no length to the day of its start. An all-day event belongs to each of its dates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Calendar<'a> {
     /// The house's local date of the first day, as the forecast's. Day *i* is `date` plus
@@ -41,11 +37,12 @@ pub struct Calendar<'a> {
     pub events: Events<'a>,
 }
 
-/// How many days a calendar covers at most: today and the three shown.
+/// How many days a calendar covers at most: the three the page shows, today first, and one spare
+/// for a missed contact.
 pub const DAYS_MAX: usize = 4;
 
-/// How many events of one day the add-on sends. It needs the house's time zone to tell the
-/// days apart, so the wire checks only the total, [`EVENTS_TOTAL_MAX`].
+/// How many events of one day the add-on sends. Telling the days apart needs the house's time
+/// zone, so the wire checks only the total, [`EVENTS_TOTAL_MAX`].
 pub const DAY_EVENTS_MAX: usize = 20;
 
 /// The most events a calendar carries.
@@ -250,8 +247,8 @@ impl<C> Encode<C> for EventCounts<'_> {
 /// are equal in every field are equal in the order, which a wire list does not allow.
 ///
 /// Encoded as `[kind, a, b, title]`. `kind` has bit 0 set for an all-day event and bit 1 for a
-/// tentative one. A timed event's `a` is its start and `b` its duration in minutes, both in 32 bits; an
-/// all-day event's `a` is its date and `b` its days, both in 16.
+/// tentative one. A timed event's `a` is its start and `b` its duration in minutes, both in 32
+/// bits; an all-day event's `a` is its date and `b` its days, both in 16.
 ///
 /// A reader takes an array of four or more items and skips those after the fourth, and reads
 /// only the two bits of `kind`, so a later minor can add a field or a flag without an older
@@ -259,7 +256,7 @@ impl<C> Encode<C> for EventCounts<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Event<'a> {
     pub when: When,
-    /// The invitation is not accepted yet.
+    /// The event is tentative, not yet confirmed.
     pub tentative: bool,
     /// At most [`TITLE_MAX`] bytes.
     pub title: &'a str,
