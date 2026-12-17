@@ -366,6 +366,11 @@ async fn a_temperature_stays_current_while_the_integration_keeps_reporting() {
         "sent at {elapsed} min, reported at {reported}"
     );
     assert_eq!(sent.days, first.days);
+    // The report time came from the template, never from the states, whose cached answer
+    // would keep the first time.
+    let seen = rig.fake.seen_types();
+    assert!(seen.contains(&"render_template".into()), "{seen:?}");
+    assert!(!seen.contains(&"get_states".into()), "{seen:?}");
 }
 
 #[tokio::test]

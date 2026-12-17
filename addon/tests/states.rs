@@ -159,22 +159,18 @@ mod states {
     }
 
     #[test]
-    fn the_report_time_is_read_from_the_states_of_home_assistant() {
-        let reported = |name: &str, entity: &str| reported_in(&fixture(name, 0)["result"], entity);
+    fn the_report_time_is_read_from_the_rendered_value() {
+        let rendered = |name: &str| reported_in(&fixture(name, 0)["event"]["result"]);
         // 14:40:00.25 UTC on 2026-12-12.
-        let at = Some(UtcMillis(1_797_086_400_250));
-        assert_eq!(reported("states_reported", "weather.example"), at);
-        // A Home Assistant that gives no `last_reported`, an entity it lacks, and nonsense.
-        assert_eq!(reported("states_result", "weather.example"), None);
-        assert_eq!(reported("states_reported", "weather.other"), None);
         assert_eq!(
-            reported_in(&serde_json::json!(null), "weather.example"),
-            None
+            rendered("template_reported"),
+            Some(UtcMillis(1_797_086_400_250))
         );
-        let odd = serde_json::json!([{"entity_id": "weather.example", "last_reported": 7}]);
-        assert_eq!(reported_in(&odd, "weather.example"), None);
-        let odd = serde_json::json!([{"entity_id": "weather.example", "last_reported": "soon"}]);
-        assert_eq!(reported_in(&odd, "weather.example"), None);
+        // The empty string of an entity Home Assistant lacks, an error, and nonsense.
+        assert_eq!(rendered("template_empty"), None);
+        assert_eq!(rendered("template_error"), None);
+        assert_eq!(reported_in(&serde_json::json!(7)), None);
+        assert_eq!(reported_in(&serde_json::json!("soon")), None);
     }
 
     #[tokio::test]

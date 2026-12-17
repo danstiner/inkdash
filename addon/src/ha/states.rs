@@ -143,14 +143,10 @@ fn changed_state(old: &State, diff: &Value) -> State {
     }
 }
 
-/// The time the entity's integration last reported, from the `result` of a `get_states`
-/// command: the entity's `last_reported`, an RFC 3339 time. None when the list lacks the entity,
-/// or the entity has no `last_reported` (Home Assistant before 2024.3) or an unreadable one.
-pub fn reported_in(result: &Value, entity: &str) -> Option<UtcMillis> {
-    let state = result
-        .as_array()?
-        .iter()
-        .find(|s| s["entity_id"].as_str() == Some(entity))?;
-    let at: Timestamp = state["last_reported"].as_str()?.parse().ok()?;
+/// The time the entity's integration last reported, from the `result` of a `render_template`
+/// event: the `isoformat` of its `last_reported`, an RFC 3339 time. None when the value is not
+/// a time: the empty string for an entity Home Assistant lacks, or anything else.
+pub fn reported_in(rendered: &Value) -> Option<UtcMillis> {
+    let at: Timestamp = rendered.as_str()?.parse().ok()?;
     Some(UtcMillis(at.as_millisecond()))
 }

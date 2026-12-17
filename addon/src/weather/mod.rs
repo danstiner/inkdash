@@ -55,7 +55,8 @@ pub fn forecast(
 /// no observation time, so it is when the integration reported, not when the weather was
 /// measured. `last_updated` moves only when the state or an attribute changes; `last_reported`
 /// moves on every report, so an integration that keeps reporting the same values keeps the
-/// reading current. Without a `last_reported`, the stamp is `last_updated`.
+/// reading current. Until a read has given a `last_reported`, and after a refused or failed
+/// read, the stamp is the last one read, or `last_updated` when none was.
 ///
 /// None when the entity is `unavailable` or `unknown`, or has no usable temperature.
 pub fn reading(entity: &State) -> Option<Reading> {
@@ -81,7 +82,8 @@ pub fn without_stale_reading(mut forecast: weather::Forecast, now: Timestamp) ->
 }
 
 /// How long the integration may go without reporting before the add-on counts the reading as
-/// no reading: the age of its `observed` stamp. The device's own limit, `protocol::weather::CURRENT_SHOWN_FOR_S`, is much longer.
+/// no reading: the age of its `observed` stamp. The device's own limit,
+/// `protocol::weather::CURRENT_SHOWN_FOR_S`, is much longer.
 pub const READING_STALE_AFTER_S: i64 = 2 * 60 * 60;
 
 /// True when the entity has a `temperature` that is neither null nor usable.

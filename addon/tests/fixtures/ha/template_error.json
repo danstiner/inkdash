@@ -1,0 +1,1 @@
+{"id":0,"type":"event","event":{"error":"UndefinedError: 'None' has no attribute 'last_reported'","level":"ERROR"}}

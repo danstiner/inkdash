@@ -5,7 +5,7 @@ use std::time::Duration;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use protocol::ToDevice;
-use protocol::weather::Forecast;
+use protocol::weather::{CURRENT_SHOWN_FOR_S, Forecast};
 use tokio::sync::watch::{self, error::RecvError};
 use tokio::time::{Instant, sleep_until};
 
@@ -23,6 +23,11 @@ const LEAST_WAIT: Duration = Duration::from_secs(60);
 
 /// Added to the wait, so a wall clock that slews cannot wake the task just before midnight.
 const MARGIN: Duration = Duration::from_secs(1);
+
+/// The margin before the device's own limit on a reading, `CURRENT_SHOWN_FOR_S`, at which a
+/// reading is sent again: a check must find the reading sent would pass the limit before the
+/// check after it, and this is one more check interval to spare.
+const RESEND_MARGIN_S: i64 = WEATHER_CHECK_EVERY.as_secs() as i64;
 
 /// How often the weather is compared with what the device was last sent. Every state the device
 /// receives redraws the panel, so a change in the weather waits for the next check.
@@ -137,7 +142,7 @@ pub async fn run(
                 .as_mut()
                 .and_then(|w| weather_to_send(&zone, at, w, sent_weather));
             if let Some(latest) = latest
-                && let Some(reason) = reason_to_send(sent_weather.as_ref(), &latest)
+                && let Some(reason) = reason_to_send(sent_weather.as_ref(), &latest, at)
             {
                 state.send_replace(shaped(&zone, at, Some(latest)));
                 sent_weather = Some(latest);
@@ -168,8 +173,15 @@ pub async fn run(
 /// The reason to send `latest` at an hourly check, or None to send nothing. `sent` is the weather
 /// the device was last sent. `latest` is sent when its days changed or its temperature's whole
 /// degree changed. A reading that appears or disappears, including one that went stale, counts
-/// as a changed degree. A newer reading with the same degree is not sent.
-fn reason_to_send(sent: Option<&Forecast>, latest: &Forecast) -> Option<&'static str> {
+/// as a changed degree. A newer reading with the same degree is not sent, unless the device
+/// would hide the reading sent before the next check (the device hides a reading
+/// `CURRENT_SHOWN_FOR_S` after its `observed` stamp, less `RESEND_MARGIN_S` here), and the
+/// latest reading is newer.
+fn reason_to_send(
+    sent: Option<&Forecast>,
+    latest: &Forecast,
+    now: Timestamp,
+) -> Option<&'static str> {
     let degrees = |forecast: &Forecast| forecast.current.map(|reading| reading.degrees);
     match sent {
         None => Some("the device had none"),
@@ -177,6 +189,16 @@ fn reason_to_send(sent: Option<&Forecast>, latest: &Forecast) -> Option<&'static
             Some("the days changed")
         }
         Some(sent) if degrees(sent) != degrees(latest) => Some("the temperature changed"),
+        Some(Forecast {
+            current: Some(old), ..
+        }) if latest
+            .current
+            .is_some_and(|new| new.observed > old.observed)
+            && old.observed.0 + CURRENT_SHOWN_FOR_S - RESEND_MARGIN_S
+                < now.as_second() + WEATHER_CHECK_EVERY.as_secs() as i64 =>
+        {
+            Some("the reading sent would soon be hidden")
+        }
         Some(_) => None,
     }
 }
@@ -230,6 +252,7 @@ mod tests {
     use tokio::time::sleep;
 
     const HOUR: Duration = Duration::from_secs(3600);
+    const EPOCH: Timestamp = Timestamp::UNIX_EPOCH;
 
     fn at(s: &str) -> Timestamp {
         s.parse().unwrap()
@@ -309,36 +332,56 @@ mod tests {
     #[test]
     fn changed_days_are_a_reason_to_send() {
         let sent = forecast(1, Some(7), 0);
-        let reason = reason_to_send(Some(&sent), &forecast(2, Some(7), 0));
+        let reason = reason_to_send(Some(&sent), &forecast(2, Some(7), 0), EPOCH);
         assert_eq!(reason, Some("the days changed"));
         let tomorrow = Forecast {
             date: Date(20_001),
             ..sent
         };
-        assert!(reason_to_send(Some(&sent), &tomorrow).is_some());
+        assert!(reason_to_send(Some(&sent), &tomorrow, EPOCH).is_some());
         // When the device was sent no weather yet, any weather is sent.
-        assert!(reason_to_send(None, &sent).is_some());
+        assert!(reason_to_send(None, &sent, EPOCH).is_some());
     }
 
     #[test]
     fn a_changed_whole_degree_is_a_reason_to_send() {
         let sent = forecast(1, Some(7), 0);
-        let reason = reason_to_send(Some(&sent), &forecast(1, Some(8), 600));
+        let reason = reason_to_send(Some(&sent), &forecast(1, Some(8), 600), EPOCH);
         assert_eq!(reason, Some("the temperature changed"));
         // A reading that goes, and one that appears.
         let none = forecast(1, None, 0);
-        assert!(reason_to_send(Some(&sent), &none).is_some());
-        assert!(reason_to_send(Some(&none), &sent).is_some());
+        assert!(reason_to_send(Some(&sent), &none, EPOCH).is_some());
+        assert!(reason_to_send(Some(&none), &sent, EPOCH).is_some());
     }
 
     #[test]
     fn a_newer_stamp_alone_is_no_reason_to_send() {
         let sent = forecast(1, Some(7), 0);
-        assert_eq!(reason_to_send(Some(&sent), &sent), None);
+        assert_eq!(reason_to_send(Some(&sent), &sent, EPOCH), None);
         assert_eq!(
-            reason_to_send(Some(&sent), &forecast(1, Some(7), 3600)),
+            reason_to_send(Some(&sent), &forecast(1, Some(7), 3600), EPOCH),
             None
         );
+    }
+
+    #[test]
+    fn a_newer_reading_is_sent_when_the_one_sent_would_soon_be_hidden() {
+        let limit = CURRENT_SHOWN_FOR_S;
+        let sent = forecast(1, Some(7), 0);
+        let newer = forecast(1, Some(7), limit);
+        let check =
+            |now: i64| reason_to_send(Some(&sent), &newer, Timestamp::from_second(now).unwrap());
+        // The reading sent is hidden at `limit`. A check sends when less than two hours are
+        // left: the next check, an hour on, would then find less than an hour.
+        assert_eq!(check(limit - 2 * 3600), None);
+        assert_eq!(
+            check(limit - 2 * 3600 + 1),
+            Some("the reading sent would soon be hidden")
+        );
+        // A reading that is not newer is not worth sending.
+        let same = forecast(1, Some(7), 0);
+        let now = Timestamp::from_second(limit - 3600).unwrap();
+        assert_eq!(reason_to_send(Some(&sent), &same, now), None);
     }
 
     // In the weather tests the home is in New York, and the clock starts at 21:30 on the 8th
@@ -694,6 +737,28 @@ mod tests {
             report(&rig, HOUR / 2 * half_hours);
         }
         assert_eq!(rig.forecast().unwrap().current.unwrap().degrees, 7);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_steady_reading_is_sent_again_before_the_device_hides_it() {
+        let mut rig = rig(Some(periods()), states(7.4, 0)).await;
+        let mut shown = rig.forecast().unwrap().current.unwrap();
+        // The integration reports every 30 minutes, nothing changes, for a day. Midnight at 2.5 h
+        // sends the whole state; the next is 24 h on, so the hourly checks must keep the reading
+        // on the panel in between.
+        for half_hours in 1..=44 {
+            sleep(HOUR / 2).await;
+            report(&rig, HOUR / 2 * half_hours);
+            if rig.changed() {
+                shown = rig.forecast().unwrap().current.unwrap();
+            }
+            let age =
+                (HOUR / 2 * half_hours).as_secs() as i64 - shown.observed.0 + at(START).as_second();
+            assert!(
+                age < CURRENT_SHOWN_FOR_S,
+                "{age} s old at {half_hours} half hours"
+            );
+        }
     }
 
     #[tokio::test(start_paused = true)]

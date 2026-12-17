@@ -83,7 +83,7 @@ async fn no_line_about_the_reports_holds_the_entity_id() {
     settle().await;
     pause();
 
-    // A Home Assistant without `last_reported`, then a report, then a refusal.
+    // A failed render, then a report, then a refusal.
     advance(REPORTED_POLL_EVERY + Duration::from_secs(1)).await;
     settle().await;
     assert_eq!(states_rx.borrow().get(ENTITY).unwrap().last_reported, None);
@@ -92,15 +92,15 @@ async fn no_line_about_the_reports_holds_the_entity_id() {
     settle().await;
     let reported = states_rx.borrow().get(ENTITY).unwrap().last_reported;
     assert_eq!(reported, Some(UtcMillis(1_797_086_400_250)));
-    fake.set_states("error_result");
+    fake.refuse_templates(true);
     advance(REPORTED_POLL_EVERY + Duration::from_secs(1)).await;
     settle().await;
 
     let lines = LINES.lock().unwrap().clone();
     for want in [
-        "TRACE the states give no last_reported for the weather entity",
+        "TRACE the template rendered no last_reported for the weather entity",
         "TRACE the weather entity's last report was read",
-        "TRACE Home Assistant refused to give the states (unknown_command)",
+        "TRACE Home Assistant refused the template (unknown_command)",
     ] {
         assert!(lines.iter().any(|l| l == want), "{want} in {lines:#?}");
     }

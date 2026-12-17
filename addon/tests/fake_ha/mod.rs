@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use futures_util::{SinkExt, StreamExt};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::fixtures::fixture;
 use tokio::net::TcpListener;
@@ -35,10 +35,15 @@ pub struct Fake {
     /// The fixture answered to a forecast subscription; `forecast_not_found` is an error reply.
     forecast: Arc<Mutex<&'static str>>,
     forecasts: broadcast::Sender<&'static str>,
-    /// The fixture answered to a read of every state; `error_result` is an error reply.
-    states: Arc<Mutex<&'static str>>,
-    /// The `last_reported` the weather entity is given in that answer, when one is set.
+    /// The weather entity's live `last_reported`, when one is set. A template that reads it
+    /// renders it; without one the template fails, as for a Home Assistant that has none.
     reported: Arc<Mutex<Option<String>>>,
+    /// The `last_reported` a read of every state gives: the one the entity had when a state was
+    /// first served. Home Assistant caches a state's JSON, and a report that changes nothing
+    /// does not clear it.
+    served: Arc<Mutex<Option<String>>>,
+    /// Whether a template subscription is refused.
+    template_refused: Arc<Mutex<bool>>,
     /// The fixture answered to an entities subscription.
     entities: Arc<Mutex<&'static str>>,
     entity_events: broadcast::Sender<&'static str>,
@@ -60,8 +65,9 @@ impl Fake {
             change: broadcast::channel(8).0,
             forecast: Arc::new(Mutex::new("forecast_twice_daily")),
             forecasts: broadcast::channel(8).0,
-            states: Arc::new(Mutex::new("states_result")),
             reported: Arc::default(),
+            served: Arc::default(),
+            template_refused: Arc::default(),
             entities: Arc::new(Mutex::new("entities-added")),
             entity_events: broadcast::channel(8).0,
             calendars: Arc::default(),
@@ -70,7 +76,8 @@ impl Fake {
         let (seen, connects) = (fake.seen.clone(), fake.connects.clone());
         let (zone, change) = (fake.zone.clone(), fake.change.clone());
         let (forecast, forecasts) = (fake.forecast.clone(), fake.forecasts.clone());
-        let (states, reported) = (fake.states.clone(), fake.reported.clone());
+        let (reported, served) = (fake.reported.clone(), fake.served.clone());
+        let template_refused = fake.template_refused.clone();
         let (entities, entity_events) = (fake.entities.clone(), fake.entity_events.clone());
         let (calendars, calendar_events) = (fake.calendars.clone(), fake.calendar_events.clone());
         tokio::spawn(async move {
@@ -88,8 +95,9 @@ impl Fake {
                     change: change.subscribe(),
                     forecast: forecast.clone(),
                     forecasts: forecasts.subscribe(),
-                    states: states.clone(),
                     reported: reported.clone(),
+                    served: served.clone(),
+                    template_refused: template_refused.clone(),
                     entities: entities.clone(),
                     entity_events: entity_events.subscribe(),
                     calendars: calendars.clone(),
@@ -119,15 +127,14 @@ impl Fake {
         let _ = self.forecasts.send(fixture);
     }
 
-    /// What the next read of every state is answered with.
-    pub fn set_states(&self, fixture: &'static str) {
-        *self.states.lock().unwrap() = fixture;
-    }
-
-    /// Gives the weather entity this `last_reported` (RFC 3339) in the answers to reads of every
-    /// state, whatever the fixture says.
+    /// Makes this the weather entity's `last_reported` (RFC 3339) from now on.
     pub fn set_reported(&self, at: &str) {
         *self.reported.lock().unwrap() = Some(at.into());
+    }
+
+    /// Whether template subscriptions are refused.
+    pub fn refuse_templates(&self, refuse: bool) {
+        *self.template_refused.lock().unwrap() = refuse;
     }
 
     /// What the next entities subscription is answered with.
@@ -171,8 +178,9 @@ struct Conn {
     change: broadcast::Receiver<()>,
     forecast: Arc<Mutex<&'static str>>,
     forecasts: broadcast::Receiver<&'static str>,
-    states: Arc<Mutex<&'static str>>,
     reported: Arc<Mutex<Option<String>>>,
+    served: Arc<Mutex<Option<String>>>,
+    template_refused: Arc<Mutex<bool>>,
     entities: Arc<Mutex<&'static str>>,
     entity_events: broadcast::Receiver<&'static str>,
     calendars: Arc<Mutex<HashMap<String, &'static str>>>,
@@ -280,16 +288,30 @@ impl Conn {
                             reply
                         }
                         "get_states" => {
-                            let mut reply = fixture(*self.states.lock().unwrap(), id);
+                            let mut reply = fixture("states_reported", id);
                             let reported = self.reported.lock().unwrap().clone();
+                            let served = self.served.lock().unwrap().get_or_insert(
+                                reported.unwrap_or_else(|| "2026-12-12T14:40:00.250000+00:00".into()),
+                            ).clone();
                             for state in reply["result"].as_array_mut().into_iter().flatten() {
-                                if let Some(at) = &reported
-                                    && state["entity_id"] == "weather.example"
-                                {
-                                    state["last_reported"] = at.clone().into();
+                                if state["entity_id"] == "weather.example" {
+                                    state["last_reported"] = served.clone().into();
                                 }
                             }
                             reply
+                        }
+                        "render_template" => {
+                            if *self.template_refused.lock().unwrap() {
+                                send(ws, fixture("error_result", id)).await;
+                                continue;
+                            }
+                            send(ws, fixture("subscribe_result", id)).await;
+                            let event = match self.reported.lock().unwrap().clone() {
+                                Some(at) => json!({"result": at, "listeners": {}}),
+                                None => json!({"error": "no last_reported", "level": "ERROR"}),
+                            };
+                            send(ws, json!({"id": id, "type": "event", "event": event})).await;
+                            continue;
                         }
                         "subscribe_events" => fixture("subscribe_result", id),
                         "unsubscribe_events" => {
