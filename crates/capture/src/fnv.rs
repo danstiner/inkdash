@@ -17,13 +17,6 @@ impl Fnv {
         }
     }
 
-    /// `n` bytes of `b`.
-    pub fn repeat(&mut self, b: u8, n: usize) {
-        for _ in 0..n {
-            self.byte(b);
-        }
-    }
-
     fn byte(&mut self, b: u8) {
         self.0 = (self.0 ^ u32::from(b)).wrapping_mul(PRIME);
     }

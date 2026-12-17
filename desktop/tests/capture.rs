@@ -1,6 +1,6 @@
-//! The gallery's pages, as a capture codes them row by row: each decodes back to the page's levels, and
-//! the coded sizes stay within limits so a change that grows them shows. A limit is raised
-//! as its own reviewed change.
+//! The gallery's pages, as a capture codes them row by row: each decodes back to the page's
+//! levels, and the coded sizes stay within limits so a change that grows them shows. A limit is
+//! raised as its own reviewed change.
 
 use capture::{Decoder, Encoder, screen_row};
 use render::{E1003, Surface, Zones};

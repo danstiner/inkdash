@@ -1,19 +1,5 @@
 use crate::{Fnv, LONG, MAX_LITERAL, MAX_LONG, MAX_SHORT_RUN, MIN_LONG, MIN_RUN, RUN_BASE};
 
-/// The smallest piece the encoder can make progress in.
-pub const MIN_PIECE: usize = 2;
-
-/// What an encoder has coded, for the end of a capture.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Totals {
-    /// Bytes pushed.
-    pub bytes: usize,
-    /// Pieces handed out.
-    pub pieces: usize,
-    /// The [`Fnv`] hash of the bytes pushed.
-    pub hash: u32,
-}
-
 /// Codes bytes pushed in pieces of any length into pieces of at most a given size.
 ///
 /// The caller lends the buffer a piece is built in; its length is the largest piece. Each
@@ -193,4 +179,18 @@ impl<'a> Encoder<'a> {
         }
         Ok(())
     }
+}
+
+/// The smallest piece the encoder can make progress in.
+pub const MIN_PIECE: usize = 2;
+
+/// What an encoder has coded, for the end of a capture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Totals {
+    /// Bytes pushed.
+    pub bytes: usize,
+    /// Pieces handed out.
+    pub pieces: usize,
+    /// The [`Fnv`] hash of the bytes pushed.
+    pub hash: u32,
 }

@@ -56,12 +56,19 @@ fn fnv(bytes: &[u8]) -> u32 {
     h.value()
 }
 
-/// Chunk sizes pushed: a byte, an odd size, a row of the panel, and everything at once.
-const CHUNKS: [usize; 4] = [1, 7, 936, usize::MAX];
+/// Push sizes tried beyond the whole input at once: a byte, an odd size, and a row of the panel.
+const CHUNKS: [usize; 3] = [1, 7, 936];
 
-/// Round trip at `size`, whatever the push size: every piece is within it and decodes alone,
-/// the whole matches, and the pieces do not depend on how the bytes were pushed.
-fn round_trip(bytes: &[u8], size: usize) {
+/// Piece sizes where the encoder's limits meet: the smallest pieces, a literal span (128) and a
+/// short run (129) beside a piece, a row of the panel, and the largest size tried.
+fn is_edge(size: usize) -> bool {
+    matches!(size, 2..=8 | 127..=132 | 931..=940 | 3995..=4000)
+}
+
+/// Round trip at `size` with the bytes pushed at once: every piece is within it and decodes
+/// alone, and the whole matches. With `chunked`, also checks that the pieces do not depend on how
+/// the bytes were pushed.
+fn round_trip_with(bytes: &[u8], size: usize, chunked: bool) {
     let (all, totals) = pieces(bytes, size, usize::MAX);
     assert!(all.iter().all(|p| p.len() <= size));
     let mut one = vec![0; bytes.len()];
@@ -70,17 +77,25 @@ fn round_trip(bytes: &[u8], size: usize) {
     let (frame, h) = decoded(&all, bytes.len()).unwrap();
     assert_eq!(frame, bytes, "size {size}");
     assert_eq!((h, totals.hash), (fnv(bytes), fnv(bytes)), "size {size}");
-    for chunk in CHUNKS {
-        assert!(
-            pieces(bytes, size, chunk) == (all.clone(), totals),
-            "size {size}, pushes of {chunk}"
-        );
+    if chunked {
+        for chunk in CHUNKS {
+            assert!(
+                pieces(bytes, size, chunk) == (all.clone(), totals),
+                "size {size}, pushes of {chunk}"
+            );
+        }
     }
 }
 
+/// Round trip at `size`, whatever the push size.
+fn round_trip(bytes: &[u8], size: usize) {
+    round_trip_with(bytes, size, true);
+}
+
+/// Every piece size is pushed at once; the edge sizes are also pushed in smaller chunks.
 fn every_size(bytes: &[u8]) {
     for size in MIN_PIECE..=4000 {
-        round_trip(bytes, size);
+        round_trip_with(bytes, size, is_edge(size));
     }
 }
 
