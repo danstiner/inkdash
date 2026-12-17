@@ -7,7 +7,7 @@ mod states {
 
     use super::fake_ha::{Behaviour::*, Fake};
     use super::fixtures::fixture;
-    use addon::ha::states::{EntityId, States};
+    use addon::ha::states::{EntityId, States, reported_in};
     use addon::ha::{Home, run};
     use protocol::{Secret, UtcMillis};
     use tokio::sync::watch;
@@ -118,6 +118,70 @@ mod states {
         let event = serde_json::json!({"c": {LAMP: {"-": {"a": ["no_such_attribute"]}}}});
         states.apply(&event);
         assert_eq!(states.get(LAMP).unwrap().attributes, before);
+    }
+
+    #[test]
+    fn a_report_time_is_kept_by_the_entity_and_only_moves_forward() {
+        let mut states = with_added();
+        assert_eq!(states.get(LAMP).unwrap().last_reported, None);
+        assert!(states.report(LAMP, UtcMillis(2_000)));
+        assert!(!states.report(LAMP, UtcMillis(2_000)));
+        assert!(!states.report(LAMP, UtcMillis(1_000)));
+        assert!(states.report(LAMP, UtcMillis(3_000)));
+        // A change keeps it, and so does the entity arriving whole again.
+        states.apply(&event("entities-changed"));
+        assert_eq!(
+            states.get(LAMP).unwrap().last_reported,
+            Some(UtcMillis(3_000))
+        );
+        states.apply(&event("entities-added"));
+        assert_eq!(
+            states.get(LAMP).unwrap().last_reported,
+            Some(UtcMillis(3_000))
+        );
+    }
+
+    #[test]
+    fn a_report_time_for_an_entity_not_held_waits_for_it() {
+        let mut states = States::default();
+        assert!(!states.report(LAMP, UtcMillis(2_000)));
+        assert!(!states.report(LAMP, UtcMillis(1_000)));
+        states.apply(&event("entities-added"));
+        assert_eq!(
+            states.get(LAMP).unwrap().last_reported,
+            Some(UtcMillis(2_000))
+        );
+        assert_eq!(states.get(SENSOR).unwrap().last_reported, None);
+        // Nothing is kept across a connection.
+        states.clear();
+        states.apply(&event("entities-added"));
+        assert_eq!(states.get(LAMP).unwrap().last_reported, None);
+    }
+
+    #[test]
+    fn the_end_of_the_first_report_read_is_news_once_and_a_clear_forgets_it() {
+        let mut states = States::default();
+        assert!(!states.report_read());
+        assert!(states.end_report_read());
+        assert!(!states.end_report_read());
+        assert!(states.report_read());
+        states.clear();
+        assert!(!states.report_read());
+    }
+
+    #[test]
+    fn the_report_time_is_read_from_the_rendered_value() {
+        let rendered = |name: &str| reported_in(&fixture(name, 0)["event"]["result"]);
+        // 14:40:00.25 UTC on 2026-12-12.
+        assert_eq!(
+            rendered("template_reported"),
+            Some(UtcMillis(1_797_086_400_250))
+        );
+        // The empty string of an entity Home Assistant lacks, an error, and nonsense.
+        assert_eq!(rendered("template_empty"), None);
+        assert_eq!(rendered("template_error"), None);
+        assert_eq!(reported_in(&serde_json::json!(7)), None);
+        assert_eq!(reported_in(&serde_json::json!("soon")), None);
     }
 
     #[tokio::test]

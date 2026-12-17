@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use jiff::Timestamp;
 use protocol::UtcMillis;
 use serde_json::{Map, Value};
 
@@ -13,22 +14,61 @@ pub struct State {
     pub attributes: Map<String, Value>,
     pub last_changed: UtcMillis,
     pub last_updated: UtcMillis,
+    /// When the entity's integration last reported, whether or not anything changed. None
+    /// until a poll has read it, and for a Home Assistant that does not give it.
+    pub last_reported: Option<UtcMillis>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct States(BTreeMap<EntityId, State>);
+pub struct States {
+    held: BTreeMap<EntityId, State>,
+    /// Report times read for entities not held yet, given to the entity when it arrives.
+    early: BTreeMap<EntityId, UtcMillis>,
+    /// Whether the first read of a report time is over on this connection, with or without a
+    /// time.
+    report_read: bool,
+}
 
 impl States {
     pub fn get(&self, id: &str) -> Option<&State> {
-        self.0.get(id)
+        self.held.get(id)
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.held.is_empty()
     }
 
     pub fn clear(&mut self) {
-        self.0.clear();
+        self.held.clear();
+        self.early.clear();
+        self.report_read = false;
+    }
+
+    /// Whether the first read of a report time is over.
+    pub fn report_read(&self) -> bool {
+        self.report_read
+    }
+
+    /// Records that the first read of a report time is over, and returns whether that is news.
+    pub fn end_report_read(&mut self) -> bool {
+        !std::mem::replace(&mut self.report_read, true)
+    }
+
+    /// Records that the entity's integration reported at `at`, and returns whether that is news.
+    /// A time before the one held is ignored. For an entity not held yet the time waits for it.
+    pub fn report(&mut self, id: &str, at: UtcMillis) -> bool {
+        match self.held.get_mut(id) {
+            Some(state) if state.last_reported.is_none_or(|held| at > held) => {
+                state.last_reported = Some(at);
+                true
+            }
+            Some(_) => false,
+            None => {
+                let held = self.early.entry(id.into()).or_insert(at);
+                *held = (*held).max(at);
+                false
+            }
+        }
     }
 
     /// Applies a `subscribe_entities` event; returns the IDs that changed. A change to an
@@ -38,8 +78,10 @@ impl States {
         let mut skipped = 0;
         for (id, s) in entries(event, "a") {
             match added(s) {
-                Some(state) => {
-                    self.0.insert(id.clone(), state);
+                Some(mut state) => {
+                    let before = self.held.get(id).and_then(|old| old.last_reported);
+                    state.last_reported = before.max(self.early.remove(id));
+                    self.held.insert(id.clone(), state);
                     changed.insert(id.clone());
                 }
                 None => skipped += 1,
@@ -50,14 +92,17 @@ impl States {
             log::warn!("skipped {skipped} entities that lack their state or last change");
         }
         for (id, diff) in entries(event, "c") {
-            let Some(old) = self.0.get(id) else { continue };
+            let Some(old) = self.held.get(id) else {
+                continue;
+            };
             let new = changed_state(old, diff);
-            self.0.insert(id.clone(), new);
+            self.held.insert(id.clone(), new);
             changed.insert(id.clone());
         }
         for id in event["r"].as_array().into_iter().flatten() {
             let Some(id) = id.as_str() else { continue };
-            if self.0.remove(id).is_some() {
+            self.early.remove(id);
+            if self.held.remove(id).is_some() {
                 changed.insert(id.into());
             }
         }
@@ -81,6 +126,7 @@ fn added(s: &Value) -> Option<State> {
         attributes: s["a"].as_object().cloned().unwrap_or_default(),
         last_changed,
         last_updated: instant(&s["lu"]).unwrap_or(last_changed),
+        last_reported: None,
     })
 }
 
@@ -107,5 +153,14 @@ fn changed_state(old: &State, diff: &Value) -> State {
         attributes,
         last_changed,
         last_updated,
+        last_reported: old.last_reported,
     }
+}
+
+/// The time the entity's integration last reported, from the `result` of a `render_template`
+/// event: the `isoformat` of its `last_reported`, an RFC 3339 time. None when the value is not
+/// a time: the empty string for an entity Home Assistant lacks, or anything else.
+pub fn reported_in(rendered: &Value) -> Option<UtcMillis> {
+    let at: Timestamp = rendered.as_str()?.parse().ok()?;
+    Some(UtcMillis(at.as_millisecond()))
 }
