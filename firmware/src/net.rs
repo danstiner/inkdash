@@ -332,6 +332,8 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
                     tcp_began.get().map_or(Duration::ZERO, |t| t.elapsed())
                 };
                 connected.set(connected.get().or(Some(Instant::now())));
+                #[cfg(feature = "bench")]
+                crate::bench_boot::reported();
                 log::info!("link {}", link::connected_line(first, took, link.addon()));
                 return;
             }
