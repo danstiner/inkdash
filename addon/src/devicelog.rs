@@ -5,6 +5,10 @@
 //! at or below its own log level; lines above that level are taken and not written. A device's store id and the next line number it
 //! expects are kept in memory by device name, up to [`DEVICES_MAX`] devices; they are gone when
 //! the add-on restarts, and the lines the device sends again then are logged again.
+//!
+//! The device numbers its lines in the order they were stored, which can differ from the order
+//! of their times when two of its threads log at once. The add-on writes them in number order,
+//! so a device's lines can appear slightly out of time order; each line carries its own time.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
