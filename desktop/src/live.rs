@@ -1,17 +1,21 @@
 //! `desktop live`: the dashboard as the panel draws it, from the add-on's own states, written
 //! to a PNG. The client connects as a device does, through the link crate, and draws with the
-//! firmware's UI code and the Mac's clock. It takes no updates.
+//! firmware's UI code and the Mac's clock. It takes no updates. The offline mark follows the
+//! firmware's rule (`link::confirm::offline`) on the failed connection attempts seen here.
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use golden::{Image, write_png};
+use link::confirm::{OFFLINE_AFTER, Seen as Reached, offline};
 use link::{Change, Feed, Idle, Link, Settings, Timing};
 use protocol::{
-    AppSlot, Held, Id, Read, Report, Secret, SlotState, ToDevice, Using, UtcMillis, Why, decode,
+    AppSlot, Held, Id, Read, Report, Secret, SlotState, ToDevice, Using, UtcMillis, UtcSeconds,
+    Why, decode,
 };
 use render::{E1003, Surface, Zones};
 use slint::ComponentHandle;
@@ -21,8 +25,12 @@ use ui::weather_widget::Shown;
 
 /// The port the add-on listens on.
 const DEFAULT_PORT: u16 = 8766;
-/// The device name the add-on sees.
-const DEFAULT_NAME: &str = "inkdash-desktop";
+/// The device name the add-on sees. It is not a panel's: the add-on keys update records by
+/// device name.
+const DEVICE: &str = "inkdash-desktop";
+/// The longest wait for a state before the clock and the offline mark are looked at again, so
+/// a Mac that slept redraws within seconds of waking.
+const POLL: Duration = Duration::from_secs(10);
 /// The most bytes of one state frame, as on the device.
 const STATE_BYTES: usize = 16 * 1024;
 
@@ -51,19 +59,21 @@ pub fn run(args: &[String]) -> ExitCode {
     }
     log::info!("takes no updates: every offer waits, no image is transferred");
     let (states, heard) = channel();
+    let reach = Arc::new(Reach::new());
     let settings = Settings {
         host: args.host,
         port: args.port,
         token,
         pin: None,
-        device: args.name,
+        device: DEVICE.into(),
         firmware: format!("desktop-{}", env!("CARGO_PKG_VERSION")),
     };
+    let link_reach = Arc::clone(&reach);
     std::thread::Builder::new()
         .name("link".into())
-        .spawn(move || hold(&settings, &states))
+        .spawn(move || hold(&settings, &states, &link_reach))
         .expect("the link thread starts");
-    match watch(&heard, &mut Output::new(args.out)) {
+    match watch(&heard, &reach, &mut Output::new(args.out)) {
         Ok(never) => match never {},
         Err(problem) => {
             eprintln!("desktop: {problem}");
@@ -72,15 +82,13 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
-const USAGE: &str =
-    "desktop live --host <host> --options <file> [--port <port>] [--name <name>] [--out <file>]";
+const USAGE: &str = "desktop live --host <host> --options <file> [--port <port>] [--out <file>]";
 
 /// What the command line says.
 #[derive(Debug, PartialEq, Eq)]
 struct Args {
     host: String,
     port: u16,
-    name: String,
     /// The JSON file with the add-on's `device_token`.
     options: PathBuf,
     out: PathBuf,
@@ -89,8 +97,7 @@ struct Args {
 impl Args {
     /// The arguments after `live`.
     fn parse(args: &[String]) -> Result<Args, String> {
-        let (mut host, mut port, mut name, mut options, mut out) =
-            (None, DEFAULT_PORT, DEFAULT_NAME.to_string(), None, None);
+        let (mut host, mut port, mut options, mut out) = (None, DEFAULT_PORT, None, None);
         let mut args = args.iter();
         while let Some(flag) = args.next() {
             let mut value = || {
@@ -105,7 +112,6 @@ impl Args {
                         .parse()
                         .map_err(|_| "--port is not a port number".to_string())?;
                 }
-                "--name" => name = value()?,
                 "--options" => options = Some(PathBuf::from(value()?)),
                 "--out" => out = Some(PathBuf::from(value()?)),
                 other => return Err(format!("unknown argument {other}")),
@@ -114,7 +120,6 @@ impl Args {
         Ok(Args {
             host: host.ok_or("--host is needed")?,
             port,
-            name,
             options: options.ok_or("--options is needed")?,
             out: out.unwrap_or_else(|| PathBuf::from("out/live.png")),
         })
@@ -139,38 +144,64 @@ fn token_in(text: &str) -> Result<Secret, &'static str> {
     }
 }
 
-/// Draws on the main thread, whenever a state comes from the link thread and at each minute's
-/// start. Returns only with an error.
+/// Draws on the main thread: when a state comes from the link thread, at each minute's start
+/// and when the offline mark changes. The clock and the mark are looked at every `POLL` at
+/// most. Returns only with an error.
 fn watch(
     heard: &Receiver<Vec<u8>>,
+    reach: &Reach,
     output: &mut Output,
 ) -> Result<std::convert::Infallible, String> {
     let mut window = Window::new();
+    // The last state that decoded, the mark drawn with it, and the minute that is drawn next.
     let mut state: Option<Vec<u8>> = None;
+    let mut shown = false;
+    let mut due = UtcSeconds(0);
     loop {
-        let (bytes, cause) = match &state {
-            None => (heard.recv().ok(), Cause::State),
-            Some(_) => {
-                let now = now();
-                let wait = dashboard::wait_until(now.seconds().next_minute(), now);
-                match heard.recv_timeout(wait) {
-                    Ok(bytes) => (Some(bytes), Cause::State),
-                    Err(RecvTimeoutError::Timeout) => (state.take(), Cause::Minute),
-                    Err(RecvTimeoutError::Disconnected) => (None, Cause::State),
-                }
-            }
+        let wait = match state {
+            Some(_) => dashboard::wait_until(due, now()).min(POLL),
+            None => POLL,
         };
-        let Some(bytes) = bytes else {
-            return Err("the link thread ended".into());
+        let heard = match heard.recv_timeout(wait) {
+            Ok(bytes) => Some(bytes),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => return Err("the link thread ended".into()),
         };
         let now = now();
-        match window.render(&bytes, now) {
-            Some(image) => output
-                .put(image, now, cause)
-                .map_err(|e| format!("{}: {e}", output.path.display()))?,
-            None => log::warn!("a state frame that is not a state"),
+        let offline = reach.offline(Instant::now());
+        let picture = match (heard, &state) {
+            (Some(bytes), _) => match window.render(&bytes, offline, now) {
+                Some(image) => {
+                    state = Some(bytes);
+                    Some((image, Cause::State))
+                }
+                None => {
+                    log::warn!("a state frame that is not a state");
+                    None
+                }
+            },
+            (None, Some(bytes)) if offline != shown || now.seconds() >= due => {
+                let cause = if offline != shown {
+                    Cause::Offline
+                } else {
+                    Cause::Minute
+                };
+                window
+                    .render(bytes, offline, now)
+                    .map(|image| (image, cause))
+            }
+            (None, _) => None,
+        };
+        if let Some((image, cause)) = picture {
+            shown = offline;
+            due = now.seconds().next_minute();
+            if let Err(e) = output.put(image, now, cause) {
+                log::warn!(
+                    "{}: {e}; trying again at the next picture",
+                    output.path.display()
+                );
+            }
         }
-        state = Some(bytes);
     }
 }
 
@@ -181,6 +212,8 @@ enum Cause {
     State,
     /// A new minute began.
     Minute,
+    /// The offline mark came or went.
+    Offline,
 }
 
 impl std::fmt::Display for Cause {
@@ -188,6 +221,7 @@ impl std::fmt::Display for Cause {
         f.write_str(match self {
             Cause::State => "state",
             Cause::Minute => "minute",
+            Cause::Offline => "offline mark",
         })
     }
 }
@@ -211,6 +245,7 @@ struct Window {
 impl Window {
     fn new() -> Window {
         let (surface, app) = Surface::new(E1003, ui::app);
+        app.set_view(ui::View::Dashboard);
         app.show().expect("the window shows");
         let widest = Widest::new(app.measure_clock_digits());
         Window {
@@ -221,15 +256,16 @@ impl Window {
         }
     }
 
-    /// The dashboard for the state frame `bytes` at `now`; none when the frame is not a state.
-    fn render(&mut self, bytes: &[u8], now: UtcMillis) -> Option<Image> {
+    /// The dashboard for the state frame `bytes` at `now`, with the offline mark when `offline`;
+    /// none when the frame is not a state.
+    fn render(&mut self, bytes: &[u8], offline: bool, now: UtcMillis) -> Option<Image> {
         let Ok(Read::Message(ToDevice::State(state))) = decode::<ToDevice>(bytes) else {
             return None;
         };
         let seen = Seen {
             state: Some(&state),
             now: Some(now),
-            offline: false,
+            offline,
             updating: false,
         };
         dashboard::show(&self.app, &seen, &mut self.widest, &mut self.weather);
@@ -276,29 +312,28 @@ fn utc(at: UtcMillis) -> String {
 }
 
 /// The link thread: keeps the session to the add-on, and sends each state frame to `states`.
-fn hold(settings: &Settings, states: &Sender<Vec<u8>>) -> ! {
+fn hold(settings: &Settings, states: &Sender<Vec<u8>>, reach: &Reach) -> ! {
     let timing = Timing::default();
-    let failing = std::cell::Cell::new(false);
     let connect = |s: &Settings| {
-        link::plain(s, &timing)
-            .inspect(|_| {
-                if failing.replace(false) {
-                    log::info!("link connected again");
-                }
-            })
-            .inspect_err(|e| {
-                // The kind only: the host is not logged.
-                if !failing.replace(true) {
-                    log::warn!("link connect failed: {:?}; trying again", e.kind());
-                }
-            })
+        link::plain(s, &timing).inspect_err(|e| {
+            // The kind only: the host is not logged.
+            if reach.failed(Instant::now()) {
+                log::warn!("link connect failed: {:?}; trying again", e.kind());
+            }
+        })
     };
     let sink = |change: Change, link: &Link| match change {
         Change::State => {
             // The receiver ends with the process.
             let _ = states.send(link.state_bytes().to_vec());
         }
-        Change::Connected => log::info!("link connected"),
+        Change::Connected => {
+            if reach.reached() {
+                log::info!("link connected again");
+            } else {
+                log::info!("link connected");
+            }
+        }
         Change::Status(status) => log::info!("link {status:?}"),
         Change::Time | Change::Heard => {}
     };
@@ -316,8 +351,50 @@ fn hold(settings: &Settings, states: &Sender<Vec<u8>>) -> ! {
     )
 }
 
-/// What the add-on's log shows of this client. The app id spells `inkdash-desktop` in hex and
-/// the slot waits for confirmation, so the add-on sends no image.
+/// Whether the add-on is out of reach, by the firmware's rule: failed connection attempts that
+/// last `OFFLINE_AFTER`, until a session is made.
+struct Reach {
+    start: Instant,
+    /// When, counted from `start`, the attempts began failing.
+    failing_since: Mutex<Option<Duration>>,
+}
+
+impl Reach {
+    fn new() -> Reach {
+        Reach {
+            start: Instant::now(),
+            failing_since: Mutex::new(None),
+        }
+    }
+
+    /// An attempt failed at `at`. True for the first of a run of failures.
+    fn failed(&self, at: Instant) -> bool {
+        let mut since = self.failing_since.lock().unwrap();
+        let first = since.is_none();
+        since.get_or_insert(at.duration_since(self.start));
+        first
+    }
+
+    /// A session is made. True when attempts had been failing.
+    fn reached(&self) -> bool {
+        self.failing_since.lock().unwrap().take().is_some()
+    }
+
+    fn offline(&self, at: Instant) -> bool {
+        let seen = Reached {
+            pending: false,
+            networked: true,
+            first_frame: true,
+            contact: true,
+            failing_since: *self.failing_since.lock().unwrap(),
+        };
+        offline(seen, at.duration_since(self.start), 0, OFFLINE_AFTER)
+    }
+}
+
+/// What the add-on's log shows of this client. The app id spells `inkdash-desktop`, which is
+/// not the add-on's app, so the add-on offers its app. No image moves: the update source
+/// (`Idle`) never starts a pull, because its facts say the app is pending.
 fn report() -> Report {
     Report {
         slot: AppSlot::Ota0,
@@ -357,7 +434,7 @@ mod tests {
     }
 
     #[test]
-    fn the_arguments_default_the_port_the_name_and_the_file() {
+    fn the_arguments_default_the_port_and_the_file() {
         let args = Args::parse(&strings(&[
             "--host",
             "addon.invalid",
@@ -369,7 +446,6 @@ mod tests {
             Ok(Args {
                 host: "addon.invalid".into(),
                 port: 8766,
-                name: "inkdash-desktop".into(),
                 options: "o.json".into(),
                 out: "out/live.png".into(),
             })
@@ -408,28 +484,18 @@ mod tests {
 
     #[test]
     fn an_offer_is_declined() {
-        // `Idle` says a pending app waits, so no offer starts and no image is pulled.
+        // `Idle`'s facts say pending, so an offer never starts and no image is pulled.
         assert!(!may_start(Idle.facts()));
-        assert_eq!(report().state, SlotState::Pending);
     }
 
     #[test]
-    fn a_state_renders_as_the_sample_page_draws_it() {
+    fn a_state_renders_as_the_gallery_draws_the_dashboard() {
         assert!(crate::install_fonts());
         let home = dashboard::sample_state();
         let bytes = encode(&ToDevice::State(home));
         let now = UtcMillis(home_now(&bytes) + (9 * 60 + 41) * 60_000);
-        let image = Window::new().render(&bytes, now).unwrap();
-
-        let (surface, app) = Surface::new(E1003, ui::app);
-        dashboard::show_sample(&app);
-        app.show().unwrap();
-        let cut = ui::cuts(&app);
-        let sample = surface.render(&Zones {
-            pictures: &[],
-            cut: &cut,
-        });
-        assert!(image == Image::of(&sample));
+        let image = Window::new().render(&bytes, false, now).unwrap();
+        assert!(image == Image::of(&crate::draw(ui::View::Dashboard, true)));
     }
 
     /// The state's own time, the sample's origin.
@@ -442,22 +508,39 @@ mod tests {
 
     #[test]
     fn a_picture_is_written_only_when_it_changed() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/desktop-live-tests");
+        let dir = std::env::temp_dir().join(format!("desktop-live-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("live.png");
-        let _ = std::fs::remove_file(&path);
         let mut output = Output::new(path.clone());
-        let (white, grey) = (Image::white(8, 8), Image::white(4, 4));
+        let white = Image::white(8, 8);
+        let grey = Image {
+            grey: vec![128; 16],
+            ..Image::white(4, 4)
+        };
         output
             .put(white.clone(), UtcMillis(0), Cause::State)
             .unwrap();
-        let first = std::fs::metadata(&path).unwrap().modified().unwrap();
         std::fs::remove_file(&path).unwrap();
         output.put(white, UtcMillis(60_000), Cause::Minute).unwrap();
         assert!(!path.exists(), "the same picture is not written again");
         output.put(grey, UtcMillis(120_000), Cause::Minute).unwrap();
         assert!(path.exists());
-        assert!(std::fs::metadata(&path).unwrap().modified().unwrap() >= first);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_add_on_is_offline_after_half_an_hour_of_failed_attempts() {
+        let reach = Reach::new();
+        let start = reach.start;
+        let at = |s| start + Duration::from_secs(s);
+        assert!(!reach.offline(at(3600)));
+        assert!(reach.failed(at(10)));
+        assert!(!reach.failed(at(20)));
+        assert!(!reach.offline(at(10 + 30 * 60 - 1)));
+        assert!(reach.offline(at(10 + 30 * 60)));
+        assert!(reach.reached());
+        assert!(!reach.offline(at(10 + 30 * 60)));
+        assert!(!reach.reached());
     }
 
     #[test]

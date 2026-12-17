@@ -14,9 +14,7 @@ fn usage(problem: &str) -> ExitCode {
     eprintln!("desktop: {problem}");
     eprintln!("usage: desktop <view>|all <folder>");
     eprintln!("       desktop hashes");
-    eprintln!(
-        "       desktop live --host <host> --options <file> [--port <port>] [--name <name>] [--out <file>]"
-    );
+    eprintln!("       desktop live --host <host> --options <file> [--port <port>] [--out <file>]");
     let names: Vec<&str> = ui::gallery::views().iter().map(|(name, _)| *name).collect();
     eprintln!("views: {}", names.join(", "));
     ExitCode::from(2)
