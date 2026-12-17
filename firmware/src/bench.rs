@@ -542,93 +542,24 @@ impl Source<'_> {
 }
 
 #[cfg(feature = "clock")]
-/// What a read of loaded words returns if the memory's bytes are not as the driver takes them:
-/// the driver takes a pixel a byte, a word's low byte first, a row as read.
-#[derive(Clone, Copy)]
-struct Transform {
-    /// The word's high byte holds the first pixel.
-    high_first: bool,
-    /// The row is held in reverse.
-    reversed: bool,
-}
-
-#[cfg(feature = "clock")]
-const TRANSFORMS: [(Transform, &str); 4] = [
-    (
-        Transform {
-            high_first: false,
-            reversed: false,
-        },
-        "low byte first, as read",
-    ),
-    (
-        Transform {
-            high_first: true,
-            reversed: false,
-        },
-        "high byte first, as read",
-    ),
-    (
-        Transform {
-            high_first: false,
-            reversed: true,
-        },
-        "low byte first, reversed",
-    ),
-    (
-        Transform {
-            high_first: true,
-            reversed: true,
-        },
-        "high byte first, reversed",
-    ),
-];
-
-#[cfg(feature = "clock")]
-impl Transform {
-    /// The word the driver returns for row `r`'s word `i` if the memory is like this.
-    fn word(self, source: &Source, r: u16, i: usize) -> u16 {
-        let row = source.row(r);
-        let word = if self.reversed {
-            let w = row[row.len() - 1 - i];
-            (w & 0xF) << 12 | (w & 0xF0) << 4 | (w >> 4) & 0xF0 | w >> 12
-        } else {
-            row[i]
-        };
-        if self.high_first {
-            (word & 0x0F0F) << 4 | (word >> 4) & 0x0F0F
-        } else {
-            word
-        }
-    }
-}
-
-#[cfg(feature = "clock")]
 /// Loads the page over the whole screen and noise in a small area at the base clock, then
 /// reads each back with each burst length, saying whether the words equal the loaded ones and
-/// how long it took. For the small area it then says which byte order and row direction of the
-/// memory the words read back are consistent with.
+/// how long it took.
 fn memory_read_test(dev: &mut Device, shown: &Frame, band: &mut [u16]) -> anyhow::Result<()> {
     heap::report_largest("before memory read");
     dev.set_load_clock(CLOCKS[0])?;
     let screen = E1003.screen();
     load_pattern(dev, screen, shown, None)?;
-    read_cases(dev, "", &Source::Frame(shown, screen), false)?;
+    read_cases(dev, "", &Source::Frame(shown, screen))?;
     let small = &mut band[..SMALL.words() * usize::from(SMALL.h)];
     fill_pattern("noise", small);
     dev.load_run(SMALL, SMALL, small)?;
-    read_cases(dev, "small, ", &Source::Words(small, SMALL), true)
+    read_cases(dev, "small, ", &Source::Words(small, SMALL))
 }
 
 #[cfg(feature = "clock")]
-/// Reads the source's area with each burst length, then, with `transforms`, once more for
-/// each transform.
-fn read_cases(
-    dev: &mut Device,
-    label: &str,
-    source: &Source,
-    transforms: bool,
-) -> anyhow::Result<()> {
+/// Reads the source's area with each burst length and says whether each row equals the source's.
+fn read_cases(dev: &mut Device, label: &str, source: &Source) -> anyhow::Result<()> {
     let area = source.area();
     let total = area.words() * usize::from(area.h);
     for burst in BURSTS {
@@ -677,30 +608,6 @@ fn read_cases(
         }
     }
     dev.set_read_burst(it8951::READ_BURST);
-    if !transforms {
-        return Ok(());
-    }
-    let mut equal = [0usize; TRANSFORMS.len()];
-    let mut row = 0u16;
-    dev.read_area(area, |words| {
-        for (count, (transform, _)) in equal.iter_mut().zip(TRANSFORMS) {
-            for (i, w) in words.iter().enumerate() {
-                *count += usize::from(transform.word(source, row, i) == *w);
-            }
-        }
-        row += 1;
-        Ok(())
-    })?;
-    for (count, (_, name)) in equal.iter().zip(TRANSFORMS) {
-        if *count == total {
-            log::info!("memory read [{label}8bpp, {name}]: equal");
-        } else {
-            log::info!(
-                "memory read [{label}8bpp, {name}]: differs, {} of {total} words",
-                total - count
-            );
-        }
-    }
     Ok(())
 }
 
