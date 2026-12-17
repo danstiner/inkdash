@@ -9,11 +9,13 @@ use slint::ComponentHandle;
 /// The size of a piece, at most.
 const PIECE: usize = 4000;
 
-/// The most coded bytes and pieces each page may take, as the encoder makes them today.
+/// The most coded bytes and pieces each page may take: today's sizes with about 1% to spare,
+/// because a page's pixels differ slightly between platforms (the stroker's last bit), which
+/// moves its coded size by some tens of bytes.
 const LIMITS: &[(&str, usize, usize)] = &[
-    ("controls", 63_557, 16),
-    ("type", 171_936, 43),
-    ("dashboard", 72_395, 19),
+    ("controls", 64_200, 17),
+    ("type", 173_700, 44),
+    ("dashboard", 73_100, 19),
 ];
 
 fn draw(view: ui::View) -> render::Frame {
