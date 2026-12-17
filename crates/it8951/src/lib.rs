@@ -34,9 +34,8 @@ const FORMAT_4_BIT: u16 = 2 << 4;
 /// Longest run of pixel bytes the firmware sends in one write: its bus's transfer size.
 pub const CHUNK: usize = 4092;
 
-/// Longest run of words read back in one burst, unless `set_read_burst` changes it. A whole
-/// screen in one burst is about 4% faster.
-pub const READ_BURST: usize = 4096;
+/// Longest run of words read back in one burst.
+const READ_BURST: usize = 4096;
 /// Words copied out of the bus at a time in a read.
 const READ_CHUNK: usize = 256;
 /// Words in the widest row a read hands out: the screen's 1872 px, four to a word.
@@ -203,8 +202,6 @@ pub struct It8951<SPI, CS, RDY, RST, D> {
     rst: RST,
     delay: D,
     mirror_x: bool,
-    /// Longest run of words one memory read command asks for.
-    read_burst: usize,
     /// Set by `init`; zero before, so every area is off the screen.
     width: u16,
     height: u16,
@@ -227,7 +224,6 @@ where
             rst,
             delay,
             mirror_x: false,
-            read_burst: READ_BURST,
             width: 0,
             height: 0,
             image_buffer: 0,
@@ -379,12 +375,6 @@ where
         self.write_register(REG_IMAGE_ADDRESS + 2, (address >> 16) as u16)
     }
 
-    /// Sets the longest run of words one memory read command asks for, from 1 to what 32 bits
-    /// hold.
-    pub fn set_read_burst(&mut self, words: usize) {
-        self.read_burst = words.clamp(1, u32::MAX as usize);
-    }
-
     /// Reads the area of the image memory back at the bus's own clock. `row` is called once per
     /// row of the area, top to bottom, with that row's words as a load of the area sends them:
     /// four pixels to a word. The rows of an area just loaded are the loaded words, on a mirrored
@@ -392,8 +382,7 @@ where
     ///
     /// The area must fit the screen on the 4 px grid, or this is `Error::Area` before anything is
     /// sent. If `row` fails, it is not called again, the burst in progress is read to its end and
-    /// dropped, and the read ends with its error. `row` runs with chip-select held, so a caller
-    /// that must wait reads in bands, one call per band, and waits between the calls.
+    /// dropped, and the read ends with its error. `row` runs with chip-select held.
     ///
     /// The memory holds a byte a pixel, the level in the high nibble, in rows of the screen's
     /// width. A word read holds two pixels, the first in its low byte. The words from the area's
@@ -401,9 +390,7 @@ where
     /// are dropped and the others are packed to four bits a pixel, one row at a time. The area's
     /// x is mirrored as a load's is, and no pixels are reordered.
     ///
-    /// Measured on the board, a whole screen (1,314,144 words) takes about 2.7 s at the default
-    /// burst and 2.6 s in one burst, and a 400 x 100 area about 180 ms. A read keeps about 1.4 KB
-    /// on the stack: one packed row and the bytes of one chunk.
+    /// A read keeps about 1.4 KB on the stack: one packed row and the bytes of one chunk.
     pub fn read_area<E>(
         &mut self,
         area: Area,
@@ -428,7 +415,7 @@ where
         let (mut col, mut low) = (0, 0);
         let mut failed = None;
         while left > 0 {
-            let len = left.min(self.read_burst);
+            let len = left.min(READ_BURST);
             let n = len as u32;
             self.command(
                 CMD_READ_MEMORY,

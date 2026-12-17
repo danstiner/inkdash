@@ -376,22 +376,13 @@ const CLOCKS: [u32; 7] = [
 const CLOCK_LOADS: u32 = 20;
 #[cfg(feature = "clock")]
 const BAND: Rect = Rect::new(32, 540, 1808, 324);
-#[cfg(feature = "clock")]
-/// The area of the small memory reads.
-const SMALL: Rect = Rect::new(100, 200, 400, 100);
-#[cfg(feature = "clock")]
-/// The burst lengths the memory reads try, in words; the last is the whole area in one burst.
-const BURSTS: [usize; 4] = [4096, 16_384, 65_536, usize::MAX];
 
 #[cfg(feature = "clock")]
-/// The clock steps, then the memory reads. Whatever happens, the read burst and the load clock
-/// are put back.
+/// The clock steps. Whatever happens, the load clock is put back.
 fn clock_test(dev: &mut Device, shown: &Frame, band: &mut [u16]) -> anyhow::Result<()> {
     let steps = clock_steps(dev, shown, band);
-    let reads = memory_read_test(dev, shown, band);
-    dev.set_read_burst(it8951::READ_BURST);
     let restored = dev.set_load_clock(crate::board::LOAD_HZ);
-    steps.and(reads).and(restored)
+    steps.and(restored)
 }
 
 #[cfg(feature = "clock")]
@@ -506,68 +497,6 @@ fn fill_pattern(name: &str, part: u32, out: &mut [u16]) {
         x ^= x << 5;
         *word = (x >> 8) as u16;
     }
-}
-
-#[cfg(feature = "clock")]
-/// Loads the page over the whole screen and noise into a small area at the base clock, and
-/// reads each back with each burst length.
-fn memory_read_test(dev: &mut Device, shown: &Frame, band: &mut [u16]) -> anyhow::Result<()> {
-    dev.set_load_clock(CLOCKS[0])?;
-    let screen = E1003.screen();
-    dev.load_run(screen, screen, &shown.levels)?;
-    let whole = read_cases(dev, "", screen, &shown.levels);
-    let small = &mut band[..SMALL.words() * usize::from(SMALL.h)];
-    fill_pattern("noise", 0, small);
-    dev.load_run(SMALL, SMALL, small)?;
-    let small = read_cases(dev, "small, ", SMALL, small);
-    whole.and(small)
-}
-
-#[cfg(feature = "clock")]
-/// Reads the area with each burst length and says whether its rows equal `loaded`, the words a
-/// load of it sent, and how long the read took. A read that fails or differs is an error once
-/// every burst has been tried.
-fn read_cases(dev: &mut Device, label: &str, area: Rect, loaded: &[u16]) -> anyhow::Result<()> {
-    let mut bad = 0;
-    for burst in BURSTS {
-        dev.set_read_burst(burst);
-        let name = if burst == usize::MAX {
-            "whole".to_string()
-        } else {
-            burst.to_string()
-        };
-        // The words read so far, how many differ, and where the first of those is.
-        let (mut at, mut differ, mut first) = (0, 0, None);
-        let t = Instant::now();
-        let result = dev.read_area(area, |row| {
-            for (want, got) in loaded[at..].iter().zip(row) {
-                if want != got {
-                    differ += 1;
-                    first.get_or_insert(at);
-                }
-                at += 1;
-            }
-            Ok(())
-        });
-        let ms = t.elapsed().as_millis();
-        match (result, first) {
-            (Ok(()), None) => log::info!("memory read [{label}burst {name}]: equal, {ms} ms"),
-            (Ok(()), Some(first)) => {
-                bad += 1;
-                log::info!(
-                    "memory read [{label}burst {name}]: differs, {differ} of {} words, \
-                     first at {first}, {ms} ms",
-                    loaded.len()
-                );
-            }
-            (Err(e), _) => {
-                bad += 1;
-                log::info!("memory read [{label}burst {name}]: failed, {e:?}, {ms} ms");
-            }
-        }
-    }
-    anyhow::ensure!(bad == 0, "{bad} memory reads {label}failed or differed");
-    Ok(())
 }
 
 /// A page change: from the call to `redraw` to the last wait. `draw` is `redraw`, with the load

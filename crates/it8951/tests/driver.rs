@@ -283,27 +283,6 @@ fn an_inner_area_reads_its_part_of_a_load() {
 }
 
 #[test]
-fn a_burst_of_any_length_reads_the_same_words() {
-    let a = area(8, 5, 400, 50);
-    let words = noise(100 * 50, 9);
-    // The words read, from the area's first to its last: 936 for each row but the last.
-    let span: usize = 49 * 936 + 200;
-    for burst in [1, 3, 99, 4096, 468 * 50, 1_000_000, usize::MAX] {
-        let fake = Fake::new();
-        let mut d = ready_driver(&fake);
-        d.load(a, &words, || {}).unwrap();
-        d.set_read_burst(burst);
-        fake.clear_events();
-        assert!(rows(&mut d, a).concat() == words, "burst {burst}");
-        let bursts = span.div_ceil(burst);
-        assert!(
-            commands(&fake) == [0x0012, 0x0013, 0x0015].repeat(bursts),
-            "burst {burst}"
-        );
-    }
-}
-
-#[test]
 fn a_read_waits_for_ready() {
     let fake = Fake::new();
     let mut d = ready_driver(&fake);
@@ -320,30 +299,21 @@ fn a_read_waits_for_ready() {
 #[test]
 fn a_row_that_fails_ends_the_read_after_the_burst_is_drained() {
     let a = area(8, 5, 400, 50);
-    for burst in [3, 1000, 4096, usize::MAX] {
-        let fake = Fake::new();
-        let mut d = ready_driver(&fake);
-        d.load(a, &noise(100 * 50, 4), || {}).unwrap();
-        d.set_read_burst(burst);
-        fake.clear_events();
-        let mut seen = 0;
-        let result = d.read_area(a, |_| {
-            seen += 1;
-            if seen == 3 { Err("stop") } else { Ok(()) }
-        });
-        assert!(
-            matches!(result, Err(ReadError::Row("stop"))),
-            "burst {burst}"
-        );
-        assert_eq!(seen, 3, "burst {burst}");
-        assert_eq!(commands(&fake).last(), Some(&0x0015), "burst {burst}");
-        // The third row ends at word 2 * 936 + 199; the burst that holds it is read to its end.
-        let span = 49 * 936 + 200;
-        let start = (2 * 936 + 199) / burst.min(span) * burst.min(span);
-        let drained = burst.min(span - start);
-        assert_eq!(fake.last_read_words(), drained, "burst {burst}");
-        assert!(fake.every_frame_flushed());
-    }
+    let fake = Fake::new();
+    let mut d = ready_driver(&fake);
+    d.load(a, &noise(100 * 50, 4), || {}).unwrap();
+    fake.clear_events();
+    let mut seen = 0;
+    let result = d.read_area(a, |_| {
+        seen += 1;
+        if seen == 3 { Err("stop") } else { Ok(()) }
+    });
+    assert!(matches!(result, Err(ReadError::Row("stop"))));
+    assert_eq!(seen, 3);
+    assert_eq!(commands(&fake).last(), Some(&0x0015));
+    // The third row ends inside the first burst, which is read to its end.
+    assert_eq!(fake.last_read_words(), 4096);
+    assert!(fake.every_frame_flushed());
 }
 
 #[test]
