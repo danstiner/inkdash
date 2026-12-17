@@ -53,10 +53,8 @@ pub struct Changes([Option<Change>; 3]);
 impl Changes {
     fn push(&mut self, change: Change) {
         let free = self.0.iter_mut().find(|slot| slot.is_none());
-        debug_assert!(free.is_some(), "no room for {change:?}");
-        if let Some(slot) = free {
-            *slot = Some(change);
-        }
+        let slot = free.unwrap_or_else(|| panic!("no room for {change:?}"));
+        *slot = Some(change);
     }
 
     pub fn is_empty(&self) -> bool {

@@ -3,17 +3,6 @@
 
 use crate::{Change, Status};
 
-/// How the UI must be woken.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Due {
-    /// Not at all.
-    Nothing,
-    /// With no new data: the UI only has to run.
-    Wake,
-    /// With the link's latest state and status.
-    Post,
-}
-
 /// What a frame owes the UI so far. It is empty after each `Heard`, so nothing carries over from
 /// one frame to the next. Every frame's changes are followed by `Heard`; a status from `Link::tick`
 /// is not part of a frame and is due at once.
@@ -64,6 +53,17 @@ impl Owed {
         *self = Owed::new();
         due
     }
+}
+
+/// How the UI must be woken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Due {
+    /// Not at all.
+    Nothing,
+    /// With no new data: the UI only has to run.
+    Wake,
+    /// With the link's latest state and status.
+    Post,
 }
 
 #[cfg(test)]
