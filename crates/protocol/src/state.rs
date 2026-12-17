@@ -2,6 +2,7 @@ use minicbor::decode::{self, Decoder};
 use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
+use crate::calendar::Calendar;
 use crate::locale::Locale;
 use crate::time::{TimeZone, UtcMillis, UtcSeconds};
 use crate::weather::Forecast;
@@ -36,11 +37,13 @@ pub struct Clock<'a> {
 pub enum Widget<'a> {
     Clock(Clock<'a>),
     Weather(Forecast),
+    Calendar(Calendar<'a>),
     Unknown,
 }
 
 const KIND_CLOCK: u64 = 0;
 const KIND_WEATHER: u64 = 1;
+const KIND_CALENDAR: u64 = 2;
 /// What `Unknown` is written as. No reader knows it, so it reads back as `Unknown`.
 const KIND_UNKNOWN: u64 = u16::MAX as u64;
 
@@ -72,6 +75,8 @@ impl<'b, C> Decode<'b, C> for Widget<'b> {
             Widget::Clock(d.decode()?)
         } else if kind == i128::from(KIND_WEATHER) {
             Widget::Weather(d.decode()?)
+        } else if kind == i128::from(KIND_CALENDAR) {
+            Widget::Calendar(d.decode()?)
         } else {
             d.skip()?;
             Widget::Unknown
@@ -104,6 +109,7 @@ impl<C> Encode<C> for Widget<'_> {
         match self {
             Widget::Clock(clock) => e.u64(KIND_CLOCK)?.encode(clock)?,
             Widget::Weather(forecast) => e.u64(KIND_WEATHER)?.encode(forecast)?,
+            Widget::Calendar(calendar) => e.u64(KIND_CALENDAR)?.encode(calendar)?,
             Widget::Unknown => e.u64(KIND_UNKNOWN)?.null()?,
         };
         Ok(())

@@ -1,0 +1,118 @@
+//! Reading a calendar, and writing one from memory, allocate nothing.
+//!
+//! The count is per thread, so a neighbouring test or the harness is not counted.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+use protocol::calendar::{Calendar, EVENTS_MAX, Event, Events, When};
+use protocol::{
+    Context, DashState, Date, LayoutId, Read, Slot, Slots, TimeZone, ToDevice, UtcMillis,
+    UtcSeconds, Widget, decode, encode, encode_into, overview,
+};
+
+thread_local! {
+    static CALLS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn calls() -> usize {
+    CALLS.try_with(Cell::get).unwrap_or(0)
+}
+
+struct Counting;
+
+// SAFETY: every method forwards to `System` with the same arguments; the only addition is a
+// counter bump.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let _ = CALLS.try_with(|c| c.set(c.get() + 1));
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        let _ = CALLS.try_with(|c| c.set(c.get() + 1));
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+const TITLE: &str = "A meeting with a long title, 40 bytes ok";
+
+fn state<'a>(events: &'a [Event<'a>], more: &'a [u8]) -> DashState<'a> {
+    DashState {
+        context: Context {
+            now: UtcMillis(1_765_238_400_000),
+            tz: TimeZone {
+                offset_s: 0,
+                next: None,
+            },
+        },
+        layout: LayoutId::OVERVIEW,
+        slots: Slots::from(vec![Slot {
+            id: overview::MIDDLE_1,
+            widget: Widget::Calendar(Calendar {
+                date: Date(20_431),
+                days: more.len() as u8,
+                partial: false,
+                more,
+                events: Events::from(events),
+            }),
+        }]),
+        locale: None,
+    }
+}
+
+#[test]
+fn reading_and_writing_a_calendar_allocates_nothing() {
+    let events: Vec<_> = (0..EVENTS_MAX as i64)
+        .map(|i| Event {
+            when: When::Timed {
+                start: UtcSeconds(1_765_238_400 + i * 60),
+                minutes: 30,
+            },
+            tentative: i % 2 == 1,
+            title: &TITLE[..(i as usize % 40)],
+        })
+        .collect();
+    let sent = state(&events, &[0, 1, 2, 3]);
+    let bytes = encode(&ToDevice::State(sent));
+    let mut buf = [0_u8; 8192];
+
+    // The counter is live: a plain allocation moves it.
+    let probe = calls();
+    drop(std::hint::black_box(Box::new(1_u8)));
+    assert!(calls() > probe);
+
+    let before = calls();
+    let read = std::hint::black_box(decode::<ToDevice>(std::hint::black_box(&bytes)));
+    let mut titles = 0;
+    let mut seen = 0;
+    let mut more = 0;
+    if let Ok(Read::Message(ToDevice::State(s))) = &read {
+        for slot in s.slots.iter() {
+            if let Widget::Calendar(c) = slot.widget {
+                more += c.more.iter().map(|m| usize::from(*m)).sum::<usize>();
+                for event in c.events.iter() {
+                    titles += event.title.len();
+                    seen += 1;
+                }
+            }
+        }
+    }
+    let written = match &read {
+        Ok(Read::Message(m)) => encode_into(std::hint::black_box(m), &mut buf).unwrap(),
+        _ => 0,
+    };
+    let allocations = calls() - before;
+    assert_eq!((seen, more), (EVENTS_MAX, 6));
+    assert_eq!(titles, (0..EVENTS_MAX).map(|i| i % 40).sum::<usize>());
+    assert_eq!(written, bytes.len());
+    assert_eq!(buf[..written], bytes[..]);
+    assert_eq!(allocations, 0, "a calendar must not touch the heap");
+}

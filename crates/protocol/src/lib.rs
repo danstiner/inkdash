@@ -4,6 +4,8 @@
 #![forbid(unsafe_code)]
 
 mod build;
+/// Public as a module, as `weather` is.
+pub mod calendar;
 mod locale;
 mod log;
 mod secret;
