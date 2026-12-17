@@ -5,4 +5,42 @@
 // property of the Slint global `Strings` (widgets/strings.slint), with `_` as `-`.
 &[
     ("offline", "Offline"),
+    // The quotes of the day, in order, each with its author; public domain. Text and author
+    // are two keys, and ui::quote reads them as pairs.
+    // 1. Walden (1854), Where I Lived, and What I Lived For; Project Gutenberg #205, https://www.gutenberg.org/ebooks/205 (matched)
+    ("quote_1", "Our life is frittered away by detail."),
+    ("quote_1_author", "Henry David Thoreau"),
+    // 2. Poor Richard's Almanack (1737); text checked in a 1914 selection of the almanack's proverbs, https://en.wikisource.org/wiki/Poor_Richard%27s_Almanack (year not checked) (matched)
+    ("quote_2", "Well done is better than well said."),
+    ("quote_2_author", "Benjamin Franklin"),
+    // 3. Poor Richard's Almanack (1748); text checked in the same 1914 selection (year not checked); also in The Way to Wealth, https://www.gutenberg.org/ebooks/43855, where the sentence continues after a semicolon (matched)
+    ("quote_3", "Lost time is never found again."),
+    ("quote_3_author", "Benjamin Franklin"),
+    // 4. Leviathan (1651), ch. 46; Project Gutenberg #3207, https://www.gutenberg.org/ebooks/3207; the source spells it "Leasure is the mother of Philosophy", here in modern spelling and case (spelling modernised)
+    ("quote_4", "Leisure is the mother of philosophy."),
+    ("quote_4_author", "Thomas Hobbes"),
+    // 5. Moral Letters to Lucilius, letter 101, tr. Richard M. Gummere (1925); https://en.wikisource.org/wiki/Moral_letters_to_Lucilius/Letter_101; the source has "Therefore, my dear Lucilius, begin at once ..." (matched, from "begin")
+    ("quote_5", "Begin at once to live, and count each separate day as a separate life."),
+    ("quote_5_author", "Seneca"),
+    // 6. "An Apology for Idlers" (1877), in Virginibus Puerisque (1881); Project Gutenberg #386, https://www.gutenberg.org/ebooks/386; the source italicises "busyness" (matched)
+    ("quote_6", "Extreme busyness, whether at school or college, kirk or market, is a symptom of deficient vitality."),
+    ("quote_6_author", "Robert Louis Stevenson"),
+    // 7. The Use of Life (1894), Macmillan; Internet Archive scan, https://archive.org/details/useoflife00lubbrich (changed to the source's wording)
+    ("quote_7", "Rest is not idleness, and to lie sometimes on the grass under the trees on a summer's day, listening to the murmur of water, or watching the clouds float across the blue sky, is by no means waste of time."),
+    ("quote_7_author", "John Lubbock"),
+    // 8. Walden (1854), Where I Lived, and What I Lived For; Project Gutenberg #205, https://www.gutenberg.org/ebooks/205; the sentence continues after a comma (matched)
+    ("quote_8", "I went to the woods because I wished to live deliberately."),
+    ("quote_8_author", "Henry David Thoreau"),
+    // 9. Poems, First Series (published 1891), "Hope"; Project Gutenberg #12242, https://www.gutenberg.org/ebooks/12242; the source has no dashes and a comma after "soul", and the line break is shown as " / " (matched, comma made a full stop)
+    ("quote_9", "Hope is the thing with feathers / That perches in the soul."),
+    ("quote_9_author", "Emily Dickinson"),
+    // 10. Endymion (1818), book 1; Project Gutenberg #24280, https://www.gutenberg.org/ebooks/24280; the source has a colon after "ever" (matched, colon made a full stop)
+    ("quote_10", "A thing of beauty is a joy for ever."),
+    ("quote_10_author", "John Keats"),
+    // 11. "A Servant to Servants", North of Boston (1914); Project Gutenberg #3026, https://www.gutenberg.org/ebooks/3026; the source has "He says the best way out is always through." (matched, from "the", capitalised)
+    ("quote_11", "The best way out is always through."),
+    ("quote_11_author", "Robert Frost"),
+    // 12. Walden (1854), Where I Lived, and What I Lived For; Project Gutenberg #205, https://www.gutenberg.org/ebooks/205; the sentence continues (matched)
+    ("quote_12", "Every morning was a cheerful invitation to make my life of equal simplicity, and I may say innocence, with Nature herself."),
+    ("quote_12_author", "Henry David Thoreau"),
 ]

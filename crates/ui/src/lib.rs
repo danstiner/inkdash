@@ -5,6 +5,7 @@ pub mod fonts;
 pub mod gallery;
 pub mod icons;
 pub mod pages;
+pub mod quote;
 pub mod strings;
 pub mod weather;
 pub mod weather_widget;
