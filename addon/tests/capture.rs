@@ -27,8 +27,8 @@ const TIMING: Timing = Timing {
     quiet_limit: Duration::from_secs(3600),
     upgrade_within: Duration::from_secs(10),
 };
-const WIDTH: u16 = 5;
-const HEIGHT: u16 = 4;
+const WIDTH: u16 = 4;
+const HEIGHT: u16 = 6;
 
 static LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
