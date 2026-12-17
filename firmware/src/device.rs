@@ -198,12 +198,6 @@ impl<'a> Device<'a> {
         })
     }
 
-    /// Sets the longest run of words one memory read command asks for.
-    #[cfg(feature = "clock")]
-    pub fn set_read_burst(&mut self, words: usize) {
-        self.board.panel.set_read_burst(words);
-    }
-
     /// Sets the clock of the next loads' pixels.
     #[cfg(feature = "clock")]
     pub fn set_load_clock(&mut self, hz: u32) -> anyhow::Result<()> {
