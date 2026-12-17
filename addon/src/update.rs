@@ -147,6 +147,26 @@ struct Flight<'a> {
     image: &'a Image,
     /// When the device's first `Want` came; the transfer's clock starts there, not at the offer.
     since: Option<Instant>,
+    progress: Progress,
+}
+
+/// The tens of percent of an image already logged as sent, so each is logged once.
+#[derive(Default)]
+struct Progress {
+    told: u64,
+}
+
+impl Progress {
+    /// The percentage to log when `sent` of `size` bytes crosses a ten not yet logged (10 to 90),
+    /// the highest one crossed. The end is logged separately.
+    fn crossed(&mut self, sent: u64, size: u64) -> Option<u64> {
+        let tens = (sent * 10).checked_div(size)?;
+        if tens <= self.told || tens >= 10 {
+            return None;
+        }
+        self.told = tens;
+        Some(tens * 10)
+    }
 }
 
 /// One connection.
@@ -314,16 +334,34 @@ impl<'a> Session<'a> {
                 d.tries = Some((offer.id, n));
             });
         }
-        self.flight = Some(Flight { image, since: None });
+        self.flight = Some(Flight {
+            image,
+            since: None,
+            progress: Progress::default(),
+        });
         Reply::Send(encode(&ToDevice::Offer(offer)))
     }
 
     fn wanted(&mut self, want: Want, now: Instant) -> Reply {
-        let Some(Flight { image, since }) = &mut self.flight else {
+        let Some(Flight {
+            image,
+            since,
+            progress,
+        }) = &mut self.flight
+        else {
             log::debug!("update: {} asked for a chunk with no offer", self.device);
             return Reply::Nothing;
         };
         let offer = image.offer;
+        if since.is_none() {
+            log::info!(
+                "update: {} is taking {} {} ({} bytes)",
+                self.device,
+                label(offer.kind),
+                offer.id,
+                offer.size
+            );
+        }
         since.get_or_insert(now);
         let start = u64::from(want.index) * u64::from(CHUNK);
         if want.kind != offer.kind || start >= u64::from(offer.size) {
@@ -341,7 +379,16 @@ impl<'a> Session<'a> {
         }
         // `start` is below `size`, a `u32`.
         let start = start as usize;
-        let data = &image.bytes[start..image.bytes.len().min(start + CHUNK as usize)];
+        let end = image.bytes.len().min(start + CHUNK as usize);
+        let data = &image.bytes[start..end];
+        if let Some(percent) = progress.crossed(end as u64, u64::from(offer.size)) {
+            log::info!(
+                "update: {} has {percent}% of {} {}",
+                self.device,
+                label(offer.kind),
+                offer.id
+            );
+        }
         // One allocation per chunk: the frame, which the WebSocket then owns.
         let mut frame = vec![0; data.len() + ENVELOPE];
         let chunk = ToDevice::Chunk(Chunk {
@@ -461,6 +508,27 @@ mod tests {
             Ok(Read::Message(ToDevice::Offer(o))) => Some(o.id),
             _ => None,
         }
+    }
+
+    #[test]
+    fn progress_is_told_once_per_ten_percent() {
+        let mut p = Progress::default();
+        let told: Vec<Option<u64>> = (1..=20).map(|i| p.crossed(i * 5, 100)).collect();
+        let some: Vec<u64> = told.iter().flatten().copied().collect();
+        assert_eq!(some, [10, 20, 30, 40, 50, 60, 70, 80, 90]);
+        assert_eq!(told[19], None, "the end is not told");
+        // A resend of earlier bytes tells nothing.
+        assert_eq!(p.crossed(30, 100), None);
+    }
+
+    #[test]
+    fn a_tiny_image_tells_each_ten_at_most_once() {
+        let mut p = Progress::default();
+        assert_eq!(p.crossed(1, 3), Some(30));
+        assert_eq!(p.crossed(2, 3), Some(60));
+        assert_eq!(p.crossed(3, 3), None, "the end is not told");
+        assert_eq!(Progress::default().crossed(1, 1), None);
+        assert_eq!(Progress::default().crossed(0, 0), None);
     }
 
     fn outcome(kind: Kind, id: Id, verdict: Verdict) -> FromDevice<'static> {
