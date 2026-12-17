@@ -49,6 +49,8 @@ device.change.checkbox_us 38725
 
 device.looks.controls_us 694783
 
-device.internal_ram.lowest_free_bytes 159279
+# internal_ram comes from a later run of the bench build with the network code linked in, as the
+# product's is: its static data leaves about 36.5 KB less internal RAM free.
+device.internal_ram.lowest_free_bytes 122892
 
 device.psram.lowest_free_bytes 3885122
