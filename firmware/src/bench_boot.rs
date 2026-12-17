@@ -19,11 +19,12 @@ use link::Pulled;
 use link::bench_boot::{self as rules, Boot, CheckIn, Decision, Run, Why};
 use protocol::Verdict;
 
-use crate::{board, fonts, io, ota, rtc, settings};
+use crate::{board, fonts, heap, io, ota, rtc, settings};
 
 /// How often a boot looks at what the link or the cases did.
 const POLL: Duration = Duration::from_millis(250);
-/// The restart watcher of a run boot only reads two flags and logs one line.
+/// The restart watcher of a run boot reads whether the cases ended, whether a sweep is in
+/// progress and the uptime, and logs two lines before it restarts.
 const WATCH_STACK: usize = 4 * 1024;
 
 /// Logs which boot this is, once.
@@ -87,7 +88,8 @@ pub fn defers_offers() -> bool {
     !rules::takes_offers(rtc::reset())
 }
 
-/// Sets the words the next boot reads, logs why, and restarts.
+/// Sets the words the next boot reads, logs why, and restarts. The restart is deliberate, so the
+/// locale pack's crash guard comes down first: the next boot must not refuse the pack.
 fn restart(why: Why) -> ! {
     let what = match why {
         Why::Run => "checked in; restarting into a run",
@@ -96,6 +98,7 @@ fn restart(why: Why) -> ! {
         Why::TimedOut => "the run took too long; restarting to send the results",
     };
     log::info!("bench boot: {what}");
+    fonts::settled();
     rtc::set_bench_words(why.words());
     reset::restart()
 }
@@ -172,6 +175,15 @@ pub fn run_ended() {
     ENDED.store(true, Ordering::Release);
 }
 
+/// Logs the most of the run watcher's stack used so far; called on that thread.
+fn log_stack() {
+    let free = heap::stack_left();
+    log::info!(
+        "stack: bench run watcher, {WATCH_STACK} bytes, high-water {} bytes used, {free} free",
+        WATCH_STACK.saturating_sub(free)
+    );
+}
+
 /// Starts the thread that restarts a run boot when its cases end or it reaches its limit. The
 /// main task is the touch loop and the UI thread runs the cases, so neither can watch.
 pub fn watch_run() -> std::io::Result<()> {
@@ -194,7 +206,10 @@ pub fn watch_run() -> std::io::Result<()> {
                 };
                 match rules::run(seen) {
                     Decision::Wait => FreeRtos::delay_ms(POLL.as_millis() as u32),
-                    Decision::Restart(why) => restart(why),
+                    Decision::Restart(why) => {
+                        log_stack();
+                        restart(why)
+                    }
                 }
             }
         });

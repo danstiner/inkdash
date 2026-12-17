@@ -91,6 +91,9 @@ fn start() -> anyhow::Result<()> {
     #[cfg(not(feature = "bench"))]
     net::quiet_idf();
     if update {
+        // The update boot is no run and no check-in: it leaves no bench flag for the next boot.
+        #[cfg(feature = "bench")]
+        rtc::set_bench_words((0, 0));
         return update_boot::run();
     }
     // Only a run boot goes on to the cases; a check-in boot has no panel work to do.
@@ -135,6 +138,9 @@ fn start() -> anyhow::Result<()> {
             if let Err(e) = run(&io, panel, &rails_up) {
                 log::error!("run: {e:?}");
                 ota::fail("run failed");
+                // The cases will not run, so the results so far go out now.
+                #[cfg(feature = "bench")]
+                bench_boot::run_ended();
             }
             idle()
         });

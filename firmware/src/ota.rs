@@ -454,8 +454,6 @@ impl link::Updates for Updates {
 
     /// The `Outcome` has been flushed, or the flush failed and the add-on sees the link close.
     fn written(&mut self) {
-        #[cfg(feature = "bench")]
-        crate::bench_boot::pull_written();
         if let Some(p) = self.target.app.phases() {
             log::info!(
                 "update written: erase {} ({} blocks, {} sectors, the longest {}), download {}, verify {}; restarting",
@@ -471,6 +469,10 @@ impl link::Updates for Updates {
             "link stack: {} bytes never used, to the end of a pull",
             heap::stack_left()
         );
+        // The check-in loop restarts into the offer; this gives it time to, and returns if it did
+        // not.
+        #[cfg(feature = "bench")]
+        crate::bench_boot::pull_written();
         reset::restart()
     }
 }

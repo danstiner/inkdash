@@ -117,7 +117,8 @@ pub fn set_barren(count: u8) {
 }
 
 /// Reads both bench flags and clears them, whatever the reset, then writes the words of the boot
-/// they name, for one that is no threshold of a sweep. Plain loads and stores, as with the update flag. Returns which boot this is.
+/// they name, for one that is no threshold of a sweep. Plain loads and stores, as with the update
+/// flag. Returns which boot this is.
 #[cfg(feature = "bench")]
 pub fn take_bench_boot(reset: Reset) -> Boot {
     let boot = bench_boot::boot(
