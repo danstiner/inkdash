@@ -49,8 +49,10 @@ device.change.checkbox_us 38725
 
 device.looks.controls_us 694783
 
-# internal_ram comes from a later run of the bench build with the network code linked in, as the
-# product's is: its static data leaves about 36.5 KB less internal RAM free.
-device.internal_ram.lowest_free_bytes 122892
+# internal_ram is not the measure less 15 %, but what the product needs: at its worst (Wi-Fi, the
+# link, a page drawn and an update pulled) the product had 71,948 bytes free when the bench run had
+# 144,579, so it sees about 72.6 KB less than the bench. 100,000 keeps the product at least about
+# 27 KB free, room for a thread stack or two and a large passing buffer.
+device.internal_ram.lowest_free_bytes 100000
 
 device.psram.lowest_free_bytes 3885122
