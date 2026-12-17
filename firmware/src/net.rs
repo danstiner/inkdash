@@ -21,7 +21,7 @@ use esp_idf_svc::log::EspIdfLogFilter;
 use esp_idf_svc::sys::{ESP_ERR_INVALID_ARG, EspError};
 use esp_idf_svc::wifi::{AuthMethod, BlockingWifi, ClientConfiguration, Configuration, EspWifi};
 use link::report::{Facts, report};
-use link::{Change, Due, Link, NOTE_EVERY, Note, Owed, Settings, Status, Streak, Timing, Wifi};
+use link::{Change, Link, NOTE_EVERY, Note, Settings, Status, Streak, Timing, UiAction, Wifi};
 use log::LevelFilter;
 use ui::dashboard::Heard;
 
@@ -265,8 +265,8 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
     let connected = Cell::new(None::<Instant>);
     let tcp_began = Cell::new(None::<Instant>);
     let first_state = Cell::new(false);
-    // What the frame in hand owes the UI.
-    let owed = RefCell::new(Owed::new());
+    // What the frame in hand needs from the UI.
+    let pending = RefCell::new(UiAction::Nothing);
     let mut failing = Streak::new(NOTE_EVERY);
     let connect = |s: &Settings| -> io::Result<_> {
         if !up_now.load(Ordering::Acquire) {
@@ -309,15 +309,16 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
         if speaking {
             crate::ota::contact();
         }
-        let cleared = speaking && waker.clear_offline();
+        if speaking && waker.clear_offline() {
+            pending.borrow_mut().clear_offline();
+        }
         if change == Change::Time
             && let Some(beacon) = link.time_beacon()
         {
             clock::set(beacon.at(Instant::now()));
         }
-        let due = owed.borrow_mut().change(change, cleared);
-        // A wake with no new data is a post until the UI has a bare wake.
-        if due != Due::Nothing {
+        // A poll with no new data is a post of the state until the UI has a bare wake.
+        if pending.borrow_mut().link_update(change) != UiAction::Nothing {
             post(waker, link);
         }
         match change {
