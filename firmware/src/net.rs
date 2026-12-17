@@ -26,7 +26,7 @@ use log::LevelFilter;
 
 use crate::io::Waker;
 use crate::live::STATE_BYTES;
-use crate::{clock, fonts, heap, ota, update_boot};
+use crate::{clock, fonts, heap, kept_log, ota, update_boot};
 
 // Stacks are the measured high-water mark times 1.5, rounded up to 8 KB: the net thread used
 // 2,880 bytes, the link thread 7,540 (a handshake and a state frame).
@@ -348,6 +348,7 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
                 );
             }
             heap::log("linked");
+            heap::log_event_task_stack();
             log::debug!(
                 "link stack high-water mark {} of {LINK_STACK} bytes used",
                 LINK_STACK - heap::stack_left()
@@ -361,7 +362,9 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
         running,
         || ota::take_facts_changed().then(running).flatten(),
         updates,
-        link::Feed::off(),
+        // Eager while nothing sleeps: a batch goes whenever lines wait. Once light sleep comes
+        // the feed is to ride on the add-on's frames (`Mode::Riding`), so the log wakes nothing.
+        link::Feed::new(kept_log::Source::default(), link::Mode::Eager),
         sink,
         Link::new(STATE_BYTES),
     )
