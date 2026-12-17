@@ -95,7 +95,7 @@ fn an_empty_title_a_zero_length_event_and_no_events_round_trip() {
     let events = [timed(MIDNIGHT, 0, ""), timed(MIDNIGHT, 0, "x")];
     round_trips(calendar(&events, &[0]));
     round_trips(calendar(&[], &[0, 0, 0, 0]));
-    let events = [all_day(0, 0, "")];
+    let events = [all_day(0, 1, "")];
     round_trips(calendar(&events, &[0]));
 }
 
@@ -369,6 +369,18 @@ fn the_days_on_encode_are_from_1_to_4() {
     let bytes = to_vec(c);
     let got = read(&bytes).unwrap();
     assert_eq!((got.days, got.event_counts), (2, [1, 2, 0, 0]));
+}
+
+#[test]
+fn an_all_day_event_of_no_days_is_refused() {
+    let bytes = raw(&[0], 1, |e| raw_event(e, 1, 100, 0, "a"));
+    refused(&bytes, "no days");
+    let ok = raw(&[0], 1, |e| raw_event(e, 1, 100, 1, "a"));
+    assert!(minicbor::decode::<Calendar>(&ok).is_ok());
+    let events = [all_day(100, 0, "a")];
+    assert!(minicbor::to_vec(Widget::Calendar(calendar(&events, &[0]))).is_err());
+    let events = [all_day(100, 1, "a")];
+    assert!(minicbor::to_vec(Widget::Calendar(calendar(&events, &[0]))).is_ok());
 }
 
 #[test]

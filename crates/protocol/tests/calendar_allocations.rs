@@ -79,7 +79,7 @@ fn reading_and_writing_a_calendar_allocates_nothing() {
             title: &TITLE[..(i as usize % 40)],
         })
         .collect();
-    let sent = state(&events, [0, 1, 2, 3]);
+    let sent = state(&events, [EVENTS_MAX as u16, 0, 0, 0]);
     let bytes = encode(&ToDevice::State(sent));
     let mut buf = [0_u8; 8192];
 
@@ -113,7 +113,7 @@ fn reading_and_writing_a_calendar_allocates_nothing() {
     if let Ok(Read::Message(ToDevice::State(s))) = &read {
         for slot in s.slots.iter() {
             if let Widget::Calendar(c) = slot.widget {
-                for i in 0..4 {
+                for i in 0..usize::from(c.days) {
                     on_days += c.day_events(i, s.context.tz).count();
                     left_out += c.left_out(i, s.context.tz);
                 }
@@ -125,10 +125,10 @@ fn reading_and_writing_a_calendar_allocates_nothing() {
         _ => 0,
     };
     let allocations = calls() - before;
-    assert_eq!((seen, counted), (EVENTS_MAX, 6));
+    assert_eq!((seen, counted), (EVENTS_MAX, EVENTS_MAX));
     assert_eq!(titles, (0..EVENTS_MAX).map(|i| i % 40).sum::<usize>());
-    // Every event is within the first day, and the counts of the later days are all left out.
-    assert_eq!((on_days, left_out), (EVENTS_MAX, 6));
+    // Every event is on the first day, which counts them all, so none is left out.
+    assert_eq!((on_days, left_out), (EVENTS_MAX, 0));
     assert_eq!(written, bytes.len());
     assert_eq!(buf[..written], bytes[..]);
     assert_eq!(allocations, 0, "a calendar must not touch the heap");

@@ -65,17 +65,20 @@ impl<'a> Calendar<'a> {
         i: usize,
         zone: TimeZone,
     ) -> impl Iterator<Item = Event<'a>> + use<'a> {
-        let date = self.date.saturating_add(i as i64);
+        let covered = i < usize::from(self.days);
+        let date = self.date.saturating_add(if covered { i as i64 } else { 0 });
         self.events
             .iter()
-            .filter(move |event| event.is_on(date, zone))
+            .filter(move |event| covered && event.is_on(date, zone))
     }
 
     /// How many events day `i` left out of [`Calendar::events`]: its count less the events
     /// on it, at least 0. A day the calendar does not cover has none.
     pub fn left_out(&self, i: usize, zone: TimeZone) -> usize {
-        let count = self.event_counts.get(i).map_or(0, |&n| usize::from(n));
-        count.saturating_sub(self.day_events(i, zone).count())
+        if i >= usize::from(self.days) {
+            return 0;
+        }
+        usize::from(self.event_counts[i]).saturating_sub(self.day_events(i, zone).count())
     }
 }
 
@@ -152,7 +155,8 @@ fn decode_counts(d: &mut Decoder<'_>) -> Result<(u8, [u16; DAYS_MAX]), decode::E
 ///
 /// Encoded as `[kind, a, b, title]`. `kind` has bit 0 set for an all-day event and bit 1 for a
 /// tentative one. A timed event's `a` is its start and `b` its duration in minutes, both in 32
-/// bits; an all-day event's `a` is its date and `b` its days, both in 16.
+/// bits; an all-day event's `a` is its date and `b` its days, both in 16, and its days are at
+/// least 1.
 ///
 /// A reader takes an array of four or more items and skips those after the fourth, and reads
 /// only the two bits of `kind`, so a later minor can add a field or a flag without an older
@@ -175,8 +179,8 @@ pub enum When {
         /// The event's length in whole minutes.
         duration_min: u32,
     },
-    /// Whole local days from a date. The date is within 16 unsigned bits, which is up to the
-    /// year 2149.
+    /// Whole local days from a date, at least 1. The date is within 16 unsigned bits, which is
+    /// up to the year 2149.
     AllDay { date: Date, days: u16 },
 }
 
@@ -188,7 +192,7 @@ impl Event<'_> {
     ///
     /// A timed event runs from its start for its length, end excluded, so one that ends at
     /// midnight is not on the next day. One of no length is on the day of its start. An
-    /// all-day event is on each of its dates, and a day count of 0 is taken as 1.
+    /// all-day event is on each of its dates, which are at least one.
     pub fn dates(&self, zone: TimeZone) -> (Date, Date) {
         match self.when {
             When::Timed {
@@ -202,7 +206,7 @@ impl Event<'_> {
                 let end = start + i64::from(duration_min) * 60;
                 (first, zone.date_at(end - 1))
             }
-            When::AllDay { date, days } => (date, date.saturating_add(i64::from(days.max(1)) - 1)),
+            When::AllDay { date, days } => (date, date.saturating_add(i64::from(days) - 1)),
         }
     }
 
@@ -223,6 +227,7 @@ impl Event<'_> {
             When::AllDay { date, .. } if u16::try_from(date.0).is_err() => {
                 Err("event date does not fit 16 bits")
             }
+            When::AllDay { days: 0, .. } => Err("all-day event of no days"),
             _ => Ok(()),
         }
     }

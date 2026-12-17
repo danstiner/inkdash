@@ -87,7 +87,6 @@ fn the_dates_of_an_event() {
         ),
         ("all day, one day", all_day(DATE, 1), UTC, 0, 0),
         ("all day, three days", all_day(DATE, 3), UTC, 0, 2),
-        ("all day, no days", all_day(DATE, 0), UTC, 0, 0),
         // 03:00Z to 04:00Z is the evening of the 8th at UTC-8.
         (
             "at a negative offset",
@@ -225,16 +224,25 @@ fn a_calendars_day() {
         }
     };
 
-    let c = cal(&[3, 5, 0, 0]);
+    let c = cal(&[3, 5, 0]);
     assert_eq!(on(&c, 0), [events[0], events[1], events[2]]);
     assert_eq!(on(&c, 1), [events[0], events[2], events[3]]);
     assert_eq!(on(&c, 2), []);
     assert_eq!(on(&c, 9), []);
-    // A count above the events on the day, equal to them, below them, and past the counts.
+    assert_eq!(on(&c, usize::MAX), []);
+    // Left out: a count equal to the events on the day (day 0), above them (day 1), and both
+    // zero (day 2), then days past the calendar's.
     assert_eq!(c.left_out(0, UTC), 0);
     assert_eq!(c.left_out(1, UTC), 2);
     assert_eq!(c.left_out(2, UTC), 0);
     assert_eq!(c.left_out(9, UTC), 0);
+    assert_eq!(c.left_out(usize::MAX, UTC), 0);
+    // A day the calendar does not cover has no events, though the events are on it: day 1 of
+    // a one-day calendar.
+    let one = cal(&[3]);
+    assert_eq!(on(&one, 0), [events[0], events[1], events[2]]);
+    assert_eq!(on(&one, 1), []);
+    assert_eq!(one.left_out(1, UTC), 0);
     // A count below the events on the day is clamped to 0.
     let c = cal(&[1, 0]);
     assert_eq!(c.left_out(0, UTC), 0);
