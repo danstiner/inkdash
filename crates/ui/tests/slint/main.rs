@@ -649,6 +649,10 @@ fn main() {
                 weather::the_sun_s_rays_touch_the_slot_s_left_edge,
             ),
             Case::new(
+                "every_icon_stays_inside_its_box",
+                weather::every_icon_stays_inside_its_box,
+            ),
+            Case::new(
                 "no_icon_draws_in_today_s_box",
                 weather::no_icon_draws_in_today_s_box,
             ),

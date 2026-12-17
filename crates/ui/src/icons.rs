@@ -1,10 +1,15 @@
-//! Our own icons follow Lucide's conventions (a 24 grid, stroke 2, round caps and joins). The icons
-//! taken from Lucide itself, with its licence, are in the `lucide` module. The form is `v1 <w>
-//! <h>`, then layers separated by `;`. A layer is `f` (a fill), `e` (an even-odd fill) or
-//! `s<width>` (a stroke), a space, and absolute `M L Q C Z` commands whose numbers have at most two
-//! decimals. A layer `d` lists dots instead: a space, then the centres as `x y` pairs. Each dot is a
-//! filled circle as wide as the icon's strokes are at that size, which a zero-length stroke would
-//! also give but only through the stroker's trigonometry, whose last bit differs between platforms.
+//! Our own icons follow Lucide's conventions (a 24 grid, round caps and joins). The icons taken
+//! from Lucide itself, with its licence, are in the `lucide` module. The form is `v1 <w> <h>`,
+//! then layers separated by `;`. A layer is `f` (a fill), `e` (an even-odd fill), `s2` (a stroke
+//! as wide as the caller says) or `w<units>` (a stroke `units` grid units wide, scaled with the
+//! icon and never thinner than the caller's line), a space, and absolute `M L Q C Z` commands
+//! whose numbers have at most three decimals. A layer `d<units>` lists dots instead: a space, then
+//! the centres as `x y` pairs. Each dot is a filled circle `units` grid units across, at least as
+//! wide as the caller's line, which a zero-length stroke would also give but only through the
+//! stroker's trigonometry, whose last bit differs between platforms.
+//!
+//! An icon is drawn as wide as its box and as tall as its view box makes it at that scale, centred
+//! in the box's height, so an icon may be taller than wide.
 
 mod lucide;
 
@@ -31,63 +36,63 @@ pub const ICONS: [(&str, &str); 25] = [
     lucide::CLOUD_OFF,
     lucide::DOWNLOAD,
     lucide::WEATHER_CLEAR_NIGHT,
-    // Ours, a cloud in Lucide's style, smaller than its own.
+    // Ours, a closed cloud in Lucide's style, smaller than its own.
     (
         "weather-cloudy",
-        "v1 24 24;s2 M7 18C4.51 17.83 2.63 15.69 2.8 13.2C2.97 10.71 5.11 8.83 7.6 9C8.72 6.99 10.98 5.88 13.26 6.24C15.54 6.6 17.35 8.34 17.8 10.6C19.51 11.07 20.67 12.65 20.59 14.42C20.52 16.19 19.24 17.67 17.5 18Z",
+        "v1 24 28;w1.5 M7.45 20C4.96 19.83 3.08 17.69 3.25 15.2C3.42 12.71 5.56 10.83 8.05 11C9.17 8.99 11.43 7.88 13.71 8.24C15.99 8.6 17.8 10.34 18.25 12.6C19.96 13.07 21.12 14.65 21.04 16.42C20.97 18.19 19.69 19.67 17.95 20Z",
     ),
     lucide::WEATHER_EXCEPTIONAL,
-    // Ours, our cloud over two bars, after Lucide `cloud-fog`.
+    // Ours, our closed cloud over two bars, after Lucide `cloud-fog`.
     (
         "weather-fog",
-        "v1 24 24;s2 M4 13.58C3.18 12.7 2.71 11.5 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.56 12.11 20.35 12.76 20 13.31M7.18 16L17.04 16M9.18 20L18.04 20",
+        "v1 24 28;w1.5 M7.45 16.5C4.96 16.33 3.08 14.19 3.25 11.7C3.42 9.21 5.56 7.33 8.05 7.5C9.17 5.49 11.43 4.38 13.71 4.74C15.99 5.1 17.8 6.84 18.25 9.1C19.96 9.57 21.12 11.15 21.04 12.92C20.97 14.69 19.69 16.17 17.95 16.5Z;w0.75 M6 20.125L18 20.125M6 23.625L18 23.625",
     ),
-    // Ours, our cloud over short strokes, after Lucide `cloud-hail`.
+    // Ours, our closed cloud over three dashes and dots, after Lucide `cloud-hail`.
     (
         "weather-hail",
-        "v1 24 24;s2 M4 13.58C3.18 12.7 2.71 11.5 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.56 12.11 20.35 12.76 20 13.31M8 12L8 14M12 14L12 16M16 12L16 14;d 8 18 12 20 16 18",
+        "v1 24 28;w1.5 M7.45 15C4.96 14.83 3.08 12.69 3.25 10.2C3.42 7.71 5.56 5.83 8.05 6C9.17 3.99 11.43 2.88 13.71 3.24C15.99 3.6 17.8 5.34 18.25 7.6C19.96 8.07 21.12 9.65 21.04 11.42C20.97 13.19 19.69 14.67 17.95 15Z;w1 M7.75 18.51L7.75 20.51M12 20.5L12 22.5M16.25 18.51L16.25 20.51;d1.5 7.75 24 12 26 16.25 24",
     ),
-    // Ours, our cloud over Lucide's `cloud-lightning` bolt shape, moved up one.
+    // Ours, our closed cloud over Lucide's `cloud-lightning` bolt shape.
     (
         "weather-lightning",
-        "v1 24 24;s2 M6.15 14.86C4.1 14.32 2.65 12.4 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.52 13.07 19.41 14.46 17.86 14.91M13 11L10 16L14 16L11 21",
+        "v1 24 28;w1.5 M7.45 14C4.96 13.83 3.08 11.69 3.25 9.2C3.42 6.71 5.56 4.83 8.05 5C9.17 2.99 11.43 1.88 13.71 2.24C15.99 2.6 17.8 4.34 18.25 6.6C19.96 7.07 21.12 8.65 21.04 10.42C20.97 12.19 19.69 13.67 17.95 14ZM13.5 17.5L10.75 21.75L14.25 21.75L11.5 26",
     ),
-    // Ours, the lightning cloud with a slanted rain stroke each side.
+    // Ours, the lightning cloud with an upright rain line each side.
     (
         "weather-lightning-rainy",
-        "v1 24 24;s2 M4 13.58C3.18 12.7 2.71 11.5 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.56 12.11 20.35 12.76 20 13.31M13 11L10 16L14 16L11 21M6.6 17L4.89 21M18.2 17L16.49 21",
+        "v1 24 28;w1.5 M7.45 14C4.96 13.83 3.08 11.69 3.25 9.2C3.42 6.71 5.56 4.83 8.05 5C9.17 2.99 11.43 1.88 13.71 2.24C15.99 2.6 17.8 4.34 18.25 6.6C19.96 7.07 21.12 8.65 21.04 10.42C20.97 12.19 19.69 13.67 17.95 14ZM13.5 17.5L10.75 21.75L14.25 21.75L11.5 26;w1 M7 17.5L7 22M18 17.5L18 22",
     ),
-    // Ours, a small cloud and sun, after Lucide `cloud-sun`.
+    // Ours, a sun behind the upper left of our closed cloud, after Lucide `cloud-sun`.
     (
         "weather-partly-cloudy",
-        "v1 24 24;s2 M7 10.32C7.07 9.04 7.83 7.89 8.99 7.34C10.15 6.79 11.52 6.92 12.56 7.67M3.52 10.13L2.01 10.06M5.46 5.64L4.4 4.6M9.89 3.53L9.75 2.03M14.61 4.84L15.5 3.63M9 21C7.07 20.86 5.61 19.18 5.75 17.25C5.89 15.32 7.57 13.86 9.5 14C10.4 12.31 12.27 11.37 14.16 11.66C16.06 11.96 17.55 13.42 17.9 15.3C19.11 15.78 19.87 16.99 19.78 18.3C19.69 19.6 18.77 20.69 17.5 21Z",
+        "v1 24 28;w1.5 M7.45 25.5C4.96 25.33 3.08 23.19 3.25 20.7C3.42 18.21 5.56 16.33 8.05 16.5C9.17 14.49 11.43 13.38 13.71 13.74C15.99 14.1 17.8 15.84 18.25 18.1C19.96 18.57 21.12 20.15 21.04 21.92C20.97 23.69 19.69 25.17 17.95 25.5ZM7.4 13.05C6.06 11.69 5.87 9.58 6.94 8C8.01 6.43 10.05 5.82 11.8 6.56C13.56 7.3 14.55 9.18 14.17 11.05M16.7 10.25L18.5 10.25M3.8 10.25L2 10.25M5.69 5.69L4.42 4.42M10.25 3.8L10.25 2M14.81 5.69L16.08 4.42",
     ),
-    // Ours, our cloud over three slanted strokes, after Lucide `cloud-rain-wind`.
+    // Ours, our closed cloud over four leaning strokes, after Lucide `cloud-rain-wind`.
     (
         "weather-pouring",
-        "v1 24 24;s2 M4 13.58C3.18 12.7 2.71 11.5 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.56 12.11 20.35 12.76 20 13.31M8.29 13.5L5.29 20.5M11.54 15L8.54 22M16.09 13.5L13.09 20.5",
+        "v1 24 28;w1.5 M7.45 14.5C4.96 14.33 3.08 12.19 3.25 9.7C3.42 7.21 5.56 5.33 8.05 5.5C9.17 3.49 11.43 2.38 13.71 2.74C15.99 3.1 17.8 4.84 18.25 7.1C19.96 7.57 21.12 9.15 21.04 10.92C20.97 12.69 19.69 14.17 17.95 14.5Z;w1 M7.875 18L5.625 24M10.625 20L8.375 26M14.875 18L12.625 24M17.625 20L15.375 26",
     ),
-    // Ours, our cloud over two slanted strokes, after Lucide `cloud-rain`.
+    // Ours, our closed cloud over three upright strokes, after Lucide `cloud-rain`.
     (
         "weather-rainy",
-        "v1 24 24;s2 M5.35 14.57C3.73 13.79 2.67 12.1 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.55 12.53 20.03 13.53 19.21 14.2M10.8 12L8.23 18M15.8 12L13.23 18",
+        "v1 24 28;w1.5 M7.45 15C4.96 14.83 3.08 12.69 3.25 10.2C3.42 7.71 5.56 5.83 8.05 6C9.17 3.99 11.43 2.88 13.71 3.24C15.99 3.6 17.8 5.34 18.25 7.6C19.96 8.07 21.12 9.65 21.04 11.42C20.97 13.19 19.69 14.67 17.95 15Z;w1 M7.75 18.51L7.75 23.01M12 20.5L12 25M16.25 18.51L16.25 23.01",
     ),
-    // Ours, our cloud over six dots, after Lucide `cloud-snow`.
+    // Ours, our closed cloud over six dots, after Lucide `cloud-snow`.
     (
         "weather-snowy",
-        "v1 24 24;s2 M4 13.58C3.18 12.7 2.71 11.5 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.56 12.11 20.35 12.76 20 13.31;d 8 13 8 17 12 15 12 19 16 13 16 17",
+        "v1 24 28;w1.5 M7.45 15C4.96 14.83 3.08 12.69 3.25 10.2C3.42 7.71 5.56 5.83 8.05 6C9.17 3.99 11.43 2.88 13.71 3.24C15.99 3.6 17.8 5.34 18.25 7.6C19.96 8.07 21.12 9.65 21.04 11.42C20.97 13.19 19.69 14.67 17.95 15Z;d1.5 7.75 19 7.75 23 12 21 12 25 16.25 19 16.25 23",
     ),
-    // Ours, rain each side of two dots, after Lucide `cloud-snow`.
+    // Ours, our closed cloud over two columns of dots and two of rain, after Lucide `cloud-snow`.
     (
         "weather-snowy-rainy",
-        "v1 24 24;s2 M4 13.58C3.18 12.7 2.71 11.5 2.8 10.2C2.97 7.71 5.11 5.83 7.6 6C8.72 3.99 10.98 2.88 13.26 3.24C15.54 3.6 17.35 5.34 17.8 7.6C19.51 8.07 20.67 9.65 20.59 11.42C20.56 12.11 20.35 12.76 20 13.31M6.6 17L4.89 21M18.2 17L16.49 21;d 13 15 11 19",
+        "v1 24 28;w1.5 M7.45 15C4.96 14.83 3.08 12.69 3.25 10.2C3.42 7.71 5.56 5.83 8.05 6C9.17 3.99 11.43 2.88 13.71 3.24C15.99 3.6 17.8 5.34 18.25 7.6C19.96 8.07 21.12 9.65 21.04 11.42C20.97 13.19 19.69 14.67 17.95 15Z;w1 M14 18.51L14 23.01M17.25 20.5L17.25 25;d1.5 6.75 19 6.75 23 10.5 21 10.5 25",
     ),
     lucide::WEATHER_SUNNY,
     lucide::WEATHER_WINDY,
-    // Ours, a small cloud over two wind strokes, after Lucide `wind`.
+    // Ours, our closed cloud over two curling wind strokes, after Lucide `wind`.
     (
         "weather-windy-variant",
-        "v1 24 24;s2 M5.26 11.4C3.33 11.26 1.87 9.58 2.01 7.65C2.15 5.72 3.83 4.26 5.76 4.4C6.66 2.71 8.53 1.77 10.42 2.06C12.31 2.36 13.81 3.82 14.16 5.7C15.37 6.18 16.13 7.39 16.04 8.7C15.95 10 15.03 11.09 13.76 11.4ZM18.8 11.4C19.49 10.88 20.45 10.86 21.16 11.37C21.87 11.87 22.17 12.78 21.91 13.61C21.64 14.44 20.87 15 20 15L2 15M14.6 21.7C15.12 22.09 15.83 22.1 16.37 21.72C16.9 21.35 17.13 20.67 16.93 20.04C16.73 19.42 16.15 19 15.5 19L2 19",
+        "v1 24 28;w1.5 M7.45 14C4.96 13.83 3.08 11.69 3.25 9.2C3.42 6.71 5.56 4.83 8.05 5C9.17 2.99 11.43 1.88 13.71 2.24C15.99 2.6 17.8 4.34 18.25 6.6C19.96 7.07 21.12 8.65 21.04 10.42C20.97 12.19 19.69 13.67 17.95 14ZM17.44 17.44C17.92 16.96 18.66 16.86 19.25 17.2C19.84 17.54 20.12 18.23 19.95 18.89C19.77 19.54 19.18 20 18.5 20L2.5 20M10.94 25.56C11.42 26.04 12.16 26.14 12.75 25.8C13.34 25.46 13.62 24.77 13.45 24.11C13.27 23.46 12.68 23 12 23L2.5 23",
     ),
 ];
 
@@ -105,10 +110,13 @@ pub fn weather(condition: protocol::weather::Condition) -> &'static str {
 enum Style {
     Fill,
     EvenOdd,
-    /// Drawn as wide as the caller says, whatever the icon's own width.
+    /// Drawn as wide as the caller says.
     Stroke,
-    /// Circles as wide as the caller's stroke, at the layer's points.
-    Dots,
+    /// Drawn this many grid units wide at the icon's scale, and no thinner than the caller says.
+    Line(f32),
+    /// Circles this many grid units across at the layer's points, and no narrower than the caller's
+    /// line.
+    Dots(f32),
 }
 
 struct Layer {
@@ -123,7 +131,7 @@ struct Icon {
     layers: Vec<Layer>,
 }
 
-/// A number of the form `-?digits[.digits]`, at most two decimals.
+/// A number of the form `-?digits[.digits]`, at most three decimals.
 fn number(text: &mut &str) -> Result<f32, String> {
     let s = text.trim_start_matches([' ', ',']);
     let end = s
@@ -133,7 +141,7 @@ fn number(text: &mut &str) -> Result<f32, String> {
     let digits = word.strip_prefix('-').unwrap_or(word);
     let (whole, frac) = digits.split_once('.').unwrap_or((digits, ""));
     let plain = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
-    if whole.len() + frac.len() == 0 || !plain(whole) || !plain(frac) || frac.len() > 2 {
+    if whole.len() + frac.len() == 0 || !plain(whole) || !plain(frac) || frac.len() > 3 {
         return Err(format!("bad number {word:?}"));
     }
     *text = rest;
@@ -161,15 +169,13 @@ fn parse(text: &str) -> Result<Icon, String> {
         let style = match style {
             "f" => Style::Fill,
             "e" => Style::EvenOdd,
-            "d" => Style::Dots,
-            s if s.starts_with('s') => {
-                number(&mut &s[1..])?;
-                Style::Stroke
-            }
+            "s2" => Style::Stroke,
+            s if s.starts_with('w') => Style::Line(number(&mut &s[1..])?),
+            s if s.starts_with('d') => Style::Dots(number(&mut &s[1..])?),
             s => return Err(format!("unknown style {s:?}")),
         };
         let (mut points, mut verbs) = (Vec::new(), Vec::new());
-        if matches!(style, Style::Dots) {
+        if matches!(style, Style::Dots(_)) {
             while !data.trim().is_empty() {
                 points.push(Point::new(number(&mut data)?, number(&mut data)?));
             }
@@ -234,30 +240,40 @@ fn circles(centres: &[Point], r: f32) -> (Vec<Point>, Vec<Verb>) {
     (points, verbs)
 }
 
-/// The icon scaled to a `size` px square, its strokes `stroke` px wide.
-fn render(icon: &Icon, size: u32, stroke: f32, scratch: &mut Scratch) -> Vec<u8> {
-    let n = (size * size) as usize;
+/// The icon `size` px wide in a box `tall` px high, its drawing centred in the height, and its
+/// strokes `stroke` px wide (the least width of a layer that has its own). The scale is the
+/// box's width over the view box's, so a square icon in a square box is drawn as it always was.
+fn render(icon: &Icon, size: u32, tall: u32, stroke: f32, scratch: &mut Scratch) -> Vec<u8> {
+    let n = (size * tall) as usize;
     let mut out = vec![0u8; n];
     let mut layer = vec![0u8; n];
+    let unit = size as f32 / icon.w;
+    let dy = (tall as f32 - size as f32 * icon.h / icon.w) / 2.0;
     for (i, l) in icon.layers.iter().enumerate() {
         let mut points: Vec<Point> = l
             .points
             .iter()
-            .map(|p| Point::new(p.x * size as f32 / icon.w, p.y * size as f32 / icon.h))
+            .map(|p| Point::new(p.x * size as f32 / icon.w, p.y * size as f32 / icon.w + dy))
             .collect();
         let mut verbs = l.verbs.clone();
-        if matches!(l.style, Style::Dots) {
-            (points, verbs) = circles(&points, stroke / 2.0);
+        let mut width = stroke;
+        match l.style {
+            Style::Line(units) => width = stroke.max(units * unit),
+            Style::Dots(units) => {
+                width = stroke.max(units * unit);
+                (points, verbs) = circles(&points, width / 2.0);
+            }
+            _ => {}
         }
         let mut mask = Mask::with_scratch((&points[..], &verbs[..]), scratch);
-        let mut line = Stroke::new(stroke);
+        let mut line = Stroke::new(width);
         line.cap(Cap::Round).join(Join::Round);
         match l.style {
-            Style::Fill | Style::Dots => mask.style(Fill::NonZero),
+            Style::Fill | Style::Dots(_) => mask.style(Fill::NonZero),
             Style::EvenOdd => mask.style(Fill::EvenOdd),
-            Style::Stroke => mask.style(line),
+            Style::Stroke | Style::Line(_) => mask.style(line),
         };
-        mask.size(size, size);
+        mask.size(size, tall);
         // The first layer goes straight to the output; the others are laid over it.
         let target = if i == 0 { &mut out } else { &mut layer };
         target.fill(0);
@@ -272,10 +288,17 @@ fn render(icon: &Icon, size: u32, stroke: f32, scratch: &mut Scratch) -> Vec<u8>
     out
 }
 
-/// `text` scaled to a `size` px square, its strokes `stroke` px wide: one coverage byte per pixel.
+/// `text` drawn `size` px wide in a box `tall` px high, its strokes `stroke` px wide: one coverage
+/// byte per pixel.
 #[cfg(test)]
-fn alpha(text: &str, size: u32, stroke: f32) -> Result<Vec<u8>, String> {
-    Ok(render(&parse(text)?, size, stroke, &mut Scratch::new()))
+fn alpha(text: &str, size: u32, tall: u32, stroke: f32) -> Result<Vec<u8>, String> {
+    Ok(render(
+        &parse(text)?,
+        size,
+        tall,
+        stroke,
+        &mut Scratch::new(),
+    ))
 }
 
 /// The update icon's size in the status tray, and its line.
@@ -301,7 +324,13 @@ pub fn update_mark() -> Mark {
         .find(|(name, _)| *name == "download")
         .expect("the update icon is listed");
     let icon = parse(text).expect("the update icon is well formed");
-    let coverage = render(&icon, TRAY_ICON, TRAY_STROKE, &mut Scratch::new());
+    let coverage = render(
+        &icon,
+        TRAY_ICON,
+        TRAY_ICON,
+        TRAY_STROKE,
+        &mut Scratch::new(),
+    );
     // The margin is 32 px; the tray's x is the centre, rounded down to the panel's 4-px columns.
     let x = (u32::from(panel.width) - TRAY_ICON) / 8 * 4;
     let y = u32::from(panel.height) - 32 / 2 - TRAY_ICON / 2;
@@ -326,17 +355,17 @@ pub fn update_mark() -> Mark {
     }
 }
 
-/// The icons drawn so far, by (name, size, stroke) in px.
+/// The icons drawn so far, by (name, width, height, stroke) in px.
 #[derive(Default)]
 struct Cache {
-    drawn: HashMap<(String, u32, u32), Image>,
+    drawn: HashMap<(String, u32, u32, u32), Image>,
     scratch: Scratch,
 }
 
 impl Cache {
     /// Black with the coverage as its alpha, for Slint's `colorize`. Empty for an unknown name.
-    fn image(&mut self, name: &str, size: u32, stroke: u32) -> Image {
-        let key = (name.to_string(), size, stroke);
+    fn image(&mut self, name: &str, size: u32, tall: u32, stroke: u32) -> Image {
+        let key = (name.to_string(), size, tall, stroke);
         if let Some(image) = self.drawn.get(&key) {
             return image.clone();
         }
@@ -346,11 +375,11 @@ impl Cache {
         let Ok(icon) = parse(text) else {
             return Image::default();
         };
-        if size == 0 {
+        if size == 0 || tall == 0 {
             return Image::default();
         }
-        let coverage = render(&icon, size, stroke as f32, &mut self.scratch);
-        let mut pixels = SharedPixelBuffer::<Rgba8Pixel>::new(size, size);
+        let coverage = render(&icon, size, tall, stroke as f32, &mut self.scratch);
+        let mut pixels = SharedPixelBuffer::<Rgba8Pixel>::new(size, tall);
         for (p, &a) in pixels.make_mut_slice().iter_mut().zip(&coverage) {
             *p = Rgba8Pixel::new(0, 0, 0, a);
         }
@@ -369,9 +398,11 @@ impl Cache {
 pub(crate) fn install(app: &crate::App) {
     let cache = RefCell::new(Cache::default());
     app.global::<crate::Icons>()
-        .on_image(move |name, size, stroke| {
+        .on_image(move |name, size, tall, stroke| {
             let px = |v: f32| v.round().max(0.0) as u32;
-            cache.borrow_mut().image(&name, px(size), px(stroke))
+            cache
+                .borrow_mut()
+                .image(&name, px(size), px(tall), px(stroke))
         });
 }
 
@@ -381,7 +412,7 @@ mod tests {
 
     #[test]
     fn an_icon_mask_is_square_and_inked() {
-        let mask = alpha("v1 24 24;s2 M5 12L19 12", 54, 4.0).unwrap(); // the minus: a line across the middle
+        let mask = alpha("v1 24 24;s2 M5 12L19 12", 54, 54, 4.0).unwrap(); // the minus: a line across the middle
         assert_eq!(mask.len(), 54 * 54);
         assert_eq!(
             (mask[27 * 54 + 27], mask[0], mask[53 * 54 + 27]),
@@ -392,6 +423,7 @@ mod tests {
     #[test]
     fn only_the_normalised_form_parses() {
         assert!(parse("v1 24 24;s2 M5 12L19 12;f M4 4L20 4L12 20Z").is_ok());
+        assert!(parse("v1 24 28;w1.5 M5 12L19 12;d1.5 12 12").is_ok());
         for (name, text) in ICONS {
             assert!(parse(text).is_ok(), "{name}");
         }
@@ -401,6 +433,8 @@ mod tests {
             "v1 24 24;s2 M12 3A6 6 0 0 0 8 13.5",
             "s2 M5 12L19 12",
             "v1 24 24;s2 M5 1.2.3L19 12",
+            "v1 24 24;s3 M5 12L19 12",
+            "v1 24 24;d 12 12",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
@@ -412,10 +446,10 @@ mod tests {
     #[test]
     fn every_icon_draws_at_each_size_inside_its_square() {
         let mut scratch = Scratch::new();
-        for (name, text) in ICONS {
+        for (name, text) in &ICONS[..ICONS.len() - WEATHER] {
             let icon = parse(text).unwrap();
             for (size, stroke) in SIZES {
-                let mask = render(&icon, size, stroke, &mut scratch);
+                let mask = render(&icon, size, size, stroke, &mut scratch);
                 let side = size as usize;
                 assert!(mask.contains(&255), "{name} at {size}");
                 // No ink on the outer pixels: a clipped icon would have some.
@@ -431,20 +465,17 @@ mod tests {
     }
 
     #[test]
-    fn a_dot_is_as_wide_as_the_stroke() {
+    fn a_dot_is_as_wide_as_its_units_and_never_under_the_line() {
         let mut scratch = Scratch::new();
-        let icon = parse("v1 24 24;d 12 12").unwrap();
-        for (size, stroke) in SIZES {
-            let mask = render(&icon, size, stroke, &mut scratch);
+        let icon = parse("v1 24 24;d1.5 12 12").unwrap();
+        // 1.5 units are 4 px at 64 and 6 px at 96; at 24 they are 1.5 px, so the line's 2.
+        for (size, stroke, across) in [(24, 2.0, 2), (64, 2.0, 4), (96, 2.0, 6), (96, 8.0, 8)] {
+            let mask = render(&icon, size, size, stroke, &mut scratch);
             let side = size as usize;
             let inked = |line: &dyn Fn(usize) -> u8| (0..side).filter(|&i| line(i) >= 128).count();
             let wide = inked(&|x| (0..side).map(|y| mask[y * side + x]).max().unwrap());
             let tall = inked(&|y| (0..side).map(|x| mask[y * side + x]).max().unwrap());
-            assert_eq!(
-                (wide, tall),
-                (stroke as usize, stroke as usize),
-                "at {size}"
-            );
+            assert_eq!((wide, tall), (across, across), "at {size}");
         }
     }
 
@@ -509,11 +540,97 @@ mod tests {
         assert!((0..side * pad).all(|i| !ink(i)), "ink in the top padding");
     }
 
+    /// The weather icons' boxes: today's and a row's, as the widget draws them, and the line.
+    const BOXES: [(u32, u32); 2] = [(96, 112), (28, 32)];
+    const WEATHER_LINE: f32 = 2.0;
+
+    fn weather_icons() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+        ICONS[ICONS.len() - WEATHER..].iter()
+    }
+
+    #[test]
+    fn every_weather_icon_stays_inside_its_box_at_both_sizes() {
+        let mut scratch = Scratch::new();
+        for (name, text) in weather_icons() {
+            let icon = parse(text).unwrap();
+            assert_eq!((icon.w, icon.h), (24.0, 28.0), "{name}");
+            for (w, h) in BOXES {
+                let mask = render(&icon, w, h, WEATHER_LINE, &mut scratch);
+                assert!(mask.contains(&255), "{name} at {w} x {h}");
+                let (w, h) = (w as usize, h as usize);
+                let edges = (0..w)
+                    .flat_map(|x| [x, (h - 1) * w + x])
+                    .chain((0..h).flat_map(|y| [y * w, y * w + w - 1]));
+                assert!(
+                    edges.clone().all(|e| mask[e] == 0),
+                    "{name} at {w} x {h} touches the edge"
+                );
+            }
+        }
+    }
+
+    /// The coverage of the weather icon `name` in today's box.
+    fn today(name: &str) -> Vec<u8> {
+        let (_, text) = ICONS.iter().find(|i| i.0 == name).unwrap();
+        let (w, h) = BOXES[0];
+        render(
+            &parse(text).unwrap(),
+            w,
+            h,
+            WEATHER_LINE,
+            &mut Scratch::new(),
+        )
+    }
+
+    /// The pixels of a row (`along` x) or a column (`across` y) of today's box that have ink.
+    fn inked(mask: &[u8], from: (usize, usize), step: (usize, usize), len: usize) -> Vec<u8> {
+        (0..len)
+            .map(|k| mask[(from.1 + k * step.1) * 96 + from.0 + k * step.0])
+            .filter(|&a| a > 0)
+            .collect()
+    }
+
+    #[test]
+    fn at_todays_size_a_rain_line_is_four_columns_a_fog_bar_three_rows_and_the_cloud_six() {
+        // The ink is whole pixels: no grey either side.
+        let solid = |v: &[u8], n: usize, what: &str| {
+            assert_eq!(v.len(), n, "{what}: {v:?}");
+            assert!(v.iter().all(|&a| a == 255), "{what} has grey: {v:?}");
+        };
+        // Three rain lines across row 84, under the cloud.
+        solid(
+            &inked(&today("weather-rainy"), (0, 84), (1, 0), 96),
+            12,
+            "rain",
+        );
+        // Down the middle of the cloud's bottom line and then the fog's bars.
+        let fog = today("weather-fog");
+        solid(
+            &inked(&fog, (48, 40), (0, 1), 32),
+            6,
+            "the cloud's bottom line",
+        );
+        solid(&inked(&fog, (48, 72), (0, 1), 40), 6, "the fog bars");
+        // The first bar is 3 rows: nothing between the bars but paper.
+        let rows: Vec<_> = (72..112).filter(|&y| fog[y * 96 + 48] > 0).collect();
+        assert_eq!(rows.windows(2).filter(|w| w[1] - w[0] > 1).count(), 1);
+    }
+
     #[test]
     fn an_icon_is_drawn_once_and_an_unknown_one_is_empty() {
         let mut cache = Cache::default();
-        let (first, _again) = (cache.image("plus", 54, 4), cache.image("plus", 54, 4));
+        let (first, _again) = (
+            cache.image("plus", 54, 54, 4),
+            cache.image("plus", 54, 54, 4),
+        );
         assert_eq!((first.size().width, cache.len()), (54, 1));
-        assert_eq!(cache.image("no-such-icon", 54, 4).size().width, 0);
+        assert_eq!(cache.image("no-such-icon", 54, 54, 4).size().width, 0);
+    }
+
+    #[test]
+    fn an_icon_is_as_wide_as_its_box_and_as_tall_as_it_says() {
+        let mut cache = Cache::default();
+        let image = cache.image("weather-rainy", 28, 32, 2);
+        assert_eq!((image.size().width, image.size().height), (28, 32));
     }
 }
