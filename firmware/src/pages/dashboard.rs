@@ -152,6 +152,9 @@ impl Live {
                 }
             }
         }
+        if let Some(id) = layout.unknown.filter(|_| layout.unknown != self.layout.unknown) {
+            log::warn!("layout {} is not known: every slot left empty", id.0);
+        }
         self.layout = layout;
         if offline != self.offline {
             log::info!("offline mark {}", if offline { "on" } else { "off" });

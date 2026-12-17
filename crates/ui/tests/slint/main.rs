@@ -613,6 +613,10 @@ fn main() {
                 offline::the_mark_is_in_one_place_at_a_time,
             ),
             Case::new(
+                "the_mark_is_in_the_tray_when_the_layout_draws_no_clock",
+                offline::the_mark_is_in_the_tray_when_the_layout_draws_no_clock,
+            ),
+            Case::new(
                 "the_tray_is_empty_unless_something_is_wrong",
                 offline::the_tray_is_empty_unless_something_is_wrong,
             ),

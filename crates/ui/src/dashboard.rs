@@ -169,7 +169,8 @@ pub fn sample_clock_text(widest: &mut Widest) -> ClockText {
 /// Sets each slot's widget, the clock's text and the weather's from what the device has seen.
 /// Slint redraws only what a slot or a text that changed holds.
 pub fn show(app: &App, seen: &Seen, widest: &mut Widest, weather: &mut Shown) {
-    set_slots(app, &Layout::of(seen.state));
+    let layout = Layout::of(seen.state);
+    set_slots(app, &layout);
     let (text, shown) = (clock_text(seen, widest), app.global::<crate::ClockText>());
     // The separator and the minutes are one text, and the widest of them is measured for the
     // block. Their widths are measured when the format changes, not at each minute.
@@ -179,7 +180,8 @@ pub fn show(app: &App, seen: &Seen, widest: &mut Widest, weather: &mut Shown) {
     );
     let (hours_width, rest_width) =
         widest.widths(&text.widest_hours, &widest_rest, |t| app.display_width(t));
-    let has_clock = !text.hours.is_empty();
+    // The clock widget draws the offline mark when it is on screen and shows a time.
+    let has_clock = layout.has_clock() && !text.hours.is_empty();
     shown.set_hours(text.hours.into());
     shown.set_rest(rest.into());
     shown.set_hours_width(hours_width);

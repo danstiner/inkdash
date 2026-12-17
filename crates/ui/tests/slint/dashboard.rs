@@ -224,9 +224,14 @@ pub fn the_state_names_each_slots_widget() -> Result<(), String> {
     // An unknown kind leaves its slot empty.
     let unknown = placed(&[(TOP_1, clock), (TOP_2, protocol::Widget::Unknown)]);
     eq(kinds_after(&unknown), vec![Clock, N, N, N, N, N, N, N, N])?;
-    // A slot that cannot draw the weather stays empty; the weather in Top 2 still draws.
+    // The weather in Middle 2, which cannot draw it, leaves Middle 2 empty, and Top 2 is empty
+    // because the weather is not there.
     let misplaced = placed(&[(TOP_1, clock), (protocol::overview::MIDDLE_2, weather)]);
-    eq(kinds_after(&misplaced), vec![Clock, N, N, N, N, N, N, N, N])
+    eq(kinds_after(&misplaced), vec![Clock, N, N, N, N, N, N, N, N])?;
+    // A layout other than the overview is not placed by the overview's slot numbers.
+    let mut other = placed(&[(TOP_1, clock), (TOP_2, weather)]);
+    other.layout = protocol::LayoutId(1);
+    eq(kinds_after(&other), vec![N; 9])
 }
 
 /// A device with no state shows the layout it shows today.

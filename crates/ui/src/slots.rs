@@ -2,7 +2,7 @@
 //! the slot can draw it.
 
 use protocol::weather::Forecast;
-use protocol::{Clock, DashState, Widget};
+use protocol::{Clock, DashState, LayoutId, Widget};
 
 use crate::WidgetKind;
 
@@ -16,6 +16,9 @@ pub struct Layout {
     pub kinds: [WidgetKind; SLOTS],
     /// The kind the state put in each slot that cannot draw it, which leaves the slot empty.
     pub refused: [Option<WidgetKind>; SLOTS],
+    /// The layout the state asks for when it is not the overview. This build knows only the
+    /// overview's slot numbers, so every slot is then empty.
+    pub unknown: Option<LayoutId>,
 }
 
 impl Layout {
@@ -25,11 +28,13 @@ impl Layout {
         Layout {
             kinds: [Clock, Weather, N, N, N, N, N, N, N],
             refused: [None; SLOTS],
+            unknown: None,
         }
     };
 
     /// The layout `state` asks for: the fresh layout before a state. A slot the state leaves
-    /// out and a kind this build does not know are empty.
+    /// out and a kind this build does not know are empty, and so is every slot of a layout
+    /// other than the overview.
     pub fn of(state: Option<&DashState<'_>>) -> Layout {
         let Some(state) = state else {
             return Layout::FRESH;
@@ -37,6 +42,7 @@ impl Layout {
         let mut layout = Layout {
             kinds: [WidgetKind::None; SLOTS],
             refused: [None; SLOTS],
+            unknown: (state.layout != LayoutId::OVERVIEW).then_some(state.layout),
         };
         for (slot, widget) in placed(state).iter().enumerate() {
             let kind = widget.as_ref().map_or(WidgetKind::None, kind_of);
@@ -50,6 +56,11 @@ impl Layout {
             }
         }
         layout
+    }
+
+    /// Whether a clock is drawn in some slot.
+    pub fn has_clock(&self) -> bool {
+        self.kinds.contains(&WidgetKind::Clock)
     }
 }
 
@@ -93,9 +104,12 @@ fn first_drawn<'a, T>(state: &DashState<'a>, pick: impl Fn(Widget<'a>) -> Option
 }
 
 /// The widget in each slot: the last one, when the state fills a slot twice. Ids beyond the
-/// layout are left out.
+/// layout are left out, and a layout other than the overview places nothing.
 fn placed<'a>(state: &DashState<'a>) -> [Option<Widget<'a>>; SLOTS] {
     let mut placed = [None; SLOTS];
+    if state.layout != LayoutId::OVERVIEW {
+        return placed;
+    }
     for slot in state.slots.iter() {
         if let Some(held) = placed.get_mut(usize::from(slot.id.0)) {
             *held = Some(slot.widget);
@@ -166,6 +180,21 @@ mod tests {
         assert_eq!(layout.refused.iter().flatten().count(), 1);
         // The weather in a slot that cannot draw it has no forecast to show.
         assert!(weather_of(&with(&[(MIDDLE_2, weather)])).is_none());
+    }
+
+    #[test]
+    fn a_layout_other_than_the_overview_leaves_every_slot_empty() {
+        let (clock, weather) = sample_widgets();
+        let mut state = with(&[(TOP_1, clock), (TOP_2, weather)]);
+        state.layout = LayoutId(1);
+        let layout = Layout::of(Some(&state));
+        assert_eq!(layout.kinds, [WidgetKind::None; SLOTS]);
+        assert_eq!(layout.refused, [None; SLOTS]);
+        assert_eq!(layout.unknown, Some(LayoutId(1)));
+        assert!(!layout.has_clock());
+        assert!(super::clock(&state).is_none());
+        assert!(weather_of(&state).is_none());
+        assert_eq!(Layout::of(None).unknown, None);
     }
 
     #[test]

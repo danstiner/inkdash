@@ -657,6 +657,7 @@ pub fn without_a_view_the_slot_is_empty() -> Result<(), String> {
     let empty = board.crop();
     // A forecast that went away leaves nothing behind.
     board.say(&home_with(Some(summer())), on(0, 9, 41));
+    eq(board.crop().ink().is_some(), true)?;
     eq(board.crop() != empty, true)?;
     board.say(&home_with(None), on(0, 9, 41));
     eq(board.crop() == empty, true)
