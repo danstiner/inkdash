@@ -69,6 +69,9 @@ pub enum Event {
         entity: String,
         code: String,
     },
+    /// The config's zone cannot be read and no zone has been set: no calendar can be
+    /// subscribed, so every followed calendar is failed.
+    CalendarsWithoutZone,
 }
 
 /// What to do after a message or a tick.
@@ -129,6 +132,8 @@ struct Calendars<'a> {
     zone: Option<(String, TimeZone)>,
     /// When the windows are out of date, and every subscription is made again.
     moves_at: Option<Instant>,
+    /// Whether an unreadable zone has been warned of since a readable one last came.
+    zone_warned: bool,
 }
 
 impl Default for Calendars<'_> {
@@ -139,6 +144,7 @@ impl Default for Calendars<'_> {
             retry_first: CALENDAR_RETRY_FIRST,
             zone: None,
             moves_at: None,
+            zone_warned: false,
         }
     }
 }
@@ -233,7 +239,7 @@ impl<'a> Session<'a> {
     ) -> Self {
         self.calendars.lanes = calendar::distinct(entities)
             .into_iter()
-            .map(|entity| Lane::new(entity, CALENDAR_RETRY_FIRST))
+            .map(|entity| Lane::new(entity, self.calendars.retry_first))
             .collect();
         self.calendars.wall = Some(wall);
         self
@@ -352,7 +358,7 @@ impl<'a> Session<'a> {
             }
         }
         if silent > 0 {
-            log::info!("calendars: {silent} subscriptions silent for an hour, made again");
+            log::trace!("calendars: {silent} subscriptions silent for an hour, made again");
         }
     }
 
@@ -415,9 +421,17 @@ impl<'a> Session<'a> {
         }
         let Ok(zone) = TimeZone::get(name) else {
             // The name is not logged: it can say where the home is.
-            log::warn!("calendars: the time zone is not in the tz database; the zone is unchanged");
+            if !std::mem::replace(&mut self.calendars.zone_warned, true) {
+                log::warn!("calendars: the time zone is not in the tz database");
+            } else {
+                log::trace!("calendars: the time zone is again not in the tz database");
+            }
+            if self.calendars.zone.is_none() {
+                step.events.push(Event::CalendarsWithoutZone);
+            }
             return;
         };
+        self.calendars.zone_warned = false;
         let changed = self.calendars.zone.replace((name.into(), zone)).is_some();
         if changed {
             log::info!(

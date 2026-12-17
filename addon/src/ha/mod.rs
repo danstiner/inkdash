@@ -5,6 +5,7 @@ pub mod forecast;
 pub mod session;
 pub mod states;
 
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::time::Duration;
 
@@ -95,6 +96,7 @@ pub async fn run(
                 .out
                 .send_if_modified(|a| !std::mem::take(a).is_empty());
             said.calendars_failed = None;
+            said.calendar_refused.clear();
         }
         match ended {
             Fail::Refused => {
@@ -213,8 +215,11 @@ struct Said {
     bad_reading: bool,
     /// How many calendars were failed when the calendar line was last at info.
     calendars_failed: Option<usize>,
-    /// The code of the last refusal of a calendar subscription, until a list answers.
-    calendar_refused: Option<String>,
+    /// The code of each calendar's last refusal, until a list answers for it. A calendar is
+    /// named by its entity here; no line says it.
+    calendar_refused: HashMap<String, String>,
+    /// The calendars whose odd answer has been warned of, until a valid one comes.
+    calendar_odd: HashSet<String>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -287,7 +292,8 @@ fn publish(events: Vec<Event>, out: &Out, counted: &mut bool, said: &mut Said) -
             Event::CalendarRefused { entity, code } => {
                 if let Some(calendars) = calendars {
                     // The entity and the code's message are left out: they name the house.
-                    if said.calendar_refused.replace(code.clone()).as_ref() != Some(&code) {
+                    let known = said.calendar_refused.insert(entity.clone(), code.clone());
+                    if known.as_ref() != Some(&code) {
                         log::warn!(
                             "Home Assistant refused a calendar subscription ({code}); \
                              trying again later"
@@ -298,6 +304,14 @@ fn publish(events: Vec<Event>, out: &Out, counted: &mut bool, said: &mut Said) -
                         );
                     }
                     keep_answer(entity, Answer::Failed, calendars, said);
+                }
+            }
+            Event::CalendarsWithoutZone => {
+                if let Some(calendars) = calendars {
+                    let failed = calendar::distinct(&calendars.entities)
+                        .into_iter()
+                        .map(|entity| (entity.to_string(), Answer::Failed));
+                    keep_answers(failed, calendars, said);
                 }
             }
             Event::Entities(event) => {
@@ -385,15 +399,26 @@ fn calendar_arrived(
     calendars: &Calendars,
     said: &mut Said,
 ) {
-    let answer = Answer::read(events).unwrap_or_else(|_| {
-        // Nothing of the answer is logged: it holds the house's events.
-        log::warn!(
-            "a calendar's events were neither a list nor null; the calendar counts as failed"
-        );
-        Answer::Failed
-    });
+    let answer = match Answer::read(events) {
+        Ok(answer) => {
+            said.calendar_odd.remove(&entity);
+            answer
+        }
+        Err(_) => {
+            // Nothing of the answer is logged: it holds the house's events.
+            if said.calendar_odd.insert(entity.clone()) {
+                log::warn!(
+                    "a calendar's events were neither a list nor null; \
+                     the calendar counts as failed"
+                );
+            } else {
+                log::trace!("a calendar's events were again neither a list nor null");
+            }
+            Answer::Failed
+        }
+    };
     if matches!(answer, Answer::Events(_)) {
-        said.calendar_refused = None;
+        said.calendar_refused.remove(&entity);
     }
     keep_answer(entity, answer, calendars, said);
 }
@@ -401,9 +426,22 @@ fn calendar_arrived(
 /// Makes `answer` the calendar's latest, and counts the calendars: at info when the number
 /// failed changes, at trace otherwise.
 fn keep_answer(entity: String, answer: Answer, calendars: &Calendars, said: &mut Said) {
-    calendars
-        .out
-        .send_if_modified(|a| a.insert(entity, answer.clone()).as_ref() != Some(&answer));
+    keep_answers([(entity, answer)], calendars, said);
+}
+
+/// As `keep_answer`, for several calendars, counted once.
+fn keep_answers(
+    answers: impl IntoIterator<Item = (String, Answer)>,
+    calendars: &Calendars,
+    said: &mut Said,
+) {
+    calendars.out.send_if_modified(|held| {
+        let mut modified = false;
+        for (entity, answer) in answers {
+            modified |= held.insert(entity, answer.clone()).as_ref() != Some(&answer);
+        }
+        modified
+    });
     let followed = calendar::distinct(&calendars.entities).len();
     let failed = calendars
         .out

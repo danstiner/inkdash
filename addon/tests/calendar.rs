@@ -201,6 +201,54 @@ mod session {
         assert_eq!(waits, [30, 60, 120, 240, 480, 600, 600]);
     }
 
+    /// The wait before the refused family calendar is asked again, with the builders in an order.
+    fn wait_after_refusal(retry_first_then_calendars: bool) -> u64 {
+        let (token, t0) = (Secret::new(TOKEN), Instant::now());
+        let (wall, entities) = (Wall::at(noon()), names(&[FAMILY]));
+        let clock = || wall.now();
+        let s = Session::new(&token, &[], t0);
+        let mut s = if retry_first_then_calendars {
+            s.with_calendar_retry(secs(5))
+                .with_calendars(&entities, &clock)
+        } else {
+            s.with_calendars(&entities, &clock)
+                .with_calendar_retry(secs(5))
+        };
+        feed(&mut s, "auth_required", 0, t0).unwrap();
+        feed(&mut s, "auth_ok", 0, t0).unwrap();
+        feed(&mut s, "subscribe_result", 2, t0).unwrap();
+        feed(&mut s, "config_result", 1, t0).unwrap();
+        feed(&mut s, "calendar_not_found", 3, t0).unwrap();
+        (until_subscribed(&mut s, t0).0 - t0).as_secs()
+    }
+
+    #[test]
+    fn the_builders_give_the_same_waits_in_either_order() {
+        assert_eq!(wait_after_refusal(false), 5);
+        assert_eq!(wait_after_refusal(true), 5);
+    }
+
+    #[test]
+    fn a_zone_that_cannot_be_read_fails_the_calendars_until_one_can() {
+        let (token, t0) = (Secret::new(TOKEN), Instant::now());
+        let (wall, entities) = (Wall::at(noon()), names(&[FAMILY]));
+        let clock = || wall.now();
+        let mut s = Session::new(&token, &[], t0).with_calendars(&entities, &clock);
+        feed(&mut s, "auth_required", 0, t0).unwrap();
+        feed(&mut s, "auth_ok", 0, t0).unwrap();
+        feed(&mut s, "subscribe_result", 2, t0).unwrap();
+        let mut config = json(&fixture("config_result", 1).to_string());
+        config["result"]["time_zone"] = "Nowhere/Invented".into();
+        let step = s.on_text(&config.to_string(), t0).unwrap();
+        assert!(step.send.is_empty());
+        assert!(step.events.contains(&Event::CalendarsWithoutZone));
+        // A readable zone is subscribed as normal.
+        let asked = feed(&mut s, "config_updated_event", 2, t0).unwrap();
+        assert_eq!(sent(&asked), [(3, "get_config".to_string())]);
+        let step = feed(&mut s, "config_result", 3, t0).unwrap();
+        assert_eq!(sent(&step), [(4, "calendar/event/subscribe".to_string())]);
+    }
+
     #[test]
     fn each_calendar_waits_on_its_own() {
         let (token, t0) = (Secret::new(TOKEN), Instant::now());
