@@ -21,20 +21,21 @@ impl Owed {
     }
 
     /// Takes a change. `cleared` says the offline mark was on and the sink ended it for this
-    /// change, which the UI learns only from a post. Gives what is due now: a state, a status
-    /// that comes from the add-on speaking (online, or an update needed) and the time all wait
-    /// for the frame's `Heard`; a lost link is due at once. The time is a wake: the clock is
-    /// set to it, and the UI has to run on that clock.
+    /// change; the UI reads the mark when it runs, so that is a wake. Gives what is due now: a
+    /// state, a status that comes from the add-on speaking (online, or an update needed) and the
+    /// time all wait for the frame's `Heard`; a lost link is due at once. Only a state is a post;
+    /// a status and the time are wakes, since the clock is set to the time and the UI reads
+    /// the clock and the mark when it runs.
     pub fn change(&mut self, change: Change, cleared: bool) -> Due {
-        self.post |= cleared;
+        self.wake |= cleared;
         match change {
             Change::Connected => *self = Owed::new(),
-            Change::Time => self.wake = true,
-            Change::State | Change::Status(Status::Online | Status::UpdateNeeded) => {
-                self.post = true;
+            Change::Time | Change::Status(Status::Online | Status::UpdateNeeded) => {
+                self.wake = true;
             }
+            Change::State => self.post = true,
             Change::Status(Status::Lost | Status::NeverHeard) => {
-                self.post = true;
+                self.wake = true;
                 return self.take();
             }
             Change::Heard => return self.take(),
@@ -62,7 +63,7 @@ pub enum Due {
     Nothing,
     /// With no new data: the UI only has to run.
     Wake,
-    /// With the link's latest state and status.
+    /// With the link's latest state.
     Post,
 }
 
@@ -97,6 +98,13 @@ mod tests {
     }
 
     #[test]
+    fn a_status_alone_wakes_without_a_post() {
+        let mut owed = Owed::new();
+        let online = [Change::Status(Status::Online)];
+        only_at_the_end(&frame(&mut owed, &online, false), Due::Wake);
+    }
+
+    #[test]
     fn a_post_covers_a_wake() {
         let mut owed = Owed::new();
         let changes = [Change::Time, Change::State];
@@ -104,37 +112,36 @@ mod tests {
     }
 
     #[test]
-    fn a_heartbeat_with_the_mark_on_posts_once() {
+    fn a_heartbeat_with_the_mark_on_wakes_once() {
         let mut owed = Owed::new();
         let dues = frame(&mut owed, &[Change::Time], true);
-        only_at_the_end(&dues, Due::Post);
+        only_at_the_end(&dues, Due::Wake);
     }
 
     #[test]
-    fn contact_alone_posts_only_to_end_the_mark() {
+    fn contact_alone_wakes_only_to_end_the_mark() {
         let mut owed = Owed::new();
         only_at_the_end(&frame(&mut owed, &[], false), Due::Nothing);
-        only_at_the_end(&frame(&mut owed, &[], true), Due::Post);
+        only_at_the_end(&frame(&mut owed, &[], true), Due::Wake);
     }
 
     #[test]
-    fn a_status_of_update_needed_posts_at_the_end() {
+    fn a_status_of_update_needed_wakes_at_the_end() {
         let mut owed = Owed::new();
         let changes = [Change::Status(Status::UpdateNeeded)];
-        only_at_the_end(&frame(&mut owed, &changes, false), Due::Post);
+        only_at_the_end(&frame(&mut owed, &changes, false), Due::Wake);
     }
 
     #[test]
-    fn lost_from_a_tick_posts_at_once() {
+    fn lost_from_a_tick_wakes_at_once() {
         let mut owed = Owed::new();
-        assert_eq!(owed.change(Change::Status(Status::Lost), false), Due::Post);
+        assert_eq!(owed.change(Change::Status(Status::Lost), false), Due::Wake);
     }
 
     #[test]
     fn nothing_carries_over_to_the_next_frame() {
         let mut owed = Owed::new();
-        // A frame with the mark on takes the wake along with its post.
-        only_at_the_end(&frame(&mut owed, &[Change::Time], true), Due::Post);
+        only_at_the_end(&frame(&mut owed, &[Change::State], true), Due::Post);
         only_at_the_end(&frame(&mut owed, &[], false), Due::Nothing);
         only_at_the_end(&frame(&mut owed, &[Change::Time], false), Due::Wake);
         only_at_the_end(&frame(&mut owed, &[], false), Due::Nothing);

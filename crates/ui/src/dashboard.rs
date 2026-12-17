@@ -251,16 +251,16 @@ pub fn cleanup_due(today: i64, last_cleaned: Option<i64>) -> bool {
 /// than `HOLD_BEFORE_MS` before that minute's start, and is drawn again when it is further
 /// back.
 ///
-/// With only one of `due` and `now` set the clock has just been set, and the dashboard is
-/// drawn; with neither there is nothing to draw.
+/// With a time and no `due`, nothing was drawn for a time yet: it is drawn. With no time there
+/// is nothing to draw for. The caller asks only while it has a state to draw.
 pub fn needs_draw(due: Option<UtcMillis>, now: Option<UtcMillis>) -> bool {
     match (due, now) {
-        (None, None) => false,
         (Some(due), Some(now)) => {
             let start = due.0.saturating_sub(MINUTE_MS);
             now.0 >= due.0 || now.0 < start.saturating_sub(HOLD_BEFORE_MS)
         }
-        _ => true,
+        (None, Some(_)) => true,
+        (_, None) => false,
     }
 }
 
@@ -660,7 +660,6 @@ mod tests {
         assert!(needs(start - 7_200_000));
         // The clock's first setting: there is a time, and nothing was drawn for one.
         assert!(needs_draw(None, Some(UtcMillis(start))));
-        assert!(needs_draw(Some(UtcMillis(due)), None));
         // Before it there is no time to draw for.
         assert!(!needs_draw(None, None));
         // The ends of the range do not panic.

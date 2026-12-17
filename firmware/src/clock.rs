@@ -10,6 +10,11 @@ use esp_idf_svc::sys;
 use link::TimeBeacon;
 use protocol::UtcMillis;
 
+// ESP-IDF's `settimeofday` returns -1 only when `LIBC_TIME_SYSCALL_USE_NONE` builds the time
+// functions out; `set` relies on it never failing, so that configuration does not build.
+#[cfg(esp_idf_libc_time_syscall_use_none)]
+compile_error!("the clock needs a time source: CONFIG_LIBC_TIME_SYSCALL_USE_NONE must not be set");
+
 /// Whether the clock has been set since boot.
 static SET: AtomicBool = AtomicBool::new(false);
 
@@ -40,9 +45,8 @@ pub fn set(beacon: TimeBeacon) {
     };
     // SAFETY: `tv` is a valid timeval for the call's duration; a null time zone is allowed.
     let result = unsafe { sys::settimeofday(&tv, std::ptr::null()) };
-    // ESP-IDF's `settimeofday` returns 0 on this build. It returns -1 only when the time
-    // functions are built out (`LIBC_TIME_SYSCALL_USE_NONE`), which the firmware's
-    // configuration does not ask for, so the clock is marked set whatever it returned.
+    // ESP-IDF's `settimeofday` returns 0 unless the time functions are built out, which the
+    // build refuses, so the clock is marked set whatever it returned.
     SET.store(true, Ordering::Release);
     match from {
         None => {

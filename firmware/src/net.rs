@@ -297,8 +297,8 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
         }
     };
     let sink = |change: Change, link: &Link| {
-        // A frame, a state, or a status of online or update needed is the add-on speaking. The mark ends with the
-        // post that follows, so the UI takes both together.
+        // A frame, a state, or a status of online or update needed is the add-on speaking. The mark
+        // ends with the post or wake that follows, so the UI takes both together.
         let speaking = matches!(
             change,
             Change::Heard | Change::State | Change::Status(Status::Online | Status::UpdateNeeded)

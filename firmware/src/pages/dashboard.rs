@@ -51,6 +51,8 @@ pub fn turned(_: Page) {}
 /// The UI thread's side: the update it shows, and what is on the panel of it.
 pub struct Live {
     held: Update,
+    /// Whether `held` has a state; the time draws nothing without one.
+    stated: bool,
     /// The buffer a take swaps the mailbox's with.
     spare: Update,
     widest: Widest,
@@ -75,6 +77,7 @@ impl Live {
         let weather = Shown::new();
         Live {
             held: Update::new(),
+            stated: false,
             spare: Update::new(),
             widest,
             weather,
@@ -95,12 +98,14 @@ impl Live {
         let posted = io.take_update(&mut self.spare);
         if posted {
             std::mem::swap(&mut self.held, &mut self.spare);
+            self.stated = self.held.state().is_some();
         }
         // Read after the take: a post that ends the mark has cleared it already.
         let offline = io.offline();
         let updating = io.updating();
         let marked = offline != self.offline || updating != self.updating;
-        if !posted && !dashboard::needs_draw(self.due, now) && !marked {
+        let timed = self.stated && dashboard::needs_draw(self.due, now);
+        if !posted && !timed && !marked {
             return;
         }
         let state = self.held.state();
@@ -173,10 +178,10 @@ impl Live {
 
     /// How long the loop may wait with nothing to do: until the minute drawn ends, by the
     /// clock as it is now. A minute that has ended waits no time, and with no minute drawn
-    /// the wait ends only with a wake.
+    /// the wait ends only with a wake. It is never longer than `IDLE`.
     pub fn wait(&self) -> Duration {
         match (self.due, clock::now()) {
-            (Some(due), Some(now)) => dashboard::wait_until(due, now),
+            (Some(due), Some(now)) => dashboard::wait_until(due, now).min(IDLE),
             _ => IDLE,
         }
     }
