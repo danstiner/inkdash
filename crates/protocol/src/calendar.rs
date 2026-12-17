@@ -30,10 +30,11 @@ pub struct Calendar<'a> {
     /// How many events each day has. A count past `days` is 0 and means nothing.
     ///
     /// The add-on may leave events of a day out of [`Calendar::events`]; a day's count says how
-    /// many that day has in all, so a reader takes a day's left-out events as its count less the
-    /// events it has for that day, at least 0. A day may hold up to [`EVENTS_MAX`] events, as an
-    /// event on several days counts on each. The wire cannot check the counts against the
-    /// events, as that needs the house's time zone.
+    /// many that day has in all. A reader that draws a day walks its events once
+    /// ([`Calendar::day_events`]) and takes what it did not draw, those left out included, as
+    /// the day's count less the events it drew, at least 0. A day may hold up to
+    /// [`EVENTS_MAX`] events, as an event on several days counts on each. The wire cannot check
+    /// the counts against the events, as that needs the house's time zone.
     ///
     /// A reader takes up to [`DAYS_MAX`] counts and skips any more, which a later minor may
     /// send.
@@ -70,15 +71,6 @@ impl<'a> Calendar<'a> {
         self.events
             .iter()
             .filter(move |event| covered && event.is_on(date, zone))
-    }
-
-    /// How many events day `i` left out of [`Calendar::events`]: its count less the events
-    /// on it, at least 0. A day the calendar does not cover has none.
-    pub fn left_out(&self, i: usize, zone: TimeZone) -> usize {
-        if i >= usize::from(self.days) {
-            return 0;
-        }
-        usize::from(self.event_counts[i]).saturating_sub(self.day_events(i, zone).count())
     }
 }
 

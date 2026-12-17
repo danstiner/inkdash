@@ -230,27 +230,13 @@ fn a_calendars_day() {
     assert_eq!(on(&c, 2), []);
     assert_eq!(on(&c, 9), []);
     assert_eq!(on(&c, usize::MAX), []);
-    // Left out: a count equal to the events on the day (day 0), above them (day 1), and both
-    // zero (day 2), then days past the calendar's.
-    assert_eq!(c.left_out(0, UTC), 0);
-    assert_eq!(c.left_out(1, UTC), 2);
-    assert_eq!(c.left_out(2, UTC), 0);
-    assert_eq!(c.left_out(9, UTC), 0);
-    assert_eq!(c.left_out(usize::MAX, UTC), 0);
     // A day the calendar does not cover has no events, though the events are on it: day 1 of
     // a one-day calendar.
     let one = cal(&[3]);
     assert_eq!(on(&one, 0), [events[0], events[1], events[2]]);
     assert_eq!(on(&one, 1), []);
-    assert_eq!(one.left_out(1, UTC), 0);
-    // A count below the events on the day is clamped to 0.
-    let c = cal(&[1, 0]);
-    assert_eq!(c.left_out(0, UTC), 0);
-    assert_eq!(c.left_out(1, UTC), 0);
-    // An event on two days is counted on both.
+    // An event on two days is on both: events 0 and 2 above.
     let c = cal(&[4, 4]);
-    assert_eq!(c.left_out(0, UTC), 1);
-    assert_eq!(c.left_out(1, UTC), 1);
     // The days follow the zone.
     assert_eq!(on(&c, 0).len(), 3);
     assert_eq!(c.day_events(0, zone(-8)).count(), 4);
