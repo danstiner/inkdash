@@ -244,8 +244,8 @@ pub fn attempt_failed() {
     let _ = FAILING_SINCE.compare_exchange(0, at, Ordering::AcqRel, Ordering::Acquire);
 }
 
-/// Whether the running slot awaits confirmation.
-fn pending() -> Result<bool, EspError> {
+/// Whether the running slot awaits confirmation, as the bootloader has it.
+pub fn pending() -> Result<bool, EspError> {
     Ok(ota()?.get_running_slot()?.state == SlotState::Unverified)
 }
 
@@ -416,6 +416,11 @@ impl link::Updates for Updates {
     type Target = Routed<SlotTarget<EspSpare>, Handoff>;
 
     fn facts(&mut self) -> Facts {
+        // A bench check-in after a cold reset takes no offer: holding back is what `pending` does.
+        #[cfg(feature = "bench")]
+        if crate::bench_boot::defers_offers() {
+            return Facts { pending: true };
+        }
         // A slot that cannot be read counts as pending: nothing is written without knowing
         // what a rollback would return to.
         let pending = running().map_or(true, |r| r.state() == Reported::Pending);

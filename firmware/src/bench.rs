@@ -76,7 +76,8 @@ const fn parse_run(s: &str) -> u64 {
 /// Picks this boot's threshold and sets it, before anything else allocates: the index kept in
 /// NVS is stepped first, so a boot that crashes is followed by the next threshold. An index
 /// left by another run, or a missing or unreadable key, starts again at 0. After the last
-/// threshold the keys go and the cases run with the threshold the firmware is built with.
+/// threshold the keys go and the cases run with the threshold the firmware is built with. A
+/// threshold's boot sets the run flag, so any reset in it leads to the next threshold.
 #[cfg(feature = "sweep")]
 pub fn begin_sweep() -> anyhow::Result<()> {
     // Opening NVS allocates a little before the threshold is set; that cannot be avoided,
@@ -101,6 +102,7 @@ pub fn begin_sweep() -> anyhow::Result<()> {
     // SAFETY: the call only sets the size below which malloc prefers internal RAM.
     unsafe { sys::heap_caps_malloc_extmem_enable(limit) };
     let _ = THRESHOLD.set(limit);
+    crate::bench_boot::sweep_began();
     log::info!("sweep [{limit}]: running");
     Ok(())
 }
@@ -124,9 +126,8 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
         if let Err(e) = sweep_draws(limit) {
             log::error!("sweep [{limit}]: failed: {e:?}");
         }
-        // The next boot takes the next threshold.
+        // The next boot takes the next threshold: the run flag is set since the entry.
         esp_idf_svc::hal::delay::FreeRtos::delay_ms(200);
-        crate::rtc::set_bench_words(link::bench_boot::Why::Run.words());
         esp_idf_svc::hal::reset::restart();
     }
     log::info!(

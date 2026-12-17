@@ -4,25 +4,27 @@
 //! `link::bench_boot`, and the two words that tell the boots apart are in `rtc`. This is the
 //! wiring. A check-in boot starts Wi-Fi and the link as the product does, so the report goes out,
 //! contact confirms a pending app, the kept log reaches the add-on and an offer is taken. A run
-//! boot never starts the radio; [`watch_run`] restarts it when the cases end or take too long.
+//! boot never starts the radio; [`watch_run`] restarts it when the cases end or take too long. A
+//! check-in after a cold reset leaves the add-on's offers standing, see [`defers_offers`].
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
+use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::delay::FreeRtos;
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::hal::reset;
+use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use link::Pulled;
 use link::bench_boot::{self as rules, Boot, CheckIn, Decision, Run, Why};
-use protocol::SlotState;
 use protocol::Verdict;
 
-use crate::{board, io, ota, rtc, settings};
+use crate::{board, fonts, io, ota, rtc, settings};
 
 /// How often a boot looks at what the link or the cases did.
 const POLL: Duration = Duration::from_millis(250);
 /// The restart watcher of a run boot only reads two flags and logs one line.
-const WATCH_STACK: usize = 6 * 1024;
+const WATCH_STACK: usize = 4 * 1024;
 
 /// Logs which boot this is, once.
 pub fn announce(boot: Boot) {
@@ -36,12 +38,18 @@ pub fn announce(boot: Boot) {
 /// Runs a check-in boot: Wi-Fi, the link and the watcher as in a product boot, and no panel work.
 /// Ends in a restart, never by returning, unless the board or the settings cannot be had.
 pub fn check_in(boot: Boot) -> anyhow::Result<()> {
+    announce(boot);
     ota::log_running();
     // Held, not used: dropping them would release the buses.
     let (_rails, _panel, _i2c, modem) = board::split(Peripherals::take()?)?;
     // The link thread posts to the UI's mailbox whatever the boot; nothing reads it here.
     let (io, _worker) = io::pair();
     let waker = io.waker();
+    // The report says which pack the partition holds, so the check runs here, on the main task.
+    // The check arms the pack's crash guard and a first frame clears it; this boot draws none, so
+    // the frame is declared here, which also lets contact confirm the app.
+    fonts::check();
+    ota::first_frame();
     let provisioned = match settings::load() {
         Ok(stored) => {
             log::info!("settings: {}", settings::describe(&stored));
@@ -57,7 +65,8 @@ pub fn check_in(boot: Boot) -> anyhow::Result<()> {
         let seen = CheckIn {
             boot,
             provisioned,
-            pending: ota::running().map_or(true, |r| r.state() == SlotState::Pending),
+            // An unreadable slot is not one the watcher could roll back, so it is not waited for.
+            pending: ota::pending().unwrap_or(false),
             since_boot: ota::uptime(),
             since_report: since(&REPORTED),
             since_confirmed: since(&CONFIRMED),
@@ -69,6 +78,13 @@ pub fn check_in(boot: Boot) -> anyhow::Result<()> {
             Decision::Restart(why) => restart(why),
         }
     }
+}
+
+/// Whether this check-in leaves the add-on's offers standing: after a cold reset it does, so a
+/// device flashed over USB runs first. A restart by software, as after a Wi-Fi update or a run,
+/// takes them.
+pub fn defers_offers() -> bool {
+    !rules::takes_offers(rtc::reset())
 }
 
 /// Sets the words the next boot reads, logs why, and restarts.
@@ -107,7 +123,8 @@ fn since(at: &Stamp) -> Option<Duration> {
     }
 }
 
-/// The link made its report for a connection that opened. Only the first counts.
+/// A connection to the add-on opened, and the link sends its report at once. Only the first
+/// counts.
 pub fn reported() {
     stamp(&REPORTED);
 }
@@ -139,6 +156,16 @@ pub fn pull_written() {
 
 /// Set when the cases of a run have ended, whether they passed or not.
 static ENDED: AtomicBool = AtomicBool::new(false);
+/// This run boot is a threshold of a sweep.
+static SWEEPING: AtomicBool = AtomicBool::new(false);
+
+/// This run boot is a threshold of a sweep: it goes on to the next threshold whatever happens,
+/// so the run flag is set in place of the done flag, and a timeout leads to the next run.
+#[cfg(feature = "sweep")]
+pub fn sweep_began() {
+    SWEEPING.store(true, Ordering::Release);
+    rtc::set_bench_words(rules::entry_words(Boot::Run, true));
+}
 
 /// The cases of this run boot have ended.
 pub fn run_ended() {
@@ -148,7 +175,14 @@ pub fn run_ended() {
 /// Starts the thread that restarts a run boot when its cases end or it reaches its limit. The
 /// main task is the touch loop and the UI thread runs the cases, so neither can watch.
 pub fn watch_run() -> std::io::Result<()> {
-    std::thread::Builder::new()
+    // On core 0 with the other I/O threads: core 1 is the UI's alone while the cases measure it.
+    ThreadSpawnConfiguration {
+        pin_to_core: Some(Core::Core0),
+        ..Default::default()
+    }
+    .set()
+    .map_err(std::io::Error::other)?;
+    let watcher = std::thread::Builder::new()
         .name("bench-run".into())
         .stack_size(WATCH_STACK)
         .spawn(|| {
@@ -156,12 +190,18 @@ pub fn watch_run() -> std::io::Result<()> {
                 let seen = Run {
                     since_boot: ota::uptime(),
                     ended: ENDED.load(Ordering::Acquire),
+                    sweeping: SWEEPING.load(Ordering::Acquire),
                 };
                 match rules::run(seen) {
                     Decision::Wait => FreeRtos::delay_ms(POLL.as_millis() as u32),
                     Decision::Restart(why) => restart(why),
                 }
             }
-        })?;
+        });
+    // Threads made later are not pinned.
+    ThreadSpawnConfiguration::default()
+        .set()
+        .map_err(std::io::Error::other)?;
+    watcher?;
     Ok(())
 }

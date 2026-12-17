@@ -78,22 +78,25 @@ fn start() -> anyhow::Result<()> {
     logger::init();
     kept_log::open();
     logger::install_panic_hook();
-    net::quiet_idf();
     // The flags are read and cleared at once, so a crash on the way leads to a normal boot.
     let reset = rtc::reset();
     #[cfg(feature = "bench")]
     let boot = rtc::take_bench_boot(reset);
     let update = rtc::take_update_flag(reset);
+    // The bench build's run boot has no radio, so its log keeps the IDF lines.
+    #[cfg(feature = "bench")]
+    if update || boot != link::bench_boot::Boot::Run {
+        net::quiet_idf();
+    }
+    #[cfg(not(feature = "bench"))]
+    net::quiet_idf();
     if update {
         return update_boot::run();
     }
     // Only a run boot goes on to the cases; a check-in boot has no panel work to do.
     #[cfg(feature = "bench")]
-    {
-        bench_boot::announce(boot);
-        if boot != link::bench_boot::Boot::Run {
-            return bench_boot::check_in(boot);
-        }
+    if boot != link::bench_boot::Boot::Run {
+        return bench_boot::check_in(boot);
     }
     // The sweep's threshold goes in before anything else allocates.
     #[cfg(feature = "sweep")]
@@ -101,6 +104,8 @@ fn start() -> anyhow::Result<()> {
         log::error!("bench sweep: {e:?}");
     }
 
+    #[cfg(feature = "bench")]
+    bench_boot::announce(boot);
     log::info!(
         "inkDash firmware: ESP32-S3, PSRAM {} MB",
         // SAFETY: esp_psram_get_size has no preconditions.
