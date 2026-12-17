@@ -1,21 +1,34 @@
 //! The bench's boots: a check-in boot with the radio, and a run boot without it.
 //!
 //! The bench cannot run its cases with Wi-Fi up, so a bench build checks in first and then
-//! restarts into a boot that starts no radio. Two flags in RTC memory tell the boots apart, as
+//! restarts into a boot that starts no radio. Two words in RTC memory tell the boots apart, as
 //! the flag of the [update boot](crate::update_boot) does. A flag counts only after a
-//! [`Reset::Warm`]; a power cycle clears both, so the device checks in and runs again.
+//! [`Reset::Warm`]; RTC memory is not zeroed at power-on, so a power cycle leaves words that
+//! [`boot`] ignores, and the device checks in and runs again.
+//!
+//! The flags are consumed. Every boot reads both words with [`boot`] and then clears both,
+//! whatever the reset, and writes [`entry_words`] for its kind. A decision that needs a flag on
+//! the next boot sets it again just before its restart, see [`Why::words`]. So a flag never
+//! outlives the one boot it was meant for, and a leftover from a power cycle cannot reach a
+//! later boot.
 //!
 //! - The check-in boot is the default. It starts Wi-Fi and the link and sends the report; contact
 //!   confirms a pending app. An offer is pulled and the device restarts into it. It restarts
-//!   into a run when [`CONFIRMED_WAIT`] passes after the report with a confirmed app and no
-//!   offer, at once with no settings, or when [`SILENT_WAIT`] passes after the boot with settings,
-//!   no contact and an app that is not pending. A pending app with no contact never runs: it
+//!   into a run when [`CONFIRMED_WAIT`] passes after the later of the report and the
+//!   confirmation with a confirmed app and no offer, at once with no settings and an app that is
+//!   not pending, or when [`SILENT_WAIT`] passes after the boot with settings, no contact and
+//!   an app that is not pending. A pending app never runs, with or without settings or contact:
+//!   restarting before it is confirmed would make the rollback start the previous app, so it
 //!   waits for the watcher's rollback.
-//! - The run boot reads and clears the run flag at once, starts no radio and runs the cases. It
-//!   sets the done flag and restarts when they end, or when [`RUN_LIMIT`] passes first.
-//! - The check-in boot with the done flag set stays up instead of running again: the link drains
-//!   the store so the results reach the add-on, and the next offer is taken. The done flag is
-//!   cleared when the results are acknowledged or when an offer is taken, see [`done_clears`].
+//! - The run boot sets the done flag on entry, before its cases start, and starts no radio. A
+//!   panic or a watchdog reset during or after the run is then a warm reset with the done flag,
+//!   so the next boot is a check-in boot that reports instead of running the same cases again.
+//!   The run sets the done flag again and restarts when the cases end, or when [`RUN_LIMIT`]
+//!   passes first.
+//! - The check-in boot with the done flag found stays up instead of running again: the link
+//!   drains the store so the results reach the add-on, and the next offer is taken. With no
+//!   settings it waits, too: its results are on the serial console for a USB bench, and a power
+//!   cycle starts another run. The done flag is gone once this boot has read it.
 
 use std::time::Duration;
 
@@ -39,6 +52,7 @@ pub const SILENT_WAIT: Duration = Duration::from_secs(30);
 pub const RUN_LIMIT: Duration = Duration::from_secs(20 * 60);
 
 /// Which boot this is, from the two words as they were found. The run flag wins if both are set.
+/// The caller then clears both words and writes [`entry_words`] for the boot it got.
 pub fn boot(run: u32, done: u32, reset: Reset) -> Boot {
     match (reset, run, done) {
         (Reset::Warm, RUN_FLAG, _) => Boot::Run,
@@ -58,10 +72,13 @@ pub enum Boot {
     CheckInDone,
 }
 
-/// Whether the done flag is cleared: the results are acknowledged, or an offer is taken, which
-/// replaces the build that produced them. Only a [`Boot::CheckInDone`] has the flag to clear.
-pub fn done_clears(boot: Boot, acknowledged: bool, offer_taken: bool) -> bool {
-    boot == Boot::CheckInDone && (acknowledged || offer_taken)
+/// The words, `(run, done)`, a boot writes right after it has read and cleared both. A run boot
+/// sets the done flag so that a reset before the run ends leads to a report, not another run.
+pub fn entry_words(boot: Boot) -> (u32, u32) {
+    match boot {
+        Boot::Run => (0, DONE_FLAG),
+        Boot::CheckIn | Boot::CheckInDone => (0, 0),
+    }
 }
 
 /// What a check-in boot has seen so far.
@@ -77,6 +94,8 @@ pub struct CheckIn {
     pub since_boot: Duration,
     /// Time since the report was sent, once contact is made.
     pub since_report: Option<Duration>,
+    /// Time since contact confirmed the app, if it was pending and now is not.
+    pub since_confirmed: Option<Duration>,
     /// An offer is being pulled.
     pub pulling: bool,
     /// The offer has been pulled and written.
@@ -88,12 +107,23 @@ pub struct CheckIn {
 pub enum Why {
     /// The next boot is a run boot: the run flag is set first.
     Run,
-    /// The offer is written; the restart loads it.
+    /// The offer is written; the restart loads it. No flag is set.
     Offer,
     /// The cases ended: the done flag is set first.
     Done,
     /// The run reached [`RUN_LIMIT`]: the done flag is set first.
     TimedOut,
+}
+
+impl Why {
+    /// The words, `(run, done)`, to write just before the restart.
+    pub fn words(self) -> (u32, u32) {
+        match self {
+            Why::Run => (RUN_FLAG, 0),
+            Why::Offer => (0, 0),
+            Why::Done | Why::TimedOut => (0, DONE_FLAG),
+        }
+    }
 }
 
 /// What a boot does next.
@@ -103,8 +133,9 @@ pub enum Decision {
     Restart(Why),
 }
 
-/// What a check-in boot does next. A pull that is under way is left to its own timeouts, and a
-/// boot that has the done flag never restarts into a run.
+/// What a check-in boot does next. A pull that is under way is left to its own timeouts, a boot
+/// that found the done flag never restarts into a run, and an app that is pending never does.
+/// The wait for an offer counts from the later of the report and the confirmation.
 pub fn check_in(seen: CheckIn) -> Decision {
     let CheckIn {
         boot,
@@ -112,6 +143,7 @@ pub fn check_in(seen: CheckIn) -> Decision {
         pending,
         since_boot,
         since_report,
+        since_confirmed,
         pulling,
         pulled,
     } = seen;
@@ -122,9 +154,10 @@ pub fn check_in(seen: CheckIn) -> Decision {
         return Decision::Wait;
     }
     let run = match since_report {
+        _ if pending => false,
         _ if !provisioned => true,
-        Some(waited) => !pending && waited >= CONFIRMED_WAIT,
-        None => !pending && since_boot >= SILENT_WAIT,
+        Some(reported) => since_confirmed.map_or(reported, |c| c.min(reported)) >= CONFIRMED_WAIT,
+        None => since_boot >= SILENT_WAIT,
     };
     if run {
         Decision::Restart(Why::Run)
@@ -180,17 +213,92 @@ mod tests {
     }
 
     #[test]
-    fn the_done_flag_clears_on_an_acknowledgement_or_an_offer_taken() {
+    fn a_decision_names_the_words_its_restart_needs() {
+        assert_eq!(Why::Run.words(), (RUN_FLAG, 0));
+        assert_eq!(Why::Offer.words(), (0, 0));
+        assert_eq!(Why::Done.words(), (0, DONE_FLAG));
+        assert_eq!(Why::TimedOut.words(), (0, DONE_FLAG));
+    }
+
+    #[test]
+    fn a_restart_hands_its_flag_to_the_next_boot_only() {
+        // The words a restart leaves, read by the next boot after a warm reset.
+        let next = |why: Why| {
+            let (run, done) = why.words();
+            boot(run, done, Warm)
+        };
+        assert_eq!(next(Why::Run), Running);
+        assert_eq!(next(Why::Done), Done);
+        assert_eq!(next(Why::TimedOut), Done);
+        assert_eq!(next(Why::Offer), Plain);
+        // A check-in boot writes no flag on entry, so a warm reset in it gives a plain check-in.
+        assert_eq!(entry_words(Plain), (0, 0));
+        assert_eq!(entry_words(Done), (0, 0));
+    }
+
+    #[test]
+    fn a_stale_flag_after_a_power_cycle_does_not_outlive_the_next_boot() {
+        // A power cycle leaves the done word; the check-in boot ignores it and clears it, then
+        // takes an offer and restarts warm with no flag: the new build checks in plainly.
+        assert_eq!(boot(0, DONE_FLAG, Cold), Plain);
+        let (run, done) = entry_words(Plain);
+        let (run, done) = (run | Why::Offer.words().0, done | Why::Offer.words().1);
+        assert_eq!(boot(run, done, Warm), Plain);
+    }
+
+    #[test]
+    fn a_crashing_run_reports_instead_of_running_again() {
+        // The run boot writes its entry words, then the cases panic or the watchdog fires: a warm
+        // reset with the done flag set and the run flag clear.
+        let (run, done) = entry_words(Running);
+        assert_eq!((run, done), (0, DONE_FLAG));
+        assert_eq!(boot(run, done, Warm), Done);
+        // The check-in that follows stays up to send the results.
+        let seen = CheckIn {
+            boot: Done,
+            provisioned: true,
+            pending: false,
+            since_boot: secs(3600),
+            since_report: Some(secs(3000)),
+            since_confirmed: None,
+            pulling: false,
+            pulled: false,
+        };
+        assert_eq!(check_in(seen), Wait);
+    }
+
+    #[test]
+    fn the_wait_for_an_offer_counts_from_the_later_of_report_and_confirmation() {
         let cases = [
-            ("nothing yet", Done, false, false, false),
-            ("acknowledged", Done, true, false, true),
-            ("offer taken", Done, false, true, true),
-            ("both", Done, true, true, true),
-            ("a plain check-in has no flag", Plain, true, true, false),
-            ("a run has no flag to clear", Running, true, true, false),
+            ("confirmed 2 s ago, reported 20 s ago", 20, Some(2), Wait),
+            ("confirmed 9 s ago", 30, Some(9), Wait),
+            ("confirmed 10 s ago", 30, Some(10), Restart(Why::Run)),
+            (
+                "confirmed before the report",
+                12,
+                Some(15),
+                Restart(Why::Run),
+            ),
+            (
+                "never pending, 10 s after the report",
+                10,
+                None,
+                Restart(Why::Run),
+            ),
+            ("never pending, 9 s after the report", 9, None, Wait),
         ];
-        for (name, boot, ack, taken, want) in cases {
-            assert_eq!(done_clears(boot, ack, taken), want, "{name}");
+        for (name, reported, confirmed, want) in cases {
+            let seen = CheckIn {
+                boot: Plain,
+                provisioned: true,
+                pending: false,
+                since_boot: secs(60),
+                since_report: Some(secs(reported)),
+                since_confirmed: confirmed.map(secs),
+                pulling: false,
+                pulled: false,
+            };
+            assert_eq!(check_in(seen), want, "{name}");
         }
     }
 
@@ -287,7 +395,7 @@ mod tests {
                 Restart(Why::Run),
             ),
             (
-                "not provisioned and pending",
+                "not provisioned and pending waits",
                 Plain,
                 false,
                 true,
@@ -295,7 +403,7 @@ mod tests {
                 None,
                 false,
                 false,
-                Restart(Why::Run),
+                Wait,
             ),
             (
                 "confirmed, report just sent",
@@ -481,6 +589,7 @@ mod tests {
                 pending,
                 since_boot: secs(boot_s),
                 since_report: report_s.map(secs),
+                since_confirmed: None,
                 pulling,
                 pulled,
             };
@@ -497,6 +606,7 @@ mod tests {
                 pending: true,
                 since_boot: secs(s),
                 since_report: None,
+                since_confirmed: None,
                 pulling: false,
                 pulled: false,
             };
