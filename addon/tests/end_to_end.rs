@@ -373,6 +373,51 @@ async fn a_temperature_stays_current_while_the_integration_keeps_reporting() {
     assert!(!seen.contains(&"get_states".into()), "{seen:?}");
 }
 
+/// Starts the add-on at 17:40 UTC, with Home Assistant answering as it does: the entity
+/// first, its last update three hours old at 14:40, and the template's value after it, and
+/// after the fixture `before_value` if one is given.
+async fn start_after_a_restart(before_value: Option<&str>) -> Rig {
+    let fake = Fake::start(vec![Serve]).await;
+    fake.set_time_zone("America/New_York");
+    fake.set_entities("weather-added");
+    fake.render_templates_late(true);
+    fake.set_reported("2026-12-12T17:30:00+00:00");
+    if let Some(name) = before_value {
+        fake.send_before_template_values(name);
+    }
+    run_with(
+        |fake| Source::HomeAssistant {
+            url: fake.url.clone(),
+            token: Secret::new("invented-supervisor"),
+            weather_entity: Some("weather.example".into()),
+        },
+        fake,
+        "2026-12-12T17:40:00Z",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn the_first_state_after_a_restart_has_the_temperature() {
+    let rig = start_after_a_restart(None).await;
+    let first = rig.next_forecast(REAL_WAIT).await.unwrap().unwrap();
+    assert_eq!(
+        first.current,
+        Some(Reading {
+            degrees: 7,
+            observed: UtcSeconds(1797096600)
+        })
+    );
+    assert_eq!(rig.next_forecast(QUIET).await, None);
+}
+
+#[tokio::test]
+async fn a_warning_before_the_value_does_not_end_the_report_read() {
+    let rig = start_after_a_restart(Some("template_warning")).await;
+    let first = rig.next_forecast(REAL_WAIT).await.unwrap().unwrap();
+    assert_eq!(first.current.unwrap().degrees, 7);
+}
+
 #[tokio::test]
 async fn a_temperature_with_no_report_goes_stale_by_its_last_update() {
     // Home Assistant gives no `last_reported`, as before 2024.3: the entity's last update, at

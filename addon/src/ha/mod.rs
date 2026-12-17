@@ -262,8 +262,13 @@ fn publish(events: Vec<Event>, out: &Out, counted: &mut bool, said: &mut Said) -
             }
             Event::Reported(at) => {
                 if let Some(weather) = weather {
-                    states.send_if_modified(|s| s.report(&weather.entity, at));
-                    log::trace!("the weather entity's last report was read");
+                    states.send_if_modified(|s| {
+                        let news = at.is_some_and(|at| s.report(&weather.entity, at));
+                        s.end_report_read() | news
+                    });
+                    if at.is_some() {
+                        log::trace!("the weather entity's last report was read");
+                    }
                 }
             }
             Event::Forecast(items) => {

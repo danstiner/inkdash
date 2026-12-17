@@ -159,6 +159,17 @@ mod states {
     }
 
     #[test]
+    fn the_end_of_the_first_report_read_is_news_once_and_a_clear_forgets_it() {
+        let mut states = States::default();
+        assert!(!states.report_read());
+        assert!(states.end_report_read());
+        assert!(!states.end_report_read());
+        assert!(states.report_read());
+        states.clear();
+        assert!(!states.report_read());
+    }
+
+    #[test]
     fn the_report_time_is_read_from_the_rendered_value() {
         let rendered = |name: &str| reported_in(&fixture(name, 0)["event"]["result"]);
         // 14:40:00.25 UTC on 2026-12-12.

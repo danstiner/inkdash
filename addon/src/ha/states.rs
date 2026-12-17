@@ -24,6 +24,9 @@ pub struct States {
     held: BTreeMap<EntityId, State>,
     /// Report times read for entities not held yet, given to the entity when it arrives.
     early: BTreeMap<EntityId, UtcMillis>,
+    /// Whether the first read of a report time is over on this connection, with or without a
+    /// time.
+    report_read: bool,
 }
 
 impl States {
@@ -38,6 +41,17 @@ impl States {
     pub fn clear(&mut self) {
         self.held.clear();
         self.early.clear();
+        self.report_read = false;
+    }
+
+    /// Whether the first read of a report time is over.
+    pub fn report_read(&self) -> bool {
+        self.report_read
+    }
+
+    /// Records that the first read of a report time is over, and returns whether that is news.
+    pub fn end_report_read(&mut self) -> bool {
+        !std::mem::replace(&mut self.report_read, true)
     }
 
     /// Records that the entity's integration reported at `at`, and returns whether that is news.

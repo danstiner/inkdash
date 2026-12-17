@@ -81,8 +81,10 @@ pub fn without_stale_reading(mut forecast: weather::Forecast, now: Timestamp) ->
     forecast
 }
 
-/// How long the integration may go without reporting before the add-on counts the reading as
-/// no reading: the age of its `observed` stamp. The device's own limit,
+/// How old a reading's `observed` stamp may be before the add-on counts it as no reading. Only
+/// the hourly check acts on it, so the temperature is left out at the first check after the last
+/// report read is over this old: up to about three hours after the integration last reported.
+/// The device's own limit,
 /// `protocol::weather::CURRENT_SHOWN_FOR_S`, is much longer.
 pub const READING_STALE_AFTER_S: i64 = 2 * 60 * 60;
 

@@ -29,6 +29,11 @@ const MARGIN: Duration = Duration::from_secs(1);
 /// check after it, and this is one more check interval to spare.
 const RESEND_MARGIN_S: i64 = WEATHER_CHECK_EVERY.as_secs() as i64;
 
+/// How long the first state waits for the first read of the weather entity's report time once
+/// the rest of the weather is there. Home Assistant answers within a moment; the wait is for a
+/// read that does not.
+const REPORT_WAIT: Duration = Duration::from_secs(5);
+
 /// How often the weather is compared with what the device was last sent. Every state the device
 /// receives redraws the panel, so a change in the weather waits for the next check.
 const WEATHER_CHECK_EVERY: Duration = Duration::from_secs(3600);
@@ -72,8 +77,11 @@ pub struct WeatherSource {
 /// Shapes a state when the time zone is first known, when it changes and when the home's
 /// day or offset changes, until a sender of `home` or of the weather is dropped. Each of those
 /// states has the weather [`weather_to_send`] gives. The first one waits for the weather to
-/// arrive, for at most `ANSWER_WITHIN`. From then on the weather is checked every
-/// `WEATHER_CHECK_EVERY`, and sent when [`reason_to_send`] has a reason.
+/// arrive, for at most `ANSWER_WITHIN`, and then for the first read of the entity's report
+/// time to end, for at most `REPORT_WAIT`: Home Assistant usually sends the entity before the
+/// read's value, and a reading dated by its last update alone may be stale. From then on the
+/// weather is checked every `WEATHER_CHECK_EVERY`, and sent when [`reason_to_send`] has a
+/// reason. A state change that gives a reading to a device that has none is sent at once.
 ///
 /// `zone` follows the home's zone, for the heartbeats' context. While Home Assistant is away
 /// the last zone stands.
@@ -87,13 +95,16 @@ pub async fn run(
     let mut seen: Option<String> = None;
     let mut due: Option<Instant> = None;
     let mut reshape = false;
-    // The first state waits for the weather: the deadline, and whether it is waiting now.
+    // The first state waits for the weather: the deadlines, and whether it is waiting now.
     let mut weather_deadline: Option<Instant> = None;
+    let mut report_deadline: Option<Instant> = None;
     let mut waiting_for_weather = false;
     // The weather in the last state sent, and when it is next compared with the latest.
     let mut sent_weather: Option<Forecast> = None;
     let mut check_weather_at: Option<Instant> = None;
     let mut check_weather = false;
+    // A state changed while the device has none of the temperature: sent when it brings one.
+    let mut recheck_weather = false;
     loop {
         let name = home.borrow_and_update().time_zone.clone();
         if name != seen {
@@ -120,8 +131,15 @@ pub async fn run(
             // The first state waits for the weather, so that a restart does not draw the panel
             // without it. The wait is as long as Home Assistant has to answer any request.
             let deadline = *weather_deadline.get_or_insert_with(|| Instant::now() + ANSWER_WITHIN);
-            waiting_for_weather =
-                due.is_none() && weather.is_some() && latest.is_none() && Instant::now() < deadline;
+            let report_by = *report_deadline.get_or_insert_with(|| Instant::now() + REPORT_WAIT);
+            let (now_at, read) = (Instant::now(), report_read(weather.as_ref()));
+            waiting_for_weather = due.is_none()
+                && weather.is_some()
+                && if latest.is_none() {
+                    now_at < deadline
+                } else {
+                    !read && now_at < report_by
+                };
             if !waiting_for_weather {
                 state.send_replace(shaped(&zone, at, latest));
                 sent_weather = latest;
@@ -134,9 +152,11 @@ pub async fn run(
             }
             reshape = false;
         }
-        if check_weather {
-            check_weather = false;
-            check_weather_at = Some(Instant::now() + WEATHER_CHECK_EVERY);
+        if check_weather || recheck_weather {
+            if std::mem::take(&mut check_weather) {
+                check_weather_at = Some(Instant::now() + WEATHER_CHECK_EVERY);
+            }
+            recheck_weather = false;
             let (zone, at) = (zone.borrow().clone(), now());
             let latest = weather
                 .as_mut()
@@ -153,6 +173,11 @@ pub async fn run(
             Some(w) => (Some(&mut w.periods), Some(&mut w.states)),
             None => (None, None),
         };
+        // The first state's wait ends at the report deadline, or the weather's after it.
+        let wait_until = report_deadline
+            .filter(|at| *at > Instant::now())
+            .or(weather_deadline)
+            .unwrap_or_else(Instant::now);
         tokio::select! {
             changed = home.changed() => if changed.is_err() { return },
             () = sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => reshape = true,
@@ -160,10 +185,15 @@ pub async fn run(
             // the task to no effect, and a dropped sender still ends it.
             changed = changed(periods) =>
                 if changed.is_err() { return } else { reshape |= waiting_for_weather },
-            changed = changed(states) =>
-                if changed.is_err() { return } else { reshape |= waiting_for_weather },
-            () = sleep_until(weather_deadline.unwrap_or_else(Instant::now)),
-                if waiting_for_weather => reshape = true,
+            changed = changed(states) => if changed.is_err() {
+                return;
+            } else {
+                reshape |= waiting_for_weather;
+                // A report time can make a reading current that was left out as stale.
+                recheck_weather |= due.is_some()
+                    && sent_weather.is_some_and(|sent| sent.current.is_none());
+            },
+            () = sleep_until(wait_until), if waiting_for_weather => reshape = true,
             () = sleep_until(check_weather_at.unwrap_or_else(Instant::now)),
                 if check_weather_at.is_some() => check_weather = true,
         }
@@ -231,6 +261,11 @@ fn weather_to_send(
         (None, None) => return None,
     };
     Some(without_stale_reading(Forecast { current, ..days }, now))
+}
+
+/// Whether the first read of the weather entity's report time is over.
+fn report_read(weather: Option<&WeatherSource>) -> bool {
+    weather.is_some_and(|w| w.states.borrow().report_read())
 }
 
 /// Waits until `receiver` changes, and forever when there is no receiver. Returns an error when
@@ -415,8 +450,16 @@ mod tests {
         ]
     }
 
-    /// The entity's state at `degrees`, last updated `seconds` after the start.
+    /// The entity's state at `degrees`, last updated `seconds` after the start, and the first
+    /// read of its report time over.
     fn states(degrees: f64, seconds: i64) -> States {
+        let mut states = unread(degrees, seconds);
+        states.end_report_read();
+        states
+    }
+
+    /// As `states`, with the first read of the report time not over.
+    fn unread(degrees: f64, seconds: i64) -> States {
         let updated = at(START).as_second() + seconds;
         let mut states = States::default();
         states.apply(&serde_json::json!({"a": {ENTITY: {
@@ -652,6 +695,50 @@ mod tests {
         sleep(HOUR).await;
         assert!(rig.changed());
         assert!(rig.forecast().is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_first_state_waits_for_the_first_report_read() {
+        // The reading is three hours old by its update, and the read has not answered.
+        let mut rig = rig(Some(periods()), unread(7.4, -3 * 3600)).await;
+        sleep(Duration::from_secs(3)).await;
+        assert!(rig.state.borrow().is_none());
+        // The report arrives: the reading is current, and the first state has it.
+        report(&rig, Duration::ZERO);
+        rig.states.send_modify(|s| {
+            s.end_report_read();
+        });
+        sleep(Duration::from_secs(1)).await;
+        assert!(rig.changed());
+        assert_eq!(rig.forecast().unwrap().current.unwrap().degrees, 7);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_read_that_ends_without_a_time_lets_the_first_state_go() {
+        let mut rig = rig(Some(periods()), unread(7.4, -3 * 3600)).await;
+        assert!(rig.state.borrow().is_none());
+        rig.states.send_modify(|s| {
+            s.end_report_read();
+        });
+        sleep(Duration::from_secs(1)).await;
+        assert!(rig.changed());
+        assert_eq!(rig.forecast().unwrap().current, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_report_that_comes_after_the_wait_sends_the_temperature_at_once() {
+        let mut rig = rig(Some(periods()), unread(7.4, -3 * 3600)).await;
+        sleep(REPORT_WAIT).await;
+        assert!(rig.changed());
+        assert_eq!(rig.forecast().unwrap().current, None);
+        // The reading is current again with the report, and is not left for the hourly check.
+        report(&rig, Duration::ZERO);
+        sleep(Duration::from_secs(1)).await;
+        assert!(rig.changed());
+        assert_eq!(rig.forecast().unwrap().current.unwrap().degrees, 7);
+        // The hourly checks are where they were.
+        sleep(HOUR - REPORT_WAIT).await;
+        assert!(!rig.changed());
     }
 
     #[tokio::test(start_paused = true)]

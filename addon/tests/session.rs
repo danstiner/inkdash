@@ -449,7 +449,7 @@ fn the_first_rendered_value_gives_the_report_time_and_ends_the_subscription() {
     // 14:40:00.25 UTC on 2026-12-12.
     let at = protocol::UtcMillis(1_797_086_400_250);
     let answer = feed(&mut s, "template_reported", 3, t0).unwrap();
-    assert_eq!(answer.events, [Event::Reported(at)]);
+    assert_eq!(answer.events, [Event::Reported(Some(at))]);
     let unsubscribe: serde_json::Value = serde_json::from_str(&answer.send[0]).unwrap();
     assert_eq!(unsubscribe["type"], "unsubscribe_events");
     assert_eq!(unsubscribe["subscription"], 3);
@@ -457,7 +457,7 @@ fn the_first_rendered_value_gives_the_report_time_and_ends_the_subscription() {
     // A render after that, which Home Assistant does when the state changes, is ignored.
     let later = feed(&mut s, "template_reported", 3, t0).unwrap();
     assert!(later.events.is_empty() && later.send.is_empty());
-    // A value that is no time, and an error, give nothing.
+    // A value that is no time, and an error, end the read without a time.
     let mut now = t0;
     for rendered in ["template_empty", "template_error"] {
         now += secs(1800);
@@ -474,7 +474,7 @@ fn the_first_rendered_value_gives_the_report_time_and_ends_the_subscription() {
         }
         feed(&mut s, "subscribe_result", read, now).unwrap();
         let step = feed(&mut s, rendered, read, now).unwrap();
-        assert!(step.events.is_empty(), "{rendered}");
+        assert_eq!(step.events, [Event::Reported(None)], "{rendered}");
         assert_eq!(sent(&step)[0].1, "unsubscribe_events");
         feed(&mut s, "subscribe_result", sent(&step)[0].0, now).unwrap();
     }
@@ -499,7 +499,7 @@ fn a_refused_template_is_read_again_in_30_min_and_the_connection_stays() {
     let mut s = asked(&token, t0);
     feed(&mut s, "subscribe_result", 4, t0).unwrap();
     let refused = feed(&mut s, "error_result", 3, t0).unwrap();
-    assert!(refused.events.is_empty());
+    assert_eq!(refused.events, [Event::Reported(None)]);
     let t1 = t0 + secs(1800);
     let step = s.tick(t1).unwrap();
     // Nothing is open to end.
@@ -511,4 +511,47 @@ fn a_refused_template_is_read_again_in_30_min_and_the_connection_stays() {
     assert!(!sent(&step).iter().any(|(_, t)| t == "unsubscribe_events"));
     let answer = render(&mut s, "template_reported", reads[0].0, t1);
     assert!(answer.events.len() == 1);
+}
+
+#[test]
+fn a_warning_does_not_end_the_read_and_the_value_after_it_does() {
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let mut s = asked(&token, t0);
+    feed(&mut s, "subscribe_result", 4, t0).unwrap();
+    feed(&mut s, "subscribe_result", 3, t0).unwrap();
+    let warned = feed(&mut s, "template_warning", 3, t0).unwrap();
+    assert!(warned.events.is_empty() && warned.send.is_empty());
+    let at = protocol::UtcMillis(1_797_086_400_250);
+    let answer = feed(&mut s, "template_reported", 3, t0).unwrap();
+    assert_eq!(answer.events, [Event::Reported(Some(at))]);
+    assert_eq!(sent(&answer)[0].1, "unsubscribe_events");
+}
+
+#[test]
+fn a_late_refusal_of_an_earlier_read_leaves_the_current_one() {
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let mut s = Session::new(&token, &[], t0)
+        .with_forecast("weather.example")
+        .with_reported_poll(secs(5));
+    feed(&mut s, "auth_required", 0, t0).unwrap();
+    feed(&mut s, "auth_ok", 0, t0).unwrap();
+    feed(&mut s, "config_result", 1, t0).unwrap();
+    feed(&mut s, "subscribe_result", 2, t0).unwrap();
+    feed(&mut s, "subscribe_result", 4, t0).unwrap();
+    // The first read, id 3, has not been answered when the next read goes out and ends it.
+    let t1 = t0 + secs(5);
+    let step = s.tick(t1).unwrap();
+    let current = sent(&step)
+        .into_iter()
+        .find(|(_, t)| t == "render_template")
+        .unwrap()
+        .0;
+    assert_ne!(current, 3);
+    // Home Assistant refuses the first read after all: that is not the current read's.
+    let late = feed(&mut s, "error_result", 3, t1 + secs(1)).unwrap();
+    assert!(late.events.is_empty());
+    // The current read still takes its value.
+    feed(&mut s, "subscribe_result", current, t1 + secs(1)).unwrap();
+    let answer = feed(&mut s, "template_reported", current, t1 + secs(1)).unwrap();
+    assert!(matches!(answer.events[..], [Event::Reported(Some(_))]));
 }
