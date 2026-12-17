@@ -13,4 +13,5 @@ golden = { path = "../crates/golden" }
 ui = { path = "../crates/ui", features = ["gallery"] }
 
 [dev-dependencies]
+capture = { path = "../crates/capture" }
 protocol = { path = "../crates/protocol" }

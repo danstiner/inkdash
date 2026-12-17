@@ -546,6 +546,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "capture"
+version = "0.1.0"
+dependencies = [
+ "render",
+]
+
+[[package]]
 name = "cc"
 version = "1.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -950,6 +957,7 @@ dependencies = [
 name = "desktop"
 version = "0.1.0"
 dependencies = [
+ "capture",
  "golden",
  "protocol",
  "render",
