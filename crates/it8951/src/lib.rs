@@ -38,8 +38,9 @@ pub const CHUNK: usize = 4092;
 pub const READ_BURST: usize = 4096;
 /// Words copied out of the bus at a time in a read.
 const READ_CHUNK: usize = 256;
-/// Words in the widest row of the screen (1872 px), which a read assembles before handing it on.
-const ROW_WORDS: usize = 468;
+/// Words in the widest row of the screen (1872 px) as the memory holds it, a byte a pixel,
+/// which a read assembles before packing it.
+const ROW_WORDS: usize = 936;
 
 const READY_TIMEOUT_NS: u64 = 5_000_000_000;
 const SHORT_WAIT_NS: u64 = 5_000_000;
@@ -395,16 +396,21 @@ where
 
     /// Reads the area of the image memory back, at the bus's own clock, one row at a time. `row`
     /// is called once per row of the area, top to bottom, with that row's words in the packing a
-    /// load of the area sends: four pixels to a word, left to right in the area. If the memory
-    /// holds four bits a pixel in rows of the screen's width, the rows of an area just loaded
-    /// are the loaded words, mirrored panel or not. The mirror is undone only in the area's
-    /// position, as a load does it: the words are never reordered. The area must fit the screen
-    /// on the 4 px grid, or this is `Error::Area` before anything is sent. If `row` fails, the
-    /// read stops and its error comes back.
+    /// load of the area sends: four pixels to a word, left to right in the area. The area must
+    /// fit the screen on the 4 px grid, or this is `Error::Area` before anything is sent. If
+    /// `row` fails, the read stops and its error comes back.
+    ///
+    /// The memory holds a byte a pixel, the level in the high nibble (measured), in rows of the
+    /// screen's width in bytes. A row of the area is read from its bytes, which are packed back
+    /// to four bits a pixel. A 16-bit word is taken to hold its first pixel in its low byte, as
+    /// a load's word holds its first pixel in its low nibble; the bench checks this and the
+    /// order of the row. The mirror is undone only in the area's position, as a load does it:
+    /// pixels are never reordered, so the rows of an area just loaded are the loaded words.
     ///
     /// The memory is read as one run of words, a row after another. The words from the area's
     /// first to its last are read in bursts, which may span many rows, and those between its
-    /// rows are dropped. Only one row is held, in a buffer of the screen's widest row.
+    /// rows are dropped. Only one row is held, in a buffer of the screen's widest row. A whole
+    /// screen is 1,314,144 words and takes about 2.6 s.
     pub fn read_area<E>(
         &mut self,
         area: Area,
@@ -413,14 +419,15 @@ where
         let sent = self
             .controller_area(area, None)
             .map_err(ReadError::Driver)?;
-        let stride = usize::from(self.width / 4);
-        let width = usize::from(sent.w / 4);
+        // Counted in words of two pixels, the memory's rows being bytes.
+        let stride = usize::from(self.width / 2);
+        let width = usize::from(sent.w / 2);
         if stride > ROW_WORDS {
             return Err(ReadError::Driver(Error::Area));
         }
-        let first = usize::from(sent.y) * stride + usize::from(sent.x / 4);
+        let first = usize::from(sent.y) * usize::from(self.width) + usize::from(sent.x);
         let span = (usize::from(sent.h) - 1) * stride + width;
-        let mut at = self.image_buffer + 2 * first as u32;
+        let mut at = self.image_buffer + first as u32;
         let mut done = 0;
         let mut cells = [0u16; ROW_WORDS];
         // Where the next word of the span goes: its column in the memory's row.
@@ -443,11 +450,16 @@ where
                             cells[col] = *word;
                         }
                         col += 1;
-                        if col == width
-                            && let Err(e) = row(&cells[..width])
-                        {
-                            failed = Some(e);
-                            return false;
+                        if col == width {
+                            // Each output word comes from two input words at or after its own
+                            // index, so the row packs in place.
+                            for j in 0..width / 2 {
+                                cells[j] = pack_pixels(cells[2 * j], cells[2 * j + 1]);
+                            }
+                            if let Err(e) = row(&cells[..width / 2]) {
+                                failed = Some(e);
+                                return false;
+                            }
                         }
                         if col == stride {
                             col = 0;
@@ -633,4 +645,10 @@ where
     pub fn wait(&mut self) -> Result<(), Error<SPI::Error>> {
         self.wait_ready()
     }
+}
+
+/// The levels of four pixels, held a byte each in two read words (first pixel in the low byte),
+/// as the word of a load: the first pixel in the low nibble.
+fn pack_pixels(a: u16, b: u16) -> u16 {
+    (a >> 4) & 0xF | ((a >> 12) & 0xF) << 4 | ((b >> 4) & 0xF) << 8 | ((b >> 12) & 0xF) << 12
 }
