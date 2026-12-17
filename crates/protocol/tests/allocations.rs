@@ -214,9 +214,10 @@ fn reads_without_allocating(bytes: &[u8], has_locale: bool) {
         }
         for slot in state.slots.iter() {
             if let Widget::Clock(clock) = slot.widget {
-                let showing = clock.tomorrow;
                 starts = starts.max(clock.tomorrow.starts);
-                weekdays += showing.weekday.len() + showing.date.len();
+                for day in [clock.today, clock.tomorrow] {
+                    weekdays += day.weekday.len() + day.date.len();
+                }
                 clocks += usize::from(slot.id == overview::TOP_1);
             }
         }

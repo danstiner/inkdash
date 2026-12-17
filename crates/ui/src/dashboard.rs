@@ -498,6 +498,32 @@ mod tests {
         assert_eq!(at(47 * HOUR), "");
     }
 
+    /// The Thursday labels' end, in hours after WEDNESDAY, in a home whose offset changes to
+    /// `offset_s` two hours into Thursday.
+    fn thursday_ends_after_a_change_to(offset_s: i32) -> i64 {
+        let mut state = state(None);
+        state.context.tz.next = Some(TimeZoneChange {
+            at: UtcMillis(WEDNESDAY + 26 * HOUR),
+            offset_s,
+        });
+        let at = |now| clock_text(&seen(&state, now), &mut widest()).weekday;
+        let hours = (24..60).find(|h| at(h * HOUR) != "Thursday").unwrap();
+        assert_eq!(at(hours * HOUR - 1), "Thursday");
+        hours
+    }
+
+    #[test]
+    fn tomorrow_ends_at_the_local_midnight_when_the_clocks_fall_back_in_it() {
+        // At 02:00 the clocks go back to 01:00: Thursday is 25 hours long.
+        assert_eq!(thursday_ends_after_a_change_to(0), 24 + 25);
+    }
+
+    #[test]
+    fn tomorrow_ends_at_the_local_midnight_when_the_clocks_spring_forward_in_it() {
+        // At 02:00 the clocks go forward to 03:00: Thursday is 23 hours long.
+        assert_eq!(thursday_ends_after_a_change_to(7_200), 24 + 23);
+    }
+
     #[test]
     fn nothing_is_shown_before_a_state() {
         let state = state(None);
