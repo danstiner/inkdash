@@ -7,7 +7,9 @@ use std::thread;
 use std::time::Duration;
 
 use kept::{Kept, Shared, store, text};
-use link::{Begin, Facts, Fault, Feed, Link, Mode, Settings, Timing, Updates, plain, session};
+use link::{
+    Begin, CaptureFeed, Facts, Fault, Feed, Link, Mode, Settings, Timing, Updates, plain, session,
+};
 use protocol::{
     CHUNK, Chunk, Context, FromDevice, Id, Kind, Logged, Offer, Read as Decoded, Secret, TimeZone,
     ToDevice, UtcMillis, Verdict, decode, encode,
@@ -73,6 +75,7 @@ fn device(
                 &mut || None,
                 &mut taking,
                 &mut feed,
+                &mut CaptureFeed::off(),
                 &mut link,
                 &mut |_, _| {},
             );

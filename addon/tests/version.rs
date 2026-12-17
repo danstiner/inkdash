@@ -91,6 +91,7 @@ async fn each_end_learns_the_others_build() {
             &mut || None,
             &mut link::Idle,
             &mut link::Feed::off(),
+            &mut link::CaptureFeed::off(),
             &mut Link::new(1024),
             &mut sink,
         );

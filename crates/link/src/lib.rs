@@ -11,6 +11,9 @@
 //! A session sends the device's log to the add-on when given a `Feed` over a `Logs` source,
 //! one batch at a time and none during a pull.
 //!
+//! A session answers a request for a capture from a `CaptureFeed` over a `Captures` source, one
+//! part at a time and none during a pull.
+//!
 //! The last state is kept as bytes, so this crate allocates nothing per frame.
 //!
 //! This crate logs no host and no token, but tungstenite traces the upgrade request, token
@@ -19,6 +22,7 @@
 #![forbid(unsafe_code)]
 
 mod beacon;
+mod captures;
 mod client;
 pub mod confirm;
 pub mod guard;
@@ -34,6 +38,7 @@ mod ui_action;
 pub mod update_boot;
 
 pub use beacon::TimeBeacon;
+pub use captures::{CaptureFeed, Captures, NoCaptures};
 pub use client::{
     End, Idle, Parts, Settings, Stored, Timing, Tray, Updates, Wifi, connected_line, offers, plain,
     run, session,

@@ -134,6 +134,7 @@ fn dial(addr: SocketAddr) -> (Dates, Forecasts) {
             &mut || None,
             &mut link::Idle,
             &mut link::Feed::off(),
+            &mut link::CaptureFeed::off(),
             &mut Link::new(8 * 1024),
             &mut sink,
         );

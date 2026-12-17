@@ -715,6 +715,7 @@ fn session(rig: &Rig) -> Session {
             &mut || None,
             &mut updating,
             &mut link::Feed::off(),
+            &mut link::CaptureFeed::off(),
             &mut link::Link::new(4096),
             &mut |change, _| {
                 if change == link::Change::State {

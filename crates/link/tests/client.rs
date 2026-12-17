@@ -132,6 +132,7 @@ fn client_changing(
             &mut changed,
             &mut link::Idle,
             &mut link::Feed::off(),
+            &mut link::CaptureFeed::off(),
             &mut link,
             &mut |c, _| changes.push(c),
         );
@@ -342,6 +343,7 @@ fn a_closed_server_is_tried_again() {
             || None,
             link::Idle,
             link::Feed::off(),
+            link::CaptureFeed::off(),
             |_, _| {},
             Link::new(4096),
         )
@@ -606,6 +608,7 @@ fn pulling(port: u16, rig: Rig) -> thread::JoinHandle<(End, Link, Vec<Change>)> 
             &mut || None,
             &mut rig,
             &mut link::Feed::off(),
+            &mut link::CaptureFeed::off(),
             &mut link,
             &mut |c, _| changes.push(c),
         );

@@ -10,6 +10,7 @@ use tungstenite::handshake::client::{ClientHandshake, generate_key};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Bytes, Error, HandshakeError, Message, WebSocket, http};
 
+use crate::captures::{CaptureFeed, Captures};
 use crate::logs::{Feed, Logs};
 use crate::pull::{Heard, Lost, Pace, Peer, Pulled, Target, pull};
 use crate::report::REPORT_BYTES;
@@ -264,6 +265,10 @@ fn timed_out(e: &Error) -> bool {
 /// `logs` sends the device's log lines from its source, one batch in flight at a time, as its
 /// mode says and never during a pull. Each connection starts from the first line the add-on has
 /// not acknowledged.
+///
+/// `captures` answers the add-on's request for a capture, one at a time and never during a
+/// pull. On each pass a capture's next part is sent before a log batch. A connection that ends
+/// abandons a capture in progress.
 #[allow(
     clippy::too_many_arguments,
     reason = "each one is a different thing the session needs"
@@ -276,12 +281,14 @@ pub fn session<S: Read + Write>(
     changed: &mut impl FnMut() -> Option<Report>,
     updates: &mut impl Updates,
     logs: &mut Feed<impl Logs>,
+    captures: &mut CaptureFeed<impl Captures>,
     link: &mut Link,
     sink: &mut impl FnMut(Change, &Link),
 ) -> End {
     let end = run_session(
-        stream, settings, timing, report, changed, updates, logs, link, sink,
+        stream, settings, timing, report, changed, updates, logs, captures, link, sink,
     );
+    captures.abandon();
     match end {
         End::Closed => link.closed(Instant::now()),
         End::Refused => link.refused(Instant::now()),
@@ -301,6 +308,7 @@ fn run_session<S: Read + Write>(
     changed: &mut impl FnMut() -> Option<Report>,
     updates: &mut impl Updates,
     logs: &mut Feed<impl Logs>,
+    captures: &mut CaptureFeed<impl Captures>,
     link: &mut Link,
     sink: &mut impl FnMut(Change, &Link),
 ) -> End {
@@ -428,6 +436,14 @@ fn run_session<S: Read + Write>(
         // one, is taken here, and the next batch is built after it.
         if let Some(logged) = link.take_logged() {
             logs.logged(logged);
+        }
+        if let Some(request) = link.take_capture() {
+            captures.requested(request);
+        }
+        if let Some(frame) = captures.part()
+            && !send_frame(&mut ws, frame)
+        {
+            return closed("a capture part could not be sent");
         }
         if let Some(frame) = logs.next(heard, Instant::now())
             && !send_frame(&mut ws, frame)
@@ -723,6 +739,7 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
     changed: &mut impl FnMut() -> Option<Report>,
     updates: &mut impl Updates,
     logs: &mut Feed<impl Logs>,
+    captures: &mut CaptureFeed<impl Captures>,
     link: &mut Link,
     sink: &mut impl FnMut(Change, &Link),
     world: &mut World<N, Z>,
@@ -733,7 +750,7 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
             // Asked once the connection is open, so it says what is known now.
             let report = report();
             session(
-                stream, settings, timing, report, changed, updates, logs, link, sink,
+                stream, settings, timing, report, changed, updates, logs, captures, link, sink,
             );
         }
         Err(e) if e.kind() == io::ErrorKind::Unsupported => {
@@ -757,7 +774,7 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
 /// each connection opens (never for one that fails) and sent on it, and it must not block;
 /// `changed` says what it runs now, `Some` only when a fact may have changed, and a connection
 /// sends it again if it differs from what it sent; `updates` takes offered images (see `session`);
-/// `logs` sends the device's log lines (see `session`); `sink` gets each change and must not block.
+/// `logs` sends the device's log lines and `captures` answers capture requests (see `session`); `sink` gets each change and must not block.
 #[allow(
     clippy::too_many_arguments,
     reason = "each one is a different thing the link needs"
@@ -770,6 +787,7 @@ pub fn run<S: Read + Write>(
     mut changed: impl FnMut() -> Option<Report>,
     mut updates: impl Updates,
     mut logs: Feed<impl Logs>,
+    mut captures: CaptureFeed<impl Captures>,
     mut sink: impl FnMut(Change, &Link),
     mut link: Link,
 ) -> ! {
@@ -787,6 +805,7 @@ pub fn run<S: Read + Write>(
             &mut changed,
             &mut updates,
             &mut logs,
+            &mut captures,
             &mut link,
             &mut sink,
             &mut world,
@@ -837,6 +856,7 @@ mod tests {
                 &mut || None,
                 &mut Idle,
                 &mut Feed::off(),
+                &mut CaptureFeed::off(),
                 &mut link,
                 &mut |c, _| seen.push(c),
                 &mut world,
@@ -871,6 +891,7 @@ mod tests {
                 &mut || None,
                 &mut Idle,
                 &mut Feed::off(),
+                &mut CaptureFeed::off(),
                 &mut link,
                 &mut |_, _| {},
                 &mut world,
@@ -911,6 +932,7 @@ mod tests {
                 &mut || None,
                 &mut Idle,
                 &mut Feed::off(),
+                &mut CaptureFeed::off(),
                 &mut link,
                 &mut |c, _| seen.push(c),
                 &mut world,

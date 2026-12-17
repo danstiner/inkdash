@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use crate::{NOTE_EVERY, Note, Streak, TimeBeacon};
 
-use protocol::{Build, Context, DashState, Logged, Offer, Read, ToDevice, decode};
+use protocol::{Build, Capture, Context, DashState, Logged, Offer, Read, ToDevice, decode};
 
 /// How long after a connection ends the add-on may stay unheard before it is `Lost`.
 pub const GRACE: Duration = Duration::from_secs(5 * 60);
@@ -101,6 +101,8 @@ pub struct Link {
     conflict: Option<Offer>,
     /// The add-on's last acknowledgement of log lines, until `take_logged`.
     logged: Option<Logged>,
+    /// The add-on's last request for a capture, until `take_capture`.
+    capture: Option<Capture>,
 }
 
 impl Link {
@@ -121,6 +123,7 @@ impl Link {
             held: None,
             conflict: None,
             logged: None,
+            capture: None,
         }
     }
 
@@ -176,10 +179,9 @@ impl Link {
                 self.logged = Some(logged);
                 return changes;
             }
-            // A request for a capture changes nothing the dashboard shows, and no session
-            // answers one yet.
-            Ok(Read::Message(ToDevice::Capture(_))) => {
-                log::debug!("dropped a capture request");
+            // A request for a capture changes nothing the dashboard shows; the session takes it.
+            Ok(Read::Message(ToDevice::Capture(capture))) => {
+                self.capture = Some(capture);
                 return changes;
             }
             // An offer changes nothing the dashboard shows; the session acts on it.
@@ -307,6 +309,7 @@ impl Link {
         self.held = None;
         self.conflict = None;
         self.logged = None;
+        self.capture = None;
         // The grace runs from the first end, so failed retries do not extend it.
         self.closed_at.get_or_insert(now);
     }
@@ -332,6 +335,12 @@ impl Link {
     /// at most one is waiting.
     pub fn take_logged(&mut self) -> Option<Logged> {
         self.logged.take()
+    }
+
+    /// The add-on's last request for a capture, once. The session reads one frame per pass, so
+    /// at most one is waiting.
+    pub fn take_capture(&mut self) -> Option<Capture> {
+        self.capture.take()
     }
 
     /// Call when `next_tick` has come.
@@ -786,6 +795,19 @@ mod tests {
         // The add-on offers again afterwards.
         link.heard(&offer(3), Instant::now());
         assert_eq!(link.held().map(|o| o.id), Some(protocol::Id::new([3; 16])));
+    }
+
+    #[test]
+    fn a_capture_request_is_taken_once_and_changes_nothing() {
+        let mut link = link();
+        let capture = protocol::Capture { id: 9 };
+        let changes = link.heard(&encode(&ToDevice::Capture(capture)), Instant::now());
+        assert!(changes.is_empty());
+        assert_eq!(link.take_capture(), Some(capture));
+        assert_eq!(link.take_capture(), None);
+        link.heard(&encode(&ToDevice::Capture(capture)), Instant::now());
+        link.closed(Instant::now());
+        assert_eq!(link.take_capture(), None);
     }
 
     #[test]
