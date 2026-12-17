@@ -33,7 +33,7 @@ case ",$FEATURES," in
         ;;
 esac
 LOG=out/bench.log UNTIL='bench: (done|failed)|task_wdt' scripts/flash.sh "${1:-900}" > /dev/null
-grep -aE ' [EWIDT] firmware::(bench|alloc|heap): ((bench|turn|load|hash|cores|allocs|heap|sweep|clock) \[|stack:|done)' out/bench.log | sed -E 's/^ *[0-9]+\.[0-9]+ [EWIDT] [a-z_:]+: //'
+grep -aE ' [EWIDT] firmware::(bench|alloc|heap): ((bench|turn|load|hash|cores|allocs|heap|sweep|clock|memory read) \[|stack:|done)' out/bench.log | sed -E 's/^ *[0-9]+\.[0-9]+ [EWIDT] [a-z_:]+: //'
 
 if grep -aq 'task_wdt' out/bench.log; then
     echo "error: the task watchdog fired during the run; see out/bench.log." >&2

@@ -1,7 +1,5 @@
 //! The bench build: the shared cases, then the device's own, in lines scripts/bench.sh reads.
 
-#[cfg(feature = "clock")]
-use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -133,6 +131,9 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     log::info!(
         "bench [setup]: {declared} C declared, {PURE_RUNS} runs of each pure case, {LOAD_RUNS} of each load"
     );
+    // The clock test's one buffer, a band of words, made before the cases break up PSRAM.
+    #[cfg(feature = "clock")]
+    let mut band = vec![0u16; BAND.words() * usize::from(BAND.h)];
     heap::window();
     alloc::reset();
     pure_cases();
@@ -163,7 +164,7 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     at_rest();
     stack("slint thread");
     #[cfg(feature = "clock")]
-    clock_test(&mut dev, pipe.shown())?;
+    clock_test(&mut dev, pipe.shown(), &mut band).inspect_err(|e| log::error!("failed: {e:?}"))?;
 
     {
         let first = pipe.first(&zones);
@@ -376,88 +377,50 @@ const CLOCK_LOADS: u32 = 20;
 #[cfg(feature = "clock")]
 const BAND: Rect = Rect::new(32, 540, 1808, 324);
 #[cfg(feature = "clock")]
-/// Words read back at a time.
-const READ_WORDS: usize = 16384;
+/// The area of the small memory reads.
+const SMALL: Rect = Rect::new(100, 200, 400, 100);
+#[cfg(feature = "clock")]
+/// The burst lengths the memory reads try, in words; the last is the whole area in one burst.
+const BURSTS: [usize; 4] = [4096, 16_384, 65_536, usize::MAX];
 
 #[cfg(feature = "clock")]
-/// The words of a pattern for an area: alternating nibbles, a page, or noise from a fixed seed.
-fn pattern(name: &str, area: Rect, shown: &Frame) -> Vec<u16> {
-    let words = area.words() * usize::from(area.h);
-    match name {
-        "nibbles" => vec![0xF0F0; words],
-        "page" => shown.area(area),
-        _ => {
-            let mut x = 0x2545_F491u32 ^ words as u32;
-            (0..words)
-                .map(|_| {
-                    x ^= x << 13;
-                    x ^= x >> 17;
-                    x ^= x << 5;
-                    (x >> 8) as u16
-                })
-                .collect()
-        }
-    }
-}
-
-#[cfg(feature = "clock")]
-/// A hash of the words of image memory `rows` rows from the top, read back at the base clock.
-fn read_back(dev: &mut Device, rows: Range<u16>) -> anyhow::Result<u64> {
-    let per_row = u32::from(E1003.screen().w) / 4;
-    let (first, last) = (
-        u32::from(rows.start) * per_row,
-        u32::from(rows.end) * per_row,
-    );
-    let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    let mut buf = vec![0u16; READ_WORDS];
-    for at in (first..last).step_by(READ_WORDS) {
-        let n = READ_WORDS.min((last - at) as usize);
-        dev.read_memory(at, &mut buf[..n])?;
-        for w in &buf[..n] {
-            hash = (hash ^ u64::from(*w)).wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    }
-    Ok(hash)
-}
-
-#[cfg(feature = "clock")]
-/// Loads the area's words and reads its rows back.
-fn load_and_read(dev: &mut Device, area: Rect, words: &[u16]) -> anyhow::Result<(u64, Duration)> {
-    let t = Instant::now();
-    dev.load_run(area, area, words)?;
-    let took = t.elapsed();
-    Ok((read_back(dev, area.y..area.bottom())?, took))
+/// The clock steps, then the memory reads. Whatever happens, the read burst and the load clock
+/// are put back.
+fn clock_test(dev: &mut Device, shown: &Frame, band: &mut [u16]) -> anyhow::Result<()> {
+    let steps = clock_steps(dev, shown, band);
+    let reads = memory_read_test(dev, shown, band);
+    dev.set_read_burst(it8951::READ_BURST);
+    let restored = dev.set_load_clock(crate::board::LOAD_HZ);
+    steps.and(reads).and(restored)
 }
 
 #[cfg(feature = "clock")]
 /// Loads three patterns at each clock the SPI divider gives, whole screen and band by turns,
-/// and compares each read-back (at 10 MHz) with the one taken after the same loads at 10 MHz.
-fn clock_test(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
+/// and compares each read-back (at 10 MHz) with the one taken after the same load at 10 MHz.
+fn clock_steps(dev: &mut Device, shown: &Frame, band: &mut [u16]) -> anyhow::Result<()> {
     let screen = E1003.screen();
     let names = ["nibbles", "page", "noise"];
-    let mut reference = Vec::new();
-    let mut words = Vec::new();
+    let mut reference = Vec::with_capacity(names.len());
+    dev.set_load_clock(CLOCKS[0])?;
     for name in names {
-        let (whole, band) = (pattern(name, screen, shown), pattern(name, BAND, shown));
-        dev.set_load_clock(CLOCKS[0])?;
-        let w = load_and_read(dev, screen, &whole)?.0;
-        let b = load_and_read(dev, BAND, &band)?.0;
-        log::info!("clock [ref {name}]: whole {w:016x}, band {b:016x}");
-        reference.push((w, b));
-        words.push((whole, band));
+        let whole = load_and_read(dev, name, screen, shown, band)?.0;
+        let b = load_and_read(dev, name, BAND, shown, band)?.0;
+        log::info!("clock [ref {name}]: whole {whole:016x}, band {b:016x}");
+        reference.push((whole, b));
     }
     for hz in CLOCKS {
         dev.set_load_clock(hz)?;
-        let (mut clean, mut loads, mut whole_ms) = (0, 0, Vec::new());
-        for (&(want_whole, want_band), (whole, band)) in reference.iter().zip(&words) {
+        let (mut clean, mut loads) = (0, 0);
+        let mut whole_ms = Vec::with_capacity(names.len() * CLOCK_LOADS as usize / 2);
+        for (name, &(want_whole, want_band)) in names.iter().zip(&reference) {
             for i in 0..CLOCK_LOADS {
-                let (area, words, want) = if i % 2 == 0 {
-                    (screen, whole, want_whole)
+                let (area, want) = if i % 2 == 0 {
+                    (screen, want_whole)
                 } else {
-                    (BAND, band, want_band)
+                    (BAND, want_band)
                 };
                 loads += 1;
-                match load_and_read(dev, area, words) {
+                match load_and_read(dev, name, area, shown, band) {
                     Ok((got, took)) => {
                         clean += u32::from(got == want);
                         if i % 2 == 0 {
@@ -475,7 +438,135 @@ fn clock_test(dev: &mut Device, shown: &Frame) -> anyhow::Result<()> {
             whole_ms.get(whole_ms.len() / 2).copied().unwrap_or(0)
         );
     }
-    dev.set_load_clock(crate::board::LOAD_HZ)?;
+    Ok(())
+}
+
+#[cfg(feature = "clock")]
+/// Loads the pattern into the area and reads its rows back: their hash, and how long the load
+/// took.
+fn load_and_read(
+    dev: &mut Device,
+    name: &str,
+    area: Rect,
+    shown: &Frame,
+    band: &mut [u16],
+) -> anyhow::Result<(u64, Duration)> {
+    let took = load_pattern(dev, name, area, shown, band)?;
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    dev.read_area(area, |row| {
+        for w in row {
+            hash = (hash ^ u64::from(*w)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        Ok(())
+    })?;
+    Ok((hash, took))
+}
+
+#[cfg(feature = "clock")]
+/// Loads the pattern into the area and says how long the loads took. The page loads from the
+/// shown frame. Any other pattern is made in `band` and loaded from it, in strips of as many
+/// full rows as `band` holds.
+fn load_pattern(
+    dev: &mut Device,
+    name: &str,
+    area: Rect,
+    shown: &Frame,
+    band: &mut [u16],
+) -> anyhow::Result<Duration> {
+    if name == "page" {
+        let t = Instant::now();
+        dev.load_run(area, E1003.screen(), &shown.levels)?;
+        return Ok(t.elapsed());
+    }
+    let mut took = Duration::ZERO;
+    let rows = band.len() / area.words();
+    for (part, y) in (area.y..area.bottom()).step_by(rows).enumerate() {
+        let strip = Rect::new(area.x, y, area.w, (area.bottom() - y).min(rows as u16));
+        let words = &mut band[..strip.words() * usize::from(strip.h)];
+        fill_pattern(name, part as u32, words);
+        let t = Instant::now();
+        dev.load_run(strip, strip, words)?;
+        took += t.elapsed();
+    }
+    Ok(took)
+}
+
+#[cfg(feature = "clock")]
+/// Fills `out` with a pattern: alternating nibbles, or noise from a fixed seed. `part` numbers
+/// the strips of one area, so their noise differs.
+fn fill_pattern(name: &str, part: u32, out: &mut [u16]) {
+    if name == "nibbles" {
+        out.fill(0xF0F0);
+        return;
+    }
+    let mut x = 0x2545_F491u32 ^ out.len() as u32 ^ part.wrapping_mul(0x9E37_79B9);
+    for word in out {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        *word = (x >> 8) as u16;
+    }
+}
+
+#[cfg(feature = "clock")]
+/// Loads the page over the whole screen and noise into a small area at the base clock, and
+/// reads each back with each burst length.
+fn memory_read_test(dev: &mut Device, shown: &Frame, band: &mut [u16]) -> anyhow::Result<()> {
+    dev.set_load_clock(CLOCKS[0])?;
+    let screen = E1003.screen();
+    dev.load_run(screen, screen, &shown.levels)?;
+    let whole = read_cases(dev, "", screen, &shown.levels);
+    let small = &mut band[..SMALL.words() * usize::from(SMALL.h)];
+    fill_pattern("noise", 0, small);
+    dev.load_run(SMALL, SMALL, small)?;
+    let small = read_cases(dev, "small, ", SMALL, small);
+    whole.and(small)
+}
+
+#[cfg(feature = "clock")]
+/// Reads the area with each burst length and says whether its rows equal `loaded`, the words a
+/// load of it sent, and how long the read took. A read that fails or differs is an error once
+/// every burst has been tried.
+fn read_cases(dev: &mut Device, label: &str, area: Rect, loaded: &[u16]) -> anyhow::Result<()> {
+    let mut bad = 0;
+    for burst in BURSTS {
+        dev.set_read_burst(burst);
+        let name = if burst == usize::MAX {
+            "whole".to_string()
+        } else {
+            burst.to_string()
+        };
+        // The words read so far, how many differ, and where the first of those is.
+        let (mut at, mut differ, mut first) = (0, 0, None);
+        let t = Instant::now();
+        let result = dev.read_area(area, |row| {
+            for (want, got) in loaded[at..].iter().zip(row) {
+                if want != got {
+                    differ += 1;
+                    first.get_or_insert(at);
+                }
+                at += 1;
+            }
+            Ok(())
+        });
+        let ms = t.elapsed().as_millis();
+        match (result, first) {
+            (Ok(()), None) => log::info!("memory read [{label}burst {name}]: equal, {ms} ms"),
+            (Ok(()), Some(first)) => {
+                bad += 1;
+                log::info!(
+                    "memory read [{label}burst {name}]: differs, {differ} of {} words, \
+                     first at {first}, {ms} ms",
+                    loaded.len()
+                );
+            }
+            (Err(e), _) => {
+                bad += 1;
+                log::info!("memory read [{label}burst {name}]: failed, {e:?}, {ms} ms");
+            }
+        }
+    }
+    anyhow::ensure!(bad == 0, "{bad} memory reads {label}failed or differed");
     Ok(())
 }
 
