@@ -5,7 +5,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use protocol::calendar::{Calendar, EVENTS_MAX, Event, Events, When};
+use protocol::calendar::{Calendar, EVENTS_TOTAL_MAX, Event, EventCounts, Events, When};
 use protocol::{
     Context, DashState, Date, LayoutId, Read, Slot, Slots, TimeZone, ToDevice, UtcMillis,
     UtcSeconds, Widget, decode, encode, encode_into, overview,
@@ -44,7 +44,7 @@ static ALLOCATOR: Counting = Counting;
 
 const TITLE: &str = "A meeting with a long title, 40 bytes ok";
 
-fn state<'a>(events: &'a [Event<'a>], more: &'a [u8]) -> DashState<'a> {
+fn state<'a>(events: &'a [Event<'a>], counts: &'a [u16]) -> DashState<'a> {
     DashState {
         context: Context {
             now: UtcMillis(1_765_238_400_000),
@@ -58,9 +58,7 @@ fn state<'a>(events: &'a [Event<'a>], more: &'a [u8]) -> DashState<'a> {
             id: overview::MIDDLE_1,
             widget: Widget::Calendar(Calendar {
                 date: Date(20_431),
-                days: more.len() as u8,
-                partial: false,
-                more,
+                event_counts: EventCounts::from(counts),
                 events: Events::from(events),
             }),
         }]),
@@ -70,11 +68,11 @@ fn state<'a>(events: &'a [Event<'a>], more: &'a [u8]) -> DashState<'a> {
 
 #[test]
 fn reading_and_writing_a_calendar_allocates_nothing() {
-    let events: Vec<_> = (0..EVENTS_MAX as i64)
+    let events: Vec<_> = (0..EVENTS_TOTAL_MAX as i64)
         .map(|i| Event {
             when: When::Timed {
                 start: UtcSeconds(1_765_238_400 + i * 60),
-                minutes: 30,
+                duration_min: 30,
             },
             tentative: i % 2 == 1,
             title: &TITLE[..(i as usize % 40)],
@@ -93,11 +91,11 @@ fn reading_and_writing_a_calendar_allocates_nothing() {
     let read = std::hint::black_box(decode::<ToDevice>(std::hint::black_box(&bytes)));
     let mut titles = 0;
     let mut seen = 0;
-    let mut more = 0;
+    let mut counted = 0;
     if let Ok(Read::Message(ToDevice::State(s))) = &read {
         for slot in s.slots.iter() {
             if let Widget::Calendar(c) = slot.widget {
-                more += c.more.iter().map(|m| usize::from(*m)).sum::<usize>();
+                counted += c.event_counts.iter().map(usize::from).sum::<usize>();
                 for event in c.events.iter() {
                     titles += event.title.len();
                     seen += 1;
@@ -110,8 +108,8 @@ fn reading_and_writing_a_calendar_allocates_nothing() {
         _ => 0,
     };
     let allocations = calls() - before;
-    assert_eq!((seen, more), (EVENTS_MAX, 6));
-    assert_eq!(titles, (0..EVENTS_MAX).map(|i| i % 40).sum::<usize>());
+    assert_eq!((seen, counted), (EVENTS_TOTAL_MAX, 6));
+    assert_eq!(titles, (0..EVENTS_TOTAL_MAX).map(|i| i % 40).sum::<usize>());
     assert_eq!(written, bytes.len());
     assert_eq!(buf[..written], bytes[..]);
     assert_eq!(allocations, 0, "a calendar must not touch the heap");
