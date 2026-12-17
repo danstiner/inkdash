@@ -146,8 +146,9 @@ fn hearing_frames_allocates_nothing() {
     let state_seen = link.state().is_some();
     let allocations = calls() - before;
 
-    // First state: Online + State; same slots with a newer now: nothing; third: State.
-    assert_eq!(black_box(changed), 3);
+    // First state: Time, Online and State; same slots with a newer now: Time; third: Time and
+    // State; the same again and the heartbeat: Time each; the two oversize frames: nothing.
+    assert_eq!(black_box(changed), 8);
     assert!(lost.contains(Change::Status(Status::Lost)));
     assert!(state_seen);
     assert!(!again && differs);

@@ -1,8 +1,8 @@
 use std::time::{Duration, Instant};
 
-use crate::{NOTE_EVERY, Note, Streak};
+use crate::{NOTE_EVERY, Note, Streak, TimeBeacon};
 
-use protocol::{Build, Context, DashState, Offer, Read, ToDevice, UtcMillis, decode};
+use protocol::{Build, Context, DashState, Offer, Read, ToDevice, decode};
 
 /// How long after a connection ends the add-on may stay unheard before it is `Lost`.
 pub const GRACE: Duration = Duration::from_secs(5 * 60);
@@ -36,21 +36,25 @@ pub enum Change {
     Connected,
     State,
     Status(Status),
-    /// A binary frame came in, whatever it held: `Link::utc` is fresh. Text frames, pings and
-    /// pongs carry no time and do not send it. The rules never return it; the client calls
-    /// the sink with it after the frame's own changes.
+    /// A state or a heartbeat carried the add-on's time: `Link::time_beacon` is fresh.
+    Time,
+    /// A binary frame the session loop read came in, whatever it held, and its other changes
+    /// have been told. It says the add-on is in contact and nothing about time. Text frames,
+    /// pings and pongs do not send it, and neither do the frames a pull takes for itself: its
+    /// chunks and an offer that arrives mid-transfer. The rules never
+    /// return it; the client calls the sink with it after the frame's own changes.
     Heard,
 }
 
-/// The changes one event caused: at most two, held without allocating.
+/// The changes one event caused: at most three, held without allocating.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Changes([Option<Change>; 2]);
+pub struct Changes([Option<Change>; 3]);
 
 impl Changes {
     fn push(&mut self, change: Change) {
-        if let Some(slot) = self.0.iter_mut().find(|slot| slot.is_none()) {
-            *slot = Some(change);
-        }
+        let free = self.0.iter_mut().find(|slot| slot.is_none());
+        let slot = free.unwrap_or_else(|| panic!("no room for {change:?}"));
+        *slot = Some(change);
     }
 
     pub fn is_empty(&self) -> bool {
@@ -68,7 +72,7 @@ impl Changes {
 
 impl IntoIterator for Changes {
     type Item = Change;
-    type IntoIter = std::iter::Flatten<std::array::IntoIter<Option<Change>, 2>>;
+    type IntoIter = std::iter::Flatten<std::array::IntoIter<Option<Change>, 3>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter().flatten()
@@ -135,13 +139,14 @@ impl Link {
                     return changes;
                 }
                 self.oversize_logged = false;
-                // Only the layout, slots and locale count as a change: every state carries
-                // a fresh context.
+                // Only the layout, slots, locale and zone count as a change: every state
+                // carries a fresh `now`.
                 let (changed, newer) = match self.state() {
                     Some(old) => (
                         old.layout != state.layout
                             || old.slots != state.slots
-                            || old.locale != state.locale,
+                            || old.locale != state.locale
+                            || old.context.tz != state.context.tz,
                         state.context.now >= old.context.now,
                     ),
                     None => (true, true),
@@ -150,7 +155,7 @@ impl Link {
                     self.state.clear();
                     self.state.extend_from_slice(frame);
                 }
-                self.hear_context(state.context, now);
+                self.hear_context(state.context, now, &mut changes);
                 self.go_online(&mut changes);
                 if changed {
                     changes.push(Change::State);
@@ -209,16 +214,17 @@ impl Link {
                 return changes;
             }
         };
-        self.hear_context(context, now);
+        self.hear_context(context, now, &mut changes);
         self.go_online(&mut changes);
         changes
     }
 
-    /// Moves the time anchor, unless the message is older than the anchor's: a repeat or a
-    /// reordered message must not step the clock back.
-    fn hear_context(&mut self, context: Context, now: Instant) {
+    /// Moves the time anchor and says `Time`, unless the message is older than the anchor's: a
+    /// repeat or a reordered message must not step the clock back.
+    fn hear_context(&mut self, context: Context, now: Instant, changes: &mut Changes) {
         if self.context.is_none_or(|(held, _)| context.now >= held.now) {
             self.context = Some((context, now));
+            changes.push(Change::Time);
         }
     }
 
@@ -354,21 +360,19 @@ impl Link {
         }
     }
 
-    /// The last context heard: where the time zone comes from.
+    /// The last context heard, which says when the add-on was last heard. The time zone the UI
+    /// draws in is the one in the stored state's context.
     pub fn context(&self) -> Option<Context> {
         self.context.map(|(context, _)| context)
     }
 
-    /// The last time heard, carried forward by the monotonic time since.
-    pub fn utc(&self, now: Instant) -> Option<UtcMillis> {
-        let (context, heard) = self.context?;
-        let passed = now.saturating_duration_since(heard).as_millis();
-        Some(UtcMillis(
-            context
-                .now
-                .0
-                .saturating_add(i64::try_from(passed).unwrap_or(i64::MAX)),
-        ))
+    /// The time the last context carried, and the instant it was heard.
+    pub fn time_beacon(&self) -> Option<TimeBeacon> {
+        let (context, received) = self.context?;
+        Some(TimeBeacon {
+            remote_time: context.now,
+            received,
+        })
     }
 }
 
@@ -376,7 +380,7 @@ impl Link {
 mod tests {
     use protocol::{
         Clock, ClockFormat, DashState, Day, LayoutId, Locale, Period, Slot, Slots, TimeFormat,
-        TimeZone, Widget, encode, overview,
+        TimeZone, UtcMillis, Widget, encode, overview,
     };
 
     use super::*;
@@ -437,21 +441,33 @@ mod tests {
     }
 
     #[test]
-    fn the_same_state_twice_is_one_change() {
+    fn the_same_state_twice_is_one_change_and_a_time() {
         let (mut link, t) = (link(), Instant::now());
         link.heard(&state(1), t);
-        assert!(link.heard(&state(1), t + s(1)).is_empty());
-        assert_eq!(link.utc(t + s(2)), Some(UtcMillis(1_001)));
+        assert_eq!(
+            link.heard(&state(1), t + s(1)).iter().collect::<Vec<_>>(),
+            [Change::Time]
+        );
+        assert_eq!(
+            link.time_beacon().map(|beacon| beacon.at(t + s(2))),
+            Some(UtcMillis(1_001))
+        );
     }
 
     #[test]
-    fn a_state_with_only_a_newer_now_is_no_change() {
+    fn a_state_with_only_a_newer_now_says_time_only() {
         let (mut link, t) = (link(), Instant::now());
         link.heard(&state(1), t);
-        assert!(link.heard(&state(2), t + s(1)).is_empty());
+        assert_eq!(
+            link.heard(&state(2), t + s(1)).iter().collect::<Vec<_>>(),
+            [Change::Time]
+        );
         assert_eq!(link.state().unwrap().context, context(2));
         assert_eq!(link.context(), Some(context(2)));
-        assert_eq!(link.utc(t + s(2)), Some(UtcMillis(1_002)));
+        assert_eq!(
+            link.time_beacon().map(|beacon| beacon.at(t + s(2))),
+            Some(UtcMillis(1_002))
+        );
     }
 
     #[test]
@@ -496,6 +512,31 @@ mod tests {
         assert!(link.state().unwrap().locale.is_some());
     }
 
+    #[test]
+    fn a_changed_zone_is_a_change_and_a_newer_now_alone_is_not() {
+        let (mut link, t) = (link(), Instant::now());
+        link.heard(&state(1), t);
+        let newer = state(2);
+        let decoded = decode_state(&newer);
+        let moved = encode(&ToDevice::State(DashState {
+            context: Context {
+                tz: TimeZone {
+                    offset_s: 7_200,
+                    next: None,
+                },
+                ..decoded.context
+            },
+            ..decoded
+        }));
+        assert!(
+            link.heard(&state(2), t + s(1))
+                .iter()
+                .all(|c| c != Change::State)
+        );
+        assert!(link.heard(&moved, t + s(2)).contains(Change::State));
+        assert_eq!(link.state().unwrap().context.tz.offset_s, 7_200);
+    }
+
     fn decode_state(bytes: &[u8]) -> DashState<'_> {
         match decode::<ToDevice>(bytes) {
             Ok(Read::Message(ToDevice::State(state))) => state,
@@ -510,7 +551,10 @@ mod tests {
         link.heard(&heartbeat(1_000), t + s(1));
         link.heard(&state(2_000), t + s(2));
         assert_eq!(link.context(), Some(context(5_000)));
-        assert_eq!(link.utc(t + s(3)), Some(UtcMillis(8_000)));
+        assert_eq!(
+            link.time_beacon().map(|beacon| beacon.at(t + s(3))),
+            Some(UtcMillis(8_000))
+        );
     }
 
     #[test]
@@ -519,7 +563,7 @@ mod tests {
         let changes = link.heard(&heartbeat(5), t);
         assert_eq!(
             changes.iter().collect::<Vec<_>>(),
-            [Change::Status(Status::Online)]
+            [Change::Time, Change::Status(Status::Online)]
         );
         assert!(link.state().is_none());
         assert_eq!(link.context(), Some(context(5)));
@@ -559,7 +603,12 @@ mod tests {
         link.closed(t + s(5));
         // The grace runs from the first end.
         assert_eq!(link.next_tick(), Some(t + s(1) + GRACE));
-        assert!(link.heard(&heartbeat(2), t + s(20)).is_empty());
+        assert_eq!(
+            link.heard(&heartbeat(2), t + s(20))
+                .iter()
+                .collect::<Vec<_>>(),
+            [Change::Time]
+        );
         assert_eq!(link.next_tick(), None);
         assert!(link.tick(t + s(100)).is_empty());
         assert_eq!(link.status(), Status::Online);
@@ -575,7 +624,7 @@ mod tests {
         let back = link.heard(&heartbeat(2), t + s(100));
         assert_eq!(
             back.iter().collect::<Vec<_>>(),
-            [Change::Status(Status::Online)]
+            [Change::Time, Change::Status(Status::Online)]
         );
         assert_eq!(link.retry_in(), s(1));
     }
@@ -630,16 +679,47 @@ mod tests {
     }
 
     #[test]
-    fn utc_runs_on_from_the_last_context() {
+    fn the_time_beacon_is_the_last_context_carried() {
         let (mut link, t) = (link(), Instant::now());
-        assert_eq!(link.utc(t), None);
+        assert_eq!(link.time_beacon(), None);
         link.heard(&heartbeat(1_000), t);
+        let beacon = link.time_beacon().unwrap();
+        assert_eq!(beacon.remote_time, UtcMillis(1_000));
+        assert_eq!(beacon.received, t);
         assert_eq!(
-            link.utc(t + Duration::from_millis(2_500)),
-            Some(UtcMillis(3_500))
+            beacon.at(t + Duration::from_millis(2_500)),
+            UtcMillis(3_500)
         );
         link.heard(&heartbeat(9_000), t + s(10));
-        assert_eq!(link.utc(t + s(11)), Some(UtcMillis(10_000)));
+        assert_eq!(link.time_beacon().unwrap().at(t + s(11)), UtcMillis(10_000));
+    }
+
+    #[test]
+    fn a_state_and_a_heartbeat_each_say_time() {
+        let (mut link, t) = (link(), Instant::now());
+        assert!(link.heard(&state(1), t).contains(Change::Time));
+        assert!(link.heard(&state(2), t).contains(Change::Time));
+        assert!(link.heard(&heartbeat(3), t).contains(Change::Time));
+    }
+
+    #[test]
+    fn frames_without_a_context_say_nothing_about_time() {
+        let (mut link, t) = (link(), Instant::now());
+        link.heard(&heartbeat(1), t);
+        let chunk = encode(&ToDevice::Chunk(protocol::Chunk {
+            kind: protocol::Kind::App,
+            index: 0,
+            data: &[1, 2, 3],
+        }));
+        for frame in [
+            offer(1),
+            chunk,
+            vec![0x84, 1, 0, 0x18, 99, 0],
+            vec![0xff, 0],
+        ] {
+            assert!(!link.heard(&frame, t + s(1)).contains(Change::Time));
+        }
+        assert_eq!(link.time_beacon().unwrap().remote_time, UtcMillis(1));
     }
 
     #[test]

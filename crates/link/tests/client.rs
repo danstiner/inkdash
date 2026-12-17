@@ -255,12 +255,45 @@ fn a_text_frame_is_dropped() {
         changes,
         [
             Change::Connected,
+            Change::Time,
             Change::Status(Status::Online),
             Change::State,
             Change::Heard
         ]
     );
     assert!(link.state().is_some());
+}
+
+#[test]
+fn frames_without_a_context_say_heard_and_nothing_about_time() {
+    let (listener, port) = listener();
+    let handle = client(port, quick());
+    let (mut ws, _) = accept(&listener);
+    say(
+        &mut ws,
+        &ToDevice::Chunk(Chunk {
+            kind: protocol::Kind::App,
+            index: 0,
+            data: &[1, 2, 3],
+        }),
+    );
+    ws.send(Message::Binary(vec![0x84, 1, 0, 0x18, 99, 0].into()))
+        .unwrap();
+    ws.send(Message::Binary(vec![0xff, 0x00, 0x13].into()))
+        .unwrap();
+    ws.close(None).ok();
+    let (end, link, changes) = handle.join().unwrap();
+    assert_eq!(end, End::Closed);
+    assert_eq!(
+        changes,
+        [
+            Change::Connected,
+            Change::Heard,
+            Change::Heard,
+            Change::Heard
+        ]
+    );
+    assert!(link.time_beacon().is_none());
 }
 
 #[test]
@@ -917,6 +950,13 @@ fn state_frames_between_chunks_reach_the_sink() {
     let (_, link, changes) = handle.join().unwrap();
     assert!(changes.contains(&Change::State));
     assert!(link.state().is_some());
+    // The chunks are the pull's: only the offer and the state frame between them were heard.
+    assert_eq!(
+        changes.iter().filter(|c| **c == Change::Heard).count(),
+        2,
+        "{changes:?}"
+    );
+    assert_eq!(changes.iter().filter(|c| **c == Change::Time).count(), 1);
 }
 
 #[test]

@@ -84,9 +84,10 @@ impl Waker {
         }
     }
 
-    /// Ends the mark with no wake, for the post that follows it: the UI then takes both at once.
-    pub fn clear_offline(&self) {
-        self.shared.offline.store(false, Ordering::Release);
+    /// Ends the mark with no wake and says whether it was on. The caller posts after it, so the
+    /// UI takes both at once.
+    pub fn clear_offline(&self) -> bool {
+        self.shared.offline.swap(false, Ordering::AcqRel)
     }
 }
 
