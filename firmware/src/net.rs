@@ -361,6 +361,8 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
         running,
         || ota::take_facts_changed().then(running).flatten(),
         updates,
+        // Eager while nothing sleeps: a batch goes whenever lines wait. Once light sleep comes
+        // the feed is to ride on the add-on's frames (`Mode::Riding`), so the log wakes nothing.
         link::Feed::new(kept_log::Source::default(), link::Mode::Eager),
         sink,
         Link::new(STATE_BYTES),

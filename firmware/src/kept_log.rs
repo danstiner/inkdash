@@ -19,10 +19,13 @@
 //! record first and then the header slot that names it, the order the store's guarantee relies
 //! on. Without it the newest lines, or the header that counts them, could be lost at a panic or
 //! a watchdog reset, or reach PSRAM in the wrong order.
+//!
+//! One lock guards the store, and a push waits for it, so no line is left out because the link
+//! is reading. See [`hold`] for why no task can wait on it for ever.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Mutex, MutexGuard, TryLockError};
-use std::time::{Duration, Instant};
+use std::ptr;
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use esp_idf_svc::sys;
 use link::{Logs, Taken};
@@ -56,10 +59,11 @@ pub fn open() {
     // is written.
     let (store, opened) = Store::open_with(take_bytes(), id, &mut write_back);
     let (id, boot) = (store.id(), store.boot());
-    ID.store(id, Ordering::Release);
-    ACKED.store(store.acknowledged(), Ordering::Release);
-    END.store(store.next(), Ordering::Release);
-    *lock() = Some(store);
+    // Nothing holds the lock yet, so this always gets it. The lines below are logged after it
+    // is released.
+    if let Some(mut held) = hold() {
+        *held.store = Some(store);
+    }
     let reason = rtc::reset_reason();
     match opened {
         Opened::Kept {
@@ -81,82 +85,29 @@ pub fn open() {
     }
 }
 
-/// How long [`push`] waits for the store's lock before it skips the line.
-///
-/// The lock is held by the link's calls into [`Source`], each a copy of at most one batch out of
-/// PSRAM and a few cache write-backs, which take well under a millisecond when the thread runs.
-/// Wi-Fi tasks on core 0 can preempt that thread while it holds the lock, so the bound leaves
-/// room for a few milliseconds of that. It is also the longest a push from inside a push, or
-/// from the panic hook, waits on its own thread's lock before it gives up.
-const PUSH_WAIT: Duration = Duration::from_millis(2);
-
 /// Adds a line to the store, at the level's number. `text` is the start of the line, which is
 /// `full_len` bytes long in all. It does nothing until [`open`] has run.
 ///
-/// The link's reads of the store hold its lock too, so a push that finds it taken retries,
-/// yielding between tries, for up to [`PUSH_WAIT`]. A line still not pushed by then, or one
-/// pushed from inside a push (a panic hook that logs, say), whose own lock would never free, is
-/// skipped. It stays on the console, and is counted so that the next batch's `lost` has it. The
-/// lock is held only for the push, which copies the text, writes the cache back and does not
-/// allocate.
+/// The push waits for the store's lock, which the link's calls into [`Source`] hold for a copy
+/// of at most one batch. The one line it leaves out is a line logged by the task that holds the
+/// lock (a panic in the store's own code, say), which would wait for itself: that line is on the
+/// console only. The caller must not hold the console's lock (see [`hold`]). The lock is held
+/// only for the push, which copies the text, writes the cache back and does not allocate.
 pub fn push(level: log::Level, text: &str, full_len: usize) {
-    // `try_lock`, not `lock`: the mutex is not re-entrant, so a push from inside a push would
-    // wait for itself for ever.
-    let start = Instant::now();
-    let mut guard = loop {
-        match STORE.try_lock() {
-            Ok(guard) => break guard,
-            Err(TryLockError::Poisoned(poisoned)) => break poisoned.into_inner(),
-            Err(TryLockError::WouldBlock) if start.elapsed() < PUSH_WAIT => {
-                std::thread::yield_now();
-            }
-            Err(TryLockError::WouldBlock) => {
-                SKIPPED.fetch_add(1, Ordering::Relaxed);
-                return;
-            }
-        }
-    };
-    if let Some(store) = guard.as_mut() {
+    let Some(mut held) = hold() else { return };
+    if let Some(store) = held.store.as_mut() {
         store.push_with(level as u8, text, full_len, &mut write_back);
-        ID.store(store.id(), Ordering::Release);
-        END.store(store.next(), Ordering::Release);
     }
-}
-
-/// The id of the store, kept to see without its lock whether a line waits.
-static ID: AtomicU32 = AtomicU32::new(0);
-
-/// The number after the last line pushed.
-static END: AtomicU32 = AtomicU32::new(0);
-
-/// The store's acknowledged mark.
-static ACKED: AtomicU32 = AtomicU32::new(0);
-
-/// The lines [`push`] skipped since the last batch, which that batch adds to its `lost`.
-static SKIPPED: AtomicU32 = AtomicU32::new(0);
-
-/// Whether the link has no line to take: a batch from `from` of `store` would be empty.
-/// Read without the store's lock, so a pass with nothing waiting does not hold up a push. A
-/// line pushed just after is taken by the next pass.
-fn nothing_waits(store: Option<u32>, from: u32) -> bool {
-    let acked = ACKED.load(Ordering::Acquire);
-    let base = match store {
-        None => acked,
-        Some(id) if id == ID.load(Ordering::Acquire) => from.max(acked),
-        // Another store: its numbers mean nothing here, so the store has to be asked.
-        Some(_) => return false,
-    };
-    base >= END.load(Ordering::Acquire)
 }
 
 /// The link's source of log lines: the store, read under its lock for one call at a time.
 ///
-/// The lock is never held across a call to the logger. A line logged by another thread while a
-/// call holds it waits for the lock for up to [`PUSH_WAIT`] (see [`push`]). The calls are short
-/// (a copy of at most one batch out of PSRAM, with a write back only if a damaged record is
-/// dropped or an acknowledgement frees lines), and a call with nothing waiting does not take the
-/// lock at all. Nothing in them allocates: the lock's one-off allocation was made by [`open`],
-/// which takes it first.
+/// A call holds the lock for a copy of at most one batch out of PSRAM, with a write back only
+/// if a damaged record is dropped or an acknowledgement frees lines. A call with nothing
+/// waiting holds it for a look at the store's counts. A line logged by another thread meanwhile
+/// waits for the call to end (see [`push`]). Nothing is logged while the lock is held: what a
+/// call has to say, it logs after it lets go. Nothing in the calls allocates: the lock's one-off
+/// allocation was made by [`open`], which takes it first.
 #[derive(Default)]
 pub struct Source {
     /// The batch taken and not yet acknowledged, to say what an acknowledgement kept.
@@ -168,8 +119,8 @@ pub struct Source {
 
 impl Logs for Source {
     fn batch(&mut self, store: Option<u32>, from: u32, out: &mut [u8]) -> Option<Taken> {
-        // `batch_with` asserts that a record fits, and must not do so inside the lock.
-        if out.len() < 2 + logstore::MAX_TEXT || nothing_waits(store, from) {
+        // `batch_with` panics on a buffer too small for a record, where the link asks for none.
+        if out.len() < 2 + logstore::MAX_TEXT {
             return None;
         }
         let taken = counted(|| take(store, from, out))?;
@@ -178,19 +129,18 @@ impl Logs for Source {
     }
 
     fn acknowledge(&mut self, store: u32, next: u32) {
-        let (id, boot) = counted(|| {
-            let mut guard = lock();
-            let kept = guard.as_mut()?;
+        let now = counted(|| {
+            let mut held = hold()?;
+            let kept = held.store.as_mut()?;
             kept.acknowledge_with(store, next, &mut write_back);
-            ACKED.store(kept.acknowledged(), Ordering::Release);
             Some((kept.id(), kept.boot()))
-        })
-        .unzip();
+        });
+        // The lock is released: from here the call may log.
         #[cfg(feature = "count-allocs")]
         count_batch();
-        // Logged after the lock is released, so the line is kept.
-        if let Some(taken) = self.taken.take_if(|t| t.store == store && t.next == next)
-            && let (Some(id), Some(boot)) = (id, boot)
+        // The add-on answers with the lines it holds, which can be past the batch taken.
+        if let Some(taken) = self.taken.take_if(|t| t.store == store && next >= t.next)
+            && let Some((id, boot)) = now
         {
             self.kept_by_add_on(taken, id, boot);
         }
@@ -200,7 +150,9 @@ impl Logs for Source {
 impl Source {
     /// An acknowledgement of `taken`, a batch of the store `id` whose current boot is `boot`.
     /// Counts the lines of an earlier boot (a crash's, say) that reached the add-on, and logs
-    /// the total once, as an event, when a batch of a later boot is acknowledged.
+    /// the total once, as an event, when a batch of a later boot is acknowledged. The count is
+    /// of the batches taken: lines past a batch that the add-on already held are not in it,
+    /// since their boot is not known here.
     fn kept_by_add_on(&mut self, taken: Taken, id: u32, boot: u32) {
         if taken.store != id {
             self.earlier = None;
@@ -216,11 +168,10 @@ impl Source {
     }
 }
 
-/// Takes the next batch out of the store, under its lock, if a line waits. The lines the logger
-/// skipped are counted as lost in the batch.
+/// Takes the next batch out of the store, under its lock, if a line waits.
 fn take(store: Option<u32>, from: u32, out: &mut [u8]) -> Option<Taken> {
-    let mut guard = lock();
-    let kept = guard.as_mut()?;
+    let mut held = hold()?;
+    let kept = held.store.as_mut()?;
     let batch = kept.batch_with(store, from, out.len(), &mut write_back);
     if batch.is_empty() {
         return None;
@@ -230,9 +181,7 @@ fn take(store: Option<u32>, from: u32, out: &mut [u8]) -> Option<Taken> {
         store: batch.store(),
         boot: batch.boot(),
         first: batch.first(),
-        lost: batch
-            .lost()
-            .saturating_add(SKIPPED.swap(0, Ordering::AcqRel)),
+        lost: batch.lost(),
         next: batch.next(),
         len,
     })
@@ -339,12 +288,53 @@ fn write_back(range: core::ops::Range<usize>) {
 /// The store, once opened.
 static STORE: Mutex<Option<Store<'static>>> = Mutex::new(None);
 
-/// The store's lock. A panic while it was held leaves the store as `logstore` keeps it, always
-/// readable, so the lock is taken over rather than refused.
-fn lock() -> MutexGuard<'static, Option<Store<'static>>> {
-    STORE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+/// Takes the store's lock, waiting for it, or returns `None` if the calling task already holds
+/// it: the lock is not re-entrant, so that task would wait for itself for ever.
+///
+/// The wait ends. Nothing done under the lock logs, prints or takes another lock of ours, and
+/// no caller holds the console's lock when it asks for this one (the logger releases the
+/// console before it pushes). So the holder is never waiting for a task that waits here: it is
+/// in a push or in one of [`Source`]'s calls, a copy and a few cache write-backs long. The lock
+/// is ESP-IDF's pthread mutex, a FreeRTOS mutex with priority inheritance, so a holder of a
+/// lower priority runs at the waiting task's priority until it lets go. A holder that panics
+/// does not let go: its panic hook gets `None` here, and the abort that follows restarts the
+/// chip.
+///
+/// A panic while the lock was held leaves the store as `logstore` keeps it, always readable,
+/// so a poisoned lock is taken over rather than refused.
+fn hold() -> Option<Held> {
+    let me = current_task();
+    // A task's handle is stored only by that task, and only while it holds the lock, so this
+    // comparison is exact whatever other tasks store meanwhile.
+    if HOLDER.load(Ordering::Relaxed) == me {
+        return None;
+    }
+    let store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+    HOLDER.store(me, Ordering::Relaxed);
+    Some(Held { store })
+}
+
+/// The store under its lock, held by the task that [`HOLDER`] names until this is dropped.
+struct Held {
+    store: MutexGuard<'static, Option<Store<'static>>>,
+}
+
+impl Drop for Held {
+    /// Clears [`HOLDER`] while the lock is still held: the guard is dropped, and the lock
+    /// released, after this returns. Cleared any later, it could wipe the next holder's mark.
+    fn drop(&mut self) {
+        HOLDER.store(ptr::null_mut(), Ordering::Relaxed);
+    }
+}
+
+/// The FreeRTOS task that holds the store's lock, or null. Only the holder writes it: its own
+/// handle once it has the lock, and null before it releases it.
+static HOLDER: AtomicPtr<sys::tskTaskControlBlock> = AtomicPtr::new(ptr::null_mut());
+
+/// The handle of the calling FreeRTOS task, which every thread is.
+fn current_task() -> sys::TaskHandle_t {
+    // SAFETY: `xTaskGetCurrentTaskHandle` has no preconditions.
+    unsafe { sys::xTaskGetCurrentTaskHandle() }
 }
 
 /// The store's bytes, in the PSRAM no-init segment. Nothing initialises them, and only
