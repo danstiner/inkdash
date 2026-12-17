@@ -632,6 +632,7 @@ fn owned(message: FromDevice<'_>) -> FromDevice<'static> {
         FromDevice::Want(want) => FromDevice::Want(want),
         FromDevice::Outcome(outcome) => FromDevice::Outcome(outcome),
         FromDevice::Log(_) => panic!("the device sent a log"),
+        FromDevice::Captured(_) => panic!("the device sent a capture"),
     }
 }
 

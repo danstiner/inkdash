@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod build;
+mod capture;
 mod locale;
 mod log;
 mod secret;
@@ -15,6 +16,7 @@ pub mod weather;
 mod wire;
 
 pub use build::{BUILD_MAX, Build};
+pub use capture::{Capture, Captured, PIECE_MAX, Part, REASON_MAX};
 pub use locale::{ClockFormat, HourFormat, Locale, Period, Periods, TimeFormat, write_time};
 pub use log::{LOG_MAX, Log, Logged, Record, Records};
 pub use secret::Secret;

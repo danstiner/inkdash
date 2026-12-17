@@ -4,7 +4,8 @@ use minicbor::encode::{self, Write, write::Cursor};
 use minicbor::{Decoder, Encoder};
 
 use crate::{
-    CURRENT, Chunk, Context, DashState, Log, Logged, Offer, Outcome, Report, Version, Want,
+    CURRENT, Capture, Captured, Chunk, Context, DashState, Log, Logged, Offer, Outcome, Report,
+    Version, Want,
 };
 
 /// What the add-on sends the device. Reading borrows from the received bytes.
@@ -20,6 +21,8 @@ pub enum ToDevice<'a> {
     Chunk(Chunk<'a>),
     /// The add-on has kept the device's log lines up to a number.
     Logged(Logged),
+    /// The add-on asks for a capture of the screen.
+    Capture(Capture),
 }
 
 /// What the device sends the add-on.
@@ -31,6 +34,8 @@ pub enum FromDevice<'a> {
     /// Log lines for the add-on to keep. The device sends them unasked, when it has some. It
     /// borrows from the received message.
     Log(Log<'a>),
+    /// A part of the answer to a capture. A piece borrows from the received message.
+    Captured(Captured<'a>),
 }
 
 const T_STATE: u64 = 0;
@@ -38,11 +43,13 @@ const T_HEARTBEAT: u64 = 1;
 const T_OFFER: u64 = 2;
 const T_CHUNK: u64 = 3;
 const T_LOGGED: u64 = 4;
+const T_CAPTURE: u64 = 5;
 
 const T_REPORT: u64 = 0;
 const T_WANT: u64 = 1;
 const T_OUTCOME: u64 = 2;
 const T_LOG: u64 = 3;
+const T_CAPTURED: u64 = 4;
 
 /// What a device says about itself when it connects, as request headers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -137,6 +144,7 @@ impl<'b> Message<'b> for ToDevice<'b> {
             ToDevice::Offer(_) => T_OFFER,
             ToDevice::Chunk(_) => T_CHUNK,
             ToDevice::Logged(_) => T_LOGGED,
+            ToDevice::Capture(_) => T_CAPTURE,
         }
     }
 
@@ -153,6 +161,7 @@ impl<'b> Message<'b> for ToDevice<'b> {
                 e.encode(chunk)?
             }
             ToDevice::Logged(logged) => e.encode(logged)?,
+            ToDevice::Capture(capture) => e.encode(capture)?,
         };
         Ok(())
     }
@@ -175,6 +184,7 @@ impl<'b> Message<'b> for ToDevice<'b> {
                 ToDevice::Chunk(chunk)
             }
             T_LOGGED => ToDevice::Logged(d.decode()?),
+            T_CAPTURE => ToDevice::Capture(d.decode()?),
             _ => return Ok(None),
         }))
     }
@@ -187,6 +197,7 @@ impl<'b> Message<'b> for FromDevice<'b> {
             FromDevice::Want(_) => T_WANT,
             FromDevice::Outcome(_) => T_OUTCOME,
             FromDevice::Log(_) => T_LOG,
+            FromDevice::Captured(_) => T_CAPTURED,
         }
     }
 
@@ -201,6 +212,10 @@ impl<'b> Message<'b> for FromDevice<'b> {
             FromDevice::Log(log) => {
                 log.check().map_err(encode::Error::message)?;
                 e.encode(log)?
+            }
+            FromDevice::Captured(captured) => {
+                captured.check().map_err(encode::Error::message)?;
+                e.encode(captured)?
             }
         };
         Ok(())
@@ -222,6 +237,11 @@ impl<'b> Message<'b> for FromDevice<'b> {
                 let log: Log = d.decode()?;
                 log.check().map_err(minicbor::decode::Error::message)?;
                 FromDevice::Log(log)
+            }
+            T_CAPTURED => {
+                let captured: Captured = d.decode()?;
+                captured.check().map_err(minicbor::decode::Error::message)?;
+                FromDevice::Captured(captured)
             }
             _ => return Ok(None),
         }))
@@ -258,7 +278,9 @@ pub enum EncodeError {
     TooSmall,
     /// The message is not one the wire may carry: an `Offer` of no bytes, a `Chunk` of no bytes or of more
     /// than [`CHUNK`](crate::CHUNK), a `Want` or `Chunk` whose index starts past `u32`, or a `Log`
-    /// that is empty, over [`LOG_MAX`](crate::LOG_MAX) or not whole records.
+    /// that is empty, over [`LOG_MAX`](crate::LOG_MAX) or not whole records, or a `Captured` that is a
+    /// frame of no size, an empty piece, a piece over [`PIECE_MAX`](crate::PIECE_MAX) or a reason
+    /// over [`REASON_MAX`](crate::REASON_MAX).
     Invalid,
 }
 

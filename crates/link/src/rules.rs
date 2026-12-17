@@ -176,6 +176,12 @@ impl Link {
                 self.logged = Some(logged);
                 return changes;
             }
+            // A request for a capture changes nothing the dashboard shows, and no session
+            // answers one yet.
+            Ok(Read::Message(ToDevice::Capture(_))) => {
+                log::debug!("dropped a capture request");
+                return changes;
+            }
             // An offer changes nothing the dashboard shows; the session acts on it.
             Ok(Read::Message(ToDevice::Offer(offer))) => {
                 match self.held.take() {

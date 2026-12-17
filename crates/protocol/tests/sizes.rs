@@ -3,9 +3,10 @@
 //! present, and every number is as wide as it goes.
 
 use protocol::{
-    AppSlot, CHUNK, Chunk, Context, FRAME_LIMIT, FRAME_TARGET, FromDevice, Held, Id, Kind, LOG_MAX,
-    Log, Logged, Offer, Outcome, Reason, Report, SlotState, TAG_MAX, Tag, TimeZone, TimeZoneChange,
-    ToDevice, Using, UtcMillis, Verdict, Want, Why, encode,
+    AppSlot, CHUNK, Capture, Captured, Chunk, Context, FRAME_LIMIT, FRAME_TARGET, FromDevice, Held,
+    Id, Kind, LOG_MAX, Log, Logged, Offer, Outcome, PIECE_MAX, Part, REASON_MAX, Reason, Report,
+    SlotState, TAG_MAX, Tag, TimeZone, TimeZoneChange, ToDevice, Using, UtcMillis, Verdict, Want,
+    Why, encode,
 };
 
 fn id() -> Id {
@@ -130,6 +131,70 @@ fn logged() {
     .len();
     assert_eq!(n, 15);
     assert!(n <= FRAME_TARGET);
+}
+
+#[test]
+fn capture() {
+    let n = encode(&ToDevice::Capture(Capture { id: u32::MAX })).len();
+    assert_eq!(n, 10);
+    assert!(n <= FRAME_TARGET);
+}
+
+#[test]
+fn captured_begin() {
+    let n = encode(&FromDevice::Captured(Captured {
+        id: u32::MAX,
+        part: Part::Begin {
+            width: u16::MAX,
+            height: u16::MAX,
+            bytes: u32::MAX,
+        },
+    }))
+    .len();
+    assert_eq!(n, 24);
+    assert!(n <= FRAME_TARGET);
+}
+
+#[test]
+fn captured_end() {
+    let n = encode(&FromDevice::Captured(Captured {
+        id: u32::MAX,
+        part: Part::End {
+            pieces: u32::MAX,
+            bytes: u32::MAX,
+            hash: u32::MAX,
+        },
+    }))
+    .len();
+    assert_eq!(n, 28);
+    assert!(n <= FRAME_TARGET);
+}
+
+#[test]
+fn captured_failed() {
+    let reason = "r".repeat(REASON_MAX);
+    let n = encode(&FromDevice::Captured(Captured {
+        id: u32::MAX,
+        part: Part::Failed(&reason),
+    }))
+    .len();
+    assert_eq!(n, 55);
+    assert!(n <= FRAME_TARGET);
+}
+
+/// A piece's size is its bytes plus this; not held to either limit, since it travels by
+/// Wi-Fi. The largest piece fits 4 KiB.
+#[test]
+fn captured_piece_overhead() {
+    let piece = vec![0; PIECE_MAX];
+    let n = encode(&FromDevice::Captured(Captured {
+        id: u32::MAX,
+        part: Part::Piece(&piece),
+    }))
+    .len();
+    assert_eq!(n - piece.len(), 16);
+    assert_eq!(n, 4016);
+    assert!(n <= 4 * 1024);
 }
 
 /// A state has no largest size: its strings and slots are not bounded by the protocol, and
