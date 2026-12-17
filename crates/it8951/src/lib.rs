@@ -35,7 +35,7 @@ const FORMAT_4_BIT: u16 = 2 << 4;
 pub const CHUNK: usize = 4092;
 
 /// Longest run of words read back in one burst, until `set_read_burst` says otherwise.
-const READ_BURST: usize = 4096;
+pub const READ_BURST: usize = 4096;
 /// Words copied out of the bus at a time in a read.
 const READ_CHUNK: usize = 256;
 
@@ -323,7 +323,7 @@ where
         while left > 0 {
             let n = left.min(READ_CHUNK);
             self.spi.read(&mut bytes[..n * 2]).map_err(Error::Spi)?;
-            for (slot, pair) in words.iter_mut().zip(bytes.as_chunks::<2>().0) {
+            for (slot, pair) in words.iter_mut().zip(bytes[..n * 2].as_chunks::<2>().0) {
                 *slot = u16::from_be_bytes(*pair);
             }
             sink(&words[..n]);
@@ -378,15 +378,16 @@ where
         self.read_burst = words.clamp(1, u32::MAX as usize);
     }
 
-    /// Reads the area of the image memory back, at the bus's own clock. `out` takes the words as
-    /// a load of the area sends them: four pixels to a word, row after row, so a read of an
-    /// area just loaded gives back the loaded words, mirrored panel or not. The mirror is
-    /// undone only in the area's position, as a load does it: the words are never reordered.
-    /// The area must fit the screen on the 4 px grid and `out` must hold `w / 4 * h` words, or
-    /// this is `Error::Area` before anything is sent.
+    /// Reads the area of the image memory back, at the bus's own clock. `out` takes the words in
+    /// the packing a load of the area sends: four pixels to a word, row after row. If the memory
+    /// holds four bits a pixel in rows of the screen's width, a read of an area just loaded gives
+    /// back the loaded words, mirrored panel or not. The mirror is undone only in the area's
+    /// position, as a load does it: the words are never reordered. The area must fit the screen
+    /// on the 4 px grid and `out` must hold `w / 4 * h` words, or this is `Error::Area` before
+    /// anything is sent.
     ///
-    /// The memory is one run of words, a row after another. The words from the area's first to
-    /// its last are read in bursts, and those between its rows are dropped.
+    /// The memory is read as one run of words, a row after another. The words from the area's
+    /// first to its last are read in bursts, and those between its rows are dropped.
     pub fn read_area(&mut self, area: Area, out: &mut [u16]) -> Result<(), Error<SPI::Error>> {
         let sent = self.controller_area(area, Some(out.len()))?;
         let stride = usize::from(self.width / 4);
@@ -395,6 +396,8 @@ where
         let span = (usize::from(sent.h) - 1) * stride + width;
         let mut at = self.image_buffer + 2 * first as u32;
         let mut done = 0;
+        // Where the next word of the span goes: its row's first slot in `out` and its column.
+        let (mut row, mut col) = (0, 0);
         while done < span {
             let len = (span - done).min(self.read_burst);
             let n = len as u32;
@@ -402,17 +405,21 @@ where
                 CMD_READ_MEMORY,
                 &[at as u16, (at >> 16) as u16, n as u16, (n >> 16) as u16],
             )?;
-            self.command(CMD_READ_MEMORY_START, &[])?;
-            let mut place = done;
-            let read = self.read_words(len, |words| {
-                for word in words {
-                    if place % stride < width {
-                        out[place / stride * width + place % stride] = *word;
+            // From here the burst is ended whatever fails.
+            let started = self.command(CMD_READ_MEMORY_START, &[]);
+            let read = started.and_then(|()| {
+                self.read_words(len, |words| {
+                    for word in words {
+                        if col < width {
+                            out[row + col] = *word;
+                        }
+                        col += 1;
+                        if col == stride {
+                            (row, col) = (row + width, 0);
+                        }
                     }
-                    place += 1;
-                }
+                })
             });
-            // The burst is ended even when its read failed.
             let ended = self.command(CMD_READ_MEMORY_END, &[]);
             read.and(ended)?;
             at += 2 * n;
