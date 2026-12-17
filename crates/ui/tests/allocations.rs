@@ -7,8 +7,8 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::fmt::Write;
 
-use protocol::weather::{Condition, Date, Day, Forecast, Reading};
-use protocol::{Locale, TimeZone, UtcSeconds};
+use protocol::weather::{Condition, Day, Forecast, Reading};
+use protocol::{Date, Locale, TimeZone, UtcSeconds};
 use ui::weather::view;
 use ui::weather_widget::Shown;
 

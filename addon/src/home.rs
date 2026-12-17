@@ -223,7 +223,8 @@ async fn changed<T>(receiver: Option<&mut watch::Receiver<T>>) -> Result<(), Rec
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::weather::{Date, Day, Reading, UtcSeconds};
+    use protocol::weather::{Day, Reading};
+    use protocol::{Date, UtcSeconds};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::time::sleep;
