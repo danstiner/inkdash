@@ -31,7 +31,7 @@ fn context() -> Context {
         tz: TimeZone {
             offset_s: 0,
             next: Some(TimeZoneChange {
-                at: UtcMillis(1_772_000_000_000),
+                at: UtcSeconds(1_772_000_000),
                 offset_s: 3_600,
             }),
         },
@@ -159,7 +159,7 @@ fn state_with_slots(slots: impl FnOnce(&mut Encoder<&mut Vec<u8>>)) -> Vec<u8> {
         e.array(2).unwrap().i32(0).unwrap();
         e.array(2)
             .unwrap()
-            .i64(1_772_000_000_000)
+            .i64(1_772_000_000)
             .unwrap()
             .i32(3_600)
             .unwrap();

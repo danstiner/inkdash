@@ -152,7 +152,7 @@ fn stale_at(forecast: &Forecast, tz: &TimeZone) -> UtcSeconds {
 #[cfg(test)]
 mod tests {
     use protocol::weather::DAYS_MAX;
-    use protocol::{Date, TimeZoneChange, UtcMillis};
+    use protocol::{Date, TimeZoneChange};
 
     use super::*;
 
@@ -178,7 +178,7 @@ mod tests {
         TimeZone {
             offset_s: before * 3600,
             next: Some(TimeZoneChange {
-                at: UtcMillis(at.0 * 1000),
+                at,
                 offset_s: after * 3600,
             }),
         }
@@ -232,7 +232,7 @@ mod tests {
         let far = TimeZone {
             offset_s: -5 * 3600,
             next: Some(TimeZoneChange {
-                at: UtcMillis(i64::MIN),
+                at: UtcSeconds::MIN,
                 offset_s: -4 * 3600,
             }),
         };

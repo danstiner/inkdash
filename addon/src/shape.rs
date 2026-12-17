@@ -106,7 +106,7 @@ fn next_offset_change(
 pub fn context(zone: &TimeZone, now: Timestamp) -> Context {
     let ends = start_of(zone, day_after(day_after(date_at(zone, now))));
     let next = next_offset_change(zone, now, ends).map(|(at, offset_s)| TimeZoneChange {
-        at: millis(at),
+        at: UtcSeconds(at.as_second()),
         offset_s,
     });
     Context {
@@ -341,7 +341,7 @@ mod tests {
         assert_eq!(
             tz.next,
             Some(TimeZoneChange {
-                at: millis(at("2025-03-09T07:00:00Z")),
+                at: UtcSeconds(at("2025-03-09T07:00:00Z").as_second()),
                 offset_s: -4 * 3600
             })
         );

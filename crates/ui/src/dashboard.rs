@@ -479,7 +479,7 @@ mod tests {
         let mut state = state(None);
         let change = WEDNESDAY + 24 * HOUR;
         state.context.tz.next = Some(TimeZoneChange {
-            at: UtcMillis(change),
+            at: UtcMillis(change).seconds(),
             offset_s: 7_200,
         });
         let clock = Clock {
@@ -503,7 +503,7 @@ mod tests {
     fn thursday_ends_after_a_change_to(offset_s: i32) -> i64 {
         let mut state = state(None);
         state.context.tz.next = Some(TimeZoneChange {
-            at: UtcMillis(WEDNESDAY + 26 * HOUR),
+            at: UtcMillis(WEDNESDAY + 26 * HOUR).seconds(),
             offset_s,
         });
         let at = |now| clock_text(&seen(&state, now), &mut widest()).weekday;
@@ -610,7 +610,7 @@ mod tests {
         let mut state = state(None);
         let change = WEDNESDAY + HOUR;
         state.context.tz.next = Some(TimeZoneChange {
-            at: UtcMillis(change),
+            at: UtcMillis(change).seconds(),
             offset_s: 7_200,
         });
         assert_eq!(time_at(&state, HOUR - 60_000), "00:59");

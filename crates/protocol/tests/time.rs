@@ -175,7 +175,7 @@ fn changing(before: i32, at: UtcSeconds, after: i32) -> TimeZone {
     TimeZone {
         offset_s: before * 3600,
         next: Some(TimeZoneChange {
-            at: UtcMillis(at.0.saturating_mul(1000)),
+            at,
             offset_s: after * 3600,
         }),
     }
@@ -199,20 +199,6 @@ fn a_date_is_local_and_starts_at_the_local_midnight() {
     assert_eq!(EST.date_at(UtcSeconds(-1)), Date(-1));
     assert_eq!(EST.date_at(UtcSeconds(5 * 3600 - 1)), Date(-1));
     assert_eq!(EST.date_at(UtcSeconds(5 * 3600)), Date(0));
-}
-
-#[test]
-fn a_change_takes_effect_in_the_first_whole_second_not_before_it() {
-    // A change a half second into the second second moves the date from the third.
-    let tz = TimeZone {
-        offset_s: 0,
-        next: Some(TimeZoneChange {
-            at: UtcMillis(1_500),
-            offset_s: 86_400,
-        }),
-    };
-    assert_eq!(tz.date_at(UtcSeconds(1)), Date(0));
-    assert_eq!(tz.date_at(UtcSeconds(2)), Date(1));
 }
 
 #[test]
@@ -280,7 +266,7 @@ fn the_ends_of_the_range_do_not_panic_and_stop_at_the_ends() {
     let far = TimeZone {
         offset_s: -5 * 3600,
         next: Some(TimeZoneChange {
-            at: UtcMillis(i64::MIN),
+            at: UtcSeconds::MIN,
             offset_s: -4 * 3600,
         }),
     };

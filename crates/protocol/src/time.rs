@@ -31,9 +31,7 @@ impl TimeZone {
         // change's offset, and no earlier than the change.
         let before = start(self.offset_s);
         match self.next {
-            Some(change) if before >= change.at_second() => {
-                start(change.offset_s).max(change.at_second())
-            }
+            Some(change) if before >= change.at => start(change.offset_s).max(change.at),
             _ => before,
         }
     }
@@ -47,7 +45,7 @@ impl TimeZone {
     /// The offset in force in the second `at`, in seconds to add to UTC.
     fn offset_s_at(&self, at: UtcSeconds) -> i64 {
         match self.next {
-            Some(change) if at >= change.at_second() => i64::from(change.offset_s),
+            Some(change) if at >= change.at => i64::from(change.offset_s),
             _ => i64::from(self.offset_s),
         }
     }
@@ -60,18 +58,10 @@ const DAY_S: i64 = 86_400;
 pub struct TimeZoneChange {
     /// When it takes effect.
     #[n(0)]
-    pub at: UtcMillis,
+    pub at: UtcSeconds,
     /// The offset from then on, in seconds to add to UTC.
     #[n(1)]
     pub offset_s: i32,
-}
-
-impl TimeZoneChange {
-    /// `at` in whole seconds, rounded up.
-    fn at_second(&self) -> UtcSeconds {
-        let ms = self.at.0;
-        UtcSeconds(ms.div_euclid(1000) + i64::from(ms.rem_euclid(1000) != 0))
-    }
 }
 
 /// An instant in whole seconds since the Unix epoch, never a local time.
