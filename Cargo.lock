@@ -951,8 +951,11 @@ name = "desktop"
 version = "0.1.0"
 dependencies = [
  "golden",
+ "link",
+ "log",
  "protocol",
  "render",
+ "serde_json",
  "slint",
  "ui",
 ]
