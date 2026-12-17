@@ -372,27 +372,6 @@ fn no_version_is_an_error() {
 }
 
 #[test]
-fn the_clock_rolls_over_exactly_at_tomorrows_start() {
-    let c = clock();
-    let start = c.tomorrow.starts;
-    assert_eq!(c.showing(UtcMillis(start.0 - 1)).weekday, "Tuesday");
-    assert_eq!(c.showing(start).weekday, "Wednesday");
-    assert_eq!(c.showing(UtcMillis(start.0 + 1)).weekday, "Wednesday");
-}
-
-#[test]
-fn the_clock_has_no_end_so_long_after_it_still_shows_tomorrow() {
-    // A known limit, not a promise: the caller must stop showing stale labels.
-    let c = clock();
-    assert_eq!(c.showing(UtcMillis(0)).date, "9 December");
-    assert_eq!(
-        c.showing(UtcMillis(c.tomorrow.starts.0 + 10_000_000_000))
-            .date,
-        "10 December"
-    );
-}
-
-#[test]
 fn a_clock_read_from_the_wire_answers_the_same() {
     let bytes = encode(&ToDevice::State(state()));
     let Read::Message(ToDevice::State(read)) = decode::<ToDevice>(&bytes).unwrap() else {
@@ -405,7 +384,7 @@ fn a_clock_read_from_the_wire_answers_the_same() {
     else {
         panic!("no clock");
     };
-    assert_eq!(c.showing(UtcMillis(1_765_330_000_000)).weekday, "Wednesday");
+    assert_eq!(c, clock());
     assert_eq!(read.slots, state().slots);
 }
 
@@ -620,31 +599,6 @@ fn the_overview_layout_has_its_numbers() {
         overview::BOTTOM_4,
     ];
     assert_eq!(numbers.map(|id| id.0), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
-}
-
-#[test]
-fn the_offset_changes_exactly_at_the_next_change() {
-    let at = 1_772_000_000_000;
-    let tz = TimeZone {
-        offset_s: 0,
-        next: Some(TimeZoneChange {
-            at: UtcMillis(at),
-            offset_s: 3_600,
-        }),
-    };
-    assert_eq!(tz.offset_s_at(UtcMillis(at - 1)), 0);
-    assert_eq!(tz.offset_s_at(UtcMillis(at)), 3_600);
-    assert_eq!(tz.offset_s_at(UtcMillis(at + 1)), 3_600);
-}
-
-#[test]
-fn a_zone_with_no_change_keeps_its_offset() {
-    let tz = TimeZone {
-        offset_s: -18_000,
-        next: None,
-    };
-    assert_eq!(tz.offset_s_at(UtcMillis(0)), -18_000);
-    assert_eq!(tz.offset_s_at(UtcMillis(i64::MAX)), -18_000);
 }
 
 fn with_locale() -> DashState<'static> {

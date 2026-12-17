@@ -96,8 +96,6 @@ fn a_minute_tick() {
     let home = ui::dashboard::sample_state();
     let seen = |minute: i64| ui::dashboard::Seen {
         state: Some(&home),
-        heard: ui::dashboard::Heard::Online,
-        last_heard: Some(UtcMillis(0)),
         now: Some(UtcMillis(minute * 60_000)),
         offline: false,
         updating: false,

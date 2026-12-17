@@ -3,7 +3,7 @@ use protocol::{DashState, UtcMillis};
 use render::{Rect, Surface, Waveform, Zones};
 use slint::ComponentHandle;
 use ui::View;
-use ui::dashboard::{Heard, Seen, sample_state};
+use ui::dashboard::{Seen, sample_state};
 
 use crate::dashboard::slots;
 use crate::looks::pipeline;
@@ -12,12 +12,10 @@ use crate::{Kept, MARGIN, ink_inside, page, say, show, whole};
 /// The Display digits' right side bearings, in 1000ths of the 192 px size, for 0 to 9.
 const BEARINGS: [f32; 10] = [44.0, 72.0, 47.0, 49.0, 24.0, 42.0, 40.0, 65.0, 50.0, 43.0];
 
-/// The sample home `minute` minutes into its first day, the add-on heard.
+/// The sample home `minute` minutes into its first day.
 pub fn seen<'a>(home: &'a DashState<'a>, minute: i64) -> Seen<'a> {
     Seen {
         state: Some(home),
-        heard: Heard::Online,
-        last_heard: Some(UtcMillis(0)),
         now: Some(UtcMillis(minute * 60_000)),
         offline: false,
         updating: false,

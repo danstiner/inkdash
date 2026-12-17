@@ -1,12 +1,12 @@
 //! The production build's pages: the dashboard, which `Live` fills from the add-on and the
 //! clock. `pages/gallery.rs` has the same interface.
 //!
-//! The loop wakes for a touch, a post from the link thread (`io::Waker`) and the next visible
-//! change (`Live::wait`); nothing repeats.
+//! The loop wakes for a touch, a post from the link thread (`io::Waker`), a bare wake from it
+//! (the clock was set) and the end of the minute drawn (`Live::wait`).
 
 use std::time::{Duration, Instant};
 
-use protocol::{DashState, UtcMillis};
+use protocol::{Date, UtcMillis, UtcSeconds};
 use render::{Cleanup, Event, Runner};
 use ui::clock::Widest;
 use ui::dashboard::{self, ClockText, Seen};
@@ -16,10 +16,6 @@ use crate::clock;
 use crate::device::Device;
 use crate::io::Io;
 use crate::live::Update;
-
-/// A wait that ends only with a wake. An hour, for `pthread_cond_timedwait` counts the wait
-/// in milliseconds of a 32-bit `long` (24 days at most) and a larger one wraps and returns at once.
-const IDLE: Duration = Duration::from_secs(3600);
 
 /// The only page.
 #[derive(Clone, Copy, PartialEq)]
@@ -55,20 +51,24 @@ pub fn turned(_: Page) {}
 /// The UI thread's side: the update it shows, and what is on the panel of it.
 pub struct Live {
     held: Update,
+    /// Whether `held` has a state; the time draws nothing without one.
+    stated: bool,
     /// The buffer a take swaps the mailbox's with.
     spare: Update,
     widest: Widest,
     /// The weather widget's texts, the ones on the panel.
     weather: Shown,
+    /// The clock's text, as it is on the panel.
     drawn: ClockText,
     /// Whether the mark that the add-on is out of reach is on the panel.
     offline: bool,
     /// Whether the update icon is on the panel.
     updating: bool,
-    /// When the clock next changes, as of the last look.
-    due: Option<UtcMillis>,
+    /// The end of the minute drawn, the one the dashboard was last drawn for. None before a
+    /// state and a clock reading.
+    due: Option<UtcSeconds>,
     /// The local day of the last cleanup, or of the first look.
-    cleaned: Option<i64>,
+    cleaned: Option<Date>,
 }
 
 impl Live {
@@ -77,6 +77,7 @@ impl Live {
         let weather = Shown::new();
         Live {
             held: Update::new(),
+            stated: false,
             spare: Update::new(),
             widest,
             weather,
@@ -88,31 +89,42 @@ impl Live {
         }
     }
 
-    /// How long the loop may wait with nothing to do: until the next visible change.
-    pub fn wait(&self) -> Duration {
-        let state = self.held.state();
-        let seen = seen(&self.held, state.as_ref(), (self.offline, self.updating));
-        dashboard::change_in(&seen).map_or(IDLE, clock::real)
-    }
-
-    /// Draws what a post or the time has changed since the last call.
+    /// Draws what a post or the time has changed since the last call. The clock is read once,
+    /// at the top, and the cycle draws from that reading: the link thread may set the clock at
+    /// any time. The time changes something only when it leaves the minute drawn: at the
+    /// minute's end, or when the clock is set far from it.
     pub fn poll(&mut self, runner: &mut Runner<ui::App, Device>, io: &Io) {
+        let now = clock::now();
         let posted = io.take_update(&mut self.spare);
         if posted {
             std::mem::swap(&mut self.held, &mut self.spare);
+            self.stated = self.held.state().is_some();
         }
-        let ticked = matches!((self.due, clock::now()), (Some(due), Some(now)) if now >= due);
         // Read after the take: a post that ends the mark has cleared it already.
         let offline = io.offline();
         let updating = io.updating();
         let marked = offline != self.offline || updating != self.updating;
-        if !posted && !ticked && !marked {
+        let timed = self.stated && dashboard::needs_draw(self.due, now.map(UtcMillis::seconds));
+        if !posted && !timed && !marked {
             return;
         }
         let state = self.held.state();
-        let seen = seen(&self.held, state.as_ref(), (offline, updating));
+        let seen = Seen {
+            state: state.as_ref(),
+            now,
+            offline,
+            updating,
+        };
         let text = dashboard::clock_text(&seen, &mut self.widest);
-        self.due = dashboard::changes_at(&seen);
+        // Everything the time alone changes falls on a minute: the digits, the clock's labels
+        // and the weather's days at a local midnight or a change of offset, and the weather's
+        // reading at the minute its times are rounded to. A change that fell inside a minute
+        // would show at the next one. With no state the time changes nothing, and the loop
+        // waits for a wake.
+        self.due = match (&state, now) {
+            (Some(_), Some(now)) => Some(now.seconds().next_minute()),
+            _ => None,
+        };
         // `show` gives the app what this keeps.
         let weather = self.weather.update(dashboard::weather_view(&seen).as_ref());
         if text == self.drawn && !marked && !weather {
@@ -163,20 +175,18 @@ impl Live {
             }
         }
     }
-}
 
-/// What the device has seen: the update, and the wall clock.
-fn seen<'a>(
-    held: &'a Update,
-    state: Option<&'a DashState<'a>>,
-    (offline, updating): (bool, bool),
-) -> Seen<'a> {
-    Seen {
-        state,
-        heard: held.heard,
-        last_heard: held.last_heard,
-        now: clock::now(),
-        offline,
-        updating,
+    /// How long the loop may wait with nothing to do: until the minute drawn ends, by the
+    /// clock as it is now. A minute that has ended waits no time, and with no minute drawn
+    /// the wait ends only with a wake. It is never longer than `IDLE`.
+    pub fn wait(&self) -> Duration {
+        match (self.due, clock::now()) {
+            (Some(due), Some(now)) => dashboard::wait_until(due, now).min(IDLE),
+            _ => IDLE,
+        }
     }
 }
+
+/// A wait that ends only with a wake. An hour, for `pthread_cond_timedwait` counts the wait
+/// in milliseconds of a 32-bit `long` (24 days at most) and a larger one wraps and returns at once.
+const IDLE: Duration = Duration::from_secs(3600);

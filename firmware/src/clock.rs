@@ -1,75 +1,61 @@
 //! The device's wall clock, in UTC: set from the add-on's time, read as `SystemTime`.
 //!
-//! Until a message has set it, the clock says nothing, whatever the chip's own count is.
-//! `fast-clock` makes a minute of reading pass in a second, for testing the hour, the digit
-//! count and midnight; it takes the first setting only, as later ones would pull it back.
+//! Until the clock was first set, it says nothing, whatever the chip's own count is. The link
+//! thread sets it to each time the add-on sends, and nothing else sets it.
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use esp_idf_svc::sys;
+use link::TimeBeacon;
 use protocol::UtcMillis;
 
-/// Reading seconds per second of wall clock.
-const SCALE: i64 = if cfg!(feature = "fast-clock") { 60 } else { 1 };
-/// A setting that moves the clock by no more than this is skipped: the add-on's time carries
-/// the network's delay, and the clock is not stepped back and forth over it.
-const STEP: i64 = 1_000;
+// ESP-IDF's `settimeofday` returns -1 only when `LIBC_TIME_SYSCALL_USE_NONE` builds the time
+// functions out; `set` relies on it never failing, so that configuration does not build.
+#[cfg(esp_idf_libc_time_syscall_use_none)]
+compile_error!("the clock needs a time source: CONFIG_LIBC_TIME_SYSCALL_USE_NONE must not be set");
 
+/// Whether the clock has been set since boot.
 static SET: AtomicBool = AtomicBool::new(false);
-/// With `fast-clock`: the reading when the wall clock was set.
-static START: Mutex<i64> = Mutex::new(0);
-
-fn wall() -> i64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    since.map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
-}
 
 /// The time, or `None` before the clock was set.
 pub fn now() -> Option<UtcMillis> {
     if !SET.load(Ordering::Acquire) {
         return None;
     }
-    let wall = wall();
-    if SCALE == 1 {
-        return Some(UtcMillis(wall));
-    }
-    let start = *START.lock().unwrap_or_else(|e| e.into_inner());
-    Some(UtcMillis(start.saturating_add((wall - start) * SCALE)))
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    Some(UtcMillis(since.map_or(0, |d| {
+        i64::try_from(d.as_millis()).unwrap_or(i64::MAX)
+    })))
 }
 
-/// Sets the wall clock to `to`, unless it is within `STEP` of it already.
-pub fn set(to: UtcMillis) {
-    let set = SET.load(Ordering::Acquire);
-    if SCALE != 1 && set {
+/// For the link thread: sets the clock to the add-on's time, which is the time `beacon` carried
+/// plus the time since it was received. A time before 1970 is refused.
+pub fn set(beacon: TimeBeacon) {
+    let to = beacon.at(Instant::now());
+    if to.0 < 0 {
+        log::error!("not setting the clock to {} ms, before 1970", to.0);
         return;
     }
-    let jump = now().map_or(i64::MAX, |n| to.0 - n.0);
-    if jump.abs() <= STEP {
-        return;
-    }
+    // The clock is read only to log how far it moves.
+    let from = now();
     let tv = sys::timeval {
         tv_sec: (to.0.div_euclid(1000)) as _,
         tv_usec: (to.0.rem_euclid(1000) * 1000) as _,
     };
     // SAFETY: `tv` is a valid timeval for the call's duration; a null time zone is allowed.
-    let rc = unsafe { sys::settimeofday(&tv, std::ptr::null()) };
-    if rc != 0 {
-        log::error!("settimeofday failed ({rc})");
-        return;
-    }
-    *START.lock().unwrap_or_else(|e| e.into_inner()) = to.0;
+    let result = unsafe { sys::settimeofday(&tv, std::ptr::null()) };
+    // ESP-IDF's `settimeofday` returns 0 unless the time functions are built out, which the
+    // build refuses, so the clock is marked set whatever it returned.
     SET.store(true, Ordering::Release);
-    if set {
-        log::info!("synced, jump {jump:+} ms");
-    } else {
-        log::info!("set to {to}");
+    match from {
+        None => {
+            log::info!("clock set to {to}");
+            log::trace!("settimeofday returned {result}");
+        }
+        Some(from) => log::trace!(
+            "clock moved by {:+} ms, settimeofday returned {result}",
+            to.0.saturating_sub(from.0)
+        ),
     }
-}
-
-/// How long to wait, in real time, for `reading` to pass: rounded up to a millisecond.
-pub fn real(reading: Duration) -> Duration {
-    let ms = u64::try_from(reading.as_millis()).unwrap_or(u64::MAX);
-    Duration::from_millis(ms.div_ceil(SCALE as u64).max(1))
 }

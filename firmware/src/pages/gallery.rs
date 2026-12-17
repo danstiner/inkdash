@@ -136,10 +136,10 @@ impl Live {
         Live
     }
 
+    pub fn poll(&mut self, _: &mut Runner<ui::App, Device>, _: &Io) {}
+
     /// How long the loop may wait with nothing to do.
     pub fn wait(&self) -> Duration {
         Duration::from_secs(1)
     }
-
-    pub fn poll(&mut self, _: &mut Runner<ui::App, Device>, _: &Io) {}
 }

@@ -8,6 +8,7 @@ mod locale;
 mod log;
 mod secret;
 mod state;
+mod time;
 mod update;
 /// Public as a module: its `Day` is a forecast day, not the clock's [`Day`].
 pub mod weather;
@@ -17,15 +18,12 @@ pub use build::{BUILD_MAX, Build};
 pub use locale::{ClockFormat, HourFormat, Locale, Period, Periods, TimeFormat, write_time};
 pub use log::{LOG_MAX, Log, Logged, Record, Records};
 pub use secret::Secret;
-pub use state::{
-    Clock, Context, DashState, Day, LayoutId, Slot, SlotId, Slots, TimeZone, TimeZoneChange,
-    UtcMillis, Widget, overview,
-};
+pub use state::{Clock, Context, DashState, Day, LayoutId, Slot, SlotId, Slots, Widget, overview};
+pub use time::{Date, TimeZone, TimeZoneChange, UtcMillis, UtcSeconds};
 pub use update::{
     AppSlot, CHUNK, Chunk, Held, ID_LEN, Id, Invalid, Kind, Offer, Outcome, Reason, Report,
     SlotState, TAG_MAX, Tag, Using, Verdict, Want, Why,
 };
-pub use weather::UtcSeconds;
 pub use wire::{
     ADDON_HEADER, EncodeError, Error, FromDevice, Hello, Message, Read, ToDevice, decode, encode,
     encode_into, is_chunk,

@@ -146,7 +146,8 @@ fn state_examples() {
 /// take 4 bytes each.
 #[test]
 fn full_forecast() {
-    use protocol::weather::{Condition, DAYS_MAX, Date, Day, Forecast, Reading, UtcSeconds};
+    use protocol::weather::{Condition, DAYS_MAX, Day, Forecast, Reading};
+    use protocol::{Date, UtcSeconds};
     let days = [Day {
         condition: Some(Condition::WindyVariant),
         high: Some(i16::MIN),

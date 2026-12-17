@@ -5,7 +5,7 @@
 //! ESP-IDF's INFO lines can name the network and its addresses, so `quiet_idf` holds every
 //! ESP-IDF tag at WARN before anything starts.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::io;
 use std::net::ToSocketAddrs;
 use std::sync::Arc;
@@ -21,13 +21,12 @@ use esp_idf_svc::log::EspIdfLogFilter;
 use esp_idf_svc::sys::{ESP_ERR_INVALID_ARG, EspError};
 use esp_idf_svc::wifi::{AuthMethod, BlockingWifi, ClientConfiguration, Configuration, EspWifi};
 use link::report::{Facts, report};
-use link::{Change, Link, NOTE_EVERY, Note, Settings, Status, Streak, Timing, Wifi};
+use link::{Change, Link, NOTE_EVERY, Note, Settings, Status, Streak, Timing, UiAction, Wifi};
 use log::LevelFilter;
-use ui::dashboard::Heard;
 
 use crate::io::Waker;
 use crate::live::STATE_BYTES;
-use crate::{clock, fonts, heap, ota, update_boot};
+use crate::{clock, fonts, heap, kept_log, ota, update_boot};
 
 // Stacks are the measured high-water mark times 1.5, rounded up to 8 KB: the net thread used
 // 2,880 bytes, the link thread 7,540 (a handshake and a state frame).
@@ -265,6 +264,8 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
     let connected = Cell::new(None::<Instant>);
     let tcp_began = Cell::new(None::<Instant>);
     let first_state = Cell::new(false);
+    // What the frame in hand needs from the UI.
+    let pending = RefCell::new(UiAction::Nothing);
     let mut failing = Streak::new(NOTE_EVERY);
     let connect = |s: &Settings| -> io::Result<_> {
         if !up_now.load(Ordering::Acquire) {
@@ -296,15 +297,31 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
         }
     };
     let sink = |change: Change, link: &Link| {
-        // A frame, a state, or a status of online or update needed is the add-on speaking. The mark ends with the
-        // post that follows, so the UI takes both together.
+        // A frame, a state, or a status of online or update needed is the add-on speaking. The mark
+        // ends with the post or poll that follows, so the UI takes both together.
         let speaking = matches!(
             change,
             Change::Heard | Change::State | Change::Status(Status::Online | Status::UpdateNeeded)
         );
+        // The contact is noted before the mark is cleared, so the watcher cannot set it again
+        // in between.
         if speaking {
             crate::ota::contact();
-            waker.clear_offline();
+        }
+        if speaking && waker.clear_offline() {
+            pending.borrow_mut().clear_offline();
+        }
+        // The add-on's time sets the clock. The frame needs a poll from the UI for it, and the
+        // UI then works out its wait on the clock as it is.
+        if change == Change::Time
+            && let Some(beacon) = link.time_beacon()
+        {
+            clock::set(beacon);
+        }
+        match pending.borrow_mut().link_update(change) {
+            UiAction::Nothing => {}
+            UiAction::Poll => waker.wake(),
+            UiAction::PostState => post(waker, link),
         }
         match change {
             Change::Connected => {
@@ -318,16 +335,8 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
                 log::info!("link {}", link::connected_line(first, took, link.addon()));
                 return;
             }
-            // A frame came in, and the changes it made have been told: the time is fresh.
-            Change::Heard => {
-                if let Some(now) = link.utc(Instant::now()) {
-                    clock::set(now);
-                }
-                post(waker, link);
-                return;
-            }
-            Change::Status(_) => post(waker, link),
-            Change::State => {}
+            Change::Time | Change::Heard => return,
+            Change::Status(_) | Change::State => {}
         }
         log::info!("link {change:?}");
         if change == Change::State && !first_state.get() {
@@ -339,6 +348,7 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
                 );
             }
             heap::log("linked");
+            heap::log_event_task_stack();
             log::debug!(
                 "link stack high-water mark {} of {LINK_STACK} bytes used",
                 LINK_STACK - heap::stack_left()
@@ -352,6 +362,9 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
         running,
         || ota::take_facts_changed().then(running).flatten(),
         updates,
+        // Eager while nothing sleeps: a batch goes whenever lines wait. Once light sleep comes
+        // the feed is to ride on the add-on's frames (`Mode::Riding`), so the log wakes nothing.
+        link::Feed::new(kept_log::Source::default(), link::Mode::Eager),
         sink,
         Link::new(STATE_BYTES),
     )
@@ -384,17 +397,10 @@ fn log_connect_failed(s: &Settings, e: &io::Error) {
     }
 }
 
-/// Gives the UI the last state and how the add-on stands.
+/// Gives the UI the last state.
 fn post(waker: &Waker, link: &Link) {
     waker.post(|update| {
         update.bytes.clear();
         update.bytes.extend_from_slice(link.state_bytes());
-        update.heard = match link.status() {
-            Status::NeverHeard => Heard::Never,
-            Status::Online => Heard::Online,
-            Status::Lost => Heard::Lost,
-            Status::UpdateNeeded => Heard::UpdateNeeded,
-        };
-        update.last_heard = link.context().map(|c| c.now);
     });
 }

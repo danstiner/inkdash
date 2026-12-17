@@ -1,16 +1,13 @@
 //! What the link thread posts to the UI thread: the add-on's last state, as the frame it came in.
 
-use protocol::{DashState, Read, ToDevice, UtcMillis, decode};
-use ui::dashboard::Heard;
+use protocol::{DashState, Read, ToDevice, decode};
 
 /// The most bytes of one state frame, which the link keeps and the posts carry.
 pub const STATE_BYTES: usize = 16 * 1024;
 
-/// What the link thread knows of the add-on: its last state's frame and how it stands.
+/// The add-on's last state, as its frame's bytes.
 pub struct Update {
     pub bytes: Vec<u8>,
-    pub heard: Heard,
-    pub last_heard: Option<UtcMillis>,
 }
 
 impl Update {
@@ -18,8 +15,6 @@ impl Update {
     pub fn new() -> Update {
         Update {
             bytes: Vec::with_capacity(STATE_BYTES),
-            heard: Heard::NotSetUp,
-            last_heard: None,
         }
     }
 

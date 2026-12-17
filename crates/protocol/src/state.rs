@@ -3,83 +3,8 @@ use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
 use crate::locale::Locale;
+use crate::time::{TimeZone, UtcMillis};
 use crate::weather::Forecast;
-
-/// An instant in milliseconds since the Unix epoch, never a local time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Encode, Decode)]
-#[cbor(transparent)]
-pub struct UtcMillis(#[n(0)] pub i64);
-
-/// As `2026-12-12T08:42:57.250Z`, for logs.
-impl std::fmt::Display for UtcMillis {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write_instant(f, self.0.div_euclid(1000), Some(self.0.rem_euclid(1000)))
-    }
-}
-
-/// Writes seconds since the epoch as a UTC date and time, with milliseconds when given.
-pub(crate) fn write_instant(
-    f: &mut std::fmt::Formatter<'_>,
-    seconds: i64,
-    millis: Option<i64>,
-) -> std::fmt::Result {
-    let days = seconds.div_euclid(86_400);
-    let s = seconds.rem_euclid(86_400);
-    // Civil date from days since the epoch (Howard Hinnant's algorithm).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    write!(
-        f,
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}",
-        s / 3600,
-        s / 60 % 60,
-        s % 60
-    )?;
-    match millis {
-        Some(ms) => write!(f, ".{ms:03}Z"),
-        None => write!(f, "Z"),
-    }
-}
-
-/// The house's offset from UTC, and the next time it changes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
-pub struct TimeZone {
-    /// Seconds to add to UTC for local time.
-    #[n(0)]
-    pub offset_s: i32,
-    /// `None` when the add-on knows of no change. Otherwise its offset holds from `at` on,
-    /// and nothing is known past it.
-    #[n(1)]
-    pub next: Option<TimeZoneChange>,
-}
-
-impl TimeZone {
-    /// The offset in force at `now`: the change's from its `at` on, else `offset_s`.
-    pub fn offset_s_at(&self, now: UtcMillis) -> i32 {
-        match self.next {
-            Some(change) if now >= change.at => change.offset_s,
-            _ => self.offset_s,
-        }
-    }
-}
-
-/// A change of offset, such as the clocks going forward.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
-pub struct TimeZoneChange {
-    /// When it takes effect.
-    #[n(0)]
-    pub at: UtcMillis,
-    /// The offset from then on, in seconds to add to UTC.
-    #[n(1)]
-    pub offset_s: i32,
-}
 
 /// One local day: when it starts and how the clock writes it. The add-on writes the labels
 /// in full; the device never computes a date.
@@ -96,28 +21,14 @@ pub struct Day<'a> {
 /// Today's labels, and tomorrow's with the instant they take over.
 ///
 /// The add-on must send `tomorrow.starts > today.starts`; nothing checks it, and a wrong
-/// value only shows wrong labels. `today.starts` is when today's labels start to apply;
-/// `showing` does not need it, but a reader may.
+/// value only shows wrong labels. `today.starts` is when today's labels start to apply, and
+/// tomorrow's take over at `tomorrow.starts`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Clock<'a> {
     #[b(0)]
     pub today: Day<'a>,
     #[b(1)]
     pub tomorrow: Day<'a>,
-}
-
-impl<'a> Clock<'a> {
-    /// The labels to show at `now`: today's before tomorrow's start, tomorrow's from then on.
-    ///
-    /// It does not know when tomorrow ends. Past that the labels are stale, and the caller
-    /// must stop showing them.
-    pub fn showing(&self, now: UtcMillis) -> Day<'a> {
-        if now < self.tomorrow.starts {
-            self.today
-        } else {
-            self.tomorrow
-        }
-    }
 }
 
 /// What a slot shows. A kind this build does not know reads as `Unknown`.
@@ -428,19 +339,4 @@ pub struct DashState<'a> {
     #[b(3)]
     #[cbor(skip_if = "Option::is_none")]
     pub locale: Option<Locale<'a>>,
-}
-
-#[cfg(test)]
-mod display_tests {
-    use super::UtcMillis;
-
-    #[test]
-    fn an_instant_prints_as_utc() {
-        assert_eq!(UtcMillis(0).to_string(), "1970-01-01T00:00:00.000Z");
-        assert_eq!(
-            UtcMillis(1_781_253_777_250).to_string(),
-            "2026-06-12T08:42:57.250Z"
-        );
-        assert_eq!(UtcMillis(-1).to_string(), "1969-12-31T23:59:59.999Z");
-    }
 }

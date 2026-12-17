@@ -45,7 +45,7 @@ struct State {
     command: u16,
     args: Vec<u16>,
     registers: HashMap<u16, u16>,
-    /// Levels as the controller holds them, `WIDTH` by `HEIGHT`.
+    /// The controller's memory, `WIDTH` by `HEIGHT`: a byte a pixel, the level in the high nibble.
     memory: Vec<u8>,
     /// Image address of the last load.
     load_address: u32,
@@ -117,18 +117,19 @@ impl State {
         }
     }
 
-    /// The words of the memory burst the last 0x0012 asked for, packed as a load's are.
+    /// The words of the memory burst the last 0x0012 asked for: two pixels to a word, the first in
+    /// the low byte.
     fn burst(&self) -> Vec<u8> {
         let [lo, hi, len_lo, len_hi] = self.args[..] else {
             return Vec::new();
         };
         let address = u32::from(lo) | u32::from(hi) << 16;
-        let first = (address - 0x0011_36E0) as usize * 2;
+        let first = (address - 0x0011_36E0) as usize;
         let len = usize::from(len_lo) | usize::from(len_hi) << 16;
-        (first..first + len * 4)
-            .step_by(4)
+        (first..first + len * 2)
+            .step_by(2)
             .flat_map(|i| {
-                let word = (0..4).fold(0u16, |w, k| w | u16::from(self.memory[i + k]) << (4 * k));
+                let word = u16::from(self.memory[i]) | u16::from(self.memory[i + 1]) << 8;
                 word.to_be_bytes()
             })
             .collect()
@@ -149,7 +150,7 @@ impl State {
             (0..4).map(move |k| (u16::from_be_bytes([b[0], b[1]]) >> (4 * k)) as u8 & 0xF)
         });
         for (i, level) in nibbles.take(w * h).enumerate() {
-            self.memory[(y + i / w) * WIDTH + x + i % w] = level;
+            self.memory[(y + i / w) * WIDTH + x + i % w] = level << 4;
         }
     }
 }
@@ -208,9 +209,9 @@ impl Fake {
         self.0.borrow_mut().stuck_busy = true;
     }
 
-    /// The controller's image memory: `HEIGHT` rows of `WIDTH` levels.
+    /// The levels of the controller's image memory: `HEIGHT` rows of `WIDTH`.
     pub fn memory(&self) -> Vec<u8> {
-        self.0.borrow().memory.clone()
+        self.0.borrow().memory.iter().map(|b| b >> 4).collect()
     }
 
     /// Whether the last load's pixels went at the load clock.
@@ -290,6 +291,11 @@ impl Fake {
             .events
             .iter()
             .all(|e| !matches!(e, Event::Frame { ready: false, .. }))
+    }
+
+    /// Words clocked out of the controller in the last read frame, the dummy word excluded.
+    pub fn last_read_words(&self) -> usize {
+        self.0.borrow().read_pos.saturating_sub(2) / 2
     }
 
     pub fn total_delay_ns(&self) -> u64 {

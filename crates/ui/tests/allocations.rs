@@ -7,9 +7,9 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::fmt::Write;
 
-use protocol::weather::{Condition, Date, Day, Forecast, Reading};
-use protocol::{Locale, TimeZone, UtcSeconds};
-use ui::weather::{changes_at, view};
+use protocol::weather::{Condition, Day, Forecast, Reading};
+use protocol::{Date, Locale, TimeZone, UtcSeconds};
+use ui::weather::view;
 use ui::weather_widget::Shown;
 
 thread_local! {
@@ -83,7 +83,6 @@ fn the_weather_view_allocates_nothing() {
 
     let before = calls();
     let shown = view(&forecast, Some(&Locale::FALLBACK), &tz, now).unwrap();
-    let _ = changes_at(&forecast, &tz, now);
     let current = shown.today.current.unwrap();
     write!(out, "{current}{}{}", shown.today.high, shown.today.low).unwrap();
     for row in shown.rows.iter().flatten() {

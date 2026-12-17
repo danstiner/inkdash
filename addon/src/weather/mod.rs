@@ -3,7 +3,8 @@
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use protocol::weather::{self, DAYS_MAX, Day, Reading, UtcSeconds};
+use protocol::UtcSeconds;
+use protocol::weather::{self, DAYS_MAX, Day, Reading};
 
 use crate::ha::forecast::{Period, degrees};
 use crate::ha::states::State;
@@ -41,7 +42,7 @@ pub fn forecast(
         }
     }
     weather::Forecast {
-        date: weather::Date(first),
+        date: protocol::Date(first),
         days: paired.map(|p| p.day()),
         current: entity.and_then(reading),
     }
@@ -181,8 +182,8 @@ mod tests {
         all
     }
 
-    fn date(today: &str) -> weather::Date {
-        weather::Date(epoch_day(today.parse().unwrap()))
+    fn date(today: &str) -> protocol::Date {
+        protocol::Date(epoch_day(today.parse().unwrap()))
     }
 
     /// The forecast on the local date `today`, with no entity.

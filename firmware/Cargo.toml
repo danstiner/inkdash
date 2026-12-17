@@ -39,9 +39,6 @@ clock = ["bench"]
 # With bench, only the taps run: whole-screen loads for 30 s while the user taps:
 # FEATURES=bench,taps scripts/bench.sh.
 taps = ["bench"]
-# The wall clock reading passes a minute a second, to see the hour, the digit count and
-# midnight turn: FEATURES=fast-clock scripts/flash.sh.
-fast-clock = []
 # Test builds only: the reboot for an add-on out of reach after 20 s, doubling to 80 s, not an hour
 # to a day, to watch the backoff on the device. No product build has it.
 short-backoff = []
@@ -53,6 +50,11 @@ clear-ghost = []
 # Test builds only: panics once, 20 s after the UI thread starts, to see the panic's message kept across the
 # restart: FEATURES=crash-test scripts/flash.sh. Never in the default features or a product build.
 crash-test = []
+# Test builds only: installs the bench's counting allocator in a normal boot, and logs one line
+# with the allocations, internal and PSRAM, that the link thread made inside the log source's
+# calls (the other threads' are not counted) over 100 log batches sent in a row, each
+# acknowledged by the add-on and followed by one line of its own to send. The session's per-frame allocations are not in it: FEATURES=count-allocs scripts/flash.sh --wifi.
+count-allocs = []
 # The log at debug, for every crate: FEATURES=debug-log scripts/flash.sh.
 debug-log = []
 

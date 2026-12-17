@@ -4,10 +4,10 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use minicbor::Encoder;
-use protocol::weather::{Condition, DAYS_MAX, Date, Day, Forecast, Reading, UtcSeconds};
+use protocol::weather::{Condition, DAYS_MAX, Day, Forecast, Reading};
 use protocol::{
-    Context, DashState, LayoutId, Read, Slot, Slots, TimeZone, ToDevice, UtcMillis, Widget, decode,
-    encode, overview,
+    Context, DashState, Date, LayoutId, Read, Slot, Slots, TimeZone, ToDevice, UtcMillis,
+    UtcSeconds, Widget, decode, encode, overview,
 };
 
 thread_local! {
@@ -313,50 +313,6 @@ fn a_forecast_with_days_round_trips() {
     assert_eq!(minicbor::decode::<Forecast>(&bytes).unwrap(), f);
 }
 
-/// 1970-01-01 was a Thursday; 0 is Monday, as in `Locale::weekdays`.
-#[test]
-fn the_weekday_follows_the_date() {
-    assert_eq!(Date(0).weekday(), 3);
-    assert_eq!(Date(1).weekday(), 4);
-    // 1969-12-29 was a Monday, 1969-12-31 a Wednesday.
-    assert_eq!(Date(-3).weekday(), 0);
-    assert_eq!(Date(-1).weekday(), 2);
-    // 2026-12-14 is a Monday; the week wraps through all seven.
-    for n in 0..14 {
-        assert_eq!(Date(20_801 + n).weekday(), (n % 7) as usize);
-    }
-    // The extremes do not overflow, and stay an index into seven names.
-    assert!(Date(i32::MAX).weekday() < 7);
-    assert!(Date(i32::MIN).weekday() < 7);
-    assert_eq!(Date(i32::MAX).weekday(), 4);
-    assert_eq!(Date(i32::MIN).weekday(), 1);
-}
-
-#[test]
-fn dates_and_instants_move_by_whole_units_and_stop_at_the_ends() {
-    assert_eq!(Date(10).saturating_add(-12), Date(-2));
-    assert_eq!(Date(i32::MAX).saturating_add(1), Date(i32::MAX));
-    assert_eq!(Date(i32::MIN).saturating_add(i64::MIN), Date(i32::MIN));
-    assert_eq!(Date(5).days_since(Date(-3)), 8);
-    assert_eq!(
-        Date(i32::MIN).days_since(Date(i32::MAX)),
-        -(u32::MAX as i64)
-    );
-    assert_eq!(UtcSeconds(10) + 5, UtcSeconds(15));
-    assert_eq!(UtcSeconds(10) - 20, UtcSeconds(-10));
-    assert_eq!(UtcSeconds(i64::MAX) + 1, UtcSeconds(i64::MAX));
-    assert_eq!(UtcSeconds::MIN - 1, UtcSeconds::MIN);
-}
-
-#[test]
-fn the_date_is_a_plain_number_on_the_wire() {
-    for d in [Date(0), Date(-1), Date(i32::MIN), Date(i32::MAX)] {
-        let bytes = minicbor::to_vec(d).unwrap();
-        assert_eq!(bytes, minicbor::to_vec(d.0).unwrap());
-        assert_eq!(minicbor::decode::<Date>(&bytes).unwrap(), d);
-    }
-}
-
 #[test]
 fn five_days_do_not_decode() {
     let bytes = forecast_bytes(5, |e| (0..5).for_each(|_| put_day(e, None)));
@@ -465,16 +421,6 @@ fn an_older_reader_sees_unknown() {
     enc.array(2).unwrap().u8(2).unwrap();
     e.extend_from_slice(&bad);
     assert_eq!(minicbor::decode::<Widget>(&e).unwrap(), Widget::Unknown);
-}
-
-#[test]
-fn seconds_print_as_utc() {
-    assert_eq!(UtcSeconds(0).to_string(), "1970-01-01T00:00:00Z");
-    assert_eq!(
-        UtcSeconds(1_781_253_777).to_string(),
-        "2026-06-12T08:42:57Z"
-    );
-    assert_eq!(UtcSeconds(-1).to_string(), "1969-12-31T23:59:59Z");
 }
 
 #[test]

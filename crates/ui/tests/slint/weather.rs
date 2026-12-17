@@ -3,8 +3,8 @@ use std::ops::RangeInclusive;
 use std::rc::Rc;
 
 use golden::{Image, eq};
-use protocol::weather::{Condition, DAYS_MAX, Date, Day, Forecast, Reading};
-use protocol::{DashState, Locale, Slot, TimeZone, UtcSeconds, Widget, overview};
+use protocol::weather::{Condition, DAYS_MAX, Day, Forecast, Reading};
+use protocol::{DashState, Date, Locale, Slot, TimeZone, UtcSeconds, Widget, overview};
 use render::{Rect, Waveform, Zones};
 use slint::ComponentHandle;
 use ui::View;
@@ -98,6 +98,8 @@ fn shown(forecast: Forecast) -> Board {
 struct Places {
     /// Where today's box starts. It ends where the weekdays start.
     today_x: u16,
+    /// Where today's icon box ends.
+    icon_bottom: u16,
     weekday_x: u16,
     row_icon_x: u16,
     /// Where the highs' column starts and ends.
@@ -149,6 +151,7 @@ fn places(app: &ui::App) -> Places {
     let low_x = slash_x + p.get_slash() + p.get_slash_to_low();
     Places {
         today_x: px(p.get_today_x()),
+        icon_bottom: px(p.get_today_icon_y() + p.get_today_icon_height()),
         weekday_x: px(p.get_weekday_x()),
         row_icon_x: px(p.get_row_icon_x()),
         high_x: px(p.get_high_x()),
@@ -371,8 +374,8 @@ pub fn every_temperature_and_weekday_fits_its_column() -> Result<(), String> {
             widest_weekday = (width, weekday);
         }
     }
-    let mark = app.global::<ui::Size>().get_mark();
-    fits("a row's", "icon", mark, at.high_x - at.row_icon_x - 1)?;
+    let icon = place.get_row_icon_dx() + place.get_row_icon_width();
+    fits("a row's", "icon", icon, at.high_x - at.row_icon_x - 1)?;
     // Today's high and low at their widest are narrower than the figure at its.
     let line = f32::from(at.end - at.high_x);
     fits("today's high and low", "at their widest", line, figure_room)?;
@@ -543,7 +546,7 @@ pub fn the_sun_s_rays_touch_the_slot_s_left_edge() -> Result<(), String> {
     let sweep = sweep();
     // Today is sunny in the hot case.
     let (at, hot) = (sweep.at, sweep.case("hot"));
-    let icon = Rect::new(0, 0, at.today_x, 112);
+    let icon = Rect::new(0, 0, at.today_x, at.icon_bottom);
     let ink = hot.crop().crop(icon).ink().ok_or("no icon")?;
     if ink.x > 1 {
         return Err(format!("the ink starts {} px in", ink.x));
@@ -554,13 +557,76 @@ pub fn the_sun_s_rays_touch_the_slot_s_left_edge() -> Result<(), String> {
     eq(hot.page.crop(left).ink(), None)
 }
 
-/// Today's box starts inside the icon's square, in its last pixel. No condition's icon
-/// draws there, or in the 4 px before it.
+/// Every condition's icon is drawn inside its box: today's, 96 x 112 from 4 px left of the slot,
+/// and a row's, 28 x 32 from 2 px into the icon column and 32 px at most tall.
+pub fn every_icon_stays_inside_its_box() -> Result<(), String> {
+    let mut board = board();
+    let place = board.app.global::<ui::WeatherPlace>();
+    let at = places(&board.app);
+    let px = |length: f32| length.round() as i32;
+    let today = (px(place.get_today_icon_x()), px(place.get_today_icon_y()));
+    let today = Rect::new(
+        0,
+        today.1 as u16,
+        (today.0 + px(place.get_today_icon_width())) as u16,
+        px(place.get_today_icon_height()) as u16,
+    );
+    let row_x = at.row_icon_x + px(place.get_row_icon_dx()) as u16;
+    let (row_w, row_h) = (
+        px(place.get_row_icon_width()) as u16,
+        px(place.get_row_icon_height()) as u16,
+    );
+    for condition in Condition::ALL {
+        let one = Day {
+            condition: Some(condition),
+            high: None,
+            low: None,
+        };
+        board.say(&home_with(Some(forecast(0, &[one; 4], None))), on(0, 9, 41));
+        let p = board.crop();
+        let ink = p
+            .crop(Rect::new(0, 0, at.today_x - 4, at.h))
+            .ink()
+            .ok_or(format!("{condition:?} has no icon today"))?;
+        if ink.y < today.y || ink.y + ink.h > today.y + today.h || ink.x + ink.w > today.w {
+            return Err(format!("{condition:?} draws {ink:?} outside {today:?}"));
+        }
+        for k in 0..3 {
+            let column = at.row(k, at.row_icon_x, at.high_x);
+            let ink = p
+                .crop(column)
+                .ink()
+                .ok_or(format!("{condition:?} row {k}"))?;
+            // The box's middle is on the weekday's middle: the weekday's ink runs from its
+            // capitals' top to its baseline, give or take a pixel of overshoot.
+            let weekday = at.row(k, at.weekday_x, at.row_icon_x);
+            let name = p.crop(weekday).ink().ok_or("no weekday")?;
+            let middle = i32::from(name.y) + i32::from(name.h) / 2;
+            let (top, bottom) = (middle - i32::from(row_h) / 2, middle + i32::from(row_h) / 2);
+            let (above, below) = (i32::from(ink.y), i32::from(ink.y + ink.h));
+            if ink.x < row_x - at.row_icon_x
+                || ink.x + ink.w > row_x - at.row_icon_x + row_w
+                || above < top - 2
+                || below > bottom + 2
+            {
+                return Err(format!(
+                    "{condition:?} row {k} draws {ink:?}, its box is y {top} to {bottom}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Today's box starts 14 px past the right edge of today's icon box. No condition's icon draws
+/// in the gap, or in the first 12 px of the box.
 pub fn no_icon_draws_in_today_s_box() -> Result<(), String> {
     let mut board = board();
     let at = places(&board.app);
     // Today with an icon and no numbers: its high and low are two dashes, in the box's middle.
-    let clear = Rect::new(at.today_x - 4, 0, 16, at.h);
+    let place = board.app.global::<ui::WeatherPlace>();
+    let box_end = (place.get_today_icon_x() + place.get_today_icon_width()).round() as u16;
+    let clear = Rect::new(box_end, 0, at.today_x + 12 - box_end, at.h);
     for condition in Condition::ALL {
         let today = Day {
             condition: Some(condition),
@@ -569,7 +635,7 @@ pub fn no_icon_draws_in_today_s_box() -> Result<(), String> {
         };
         board.say(&home_with(Some(forecast(0, &[today], None))), on(0, 9, 41));
         let p = board.crop();
-        if p.crop(Rect::new(0, 0, clear.x, clear.h)).ink().is_none() {
+        if p.crop(Rect::new(0, 0, box_end, clear.h)).ink().is_none() {
             return Err(format!("{condition:?} has no icon"));
         }
         if let Some(ink) = p.crop(clear).ink() {

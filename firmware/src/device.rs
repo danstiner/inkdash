@@ -184,10 +184,24 @@ impl<'a> Device<'a> {
         Ok(())
     }
 
-    /// Reads image memory back at the base clock; see `it8951::It8951::read_memory`.
+    /// Reads the area of the image memory back, a row at a time; see `it8951::It8951::read_area`.
     #[cfg(feature = "clock")]
-    pub fn read_memory(&mut self, offset: u32, out: &mut [u16]) -> anyhow::Result<()> {
-        Ok(self.board.panel.read_memory(offset, out)?)
+    pub fn read_area(
+        &mut self,
+        area: Rect,
+        row: impl FnMut(&[u16]) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let read = self.board.panel.read_area(self::area(area), row);
+        read.map_err(|e| match e {
+            it8951::ReadError::Driver(e) => e.into(),
+            it8951::ReadError::Row(e) => e,
+        })
+    }
+
+    /// Sets the longest run of words one memory read command asks for.
+    #[cfg(feature = "clock")]
+    pub fn set_read_burst(&mut self, words: usize) {
+        self.board.panel.set_read_burst(words);
     }
 
     /// Sets the clock of the next loads' pixels.

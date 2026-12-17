@@ -11,7 +11,9 @@
 //!
 //! Each line this logger prints also goes into the kept store once `kept_log::open` has run,
 //! at the same level rule, cut to `logstore::MAX_TEXT` bytes. ESP-IDF's own C log lines and the
-//! lines printed before the store opens are not kept.
+//! lines printed before the store opens are not kept. A line is printed under the console's
+//! lock and pushed to the store after that lock is released, so the two locks are never held
+//! together (see [`line`]).
 //!
 //! [`install_panic_hook`] puts a panic's message through the same path, and the task watchdog's
 //! firing is reported on the next line logged after it, with the time it fired (see
@@ -21,7 +23,6 @@ use std::fmt::{self, Write as _};
 use std::io::Write;
 use std::panic::PanicHookInfo;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Mutex, TryLockError};
 use std::time::Duration;
 
 use esp_idf_svc::systime::EspSystemTime;
@@ -60,48 +61,68 @@ impl log::Log for Logger {
                 at.subsec_millis()
             );
         }
-        let letter = match record.level() {
-            Level::Error => 'E',
-            Level::Warn => 'W',
-            Level::Info => 'I',
-            Level::Debug => 'D',
-            Level::Trace => 'T',
-        };
-        // The time is read under the lock, so lines come out in the order of their times.
+        line(record);
+    }
+
+    fn flush(&self) {}
+}
+
+/// Prints `record` as one line on the console, then pushes the line's start to the store.
+///
+/// The console's lock is held for the line and released before the push, so no thread holds
+/// the console's lock and the store's together, and none can wait for one while it holds the
+/// other. The store gets the lines of different threads in the order they reach it, which can
+/// differ from the console's when two threads log at once; each line carries its time.
+///
+/// A line logged from inside another (by a `Display` impl that logs, or by the panic hook after
+/// a panic partway through a line) is printed while this thread still holds the console's lock
+/// for the outer line. It is not pushed: it is on the console only.
+///
+/// The store's copy is on this call's stack, since another thread may print its own line
+/// before this one is pushed. The function is not inlined, so a record that [`Logger::log`]
+/// drops does not pay for the copy's stack.
+#[inline(never)]
+fn line(record: &Record) {
+    let letter = match record.level() {
+        Level::Error => 'E',
+        Level::Warn => 'W',
+        Level::Info => 'I',
+        Level::Debug => 'D',
+        Level::Trace => 'T',
+    };
+    let mut copy = LineStart::new();
+    let nested = {
         let mut out = std::io::stdout().lock();
+        // The time is read under the lock, so lines come out in the order of their times.
         let up = EspSystemTime.now();
-        // The line is formatted once, straight to the console, and copied as it goes into a
-        // buffer for the store. The store is pushed under the console's lock too, so it holds
-        // the lines in the order they were printed, and the one buffer is used by one thread
-        // at a time. The console's lock is re-entrant, so the buffer's own is tried: a log
-        // call from inside this one (a panic hook) gets no copy and is not kept.
-        let mut copy = match COPY_BUF.try_lock() {
-            Ok(copy) => Some(copy),
-            Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
-            Err(TryLockError::WouldBlock) => None,
-        };
-        let kept = copy.is_some();
-        let room: &mut [u8] = match copy.as_mut() {
-            Some(copy) => &mut copy[..],
-            None => &mut [],
-        };
-        let mut line = Tee::new(&mut out, room);
+        let nested = UNFINISHED.swap(true, Ordering::AcqRel);
+        // The line is formatted once, straight to the console, and copied as it goes.
         let _ = write!(
-            line,
+            Tee {
+                console: &mut out,
+                copy: &mut copy,
+            },
             "{:6}.{:03} {letter} {}: {}",
             up.as_secs(),
             up.subsec_millis(),
             record.target(),
             record.args()
         );
-        let _ = line.console.write_all(b"\n");
-        if kept {
-            kept_log::push(record.level(), line.text(), line.total);
-        }
+        let _ = out.write_all(b"\n");
+        UNFINISHED.store(nested, Ordering::Release);
+        nested
+    };
+    if !nested {
+        kept_log::push(record.level(), copy.text(), copy.total);
     }
-
-    fn flush(&self) {}
 }
+
+/// Whether a line is partway onto the console. It is written and read only under the console's
+/// lock, so a thread that holds that lock and reads it set is inside a line of its own, whose
+/// hold of the console is still in place. A line restores the value it found, so a line logged
+/// from inside another leaves it set. Nothing else in the firmware holds the console's lock
+/// across a log call.
+static UNFINISHED: AtomicBool = AtomicBool::new(false);
 
 /// Installs the logger. Call it first.
 pub fn init() {
@@ -114,14 +135,27 @@ pub fn init() {
 /// logger, so the line is on the console and in the store before the abort. Call it once the
 /// store is open. The default hook is not chained: it would print the same text a second time.
 ///
-/// The hook cannot hang. The console's lock is re-entrant for the panicking thread, and another
-/// thread holds it only for the length of a line. The copy buffer's and the store's locks are
-/// only tried, so a panic inside a push, or while the buffer is in use, prints the line and
-/// skips the store. Either way the hook returns and the panic aborts.
+/// The hook cannot hang. It takes the console's lock for the line and then the store's for the
+/// push, never both at once, and no other thread holds one of the two while it waits for the
+/// other (see [`line`] and `kept_log`'s lock). So whoever holds either is not waiting for this
+/// thread:
 ///
-/// A panic partway through a log line on the same thread (a `Display` impl that panics, or a
-/// push) leaves the console line unfinished. The hook then starts a new line first, and the
-/// store keeps no panic line, because the copy buffer is in use by the unfinished line.
+/// - The console's lock is re-entrant, so a panic partway through this thread's own line gets
+///   it. Another thread holds it only for the length of a line.
+/// - The store's lock is not taken if this thread holds it, which is a panic in the store's own
+///   code, in a push or in one of the link's calls: the push is skipped and the line is on the
+///   console only. If another thread holds it (the link thread taking a batch, say), the hook
+///   waits for it, a copy of at most one batch long, and the holder runs at this thread's
+///   priority meanwhile if its own is lower. The line is then kept, which a `crash-test` build
+///   relies on.
+///
+/// Either way the hook returns and the panic aborts (the build's panic strategy is
+/// `panic_abort`). A thread left waiting for the store's lock, when its holder is the one that
+/// panicked, waits until that abort restarts the chip.
+///
+/// A panic partway through a log line on the same thread (a `Display` impl that panics) leaves
+/// the console line unfinished. The hook then starts a new line first, and the store keeps no
+/// panic line: this thread still holds the console's lock, so the line is not pushed.
 pub fn install_panic_hook() {
     std::panic::set_hook(Box::new(log_panic));
 }
@@ -130,11 +164,11 @@ pub fn install_panic_hook() {
 /// thread is `?` when it has no name. The name is borrowed from the thread's handle, and the
 /// default hook takes the same handle.
 fn log_panic(info: &PanicHookInfo<'_>) {
-    // The console's lock is re-entrant, so this thread gets it even from inside a log line. If
-    // the copy buffer is then taken, this thread's own unfinished line is on the console.
+    // The console's lock is re-entrant, so this thread gets it even from inside a log line,
+    // and a line unfinished under it is this thread's own.
     {
         let mut out = std::io::stdout().lock();
-        if matches!(COPY_BUF.try_lock(), Err(TryLockError::WouldBlock)) {
+        if UNFINISHED.load(Ordering::Acquire) {
             let _ = out.write_all(b"\n");
         }
     }
@@ -175,36 +209,49 @@ extern "C" fn esp_task_wdt_isr_user_handler() {
     WATCHDOG_FIRED.store(true, Ordering::Release);
 }
 
-/// How much of a line the store's copy holds: the most the store keeps of one. It may keep less,
-/// to make room for its cut marker, never more.
-const COPY: usize = logstore::MAX_TEXT;
-
-/// The store's copy of the line being printed, filled by [`Tee`]. Used under the console's lock.
-static COPY_BUF: Mutex<[u8; COPY]> = Mutex::new([0; COPY]);
-
-/// A writer that passes what it is given to the console and keeps the start of it, as the
-/// store's copy, and counts all of it.
+/// A writer that passes what it is given to the console and to the store's copy.
 struct Tee<'a, W: Write> {
     console: &'a mut W,
-    copy: &'a mut [u8],
+    copy: &'a mut LineStart,
+}
+
+impl<W: Write> fmt::Write for Tee<'_, W> {
+    fn write_str(&mut self, piece: &str) -> fmt::Result {
+        let _ = self.console.write_all(piece.as_bytes());
+        self.copy.add(piece);
+        Ok(())
+    }
+}
+
+/// The start of a line, as much as the store keeps of one, and the length of all of it.
+struct LineStart {
+    bytes: [u8; COPY],
+    /// How many of `bytes` are the line's.
     len: usize,
-    /// The bytes written in all, the copy's or not.
+    /// The bytes of the line in all, kept or not.
     total: usize,
 }
 
-impl<'a, W: Write> Tee<'a, W> {
-    fn new(console: &'a mut W, copy: &'a mut [u8]) -> Self {
+impl LineStart {
+    fn new() -> Self {
         Self {
-            console,
-            copy,
+            bytes: [0; COPY],
             len: 0,
             total: 0,
         }
     }
 
-    /// The copy kept so far, cut at a character boundary if the line was longer.
+    /// Adds the next piece of the line, keeping what still fits.
+    fn add(&mut self, piece: &str) {
+        let take = piece.len().min(COPY - self.len);
+        self.bytes[self.len..self.len + take].copy_from_slice(&piece.as_bytes()[..take]);
+        self.len += take;
+        self.total += piece.len();
+    }
+
+    /// The start kept, cut at a character boundary if the line was longer.
     fn text(&self) -> &str {
-        let kept = &self.copy[..self.len];
+        let kept = &self.bytes[..self.len];
         match std::str::from_utf8(kept) {
             Ok(text) => text,
             // Only the end can be a character cut in two: the pieces written whole are valid.
@@ -213,13 +260,6 @@ impl<'a, W: Write> Tee<'a, W> {
     }
 }
 
-impl<W: Write> fmt::Write for Tee<'_, W> {
-    fn write_str(&mut self, piece: &str) -> fmt::Result {
-        let _ = self.console.write_all(piece.as_bytes());
-        let take = piece.len().min(self.copy.len() - self.len);
-        self.copy[self.len..self.len + take].copy_from_slice(&piece.as_bytes()[..take]);
-        self.len += take;
-        self.total += piece.len();
-        Ok(())
-    }
-}
+/// How much of a line the store's copy holds: the most the store keeps of one. It may keep less,
+/// to make room for its cut marker, never more.
+const COPY: usize = logstore::MAX_TEXT;
