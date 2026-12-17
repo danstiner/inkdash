@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use link::{
     Begin, CaptureFeed, Captures, Facts, Fault, Feed, Link, NoLogs, Settings, Timing, Updates,
@@ -69,6 +69,8 @@ struct Told {
     script: Vec<Step>,
     /// It gives no part while this is set.
     hold: bool,
+    /// How many parts it has given.
+    served: usize,
 }
 
 type Shared = Arc<Mutex<Told>>;
@@ -101,6 +103,7 @@ impl Captures for Fake {
             return None;
         }
         self.given = Some(self.queue.pop_front()?);
+        self.told.lock().unwrap().served += 1;
         Some(match self.given.as_ref()? {
             Step::Begin(width, height, bytes) => Part::Begin {
                 width: *width,
@@ -125,9 +128,13 @@ impl Captures for Fake {
 
 /// The device, for one connection. It takes offered images into memory.
 fn device(port: u16, told: &Shared) -> thread::JoinHandle<Vec<u8>> {
+    device_timed(port, told, quick())
+}
+
+fn device_timed(port: u16, told: &Shared, timing: Timing) -> thread::JoinHandle<Vec<u8>> {
     let told = told.clone();
     thread::spawn(move || {
-        let (settings, timing) = (settings(port), quick());
+        let settings = settings(port);
         let mut captures = CaptureFeed::new(Fake::new(&told));
         let mut link = Link::new(4096);
         let mut taking = Taking::default();
@@ -395,6 +402,64 @@ fn a_device_that_cannot_capture_says_so() {
         hear(&mut ws, LONG),
         Heard::Captured(3, Step::Failed(_))
     ));
+    ws.close(None).ok();
+    handle.join().unwrap();
+}
+
+/// A capture of `pieces` pieces.
+fn long(pieces: u32) -> Vec<Step> {
+    let mut script = vec![Step::Begin(800, 600, 240_000)];
+    script.extend((0..pieces).map(|i| Step::Piece(vec![i as u8; 3000])));
+    script.push(Step::End(pieces, 3000 * pieces, 0xdead_beef));
+    script
+}
+
+#[test]
+fn a_long_capture_does_not_wait_a_read_timeout_per_part() {
+    let timing = Timing {
+        read: Duration::from_secs(5),
+        ..quick()
+    };
+    let script = long(60);
+    let told = told(script.clone(), false);
+    let (listener, port) = listener();
+    let handle = device_timed(port, &told, timing);
+    let mut ws = accept(&listener);
+    let started = Instant::now();
+    request(&mut ws, 5);
+    for step in script {
+        assert_eq!(hear(&mut ws, LONG), Heard::Captured(5, step));
+    }
+    // One read timeout would already be five seconds; the parts do not wait for one.
+    assert!(started.elapsed() < Duration::from_secs(2));
+    ws.close(None).ok();
+    handle.join().unwrap();
+}
+
+#[test]
+fn a_stalled_link_gets_no_more_parts_until_it_flushes() {
+    // The add-on does not read, so its receive buffer and the device's send buffer fill. The
+    // capture is far larger than both.
+    let pieces = 3000;
+    let script = long(pieces);
+    let told = told(script.clone(), false);
+    let timing = Timing {
+        connect: Duration::from_millis(500),
+        ..quick()
+    };
+    let (listener, port) = listener();
+    let handle = device_timed(port, &told, timing);
+    let mut ws = accept(&listener);
+    request(&mut ws, 6);
+    thread::sleep(Duration::from_secs(3));
+    let stalled = told.lock().unwrap().served;
+    assert!(stalled > 1 && stalled < pieces as usize / 2, "{stalled}");
+    thread::sleep(Duration::from_secs(1));
+    assert_eq!(told.lock().unwrap().served, stalled);
+    // Reading again lets the rest through, in order.
+    for step in script {
+        assert_eq!(hear(&mut ws, LONG), Heard::Captured(6, step));
+    }
     ws.close(None).ok();
     handle.join().unwrap();
 }
