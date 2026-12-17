@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod build;
+pub mod calendar;
 mod locale;
 mod log;
 mod secret;

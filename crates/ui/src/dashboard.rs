@@ -299,7 +299,7 @@ fn clock<'a>(state: &DashState<'a>) -> Option<Clock<'a>> {
     let filled = state.slots.iter().filter(|s| usize::from(s.id.0) == slot);
     match filled.last()?.widget {
         Widget::Clock(clock) => Some(clock),
-        Widget::Weather(_) | Widget::Unknown => None,
+        Widget::Weather(_) | Widget::Calendar(_) | Widget::Unknown => None,
     }
 }
 
@@ -309,7 +309,7 @@ fn weather(state: &DashState<'_>) -> Option<Forecast> {
     let filled = state.slots.iter().filter(|s| usize::from(s.id.0) == slot);
     match filled.last()?.widget {
         Widget::Weather(forecast) => Some(forecast),
-        Widget::Clock(_) | Widget::Unknown => None,
+        Widget::Clock(_) | Widget::Calendar(_) | Widget::Unknown => None,
     }
 }
 
