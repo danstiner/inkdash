@@ -19,6 +19,7 @@
 #![forbid(unsafe_code)]
 
 mod beacon;
+pub mod bench_boot;
 mod client;
 pub mod confirm;
 pub mod guard;
