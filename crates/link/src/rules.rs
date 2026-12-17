@@ -337,8 +337,9 @@ impl Link {
         self.logged.take()
     }
 
-    /// The add-on's last request for a capture, once. The session reads one frame per pass, so
-    /// at most one is waiting.
+    /// The add-on's last request for a capture, once. Only the latest is kept: frames heard
+    /// while an image pull holds the session's loop all reach `heard`. The add-on never sends a
+    /// second request while one is in flight, so nothing is lost in practice.
     pub fn take_capture(&mut self) -> Option<Capture> {
         self.capture.take()
     }

@@ -267,8 +267,9 @@ fn timed_out(e: &Error) -> bool {
 /// not acknowledged.
 ///
 /// `captures` answers the add-on's request for a capture, one at a time and never during a
-/// pull. On each pass a capture's next part is sent before a log batch. A connection that ends
-/// abandons a capture in progress.
+/// pull. On each pass a capture's parts are sent for as long as the source has one ready and
+/// the link takes it, then at most one log batch. A connection that ends abandons a capture in
+/// progress.
 #[allow(
     clippy::too_many_arguments,
     reason = "each one is a different thing the session needs"
@@ -440,10 +441,8 @@ fn run_session<S: Read + Write>(
         if let Some(request) = link.take_capture() {
             captures.requested(request);
         }
-        if let Some(frame) = captures.part()
-            && !send_frame(&mut ws, frame)
-        {
-            return closed("a capture part could not be sent");
+        if let Err(why) = send_captures(&mut ws, captures) {
+            return closed(why);
         }
         if let Some(frame) = logs.next(heard, Instant::now())
             && !send_frame(&mut ws, frame)
@@ -674,6 +673,28 @@ fn send_outcome<S: Read + Write>(ws: &mut WebSocket<S>, offer: &Offer, verdict: 
     }
 }
 
+/// Sends the capture's parts while the source has one ready, each flushed before the next is
+/// sent, so at most one part waits in the socket's buffer. A flush that would block ends the
+/// pass's parts; the next pass tries again before it sends anything.
+fn send_captures<S: Read + Write>(
+    ws: &mut WebSocket<S>,
+    captures: &mut CaptureFeed<impl Captures>,
+) -> Result<(), &'static str> {
+    loop {
+        match ws.flush() {
+            Ok(()) => {}
+            Err(e) if timed_out(&e) => return Ok(()),
+            Err(_) => return Err("a write failed"),
+        }
+        let Some(frame) = captures.part() else {
+            return Ok(());
+        };
+        if !send_frame(ws, frame) {
+            return Err("a capture part could not be sent");
+        }
+    }
+}
+
 /// Sends one encoded frame. A write that would block stays queued and goes out with the next
 /// flush.
 fn send_frame<S: Read + Write>(ws: &mut WebSocket<S>, frame: &[u8]) -> bool {
@@ -773,8 +794,9 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
 /// Never returns. `connect` opens a stream; `report` says what the device runs, asked after
 /// each connection opens (never for one that fails) and sent on it, and it must not block;
 /// `changed` says what it runs now, `Some` only when a fact may have changed, and a connection
-/// sends it again if it differs from what it sent; `updates` takes offered images (see `session`);
-/// `logs` sends the device's log lines and `captures` answers capture requests (see `session`); `sink` gets each change and must not block.
+/// sends it again if it differs from what it sent; `updates` takes offered images (see
+/// `session`); `logs` sends the device's log lines and `captures` answers capture requests (see
+/// `session`); `sink` gets each change and must not block.
 #[allow(
     clippy::too_many_arguments,
     reason = "each one is a different thing the link needs"
