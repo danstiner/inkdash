@@ -2,7 +2,8 @@
 # only counts and the model's own milliseconds, so they never flake. `device.` lines are checked
 # by scripts/budget-check.sh against a bench log (scripts/bench.sh runs it): ceilings,
 # except the `.lowest_free_bytes` lines, which are floors. The name ends in the unit.
-# Lowering a line belongs to the PR that fixes it; raising one is a reviewed change.
+# Tightening a line belongs to the PR that improves it; loosening one (raising a ceiling, lowering
+# a floor) is a reviewed change.
 
 # ci.screen_update.controller_commands counts the model's controller commands, not IT8951 words.
 # ci.press.touch_to_show_model_ms is 0: the look is prepared in advance, so no load comes before the show.
@@ -19,7 +20,8 @@ ci.screen_update.pixels_loaded 2628288
 ci.screen_update.controller_commands 2
 ci.press.touch_to_show_model_ms 0
 ci.screen_update.model_ms 1024
-# The device. lines come from one bench run of the firmware: the measure plus 15 %, floors minus 15 %.
+# The device. lines come from one bench run of the firmware: the measure plus 15 %, floors minus 15 %,
+# except internal_ram (below).
 # The `cold_us` lines take 30 %: a cold draw depends on the state of the heap.
 # One block a group: `page.<p>` (cold and warm draw, device page turn), `pure`, `load`, `change`,
 # `looks`, and the memory floors. `reduce_us` and `diff_us` are the slowest of their cases; `reduce_cut_us` is the clock's cut path alone.
@@ -49,10 +51,10 @@ device.change.checkbox_us 38725
 
 device.looks.controls_us 694783
 
-# internal_ram is not the measure less 15 %, but what the product needs: at its worst (Wi-Fi, the
-# link, a page drawn and an update pulled) the product had 71,948 bytes free when the bench run had
-# 144,579, so it sees about 72.6 KB less than the bench. 100,000 keeps the product at least about
-# 27 KB free, room for a thread stack or two and a large passing buffer.
+# internal_ram is set from what the product needs: at its worst (Wi-Fi, the link, its threads, a page
+# drawn and an update pulled) the product has about 73 KB less internal RAM free than the bench run,
+# so 100,000 keeps it at least about 27 KB free: a 16 KB thread stack and small buffers. Growth only
+# the product has (the network and the link) does not show here.
 device.internal_ram.lowest_free_bytes 100000
 
 device.psram.lowest_free_bytes 3885122
