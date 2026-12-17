@@ -3,7 +3,7 @@ use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
 use crate::locale::Locale;
-use crate::time::{TimeZone, UtcMillis};
+use crate::time::{TimeZone, UtcMillis, UtcSeconds};
 use crate::weather::Forecast;
 
 /// One local day: when it starts and how the clock writes it. The add-on writes the labels
@@ -11,7 +11,7 @@ use crate::weather::Forecast;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Day<'a> {
     #[n(0)]
-    pub starts: UtcMillis,
+    pub starts: UtcSeconds,
     #[n(1)]
     pub weekday: &'a str,
     #[n(2)]

@@ -402,7 +402,7 @@ impl Link {
 mod tests {
     use protocol::{
         Clock, ClockFormat, DashState, Day, LayoutId, Locale, Period, Slot, Slots, TimeFormat,
-        TimeZone, UtcMillis, Widget, encode, overview,
+        TimeZone, UtcMillis, UtcSeconds, Widget, encode, overview,
     };
 
     use super::*;
@@ -419,7 +419,7 @@ mod tests {
 
     fn day(starts: i64) -> Day<'static> {
         Day {
-            starts: UtcMillis(starts),
+            starts: UtcSeconds(starts),
             weekday: "Tuesday",
             date: "9 December",
         }
@@ -433,7 +433,7 @@ mod tests {
                 id: overview::TOP_1,
                 widget: Widget::Clock(Clock {
                     today: day(0),
-                    tomorrow: day(86_400_000),
+                    tomorrow: day(86_400),
                 }),
             }]),
             locale: None,

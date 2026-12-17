@@ -5,8 +5,8 @@
 use protocol::{
     AppSlot, CHUNK, Capture, Captured, Chunk, Context, FRAME_LIMIT, FRAME_TARGET, FromDevice, Held,
     Id, Kind, LOG_MAX, Log, Logged, Offer, Outcome, PIECE_MAX, Part, REASON_MAX, Reason, Report,
-    SlotState, TAG_MAX, Tag, TimeZone, TimeZoneChange, ToDevice, Using, UtcMillis, Verdict, Want,
-    Why, encode,
+    SlotState, TAG_MAX, Tag, TimeZone, TimeZoneChange, ToDevice, Using, UtcMillis, UtcSeconds,
+    Verdict, Want, Why, encode,
 };
 
 fn id() -> Id {
@@ -19,7 +19,7 @@ fn context() -> Context {
         tz: TimeZone {
             offset_s: i32::MIN,
             next: Some(TimeZoneChange {
-                at: UtcMillis(i64::MIN),
+                at: UtcSeconds(i64::MIN),
                 offset_s: i32::MIN,
             }),
         },
@@ -145,9 +145,9 @@ fn captured_begin() {
     let n = encode(&FromDevice::Captured(Captured {
         id: u32::MAX,
         part: Part::Begin {
-            width: u16::MAX,
+            width: u16::MAX - 3,
             height: u16::MAX,
-            bytes: u32::MAX,
+            bytes: (u16::MAX as u32 - 3) * u16::MAX as u32 / 2,
         },
     }))
     .len();
@@ -202,8 +202,8 @@ fn captured_piece_overhead() {
 /// clock with a locale; both span fragments on Thread, and neither is held to a limit.
 #[test]
 fn state_examples() {
-    assert_eq!(include_bytes!("fixtures/state-v1.cbor").len(), 98);
-    assert_eq!(include_bytes!("fixtures/state-v1-locale.cbor").len(), 176);
+    assert_eq!(include_bytes!("fixtures/state-v1.cbor").len(), 86);
+    assert_eq!(include_bytes!("fixtures/state-v1-locale.cbor").len(), 164);
 }
 
 /// Four full days and a current reading: the widest numbers and times. A state may
