@@ -830,6 +830,10 @@ fn sweep_draws(limit: usize) -> anyhow::Result<()> {
     let mut pipe = first_page();
     pipe.first(&zones);
     let first = t.elapsed();
+    // The first frame drew, so the pack did no harm: its crash guard comes down now, as in the
+    // product, or a threshold that ends in a restart would leave it up and every later boot
+    // would refuse the pack.
+    crate::ota::first_frame();
     let mut page = Gallery::default();
     let mut rounds = [Vec::new(), Vec::new()];
     for round in &mut rounds {
