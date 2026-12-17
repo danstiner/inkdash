@@ -1,4 +1,7 @@
-//! Writes gallery pages as PNGs, drawn as the panel will show them.
+//! Writes gallery pages as PNGs, drawn as the panel will show them, or the dashboard live from
+//! the add-on (`desktop live`).
+
+mod live;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -11,6 +14,9 @@ fn usage(problem: &str) -> ExitCode {
     eprintln!("desktop: {problem}");
     eprintln!("usage: desktop <view>|all <folder>");
     eprintln!("       desktop hashes");
+    eprintln!(
+        "       desktop live --host <host> --options <file> [--port <port>] [--name <name>] [--out <file>]"
+    );
     let names: Vec<&str> = ui::gallery::views().iter().map(|(name, _)| *name).collect();
     eprintln!("views: {}", names.join(", "));
     ExitCode::from(2)
@@ -20,6 +26,11 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args == ["hashes"] {
         return hashes();
+    }
+    if let Some((live, rest)) = args.split_first()
+        && live == "live"
+    {
+        return live::run(rest);
     }
     let [which, folder] = args.as_slice() else {
         return usage("expected a view and a folder");
@@ -49,7 +60,7 @@ fn main() -> ExitCode {
 }
 
 /// Before Slint starts on this thread.
-fn install_fonts() -> bool {
+pub(crate) fn install_fonts() -> bool {
     let result = ui::fonts::install();
     if let Err(e) = &result {
         eprintln!("desktop: fonts: {e}");

@@ -25,6 +25,8 @@ Designed to run for months on a battery, so you can put it wherever it's most us
 
 `cargo run -p desktop -- all out/gallery` draws every gallery page as the panel will show it, one PNG each.
 
+`cargo run -p desktop -- live --host <add-on host> --options <file>` connects to a running add-on as a device named `inkdash-desktop` and writes the dashboard, drawn from the add-on's states and the Mac's clock, to `out/live.png` (`--out` changes that; `--port` defaults to 8766). `--options` points at the JSON file with the add-on's `device_token`. It takes no updates, and runs until interrupted.
+
 The firmware in `firmware/` builds with `cd firmware && cargo build --release` after `scripts/patch-crates.sh` (run once) has made the patched crates in `.patched/`, using the `esp` Rust toolchain: `cargo install espup espflash@4 ldproxy`, then `espup install --toolchain-version 1.97.0.0`.
 
 `scripts/provision.sh`, run in your own terminal with the E1003 plugged in, writes the Wi-Fi network's name and password and the add-on's host, port and token to the device's `nvs` partition. It prints no value, and `scripts/flash.sh` never erases that partition.
