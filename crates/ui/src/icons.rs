@@ -3,7 +3,7 @@
 //! then layers separated by `;`. A layer is `f` (a fill), `e` (an even-odd fill), `s2` (a stroke
 //! as wide as the caller says) or `w<units>` (a stroke `units` grid units wide, scaled with the
 //! icon and never thinner than the caller's line), a space, and absolute `M L Q C Z` commands
-//! whose numbers have at most two decimals. A layer `d<units>` lists dots instead: a space, then
+//! whose numbers have at most three decimals. A layer `d<units>` lists dots instead: a space, then
 //! the centres as `x y` pairs. Each dot is a filled circle `units` grid units across, at least as
 //! wide as the caller's line, which a zero-length stroke would also give but only through the
 //! stroker's trigonometry, whose last bit differs between platforms.
@@ -45,7 +45,7 @@ pub const ICONS: [(&str, &str); 25] = [
     // Ours, our closed cloud over two bars, after Lucide `cloud-fog`.
     (
         "weather-fog",
-        "v1 24 28;w1.5 M7.45 16.5C4.96 16.33 3.08 14.19 3.25 11.7C3.42 9.21 5.56 7.33 8.05 7.5C9.17 5.49 11.43 4.38 13.71 4.74C15.99 5.1 17.8 6.84 18.25 9.1C19.96 9.57 21.12 11.15 21.04 12.92C20.97 14.69 19.69 16.17 17.95 16.5Z;w0.75 M6 20.13L18 20.13M6 23.63L18 23.63",
+        "v1 24 28;w1.5 M7.45 16.5C4.96 16.33 3.08 14.19 3.25 11.7C3.42 9.21 5.56 7.33 8.05 7.5C9.17 5.49 11.43 4.38 13.71 4.74C15.99 5.1 17.8 6.84 18.25 9.1C19.96 9.57 21.12 11.15 21.04 12.92C20.97 14.69 19.69 16.17 17.95 16.5Z;w0.75 M6 20.125L18 20.125M6 23.625L18 23.625",
     ),
     // Ours, our closed cloud over three dashes and dots, after Lucide `cloud-hail`.
     (
@@ -70,7 +70,7 @@ pub const ICONS: [(&str, &str); 25] = [
     // Ours, our closed cloud over four leaning strokes, after Lucide `cloud-rain-wind`.
     (
         "weather-pouring",
-        "v1 24 28;w1.5 M7.45 14.5C4.96 14.33 3.08 12.19 3.25 9.7C3.42 7.21 5.56 5.33 8.05 5.5C9.17 3.49 11.43 2.38 13.71 2.74C15.99 3.1 17.8 4.84 18.25 7.1C19.96 7.57 21.12 9.15 21.04 10.92C20.97 12.69 19.69 14.17 17.95 14.5Z;w1 M7.88 18L5.62 24M10.62 20L8.38 26M14.88 18L12.62 24M17.62 20L15.38 26",
+        "v1 24 28;w1.5 M7.45 14.5C4.96 14.33 3.08 12.19 3.25 9.7C3.42 7.21 5.56 5.33 8.05 5.5C9.17 3.49 11.43 2.38 13.71 2.74C15.99 3.1 17.8 4.84 18.25 7.1C19.96 7.57 21.12 9.15 21.04 10.92C20.97 12.69 19.69 14.17 17.95 14.5Z;w1 M7.875 18L5.625 24M10.625 20L8.375 26M14.875 18L12.625 24M17.625 20L15.375 26",
     ),
     // Ours, our closed cloud over three upright strokes, after Lucide `cloud-rain`.
     (
@@ -131,7 +131,7 @@ struct Icon {
     layers: Vec<Layer>,
 }
 
-/// A number of the form `-?digits[.digits]`, at most two decimals.
+/// A number of the form `-?digits[.digits]`, at most three decimals.
 fn number(text: &mut &str) -> Result<f32, String> {
     let s = text.trim_start_matches([' ', ',']);
     let end = s
@@ -141,7 +141,7 @@ fn number(text: &mut &str) -> Result<f32, String> {
     let digits = word.strip_prefix('-').unwrap_or(word);
     let (whole, frac) = digits.split_once('.').unwrap_or((digits, ""));
     let plain = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
-    if whole.len() + frac.len() == 0 || !plain(whole) || !plain(frac) || frac.len() > 2 {
+    if whole.len() + frac.len() == 0 || !plain(whole) || !plain(frac) || frac.len() > 3 {
         return Err(format!("bad number {word:?}"));
     }
     *text = rest;
@@ -617,13 +617,10 @@ mod tests {
 
     #[test]
     fn at_todays_size_a_rain_line_is_four_columns_a_fog_bar_three_rows_and_the_cloud_six() {
-        // The ink is whole pixels: no grey either side but the data's rounding, a few levels.
+        // The ink is whole pixels: no grey either side.
         let solid = |v: &[u8], n: usize, what: &str| {
-            assert_eq!(v.iter().filter(|&&a| a >= 128).count(), n, "{what}: {v:?}");
-            assert!(
-                v.iter().all(|&a| !(8..=247).contains(&a)),
-                "{what} has grey: {v:?}"
-            );
+            assert_eq!(v.len(), n, "{what}: {v:?}");
+            assert!(v.iter().all(|&a| a == 255), "{what} has grey: {v:?}");
         };
         // Three rain lines across row 84, under the cloud.
         solid(
@@ -640,7 +637,7 @@ mod tests {
         );
         solid(&inked(&fog, (48, 72), (0, 1), 40), 6, "the fog bars");
         // The first bar is 3 rows: nothing between the bars but paper.
-        let rows: Vec<_> = (72..112).filter(|&y| fog[y * 96 + 48] >= 128).collect();
+        let rows: Vec<_> = (72..112).filter(|&y| fog[y * 96 + 48] > 0).collect();
         assert_eq!(rows.windows(2).filter(|w| w[1] - w[0] > 1).count(), 1);
     }
 
