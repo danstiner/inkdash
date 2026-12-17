@@ -8,7 +8,7 @@ use std::cell::Cell;
 
 use protocol::{
     AppSlot, Chunk, FromDevice, Held, Id, Kind, Log, Logged, Offer, Outcome, Read, Reason, Report,
-    SlotState, Tag, ToDevice, Using, UtcMillis, Verdict, Want, Why, Widget, decode, encode,
+    SlotState, Tag, ToDevice, Using, UtcSeconds, Verdict, Want, Why, Widget, decode, encode,
     encode_into, overview, write_time,
 };
 
@@ -203,7 +203,7 @@ fn reads_without_allocating(bytes: &[u8], has_locale: bool) {
 
     let before = calls();
     let read = std::hint::black_box(decode::<ToDevice>(std::hint::black_box(bytes)));
-    let mut starts = UtcMillis(0);
+    let mut starts = UtcSeconds(0);
     let mut weekdays = 0;
     let mut clocks = 0;
     let mut periods = 0;
@@ -232,7 +232,7 @@ fn reads_without_allocating(bytes: &[u8], has_locale: bool) {
     }
     // Use the values so nothing is optimised away, then assert.
     let (weekdays, starts) = std::hint::black_box((weekdays, starts));
-    assert!(weekdays > 0 && starts > UtcMillis(0) && clocks == 1);
+    assert!(weekdays > 0 && starts > UtcSeconds(0) && clocks == 1);
     assert_eq!(
         (periods, written),
         if has_locale { (2, 11) } else { (0, 0) }

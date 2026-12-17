@@ -13,8 +13,8 @@ use addon::update::Offering;
 use link::{Begin, Facts, Fault, Heard, Lost, Pace, Peer, Pulled, Target};
 use protocol::{
     AppSlot, CHUNK, CURRENT, Context, FromDevice, Held, Hello, Id, Kind, Offer, Outcome, Read,
-    Reason, Report, Secret, SlotState, TimeZone, ToDevice, Using, UtcMillis, Verdict, Want, Why,
-    decode, encode,
+    Reason, Report, Secret, SlotState, TimeZone, ToDevice, Using, UtcMillis, UtcSeconds, Verdict,
+    Want, Why, decode, encode,
 };
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -84,12 +84,14 @@ async fn rig(name: &str, updates: Updates) -> Rig {
         listener,
         |_: &Hello, token: &Secret| token_matches(&Secret::new(TOKEN), token),
         rx,
-        || Context {
-            now: UtcMillis(0),
-            tz: TimeZone {
-                offset_s: 0,
-                next: None,
-            },
+        || {
+            Some(Context {
+                now: UtcMillis(0),
+                tz: TimeZone {
+                    offset_min: 0,
+                    next: None,
+                },
+            })
         },
         Timing {
             heartbeat_every: Duration::from_secs(60),
@@ -751,7 +753,7 @@ impl Session {
 
 fn state(date: &'static str) -> Arc<[u8]> {
     let day = |starts| protocol::Day {
-        starts: UtcMillis(starts),
+        starts: UtcSeconds(starts),
         weekday: "Tuesday",
         date,
     };
@@ -759,7 +761,7 @@ fn state(date: &'static str) -> Arc<[u8]> {
         context: Context {
             now: UtcMillis(0),
             tz: TimeZone {
-                offset_s: 0,
+                offset_min: 0,
                 next: None,
             },
         },
@@ -768,7 +770,7 @@ fn state(date: &'static str) -> Arc<[u8]> {
             id: protocol::overview::TOP_1,
             widget: protocol::Widget::Clock(protocol::Clock {
                 today: day(0),
-                tomorrow: day(86_400_000),
+                tomorrow: day(86_400),
             }),
         }]),
         locale: None,

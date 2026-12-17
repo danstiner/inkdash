@@ -2,7 +2,7 @@ use minicbor::Encoder;
 use protocol::{
     CURRENT, Clock, ClockFormat, Context, DashState, Day, Hello, LayoutId, Locale, Period, Periods,
     Read, Secret, Slot, SlotId, Slots, TimeFormat, TimeZone, TimeZoneChange, ToDevice, UtcMillis,
-    Version, Widget, decode, encode, overview,
+    UtcSeconds, Version, Widget, decode, encode, overview,
 };
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/state-v1.cbor");
@@ -12,7 +12,7 @@ const LOCALE_DIAG: &str = include_str!("fixtures/state-v1-locale.diag");
 
 fn day<'a>(starts: i64, weekday: &'a str, date: &'a str) -> Day<'a> {
     Day {
-        starts: UtcMillis(starts),
+        starts: UtcSeconds(starts),
         weekday,
         date,
     }
@@ -20,8 +20,8 @@ fn day<'a>(starts: i64, weekday: &'a str, date: &'a str) -> Day<'a> {
 
 fn clock() -> Clock<'static> {
     Clock {
-        today: day(1_765_238_400_000, "Tuesday", "9 December"),
-        tomorrow: day(1_765_324_800_000, "Wednesday", "10 December"),
+        today: day(1_765_238_400, "Tuesday", "9 December"),
+        tomorrow: day(1_765_324_800, "Wednesday", "10 December"),
     }
 }
 
@@ -29,10 +29,10 @@ fn context() -> Context {
     Context {
         now: UtcMillis(1_765_272_900_000),
         tz: TimeZone {
-            offset_s: 0,
+            offset_min: 0,
             next: Some(TimeZoneChange {
-                at: UtcMillis(1_772_000_000_000),
-                offset_s: 3_600,
+                at: UtcSeconds(1_772_000_000),
+                offset_min: 60,
             }),
         },
     }
@@ -147,8 +147,8 @@ fn put_day(e: &mut Encoder<&mut Vec<u8>>, starts: i64, weekday: &str, date: &str
 /// A clock as the wire writes it.
 fn put_clock(e: &mut Encoder<&mut Vec<u8>>) {
     e.array(2).unwrap();
-    put_day(e, 1_765_238_400_000, "Tuesday", "9 December", false);
-    put_day(e, 1_765_324_800_000, "Wednesday", "10 December", false);
+    put_day(e, 1_765_238_400, "Tuesday", "9 December", false);
+    put_day(e, 1_765_324_800, "Wednesday", "10 December", false);
 }
 
 /// A state message whose context and layout are `state()`'s, with the slots `slots` writes.
@@ -159,9 +159,9 @@ fn state_with_slots(slots: impl FnOnce(&mut Encoder<&mut Vec<u8>>)) -> Vec<u8> {
         e.array(2).unwrap().i32(0).unwrap();
         e.array(2)
             .unwrap()
-            .i64(1_772_000_000_000)
+            .i64(1_772_000_000)
             .unwrap()
-            .i32(3_600)
+            .i16(60)
             .unwrap();
         e.u16(0).unwrap();
         slots(e);
@@ -195,8 +195,8 @@ fn an_unknown_field_is_ignored() {
     e.array(3).unwrap(); // widget
     e.u8(0).unwrap();
     e.array(3).unwrap(); // clock
-    put_day(&mut e, 1_765_238_400_000, "Tuesday", "9 December", true);
-    put_day(&mut e, 1_765_324_800_000, "Wednesday", "10 December", true);
+    put_day(&mut e, 1_765_238_400, "Tuesday", "9 December", true);
+    put_day(&mut e, 1_765_324_800, "Wednesday", "10 December", true);
     e.str("clock extra").unwrap();
     e.str("widget extra").unwrap();
     e.str("slot extra").unwrap();
@@ -394,7 +394,7 @@ fn a_state_lists_its_slots_in_order() {
         context: Context {
             now: UtcMillis(1_765_272_900_000),
             tz: TimeZone {
-                offset_s: 0,
+                offset_min: 0,
                 next: None,
             },
         },
@@ -705,5 +705,25 @@ fn malformed_periods_fail_the_state_like_a_bad_clock() {
             decode::<ToDevice>(&locale_with_periods(periods)).is_err(),
             "{periods:02x?}"
         );
+    }
+}
+
+#[test]
+fn an_offset_beyond_sixteen_bits_does_not_decode() {
+    for (minutes, decodes) in [
+        (i64::from(i16::MAX), true),
+        (i64::from(i16::MIN), true),
+        (i64::from(i16::MAX) + 1, false),
+        (i64::from(i16::MIN) - 1, false),
+    ] {
+        let mut bytes = Vec::new();
+        Encoder::new(&mut bytes)
+            .array(2)
+            .unwrap()
+            .i64(minutes)
+            .unwrap()
+            .null()
+            .unwrap();
+        assert_eq!(minicbor::decode::<TimeZone>(&bytes).is_ok(), decodes);
     }
 }

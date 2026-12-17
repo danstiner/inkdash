@@ -73,7 +73,13 @@ where
         listener,
         move |_, given| server::token_matches(&token, given),
         state_rx,
-        move || shape::context(&zone_rx.borrow(), context_now()),
+        move || match shape::context(&zone_rx.borrow(), context_now()) {
+            Ok(context) => Some(context),
+            Err(refused) => {
+                log::error!("no time sent: {refused}");
+                None
+            }
+        },
         timing,
         offering,
     );

@@ -76,7 +76,7 @@ fn state(widget: Widget<'_>) -> DashState<'_> {
         context: Context {
             now: UtcMillis(MIDNIGHT * 1000),
             tz: TimeZone {
-                offset_s: 0,
+                offset_min: 0,
                 next: None,
             },
         },

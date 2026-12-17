@@ -14,7 +14,7 @@ use crate::ha::forecast::Period;
 use crate::ha::session::ANSWER_WITHIN;
 use crate::ha::states::{EntityId, States};
 use crate::server::Encoded;
-use crate::shape::{self, ClockLabels};
+use crate::shape::{self, ClockLabels, Refused};
 use crate::weather::{reading, without_stale_reading};
 
 /// A zone that falls back across midnight can have its next change at or before `now`;
@@ -50,10 +50,31 @@ pub fn wait(zone: &TimeZone, now: Timestamp) -> Duration {
         .max(LEAST_WAIT)
 }
 
-fn shaped(zone: &TimeZone, now: Timestamp, weather: Option<Forecast>) -> Encoded {
-    let labels = ClockLabels::at(zone, now);
-    let state = shape::state(shape::context(zone, now), labels.clock(), weather);
-    Some(protocol::encode(&ToDevice::State(state)).into())
+/// The state for `zone` at `now`, encoded, or why the zone cannot go on the wire.
+fn shaped(zone: &TimeZone, now: Timestamp, weather: Option<Forecast>) -> Result<Encoded, Refused> {
+    let labels = ClockLabels::at(zone, now)?;
+    let state = shape::state(shape::context(zone, now)?, labels.clock(), weather);
+    Ok(Some(protocol::encode(&ToDevice::State(state)).into()))
+}
+
+/// Replaces the state with the one `shaped` gives, and says whether it did. When the zone
+/// cannot go on the wire it logs an error and leaves the state as it was.
+fn send_state(
+    state: &watch::Sender<Encoded>,
+    zone: &TimeZone,
+    now: Timestamp,
+    weather: Option<Forecast>,
+) -> bool {
+    match shaped(zone, now, weather) {
+        Ok(encoded) => {
+            state.send_replace(encoded);
+            true
+        }
+        Err(refused) => {
+            log::error!("no state sent: {refused}");
+            false
+        }
+    }
 }
 
 /// The weather's inputs: the entity to show, the periods of its forecast, and the entity states
@@ -118,8 +139,9 @@ pub async fn run(
             waiting_for_weather =
                 due.is_none() && weather.is_some() && latest.is_none() && Instant::now() < deadline;
             if !waiting_for_weather {
-                state.send_replace(shaped(&zone, at, latest));
-                sent_weather = latest;
+                if send_state(&state, &zone, at, latest) {
+                    sent_weather = latest;
+                }
                 // The deadline moves only here: a change of `home` must not defer it.
                 due = Some(Instant::now() + wait(&zone, at) + MARGIN);
                 // The hourly checks start with the first state, when there is weather to check.
@@ -138,8 +160,8 @@ pub async fn run(
                 .and_then(|w| weather_to_send(&zone, at, w, sent_weather));
             if let Some(latest) = latest
                 && let Some(reason) = reason_to_send(sent_weather.as_ref(), &latest)
+                && send_state(&state, &zone, at, Some(latest))
             {
-                state.send_replace(shaped(&zone, at, Some(latest)));
                 sent_weather = Some(latest);
                 log::info!("weather sent: {reason}");
             }
@@ -491,7 +513,8 @@ mod tests {
                 &periods(),
                 entity.get(ENTITY),
             )),
-        );
+        )
+        .unwrap();
         assert!(first.is_some());
         assert_eq!(first, second);
         assert_eq!(first, expected);

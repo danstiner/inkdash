@@ -152,7 +152,7 @@ fn stale_at(forecast: &Forecast, tz: &TimeZone) -> UtcSeconds {
 #[cfg(test)]
 mod tests {
     use protocol::weather::DAYS_MAX;
-    use protocol::{Date, TimeZoneChange, UtcMillis};
+    use protocol::{Date, TimeZoneChange};
 
     use super::*;
 
@@ -169,17 +169,17 @@ mod tests {
     }
 
     const EST: TimeZone = TimeZone {
-        offset_s: -5 * 3600,
+        offset_min: -5 * 60,
         next: None,
     };
 
     /// A zone `before` hours from UTC until `at`, and `after` hours from then on.
-    fn changing(before: i32, at: UtcSeconds, after: i32) -> TimeZone {
+    fn changing(before: i16, at: UtcSeconds, after: i16) -> TimeZone {
         TimeZone {
-            offset_s: before * 3600,
+            offset_min: before * 60,
             next: Some(TimeZoneChange {
-                at: UtcMillis(at.0 * 1000),
-                offset_s: after * 3600,
+                at,
+                offset_min: after * 60,
             }),
         }
     }
@@ -230,10 +230,10 @@ mod tests {
     #[test]
     fn extreme_instants_do_not_panic() {
         let far = TimeZone {
-            offset_s: -5 * 3600,
+            offset_min: -5 * 60,
             next: Some(TimeZoneChange {
-                at: UtcMillis(i64::MIN),
-                offset_s: -4 * 3600,
+                at: UtcSeconds::MIN,
+                offset_min: -4 * 60,
             }),
         };
         for observed in [i64::MAX, i64::MAX - 100, i64::MIN, i64::MIN + 100].map(UtcSeconds) {

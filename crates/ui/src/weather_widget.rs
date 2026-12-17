@@ -257,7 +257,7 @@ mod tests {
     /// The view of `forecast` at `hour` of its first day, in a home at UTC.
     fn at_hour(forecast: &Forecast, hour: i64) -> Option<crate::weather::View<'static>> {
         let tz = TimeZone {
-            offset_s: 0,
+            offset_min: 0,
             next: None,
         };
         view(

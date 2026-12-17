@@ -373,7 +373,7 @@ impl Link {
 mod tests {
     use protocol::{
         Clock, ClockFormat, DashState, Day, LayoutId, Locale, Period, Slot, Slots, TimeFormat,
-        TimeZone, UtcMillis, Widget, encode, overview,
+        TimeZone, UtcMillis, UtcSeconds, Widget, encode, overview,
     };
 
     use super::*;
@@ -382,7 +382,7 @@ mod tests {
         Context {
             now: UtcMillis(at),
             tz: TimeZone {
-                offset_s: 3_600,
+                offset_min: 60,
                 next: None,
             },
         }
@@ -390,7 +390,7 @@ mod tests {
 
     fn day(starts: i64) -> Day<'static> {
         Day {
-            starts: UtcMillis(starts),
+            starts: UtcSeconds(starts),
             weekday: "Tuesday",
             date: "9 December",
         }
@@ -404,7 +404,7 @@ mod tests {
                 id: overview::TOP_1,
                 widget: Widget::Clock(Clock {
                     today: day(0),
-                    tomorrow: day(86_400_000),
+                    tomorrow: day(86_400),
                 }),
             }]),
             locale: None,
@@ -514,7 +514,7 @@ mod tests {
         let moved = encode(&ToDevice::State(DashState {
             context: Context {
                 tz: TimeZone {
-                    offset_s: 7_200,
+                    offset_min: 120,
                     next: None,
                 },
                 ..decoded.context
@@ -527,7 +527,7 @@ mod tests {
                 .all(|c| c != Change::State)
         );
         assert!(link.heard(&moved, t + s(2)).contains(Change::State));
-        assert_eq!(link.state().unwrap().context.tz.offset_s, 7_200);
+        assert_eq!(link.state().unwrap().context.tz.offset_min, 120);
     }
 
     fn decode_state(bytes: &[u8]) -> DashState<'_> {

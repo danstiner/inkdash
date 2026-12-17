@@ -158,7 +158,7 @@ pub struct Server<A, C> {
 impl<A, C> Server<A, C>
 where
     A: Fn(&Hello, &Secret) -> bool,
-    C: Fn() -> Context,
+    C: Fn() -> Option<Context>,
 {
     pub fn new(allow: A, state: watch::Receiver<Encoded>, context: C, timing: Timing) -> Self {
         Server {
@@ -279,7 +279,9 @@ where
         if !CURRENT.can_read(hello.protocol) {
             // The device reads our version as "update needed".
             let deadline = Instant::now() + quiet_limit;
-            if send(&mut ws, heartbeat((self.context)()), deadline).await {
+            if let Some(context) = (self.context)()
+                && send(&mut ws, heartbeat(context), deadline).await
+            {
                 let _ = timeout_at(deadline, ws.close(None)).await;
             }
             return;
@@ -301,11 +303,14 @@ where
             if let Some(bytes) = pending.take()
                 && last_sent.as_deref() != Some(&*bytes)
             {
-                let frame = Message::Binary(stamped(&bytes, (self.context)()).into());
-                if !send(&mut ws, frame, last_heard + quiet_limit).await {
-                    return;
+                // With no context there is no state to send, and the next state sent tries again.
+                if let Some(context) = (self.context)() {
+                    let frame = Message::Binary(stamped(&bytes, context).into());
+                    if !send(&mut ws, frame, last_heard + quiet_limit).await {
+                        return;
+                    }
+                    last_sent = Some(bytes);
                 }
-                last_sent = Some(bytes);
             }
             tokio::select! {
                 frame = ws.next() => {
@@ -368,9 +373,12 @@ where
                 }
                 _ = beat.tick() => {
                     let deadline = last_heard + quiet_limit;
-                    if !send(&mut ws, heartbeat((self.context)()), deadline).await
-                        || !send(&mut ws, Message::Ping(Bytes::new()), deadline).await
+                    if let Some(context) = (self.context)()
+                        && !send(&mut ws, heartbeat(context), deadline).await
                     {
+                        return;
+                    }
+                    if !send(&mut ws, Message::Ping(Bytes::new()), deadline).await {
                         return;
                     }
                 }
@@ -394,7 +402,7 @@ pub async fn serve<A, C>(
 ) -> Infallible
 where
     A: Fn(&Hello, &Secret) -> bool + Send + Sync + 'static,
-    C: Fn() -> Context + Send + Sync + 'static,
+    C: Fn() -> Option<Context> + Send + Sync + 'static,
 {
     let mut server = Server::new(allow, state, context, timing);
     if let Some(offering) = offering {
@@ -452,7 +460,7 @@ mod tests {
         let context = Context {
             now: UtcMillis(0),
             tz: TimeZone {
-                offset_s: 0,
+                offset_min: 0,
                 next: None,
             },
         };
