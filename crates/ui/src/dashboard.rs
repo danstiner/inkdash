@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use protocol::weather::Forecast;
-use protocol::{Clock, DashState, Day, TimeZone, UtcMillis, UtcSeconds, Widget};
+use protocol::{Clock, DashState, Date, Day, TimeZone, UtcMillis, UtcSeconds, Widget};
 
 use slint::ComponentHandle;
 
@@ -22,7 +22,7 @@ pub const WIDGETS: [WidgetKind; 9] = {
 };
 
 const DAY_MS: i64 = 86_400_000;
-const MINUTE_MS: i64 = 60_000;
+const MINUTE_S: i64 = 60;
 
 /// The default is a device that has seen nothing.
 #[derive(Clone, Copy, Debug, Default)]
@@ -55,12 +55,11 @@ pub struct ClockText {
 
 pub fn clock_text(seen: &Seen, widest: &mut Widest) -> ClockText {
     let day = shown(seen);
-    let (time, widest_hours, widest_minutes) = match (seen.state, seen.now) {
-        (Some(state), Some(now)) => {
-            let offset = offset_ms(&state.context.tz, now);
-            let minute = now.0.saturating_add(offset).rem_euclid(DAY_MS) / 60_000;
+    let (time, widest_hours, widest_minutes) = match state_now(seen) {
+        Some((state, now)) => {
+            let minute = state.context.tz.minute_of_day_at(now);
             let locale = state.locale.as_ref();
-            let time = clock::Time::at(locale, minute as u16);
+            let time = clock::Time::at(locale, minute);
             let hours = widest.hours(locale).to_string();
             (time, hours, widest.minutes().to_string())
         }
@@ -232,16 +231,16 @@ pub fn clock_slot(app: &App) -> render::Rect {
     )
 }
 
-/// The local day at `seen.now`, in days since the epoch; none before a state and a clock reading.
-pub fn local_date(seen: &Seen) -> Option<i64> {
-    let (state, now) = (seen.state?, seen.now?);
-    Some(local_day(now, offset_ms(&state.context.tz, now)))
+/// The local date at `seen.now`; none before a state and a clock reading.
+pub fn local_date(seen: &Seen) -> Option<Date> {
+    let (state, now) = state_now(seen)?;
+    Some(state.context.tz.date_at(now))
 }
 
 /// Whether the nightly cleanup is due: `today` is a later local day than `last_cleaned`, the
 /// day of the last cleanup or of the first look. A clock that steps back or stays on the day
 /// never makes it due again, and the labels, which come and go, do not matter.
-pub fn cleanup_due(today: i64, last_cleaned: Option<i64>) -> bool {
+pub fn cleanup_due(today: Date, last_cleaned: Option<Date>) -> bool {
     last_cleaned.is_some_and(|last| today > last)
 }
 
@@ -249,16 +248,16 @@ pub fn cleanup_due(today: i64, last_cleaned: Option<i64>) -> bool {
 /// the one it was last drawn for, and it is drawn again once `now` reaches `due`.
 ///
 /// A clock that was set back is before `due`. It holds the minute drawn while it is no more
-/// than `HOLD_BEFORE_MS` before that minute's start, and is drawn again when it is further
+/// than `HOLD_BEFORE_S` before that minute's start, and is drawn again when it is further
 /// back.
 ///
 /// With a time and no `due`, nothing was drawn for a time yet: it is drawn. With no time there
 /// is nothing to draw for. The caller asks only while it has a state to draw.
-pub fn needs_draw(due: Option<UtcMillis>, now: Option<UtcMillis>) -> bool {
+pub fn needs_draw(due: Option<UtcSeconds>, now: Option<UtcSeconds>) -> bool {
     match (due, now) {
         (Some(due), Some(now)) => {
-            let start = due.0.saturating_sub(MINUTE_MS);
-            now.0 >= due.0 || now.0 < start.saturating_sub(HOLD_BEFORE_MS)
+            let start = due - MINUTE_S;
+            now >= due || now < start - HOLD_BEFORE_S
         }
         (None, Some(_)) => true,
         (_, None) => false,
@@ -272,29 +271,27 @@ pub fn needs_draw(due: Option<UtcMillis>, now: Option<UtcMillis>) -> bool {
 /// for it would put the minute before on the panel and then the same minute again, so the
 /// minute drawn holds until the clock reaches its end. A step back that lands further before
 /// the minute's start than this is drawn.
-const HOLD_BEFORE_MS: i64 = MINUTE_MS;
+const HOLD_BEFORE_S: i64 = MINUTE_S;
 
-/// How long from `now` until `due`: no time when it is already past.
-pub fn wait_until(due: UtcMillis, now: UtcMillis) -> Duration {
-    Duration::from_millis(due.0.saturating_sub(now.0).max(0) as u64)
+/// How long from `now` until the start of the minute `due`: no time when it is already past.
+/// `now` keeps its milliseconds, so the wait ends on the minute's start.
+pub fn wait_until(due: UtcSeconds, now: UtcMillis) -> Duration {
+    let due_ms = due.0.saturating_mul(1000);
+    Duration::from_millis(due_ms.saturating_sub(now.0).max(0) as u64)
 }
 
 /// What the weather says at `seen.now`: none before a state and a clock reading, and none when
 /// the state has no forecast for the slot.
 pub fn weather_view<'a>(seen: &Seen<'a>) -> Option<View<'a>> {
-    let (state, now) = (seen.state?, seen.now?);
+    let (state, now) = state_now(seen)?;
     let forecast = weather(state)?;
-    weather::view(
-        &forecast,
-        state.locale.as_ref(),
-        &state.context.tz,
-        seconds(now),
-    )
+    weather::view(&forecast, state.locale.as_ref(), &state.context.tz, now)
 }
 
-/// `at` in whole seconds, as the weather has its instants.
-fn seconds(at: UtcMillis) -> UtcSeconds {
-    UtcSeconds(at.0.div_euclid(1000))
+/// The state and `now` in whole seconds, which is how the zone, the labels and the weather
+/// read an instant; none before a state and a clock reading.
+fn state_now<'a>(seen: &Seen<'a>) -> Option<(&'a DashState<'a>, UtcSeconds)> {
+    Some((seen.state?, seen.now?.seconds()))
 }
 
 /// The clock widget in its slot: the last one, when the state fills the slot twice.
@@ -317,35 +314,26 @@ fn weather(state: &DashState<'_>) -> Option<Forecast> {
     }
 }
 
-/// When tomorrow ends, which the clock does not say: a day after it starts, less what the
-/// offset gains in that day.
-fn tomorrow_ends(clock: &Clock, tz: &TimeZone) -> UtcMillis {
-    let start = clock.tomorrow.starts;
-    let later = UtcMillis(start.0.saturating_add(DAY_MS));
-    let gained = i64::from(tz.offset_s_at(later)) - i64::from(tz.offset_s_at(start));
-    UtcMillis(later.0.saturating_sub(gained * 1000))
+/// When tomorrow ends, which the clock does not say: the start of the local day after the one
+/// it starts on.
+fn tomorrow_ends(clock: &Clock, tz: &TimeZone) -> UtcSeconds {
+    tz.day_start(
+        tz.date_at(clock.tomorrow.starts.seconds())
+            .saturating_add(1),
+    )
 }
 
 /// None once tomorrow is over: the clock's labels are stale, and a wrong date is worse than none.
 fn shown<'a>(seen: &Seen<'a>) -> Option<Day<'a>> {
-    let (state, now) = (seen.state?, seen.now?);
+    let (state, now) = state_now(seen)?;
     let clock = clock(state)?;
     if now >= tomorrow_ends(&clock, &state.context.tz) {
         return None;
     }
     let started = [clock.today, clock.tomorrow]
         .into_iter()
-        .filter(|d| d.starts <= now);
+        .filter(|d| d.starts.seconds() <= now);
     started.max_by_key(|d| d.starts)
-}
-
-fn offset_ms(tz: &TimeZone, now: UtcMillis) -> i64 {
-    i64::from(tz.offset_s_at(now)) * 1000
-}
-
-/// The local day holding `at`, in days since the epoch.
-fn local_day(at: UtcMillis, offset: i64) -> i64 {
-    at.0.saturating_add(offset).div_euclid(DAY_MS)
 }
 
 #[cfg(test)]
@@ -442,12 +430,12 @@ mod tests {
     #[test]
     fn the_cleanup_is_due_once_for_each_new_local_day() {
         // The first look only notes the day.
-        assert!(!cleanup_due(100, None));
-        assert!(!cleanup_due(100, Some(100)));
-        assert!(cleanup_due(101, Some(100)));
+        assert!(!cleanup_due(Date(100), None));
+        assert!(!cleanup_due(Date(100), Some(Date(100))));
+        assert!(cleanup_due(Date(101), Some(Date(100))));
         // A gap of days is one cleanup, and a clock that steps back asks for none.
-        assert!(cleanup_due(105, Some(100)));
-        assert!(!cleanup_due(99, Some(100)));
+        assert!(cleanup_due(Date(105), Some(Date(100))));
+        assert!(!cleanup_due(Date(99), Some(Date(100))));
     }
 
     #[test]
@@ -463,10 +451,10 @@ mod tests {
         // WEDNESDAY is the local midnight: 23:00 UTC, an hour ahead.
         let midnight = at(WEDNESDAY);
         let before = at(WEDNESDAY - 1);
-        assert_eq!(local(&midnight), local(&before) + 1);
+        assert_eq!(local(&midnight), local(&before).saturating_add(1));
         // Days on, with the labels gone: the date still moves, as the minutes do.
         let later = at(WEDNESDAY + 9 * 24 * HOUR);
-        assert_eq!(local(&later), local(&midnight) + 9);
+        assert_eq!(local(&later), local(&midnight).saturating_add(9));
         assert_eq!(clock_text(&later, &mut widest()).date, "");
         assert!(cleanup_due(local(&later), Some(local(&midnight))));
         assert_eq!(local_date(&Seen::default()), None);
@@ -486,6 +474,58 @@ mod tests {
         // Before today starts and once tomorrow is over, the clock names no day.
         assert_eq!(at(-1), named("", ""));
         assert_eq!(at(48 * HOUR), named("", ""));
+    }
+
+    #[test]
+    fn a_tomorrow_that_starts_at_one_ends_at_the_local_midnight() {
+        // The clocks skip midnight: at 00:00 local they go forward to 01:00, so a day that
+        // starts at the change is 23 hours long, and tomorrow starts at 01:00.
+        let mut state = state(None);
+        let change = WEDNESDAY + 24 * HOUR;
+        state.context.tz.next = Some(TimeZoneChange {
+            at: UtcMillis(change),
+            offset_s: 7_200,
+        });
+        let clock = Clock {
+            today: day(WEDNESDAY, "Wednesday", "30 September"),
+            tomorrow: day(change, "Thursday", "1 October"),
+        };
+        state.slots = vec![Slot {
+            id: overview::TOP_1,
+            widget: Widget::Clock(clock),
+        }]
+        .into();
+        let at = |now| clock_text(&seen(&state, now), &mut widest()).weekday;
+        // Thursday runs from 01:00 to the next midnight, 23 hours.
+        assert_eq!(at(24 * HOUR), "Thursday");
+        assert_eq!(at(47 * HOUR - 1), "Thursday");
+        assert_eq!(at(47 * HOUR), "");
+    }
+
+    /// The Thursday labels' end, in hours after WEDNESDAY, in a home whose offset changes to
+    /// `offset_s` two hours into Thursday.
+    fn thursday_ends_after_a_change_to(offset_s: i32) -> i64 {
+        let mut state = state(None);
+        state.context.tz.next = Some(TimeZoneChange {
+            at: UtcMillis(WEDNESDAY + 26 * HOUR),
+            offset_s,
+        });
+        let at = |now| clock_text(&seen(&state, now), &mut widest()).weekday;
+        let hours = (24..60).find(|h| at(h * HOUR) != "Thursday").unwrap();
+        assert_eq!(at(hours * HOUR - 1), "Thursday");
+        hours
+    }
+
+    #[test]
+    fn tomorrow_ends_at_the_local_midnight_when_the_clocks_fall_back_in_it() {
+        // At 02:00 the clocks go back to 01:00: Thursday is 25 hours long.
+        assert_eq!(thursday_ends_after_a_change_to(0), 24 + 25);
+    }
+
+    #[test]
+    fn tomorrow_ends_at_the_local_midnight_when_the_clocks_spring_forward_in_it() {
+        // At 02:00 the clocks go forward to 03:00: Thursday is 23 hours long.
+        assert_eq!(thursday_ends_after_a_change_to(7_200), 24 + 23);
     }
 
     #[test]
@@ -646,37 +686,38 @@ mod tests {
     #[test]
     fn the_dashboard_is_drawn_again_when_the_clock_leaves_the_minute_drawn() {
         // Drawn for the minute from 600 s to 660 s.
-        let (start, due) = (600_000, 660_000);
-        let needs = |now| needs_draw(Some(UtcMillis(due)), Some(UtcMillis(now)));
+        let (start, due) = (600, 660);
+        let needs = |now| needs_draw(Some(UtcSeconds(due)), Some(UtcSeconds(now)));
         assert!(!needs(start));
         assert!(!needs(due - 1));
         assert!(needs(due));
         // A clock set forward past the minute's end is drawn.
-        assert!(needs(due + 30_000));
+        assert!(needs(due + 30));
         // A clock set back holds the minute drawn, up to the bound before its start.
         assert!(!needs(start - 1));
-        assert!(!needs(start - HOLD_BEFORE_MS));
-        // A millisecond further back it is drawn.
-        assert!(needs(start - HOLD_BEFORE_MS - 1));
-        assert!(needs(start - 7_200_000));
+        assert!(!needs(start - HOLD_BEFORE_S));
+        // A second further back it is drawn.
+        assert!(needs(start - HOLD_BEFORE_S - 1));
+        assert!(needs(start - 7_200));
         // The clock's first setting: there is a time, and nothing was drawn for one.
-        assert!(needs_draw(None, Some(UtcMillis(start))));
+        assert!(needs_draw(None, Some(UtcSeconds(start))));
         // Before it there is no time to draw for.
         assert!(!needs_draw(None, None));
         // The ends of the range do not panic.
         for due in [i64::MIN, i64::MAX] {
-            let _ = needs_draw(Some(UtcMillis(due)), Some(UtcMillis(0)));
+            let _ = needs_draw(Some(UtcSeconds(due)), Some(UtcSeconds(0)));
         }
     }
 
     #[test]
     fn the_wait_is_the_time_left_to_the_due_time() {
-        let wait = |due, now| wait_until(UtcMillis(due), UtcMillis(now)).as_millis();
-        assert_eq!(wait(60_000, 0), 60_000);
-        assert_eq!(wait(60_000, 59_999), 1);
-        assert_eq!(wait(60_000, 60_000), 0);
+        let wait = |due, now| wait_until(UtcSeconds(due), UtcMillis(now)).as_millis();
+        assert_eq!(wait(60, 0), 60_000);
+        assert_eq!(wait(60, 59_999), 1);
+        assert_eq!(wait(60, 60_000), 0);
         // A due time that passed while the cycle ran waits no time.
-        assert_eq!(wait(60_000, 60_020), 0);
+        assert_eq!(wait(60, 60_020), 0);
         assert_eq!(wait(i64::MIN, i64::MAX), 0);
+        assert!(wait(i64::MAX, i64::MIN) > 0);
     }
 }

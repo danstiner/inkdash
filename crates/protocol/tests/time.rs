@@ -68,22 +68,71 @@ fn an_instant_in_milliseconds_prints_as_utc() {
 
 #[test]
 fn the_next_minute_starts_strictly_after_the_instant() {
-    let next = |at| UtcMillis(at).next_minute().0;
+    let next = |at| UtcSeconds(at).next_minute().0;
     // Inside a minute.
-    assert_eq!(next(1), 60_000);
-    assert_eq!(next(59_999), 60_000);
-    assert_eq!(next(90_000), 120_000);
+    assert_eq!(next(1), 60);
+    assert_eq!(next(59), 60);
+    assert_eq!(next(90), 120);
     // At the start of a minute it is the minute after.
-    assert_eq!(next(0), 60_000);
-    assert_eq!(next(60_000), 120_000);
+    assert_eq!(next(0), 60);
+    assert_eq!(next(60), 120);
     // Before 1970.
     assert_eq!(next(-1), 0);
-    assert_eq!(next(-60_000), 0);
-    assert_eq!(next(-60_001), -60_000);
+    assert_eq!(next(-60), 0);
+    assert_eq!(next(-61), -60);
     // The ends of the range: the first minute that starts in it, and no further than its
     // last instant.
-    assert_eq!(next(i64::MIN), (i64::MIN / 60_000) * 60_000);
+    assert_eq!(next(i64::MIN), (i64::MIN / 60) * 60);
     assert_eq!(next(i64::MAX), i64::MAX);
+}
+
+#[test]
+fn the_second_holding_an_instant_in_milliseconds_rounds_toward_the_past() {
+    let seconds = |ms| UtcMillis(ms).seconds().0;
+    assert_eq!(seconds(0), 0);
+    assert_eq!(seconds(999), 0);
+    assert_eq!(seconds(1000), 1);
+    assert_eq!(seconds(-1), -1);
+    assert_eq!(seconds(-1000), -1);
+    assert_eq!(seconds(-1001), -2);
+    assert_eq!(seconds(i64::MIN), i64::MIN.div_euclid(1000));
+    assert_eq!(seconds(i64::MAX), i64::MAX / 1000);
+}
+
+#[test]
+fn the_minute_of_the_day_is_the_local_one() {
+    let minute = |tz: &TimeZone, at| tz.minute_of_day_at(UtcSeconds(at));
+    // Midnight and the last minute of the day.
+    assert_eq!(minute(&EST, 5 * 3600), 0);
+    assert_eq!(minute(&EST, 5 * 3600 - 1), 23 * 60 + 59);
+    assert_eq!(minute(&EST, 5 * 3600 + 59), 0);
+    assert_eq!(minute(&EST, 5 * 3600 + 60), 1);
+    // Before 1970: 19:00 local on the 31st of December 1969.
+    assert_eq!(minute(&EST, 0), 19 * 60);
+    assert_eq!(minute(&EST, -1), 18 * 60 + 59);
+    assert_eq!(minute(&EST, -86_400), 19 * 60);
+    // A zone 5:45 ahead.
+    let nepal = TimeZone {
+        offset_s: 5 * 3600 + 45 * 60,
+        next: None,
+    };
+    assert_eq!(minute(&nepal, 0), 5 * 60 + 45);
+    assert_eq!(minute(&nepal, 18 * 3600 + 14 * 60 + 59), 23 * 60 + 59);
+    assert_eq!(minute(&nepal, 18 * 3600 + 15 * 60), 0);
+    // The ends of the range stay a minute of the day.
+    assert!(minute(&EST, i64::MIN) < 1440);
+    assert!(minute(&EST, i64::MAX) < 1440);
+}
+
+#[test]
+fn the_minute_of_the_day_follows_a_change_of_offset() {
+    // At local midnight on the 9th of December the clocks go forward an hour, to 01:00.
+    let change = utc(2026, 12, 9, 0, 0);
+    let tz = changing(0, change, 1);
+    let minute = |at| tz.minute_of_day_at(at);
+    assert_eq!(minute(change - 60), 23 * 60 + 59);
+    assert_eq!(minute(change), 60);
+    assert_eq!(minute(change + 60), 61);
 }
 
 #[test]
