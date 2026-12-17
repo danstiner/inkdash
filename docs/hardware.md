@@ -42,6 +42,15 @@ Measured on the board:
 - Register reads do work during a waveform.
 - A load can be rotated by 0, 90, 180 or 270° using the low two bits of its format word. There is no mirror setting, so the left-to-right mirror has to be done in software.
 
+### Reading the image memory
+
+- `It8951::read_area` reads an area of the image memory back, at 10 MHz. It returns the words in the packing a load sends (four pixels to a word, row after row), so a read of an area just loaded gives back the loaded words, on a mirrored panel too: the mirror is only in the area's position, and words are never reordered.
+- A read is a command (address, length as 32 bits), a start command, one frame of words, and an end command. The words from the area's first to its last are read in bursts and those between its rows are dropped, so a narrow area costs the clock of the rows it spans, not a command pair a row.
+- Whether the memory holds four bits a pixel, in rows of the screen's width, so that a read equals the load: to be measured (`bench,clock`, `memory read` lines).
+- Whether a burst longer than 4,096 words reads right: to be measured.
+- Time of a whole-screen read (657,072 words) at each burst length: to be measured.
+- Time of a 400 × 100 px read at each burst length: to be measured.
+
 ## Update areas
 
 Measured on the board:

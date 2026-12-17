@@ -34,7 +34,7 @@ const FORMAT_4_BIT: u16 = 2 << 4;
 /// Longest run of pixel bytes the firmware sends in one write: its bus's transfer size.
 pub const CHUNK: usize = 4092;
 
-/// Longest run of words read back in one burst.
+/// Longest run of words read back in one burst, until `set_read_burst` says otherwise.
 const READ_BURST: usize = 4096;
 /// Words copied out of the bus at a time in a read.
 const READ_CHUNK: usize = 256;
@@ -191,6 +191,8 @@ pub struct It8951<SPI, CS, RDY, RST, D> {
     rst: RST,
     delay: D,
     mirror_x: bool,
+    /// Longest run of words one memory read command asks for.
+    read_burst: usize,
     /// Set by `init`; zero before, so every area is off the screen.
     width: u16,
     height: u16,
@@ -213,6 +215,7 @@ where
             rst,
             delay,
             mirror_x: false,
+            read_burst: READ_BURST,
             width: 0,
             height: 0,
             image_buffer: 0,
@@ -282,15 +285,32 @@ where
 
     /// Reads `out.len()` words in one frame: preamble, then the dummy word, then the data.
     fn read(&mut self, out: &mut [u16]) -> Result<(), Error<SPI::Error>> {
+        let mut filled = 0;
+        self.read_words(out.len(), |words| {
+            out[filled..][..words.len()].copy_from_slice(words);
+            filled += words.len();
+        })
+    }
+
+    /// Reads `len` words in one frame, handing them to `sink` in runs of up to `READ_CHUNK`.
+    fn read_words(
+        &mut self,
+        len: usize,
+        sink: impl FnMut(&[u16]),
+    ) -> Result<(), Error<SPI::Error>> {
         self.wait_ready()?;
         self.select()?;
-        let read = self.read_frame(out);
+        let read = self.read_frame(len, sink);
         let flushed = self.spi.flush().map_err(Error::Spi);
         self.deselect()?;
         read.and(flushed)
     }
 
-    fn read_frame(&mut self, out: &mut [u16]) -> Result<(), Error<SPI::Error>> {
+    fn read_frame(
+        &mut self,
+        len: usize,
+        mut sink: impl FnMut(&[u16]),
+    ) -> Result<(), Error<SPI::Error>> {
         self.spi
             .write(&PREAMBLE_READ.to_be_bytes())
             .map_err(Error::Spi)?;
@@ -298,12 +318,16 @@ where
         self.spi.read(&mut [0u8; 2]).map_err(Error::Spi)?;
         self.wait_ready()?;
         let mut bytes = [0u8; 2 * READ_CHUNK];
-        for chunk in out.chunks_mut(READ_CHUNK) {
-            let bytes = &mut bytes[..chunk.len() * 2];
-            self.spi.read(bytes).map_err(Error::Spi)?;
-            for (slot, pair) in chunk.iter_mut().zip(bytes.as_chunks::<2>().0) {
+        let mut words = [0u16; READ_CHUNK];
+        let mut left = len;
+        while left > 0 {
+            let n = left.min(READ_CHUNK);
+            self.spi.read(&mut bytes[..n * 2]).map_err(Error::Spi)?;
+            for (slot, pair) in words.iter_mut().zip(bytes.as_chunks::<2>().0) {
                 *slot = u16::from_be_bytes(*pair);
             }
+            sink(&words[..n]);
+            left -= n;
         }
         Ok(())
     }
@@ -348,22 +372,51 @@ where
         self.write_register(REG_IMAGE_ADDRESS + 2, (address >> 16) as u16)
     }
 
-    /// Reads `out.len()` words of the image memory back, from `offset` words past the image
-    /// buffer, at the bus's own clock. The words are only meant to be compared with other reads.
-    /// For tests and the bench.
-    #[doc(hidden)]
-    pub fn read_memory(&mut self, offset: u32, out: &mut [u16]) -> Result<(), Error<SPI::Error>> {
-        let mut at = self.image_buffer + 2 * offset;
-        for chunk in out.chunks_mut(READ_BURST) {
-            let len = chunk.len() as u32;
+    /// Sets the longest run of words one read command asks for (at least 1). The length goes to
+    /// the controller as 32 bits.
+    pub fn set_read_burst(&mut self, words: usize) {
+        self.read_burst = words.clamp(1, u32::MAX as usize);
+    }
+
+    /// Reads the area of the image memory back, at the bus's own clock. `out` takes the words as
+    /// a load of the area sends them: four pixels to a word, row after row, so a read of an
+    /// area just loaded gives back the loaded words, mirrored panel or not. The mirror is
+    /// undone only in the area's position, as a load does it: the words are never reordered.
+    /// The area must fit the screen on the 4 px grid and `out` must hold `w / 4 * h` words, or
+    /// this is `Error::Area` before anything is sent.
+    ///
+    /// The memory is one run of words, a row after another. The words from the area's first to
+    /// its last are read in bursts, and those between its rows are dropped.
+    pub fn read_area(&mut self, area: Area, out: &mut [u16]) -> Result<(), Error<SPI::Error>> {
+        let sent = self.controller_area(area, Some(out.len()))?;
+        let stride = usize::from(self.width / 4);
+        let width = usize::from(sent.w / 4);
+        let first = usize::from(sent.y) * stride + usize::from(sent.x / 4);
+        let span = (usize::from(sent.h) - 1) * stride + width;
+        let mut at = self.image_buffer + 2 * first as u32;
+        let mut done = 0;
+        while done < span {
+            let len = (span - done).min(self.read_burst);
+            let n = len as u32;
             self.command(
                 CMD_READ_MEMORY,
-                &[at as u16, (at >> 16) as u16, len as u16, (len >> 16) as u16],
+                &[at as u16, (at >> 16) as u16, n as u16, (n >> 16) as u16],
             )?;
             self.command(CMD_READ_MEMORY_START, &[])?;
-            self.read(chunk)?;
-            self.command(CMD_READ_MEMORY_END, &[])?;
-            at += 2 * len;
+            let mut place = done;
+            let read = self.read_words(len, |words| {
+                for word in words {
+                    if place % stride < width {
+                        out[place / stride * width + place % stride] = *word;
+                    }
+                    place += 1;
+                }
+            });
+            // The burst is ended even when its read failed.
+            let ended = self.command(CMD_READ_MEMORY_END, &[]);
+            read.and(ended)?;
+            at += 2 * n;
+            done += len;
         }
         Ok(())
     }
