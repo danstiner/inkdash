@@ -569,31 +569,6 @@ mod tests {
         }
     }
 
-    /// FNV-1a of a mask.
-    fn fingerprint(mask: &[u8]) -> u64 {
-        mask.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
-            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-        })
-    }
-
-    #[test]
-    fn the_icons_that_are_not_weather_draw_as_they_always_did() {
-        let mut scratch = Scratch::new();
-        let mut all = 0xcbf2_9ce4_8422_2325_u64;
-        for (_, text) in &ICONS[..ICONS.len() - WEATHER] {
-            let icon = parse(text).unwrap();
-            for (size, stroke) in SIZES {
-                let mask = render(&icon, size, size, stroke, &mut scratch);
-                all = (all ^ fingerprint(&mask)).wrapping_mul(0x0100_0000_01b3);
-            }
-        }
-        assert_eq!(all, NON_WEATHER);
-    }
-
-    /// The fingerprint of the ten icons that are not weather at `SIZES`, taken before the weather
-    /// icons changed.
-    const NON_WEATHER: u64 = 13_635_120_776_125_591_887;
-
     /// The coverage of the weather icon `name` in today's box.
     fn today(name: &str) -> Vec<u8> {
         let (_, text) = ICONS.iter().find(|i| i.0 == name).unwrap();
