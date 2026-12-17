@@ -21,7 +21,7 @@ use esp_idf_svc::log::EspIdfLogFilter;
 use esp_idf_svc::sys::{ESP_ERR_INVALID_ARG, EspError};
 use esp_idf_svc::wifi::{AuthMethod, BlockingWifi, ClientConfiguration, Configuration, EspWifi};
 use link::report::{Facts, report};
-use link::{Change, Due, Link, NOTE_EVERY, Note, Owed, Settings, Status, Streak, Timing, Wifi};
+use link::{Change, Link, NOTE_EVERY, Note, Settings, Status, Streak, Timing, UiAction, Wifi};
 use log::LevelFilter;
 
 use crate::io::Waker;
@@ -264,8 +264,8 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
     let connected = Cell::new(None::<Instant>);
     let tcp_began = Cell::new(None::<Instant>);
     let first_state = Cell::new(false);
-    // What the frame in hand owes the UI.
-    let owed = RefCell::new(Owed::new());
+    // What the frame in hand needs from the UI.
+    let pending = RefCell::new(UiAction::Nothing);
     let mut failing = Streak::new(NOTE_EVERY);
     let connect = |s: &Settings| -> io::Result<_> {
         if !up_now.load(Ordering::Acquire) {
@@ -298,7 +298,7 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
     };
     let sink = |change: Change, link: &Link| {
         // A frame, a state, or a status of online or update needed is the add-on speaking. The mark
-        // ends with the post or wake that follows, so the UI takes both together.
+        // ends with the post or poll that follows, so the UI takes both together.
         let speaking = matches!(
             change,
             Change::Heard | Change::State | Change::Status(Status::Online | Status::UpdateNeeded)
@@ -308,18 +308,20 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
         if speaking {
             crate::ota::contact();
         }
-        let cleared = speaking && waker.clear_offline();
-        // The add-on's time sets the clock. The frame owes the UI a wake for it, and the UI
-        // then works out its wait on the clock as it is.
+        if speaking && waker.clear_offline() {
+            pending.borrow_mut().clear_offline();
+        }
+        // The add-on's time sets the clock. The frame needs a poll from the UI for it, and the
+        // UI then works out its wait on the clock as it is.
         if change == Change::Time
             && let Some(beacon) = link.time_beacon()
         {
             clock::set(beacon);
         }
-        match owed.borrow_mut().change(change, cleared) {
-            Due::Nothing => {}
-            Due::Wake => waker.wake(),
-            Due::Post => post(waker, link),
+        match pending.borrow_mut().link_update(change) {
+            UiAction::Nothing => {}
+            UiAction::Poll => waker.wake(),
+            UiAction::PostState => post(waker, link),
         }
         match change {
             Change::Connected => {
