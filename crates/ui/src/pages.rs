@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 /// How long an open page may go untouched before it closes.
-pub const IDLE_CLOSE: Duration = Duration::from_secs(15 * 60);
+pub const IDLE_CLOSE: Duration = Duration::from_secs(60 * 60);
 
 /// The full-screen page open over the dashboard, if any, and when it was last touched.
 ///
