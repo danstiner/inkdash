@@ -25,7 +25,9 @@ fn start_wanting(fake: &Fake, wanted: Vec<EntityId>) -> (JoinHandle<Fatal>, watc
     let (states, _) = watch::channel(States::default());
     let url = fake.url.clone();
     let task =
-        tokio::spawn(async move { run(&url, Secret::new(TOKEN), tx, states, wanted, None).await });
+        tokio::spawn(
+            async move { run(&url, Secret::new(TOKEN), tx, states, wanted, None, None).await },
+        );
     (task, rx)
 }
 
@@ -195,6 +197,7 @@ fn start_forecast_wanting(
             states,
             wanted,
             Some(weather),
+            None,
         )
         .await
     });

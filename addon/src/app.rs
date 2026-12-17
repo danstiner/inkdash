@@ -90,7 +90,8 @@ where
                     out: periods_tx,
                     retry_first: ha::session::FORECAST_RETRY_FIRST,
                 });
-                let ended = ha::run(&url, token, home_tx, states_tx, Vec::new(), weather).await;
+                let ended =
+                    ha::run(&url, token, home_tx, states_tx, Vec::new(), weather, None).await;
                 format!("the Home Assistant client ended: {ended:?}")
             }
             // The sender stays, so the fixed home stays the home.

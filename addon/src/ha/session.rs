@@ -3,9 +3,12 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use protocol::Secret;
 use serde_json::{Value, json};
 
+use super::calendar::{self, Window};
 use super::states::EntityId;
 
 /// How long a command, or the sign-in, may go unanswered.
@@ -22,6 +25,18 @@ pub const FORECAST_RETRY_LAST: Duration = Duration::from_secs(600);
 /// stops. Integrations push about hourly at the slowest, so three hours of silence is a dead
 /// subscription; a needless resubscribe costs one message and returns the current forecast.
 pub const FORECAST_SILENT_FOR: Duration = Duration::from_secs(3 * 3600);
+/// The wait before a refused calendar subscription is tried again; each refusal doubles it.
+pub const CALENDAR_RETRY_FIRST: Duration = Duration::from_secs(30);
+pub const CALENDAR_RETRY_LAST: Duration = Duration::from_secs(600);
+/// How long a calendar subscription may go without an event before it is made again.
+///
+/// A starting value: integrations write a calendar's state at least this often on a day with
+/// events, so an hour of silence is taken as a dead subscription. A needless resubscribe costs
+/// one message and returns the same list.
+pub const CALENDAR_SILENT_FOR: Duration = Duration::from_secs(3600);
+/// Added to the wait for a local midnight, so that a wall clock that slews cannot wake the
+/// session just before it.
+const MIDNIGHT_MARGIN: Duration = Duration::from_secs(1);
 
 /// Why the conversation ends.
 #[derive(Debug, PartialEq)]
@@ -43,6 +58,20 @@ pub enum Event {
     /// Home Assistant refused the forecast subscription, with its error code. The connection
     /// stays up and the subscription is tried again later: the entity may not exist yet.
     ForecastRefused(String),
+    /// An event of a calendar subscription: the `events` of the event, `None` when it has none.
+    Calendar {
+        entity: String,
+        events: Option<Value>,
+    },
+    /// Home Assistant refused a calendar subscription, with its error code. The connection stays
+    /// up and the subscription is tried again later.
+    CalendarRefused {
+        entity: String,
+        code: String,
+    },
+    /// The config's zone cannot be read and no zone has been set: no calendar can be
+    /// subscribed, so every followed calendar is failed.
+    CalendarsWithoutZone,
 }
 
 /// What to do after a message or a tick.
@@ -58,6 +87,8 @@ enum Kind {
     Subscribe,
     Entities,
     Forecast,
+    /// The subscription of the calendar at this index.
+    Calendar(usize),
     Unsubscribe,
     Ping,
 }
@@ -82,11 +113,83 @@ pub struct Session<'a> {
     forecast_retry_first: Duration,
     /// When the subscription counts as silent: set once it is accepted, moved by every event.
     forecast_silent_at: Option<Instant>,
+    calendars: Calendars<'a>,
     stage: Stage,
     next_id: u64,
     pending: HashMap<u64, (Kind, Instant)>,
     sign_in_by: Instant,
     ping_at: Instant,
+}
+
+/// The calendar subscriptions: one lane for each entity followed.
+struct Calendars<'a> {
+    lanes: Vec<Lane<'a>>,
+    /// The clock the windows are cut from.
+    wall: Option<&'a (dyn Fn() -> Timestamp + Sync)>,
+    /// The first wait before a refused subscription is tried again.
+    retry_first: Duration,
+    /// The home's zone, by name and as rules, once the config has given it.
+    zone: Option<(String, TimeZone)>,
+    /// When the windows are out of date, and every subscription is made again.
+    moves_at: Option<Instant>,
+    /// Whether an unreadable zone has been warned of since a readable one last came.
+    zone_warned: bool,
+}
+
+impl Default for Calendars<'_> {
+    fn default() -> Self {
+        Self {
+            lanes: Vec::new(),
+            wall: None,
+            retry_first: CALENDAR_RETRY_FIRST,
+            zone: None,
+            moves_at: None,
+            zone_warned: false,
+        }
+    }
+}
+
+impl<'a> Calendars<'a> {
+    /// The window of the home's day now; none before the zone is known.
+    fn window(&self) -> Option<Window> {
+        let (_, zone) = self.zone.as_ref()?;
+        calendar::window(zone, self.wall?())
+    }
+
+    /// The lane whose subscription has this command id.
+    fn lane_of(&mut self, id: Option<u64>) -> Option<&mut Lane<'a>> {
+        let id = id?;
+        self.lanes.iter_mut().find(|lane| lane.id == Some(id))
+    }
+}
+
+/// One calendar entity's subscription.
+struct Lane<'a> {
+    entity: &'a str,
+    /// The subscription command's id, which its events carry; none while it is not asked for.
+    id: Option<u64>,
+    /// When a refused subscription is sent again, and the wait after that one.
+    retry_at: Option<Instant>,
+    retry: Duration,
+    /// When the subscription counts as silent: set once it is accepted, moved by every event.
+    silent_at: Option<Instant>,
+}
+
+impl<'a> Lane<'a> {
+    fn new(entity: &'a str, retry: Duration) -> Self {
+        Self {
+            entity,
+            id: None,
+            retry_at: None,
+            retry,
+            silent_at: None,
+        }
+    }
+
+    /// The times this lane next has something to do.
+    fn due(&self) -> [Option<Instant>; 2] {
+        [self.retry_at, self.silent_at]
+    }
 }
 
 fn broken<T>(why: &str) -> Result<T, Fail> {
@@ -105,6 +208,7 @@ impl<'a> Session<'a> {
             forecast_retry: FORECAST_RETRY_FIRST,
             forecast_retry_first: FORECAST_RETRY_FIRST,
             forecast_silent_at: None,
+            calendars: Calendars::default(),
             stage: Stage::AwaitRequired,
             next_id: 1,
             pending: HashMap::new(),
@@ -126,6 +230,30 @@ impl<'a> Session<'a> {
         self
     }
 
+    /// Also subscribes to the events of calendar entities, each once however often it is named.
+    /// `wall` is the clock the windows are cut from; the session's other times are monotonic.
+    pub fn with_calendars(
+        mut self,
+        entities: &'a [EntityId],
+        wall: &'a (dyn Fn() -> Timestamp + Sync),
+    ) -> Self {
+        self.calendars.lanes = calendar::distinct(entities)
+            .into_iter()
+            .map(|entity| Lane::new(entity, self.calendars.retry_first))
+            .collect();
+        self.calendars.wall = Some(wall);
+        self
+    }
+
+    /// Sets the first wait before a refused calendar subscription is sent again.
+    pub fn with_calendar_retry(mut self, first: Duration) -> Self {
+        self.calendars.retry_first = first;
+        for lane in &mut self.calendars.lanes {
+            lane.retry = first;
+        }
+        self
+    }
+
     /// When `tick` next has something to do.
     pub fn deadline(&self) -> Instant {
         if !matches!(self.stage, Stage::SignedIn) {
@@ -142,8 +270,10 @@ impl<'a> Session<'a> {
             Some(self.ping_at),
             self.forecast_retry_at,
             self.forecast_silent_at,
+            self.calendars.moves_at,
         ]
         .into_iter()
+        .chain(self.calendars.lanes.iter().flat_map(Lane::due))
         .flatten()
         .min()
         .unwrap_or(self.ping_at)
@@ -189,6 +319,7 @@ impl<'a> Session<'a> {
             }
             self.subscribe_forecast(now, &mut step);
         }
+        self.tick_calendars(now, &mut step);
         Ok(step)
     }
 
@@ -202,6 +333,113 @@ impl<'a> Session<'a> {
         let forecast = json!({ "entity_id": entity, "forecast_type": "twice_daily" });
         step.send
             .push(self.command(Kind::Forecast, "weather/subscribe_forecast", forecast, now));
+    }
+
+    /// Moves the windows at the next local midnight, and sends the subscriptions that are due:
+    /// a refused one whose wait is over, a silent one.
+    fn tick_calendars(&mut self, now: Instant, step: &mut Step) {
+        if self.calendars.moves_at.is_some_and(|at| now >= at) {
+            log::info!(
+                "calendars: a new day, {} subscriptions made again",
+                self.calendars.lanes.len()
+            );
+            self.resubscribe_calendars(now, step);
+            return;
+        }
+        let mut silent = 0;
+        for i in 0..self.calendars.lanes.len() {
+            let lane = &self.calendars.lanes[i];
+            if lane.retry_at.is_some_and(|at| now >= at) {
+                self.subscribe_calendar(i, now, step);
+            } else if lane.silent_at.is_some_and(|at| now >= at) {
+                silent += 1;
+                self.unsubscribe_calendar(i, now, step);
+                self.subscribe_calendar(i, now, step);
+            }
+        }
+        if silent > 0 {
+            log::trace!("calendars: {silent} subscriptions silent for an hour, made again");
+        }
+    }
+
+    /// Ends every calendar subscription and makes it again for the window of the day it is now,
+    /// and waits for the end of that day. Nothing is sent before the zone is known.
+    fn resubscribe_calendars(&mut self, now: Instant, step: &mut Step) {
+        let Some(window) = self.calendars.window() else {
+            return;
+        };
+        let wall = self.calendars.wall.map_or(window.moves_at, |wall| wall());
+        let until = window.moves_at.duration_since(wall);
+        let wait = Duration::try_from(until).unwrap_or(Duration::ZERO);
+        self.calendars.moves_at = Some(now + wait + MIDNIGHT_MARGIN);
+        for i in 0..self.calendars.lanes.len() {
+            self.unsubscribe_calendar(i, now, step);
+            self.send_calendar(i, &window, now, step);
+        }
+    }
+
+    /// Sends the subscription of one calendar for today's window, and waits for its answer.
+    fn subscribe_calendar(&mut self, i: usize, now: Instant, step: &mut Step) {
+        if let Some(window) = self.calendars.window() {
+            self.send_calendar(i, &window, now, step);
+        }
+    }
+
+    fn send_calendar(&mut self, i: usize, window: &Window, now: Instant, step: &mut Step) {
+        let lane = &mut self.calendars.lanes[i];
+        lane.id = Some(self.next_id);
+        lane.retry_at = None;
+        lane.silent_at = None;
+        let subscribe = json!({
+            "entity_id": lane.entity,
+            "start": window.start,
+            "end": window.end,
+        });
+        step.send.push(self.command(
+            Kind::Calendar(i),
+            "calendar/event/subscribe",
+            subscribe,
+            now,
+        ));
+    }
+
+    /// Ends a calendar's subscription, if it has one: its events are no longer its.
+    fn unsubscribe_calendar(&mut self, i: usize, now: Instant, step: &mut Step) {
+        if let Some(id) = self.calendars.lanes[i].id.take() {
+            let unsubscribe = json!({ "subscription": id });
+            step.send
+                .push(self.command(Kind::Unsubscribe, "unsubscribe_events", unsubscribe, now));
+        }
+    }
+
+    /// Follows the zone the config names: a new zone is a new window.
+    fn follow_zone(&mut self, name: &str, now: Instant, step: &mut Step) {
+        if self.calendars.lanes.is_empty()
+            || self.calendars.zone.as_ref().is_some_and(|(n, _)| n == name)
+        {
+            return;
+        }
+        let Ok(zone) = TimeZone::get(name) else {
+            // The name is not logged: it can say where the home is.
+            if !std::mem::replace(&mut self.calendars.zone_warned, true) {
+                log::warn!("calendars: the time zone is not in the tz database");
+            } else {
+                log::trace!("calendars: the time zone is again not in the tz database");
+            }
+            if self.calendars.zone.is_none() {
+                step.events.push(Event::CalendarsWithoutZone);
+            }
+            return;
+        };
+        self.calendars.zone_warned = false;
+        let changed = self.calendars.zone.replace((name.into(), zone)).is_some();
+        if changed {
+            log::info!(
+                "calendars: the time zone changed, {} subscriptions made again",
+                self.calendars.lanes.len()
+            );
+        }
+        self.resubscribe_calendars(now, step);
     }
 
     fn command(&mut self, kind: Kind, name: &str, extra: Value, now: Instant) -> String {
@@ -272,6 +510,12 @@ impl<'a> Session<'a> {
                         }
                         _ => return broken("a forecast event had no forecast list or null"),
                     }
+                } else if let Some(lane) = self.calendars.lane_of(message["id"].as_u64()) {
+                    lane.silent_at = Some(now + CALENDAR_SILENT_FOR);
+                    step.events.push(Event::Calendar {
+                        entity: lane.entity.into(),
+                        events: message["event"].get("events").cloned(),
+                    });
                 } else if message["event"]["event_type"] == "core_config_updated" {
                     step.send
                         .push(self.command(Kind::Config, "get_config", json!({}), now));
@@ -290,10 +534,27 @@ impl<'a> Session<'a> {
         else {
             return broken("a result answered nothing");
         };
+        if let Kind::Calendar(i) = kind
+            && self.calendars.lanes[i].id != message["id"].as_u64()
+        {
+            // The answer to a subscription that has been ended since.
+            return Ok(());
+        }
         if message["success"] != true {
             // Only the code: the message can name an entity.
             let code = error_code(&message["error"]["code"]);
             match kind {
+                Kind::Calendar(i) => {
+                    let lane = &mut self.calendars.lanes[i];
+                    lane.id = None;
+                    lane.retry_at = Some(now + lane.retry);
+                    lane.retry = (lane.retry * 2).min(CALENDAR_RETRY_LAST);
+                    step.events.push(Event::CalendarRefused {
+                        entity: lane.entity.into(),
+                        code: code.into(),
+                    });
+                    return Ok(());
+                }
                 Kind::Forecast => {
                     self.forecast_retry_at = Some(now + self.forecast_retry);
                     self.forecast_retry = (self.forecast_retry * 2).min(FORECAST_RETRY_LAST);
@@ -312,11 +573,17 @@ impl<'a> Session<'a> {
             self.forecast_retry = self.forecast_retry_first;
             self.forecast_silent_at = Some(now + FORECAST_SILENT_FOR);
         }
+        if let Kind::Calendar(i) = kind {
+            let lane = &mut self.calendars.lanes[i];
+            lane.retry = self.calendars.retry_first;
+            lane.silent_at = Some(now + CALENDAR_SILENT_FOR);
+        }
         if kind == Kind::Config {
             let Some(zone) = message["result"]["time_zone"].as_str() else {
                 return broken("the config has no time_zone");
             };
             step.events.push(Event::TimeZone(zone.into()));
+            self.follow_zone(zone, now, step);
         }
         Ok(())
     }
