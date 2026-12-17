@@ -2,6 +2,7 @@
 
 #![allow(dead_code)]
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use futures_util::{SinkExt, StreamExt};
@@ -21,7 +22,7 @@ pub enum Behaviour {
     Serve,
     /// Signs in, then fails every command.
     Fail,
-    /// Signs in and takes the entities or the forecast, then closes.
+    /// Signs in and takes the entities, the forecast or a calendar, then closes.
     Lose,
 }
 
@@ -37,6 +38,10 @@ pub struct Fake {
     /// The fixture answered to an entities subscription.
     entities: Arc<Mutex<&'static str>>,
     entity_events: broadcast::Sender<&'static str>,
+    /// The fixture answered to a calendar entity's subscription; `calendar_not_found` is an error
+    /// reply. An entity not set here is answered with `calendar_events`.
+    calendars: Arc<Mutex<HashMap<String, &'static str>>>,
+    calendar_events: broadcast::Sender<(String, &'static str)>,
 }
 
 impl Fake {
@@ -53,11 +58,14 @@ impl Fake {
             forecasts: broadcast::channel(8).0,
             entities: Arc::new(Mutex::new("entities-added")),
             entity_events: broadcast::channel(8).0,
+            calendars: Arc::default(),
+            calendar_events: broadcast::channel(8).0,
         };
         let (seen, connects) = (fake.seen.clone(), fake.connects.clone());
         let (zone, change) = (fake.zone.clone(), fake.change.clone());
         let (forecast, forecasts) = (fake.forecast.clone(), fake.forecasts.clone());
         let (entities, entity_events) = (fake.entities.clone(), fake.entity_events.clone());
+        let (calendars, calendar_events) = (fake.calendars.clone(), fake.calendar_events.clone());
         tokio::spawn(async move {
             let mut n = 0;
             while let Ok((tcp, _)) = listener.accept().await {
@@ -75,6 +83,8 @@ impl Fake {
                     forecasts: forecasts.subscribe(),
                     entities: entities.clone(),
                     entity_events: entity_events.subscribe(),
+                    calendars: calendars.clone(),
+                    calendar_events: calendar_events.subscribe(),
                 };
                 tokio::spawn(async move {
                     if let Ok(ws) = tokio_tungstenite::accept_async(tcp).await {
@@ -110,6 +120,19 @@ impl Fake {
         let _ = self.entity_events.send(fixture);
     }
 
+    /// What the next subscription to this calendar entity is answered with.
+    pub fn set_calendar(&self, entity: &str, fixture: &'static str) {
+        self.calendars
+            .lock()
+            .unwrap()
+            .insert(entity.into(), fixture);
+    }
+
+    /// Sends an event to the entity's subscription, if it has one.
+    pub fn push_calendar(&self, entity: &str, fixture: &'static str) {
+        let _ = self.calendar_events.send((entity.into(), fixture));
+    }
+
     pub fn push_config_change(&self) {
         let _ = self.change.send(());
     }
@@ -130,6 +153,8 @@ struct Conn {
     forecasts: broadcast::Receiver<&'static str>,
     entities: Arc<Mutex<&'static str>>,
     entity_events: broadcast::Receiver<&'static str>,
+    calendars: Arc<Mutex<HashMap<String, &'static str>>>,
+    calendar_events: broadcast::Receiver<(String, &'static str)>,
 }
 
 /// How long a `Lose` connection serves after its first subscription.
@@ -173,6 +198,8 @@ impl Conn {
     async fn answer(&mut self, ws: &mut Ws, behaviour: Behaviour) {
         let mut forecast_id = None;
         let mut entities_id = None;
+        // The calendar entities with a subscription, and its id.
+        let mut calendar_ids: HashMap<String, u64> = HashMap::new();
         let mut close_at = None;
         loop {
             tokio::select! {
@@ -209,13 +236,33 @@ impl Conn {
                             }
                             continue;
                         }
+                        "calendar/event/subscribe" => {
+                            let entity = request["entity_id"].as_str().unwrap().to_string();
+                            let name = self.calendars.lock().unwrap().get(&entity).copied();
+                            let name = name.unwrap_or("calendar_events");
+                            if name == "calendar_not_found" {
+                                send(ws, fixture(name, id)).await;
+                                continue;
+                            }
+                            calendar_ids.insert(entity, id);
+                            send(ws, fixture("subscribe_result", id)).await;
+                            send(ws, fixture(name, id)).await;
+                            if matches!(behaviour, Behaviour::Lose) {
+                                close_at.get_or_insert(Instant::now() + LOSE_AFTER);
+                            }
+                            continue;
+                        }
                         "get_config" => {
                             let mut reply = fixture("config_result", id);
                             reply["result"]["time_zone"] = self.zone.lock().unwrap().clone().into();
                             reply
                         }
                         "subscribe_events" => fixture("subscribe_result", id),
-                        "unsubscribe_events" => fixture("subscribe_result", id),
+                        "unsubscribe_events" => {
+                            let ended = request["subscription"].as_u64();
+                            calendar_ids.retain(|_, id| Some(*id) != ended);
+                            fixture("subscribe_result", id)
+                        }
                         "ping" => fixture("pong", id),
                         _ => continue,
                     };
@@ -224,6 +271,11 @@ impl Conn {
                 Ok(name) = self.entity_events.recv() => {
                     if let Some(id) = entities_id {
                         send(ws, fixture(name, id)).await;
+                    }
+                }
+                Ok((entity, name)) = self.calendar_events.recv() => {
+                    if let Some(id) = calendar_ids.get(&entity) {
+                        send(ws, fixture(name, *id)).await;
                     }
                 }
                 Ok(name) = self.forecasts.recv() => {

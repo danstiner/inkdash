@@ -1,5 +1,6 @@
 //! The Home Assistant client.
 
+pub mod calendar;
 pub mod forecast;
 pub mod session;
 pub mod states;
@@ -8,12 +9,14 @@ use std::convert::Infallible;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
+use jiff::Timestamp;
 use protocol::Secret;
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::weather::temperature_unusable;
+use calendar::{Answer, Answers};
 use forecast::Period;
 use session::{Backoff, Event, Fail, Session};
 use states::{EntityId, States};
@@ -35,6 +38,18 @@ pub struct Weather {
     pub retry_first: Duration,
 }
 
+/// The calendar entities to follow, and where their answers go. An entity named more than once
+/// is followed once.
+pub struct Calendars {
+    pub entities: Vec<EntityId>,
+    /// Each followed calendar's latest answer; a calendar that has not answered yet has none.
+    pub out: watch::Sender<Answers>,
+    /// The first wait before a refused subscription is tried again; it doubles up to 10 minutes.
+    pub retry_first: Duration,
+    /// The wall clock the windows are cut from.
+    pub wall: Box<dyn Fn() -> Timestamp + Send + Sync>,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Fatal {
     TokenRefused,
@@ -45,7 +60,8 @@ pub enum Fatal {
 /// `states` is cleared when a connection drops; the next subscription sends every state again.
 /// The weather entity is subscribed too, so its state reaches `states`. `weather.out` is the
 /// latest forecast's periods; `null`, an empty forecast, a refused subscription and a lost
-/// connection make it none.
+/// connection make it none. `calendars.out` holds the latest answer of each calendar, and is
+/// emptied when a connection drops.
 pub async fn run(
     url: &str,
     token: Secret,
@@ -53,6 +69,7 @@ pub async fn run(
     states: watch::Sender<States>,
     wanted: Vec<EntityId>,
     weather: Option<Weather>,
+    calendars: Option<Calendars>,
 ) -> Fatal {
     let mut backoff = Backoff::new();
     let mut said = Said::default();
@@ -61,6 +78,7 @@ pub async fn run(
         states: &states,
         wanted: &wanted,
         weather: weather.as_ref(),
+        calendars: calendars.as_ref(),
     };
     loop {
         let mut read_config = false;
@@ -71,6 +89,12 @@ pub async fn run(
         said.last = None;
         if let Some(weather) = &weather {
             no_forecast(weather);
+        }
+        if let Some(calendars) = &calendars {
+            calendars
+                .out
+                .send_if_modified(|a| !std::mem::take(a).is_empty());
+            said.calendars_failed = None;
         }
         match ended {
             Fail::Refused => {
@@ -124,7 +148,10 @@ async fn converse(
     };
     let (mut tx, mut rx) = socket.split();
     let Out {
-        wanted, weather, ..
+        wanted,
+        weather,
+        calendars,
+        ..
     } = *out;
     // The weather entity's state is subscribed too, for the current temperature.
     let mut subscribed = wanted.to_vec();
@@ -136,6 +163,11 @@ async fn converse(
         session = session
             .with_forecast(&weather.entity)
             .with_forecast_retry(weather.retry_first);
+    }
+    if let Some(calendars) = calendars {
+        session = session
+            .with_calendars(&calendars.entities, &*calendars.wall)
+            .with_calendar_retry(calendars.retry_first);
     }
     // The first entities event holds every entity that exists, so it settles which are missing.
     let mut counted = wanted.is_empty();
@@ -168,6 +200,7 @@ struct Out<'a> {
     states: &'a watch::Sender<States>,
     wanted: &'a [EntityId],
     weather: Option<&'a Weather>,
+    calendars: Option<&'a Calendars>,
 }
 
 /// What the forecast log lines last said: a line is for a change, not for every update.
@@ -178,6 +211,10 @@ struct Said {
     skipped_periods: bool,
     bad_temperature: bool,
     bad_reading: bool,
+    /// How many calendars were failed when the calendar line was last at info.
+    calendars_failed: Option<usize>,
+    /// The code of the last refusal of a calendar subscription, until a list answers.
+    calendar_refused: Option<String>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -204,6 +241,7 @@ fn publish(events: Vec<Event>, out: &Out, counted: &mut bool, said: &mut Said) -
         states,
         wanted,
         weather,
+        calendars,
     } = *out;
     let mut read_config = false;
     for event in events {
@@ -239,6 +277,27 @@ fn publish(events: Vec<Event>, out: &Out, counted: &mut bool, said: &mut Said) -
                     );
                 } else {
                     log::trace!("Home Assistant refused the forecast subscription again ({code})");
+                }
+            }
+            Event::Calendar { entity, events } => {
+                if let Some(calendars) = calendars {
+                    calendar_arrived(entity, events.as_ref(), calendars, said);
+                }
+            }
+            Event::CalendarRefused { entity, code } => {
+                if let Some(calendars) = calendars {
+                    // The entity and the code's message are left out: they name the house.
+                    if said.calendar_refused.replace(code.clone()).as_ref() != Some(&code) {
+                        log::warn!(
+                            "Home Assistant refused a calendar subscription ({code}); \
+                             trying again later"
+                        );
+                    } else {
+                        log::trace!(
+                            "Home Assistant refused a calendar subscription again ({code})"
+                        );
+                    }
+                    keep_answer(entity, Answer::Failed, calendars, said);
                 }
             }
             Event::Entities(event) => {
@@ -319,6 +378,46 @@ fn forecast_arrived(items: &serde_json::Value, weather: &Weather, said: &mut Sai
     weather.out.send_replace(Some(parsed.periods));
 }
 
+/// Keeps what a calendar's event says.
+fn calendar_arrived(
+    entity: String,
+    events: Option<&serde_json::Value>,
+    calendars: &Calendars,
+    said: &mut Said,
+) {
+    let answer = Answer::read(events).unwrap_or_else(|_| {
+        // Nothing of the answer is logged: it holds the house's events.
+        log::warn!(
+            "a calendar's events were neither a list nor null; the calendar counts as failed"
+        );
+        Answer::Failed
+    });
+    if matches!(answer, Answer::Events(_)) {
+        said.calendar_refused = None;
+    }
+    keep_answer(entity, answer, calendars, said);
+}
+
+/// Makes `answer` the calendar's latest, and counts the calendars: at info when the number
+/// failed changes, at trace otherwise.
+fn keep_answer(entity: String, answer: Answer, calendars: &Calendars, said: &mut Said) {
+    calendars
+        .out
+        .send_if_modified(|a| a.insert(entity, answer.clone()).as_ref() != Some(&answer));
+    let followed = calendar::distinct(&calendars.entities).len();
+    let failed = calendars
+        .out
+        .borrow()
+        .values()
+        .filter(|a| **a == Answer::Failed)
+        .count();
+    if said.calendars_failed.replace(failed) == Some(failed) {
+        log::trace!("calendars: {followed} followed, {failed} failed");
+    } else {
+        log::info!("calendars: {followed} followed, {failed} failed");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use protocol::UtcMillis;
@@ -347,6 +446,7 @@ mod tests {
             states: &states,
             wanted: &[],
             weather: Some(&weather),
+            calendars: None,
         };
         let refused = vec![Event::ForecastRefused("invalid_entity_id".into())];
         publish(refused, &out, &mut true, &mut Said::default());
