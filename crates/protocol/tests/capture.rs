@@ -147,6 +147,11 @@ fn an_oversized_reason_is_refused() {
         encode_into(&captured(Part::Failed(&reason)), &mut buf),
         Err(EncodeError::Invalid)
     );
+    assert!(from_device(&failed_frame("")).is_err());
+    assert_eq!(
+        encode_into(&captured(Part::Failed("")), &mut buf),
+        Err(EncodeError::Invalid)
+    );
 }
 
 #[test]
@@ -167,5 +172,58 @@ fn a_frame_of_no_size_is_refused() {
             Err(EncodeError::Invalid)
         );
     }
-    assert!(from_device(&begin_frame(1, 1, 1)).is_ok());
+    assert!(from_device(&begin_frame(4, 1, 2)).is_ok());
+}
+
+#[test]
+fn a_begin_must_match_its_dimensions() {
+    assert!(from_device(&begin_frame(1872, 1404, 1_314_144)).is_ok());
+    let mismatched = [(1872, 1404, 1_314_143), (1870, 2, 1870), (4, 1, 3)];
+    for (width, height, bytes) in mismatched {
+        assert!(from_device(&begin_frame(width, height, bytes)).is_err());
+        let mut buf = [0; 64];
+        assert_eq!(
+            encode_into(
+                &captured(Part::Begin {
+                    width,
+                    height,
+                    bytes
+                }),
+                &mut buf
+            ),
+            Err(EncodeError::Invalid)
+        );
+    }
+}
+
+#[test]
+fn an_end_of_no_size_is_refused() {
+    let end = |pieces, bytes| Part::End {
+        pieces,
+        bytes,
+        hash: 1,
+    };
+    let mut buf = [0; 64];
+    for part in [end(0, 10), end(3, 0)] {
+        assert_eq!(
+            encode_into(&captured(part), &mut buf),
+            Err(EncodeError::Invalid)
+        );
+        let frame = captured_frame(|e| {
+            let Part::End { pieces, bytes, .. } = part else {
+                unreachable!()
+            };
+            e.array(2).unwrap().u32(2).unwrap();
+            e.array(3)
+                .unwrap()
+                .u32(pieces)
+                .unwrap()
+                .u32(bytes)
+                .unwrap()
+                .u32(1)
+                .unwrap();
+        });
+        assert!(from_device(&frame).is_err());
+    }
+    assert!(encode_into(&captured(end(1, 1)), &mut buf).is_ok());
 }

@@ -145,9 +145,9 @@ fn captured_begin() {
     let n = encode(&FromDevice::Captured(Captured {
         id: u32::MAX,
         part: Part::Begin {
-            width: u16::MAX,
+            width: u16::MAX - 3,
             height: u16::MAX,
-            bytes: u32::MAX,
+            bytes: (u16::MAX as u32 - 3) * u16::MAX as u32 / 2,
         },
     }))
     .len();
