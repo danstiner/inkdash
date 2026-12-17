@@ -103,6 +103,18 @@ fn reading_and_writing_a_calendar_allocates_nothing() {
             }
         }
     }
+    let mut on_days = 0;
+    let mut left_out = 0;
+    if let Ok(Read::Message(ToDevice::State(s))) = &read {
+        for slot in s.slots.iter() {
+            if let Widget::Calendar(c) = slot.widget {
+                for i in 0..4 {
+                    on_days += c.day_events(i, s.context.tz).count();
+                    left_out += c.left_out(i, s.context.tz);
+                }
+            }
+        }
+    }
     let written = match &read {
         Ok(Read::Message(m)) => encode_into(std::hint::black_box(m), &mut buf).unwrap(),
         _ => 0,
@@ -110,6 +122,8 @@ fn reading_and_writing_a_calendar_allocates_nothing() {
     let allocations = calls() - before;
     assert_eq!((seen, counted), (EVENTS_TOTAL_MAX, 6));
     assert_eq!(titles, (0..EVENTS_TOTAL_MAX).map(|i| i % 40).sum::<usize>());
+    // Every event is within the first day, and the counts of the later days are all left out.
+    assert_eq!((on_days, left_out), (EVENTS_TOTAL_MAX, 6));
     assert_eq!(written, bytes.len());
     assert_eq!(buf[..written], bytes[..]);
     assert_eq!(allocations, 0, "a calendar must not touch the heap");

@@ -7,7 +7,7 @@ use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
 use crate::state::{has_item, skip_rest};
-use crate::time::{Date, UtcSeconds};
+use crate::time::{Date, TimeZone, UtcSeconds};
 
 /// The calendar widget: the events of the house's local days from `date`, one count for each
 /// day.
@@ -50,6 +50,28 @@ pub const EVENTS_TOTAL_MAX: usize = DAYS_MAX * DAY_EVENTS_MAX;
 
 /// The longest title an event carries, in bytes. The add-on cuts a longer one at a character.
 pub const TITLE_MAX: usize = 40;
+
+impl<'a> Calendar<'a> {
+    /// The events on day `i`, which is the date `date` plus `i`, in the order of
+    /// [`Event`]. Nothing is allocated.
+    pub fn day_events(
+        &self,
+        i: usize,
+        zone: TimeZone,
+    ) -> impl Iterator<Item = Event<'a>> + use<'a> {
+        let date = self.date.saturating_add(i as i64);
+        self.events
+            .iter()
+            .filter(move |event| event.is_on(date, zone))
+    }
+
+    /// How many events day `i` left out of [`Calendar::events`]: its count less the events
+    /// on it, at least 0. A day past the counts has none.
+    pub fn left_out(&self, i: usize, zone: TimeZone) -> usize {
+        let count = self.event_counts.iter().nth(i).map_or(0, usize::from);
+        count.saturating_sub(self.day_events(i, zone).count())
+    }
+}
 
 impl<C> Encode<C> for Calendar<'_> {
     fn encode<W: Write>(
@@ -280,6 +302,34 @@ const ALL_DAY: u8 = 1;
 const TENTATIVE: u8 = 2;
 
 impl Event<'_> {
+    /// The first and last local date the event is on, both included.
+    ///
+    /// A timed event runs from its start for its length, end excluded, so one that ends at
+    /// midnight is not on the next day. One of no length is on the day of its start. An
+    /// all-day event is on each of its dates, and a day count of 0 is taken as 1.
+    pub fn dates(&self, zone: TimeZone) -> (Date, Date) {
+        match self.when {
+            When::Timed {
+                start,
+                duration_min,
+            } => {
+                let first = zone.date_at(start);
+                if duration_min == 0 {
+                    return (first, first);
+                }
+                let end = start + i64::from(duration_min) * 60;
+                (first, zone.date_at(end - 1))
+            }
+            When::AllDay { date, days } => (date, date.saturating_add(i64::from(days.max(1)) - 1)),
+        }
+    }
+
+    /// Whether the event is on `date`, by [`Event::dates`].
+    pub fn is_on(&self, date: Date, zone: TimeZone) -> bool {
+        let (first, last) = self.dates(zone);
+        first <= date && date <= last
+    }
+
     fn check(&self) -> Result<(), &'static str> {
         if self.title.len() > TITLE_MAX {
             return Err("event title too long");
