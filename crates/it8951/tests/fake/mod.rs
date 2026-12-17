@@ -294,6 +294,11 @@ impl Fake {
             .all(|e| !matches!(e, Event::Frame { ready: false, .. }))
     }
 
+    /// Words clocked out of the controller in the last read frame, the dummy word excluded.
+    pub fn last_read_words(&self) -> usize {
+        self.0.borrow().read_pos.saturating_sub(2) / 2
+    }
+
     pub fn total_delay_ns(&self) -> u64 {
         self.0
             .borrow()

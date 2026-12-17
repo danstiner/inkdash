@@ -263,7 +263,7 @@ fn an_area_reads_back_what_was_loaded() {
 }
 
 #[test]
-fn a_read_leaves_the_words_around_the_area() {
+fn an_inner_area_reads_its_part_of_a_load() {
     let fake = Fake::new();
     let mut d = ready_driver(&fake);
     let outer = noise(468 * 6, 1);
@@ -317,9 +317,9 @@ fn a_read_waits_for_ready() {
 }
 
 #[test]
-fn a_row_that_fails_stops_the_read_and_the_burst_is_ended() {
+fn a_row_that_fails_ends_the_read_after_the_burst_is_drained() {
     let a = area(8, 5, 400, 50);
-    for burst in [3, 4096, usize::MAX] {
+    for burst in [3, 1000, 4096, usize::MAX] {
         let fake = Fake::new();
         let mut d = ready_driver(&fake);
         d.load(a, &noise(100 * 50, 4), || {}).unwrap();
@@ -342,6 +342,11 @@ fn a_row_that_fails_stops_the_read_and_the_burst_is_ended() {
             .map(|p| p.1)
             .collect();
         assert_eq!(commands.last(), Some(&0x0015), "burst {burst}");
+        // The row ends at word 2 * 936 + 199 of the span; its burst is read to the end.
+        let span = 49 * 936 + 200;
+        let start = (2 * 936 + 199) / burst.min(span) * burst.min(span);
+        let drained = burst.min(span - start);
+        assert_eq!(fake.last_read_words(), drained, "burst {burst}");
         assert!(fake.every_frame_flushed());
     }
 }
