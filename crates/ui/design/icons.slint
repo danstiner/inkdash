@@ -2,17 +2,20 @@ import { Palette, Size } from "tokens.slint";
 
 // Answered by src/icons.rs.
 export global Icons {
-    pure callback image(name: string, size: length, stroke: length) -> image;
+    pure callback image(name: string, size: length, tall: length, stroke: length) -> image;
 }
 
-// An icon in the colour `ink`. The image is as large as it is drawn, so it is never resampled.
+// An icon in the colour `ink`, `size` wide and `tall` high (a square by default). The image is as
+// large as it is drawn, so it is never resampled. `stroke` is the icon's line, and the least
+// width of a layer that has its own.
 export component Icon inherits Image {
     in property <string> name;
     in property <length> size: Size.icon;
+    in property <length> tall: self.size;
     in property <length> stroke: Size.stroke-for(self.size);
     in property <color> ink: Palette.ink;
     width: size;
-    height: size;
-    source: Icons.image(name, size, stroke);
+    height: tall;
+    source: Icons.image(name, size, tall, stroke);
     colorize: ink;
 }

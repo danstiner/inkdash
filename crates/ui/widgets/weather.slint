@@ -67,10 +67,12 @@ component DayRow inherits Rectangle {
     }
     // The icon's middle is on the middle of the weekday's capitals.
     if root.day.icon != "": Icon {
-        x: WeatherPlace.row-icon-x;
-        y: Size.nearest(Type.body-secondary.baseline - weekday.font-metrics.cap-height / 2 - Size.mark / 2);
+        x: WeatherPlace.row-icon-x + WeatherPlace.row-icon-dx;
+        y: Size.nearest(Type.body-secondary.baseline - weekday.font-metrics.cap-height / 2 - WeatherPlace.row-icon-height / 2);
         name: root.day.icon;
-        size: Size.mark;
+        size: WeatherPlace.row-icon-width;
+        tall: WeatherPlace.row-icon-height;
+        stroke: WeatherPlace.icon-line;
     }
     // The high is right-aligned in its column.
     HighLow {
@@ -82,19 +84,18 @@ component DayRow inherits Rectangle {
 }
 
 export component Weather inherits Rectangle {
-    // The height of the figure's digits.
-    property <length> digits-height: 0.747 * Type.headline.size;
     // The middle of today's box: the figure and the high and low under it are centered on it.
     property <length> today-middle: WeatherPlace.today-x + WeatherPlace.today / 2;
     if WeatherText.shown: Rectangle {
         width: parent.width;
         height: parent.height;
-        // The top of the icon's drawing (a 12th of its size down) is on the digits' tops.
         if WeatherText.icon != "": Icon {
-            x: WeatherPlace.icon-x;
-            y: Size.nearest(WeatherPlace.figure-baseline - root.digits-height - WeatherPlace.icon-size / 12);
+            x: WeatherPlace.today-icon-x;
+            y: WeatherPlace.today-icon-y;
             name: WeatherText.icon;
-            size: WeatherPlace.icon-size;
+            size: WeatherPlace.today-icon-width;
+            tall: WeatherPlace.today-icon-height;
+            stroke: WeatherPlace.icon-line;
         }
         Headline {
             x: Size.nearest(root.today-middle - self.preferred-width / 2);
