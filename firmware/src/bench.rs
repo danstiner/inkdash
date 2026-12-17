@@ -121,11 +121,8 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     }
     #[cfg(feature = "sweep")]
     if let Some(&limit) = THRESHOLD.get() {
-        match sweep_draws(limit) {
-            // The pages drew, so the pack did no harm: its crash guard comes down before the
-            // restart, or the next threshold would refuse the pack.
-            Ok(()) => crate::ota::first_frame(),
-            Err(e) => log::error!("sweep [{limit}]: failed: {e:?}"),
+        if let Err(e) = sweep_draws(limit) {
+            log::error!("sweep [{limit}]: failed: {e:?}");
         }
         // The next boot takes the next threshold.
         esp_idf_svc::hal::delay::FreeRtos::delay_ms(200);
@@ -899,6 +896,10 @@ fn sweep_draws(limit: usize) -> anyhow::Result<()> {
     let mut pipe = first_page();
     pipe.first(&zones);
     let first = t.elapsed();
+    // The first frame drew, so the pack did no harm: its crash guard comes down now, as in the
+    // product, or a threshold that ends in a restart would leave it up and every later boot
+    // would refuse the pack.
+    crate::ota::first_frame();
     let mut page = Gallery::default();
     let mut rounds = [Vec::new(), Vec::new()];
     for round in &mut rounds {
