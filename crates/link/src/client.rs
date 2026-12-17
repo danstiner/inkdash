@@ -386,13 +386,14 @@ fn run_session<S: Read + Write>(
                     }
                     sink(Change::Heard, link);
                 }
-                // The read queued a pong for any ping.
-                if ws.flush().is_err_and(|e| !timed_out(&e)) {
-                    return closed("a write failed");
-                }
             }
             Err(e) if timed_out(&e) => {}
             Err(_) => return closed("a read failed"),
+        }
+        // On every pass: the read queued a pong for any ping, and a write that would block
+        // earlier, a log batch among them, is still queued.
+        if ws.flush().is_err_and(|e| !timed_out(&e)) {
+            return closed("a write failed");
         }
         if let Some(held) = link.take_conflict()
             && !send_outcome(&mut ws, &held, Verdict::Failed(Reason::Protocol))
@@ -423,8 +424,8 @@ fn run_session<S: Read + Write>(
             }
             sent = Some(now);
         }
-        // A batch goes before the redraw a frame caused, so its acknowledgement can come back
-        // during it.
+        // A frame heard this pass has already reached `sink`. Its acknowledgement, if it is
+        // one, is taken here, and the next batch is built after it.
         if let Some(logged) = link.take_logged() {
             logs.logged(logged);
         }
@@ -443,7 +444,11 @@ fn run_session<S: Read + Write>(
             }
             Some(_) => {}
             None if now.duration_since(last_heard) >= timing.ping_every => {
-                if ws.send(Message::Ping(Vec::new().into())).is_err() {
+                // A ping that would block stays queued, as any other send does.
+                if ws
+                    .send(Message::Ping(Vec::new().into()))
+                    .is_err_and(|e| !timed_out(&e))
+                {
                     return closed("a write failed");
                 }
                 pinged = Some(now);

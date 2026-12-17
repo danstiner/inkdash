@@ -205,6 +205,28 @@ fn a_cut_connection_sends_again_from_the_first_line_not_acknowledged() {
 }
 
 #[test]
+fn an_acknowledgement_past_the_resend_clears_it_and_sending_goes_on() {
+    let kept = store(40_000, 400);
+    let (listener, port) = listener();
+    let handle = device(port, &kept, Mode::Eager, 2);
+    let mut ws = accept(&listener);
+    let first = batch(&mut ws);
+    logged(&mut ws, first.store, first.next());
+    let second = batch(&mut ws);
+    // The add-on took the second batch, but the cut came before it said so.
+    drop(ws);
+    let mut ws = accept(&listener);
+    assert_eq!(batch(&mut ws), second);
+    // The add-on holds more than the resend carries and answers with that.
+    let held = second.next() + 10;
+    logged(&mut ws, second.store, held);
+    assert_eq!(batch(&mut ws).first, held);
+    assert_eq!(acknowledged(&kept), held);
+    ws.close(None).ok();
+    handle.join().unwrap();
+}
+
+#[test]
 fn an_acknowledgement_for_another_store_is_ignored() {
     let kept = store(40_000, 400);
     let (listener, port) = listener();
