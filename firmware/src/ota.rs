@@ -93,7 +93,7 @@ fn set_step(step: u32) {
 /// Time since boot, from the chip's timer. The wall clock is no use for the rules in
 /// `link::confirm`: once it is set, it keeps its value across a restart, so a pending app would
 /// read as long overdue.
-fn uptime() -> Duration {
+pub fn uptime() -> Duration {
     // SAFETY: `esp_timer_get_time` has no preconditions; the timer runs from the first
     // instructions of the app.
     Duration::from_micros(unsafe { sys::esp_timer_get_time() }.max(0) as u64)
@@ -328,6 +328,8 @@ pub fn confirm() {
         Ok(match ota.get_running_slot()?.state {
             SlotState::Unverified => {
                 ota.mark_running_slot_valid()?;
+                #[cfg(feature = "bench")]
+                crate::bench_boot::confirmed();
                 "marked valid"
             }
             SlotState::Valid => "valid already",
@@ -421,10 +423,17 @@ impl link::Updates for Updates {
     }
 
     fn parts(&mut self) -> Parts<'_, Self::Target> {
+        #[cfg(feature = "bench")]
+        crate::bench_boot::pull_began();
         Parts {
             target: &mut self.target,
             tray: Some(&mut self.tray),
         }
+    }
+
+    #[cfg(feature = "bench")]
+    fn ended(&mut self, pulled: &link::Pulled) {
+        crate::bench_boot::pull_ended(pulled);
     }
 
     /// A pack is taken in an update boot: the flag is set and the device restarts, with nothing
@@ -440,6 +449,8 @@ impl link::Updates for Updates {
 
     /// The `Outcome` has been flushed, or the flush failed and the add-on sees the link close.
     fn written(&mut self) {
+        #[cfg(feature = "bench")]
+        crate::bench_boot::pull_written();
         if let Some(p) = self.target.app.phases() {
             log::info!(
                 "update written: erase {} ({} blocks, {} sectors, the longest {}), download {}, verify {}; restarting",

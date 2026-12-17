@@ -126,6 +126,7 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
         }
         // The next boot takes the next threshold.
         esp_idf_svc::hal::delay::FreeRtos::delay_ms(200);
+        crate::rtc::set_bench_words(link::bench_boot::Why::Run.words());
         esp_idf_svc::hal::reset::restart();
     }
     log::info!(

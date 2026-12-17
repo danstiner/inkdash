@@ -1,4 +1,5 @@
-//! What the device keeps in RTC memory across a restart: the update flag and the crash guard.
+//! What the device keeps in RTC memory across a restart: the update flag, the crash guard and,
+//! in the bench build, the bench boot's two flags.
 //!
 //! RTC memory survives a software restart, a panic and a watchdog reset, not a power cycle, and
 //! is not zeroed at power-on. Only plain loads and stores touch it, the initial values are never
@@ -8,6 +9,8 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use esp_idf_svc::sys;
+#[cfg(feature = "bench")]
+use link::bench_boot::{self, Boot};
 use link::guard::{self, Reset, WORDS};
 use link::update_boot::{self, FLAG};
 use protocol::Id;
@@ -19,6 +22,16 @@ static UPDATE: AtomicU32 = AtomicU32::new(0);
 /// The update boots in a row that ended with no offer (see `link::update_boot::barren`).
 #[unsafe(link_section = ".rtc_noinit")]
 static BARREN: AtomicU32 = AtomicU32::new(0);
+
+/// The bench build's run flag: the next boot is a run boot (see `link::bench_boot`).
+#[cfg(feature = "bench")]
+#[unsafe(link_section = ".rtc_noinit")]
+static BENCH_RUN: AtomicU32 = AtomicU32::new(0);
+
+/// The bench build's done flag: the results of a run are still to be sent.
+#[cfg(feature = "bench")]
+#[unsafe(link_section = ".rtc_noinit")]
+static BENCH_DONE: AtomicU32 = AtomicU32::new(0);
 
 /// The guard's record: the id of the pack whose fonts were being loaded.
 #[unsafe(link_section = ".rtc_noinit")]
@@ -101,4 +114,25 @@ pub fn barren(reset: Reset) -> u8 {
 
 pub fn set_barren(count: u8) {
     BARREN.store(update_boot::barren_word(count), Ordering::Relaxed);
+}
+
+/// Reads both bench flags and clears them, whatever the reset, then writes the words of the boot
+/// they name. Plain loads and stores, as with the update flag. Returns which boot this is.
+#[cfg(feature = "bench")]
+pub fn take_bench_boot(reset: Reset) -> Boot {
+    let boot = bench_boot::boot(
+        BENCH_RUN.load(Ordering::Relaxed),
+        BENCH_DONE.load(Ordering::Relaxed),
+        reset,
+    );
+    set_bench_words(bench_boot::entry_words(boot));
+    boot
+}
+
+/// Writes the run and done words, `(run, done)`: the entry words of a boot, or those a restart
+/// needs for the next one.
+#[cfg(feature = "bench")]
+pub fn set_bench_words((run, done): (u32, u32)) {
+    BENCH_RUN.store(run, Ordering::Relaxed);
+    BENCH_DONE.store(done, Ordering::Relaxed);
 }

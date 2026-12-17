@@ -379,6 +379,8 @@ fn running() -> Option<protocol::Report> {
         .inspect_err(|e| log::error!("link: no report, {e}"))
         .ok()?;
     let (locale, using) = fonts::facts();
+    #[cfg(feature = "bench")]
+    crate::bench_boot::reported();
     let report = report(&Facts {
         running,
         locale,

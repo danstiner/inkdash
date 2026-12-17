@@ -10,6 +10,8 @@ mod alloc;
 mod app_desc;
 #[cfg(feature = "bench")]
 mod bench;
+#[cfg(feature = "bench")]
+mod bench_boot;
 mod board;
 mod calibrate;
 mod clock;
@@ -22,7 +24,6 @@ mod kept_log;
 mod live;
 mod locale;
 mod logger;
-#[cfg(not(feature = "bench"))]
 mod net;
 mod ota;
 #[cfg(feature = "gallery")]
@@ -34,7 +35,6 @@ mod pages;
 mod rtc;
 mod settings;
 mod touch;
-#[cfg(not(feature = "bench"))]
 mod update_boot;
 mod wire;
 
@@ -78,16 +78,23 @@ fn start() -> anyhow::Result<()> {
     logger::init();
     kept_log::open();
     logger::install_panic_hook();
-    #[cfg(not(feature = "bench"))]
     net::quiet_idf();
-    // The flag is read and cleared at once, so a crash on the way leads to a normal boot.
-    let update = rtc::take_update_flag(rtc::reset());
-    #[cfg(not(feature = "bench"))]
+    // The flags are read and cleared at once, so a crash on the way leads to a normal boot.
+    let reset = rtc::reset();
+    #[cfg(feature = "bench")]
+    let boot = rtc::take_bench_boot(reset);
+    let update = rtc::take_update_flag(reset);
     if update {
         return update_boot::run();
     }
+    // Only a run boot goes on to the cases; a check-in boot has no panel work to do.
     #[cfg(feature = "bench")]
-    let _ = update;
+    {
+        bench_boot::announce(boot);
+        if boot != link::bench_boot::Boot::Run {
+            return bench_boot::check_in(boot);
+        }
+    }
     // The sweep's threshold goes in before anything else allocates.
     #[cfg(feature = "sweep")]
     if let Err(e) = bench::begin_sweep() {
@@ -101,7 +108,7 @@ fn start() -> anyhow::Result<()> {
     );
     ota::log_running();
     let (mut rails, panel, i2c, modem) = board::split(Peripherals::take()?)?;
-    // The bench build leaves the radio off.
+    // A run boot of the bench build leaves the radio off.
     #[cfg(feature = "bench")]
     let _ = &modem;
     // The UI thread owns the board and Slint for good: dropping the board would release the
@@ -130,6 +137,8 @@ fn start() -> anyhow::Result<()> {
     ThreadSpawnConfiguration::default().set()?;
     ui?;
     log::debug!("UI thread spawned");
+    #[cfg(feature = "bench")]
+    bench_boot::watch_run()?;
     #[cfg(feature = "crash-test")]
     crash_test()?;
     rails.cycle()?;
@@ -156,7 +165,7 @@ fn start() -> anyhow::Result<()> {
         }
         Err(e) => log::error!("settings: {e:?}"),
     }
-    // The bench has no watcher: it confirms by itself when its cases end.
+    // A run boot of the bench build has no watcher: the app was confirmed at the check-in before.
     #[cfg(not(feature = "bench"))]
     ota::watch(networked, waker)?;
     let board::I2cSide { mut i2c, touch_int } = i2c.open()?;
@@ -170,7 +179,6 @@ fn start() -> anyhow::Result<()> {
 
 /// Starts Wi-Fi and the link when both groups of settings are there; otherwise stays offline.
 /// Returns whether the device is set up to reach the add-on.
-#[cfg(not(feature = "bench"))]
 fn start_net(
     stored: link::Stored,
     modem: esp_idf_svc::hal::modem::Modem<'static>,
@@ -241,7 +249,7 @@ fn run(io: &io::Io, panel: board::PanelParts, rails_up: &Receiver<()>) -> anyhow
     after_bring_up(board, io, declared)
 }
 
-/// The bench build runs its cases, then stays with the first page shown.
+/// The bench build runs its cases, then waits for its restart, with the first page shown.
 #[cfg(feature = "bench")]
 fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
     #[cfg(feature = "taps")]
@@ -249,15 +257,13 @@ fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
     #[cfg(not(feature = "taps"))]
     let result = bench::run(&mut board, io, declared);
     match result {
-        Ok(()) => {
-            ota::first_frame();
-            ota::confirm();
-        }
+        Ok(()) => ota::first_frame(),
         Err(e) => {
             log::error!("bench failed: {e:?}");
             ota::fail("bench failed");
         }
     }
+    bench_boot::run_ended();
     idle()
 }
 
