@@ -4,6 +4,7 @@ pub mod fonts;
 #[cfg(feature = "gallery")]
 pub mod gallery;
 pub mod icons;
+pub mod pages;
 pub mod strings;
 pub mod weather;
 pub mod weather_widget;
