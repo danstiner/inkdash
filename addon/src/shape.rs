@@ -7,8 +7,8 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use protocol::weather::Forecast;
 use protocol::{
-    Clock, Context, DashState, Day, LayoutId, Slot, Slots, TimeZoneChange, UtcMillis, Widget,
-    overview,
+    Clock, Context, DashState, Day, LayoutId, Slot, Slots, TimeZoneChange, UtcMillis, UtcSeconds,
+    Widget, overview,
 };
 
 use crate::ha::forecast::Period;
@@ -44,7 +44,7 @@ impl ClockLabels {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct DayLabels {
-    starts: UtcMillis,
+    starts: UtcSeconds,
     weekday: String,
     date: String,
 }
@@ -52,7 +52,7 @@ struct DayLabels {
 impl DayLabels {
     fn of(zone: &TimeZone, date: Date) -> Self {
         DayLabels {
-            starts: millis(start_of(zone, date)),
+            starts: UtcSeconds(start_of(zone, date).as_second()),
             weekday: display(&date.strftime("%A").to_string()),
             date: display(&date.strftime("%-d %B").to_string()),
         }
@@ -106,7 +106,7 @@ fn next_offset_change(
 pub fn context(zone: &TimeZone, now: Timestamp) -> Context {
     let ends = start_of(zone, day_after(day_after(date_at(zone, now))));
     let next = next_offset_change(zone, now, ends).map(|(at, offset_s)| TimeZoneChange {
-        at: millis(at),
+        at: UtcSeconds(at.as_second()),
         offset_s,
     });
     Context {
@@ -166,6 +166,11 @@ mod tests {
 
     fn at(s: &str) -> Timestamp {
         s.parse().unwrap()
+    }
+
+    /// `t` in whole seconds.
+    fn secs(t: Timestamp) -> UtcSeconds {
+        UtcSeconds(t.as_second())
     }
 
     #[test]
@@ -253,15 +258,15 @@ mod tests {
     fn a_day_starts_at_local_midnight_as_an_instant() {
         let l = ClockLabels::at(&zone("America/New_York"), at("2025-12-09T03:00:00Z"));
         let c = l.clock();
-        assert_eq!(c.today.starts, millis(at("2025-12-08T05:00:00Z")));
-        assert_eq!(c.tomorrow.starts, millis(at("2025-12-09T05:00:00Z")));
+        assert_eq!(c.today.starts, secs(at("2025-12-08T05:00:00Z")));
+        assert_eq!(c.tomorrow.starts, secs(at("2025-12-09T05:00:00Z")));
     }
 
     #[test]
     fn a_day_is_23_hours_when_the_clocks_go_forward() {
         let l = ClockLabels::at(&zone("America/New_York"), at("2025-03-09T12:00:00Z"));
         let c = l.clock();
-        assert_eq!(c.tomorrow.starts.0 - c.today.starts.0, 23 * 3_600_000);
+        assert_eq!(c.tomorrow.starts.0 - c.today.starts.0, 23 * 3_600);
     }
 
     /// Forward at 00:00, so that day has no midnight; back at 01:00, so that day has two.
@@ -274,14 +279,14 @@ mod tests {
         let l = ClockLabels::at(&rule_zone(), at("2025-03-08T15:00:00Z"));
         let c = l.clock();
         assert_eq!(c.tomorrow.date, "9 March");
-        assert_eq!(c.tomorrow.starts, millis(at("2025-03-09T05:00:00Z")));
+        assert_eq!(c.tomorrow.starts, secs(at("2025-03-09T05:00:00Z")));
     }
 
     #[test]
     fn a_day_is_25_hours_when_the_clocks_go_back() {
         let l = ClockLabels::at(&rule_zone(), at("2025-11-02T12:00:00Z"));
         let c = l.clock();
-        assert_eq!(c.tomorrow.starts.0 - c.today.starts.0, 25 * 3_600_000);
+        assert_eq!(c.tomorrow.starts.0 - c.today.starts.0, 25 * 3_600);
     }
 
     #[test]
@@ -289,7 +294,7 @@ mod tests {
         let l = ClockLabels::at(&rule_zone(), at("2025-11-01T15:00:00Z"));
         let c = l.clock();
         assert_eq!(c.tomorrow.date, "2 November");
-        assert_eq!(c.tomorrow.starts, millis(at("2025-11-02T04:00:00Z")));
+        assert_eq!(c.tomorrow.starts, secs(at("2025-11-02T04:00:00Z")));
     }
 
     #[test]
@@ -336,7 +341,7 @@ mod tests {
         assert_eq!(
             tz.next,
             Some(TimeZoneChange {
-                at: millis(at("2025-03-09T07:00:00Z")),
+                at: UtcSeconds(at("2025-03-09T07:00:00Z").as_second()),
                 offset_s: -4 * 3600
             })
         );
