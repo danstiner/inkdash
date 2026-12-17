@@ -7,7 +7,7 @@ mod states {
 
     use super::fake_ha::{Behaviour::*, Fake};
     use super::fixtures::fixture;
-    use addon::ha::states::{EntityId, States};
+    use addon::ha::states::{EntityId, States, reported_in};
     use addon::ha::{Home, run};
     use protocol::{Secret, UtcMillis};
     use tokio::sync::watch;
@@ -118,6 +118,63 @@ mod states {
         let event = serde_json::json!({"c": {LAMP: {"-": {"a": ["no_such_attribute"]}}}});
         states.apply(&event);
         assert_eq!(states.get(LAMP).unwrap().attributes, before);
+    }
+
+    #[test]
+    fn a_report_time_is_kept_by_the_entity_and_only_moves_forward() {
+        let mut states = with_added();
+        assert_eq!(states.get(LAMP).unwrap().last_reported, None);
+        assert!(states.report(LAMP, UtcMillis(2_000)));
+        assert!(!states.report(LAMP, UtcMillis(2_000)));
+        assert!(!states.report(LAMP, UtcMillis(1_000)));
+        assert!(states.report(LAMP, UtcMillis(3_000)));
+        // A change keeps it, and so does the entity arriving whole again.
+        states.apply(&event("entities-changed"));
+        assert_eq!(
+            states.get(LAMP).unwrap().last_reported,
+            Some(UtcMillis(3_000))
+        );
+        states.apply(&event("entities-added"));
+        assert_eq!(
+            states.get(LAMP).unwrap().last_reported,
+            Some(UtcMillis(3_000))
+        );
+    }
+
+    #[test]
+    fn a_report_time_for_an_entity_not_held_waits_for_it() {
+        let mut states = States::default();
+        assert!(!states.report(LAMP, UtcMillis(2_000)));
+        assert!(!states.report(LAMP, UtcMillis(1_000)));
+        states.apply(&event("entities-added"));
+        assert_eq!(
+            states.get(LAMP).unwrap().last_reported,
+            Some(UtcMillis(2_000))
+        );
+        assert_eq!(states.get(SENSOR).unwrap().last_reported, None);
+        // Nothing is kept across a connection.
+        states.clear();
+        states.apply(&event("entities-added"));
+        assert_eq!(states.get(LAMP).unwrap().last_reported, None);
+    }
+
+    #[test]
+    fn the_report_time_is_read_from_the_states_of_home_assistant() {
+        let reported = |name: &str, entity: &str| reported_in(&fixture(name, 0)["result"], entity);
+        // 14:40:00.25 UTC on 2026-12-12.
+        let at = Some(UtcMillis(1_797_086_400_250));
+        assert_eq!(reported("states_reported", "weather.example"), at);
+        // A Home Assistant that gives no `last_reported`, an entity it lacks, and nonsense.
+        assert_eq!(reported("states_result", "weather.example"), None);
+        assert_eq!(reported("states_reported", "weather.other"), None);
+        assert_eq!(
+            reported_in(&serde_json::json!(null), "weather.example"),
+            None
+        );
+        let odd = serde_json::json!([{"entity_id": "weather.example", "last_reported": 7}]);
+        assert_eq!(reported_in(&odd, "weather.example"), None);
+        let odd = serde_json::json!([{"entity_id": "weather.example", "last_reported": "soon"}]);
+        assert_eq!(reported_in(&odd, "weather.example"), None);
     }
 
     #[tokio::test]

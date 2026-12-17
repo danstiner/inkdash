@@ -667,6 +667,50 @@ mod tests {
         assert_eq!(rig.forecast().unwrap().current, None);
     }
 
+    /// Tells the task the integration reported `after` the start.
+    fn report(rig: &Rig, after: Duration) {
+        let at = protocol::UtcMillis((at(START) + after).as_millisecond());
+        rig.states.send_modify(|s| {
+            s.report(ENTITY, at);
+        });
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_reading_the_integration_keeps_reporting_stays_past_two_hours() {
+        // The state last changed an hour and a half before the start, and has not since.
+        let mut rig = rig(Some(periods()), states(7.4, -5400)).await;
+        assert_eq!(rig.forecast().unwrap().current.unwrap().degrees, 7);
+        // Reports every 30 minutes with nothing changed. The checks at 1 h and 2 h send
+        // nothing: the reading is 2.5 h and 3.5 h old by its last update.
+        for half_hours in 1..=4 {
+            sleep(HOUR / 2).await;
+            report(&rig, HOUR / 2 * half_hours);
+        }
+        assert!(!rig.changed());
+        // Midnight sends the next day's state at 2.5 h; from then on the reading is still
+        // in each state sent.
+        for half_hours in 5..=12 {
+            sleep(HOUR / 2).await;
+            report(&rig, HOUR / 2 * half_hours);
+        }
+        assert_eq!(rig.forecast().unwrap().current.unwrap().degrees, 7);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_reading_goes_stale_two_hours_after_the_last_report() {
+        let mut rig = rig(Some(periods()), states(7.4, -5400)).await;
+        assert!(rig.forecast().unwrap().current.is_some());
+        sleep(HOUR / 2).await;
+        report(&rig, HOUR / 2);
+        // The checks at 1 h and 2 h find the reading 30 and 90 minutes after its report.
+        sleep(2 * HOUR - HOUR / 2).await;
+        assert!(!rig.changed());
+        // The check at 3 h finds it 2 h 30 min after, and sends no temperature.
+        sleep(HOUR).await;
+        assert!(rig.changed());
+        assert_eq!(rig.forecast().unwrap().current, None);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_reading_goes_stale_while_home_assistant_is_lost() {
         let mut rig = rig(Some(periods()), states(7.4, -5400)).await;

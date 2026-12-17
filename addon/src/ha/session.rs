@@ -5,11 +5,11 @@ use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use protocol::Secret;
+use protocol::{Secret, UtcMillis};
 use serde_json::{Value, json};
 
 use super::calendar::{self, Window};
-use super::states::EntityId;
+use super::states::{self, EntityId};
 
 /// How long a command, or the sign-in, may go unanswered.
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(30);
@@ -25,6 +25,10 @@ pub const FORECAST_RETRY_LAST: Duration = Duration::from_secs(600);
 /// stops. Integrations push about hourly at the slowest, so three hours of silence is a dead
 /// subscription; a needless resubscribe costs one message and returns the current forecast.
 pub const FORECAST_SILENT_FOR: Duration = Duration::from_secs(3 * 3600);
+/// How often the weather entity's last report is read. Home Assistant's `state_reported`
+/// event cannot be subscribed to, so the add-on asks. Integrations report about hourly, so by
+/// this stamp a reading is at most about an hour and a half old while the integration reports.
+pub const REPORTED_POLL_EVERY: Duration = Duration::from_secs(30 * 60);
 /// The wait before a refused calendar subscription is tried again; each refusal doubles it.
 pub const CALENDAR_RETRY_FIRST: Duration = Duration::from_secs(30);
 pub const CALENDAR_RETRY_LAST: Duration = Duration::from_secs(600);
@@ -53,6 +57,9 @@ pub enum Event {
     TimeZone(String),
     /// The `event` of a `subscribe_entities` message.
     Entities(Value),
+    /// The time the weather entity's integration last reported, read from Home Assistant's
+    /// states. Not sent when Home Assistant gives none.
+    Reported(UtcMillis),
     /// The `forecast` of a forecast event: a list, or `null` when there is none.
     Forecast(Value),
     /// Home Assistant refused the forecast subscription, with its error code. The connection
@@ -86,6 +93,8 @@ enum Kind {
     Config,
     Subscribe,
     Entities,
+    /// The read of every state, for the weather entity's last report.
+    States,
     Forecast,
     /// The subscription of the calendar at this index.
     Calendar(usize),
@@ -113,6 +122,8 @@ pub struct Session<'a> {
     forecast_retry_first: Duration,
     /// When the subscription counts as silent: set once it is accepted, moved by every event.
     forecast_silent_at: Option<Instant>,
+    /// When the weather entity's last report is read next.
+    reported_at: Option<Instant>,
     calendars: Calendars<'a>,
     stage: Stage,
     next_id: u64,
@@ -208,6 +219,7 @@ impl<'a> Session<'a> {
             forecast_retry: FORECAST_RETRY_FIRST,
             forecast_retry_first: FORECAST_RETRY_FIRST,
             forecast_silent_at: None,
+            reported_at: None,
             calendars: Calendars::default(),
             stage: Stage::AwaitRequired,
             next_id: 1,
@@ -217,7 +229,8 @@ impl<'a> Session<'a> {
         }
     }
 
-    /// Also subscribes to the twice-daily forecast of a weather entity.
+    /// Also subscribes to the twice-daily forecast of a weather entity, and reads when its
+    /// integration last reported.
     pub fn with_forecast(mut self, entity: &'a str) -> Self {
         self.forecast = Some(entity);
         self
@@ -270,6 +283,7 @@ impl<'a> Session<'a> {
             Some(self.ping_at),
             self.forecast_retry_at,
             self.forecast_silent_at,
+            self.reported_at,
             self.calendars.moves_at,
         ]
         .into_iter()
@@ -319,8 +333,24 @@ impl<'a> Session<'a> {
             }
             self.subscribe_forecast(now, &mut step);
         }
+        if self.reported_at.is_some_and(|at| now >= at) {
+            self.read_reported(now, &mut step);
+        }
         self.tick_calendars(now, &mut step);
         Ok(step)
+    }
+
+    /// Asks for every state, which carry `last_reported`, and sets the time to ask again.
+    /// `subscribe_events` cannot give `state_reported`: Home Assistant refuses a listener on
+    /// that event without a filter, and that command sets none. `subscribe_entities` leaves
+    /// `last_reported` out.
+    fn read_reported(&mut self, now: Instant, step: &mut Step) {
+        if self.forecast.is_none() {
+            return;
+        }
+        self.reported_at = Some(now + REPORTED_POLL_EVERY);
+        step.send
+            .push(self.command(Kind::States, "get_states", json!({}), now));
     }
 
     /// Sends the forecast subscription, and waits for its answer.
@@ -475,6 +505,8 @@ impl<'a> Session<'a> {
                 let subscribe = json!({ "event_type": "core_config_updated" });
                 step.send
                     .push(self.command(Kind::Subscribe, "subscribe_events", subscribe, now));
+                // Before the entities, so that the report time is held when the state arrives.
+                self.read_reported(now, &mut step);
                 if !self.wanted.is_empty() {
                     self.entities = Some(self.next_id);
                     let entities = json!({ "entity_ids": self.wanted });
@@ -561,6 +593,12 @@ impl<'a> Session<'a> {
                     step.events.push(Event::ForecastRefused(code.into()));
                     return Ok(());
                 }
+                // The next read is in `REPORTED_POLL_EVERY`; until it succeeds the reading is
+                // dated by its last update.
+                Kind::States => {
+                    log::trace!("Home Assistant refused to give the states ({code})");
+                    return Ok(());
+                }
                 // The subscription may be gone already, which is what was wanted.
                 Kind::Unsubscribe => return Ok(()),
                 _ => {}
@@ -572,6 +610,14 @@ impl<'a> Session<'a> {
         if kind == Kind::Forecast {
             self.forecast_retry = self.forecast_retry_first;
             self.forecast_silent_at = Some(now + FORECAST_SILENT_FOR);
+        }
+        if kind == Kind::States
+            && let Some(entity) = self.forecast
+        {
+            match states::reported_in(&message["result"], entity) {
+                Some(at) => step.events.push(Event::Reported(at)),
+                None => log::trace!("the states give no last_reported for the weather entity"),
+            }
         }
         if let Kind::Calendar(i) = kind {
             let lane = &mut self.calendars.lanes[i];
