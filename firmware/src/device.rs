@@ -191,11 +191,11 @@ impl<'a> Device<'a> {
         area: Rect,
         row: impl FnMut(&[u16]) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        match self.board.panel.read_area(self::area(area), row) {
-            Err(it8951::ReadError::Driver(e)) => Err(e.into()),
-            Err(it8951::ReadError::Row(e)) => Err(e),
-            Ok(()) => Ok(()),
-        }
+        let read = self.board.panel.read_area(self::area(area), row);
+        read.map_err(|e| match e {
+            it8951::ReadError::Driver(e) => e.into(),
+            it8951::ReadError::Row(e) => e,
+        })
     }
 
     /// Sets the longest run of words one memory read command asks for.

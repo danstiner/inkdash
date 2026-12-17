@@ -31,14 +31,6 @@ pub fn report(when: &str) {
     );
 }
 
-/// Logs the largest block of PSRAM that can be allocated now, as one line the bench prints.
-#[cfg(feature = "clock")]
-pub fn report_largest(when: &str) {
-    // SAFETY: the call only reads allocator counters and takes any capability mask.
-    let largest = unsafe { sys::heap_caps_get_largest_free_block(sys::MALLOC_CAP_SPIRAM) };
-    log::info!("heap [{when}]: largest psram block {largest}");
-}
-
 /// The lowest free bytes of internal RAM and PSRAM since the window began (the first
 /// time: since boot).
 #[cfg(feature = "bench")]

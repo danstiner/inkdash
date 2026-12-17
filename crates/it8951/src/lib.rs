@@ -42,9 +42,8 @@ pub const CHUNK: usize = 4092;
 pub const READ_BURST: usize = 4096;
 /// Words copied out of the bus at a time in a read.
 const READ_CHUNK: usize = 256;
-/// Words in the widest row of the screen (1872 px) as the memory holds it, a byte a pixel,
-/// which a read assembles before packing it.
-const ROW_WORDS: usize = 936;
+/// Words in the widest row a read hands out: the screen's 1872 px, four to a word.
+const ROW_WORDS: usize = 468;
 
 const READY_TIMEOUT_NS: u64 = 5_000_000_000;
 const SHORT_WAIT_NS: u64 = 5_000_000;
@@ -302,17 +301,14 @@ where
     /// Reads `out.len()` words in one frame: preamble, then the dummy word, then the data.
     fn read(&mut self, out: &mut [u16]) -> Result<(), Error<SPI::Error>> {
         let mut filled = 0;
-        self.read_words(out.len(), |bytes| {
-            for pair in bytes.as_chunks::<2>().0 {
-                out[filled] = u16::from_be_bytes(*pair);
-                filled += 1;
-            }
+        self.read_words(out.len(), |word| {
+            out[filled] = word;
+            filled += 1;
         })
     }
 
-    /// Reads `len` words in one frame, handing their bytes (big-endian pairs) to `sink` in runs
-    /// of up to `READ_CHUNK` words.
-    fn read_words(&mut self, len: usize, sink: impl FnMut(&[u8])) -> Result<(), Error<SPI::Error>> {
+    /// Reads `len` words in one frame, handing each to `sink`.
+    fn read_words(&mut self, len: usize, sink: impl FnMut(u16)) -> Result<(), Error<SPI::Error>> {
         self.wait_ready()?;
         self.select()?;
         let read = self.read_frame(len, sink);
@@ -324,7 +320,7 @@ where
     fn read_frame(
         &mut self,
         len: usize,
-        mut sink: impl FnMut(&[u8]),
+        mut sink: impl FnMut(u16),
     ) -> Result<(), Error<SPI::Error>> {
         self.spi
             .write(&PREAMBLE_READ.to_be_bytes())
@@ -336,8 +332,11 @@ where
         let mut left = len;
         while left > 0 {
             let n = left.min(READ_CHUNK);
-            self.spi.read(&mut bytes[..n * 2]).map_err(Error::Spi)?;
-            sink(&bytes[..n * 2]);
+            let bytes = &mut bytes[..n * 2];
+            self.spi.read(bytes).map_err(Error::Spi)?;
+            for pair in bytes.as_chunks::<2>().0 {
+                sink(u16::from_be_bytes(*pair));
+            }
             left -= n;
         }
         Ok(())
@@ -408,7 +407,7 @@ where
     /// first to its last are read in bursts, which may span many rows, and those between its
     /// rows are dropped. Only one row is held, in a buffer of the screen's widest row. Measured on
     /// the board, a whole screen (1,314,144 words) takes about 2.7 s at the default burst and
-    /// 2.65 s in one burst, and a 400 x 100 area takes about 180 ms. A read keeps about 2.4 KB
+    /// 2.65 s in one burst, and a 400 x 100 area takes about 180 ms. A read keeps about 1.4 KB
     /// on the stack, for the row buffer and the bytes of one chunk.
     pub fn read_area<E>(
         &mut self,
@@ -418,22 +417,23 @@ where
         let sent = self
             .controller_area(area, None)
             .map_err(ReadError::Driver)?;
-        // Counted in words of two pixels, the memory's rows being bytes.
+        // Counted in words read, of two pixels each.
         let stride = usize::from(self.width / 2);
         let width = usize::from(sent.w / 2);
-        if width > ROW_WORDS {
+        if width / 2 > ROW_WORDS {
             return Err(ReadError::Driver(Error::Area));
         }
-        let first = usize::from(sent.y) * usize::from(self.width) + usize::from(sent.x);
-        let span = (usize::from(sent.h) - 1) * stride + width;
-        let mut at = self.image_buffer + first as u32;
-        let mut done = 0;
-        let mut cells = [0u16; ROW_WORDS];
-        // Where the next word of the span goes: its column in the memory's row.
-        let mut col = 0;
+        // The address, in bytes, of the next word, and the words left up to the area's last.
+        let mut at =
+            self.image_buffer + u32::from(sent.y) * u32::from(self.width) + u32::from(sent.x);
+        let mut left = (usize::from(sent.h) - 1) * stride + width;
+        let mut packed = [0u16; ROW_WORDS];
+        // The next word's column in the memory's row, counted from the area's first, and the
+        // word before it.
+        let (mut col, mut low) = (0, 0);
         let mut failed = None;
-        while done < span {
-            let len = (span - done).min(self.read_burst);
+        while left > 0 {
+            let len = left.min(self.read_burst);
             let n = len as u32;
             self.command(
                 CMD_READ_MEMORY,
@@ -443,25 +443,20 @@ where
             // From here the burst is ended whatever fails.
             let started = self.command(CMD_READ_MEMORY_START, &[]);
             let read = started.and_then(|()| {
-                self.read_words(len, |bytes| {
-                    for pair in bytes.as_chunks::<2>().0 {
-                        if col < width {
-                            cells[col] = u16::from_be_bytes(*pair);
+                self.read_words(len, |word| {
+                    if col < width {
+                        if col % 2 == 0 {
+                            low = word;
+                        } else {
+                            packed[col / 2] = pack_pixels(low, word);
                         }
-                        col += 1;
-                        if col == width && failed.is_none() {
-                            // Each output word comes from two input words at or after its own
-                            // index, so the row packs in place.
-                            for j in 0..width / 2 {
-                                cells[j] = pack_pixels(cells[2 * j], cells[2 * j + 1]);
-                            }
-                            if let Err(e) = row(&cells[..width / 2]) {
-                                failed = Some(e);
-                            }
-                        }
-                        if col == stride {
-                            col = 0;
-                        }
+                    }
+                    col += 1;
+                    if col == width && failed.is_none() {
+                        failed = row(&packed[..width / 2]).err();
+                    }
+                    if col == stride {
+                        col = 0;
                     }
                 })
             });
@@ -472,7 +467,7 @@ where
             }
             ended.map_err(ReadError::Driver)?;
             at += 2 * n;
-            done += len;
+            left -= len;
         }
         Ok(())
     }

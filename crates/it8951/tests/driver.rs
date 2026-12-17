@@ -234,6 +234,12 @@ fn rows(d: &mut Driver, a: Area) -> Vec<Vec<u16>> {
     rows
 }
 
+/// The commands sent, in order, without their arguments.
+fn commands(fake: &Fake) -> Vec<u16> {
+    let commands = fake.pairs().into_iter().filter(|p| p.0 == 0x6000);
+    commands.map(|p| p.1).collect()
+}
+
 #[test]
 fn an_area_reads_back_what_was_loaded() {
     let areas = [
@@ -280,26 +286,21 @@ fn an_inner_area_reads_its_part_of_a_load() {
 fn a_burst_of_any_length_reads_the_same_words() {
     let a = area(8, 5, 400, 50);
     let words = noise(100 * 50, 9);
-    for burst in [1, 3, 99, 4096, 468 * 50, 1_000_000] {
+    // The words from the area's first to its last.
+    let span: usize = 49 * 936 + 200;
+    for burst in [1, 3, 99, 4096, 468 * 50, 1_000_000, usize::MAX] {
         let fake = Fake::new();
         let mut d = ready_driver(&fake);
         d.load(a, &words, || {}).unwrap();
         d.set_read_burst(burst);
+        fake.clear_events();
         assert!(rows(&mut d, a).concat() == words, "burst {burst}");
+        let bursts = span.div_ceil(burst);
+        assert!(
+            commands(&fake) == [0x0012, 0x0013, 0x0015].repeat(bursts),
+            "burst {burst}"
+        );
     }
-    // The longest burst is one command pair for the whole span.
-    let fake = Fake::new();
-    let mut d = ready_driver(&fake);
-    d.set_read_burst(usize::MAX);
-    fake.clear_events();
-    rows(&mut d, a);
-    let commands: Vec<u16> = fake
-        .pairs()
-        .iter()
-        .filter(|p| p.0 == 0x6000)
-        .map(|p| p.1)
-        .collect();
-    assert_eq!(commands, [0x0012, 0x0013, 0x0015]);
 }
 
 #[test]
@@ -335,13 +336,7 @@ fn a_row_that_fails_ends_the_read_after_the_burst_is_drained() {
             "burst {burst}"
         );
         assert_eq!(seen, 3, "burst {burst}");
-        let commands: Vec<u16> = fake
-            .pairs()
-            .iter()
-            .filter(|p| p.0 == 0x6000)
-            .map(|p| p.1)
-            .collect();
-        assert_eq!(commands.last(), Some(&0x0015), "burst {burst}");
+        assert_eq!(commands(&fake).last(), Some(&0x0015), "burst {burst}");
         // The row ends at word 2 * 936 + 199 of the span; its burst is read to the end.
         let span = 49 * 936 + 200;
         let start = (2 * 936 + 199) / burst.min(span) * burst.min(span);
