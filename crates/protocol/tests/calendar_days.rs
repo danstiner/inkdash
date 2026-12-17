@@ -1,6 +1,6 @@
 //! The days a calendar event is on, and a calendar's day.
 
-use protocol::calendar::{Calendar, Event, EventCounts, Events, When};
+use protocol::calendar::{Calendar, DAYS_MAX, Event, Events, When};
 use protocol::{Date, TimeZone, TimeZoneChange, UtcSeconds};
 
 /// 2025-12-09, a Tuesday.
@@ -214,10 +214,15 @@ fn a_calendars_day() {
         timed(MIDNIGHT + 23 * H, 120),
         timed(MIDNIGHT + 25 * H, 0),
     ];
-    let cal = |counts: &'static [u16]| Calendar {
-        date: DATE,
-        event_counts: EventCounts::from(counts),
-        events: Events::from(&events[..]),
+    let cal = |counts: &[u16]| {
+        let mut event_counts = [0; DAYS_MAX];
+        event_counts[..counts.len()].copy_from_slice(counts);
+        Calendar {
+            date: DATE,
+            days: counts.len() as u8,
+            event_counts,
+            events: Events::from(&events[..]),
+        }
     };
 
     let c = cal(&[3, 5, 0, 0]);

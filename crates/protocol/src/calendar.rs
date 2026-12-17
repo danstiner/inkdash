@@ -12,10 +12,10 @@ use crate::time::{Date, TimeZone, UtcSeconds};
 /// The calendar widget: the events of the house's local days from `date`, one count for each
 /// day.
 ///
-/// Encoded as `[date, event_counts, events]`. Reading checks every bound, so a received
-/// calendar is always within them; building one that is not is refused when it is encoded.
-/// The array may have no set length, and a reader skips items after the third, which a later
-/// minor may add.
+/// Encoded as `[date, event_counts, events]`, the counts one array of unsigned integers. Reading
+/// checks every bound, so a received calendar is always within them; building one that is not is
+/// refused when it is encoded. The array may have no set length, and a reader skips items after
+/// the third, which a later minor may add.
 ///
 /// A day's events follow one rule. A timed event belongs to every local day it overlaps, one
 /// of no length to the day of its start. An all-day event belongs to each of its dates.
@@ -24,15 +24,20 @@ pub struct Calendar<'a> {
     /// The house's local date of the first day, as the forecast's. Day *i* is `date` plus
     /// *i*.
     pub date: Date,
-    /// How many events each day has, from 1 to [`DAYS_MAX`] days; the length is the number of
-    /// days the calendar covers. A count is the day's total, including any events the add-on
-    /// left out of [`Calendar::events`] because a day sends at most [`DAY_EVENTS_MAX`]. The
-    /// add-on keeps the first ones in wire order.
+    /// How many days the calendar covers, from 1 to [`DAYS_MAX`]. On the wire it is the length
+    /// of the counts, so the two cannot disagree.
+    pub days: u8,
+    /// How many events each day has. A count past `days` is 0 and means nothing.
     ///
-    /// A reader splits the events into days itself and takes a day's left-out events as its
-    /// count less the events it has for that day, at least 0. The wire cannot check the counts
-    /// against the events, as that needs the house's time zone.
-    pub event_counts: EventCounts<'a>,
+    /// The add-on may leave events of a day out of [`Calendar::events`]; a day's count says how
+    /// many that day has in all, so a reader takes a day's left-out events as its count less the
+    /// events it has for that day, at least 0. A day may hold up to [`EVENTS_MAX`] events, as an
+    /// event on several days counts on each. The wire cannot check the counts against the
+    /// events, as that needs the house's time zone.
+    ///
+    /// A reader takes up to [`DAYS_MAX`] counts and skips any more, which a later minor may
+    /// send.
+    pub event_counts: [u16; DAYS_MAX],
     /// The events of all the days in one list, in the order of [`Event`].
     pub events: Events<'a>,
 }
@@ -41,19 +46,20 @@ pub struct Calendar<'a> {
 /// for a missed contact.
 pub const DAYS_MAX: usize = 4;
 
-/// How many events of one day the add-on sends. Telling the days apart needs the house's time
-/// zone, so the wire checks only the total, [`EVENTS_TOTAL_MAX`].
-pub const DAY_EVENTS_MAX: usize = 20;
-
-/// The most events a calendar carries.
-pub const EVENTS_TOTAL_MAX: usize = DAYS_MAX * DAY_EVENTS_MAX;
+/// The most events a calendar carries, over all its days.
+pub const EVENTS_MAX: usize = 80;
 
 /// The longest title an event carries, in bytes. The add-on cuts a longer one at a character.
 pub const TITLE_MAX: usize = 40;
 
 impl<'a> Calendar<'a> {
     /// The events on day `i`, which is the date `date` plus `i`, in the order of
-    /// [`Event`]. Nothing is allocated.
+    /// [`Event`]. A day the calendar does not cover, from `days` on, has none. Nothing is
+    /// allocated.
+    ///
+    /// A day may yield more events than any per-day number the add-on keeps to, up to
+    /// [`EVENTS_MAX`], as an event on several days is on each. A reader that sizes a store
+    /// for one day must allow for that.
     pub fn day_events(
         &self,
         i: usize,
@@ -66,9 +72,9 @@ impl<'a> Calendar<'a> {
     }
 
     /// How many events day `i` left out of [`Calendar::events`]: its count less the events
-    /// on it, at least 0. A day past the counts has none.
+    /// on it, at least 0. A day the calendar does not cover has none.
     pub fn left_out(&self, i: usize, zone: TimeZone) -> usize {
-        let count = self.event_counts.iter().nth(i).map_or(0, usize::from);
+        let count = self.event_counts.get(i).map_or(0, |&n| usize::from(n));
         count.saturating_sub(self.day_events(i, zone).count())
     }
 }
@@ -79,10 +85,16 @@ impl<C> Encode<C> for Calendar<'_> {
         e: &mut Encoder<W>,
         _: &mut C,
     ) -> Result<(), encode::Error<W::Error>> {
-        e.array(3)?
-            .encode(self.date)?
-            .encode(self.event_counts)?
-            .encode(self.events)?;
+        let days = usize::from(self.days);
+        if !(1..=DAYS_MAX).contains(&days) {
+            return Err(encode::Error::message("calendar days not from 1 to 4"));
+        }
+        e.array(3)?.encode(self.date)?;
+        e.array(days as u64)?;
+        for count in &self.event_counts[..days] {
+            e.u16(*count)?;
+        }
+        e.encode(self.events)?;
         Ok(())
     }
 }
@@ -99,7 +111,7 @@ impl<'b, C> Decode<'b, C> for Calendar<'b> {
         if !has_item(d, len, 1)? {
             return Err(short());
         }
-        let event_counts = d.decode()?;
+        let (days, event_counts) = decode_counts(d)?;
         if !has_item(d, len, 2)? {
             return Err(short());
         }
@@ -107,158 +119,28 @@ impl<'b, C> Decode<'b, C> for Calendar<'b> {
         skip_rest(d, len, 3)?;
         Ok(Calendar {
             date,
+            days,
             event_counts,
             events,
         })
     }
 }
 
-/// A calendar's event counts, built in memory to send or left encoded in the received bytes.
-///
-/// Reading checks the length and each count once, then walks the bytes again on demand, so a
-/// received calendar allocates nothing. It is a list of 1 to [`DAYS_MAX`] counts, each within
-/// 16 bits; encoding a list that is not is refused. The array may have no set length.
-#[derive(Clone, Copy)]
-pub struct EventCounts<'a>(CountsRepr<'a>);
-
-#[derive(Clone, Copy)]
-enum CountsRepr<'a> {
-    List(&'a [u16]),
-    Wire(&'a [u8]),
-}
-
-impl<'a> EventCounts<'a> {
-    pub fn iter(&self) -> impl Iterator<Item = u16> + use<'a> {
-        match self.0 {
-            CountsRepr::List(counts) => CountsIter::List(counts.iter()),
-            CountsRepr::Wire(bytes) => {
-                let mut d = Decoder::new(bytes);
-                match d.array() {
-                    Ok(left) => CountsIter::Wire { d, left },
-                    Err(_) => CountsIter::List([].iter()),
-                }
-            }
-        }
+/// Reads the counts array: its length as the days, and the counts, 0 past the days.
+fn decode_counts(d: &mut Decoder<'_>) -> Result<(u8, [u16; DAYS_MAX]), decode::Error> {
+    let start = d.position();
+    let len = d.array()?;
+    let mut counts = [0; DAYS_MAX];
+    let mut days = 0;
+    while days < DAYS_MAX && has_item(d, len, days as u64)? {
+        counts[days] = d.u16()?;
+        days += 1;
     }
-
-    /// The number of days.
-    pub fn len(&self) -> usize {
-        match self.0 {
-            CountsRepr::List(counts) => counts.len(),
-            CountsRepr::Wire(bytes) => match Decoder::new(bytes).array() {
-                Ok(Some(n)) => n as usize,
-                Ok(None) => self.iter().count(),
-                Err(_) => 0,
-            },
-        }
+    if days == 0 {
+        return Err(decode::Error::message("event counts for no days").at(start));
     }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    fn check(&self) -> Result<(), &'static str> {
-        if (1..=DAYS_MAX).contains(&self.len()) {
-            Ok(())
-        } else {
-            Err("event counts not from 1 to 4 days")
-        }
-    }
-}
-
-/// Walks [`EventCounts`]. Reading checked the bytes already, so it stops at the first fault
-/// rather than reporting one.
-enum CountsIter<'a> {
-    List(std::slice::Iter<'a, u16>),
-    Wire {
-        d: Decoder<'a>,
-        /// Counts to go; `None` when the array has no set length.
-        left: Option<u64>,
-    },
-}
-
-impl Iterator for CountsIter<'_> {
-    type Item = u16;
-
-    fn next(&mut self) -> Option<u16> {
-        match self {
-            CountsIter::List(counts) => counts.next().copied(),
-            CountsIter::Wire { d, left } => {
-                match left {
-                    Some(0) => return None,
-                    Some(n) => *n -= 1,
-                    None if d.datatype().ok()? == minicbor::data::Type::Break => return None,
-                    None => {}
-                }
-                d.u16().ok()
-            }
-        }
-    }
-}
-
-impl PartialEq for EventCounts<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.iter().eq(other.iter())
-    }
-}
-
-impl Eq for EventCounts<'_> {}
-
-impl std::fmt::Debug for EventCounts<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_list().entries(self.iter()).finish()
-    }
-}
-
-impl<'a> From<&'a [u16]> for EventCounts<'a> {
-    fn from(counts: &'a [u16]) -> Self {
-        EventCounts(CountsRepr::List(counts))
-    }
-}
-
-impl<'b, C> Decode<'b, C> for EventCounts<'b> {
-    fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
-        let start = d.position();
-        let len = d.array()?;
-        let bad = || decode::Error::message("event counts not from 1 to 4 days").at(start);
-        // A set length is refused before any count is read.
-        if len.is_some_and(|n| !(1..=DAYS_MAX as u64).contains(&n)) {
-            return Err(bad());
-        }
-        let mut read = 0;
-        while has_item(d, len, read)? {
-            if read == DAYS_MAX as u64 {
-                return Err(bad());
-            }
-            d.u16()?;
-            read += 1;
-        }
-        // The break that ends an array of no set length.
-        if len.is_none() {
-            d.skip()?;
-        }
-        if read == 0 {
-            return Err(bad());
-        }
-        Ok(EventCounts(CountsRepr::Wire(
-            &d.input()[start..d.position()],
-        )))
-    }
-}
-
-impl<C> Encode<C> for EventCounts<'_> {
-    fn encode<W: Write>(
-        &self,
-        e: &mut Encoder<W>,
-        _: &mut C,
-    ) -> Result<(), encode::Error<W::Error>> {
-        self.check().map_err(encode::Error::message)?;
-        e.array(self.len() as u64)?;
-        for count in self.iter() {
-            e.u16(count)?;
-        }
-        Ok(())
-    }
+    skip_rest(d, len, days as u64)?;
+    Ok((days as u8, counts))
 }
 
 /// One event.
@@ -465,7 +347,7 @@ impl<'b, C> Decode<'b, C> for Event<'b> {
 /// A calendar's events, built in memory to send or left encoded in the received bytes.
 ///
 /// Reading checks every event and the order once, then walks the bytes again on demand, so a
-/// received calendar allocates nothing. It is a list of at most [`EVENTS_TOTAL_MAX`] events in the
+/// received calendar allocates nothing. It is a list of at most [`EVENTS_MAX`] events in the
 /// strict order of [`Event`]; encoding a list that is not is refused. Two equal events are
 /// not in order, so the add-on drops exact duplicates before it builds the list: the same
 /// event in two calendars is sent once. The array may have no set length.
@@ -508,7 +390,7 @@ impl<'a> Events<'a> {
     }
 
     fn check(&self) -> Result<(), &'static str> {
-        if self.len() > EVENTS_TOTAL_MAX {
+        if self.len() > EVENTS_MAX {
             return Err("too many events");
         }
         let mut last: Option<Event<'_>> = None;
@@ -579,13 +461,13 @@ impl<'b, C> Decode<'b, C> for Events<'b> {
         let len = d.array()?;
         let too_many = || decode::Error::message("too many events").at(start);
         // A set length is refused before any event is read.
-        if len.is_some_and(|n| n > EVENTS_TOTAL_MAX as u64) {
+        if len.is_some_and(|n| n > EVENTS_MAX as u64) {
             return Err(too_many());
         }
         let mut last: Option<Event<'b>> = None;
         let mut read = 0;
         while has_item(d, len, read)? {
-            if read == EVENTS_TOTAL_MAX as u64 {
+            if read == EVENTS_MAX as u64 {
                 return Err(too_many());
             }
             let at = d.position();
