@@ -17,7 +17,7 @@ pub struct TimeZone {
 impl TimeZone {
     /// The local date at `at`.
     pub fn date_at(&self, at: UtcSeconds) -> Date {
-        let local = at + self.offset_s_at_second(at);
+        let local = at + self.offset_s_at(at);
         Date(0).saturating_add(local.0.div_euclid(DAY_S))
     }
 
@@ -38,16 +38,14 @@ impl TimeZone {
         }
     }
 
-    /// The offset in force at `now`: the change's from its `at` on, else `offset_s`.
-    pub fn offset_s_at(&self, now: UtcMillis) -> i32 {
-        match self.next {
-            Some(change) if now >= change.at => change.offset_s,
-            _ => self.offset_s,
-        }
+    /// The local minute of the day at `at`, from 0 to 1439.
+    pub fn minute_of_day_at(&self, at: UtcSeconds) -> u16 {
+        let local = at + self.offset_s_at(at);
+        (local.0.rem_euclid(DAY_S) / 60) as u16
     }
 
     /// The offset in force in the second `at`, in seconds to add to UTC.
-    fn offset_s_at_second(&self, at: UtcSeconds) -> i64 {
+    fn offset_s_at(&self, at: UtcSeconds) -> i64 {
         match self.next {
             Some(change) if at >= change.at_second() => i64::from(change.offset_s),
             _ => i64::from(self.offset_s),
@@ -93,6 +91,15 @@ impl UtcSeconds {
     pub fn minute_at_or_after(self) -> UtcSeconds {
         let minutes = self.0.div_euclid(60) + i64::from(self.0.rem_euclid(60) != 0);
         UtcSeconds(minutes.saturating_mul(60))
+    }
+
+    /// The start of the minute after the one holding this instant. An instant at the start of
+    /// a minute gives the start of the next one. It stops at the end of the range.
+    ///
+    /// Zones are a whole number of minutes from UTC, and in practice of quarter hours, so a
+    /// minute of UTC is a local minute too.
+    pub fn next_minute(self) -> UtcSeconds {
+        UtcSeconds((self.0.div_euclid(60) + 1).saturating_mul(60))
     }
 }
 
@@ -151,17 +158,11 @@ impl Date {
 pub struct UtcMillis(#[n(0)] pub i64);
 
 impl UtcMillis {
-    /// The start of the minute after the one holding this instant. An instant at the start of
-    /// a minute gives the start of the next one. It stops at the end of the range.
-    ///
-    /// Zones are a whole number of minutes from UTC, and in practice of quarter hours, so a
-    /// minute of UTC is a local minute too.
-    pub fn next_minute(self) -> UtcMillis {
-        UtcMillis((self.0.div_euclid(MINUTE_MS) + 1).saturating_mul(MINUTE_MS))
+    /// The second holding this instant: its milliseconds dropped, rounding toward the past.
+    pub fn seconds(self) -> UtcSeconds {
+        UtcSeconds(self.0.div_euclid(1000))
     }
 }
-
-const MINUTE_MS: i64 = 60_000;
 
 /// As `2026-12-12T08:42:57.250Z`, for logs.
 impl std::fmt::Display for UtcMillis {

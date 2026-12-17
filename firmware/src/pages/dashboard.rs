@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use protocol::UtcMillis;
+use protocol::{Date, UtcMillis, UtcSeconds};
 use render::{Cleanup, Event, Runner};
 use ui::clock::Widest;
 use ui::dashboard::{self, ClockText, Seen};
@@ -66,9 +66,9 @@ pub struct Live {
     updating: bool,
     /// The end of the minute drawn, the one the dashboard was last drawn for. None before a
     /// state and a clock reading.
-    due: Option<UtcMillis>,
+    due: Option<UtcSeconds>,
     /// The local day of the last cleanup, or of the first look.
-    cleaned: Option<i64>,
+    cleaned: Option<Date>,
 }
 
 impl Live {
@@ -104,7 +104,7 @@ impl Live {
         let offline = io.offline();
         let updating = io.updating();
         let marked = offline != self.offline || updating != self.updating;
-        let timed = self.stated && dashboard::needs_draw(self.due, now);
+        let timed = self.stated && dashboard::needs_draw(self.due, now.map(UtcMillis::seconds));
         if !posted && !timed && !marked {
             return;
         }
@@ -122,7 +122,7 @@ impl Live {
         // would show at the next one. With no state the time changes nothing, and the loop
         // waits for a wake.
         self.due = match (&state, now) {
-            (Some(_), Some(now)) => Some(now.next_minute()),
+            (Some(_), Some(now)) => Some(now.seconds().next_minute()),
             _ => None,
         };
         // `show` gives the app what this keeps.

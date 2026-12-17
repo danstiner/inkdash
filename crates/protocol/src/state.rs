@@ -21,28 +21,14 @@ pub struct Day<'a> {
 /// Today's labels, and tomorrow's with the instant they take over.
 ///
 /// The add-on must send `tomorrow.starts > today.starts`; nothing checks it, and a wrong
-/// value only shows wrong labels. `today.starts` is when today's labels start to apply;
-/// `showing` does not need it, but a reader may.
+/// value only shows wrong labels. `today.starts` is when today's labels start to apply, and
+/// tomorrow's take over at `tomorrow.starts`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Clock<'a> {
     #[b(0)]
     pub today: Day<'a>,
     #[b(1)]
     pub tomorrow: Day<'a>,
-}
-
-impl<'a> Clock<'a> {
-    /// The labels to show at `now`: today's before tomorrow's start, tomorrow's from then on.
-    ///
-    /// It does not know when tomorrow ends. Past that the labels are stale, and the caller
-    /// must stop showing them.
-    pub fn showing(&self, now: UtcMillis) -> Day<'a> {
-        if now < self.tomorrow.starts {
-            self.today
-        } else {
-            self.tomorrow
-        }
-    }
 }
 
 /// What a slot shows. A kind this build does not know reads as `Unknown`.
