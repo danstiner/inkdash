@@ -42,7 +42,8 @@ pub const WEATHER_EXCEPTIONAL: (&str, &str) = (
 );
 
 // Lucide's `sun`, moved 0.01 so its round caps come out the same on every platform's
-// trigonometry (at 112 px they differed by a grey level on Linux).
+// trigonometry (they differed by a grey level on Linux). It is drawn 96 px wide with a 6 px line
+// and 28 px wide with a 2 px line.
 pub const WEATHER_SUNNY: (&str, &str) = (
     "weather-sunny",
     "v1 24 28;w1.5 M16.01 14.01C16.01 16.22 14.22 18.01 12.01 18.01C9.8 18.01 8.01 16.22 8.01 14.01C8.01 11.8 9.8 10.01 12.01 10.01C14.22 10.01 16.01 11.8 16.01 14.01ZM12.01 4.01L12.01 6.01M12.01 22.01L12.01 24.01M4.94 6.94L6.35 8.35M17.67 19.67L19.08 21.08M2.01 14.01L4.01 14.01M20.01 14.01L22.01 14.01M6.35 19.67L4.94 21.08M19.08 6.94L17.67 8.35",

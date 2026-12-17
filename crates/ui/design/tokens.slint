@@ -123,8 +123,10 @@ export global WeatherPlace {
     out property <length> today-icon-height: 112px;
     out property <length> today-icon-x: -4px;
     out property <length> today-icon-y: 11px;
-    // A row's icon box, the same 6:7 at 28 px wide. It starts 2 px into the row-icon column, and
-    // its middle is on the middle of the weekday's capitals.
+    // A row's icon box, 28 x 32 (7:8). The 24 x 28 drawing is scaled by the width, so it comes out
+    // 32.67 px tall and is centred in the box, a third of a pixel trimmed top and bottom. The box
+    // starts 2 px into the row-icon column, and its middle is on the middle of the weekday's
+    // capitals.
     out property <length> row-icon-width: 28px;
     out property <length> row-icon-height: 32px;
     out property <length> row-icon-dx: 2px;
@@ -135,7 +137,7 @@ export global WeatherPlace {
     out property <length> today: 195px;
     // The widest weekday, Wed, is 69 px, which leaves 1 px before the row's icon.
     out property <length> weekday: 70px;
-    // A row's icon, and 1 px before the high.
+    // A row's icon column: the icon fills 2 to 30 px of it, which leaves 3 px before the high.
     out property <length> row-icon: 33px;
     // The widest high and the widest low, such as −38°, are 67 px each.
     out property <length> high: 67px;
@@ -147,7 +149,8 @@ export global WeatherPlace {
     out property <length> high-to-slash: -2px;
     out property <length> slash-to-low: 4px;
 
-    // Where the columns start. Today's box starts 14 px past the end of today's icon box.
+    // Where the columns start. Today's box starts at 106 px, stated on its own so the columns stay
+    // where they are whatever the icon's box.
     out property <length> today-x: 106px;
     out property <length> weekday-x: self.today-x + self.today;
     out property <length> row-icon-x: self.weekday-x + self.weekday;

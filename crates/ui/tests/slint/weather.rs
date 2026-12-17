@@ -597,24 +597,36 @@ pub fn every_icon_stays_inside_its_box() -> Result<(), String> {
                 .crop(column)
                 .ink()
                 .ok_or(format!("{condition:?} row {k}"))?;
+            // The box's middle is on the weekday's middle: the weekday's ink runs from its
+            // capitals' top to its baseline, give or take a pixel of overshoot.
+            let weekday = at.row(k, at.weekday_x, at.row_icon_x);
+            let name = p.crop(weekday).ink().ok_or("no weekday")?;
+            let middle = i32::from(name.y) + i32::from(name.h) / 2;
+            let (top, bottom) = (middle - i32::from(row_h) / 2, middle + i32::from(row_h) / 2);
+            let (above, below) = (i32::from(ink.y), i32::from(ink.y + ink.h));
             if ink.x < row_x - at.row_icon_x
                 || ink.x + ink.w > row_x - at.row_icon_x + row_w
-                || ink.h > row_h
+                || above < top - 2
+                || below > bottom + 2
             {
-                return Err(format!("{condition:?} row {k} draws {ink:?}"));
+                return Err(format!(
+                    "{condition:?} row {k} draws {ink:?}, its box is y {top} to {bottom}"
+                ));
             }
         }
     }
     Ok(())
 }
 
-/// Today's box starts inside the icon's square, in its last pixel. No condition's icon
-/// draws there, or in the 4 px before it.
+/// Today's box starts 14 px past the right edge of today's icon box. No condition's icon draws
+/// in the gap, or in the first 12 px of the box.
 pub fn no_icon_draws_in_today_s_box() -> Result<(), String> {
     let mut board = board();
     let at = places(&board.app);
     // Today with an icon and no numbers: its high and low are two dashes, in the box's middle.
-    let clear = Rect::new(at.today_x - 4, 0, 16, at.h);
+    let place = board.app.global::<ui::WeatherPlace>();
+    let box_end = (place.get_today_icon_x() + place.get_today_icon_width()).round() as u16;
+    let clear = Rect::new(box_end, 0, at.today_x + 12 - box_end, at.h);
     for condition in Condition::ALL {
         let today = Day {
             condition: Some(condition),
@@ -623,7 +635,7 @@ pub fn no_icon_draws_in_today_s_box() -> Result<(), String> {
         };
         board.say(&home_with(Some(forecast(0, &[today], None))), on(0, 9, 41));
         let p = board.crop();
-        if p.crop(Rect::new(0, 0, clear.x, clear.h)).ink().is_none() {
+        if p.crop(Rect::new(0, 0, box_end, clear.h)).ink().is_none() {
             return Err(format!("{condition:?} has no icon"));
         }
         if let Some(ink) = p.crop(clear).ink() {

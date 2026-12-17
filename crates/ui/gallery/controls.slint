@@ -215,7 +215,7 @@ component Condition inherits Icon {
 
 // The fifteen weather conditions in the protocol's order, eight to a row across the tile.
 component WeatherTile inherits Card {
-    property <length> pitch: Grid.pitch(self.width, Size.icon, 7);
+    property <length> pitch: Grid.pitch(self.width, Size.condition, 7);
     property <length> second: Size.icon + Space.m;
     title: "Weather";
     Condition { x: 0; y: 0; name: "weather-clear-night"; }
