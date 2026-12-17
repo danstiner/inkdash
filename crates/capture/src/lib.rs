@@ -1,15 +1,15 @@
-//! A screen's 4-bit frame as run-length pieces.
+//! A screen's 4-bit frame as run-length pieces, coded a row at a time.
 //!
 //! The panel's image memory holds a frame as a load packed it: four pixels to a 16-bit word,
-//! the columns of a mirrored panel running right to left. [`Screen`] reads those words as rows
-//! in screen order, left to right, two pixels to a byte with the left one in the high nibble,
-//! so a reader of the bytes needs no knowledge of the panel.
+//! the columns of a mirrored panel running right to left. [`screen_row`] turns one row of those
+//! words into the row's bytes in screen order, left to right, two pixels to a byte with the
+//! left one in the high nibble, so a reader of the bytes needs no knowledge of the panel.
 //!
-//! [`Encoder`] codes those bytes into pieces of at most a given size, one piece at a time into
-//! the caller's buffer. It allocates nothing: it reads the source through a small fixed window.
-//! [`Decoder`] puts the pieces back, checks the length, and hashes the bytes with
-//! 32-bit FNV-1a ([`Fnv`]), the hash the encoder keeps as it goes, so the receiver can check the
-//! end.
+//! [`Encoder`] takes screen-order bytes in pushes of any length and hands each finished piece,
+//! at most the size of a buffer the caller lends, to a callback. A run that continues across
+//! pushes is one run. The encoder allocates nothing, and the frame is never held whole.
+//! [`Decoder`] puts the pieces back, checks the length, and hashes the bytes with 32-bit
+//! FNV-1a ([`Fnv`]), the hash the encoder keeps as it goes, so the receiver can check the end.
 //!
 //! # The format
 //!
@@ -43,9 +43,9 @@ mod screen;
 mod tests;
 
 pub use decode::{Decoder, Error, decode_piece};
-pub use encode::{Encoder, MIN_PIECE};
+pub use encode::{Encoder, MIN_PIECE, Totals};
 pub use fnv::Fnv;
-pub use screen::{Screen, Source};
+pub use screen::screen_row;
 
 /// The longest literal span one token holds.
 const MAX_LITERAL: usize = 128;

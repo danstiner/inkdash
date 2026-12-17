@@ -5,7 +5,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use capture::{Encoder, Screen};
+use capture::{Encoder, screen_row};
 
 thread_local! {
     // A `const` `Cell` needs no registration and no destructor, so reading it allocates nothing.
@@ -59,22 +59,28 @@ fn coding_a_frame_allocates_nothing() {
             }
         })
         .collect();
-    let screen = Screen::new(&words, 16, true).unwrap();
     let mut piece = [0u8; 4000];
+    let mut row = [0u8; 8];
     let mut coded = 0;
 
     let before = calls();
-    let mut e = Encoder::new(&screen);
-    loop {
-        let n = e.next_piece(&mut piece);
-        if n == 0 {
-            break;
-        }
-        coded += n;
+    let mut e = Encoder::new(&mut piece);
+    for row_words in words.chunks(4) {
+        screen_row(row_words, true, &mut row);
+        e.push(&row, |p| -> Result<(), ()> {
+            coded += p.len();
+            Ok(())
+        })
+        .unwrap();
     }
-    let hash = e.hash();
+    let totals = e
+        .finish(|p| -> Result<(), ()> {
+            coded += p.len();
+            Ok(())
+        })
+        .unwrap();
     assert_eq!(calls(), before, "the encoder allocated");
 
-    assert!(coded > 0 && e.done());
-    assert_ne!(hash, 0);
+    assert!(coded > 0 && totals.bytes == words.len() * 2);
+    assert_ne!(totals.hash, 0);
 }

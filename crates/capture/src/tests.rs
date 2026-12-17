@@ -1,9 +1,9 @@
 use std::vec;
 use std::vec::Vec;
 
-use render::{E1003, Frame, Panel};
+use render::{E1003, Panel};
 
-use crate::{Decoder, Encoder, Error, Fnv, MIN_PIECE, Screen, Source, decode_piece};
+use crate::{Decoder, Encoder, Error, Fnv, MIN_PIECE, Totals, decode_piece, screen_row};
 
 /// A repeatable stream of noise.
 fn noise(len: usize, seed: u32) -> Vec<u8> {
@@ -18,22 +18,27 @@ fn noise(len: usize, seed: u32) -> Vec<u8> {
         .collect()
 }
 
-/// Codes `bytes` into pieces of at most `size`.
-fn pieces(bytes: &[u8], size: usize) -> (Vec<Vec<u8>>, u32) {
-    let mut e = Encoder::new(bytes);
-    let mut out = vec![0; size];
+/// Codes `bytes` pushed `chunk` at a time into pieces of at most `size`.
+fn pieces(bytes: &[u8], size: usize, chunk: usize) -> (Vec<Vec<u8>>, Totals) {
+    let mut buffer = vec![0; size];
+    let mut e = Encoder::new(&mut buffer);
     let mut all = Vec::new();
-    loop {
-        let n = e.next_piece(&mut out);
-        if n == 0 {
-            break;
-        }
-        all.push(out[..n].to_vec());
+    for part in bytes.chunks(chunk) {
+        e.push(part, |p| -> Result<(), ()> {
+            all.push(p.to_vec());
+            Ok(())
+        })
+        .unwrap();
     }
-    assert!(e.done());
-    assert_eq!(e.coded(), bytes.len());
-    assert_eq!(e.pieces(), all.len());
-    (all, e.hash())
+    let totals = e
+        .finish(|p| -> Result<(), ()> {
+            all.push(p.to_vec());
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(totals.bytes, bytes.len());
+    assert_eq!(totals.pieces, all.len());
+    (all, totals)
 }
 
 /// Decodes `pieces` as a frame of `len` bytes.
@@ -51,16 +56,26 @@ fn fnv(bytes: &[u8]) -> u32 {
     h.value()
 }
 
-/// Round trip at `size`: every piece is within it and decodes alone, and the whole matches.
+/// Chunk sizes pushed: a byte, an odd size, a row of the panel, and everything at once.
+const CHUNKS: [usize; 4] = [1, 7, 936, usize::MAX];
+
+/// Round trip at `size`, whatever the push size: every piece is within it and decodes alone,
+/// the whole matches, and the pieces do not depend on how the bytes were pushed.
 fn round_trip(bytes: &[u8], size: usize) {
-    let (all, hash) = pieces(bytes, size);
+    let (all, totals) = pieces(bytes, size, usize::MAX);
     assert!(all.iter().all(|p| p.len() <= size));
     let mut one = vec![0; bytes.len()];
     let sum: usize = all.iter().map(|p| decode_piece(p, &mut one).unwrap()).sum();
     assert_eq!(sum, bytes.len());
     let (frame, h) = decoded(&all, bytes.len()).unwrap();
     assert_eq!(frame, bytes, "size {size}");
-    assert_eq!((h, hash), (fnv(bytes), fnv(bytes)), "size {size}");
+    assert_eq!((h, totals.hash), (fnv(bytes), fnv(bytes)), "size {size}");
+    for chunk in CHUNKS {
+        assert!(
+            pieces(bytes, size, chunk) == (all.clone(), totals),
+            "size {size}, pushes of {chunk}"
+        );
+    }
 }
 
 fn every_size(bytes: &[u8]) {
@@ -104,28 +119,28 @@ fn alternating_patterns_round_trip_at_every_piece_size() {
 
 #[test]
 fn an_empty_source_makes_no_piece() {
-    let (all, hash) = pieces(&[], 10);
+    let (all, totals) = pieces(&[], 10, 1);
     assert!(all.is_empty());
-    assert_eq!(hash, Fnv::new().value());
-    assert_eq!(decoded(&all, 0), Ok((vec![], hash)));
+    assert_eq!(totals.hash, Fnv::new().value());
+    assert_eq!(decoded(&all, 0), Ok((vec![], totals.hash)));
 }
 
 #[test]
 fn a_single_byte_and_a_pair_are_literals() {
-    assert_eq!(pieces(&[9], 4).0, [vec![0, 9]]);
-    assert_eq!(pieces(&[9, 9], 4).0, [vec![1, 9, 9]]);
-    assert_eq!(pieces(&[9, 9, 9], 4).0, [vec![0x80, 9]]);
+    assert_eq!(pieces(&[9], 4, 1).0, [vec![0, 9]]);
+    assert_eq!(pieces(&[9, 9], 4, 1).0, [vec![1, 9, 9]]);
+    assert_eq!(pieces(&[9, 9, 9], 4, 1).0, [vec![0x80, 9]]);
 }
 
 #[test]
 fn a_piece_holds_whole_tokens_and_a_long_run_is_split_to_fit() {
-    let (all, _) = pieces(&[5; 1000], 3);
+    let (all, _) = pieces(&[5; 1000], 3, 1);
     assert!(all.len() > 1);
     assert!(all.iter().all(|p| p.len() == 2));
 }
 
 #[test]
-fn a_frame_in_pieces_is_equal_to_the_panels_own_unpack() {
+fn a_rows_bytes_are_the_panels_own_unpack() {
     for panel in [
         E1003,
         Panel {
@@ -138,64 +153,82 @@ fn a_frame_in_pieces_is_equal_to_the_panels_own_unpack() {
         let words = panel.pack(panel.width, &levels);
         let unpacked = panel.unpack(panel.width, &words);
         assert_eq!(unpacked, levels);
-        let screen = Screen::new(&words, panel.width, panel.mirror_x).unwrap();
         let want: Vec<u8> = unpacked.chunks(2).map(|p| p[0] << 4 | p[1]).collect();
-        assert_eq!(screen.len(), want.len());
-        let got: Vec<u8> = (0..screen.len()).map(|i| screen.at(i)).collect();
-        assert_eq!(got, want);
-        let mut row = vec![0; screen.row_bytes()];
-        screen.row(3, &mut row);
-        assert_eq!(row, want[3 * row.len()..4 * row.len()]);
-        // Fills from any start, across rows, agree with `at`.
-        for from in [
-            0,
-            1,
-            row.len() - 1,
-            row.len(),
-            row.len() + 1,
-            want.len() - 5,
-        ] {
-            let mut got = [0; 7];
-            let n = screen.fill(from, &mut got);
-            assert_eq!(n, 7.min(want.len() - from));
-            assert_eq!(got[..n], want[from..from + n]);
+        let mut row = vec![0; w / 2];
+        for (y, row_words) in words.chunks(w / 4).enumerate() {
+            screen_row(row_words, panel.mirror_x, &mut row);
+            assert_eq!(row, want[y * row.len()..(y + 1) * row.len()], "row {y}");
         }
-        round_trip_screen(&screen, &want);
-    }
-}
-
-fn round_trip_screen(screen: &Screen, want: &[u8]) {
-    for size in [2, 7, 130, 4000] {
-        let mut e = Encoder::new(screen);
-        let mut out = vec![0; size];
-        let mut d = Decoder::new(want.len());
-        let mut frame = vec![0; want.len()];
-        loop {
-            let n = e.next_piece(&mut out);
-            if n == 0 {
-                break;
-            }
-            d.feed(&out[..n], &mut frame).unwrap();
-        }
-        assert_eq!(frame, want);
-        assert_eq!(d.finish(), Ok(e.hash()));
     }
 }
 
 #[test]
-fn a_screen_needs_whole_rows_of_four_pixel_words() {
-    let words = [0u16; 6];
-    assert!(Screen::new(&words, 8, true).is_some());
-    assert!(Screen::new(&words, 12, true).is_some());
-    assert!(Screen::new(&words, 16, true).is_none());
-    assert!(Screen::new(&words, 6, true).is_none());
-    assert!(Screen::new(&words, 0, true).is_none());
+fn a_frame_coded_row_by_row_round_trips() {
+    for panel in [
+        E1003,
+        Panel {
+            mirror_x: false,
+            ..E1003
+        },
+    ] {
+        let (w, h) = (usize::from(panel.width), 12);
+        // Noise, with whole rows and stretches of a row left blank so runs cross rows.
+        let mut levels: Vec<u8> = noise(w * h, 5).iter().map(|b| b % 16).collect();
+        levels[3 * w..6 * w].fill(15);
+        levels[8 * w + 100..8 * w + 1600].fill(2);
+        let words = panel.pack(panel.width, &levels);
+        let want: Vec<u8> = levels.chunks(2).map(|p| p[0] << 4 | p[1]).collect();
+        for size in [2, 7, 130, 4000] {
+            let mut buffer = vec![0; size];
+            let mut e = Encoder::new(&mut buffer);
+            let (mut d, mut frame) = (Decoder::new(want.len()), vec![0; want.len()]);
+            let mut row = vec![0; w / 2];
+            let mut feed = |p: &[u8]| d.feed(p, &mut frame);
+            for row_words in words.chunks(w / 4) {
+                screen_row(row_words, panel.mirror_x, &mut row);
+                e.push(&row, &mut feed).unwrap();
+            }
+            let totals = e.finish(&mut feed).unwrap();
+            assert_eq!(frame, want, "size {size}");
+            assert_eq!(d.finish(), Ok(totals.hash));
+            assert_eq!(totals.bytes, want.len());
+        }
+    }
+}
+
+#[test]
+fn a_run_across_pushes_is_one_run() {
+    let mut buffer = [0; 4000];
+    let mut e = Encoder::new(&mut buffer);
+    let mut all = Vec::new();
+    let mut keep = |p: &[u8]| -> Result<(), ()> {
+        all.push(p.to_vec());
+        Ok(())
+    };
+    for _ in 0..10 {
+        e.push(&[7; 30], &mut keep).unwrap();
+    }
+    e.finish(&mut keep).unwrap();
+    // 300 bytes: one long token, 300 - 130 = 170.
+    assert_eq!(all, [vec![0xFF, 7, 170, 0]]);
+}
+
+#[test]
+#[should_panic(expected = "a row's bytes are two a word")]
+fn a_row_buffer_of_the_wrong_length_panics() {
+    screen_row(&[0; 4], true, &mut [0; 7]);
+}
+
+#[test]
+#[should_panic(expected = "a piece needs 2 bytes")]
+fn a_piece_buffer_of_one_byte_panics() {
+    Encoder::new(&mut [0; 1]);
 }
 
 #[test]
 fn the_decoder_refuses_what_is_not_the_frame() {
     let bytes = noise(300, 1);
-    let (all, _) = pieces(&bytes, 50);
+    let (all, _) = pieces(&bytes, 50, 1);
     assert!(matches!(
         decoded(&all[..all.len() - 1], 300),
         Err(Error::Short { .. })
@@ -217,22 +250,6 @@ fn the_decoder_refuses_what_is_not_the_frame() {
     let mut twice = all.clone();
     twice.push(all[0].clone());
     assert!(decoded(&twice, 300).is_err());
-}
-
-#[test]
-fn a_frame_of_a_panel_is_the_same_bytes_as_its_unpacked_levels() {
-    let frame = Frame::new(E1003);
-    let screen = Screen::new(&frame.levels, E1003.width, E1003.mirror_x).unwrap();
-    assert_eq!(screen.len(), 1_314_144);
-    assert!((0..screen.len()).all(|i| screen.at(i) == 0xFF));
-}
-
-#[test]
-#[should_panic(expected = "a row buffer is a row long")]
-fn a_row_buffer_of_the_wrong_length_panics() {
-    let words = [0u16; 8];
-    let screen = Screen::new(&words, 8, true).unwrap();
-    screen.row(1, &mut [0; 5]);
 }
 
 #[test]
