@@ -34,11 +34,8 @@ const FORMAT_4_BIT: u16 = 2 << 4;
 /// Longest run of pixel bytes the firmware sends in one write: its bus's transfer size.
 pub const CHUNK: usize = 4092;
 
-/// Longest run of words read back in one burst, until `set_read_burst` says otherwise. Longer
-/// bursts save about 4% (one burst over a whole screen against this default). The row callback of
-/// `read_area` runs inside the burst, with chip-select held, so a caller that waits in it holds
-/// the bus until the burst ends. A caller that must wait (the screen capture) reads in bands, one
-/// `read_area` call per band, and waits between the calls.
+/// Longest run of words read back in one burst, unless `set_read_burst` changes it. A whole
+/// screen in one burst is about 4% faster.
 pub const READ_BURST: usize = 4096;
 /// Words copied out of the bus at a time in a read.
 const READ_CHUNK: usize = 256;
@@ -382,33 +379,31 @@ where
         self.write_register(REG_IMAGE_ADDRESS + 2, (address >> 16) as u16)
     }
 
-    /// Sets the longest run of words one read command asks for (at least 1). The length goes to
-    /// the controller as 32 bits.
+    /// Sets the longest run of words one memory read command asks for, from 1 to what 32 bits
+    /// hold.
     pub fn set_read_burst(&mut self, words: usize) {
         self.read_burst = words.clamp(1, u32::MAX as usize);
     }
 
-    /// Reads the area of the image memory back, at the bus's own clock, one row at a time. `row`
-    /// is called once per row of the area, top to bottom, with that row's words in the packing a
-    /// load of the area sends: four pixels to a word, left to right in the area. The area must
-    /// fit the screen on the 4 px grid, or this is `Error::Area` before anything is sent. If
-    /// `row` fails, it is not called again, the burst in progress is read to its end and dropped,
-    /// and the read ends with its error. `row` runs with chip-select held: a caller that must
-    /// wait reads in bands, one call per band.
+    /// Reads the area of the image memory back at the bus's own clock. `row` is called once per
+    /// row of the area, top to bottom, with that row's words as a load of the area sends them:
+    /// four pixels to a word. The rows of an area just loaded are the loaded words, on a mirrored
+    /// panel too.
+    ///
+    /// The area must fit the screen on the 4 px grid, or this is `Error::Area` before anything is
+    /// sent. If `row` fails, it is not called again, the burst in progress is read to its end and
+    /// dropped, and the read ends with its error. `row` runs with chip-select held, so a caller
+    /// that must wait reads in bands, one call per band, and waits between the calls.
     ///
     /// The memory holds a byte a pixel, the level in the high nibble, in rows of the screen's
-    /// width in bytes. A word read holds two pixels, the first in its low byte, as a load's word
-    /// holds its first pixel in its low nibble. A row of the area is read from its bytes and
-    /// packed back to four bits a pixel. The mirror is undone by the same controller-area step a
-    /// load uses, and the controller keeps the loaded order within a row: pixels are never
-    /// reordered, so the rows of an area just loaded are the loaded words.
+    /// width. A word read holds two pixels, the first in its low byte. The words from the area's
+    /// first to its last are read in bursts, which may span rows. Those between the area's rows
+    /// are dropped and the others are packed to four bits a pixel, one row at a time. The area's
+    /// x is mirrored as a load's is, and no pixels are reordered.
     ///
-    /// The memory is read as one run of words, a row after another. The words from the area's
-    /// first to its last are read in bursts, which may span many rows, and those between its
-    /// rows are dropped. Only one row is held, in a buffer of the screen's widest row. Measured on
-    /// the board, a whole screen (1,314,144 words) takes about 2.7 s at the default burst and
-    /// 2.65 s in one burst, and a 400 x 100 area takes about 180 ms. A read keeps about 1.4 KB
-    /// on the stack, for the row buffer and the bytes of one chunk.
+    /// Measured on the board, a whole screen (1,314,144 words) takes about 2.7 s at the default
+    /// burst and 2.6 s in one burst, and a 400 x 100 area about 180 ms. A read keeps about 1.4 KB
+    /// on the stack: one packed row and the bytes of one chunk.
     pub fn read_area<E>(
         &mut self,
         area: Area,
@@ -423,7 +418,7 @@ where
         if width / 2 > ROW_WORDS {
             return Err(ReadError::Driver(Error::Area));
         }
-        // The address, in bytes, of the next word, and the words left up to the area's last.
+        // The next word's address, in bytes, and the words left up to the area's last.
         let mut at =
             self.image_buffer + u32::from(sent.y) * u32::from(self.width) + u32::from(sent.x);
         let mut left = (usize::from(sent.h) - 1) * stride + width;
@@ -640,8 +635,8 @@ where
     }
 }
 
-/// The levels of four pixels, held a byte each in two read words (first pixel in the low byte),
-/// as the word of a load: the first pixel in the low nibble.
+/// The four pixels of two words read (a byte each, the first in the low byte) as one word of a
+/// load: the first pixel in the low nibble.
 fn pack_pixels(a: u16, b: u16) -> u16 {
     (a >> 4) & 0xF | ((a >> 12) & 0xF) << 4 | ((b >> 4) & 0xF) << 8 | ((b >> 12) & 0xF) << 12
 }

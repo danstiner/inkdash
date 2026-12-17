@@ -223,7 +223,7 @@ fn noise(n: usize, seed: u32) -> Vec<u16> {
         .collect()
 }
 
-/// The rows of a read, in the order they came, and how many words each had.
+/// The rows of a read of the area, in the order they came.
 fn rows(d: &mut Driver, a: Area) -> Vec<Vec<u16>> {
     let mut rows = Vec::new();
     d.read_area(a, |row| {
@@ -286,7 +286,7 @@ fn an_inner_area_reads_its_part_of_a_load() {
 fn a_burst_of_any_length_reads_the_same_words() {
     let a = area(8, 5, 400, 50);
     let words = noise(100 * 50, 9);
-    // The words from the area's first to its last.
+    // The words read, from the area's first to its last: 936 for each row but the last.
     let span: usize = 49 * 936 + 200;
     for burst in [1, 3, 99, 4096, 468 * 50, 1_000_000, usize::MAX] {
         let fake = Fake::new();
@@ -337,7 +337,7 @@ fn a_row_that_fails_ends_the_read_after_the_burst_is_drained() {
         );
         assert_eq!(seen, 3, "burst {burst}");
         assert_eq!(commands(&fake).last(), Some(&0x0015), "burst {burst}");
-        // The row ends at word 2 * 936 + 199 of the span; its burst is read to the end.
+        // The third row ends at word 2 * 936 + 199; the burst that holds it is read to its end.
         let span = 49 * 936 + 200;
         let start = (2 * 936 + 199) / burst.min(span) * burst.min(span);
         let drained = burst.min(span - start);

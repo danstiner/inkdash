@@ -44,8 +44,18 @@ Measured on the board:
 
 ### Reading the image memory
 
-- `It8951::read_area` reads an area of the image memory back, at 10 MHz, a row at a time: it calls back once per row, top to bottom, with that row's words in the packing a load sends (four pixels to a word), and holds only one row. A row that fails ends the read with its error, after the burst in progress is read to its end and dropped. Measured on the board, the memory holds a byte a pixel, the level in the high nibble, in rows of the screen's width in bytes, and a 16-bit word read holds two pixels, the first in the low byte. A read packs each row back to four bits a pixel. The mirror is undone by the same controller-area step a load uses, and the controller keeps the loaded order within a row, so the rows of an area just loaded are the loaded words, mirrored panel or not. A whole-screen read (1,314,144 words) takes about 2.7 s at 4,096-word bursts and about 2.65 s in one burst, and a 400 x 100 area about 180 ms. Bursts are 4,096 words by default, because longer ones save about 4%. The row callback runs inside the burst with chip-select held, so a caller that waits in it holds the bus until the burst ends; a caller that must wait (the screen capture) reads in bands, one `read_area` call per band, and waits between the calls. A read keeps about 1.4 KB on the stack.
-- A read is a command (address, length as 32 bits), a start command, one frame of words, and an end command. The words from the area's first to its last are read in bursts and those between its rows are dropped, so a narrow area costs the clock of the rows it spans, not a command pair a row.
+Measured on the board:
+
+- The memory holds a byte a pixel, the level in the high nibble, in rows of the screen's width. A 16-bit word read holds two pixels, the first in the low byte.
+- A whole screen (1,314,144 words) reads in about 2.7 s in bursts of 4,096 words and about 2.6 s in one burst. A 400 x 100 area reads in about 180 ms.
+
+`It8951::read_area` reads an area back at 10 MHz, a row at a time:
+
+- It calls back once per row, top to bottom, with the row's words as a load sends them, four pixels to a word. The rows of an area just loaded are the loaded words, mirrored panel or not.
+- A burst is a command with the address and the length in words, a start command, one frame of words, and an end command. The words from the area's first to its last are read in bursts of up to 4,096 words (`set_read_burst` changes that) and those between its rows are dropped, so a narrow area costs the clock of the rows it spans, not a command pair a row.
+- A row callback that fails ends the read with its error, after the burst in progress is read to its end and dropped.
+- The callback runs inside a burst with chip-select held, so a caller that waits in it holds the bus. A caller that must wait reads in bands, one `read_area` call per band, and waits between the calls.
+- A read holds one row and keeps about 1.4 KB on the stack.
 
 ## Update areas
 

@@ -131,8 +131,7 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     log::info!(
         "bench [setup]: {declared} C declared, {PURE_RUNS} runs of each pure case, {LOAD_RUNS} of each load"
     );
-    // Made before the cases break up PSRAM, and reused by every clock and memory read: the one
-    // buffer the clock tests hold, a band of words.
+    // The clock test's one buffer, a band of words, made before the cases break up PSRAM.
     #[cfg(feature = "clock")]
     let mut band = vec![0u16; BAND.words() * usize::from(BAND.h)];
     heap::window();
@@ -381,7 +380,7 @@ const BAND: Rect = Rect::new(32, 540, 1808, 324);
 /// The area of the small memory reads.
 const SMALL: Rect = Rect::new(100, 200, 400, 100);
 #[cfg(feature = "clock")]
-/// Longest runs of words the memory reads try in one burst; the last is the whole screen.
+/// The burst lengths the memory reads try, in words; the last is the whole area in one burst.
 const BURSTS: [usize; 4] = [4096, 16_384, 65_536, usize::MAX];
 
 #[cfg(feature = "clock")]
@@ -396,9 +395,8 @@ fn clock_test(dev: &mut Device, shown: &Frame, band: &mut [u16]) -> anyhow::Resu
 }
 
 #[cfg(feature = "clock")]
-/// Loads three patterns over the whole screen and in the band at each clock the SPI divider
-/// gives, whole screen and band by turns, and compares each read-back (at 10 MHz) with the one
-/// taken after the same load at 10 MHz. It holds for any layout of the memory.
+/// Loads three patterns at each clock the SPI divider gives, whole screen and band by turns,
+/// and compares each read-back (at 10 MHz) with the one taken after the same load at 10 MHz.
 fn clock_steps(dev: &mut Device, shown: &Frame, band: &mut [u16]) -> anyhow::Result<()> {
     let screen = E1003.screen();
     let names = ["nibbles", "page", "noise"];
@@ -465,9 +463,9 @@ fn load_and_read(
 }
 
 #[cfg(feature = "clock")]
-/// Loads the pattern into the area, which is the band or the whole screen, and says how long the
-/// loads took. The page loads from the shown frame. Another pattern is made in `band` and loaded
-/// from it: over the band at once, over the screen in strips of full rows that fill the band.
+/// Loads the pattern into the area and says how long the loads took. The page loads from the
+/// shown frame. Any other pattern is made in `band` and loaded from it, in strips of as many
+/// full rows as `band` holds.
 fn load_pattern(
     dev: &mut Device,
     name: &str,
@@ -481,22 +479,21 @@ fn load_pattern(
         return Ok(t.elapsed());
     }
     let mut took = Duration::ZERO;
-    let strip = band.len() / area.words();
-    for (part, y) in (area.y..area.bottom()).step_by(strip).enumerate() {
-        let h = (area.bottom() - y).min(strip as u16);
-        let tile = Rect::new(area.x, y, area.w, h);
-        let words = &mut band[..tile.words() * usize::from(h)];
+    let rows = band.len() / area.words();
+    for (part, y) in (area.y..area.bottom()).step_by(rows).enumerate() {
+        let strip = Rect::new(area.x, y, area.w, (area.bottom() - y).min(rows as u16));
+        let words = &mut band[..strip.words() * usize::from(strip.h)];
         fill_pattern(name, part as u32, words);
         let t = Instant::now();
-        dev.load_run(tile, tile, words)?;
+        dev.load_run(strip, strip, words)?;
         took += t.elapsed();
     }
     Ok(took)
 }
 
 #[cfg(feature = "clock")]
-/// Fills `out` with a pattern: alternating nibbles, or noise from a fixed seed. `part` tells the
-/// tiles of one screen apart, so their noise differs.
+/// Fills `out` with a pattern: alternating nibbles, or noise from a fixed seed. `part` numbers
+/// the strips of one area, so their noise differs.
 fn fill_pattern(name: &str, part: u32, out: &mut [u16]) {
     if name == "nibbles" {
         out.fill(0xF0F0);
@@ -512,9 +509,8 @@ fn fill_pattern(name: &str, part: u32, out: &mut [u16]) {
 }
 
 #[cfg(feature = "clock")]
-/// Loads the page over the whole screen and noise in a small area at the base clock, then
-/// reads each back with each burst length, saying whether the words equal the loaded ones and
-/// how long it took.
+/// Loads the page over the whole screen and noise into a small area at the base clock, and
+/// reads each back with each burst length.
 fn memory_read_test(dev: &mut Device, shown: &Frame, band: &mut [u16]) -> anyhow::Result<()> {
     dev.set_load_clock(CLOCKS[0])?;
     let screen = E1003.screen();

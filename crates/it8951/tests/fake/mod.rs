@@ -209,8 +209,7 @@ impl Fake {
         self.0.borrow_mut().stuck_busy = true;
     }
 
-    /// The controller's image memory as levels: `HEIGHT` rows of `WIDTH`. It holds a byte a
-    /// pixel, the level in the high nibble.
+    /// The levels of the controller's image memory: `HEIGHT` rows of `WIDTH`.
     pub fn memory(&self) -> Vec<u8> {
         self.0.borrow().memory.iter().map(|b| b >> 4).collect()
     }

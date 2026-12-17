@@ -184,7 +184,7 @@ impl<'a> Device<'a> {
         Ok(())
     }
 
-    /// Reads the area of image memory back at the base clock, a row at a time; see `it8951::It8951::read_area`.
+    /// Reads the area of the image memory back, a row at a time; see `it8951::It8951::read_area`.
     #[cfg(feature = "clock")]
     pub fn read_area(
         &mut self,
