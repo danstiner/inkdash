@@ -20,6 +20,7 @@ sht4x = { path = "../crates/sht4x" }
 embedded-hal = "1.0.0"
 logstore = { path = "../crates/logstore" }
 link = { path = "../crates/link" }
+capture = { path = "../crates/capture" }
 protocol = { path = "../crates/protocol" }
 bench = { path = "../crates/bench", default-features = false, optional = true }
 profile = { path = "../crates/profile", optional = true }

@@ -536,6 +536,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "capture"
+version = "0.1.0"
+
+[[package]]
 name = "cargo-platform"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1442,6 +1446,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bench",
+ "capture",
  "embedded-hal 1.0.0",
  "embuild",
  "esp-idf-svc",

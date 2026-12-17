@@ -21,7 +21,10 @@ use esp_idf_svc::log::EspIdfLogFilter;
 use esp_idf_svc::sys::{ESP_ERR_INVALID_ARG, EspError};
 use esp_idf_svc::wifi::{AuthMethod, BlockingWifi, ClientConfiguration, Configuration, EspWifi};
 use link::report::{Facts, report};
-use link::{Change, Link, NOTE_EVERY, Note, Settings, Status, Streak, Timing, UiAction, Wifi};
+use link::{
+    CaptureFeed, Captures, Change, Link, NOTE_EVERY, Note, Settings, Status, Streak, Timing,
+    UiAction, Wifi,
+};
 use log::LevelFilter;
 
 use crate::io::Waker;
@@ -175,6 +178,7 @@ pub fn start(
     wifi: Wifi,
     mut addon: Settings,
     waker: Waker,
+    captures: CaptureFeed<impl Captures + Send + 'static>,
     mode: Mode,
 ) -> anyhow::Result<()> {
     let up_now = Arc::new(AtomicBool::new(false));
@@ -201,10 +205,10 @@ pub fn start(
             match mode {
                 Mode::Normal => {
                     let updates = ota::Updates::new(waker.clone());
-                    hold(&addon, &up_now, &waker, updates)
+                    hold(&addon, &up_now, &waker, updates, captures)
                 }
                 Mode::Update => match update_boot::Updates::new() {
-                    Ok(updates) => hold(&addon, &up_now, &waker, updates),
+                    Ok(updates) => hold(&addon, &up_now, &waker, updates, captures),
                     // The main task sees the boot has ended and restarts.
                     Err(e) => {
                         log::error!("opening the locale partition: {e:?}");
@@ -258,7 +262,13 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, up_now: &AtomicBool, ready: &Sender
 /// The link thread: runs `link::run` against the settings' address, logs what changes and
 /// drops it. A connect while the network is down fails at once and the link's own schedule
 /// goes on.
-fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl link::Updates) -> ! {
+fn hold(
+    settings: &Settings,
+    up_now: &AtomicBool,
+    waker: &Waker,
+    updates: impl link::Updates,
+    captures: CaptureFeed<impl Captures>,
+) -> ! {
     let timing = Timing::default();
     let started = Instant::now();
     let connected = Cell::new(None::<Instant>);
@@ -365,7 +375,7 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
         // Eager while nothing sleeps: a batch goes whenever lines wait. Once light sleep comes
         // the feed is to ride on the add-on's frames (`Mode::Riding`), so the log wakes nothing.
         link::Feed::new(kept_log::Source::default(), link::Mode::Eager),
-        link::CaptureFeed::off(),
+        captures,
         sink,
         Link::new(STATE_BYTES),
     )

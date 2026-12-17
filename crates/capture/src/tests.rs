@@ -3,7 +3,9 @@ use std::vec::Vec;
 
 use render::{E1003, Panel};
 
-use crate::{Decoder, Encoder, Error, Fnv, MIN_PIECE, Totals, decode_piece, screen_row};
+use crate::{
+    Decoder, Encoder, Error, Fnv, MIN_PIECE, Totals, decode_piece, encode_rows, screen_row,
+};
 
 /// A repeatable stream of noise.
 fn noise(len: usize, seed: u32) -> Vec<u8> {
@@ -284,4 +286,56 @@ fn a_literal_cut_near_the_frames_end_is_cut_not_long() {
         decode_piece(&[3, 1, 2, 3, 4], &mut [0; 3]),
         Err(Error::Long)
     );
+}
+
+#[test]
+fn a_kept_frame_decodes_to_the_panels_own_unpack() {
+    for panel in [
+        E1003,
+        Panel {
+            mirror_x: false,
+            ..E1003
+        },
+    ] {
+        let (w, h) = (usize::from(panel.width), 12);
+        let mut levels: Vec<u8> = noise(w * h, 9).iter().map(|b| b % 16).collect();
+        levels[2 * w..5 * w].fill(15);
+        let words = panel.pack(panel.width, &levels);
+        let want: Vec<u8> = panel
+            .unpack(panel.width, &words)
+            .chunks(2)
+            .map(|p| p[0] << 4 | p[1])
+            .collect();
+        for size in [2, 130, 4000] {
+            let (mut piece, mut row) = (vec![0; size], vec![0; w / 2]);
+            let (mut d, mut frame) = (Decoder::new(want.len()), vec![0; want.len()]);
+            let totals = encode_rows(&words, w / 4, panel.mirror_x, &mut piece, &mut row, |p| {
+                d.feed(p, &mut frame)
+            })
+            .unwrap();
+            assert_eq!(frame, want, "size {size}");
+            assert_eq!(d.finish(), Ok(totals.hash));
+            assert_eq!(totals.bytes, want.len());
+        }
+    }
+}
+
+#[test]
+fn a_sink_error_stops_the_frame() {
+    let words = [0u16; 8 * 100];
+    let (mut piece, mut row) = (vec![0; 4000], vec![0; 16]);
+    let mut seen = 0;
+    let stopped = encode_rows(&words, 8, true, &mut piece, &mut row, |_| {
+        seen += 1;
+        Err("stop")
+    });
+    assert_eq!(stopped, Err("stop"));
+    assert_eq!(seen, 1);
+}
+
+#[test]
+#[should_panic(expected = "a frame is whole rows")]
+fn a_frame_of_part_of_a_row_panics() {
+    let (mut piece, mut row) = (vec![0; 10], vec![0; 16]);
+    let _ = encode_rows::<()>(&[0; 12], 8, true, &mut piece, &mut row, |_| Ok(()));
 }

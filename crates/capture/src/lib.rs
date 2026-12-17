@@ -38,6 +38,7 @@ extern crate std;
 mod decode;
 mod encode;
 mod fnv;
+mod frame;
 mod screen;
 #[cfg(test)]
 mod tests;
@@ -45,6 +46,7 @@ mod tests;
 pub use decode::{Decoder, Error, decode_piece};
 pub use encode::{Encoder, MIN_PIECE, Totals};
 pub use fnv::Fnv;
+pub use frame::encode_rows;
 pub use screen::screen_row;
 
 /// The longest literal span one token holds.

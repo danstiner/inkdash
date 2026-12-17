@@ -12,6 +12,7 @@ mod app_desc;
 mod bench;
 mod board;
 mod calibrate;
+mod capture;
 mod clock;
 mod device;
 mod flash_check;
@@ -110,8 +111,9 @@ fn start() -> anyhow::Result<()> {
     let (up, rails_up) = sync_channel(1);
     let (io, worker) = io::pair();
     let waker = io.waker();
+    let (camera, captures) = capture::pair(waker.clone(), &E1003);
     #[cfg(feature = "bench")]
-    let _ = &waker;
+    let _ = (&waker, &captures);
     ThreadSpawnConfiguration {
         pin_to_core: Some(Core::Core1),
         ..Default::default()
@@ -120,7 +122,7 @@ fn start() -> anyhow::Result<()> {
     let ui = std::thread::Builder::new()
         .stack_size(SLINT_STACK)
         .spawn(move || {
-            if let Err(e) = run(&io, panel, &rails_up) {
+            if let Err(e) = run(&io, camera, panel, &rails_up) {
                 log::error!("run: {e:?}");
                 ota::fail("run failed");
             }
@@ -151,7 +153,7 @@ fn start() -> anyhow::Result<()> {
             log::info!("settings: {}", settings::describe(&stored));
             #[cfg(not(feature = "bench"))]
             {
-                networked = start_net(stored, modem, waker.clone());
+                networked = start_net(stored, modem, waker.clone(), captures);
             }
         }
         Err(e) => log::error!("settings: {e:?}"),
@@ -175,12 +177,13 @@ fn start_net(
     stored: link::Stored,
     modem: esp_idf_svc::hal::modem::Modem<'static>,
     waker: io::Waker,
+    captures: link::CaptureFeed<impl link::Captures + Send + 'static>,
 ) -> bool {
     let (Some(wifi), Some(addon)) = (stored.wifi, stored.addon) else {
         log::info!("wifi not set up; staying offline");
         return false;
     };
-    if let Err(e) = net::start(modem, wifi, addon, waker, net::Mode::Normal) {
+    if let Err(e) = net::start(modem, wifi, addon, waker, captures, net::Mode::Normal) {
         log::error!("wifi: {e:?}");
     }
     true
@@ -210,7 +213,12 @@ const HELD_WINDOW: Duration = Duration::from_millis(300);
 /// Reports in that window that make a finger (the controller sends one every 10 ms).
 const HELD_REPORTS: u32 = 5;
 
-fn run(io: &io::Io, panel: board::PanelParts, rails_up: &Receiver<()>) -> anyhow::Result<()> {
+fn run(
+    io: &io::Io,
+    camera: capture::Camera,
+    panel: board::PanelParts,
+    rails_up: &Receiver<()>,
+) -> anyhow::Result<()> {
     heap::log("start");
     #[cfg(feature = "bench")]
     alloc::mark("start");
@@ -238,12 +246,17 @@ fn run(io: &io::Io, panel: board::PanelParts, rails_up: &Receiver<()>) -> anyhow
     install_fonts()?;
     #[cfg(feature = "bench")]
     alloc::mark("fonts");
-    after_bring_up(board, io, declared)
+    after_bring_up(board, io, camera, declared)
 }
 
 /// The bench build runs its cases, then stays with the first page shown.
 #[cfg(feature = "bench")]
-fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
+fn after_bring_up(
+    mut board: board::Board,
+    io: &io::Io,
+    _camera: capture::Camera,
+    declared: u16,
+) -> ! {
     #[cfg(feature = "taps")]
     let result = bench::taps(&mut board, io, declared);
     #[cfg(not(feature = "taps"))]
@@ -263,7 +276,12 @@ fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
 
 /// Calibrates when a finger is down at start, otherwise runs the UI.
 #[cfg(not(feature = "bench"))]
-fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
+fn after_bring_up(
+    mut board: board::Board,
+    io: &io::Io,
+    mut camera: capture::Camera,
+    declared: u16,
+) -> ! {
     if finger_held(io) {
         log::info!("touch: a finger is down at start; calibrating");
         match calibrate::run(&mut board, io) {
@@ -278,7 +296,7 @@ fn after_bring_up(mut board: board::Board, io: &io::Io, declared: u16) -> ! {
         }
         idle();
     }
-    if let Err(e) = serve(&mut board, io, declared) {
+    if let Err(e) = serve(&mut board, io, &mut camera, declared) {
         log::error!("ui: {e:?}");
         ota::fail("ui failed");
     }
@@ -360,7 +378,12 @@ fn time_clock_text(app: &ui::App) {
 
 /// Runs the UI on the runner: every control presses and a tap reaches the app. In the gallery
 /// build, two fingers or a swipe turn the page.
-fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result<()> {
+fn serve(
+    board: &mut board::Board,
+    io: &io::Io,
+    camera: &mut capture::Camera,
+    declared: u16,
+) -> anyhow::Result<()> {
     let mut page = pages::Page::first();
     let first = page;
     let mut dev = Device::new(board, io, declared);
@@ -399,6 +422,9 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
 
     loop {
         live.poll(&mut runner, io);
+        if runner.settled() {
+            camera.serve(runner.shown());
+        }
         let step = match runner.step() {
             Ok(step) => step,
             Err(e) => {

@@ -84,7 +84,14 @@ pub fn run() -> anyhow::Result<()> {
     let began = Instant::now();
     let stored = settings::load()?;
     match (stored.wifi, stored.addon) {
-        (Some(wifi), Some(addon)) => net::start(modem, wifi, addon, waker, net::Mode::Update)?,
+        (Some(wifi), Some(addon)) => net::start(
+            modem,
+            wifi,
+            addon,
+            waker,
+            link::CaptureFeed::off(),
+            net::Mode::Update,
+        )?,
         _ => {
             log::error!("update boot without the settings to reach the add-on; restarting");
             reset::restart()
