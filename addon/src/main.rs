@@ -44,6 +44,8 @@ struct Args {
     bind: String,
     /// The directory of one build's `app.bin` and locale packs, in place of the bundled one.
     release: Option<PathBuf>,
+    /// Where capture requests are found and captures are saved.
+    captures: Option<PathBuf>,
 }
 
 impl Args {
@@ -63,6 +65,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         port: DEFAULT_PORT,
         bind: "0.0.0.0".into(),
         release: None,
+        captures: None,
     };
     while let Some(arg) = args.next() {
         let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
@@ -72,6 +75,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--ha-url" => out.ha_url = value,
             "--home" => out.home = Some(value.into()),
             "--release" => out.release = Some(value.into()),
+            "--captures" => out.captures = Some(value.into()),
             "--bind" => out.bind = value,
             "--port" => out.port = value.parse().map_err(|_| "--port needs a port number")?,
             other => return Err(format!("unknown argument {other}")),
@@ -181,6 +185,12 @@ fn run() -> Result<(), String> {
         }
     };
 
+    if let Some(dir) = &args.captures
+        && let Err(e) = std::fs::create_dir_all(dir)
+    {
+        log::warn!("captures: cannot create {}: {e}", dir.display());
+    }
+
     let stop = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))
         .map_err(|e| format!("cannot handle SIGTERM: {e}"))?;
@@ -212,6 +222,7 @@ fn run() -> Result<(), String> {
                 upgrade_within: UPGRADE_WITHIN,
             },
             offering,
+            captures: args.captures.clone(),
         }));
         while !stop.load(Ordering::Relaxed) {
             tokio::select! {
@@ -250,6 +261,15 @@ mod tests {
         assert_eq!(
             args(&["--release", "out/release"]).release_dir(),
             Path::new("out/release")
+        );
+    }
+
+    #[test]
+    fn captures_are_off_unless_a_directory_is_named() {
+        assert_eq!(args(&[]).captures, None);
+        assert_eq!(
+            args(&["--captures", "/share/inkdash"]).captures,
+            Some(PathBuf::from("/share/inkdash"))
         );
     }
 }

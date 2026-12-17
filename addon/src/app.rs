@@ -1,11 +1,14 @@
 //! The add-on's tasks, joined: Home Assistant (or a fixed home), the shaping and the device server.
 
+use std::path::PathBuf;
+
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use protocol::Secret;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
+use crate::capture::Captures;
 use crate::ha::states::{EntityId, States};
 use crate::ha::{self, Home};
 use crate::server::{self, Timing};
@@ -34,6 +37,8 @@ pub struct Parts<N> {
     pub timing: Timing,
     /// The images to offer, if any.
     pub offering: Option<Offering>,
+    /// Where capture requests are found and captures are saved; none for no captures.
+    pub captures: Option<PathBuf>,
 }
 
 /// Runs until a task ends, and says which.
@@ -48,6 +53,7 @@ where
         now,
         timing,
         offering,
+        captures,
     } = parts;
     let (home_tx, home_rx) = watch::channel(match &source {
         Source::Fixed(home) => home.clone(),
@@ -69,6 +75,16 @@ where
         _ => None,
     };
     let context_now = now.clone();
+    let captures = captures.map(Captures::new);
+    let watching = {
+        let captures = captures.clone();
+        async move {
+            match captures {
+                Some(captures) => captures.watch().await,
+                None => std::future::pending().await,
+            }
+        }
+    };
     let serving = server::serve(
         listener,
         move |_, given| server::token_matches(&token, given),
@@ -76,6 +92,7 @@ where
         move || shape::context(&zone_rx.borrow(), context_now()),
         timing,
         offering,
+        captures,
     );
     let shaping = home::run(home_rx, zone_tx, state_tx, weather_source, now);
     let client = async {
@@ -101,6 +118,7 @@ where
         ended = client => ended,
         // The server never ends.
         never = serving => match never {},
+        never = watching => match never {},
         () = shaping => "the shaping ended".into(),
     }
 }

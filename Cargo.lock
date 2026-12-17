@@ -7,6 +7,7 @@ name = "addon"
 version = "0.1.0"
 dependencies = [
  "appimage",
+ "capture",
  "futures-util",
  "icu_casemap",
  "icu_datetime",
@@ -19,6 +20,7 @@ dependencies = [
  "localepack",
  "log",
  "minicbor",
+ "png",
  "protocol",
  "serde_json",
  "sha2",
@@ -543,6 +545,13 @@ dependencies = [
  "polling",
  "rustix 1.1.6",
  "tracing",
+]
+
+[[package]]
+name = "capture"
+version = "0.1.0"
+dependencies = [
+ "render",
 ]
 
 [[package]]

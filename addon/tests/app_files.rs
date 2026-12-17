@@ -21,6 +21,7 @@ fn the_app_files_name_this_addon() {
     assert!(text.contains("\nslug: inkdash\n"));
     assert_eq!(block(&text, "arch"), ["- amd64"]);
     assert_eq!(block(&text, "ports"), ["8766/tcp: 8766"]);
+    assert_eq!(block(&text, "map"), ["- share:rw"]);
     assert!(text.contains("\nhomeassistant_api: true\n"));
     assert!(!text.contains("init:"), "the image has no init of its own");
 }

@@ -97,6 +97,7 @@ async fn rig(name: &str, updates: Updates) -> Rig {
             upgrade_within: Duration::from_secs(5),
         },
         Some(offering),
+        None,
     ));
     Rig {
         addr,

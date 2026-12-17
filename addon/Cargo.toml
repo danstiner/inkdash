@@ -8,10 +8,13 @@ publish = false
 
 [dependencies]
 protocol = { path = "../crates/protocol" }
+capture = { path = "../crates/capture" }
 appimage = { path = "../crates/appimage", features = ["sha256"] }
 localepack = { path = "../crates/localepack" }
 # Reads the options file, as a `Value`: one key doesn't need serde's derive.
 serde_json = "1.0.157"
+# Writes a capture as a 4-bit greyscale PNG.
+png = "0.18.1"
 # Sets a flag on SIGTERM, so the wait ends without unsafe code or an async runtime.
 signal-hook = "0.4.6"
 # The WebSocket library traces whole requests and frames, tokens included, so release builds drop trace;

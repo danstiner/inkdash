@@ -28,6 +28,7 @@ use tokio_tungstenite::tungstenite::http::{self, StatusCode};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 
+use crate::capture::{Captures, Capturing};
 use crate::devicelog::DeviceLogs;
 use crate::update::{Offering, Reply, Session};
 
@@ -153,6 +154,7 @@ pub struct Server<A, C> {
     refusals: Refusals,
     offering: Option<Offering>,
     logs: DeviceLogs,
+    captures: Option<Captures>,
 }
 
 impl<A, C> Server<A, C>
@@ -170,12 +172,19 @@ where
             refusals: Refusals::default(),
             offering: None,
             logs: DeviceLogs::default(),
+            captures: None,
         }
     }
 
     /// Offers images to devices that report in.
     pub fn offering(mut self, offering: Offering) -> Self {
         self.offering = Some(offering);
+        self
+    }
+
+    /// Asks devices for captures when `captures` is asked.
+    pub fn captures(mut self, captures: Captures) -> Self {
+        self.captures = Some(captures);
         self
     }
 
@@ -198,7 +207,12 @@ where
             hello.device,
             hello.firmware
         );
-        self.talk(ws, &hello).await;
+        let mut capturing = self
+            .captures
+            .as_ref()
+            .map_or_else(Capturing::none, Captures::session);
+        self.talk(ws, &hello, &mut capturing).await;
+        capturing.dropped(&hello.device);
         log::info!("server: {} gone", hello.device);
     }
 
@@ -256,6 +270,7 @@ where
         &self,
         mut ws: WebSocketStream<S>,
         hello: &Hello,
+        capturing: &mut Capturing,
     ) {
         let Timing {
             heartbeat_every,
@@ -329,6 +344,9 @@ where
                                         return;
                                     }
                                 }
+                                Ok(Read::Message(FromDevice::Captured(captured))) => {
+                                    capturing.heard(captured, &hello.device);
+                                }
                                 _ => log::debug!("server: {} sent a binary frame", hello.device),
                             }
                             let reply = session
@@ -357,6 +375,14 @@ where
                     let flushed = timeout_at(last_heard + quiet_limit, ws.flush()).await;
                     if !flushed.is_ok_and(|r| r.is_ok()) {
                         return;
+                    }
+                }
+                id = capturing.requested() => {
+                    if let Some(capture) = capturing.ask(id, &hello.device) {
+                        let frame = Message::Binary(encode(&ToDevice::Capture(capture)).into());
+                        if !send(&mut ws, frame, last_heard + quiet_limit).await {
+                            return;
+                        }
                     }
                 }
                 changed = state.changed(), if state_open => {
@@ -391,6 +417,7 @@ pub async fn serve<A, C>(
     context: C,
     timing: Timing,
     offering: Option<Offering>,
+    captures: Option<Captures>,
 ) -> Infallible
 where
     A: Fn(&Hello, &Secret) -> bool + Send + Sync + 'static,
@@ -399,6 +426,9 @@ where
     let mut server = Server::new(allow, state, context, timing);
     if let Some(offering) = offering {
         server = server.offering(offering);
+    }
+    if let Some(captures) = captures {
+        server = server.captures(captures);
     }
     let server = Arc::new(server);
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));

@@ -7,6 +7,8 @@ arch:
 startup: services
 boot: auto
 homeassistant_api: true
+map:
+  - share:rw
 ports:
   8766/tcp: 8766
 options:
