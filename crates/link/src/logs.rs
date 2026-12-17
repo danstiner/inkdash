@@ -73,6 +73,7 @@ pub struct Feed<L> {
     /// The source gave a batch the protocol cannot carry; nothing more is sent on this
     /// connection.
     broken: bool,
+    /// The error for a broken source has been logged on this connection.
     told: bool,
 }
 
@@ -95,13 +96,16 @@ impl<L: Logs> Feed<L> {
         self.flight = None;
         self.seen = None;
         self.broken = false;
+        self.told = false;
     }
 
-    /// The add-on's acknowledgement. It counts only when it names the batch in flight; any
-    /// other is for lines the source no longer holds or never sent.
+    /// The add-on's acknowledgement. It counts when it is for the store of the batch in flight
+    /// and reaches the end of that batch: the add-on answers with the lines it holds, which can
+    /// be past the batch after a resend. Any other is for lines the source no longer holds or
+    /// never sent.
     pub fn logged(&mut self, logged: Logged) {
         let Some(flight) = self.flight else { return };
-        if flight.store != logged.store || flight.next != logged.next {
+        if flight.store != logged.store || logged.next < flight.next {
             return;
         }
         self.source.acknowledge(logged.store, logged.next);
@@ -140,7 +144,10 @@ impl<L: Logs> Feed<L> {
                 lost: taken.lost,
                 lines,
             };
-            encode_into(&FromDevice::Log(log), frame).ok()
+            let encoded = encode_into(&FromDevice::Log(log), frame).ok()?;
+            // The add-on acknowledges the first line's number and the lines carried.
+            let count = u32::try_from(log.records().count()).ok()?;
+            (taken.first.checked_add(count) == Some(taken.next)).then_some(encoded)
         });
         let Some(encoded) = encoded else {
             self.broken = true;
@@ -457,5 +464,67 @@ mod tests {
         assert!(feed.broken);
         feed.begin();
         assert!(!feed.broken);
+    }
+
+    #[test]
+    fn a_batch_whose_next_is_not_first_plus_its_records_is_broken() {
+        struct Miscounted;
+        impl Logs for Miscounted {
+            fn batch(&mut self, _: Option<u32>, _: u32, out: &mut [u8]) -> Option<Taken> {
+                out[..5].copy_from_slice(&[3, 3, b'a', b'b', b'c']);
+                Some(Taken {
+                    store: 1,
+                    boot: 1,
+                    first: 4,
+                    lost: 0,
+                    // One record: the next number is 5.
+                    next: 6,
+                    len: 5,
+                })
+            }
+            fn acknowledge(&mut self, _: u32, _: u32) {}
+        }
+        let t = Instant::now();
+        let mut feed = Feed::new(Miscounted, Mode::Eager);
+        assert!(feed.next(true, t).is_none());
+        assert!(feed.broken);
+        assert!(feed.flight.is_none());
+    }
+
+    #[test]
+    fn a_broken_source_is_reported_once_on_each_connection() {
+        struct Bad;
+        impl Logs for Bad {
+            fn batch(&mut self, _: Option<u32>, _: u32, _: &mut [u8]) -> Option<Taken> {
+                Some(Taken {
+                    store: 1,
+                    boot: 1,
+                    first: 0,
+                    lost: 0,
+                    next: 1,
+                    len: 1,
+                })
+            }
+            fn acknowledge(&mut self, _: u32, _: u32) {}
+        }
+        let t = Instant::now();
+        let mut feed = Feed::new(Bad, Mode::Eager);
+        feed.next(true, t);
+        feed.next(true, t);
+        assert!(feed.told);
+        feed.begin();
+        assert!(!feed.told);
+        feed.next(true, t);
+        assert!(feed.told);
+    }
+
+    #[test]
+    fn an_acknowledgement_past_the_batch_clears_it_and_sending_goes_on_from_there() {
+        let t = Instant::now();
+        let mut feed = Feed::new(Lines::new(2000, 78), Mode::Eager);
+        assert_eq!(next_of(feed.next(false, t).unwrap()), 50);
+        ack(&mut feed, 60);
+        assert_eq!(feed.source.acked, 60);
+        assert_eq!(next_of(feed.next(false, t).unwrap()), 110);
     }
 }
