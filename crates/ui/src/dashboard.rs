@@ -6,20 +6,13 @@ use std::time::Duration;
 use protocol::weather::Forecast;
 use protocol::{Clock, DashState, Date, Day, TimeZone, UtcMillis, UtcSeconds, Widget};
 
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 
 use crate::App;
-use crate::WidgetKind;
 use crate::clock::{self, Widest};
+use crate::slots::{self, Layout};
 use crate::weather::{self, View};
 use crate::weather_widget::Shown;
-
-/// The widget in each slot of the overview layout, by the slot's number (`protocol::overview`).
-/// `None` is the stand-in.
-pub const WIDGETS: [WidgetKind; 9] = {
-    use WidgetKind::{Clock, None as N, Weather};
-    [Clock, Weather, N, N, N, N, N, N, N]
-};
 
 const MINUTE_S: i64 = 60;
 
@@ -173,9 +166,10 @@ pub fn sample_clock_text(widest: &mut Widest) -> ClockText {
     clock_text(&sample_seen(&home, 13 * 60 + 5), widest)
 }
 
-/// Sets the clock's text and the weather's from what the device has seen. Slint redraws only
-/// what a text that changed holds.
+/// Sets each slot's widget, the clock's text and the weather's from what the device has seen.
+/// Slint redraws only what a slot or a text that changed holds.
 pub fn show(app: &App, seen: &Seen, widest: &mut Widest, weather: &mut Shown) {
+    set_slots(app, &Layout::of(seen.state));
     let (text, shown) = (clock_text(seen, widest), app.global::<crate::ClockText>());
     // The separator and the minutes are one text, and the widest of them is measured for the
     // block. Their widths are measured when the format changes, not at each minute.
@@ -198,6 +192,16 @@ pub fn show(app: &App, seen: &Seen, widest: &mut Widest, weather: &mut Shown) {
     status.set_clock(has_clock);
     weather.update(weather_view(seen).as_ref());
     weather.apply(app);
+}
+
+/// Sets the rows of the app's model that differ from `layout`: the model keeps its nine rows.
+fn set_slots(app: &App, layout: &Layout) {
+    let model = app.get_widgets();
+    for (row, kind) in layout.kinds.iter().enumerate() {
+        if model.row_data(row) != Some(*kind) {
+            model.set_row_data(row, *kind);
+        }
+    }
 }
 
 /// Shows `sample_state` at 09:41.
@@ -283,7 +287,7 @@ pub fn wait_until(due: UtcSeconds, now: UtcMillis) -> Duration {
 /// the state has no forecast for the slot.
 pub fn weather_view<'a>(seen: &Seen<'a>) -> Option<View<'a>> {
     let (state, now) = state_now(seen)?;
-    let forecast = weather(state)?;
+    let forecast = slots::weather(state)?;
     weather::view(&forecast, state.locale.as_ref(), &state.context.tz, now)
 }
 
@@ -291,26 +295,6 @@ pub fn weather_view<'a>(seen: &Seen<'a>) -> Option<View<'a>> {
 /// read an instant; none before a state and a clock reading.
 fn state_now<'a>(seen: &Seen<'a>) -> Option<(&'a DashState<'a>, UtcSeconds)> {
     Some((seen.state?, seen.now?.seconds()))
-}
-
-/// The clock widget in its slot: the last one, when the state fills the slot twice.
-fn clock<'a>(state: &DashState<'a>) -> Option<Clock<'a>> {
-    let slot = WIDGETS.iter().position(|w| *w == WidgetKind::Clock)?;
-    let filled = state.slots.iter().filter(|s| usize::from(s.id.0) == slot);
-    match filled.last()?.widget {
-        Widget::Clock(clock) => Some(clock),
-        Widget::Weather(_) | Widget::Unknown => None,
-    }
-}
-
-/// The forecast in the weather's slot: the last widget there, when the state fills the slot twice.
-fn weather(state: &DashState<'_>) -> Option<Forecast> {
-    let slot = WIDGETS.iter().position(|w| *w == WidgetKind::Weather)?;
-    let filled = state.slots.iter().filter(|s| usize::from(s.id.0) == slot);
-    match filled.last()?.widget {
-        Widget::Weather(forecast) => Some(forecast),
-        Widget::Clock(_) | Widget::Unknown => None,
-    }
 }
 
 /// When tomorrow ends, which the clock does not say: the start of the local day after the one
@@ -322,7 +306,7 @@ fn tomorrow_ends(clock: &Clock, tz: &TimeZone) -> UtcSeconds {
 /// None once tomorrow is over: the clock's labels are stale, and a wrong date is worse than none.
 fn shown<'a>(seen: &Seen<'a>) -> Option<Day<'a>> {
     let (state, now) = state_now(seen)?;
-    let clock = clock(state)?;
+    let clock = slots::clock(state)?;
     if now >= tomorrow_ends(&clock, &state.context.tz) {
         return None;
     }

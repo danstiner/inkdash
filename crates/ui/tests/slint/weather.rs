@@ -650,15 +650,16 @@ pub fn no_icon_draws_in_today_s_box() -> Result<(), String> {
 
 pub fn without_a_view_the_slot_is_empty() -> Result<(), String> {
     let mut board = board();
-    // A device with no state, and a state with no forecast.
+    // A device with no state draws nothing there.
     eq(board.crop().ink(), None)?;
+    // A state with no forecast leaves the slot empty: the stand-in.
     board.say(&home_with(None), on(0, 9, 41));
-    eq(board.crop().ink(), None)?;
+    let empty = board.crop();
     // A forecast that went away leaves nothing behind.
     board.say(&home_with(Some(summer())), on(0, 9, 41));
-    eq(board.crop().ink().is_some(), true)?;
+    eq(board.crop() != empty, true)?;
     board.say(&home_with(None), on(0, 9, 41));
-    eq(board.crop().ink(), None)
+    eq(board.crop() == empty, true)
 }
 
 /// With no reading there is no figure, and everything else is drawn as it is with one.

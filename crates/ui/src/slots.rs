@@ -1,0 +1,192 @@
+//! Which widget each slot of the overview layout draws: what the state puts there, as far as
+//! the slot can draw it.
+
+use protocol::weather::Forecast;
+use protocol::{Clock, DashState, Widget};
+
+use crate::WidgetKind;
+
+/// The slots of the overview layout (`protocol::overview`).
+pub const SLOTS: usize = 9;
+
+/// What each slot draws, and the kinds a slot was given that it cannot draw.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Layout {
+    /// The kind drawn in each slot; `None` is the stand-in.
+    pub kinds: [WidgetKind; SLOTS],
+    /// The kind the state put in each slot that cannot draw it, which leaves the slot empty.
+    pub refused: [Option<WidgetKind>; SLOTS],
+}
+
+impl Layout {
+    /// The layout of a device that has seen no state.
+    pub const FRESH: Layout = {
+        use WidgetKind::{Clock, None as N, Weather};
+        Layout {
+            kinds: [Clock, Weather, N, N, N, N, N, N, N],
+            refused: [None; SLOTS],
+        }
+    };
+
+    /// The layout `state` asks for: the fresh layout before a state. A slot the state leaves
+    /// out and a kind this build does not know are empty.
+    pub fn of(state: Option<&DashState<'_>>) -> Layout {
+        let Some(state) = state else {
+            return Layout::FRESH;
+        };
+        let mut layout = Layout {
+            kinds: [WidgetKind::None; SLOTS],
+            refused: [None; SLOTS],
+        };
+        for (slot, widget) in placed(state).iter().enumerate() {
+            let kind = widget.as_ref().map_or(WidgetKind::None, kind_of);
+            if kind == WidgetKind::None {
+                continue;
+            }
+            if can_draw(slot, kind) {
+                layout.kinds[slot] = kind;
+            } else {
+                layout.refused[slot] = Some(kind);
+            }
+        }
+        layout
+    }
+}
+
+/// The kinds each slot can draw, by the slot's number. A new kind is listed in the slots that
+/// draw it.
+const CAN_DRAW: [&[WidgetKind]; SLOTS] = {
+    use WidgetKind::{Clock, Weather};
+    [&[Clock], &[Weather], &[], &[], &[], &[], &[], &[], &[]]
+};
+
+/// Whether `slot` can draw `kind`.
+pub fn can_draw(slot: usize, kind: WidgetKind) -> bool {
+    CAN_DRAW
+        .get(slot)
+        .is_some_and(|kinds| kinds.contains(&kind))
+}
+
+/// The clock widget in the first slot that holds one and can draw it.
+pub fn clock<'a>(state: &DashState<'a>) -> Option<Clock<'a>> {
+    first_drawn(state, |widget| match widget {
+        Widget::Clock(clock) => Some(clock),
+        Widget::Weather(_) | Widget::Unknown => None,
+    })
+}
+
+/// The forecast in the first slot that holds a weather widget and can draw it.
+pub fn weather(state: &DashState<'_>) -> Option<Forecast> {
+    first_drawn(state, |widget| match widget {
+        Widget::Weather(forecast) => Some(forecast),
+        Widget::Clock(_) | Widget::Unknown => None,
+    })
+}
+
+/// What `pick` takes from the first slot whose widget it takes and whose slot can draw it.
+fn first_drawn<'a, T>(state: &DashState<'a>, pick: impl Fn(Widget<'a>) -> Option<T>) -> Option<T> {
+    let mut slots = placed(state).into_iter().enumerate();
+    slots.find_map(|(slot, widget)| {
+        let widget = widget?;
+        pick(widget).filter(|_| can_draw(slot, kind_of(&widget)))
+    })
+}
+
+/// The widget in each slot: the last one, when the state fills a slot twice. Ids beyond the
+/// layout are left out.
+fn placed<'a>(state: &DashState<'a>) -> [Option<Widget<'a>>; SLOTS] {
+    let mut placed = [None; SLOTS];
+    for slot in state.slots.iter() {
+        if let Some(held) = placed.get_mut(usize::from(slot.id.0)) {
+            *held = Some(slot.widget);
+        }
+    }
+    placed
+}
+
+fn kind_of(widget: &Widget<'_>) -> WidgetKind {
+    match widget {
+        Widget::Clock(_) => WidgetKind::Clock,
+        Widget::Weather(_) => WidgetKind::Weather,
+        Widget::Unknown => WidgetKind::None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use protocol::overview::{MIDDLE_2, TOP_1, TOP_2};
+    use protocol::{Slot, SlotId};
+
+    use super::*;
+    use crate::dashboard::sample_state;
+
+    fn with(widgets: &[(SlotId, Widget<'static>)]) -> DashState<'static> {
+        let mut state = sample_state();
+        let slots: Vec<_> = widgets
+            .iter()
+            .map(|&(id, widget)| Slot { id, widget })
+            .collect();
+        state.slots = slots.into();
+        state
+    }
+
+    fn sample_widgets() -> (Widget<'static>, Widget<'static>) {
+        let state = sample_state();
+        let mut slots = state.slots.iter();
+        (slots.next().unwrap().widget, slots.next().unwrap().widget)
+    }
+
+    #[test]
+    fn no_state_is_the_fresh_layout() {
+        assert_eq!(Layout::of(None), Layout::FRESH);
+    }
+
+    #[test]
+    fn a_slot_draws_what_the_state_puts_in_it() {
+        let (clock, weather) = sample_widgets();
+        let layout = Layout::of(Some(&with(&[(TOP_1, clock), (TOP_2, weather)])));
+        assert_eq!(layout.kinds, Layout::FRESH.kinds);
+        assert_eq!(layout.refused, [None; SLOTS]);
+    }
+
+    #[test]
+    fn a_slot_the_state_leaves_out_or_fills_with_an_unknown_kind_is_empty() {
+        let (clock, _) = sample_widgets();
+        let layout = Layout::of(Some(&with(&[(TOP_1, clock), (TOP_2, Widget::Unknown)])));
+        assert_eq!(layout.kinds[1], WidgetKind::None);
+        assert_eq!(layout.refused, [None; SLOTS]);
+    }
+
+    #[test]
+    fn a_kind_in_a_slot_that_cannot_draw_it_is_empty_and_refused() {
+        let (clock, weather) = sample_widgets();
+        let layout = Layout::of(Some(&with(&[(TOP_1, clock), (MIDDLE_2, weather)])));
+        assert_eq!(layout.kinds[3], WidgetKind::None);
+        assert_eq!(layout.refused[3], Some(WidgetKind::Weather));
+        assert_eq!(layout.refused.iter().flatten().count(), 1);
+        // The weather in a slot that cannot draw it has no forecast to show.
+        assert!(weather_of(&with(&[(MIDDLE_2, weather)])).is_none());
+    }
+
+    #[test]
+    fn ids_beyond_the_layout_are_left_out() {
+        let (clock, _) = sample_widgets();
+        let state = with(&[(SlotId(9), clock), (SlotId(200), clock)]);
+        assert_eq!(Layout::of(Some(&state)).kinds, [WidgetKind::None; SLOTS]);
+        assert!(super::clock(&state).is_none());
+    }
+
+    #[test]
+    fn a_slot_filled_twice_draws_the_last_and_the_data_follows() {
+        let (clock, weather) = sample_widgets();
+        let state = with(&[(TOP_1, clock), (TOP_1, weather)]);
+        let layout = Layout::of(Some(&state));
+        assert_eq!(layout.kinds[0], WidgetKind::None);
+        assert_eq!(layout.refused[0], Some(WidgetKind::Weather));
+        assert!(super::clock(&state).is_none());
+    }
+
+    fn weather_of(state: &DashState<'_>) -> Option<Forecast> {
+        super::weather(state)
+    }
+}
