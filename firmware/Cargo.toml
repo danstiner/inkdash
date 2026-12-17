@@ -50,6 +50,10 @@ clear-ghost = []
 # Test builds only: panics once, 20 s after the UI thread starts, to see the panic's message kept across the
 # restart: FEATURES=crash-test scripts/flash.sh. Never in the default features or a product build.
 crash-test = []
+# Test builds only: counts allocations (the bench's counting allocator) in a normal boot, and
+# logs one `allocs [log batches]` line for 100 log batches sent in a row, each acknowledged by
+# the add-on and followed by one line of its own to send: FEATURES=count-allocs scripts/flash.sh --wifi.
+count-allocs = []
 # The log at debug, for every crate: FEATURES=debug-log scripts/flash.sh.
 debug-log = []
 

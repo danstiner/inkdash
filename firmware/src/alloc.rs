@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use esp_idf_svc::sys;
 
+#[cfg(feature = "bench")]
 use crate::heap;
 
 /// The size classes' upper bounds, in bytes; the last class is everything larger.
@@ -116,6 +117,7 @@ pub fn reset() {
 }
 
 /// Logs the phase that ends here, with the heap's lowest in it, and starts the next.
+#[cfg(feature = "bench")]
 pub fn mark(phase: &str) {
     log_allocs(phase);
     heap::phase(phase);

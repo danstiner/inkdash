@@ -3,7 +3,8 @@
 //! The logger copies each line it prints into a [`logstore::Store`] over 64 KiB of PSRAM that a
 //! restart does not clear. [`open`] starts it, early in `main`, and [`push`] adds a line. A line
 //! printed before `open` is not in the store, which is why `open` is the first thing `main` does
-//! after installing the logger. Nothing reads the store yet except `open`'s own start-up line.
+//! after installing the logger. [`Source`] hands the lines to the link, which sends them to the
+//! add-on.
 //!
 //! The bytes are in ESP-IDF's PSRAM no-init segment (`SPIRAM_ALLOW_NOINIT_SEG_EXTERNAL_MEMORY`
 //! in `sdkconfig.defaults`), which start-up neither zeroes nor loads. So the store is where it
@@ -23,6 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, TryLockError};
 
 use esp_idf_svc::sys;
+use link::{Logs, Taken};
 use logstore::{Opened, Store};
 
 use crate::rtc;
@@ -90,6 +92,89 @@ pub fn push(level: log::Level, text: &str, full_len: usize) {
     };
     if let Some(store) = guard.as_mut() {
         store.push_with(level as u8, text, full_len, &mut write_back);
+    }
+}
+
+/// The link's source of log lines: the store, read under its lock for one call at a time.
+///
+/// The lock is never held across a call to the logger. A line logged by another thread while a
+/// call holds it is on the console and skipped by [`push`], which only tries the lock. The
+/// calls are short (a copy of at most one batch out of PSRAM, with a write back only if a
+/// damaged record is dropped or an acknowledgement frees lines). Nothing in them allocates: the
+/// lock's one-off allocation was made by [`open`], which takes it first.
+#[derive(Default)]
+pub struct Source {
+    /// The batch taken and not yet acknowledged, to say what an acknowledgement kept.
+    taken: Option<Taken>,
+}
+
+impl Logs for Source {
+    fn batch(&mut self, store: Option<u32>, from: u32, out: &mut [u8]) -> Option<Taken> {
+        let taken = {
+            let mut guard = lock();
+            let kept = guard.as_mut()?;
+            let batch = kept.batch_with(store, from, out.len(), &mut write_back);
+            if batch.is_empty() {
+                return None;
+            }
+            let len = batch.encode_into(out)?;
+            Taken {
+                store: batch.store(),
+                boot: batch.boot(),
+                first: batch.first(),
+                lost: batch.lost(),
+                next: batch.next(),
+                len,
+            }
+        };
+        self.taken = Some(taken);
+        Some(taken)
+    }
+
+    fn acknowledge(&mut self, store: u32, next: u32) {
+        let boot = {
+            let mut guard = lock();
+            let Some(kept) = guard.as_mut() else { return };
+            kept.acknowledge_with(store, next, &mut write_back);
+            kept.boot()
+        };
+        #[cfg(feature = "count-allocs")]
+        count_batch();
+        // An event, not routine: lines of an earlier boot (a crash's, say) reached the add-on.
+        // Logged after the lock is released, so the line is kept.
+        if let Some(taken) = self.taken.take_if(|t| t.store == store && t.next == next)
+            && taken.boot != boot
+        {
+            log::info!(
+                "log: the add-on kept {} lines of boot {}, this is boot {boot}",
+                taken.next - taken.first,
+                taken.boot
+            );
+        }
+    }
+}
+
+/// The batches acknowledged so far.
+#[cfg(feature = "count-allocs")]
+static ACKNOWLEDGED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// In a `count-allocs` build, each acknowledged batch leaves one line to send, so batches go on
+/// one after another. The allocations of the 100 batches after the fifth are logged once: a
+/// batch is allocation-free if the count is as low as the other threads' own work (they share
+/// the counters).
+#[cfg(feature = "count-allocs")]
+fn count_batch() {
+    use std::sync::atomic::Ordering;
+    const WARM: u32 = 5;
+    const WINDOW: u32 = 100;
+    let n = ACKNOWLEDGED.fetch_add(1, Ordering::Relaxed) + 1;
+    if n == WARM {
+        crate::alloc::reset();
+    } else if n == WARM + WINDOW {
+        crate::alloc::log_allocs("log batches");
+    }
+    if n <= WARM + WINDOW {
+        log::info!("log: batch {n} acknowledged");
     }
 }
 
