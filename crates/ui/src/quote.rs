@@ -1,12 +1,9 @@
-//! The quote of the day: one of twelve short public-domain quotes, by the local date.
+//! The quote of the day: one of the public-domain quotes of strings.in, by the local date.
 
 use localepack::Strings;
 use protocol::Date;
 
-use crate::strings::{KEYS, Key, text};
-
-/// How many quotes there are.
-pub const COUNT: usize = 12;
+use crate::strings::{Key, text};
 
 /// A quote and who said it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,44 +12,51 @@ pub struct Quote<'a> {
     pub author: &'a str,
 }
 
-/// The quote for `date`: the one at the date's days since the epoch, modulo [`COUNT`], so it
-/// changes at midnight and is the same after a restart. Each string is the pack's, or else the
-/// built-in English. Allocates nothing.
+/// The quote for `date`: the one at the date's days since the epoch, modulo the number of
+/// quotes, so it changes at midnight and is the same after a restart. Each string is the
+/// pack's, or else the built-in English. Allocates nothing.
 pub fn quote<'a>(pack: Option<Strings<'a>>, date: Date) -> Quote<'a> {
-    let first = Key::Quote1 as usize;
-    let at = first + 2 * i64::from(date.0).rem_euclid(COUNT as i64) as usize;
+    let (text_key, author_key) = QUOTES[i64::from(date.0).rem_euclid(QUOTES.len() as i64) as usize];
     Quote {
-        text: text(pack, KEYS[at]),
-        author: text(pack, KEYS[at + 1]),
+        text: text(pack, text_key),
+        author: text(pack, author_key),
     }
 }
+
+/// The quotes, in order, as (text key, author key). A quote is added or dropped here and in
+/// strings.in.
+const QUOTES: [(Key, Key); 8] = [
+    (Key::PackQuote1, Key::PackQuote1Author),
+    (Key::PackQuote2, Key::PackQuote2Author),
+    (Key::PackQuote3, Key::PackQuote3Author),
+    (Key::PackQuote4, Key::PackQuote4Author),
+    (Key::PackQuote5, Key::PackQuote5Author),
+    (Key::PackQuote6, Key::PackQuote6Author),
+    (Key::PackQuote7, Key::PackQuote7Author),
+    (Key::PackQuote8, Key::PackQuote8Author),
+];
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::strings::{ENGLISH, NAMES};
+    use crate::strings::{ENGLISH, KEYS};
 
     fn english(n: usize) -> Quote<'static> {
-        let at = Key::Quote1 as usize + 2 * n;
+        let (text_key, author_key) = QUOTES[n];
         Quote {
-            text: ENGLISH[at],
-            author: ENGLISH[at + 1],
+            text: ENGLISH[text_key as usize],
+            author: ENGLISH[author_key as usize],
         }
     }
 
     #[test]
-    fn the_keys_are_twelve_pairs_in_order() {
-        let first = Key::Quote1 as usize;
-        for n in 0..COUNT {
-            assert_eq!(NAMES[first + 2 * n], format!("quote_{}", n + 1));
-            assert_eq!(NAMES[first + 2 * n + 1], format!("quote_{}_author", n + 1));
-        }
-        assert_eq!(KEYS.len(), first + 2 * COUNT);
-    }
-
-    #[test]
-    fn every_quote_has_text_and_an_author() {
-        for n in 0..COUNT {
+    fn every_pair_has_keys_text_and_an_author() {
+        for (n, &(text_key, author_key)) in QUOTES.iter().enumerate() {
+            assert!(
+                KEYS.contains(&text_key) && KEYS.contains(&author_key),
+                "{n}"
+            );
+            assert_ne!(text_key, author_key, "{n}");
             let q = english(n);
             assert!(
                 !q.text.trim().is_empty() && !q.author.trim().is_empty(),
@@ -64,31 +68,33 @@ mod tests {
     #[test]
     fn consecutive_days_take_consecutive_quotes() {
         for day in 0..30 {
-            assert_eq!(quote(None, Date(day)), english(day as usize % COUNT));
+            assert_eq!(quote(None, Date(day)), english(day as usize % QUOTES.len()));
         }
         assert_eq!(quote(None, Date(0)).author, "Henry David Thoreau");
         assert_eq!(quote(None, Date(1)).author, "Benjamin Franklin");
     }
 
     #[test]
-    fn day_twelve_wraps_to_the_first() {
-        assert_eq!(quote(None, Date(12)), quote(None, Date(0)));
-        assert_eq!(quote(None, Date(20_800)), english(20_800 % COUNT));
+    fn the_last_quote_is_followed_by_the_first() {
+        let n = QUOTES.len() as i32;
+        assert_eq!(quote(None, Date(n)), quote(None, Date(0)));
+        assert_eq!(quote(None, Date(20_800)), english(20_800 % QUOTES.len()));
     }
 
     #[test]
     fn a_date_before_the_epoch_is_not_negative() {
-        assert_eq!(quote(None, Date(-1)), english(11));
-        assert_eq!(quote(None, Date(-12)), english(0));
-        assert_eq!(quote(None, Date(i32::MIN)), english(4));
+        let n = QUOTES.len();
+        assert_eq!(quote(None, Date(-1)), english(n - 1));
+        assert_eq!(quote(None, Date(-(n as i32))), english(0));
+        let wrapped = i64::from(i32::MIN).rem_euclid(n as i64) as usize;
+        assert_eq!(quote(None, Date(i32::MIN)), english(wrapped));
     }
 
     #[test]
     fn a_pack_with_the_keys_overrides_the_quote() {
         let mut strings: Vec<Option<&str>> = vec![None; KEYS.len()];
-        let first = Key::Quote1 as usize;
-        strings[first + 2] = Some("Texto");
-        strings[first + 3] = Some("Autor");
+        strings[QUOTES[1].0 as usize] = Some("Texto");
+        strings[QUOTES[1].1 as usize] = Some("Autor");
         let bytes = localepack::pack("xx", "test", &[], &strings).unwrap();
         let pack = localepack::parse(&bytes).unwrap();
         assert_eq!(
