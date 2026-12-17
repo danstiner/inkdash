@@ -1,8 +1,11 @@
 // The bench build leaves the gallery, the calibration and most of the device unused; the
 // gallery build leaves the add-on's side of the dashboard unused.
-#![cfg_attr(any(feature = "bench", feature = "gallery"), allow(dead_code))]
+#![cfg_attr(
+    any(feature = "bench", feature = "gallery", feature = "count-allocs"),
+    allow(dead_code)
+)]
 
-#[cfg(feature = "bench")]
+#[cfg(any(feature = "bench", feature = "count-allocs"))]
 mod alloc;
 mod app_desc;
 #[cfg(feature = "bench")]
@@ -51,7 +54,7 @@ use slint::ComponentHandle;
 
 use device::Device;
 
-#[cfg(feature = "bench")]
+#[cfg(any(feature = "bench", feature = "count-allocs"))]
 #[global_allocator]
 static ALLOCATOR: alloc::Counting = alloc::Counting;
 

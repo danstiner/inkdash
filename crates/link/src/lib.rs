@@ -8,6 +8,9 @@
 //! `pull` takes an offered image into a `Target`, one request at a time; `may_start` says
 //! whether the device is ready to begin.
 //!
+//! A session sends the device's log to the add-on when given a `Feed` over a `Logs` source,
+//! one batch at a time and none during a pull.
+//!
 //! The last state is kept as bytes, so this crate allocates nothing per frame.
 //!
 //! This crate logs no host and no token, but tungstenite traces the upgrade request, token
@@ -19,6 +22,7 @@ mod beacon;
 mod client;
 pub mod confirm;
 pub mod guard;
+mod logs;
 mod pack;
 mod pull;
 pub mod report;
@@ -34,6 +38,7 @@ pub use client::{
     End, Idle, Parts, Settings, Stored, Timing, Tray, Updates, Wifi, connected_line, offers, plain,
     run, session,
 };
+pub use logs::{ALLOWANCE, Feed, Logs, Mode, NoLogs, Taken};
 pub use pack::{Handoff, PackTarget, Routed};
 pub use pull::{Begin, Fault, Heard, Lost, Pace, Peer, Pulled, Target, pull};
 pub use rules::{Change, Changes, GRACE, Link, Status, backoff};
