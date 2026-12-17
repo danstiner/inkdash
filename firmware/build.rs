@@ -15,6 +15,8 @@ const INPUTS: [&str; 8] = [
 
 fn main() {
     embuild::espidf::sysenv::output();
+    // `clock.rs` refuses this option; the cfg is only set when the option is.
+    println!("cargo:rustc-check-cfg=cfg(esp_idf_libc_time_syscall_use_none)");
     println!("cargo:rustc-env=INKDASH_VERSION={}", version());
     // The version names a commit and whether the tree differs from it. Naming any path turns
     // off cargo's rerun on every package change, so every input is named.

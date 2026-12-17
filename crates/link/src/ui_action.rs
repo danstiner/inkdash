@@ -13,7 +13,7 @@ pub enum UiAction {
     Nothing,
     /// The UI runs its poll: the clock or the offline mark changed.
     Poll,
-    /// The link's latest state and status go to the UI, which then polls.
+    /// The link's latest state goes to the UI, which then polls.
     PostState,
 }
 
@@ -21,28 +21,29 @@ impl UiAction {
     /// Takes a link update into what the frame owes so far, and returns what to do now: the
     /// whole frame's action at its `Heard`, at once for a lost link, otherwise `Nothing`. A
     /// state, a status that comes from the add-on speaking (online, or an update needed) and the
-    /// time all wait for the frame's `Heard`. The time is a poll: the clock is set to it, and the
-    /// UI has to run on that clock.
+    /// time all wait for the frame's `Heard`. Only a state is a post; a status and the time are
+    /// polls, since the clock is set to the time and the UI reads the clock and the mark when it
+    /// polls.
     pub fn link_update(&mut self, change: Change) -> UiAction {
         match change {
             Change::Connected => *self = UiAction::Nothing,
-            Change::Time => *self = (*self).max(UiAction::Poll),
-            Change::State | Change::Status(Status::Online | Status::UpdateNeeded) => {
-                *self = UiAction::PostState;
+            Change::Time | Change::Status(Status::Online | Status::UpdateNeeded) => {
+                *self = (*self).max(UiAction::Poll);
             }
+            Change::State => *self = UiAction::PostState,
             Change::Status(Status::Lost | Status::NeverHeard) => {
-                *self = UiAction::Nothing;
-                return UiAction::PostState;
+                *self = (*self).max(UiAction::Poll);
+                return std::mem::take(self);
             }
             Change::Heard => return std::mem::take(self),
         }
         UiAction::Nothing
     }
 
-    /// Adds taking the offline mark off the panel to what the UI does. The UI learns the mark
-    /// is off only from a post of the state.
+    /// Adds taking the offline mark off the panel to what the UI does: at least a poll, since
+    /// the UI reads the mark when it polls.
     pub fn clear_offline(&mut self) {
-        *self = UiAction::PostState;
+        *self = (*self).max(UiAction::Poll);
     }
 }
 
@@ -84,6 +85,13 @@ mod tests {
     }
 
     #[test]
+    fn a_status_alone_polls_without_a_post() {
+        let mut action = UiAction::Nothing;
+        let online = [Change::Status(Status::Online)];
+        only_at_the_end(&frame(&mut action, &online, false), UiAction::Poll);
+    }
+
+    #[test]
     fn posting_the_state_covers_a_poll() {
         let mut action = UiAction::Nothing;
         let changes = [Change::Time, Change::State];
@@ -91,41 +99,40 @@ mod tests {
     }
 
     #[test]
-    fn a_heartbeat_with_the_mark_on_posts_the_state_once() {
+    fn a_heartbeat_with_the_mark_on_polls_once() {
         let mut action = UiAction::Nothing;
         let actions = frame(&mut action, &[Change::Time], true);
-        only_at_the_end(&actions, UiAction::PostState);
+        only_at_the_end(&actions, UiAction::Poll);
     }
 
     #[test]
-    fn contact_alone_posts_the_state_only_to_end_the_mark() {
+    fn contact_alone_polls_only_to_end_the_mark() {
         let mut action = UiAction::Nothing;
         only_at_the_end(&frame(&mut action, &[], false), UiAction::Nothing);
-        only_at_the_end(&frame(&mut action, &[], true), UiAction::PostState);
+        only_at_the_end(&frame(&mut action, &[], true), UiAction::Poll);
     }
 
     #[test]
-    fn a_status_of_update_needed_posts_the_state_at_the_end() {
+    fn a_status_of_update_needed_polls_at_the_end() {
         let mut action = UiAction::Nothing;
         let changes = [Change::Status(Status::UpdateNeeded)];
-        only_at_the_end(&frame(&mut action, &changes, false), UiAction::PostState);
+        only_at_the_end(&frame(&mut action, &changes, false), UiAction::Poll);
     }
 
     #[test]
-    fn lost_from_a_tick_posts_the_state_at_once() {
+    fn lost_from_a_tick_polls_at_once() {
         let mut action = UiAction::Nothing;
         assert_eq!(
             action.link_update(Change::Status(Status::Lost)),
-            UiAction::PostState
+            UiAction::Poll
         );
     }
 
     #[test]
     fn nothing_carries_over_to_the_next_frame() {
         let mut action = UiAction::Nothing;
-        // A frame with the mark on takes the poll along with its post.
         only_at_the_end(
-            &frame(&mut action, &[Change::Time], true),
+            &frame(&mut action, &[Change::State], true),
             UiAction::PostState,
         );
         only_at_the_end(&frame(&mut action, &[], false), UiAction::Nothing);

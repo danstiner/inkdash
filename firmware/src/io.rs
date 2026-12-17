@@ -53,13 +53,18 @@ pub struct Io {
     shared: Arc<Shared>,
 }
 
-/// The link thread's end of the mailbox: a post wakes the UI loop.
+/// The link thread's end of the mailbox: a post wakes the UI loop, and so does a bare wake.
 #[derive(Clone)]
 pub struct Waker {
     shared: Arc<Shared>,
 }
 
 impl Waker {
+    /// Wakes the UI loop with nothing new to show: it runs, and takes what it finds.
+    pub fn wake(&self) {
+        self.shared.reports.wake();
+    }
+
     /// Fills the mailbox, replacing a post the UI has not taken, and wakes the UI loop. The
     /// wake takes no place in the report queue, so it never costs a touch report.
     pub fn post(&self, fill: impl FnOnce(&mut Update)) {

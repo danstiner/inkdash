@@ -23,7 +23,6 @@ use esp_idf_svc::wifi::{AuthMethod, BlockingWifi, ClientConfiguration, Configura
 use link::report::{Facts, report};
 use link::{Change, Link, NOTE_EVERY, Note, Settings, Status, Streak, Timing, UiAction, Wifi};
 use log::LevelFilter;
-use ui::dashboard::Heard;
 
 use crate::io::Waker;
 use crate::live::STATE_BYTES;
@@ -298,8 +297,8 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
         }
     };
     let sink = |change: Change, link: &Link| {
-        // A frame, a state, or a status of online or update needed is the add-on speaking. The mark ends with the
-        // post that follows, so the UI takes both together.
+        // A frame, a state, or a status of online or update needed is the add-on speaking. The mark
+        // ends with the post or poll that follows, so the UI takes both together.
         let speaking = matches!(
             change,
             Change::Heard | Change::State | Change::Status(Status::Online | Status::UpdateNeeded)
@@ -312,14 +311,17 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
         if speaking && waker.clear_offline() {
             pending.borrow_mut().clear_offline();
         }
+        // The add-on's time sets the clock. The frame needs a poll from the UI for it, and the
+        // UI then works out its wait on the clock as it is.
         if change == Change::Time
             && let Some(beacon) = link.time_beacon()
         {
-            clock::set(beacon.at(Instant::now()));
+            clock::set(beacon);
         }
-        // A poll with no new data is a post of the state until the UI has a bare wake.
-        if pending.borrow_mut().link_update(change) != UiAction::Nothing {
-            post(waker, link);
+        match pending.borrow_mut().link_update(change) {
+            UiAction::Nothing => {}
+            UiAction::Poll => waker.wake(),
+            UiAction::PostState => post(waker, link),
         }
         match change {
             Change::Connected => {
@@ -391,17 +393,10 @@ fn log_connect_failed(s: &Settings, e: &io::Error) {
     }
 }
 
-/// Gives the UI the last state and how the add-on stands.
+/// Gives the UI the last state.
 fn post(waker: &Waker, link: &Link) {
     waker.post(|update| {
         update.bytes.clear();
         update.bytes.extend_from_slice(link.state_bytes());
-        update.heard = match link.status() {
-            Status::NeverHeard => Heard::Never,
-            Status::Online => Heard::Online,
-            Status::Lost => Heard::Lost,
-            Status::UpdateNeeded => Heard::UpdateNeeded,
-        };
-        update.last_heard = link.context().map(|c| c.now);
     });
 }

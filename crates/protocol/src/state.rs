@@ -10,6 +10,19 @@ use crate::weather::Forecast;
 #[cbor(transparent)]
 pub struct UtcMillis(#[n(0)] pub i64);
 
+impl UtcMillis {
+    /// The start of the minute after the one holding this instant. An instant at the start of
+    /// a minute gives the start of the next one. It stops at the end of the range.
+    ///
+    /// Zones are a whole number of minutes from UTC, and in practice of quarter hours, so a
+    /// minute of UTC is a local minute too.
+    pub fn next_minute(self) -> UtcMillis {
+        UtcMillis((self.0.div_euclid(MINUTE_MS) + 1).saturating_mul(MINUTE_MS))
+    }
+}
+
+const MINUTE_MS: i64 = 60_000;
+
 /// As `2026-12-12T08:42:57.250Z`, for logs.
 impl std::fmt::Display for UtcMillis {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -428,6 +441,31 @@ pub struct DashState<'a> {
     #[b(3)]
     #[cbor(skip_if = "Option::is_none")]
     pub locale: Option<Locale<'a>>,
+}
+
+#[cfg(test)]
+mod minute_tests {
+    use super::UtcMillis;
+
+    #[test]
+    fn the_next_minute_starts_strictly_after_the_instant() {
+        let next = |at| UtcMillis(at).next_minute().0;
+        // Inside a minute.
+        assert_eq!(next(1), 60_000);
+        assert_eq!(next(59_999), 60_000);
+        assert_eq!(next(90_000), 120_000);
+        // At the start of a minute it is the minute after.
+        assert_eq!(next(0), 60_000);
+        assert_eq!(next(60_000), 120_000);
+        // Before 1970.
+        assert_eq!(next(-1), 0);
+        assert_eq!(next(-60_000), 0);
+        assert_eq!(next(-60_001), -60_000);
+        // The ends of the range: the first minute that starts in it, and no further than its
+        // last instant.
+        assert_eq!(next(i64::MIN), (i64::MIN / 60_000) * 60_000);
+        assert_eq!(next(i64::MAX), i64::MAX);
+    }
 }
 
 #[cfg(test)]
