@@ -401,7 +401,7 @@ fn every_condition_round_trips() {
     }
 }
 
-/// A reader that does not know kind 1 (written here as kind 2, which no build knows) skips
+/// A reader that does not know kind 1 (written here as kind 200, which no build knows) skips
 /// the body, even one that would not decode, and keeps its place.
 #[test]
 fn an_older_reader_sees_unknown() {
@@ -411,14 +411,14 @@ fn an_older_reader_sees_unknown() {
         minicbor::decode::<Widget>(&bytes).unwrap(),
         Widget::Weather(forecast(&days))
     );
-    bytes[1] = 2;
+    bytes.splice(1..2, [0x18, 200]);
     assert_eq!(minicbor::decode::<Widget>(&bytes).unwrap(), Widget::Unknown);
     let bad = forecast_bytes(1, |e| {
         e.array(1).unwrap().str("not a day").unwrap();
     });
     let mut e = Vec::new();
     let mut enc = Encoder::new(&mut e);
-    enc.array(2).unwrap().u8(2).unwrap();
+    enc.array(2).unwrap().u8(200).unwrap();
     e.extend_from_slice(&bad);
     assert_eq!(minicbor::decode::<Widget>(&e).unwrap(), Widget::Unknown);
 }
