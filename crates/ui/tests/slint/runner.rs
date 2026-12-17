@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use golden::{Image, eq};
-use protocol::{DashState, UtcMillis};
+use protocol::{DashState, UtcSeconds};
 use render::model::{Command, Model};
 use render::{Controller, E1003, Event, Frame, Rect, Runner, Surface, Waveform, Zones};
 use slint::{ComponentHandle, Model as _};
@@ -945,7 +945,7 @@ fn named(
 ) -> DashState<'static> {
     use protocol::{Clock, Day, Slot, Widget, overview};
     let day = |starts, (weekday, date)| Day {
-        starts: UtcMillis(starts),
+        starts: UtcSeconds(starts),
         weekday,
         date,
     };
@@ -954,7 +954,7 @@ fn named(
         id: overview::TOP_1,
         widget: Widget::Clock(Clock {
             today: day(0, today),
-            tomorrow: day(86_400_000, tomorrow),
+            tomorrow: day(86_400, tomorrow),
         }),
     }]
     .into();

@@ -21,7 +21,6 @@ pub const WIDGETS: [WidgetKind; 9] = {
     [Clock, Weather, N, N, N, N, N, N, N]
 };
 
-const DAY_MS: i64 = 86_400_000;
 const MINUTE_S: i64 = 60;
 
 /// The default is a device that has seen nothing.
@@ -97,7 +96,7 @@ pub fn sample_state() -> DashState<'static> {
         },
     ];
     let day = |starts, weekday, date| Day {
-        starts: UtcMillis(starts),
+        starts: UtcSeconds(starts),
         weekday,
         date,
     };
@@ -133,7 +132,7 @@ pub fn sample_state() -> DashState<'static> {
                 id: overview::TOP_1,
                 widget: Widget::Clock(Clock {
                     today: day(0, "Thursday", "1 January"),
-                    tomorrow: day(DAY_MS, "Friday", "2 January"),
+                    tomorrow: day(86_400, "Friday", "2 January"),
                 }),
             },
             Slot {
@@ -317,10 +316,7 @@ fn weather(state: &DashState<'_>) -> Option<Forecast> {
 /// When tomorrow ends, which the clock does not say: the start of the local day after the one
 /// it starts on.
 fn tomorrow_ends(clock: &Clock, tz: &TimeZone) -> UtcSeconds {
-    tz.day_start(
-        tz.date_at(clock.tomorrow.starts.seconds())
-            .saturating_add(1),
-    )
+    tz.day_start(tz.date_at(clock.tomorrow.starts).saturating_add(1))
 }
 
 /// None once tomorrow is over: the clock's labels are stale, and a wrong date is worse than none.
@@ -332,7 +328,7 @@ fn shown<'a>(seen: &Seen<'a>) -> Option<Day<'a>> {
     }
     let started = [clock.today, clock.tomorrow]
         .into_iter()
-        .filter(|d| d.starts.seconds() <= now);
+        .filter(|d| d.starts <= now);
     started.max_by_key(|d| d.starts)
 }
 
@@ -360,7 +356,7 @@ mod tests {
 
     fn day(starts: i64, weekday: &'static str, date: &'static str) -> Day<'static> {
         Day {
-            starts: UtcMillis(starts),
+            starts: UtcMillis(starts).seconds(),
             weekday,
             date,
         }
@@ -483,7 +479,7 @@ mod tests {
         let mut state = state(None);
         let change = WEDNESDAY + 24 * HOUR;
         state.context.tz.next = Some(TimeZoneChange {
-            at: UtcMillis(change),
+            at: UtcMillis(change).seconds(),
             offset_s: 7_200,
         });
         let clock = Clock {
@@ -507,7 +503,7 @@ mod tests {
     fn thursday_ends_after_a_change_to(offset_s: i32) -> i64 {
         let mut state = state(None);
         state.context.tz.next = Some(TimeZoneChange {
-            at: UtcMillis(WEDNESDAY + 26 * HOUR),
+            at: UtcMillis(WEDNESDAY + 26 * HOUR).seconds(),
             offset_s,
         });
         let at = |now| clock_text(&seen(&state, now), &mut widest()).weekday;
@@ -614,7 +610,7 @@ mod tests {
         let mut state = state(None);
         let change = WEDNESDAY + HOUR;
         state.context.tz.next = Some(TimeZoneChange {
-            at: UtcMillis(change),
+            at: UtcMillis(change).seconds(),
             offset_s: 7_200,
         });
         assert_eq!(time_at(&state, HOUR - 60_000), "00:59");

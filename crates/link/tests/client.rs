@@ -11,7 +11,7 @@ use link::{
 use protocol::{
     AppSlot, CHUNK, Chunk, Clock, Context, DashState, Day, FromDevice, Held, Id, LayoutId, Offer,
     Outcome, Read as Decoded, Reason, Report, Secret, Slot, SlotState, Slots, TimeZone, ToDevice,
-    Using, UtcMillis, Verdict, Why, Widget, decode, encode, overview,
+    Using, UtcMillis, UtcSeconds, Verdict, Why, Widget, decode, encode, overview,
 };
 use tungstenite::handshake::server::{Request, Response};
 use tungstenite::{Message, WebSocket, accept_hdr};
@@ -57,7 +57,7 @@ fn context() -> Context {
 
 fn state() -> Vec<u8> {
     let day = |starts| Day {
-        starts: UtcMillis(starts),
+        starts: UtcSeconds(starts),
         weekday: "Tuesday",
         date: "9 December",
     };
@@ -68,7 +68,7 @@ fn state() -> Vec<u8> {
             id: overview::TOP_1,
             widget: Widget::Clock(Clock {
                 today: day(0),
-                tomorrow: day(86_400_000),
+                tomorrow: day(86_400),
             }),
         }]),
         locale: None,

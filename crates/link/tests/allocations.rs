@@ -11,7 +11,7 @@ use link::report::{Boot, Facts, REPORT_BYTES, Running, report};
 use link::{Change, Link, Status};
 use protocol::{
     Clock, Context, DashState, Day, FromDevice, Held, LayoutId, Slot, Slots, TimeZone, ToDevice,
-    Using, UtcMillis, Why, Widget, encode, encode_into, overview,
+    Using, UtcMillis, UtcSeconds, Why, Widget, encode, encode_into, overview,
 };
 
 thread_local! {
@@ -68,7 +68,7 @@ fn context(at: i64) -> Context {
 
 fn state(at: i64, tomorrow: i64) -> Vec<u8> {
     let day = |starts| Day {
-        starts: UtcMillis(starts),
+        starts: UtcSeconds(starts),
         weekday: "Tuesday",
         date: "9 December",
     };

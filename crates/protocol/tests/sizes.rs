@@ -5,7 +5,7 @@
 use protocol::{
     AppSlot, CHUNK, Chunk, Context, FRAME_LIMIT, FRAME_TARGET, FromDevice, Held, Id, Kind, LOG_MAX,
     Log, Logged, Offer, Outcome, Reason, Report, SlotState, TAG_MAX, Tag, TimeZone, TimeZoneChange,
-    ToDevice, Using, UtcMillis, Verdict, Want, Why, encode,
+    ToDevice, Using, UtcMillis, UtcSeconds, Verdict, Want, Why, encode,
 };
 
 fn id() -> Id {
@@ -18,7 +18,7 @@ fn context() -> Context {
         tz: TimeZone {
             offset_s: i32::MIN,
             next: Some(TimeZoneChange {
-                at: UtcMillis(i64::MIN),
+                at: UtcSeconds(i64::MIN),
                 offset_s: i32::MIN,
             }),
         },
@@ -137,8 +137,8 @@ fn logged() {
 /// clock with a locale; both span fragments on Thread, and neither is held to a limit.
 #[test]
 fn state_examples() {
-    assert_eq!(include_bytes!("fixtures/state-v1.cbor").len(), 98);
-    assert_eq!(include_bytes!("fixtures/state-v1-locale.cbor").len(), 176);
+    assert_eq!(include_bytes!("fixtures/state-v1.cbor").len(), 86);
+    assert_eq!(include_bytes!("fixtures/state-v1-locale.cbor").len(), 164);
 }
 
 /// Four full days and a current reading: the widest numbers and times. A state may
