@@ -69,8 +69,8 @@ impl Captures for Pieces {
         self.given += 1;
         match self.given {
             1 => Some(Part::Begin {
-                width: 800,
-                height: 600,
+                width: 2000,
+                height: 2000,
                 bytes: PIECES * PIECE_MAX as u32,
             }),
             n if n <= PIECES + 1 => Some(Part::Piece(&self.piece)),

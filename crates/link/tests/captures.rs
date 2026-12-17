@@ -211,7 +211,7 @@ fn told(script: Vec<Step>, hold: bool) -> Shared {
 /// A capture of two pieces.
 fn whole() -> Vec<Step> {
     vec![
-        Step::Begin(800, 600, 7),
+        Step::Begin(800, 600, 240_000),
         Step::Piece(vec![1, 2, 3, 4]),
         Step::Piece(vec![5, 6, 7]),
         Step::End(2, 7, 0xdead_beef),
@@ -239,7 +239,7 @@ fn a_request_reaches_the_source_and_its_parts_arrive_in_order() {
 #[test]
 fn a_failure_is_sent_as_one_and_ends_the_capture() {
     let script = vec![
-        Step::Begin(800, 600, 7),
+        Step::Begin(800, 600, 240_000),
         Step::Failed("out of memory".into()),
     ];
     let told = told(script.clone(), false);
@@ -254,7 +254,7 @@ fn a_failure_is_sent_as_one_and_ends_the_capture() {
     request(&mut ws, 2);
     assert_eq!(
         hear(&mut ws, LONG),
-        Heard::Captured(2, Step::Begin(800, 600, 7))
+        Heard::Captured(2, Step::Begin(800, 600, 240_000))
     );
     assert_eq!(told.lock().unwrap().requests, [1, 2]);
     ws.close(None).ok();
