@@ -7,7 +7,7 @@
 # The device token comes from ~/.inkdash-options.json (override: OPTIONS), through a private
 # options file that is removed on exit. The token is never printed. Home Assistant is not used:
 # the add-on gets a fixed time zone, so no Home Assistant token is needed.
-# A file named capture-request in out/captures asks the device for a capture, saved there as a PNG.
+# A file named out/capture-request asks the device for a capture, saved as a PNG in out/captures.
 # Usage: scripts/addon-local.sh
 # Environment: OPTIONS (the options file to take device_token from), PORT (default 8766).
 set -eu
@@ -87,7 +87,7 @@ stamp() { stat -f '%m:%z' "$release/app.bin" 2> /dev/null || echo none; }
 while :; do
     seen=$(stamp)
     "$bin" --options "$work/options.json" --data out/addon-data --home "$work/home.json" \
-        --release "$release" --captures out/captures --port "${PORT:-8766}" >> "$log" 2>&1 &
+        --release "$release" --captures out --port "${PORT:-8766}" >> "$log" 2>&1 &
     addon=$!
     while kill -0 "$addon" 2> /dev/null; do
         if [ "$(stamp)" != "$seen" ]; then

@@ -1,11 +1,11 @@
 //! Screen captures on request, saved as PNG files.
 //!
 //! A file named `capture-request` in the captures directory asks every connected device for a
-//! capture; each finished one is written to `captures/<device>-<UTC time>.png` below it.
+//! capture; each finished one is written to `captures/<device>-<UTC time>-<id>.png` below it.
 
 use std::convert::Infallible;
 use std::fs::{self, File};
-use std::io::BufWriter;
+use std::io::{BufWriter, ErrorKind};
 use std::mem;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -14,7 +14,7 @@ use capture::Decoder;
 use jiff::Timestamp;
 use protocol::{Capture, Captured, Part};
 use tokio::sync::broadcast;
-use tokio::time::interval;
+use tokio::time::{Instant, interval, sleep_until};
 
 /// The name of the file whose appearance asks for a capture.
 const REQUEST_FILE: &str = "capture-request";
@@ -23,6 +23,8 @@ const CHECK_EVERY: Duration = Duration::from_secs(2);
 /// The most bytes of frame a capture may announce, so a device cannot make the add-on allocate
 /// without limit.
 const MAX_BYTES: u32 = 16 * 1024 * 1024;
+/// How long a capture may go without an answer, from the request or from the last message.
+const QUIET_LIMIT: Duration = Duration::from_secs(60);
 
 /// The captures directory, and the requests made in it.
 #[derive(Clone)]
@@ -45,15 +47,21 @@ impl Captures {
         let file = self.dir.join(REQUEST_FILE);
         let mut id = 0u32;
         let mut tick = interval(CHECK_EVERY);
+        let mut warned = false;
         loop {
             tick.tick().await;
-            if !file.exists() {
+            // Only a plain file is a request.
+            if !file.is_file() {
+                warned = false;
                 continue;
             }
             if let Err(e) = fs::remove_file(&file) {
-                log::warn!("capture: cannot remove {}: {e}", file.display());
+                if !mem::replace(&mut warned, true) {
+                    log::warn!("capture: cannot remove {}: {e}", file.display());
+                }
                 continue;
             }
+            warned = false;
             id = id.wrapping_add(1);
             let devices = self.requests.send(id).unwrap_or(0);
             log::info!("capture: requested {id} of {devices} device(s)");
@@ -66,6 +74,7 @@ impl Captures {
             requests: Some(self.requests.subscribe()),
             dir: self.dir.clone(),
             state: State::Idle,
+            deadline: None,
         }
     }
 }
@@ -75,6 +84,8 @@ pub struct Capturing {
     requests: Option<broadcast::Receiver<u32>>,
     dir: PathBuf,
     state: State,
+    /// When the capture in flight is given up on.
+    deadline: Option<Instant>,
 }
 
 enum State {
@@ -111,11 +122,31 @@ impl Capturing {
             requests: None,
             dir: PathBuf::new(),
             state: State::Idle,
+            deadline: None,
+        }
+    }
+
+    /// The id of the next request, or `None` once a capture in flight has gone `QUIET_LIMIT`
+    /// without a message and been given up on. Never when there is nothing to wait for.
+    pub async fn next(&mut self, device: &str) -> Option<u32> {
+        let deadline = self.deadline;
+        let expired = async {
+            match deadline {
+                Some(deadline) => sleep_until(deadline).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            id = self.requested() => Some(id),
+            () = expired => {
+                self.give_up(device);
+                None
+            }
         }
     }
 
     /// The id of the next request, or never when there is no captures directory.
-    pub async fn requested(&mut self) -> u32 {
+    async fn requested(&mut self) -> u32 {
         loop {
             match self.requests.as_mut() {
                 Some(requests) => match requests.recv().await {
@@ -131,14 +162,28 @@ impl Capturing {
     /// The message that asks the device for capture `id`, unless one is already in flight.
     pub fn ask(&mut self, id: u32, device: &str) -> Option<Capture> {
         if !matches!(self.state, State::Idle) {
-            log::debug!("capture: {device} is busy, request {id} ignored");
+            log::info!("capture: {device} is busy, request {id} ignored");
             return None;
         }
         self.state = State::Asked(id);
+        self.deadline = Some(Instant::now() + QUIET_LIMIT);
         Some(Capture { id })
     }
 
-    /// Takes one message of the answer: saves the PNG at the end, or logs why there is none.
+    /// Gives up on the capture in flight, and logs why.
+    fn give_up(&mut self, device: &str) {
+        let reason = match self.state {
+            State::Idle => return,
+            State::Asked(_) => "no answer",
+            State::Receiving(_) => "stopped answering",
+        };
+        log::warn!("capture: {device} failed: {reason}");
+        self.state = State::Idle;
+        self.deadline = None;
+    }
+
+    /// Takes one message of the answer: starts saving the PNG at the end, or logs why there is
+    /// none.
     pub fn heard(&mut self, captured: Captured, device: &str) {
         let state = mem::replace(&mut self.state, State::Idle);
         if state.id() != Some(captured.id) {
@@ -176,8 +221,15 @@ impl Capturing {
             _ => Err("messages out of order".into()),
         };
         match result {
-            Ok(state) => self.state = state,
-            Err(reason) => log::warn!("capture: {device} failed: {reason}"),
+            Ok(State::Idle) => self.deadline = None,
+            Ok(state) => {
+                self.state = state;
+                self.deadline = Some(Instant::now() + QUIET_LIMIT);
+            }
+            Err(reason) => {
+                self.deadline = None;
+                log::warn!("capture: {device} failed: {reason}");
+            }
         }
     }
 
@@ -205,7 +257,8 @@ fn begin(id: u32, width: u16, height: u16, bytes: u32) -> Result<Receiving, Stri
     })
 }
 
-/// Checks the totals of a finished capture against what arrived, and saves the PNG.
+/// Checks the totals of a finished capture against what arrived, and starts saving the PNG on
+/// a blocking thread, which logs the outcome.
 fn end(
     dir: &Path,
     device: &str,
@@ -215,6 +268,7 @@ fn end(
     hash: u32,
 ) -> Result<(), String> {
     let Receiving {
+        id,
         width,
         height,
         decoder,
@@ -229,8 +283,13 @@ fn end(
     if pieces != received || bytes as usize != frame.len() || hash != ours {
         return Err("the totals do not match what arrived".into());
     }
-    let path = save(dir, device, width, height, &frame)?;
-    log::info!("capture: {device} saved {}", path.display());
+    let (dir, device) = (dir.to_path_buf(), device.to_string());
+    tokio::task::spawn_blocking(
+        move || match save(&dir, &device, id, width, height, &frame) {
+            Ok(path) => log::info!("capture: {device} saved {}", path.display()),
+            Err(e) => log::warn!("capture: {device} failed: {e}"),
+        },
+    );
     Ok(())
 }
 
@@ -239,6 +298,7 @@ fn end(
 fn save(
     dir: &Path,
     device: &str,
+    id: u32,
     width: u16,
     height: u16,
     frame: &[u8],
@@ -257,9 +317,8 @@ fn save(
         })
         .collect();
     let time = Timestamp::now().strftime("%Y%m%dT%H%M%SZ");
-    let path = dir.join(format!("{device}-{time}.png"));
+    let (path, file) = create(&dir, &format!("{device}-{time}-{id}"))?;
     let written = (|| {
-        let file = File::create(&path).map_err(|e| e.to_string())?;
         let mut png = png::Encoder::new(BufWriter::new(file), width.into(), height.into());
         png.set_color(png::ColorType::Grayscale);
         png.set_depth(png::BitDepth::Four);
@@ -274,4 +333,23 @@ fn save(
             Err(format!("cannot write {}: {e}", path.display()))
         }
     }
+}
+
+/// Creates `dir/<stem>.png`, or with `-1`, `-2`, ... after the stem when that exists, and never
+/// replaces a file.
+pub fn create(dir: &Path, stem: &str) -> Result<(PathBuf, File), String> {
+    for n in 0.. {
+        let name = if n == 0 {
+            format!("{stem}.png")
+        } else {
+            format!("{stem}-{n}.png")
+        };
+        let path = dir.join(name);
+        match File::options().write(true).create_new(true).open(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("cannot create {}: {e}", path.display())),
+        }
+    }
+    unreachable!()
 }

@@ -333,6 +333,7 @@ where
                             return;
                         }
                         Message::Binary(bytes) => {
+                            let mut for_session = true;
                             match decode::<FromDevice>(&bytes) {
                                 Ok(Read::Message(FromDevice::Report(report))) => {
                                     log::info!("{}", describe(hello, &report));
@@ -346,11 +347,13 @@ where
                                 }
                                 Ok(Read::Message(FromDevice::Captured(captured))) => {
                                     capturing.heard(captured, &hello.device);
+                                    for_session = false;
                                 }
                                 _ => log::debug!("server: {} sent a binary frame", hello.device),
                             }
                             let reply = session
                                 .as_mut()
+                                .filter(|_| for_session)
                                 .map_or(Reply::Nothing, |s| s.heard(&bytes, Instant::now().into_std()));
                             match reply {
                                 Reply::Nothing => {}
@@ -377,8 +380,10 @@ where
                         return;
                     }
                 }
-                id = capturing.requested() => {
-                    if let Some(capture) = capturing.ask(id, &hello.device) {
+                id = capturing.next(&hello.device) => {
+                    if let Some(id) = id
+                        && let Some(capture) = capturing.ask(id, &hello.device)
+                    {
                         let frame = Message::Binary(encode(&ToDevice::Capture(capture)).into());
                         if !send(&mut ws, frame, last_heard + quiet_limit).await {
                             return;

@@ -62,11 +62,13 @@ fn lines(device: &str) -> Vec<String> {
 
 /// Waits until a line about `device`'s captures contains `text`, and returns it.
 async fn logged(device: &str, text: &str) -> String {
-    for _ in 0..100 {
+    // Saving runs on a blocking thread, which paused time does not wait for: wait in real time.
+    for _ in 0..2000 {
         if let Some(line) = lines(device).into_iter().find(|l| l.contains(text)) {
             return line;
         }
         sleep(Duration::from_millis(100)).await;
+        std::thread::sleep(Duration::from_millis(5));
     }
     panic!("no line with {text:?}; have {:?}", lines(device));
 }
@@ -261,7 +263,7 @@ async fn a_request_file_makes_a_capture_that_is_saved_as_a_png() {
     assert_eq!(files.len(), 1);
     let name = files[0].file_name().unwrap().to_str().unwrap();
     assert!(
-        name.starts_with("dev-good-") && name.ends_with("Z.png"),
+        name.starts_with("dev-good-") && name.ends_with(&format!("Z-{id}.png")),
         "{name}"
     );
     assert!(line.starts_with("INFO ") && line.ends_with(&files[0].display().to_string()));
@@ -317,4 +319,71 @@ async fn without_a_captures_directory_nothing_is_asked() {
     let mut ws = connect("dev-none", None).await;
     let waited = tokio::time::timeout(Duration::from_secs(30), asked(&mut ws)).await;
     assert!(waited.is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unanswered_request_times_out_and_the_next_is_sent() {
+    let dir = dir("silent");
+    let mut ws = connect("dev-silent", Some(&dir)).await;
+    request(&dir);
+    let first = asked(&mut ws).await;
+    let line = logged("dev-silent", "failed").await;
+    assert!(
+        line.starts_with("WARN ") && line.ends_with("failed: no answer"),
+        "{line}"
+    );
+    request(&dir);
+    assert_ne!(asked(&mut ws).await, first);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_capture_that_stops_midway_times_out() {
+    let dir = dir("stalled");
+    let mut ws = connect("dev-stalled", Some(&dir)).await;
+    request(&dir);
+    let id = asked(&mut ws).await;
+    let begin = protocol::Part::Begin {
+        width: WIDTH,
+        height: HEIGHT,
+        bytes: frame().len() as u32,
+    };
+    say(&mut ws, id, begin).await;
+    logged("dev-stalled", "stopped answering").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_captures_in_a_row_are_two_files() {
+    let dir = dir("twice");
+    let mut ws = connect("dev-twice", Some(&dir)).await;
+    for _ in 0..2 {
+        request(&dir);
+        let id = asked(&mut ws).await;
+        answer(&mut ws, id, Answer::Good).await;
+        // Each save logs once; wait for the count to reach the files wanted.
+        while saved(&dir).len() < 1 + usize::from(id > 1) {
+            sleep(Duration::from_millis(100)).await;
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    assert_eq!(saved(&dir).len(), 2);
+}
+
+#[test]
+fn a_same_second_same_name_capture_does_not_replace_a_file() {
+    let dir = dir("names");
+    fs::write(dir.join("a.png"), b"first").unwrap();
+    let (path, _) = addon::capture::create(&dir, "a").unwrap();
+    assert_eq!(path, dir.join("a-1.png"));
+    assert_eq!(fs::read(dir.join("a.png")).unwrap(), b"first");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_directory_named_like_the_request_file_is_not_a_request() {
+    let dir = dir("directory");
+    fs::create_dir(dir.join("capture-request")).unwrap();
+    let mut ws = connect("dev-directory", Some(&dir)).await;
+    let waited = tokio::time::timeout(Duration::from_secs(30), asked(&mut ws)).await;
+    assert!(waited.is_err());
+    assert!(dir.join("capture-request").is_dir());
+    assert!(lines("dev-directory").is_empty());
 }
