@@ -17,8 +17,8 @@ use addon::server::Timing;
 use fake_ha::{Behaviour::Serve, Fake};
 use jiff::Timestamp;
 use link::{Change, Link};
-use protocol::weather::{Condition, Date, Day, Forecast, Reading, UtcSeconds};
-use protocol::{Secret, Widget, overview};
+use protocol::weather::{Condition, Day, Forecast, Reading};
+use protocol::{Date, Secret, UtcSeconds, Widget, overview};
 use tokio::net::TcpListener;
 use tokio::time::{Instant, advance, pause};
 

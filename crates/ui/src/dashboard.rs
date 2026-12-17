@@ -82,9 +82,10 @@ pub fn clock_text(seen: &Seen, widest: &mut Widest) -> ClockText {
 /// that day and a reading at 09:00: for the pages the desktop writes, the goldens and the
 /// tests. A device that has heard from no add-on shows no such home.
 pub fn sample_state() -> DashState<'static> {
-    use protocol::weather::{Condition, Date, Reading};
+    use protocol::weather::{Condition, Reading};
     use protocol::{
-        ClockFormat, Context, HourFormat, LayoutId, Locale, Period, Slot, TimeFormat, overview,
+        ClockFormat, Context, Date, HourFormat, LayoutId, Locale, Period, Slot, TimeFormat,
+        overview,
     };
     const PERIODS: [Period; 2] = [
         Period {

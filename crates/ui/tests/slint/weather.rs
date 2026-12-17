@@ -3,8 +3,8 @@ use std::ops::RangeInclusive;
 use std::rc::Rc;
 
 use golden::{Image, eq};
-use protocol::weather::{Condition, DAYS_MAX, Date, Day, Forecast, Reading};
-use protocol::{DashState, Locale, Slot, TimeZone, UtcSeconds, Widget, overview};
+use protocol::weather::{Condition, DAYS_MAX, Day, Forecast, Reading};
+use protocol::{DashState, Date, Locale, Slot, TimeZone, UtcSeconds, Widget, overview};
 use render::{Rect, Waveform, Zones};
 use slint::ComponentHandle;
 use ui::View;

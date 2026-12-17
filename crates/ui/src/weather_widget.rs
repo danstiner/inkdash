@@ -223,8 +223,8 @@ impl Day {
 
 #[cfg(test)]
 mod tests {
-    use protocol::weather::{DAYS_MAX, Date, Day as ForecastDay, Forecast, Reading};
-    use protocol::{Locale, TimeZone, UtcSeconds};
+    use protocol::weather::{DAYS_MAX, Day as ForecastDay, Forecast, Reading};
+    use protocol::{Date, Locale, TimeZone, UtcSeconds};
 
     use super::*;
     use crate::weather::view;
