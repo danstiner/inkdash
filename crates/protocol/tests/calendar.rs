@@ -1,10 +1,7 @@
 //! The calendar widget: its bytes, its order, its bounds and its sizes.
 
 use minicbor::Encoder;
-use protocol::calendar::{
-    Calendar, DAY_EVENTS_MAX, DAYS_MAX, EVENTS_TOTAL_MAX, Event, EventCounts, Events, TITLE_MAX,
-    When,
-};
+use protocol::calendar::{Calendar, DAYS_MAX, EVENTS_MAX, Event, Events, TITLE_MAX, When};
 use protocol::weather::{Condition, DAYS_MAX as FORECAST_DAYS, Day, Forecast};
 use protocol::{
     Context, DashState, Date, EncodeError, FRAME_LIMIT, LayoutId, Read, Slot, Slots, TimeZone,
@@ -44,10 +41,14 @@ fn tentative(event: Event<'_>) -> Event<'_> {
     }
 }
 
-fn calendar<'a>(events: &'a [Event<'a>], counts: &'a [u16]) -> Calendar<'a> {
+/// A calendar of `counts.len()` days.
+fn calendar<'a>(events: &'a [Event<'a>], counts: &[u16]) -> Calendar<'a> {
+    let mut event_counts = [0; DAYS_MAX];
+    event_counts[..counts.len()].copy_from_slice(counts);
     Calendar {
         date: DATE,
-        event_counts: EventCounts::from(counts),
+        days: counts.len() as u8,
+        event_counts,
         events: Events::from(events),
     }
 }
@@ -106,11 +107,8 @@ fn event_counts_round_trip() {
     round_trips(c);
     let bytes = to_vec(c);
     let got = read(&bytes).unwrap();
-    assert_eq!(got.event_counts.len(), 4);
-    assert_eq!(
-        got.event_counts.iter().collect::<Vec<_>>(),
-        [1, 300, 0, u16::MAX]
-    );
+    assert_eq!(got.days, 4);
+    assert_eq!(got.event_counts, [1, 300, 0, u16::MAX]);
 }
 
 /// `[2, [date, event_counts, events]]`; an event is `[kind, a, b, title]`.
@@ -156,14 +154,14 @@ fn the_largest_event_is_54_bytes() {
 
 /// The 80 events of the largest widget: each as large as an event goes, in order.
 fn largest_events() -> Vec<Event<'static>> {
-    (0..EVENTS_TOTAL_MAX as i64)
+    (0..EVENTS_MAX as i64)
         .map(|i| tentative(timed(i64::from(u32::MAX) - 79 + i, u32::MAX, TITLE_40)))
         .collect()
 }
 
 #[test]
 fn the_largest_widget() {
-    assert_eq!(EVENTS_TOTAL_MAX, DAYS_MAX * DAY_EVENTS_MAX);
+    assert_eq!(EVENTS_MAX, 80);
     let events = largest_events();
     let c = Calendar {
         date: Date(i32::MAX),
@@ -325,17 +323,52 @@ fn a_date_past_u16_is_refused() {
 }
 
 #[test]
-fn counts_for_no_days_or_five_days_are_refused() {
-    for days in [0_usize, 5, 6, 255] {
-        let counts = vec![0_u16; days];
-        refused(&raw(&vec![0; days], 0, |_| {}), "event counts");
-        assert!(minicbor::to_vec(Widget::Calendar(calendar(&[], &counts))).is_err());
-    }
+fn counts_for_no_days_are_refused_and_more_than_four_are_skipped() {
+    refused(&raw(&[], 0, |_| {}), "event counts");
+    assert!(minicbor::to_vec(Widget::Calendar(calendar(&[], &[]))).is_err());
     for days in 1..=DAYS_MAX {
-        let counts = vec![0_u16; days];
-        assert!(minicbor::decode::<Calendar>(&raw(&vec![0; days], 0, |_| {})).is_ok());
+        let counts = vec![7_u16; days];
+        let bytes = raw(&vec![7; days], 0, |_| {});
+        let got = minicbor::decode::<Calendar>(&bytes).unwrap();
+        assert_eq!(usize::from(got.days), days);
+        assert_eq!(got, calendar(&[], &counts));
         assert!(minicbor::to_vec(Widget::Calendar(calendar(&[], &counts))).is_ok());
     }
+    // A reader takes four counts and skips the rest, whatever they are.
+    for days in [5_usize, 6, 255] {
+        let mut counts = vec![1_u64, 2, 3, 4];
+        counts.resize(days, u64::MAX);
+        let bytes = raw(&counts, 0, |_| {});
+        let got = minicbor::decode::<Calendar>(&bytes).unwrap();
+        assert_eq!(got.days, 4);
+        assert_eq!(got.event_counts, [1, 2, 3, 4]);
+    }
+}
+
+#[test]
+fn the_days_on_encode_are_from_1_to_4() {
+    let encode = |days: u8| {
+        let c = Calendar {
+            days,
+            ..calendar(&[], &[0; DAYS_MAX])
+        };
+        minicbor::to_vec(Widget::Calendar(c))
+    };
+    assert!(encode(0).is_err());
+    for days in 1..=DAYS_MAX as u8 {
+        assert!(encode(days).is_ok());
+    }
+    for days in [5, 6, 255] {
+        assert!(encode(days).is_err());
+    }
+    // Only the first `days` counts are written.
+    let c = Calendar {
+        days: 2,
+        ..calendar(&[], &[1, 2, 3, 4])
+    };
+    let bytes = to_vec(c);
+    let got = read(&bytes).unwrap();
+    assert_eq!((got.days, got.event_counts), (2, [1, 2, 0, 0]));
 }
 
 #[test]
@@ -504,7 +537,7 @@ fn a_bound_error_carries_its_byte_position() {
     // The calendar starts at 0, its counts at 4 and its event at 7: 1 for the array, 3 for the
     // date, 2 for the counts and 1 for the events' head.
     let at = |bytes: &[u8]| minicbor::decode::<Calendar>(bytes).unwrap_err().position();
-    assert_eq!(at(&raw(&[0; 5], 0, |_| {})), Some(4));
+    assert_eq!(at(&raw(&[], 0, |_| {})), Some(4));
     let long = "a".repeat(TITLE_MAX + 1);
     assert_eq!(at(&raw(&[0], 1, |e| raw_event(e, 0, 1, 1, &long))), Some(7));
 }
