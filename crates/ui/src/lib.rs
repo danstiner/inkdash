@@ -1,5 +1,6 @@
 pub mod clock;
 pub mod dashboard;
+pub mod empty_day;
 pub mod fonts;
 #[cfg(feature = "gallery")]
 pub mod gallery;

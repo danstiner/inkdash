@@ -174,7 +174,8 @@ fn pack_fonts() {
 }
 
 /// Writes `strings.rs` into OUT_DIR: `Key`, `NAMES` and `ENGLISH` of strings.in, and `set`, which
-/// gives each key's text to the Slint global of the same name.
+/// gives each key's text to the Slint global of the same name, except for a key named `pack_...`,
+/// which has no property.
 fn write_strings() {
     println!("cargo:rerun-if-changed=strings.in");
     let camel = |name: &str| -> String {
@@ -209,7 +210,10 @@ fn write_strings() {
     out += "];\n\n";
     out += "fn publish<'a>(app: &crate::App, text: impl Fn(Key) -> &'a str) {\n";
     out += "    let strings = app.global::<crate::Strings>();\n";
-    for &(name, _) in STRINGS {
+    for &(name, _) in STRINGS
+        .iter()
+        .filter(|(name, _)| !name.starts_with("pack_"))
+    {
         out += &format!(
             "    strings.set_{name}(text(Key::{}).into());\n",
             camel(name)
