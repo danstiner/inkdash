@@ -101,15 +101,7 @@ for file in "${pack:-}" "${bootloader:-}"; do
 done
 
 # What a USB flash writes besides the app: a change to either cannot go over Wi-Fi.
-hash_of() { shasum -a 256 "$1" | cut -d' ' -f1; }
-# The bootloader image carries the time it was built (the 24 bytes at offset 72) and, at its end, the
-# checksum byte and SHA-256 that cover them, so a rebuild of the same source changes both. The hash
-# leaves them out: a rebuild gives the same hash, a change of code or config does not.
-bootloader_hash() {
-    size=$(wc -c < "$1")
-    { head -c 72 "$1"; tail -c +97 "$1" | head -c $((size - 33 - 96)); } | shasum -a 256 | cut -d' ' -f1
-}
-flash_hashes() { printf 'bootloader %s\npartitions %s\n' "$(bootloader_hash "$bootloader")" "$(hash_of firmware/partitions.csv)"; }
+flash_hashes() { scripts/flash-hashes.sh "$bootloader"; }
 
 if [ -n "$wifi" ]; then
     mine=$(flash_hashes)
