@@ -49,7 +49,7 @@ fn context() -> Context {
     Context {
         now: UtcMillis(1_000),
         tz: TimeZone {
-            offset_min: 0,
+            offset_s: 0,
             next: None,
         },
     }

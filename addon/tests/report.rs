@@ -58,7 +58,7 @@ async fn a_devices_report_is_logged_at_info() {
         || Context {
             now: UtcMillis(0),
             tz: TimeZone {
-                offset_min: 0,
+                offset_s: 0,
                 next: None,
             },
         },

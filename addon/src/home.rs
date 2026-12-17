@@ -14,7 +14,7 @@ use crate::ha::forecast::Period;
 use crate::ha::session::ANSWER_WITHIN;
 use crate::ha::states::{EntityId, States};
 use crate::server::Encoded;
-use crate::shape::{self, ClockLabels, Refused};
+use crate::shape::{self, ClockLabels};
 use crate::weather::{reading, without_stale_reading};
 
 /// A zone that falls back across midnight can have its next change at or before `now`;
@@ -50,31 +50,10 @@ pub fn wait(zone: &TimeZone, now: Timestamp) -> Duration {
         .max(LEAST_WAIT)
 }
 
-/// The state for `zone` at `now`, encoded, or why the zone cannot go on the wire.
-fn shaped(zone: &TimeZone, now: Timestamp, weather: Option<Forecast>) -> Result<Encoded, Refused> {
-    let labels = ClockLabels::at(zone, now)?;
-    let state = shape::state(shape::context(zone, now)?, labels.clock(), weather);
-    Ok(Some(protocol::encode(&ToDevice::State(state)).into()))
-}
-
-/// Replaces the state with the one `shaped` gives, and says whether it did. When the zone
-/// cannot go on the wire it logs an error and leaves the state as it was.
-fn send_state(
-    state: &watch::Sender<Encoded>,
-    zone: &TimeZone,
-    now: Timestamp,
-    weather: Option<Forecast>,
-) -> bool {
-    match shaped(zone, now, weather) {
-        Ok(encoded) => {
-            state.send_replace(encoded);
-            true
-        }
-        Err(refused) => {
-            log::error!("no state sent: {refused}");
-            false
-        }
-    }
+fn shaped(zone: &TimeZone, now: Timestamp, weather: Option<Forecast>) -> Encoded {
+    let labels = ClockLabels::at(zone, now);
+    let state = shape::state(shape::context(zone, now), labels.clock(), weather);
+    Some(protocol::encode(&ToDevice::State(state)).into())
 }
 
 /// The weather's inputs: the entity to show, the periods of its forecast, and the entity states
@@ -116,18 +95,10 @@ pub async fn run(
             seen = name;
             if let Some(name) = &seen {
                 match TimeZone::get(name) {
-                    // A zone the wire cannot carry stays out, as the server needs a context
-                    // from every zone in the watch.
-                    Ok(known) => match shape::context(&known, now()) {
-                        Ok(_) => {
-                            zone.send_replace(known);
-                            reshape = true;
-                        }
-                        Err(refused) => log::error!(
-                            "Home Assistant's time zone cannot be sent: {refused}; \
-                             the previous zone stays (UTC until one is known)"
-                        ),
-                    },
+                    Ok(known) => {
+                        zone.send_replace(known);
+                        reshape = true;
+                    }
                     // The name is not logged: it can say where the home is.
                     Err(_) => log::warn!(
                         "Home Assistant's time zone is not in the tz database; \
@@ -147,9 +118,8 @@ pub async fn run(
             waiting_for_weather =
                 due.is_none() && weather.is_some() && latest.is_none() && Instant::now() < deadline;
             if !waiting_for_weather {
-                if send_state(&state, &zone, at, latest) {
-                    sent_weather = latest;
-                }
+                state.send_replace(shaped(&zone, at, latest));
+                sent_weather = latest;
                 // The deadline moves only here: a change of `home` must not defer it.
                 due = Some(Instant::now() + wait(&zone, at) + MARGIN);
                 // The hourly checks start with the first state, when there is weather to check.
@@ -168,8 +138,8 @@ pub async fn run(
                 .and_then(|w| weather_to_send(&zone, at, w, sent_weather));
             if let Some(latest) = latest
                 && let Some(reason) = reason_to_send(sent_weather.as_ref(), &latest)
-                && send_state(&state, &zone, at, Some(latest))
             {
+                state.send_replace(shaped(&zone, at, Some(latest)));
                 sent_weather = Some(latest);
                 log::info!("weather sent: {reason}");
             }
@@ -315,31 +285,6 @@ mod tests {
         assert!(state.is_some());
         assert_ne!(zone, TimeZone::UTC);
         home_tx.send_replace(known("Not/A_Zone"));
-        sleep(Duration::from_secs(1)).await;
-        assert_eq!(*state_rx.borrow(), state);
-        assert_eq!(*zone_rx.borrow(), zone);
-        task.abort();
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_zone_the_wire_cannot_carry_changes_nothing() {
-        // In 1880 New York keeps local mean time, an offset of -4:56:02, which is not whole
-        // minutes; a zone of whole hours is carried then.
-        let known = |name: &str| Home {
-            connected: true,
-            time_zone: Some(name.into()),
-        };
-        let (home_tx, home_rx) = watch::channel(known("Etc/GMT-3"));
-        let (zone_tx, zone_rx) = watch::channel(TimeZone::UTC);
-        let (state_tx, state_rx) = watch::channel(None);
-        let task = tokio::spawn(run(home_rx, zone_tx, state_tx, None, || {
-            at("1880-01-01T12:00:00Z")
-        }));
-        sleep(Duration::from_secs(1)).await;
-        let (state, zone) = (state_rx.borrow().clone(), zone_rx.borrow().clone());
-        assert!(state.is_some());
-        assert_eq!(zone, TimeZone::get("Etc/GMT-3").unwrap());
-        home_tx.send_replace(known("America/New_York"));
         sleep(Duration::from_secs(1)).await;
         assert_eq!(*state_rx.borrow(), state);
         assert_eq!(*zone_rx.borrow(), zone);
@@ -546,8 +491,7 @@ mod tests {
                 &periods(),
                 entity.get(ENTITY),
             )),
-        )
-        .unwrap();
+        );
         assert!(first.is_some());
         assert_eq!(first, second);
         assert_eq!(first, expected);
@@ -629,10 +573,9 @@ mod tests {
         }));
         sleep(Duration::from_secs(1)).await;
         assert!(state_rx.borrow_and_update().is_some());
-        // The clock is read to check the zone and to shape the first state: no hourly check
-        // runs without an entity.
+        // The clock is read for the first state only: no hourly check runs without an entity.
         sleep(2 * HOUR).await;
-        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
         task.abort();
     }
 

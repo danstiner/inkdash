@@ -5,9 +5,9 @@ use minicbor::{Decode, Encode};
 /// The house's offset from UTC, and the next time it changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct TimeZone {
-    /// Minutes to add to UTC for local time.
+    /// Seconds to add to UTC for local time.
     #[n(0)]
-    pub offset_min: i16,
+    pub offset_s: i32,
     /// `None` when the add-on knows of no change. Otherwise its offset holds from `at` on,
     /// and nothing is known past it.
     #[n(1)]
@@ -26,14 +26,14 @@ impl TimeZone {
     /// hold for all the past, so a date before the change needs no offset the zone no
     /// longer knows.
     pub fn day_start(&self, date: Date) -> UtcSeconds {
-        let start = |offset_min: i16| {
-            UtcSeconds(i64::from(date.0) * DAY_S - i64::from(offset_min) * MINUTE_S)
-        };
+        let start = |offset: i32| UtcSeconds(i64::from(date.0) * DAY_S - i64::from(offset));
         // The day starts by the offset now if that comes before the change; if not, by the
         // change's offset, and no earlier than the change.
-        let before = start(self.offset_min);
+        let before = start(self.offset_s);
         match self.next {
-            Some(change) if before >= change.at => start(change.offset_min).max(change.at),
+            Some(change) if before >= change.at_second() => {
+                start(change.offset_s).max(change.at_second())
+            }
             _ => before,
         }
     }
@@ -47,24 +47,31 @@ impl TimeZone {
     /// The offset in force in the second `at`, in seconds to add to UTC.
     fn offset_s_at(&self, at: UtcSeconds) -> i64 {
         match self.next {
-            Some(change) if at >= change.at => i64::from(change.offset_min) * MINUTE_S,
-            _ => i64::from(self.offset_min) * MINUTE_S,
+            Some(change) if at >= change.at_second() => i64::from(change.offset_s),
+            _ => i64::from(self.offset_s),
         }
     }
 }
 
 const DAY_S: i64 = 86_400;
-const MINUTE_S: i64 = 60;
 
 /// A change of offset, such as the clocks going forward.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct TimeZoneChange {
     /// When it takes effect.
     #[n(0)]
-    pub at: UtcSeconds,
-    /// The offset from then on, in minutes to add to UTC.
+    pub at: UtcMillis,
+    /// The offset from then on, in seconds to add to UTC.
     #[n(1)]
-    pub offset_min: i16,
+    pub offset_s: i32,
+}
+
+impl TimeZoneChange {
+    /// `at` in whole seconds, rounded up.
+    fn at_second(&self) -> UtcSeconds {
+        let ms = self.at.0;
+        UtcSeconds(ms.div_euclid(1000) + i64::from(ms.rem_euclid(1000) != 0))
+    }
 }
 
 /// An instant in whole seconds since the Unix epoch, never a local time.

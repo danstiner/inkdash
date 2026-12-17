@@ -312,7 +312,7 @@ fn words(degrees: Option<i16>) -> String {
     let mut f = forecast(0, &[day(Condition::Sunny, 0, 0)], None);
     f.days[0].high = degrees;
     let tz = TimeZone {
-        offset_min: 0,
+        offset_s: 0,
         next: None,
     };
     let v = ui::weather::view(&f, None, &tz, UtcSeconds(0)).expect("a day to show");

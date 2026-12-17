@@ -60,7 +60,7 @@ async fn a_devices_lines_are_logged_in_order_and_acknowledged() {
     let context = || Context {
         now: UtcMillis(0),
         tz: TimeZone {
-            offset_min: 0,
+            offset_s: 0,
             next: None,
         },
     };

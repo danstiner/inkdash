@@ -29,10 +29,10 @@ fn context() -> Context {
     Context {
         now: UtcMillis(1_765_272_900_000),
         tz: TimeZone {
-            offset_min: 0,
+            offset_s: 0,
             next: Some(TimeZoneChange {
-                at: UtcSeconds(1_772_000_000),
-                offset_min: 60,
+                at: UtcMillis(1_772_000_000_000),
+                offset_s: 3_600,
             }),
         },
     }
@@ -159,9 +159,9 @@ fn state_with_slots(slots: impl FnOnce(&mut Encoder<&mut Vec<u8>>)) -> Vec<u8> {
         e.array(2).unwrap().i32(0).unwrap();
         e.array(2)
             .unwrap()
-            .i64(1_772_000_000)
+            .i64(1_772_000_000_000)
             .unwrap()
-            .i16(60)
+            .i32(3_600)
             .unwrap();
         e.u16(0).unwrap();
         slots(e);
@@ -394,7 +394,7 @@ fn a_state_lists_its_slots_in_order() {
         context: Context {
             now: UtcMillis(1_765_272_900_000),
             tz: TimeZone {
-                offset_min: 0,
+                offset_s: 0,
                 next: None,
             },
         },
@@ -705,25 +705,5 @@ fn malformed_periods_fail_the_state_like_a_bad_clock() {
             decode::<ToDevice>(&locale_with_periods(periods)).is_err(),
             "{periods:02x?}"
         );
-    }
-}
-
-#[test]
-fn an_offset_beyond_sixteen_bits_does_not_decode() {
-    for (minutes, decodes) in [
-        (i64::from(i16::MAX), true),
-        (i64::from(i16::MIN), true),
-        (i64::from(i16::MAX) + 1, false),
-        (i64::from(i16::MIN) - 1, false),
-    ] {
-        let mut bytes = Vec::new();
-        Encoder::new(&mut bytes)
-            .array(2)
-            .unwrap()
-            .i64(minutes)
-            .unwrap()
-            .null()
-            .unwrap();
-        assert_eq!(minicbor::decode::<TimeZone>(&bytes).is_ok(), decodes);
     }
 }

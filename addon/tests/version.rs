@@ -58,7 +58,7 @@ async fn each_end_learns_the_others_build() {
         || Context {
             now: UtcMillis(0),
             tz: TimeZone {
-                offset_min: 0,
+                offset_s: 0,
                 next: None,
             },
         },

@@ -122,7 +122,7 @@ pub fn sample_state() -> DashState<'static> {
         context: Context {
             now: UtcMillis(0),
             tz: TimeZone {
-                offset_min: 0,
+                offset_s: 0,
                 next: None,
             },
         },
@@ -368,7 +368,7 @@ mod tests {
             tomorrow: day(WEDNESDAY + 24 * HOUR, "Thursday", "1 October"),
         };
         let tz = TimeZone {
-            offset_min: 60,
+            offset_s: 3_600,
             next: None,
         };
         DashState {
@@ -479,8 +479,8 @@ mod tests {
         let mut state = state(None);
         let change = WEDNESDAY + 24 * HOUR;
         state.context.tz.next = Some(TimeZoneChange {
-            at: UtcMillis(change).seconds(),
-            offset_min: 120,
+            at: UtcMillis(change),
+            offset_s: 7_200,
         });
         let clock = Clock {
             today: day(WEDNESDAY, "Wednesday", "30 September"),
@@ -499,12 +499,12 @@ mod tests {
     }
 
     /// The Thursday labels' end, in hours after WEDNESDAY, in a home whose offset changes to
-    /// `offset_min` two hours into Thursday.
-    fn thursday_ends_after_a_change_to(offset_min: i16) -> i64 {
+    /// `offset_s` two hours into Thursday.
+    fn thursday_ends_after_a_change_to(offset_s: i32) -> i64 {
         let mut state = state(None);
         state.context.tz.next = Some(TimeZoneChange {
-            at: UtcMillis(WEDNESDAY + 26 * HOUR).seconds(),
-            offset_min,
+            at: UtcMillis(WEDNESDAY + 26 * HOUR),
+            offset_s,
         });
         let at = |now| clock_text(&seen(&state, now), &mut widest()).weekday;
         let hours = (24..60).find(|h| at(h * HOUR) != "Thursday").unwrap();
@@ -521,7 +521,7 @@ mod tests {
     #[test]
     fn tomorrow_ends_at_the_local_midnight_when_the_clocks_spring_forward_in_it() {
         // At 02:00 the clocks go forward to 03:00: Thursday is 23 hours long.
-        assert_eq!(thursday_ends_after_a_change_to(120), 24 + 23);
+        assert_eq!(thursday_ends_after_a_change_to(7_200), 24 + 23);
     }
 
     #[test]
@@ -610,8 +610,8 @@ mod tests {
         let mut state = state(None);
         let change = WEDNESDAY + HOUR;
         state.context.tz.next = Some(TimeZoneChange {
-            at: UtcMillis(change).seconds(),
-            offset_min: 120,
+            at: UtcMillis(change),
+            offset_s: 7_200,
         });
         assert_eq!(time_at(&state, HOUR - 60_000), "00:59");
         assert_eq!(time_at(&state, HOUR), "02:00");

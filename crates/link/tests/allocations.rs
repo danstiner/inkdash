@@ -60,7 +60,7 @@ fn context(at: i64) -> Context {
     Context {
         now: UtcMillis(at),
         tz: TimeZone {
-            offset_min: 0,
+            offset_s: 0,
             next: None,
         },
     }

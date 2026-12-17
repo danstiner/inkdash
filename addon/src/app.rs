@@ -73,12 +73,7 @@ where
         listener,
         move |_, given| server::token_matches(&token, given),
         state_rx,
-        move || {
-            // `home::run` lets a zone in only when it has a context, and no later instant of
-            // a zone in the tz database has an offset or a change the wire cannot hold.
-            shape::context(&zone_rx.borrow(), context_now())
-                .expect("the zone in the watch has a context")
-        },
+        move || shape::context(&zone_rx.borrow(), context_now()),
         timing,
         offering,
     );

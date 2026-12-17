@@ -87,7 +87,7 @@ async fn rig(name: &str, updates: Updates) -> Rig {
         || Context {
             now: UtcMillis(0),
             tz: TimeZone {
-                offset_min: 0,
+                offset_s: 0,
                 next: None,
             },
         },
@@ -759,7 +759,7 @@ fn state(date: &'static str) -> Arc<[u8]> {
         context: Context {
             now: UtcMillis(0),
             tz: TimeZone {
-                offset_min: 0,
+                offset_s: 0,
                 next: None,
             },
         },

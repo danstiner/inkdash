@@ -473,7 +473,7 @@ fn other_frames_do_not_extend_the_wait() {
     let state = encode(&ToDevice::Heartbeat(protocol::Context {
         now: protocol::UtcMillis(1),
         tz: protocol::TimeZone {
-            offset_min: 0,
+            offset_s: 0,
             next: None,
         },
     }));
@@ -502,7 +502,7 @@ fn frames_between_chunks_go_to_the_caller() {
     let beat = encode(&ToDevice::Heartbeat(protocol::Context {
         now: protocol::UtcMillis(1),
         tz: protocol::TimeZone {
-            offset_min: 0,
+            offset_s: 0,
             next: None,
         },
     }));

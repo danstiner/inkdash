@@ -76,7 +76,7 @@ fn the_weather_view_allocates_nothing() {
         }),
     };
     let tz = TimeZone {
-        offset_min: 0,
+        offset_s: 0,
         next: None,
     };
     let mut out = String::with_capacity(256);
@@ -111,7 +111,7 @@ fn the_weather_widget_keeps_a_view_without_allocating() {
         current: reading(degrees),
     };
     let tz = TimeZone {
-        offset_min: 0,
+        offset_s: 0,
         next: None,
     };
     let now = UtcSeconds(i64::from(20_800) * 86_400 + 12 * 3600);

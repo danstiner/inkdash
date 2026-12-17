@@ -113,7 +113,7 @@ fn the_minute_of_the_day_is_the_local_one() {
     assert_eq!(minute(&EST, -86_400), 19 * 60);
     // A zone 5:45 ahead.
     let nepal = TimeZone {
-        offset_min: 5 * 60 + 45,
+        offset_s: 5 * 3600 + 45 * 60,
         next: None,
     };
     assert_eq!(minute(&nepal, 0), 5 * 60 + 45);
@@ -171,18 +171,18 @@ fn date(y: i64, m: i64, d: i64) -> Date {
 }
 
 /// A zone `before` hours from UTC until `at`, and `after` hours from then on.
-fn changing(before: i16, at: UtcSeconds, after: i16) -> TimeZone {
+fn changing(before: i32, at: UtcSeconds, after: i32) -> TimeZone {
     TimeZone {
-        offset_min: before * 60,
+        offset_s: before * 3600,
         next: Some(TimeZoneChange {
-            at,
-            offset_min: after * 60,
+            at: UtcMillis(at.0.saturating_mul(1000)),
+            offset_s: after * 3600,
         }),
     }
 }
 
 const EST: TimeZone = TimeZone {
-    offset_min: -5 * 60,
+    offset_s: -5 * 3600,
     next: None,
 };
 
@@ -202,13 +202,13 @@ fn a_date_is_local_and_starts_at_the_local_midnight() {
 }
 
 #[test]
-fn a_change_takes_effect_in_its_own_second() {
-    // A change a day ahead at the second 2 moves the date from then, and not before.
+fn a_change_takes_effect_in_the_first_whole_second_not_before_it() {
+    // A change a half second into the second second moves the date from the third.
     let tz = TimeZone {
-        offset_min: 0,
+        offset_s: 0,
         next: Some(TimeZoneChange {
-            at: UtcSeconds(2),
-            offset_min: 1440,
+            at: UtcMillis(1_500),
+            offset_s: 86_400,
         }),
     };
     assert_eq!(tz.date_at(UtcSeconds(1)), Date(0));
@@ -278,10 +278,10 @@ fn a_change_at_local_midnight_back_starts_the_day_after_it() {
 #[test]
 fn the_ends_of_the_range_do_not_panic_and_stop_at_the_ends() {
     let far = TimeZone {
-        offset_min: -5 * 60,
+        offset_s: -5 * 3600,
         next: Some(TimeZoneChange {
-            at: UtcSeconds::MIN,
-            offset_min: -4 * 60,
+            at: UtcMillis(i64::MIN),
+            offset_s: -4 * 3600,
         }),
     };
     for tz in [EST, far, changing(-4, UtcSeconds(i64::MAX), -3)] {

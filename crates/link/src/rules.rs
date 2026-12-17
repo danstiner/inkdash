@@ -382,7 +382,7 @@ mod tests {
         Context {
             now: UtcMillis(at),
             tz: TimeZone {
-                offset_min: 60,
+                offset_s: 3_600,
                 next: None,
             },
         }
@@ -514,7 +514,7 @@ mod tests {
         let moved = encode(&ToDevice::State(DashState {
             context: Context {
                 tz: TimeZone {
-                    offset_min: 120,
+                    offset_s: 7_200,
                     next: None,
                 },
                 ..decoded.context
@@ -527,7 +527,7 @@ mod tests {
                 .all(|c| c != Change::State)
         );
         assert!(link.heard(&moved, t + s(2)).contains(Change::State));
-        assert_eq!(link.state().unwrap().context.tz.offset_min, 120);
+        assert_eq!(link.state().unwrap().context.tz.offset_s, 7_200);
     }
 
     fn decode_state(bytes: &[u8]) -> DashState<'_> {

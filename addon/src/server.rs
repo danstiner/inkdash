@@ -452,7 +452,7 @@ mod tests {
         let context = Context {
             now: UtcMillis(0),
             tz: TimeZone {
-                offset_min: 0,
+                offset_s: 0,
                 next: None,
             },
         };
