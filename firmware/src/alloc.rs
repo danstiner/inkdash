@@ -1,4 +1,5 @@
-//! The bench build's global allocator: `System` with counters, per size class and per memory.
+//! The global allocator of the `bench` and `count-allocs` builds: `System` with counters, per
+//! size class and per memory.
 //!
 //! It allocates nothing itself: the counters are static atomics, and `mark` copies them to
 //! the stack before it logs.
@@ -106,6 +107,14 @@ unsafe impl GlobalAlloc for Counting {
         }
         new
     }
+}
+
+/// The allocations since the last reset, in internal memory and in PSRAM. The difference of two
+/// calls is the allocations made between them by every thread.
+pub fn calls() -> [usize; 2] {
+    COUNTS
+        .each_ref()
+        .map(|row| row.iter().map(|c| c.calls.load(Relaxed)).sum())
 }
 
 /// Starts a phase now: its calls and peaks count from here.

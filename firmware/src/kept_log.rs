@@ -20,8 +20,9 @@
 //! on. Without it the newest lines, or the header that counts them, could be lost at a panic or
 //! a watchdog reset, or reach PSRAM in the wrong order.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, TryLockError};
+use std::time::{Duration, Instant};
 
 use esp_idf_svc::sys;
 use link::{Logs, Taken};
@@ -55,6 +56,9 @@ pub fn open() {
     // is written.
     let (store, opened) = Store::open_with(take_bytes(), id, &mut write_back);
     let (id, boot) = (store.id(), store.boot());
+    ID.store(id, Ordering::Release);
+    ACKED.store(store.acknowledged(), Ordering::Release);
+    END.store(store.next(), Ordering::Release);
     *lock() = Some(store);
     let reason = rtc::reset_reason();
     match opened {
@@ -77,101 +81,211 @@ pub fn open() {
     }
 }
 
+/// How long [`push`] waits for the store's lock before it skips the line.
+///
+/// The lock is held by the link's calls into [`Source`], each a copy of at most one batch out of
+/// PSRAM and a few cache write-backs, which take well under a millisecond when the thread runs.
+/// Wi-Fi tasks on core 0 can preempt that thread while it holds the lock, so the bound leaves
+/// room for a few milliseconds of that. It is also the longest a push from inside a push, or
+/// from the panic hook, waits on its own thread's lock before it gives up.
+const PUSH_WAIT: Duration = Duration::from_millis(2);
+
 /// Adds a line to the store, at the level's number. `text` is the start of the line, which is
-/// `full_len` bytes long in all. It does nothing until [`open`] has run, and nothing if the
-/// store is already being pushed to by this thread. The lock is held only for the push, which
-/// copies the text, writes the cache back and does not allocate.
+/// `full_len` bytes long in all. It does nothing until [`open`] has run.
+///
+/// The link's reads of the store hold its lock too, so a push that finds it taken retries,
+/// yielding between tries, for up to [`PUSH_WAIT`]. A line still not pushed by then, or one
+/// pushed from inside a push (a panic hook that logs, say), whose own lock would never free, is
+/// skipped. It stays on the console, and is counted so that the next batch's `lost` has it. The
+/// lock is held only for the push, which copies the text, writes the cache back and does not
+/// allocate.
 pub fn push(level: log::Level, text: &str, full_len: usize) {
-    // `try_lock`, not `lock`: the mutex is not re-entrant, so a push from inside a push (a
-    // panic hook that logs, say) would wait for itself for ever. The inner line is skipped.
-    // The logger pushes under the console's lock, so no other thread holds this one.
-    let mut guard = match STORE.try_lock() {
-        Ok(guard) => guard,
-        Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-        Err(TryLockError::WouldBlock) => return,
+    // `try_lock`, not `lock`: the mutex is not re-entrant, so a push from inside a push would
+    // wait for itself for ever.
+    let start = Instant::now();
+    let mut guard = loop {
+        match STORE.try_lock() {
+            Ok(guard) => break guard,
+            Err(TryLockError::Poisoned(poisoned)) => break poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) if start.elapsed() < PUSH_WAIT => {
+                std::thread::yield_now();
+            }
+            Err(TryLockError::WouldBlock) => {
+                SKIPPED.fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+        }
     };
     if let Some(store) = guard.as_mut() {
         store.push_with(level as u8, text, full_len, &mut write_back);
+        ID.store(store.id(), Ordering::Release);
+        END.store(store.next(), Ordering::Release);
     }
+}
+
+/// The id of the store, kept to see without its lock whether a line waits.
+static ID: AtomicU32 = AtomicU32::new(0);
+
+/// The number after the last line pushed.
+static END: AtomicU32 = AtomicU32::new(0);
+
+/// The store's acknowledged mark.
+static ACKED: AtomicU32 = AtomicU32::new(0);
+
+/// The lines [`push`] skipped since the last batch, which that batch adds to its `lost`.
+static SKIPPED: AtomicU32 = AtomicU32::new(0);
+
+/// Whether the link has no line to take: a batch from `from` of `store` would be empty.
+/// Read without the store's lock, so a pass with nothing waiting does not hold up a push. A
+/// line pushed just after is taken by the next pass.
+fn nothing_waits(store: Option<u32>, from: u32) -> bool {
+    let acked = ACKED.load(Ordering::Acquire);
+    let base = match store {
+        None => acked,
+        Some(id) if id == ID.load(Ordering::Acquire) => from.max(acked),
+        // Another store: its numbers mean nothing here, so the store has to be asked.
+        Some(_) => return false,
+    };
+    base >= END.load(Ordering::Acquire)
 }
 
 /// The link's source of log lines: the store, read under its lock for one call at a time.
 ///
 /// The lock is never held across a call to the logger. A line logged by another thread while a
-/// call holds it is on the console and skipped by [`push`], which only tries the lock. The
-/// calls are short (a copy of at most one batch out of PSRAM, with a write back only if a
-/// damaged record is dropped or an acknowledgement frees lines). Nothing in them allocates: the
-/// lock's one-off allocation was made by [`open`], which takes it first.
+/// call holds it waits for the lock for up to [`PUSH_WAIT`] (see [`push`]). The calls are short
+/// (a copy of at most one batch out of PSRAM, with a write back only if a damaged record is
+/// dropped or an acknowledgement frees lines), and a call with nothing waiting does not take the
+/// lock at all. Nothing in them allocates: the lock's one-off allocation was made by [`open`],
+/// which takes it first.
 #[derive(Default)]
 pub struct Source {
     /// The batch taken and not yet acknowledged, to say what an acknowledgement kept.
     taken: Option<Taken>,
+    /// The boot of an earlier run whose lines the add-on has kept, and how many, until a batch
+    /// of a later boot is acknowledged.
+    earlier: Option<(u32, u32)>,
 }
 
 impl Logs for Source {
     fn batch(&mut self, store: Option<u32>, from: u32, out: &mut [u8]) -> Option<Taken> {
-        let taken = {
-            let mut guard = lock();
-            let kept = guard.as_mut()?;
-            let batch = kept.batch_with(store, from, out.len(), &mut write_back);
-            if batch.is_empty() {
-                return None;
-            }
-            let len = batch.encode_into(out)?;
-            Taken {
-                store: batch.store(),
-                boot: batch.boot(),
-                first: batch.first(),
-                lost: batch.lost(),
-                next: batch.next(),
-                len,
-            }
-        };
+        // `batch_with` asserts that a record fits, and must not do so inside the lock.
+        if out.len() < 2 + logstore::MAX_TEXT || nothing_waits(store, from) {
+            return None;
+        }
+        let taken = counted(|| take(store, from, out))?;
         self.taken = Some(taken);
         Some(taken)
     }
 
     fn acknowledge(&mut self, store: u32, next: u32) {
-        let boot = {
+        let (id, boot) = counted(|| {
             let mut guard = lock();
-            let Some(kept) = guard.as_mut() else { return };
+            let kept = guard.as_mut()?;
             kept.acknowledge_with(store, next, &mut write_back);
-            kept.boot()
-        };
+            ACKED.store(kept.acknowledged(), Ordering::Release);
+            Some((kept.id(), kept.boot()))
+        })
+        .unzip();
         #[cfg(feature = "count-allocs")]
         count_batch();
-        // An event, not routine: lines of an earlier boot (a crash's, say) reached the add-on.
         // Logged after the lock is released, so the line is kept.
         if let Some(taken) = self.taken.take_if(|t| t.store == store && t.next == next)
-            && taken.boot != boot
+            && let (Some(id), Some(boot)) = (id, boot)
         {
-            log::info!(
-                "log: the add-on kept {} lines of boot {}, this is boot {boot}",
-                taken.next - taken.first,
-                taken.boot
-            );
+            self.kept_by_add_on(taken, id, boot);
         }
     }
 }
+
+impl Source {
+    /// An acknowledgement of `taken`, a batch of the store `id` whose current boot is `boot`.
+    /// Counts the lines of an earlier boot (a crash's, say) that reached the add-on, and logs
+    /// the total once, as an event, when a batch of a later boot is acknowledged.
+    fn kept_by_add_on(&mut self, taken: Taken, id: u32, boot: u32) {
+        if taken.store != id {
+            self.earlier = None;
+            return;
+        }
+        if let Some((earlier, lines)) = self.earlier.take_if(|e| e.0 != taken.boot) {
+            log::info!("log: the add-on kept {lines} lines of boot {earlier}, this is boot {boot}");
+        }
+        if taken.boot != boot {
+            let (_, lines) = self.earlier.get_or_insert((taken.boot, 0));
+            *lines = lines.saturating_add(taken.next - taken.first);
+        }
+    }
+}
+
+/// Takes the next batch out of the store, under its lock, if a line waits. The lines the logger
+/// skipped are counted as lost in the batch.
+fn take(store: Option<u32>, from: u32, out: &mut [u8]) -> Option<Taken> {
+    let mut guard = lock();
+    let kept = guard.as_mut()?;
+    let batch = kept.batch_with(store, from, out.len(), &mut write_back);
+    if batch.is_empty() {
+        return None;
+    }
+    let len = batch.encode_into(out)?;
+    Some(Taken {
+        store: batch.store(),
+        boot: batch.boot(),
+        first: batch.first(),
+        lost: batch
+            .lost()
+            .saturating_add(SKIPPED.swap(0, Ordering::AcqRel)),
+        next: batch.next(),
+        len,
+    })
+}
+
+/// Runs a call of the source. In a `count-allocs` build, adds the allocations it made to
+/// [`SOURCE_ALLOCS`].
+#[cfg(not(feature = "count-allocs"))]
+fn counted<T>(call: impl FnOnce() -> T) -> T {
+    call()
+}
+
+#[cfg(feature = "count-allocs")]
+fn counted<T>(call: impl FnOnce() -> T) -> T {
+    let before = crate::alloc::calls();
+    let out = call();
+    let after = crate::alloc::calls();
+    for ((total, before), after) in SOURCE_ALLOCS.iter().zip(before).zip(after) {
+        total.fetch_add(after.wrapping_sub(before), Ordering::Relaxed);
+    }
+    out
+}
+
+/// The allocations, internal and PSRAM, made inside the source's calls since the warm-up ended.
+/// Allocations of other threads during a call count too, but the calls are short.
+#[cfg(feature = "count-allocs")]
+static SOURCE_ALLOCS: [std::sync::atomic::AtomicUsize; 2] = [
+    std::sync::atomic::AtomicUsize::new(0),
+    std::sync::atomic::AtomicUsize::new(0),
+];
 
 /// The batches acknowledged so far.
 #[cfg(feature = "count-allocs")]
 static ACKNOWLEDGED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// In a `count-allocs` build, each acknowledged batch leaves one line to send, so batches go on
-/// one after another. The allocations of the 100 batches after the fifth are logged once: a
-/// batch is allocation-free if the count is as low as the other threads' own work (they share
-/// the counters).
+/// one after another. The allocations the source's own calls made in the 100 batches after the
+/// fifth are logged once; the session's per-frame allocations are not in it. A batch is
+/// allocation-free if both counts are 0.
 #[cfg(feature = "count-allocs")]
 fn count_batch() {
-    use std::sync::atomic::Ordering;
     const WARM: u32 = 5;
     const WINDOW: u32 = 100;
     let n = ACKNOWLEDGED.fetch_add(1, Ordering::Relaxed) + 1;
     if n == WARM {
-        crate::alloc::reset();
+        for total in &SOURCE_ALLOCS {
+            total.store(0, Ordering::Relaxed);
+        }
     } else if n == WARM + WINDOW {
-        crate::alloc::log_allocs("log batches");
+        let [internal, psram] = SOURCE_ALLOCS.each_ref().map(|t| t.load(Ordering::Relaxed));
+        log::info!(
+            "log: the source's calls made {internal} allocations in internal memory and {psram} in PSRAM over {WINDOW} batches"
+        );
     }
     if n <= WARM + WINDOW {
         log::info!("log: batch {n} acknowledged");

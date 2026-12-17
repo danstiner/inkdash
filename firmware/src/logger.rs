@@ -115,9 +115,10 @@ pub fn init() {
 /// store is open. The default hook is not chained: it would print the same text a second time.
 ///
 /// The hook cannot hang. The console's lock is re-entrant for the panicking thread, and another
-/// thread holds it only for the length of a line. The copy buffer's and the store's locks are
-/// only tried, so a panic inside a push, or while the buffer is in use, prints the line and
-/// skips the store. Either way the hook returns and the panic aborts.
+/// thread holds it only for the length of a line. The copy buffer's lock is only tried, and the
+/// store's is tried for at most `kept_log::PUSH_WAIT`, so a panic inside a push, or while the
+/// buffer is in use, prints the line and skips the store. Either way the hook returns and the
+/// panic aborts (the build's panic strategy is `panic_abort`).
 ///
 /// A panic partway through a log line on the same thread (a `Display` impl that panics, or a
 /// push) leaves the console line unfinished. The hook then starts a new line first, and the
