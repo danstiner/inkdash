@@ -97,6 +97,7 @@ pub async fn run(
                 .send_if_modified(|a| !std::mem::take(a).is_empty());
             said.calendars_failed = None;
             said.calendar_refused.clear();
+            said.calendar_odd.clear();
         }
         match ended {
             Fail::Refused => {
