@@ -4,8 +4,8 @@ use minicbor::Encoder;
 use protocol::calendar::{Calendar, DAY_EVENTS, DAYS, EVENTS_MAX, Event, Events, TITLE_MAX, When};
 use protocol::weather::{Condition, DAYS_MAX, Day, Forecast};
 use protocol::{
-    CURRENT, Context, DashState, Date, EncodeError, FRAME_LIMIT, LayoutId, Read, Slot, Slots,
-    TimeZone, ToDevice, UtcMillis, UtcSeconds, Widget, decode, encode, encode_into, overview,
+    Context, DashState, Date, EncodeError, FRAME_LIMIT, LayoutId, Read, Slot, Slots, TimeZone,
+    ToDevice, UtcMillis, UtcSeconds, Widget, decode, encode, encode_into, overview,
 };
 
 /// 2025-12-09, a Tuesday.
@@ -175,47 +175,13 @@ fn the_largest_widget() {
     assert_eq!(minicbor::decode::<Calendar>(&bytes).unwrap(), c);
 }
 
-/// A later message carries one event with a 32-bit id and an issue time in whole seconds in
-/// the same flat array, inside the wire's envelope. No such message exists yet; this pins
-/// that the largest event in that shape fits a frame, so it never has to shrink later.
+/// The largest event, the 4 bytes of the envelope and two 5-byte integers, an id and a time,
+/// fit a frame. That leaves room to send one event alone later.
 #[test]
-fn the_one_event_message_fits_a_frame() {
-    let event = largest_event();
-    let mut out = Vec::new();
-    let mut e = Encoder::new(&mut out);
-    // The envelope: `[major, minor, type, body]`.
-    e.array(4)
-        .unwrap()
-        .u16(CURRENT.major)
-        .unwrap()
-        .u16(CURRENT.minor)
-        .unwrap()
-        .u64(15)
-        .unwrap();
-    let When::Timed { start, minutes } = event.when else {
-        unreachable!()
-    };
-    // The body: `[kind, a, b, title, id, issued]`.
-    e.array(6)
-        .unwrap()
-        .u8(2)
-        .unwrap()
-        .u32(start.0 as u32)
-        .unwrap()
-        .u32(minutes)
-        .unwrap()
-        .str(event.title)
-        .unwrap()
-        .u32(u32::MAX)
-        .unwrap()
-        .u32(u32::MAX)
-        .unwrap();
-    let event_bytes = minicbor::to_vec(event).unwrap().len();
+fn the_largest_event_with_an_envelope_and_an_id_and_a_time_fits_a_frame() {
+    let event_bytes = minicbor::to_vec(largest_event()).unwrap().len();
     assert_eq!(event_bytes, 54);
-    // The same fields in one array: the event, and 5 bytes each for the id and the time.
-    assert_eq!(out.len(), 4 + event_bytes + 10);
-    assert_eq!(out.len(), 68);
-    assert!(out.len() <= FRAME_LIMIT);
+    assert!(4 + event_bytes + 5 + 5 <= FRAME_LIMIT);
 }
 
 /// Pairs `(a, b)` with `a` before `b`, one for each step of the order.
@@ -451,31 +417,116 @@ fn two_equal_events_and_events_out_of_order_are_refused() {
     assert!(minicbor::decode::<Calendar>(&by_bit(2, 0)).is_err());
 }
 
-#[test]
-fn an_unknown_kind_is_refused() {
-    for kind in [4_u8, 5, 8, 128, 255] {
-        refused(&raw(1, &[0], 1, |e| raw_event(e, kind, 1, 1, "a")), "kind");
-    }
-    for kind in 0..4_u8 {
-        assert!(
-            minicbor::decode::<Calendar>(&raw(1, &[0], 1, |e| raw_event(e, kind, 1, 1, "a")))
-                .is_ok()
-        );
-    }
+/// An event written by hand with `items` items after the array head, the first four as `kind`,
+/// `a`, `b` and the title and any more as small integers.
+fn one_event(kind: u64, items: u64) -> Vec<u8> {
+    raw(1, &[0], 1, |e| {
+        e.array(items).unwrap();
+        e.u64(kind)
+            .unwrap()
+            .u8(1)
+            .unwrap()
+            .u8(1)
+            .unwrap()
+            .str("a")
+            .unwrap();
+        for _ in 4..items {
+            e.u8(9).unwrap();
+        }
+    })
+}
+
+/// The first event of the calendar in `bytes`.
+fn first_event(bytes: &[u8]) -> Event<'_> {
+    minicbor::decode::<Calendar>(bytes)
+        .unwrap()
+        .events
+        .iter()
+        .next()
+        .unwrap()
 }
 
 #[test]
-fn an_event_that_is_not_four_items_is_refused() {
-    for items in [3_u64, 5] {
-        let bytes = raw(1, &[0], 1, |e| {
-            e.array(items).unwrap();
-            e.u8(0).unwrap().u8(1).unwrap().u8(1).unwrap();
-            if items == 5 {
-                e.str("a").unwrap().u8(0).unwrap();
-            }
-        });
-        assert!(minicbor::decode::<Calendar>(&bytes).is_err());
+fn unknown_kind_bits_are_ignored() {
+    let plain = one_event(0, 4);
+    let want = first_event(&plain);
+    for kind in [4_u64, 8, 128, 252, 256, 1 << 40] {
+        let bytes = one_event(kind, 4);
+        assert_eq!(first_event(&bytes), want, "kind {kind}");
     }
+    let bytes = one_event(2 | 4, 4);
+    assert!(first_event(&bytes).tentative);
+    let bytes = one_event(1 | 128, 4);
+    assert!(matches!(first_event(&bytes).when, When::AllDay { .. }));
+}
+
+#[test]
+fn extra_event_items_are_skipped() {
+    let plain = one_event(0, 4);
+    let want = first_event(&plain);
+    for items in [5, 6] {
+        let bytes = one_event(0, items);
+        assert_eq!(first_event(&bytes), want);
+    }
+    // An event of three items is short.
+    assert!(minicbor::decode::<Calendar>(&one_event(0, 3)).is_err());
+}
+
+#[test]
+fn indefinite_arrays_read_as_the_definite_ones() {
+    let definite = raw(2, &[0, 3], 2, |e| {
+        raw_event(e, 1, 300, 2, "b");
+        raw_event(e, 0, 100, 60, "a");
+    });
+    let want = minicbor::decode::<Calendar>(&definite).unwrap();
+    let mut out = Vec::new();
+    let mut e = Encoder::new(&mut out);
+    e.begin_array().unwrap();
+    e.u16(20_431).unwrap().u8(2).unwrap().bool(false).unwrap();
+    e.bytes(&[0, 3]).unwrap();
+    e.begin_array().unwrap();
+    raw_event(&mut e, 1, 300, 2, "b");
+    e.begin_array().unwrap();
+    e.u8(0).unwrap().u8(100).unwrap().u8(60).unwrap();
+    e.str("a").unwrap();
+    // An extra item, then the event's break.
+    e.u8(7).unwrap().end().unwrap();
+    // The events' break, an extra calendar item, the calendar's break.
+    e.end().unwrap().u8(7).unwrap().end().unwrap();
+    let got = minicbor::decode::<Calendar>(&out).unwrap();
+    assert_eq!(got, want);
+    assert_eq!(got.events.len(), 2);
+    // Inside a widget, where the bytes after it are read in place.
+    let mut widget = vec![0x82, 0x02];
+    widget.extend_from_slice(&out);
+    assert_eq!(read(&widget).unwrap(), want);
+    // One that never ends is refused.
+    assert!(minicbor::decode::<Calendar>(&out[..out.len() - 1]).is_err());
+}
+
+#[test]
+fn a_calendar_of_more_than_five_items_or_fewer_is_handled() {
+    let mut bytes = raw(1, &[0], 0, |_| {});
+    // Six items: the array head says five.
+    bytes[0] = 0x86;
+    bytes.push(0x07);
+    assert!(minicbor::decode::<Calendar>(&bytes).is_ok());
+    bytes[0] = 0x84;
+    bytes.pop();
+    refused(&bytes, "short");
+}
+
+#[test]
+fn a_bound_error_carries_its_byte_position() {
+    // The calendar starts at 0 and its event at 11: 1 for the array, 3 for the date, 1 for
+    // `days`, 1 for `partial`, 2 for `more` and 1 for the events' head.
+    let at = |bytes: &[u8]| minicbor::decode::<Calendar>(bytes).unwrap_err().position();
+    assert_eq!(at(&raw(5, &[0; 5], 0, |_| {})), Some(0));
+    let long = "a".repeat(TITLE_MAX + 1);
+    assert_eq!(
+        at(&raw(1, &[0], 1, |e| raw_event(e, 0, 1, 1, &long))),
+        Some(9)
+    );
 }
 
 fn state(slots: Vec<Slot<'_>>) -> DashState<'_> {
@@ -547,6 +598,32 @@ fn a_bad_calendar_fails_the_state_and_is_not_written() {
         encode_into(&ToDevice::State(bad), &mut buf),
         Err(EncodeError::Invalid)
     );
+}
+
+/// A state whose calendar has its events out of order, as bytes: the reader refuses the
+/// state, though the calendar is the only fault.
+#[test]
+fn a_state_with_a_bad_calendar_does_not_decode() {
+    let events = [timed(1, 1, "a"), timed(2, 1, "b")];
+    let good = state(vec![Slot {
+        id: overview::MIDDLE_1,
+        widget: Widget::Calendar(calendar(&events, &[0])),
+    }]);
+    let mut bytes = encode(&ToDevice::State(good));
+    assert!(matches!(
+        decode::<ToDevice>(&bytes),
+        Ok(Read::Message(ToDevice::State(_)))
+    ));
+    // Swap the two events, which have the same size.
+    let first = minicbor::to_vec(events[0]).unwrap();
+    let second = minicbor::to_vec(events[1]).unwrap();
+    let both = [first.clone(), second.clone()].concat();
+    let at = bytes
+        .windows(both.len())
+        .position(|w| w == both)
+        .expect("the events are in the state");
+    bytes[at..at + both.len()].copy_from_slice(&[second, first].concat());
+    assert!(decode::<ToDevice>(&bytes).is_err());
 }
 
 /// A reader that does not know kind 2 skips the body, and keeps its place. Kind 200 stands

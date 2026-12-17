@@ -48,11 +48,38 @@ const KIND_CALENDAR: u64 = 2;
 const KIND_UNKNOWN: u64 = u16::MAX as u64;
 
 /// Whether the array of length `len` has an item left after `read` items.
-fn has_item(d: &mut Decoder<'_>, len: Option<u64>, read: u64) -> Result<bool, decode::Error> {
+pub(crate) fn has_item(
+    d: &mut Decoder<'_>,
+    len: Option<u64>,
+    read: u64,
+) -> Result<bool, decode::Error> {
     match len {
         Some(n) => Ok(read < n),
         None => Ok(d.datatype()? != minicbor::data::Type::Break),
     }
+}
+
+/// Skips the items of the array of length `len` after the first `read`, and the break that
+/// ends an array of no set length.
+pub(crate) fn skip_rest(
+    d: &mut Decoder<'_>,
+    len: Option<u64>,
+    read: u64,
+) -> Result<(), decode::Error> {
+    match len {
+        Some(n) => {
+            for _ in read..n {
+                d.skip()?;
+            }
+        }
+        None => {
+            while d.datatype()? != minicbor::data::Type::Break {
+                d.skip()?;
+            }
+            d.skip()?;
+        }
+    }
+    Ok(())
 }
 
 /// On the wire: `[kind, body]`. A kind this build does not know has its body skipped.
@@ -82,19 +109,7 @@ impl<'b, C> Decode<'b, C> for Widget<'b> {
             Widget::Unknown
         };
         // Anything a later minor added after the body.
-        match len {
-            Some(n) => {
-                for _ in 2..n {
-                    d.skip()?;
-                }
-            }
-            None => {
-                while d.datatype()? != minicbor::data::Type::Break {
-                    d.skip()?;
-                }
-                d.skip()?;
-            }
-        }
+        skip_rest(d, len, 2)?;
         Ok(widget)
     }
 }

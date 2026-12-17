@@ -1,4 +1,7 @@
 //! The calendar: a few days of events, as the add-on read them.
+//!
+//! The add-on drops exact duplicates before it builds the events, so the same event in two
+//! calendars is sent once; see [`Events`].
 
 use std::cmp::Ordering;
 
@@ -6,13 +9,15 @@ use minicbor::decode::{self, Decoder};
 use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
+use crate::state::{has_item, skip_rest};
 use crate::time::{Date, UtcSeconds};
 
 /// The calendar widget: the events of the house's first `days` local days from `date`.
 ///
 /// Encoded as `[date, days, partial, more, events]`. Reading checks every bound, so a
 /// received calendar is always within them; building one that is not is refused when it is
-/// encoded.
+/// encoded, and a state that holds one is refused with it. The array may have no set length,
+/// and a reader skips items after the fifth, which a later minor may add.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Calendar<'a> {
     /// The house's local date of the first day, as the forecast's. Day *i* is `date` plus
@@ -25,7 +30,7 @@ pub struct Calendar<'a> {
     pub partial: bool,
     /// How many events of each day the add-on left out because the day had more than
     /// [`DAY_EVENTS`]; it keeps the first [`DAY_EVENTS`] in wire order. One entry for each of
-    /// the `days`.
+    /// the `days`. An entry is capped at 255, so 255 means 255 or more.
     pub more: &'a [u8],
     /// The events of all the days in one list, in the order of [`Event`].
     pub events: Events<'a>,
@@ -73,26 +78,42 @@ impl<C> Encode<C> for Calendar<'_> {
     }
 }
 
-/// Items after the five a later minor added are skipped.
 impl<'b, C> Decode<'b, C> for Calendar<'b> {
     fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
-        let len = d
-            .array()?
-            .ok_or_else(|| decode::Error::message("calendar has no set length"))?;
-        if len < 5 {
-            return Err(decode::Error::message("calendar is short"));
+        let start = d.position();
+        let len = d.array()?;
+        let short = || decode::Error::message("calendar is short").at(start);
+        if !has_item(d, len, 0)? {
+            return Err(short());
         }
+        let date = d.decode()?;
+        if !has_item(d, len, 1)? {
+            return Err(short());
+        }
+        let days = d.u8()?;
+        if !has_item(d, len, 2)? {
+            return Err(short());
+        }
+        let partial = d.bool()?;
+        if !has_item(d, len, 3)? {
+            return Err(short());
+        }
+        let more = d.bytes()?;
+        if !has_item(d, len, 4)? {
+            return Err(short());
+        }
+        let events = d.decode()?;
         let calendar = Calendar {
-            date: d.decode()?,
-            days: d.u8()?,
-            partial: d.bool()?,
-            more: d.bytes()?,
-            events: d.decode()?,
+            date,
+            days,
+            partial,
+            more,
+            events,
         };
-        calendar.check().map_err(decode::Error::message)?;
-        for _ in 5..len {
-            d.skip()?;
-        }
+        calendar
+            .check()
+            .map_err(|why| decode::Error::message(why).at(start))?;
+        skip_rest(d, len, 5)?;
         Ok(calendar)
     }
 }
@@ -107,6 +128,10 @@ impl<'b, C> Decode<'b, C> for Calendar<'b> {
 /// Encoded as `[kind, a, b, title]`. `kind` has bit 0 set for an all-day event and bit 1 for a
 /// tentative one. A timed event's `a` is its start and `b` its minutes, both in 32 bits; an
 /// all-day event's `a` is its date and `b` its days, both in 16.
+///
+/// A reader takes an array of four or more items and skips those after the fourth, and reads
+/// only the two bits of `kind`, so a later minor can add a field or a flag without an older
+/// reader refusing the state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Event<'a> {
     pub when: When,
@@ -210,30 +235,55 @@ impl<C> Encode<C> for Event<'_> {
 
 impl<'b, C> Decode<'b, C> for Event<'b> {
     fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
-        if d.array()? != Some(4) {
-            return Err(decode::Error::message("event is not four items"));
+        let start = d.position();
+        let len = d.array()?;
+        let short = || decode::Error::message("event is short").at(start);
+        if !has_item(d, len, 0)? {
+            return Err(short());
         }
-        let kind = d.u8()?;
-        if kind & !(ALL_DAY | TENTATIVE) != 0 {
-            return Err(decode::Error::message("unknown event kind"));
+        // Only the two known bits are read; the others are for a later minor.
+        let kind = d.u64()?;
+        let all_day = kind & u64::from(ALL_DAY) != 0;
+        if !has_item(d, len, 1)? {
+            return Err(short());
         }
-        let when = if kind & ALL_DAY == 0 {
-            When::Timed {
-                start: UtcSeconds(i64::from(d.u32()?)),
-                minutes: d.u32()?,
+        // The second and third items are 16 bits for an all-day event, 32 for a timed one.
+        let (a, b) = if all_day {
+            let a = u64::from(d.u16()?);
+            if !has_item(d, len, 2)? {
+                return Err(short());
+            }
+            (a, u64::from(d.u16()?))
+        } else {
+            let a = u64::from(d.u32()?);
+            if !has_item(d, len, 2)? {
+                return Err(short());
+            }
+            (a, u64::from(d.u32()?))
+        };
+        if !has_item(d, len, 3)? {
+            return Err(short());
+        }
+        let when = if all_day {
+            When::AllDay {
+                date: Date(a as i32),
+                days: b as u16,
             }
         } else {
-            When::AllDay {
-                date: Date(i32::from(d.u16()?)),
-                days: d.u16()?,
+            When::Timed {
+                start: UtcSeconds(a as i64),
+                minutes: b as u32,
             }
         };
         let event = Event {
             when,
-            tentative: kind & TENTATIVE != 0,
+            tentative: kind & u64::from(TENTATIVE) != 0,
             title: d.str()?,
         };
-        event.check().map_err(decode::Error::message)?;
+        event
+            .check()
+            .map_err(|why| decode::Error::message(why).at(start))?;
+        skip_rest(d, len, 4)?;
         Ok(event)
     }
 }
@@ -242,7 +292,9 @@ impl<'b, C> Decode<'b, C> for Event<'b> {
 ///
 /// Reading checks every event and the order once, then walks the bytes again on demand, so a
 /// received calendar allocates nothing. It is a list of at most [`EVENTS_MAX`] events in the
-/// strict order of [`Event`]; encoding a list that is not is refused.
+/// strict order of [`Event`]; encoding a list that is not is refused. Two equal events are
+/// not in order, so the add-on drops exact duplicates before it builds the list: the same
+/// event in two calendars is sent once. The array may have no set length.
 #[derive(Clone, Copy)]
 pub struct Events<'a>(Repr<'a>);
 
@@ -253,14 +305,14 @@ enum Repr<'a> {
 }
 
 impl<'a> Events<'a> {
-    pub fn iter(&self) -> EventsIter<'a> {
+    pub fn iter(&self) -> impl Iterator<Item = Event<'a>> + use<'a> {
         match self.0 {
             Repr::List(events) => EventsIter::List(events.iter()),
             Repr::Wire(bytes) => {
                 let mut d = Decoder::new(bytes);
                 match d.array() {
-                    Ok(Some(left)) => EventsIter::Wire { d, left },
-                    _ => EventsIter::List([].iter()),
+                    Ok(left) => EventsIter::Wire { d, left },
+                    Err(_) => EventsIter::List([].iter()),
                 }
             }
         }
@@ -271,7 +323,8 @@ impl<'a> Events<'a> {
             Repr::List(events) => events.len(),
             Repr::Wire(bytes) => match Decoder::new(bytes).array() {
                 Ok(Some(n)) => n as usize,
-                _ => 0,
+                Ok(None) => self.iter().count(),
+                Err(_) => 0,
             },
         }
     }
@@ -298,12 +351,12 @@ impl<'a> Events<'a> {
 
 /// Walks [`Events`]. Reading checked the bytes already, so it stops at the first fault rather
 /// than reporting one.
-pub enum EventsIter<'a> {
+enum EventsIter<'a> {
     List(std::slice::Iter<'a, Event<'a>>),
     Wire {
         d: Decoder<'a>,
-        /// Events to go.
-        left: u64,
+        /// Events to go; `None` when the array has no set length.
+        left: Option<u64>,
     },
 }
 
@@ -314,7 +367,12 @@ impl<'a> Iterator for EventsIter<'a> {
         match self {
             EventsIter::List(events) => events.next().copied(),
             EventsIter::Wire { d, left } => {
-                *left = left.checked_sub(1)?;
+                match left {
+                    Some(0) => return None,
+                    Some(n) => *n -= 1,
+                    None if d.datatype().ok()? == minicbor::data::Type::Break => return None,
+                    None => {}
+                }
                 d.decode().ok()
             }
         }
@@ -344,21 +402,29 @@ impl<'a> From<&'a [Event<'a>]> for Events<'a> {
 impl<'b, C> Decode<'b, C> for Events<'b> {
     fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
         let start = d.position();
-        let len = d
-            .array()?
-            .ok_or_else(|| decode::Error::message("events have no set length"))?;
-        // The length is refused before any event is read.
-        if len > EVENTS_MAX as u64 {
-            return Err(decode::Error::message("too many events").at(start));
+        let len = d.array()?;
+        let too_many = || decode::Error::message("too many events").at(start);
+        // A set length is refused before any event is read.
+        if len.is_some_and(|n| n > EVENTS_MAX as u64) {
+            return Err(too_many());
         }
         let mut last: Option<Event<'b>> = None;
-        for _ in 0..len {
+        let mut read = 0;
+        while has_item(d, len, read)? {
+            if read == EVENTS_MAX as u64 {
+                return Err(too_many());
+            }
             let at = d.position();
             let event: Event<'b> = d.decode()?;
             if last.is_some_and(|last| last >= event) {
                 return Err(decode::Error::message("events out of order").at(at));
             }
             last = Some(event);
+            read += 1;
+        }
+        // The break that ends an array of no set length.
+        if len.is_none() {
+            d.skip()?;
         }
         Ok(Events(Repr::Wire(&d.input()[start..d.position()])))
     }
