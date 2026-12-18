@@ -14,6 +14,7 @@ use std::time::Duration;
 use addon::app::{self, Parts, Source};
 use addon::ha::Home;
 use addon::server::Timing;
+use addon::widgets::Widgets;
 use fake_ha::{Behaviour::Serve, Fake};
 use jiff::Timestamp;
 use link::{Change, Link};
@@ -83,7 +84,10 @@ async fn start_at(zone: &str, at: &str, weather_entity: Option<&str>) -> Rig {
         |fake| Source::HomeAssistant {
             url: fake.url.clone(),
             token: Secret::new("invented-supervisor"),
-            weather_entity: weather_entity.map(Into::into),
+            widgets: Widgets {
+                weather: weather_entity.map(Into::into),
+                ..Widgets::default()
+            },
         },
         fake,
         at,
@@ -232,11 +236,12 @@ async fn a_home_change_mid_wait_does_not_move_midnight() {
 async fn a_fixed_home_needs_no_home_assistant() {
     let fake = Fake::start(vec![Serve]).await;
     let rig = run_with(
-        |_| {
-            Source::Fixed(Home {
+        |_| Source::Fixed {
+            home: Home {
                 connected: true,
                 time_zone: Some("Asia/Kolkata".into()),
-            })
+            },
+            widgets: Widgets::default(),
         },
         fake,
         START,
@@ -389,7 +394,10 @@ async fn start_after_a_restart(before_value: Option<&str>) -> Rig {
         |fake| Source::HomeAssistant {
             url: fake.url.clone(),
             token: Secret::new("invented-supervisor"),
-            weather_entity: Some("weather.example".into()),
+            widgets: Widgets {
+                weather: Some("weather.example".into()),
+                ..Widgets::default()
+            },
         },
         fake,
         "2026-12-12T17:40:00Z",
