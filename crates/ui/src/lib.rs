@@ -1,3 +1,4 @@
+pub mod calendar;
 pub mod clock;
 pub mod dashboard;
 pub mod days;

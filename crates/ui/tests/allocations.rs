@@ -1,5 +1,5 @@
 //! Building the weather view, writing its numbers into a buffer with room, and keeping them
-//! in the widget, allocate nothing.
+//! in the widget, and building the calendar's lists and their wake-up, allocate nothing.
 //!
 //! The count is per thread, so a neighbouring test or the harness is not counted.
 
@@ -7,8 +7,10 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::fmt::Write;
 
+use protocol::calendar::{Calendar, DAYS_MAX, Event, Events, When};
 use protocol::weather::{Condition, Day, Forecast, Reading};
 use protocol::{Date, Locale, TimeZone, UtcSeconds};
+use ui::calendar::{Line, changes_at};
 use ui::weather::view;
 use ui::weather_widget::Shown;
 
@@ -134,4 +136,63 @@ fn the_weather_widget_keeps_a_view_without_allocating() {
     let before = calls();
     assert!(shown.update(Some(&v)));
     assert_eq!(calls(), before);
+}
+
+#[test]
+fn the_calendar_lists_and_their_wake_up_allocate_nothing() {
+    let day = Date(20_800);
+    let at = |hour: i64| UtcSeconds(i64::from(day.0) * 86_400 + hour * 3600);
+    let timed = |start, minutes| Event {
+        when: When::Timed {
+            start,
+            duration_min: minutes,
+        },
+        tentative: false,
+        title: "Event",
+    };
+    // Too many for the rows, so the lists drop ended events and end with a count.
+    let list: Vec<Event> = (0..40).map(|n| timed(at(0) + n * 1800, 20)).collect();
+    let tomorrow = Event {
+        when: When::AllDay {
+            date: day.saturating_add(1),
+            days: 1,
+        },
+        tentative: true,
+        title: "",
+    };
+    let list = [&list[..], &[tomorrow]].concat();
+    let mut counts = [0; DAYS_MAX];
+    counts[0] = 40;
+    counts[1] = 1;
+    let calendar = Calendar {
+        date: day,
+        days: 2,
+        event_counts: counts,
+        events: Events::from(&list[..]),
+    };
+    let zone = TimeZone {
+        offset_s: 5 * 3600 + 1800,
+        next: None,
+    };
+    let mut out = String::with_capacity(4096);
+
+    let before = calls();
+    for rows in [6, 13] {
+        for hour in [1, 12, 22] {
+            let now = at(hour);
+            let v = ui::calendar::view(Some(&calendar), &zone, now, None, rows).unwrap();
+            for line in v
+                .today
+                .lines()
+                .chain(v.tomorrow.iter().flat_map(|l| l.lines()))
+            {
+                if let Line::More(more) = line {
+                    write!(out, "{more}").unwrap();
+                }
+            }
+            changes_at(Some(&calendar), &zone, now, rows).unwrap();
+        }
+    }
+    assert_eq!(calls(), before);
+    assert!(out.contains("more"));
 }
