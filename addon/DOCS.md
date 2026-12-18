@@ -47,7 +47,7 @@ Your list replaces the default whole, so a list without a `clock` in its first e
 
 A widget at a position that cannot draw it, a calendar with no calendars, an entity ID of the wrong kind and an unknown widget or setting stop the add-on at start. The message names the option, the position and its slot, never the value.
 
-The `widgets` option replaces `weather_entity`. The add-on won't start while `weather_entity` is set and `widgets` has no weather: move the entity into `widgets`, as the entry at position 2 with `widget: weather` and `entity`, and clear `weather_entity`.
+The `widgets` option replaces `weather_entity`. The add-on won't start while `weather_entity` is set, even with a weather widget: move the entity into `widgets`, as the entry at position 2 with `widget: weather` and `entity`, and clear `weather_entity`.
 
 ## Install
 
@@ -55,6 +55,30 @@ Copy the folder `scripts/addon-bundle.sh` writes to `/local_apps/inkdash` (as th
 
 ## How it works
 
-The add-on signs in to Home Assistant with the token the Supervisor gives it, and reads the home's time zone. The date the screen is sent follows the home's time zone and day. With a `weather` widget, the add-on reads that entity's forecast and temperature and sends today and the next three days. Once an hour it compares them with what the screen was last sent, and sends them again if a day of the forecast or the whole degree of the temperature changed. The temperature is dated by the later of the entity's last update and its last report, which Home Assistant moves each time the weather integration reports, even when nothing changed; the add-on reads it every 30 minutes. A temperature that stays the same is sent again before the screen would stop showing it. The temperature is left out at the first hourly check after the last report the add-on read is over two hours old, which can be up to about three hours after the integration last reported; from then the screen shows no temperature. With `calendar` widgets, the add-on follows each calendar they name once, for the four local days from today, and sends each widget the events of its calendars: a widget's days are today's and the next three. The screen is sent a state again when what a widget shows differs from what was last sent, at most once in 30 seconds. After a start, the first state waits until every calendar has answered or been refused, or 30 seconds have passed, and a calendar that has not counts as failed. A state at the end of the day or after a change of the home's zone waits as long for the calendars to answer for the new days; if Home Assistant is away, it carries the calendars last sent. While Home Assistant is connected, a calendar that has not answered after 30 seconds counts as failed, so the others still reach the screen. The hourly weather check sends the calendars as they are with the weather. If the home's clocks change twice within the four days, the days from the second change are not sent, and the add-on logs it. To run it elsewhere for development, set `SUPERVISOR_TOKEN` in the environment and pass `--ha-url` with Home Assistant's WebSocket address; no flag takes a token.
+The add-on signs in to Home Assistant with the token the Supervisor gives it, and reads the home's time zone. The date the screen is sent follows the home's time zone and day.
+
+### Weather
+
+With a `weather` widget, the add-on reads that entity's forecast and temperature and sends today and the next three days. Once an hour it compares them with what the screen was last sent, and sends them again if a day of the forecast or the whole degree of the temperature changed.
+
+The temperature is dated by the later of the entity's last update and its last report, which Home Assistant moves each time the weather integration reports, even when nothing changed. The add-on reads it every 30 minutes. A temperature that stays the same is sent again before the screen would stop showing it.
+
+The temperature is left out at the first hourly check after the last report the add-on read is over two hours old, which can be up to about three hours after the integration last reported. From then the screen shows no temperature.
+
+### Calendars
+
+With `calendar` widgets, the add-on follows each calendar they name once, for the four local days from today. It sends each widget the events of its calendars: today's and the next three days.
+
+The screen is sent a state again when what a widget shows differs from what was last sent, at most once in 30 seconds. The hourly weather check sends the calendars as they are with the weather.
+
+Every state waits until every calendar has answered or been refused for the days it covers. That holds for the first state after a start, for the state at the end of the day and for the one after a change of the home's zone. The hourly weather check waits the same way, and sends the calendars as they are with the weather.
+
+While Home Assistant is connected, a calendar that has not answered 30 seconds after its days were asked counts as failed, so the others still reach the screen. While Home Assistant is away, or before it has answered, the add-on sends no new state and the screen keeps the one it has.
+
+If the home's clocks change twice within the four days, the days from the second change are not sent, and the add-on logs it.
+
+### Development
+
+To run it elsewhere, set `SUPERVISOR_TOKEN` in the environment and pass `--ha-url` with Home Assistant's WebSocket address; no flag takes a token. Without Home Assistant, `--home` takes a file with the home's time zone: the screen then shows the clock if `widgets` has one, and no weather or calendars.
 
 The add-on listens on port 8766.

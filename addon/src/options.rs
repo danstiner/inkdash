@@ -9,7 +9,8 @@ pub const MIN_TOKEN_LEN: usize = 32;
 /// The options the add-on reads from `/data/options.json`.
 ///
 /// `NAMES` lists them; a test holds `config.yaml`'s schema to the same list. `weather_entity`
-/// is no longer read: the options refuse to start while it is set and the widgets have no weather.
+/// is no longer read, and is in the schema only so that the options can refuse to start while it
+/// is set.
 pub struct Options {
     pub device_token: protocol::Secret,
     /// The most detailed lines the log gets.
@@ -51,14 +52,14 @@ impl Options {
                 "the option device_token is too short: it needs at least {MIN_TOKEN_LEN} characters"
             ));
         }
-        let widgets = Widgets::read(json.get("widgets"))?;
-        if widgets.weather.is_none() && is_set(json.get("weather_entity")) {
+        if is_set(json.get("weather_entity")) {
             return Err(
-                "the option weather_entity is no longer read: move it into the option \
-                widgets, as the entry at position 2: widget: weather, entity: ..."
+                "the option weather_entity has moved into the option widgets: clear it, and \
+                set the entry at position 2 to widget: weather, entity: ..."
                     .into(),
             );
         }
+        let widgets = Widgets::read(json.get("widgets"))?;
         Ok(Self {
             device_token: protocol::Secret::new(token),
             log_level: log_level(&json)?,
@@ -266,13 +267,13 @@ mod tests {
     }
 
     #[test]
-    fn a_weather_entity_without_a_weather_widget_stops_the_start() {
+    fn a_weather_entity_stops_the_start() {
         let with = |entity: &str, widgets: &str| {
             Options::parse(&format!(
                 r#"{{"device_token":"{TOKEN}","weather_entity":{entity},"widgets":{widgets}}}"#
             ))
         };
-        for widgets in ["null", "[]", r#"[{"widget": "clock"}]"#] {
+        for widgets in ["null", "[]", r#"[{"widget": "clock"}]"#, EXAMPLE] {
             let message = with(r#""weather.hidden_house""#, widgets).err().unwrap();
             assert!(
                 message.starts_with("the option weather_entity"),
@@ -284,11 +285,10 @@ mod tests {
             );
             assert!(!message.contains("hidden_house"), "{message}");
         }
-        // Empty, null or absent is not set, and a weather widget is where it moved to.
+        // Empty or null is not set.
         for entity in [r#""""#, "null"] {
-            assert!(with(entity, "null").is_ok(), "{entity}");
+            assert!(with(entity, EXAMPLE).is_ok(), "{entity}");
         }
-        assert!(with(r#""weather.hidden_house""#, EXAMPLE).is_ok());
     }
 
     #[test]

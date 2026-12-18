@@ -537,7 +537,7 @@ mod client {
         assert_eq!(list[0].field("uid"), Some(&Value::from("invented-1")));
         fake.push_calendar(FAMILY, "calendar_changed");
         let got = rig
-            .answers_are(|a| matches!(&a[FAMILY], Answer::Events(l) if l.len() == 1))
+            .answers_are(|a| matches!(a.get(FAMILY), Some(Answer::Events(l)) if l.len() == 1))
             .await;
         assert_eq!(events(&got, FAMILY), ["Invented dinner"]);
         // The other calendar is as it was.
@@ -553,7 +553,9 @@ mod client {
         assert_eq!(got[FAMILY], Answer::Failed);
         assert_eq!(events(&got, WORK).len(), 2);
         fake.push_calendar(FAMILY, "calendar_changed");
-        let got = rig.answers_are(|a| a[FAMILY] != Answer::Failed).await;
+        let got = rig
+            .answers_are(|a| a.get(FAMILY).is_some_and(|x| *x != Answer::Failed))
+            .await;
         assert_eq!(events(&got, FAMILY), ["Invented dinner"]);
         // The connection stayed.
         assert_eq!(fake.connects.lock().unwrap().len(), 1);
@@ -580,7 +582,9 @@ mod client {
         assert_eq!(events(&got, WORK).len(), 2);
         // The entity has come back, as after a restart of Home Assistant.
         fake.set_calendar(FAMILY, "calendar_events");
-        let got = rig.answers_are(|a| a[FAMILY] != Answer::Failed).await;
+        let got = rig
+            .answers_are(|a| a.get(FAMILY).is_some_and(|x| *x != Answer::Failed))
+            .await;
         assert_eq!(events(&got, FAMILY).len(), 2);
         let family: Vec<_> = subscriptions(&fake)
             .into_iter()
@@ -659,7 +663,7 @@ mod client {
         );
         // The new subscriptions answer.
         fake.push_calendar(FAMILY, "calendar_changed");
-        rig.answers_are(|a| matches!(&a[FAMILY], Answer::Events(l) if l.len() == 1))
+        rig.answers_are(|a| matches!(a.get(FAMILY), Some(Answer::Events(l)) if l.len() == 1))
             .await;
     }
 

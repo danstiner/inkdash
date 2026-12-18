@@ -145,7 +145,9 @@ fn run() -> Result<(), String> {
     );
     let widgets = &options.widgets;
     if args.home.is_some() && (widgets.weather.is_some() || !widgets.calendars.is_empty()) {
-        log::warn!("the option widgets need Home Assistant; only the clock is sent");
+        log::warn!(
+            "the weather and calendars of the option widgets need Home Assistant; they are left out"
+        );
     }
     if writable(&args.data) {
         log::info!("{}: writable", args.data.display());
@@ -196,7 +198,10 @@ fn run() -> Result<(), String> {
                 token,
                 widgets: options.widgets,
             },
-            (None, fixed) => Source::Fixed(fixed.unwrap_or_default()),
+            (None, fixed) => Source::Fixed {
+                home: fixed.unwrap_or_default(),
+                widgets: options.widgets,
+            },
         };
         let mut running = Box::pin(app::run(Parts {
             listener,

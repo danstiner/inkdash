@@ -6,9 +6,10 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
+use addon::calendar::DAY_EVENTS;
 use addon::ha::Home;
 use addon::ha::calendar::{Answer, Answers};
-use addon::home::{CalendarSource, Widgets, run};
+use addon::home::{CalendarSource, Sources, run};
 use addon::widgets::CalendarWidget;
 use jiff::Timestamp;
 use protocol::overview;
@@ -50,15 +51,22 @@ fn widget(slot: protocol::SlotId, calendars: &[&str]) -> CalendarWidget {
 async fn a_calendar_two_widgets_show_is_one_problem() {
     log::set_logger(&Capture).unwrap();
     log::set_max_level(log::LevelFilter::Trace);
-    // The family calendar has one event that cannot be read; the work calendar failed. Each is
-    // in both widgets.
+    // The family calendar has one event that cannot be read and a day with two events more than
+    // a day takes; the work calendar failed. Each is in both widgets: the failed calendar and the
+    // unusable event count once, and the two events left out count in each widget.
     let unusable = json!({"start": "not a time", "summary": "Invented", "all_day": false});
+    let mut events = vec![unusable];
+    for i in 0..DAY_EVENTS + 2 {
+        events.push(json!({
+            "start": "2026-12-17T09:00:00+01:00",
+            "end": "2026-12-17T10:00:00+01:00",
+            "summary": format!("Invented {i}"),
+            "all_day": false,
+        }));
+    }
     let mut answers = Answers::new();
     answers.ask(WINDOW);
-    answers.insert(
-        FAMILY.into(),
-        Answer::read(Some(&json!([unusable]))).unwrap(),
-    );
+    answers.insert(FAMILY.into(), Answer::read(Some(&json!(events))).unwrap());
     answers.insert(WORK.into(), Answer::Failed);
     let widgets = vec![
         widget(overview::MIDDLE_1, &[FAMILY, WORK]),
@@ -75,7 +83,7 @@ async fn a_calendar_two_widgets_show_is_one_problem() {
         Instant::now(),
         "2026-12-17T10:30:00Z".parse::<Timestamp>().unwrap(),
     );
-    let widgets = Widgets {
+    let widgets = Sources {
         clock: true,
         weather: None,
         calendars: Some(CalendarSource { widgets, answers }),
@@ -92,7 +100,7 @@ async fn a_calendar_two_widgets_show_is_one_problem() {
         .collect();
     assert_eq!(
         said,
-        ["WARN calendar: 1 calendars failed, 1 events unusable, 0 left out"],
+        ["WARN calendar: 1 calendars failed, 1 events unusable, 4 left out"],
         "{lines:#?}"
     );
     for line in &lines {

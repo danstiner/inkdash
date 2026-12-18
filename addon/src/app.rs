@@ -22,8 +22,9 @@ pub enum Source {
         /// What fills the screen's slots.
         widgets: Widgets,
     },
-    /// No Home Assistant: the home stays as given, and the screen shows the clock alone.
-    Fixed(Home),
+    /// No Home Assistant: the home stays as given, and the screen shows the clock if `widgets`
+    /// has one. It has no weather or calendars to show.
+    Fixed { home: Home, widgets: Widgets },
 }
 
 pub struct Parts<N> {
@@ -52,7 +53,7 @@ where
         offering,
     } = parts;
     let (home_tx, home_rx) = watch::channel(match &source {
-        Source::Fixed(home) => home.clone(),
+        Source::Fixed { home, .. } => home.clone(),
         Source::HomeAssistant { .. } => Home::default(),
     });
     let (zone_tx, zone_rx) = watch::channel(TimeZone::UTC);
@@ -61,7 +62,7 @@ where
     let (states_tx, states_rx) = watch::channel(States::default());
     let (answers_tx, answers_rx) = watch::channel(Answers::new());
     let widgets = match &source {
-        Source::HomeAssistant { widgets, .. } => home::Widgets {
+        Source::HomeAssistant { widgets, .. } => home::Sources {
             clock: widgets.clock,
             weather: widgets.weather.clone().map(|entity| home::WeatherSource {
                 entity,
@@ -73,7 +74,10 @@ where
                 answers: answers_rx,
             }),
         },
-        Source::Fixed(_) => home::Widgets::clock_only(),
+        Source::Fixed { widgets, .. } => home::Sources {
+            clock: widgets.clock,
+            ..home::Sources::clock_only()
+        },
     };
     let context_now = now.clone();
     let serving = server::serve(
@@ -118,7 +122,7 @@ where
                 format!("the Home Assistant client ended: {ended:?}")
             }
             // The sender stays, so the fixed home stays the home.
-            Source::Fixed(_) => std::future::pending().await,
+            Source::Fixed { .. } => std::future::pending().await,
         }
     };
     tokio::select! {

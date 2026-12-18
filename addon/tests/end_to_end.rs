@@ -236,11 +236,12 @@ async fn a_home_change_mid_wait_does_not_move_midnight() {
 async fn a_fixed_home_needs_no_home_assistant() {
     let fake = Fake::start(vec![Serve]).await;
     let rig = run_with(
-        |_| {
-            Source::Fixed(Home {
+        |_| Source::Fixed {
+            home: Home {
                 connected: true,
                 time_zone: Some("Asia/Kolkata".into()),
-            })
+            },
+            widgets: Widgets::default(),
         },
         fake,
         START,
