@@ -1,5 +1,5 @@
 import { Screen, Type } from "design/tokens.slint";
-import { BodySecondary, Headline } from "design/type.slint";
+import { Headline } from "design/type.slint";
 import { WidgetKind } from "common.slint";
 import { Probes } from "probes.slint";
 import { Fit } from "gallery/fit.slint";
@@ -33,19 +33,22 @@ export component App inherits Window {
     // The Display style's width of `display-probe-text`, for `App::display_width`.
     in property <string> display-probe-text;
     out property <length> display-text-width: probes.display-width;
-    // The same for Headline and Body Secondary, for `App::headline_width` and
-    // `body_secondary_width`. Only the tests measure in these styles, so only this entry has them.
+    // The Body style's width of `body-probe-text`, for `App::body_width`.
+    in property <string> body-probe-text;
+    out property <length> body-text-width: probes.body-width;
+    // The Body Secondary style's width of `body-secondary-probe-text`, for `App::body_secondary_width`.
+    in property <string> body-secondary-probe-text;
+    out property <length> body-secondary-text-width: probes.body-secondary-width;
+    // The same for Headline, for `App::headline_width`. Only the tests measure in this style, so
+    // only this entry has it.
     in property <string> headline-probe-text;
     out property <length> headline-text-width: headline-probe.preferred-width;
-    in property <string> body-secondary-probe-text;
-    out property <length> body-secondary-text-width: body-secondary-probe.preferred-width;
     width: Screen.width;
     height: Screen.height;
     background: white;
     default-font-family: Type.sans;
-    probes := Probes { display-text: root.display-probe-text; }
+    probes := Probes { display-text: root.display-probe-text; body-text: root.body-probe-text; body-secondary-text: root.body-secondary-probe-text; }
     headline-probe := Headline { visible: false; text: root.headline-probe-text; }
-    body-secondary-probe := BodySecondary { visible: false; text: root.body-secondary-probe-text; }
     // The widget View.sized-widgets shows; none is the stand-in.
     in property <WidgetKind> probe-widget;
     // Whether View.cuts has its second cut.

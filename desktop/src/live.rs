@@ -19,6 +19,7 @@ use protocol::{
 };
 use render::{E1003, Surface, Zones};
 use slint::ComponentHandle;
+use ui::calendar_widget::Shown as Calendars;
 use ui::clock::Widest;
 use ui::dashboard::{self, Seen};
 use ui::weather_widget::Shown;
@@ -240,6 +241,7 @@ struct Window {
     app: ui::App,
     widest: Widest,
     weather: Shown,
+    calendars: Calendars,
 }
 
 impl Window {
@@ -248,11 +250,14 @@ impl Window {
         app.set_view(ui::View::Dashboard);
         app.show().expect("the window shows");
         let widest = Widest::new(app.measure_clock_digits());
+        // The calendar words are the built-in English ones.
+        let calendars = Calendars::new(&app, None);
         Window {
             surface,
             app,
             widest,
             weather: Shown::new(),
+            calendars,
         }
     }
 
@@ -268,7 +273,13 @@ impl Window {
             offline,
             updating: false,
         };
-        dashboard::show(&self.app, &seen, &mut self.widest, &mut self.weather);
+        dashboard::show(
+            &self.app,
+            &seen,
+            &mut self.widest,
+            &mut self.weather,
+            &mut self.calendars,
+        );
         let cut = ui::cuts(&self.app);
         let frame = self.surface.render(&Zones {
             pictures: &[],
@@ -505,7 +516,7 @@ mod tests {
         let bytes = encode(&ToDevice::State(home));
         let now = UtcMillis(home_now(&bytes) + (9 * 60 + 41) * 60_000);
         let image = Window::new().render(&bytes, false, now).unwrap();
-        assert!(image == Image::of(&crate::draw(ui::View::Dashboard, true)));
+        assert!(image == Image::of(&crate::draw(ui::View::Dashboard)));
     }
 
     /// The state's own time, the sample's origin.

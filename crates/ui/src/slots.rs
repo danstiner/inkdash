@@ -1,6 +1,7 @@
 //! Which widget each slot of the overview layout draws: what the state puts there, as far as
 //! the slot can draw it.
 
+use protocol::calendar::Calendar;
 use protocol::weather::Forecast;
 use protocol::{Clock, DashState, LayoutId, Widget};
 
@@ -62,13 +63,28 @@ impl Layout {
     pub fn has_clock(&self) -> bool {
         self.widgets.contains(&WidgetKind::Clock)
     }
+
+    /// Whether a weather widget is drawn in some slot.
+    pub fn has_weather(&self) -> bool {
+        self.widgets.contains(&WidgetKind::Weather)
+    }
 }
 
 /// The kinds each slot can draw, by the slot's number. A new kind is listed in the slots that
 /// draw it.
 const CAN_DRAW: [&[WidgetKind]; SLOTS] = {
-    use WidgetKind::{Clock, Weather};
-    [&[Clock], &[Weather], &[], &[], &[], &[], &[], &[], &[]]
+    use WidgetKind::{Calendar as Cal, Clock, Weather};
+    [
+        &[Clock],
+        &[Weather],
+        &[Cal],
+        &[Cal],
+        &[Cal],
+        &[Cal],
+        &[Cal],
+        &[Cal],
+        &[Cal],
+    ]
 };
 
 /// Whether `slot` can draw `kind`.
@@ -92,6 +108,15 @@ pub fn weather(state: &DashState<'_>) -> Option<Forecast> {
         Widget::Weather(forecast) => Some(forecast),
         Widget::Clock(_) | Widget::Calendar(_) | Widget::Unknown => None,
     })
+}
+
+/// The calendar in `slot`, when the state puts one there and the slot can draw it.
+pub fn calendar<'a>(state: &DashState<'a>, slot: usize) -> Option<Calendar<'a>> {
+    let widget = placed(state).get(slot).copied().flatten()?;
+    match widget {
+        Widget::Calendar(calendar) if can_draw(slot, WidgetKind::Calendar) => Some(calendar),
+        _ => None,
+    }
 }
 
 /// What `pick` takes from the first slot whose widget it takes and whose slot can draw it.
@@ -122,14 +147,15 @@ fn kind_of(widget: &Widget<'_>) -> WidgetKind {
     match widget {
         Widget::Clock(_) => WidgetKind::Clock,
         Widget::Weather(_) => WidgetKind::Weather,
-        // This build draws no calendar yet, so its slot is empty, as for a kind it does not know.
-        Widget::Calendar(_) | Widget::Unknown => WidgetKind::None,
+        Widget::Calendar(_) => WidgetKind::Calendar,
+        // A kind this build does not know leaves its slot empty.
+        Widget::Unknown => WidgetKind::None,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use protocol::overview::{MIDDLE_2, TOP_1, TOP_2};
+    use protocol::overview::{BOTTOM_4, MIDDLE_1, MIDDLE_2, TOP_1, TOP_2};
     use protocol::{Slot, SlotId};
 
     use super::*;
@@ -181,6 +207,29 @@ mod tests {
         assert_eq!(layout.refused.iter().flatten().count(), 1);
         // The weather in a slot that cannot draw it has no forecast to show.
         assert!(weather_of(&with(&[(MIDDLE_2, weather)])).is_none());
+    }
+
+    #[test]
+    fn a_calendar_is_drawn_in_any_middle_or_bottom_slot_and_in_no_top_one() {
+        let state = sample_state();
+        let calendar = Widget::Calendar(super::calendar(&state, 2).unwrap());
+        let layout = Layout::of(Some(&with(&[
+            (MIDDLE_1, calendar),
+            (MIDDLE_2, calendar),
+            (BOTTOM_4, calendar),
+            (TOP_2, calendar),
+        ])));
+        let drawn: Vec<_> = (0..SLOTS)
+            .filter(|&s| layout.widgets[s] == WidgetKind::Calendar)
+            .collect();
+        assert_eq!(drawn, [2, 3, 8]);
+        assert_eq!(layout.refused[1], Some(WidgetKind::Calendar));
+        // Its data follows the slot's number, and a slot that cannot draw it has none.
+        let state = with(&[(MIDDLE_2, calendar), (TOP_2, calendar)]);
+        assert!(super::calendar(&state, 3).is_some());
+        assert!(super::calendar(&state, 2).is_none());
+        assert!(super::calendar(&state, 1).is_none());
+        assert!(super::calendar(&state, SLOTS).is_none());
     }
 
     #[test]

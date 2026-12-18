@@ -264,7 +264,7 @@ pub fn the_same_state_twice_changes_no_row() -> Result<(), String> {
 
 pub fn dashboard_golden() -> Result<(), String> {
     let (surface, app) = show(View::Dashboard);
-    ui::dashboard::show_sample(&app);
+    ui::dashboard::Sample::new(&app).show(&app, ui::dashboard::SAMPLE_MINUTE);
     // As the panel draws it, the digits black and white.
     let cut = ui::cuts(&app);
     let zones = Zones {

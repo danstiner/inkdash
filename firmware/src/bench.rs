@@ -14,6 +14,7 @@ use render::{
     Controller, E1003, Frame, Pipeline, Rect, Runner, Waveform, Zones, send, send_loaded,
 };
 use slint::{ComponentHandle, Model};
+use ui::dashboard::Sample;
 use ui::gallery::Gallery;
 
 use crate::alloc;
@@ -150,7 +151,7 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     runner_phases(board, io, declared)?;
     alloc::reset();
     let zones = Zones::default();
-    let mut pipe = first_page();
+    let (mut pipe, mut sample) = first_page();
     let mut dev = Device::new(board, io, declared);
     dev.clear()?;
     {
@@ -162,7 +163,7 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
 
     loads(&mut dev, pipe.shown())?;
     alloc::mark("loads");
-    turns(&mut pipe, &mut dev, &zones)?;
+    turns(&mut pipe, &mut sample, &mut dev)?;
     at_rest();
     stack("slint thread");
     #[cfg(feature = "clock")]
@@ -186,16 +187,18 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The UI and the frames it keeps, on the gallery's first page. They come after the shared
-/// cases, which need the memory.
-fn first_page() -> Pipeline<ui::App> {
+/// The UI and the frames it keeps, on the gallery's first page, and the sample its dashboard
+/// shows. They come after the shared cases, which need the memory.
+fn first_page() -> (Pipeline<ui::App>, Sample) {
     let first = Gallery::default();
-    Pipeline::new(E1003, ui::INK_BLEED, move || {
+    let mut sample = None;
+    let pipe = Pipeline::new(E1003, ui::INK_BLEED, || {
         let app = ui::app();
-        first.apply(&app);
+        first.apply_with(&app, sample.insert(Sample::new(&app)));
         app.show().expect("the window shows");
         app
-    })
+    });
+    (pipe, sample.expect("the first page was made"))
 }
 
 /// The cases keep a core busy for seconds; a starved idle task would trip the task watchdog,
@@ -507,7 +510,11 @@ fn fill_pattern(name: &str, part: u32, out: &mut [u16]) {
 /// A page change: from the call to `redraw` to the last wait. `draw` is `redraw`, with the load
 /// that goes out while it draws (`streamed`), `load` is what loads came after it, and `show` the
 /// rest: waveforms, waits and table switches.
-fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyhow::Result<()> {
+fn turns(
+    pipe: &mut Pipeline<ui::App>,
+    sample: &mut Sample,
+    dev: &mut Device,
+) -> anyhow::Result<()> {
     let mut page = Gallery::default();
     for turn in 0..turn_count() {
         let from = page.name();
@@ -525,8 +532,15 @@ fn turns(pipe: &mut Pipeline<ui::App>, dev: &mut Device, zones: &Zones) -> anyho
                 loaded: &mut loaded,
                 waits: &mut waits,
             };
-            let (updates, streamed) =
-                timed.stream(|rows| pipe.redraw_with(|app| page.apply(app), zones, rows));
+            // The page is drawn as the product draws a turn: its change first, then the cuts the
+            // changed app asks for.
+            page.apply_with(pipe.next(), sample);
+            let cut = ui::cuts(pipe.next());
+            let zones = Zones {
+                pictures: &[],
+                cut: &cut,
+            };
+            let (updates, streamed) = timed.stream(|rows| pipe.redraw_with(|_| {}, &zones, rows));
             let draw = t.elapsed();
             #[cfg(feature = "profile")]
             log_split(page.name(), draw, &profile::stop());
@@ -760,13 +774,15 @@ fn runner_phases(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()
     dev.clear()?;
     let mut page = Gallery::default();
     let first = page;
-    let make = move || {
+    let mut sample = None;
+    let make = || {
         let app = ui::app();
-        first.apply(&app);
+        first.apply_with(&app, sample.insert(Sample::new(&app)));
         app.show().expect("the window shows");
         app
     };
     let mut runner = Runner::new(E1003, ui::INK_BLEED, make, ui::controls, ui::cuts, dev)?;
+    let mut sample = sample.expect("the first page was made");
     runner.controller().settle();
     alloc::mark("first draw");
 
@@ -774,7 +790,7 @@ fn runner_phases(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()
     for turn in 0..ui::gallery::views().len() {
         page.next();
         alloc::reset();
-        runner.redraw(|app| page.apply(app));
+        runner.redraw(|app| page.apply_with(app, &mut sample));
         settle(&mut runner)?;
         // The runner takes a page's looks inside the change, so the two are one phase.
         if turn == 0 {
@@ -827,7 +843,7 @@ fn sweep_draws(limit: usize) -> anyhow::Result<()> {
     let zones = Zones::default();
     heap::phase(&format!("sweep {limit} start"));
     let t = Instant::now();
-    let mut pipe = first_page();
+    let (mut pipe, mut sample) = first_page();
     pipe.first(&zones);
     let first = t.elapsed();
     // The first frame drew, so the pack did no harm: its crash guard comes down now, as in the
@@ -840,7 +856,7 @@ fn sweep_draws(limit: usize) -> anyhow::Result<()> {
         for _ in 0..ui::gallery::views().len() {
             page.next();
             let t = Instant::now();
-            pipe.redraw(|app| page.apply(app), &zones);
+            pipe.redraw(|app| page.apply_with(app, &mut sample), &zones);
             round.push((page.name(), t.elapsed().as_millis()));
             // The idle tasks feed the watchdog only when this thread lets them run.
             std::thread::sleep(Duration::from_millis(10));

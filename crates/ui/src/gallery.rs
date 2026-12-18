@@ -3,6 +3,7 @@ use std::rc::Rc;
 use render::{Direction, Event};
 use slint::{ModelRc, VecModel};
 
+use crate::dashboard::{SAMPLE_MINUTE, Sample};
 use crate::{App, View};
 
 /// The gallery's pages by name. `fit` and the `sized-*` views are test fixtures with no golden.
@@ -12,6 +13,26 @@ pub fn views() -> &'static [(&'static str, View)] {
         ("type", View::Type),
         ("dashboard", View::Dashboard),
     ]
+}
+
+/// Shows `view` on `app`. The dashboard shows the sample home, as its golden does, so the
+/// bench and the hashes draw its widgets too. The sample is built for this call, and only for
+/// the dashboard.
+pub fn show(app: &App, view: View) {
+    if view == View::Dashboard {
+        show_with(app, view, &mut Sample::new(app));
+    } else {
+        app.set_view(view);
+    }
+}
+
+/// Shows `view` on `app` like `show`, with the dashboard's sample given: one built for `app`
+/// by the caller, which measures and allocates nothing more on each turn.
+pub fn show_with(app: &App, view: View, sample: &mut Sample) {
+    app.set_view(view);
+    if view == View::Dashboard {
+        sample.show(app, SAMPLE_MINUTE);
+    }
 }
 
 impl App {
@@ -94,7 +115,12 @@ impl Gallery {
     }
 
     pub fn apply(&self, app: &App) {
-        app.set_view(self.view());
+        show(app, self.view());
+    }
+
+    /// `apply` with the dashboard's sample given, as `show_with` takes it.
+    pub fn apply_with(&self, app: &App, sample: &mut Sample) {
+        show_with(app, self.view(), sample);
     }
 }
 

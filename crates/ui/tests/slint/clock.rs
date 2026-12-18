@@ -1,6 +1,6 @@
 use golden::{Image, eq};
 use protocol::{DashState, UtcMillis};
-use render::{Rect, Surface, Waveform, Zones};
+use render::{E1003, Rect, Surface, Waveform, Zones};
 use slint::ComponentHandle;
 use ui::View;
 use ui::dashboard::{Seen, sample_state};
@@ -255,16 +255,18 @@ pub fn top_1_shows_the_clock_top_2_the_weather_and_the_rest_stand_in() -> Result
             unset.date.into(),
         ),
     )?;
-    ui::dashboard::show_sample(&d.app);
+    ui::dashboard::Sample::new(&d.app).show(&d.app, ui::dashboard::SAMPLE_MINUTE);
     let (p, slots) = (d.page(), slots(&d.app));
     eq(slots[0], Rect::new(MARGIN, MARGIN, 1184, 152))?;
     // The clock has no outline: its ink is its own, inside the slot and short of its edges.
     let ink = ink_inside(&p, slots[0])?;
     eq(ink.w < slots[0].w - 100, true)?;
     eq(d.ink(&p, d.names()).is_some(), true)?;
-    // The weather has no outline either; the other slots hold a stand-in, which is its outline.
+    // The weather and the calendar in Middle 1 have no outline either; the other slots hold a
+    // stand-in, which is its outline.
     ink_inside(&p, slots[1])?;
-    for s in &slots[2..] {
+    ink_inside(&p, slots[2])?;
+    for s in &slots[3..] {
         eq(ink_inside(&p, *s)?, whole(*s))?;
     }
     Ok(())
@@ -279,12 +281,12 @@ pub fn clock_only(mut home: DashState<'static>) -> DashState<'static> {
 
 /// What the dashboard sends when `home`'s clock goes from minute `from` to `to`, the digits
 /// cut: each update's area, grown by two bleeds, clears the slots with no widget of the
-/// clock's, and Top 2 unless the weather moves too.
+/// clock's, and Top 2 and Middle 1 unless the weather and the calendar move too.
 fn sent(
     home: &DashState<'static>,
     from: i64,
     to: i64,
-    weather_moves: bool,
+    day_moves: bool,
 ) -> Result<Vec<(Rect, Waveform)>, String> {
     let mut p = pipeline(View::Dashboard);
     let mut kept = Kept::new(p.next());
@@ -295,12 +297,29 @@ fn sent(
         cut: &cut,
     };
     p.first(&zones);
+    let before = Image::of(p.shown());
     let updates = p.advance(|app| say(app, &seen(home, to), &mut kept), &zones);
     eq(updates.is_empty(), false)?;
     let slots = slots(p.next());
-    let others = &slots[if weather_moves { 2 } else { 1 }..];
+    // When the day moves, the clock's names and the calendar are one update, as wide as the
+    // names reach, which passes over Middle 2's top left. Middle 2 is not asked to stay clear
+    // of the update, but its pixels are the same after it.
+    let others = &slots[if day_moves { 4 } else { 1 }..];
+    if day_moves {
+        let middle_2 = slots[3];
+        eq(
+            Image::of(p.shown()).crop(middle_2) == before.crop(middle_2),
+            true,
+        )
+        .map_err(|e| format!("Middle 2 changed: {e}"))?;
+    }
     let bleed = 2 * ui::INK_BLEED;
-    for u in &updates {
+    // The calendar's rows that the new day removes make Slint's dirty region too coarse to keep
+    // out of the other slots, and the pipeline then sends the whole screen.
+    for u in updates
+        .iter()
+        .filter(|u| !(day_moves && u.area == E1003.screen()))
+    {
         let grown = Rect::new(
             u.area.x.saturating_sub(bleed),
             u.area.y.saturating_sub(bleed),
@@ -317,28 +336,43 @@ fn sent(
 }
 
 /// The same time on the next day: only the clock's names change, and they are grey. The
-/// weather's today moves with the day, in its own slot.
-pub fn a_new_day_redraws_only_the_clock_and_the_weather() -> Result<(), String> {
+/// weather's and the calendar's today move with the day, each in its own slot.
+pub fn a_new_day_redraws_only_the_clock_the_weather_and_the_calendar() -> Result<(), String> {
     let sent = sent(&sample_state(), 9 * 60 + 41, 33 * 60 + 41, true)?;
     let mut d = desk();
     d.at(9 * 60 + 41);
     let (slot, names) = (d.slot(), d.names());
     let region = Rect::new(names.x - 4, slot.y, names.w + 4, slot.h);
-    let top_2 = slots(&d.app)[1];
-    let mut moved = 0;
+    let (top_2, middle_1) = (slots(&d.app)[1], slots(&d.app)[2]);
+    let b = ui::INK_BLEED;
+    let reach = |s: Rect| Rect::new(s.x - b, s.y - b, s.w + 2 * b, s.h + 2 * b);
+    // The calendar's update may join the clock's names in one area, which holds both.
+    let joined = Rect::new(
+        region.x.min(reach(middle_1).x),
+        region.y,
+        region.right().max(reach(middle_1).right()) - region.x.min(reach(middle_1).x),
+        reach(middle_1).bottom() - region.y,
+    );
+    // The whole screen is one update, which holds everything the day moves.
+    if sent.iter().any(|(area, _)| *area == E1003.screen()) {
+        return eq(sent.iter().all(|(_, w)| *w == Waveform::Gc16), true);
+    }
+    let mut moved = [0, 0];
     for (area, waveform) in &sent {
         eq(waveform, &Waveform::Gc16)?;
         if area.intersects(&top_2) {
-            moved += 1;
-            let b = ui::INK_BLEED;
-            let reach = Rect::new(top_2.x - b, top_2.y - b, top_2.w + 2 * b, top_2.h + 2 * b);
-            eq(reach.holds(area.aligned(&render::E1003)), true)
+            moved[0] += 1;
+            eq(reach(top_2).holds(area.aligned(&render::E1003)), true)
                 .map_err(|e| format!("{area:?} leaves Top 2: {e}"))?;
+        } else if area.intersects(&middle_1) {
+            moved[1] += 1;
+            eq(joined.holds(area.aligned(&render::E1003)), true)
+                .map_err(|e| format!("{area:?} leaves Middle 1 and the names: {e}"))?;
         } else {
             eq(region.holds(*area), true)?;
         }
     }
-    eq(moved > 0, true)
+    eq(moved.map(|n| n > 0), [true, true])
 }
 
 pub fn the_clock_s_boxes_stay_clear_of_the_other_slots() -> Result<(), String> {

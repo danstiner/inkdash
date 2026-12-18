@@ -2,16 +2,19 @@
 import { Reach } from "../design/tokens.slint";
 import { Clock } from "clock.slint";
 import { Weather } from "weather.slint";
+import { Calendar } from "calendar.slint";
 import { Placeholder } from "placeholder.slint";
 
 // One variant per widget the device can draw, and `none` for the stand-in.
-export enum WidgetKind { none, clock, weather }
+export enum WidgetKind { none, clock, weather, calendar }
 
 export component Widget inherits Rectangle {
     // The slot's name, by its position.
     in property <string> name;
     in property <WidgetKind> widget;
     in property <Reach> reach;
+    // The slot's number in its layout, for a widget whose data is kept for each slot.
+    in property <int> slot;
     if root.widget == WidgetKind.clock: Clock {
         width: parent.width;
         height: parent.height;
@@ -19,6 +22,11 @@ export component Widget inherits Rectangle {
     if root.widget == WidgetKind.weather: Weather {
         width: parent.width;
         height: parent.height;
+    }
+    if root.widget == WidgetKind.calendar: Calendar {
+        width: parent.width;
+        height: parent.height;
+        slot: root.slot;
     }
     if root.widget == WidgetKind.none: Placeholder {
         name: root.name;

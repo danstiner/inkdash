@@ -10,7 +10,8 @@ use crate::days;
 use crate::empty_day::{self, Quote};
 use crate::strings::{Key, text};
 
-/// What the lists say at `now`, for a widget with `rows` rows below its TODAY label, or `None`
+/// What the lists say at `now`, for a widget with `rows` rows below its TODAY label, of which an
+/// empty day's quote and its author take `quote_rows`, or `None`
 /// when there is nothing it may show: no calendar, or one gone stale.
 ///
 /// A day of the calendar is the local date at `now` plus its index, so the days are placed by
@@ -31,6 +32,7 @@ pub fn view<'a>(
     now: UtcSeconds,
     pack: Option<Strings<'a>>,
     rows: usize,
+    quote_rows: usize,
 ) -> Option<View<'a>> {
     let calendar = fresh(calendar, zone, now)?;
     let rows = rows.min(LINES_MAX);
@@ -45,10 +47,10 @@ pub fn view<'a>(
     let plan = Plan::of(&calendar, i, zone, over_by, rows);
     let used = if plan.count == 0 {
         // The quote is shown only where all its rows are.
-        if rows >= QUOTE_ROWS {
+        if rows >= quote_rows {
             today.push(Line::Quote(empty_day::quote(pack, zone.date_at(now))));
         }
-        QUOTE_ROWS
+        quote_rows
     } else {
         plan.fill(&mut today, &calendar, i, zone, over_by, pack);
         today.len
@@ -75,10 +77,6 @@ pub struct View<'a> {
 
 /// How many lines a list holds at most, and so the most rows a widget can have.
 pub const LINES_MAX: usize = 32;
-
-/// How many rows a day's quote takes, its author included, for deciding whether TOMORROW fits
-/// under it.
-pub const QUOTE_ROWS: usize = 5;
 
 /// A label and the lines under it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,7 +114,7 @@ pub enum Line<'a> {
     Event(Row<'a>),
     /// The last line of a list that ran out of rows.
     More(More<'a>),
-    /// The quote of an empty day, which takes [`QUOTE_ROWS`] rows.
+    /// The quote of an empty day, which takes the rows the caller gives `view`.
     Quote(Quote<'a>),
 }
 
@@ -126,8 +124,11 @@ pub struct Row<'a> {
     pub lead: Lead,
     /// The event's title, or the pack's no-title text for an empty one.
     pub title: &'a str,
-    /// The event is tentative. How it is marked is the drawing's.
+    /// The event is tentative. The widget does not draw it.
     pub tentative: bool,
+    /// The pack's pattern for the end of an event that began on an earlier day: each `{}` is
+    /// the time it ends.
+    pub until: &'a str,
 }
 
 /// What stands before a title.
@@ -137,8 +138,8 @@ pub enum Lead {
     None,
     /// The minute of the local day the event starts.
     Start(u16),
-    /// The minute of the local day an event that began on an earlier day ends. It is drawn
-    /// with an en dash before it.
+    /// The minute of the local day an event that began on an earlier day ends. It is written
+    /// after the title, in the pack's `until` pattern.
     Until(u16),
 }
 
@@ -179,7 +180,7 @@ pub fn changes_at(
 ) -> Option<UtcSeconds> {
     let calendar = fresh(calendar, zone, now)?;
     let rows = rows.min(LINES_MAX);
-    let midnight = zone.day_start(zone.date_at(now).saturating_add(1));
+    let midnight = zone.next_day_start(now);
     let mut at = midnight.min(days::stale_at(calendar.date, zone));
     if let Some(i) = today_in(&calendar, zone, now) {
         let over_by = hour_before(zone, now);
@@ -194,6 +195,7 @@ pub fn changes_at(
             }
         }
     }
+    debug_assert!(at > now, "{at:?} is not after {now:?}");
     Some(at)
 }
 
@@ -383,6 +385,7 @@ impl<'a> Entry<'a> {
             lead: self.lead,
             title,
             tentative: self.tentative,
+            until: text(pack, Key::PackCalendarUntil),
         }
     }
 }
@@ -452,6 +455,9 @@ mod tests {
     use super::*;
 
     const DAY: i64 = 86_400;
+
+    /// The rows an empty day's quote takes in the widget.
+    const QUOTE_ROWS: usize = 5;
 
     /// A UTC date and time.
     fn utc(y: i64, m: i64, d: i64, h: i64, min: i64) -> UtcSeconds {
@@ -600,7 +606,11 @@ mod tests {
         now: UtcSeconds,
         rows: usize,
     ) -> Vec<String> {
-        lines(&view(Some(calendar), zone, now, None, rows).unwrap().today)
+        lines(
+            &view(Some(calendar), zone, now, None, rows, QUOTE_ROWS)
+                .unwrap()
+                .today,
+        )
     }
 
     fn tomorrow_at(
@@ -609,7 +619,7 @@ mod tests {
         now: UtcSeconds,
         rows: usize,
     ) -> Option<Vec<String>> {
-        let v = view(Some(calendar), zone, now, None, rows).unwrap();
+        let v = view(Some(calendar), zone, now, None, rows, QUOTE_ROWS).unwrap();
         v.tomorrow.map(|list| lines(&list))
     }
 
@@ -661,7 +671,7 @@ mod tests {
         strings[Key::PackCalendarNoTitle as usize] = Some("Sin titulo");
         let bytes = localepack::pack("xx", "test", &[], &strings).unwrap();
         let pack = localepack::parse(&bytes).unwrap();
-        let v = view(Some(&c), &UTC, at(8, 0), pack.strings(), ROWS).unwrap();
+        let v = view(Some(&c), &UTC, at(8, 0), pack.strings(), ROWS, QUOTE_ROWS).unwrap();
         assert_eq!(lines(&v.today)[1], "10:00 Sin titulo");
         // A title of spaces is as good as none.
         let blank = [timed(at(10, 0), 30, "  ")];
@@ -929,11 +939,15 @@ mod tests {
             timed(at(9, 30), 15, "C"),
         ];
         let c = calendar(D(), 2, &events[..], &UTC);
-        let first = view(Some(&c), &UTC, at(0, 0), None, ROWS);
+        let first = view(Some(&c), &UTC, at(0, 0), None, ROWS, QUOTE_ROWS);
         let midnight = utc(2026, 6, 11, 0, 0);
         for minutes in (0..24 * 60).step_by(7) {
             let now = at(0, 0) + minutes * 60;
-            assert_eq!(view(Some(&c), &UTC, now, None, ROWS), first, "{now}");
+            assert_eq!(
+                view(Some(&c), &UTC, now, None, ROWS, QUOTE_ROWS),
+                first,
+                "{now}"
+            );
             assert_eq!(changes_at(Some(&c), &UTC, now, ROWS), Some(midnight));
         }
     }
@@ -964,12 +978,12 @@ mod tests {
             let c = calendar(D(), 3, &events, &zone);
             let end = zone.day_start(D().saturating_add(1));
             let mut now = midnight;
-            let mut last = view(Some(&c), &zone, now, None, rows);
+            let mut last = view(Some(&c), &zone, now, None, rows, QUOTE_ROWS);
             let mut wake = changes_at(Some(&c), &zone, now, rows).unwrap();
             let mut wakes = 0;
             while now < end {
                 now = now + 60;
-                let v = view(Some(&c), &zone, now, None, rows);
+                let v = view(Some(&c), &zone, now, None, rows, QUOTE_ROWS);
                 if now < wake {
                     assert_eq!(v, last, "{now} before {wake}");
                 } else {
@@ -1045,6 +1059,36 @@ mod tests {
             now = wake;
             wakes += 1;
             assert!(wakes < 40);
+        }
+    }
+
+    #[test]
+    fn a_wake_is_after_now_through_a_clock_change_day() {
+        let titles: Vec<String> = (0..40).map(|n| format!("E{n}")).collect();
+        for zone in [short_day(), long_day(), half_hour_change()] {
+            let change = zone.next.unwrap().at;
+            let first = zone.date_at(change - 86_400);
+            let midnight = zone.day_start(first);
+            // Events every 20 minutes, ending at every minute mark of an hour.
+            let events: Vec<Event> = (0..40)
+                .map(|n| {
+                    timed(
+                        midnight + n * 1200,
+                        5 + (n as u32 * 7) % 55,
+                        &titles[n as usize],
+                    )
+                })
+                .collect();
+            let c = calendar(first, 3, &events, &zone);
+            for rows in [3, 4, 6] {
+                let mut now = change - 6 * 3600;
+                while now < change + 6 * 3600 {
+                    if let Some(wake) = changes_at(Some(&c), &zone, now, rows) {
+                        assert!(wake > now, "{now} wakes at {wake}");
+                    }
+                    now = now + 60;
+                }
+            }
         }
     }
 
@@ -1133,7 +1177,7 @@ mod tests {
             ["Birthday", "09:00 T1", "10:00 T2", "11:00 T3"]
         );
         // The labels are the pack's.
-        let v = view(Some(&c), &UTC, now, None, ROWS).unwrap();
+        let v = view(Some(&c), &UTC, now, None, ROWS, QUOTE_ROWS).unwrap();
         assert_eq!(
             (v.today.label, v.tomorrow.unwrap().label),
             ("Today", "Tomorrow")
@@ -1175,7 +1219,7 @@ mod tests {
         let events = [timed(utc(2026, 6, 11, 9, 0), 60, "T")];
         let c = calendar(D(), 2, &events[..], &UTC);
         let now = at(7, 0);
-        let v = view(Some(&c), &UTC, now, None, ROWS).unwrap();
+        let v = view(Some(&c), &UTC, now, None, ROWS, QUOTE_ROWS).unwrap();
         let quote = empty_day::quote(None, D());
         assert_eq!(v.today.lines().collect::<Vec<_>>(), [Line::Quote(quote)]);
         assert_eq!(lines(&v.tomorrow.unwrap()), ["09:00 T"]);
@@ -1193,12 +1237,12 @@ mod tests {
         let events = [timed(at(9, 0), 60, "A")];
         let c = calendar(D(), 3, &events[..], &UTC);
         let stale = utc(2026, 6, 12, 0, 0);
-        assert!(view(None, &UTC, at(7, 0), None, ROWS).is_none());
+        assert!(view(None, &UTC, at(7, 0), None, ROWS, QUOTE_ROWS).is_none());
         assert_eq!(changes_at(None, &UTC, at(7, 0), ROWS), None);
         let last = UtcSeconds(stale.0 - 1);
         // Shown through the end of the day after its date.
-        assert!(view(Some(&c), &UTC, last, None, ROWS).is_some());
-        assert!(view(Some(&c), &UTC, stale, None, ROWS).is_none());
+        assert!(view(Some(&c), &UTC, last, None, ROWS, QUOTE_ROWS).is_some());
+        assert!(view(Some(&c), &UTC, stale, None, ROWS, QUOTE_ROWS).is_none());
         assert_eq!(changes_at(Some(&c), &UTC, stale, ROWS), None);
         // On that last day the next change is the day's end, which is also going stale.
         assert_eq!(changes_at(Some(&c), &UTC, last, ROWS), Some(stale));
@@ -1208,13 +1252,13 @@ mod tests {
     fn a_calendar_that_does_not_cover_today_has_an_empty_today() {
         let events = [timed(at(9, 0), 60, "A")];
         let c = calendar(D().saturating_add(-1), 1, &events[..], &UTC);
-        let v = view(Some(&c), &UTC, at(7, 0), None, ROWS).unwrap();
+        let v = view(Some(&c), &UTC, at(7, 0), None, ROWS, QUOTE_ROWS).unwrap();
         assert_eq!(v.today.lines().count(), 0);
         assert!(v.tomorrow.is_none());
         // A calendar dated ahead has no today either.
         let c = calendar(D().saturating_add(1), 1, &events[..], &UTC);
         assert_eq!(
-            view(Some(&c), &UTC, at(7, 0), None, ROWS)
+            view(Some(&c), &UTC, at(7, 0), None, ROWS, QUOTE_ROWS)
                 .unwrap()
                 .today
                 .lines()
@@ -1256,7 +1300,7 @@ mod tests {
         }
         assert_eq!(today_at(&empty, &UTC, at(7, 0), QUOTE_ROWS).len(), 1);
         // More rows than a list holds are cut to what it holds.
-        let v = view(Some(&c), &UTC, at(7, 0), None, 1000).unwrap();
+        let v = view(Some(&c), &UTC, at(7, 0), None, 1000, QUOTE_ROWS).unwrap();
         assert_eq!(v.today.lines().count(), 1);
     }
 

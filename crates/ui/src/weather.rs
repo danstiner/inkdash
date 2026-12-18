@@ -62,6 +62,26 @@ pub fn view<'a>(
     })
 }
 
+/// When the widget next changes by itself, after `now`: the next local midnight, when its days
+/// move on; the start and the end of the current reading's time; and going stale. It may name
+/// a time at which the view turns out the same, but never one later than a change. `None` when
+/// the forecast is stale at `now`.
+pub fn changes_at(forecast: &Forecast, tz: &TimeZone, now: UtcSeconds) -> Option<UtcSeconds> {
+    let stale = stale_at(forecast, tz);
+    if now >= stale {
+        return None;
+    }
+    let midnight = tz.next_day_start(now);
+    let readings = forecast.current.iter().flat_map(|r| {
+        let (from, until) = reading_shown(r);
+        [from, until]
+    });
+    let next = readings.filter(|at| *at > now).min();
+    let at = next.map_or(stale, |at| at.min(stale)).min(midnight);
+    debug_assert!(at > now, "{at:?} is not after {now:?}");
+    Some(at)
+}
+
 /// The widget's words. Numbers are written whole with `°` and no unit; a missing high or low
 /// is [`DASH`], and with no current reading there is no figure at all. They are written on
 /// demand, so building the view allocates nothing.

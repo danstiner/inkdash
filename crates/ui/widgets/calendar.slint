@@ -1,0 +1,137 @@
+// The calendar: a TODAY label with its rows and, when there is room, a gap and a TOMORROW label
+// with its rows. `ui::calendar_widget::Shown` sets `CalendarText`: for each slot, the texts of
+// the two days and their rows. `CalendarPlace` says where the parts are. A slot with nothing
+// to show draws nothing.
+import { CalendarPlace, Space, Size, Type } from "../design/tokens.slint";
+import { Body, BodyLarge, BodyRegular, BodySecondary } from "../design/type.slint";
+import { SectionLabel } from "../design/text.slint";
+
+// One day's texts, and how many rows it has. A part that is not `shown` takes no room: the day itself, its "+N more" line
+// and its quote. An empty day's quote and its author take the place of the rows.
+export struct CalendarDay {
+    shown: bool,
+    rows: int,
+    label: string,
+    more: string,
+    more-shown: bool,
+    quote: string,
+    author: string,
+    quote-shown: bool,
+}
+
+// One event's row. `lead` is its time, empty for an all-day event or one that began on an earlier
+// day; `suffix` follows the title, and only an event that began on an earlier day has one.
+export struct CalendarRow {
+    lead: string,
+    title: string,
+    suffix: string,
+}
+
+export global CalendarText {
+    // The width of the time column: as wide as the widest time the locale writes.
+    in property <length> lead-width;
+    // The texts of each day by the slot's number, and each day's rows.
+    in property <[CalendarDay]> today;
+    in property <[CalendarDay]> tomorrow;
+    in property <[[CalendarRow]]> today-rows;
+    in property <[[CalendarRow]]> tomorrow-rows;
+}
+
+// A time and the title, and after the title the words of an event that began on an earlier
+// day. The title is cut short with an ellipsis when it does not leave room for the words, which
+// are always whole and are cut at the row's end. A row without words gives its title all the
+// room.
+component EventRow inherits Rectangle {
+    in property <CalendarRow> event;
+    property <length> title-column: CalendarText.lead-width + Space.s;
+    height: Size.row;
+    Body {
+        x: 0;
+        width: CalendarText.lead-width;
+        height: parent.height;
+        text: root.event.lead;
+        vertical-alignment: center;
+    }
+    title := BodyRegular {
+        x: root.title-column;
+        width: root.event.suffix == "" ? max(0, parent.width - self.x) : max(0, min(Size.up(self.preferred-width), parent.width - self.x - suffix.width));
+        height: parent.height;
+        elide: true;
+        text: root.event.title;
+        vertical-alignment: center;
+    }
+    suffix := BodyRegular {
+        x: title.x + title.width;
+        width: root.event.suffix == "" ? 0 : min(Size.up(self.preferred-width), max(0, parent.width - root.title-column));
+        height: parent.height;
+        text: root.event.suffix;
+        vertical-alignment: center;
+    }
+}
+
+// A day: its label, then its rows and the "+N more" line under them, or its quote.
+component Day inherits Rectangle {
+    in property <CalendarDay> day;
+    in property <[CalendarRow]> rows;
+    if root.day.shown: SectionLabel {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        text: root.day.label;
+    }
+    for event[index] in root.rows: EventRow {
+        x: 0;
+        y: (1 + index) * Size.row;
+        width: parent.width;
+        event: event;
+    }
+    if root.day.more-shown: BodySecondary {
+        x: 0;
+        y: (1 + root.day.rows) * Size.row;
+        width: parent.width;
+        height: Size.row;
+        text: root.day.more;
+        vertical-alignment: center;
+    }
+    // An empty day's quote, wrapped and cut short with an ellipsis after its lines, and its author.
+    if root.day.quote-shown: BodyLarge {
+        x: 0;
+        y: Size.row;
+        width: parent.width;
+        height: CalendarPlace.quote-lines * Type.body-large.line-pitch;
+        elide: true;
+        text: root.day.quote;
+    }
+    if root.day.quote-shown: BodySecondary {
+        x: 0;
+        y: Size.row + CalendarPlace.quote-lines * Type.body-large.line-pitch + Space.xs;
+        width: parent.width;
+        elide: true;
+        text: root.day.author;
+    }
+}
+
+export component Calendar inherits Rectangle {
+    // The slot's number: whose texts these are.
+    in property <int> slot;
+    property <CalendarDay> today: CalendarText.today[root.slot];
+    property <CalendarDay> tomorrow: CalendarText.tomorrow[root.slot];
+    // Where TOMORROW starts: under TODAY's label and its rows with their "+N more" line, or its
+    // quote, and the gap. No item has this height, so a change of it moves only what draws.
+    property <int> today-lines: root.today.quote-shown ? CalendarPlace.quote-rows : root.today.rows + (root.today.more-shown ? 1 : 0);
+    property <length> tomorrow-y: (root.today.shown ? (1 + root.today-lines) * Size.row : 0) + (root.tomorrow.shown ? CalendarPlace.group-gap : 0);
+    Day {
+        x: CalendarPlace.inset;
+        y: 0;
+        width: parent.width - 2 * CalendarPlace.inset;
+        day: root.today;
+        rows: CalendarText.today-rows[root.slot];
+    }
+    Day {
+        x: CalendarPlace.inset;
+        y: root.tomorrow-y;
+        width: parent.width - 2 * CalendarPlace.inset;
+        day: root.tomorrow;
+        rows: CalendarText.tomorrow-rows[root.slot];
+    }
+}
