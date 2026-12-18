@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use localepack::Strings;
 use protocol::overview::{BOTTOM_1, BOTTOM_4, MIDDLE_1, MIDDLE_3};
-use protocol::{Locale, write_time};
+use protocol::{Locale, UtcSeconds, write_time};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::App;
@@ -152,6 +152,24 @@ impl Shown {
         }
         self.dirty |= changed;
         changed
+    }
+
+    /// When a calendar slot of `layout` next changes by itself after `seen.now`: the earliest of
+    /// [`calendar::changes_at`] for each, with that slot's rows. None when no slot has a
+    /// calendar to show.
+    pub fn changes_at(&self, seen: &Seen, layout: &Layout) -> Option<UtcSeconds> {
+        let (state, now) = seen.state.zip(seen.now.map(|now| now.seconds()))?;
+        let slots = self.panels.iter().enumerate();
+        slots
+            .filter(|(slot, panel)| {
+                panel.is_some() && layout.widgets[*slot] == crate::WidgetKind::Calendar
+            })
+            .filter_map(|(slot, _)| {
+                let calendar = slots::calendar(state, slot)?;
+                let rows = self.rows.of_slot(slot);
+                calendar::changes_at(Some(&calendar), &state.context.tz, now, rows)
+            })
+            .min()
     }
 
     /// Gives the app the texts `update` kept since the last time. It does nothing when nothing

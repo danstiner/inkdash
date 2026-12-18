@@ -289,3 +289,61 @@ fn the_ends_of_the_range_do_not_panic_and_stop_at_the_ends() {
         UtcSeconds(i64::from(i32::MIN) * 86_400 + 5 * 3600)
     );
 }
+
+#[test]
+fn the_next_day_start_is_the_first_one_after_the_instant() {
+    let midnight = utc(2026, 12, 11, 5, 0);
+    assert_eq!(EST.next_day_start(midnight - 1), midnight);
+    // At the boundary itself it is the one after.
+    assert_eq!(EST.next_day_start(midnight), midnight + 86_400);
+    assert_eq!(EST.next_day_start(midnight + 3600), midnight + 86_400);
+}
+
+#[test]
+fn the_next_day_start_passes_a_date_the_clocks_have_started_already() {
+    // Twelve hours ahead until 00:00Z on the 2nd of January, then twelve behind: local
+    // time goes from 12:00 on the 2nd back to 12:00 on the 1st. At 01:00Z the date is the 1st
+    // again, and its next midnight by the old offset is already past.
+    let change = utc(2026, 1, 2, 0, 0);
+    let tz = changing(12, change, -12);
+    let now = change + 3600;
+    assert_eq!(tz.date_at(now), date(2026, 1, 1));
+    assert!(tz.day_start(date(2026, 1, 2)) <= now);
+    assert_eq!(tz.next_day_start(now), utc(2026, 1, 2, 12, 0));
+    // Before the change, the date changes at the change itself, back to the 1st.
+    assert_eq!(tz.next_day_start(change - 1), change);
+}
+
+#[test]
+fn the_next_day_start_in_the_hour_that_repeats_before_midnight() {
+    // The clocks go back at local midnight, from 00:00 to 23:00 (03:00Z, -3h then -4h).
+    let tz = changing(-3, utc(2026, 4, 5, 3, 0), -4);
+    let midnight = utc(2026, 4, 5, 4, 0);
+    // In the first pass, 02:30Z, and in the second, 03:30Z, the day ends at 04:00Z.
+    assert_eq!(tz.next_day_start(utc(2026, 4, 5, 2, 30)), midnight);
+    assert_eq!(tz.next_day_start(utc(2026, 4, 5, 3, 30)), midnight);
+    assert_eq!(tz.next_day_start(midnight), midnight + 86_400);
+}
+
+#[test]
+fn the_next_day_start_across_a_forward_change() {
+    // Santiago: the clocks go forward at local midnight; the day starts at the change.
+    let tz = changing(-4, utc(2026, 9, 6, 4, 0), -3);
+    let change = utc(2026, 9, 6, 4, 0);
+    assert_eq!(tz.next_day_start(change - 3600), change);
+    assert_eq!(tz.next_day_start(change), change + 23 * 3600);
+    // A skipped day starts at the change, and the one after it is the next start.
+    let samoa = changing(-10, utc(2026, 12, 30, 10, 0), 14);
+    let at = utc(2026, 12, 30, 10, 0);
+    assert_eq!(samoa.next_day_start(at - 3600), at);
+    assert_eq!(samoa.next_day_start(at), at + 86_400);
+}
+
+#[test]
+fn the_next_day_start_stops_at_the_ends_of_the_range() {
+    assert_eq!(
+        EST.next_day_start(UtcSeconds(i64::MAX)),
+        UtcSeconds(i64::MAX)
+    );
+    assert!(EST.next_day_start(UtcSeconds(i64::MIN)) > UtcSeconds(i64::MIN));
+}

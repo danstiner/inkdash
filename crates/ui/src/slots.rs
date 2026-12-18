@@ -63,6 +63,11 @@ impl Layout {
     pub fn has_clock(&self) -> bool {
         self.widgets.contains(&WidgetKind::Clock)
     }
+
+    /// Whether a weather widget is drawn in some slot.
+    pub fn has_weather(&self) -> bool {
+        self.widgets.contains(&WidgetKind::Weather)
+    }
 }
 
 /// The kinds each slot can draw, by the slot's number. A new kind is listed in the slots that
