@@ -2,8 +2,8 @@
 //! clock. `pages/gallery.rs` has the same interface.
 //!
 //! The loop wakes for a touch, a post from the link thread (`io::Waker`), a bare wake from it
-//! (the clock was set) and the dashboard's next change by itself (`Live::wait`): the end of the
-//! minute drawn.
+//! (the clock was set) and the dashboard's next change by itself (`Live::wait`): the earliest
+//! of the minute's end, if a clock is drawn, and the times its calendars and weather give.
 
 use std::time::{Duration, Instant};
 
@@ -72,9 +72,11 @@ pub struct Live {
     offline: bool,
     /// Whether the update icon is on the panel.
     updating: bool,
-    /// When the dashboard next changes by itself: the end of the minute drawn, the one it was
-    /// last drawn for. None before a state and a clock reading.
+    /// When the dashboard next changes by itself, as of the last look (`next_change`). None
+    /// before a state and a clock reading, and when no widget changes with time alone.
     due: Option<UtcSeconds>,
+    /// The instant of the last look, by the clock.
+    looked: Option<UtcSeconds>,
     /// The local day of the last cleanup, or of the first look.
     cleaned: Option<Date>,
 }
@@ -96,14 +98,15 @@ impl Live {
             offline: false,
             updating: false,
             due: None,
+            looked: None,
             cleaned: None,
         }
     }
 
     /// Draws what a post or the time has changed since the last call. The clock is read once,
     /// at the top, and the cycle draws from that reading: the link thread may set the clock at
-    /// any time. The time changes something only when it leaves the minute drawn: at the
-    /// minute's end, or when the clock is set far from it.
+    /// any time. The time changes something only when it reaches `due`, or when the clock is set
+    /// far back from the last look.
     pub fn poll(&mut self, runner: &mut Runner<ui::App, Device>, io: &Io) {
         let now = clock::now();
         let posted = io.take_update(&mut self.spare);
@@ -115,7 +118,8 @@ impl Live {
         let offline = io.offline();
         let updating = io.updating();
         let marked = offline != self.offline || updating != self.updating;
-        let timed = self.stated && dashboard::needs_draw(self.due, now.map(UtcMillis::seconds));
+        let timed = self.stated
+            && dashboard::needs_draw(self.due, self.looked, now.map(UtcMillis::seconds));
         if !posted && !timed && !marked {
             return;
         }
@@ -127,15 +131,16 @@ impl Live {
             updating,
         };
         let text = dashboard::clock_text(&seen, &mut self.widest);
-        // Everything the time alone changes falls on a minute: the digits, the clock's labels
-        // and the weather's days at a local midnight or a change of offset, and the weather's
-        // reading at the minute its times are rounded to. A calendar's lines change on local hour
-        // boundaries, which are minutes, so the tick picks them up. With no state the time changes nothing, and
-        // the loop waits for a wake.
-        self.due = dashboard::next_change(&seen);
+        let layout = Layout::of(state.as_ref());
+        // What the time alone changes is what the widgets on the layout say of themselves: the
+        // clock's digits and labels on the minute, the weather's days at a local midnight or a
+        // change of offset, its reading at the minute its times are rounded to, and a
+        // calendar's lines at local hour boundaries, at midnight and when it goes stale. With
+        // no state the time changes nothing, and the loop waits for a wake.
+        self.due = dashboard::next_change(&seen, &layout, &self.calendars);
+        self.looked = now.map(UtcMillis::seconds);
         // `show` gives the app what this keeps.
         let weather = self.weather.update(dashboard::weather_view(&seen).as_ref());
-        let layout = Layout::of(state.as_ref());
         let relaid = layout != self.layout;
         let calendar = self
             .calendars

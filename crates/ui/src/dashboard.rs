@@ -341,27 +341,33 @@ pub fn cleanup_due(today: Date, last_cleaned: Option<Date>) -> bool {
     last_cleaned.is_some_and(|last| today > last)
 }
 
-/// Whether the dashboard is to be drawn again at `now`. `due` is the end of the minute drawn,
-/// the one it was last drawn for, and it is drawn again once `now` reaches `due`.
+/// Whether the dashboard is to be drawn again at `now`. `due` is when it next changes by itself
+/// (`next_change`) and `looked` is the instant it was last looked at, both as of that look.
+/// It is drawn again once `now` reaches `due`.
 ///
-/// A clock that was set back is before `due`. It holds the minute drawn while it is no more
-/// than `HOLD_BEFORE_S` before that minute's start, and is drawn again when it is further
-/// back.
+/// A clock that was set back is before `looked`. It holds what was drawn while it is no more
+/// than `HOLD_BEFORE_S` before the start of `looked`'s minute, and is drawn again when it is
+/// further back.
 ///
-/// With a time and no `due`, nothing was drawn for a time yet: it is drawn. With no time there
+/// With a time and no look, nothing was drawn for a time yet: it is drawn. With no time there
 /// is nothing to draw for. The caller asks only while it has a state to draw.
-pub fn needs_draw(due: Option<UtcSeconds>, now: Option<UtcSeconds>) -> bool {
-    match (due, now) {
-        (Some(due), Some(now)) => {
-            let start = due - MINUTE_S;
-            now >= due || now < start - HOLD_BEFORE_S
+pub fn needs_draw(
+    due: Option<UtcSeconds>,
+    looked: Option<UtcSeconds>,
+    now: Option<UtcSeconds>,
+) -> bool {
+    match (looked, now) {
+        (Some(looked), Some(now)) => {
+            let start = looked - looked.0.rem_euclid(MINUTE_S);
+            due.is_some_and(|due| now >= due) || now < start - HOLD_BEFORE_S
         }
         (None, Some(_)) => true,
         (_, None) => false,
     }
 }
 
-/// How far before the start of the minute drawn the clock may be while that minute holds.
+/// How far before the start of the minute last looked at the clock may be while what was
+/// drawn holds.
 ///
 /// The clock is set to the add-on's time at each contact. A clock that ran a little fast is
 /// set back, and just after a minute turned that leaves it before the minute drawn. Drawing
@@ -370,19 +376,27 @@ pub fn needs_draw(due: Option<UtcSeconds>, now: Option<UtcSeconds>) -> bool {
 /// the minute's start than this is drawn.
 const HOLD_BEFORE_S: i64 = MINUTE_S;
 
-/// How long from `now` until the start of the minute `due`: no time when it is already past.
-/// `now` keeps its milliseconds, so the wait ends on the minute's start.
+/// How long from `now` until `due`: no time when it is already past. `now` keeps its
+/// milliseconds, so the wait ends on the instant.
 pub fn wait_until(due: UtcSeconds, now: UtcMillis) -> Duration {
     let due_ms = due.0.saturating_mul(1000);
     Duration::from_millis(due_ms.saturating_sub(now.0).max(0) as u64)
 }
 
-/// When the dashboard next changes by itself after `seen.now`: at the end of the minute, which
-/// the clock changes on. A calendar's lines change on local hour boundaries, which are minute
-/// boundaries, so the minute's tick picks them up. None before a state and a clock reading.
-pub fn next_change(seen: &Seen) -> Option<UtcSeconds> {
-    let (_, now) = state_now(seen)?;
-    Some(now.next_minute())
+/// When the dashboard next changes by itself after `seen.now`: the earliest of what the widgets
+/// of `layout` say of themselves. The clock changes at the next minute; each calendar slot and
+/// the weather at their own times (`Calendars::changes_at`, `weather::changes_at`). None before
+/// a state and a clock reading, and when nothing on the layout changes with time alone.
+pub fn next_change(seen: &Seen, layout: &Layout, calendars: &Calendars) -> Option<UtcSeconds> {
+    let (state, now) = state_now(seen)?;
+    let clock = layout.has_clock().then(|| now.next_minute());
+    let weather = slots::weather(state)
+        .filter(|_| layout.has_weather())
+        .and_then(|forecast| weather::changes_at(&forecast, &state.context.tz, now));
+    [clock, weather, calendars.changes_at(seen, layout)]
+        .into_iter()
+        .flatten()
+        .min()
 }
 
 /// What the weather says at `seen.now`: none before a state and a clock reading, and none when
@@ -766,28 +780,51 @@ mod tests {
     }
 
     #[test]
-    fn the_dashboard_is_drawn_again_when_the_clock_leaves_the_minute_drawn() {
-        // Drawn for the minute from 600 s to 660 s.
-        let (start, due) = (600, 660);
-        let needs = |now| needs_draw(Some(UtcSeconds(due)), Some(UtcSeconds(now)));
-        assert!(!needs(start));
+    fn the_dashboard_is_drawn_again_when_the_clock_reaches_due_or_steps_back() {
+        // Looked at 630 s, in the minute from 600 s, with a change due at 660 s.
+        let (start, looked, due) = (600, 630, 660);
+        let needs = |now| {
+            needs_draw(
+                Some(UtcSeconds(due)),
+                Some(UtcSeconds(looked)),
+                Some(UtcSeconds(now)),
+            )
+        };
+        assert!(!needs(looked));
         assert!(!needs(due - 1));
         assert!(needs(due));
-        // A clock set forward past the minute's end is drawn.
+        // A clock set forward past due is drawn.
         assert!(needs(due + 30));
-        // A clock set back holds the minute drawn, up to the bound before its start.
+        // A clock set back holds what was drawn, up to the bound before the minute's start.
         assert!(!needs(start - 1));
         assert!(!needs(start - HOLD_BEFORE_S));
         // A second further back it is drawn.
         assert!(needs(start - HOLD_BEFORE_S - 1));
         assert!(needs(start - 7_200));
-        // The clock's first setting: there is a time, and nothing was drawn for one.
-        assert!(needs_draw(None, Some(UtcSeconds(start))));
+        // A due time far from the look is no matter to a clock that stays on course.
+        let late = |now| {
+            needs_draw(
+                Some(UtcSeconds(36_000)),
+                Some(UtcSeconds(looked)),
+                Some(UtcSeconds(now)),
+            )
+        };
+        assert!(!late(due) && !late(35_999) && late(36_000));
+        // With nothing changing by itself, only a step back draws.
+        let none = |now| needs_draw(None, Some(UtcSeconds(looked)), Some(UtcSeconds(now)));
+        assert!(!none(looked) && !none(1_000_000) && none(start - HOLD_BEFORE_S - 1));
+        // The clock's first setting: there is a time, and nothing was looked at for one.
+        assert!(needs_draw(None, None, Some(UtcSeconds(start))));
         // Before it there is no time to draw for.
-        assert!(!needs_draw(None, None));
+        assert!(!needs_draw(None, None, None));
         // The ends of the range do not panic.
-        for due in [i64::MIN, i64::MAX] {
-            let _ = needs_draw(Some(UtcSeconds(due)), Some(UtcSeconds(0)));
+        for at in [i64::MIN, i64::MAX] {
+            let _ = needs_draw(
+                Some(UtcSeconds(at)),
+                Some(UtcSeconds(at)),
+                Some(UtcSeconds(0)),
+            );
+            let _ = needs_draw(None, Some(UtcSeconds(0)), Some(UtcSeconds(at)));
         }
     }
 
@@ -801,5 +838,199 @@ mod tests {
         assert_eq!(wait(60, 60_020), 0);
         assert_eq!(wait(i64::MIN, i64::MAX), 0);
         assert!(wait(i64::MAX, i64::MIN) > 0);
+    }
+
+    /// What `next_change` is given: a home in UTC with the widgets in the slots named, and
+    /// calendar slots that hold `rows` rows.
+    struct Home<'a> {
+        state: DashState<'a>,
+        calendars: Calendars,
+    }
+
+    const HOUR_S: i64 = 3_600;
+    const DAY_S: i64 = 86_400;
+
+    fn at(h: i64, m: i64) -> UtcSeconds {
+        UtcSeconds(h * HOUR_S + m * 60)
+    }
+
+    fn timed(start: UtcSeconds, duration_min: u32, title: &'static str) -> Event<'static> {
+        Event {
+            when: When::Timed {
+                start,
+                duration_min,
+            },
+            tentative: false,
+            title,
+        }
+    }
+
+    fn home<'a>(widgets: Vec<(protocol::SlotId, Widget<'a>)>, rows: usize) -> Home<'a> {
+        let slots: Vec<Slot<'a>> = widgets
+            .into_iter()
+            .map(|(id, widget)| Slot { id, widget })
+            .collect();
+        Home {
+            state: DashState {
+                context: Context {
+                    now: UtcMillis(0),
+                    tz: TimeZone {
+                        offset_s: 0,
+                        next: None,
+                    },
+                },
+                layout: LayoutId::OVERVIEW,
+                slots: slots.into(),
+                locale: None,
+            },
+            calendars: Calendars::with_rows(
+                crate::calendar_widget::Rows {
+                    middle: rows,
+                    bottom: rows,
+                    quote_rows: 5,
+                },
+                None,
+            ),
+        }
+    }
+
+    fn clock_widget() -> Widget<'static> {
+        Widget::Clock(Clock {
+            today: day(0, "Thursday", "1 January"),
+            tomorrow: day(DAY_S * 1000, "Friday", "2 January"),
+        })
+    }
+
+    fn forecast(current: Option<protocol::weather::Reading>) -> Widget<'static> {
+        Widget::Weather(Forecast {
+            date: Date(0),
+            days: [protocol::weather::Day::EMPTY; protocol::weather::DAYS_MAX],
+            current,
+        })
+    }
+
+    /// A calendar of the first day with `events`.
+    fn calendar<'a>(events: &'a [Event<'a>]) -> Widget<'a> {
+        let zone = TimeZone {
+            offset_s: 0,
+            next: None,
+        };
+        let mut calendar = Calendar {
+            date: Date(0),
+            days: 1,
+            event_counts: [0; protocol::calendar::DAYS_MAX],
+            events: Events::from(events),
+        };
+        calendar.event_counts[0] = calendar.day_events(0, zone).count() as u16;
+        Widget::Calendar(calendar)
+    }
+
+    fn next(home: &Home, now: UtcSeconds) -> Option<UtcSeconds> {
+        let seen = Seen {
+            state: Some(&home.state),
+            now: Some(UtcMillis(now.0 * 1000)),
+            ..Seen::default()
+        };
+        next_change(&seen, &Layout::of(seen.state), &home.calendars)
+    }
+
+    #[test]
+    fn a_calendar_with_no_clock_wakes_at_its_own_change() {
+        // Three events for two rows: the first, ending at 09:20, gives up its row at 10:00.
+        let events = [
+            timed(at(8, 50), 30, "A"),
+            timed(at(12, 0), 60, "B"),
+            timed(at(13, 0), 60, "C"),
+        ];
+        let short = home(vec![(overview::MIDDLE_1, calendar(&events))], 2);
+        assert_eq!(next(&short, at(9, 30)), Some(at(10, 0)));
+        // On a day that fits, the next local midnight.
+        let fits = home(vec![(overview::MIDDLE_1, calendar(&events))], 13);
+        assert_eq!(next(&fits, at(9, 30)), Some(UtcSeconds(DAY_S)));
+    }
+
+    #[test]
+    fn a_clock_wakes_at_the_next_minute() {
+        let events = [timed(at(8, 50), 30, "A")];
+        let both = home(
+            vec![
+                (overview::TOP_1, clock_widget()),
+                (overview::MIDDLE_1, calendar(&events)),
+            ],
+            13,
+        );
+        let now = UtcSeconds(9 * HOUR_S + 30 * 60 + 17);
+        assert_eq!(next(&both, now), Some(at(9, 31)));
+        let alone = home(vec![(overview::TOP_1, clock_widget())], 13);
+        assert_eq!(next(&alone, now), Some(at(9, 31)));
+    }
+
+    #[test]
+    fn the_weather_wakes_at_midnight_or_when_its_reading_ends() {
+        let plain = home(vec![(overview::TOP_2, forecast(None))], 13);
+        assert_eq!(next(&plain, at(9, 30)), Some(UtcSeconds(DAY_S)));
+        let reading = protocol::weather::Reading {
+            degrees: 20,
+            observed: at(9, 0),
+        };
+        let read = home(vec![(overview::TOP_2, forecast(Some(reading)))], 13);
+        let shown_for = protocol::weather::CURRENT_SHOWN_FOR_S;
+        assert_eq!(
+            next(&read, at(9, 30)),
+            Some(at(9, 0) + (shown_for + 1)).map(|t| t.minute_at_or_after())
+        );
+        // A reading not yet shown starts the wake before it does.
+        assert_eq!(next(&read, at(8, 0)), Some(at(8, 55)));
+        // A forecast that is stale gives nothing.
+        assert_eq!(next(&plain, UtcSeconds(2 * DAY_S)), None);
+    }
+
+    #[test]
+    fn nothing_that_changes_by_itself_gives_none() {
+        let empty = home(vec![], 13);
+        assert_eq!(next(&empty, at(9, 30)), None);
+        let events = [timed(at(8, 50), 30, "A")];
+        // A calendar gone stale and a state before a clock reading say nothing either.
+        let stale = home(vec![(overview::MIDDLE_1, calendar(&events))], 13);
+        assert_eq!(next(&stale, UtcSeconds(2 * DAY_S)), None);
+        let seen = Seen {
+            state: Some(&stale.state),
+            ..Seen::default()
+        };
+        let layout = Layout::of(seen.state);
+        assert_eq!(next_change(&seen, &layout, &stale.calendars), None);
+        assert_eq!(
+            next_change(&Seen::default(), &layout, &stale.calendars),
+            None
+        );
+    }
+
+    #[test]
+    fn the_earliest_change_wins() {
+        let events = [
+            timed(at(8, 50), 30, "A"),
+            timed(at(12, 0), 60, "B"),
+            timed(at(13, 0), 60, "C"),
+        ];
+        let reading = protocol::weather::Reading {
+            degrees: 20,
+            observed: at(9, 0),
+        };
+        let mixed = |weather| {
+            home(
+                vec![
+                    (overview::TOP_2, weather),
+                    (overview::MIDDLE_1, calendar(&events)),
+                ],
+                2,
+            )
+        };
+        // The calendar's 10:00 comes before the weather's midnight.
+        assert_eq!(next(&mixed(forecast(None)), at(9, 30)), Some(at(10, 0)));
+        // The reading not yet shown comes before the calendar's 10:00.
+        assert_eq!(
+            next(&mixed(forecast(Some(reading))), at(8, 0)),
+            Some(at(8, 55))
+        );
     }
 }
