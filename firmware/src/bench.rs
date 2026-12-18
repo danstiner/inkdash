@@ -163,7 +163,7 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
 
     loads(&mut dev, pipe.shown())?;
     alloc::mark("loads");
-    turns(&mut pipe, &mut sample, &mut dev, &zones)?;
+    turns(&mut pipe, &mut sample, &mut dev)?;
     at_rest();
     stack("slint thread");
     #[cfg(feature = "clock")]
@@ -514,7 +514,6 @@ fn turns(
     pipe: &mut Pipeline<ui::App>,
     sample: &mut Sample,
     dev: &mut Device,
-    zones: &Zones,
 ) -> anyhow::Result<()> {
     let mut page = Gallery::default();
     for turn in 0..turn_count() {
@@ -533,8 +532,15 @@ fn turns(
                 loaded: &mut loaded,
                 waits: &mut waits,
             };
-            let (updates, streamed) = timed
-                .stream(|rows| pipe.redraw_with(|app| page.apply_with(app, sample), zones, rows));
+            // The page is drawn as the product draws a turn: its change first, then the cuts the
+            // changed app asks for.
+            page.apply_with(pipe.next(), sample);
+            let cut = ui::cuts(pipe.next());
+            let zones = Zones {
+                pictures: &[],
+                cut: &cut,
+            };
+            let (updates, streamed) = timed.stream(|rows| pipe.redraw_with(|_| {}, &zones, rows));
             let draw = t.elapsed();
             #[cfg(feature = "profile")]
             log_split(page.name(), draw, &profile::stop());

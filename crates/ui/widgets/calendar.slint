@@ -31,7 +31,8 @@ export global CalendarText {
 
 // A time and the title, and after the title the words of an event that began on an earlier
 // day, which have no time before them. The title is cut short with an ellipsis when it does
-// not leave room for the words, which are always whole.
+// not leave room for the words, which are always whole. A row without words gives its title all
+// the room, and measures nothing.
 component EventRow inherits Rectangle {
     in property <CalendarLine> line;
     property <length> title-column: CalendarText.lead-width + Space.s;
@@ -45,7 +46,7 @@ component EventRow inherits Rectangle {
     }
     title := BodyRegular {
         x: root.title-column;
-        width: max(0, min(Size.up(self.preferred-width), parent.width - self.x - suffix.width));
+        width: root.line.suffix == "" ? max(0, parent.width - self.x) : max(0, min(Size.up(self.preferred-width), parent.width - self.x - suffix.width));
         height: parent.height;
         elide: true;
         text: root.line.text;
@@ -53,7 +54,7 @@ component EventRow inherits Rectangle {
     }
     suffix := BodyRegular {
         x: title.x + title.width;
-        width: Size.up(self.preferred-width);
+        width: root.line.suffix == "" ? 0 : Size.up(self.preferred-width);
         height: parent.height;
         text: root.line.suffix;
         vertical-alignment: center;

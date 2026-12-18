@@ -282,13 +282,17 @@ pub struct Sample {
 }
 
 impl Sample {
-    /// A sample for `app`, which `show` then gives all of it.
+    /// A sample for `app`, which `show` then gives all of it. The calendars' time column is
+    /// measured here.
     pub fn new(app: &App) -> Self {
+        let home = sample_state();
+        let mut calendars = Calendars::new(app, None);
+        calendars.measure_lead(Some(&home), |t| app.body_width(t));
         Sample {
-            home: sample_state(),
+            home,
             widest: Widest::new(app.measure_clock_digits()),
             weather: Shown::new(),
-            calendars: Calendars::new(app, None),
+            calendars,
         }
     }
 

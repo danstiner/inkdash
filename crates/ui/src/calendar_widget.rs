@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use localepack::Strings;
 use protocol::overview::{BOTTOM_1, BOTTOM_4, MIDDLE_1, MIDDLE_3};
-use protocol::{Locale, UtcSeconds, write_time};
+use protocol::{DashState, Locale, UtcSeconds, write_time};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::App;
@@ -75,6 +75,13 @@ impl Shown {
     /// [`Self::with_rows`] with the rows the app's slots hold.
     pub fn new(app: &App, pack: Option<Strings<'static>>) -> Self {
         Self::with_rows(Rows::of(app), pack)
+    }
+
+    /// Measures the time column for the locale of `state`, so that a later [`Self::update`] for
+    /// the same locale measures nothing. `measure` is the one `update` takes.
+    pub fn measure_lead(&mut self, state: Option<&DashState<'_>>, measure: impl Fn(&str) -> f32) {
+        let locale = state.and_then(|state| state.locale.as_ref());
+        self.dirty |= self.lead.keep(locale, &measure);
     }
 
     /// Keeps the lines each calendar slot of `layout` shows at `seen.now`, none for a slot with
@@ -605,7 +612,7 @@ impl std::fmt::Write for Text {
 mod tests {
     use std::cell::Cell;
 
-    use protocol::{DashState, UtcMillis};
+    use protocol::UtcMillis;
 
     use super::*;
     use crate::dashboard::{next_change, sample_state};
