@@ -27,16 +27,16 @@ ci.screen_update.model_ms 1024
 # `looks`, and the memory floors. `reduce_us` and `diff_us` are the slowest of their cases; `reduce_cut_us` is the clock's cut path alone.
 # A case whose name ends in `+` is logged, not budgeted.
 device.page.controls.cold_us 1234917
-device.page.controls.warm_us 358116
-device.page.controls.turn_ms 1916
+device.page.controls.warm_us 345964
+device.page.controls.turn_ms 1745
 
-device.page.dashboard.cold_us 1703701
-device.page.dashboard.warm_us 505984
-device.page.dashboard.turn_ms 2320
+device.page.dashboard.cold_us 1521242
+device.page.dashboard.warm_us 446460
+device.page.dashboard.turn_ms 2101
 
-device.page.type.cold_us 2209212
-device.page.type.warm_us 596239
-device.page.type.turn_ms 2124
+device.page.type.cold_us 1978886
+device.page.type.warm_us 545634
+device.page.type.turn_ms 1893
 
 device.pure.reduce_us 131712
 device.pure.reduce_cut_us 132850

@@ -229,11 +229,10 @@ fn pure_cases() {
 
 /// The stack of a cold draw's thread, internal like the Slint thread's. The cold draws come
 /// first, when internal RAM still has a block this big in one piece; a page drawn for the
-/// first time on a new thread goes deeper than one drawn after the caches are warm. The
-/// network code linked into the build takes internal RAM even with the radio off and leaves
-/// no block much over 90 KB here, so the stack is about a third more than the deepest cold
-/// draw measured.
-const COLD_STACK: usize = 88 * 1024;
+/// first time on a new thread goes deeper than one drawn after the caches are warm. With the
+/// 32 KB instruction cache and the network code linked in, internal RAM has no block much over
+/// 76 KB here, and the deepest cold draw measured takes about 66 KB.
+const COLD_STACK: usize = 72 * 1024;
 
 /// The cold draws of every page, each on a thread of its own, and the warm ones, here on this
 /// thread, which has the fonts. They come before the cases that break the heap up, because a
