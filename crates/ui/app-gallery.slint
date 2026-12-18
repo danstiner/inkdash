@@ -25,7 +25,7 @@ export component App inherits Window {
     in property <View> view;
     // The dashboard's layout, by exact name; use `App::show_layout` for a name that may be unknown.
     in property <string> layout: "overview";
-    // The widget in each slot of the layout; `ui::app` sets `dashboard::WIDGETS`.
+    // The widget in each slot of the layout; `ui::dashboard::show` sets its rows from the state.
     in property <[WidgetKind]> widgets;
     // The widths of the texts Size.lead and Size.pager-number must hold; tests/slint/tokens.rs reads them.
     out property <length> lead-text-width: probes.lead-width;
