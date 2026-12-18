@@ -30,9 +30,9 @@ device.page.controls.cold_us 1234917
 device.page.controls.warm_us 358116
 device.page.controls.turn_ms 1916
 
-device.page.dashboard.cold_us 630316
-device.page.dashboard.warm_us 261237
-device.page.dashboard.turn_ms 1628
+device.page.dashboard.cold_us 1720728
+device.page.dashboard.warm_us 500133
+device.page.dashboard.turn_ms 2353
 
 device.page.type.cold_us 2209212
 device.page.type.warm_us 596239
