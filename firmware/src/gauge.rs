@@ -62,11 +62,11 @@ impl Monitor {
                 Some(mv)
             }
             Ok(None) => {
-                self.adc_failed("no readings");
+                self.adc_failed(&"voltage out of range");
                 None
             }
             Err(e) => {
-                self.adc_failed(&format!("{e:?}"));
+                self.adc_failed(&e);
                 None
             }
         };
@@ -78,8 +78,10 @@ impl Monitor {
                 Some(status)
             }
             Err(e) => {
-                if let Some(Note::First) = self.charger_errors.failed(Instant::now()) {
-                    log::warn!("battery: charger: {e:?}");
+                match self.charger_errors.failed(Instant::now()) {
+                    Some(Note::First) => log::warn!("battery: charger: {e:?}"),
+                    Some(still) => log::warn!("battery: charger still failing, {still}"),
+                    None => {}
                 }
                 None
             }
@@ -89,9 +91,11 @@ impl Monitor {
         reading
     }
 
-    fn adc_failed(&mut self, why: &str) {
-        if let Some(Note::First) = self.adc_errors.failed(Instant::now()) {
-            log::warn!("battery: voltage: {why}");
+    fn adc_failed(&mut self, why: &dyn std::fmt::Display) {
+        match self.adc_errors.failed(Instant::now()) {
+            Some(Note::First) => log::warn!("battery: voltage: {why}"),
+            Some(still) => log::warn!("battery: voltage still failing, {still}"),
+            None => {}
         }
     }
 
@@ -147,11 +151,10 @@ impl Meter {
         self.switch.set_high()?;
         std::thread::sleep(SETTLE);
         let readings = self.readings();
-        // Off again whatever the readings did; a failure to switch off is the more urgent one.
-        let off = self.switch.set_low();
-        let readings = readings?;
-        off?;
-        Ok(battery::millivolts(&readings))
+        // Off again whatever the readings did. A failure to switch off is reported first: the
+        // divider would drain the battery.
+        self.switch.set_low()?;
+        Ok(battery::millivolts(&readings?))
     }
 
     fn readings(&mut self) -> Result<[u16; READINGS], EspError> {

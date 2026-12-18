@@ -185,12 +185,12 @@ fn start() -> anyhow::Result<()> {
         touch_int,
         meter,
     } = i2c.open()?;
-    let Some(gt) = find_touch(&mut i2c) else {
-        // The UI runs without touch; this task only keeps the bus.
-        idle();
-    };
-    log::debug!("touch controller found");
-    worker.run(i2c, gt, touch_int, gauge::Monitor::new(meter))
+    // Without touch the UI still runs, and this task still reads the sensor and the battery.
+    let touch = find_touch(&mut i2c).map(|gt| (gt, touch_int));
+    if touch.is_some() {
+        log::debug!("touch controller found");
+    }
+    worker.run(i2c, touch, gauge::Monitor::new(meter))
 }
 
 /// Starts Wi-Fi and the link when both groups of settings are there; otherwise stays offline.

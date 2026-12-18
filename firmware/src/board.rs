@@ -148,9 +148,10 @@ pub struct Board {
     pub twdt: Option<esp_idf_svc::hal::task::watchdog::TWDT<'static>>,
 }
 
-/// The I2C bus, the touch INT pin and the battery's ADC pin and load switch, which the main task
-/// opens once the UI thread is away. The controller reads its I2C address from the INT level while it resets, and `Touch` leaves a
-/// pull on the pin, so a later controller reset must reconfigure it first.
+/// The I2C bus, the touch INT pin and the battery's ADC pin and load switch, which the main
+/// task opens once the UI thread is away. The controller reads its I2C address from the INT
+/// level while it resets, and `Touch` leaves a pull on the pin, so a later controller reset
+/// must reconfigure it first.
 pub struct I2cParts {
     i2c: I2C0<'static>,
     sda: Gpio19<'static>,

@@ -98,6 +98,30 @@ impl Touch {
     }
 }
 
+/// The wait for a board without a touch controller: a timeout or a `wake`, with no bus read.
+pub struct Pause {
+    timer: EspAsyncTimer,
+}
+
+impl Pause {
+    pub fn new() -> Result<Self, EspError> {
+        Ok(Pause {
+            timer: EspTaskTimerService::new()?.timer_async()?,
+        })
+    }
+
+    /// Waits up to `timeout`, or until a `wake`.
+    pub fn wait(&mut self, timeout: Duration, wake: &Notification) {
+        let mut limit = pin!(self.timer.after(timeout));
+        block_on(poll_fn(|cx| {
+            if wake.poll_wait(cx).is_ready() {
+                return Poll::Ready(());
+            }
+            limit.as_mut().poll(cx).map(|_| ())
+        }));
+    }
+}
+
 /// For the taps run: the longest time from a wake to the end of its read.
 #[derive(Default)]
 pub struct Stats {

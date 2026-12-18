@@ -20,7 +20,7 @@ use sht4x::schedule::{Schedule, Step};
 
 use crate::gauge::{self, Monitor};
 use crate::live::Update;
-use crate::touch::{Stamped, Stats, Touch};
+use crate::touch::{Pause, Stamped, Stats, Touch};
 
 /// Above Wi-Fi's 23: a late touch is felt, and Wi-Fi tolerates a few milliseconds. The task
 /// sleeps on the touch interrupt and runs a few short I2C transfers per wake.
@@ -201,12 +201,12 @@ impl Io {
 
 impl Worker {
     /// Runs on the main task, which ESP-IDF pins to core 0 (`CONFIG_ESP_MAIN_TASK_AFFINITY`):
-    /// the touch interrupt is installed from here, so its handler runs there.
+    /// the touch interrupt is installed from here, so its handler runs there. Without a touch
+    /// controller the thread still runs the sensor and battery schedules.
     pub fn run(
         mut self,
         mut i2c: I2cDriver<'static>,
-        gt: Gt911,
-        pin: AnyInputPin<'static>,
+        touch: Option<(Gt911, AnyInputPin<'static>)>,
         mut battery: Monitor,
     ) -> ! {
         // SAFETY: a null handle names the calling task, and the priority is below
@@ -215,12 +215,22 @@ impl Worker {
         // SAFETY: a null handle names the calling task.
         let priority = unsafe { sys::uxTaskPriorityGet(std::ptr::null_mut()) };
         log::info!("io thread on core {:?}, priority {priority}", cpu::core());
-        let mut touch = match Touch::new(&mut i2c, pin, gt) {
-            Ok(touch) => touch,
+        let mut touch = touch.and_then(|(gt, pin)| match Touch::new(&mut i2c, pin, gt) {
+            Ok(touch) => Some(touch),
             Err(e) => {
-                log::error!("touch: {e:?}");
-                crate::idle();
+                log::error!("touch: {e:?}; running without touch");
+                None
             }
+        });
+        let mut pause = match touch {
+            Some(_) => None,
+            None => match Pause::new() {
+                Ok(pause) => Some(pause),
+                Err(e) => {
+                    log::error!("io thread timer: {e:?}");
+                    crate::idle();
+                }
+            },
         };
         let shared = self.shared.clone();
         // The first reading is taken now, so the UI has one before the first minute is out.
@@ -235,24 +245,30 @@ impl Worker {
                 .deadline()
                 .min(battery_due)
                 .saturating_sub(epoch.elapsed());
-            match touch.next(&mut i2c, wait, &shared.wake, &shared.stats) {
-                Ok(report) => {
-                    if let Some(n) = failing.recovered() {
-                        log::info!("touch working again after {n} errors");
-                    }
-                    if let Some(report) = report {
-                        self.send(report);
+            match (&mut touch, &mut pause) {
+                (Some(touch), _) => {
+                    match touch.next(&mut i2c, wait, &shared.wake, &shared.stats) {
+                        Ok(report) => {
+                            if let Some(n) = failing.recovered() {
+                                log::info!("touch working again after {n} errors");
+                            }
+                            if let Some(report) = report {
+                                self.send(report);
+                            }
+                        }
+                        Err(e) => {
+                            match failing.failed(Instant::now()) {
+                                Some(Note::First) => log::error!("touch: {e:?}"),
+                                Some(still) => log::error!("touch still failing, {still}"),
+                                None => {}
+                            }
+                            // A failing bus returns at once; do not spin on it.
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
                     }
                 }
-                Err(e) => {
-                    match failing.failed(Instant::now()) {
-                        Some(Note::First) => log::error!("touch: {e:?}"),
-                        Some(still) => log::error!("touch still failing, {still}"),
-                        None => {}
-                    }
-                    // A failing bus returns at once; do not spin on it.
-                    std::thread::sleep(Duration::from_millis(10));
-                }
+                (None, Some(pause)) => pause.wait(wait, &shared.wake),
+                (None, None) => unreachable!("a pause is made when there is no touch"),
             }
             sht = self.step(sht, &mut i2c, epoch);
             if epoch.elapsed() >= battery_due {
