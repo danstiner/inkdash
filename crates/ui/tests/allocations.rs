@@ -160,20 +160,21 @@ fn the_calendar_lists_and_their_wake_up_allocate_nothing() {
         tentative: true,
         title: "",
     };
-    let list = [&list[..], &[tomorrow]].concat();
-    let mut counts = [0; DAYS_MAX];
-    counts[0] = 40;
-    counts[1] = 1;
-    let calendar = Calendar {
-        date: day,
-        days: 2,
-        event_counts: counts,
-        events: Events::from(&list[..]),
-    };
+    // The wire's order: the all-day event first.
+    let list = [&[tomorrow][..], &list[..]].concat();
     let zone = TimeZone {
         offset_s: 5 * 3600 + 1800,
         next: None,
     };
+    let mut calendar = Calendar {
+        date: day,
+        days: 2,
+        event_counts: [0; DAYS_MAX],
+        events: Events::from(&list[..]),
+    };
+    for i in 0..2 {
+        calendar.event_counts[i] = calendar.day_events(i, zone).count() as u16;
+    }
     let mut out = String::with_capacity(4096);
 
     let before = calls();

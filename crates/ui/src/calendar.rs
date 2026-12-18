@@ -17,9 +17,10 @@ use crate::strings::{Key, text};
 /// date arithmetic alone. A calendar that does not cover today gives an empty TODAY.
 ///
 /// Today's rows run in the order of the wire: all-day events, then timed ones by start. When
-/// they run out, events that are over give up their rows, earliest first and only as many as
-/// needed, and if that is not enough the last row is a [`More`]. An event is over from the first
-/// local hour boundary at or after its end, so the list changes at most once an hour. TOMORROW
+/// they run out, events that are over give up their rows, those that ended first and only as
+/// many as needed, and if that is not enough the last row is a [`More`]. An event is over from
+/// the first local hour boundary at or after its end, so the list changes at most once an hour,
+/// and an event that has given up its row never gets it back. TOMORROW
 /// follows only when all of today's events are listed and its label and a row still fit, so
 /// today never gives up a row for it.
 ///
@@ -43,7 +44,10 @@ pub fn view<'a>(
     let over_by = hour_before(zone, now);
     let plan = Plan::of(&calendar, i, zone, over_by, rows);
     let used = if plan.count == 0 {
-        today.push(Line::Quote(empty_day::quote(pack, zone.date_at(now))));
+        // The quote is shown only where all its rows are.
+        if rows >= QUOTE_ROWS {
+            today.push(Line::Quote(empty_day::quote(pack, zone.date_at(now))));
+        }
         QUOTE_ROWS
     } else {
         plan.fill(&mut today, &calendar, i, zone, over_by, pack);
@@ -139,7 +143,7 @@ pub enum Lead {
 }
 
 /// How many events a list leaves out, written through [`Display`](fmt::Display) with the
-/// pack's pattern: its `{}` is replaced by the number in ASCII digits. A pattern with no `{}`
+/// pack's pattern: each `{}` is replaced by the number in ASCII digits. A pattern with no `{}`
 /// is written as it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct More<'a> {
@@ -151,16 +155,21 @@ pub struct More<'a> {
 
 impl fmt::Display for More<'_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.pattern.split_once("{}") {
-            Some((before, after)) => write!(out, "{before}{}{after}", self.count),
-            None => out.write_str(self.pattern),
+        for (i, part) in self.pattern.split("{}").enumerate() {
+            if i > 0 {
+                write!(out, "{}", self.count)?;
+            }
+            out.write_str(part)?;
         }
+        Ok(())
     }
 }
 
 /// When the view next changes by itself, after `now`: the next local midnight; going stale;
-/// and, on a day whose rows have run out, the first local hour boundary at or after the end of
-/// the earliest-ending event in the list that is not over. `None` when there is nothing to
+/// and, on a day whose rows are short even with every over event given up, the first local hour
+/// boundary at or after the end of the earliest-ending event that is not over, listed or not,
+/// as that is when another event may give up its row. It may name a time at which the view
+/// turns out the same, but never one later than a change. `None` when there is nothing to
 /// show. `rows` is as for [`view`].
 pub fn changes_at(
     calendar: Option<&Calendar<'_>>,
@@ -175,9 +184,8 @@ pub fn changes_at(
     if let Some(i) = today_in(&calendar, zone, now) {
         let over_by = hour_before(zone, now);
         let plan = Plan::of(&calendar, i, zone, over_by, rows);
-        if plan.ran_out {
-            let ends = plan
-                .listed(&calendar, i, zone, over_by)
+        if plan.short {
+            let ends = entries(&calendar, i, zone, over_by)
                 .filter(|entry| !entry.over)
                 .filter_map(|entry| entry.end)
                 .min();
@@ -211,10 +219,13 @@ fn today_in(calendar: &Calendar<'_>, zone: &TimeZone, now: UtcSeconds) -> Option
 struct Plan {
     /// The day's events: those sent, or the day's count if that is more.
     count: usize,
-    /// The rows without any event giving one up were too few.
-    ran_out: bool,
-    /// How many over events give up their row, earliest first.
+    /// Every over event gives up its row and the rows are still too few, so an event that is
+    /// not over yet will give up its row when it is.
+    short: bool,
+    /// How many over events give up their row, those that ended first.
     drops: usize,
+    /// The last of those, by end and then place: the over events up to it give up their rows.
+    cut: Option<(UtcSeconds, usize)>,
     /// How many events are listed after the drops.
     listed: usize,
     /// The count of the last row, if the list needs one.
@@ -239,6 +250,15 @@ impl Plan {
         let need = (sent + usize::from(left_out)).saturating_sub(rows);
         let drops = need.min(over);
         let kept = sent - drops;
+        // The dropped are the `drops` smallest by end, found one at a time.
+        let mut cut = None;
+        for _ in 0..drops {
+            cut = entries(calendar, i, zone, over_by)
+                .enumerate()
+                .filter_map(|(place, entry)| entry.over.then_some((entry.end?, place)))
+                .filter(|key| cut.is_none_or(|last| *key > last))
+                .min();
+        }
         // No rows, no lines, and no last row to count them in.
         let last_row = rows > 0 && (left_out || kept > rows);
         let listed = match rows {
@@ -248,8 +268,9 @@ impl Plan {
         };
         Plan {
             count,
-            ran_out: need > 0,
+            short: need > drops,
             drops,
+            cut,
             listed,
             more: last_row.then(|| count - listed),
         }
@@ -268,13 +289,17 @@ impl Plan {
         zone: &TimeZone,
         over_by: UtcSeconds,
     ) -> impl Iterator<Item = Entry<'a>> + use<'a> {
-        let mut drops = self.drops;
+        let cut = self.cut;
         entries(calendar, i, zone, over_by)
-            .filter(move |entry| {
-                let dropped = entry.over && drops > 0;
-                drops -= usize::from(dropped);
+            .enumerate()
+            .filter(move |(place, entry)| {
+                let dropped = entry
+                    .end
+                    .zip(cut)
+                    .is_some_and(|(end, cut)| entry.over && (end, *place) <= cut);
                 !dropped
             })
+            .map(|(_, entry)| entry)
             .take(self.listed)
     }
 
@@ -382,17 +407,40 @@ fn entries<'a>(
     pass(true).chain(pass(false))
 }
 
-/// The last local hour boundary (`hh:00`) at or before `at`.
+/// The last local hour boundary (`hh:00`) at or before `at`. A clock change that is not a whole
+/// hour moves the boundaries, so one the change has passed over is not one.
 fn hour_before(zone: &TimeZone, at: UtcSeconds) -> UtcSeconds {
-    // Zones are a whole number of minutes from UTC, so the seconds are the same in UTC.
-    let into_hour = i64::from(zone.minute_of_day_at(at) % 60) * 60 + at.0.rem_euclid(60);
-    at - into_hour
+    let mut at = at;
+    loop {
+        let before = at - into_hour(zone, at);
+        if into_hour(zone, before) == 0 {
+            return before;
+        }
+        // The change came between, so the boundary is by the offset before it.
+        at = zone.next.map_or(before, |change| change.at - 1);
+    }
 }
 
 /// The first local hour boundary at or after `at`.
 fn hour_at_or_after(zone: &TimeZone, at: UtcSeconds) -> UtcSeconds {
-    let before = hour_before(zone, at);
-    if before == at { at } else { before + 3600 }
+    let mut at = at;
+    loop {
+        let after = at + (3600 - into_hour(zone, at)) % 3600;
+        if into_hour(zone, after) == 0 {
+            return after;
+        }
+        // The change came between, so look again from it, by the offset after it.
+        at = match zone.next {
+            Some(change) if change.at > at => change.at,
+            _ => after,
+        };
+    }
+}
+
+/// The seconds from the last local hour boundary to `at`, by the offset in force at `at`.
+fn into_hour(zone: &TimeZone, at: UtcSeconds) -> i64 {
+    // Zones are a whole number of minutes from UTC, so the seconds are the same in UTC.
+    i64::from(zone.minute_of_day_at(at) % 60) * 60 + at.0.rem_euclid(60)
 }
 
 #[cfg(test)]
@@ -441,14 +489,26 @@ mod tests {
         }
     }
 
-    /// Four hours behind UTC; at 02:00 local on the 8th of March the clocks go forward to
-    /// 03:00 (06:00Z), so that day has 23 hours.
+    /// Five hours behind UTC; at 02:00 local on the 8th of March the clocks go forward to
+    /// 03:00 (07:00Z), so that day has 23 hours.
     fn short_day() -> TimeZone {
         TimeZone {
             offset_s: -5 * 3600,
             next: Some(TimeZoneChange {
                 at: utc(2026, 3, 8, 7, 0),
                 offset_s: -4 * 3600,
+            }),
+        }
+    }
+
+    /// Ten and a half hours ahead; at 02:00 local on the 11th of June the clocks go forward by
+    /// half an hour, to 02:30 and eleven hours ahead (15:30Z on the 10th).
+    fn half_hour_change() -> TimeZone {
+        TimeZone {
+            offset_s: 10 * 3600 + 1800,
+            next: Some(TimeZoneChange {
+                at: utc(2026, 6, 10, 15, 30),
+                offset_s: 11 * 3600,
             }),
         }
     }
@@ -881,7 +941,15 @@ mod tests {
     #[test]
     fn a_list_changes_only_where_changes_at_says() {
         let titles: Vec<String> = (0..30).map(|n| format!("E{n}")).collect();
-        for (zone, rows) in [(UTC, 8), (UTC, 13), (half_hour(), 8), (zone(-5), 6)] {
+        for (zone, rows) in [
+            (UTC, 8),
+            (UTC, 13),
+            (half_hour(), 8),
+            (zone(-5), 6),
+            (UTC, 3),
+            (UTC, 4),
+            (half_hour(), 5),
+        ] {
             // Events from local midnight, every 45 minutes, of 20 to 95 minutes.
             let midnight = zone.day_start(D());
             let events: Vec<Event> = (0..30)
@@ -915,6 +983,99 @@ mod tests {
             // About one a local hour, and the last is the midnight.
             assert!((10..=26).contains(&wakes), "{wakes}");
         }
+    }
+
+    #[test]
+    fn an_event_cut_off_below_the_last_row_can_change_the_list_first() {
+        let events = [
+            timed(at(8, 0), 12 * 60, "A"),
+            timed(at(8, 30), 11 * 60 + 30, "B"),
+            timed(at(9, 0), 10, "C"),
+            timed(at(9, 30), 10 * 60 + 30, "D"),
+        ];
+        let c = calendar(D(), 1, &events[..], &UTC);
+        assert_eq!(
+            today_at(&c, &UTC, at(9, 5), 3),
+            ["08:00 A", "08:30 B", "+2 more"]
+        );
+        // C ends at 09:10, so it is over, and gives up its row, at 10:00.
+        assert_eq!(changes_at(Some(&c), &UTC, at(9, 5), 3), Some(at(10, 0)));
+        assert_eq!(
+            today_at(&c, &UTC, at(10, 0), 3),
+            ["08:00 A", "08:30 B", "09:30 D"]
+        );
+        // With nothing more to give up there is no wake before midnight.
+        assert_eq!(
+            changes_at(Some(&c), &UTC, at(10, 0), 3),
+            Some(utc(2026, 6, 11, 0, 0))
+        );
+    }
+
+    #[test]
+    fn a_half_hour_clock_change_wakes_on_local_boundaries_ahead_of_now() {
+        let zone = half_hour_change();
+        let change = zone.next.unwrap().at;
+        // 14:30Z is 01:00 local; the next boundary is 03:00 local, 16:00Z, as 02:00 is skipped.
+        assert_eq!(hour_before(&zone, change), utc(2026, 6, 10, 14, 30));
+        assert_eq!(hour_before(&zone, change + 600), utc(2026, 6, 10, 14, 30));
+        assert_eq!(
+            hour_before(&zone, change + 1800),
+            utc(2026, 6, 10, 15, 30) + 1800
+        );
+        assert_eq!(
+            hour_at_or_after(&zone, utc(2026, 6, 10, 14, 31)),
+            utc(2026, 6, 10, 16, 0)
+        );
+        assert_eq!(hour_at_or_after(&zone, change), utc(2026, 6, 10, 16, 0));
+        // Wake after wake from local midnight to the next, each on a boundary and ahead.
+        let titles: Vec<String> = (0..30).map(|n| format!("E{n}")).collect();
+        let first = zone.date_at(utc(2026, 6, 10, 10, 0));
+        let midnight = zone.day_start(first);
+        let events: Vec<Event> = (0..30)
+            .map(|n| timed(midnight + n * 2400, 90, &titles[n as usize]))
+            .collect();
+        let c = calendar(first, 2, &events, &zone);
+        let end = zone.day_start(first.saturating_add(1));
+        let mut now = midnight;
+        let mut wakes = 0;
+        while now < end {
+            let wake = changes_at(Some(&c), &zone, now, 4).unwrap();
+            assert!(wake > now, "{now} wakes at {wake}");
+            assert!(wake == end || into_hour(&zone, wake) == 0, "{wake}");
+            now = wake;
+            wakes += 1;
+            assert!(wakes < 40);
+        }
+    }
+
+    #[test]
+    fn events_that_gave_up_their_rows_stay_given_up_and_the_earliest_ended_go_first() {
+        let events = [
+            timed(at(8, 0), 6 * 60, "A"), // ends 14:00
+            timed(at(9, 0), 60, "B"),     // ends 10:00
+            timed(at(15, 0), 60, "C"),
+            timed(at(16, 0), 60, "D"),
+            timed(at(17, 0), 60, "E"),
+        ];
+        let c = calendar(D(), 1, &events[..], &UTC);
+        let rows = 4;
+        assert_eq!(
+            today_at(&c, &UTC, at(9, 30), rows),
+            ["08:00 A", "09:00 B", "15:00 C", "+2 more"]
+        );
+        let b_gone = ["08:00 A", "15:00 C", "16:00 D", "17:00 E"];
+        for now in [at(11, 0), at(13, 59), at(14, 0), at(14, 30)] {
+            assert_eq!(today_at(&c, &UTC, now, rows), b_gone, "{now}");
+        }
+        // A goes only when another row is needed.
+        assert_eq!(
+            today_at(&c, &UTC, at(14, 0), 3),
+            ["15:00 C", "16:00 D", "17:00 E"]
+        );
+        assert_eq!(
+            changes_at(Some(&c), &UTC, at(14, 0), rows),
+            Some(utc(2026, 6, 11, 0, 0))
+        );
     }
 
     #[test]
@@ -1087,6 +1248,13 @@ mod tests {
         let events = [timed(at(9, 0), 60, "A")];
         let c = calendar(D(), 1, &events[..], &UTC);
         assert!(today_at(&c, &UTC, at(7, 0), 0).is_empty());
+        // A day with nothing shows its quote only where it has all its rows.
+        let empty = calendar(D(), 1, &[], &UTC);
+        for rows in 0..QUOTE_ROWS {
+            assert!(today_at(&empty, &UTC, at(7, 0), rows).is_empty(), "{rows}");
+            assert_eq!(tomorrow_at(&empty, &UTC, at(7, 0), rows), None);
+        }
+        assert_eq!(today_at(&empty, &UTC, at(7, 0), QUOTE_ROWS).len(), 1);
         // More rows than a list holds are cut to what it holds.
         let v = view(Some(&c), &UTC, at(7, 0), None, 1000).unwrap();
         assert_eq!(v.today.lines().count(), 1);
@@ -1098,5 +1266,7 @@ mod tests {
         assert_eq!(more("+{} more").to_string(), "+12 more");
         assert_eq!(more("{} weitere").to_string(), "12 weitere");
         assert_eq!(more("mehr").to_string(), "mehr");
+        assert_eq!(more("{} of {}, {}").to_string(), "12 of 12, 12");
+        assert_eq!(more("{}").to_string(), "12");
     }
 }
