@@ -1,0 +1,164 @@
+//! The battery on the I/O thread: its voltage through the ADC and the charger's state over I2C.
+
+use std::time::{Duration, Instant};
+
+use battery::{Battery, PART_NUMBER, Status};
+use embedded_hal::i2c::I2c;
+use esp_idf_svc::hal::adc::attenuation::DB_12;
+use esp_idf_svc::hal::adc::oneshot::config::{AdcChannelConfig, Calibration};
+use esp_idf_svc::hal::adc::oneshot::{AdcChannelDriver, AdcDriver};
+use esp_idf_svc::hal::adc::{ADC1, ADCCH0, ADCU1};
+use esp_idf_svc::hal::gpio::{Gpio1, Gpio40, Output, PinDriver};
+use esp_idf_svc::sys::EspError;
+use link::{NOTE_EVERY, Note, Streak};
+
+/// How often the I/O thread reads the battery. The charge changes over minutes, and the
+/// screen shows it in coarse steps.
+pub const EVERY: Duration = Duration::from_secs(60);
+/// How long the load switch takes to settle the divider before the pin is read.
+const SETTLE: Duration = Duration::from_millis(10);
+/// Readings of the pin that one voltage averages.
+const READINGS: usize = 4;
+
+/// Reads the battery and says what changed. A part that fails is unknown in the reading, and
+/// its failure is logged once until it recovers.
+pub struct Monitor {
+    meter: Meter,
+    adc_errors: Streak,
+    charger_errors: Streak,
+    /// The status last logged at info.
+    logged: Option<Status>,
+}
+
+impl Monitor {
+    pub fn new(meter: Meter) -> Self {
+        Monitor {
+            meter,
+            adc_errors: Streak::new(NOTE_EVERY),
+            charger_errors: Streak::new(NOTE_EVERY),
+            logged: None,
+        }
+    }
+
+    /// Checks that the charger is the part the board has.
+    pub fn check_charger<B: I2c>(&mut self, i2c: &mut B) {
+        match battery::read_part(i2c) {
+            Ok(PART_NUMBER) => log::debug!("battery: charger part number {PART_NUMBER:#x}"),
+            Ok(other) => log::warn!(
+                "battery: charger part number {other:#x}, expected {PART_NUMBER:#x}; \
+                 reading it as a SY6974B anyway"
+            ),
+            Err(e) => log::warn!("battery: charger part number: {e:?}"),
+        }
+    }
+
+    /// Takes a reading.
+    pub fn read<B: I2c>(&mut self, i2c: &mut B) -> Battery {
+        let millivolts = match self.meter.millivolts() {
+            Ok(Some(mv)) => {
+                if let Some(n) = self.adc_errors.recovered() {
+                    log::info!("battery: voltage reading again after {n} errors");
+                }
+                Some(mv)
+            }
+            Ok(None) => {
+                self.adc_failed("no readings");
+                None
+            }
+            Err(e) => {
+                self.adc_failed(&format!("{e:?}"));
+                None
+            }
+        };
+        let status = match battery::read_status(i2c) {
+            Ok(status) => {
+                if let Some(n) = self.charger_errors.recovered() {
+                    log::info!("battery: charger reading again after {n} errors");
+                }
+                Some(status)
+            }
+            Err(e) => {
+                if let Some(Note::First) = self.charger_errors.failed(Instant::now()) {
+                    log::warn!("battery: charger: {e:?}");
+                }
+                None
+            }
+        };
+        let reading = Battery { millivolts, status };
+        self.log(reading);
+        reading
+    }
+
+    fn adc_failed(&mut self, why: &str) {
+        if let Some(Note::First) = self.adc_errors.failed(Instant::now()) {
+            log::warn!("battery: voltage: {why}");
+        }
+    }
+
+    /// Routine readings at trace; a change of the charger's state at info.
+    fn log(&mut self, reading: Battery) {
+        let volts = reading.millivolts.map(|mv| f32::from(mv) / 1000.0);
+        log::trace!("battery: {reading:?}");
+        let Some(status) = reading.status else { return };
+        if self.logged == Some(status) {
+            return;
+        }
+        self.logged = Some(status);
+        let power = if status.power_good {
+            "input power good"
+        } else {
+            "no input power"
+        };
+        match volts {
+            Some(v) => log::info!("battery: {}, {v:.2} V, {power}", status.charge),
+            None => log::info!("battery: {}, voltage unknown, {power}", status.charge),
+        }
+    }
+}
+
+/// The ADC pin that reads half the battery's voltage, and the load switch that powers its
+/// divider. The switch is off between readings, so the divider does not drain the battery.
+pub struct Meter {
+    pin: AdcChannelDriver<'static, ADCCH0<ADCU1>, AdcDriver<'static, ADCU1>>,
+    switch: PinDriver<'static, Output>,
+}
+
+impl Meter {
+    pub fn new(
+        adc: ADC1<'static>,
+        pin: Gpio1<'static>,
+        switch: Gpio40<'static>,
+    ) -> anyhow::Result<Self> {
+        let config = AdcChannelConfig {
+            attenuation: DB_12,
+            calibration: Calibration::Curve,
+            ..Default::default()
+        };
+        let mut switch = PinDriver::output(switch)?;
+        switch.set_low()?;
+        Ok(Meter {
+            pin: AdcChannelDriver::new(AdcDriver::new(adc)?, pin, &config)?,
+            switch,
+        })
+    }
+
+    /// The battery's voltage in millivolts. `None` when the ADC gives nothing usable.
+    fn millivolts(&mut self) -> Result<Option<u16>, EspError> {
+        self.switch.set_high()?;
+        std::thread::sleep(SETTLE);
+        let readings = self.readings();
+        // Off again whatever the readings did; a failure to switch off is the more urgent one.
+        let off = self.switch.set_low();
+        let readings = readings?;
+        off?;
+        Ok(battery::millivolts(&readings))
+    }
+
+    fn readings(&mut self) -> Result<[u16; READINGS], EspError> {
+        let mut readings = [0; READINGS];
+        for reading in &mut readings {
+            *reading = self.pin.read()?;
+        }
+        Ok(readings)
+    }
+}

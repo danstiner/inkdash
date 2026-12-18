@@ -1,0 +1,306 @@
+//! The battery: its voltage, and the state of the SY6974B charger over I²C.
+
+#![no_std]
+#![forbid(unsafe_code)]
+#[cfg(test)]
+extern crate std;
+
+use core::fmt;
+
+use embedded_hal::i2c::I2c;
+
+/// The charger's I²C address.
+const ADDRESS: u8 = 0x6B;
+/// System status: the charge state in bits 4:3, input power good in bit 2.
+const STATUS: u8 = 0x08;
+/// The part number in bits 6:3.
+const PART: u8 = 0x0B;
+/// What the part number reads on a SY6974B.
+pub const PART_NUMBER: u8 = 0x8;
+
+/// The battery's divider halves its voltage on the way to the ADC pin.
+const DIVIDER: u32 = 2;
+
+/// The latest reading. A part that could not be read is `None`, never a guess.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Battery {
+    /// The battery's voltage. It reads high while the charger is running.
+    pub millivolts: Option<u16>,
+    pub status: Option<Status>,
+}
+
+/// What the charger says about itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Status {
+    pub charge: Charge,
+    /// Whether the input supply is good, which is to say, whether something is plugged in.
+    pub power_good: bool,
+}
+
+/// The charger's CHRG_STAT field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Charge {
+    NotCharging,
+    PreCharge,
+    FastCharge,
+    Done,
+}
+
+impl fmt::Display for Charge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Charge::NotCharging => "not charging",
+            Charge::PreCharge => "charging (pre-charge)",
+            Charge::FastCharge => "charging (fast)",
+            Charge::Done => "charge done",
+        })
+    }
+}
+
+impl Status {
+    /// Decodes the system status register.
+    pub fn decode(register: u8) -> Self {
+        Status {
+            charge: match (register >> 3) & 0b11 {
+                0 => Charge::NotCharging,
+                1 => Charge::PreCharge,
+                2 => Charge::FastCharge,
+                _ => Charge::Done,
+            },
+            power_good: register & 0b100 != 0,
+        }
+    }
+}
+
+/// Reads the charger's status. Reads only: the charger keeps its power-on settings.
+pub fn read_status<B: I2c>(bus: &mut B) -> Result<Status, B::Error> {
+    Ok(Status::decode(read(bus, STATUS)?))
+}
+
+/// Reads the charger's part number, which is `PART_NUMBER` on the part the board has.
+pub fn read_part<B: I2c>(bus: &mut B) -> Result<u8, B::Error> {
+    Ok((read(bus, PART)? >> 3) & 0b1111)
+}
+
+fn read<B: I2c>(bus: &mut B, register: u8) -> Result<u8, B::Error> {
+    let mut value = [0];
+    bus.write_read(ADDRESS, &[register], &mut value)?;
+    Ok(value[0])
+}
+
+/// The battery's voltage from readings of the ADC pin in millivolts: their mean, doubled. `None`
+/// for no readings, or a voltage that does not fit.
+pub fn millivolts(pin_readings: &[u16]) -> Option<u16> {
+    let n = u32::try_from(pin_readings.len()).ok().filter(|&n| n > 0)?;
+    let sum: u32 = pin_readings.iter().map(|&mv| u32::from(mv)).sum();
+    // Rounded to the nearest millivolt of the pin.
+    let mean = (sum + n / 2) / n;
+    u16::try_from(mean * DIVIDER).ok()
+}
+
+/// The voltage and percent points of a LiPo cell's discharge, from the battery curve in Seeed's
+/// ESPHome example for the reTerminal E10xx (a `calibrate_linear` filter on the battery
+/// voltage). It is a resting curve: the voltage reads high while charging.
+const CURVE: [(u16, u8); 12] = [
+    (3270, 0),
+    (3300, 5),
+    (3410, 10),
+    (3490, 20),
+    (3580, 30),
+    (3680, 40),
+    (3750, 50),
+    (3800, 60),
+    (3850, 70),
+    (3910, 80),
+    (3960, 90),
+    (4150, 100),
+];
+
+/// How full the battery is, in percent, by straight lines between the points of Seeed's curve:
+/// 0 at and below 3.27 V and 100 at and above 4.15 V.
+pub fn percent(millivolts: u16) -> u8 {
+    let [(low_mv, low), ..] = CURVE;
+    let (high_mv, high) = CURVE[CURVE.len() - 1];
+    if millivolts <= low_mv {
+        return low;
+    }
+    if millivolts >= high_mv {
+        return high;
+    }
+    for pair in CURVE.windows(2) {
+        let [(from_mv, from), (to_mv, to)] = [pair[0], pair[1]];
+        if millivolts <= to_mv {
+            let run = u32::from(to_mv - from_mv);
+            let along = u32::from(millivolts - from_mv);
+            let rise = u32::from(to - from);
+            // Rounded to the nearest percent.
+            return from + ((along * rise + run / 2) / run) as u8;
+        }
+    }
+    high
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use embedded_hal::i2c::{ErrorKind, ErrorType, Operation};
+
+    #[test]
+    fn it_decodes_every_charge_state() {
+        let charges = [
+            Charge::NotCharging,
+            Charge::PreCharge,
+            Charge::FastCharge,
+            Charge::Done,
+        ];
+        for (field, charge) in charges.into_iter().enumerate() {
+            let register = (field as u8) << 3;
+            let off = Status::decode(register);
+            let on = Status::decode(register | 0b100);
+            assert_eq!(
+                off,
+                Status {
+                    charge,
+                    power_good: false
+                }
+            );
+            assert_eq!(
+                on,
+                Status {
+                    charge,
+                    power_good: true
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn it_ignores_the_other_status_bits() {
+        let status = Status::decode(0b1110_0011 | (2 << 3));
+        assert_eq!(
+            status,
+            Status {
+                charge: Charge::FastCharge,
+                power_good: false
+            }
+        );
+    }
+
+    #[test]
+    fn it_names_the_charge_states() {
+        assert_eq!(std::format!("{}", Charge::FastCharge), "charging (fast)");
+        assert_eq!(std::format!("{}", Charge::Done), "charge done");
+    }
+
+    struct Fake {
+        registers: [u8; 16],
+        fail: bool,
+    }
+
+    impl ErrorType for Fake {
+        type Error = ErrorKind;
+    }
+
+    impl I2c for Fake {
+        fn transaction(&mut self, address: u8, ops: &mut [Operation<'_>]) -> Result<(), ErrorKind> {
+            assert_eq!(address, 0x6B);
+            if self.fail {
+                return Err(ErrorKind::Other);
+            }
+            let mut at = 0;
+            for op in ops {
+                match op {
+                    Operation::Write(bytes) => at = bytes[0] as usize,
+                    Operation::Read(into) => into[0] = self.registers[at],
+                }
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn it_reads_the_status_and_the_part_from_their_registers() {
+        let mut registers = [0; 16];
+        registers[0x08] = 0b0000_1100;
+        registers[0x0B] = 0b0100_0000;
+        let mut bus = Fake {
+            registers,
+            fail: false,
+        };
+        assert_eq!(
+            read_status(&mut bus),
+            Ok(Status {
+                charge: Charge::PreCharge,
+                power_good: true
+            })
+        );
+        assert_eq!(read_part(&mut bus), Ok(PART_NUMBER));
+    }
+
+    #[test]
+    fn it_passes_a_bus_error_on() {
+        let mut bus = Fake {
+            registers: [0; 16],
+            fail: true,
+        };
+        assert_eq!(read_status(&mut bus), Err(ErrorKind::Other));
+        assert_eq!(read_part(&mut bus), Err(ErrorKind::Other));
+    }
+
+    #[test]
+    fn it_doubles_the_pins_mean() {
+        assert_eq!(millivolts(&[2000]), Some(4000));
+        assert_eq!(millivolts(&[1990, 2010, 2000, 2000]), Some(4000));
+    }
+
+    #[test]
+    fn it_rounds_the_mean_to_a_millivolt() {
+        // 1999.5 rounds up to 2000, 1999.25 down to 1999.
+        assert_eq!(millivolts(&[1999, 2000]), Some(4000));
+        assert_eq!(millivolts(&[1999, 1999, 1999, 2000]), Some(3998));
+    }
+
+    #[test]
+    fn it_has_no_voltage_without_readings_or_past_the_range() {
+        assert_eq!(millivolts(&[]), None);
+        assert_eq!(millivolts(&[u16::MAX]), None);
+        assert_eq!(millivolts(&[32767]), Some(65534));
+    }
+
+    #[test]
+    fn it_maps_the_curve_points_exactly() {
+        for (mv, percent_at) in CURVE {
+            assert_eq!(percent(mv), percent_at, "{mv} mV");
+        }
+    }
+
+    #[test]
+    fn it_clamps_beyond_the_ends() {
+        assert_eq!(percent(0), 0);
+        assert_eq!(percent(3000), 0);
+        assert_eq!(percent(4150), 100);
+        assert_eq!(percent(4400), 100);
+        assert_eq!(percent(u16::MAX), 100);
+    }
+
+    #[test]
+    fn it_runs_straight_lines_between_points() {
+        // Half way from 3.27 V (0) to 3.30 V (5): 2.5, rounded up.
+        assert_eq!(percent(3285), 3);
+        // Half way from 3.41 V (10) to 3.49 V (20).
+        assert_eq!(percent(3450), 15);
+        // From 3.96 V (90) to 4.15 V (100), 92.5 falls at 4007.5 mV.
+        assert_eq!(percent(4007), 92);
+        assert_eq!(percent(4008), 93);
+    }
+
+    #[test]
+    fn it_never_falls_as_the_voltage_rises() {
+        let mut last = 0;
+        for mv in 3000..=4300 {
+            let p = percent(mv);
+            assert!(p >= last, "{mv} mV");
+            last = p;
+        }
+    }
+}

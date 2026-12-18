@@ -18,6 +18,7 @@ mod clock;
 mod device;
 mod flash_check;
 mod fonts;
+mod gauge;
 mod heap;
 mod io;
 mod kept_log;
@@ -179,13 +180,17 @@ fn start() -> anyhow::Result<()> {
     // A run boot of the bench build has no watcher: the app was confirmed at the check-in before.
     #[cfg(not(feature = "bench"))]
     ota::watch(networked, waker)?;
-    let board::I2cSide { mut i2c, touch_int } = i2c.open()?;
+    let board::I2cSide {
+        mut i2c,
+        touch_int,
+        meter,
+    } = i2c.open()?;
     let Some(gt) = find_touch(&mut i2c) else {
         // The UI runs without touch; this task only keeps the bus.
         idle();
     };
     log::debug!("touch controller found");
-    worker.run(i2c, gt, touch_int)
+    worker.run(i2c, gt, touch_int, gauge::Monitor::new(meter))
 }
 
 /// Starts Wi-Fi and the link when both groups of settings are there; otherwise stays offline.
