@@ -106,37 +106,14 @@ fn offset_changes<'a>(
         })
 }
 
-/// The calendar's window: the home's local days from today's, [`DAYS_MAX`] of them.
-struct Window {
-    today: Date,
-    /// The first instant of today.
-    starts: Timestamp,
-    /// The first instant after the last day.
-    ends: Timestamp,
-}
-
-impl Window {
-    fn at(zone: &TimeZone, now: Timestamp) -> Self {
-        let today = date_at(zone, now);
-        let after = today
-            .checked_add(Span::new().days(DAYS_MAX as i64))
-            .expect("a date near now has a date a few days on");
-        Window {
-            today,
-            starts: start_of(zone, today),
-            ends: start_of(zone, after),
-        }
-    }
-}
-
-/// `now` and the home's time zone, as far as the calendar's window needs it: the offset in force
-/// when today starts, and the window's first change of offset, which may be before `now`. The
-/// device takes the offset by the instant, so any instant of the window gets the one it had. A
-/// later change in the window is left to [`calendar_days`], and the next state sent at midnight
-/// carries any change past the window.
+/// `now` and the home's offset. `next` is sent only if it falls before tomorrow ends: by
+/// then a new state is sent, carrying any later change.
+///
+/// The device takes the offset by the instant, so the clock reads the offset in force now. It
+/// also places the calendar's events by this zone, which [`calendar_days`] says how far to trust.
 pub fn context(zone: &TimeZone, now: Timestamp) -> Context {
-    let window = Window::at(zone, now);
-    let next = offset_changes(zone, window.starts, window.ends)
+    let ends = start_of(zone, day_after(day_after(date_at(zone, now))));
+    let next = offset_changes(zone, now, ends)
         .next()
         .map(|(at, offset_s)| TimeZoneChange {
             at: UtcSeconds(at.as_second()),
@@ -145,24 +122,43 @@ pub fn context(zone: &TimeZone, now: Timestamp) -> Context {
     Context {
         now: millis(now),
         tz: protocol::TimeZone {
-            offset_s: zone.to_offset(window.starts).seconds(),
+            offset_s: zone.to_offset(now).seconds(),
             next,
         },
     }
 }
 
-/// How many days of the calendar's window the [`context`]'s zone places events in: all of them
-/// unless the window holds a second change of offset, which the zone cannot carry. Then it is the
-/// days before the one the second change falls in, and none when that is today.
+/// How many of the calendar's days, from today, the [`context`]'s zone splits as the home's zone
+/// does, so that the device and the add-on put every event of those days on the day the home
+/// does. A day counts if the zone starts the next one at the instant the home's zone does, and
+/// today counts if the zone starts it no later than the home's zone does; today starts in the
+/// home's zone, which can be before `now`.
 pub fn calendar_days(zone: &TimeZone, now: Timestamp) -> usize {
-    let window = Window::at(zone, now);
-    match offset_changes(zone, window.starts, window.ends).nth(1) {
-        None => DAYS_MAX,
-        Some((at, _)) => {
-            let days = (date_at(zone, at) - window.today).get_days();
-            usize::try_from(days).map_or(0, |days| days.min(DAYS_MAX))
+    let sent = context(zone, now).tz;
+    let today = date_at(zone, now);
+    // Whether the zone starts `date` at the instant the home's zone does, or at or before it if
+    // not `exactly`.
+    let starts_like_home = |date: Date, exactly: bool| {
+        let home = UtcSeconds(start_of(zone, date).as_second());
+        let wire = protocol::Date((date - Date::constant(1970, 1, 1)).get_days());
+        let start = sent.day_start(wire);
+        if exactly {
+            start == home
+        } else {
+            start <= home
         }
+    };
+    if !starts_like_home(today, false) {
+        return 0;
     }
+    (1..=DAYS_MAX)
+        .take_while(|&n| {
+            let date = today
+                .checked_add(Span::new().days(n as i64))
+                .expect("a date near now has a date a few days on");
+            starts_like_home(date, true)
+        })
+        .count()
 }
 
 /// The state to send: the overview layout, with the clock in the top row's wide slot, the weather
@@ -364,13 +360,13 @@ mod tests {
 
     #[test]
     fn a_change_exactly_at_the_horizon_is_not_sent() {
-        // The window of the 5th to the 8th ends at the instant of the change, the 9th's start.
+        // Tomorrow, the 8th, ends at the instant of the change.
         assert_eq!(
-            context(&rule_zone(), at("2025-03-05T12:00:00Z")).tz.next,
+            context(&rule_zone(), at("2025-03-07T12:00:00Z")).tz.next,
             None
         );
         assert!(
-            context(&rule_zone(), at("2025-03-06T12:00:00Z"))
+            context(&rule_zone(), at("2025-03-08T12:00:00Z"))
                 .tz
                 .next
                 .is_some()
@@ -407,31 +403,82 @@ mod tests {
     }
 
     #[test]
-    fn the_horizon_is_the_end_of_the_calendars_window() {
+    fn a_change_after_tomorrow_is_not_sent() {
         let z = zone("America/New_York");
-        // Four local days from the 6th end at the 10th's midnight; the change is three days on.
-        let tz = context(&z, at("2025-03-06T12:00:00Z")).tz;
-        assert_eq!(tz.next.unwrap().at, secs(at("2025-03-09T07:00:00Z")));
-        // From the 5th the window ends at the 9th's midnight, before the change.
-        assert_eq!(context(&z, at("2025-03-05T12:00:00Z")).tz.next, None);
+        assert_eq!(context(&z, at("2025-03-07T12:00:00Z")).tz.next, None);
+        assert!(context(&z, at("2025-03-08T12:00:00Z")).tz.next.is_some());
     }
 
     #[test]
-    fn a_change_earlier_today_is_carried_so_the_night_before_is_dated_right() {
+    fn the_offset_is_the_one_in_force_now() {
         let z = zone("America/New_York");
-        // 06:00 in New York, after the change at 02:00.
-        let now = at("2025-03-09T10:00:00Z");
-        let tz = context(&z, now).tz;
-        assert_eq!(tz.offset_s, -5 * 3600);
-        assert_eq!(tz.next.unwrap().at, secs(at("2025-03-09T07:00:00Z")));
-        // 23:30 on the 8th is the 8th, and 03:30 on the 9th is the 9th.
-        let eighth = protocol::Date((at("2025-03-08T12:00:00Z").as_second() / 86_400) as i32);
-        assert_eq!(tz.date_at(secs(at("2025-03-09T04:30:00Z"))), eighth);
-        assert_eq!(
-            tz.date_at(secs(at("2025-03-09T07:30:00Z"))),
-            eighth.saturating_add(1)
-        );
-        assert_eq!(calendar_days(&z, now), DAYS_MAX);
+        // 06:00 in New York on the 9th, after the change at 02:00.
+        let tz = context(&z, at("2025-03-09T10:00:00Z")).tz;
+        assert_eq!((tz.offset_s, tz.next), (-4 * 3600, None));
+    }
+
+    /// Whether the context's zone puts every minute from today's start to a few hours past the
+    /// first `days` days of the calendar in those days only if the home's zone does, and on the
+    /// date the home's zone gives it.
+    fn splits_alike(z: &TimeZone, now: Timestamp, days: usize) -> bool {
+        let tz = context(z, now).tz;
+        let epoch = Date::constant(1970, 1, 1);
+        let first = (date_at(z, now) - epoch).get_days();
+        let inside = |date: i32| (first..first + days as i32).contains(&date);
+        let from = start_of(z, date_at(z, now));
+        let to = start_of(
+            z,
+            date_at(z, now)
+                .checked_add(Span::new().days(days as i64))
+                .unwrap(),
+        ) + jiff::SignedDuration::from_hours(3);
+        let mut t = from;
+        while t < to {
+            let home = (z.to_datetime(t).date() - epoch).get_days();
+            let wire = tz.date_at(secs(t)).0;
+            if inside(home) != inside(wire) || (inside(home) && home != wire) {
+                return false;
+            }
+            t += jiff::SignedDuration::from_secs(60);
+        }
+        true
+    }
+
+    /// The days are all the zone splits right: one more would not be.
+    fn assert_the_days_are_the_ones_split_right(z: &TimeZone, now: &str) -> usize {
+        let now = at(now);
+        let days = calendar_days(z, now);
+        assert!(splits_alike(z, now, days), "{days} days");
+        if days < DAYS_MAX {
+            assert!(!splits_alike(z, now, days + 1), "{} days", days + 1);
+        }
+        days
+    }
+
+    #[test]
+    fn a_change_earlier_today_leaves_every_day() {
+        let z = zone("America/New_York");
+        let days = assert_the_days_are_the_ones_split_right(&z, "2025-03-09T10:00:00Z");
+        assert_eq!(days, DAYS_MAX);
+    }
+
+    #[test]
+    fn a_change_back_earlier_today_leaves_no_day() {
+        // At 06:00 on the 2nd of November, the hour after midnight happened twice, and the zone
+        // starts the day after the home does.
+        let z = zone("America/New_York");
+        let days = assert_the_days_are_the_ones_split_right(&z, "2025-11-02T11:00:00Z");
+        assert_eq!(days, 0);
+    }
+
+    #[test]
+    fn a_change_past_tomorrow_ends_the_days_before_it() {
+        // The change is on the 9th: from the 7th the zone does not carry it.
+        let z = zone("America/New_York");
+        let days = assert_the_days_are_the_ones_split_right(&z, "2025-03-07T12:00:00Z");
+        assert_eq!(days, 2);
+        let days = assert_the_days_are_the_ones_split_right(&z, "2025-03-08T12:00:00Z");
+        assert_eq!(days, DAYS_MAX);
     }
 
     /// Forward at 00:00 on a Sunday and back at 00:00 on the Monday: two changes a day apart.
@@ -442,43 +489,29 @@ mod tests {
     #[test]
     fn a_second_change_in_the_window_ends_the_days_before_its_day() {
         let z = two_changes();
-        // The 8th: forward on the 9th at 05:00Z, back on the 10th at 04:00Z, which is the 9th.
-        let now = at("2025-03-08T12:00:00Z");
-        let tz = context(&z, now).tz;
-        assert_eq!(tz.next.unwrap().at, secs(at("2025-03-09T05:00:00Z")));
-        assert_eq!(calendar_days(&z, now), 1);
-        // From the 6th the second change is three days on, on the 9th.
-        assert_eq!(calendar_days(&z, at("2025-03-06T12:00:00Z")), 3);
-        // From the 5th the window ends before the first change.
-        assert_eq!(calendar_days(&z, at("2025-03-05T12:00:00Z")), DAYS_MAX);
-    }
-
-    #[test]
-    fn a_second_change_today_leaves_no_days() {
-        // Forward at 01:00 and back at 23:00 on the Sunday, the 9th.
-        let z = TimeZone::posix("AAA5BBB4,M3.2.0/1,M3.2.0/23").unwrap();
-        assert_eq!(calendar_days(&z, at("2025-03-09T12:00:00Z")), 0);
-        // The day before, the second change is a day on.
+        for now in [
+            "2025-03-08T12:00:00Z",
+            "2025-03-06T12:00:00Z",
+            "2025-03-05T12:00:00Z",
+        ] {
+            assert_the_days_are_the_ones_split_right(&z, now);
+        }
         assert_eq!(calendar_days(&z, at("2025-03-08T12:00:00Z")), 1);
     }
 
     #[test]
-    fn a_window_across_a_change_places_every_event_as_the_zone_does() {
-        let z = zone("America/New_York");
-        let now = at("2025-03-07T12:00:00Z");
-        let tz = context(&z, now).tz;
-        // Local midnights of the 8th to the 11th, by the zone itself and by the context.
-        for (date, day) in [("2025-03-08", 8), ("2025-03-09", 9), ("2025-03-10", 10)] {
-            let midnight = z
-                .to_timestamp(date.parse::<jiff::civil::Date>().unwrap().at(0, 0, 0, 0))
-                .unwrap();
-            let d = tz.date_at(secs(midnight));
-            assert_eq!(
-                d.days_since(tz.date_at(secs(at("2025-03-07T12:00:00Z")))),
-                day - 7
-            );
-            assert_eq!(tz.day_start(d), secs(midnight));
-        }
+    fn two_changes_in_a_day_leave_the_clock_the_offset_in_force_and_the_days_alike() {
+        // Forward at 01:00 and back at 23:00 on the Sunday, the 9th.
+        let z = TimeZone::posix("AAA5BBB4,M3.2.0/1,M3.2.0/23").unwrap();
+        // 23:30 on the 9th, after both changes.
+        let late = "2025-03-10T04:30:00Z";
+        assert_eq!(context(&z, at(late)).tz.offset_s, -5 * 3600);
+        assert_the_days_are_the_ones_split_right(&z, late);
+        // 12:00, between them.
+        let noon = "2025-03-09T16:00:00Z";
+        assert_eq!(context(&z, at(noon)).tz.offset_s, -4 * 3600);
+        assert_the_days_are_the_ones_split_right(&z, noon);
+        assert_the_days_are_the_ones_split_right(&z, "2025-03-08T12:00:00Z");
     }
 
     #[test]

@@ -418,11 +418,11 @@ async fn new_york(events: &'static str, start: &str) -> Rig {
 }
 
 #[tokio::test]
-async fn the_zone_reaches_the_end_of_the_window_across_a_clock_change() {
-    // Noon on the 6th: the window of four days ends at the 10th's midnight, past the change.
-    let rig = new_york("calendar_spring", "2026-03-06T17:00:00Z").await;
+async fn the_zone_with_the_change_in_reach_gives_every_day() {
+    // 17:00 on the 7th: the change on the 8th is before tomorrow ends, so the zone carries it.
+    let rig = new_york("calendar_spring", "2026-03-07T22:00:00Z").await;
     let state = rig.first().await;
-    let change = state.zone.next.expect("the change in the window is sent");
+    let change = state.zone.next.expect("the change is sent");
     let at: Timestamp = "2026-03-08T07:00:00Z".parse().unwrap();
     assert_eq!((change.at.0, change.offset_s), (at.as_second(), -4 * 3600));
     assert_eq!(state.zone.offset_s, -5 * 3600);
@@ -430,27 +430,42 @@ async fn the_zone_reaches_the_end_of_the_window_across_a_clock_change() {
         panic!("{:?}", state.calendars);
     };
     // The late show is on the 7th and the 8th, and the trip on the 8th and the 9th.
-    assert_eq!(calendar.counts, [0, 1, 4, 2]);
+    assert_eq!(calendar.counts, [1, 4, 2, 0]);
     // The device, with the zone it was sent, counts the same days.
-    assert_eq!(calendar.per_day, [0, 1, 4, 2]);
+    assert_eq!(calendar.per_day, [1, 4, 2, 0]);
     // Without the change the dawn event would be on the 8th, a day early.
-    assert_eq!(calendar.per_day_unchanged, [0, 1, 5, 1]);
+    assert_eq!(calendar.per_day_unchanged, [1, 5, 1, 0]);
 }
 
 #[tokio::test]
-async fn a_change_earlier_today_is_sent_so_the_night_before_is_not_counted() {
-    // 11:00 on the 8th, after the change at 02:00. The late event on the 7th is not on the 8th.
+async fn a_change_past_the_zones_reach_cuts_the_days_before_it() {
+    // 12:00 on the 6th: the change is three days on, past the zone's reach. The days before
+    // the day that holds it are the ones the zone splits right.
+    let rig = new_york("calendar_spring", "2026-03-06T17:00:00Z").await;
+    let state = rig.first().await;
+    assert_eq!(state.zone.next, None);
+    let [calendar] = state.calendars.as_slice() else {
+        panic!("{:?}", state.calendars);
+    };
+    assert_eq!(calendar.days, 2);
+    assert_eq!(calendar.counts, [0, 1, 0, 0]);
+    assert_eq!(calendar.per_day, [0, 1]);
+    // The days the zone places are said once, as a warning.
+    let said = |lines: &[String]| {
+        lines
+            .iter()
+            .filter(|l| l.starts_with("WARN the zone places 2 days"))
+            .count()
+    };
+    assert_eq!(said(&quiet_lines()), 1);
+}
+
+#[tokio::test]
+async fn a_change_earlier_today_sends_the_offset_in_force_and_every_day() {
+    // 11:00 on the 8th, after the change at 02:00.
     let rig = new_york("calendar_after_change", "2026-03-08T15:00:00Z").await;
     let state = rig.first().await;
-    let change = state.zone.next.expect("the change today is sent");
-    assert!(
-        change.at.0
-            < "2026-03-08T15:00:00Z"
-                .parse::<Timestamp>()
-                .unwrap()
-                .as_second()
-    );
-    assert_eq!(state.zone.offset_s, -5 * 3600);
+    assert_eq!((state.zone.offset_s, state.zone.next), (-4 * 3600, None));
     let [calendar] = state.calendars.as_slice() else {
         panic!("{:?}", state.calendars);
     };

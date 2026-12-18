@@ -150,18 +150,18 @@ pub struct WeatherSource {
 /// The first state waits for the weather to arrive, for at most `ANSWER_WITHIN`, and then for the
 /// first read of the entity's report time to end, for at most `REPORT_WAIT`: Home Assistant
 /// usually sends the entity before the read's value, and a reading dated by its last update alone
-/// may be stale. It waits as long for every calendar to answer or be refused: a calendar that has
-/// not by then counts as failed. From then on the weather is checked every `WEATHER_CHECK_EVERY`,
-/// and sent when [`reason_to_send`] has a reason, with the calendars as they are if every
-/// calendar has answered. A state change that gives a reading to a device that has none is sent
-/// at once. A calendar that differs from the one last sent is sent as a whole state, at most
-/// every `PUSH_EVERY`, once every calendar of the widgets has answered.
+/// may be stale. Every state waits for every calendar to answer or be refused for its window. A
+/// calendar with no answer counts as failed `ANSWER_WITHIN` after its window was asked, but only
+/// while Home Assistant is connected: with Home Assistant away, or before it has answered, no
+/// state is built from answers the add-on does not have, and the device keeps the state it has.
 ///
-/// A whole state after the first, at the day's end or when the zone changes, waits as long for
-/// the calendars to answer for the new window, and then carries the calendars as last sent if
-/// they have not: Home Assistant is away. A calendar with no answer while Home Assistant is
-/// connected counts as failed after `ANSWER_WITHIN`, so one that never answers does not hold
-/// back the others.
+/// From the first state on the weather is checked every `WEATHER_CHECK_EVERY`, and sent when
+/// [`reason_to_send`] has a reason, with the calendars as they are. A state change that gives a
+/// reading to a device that has none is sent at once. A calendar that differs from the one last
+/// sent is sent as a whole state, at most every `PUSH_EVERY`.
+///
+/// From the day's end, or a change of zone, until the state it calls for is sent, nothing else
+/// is sent: that state carries the weather and the calendars.
 ///
 /// `zone` follows the home's zone, for the heartbeats' context. While Home Assistant is away
 /// the last zone stands.
@@ -190,17 +190,21 @@ pub async fn run(
     let mut check_weather = false;
     // A state changed while the device has none of the temperature: sent when it brings one.
     let mut recheck_weather = false;
-    // A whole state waits for the calendars: the deadline, and whether it is waiting now.
-    let mut calendar_deadline: Option<Instant> = None;
+    // Whether a whole state is waiting for the calendars now.
     let mut waiting_for_calendars = false;
-    // The day's end has come and its state is not sent yet.
+    // A whole state is due, after the day's end or a change of zone, and not sent yet.
     let mut rebuilding = false;
+    // The instant the day ends, as of the last state sent.
+    let mut day_ends: Option<Timestamp> = None;
     // When a calendar with no answer counts as failed: set while Home Assistant is connected and
-    // a calendar has not answered.
+    // a calendar has not answered, for one window of the calendars, which is `give_up_for`.
     let mut give_up_at: Option<Instant> = None;
-    // Each widget's calendar in the last state sent, and the problems the last shaping logged.
+    let mut give_up_for: Option<GiveUpFor> = None;
+    // Each widget's calendar in the last state sent, to tell a changed calendar; the problems the
+    // last shaping logged; and the days the zone placed when it was last said.
     let mut sent_calendars: Vec<Placed> = Vec::new();
     let mut last_problems = Problems::default();
+    let mut last_days: Option<usize> = None;
     // When the last state was sent, whether the answers should be compared with it, and when a
     // changed calendar may be sent.
     let mut sent_at: Option<Instant> = None;
@@ -214,7 +218,7 @@ pub async fn run(
                 match TimeZone::get(name) {
                     Ok(known) => {
                         zone.send_replace(known);
-                        reshape = true;
+                        (reshape, rebuilding) = (true, true);
                     }
                     // The name is not logged: it can say where the home is.
                     Err(_) => log::warn!(
@@ -227,10 +231,15 @@ pub async fn run(
         let forgiven = match &calendars {
             Some(source) => {
                 let (zone, at) = (zone.borrow().clone(), now());
+                let window = GiveUpFor::of(source, &zone, at);
+                if give_up_for.as_ref() != Some(&window) {
+                    give_up_at = None;
+                }
                 if source.all_answered(&zone, at, false) || !home.borrow().connected {
                     give_up_at = None;
-                } else {
-                    give_up_at.get_or_insert_with(|| Instant::now() + ANSWER_WITHIN);
+                } else if give_up_at.is_none() {
+                    give_up_at = Some(Instant::now() + ANSWER_WITHIN);
+                    give_up_for = Some(window);
                 }
                 give_up_at.is_some_and(|by| Instant::now() >= by)
             }
@@ -245,8 +254,6 @@ pub async fn run(
             // without it. The wait is as long as Home Assistant has to answer any request.
             let deadline = *weather_deadline.get_or_insert_with(|| Instant::now() + ANSWER_WITHIN);
             let report_by = *report_deadline.get_or_insert_with(|| Instant::now() + REPORT_WAIT);
-            let calendars_by =
-                *calendar_deadline.get_or_insert_with(|| Instant::now() + ANSWER_WITHIN);
             let (now_at, read) = (Instant::now(), report_read(weather.as_ref()));
             waiting_for_weather = due.is_none()
                 && weather.is_some()
@@ -255,26 +262,21 @@ pub async fn run(
                 } else {
                     !read && now_at < report_by
                 };
-            waiting_for_calendars = now_at < calendars_by
-                && calendars
-                    .as_ref()
-                    .is_some_and(|c| !c.all_answered(&zone, at, forgiven));
+            waiting_for_calendars = calendars
+                .as_ref()
+                .is_some_and(|c| !c.all_answered(&zone, at, forgiven));
             if !waiting_for_weather && !waiting_for_calendars {
                 let shaped_calendars = match &calendars {
-                    // The first state has none sent, so a calendar that has not answered counts
-                    // as failed. A later one carries the calendars as sent until they have.
-                    Some(c) if due.is_none() || c.all_answered(&zone, at, forgiven) => {
-                        c.shape(&zone, at, &mut last_problems)
-                    }
-                    Some(_) => sent_calendars.clone(),
+                    Some(c) => c.shape(&zone, at, &mut last_problems),
                     None => Vec::new(),
                 };
-                log_calendar_days(&zone, at, &shaped_calendars);
+                log_calendar_days(&zone, at, &shaped_calendars, &mut last_days);
                 state.send_replace(shaped(&zone, at, clock, latest, &shaped_calendars));
                 (sent_weather, sent_calendars, sent_at) =
                     (latest, shaped_calendars, Some(Instant::now()));
                 push_at = None;
-                (calendar_deadline, rebuilding) = (None, false);
+                rebuilding = false;
+                day_ends = Some(shape::next_change(&zone, at));
                 // The deadline moves only here: a change of `home` must not defer it.
                 due = Some(Instant::now() + wait(&zone, at) + MARGIN);
                 // The hourly checks start with the first state, when there is weather to check.
@@ -284,28 +286,42 @@ pub async fn run(
             }
             reshape = false;
         }
-        if check_weather || recheck_weather {
+        // While a whole state is due, it carries the weather and the calendars: nothing else is
+        // sent, and what was wanted is dropped.
+        if (check_weather || recheck_weather || check_calendars)
+            && (rebuilding || day_ends.is_some_and(|ends| now() >= ends))
+        {
             if std::mem::take(&mut check_weather) {
                 check_weather_at = Some(Instant::now() + WEATHER_CHECK_EVERY);
             }
-            recheck_weather = false;
+            (check_calendars, recheck_weather, push_at) = (false, false, None);
+        }
+        if check_weather || recheck_weather {
             let (zone, at) = (zone.borrow().clone(), now());
-            let latest = weather
-                .as_mut()
-                .and_then(|w| weather_to_send(&zone, at, w, sent_weather));
-            if let Some(latest) = latest
-                && let Some(reason) = reason_to_send(sent_weather.as_ref(), &latest, at)
-            {
-                // The calendars as they are now go with it, so the one state carries both.
-                if let Some(source) = &calendars
-                    && source.all_answered(&zone, at, forgiven)
-                {
-                    sent_calendars = source.shape(&zone, at, &mut last_problems);
-                    push_at = None;
+            let answered = calendars
+                .as_ref()
+                .is_none_or(|source| source.all_answered(&zone, at, forgiven));
+            // With a calendar not answered the check waits, and is made again when it has.
+            if answered {
+                if std::mem::take(&mut check_weather) {
+                    check_weather_at = Some(Instant::now() + WEATHER_CHECK_EVERY);
                 }
-                state.send_replace(shaped(&zone, at, clock, Some(latest), &sent_calendars));
-                (sent_weather, sent_at) = (Some(latest), Some(Instant::now()));
-                log::info!("weather sent: {reason}");
+                recheck_weather = false;
+                let latest = weather
+                    .as_mut()
+                    .and_then(|w| weather_to_send(&zone, at, w, sent_weather));
+                if let Some(latest) = latest
+                    && let Some(reason) = reason_to_send(sent_weather.as_ref(), &latest, at)
+                {
+                    // The calendars as they are now go with it, so the one state carries both.
+                    if let Some(source) = &calendars {
+                        sent_calendars = source.shape(&zone, at, &mut last_problems);
+                        push_at = None;
+                    }
+                    state.send_replace(shaped(&zone, at, clock, Some(latest), &sent_calendars));
+                    (sent_weather, sent_at) = (Some(latest), Some(Instant::now()));
+                    log::info!("weather sent: {reason}");
+                }
             }
         }
         if std::mem::take(&mut check_calendars)
@@ -319,7 +335,7 @@ pub async fn run(
             {
                 let ready = sent_at.map_or_else(Instant::now, |sent| sent + PUSH_EVERY);
                 if Instant::now() >= ready {
-                    log_calendar_days(&zone, at, &changed);
+                    log_calendar_days(&zone, at, &changed, &mut last_days);
                     state.send_replace(shaped(&zone, at, clock, sent_weather, &changed));
                     log::info!("{}", pushed(&sent_calendars, &changed));
                     (sent_calendars, sent_at) = (changed, Some(Instant::now()));
@@ -333,18 +349,12 @@ pub async fn run(
             None => (None, None),
         };
         let answers = calendars.as_mut().map(|c| &mut c.answers);
-        // The first state's wait ends at the report deadline, or the weather's after it, or the
-        // calendars'.
+        // The first state's wait ends at the report deadline, or the weather's after it.
         let weather_wait = report_deadline
             .filter(|at| *at > Instant::now())
             .or(weather_deadline)
             .filter(|_| waiting_for_weather);
-        let calendar_wait = calendar_deadline.filter(|_| waiting_for_calendars);
-        let wait_until = [weather_wait, calendar_wait]
-            .into_iter()
-            .flatten()
-            .min()
-            .unwrap_or_else(Instant::now);
+        let wait_until = weather_wait.unwrap_or_else(Instant::now);
         tokio::select! {
             changed = home.changed() => if changed.is_err() { return },
             () = sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() && !rebuilding => {
@@ -373,12 +383,31 @@ pub async fn run(
                 check_calendars = true;
             },
             () = sleep_until(give_up_at.unwrap_or_else(Instant::now)),
-                if give_up_at.is_some() && !forgiven => check_calendars = true,
-            () = sleep_until(wait_until), if waiting_for_weather || waiting_for_calendars => {
-                reshape = true;
+                if give_up_at.is_some() && !forgiven => {
+                (check_calendars, reshape) = (true, reshape | waiting_for_calendars);
             },
+            () = sleep_until(wait_until), if waiting_for_weather => reshape = true,
             () = sleep_until(check_weather_at.unwrap_or_else(Instant::now)),
-                if check_weather_at.is_some() => check_weather = true,
+                if check_weather_at.is_some() => {
+                (check_weather, check_weather_at) = (true, None);
+            },
+        }
+    }
+}
+
+/// The window a calendar's 30 s are counted for: the one the clock is in, and the one the
+/// answers were last asked for. A change of either starts the count again.
+#[derive(Clone, Debug, PartialEq)]
+struct GiveUpFor {
+    now: Option<String>,
+    asked: Option<String>,
+}
+
+impl GiveUpFor {
+    fn of(source: &CalendarSource, zone: &TimeZone, now: Timestamp) -> Self {
+        GiveUpFor {
+            now: ha_calendar::window(zone, now).map(|window| window.start),
+            asked: source.answers.borrow().window().map(str::to_owned),
         }
     }
 }
@@ -401,11 +430,14 @@ impl CalendarSource {
     }
 
     /// Each widget's calendar from the answers now, for a state. A calendar that has not answered
-    /// counts as failed. A widget has none when the zone places no day of the window. What went
-    /// wrong is logged once, over the calendars followed: a calendar two widgets show counts
-    /// once. `last` is what the last shaping logged.
+    /// for the window of `now` counts as failed. A widget has none when the zone places no day of
+    /// the window. What went wrong is logged once, over the calendars followed: a calendar two
+    /// widgets show counts once. `last` is what the last shaping logged.
     fn shape(&self, zone: &TimeZone, now: Timestamp, last: &mut Problems) -> Vec<Placed> {
         let answers = self.answers.borrow();
+        let current = ha_calendar::window(zone, now)
+            .is_some_and(|window| answers.window() == Some(window.start.as_str()));
+        let held = |entity: &EntityId| answers.get(entity).filter(|_| current);
         let mut problems = Problems::default();
         let placed: Vec<Placed> = self
             .widgets
@@ -414,7 +446,7 @@ impl CalendarSource {
                 let held: Vec<&Answer> = widget
                     .calendars
                     .iter()
-                    .map(|entity| answers.get(entity).unwrap_or(&Answer::Failed))
+                    .map(|entity| held(entity).unwrap_or(&Answer::Failed))
                     .collect();
                 let shaped = shape_widget(&held, zone, now);
                 problems.left_out += shaped.as_ref().map_or(0, |s| s.problems.left_out);
@@ -423,7 +455,7 @@ impl CalendarSource {
             .collect();
         if placed.iter().any(|(_, shaped)| shaped.is_some()) {
             for entity in self.followed() {
-                match answers.get(entity) {
+                match held(entity) {
                     Some(answer @ Answer::Events(_)) => {
                         problems.unusable += calendar::unusable(answer)
                     }
@@ -481,16 +513,27 @@ fn shape_widget(answers: &[&Answer], zone: &TimeZone, now: Timestamp) -> Option<
     ))
 }
 
-/// Says when the zone cannot place all the days of the calendar's window, as counts.
-fn log_calendar_days(zone: &TimeZone, now: Timestamp, calendars: &[Placed]) {
+/// Says when the zone cannot place all the days of the calendar's window, as counts: a warning
+/// or an error when the count differs from the one `last` was said for, and a trace otherwise.
+fn log_calendar_days(
+    zone: &TimeZone,
+    now: Timestamp,
+    calendars: &[Placed],
+    last: &mut Option<usize>,
+) {
     let days = shape::calendar_days(zone, now);
+    let changed = last.replace(days) != Some(days);
     if calendars.is_empty() || days == protocol::calendar::DAYS_MAX {
         return;
     }
-    if days == 0 {
-        log::error!("the offset changes twice today: no calendar is sent");
+    if !changed {
+        log::trace!("the zone places {days} days of the calendar's window");
+    } else if days == 0 {
+        log::error!("the zone places no day of the calendar's window: no calendar is sent");
     } else {
-        log::warn!("the offset changes twice in the calendar's window: it covers {days} days");
+        log::warn!(
+            "the zone places {days} days of the calendar's window: the calendar covers them"
+        );
     }
 }
 
@@ -1438,29 +1481,90 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_state_at_the_end_of_the_day_with_home_assistant_away_carries_the_calendars() {
+    async fn the_end_of_the_day_sends_one_state_whichever_comes_first() {
+        // The session asks again and the calendars answer after the day ends and before the
+        // day's state is due, a minute on.
         let answers = asked(BERLIN_17, &[(FAMILY, answer(vec![holiday()]))]);
         let widgets = vec![widget(overview::MIDDLE_1, &[FAMILY])];
         let mut rig = calendar_rig(LATE, widgets, answers, None, berlin()).await;
-        let first = rig.calendars();
+        rig.calendars();
+        sleep(Duration::from_millis(29_700)).await;
+        assert!(!rig.changed());
+        rig.answers.send_modify(|a| {
+            a.ask(BERLIN_18);
+            a.insert(FAMILY.into(), answer(vec![holiday(), brunch()]));
+        });
+        sleep(Duration::from_millis(100)).await;
+        assert!(!rig.changed());
+        let sent = rig.next(Duration::from_secs(40)).await.unwrap();
+        assert_eq!(sent[0].2, ["Invented holiday", "Invented brunch"]);
+        assert!(rig.next(Duration::from_secs(300)).await.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_calendar_does_not_fail_the_next_windows_calendars() {
+        let answers = asked(BERLIN_17, &[(FAMILY, answer(vec![holiday()]))]);
+        let widgets = vec![
+            widget(overview::MIDDLE_1, &[FAMILY]),
+            widget(overview::BOTTOM_2, &[WORK]),
+        ];
+        let mut rig = calendar_rig(NOON, widgets, answers, None, berlin()).await;
+        // The work calendar is given up on, and the first state goes out without it.
+        assert!(rig.next(Duration::from_secs(40)).await.is_some());
+        // The day ends: no state goes out from the answers of the old window.
+        sleep(Duration::from_secs(45_003 - 31)).await;
+        assert!(!rig.changed());
+        // The new window is asked, and the family calendar answers: the silent one still has
+        // its own 30 s.
+        rig.answers.send_modify(|a| {
+            a.ask(BERLIN_18);
+            a.insert(FAMILY.into(), answer(vec![holiday(), brunch()]));
+        });
+        assert!(rig.next(Duration::from_secs(25)).await.is_none());
+        let sent = rig.next(Duration::from_secs(10)).await.unwrap();
+        assert_eq!(sent[0].2, ["Invented holiday", "Invented brunch"]);
+        assert_eq!(sent[1].1, [0; 4]);
+        assert!(rig.next(Duration::from_secs(300)).await.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn with_home_assistant_away_over_midnight_nothing_is_sent_until_it_answers() {
+        let answers = asked(BERLIN_17, &[(FAMILY, answer(vec![holiday()]))]);
+        let widgets = vec![widget(overview::MIDDLE_1, &[FAMILY])];
+        let mut rig = calendar_rig(LATE, widgets, answers, None, berlin()).await;
+        rig.calendars();
         sleep(Duration::from_secs(9)).await;
         rig.home.send_modify(|h| h.connected = false);
         rig.answers.send_replace(Answers::new());
-        // The day ends: the state waits for the calendars, and then goes without them.
-        assert!(rig.next(Duration::from_secs(60)).await.is_none());
-        let carried = rig.next(Duration::from_secs(60)).await.unwrap();
-        assert_eq!(carried, first);
-        assert!(rig.next(Duration::from_secs(300)).await.is_none());
-        // Home Assistant returns and answers: the calendars of the new window go out.
+        // The day ends and a long time passes: the device keeps its state.
+        assert!(rig.next(Duration::from_secs(3600)).await.is_none());
+        // Home Assistant returns: nothing goes out before the calendars answer.
         rig.home.send_modify(|h| h.connected = true);
         rig.answers.send_modify(|a| a.ask(BERLIN_18));
         assert!(rig.next(Duration::from_secs(20)).await.is_none());
         rig.answers.send_modify(|a| {
             a.insert(FAMILY.into(), answer(vec![holiday(), brunch()]));
         });
-        let pushed = rig.next(Duration::from_secs(60)).await.unwrap();
-        assert_eq!(pushed[0].2, ["Invented holiday", "Invented brunch"]);
+        let sent = rig.next(Duration::from_secs(60)).await.unwrap();
+        assert_eq!(sent[0].2, ["Invented holiday", "Invented brunch"]);
         assert!(rig.next(Duration::from_secs(300)).await.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_restart_with_home_assistant_away_sends_nothing() {
+        let widgets = vec![widget(overview::MIDDLE_1, &[FAMILY])];
+        let home = Home {
+            connected: false,
+            ..berlin()
+        };
+        let mut rig = calendar_rig(NOON, widgets, Answers::new(), None, home).await;
+        assert!(rig.next(Duration::from_secs(3600)).await.is_none());
+        rig.home.send_modify(|h| h.connected = true);
+        rig.answers.send_modify(|a| {
+            a.ask(BERLIN_17);
+            a.insert(FAMILY.into(), answer(vec![holiday()]));
+        });
+        assert!(rig.next(Duration::from_secs(5)).await.is_some());
     }
 
     fn ny_calendar() -> serde_json::Value {
