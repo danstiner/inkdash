@@ -40,16 +40,7 @@ impl Page {
     }
 
     /// The app already shows the dashboard; `Live` says what is on it.
-    pub fn apply(self, _: &ui::App, _: &mut Sample) {}
-}
-
-/// What a page keeps of what it shows: nothing, as the dashboard shows the add-on's state.
-pub struct Sample;
-
-impl Sample {
-    pub fn new(_: &ui::App) -> Sample {
-        Sample
-    }
+    pub fn apply(self, _: &ui::App) {}
 }
 
 /// Runs when the app is made.

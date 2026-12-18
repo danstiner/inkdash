@@ -29,7 +29,7 @@ fn name(parts: &[&str]) -> String {
 
 fn show(view: View) -> App {
     let app = ui::app();
-    ui::gallery::show(&app, view, &mut ui::dashboard::Sample::new(&app));
+    ui::gallery::show(&app, view);
     app.show().expect("the window shows");
     app
 }
@@ -356,9 +356,15 @@ fn change(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(Strin
 fn minute(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(String)) {
     use std::cell::{Cell, RefCell};
 
-    let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, || show(View::Dashboard));
-    let mut sample = ui::dashboard::Sample::new(pipe.next());
-    sample.show(pipe.next(), SAMPLE_MINUTE);
+    let mut sample = None;
+    let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, || {
+        let app = ui::app();
+        let sample = sample.insert(ui::dashboard::Sample::new(&app));
+        ui::gallery::show_with(&app, View::Dashboard, sample);
+        app.show().expect("the window shows");
+        app
+    });
+    let mut sample = sample.expect("the first page was made");
     pipe.first(&Zones {
         pictures: &[],
         cut: &ui::cuts(pipe.next()),

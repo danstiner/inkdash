@@ -194,7 +194,7 @@ fn first_page() -> (Pipeline<ui::App>, Sample) {
     let mut sample = None;
     let pipe = Pipeline::new(E1003, ui::INK_BLEED, || {
         let app = ui::app();
-        first.apply(&app, sample.insert(Sample::new(&app)));
+        first.apply_with(&app, sample.insert(Sample::new(&app)));
         app.show().expect("the window shows");
         app
     });
@@ -533,8 +533,8 @@ fn turns(
                 loaded: &mut loaded,
                 waits: &mut waits,
             };
-            let (updates, streamed) =
-                timed.stream(|rows| pipe.redraw_with(|app| page.apply(app, sample), zones, rows));
+            let (updates, streamed) = timed
+                .stream(|rows| pipe.redraw_with(|app| page.apply_with(app, sample), zones, rows));
             let draw = t.elapsed();
             #[cfg(feature = "profile")]
             log_split(page.name(), draw, &profile::stop());
@@ -771,7 +771,7 @@ fn runner_phases(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()
     let mut sample = None;
     let make = || {
         let app = ui::app();
-        first.apply(&app, sample.insert(Sample::new(&app)));
+        first.apply_with(&app, sample.insert(Sample::new(&app)));
         app.show().expect("the window shows");
         app
     };
@@ -784,7 +784,7 @@ fn runner_phases(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()
     for turn in 0..ui::gallery::views().len() {
         page.next();
         alloc::reset();
-        runner.redraw(|app| page.apply(app, &mut sample));
+        runner.redraw(|app| page.apply_with(app, &mut sample));
         settle(&mut runner)?;
         // The runner takes a page's looks inside the change, so the two are one phase.
         if turn == 0 {
@@ -850,7 +850,7 @@ fn sweep_draws(limit: usize) -> anyhow::Result<()> {
         for _ in 0..ui::gallery::views().len() {
             page.next();
             let t = Instant::now();
-            pipe.redraw(|app| page.apply(app, &mut sample), &zones);
+            pipe.redraw(|app| page.apply_with(app, &mut sample), &zones);
             round.push((page.name(), t.elapsed().as_millis()));
             // The idle tasks feed the watchdog only when this thread lets them run.
             std::thread::sleep(Duration::from_millis(10));

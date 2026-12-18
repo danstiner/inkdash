@@ -15,9 +15,15 @@ pub fn views() -> &'static [(&'static str, View)] {
     ]
 }
 
-/// Shows `view` on `app`. The dashboard shows `sample`, the sample home as its golden does,
-/// so the bench and the hashes draw its widgets too. `sample` is built for `app`.
-pub fn show(app: &App, view: View, sample: &mut Sample) {
+/// Shows `view` on `app`. The dashboard shows the sample home, as its golden does, so the
+/// bench and the hashes draw its widgets too. The sample is built for this call.
+pub fn show(app: &App, view: View) {
+    show_with(app, view, &mut Sample::new(app));
+}
+
+/// Shows `view` on `app` like `show`, with the dashboard's sample given: one built for `app`
+/// by the caller, which measures and allocates nothing more on each turn.
+pub fn show_with(app: &App, view: View, sample: &mut Sample) {
     app.set_view(view);
     if view == View::Dashboard {
         sample.show(app, SAMPLE_MINUTE);
@@ -103,8 +109,13 @@ impl Gallery {
         true
     }
 
-    pub fn apply(&self, app: &App, sample: &mut Sample) {
-        show(app, self.view(), sample);
+    pub fn apply(&self, app: &App) {
+        show(app, self.view());
+    }
+
+    /// `apply` with the dashboard's sample given, as `show_with` takes it.
+    pub fn apply_with(&self, app: &App, sample: &mut Sample) {
+        show_with(app, self.view(), sample);
     }
 }
 
