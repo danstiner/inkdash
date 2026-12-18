@@ -35,8 +35,10 @@ pub struct Shown {
     /// The lines of each slot that can hold a calendar.
     panels: [Option<Panel>; SLOTS],
     lead: LeadColumn,
-    /// Where a time and a count are written before they are compared with the ones kept.
+    /// Where a time, the words after a title and a count are written before they are compared
+    /// with the ones kept.
     lead_text: String,
+    until_text: String,
     more_text: String,
     /// What was kept has not reached the app yet.
     dirty: bool,
@@ -63,6 +65,7 @@ impl Shown {
             }),
             lead: LeadColumn::new(),
             lead_text: String::with_capacity(ROOM),
+            until_text: String::with_capacity(ROOM),
             more_text: String::with_capacity(ROOM),
             dirty: false,
             installed: false,
@@ -76,7 +79,7 @@ impl Shown {
 
     /// Keeps the lines each calendar slot of `layout` shows at `seen.now`, none for a slot with
     /// no calendar to show. Returns whether anything changed. `measure` gives the width, in px,
-    /// of a text in Body Secondary; it is called only when the locale's way of writing times
+    /// of a text in Body; it is called only when the locale's way of writing times
     /// is not the one the time column was measured for. It needs no app, and allocates nothing
     /// when the texts fit the room made at start, the first look included.
     pub fn update(&mut self, seen: &Seen, layout: &Layout, measure: impl Fn(&str) -> f32) -> bool {
@@ -102,6 +105,7 @@ impl Shown {
             let mut writer = Writer {
                 locale,
                 lead: &mut self.lead_text,
+                until: &mut self.until_text,
                 more: &mut self.more_text,
             };
             changed |= panel.keep(view.as_ref(), &mut writer);
@@ -130,14 +134,6 @@ impl Shown {
                 )
             })
             .min()
-    }
-
-    /// Makes the next `apply` give a new app everything kept, not only what changed since the
-    /// last one. The lines are in models shared with the app, so they follow.
-    pub fn reinstall(&mut self) {
-        self.installed = false;
-        self.lead.stale = true;
-        self.dirty = true;
     }
 
     /// Gives the app the lines `update` kept since the last time. It does nothing when nothing
@@ -204,10 +200,11 @@ impl Rows {
     }
 }
 
-/// The text a line's lead and a count are written in.
+/// The text a line's lead, the words after its title and a count are written in.
 struct Writer<'a, 'l> {
     locale: Option<&'a Locale<'l>>,
     lead: &'a mut String,
+    until: &'a mut String,
     more: &'a mut String,
 }
 
@@ -279,24 +276,29 @@ impl Panel {
             match line {
                 Line::Event(row) => {
                     writer.lead.clear();
-                    let minute = match row.lead {
-                        Lead::None => None,
-                        Lead::Start(m) => Some(m),
-                        Lead::Until(m) => {
-                            writer.lead.push(DASH);
-                            Some(m)
+                    writer.until.clear();
+                    // Writing to a String cannot fail.
+                    match row.lead {
+                        Lead::None => {}
+                        Lead::Start(m) => {
+                            let _ = write_time(writer.lead, writer.locale, m, None);
                         }
-                    };
-                    if let Some(minute) = minute {
-                        // Writing to a String cannot fail.
-                        let _ = write_time(writer.lead, writer.locale, minute, None);
+                        Lead::Until(m) => {
+                            writer.until.push(' ');
+                            for (i, part) in row.until.split("{}").enumerate() {
+                                if i > 0 {
+                                    let _ = write_time(writer.until, writer.locale, m, None);
+                                }
+                                writer.until.push_str(part);
+                            }
+                        }
                     }
                     put(
                         LineText {
                             kind: CalendarKind::Event,
                             lead: writer.lead,
                             text: row.title,
-                            tentative: row.tentative,
+                            suffix: writer.until,
                             ..LineText::NONE
                         },
                         at,
@@ -339,16 +341,13 @@ impl Panel {
     }
 }
 
-/// The en dash before the end of an event that began on an earlier day.
-const DASH: char = '\u{2013}';
-
 /// What a line says, to compare with the line kept.
 struct LineText<'a> {
     kind: CalendarKind,
     lead: &'a str,
     text: &'a str,
+    suffix: &'a str,
     author: &'a str,
-    tentative: bool,
     gap: bool,
 }
 
@@ -358,8 +357,8 @@ impl LineText<'_> {
         kind: CalendarKind::None,
         lead: "",
         text: "",
+        suffix: "",
         author: "",
-        tentative: false,
         gap: false,
     };
 }
@@ -369,8 +368,8 @@ struct Kept {
     kind: CalendarKind,
     lead: String,
     text: String,
+    suffix: String,
     author: String,
-    tentative: bool,
     gap: bool,
     /// The model has not been given this line yet.
     stale: bool,
@@ -382,8 +381,8 @@ impl Kept {
             kind: CalendarKind::None,
             lead: String::with_capacity(ROOM),
             text: String::with_capacity(TEXT_ROOM),
+            suffix: String::with_capacity(ROOM),
             author: String::with_capacity(ROOM),
-            tentative: false,
             gap: false,
             stale: false,
         }
@@ -394,18 +393,18 @@ impl Kept {
         let same = self.kind == line.kind
             && self.lead == line.lead
             && self.text == line.text
+            && self.suffix == line.suffix
             && self.author == line.author
-            && self.tentative == line.tentative
             && self.gap == line.gap;
         if same {
             return false;
         }
         self.kind = line.kind;
-        self.tentative = line.tentative;
         self.gap = line.gap;
         for (kept, new) in [
             (&mut self.lead, line.lead),
             (&mut self.text, line.text),
+            (&mut self.suffix, line.suffix),
             (&mut self.author, line.author),
         ] {
             kept.clear();
@@ -420,8 +419,8 @@ impl Kept {
             kind: self.kind,
             lead: self.lead.as_str().into(),
             text: self.text.as_str().into(),
+            suffix: self.suffix.as_str().into(),
             author: self.author.as_str().into(),
-            tentative: self.tentative,
             gap: self.gap,
         }
     }
@@ -479,8 +478,8 @@ fn write_key(out: &mut String, locale: Option<&Locale<'_>>) {
     }
 }
 
-/// The bytes of the buffer a time is measured in, with the en dash before it. A time that does
-/// not fit is measured cut short.
+/// The bytes of the buffer a time is measured in. A time that does not fit is measured cut
+/// short.
 const TIME_ROOM: usize = 128;
 
 /// How many of the widest minutes, and of the widest hours, are measured whole.
@@ -494,8 +493,8 @@ const KERNING_MARGIN: f32 = 2.0;
 /// that measure it differ by less than this.
 const ROUNDING_TOLERANCE: f32 = 0.01;
 
-/// The width, in px, of the widest time `locale` writes in Body Secondary, with the en dash
-/// an event that ends today has before it, up to a whole pixel. Nothing is allocated.
+/// The width, in px, of the widest time `locale` writes in Body, up to a whole pixel. Nothing
+/// is allocated.
 ///
 /// The digits' advances pick the widest minutes and the widest hours. Those few times are
 /// measured whole, so the kerning between their characters is in the width, and so is the
@@ -545,11 +544,9 @@ fn widest_lead(locale: Option<&Locale<'_>>, measure: &impl Fn(&str) -> f32) -> f
     (widest + KERNING_MARGIN - ROUNDING_TOLERANCE).ceil()
 }
 
-/// Writes into `text` the time at `minute` of the day, with the en dash before it, and gives it
-/// back. A time too long for the buffer is cut short.
+/// Writes into `text` the time at `minute` of the day and gives it back. A time too long for the buffer is cut short.
 fn lead_text<'t>(text: &'t mut Text, locale: Option<&Locale<'_>>, minute: u16) -> &'t str {
     text.clear();
-    text.push(DASH);
     let _ = write_time(text, locale, minute % (24 * 60), None);
     text.as_str()
 }
@@ -586,10 +583,6 @@ impl Text {
 
     fn clear(&mut self) {
         self.len = 0;
-    }
-
-    fn push(&mut self, c: char) {
-        let _ = self.write_char(c);
     }
 
     fn as_str(&self) -> &str {
@@ -637,7 +630,7 @@ mod tests {
     }
 
     /// The text of each line kept for `slot`, as `kind lead|text`, with `+` before it for a gap
-    /// and `o` for a tentative event.
+    /// and the words after a title following it.
     fn lines(shown: &Shown, slot: usize) -> Vec<String> {
         let panel = shown.panels[slot].as_ref().expect("a calendar slot");
         panel
@@ -646,12 +639,8 @@ mod tests {
             .filter(|k| k.kind != CalendarKind::None)
             .map(|k| {
                 let kind = format!("{:?}", k.kind).to_lowercase();
-                let mark = format!(
-                    "{}{}",
-                    if k.gap { "+" } else { "" },
-                    if k.tentative { "o" } else { "" }
-                );
-                format!("{mark}{kind} {}|{}", k.lead, k.text)
+                let gap = if k.gap { "+" } else { "" };
+                format!("{gap}{kind} {}|{}{}", k.lead, k.text, k.suffix)
             })
             .collect()
     }
@@ -684,14 +673,32 @@ mod tests {
                 "event 8:30 am|Standup",
                 "event 10:15 am|Dentist",
                 "event 12:45 pm|Lunch with Marta",
-                "oevent 2:30 pm|Coffee with Jo",
+                "event 2:30 pm|Coffee with Jo",
                 "event 4:30 pm|Parent evening",
+                "event 10:00 pm|Night shift",
                 "+label |Tomorrow",
                 "event |Ines visiting",
+                "event |Night shift until 10:30 am",
                 "event 9:00 am|Design review",
                 "event 6:30 pm|Dinner at Marta's",
             ]
         );
+    }
+
+    #[test]
+    fn an_event_that_began_earlier_has_no_time_and_the_words_after_its_title() {
+        let mut state = sample_state();
+        let shown = shown_at(&state, 9 * 60 + 41);
+        let panel = shown.panels[2].as_ref().expect("a calendar slot");
+        let kept = &panel.kept[10];
+        assert_eq!(
+            (kept.lead.as_str(), kept.text.as_str(), kept.suffix.as_str()),
+            ("", "Night shift", " until 10:30 am")
+        );
+        // A 24-hour home writes the time its way.
+        state.locale = Some(protocol::Locale::FALLBACK);
+        let shown = shown_at(&state, 9 * 60 + 41);
+        assert_eq!(lines(&shown, 2)[10], "event |Night shift until 10:30");
     }
 
     #[test]
@@ -752,11 +759,10 @@ mod tests {
     fn the_widest_time_has_the_widest_hour_and_the_longest_label() {
         let state = sample_state();
         let locale = state.locale.as_ref();
-        // "12:45 pm" and "10:45 pm" are the longest the 12-hour home writes: eight characters
-        // and the dash before one.
-        assert_eq!(widest_lead(locale, &by_chars), 90.0 + KERNING_MARGIN);
+        // "12:45 pm" and "10:45 pm" are the longest the 12-hour home writes: eight characters.
+        assert_eq!(widest_lead(locale, &by_chars), 80.0 + KERNING_MARGIN);
         // The 24-hour fallback writes five.
-        assert_eq!(widest_lead(None, &by_chars), 60.0 + KERNING_MARGIN);
+        assert_eq!(widest_lead(None, &by_chars), 50.0 + KERNING_MARGIN);
     }
 
     #[test]
@@ -767,8 +773,8 @@ mod tests {
                 .map(|c| if c == '0' { 20.0 } else { 10.0 })
                 .sum::<f32>()
         };
-        // The dash is 10, four zeros 80 and the colon 10.
-        assert_eq!(widest_lead(None, &measure), 100.0 + KERNING_MARGIN);
+        // Four zeros are 80 and the colon 10.
+        assert_eq!(widest_lead(None, &measure), 90.0 + KERNING_MARGIN);
     }
 
     #[test]

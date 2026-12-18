@@ -2,22 +2,23 @@
 // and its rows. `ui::calendar_widget::Shown` sets `CalendarText`, a list of lines for each
 // slot, and `CalendarPlace` says where the parts are. With no lines it draws nothing.
 import { CalendarPlace, Palette, Size, Space, Type } from "../design/tokens.slint";
-import { Body, BodyLarge, BodySecondary } from "../design/type.slint";
+import { Body, BodyLarge, BodyRegular, BodySecondary } from "../design/type.slint";
 import { SectionLabel } from "../design/text.slint";
 
 // What a line is: a label, an event, the last line of a list that ran out of rows, or an empty
 // day's quote. `none` is a line with nothing in it, which takes no room.
 export enum CalendarKind { none, label, event, more, quote }
 
-// One line of a list. An event's `lead` is its time, empty for an all-day event; `text` is the
-// label, the title, the count of the rest, or the quote, and `author` goes with a quote. `gap`
+// One line of a list. An event's `lead` is its time, empty for an all-day event or one that began
+// on an earlier day; `text` is the label, the title, the count of the rest, or the quote;
+// `suffix` follows an event's title; and `author` goes with a quote. `gap`
 // puts the space before TOMORROW above its label.
 export struct CalendarLine {
     kind: CalendarKind,
     lead: string,
     text: string,
+    suffix: string,
     author: string,
-    tentative: bool,
     gap: bool,
 }
 
@@ -28,35 +29,33 @@ export global CalendarText {
     in property <[[CalendarLine]]> slots;
 }
 
-// A time, a hollow circle when the event is tentative, and the title. An all-day event has no
-// time, and its circle is in the time's column.
+// A time and the title, and after the title the words of an event that began on an earlier
+// day, which have no time before them. The title is cut short with an ellipsis when it does
+// not leave room for the words, which are always whole.
 component EventRow inherits Rectangle {
     in property <CalendarLine> line;
-    property <bool> timed: root.line.lead != "";
     property <length> title-column: CalendarText.lead-width + Space.s;
     height: Size.row;
-    BodySecondary {
+    Body {
         x: 0;
         width: CalendarText.lead-width;
         height: parent.height;
         text: root.line.lead;
         vertical-alignment: center;
     }
-    if root.line.tentative: Rectangle {
-        x: root.timed ? root.title-column : 0;
-        y: (parent.height - CalendarPlace.mark) / 2;
-        width: CalendarPlace.mark;
-        height: CalendarPlace.mark;
-        border-radius: CalendarPlace.mark / 2;
-        border-width: CalendarPlace.mark-line;
-        border-color: Palette.ink;
-    }
-    Body {
-        x: root.title-column + (root.line.tentative && root.timed ? CalendarPlace.mark + Space.xs : 0);
-        width: parent.width - self.x;
+    title := BodyRegular {
+        x: root.title-column;
+        width: max(0, min(Size.up(self.preferred-width), parent.width - self.x - suffix.width));
         height: parent.height;
         elide: true;
         text: root.line.text;
+        vertical-alignment: center;
+    }
+    suffix := BodyRegular {
+        x: title.x + title.width;
+        width: Size.up(self.preferred-width);
+        height: parent.height;
+        text: root.line.suffix;
         vertical-alignment: center;
     }
 }

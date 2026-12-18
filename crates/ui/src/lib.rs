@@ -53,6 +53,12 @@ impl App {
         self.get_headline_text_width()
     }
 
+    /// The width, in px, `text` has in the Body style. It sets a hidden probe and draws nothing.
+    pub fn body_width(&self, text: &str) -> f32 {
+        self.set_body_probe_text(text.into());
+        self.get_body_text_width()
+    }
+
     /// The width, in px, `text` has in the Body Secondary style. It sets a hidden probe and draws
     /// nothing.
     pub fn body_secondary_width(&self, text: &str) -> f32 {

@@ -33,6 +33,9 @@ export component App inherits Window {
     // The Display style's width of `display-probe-text`, for `App::display_width`.
     in property <string> display-probe-text;
     out property <length> display-text-width: probes.display-width;
+    // The Body style's width of `body-probe-text`, for `App::body_width`.
+    in property <string> body-probe-text;
+    out property <length> body-text-width: probes.body-width;
     // The Body Secondary style's width of `body-secondary-probe-text`, for `App::body_secondary_width`.
     in property <string> body-secondary-probe-text;
     out property <length> body-secondary-text-width: probes.body-secondary-width;
@@ -44,7 +47,7 @@ export component App inherits Window {
     height: Screen.height;
     background: white;
     default-font-family: Type.sans;
-    probes := Probes { display-text: root.display-probe-text; body-secondary-text: root.body-secondary-probe-text; }
+    probes := Probes { display-text: root.display-probe-text; body-text: root.body-probe-text; body-secondary-text: root.body-secondary-probe-text; }
     headline-probe := Headline { visible: false; text: root.headline-probe-text; }
     // The widget View.sized-widgets shows; none is the stand-in.
     in property <WidgetKind> probe-widget;

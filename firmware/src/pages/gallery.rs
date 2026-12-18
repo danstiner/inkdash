@@ -6,6 +6,7 @@ use std::time::Duration;
 use crate::device::Device;
 use crate::io::Io;
 use render::{Direction, Event, Runner};
+pub use ui::dashboard::Sample;
 use ui::gallery::{Gallery, TARGETS_PER_COLUMN, TOUCH_SIZES, target_rect};
 
 /// One of the gallery's pages, or the touch-sizes page after the last of them.
@@ -67,9 +68,9 @@ impl Page {
         true
     }
 
-    pub fn apply(self, app: &ui::App) {
+    pub fn apply(self, app: &ui::App, sample: &mut Sample) {
         match self {
-            Page::Gallery(g) => g.apply(app),
+            Page::Gallery(g) => g.apply(app, sample),
             Page::TouchSizes => app.show_touch_sizes(),
         }
     }

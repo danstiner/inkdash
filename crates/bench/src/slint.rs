@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use render::{E1003, Pipeline, Surface, Work, Zones};
 use slint::ComponentHandle;
+use ui::dashboard::SAMPLE_MINUTE;
 use ui::{App, View};
 
 use crate::Sample;
@@ -28,7 +29,7 @@ fn name(parts: &[&str]) -> String {
 
 fn show(view: View) -> App {
     let app = ui::app();
-    ui::gallery::show(&app, view);
+    ui::gallery::show(&app, view, &mut ui::dashboard::Sample::new(&app));
     app.show().expect("the window shows");
     app
 }
@@ -356,34 +357,20 @@ fn minute(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(Strin
     use std::cell::{Cell, RefCell};
 
     let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, || show(View::Dashboard));
-    let mut widest = ui::clock::Widest::new(pipe.next().measure_clock_digits());
-    let mut weather = ui::weather_widget::Shown::new();
-    let mut calendars = ui::calendar_widget::Shown::new(pipe.next(), None);
-    ui::dashboard::show_sample_at(
-        pipe.next(),
-        &mut widest,
-        &mut weather,
-        &mut calendars,
-        9 * 60 + 41,
-    );
+    let mut sample = ui::dashboard::Sample::new(pipe.next());
+    sample.show(pipe.next(), SAMPLE_MINUTE);
     pipe.first(&Zones {
         pictures: &[],
         cut: &ui::cuts(pipe.next()),
     });
-    let at = Cell::new(9 * 60 + 41);
+    let at = Cell::new(SAMPLE_MINUTE);
     let mut tick = |pipe: &mut Pipeline<App>| {
-        at.set(if at.get() == 9 * 60 + 41 {
-            9 * 60 + 42
+        at.set(if at.get() == SAMPLE_MINUTE {
+            SAMPLE_MINUTE + 1
         } else {
-            9 * 60 + 41
+            SAMPLE_MINUTE
         });
-        ui::dashboard::show_sample_at(
-            pipe.next(),
-            &mut widest,
-            &mut weather,
-            &mut calendars,
-            at.get(),
-        );
+        sample.show(pipe.next(), at.get());
         let cut = ui::cuts(pipe.next());
         let zones = Zones {
             pictures: &[],

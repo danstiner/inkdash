@@ -113,9 +113,6 @@ export global CalendarPlace {
     out property <length> inset: Space.xs;
     // The space before TOMORROW. It is the only gap a slot has.
     out property <length> group-gap: 18px;
-    // The hollow circle that marks a tentative event, and its line.
-    out property <length> mark: 16px;
-    out property <length> mark-line: Size.stroke-for(self.mark);
     // An empty day's quote and its author take this many rows; the quote takes this many lines
     // of Body Large and ends in an ellipsis after them.
     out property <int> quote-rows: 5;
@@ -210,8 +207,10 @@ export global Type {
     out property <TextStyle> title: { name: "Title", family: self.serif, weight: 700, size: 54px, line-pitch: 64px, box-height: 80px, baseline: 56px, tracking: 0, caps: false };
     out property <TextStyle> body-large: { name: "Body Large", family: self.serif, weight: 500, size: 45px, line-pitch: 64px, box-height: 72px, baseline: 52px, tracking: 0, caps: false };
     out property <TextStyle> body: { name: "Body", family: self.sans, weight: 500, size: 36px, line-pitch: 48px, box-height: 56px, baseline: 40px, tracking: 0, caps: false };
+    // Body's size at weight 400 in the primary ink: titles beside Body's times.
+    out property <TextStyle> body-regular: { name: "Body Regular", family: self.sans, weight: 400, size: 36px, line-pitch: 48px, box-height: 56px, baseline: 40px, tracking: 0, caps: false };
     out property <TextStyle> body-emphasized: { name: "Body Emphasized", family: self.sans, weight: 700, size: 36px, line-pitch: 48px, box-height: 56px, baseline: 40px, tracking: 0, caps: false };
     out property <TextStyle> body-secondary: { name: "Body Secondary", family: self.sans, weight: 400, size: 36px, line-pitch: 48px, box-height: 56px, baseline: 40px, tracking: 0, caps: false };
     out property <TextStyle> label: { name: "Label", family: self.sans, weight: 500, size: 32px, line-pitch: 40px, box-height: 48px, baseline: 34px, tracking: 1px, caps: true };
-    out property <[TextStyle]> all: [self.display, self.headline, self.title, self.body-large, self.body, self.body-emphasized, self.body-secondary, self.label];
+    out property <[TextStyle]> all: [self.display, self.headline, self.title, self.body-large, self.body, self.body-regular, self.body-emphasized, self.body-secondary, self.label];
 }

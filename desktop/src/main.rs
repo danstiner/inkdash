@@ -70,7 +70,7 @@ pub(crate) fn install_fonts() -> bool {
 /// the dashboard.
 fn draw(view: ui::View) -> render::Frame {
     let (surface, app) = Surface::new(E1003, ui::app);
-    ui::gallery::show(&app, view);
+    ui::gallery::show(&app, view, &mut ui::dashboard::Sample::new(&app));
     app.show().expect("the window shows");
     let cut = ui::cuts(&app);
     surface.render(&Zones {

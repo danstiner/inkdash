@@ -40,7 +40,16 @@ impl Page {
     }
 
     /// The app already shows the dashboard; `Live` says what is on it.
-    pub fn apply(self, _: &ui::App) {}
+    pub fn apply(self, _: &ui::App, _: &mut Sample) {}
+}
+
+/// What a page keeps of what it shows: nothing, as the dashboard shows the add-on's state.
+pub struct Sample;
+
+impl Sample {
+    pub fn new(_: &ui::App) -> Sample {
+        Sample
+    }
 }
 
 /// Runs when the app is made.
@@ -140,7 +149,7 @@ impl Live {
         let relaid = layout != self.layout;
         let calendar = self
             .calendars
-            .update(&seen, &layout, |t| runner.next().body_secondary_width(t));
+            .update(&seen, &layout, |t| runner.next().body_width(t));
         if text == self.drawn && !marked && !weather && !relaid && !calendar {
             if posted {
                 log::debug!("state: unchanged");

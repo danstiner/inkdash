@@ -169,7 +169,7 @@ impl Rig {
         self.turn()?;
         for i in seen..self.events.len() {
             if gallery.turn(self.events[i]) {
-                self.redraw(|app| gallery.apply(app));
+                self.redraw(|app| show_page(gallery, app));
             }
         }
         self.settle()
@@ -571,15 +571,20 @@ pub fn a_finger_held_through_a_page_load_is_one_touch() -> Result<(), String> {
     rig.shows(&fresh(|app| app.set_view(View::Controls)))
 }
 
+/// Shows `gallery`'s page on `app` with a sample of its own.
+fn show_page(gallery: &Gallery, app: &ui::App) {
+    gallery.apply(app, &mut ui::dashboard::Sample::new(app));
+}
+
 pub fn paging_through_every_view_ends_on_a_fresh_render() -> Result<(), String> {
     let mut gallery = Gallery::default();
-    let mut rig = rig(|app| gallery.apply(app))?;
+    let mut rig = rig(|app| show_page(&gallery, app))?;
     for _ in ui::gallery::views() {
         // Two fingers, down and up.
         let now = rig.now();
         rig.r.report(2, Some((900, 700)), now);
         rig.lift_on(&mut gallery)?;
-        rig.shows(&fresh(|app| gallery.apply(app)))?;
+        rig.shows(&fresh(|app| show_page(&gallery, app)))?;
     }
     eq(gallery, Gallery::default())
 }
@@ -589,7 +594,7 @@ pub fn a_swipe_turns_the_page_and_taps_nothing() -> Result<(), String> {
     while gallery.view() != View::Controls {
         gallery.next();
     }
-    let mut rig = rig(|app| gallery.apply(app))?;
+    let mut rig = rig(|app| show_page(&gallery, app))?;
     let taps = taps_of(rig.r.next());
     // From the middle of the text button: it is pressed, and released as the finger strays.
     let (x, y) = centre(BUTTONS[3].1);
@@ -600,7 +605,7 @@ pub fn a_swipe_turns_the_page_and_taps_nothing() -> Result<(), String> {
         rig.run(100)?;
         rig.lift_on(&mut gallery)?;
         eq((gallery.view(), taps.borrow().len()), (page, 0))?;
-        rig.shows(&fresh(|app| gallery.apply(app)))?;
+        rig.shows(&fresh(|app| show_page(&gallery, app)))?;
     }
     Ok(())
 }

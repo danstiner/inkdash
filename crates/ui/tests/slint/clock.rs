@@ -255,7 +255,7 @@ pub fn top_1_shows_the_clock_top_2_the_weather_and_the_rest_stand_in() -> Result
             unset.date.into(),
         ),
     )?;
-    ui::dashboard::show_sample(&d.app);
+    ui::dashboard::Sample::new(&d.app).show(&d.app, ui::dashboard::SAMPLE_MINUTE);
     let (p, slots) = (d.page(), slots(&d.app));
     eq(slots[0], Rect::new(MARGIN, MARGIN, 1184, 152))?;
     // The clock has no outline: its ink is its own, inside the slot and short of its edges.

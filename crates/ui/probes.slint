@@ -5,13 +5,16 @@ import { Body, BodySecondary, Display } from "design/type.slint";
 // entry also has the Headline probe, which the tests measure with.
 export component Probes {
     in property <string> display-text;
+    in property <string> body-text;
     in property <string> body-secondary-text;
     out property <length> lead-width: lead-probe.preferred-width;
     out property <length> pager-width: pager-probe.preferred-width;
     out property <length> display-width: display-probe.preferred-width;
+    out property <length> body-width: body-probe.preferred-width;
     out property <length> body-secondary-width: body-secondary-probe.preferred-width;
     lead-probe := Body { visible: false; text: "00:00"; }
     display-probe := Display { visible: false; text: root.display-text; }
+    body-probe := Body { visible: false; text: root.body-text; }
     body-secondary-probe := BodySecondary { visible: false; text: root.body-secondary-text; }
     pager-probe := Body { visible: false; text: "12 / 12"; }
 }

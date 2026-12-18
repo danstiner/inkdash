@@ -383,11 +383,12 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
     let mut dev = Device::new(board, io, declared);
     dev.clear()?;
     let t = Instant::now();
-    let make = move || {
+    let mut sample = None;
+    let make = || {
         let began = Instant::now();
         let app = ui::app_with(fonts::strings());
         time_clock_text(&app);
-        first.apply(&app);
+        first.apply(&app, sample.insert(pages::Sample::new(&app)));
         pages::started(&app);
         app.show().expect("the window shows");
         log::debug!("app create {} ms", began.elapsed().as_millis());
@@ -395,6 +396,7 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
     };
     let before = 0;
     let mut runner = Runner::new(E1003, ui::INK_BLEED, make, ui::controls, ui::cuts, dev)?;
+    let mut sample = sample.expect("the first page was made");
     log::debug!(
         "page start -> {}: render {} ms",
         page.name(),
@@ -471,9 +473,9 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
                 let before = runner.looks();
                 runner.controller().refresh_temperature();
                 if CLEAR_GHOST {
-                    runner.redraw_clearing(|app| page.apply(app));
+                    runner.redraw_clearing(|app| page.apply(app, &mut sample));
                 } else {
-                    runner.redraw(|app| page.apply(app));
+                    runner.redraw(|app| page.apply(app, &mut sample));
                 }
                 looks.page(before, page.name());
                 looks.turn(from, t);

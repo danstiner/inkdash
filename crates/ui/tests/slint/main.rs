@@ -723,8 +723,16 @@ fn main() {
                 calendar::the_longest_titles_elide_inside_the_slot,
             ),
             Case::new(
-                "a_tentative_event_has_a_circle_and_keeps_body",
-                calendar::a_tentative_event_has_a_circle_and_keeps_body,
+                "a_tentative_event_looks_as_a_confirmed_one",
+                calendar::a_tentative_event_looks_as_a_confirmed_one,
+            ),
+            Case::new(
+                "an_event_that_began_earlier_has_its_end_after_the_title",
+                calendar::an_event_that_began_earlier_has_its_end_after_the_title,
+            ),
+            Case::new(
+                "a_long_title_is_cut_short_before_the_words_after_it",
+                calendar::a_long_title_is_cut_short_before_the_words_after_it,
             ),
             Case::new(
                 "the_lead_column_fits_a_12_hour_time",

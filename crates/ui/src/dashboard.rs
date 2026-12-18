@@ -1,7 +1,6 @@
 //! What the dashboard says of what the device has seen. The caller fills a `Seen` from its
 //! link to the add-on; nothing here reads a clock.
 
-use std::cell::RefCell;
 use std::time::Duration;
 
 use protocol::calendar::{Calendar, Event, Events, When};
@@ -73,8 +72,8 @@ pub fn clock_text(seen: &Seen, widest: &mut Widest) -> ClockText {
 }
 
 /// The sample home's events: two all-day ones and timed ones on its first day and the next,
-/// one of them tentative, in the order of the wire.
-static SAMPLE_EVENTS: [Event<'static>; 9] = {
+/// one of them tentative and one running into the next day, in the order of the wire.
+static SAMPLE_EVENTS: [Event<'static>; 10] = {
     const fn all_day(date: i32, title: &'static str) -> Event<'static> {
         Event {
             when: When::AllDay {
@@ -110,6 +109,7 @@ static SAMPLE_EVENTS: [Event<'static>; 9] = {
         timed(0, 12, 45, 60, false, "Lunch with Marta"),
         timed(0, 14, 30, 60, true, "Coffee with Jo"),
         timed(0, 16, 30, 90, false, "Parent evening"),
+        timed(0, 22, 0, 750, false, "Night shift"),
         timed(1, 9, 0, 60, false, "Design review"),
         timed(1, 18, 30, 120, false, "Dinner at Marta's"),
     ]
@@ -255,7 +255,7 @@ pub fn show(
     status.set_clock(has_clock);
     weather.update(weather_view(seen).as_ref());
     weather.apply(app);
-    calendars.update(seen, &layout, |t| app.body_secondary_width(t));
+    calendars.update(seen, &layout, |t| app.body_width(t));
     calendars.apply(app);
 }
 
@@ -269,22 +269,12 @@ fn set_slots(app: &App, layout: &Layout) {
     }
 }
 
-/// Shows `sample_state` at 09:41. What is measured and built for it is kept for the next call
-/// on this thread, so a later call, on this app or a new one, measures and allocates nothing
-/// more.
-pub fn show_sample(app: &App) {
-    thread_local! {
-        static SAMPLE: RefCell<Option<Sample>> = const { RefCell::new(None) };
-    }
-    SAMPLE.with_borrow_mut(|sample| {
-        sample
-            .get_or_insert_with(|| Sample::new(app))
-            .show(app, 9 * 60 + 41)
-    });
-}
+/// The minute of the sample's first day that the gallery and the goldens show: 09:41.
+pub const SAMPLE_MINUTE: i64 = 9 * 60 + 41;
 
-/// `sample_state` with what the widgets keep of it.
-struct Sample {
+/// `sample_state` with what the widgets keep of it, for one app. The caller that shows it
+/// builds it once, and then every `show` measures and allocates nothing more.
+pub struct Sample {
     home: DashState<'static>,
     widest: Widest,
     weather: Shown,
@@ -292,7 +282,8 @@ struct Sample {
 }
 
 impl Sample {
-    fn new(app: &App) -> Self {
+    /// A sample for `app`, which `show` then gives all of it.
+    pub fn new(app: &App) -> Self {
         Sample {
             home: sample_state(),
             widest: Widest::new(app.measure_clock_digits()),
@@ -301,13 +292,8 @@ impl Sample {
         }
     }
 
-    /// Shows the sample at `minute` of its first day. An app that was not given the sample
-    /// before is given all of it.
-    fn show(&mut self, app: &App, minute: i64) {
-        if app.global::<crate::CalendarText>().get_slots().row_count() == 0 {
-            self.weather.reinstall();
-            self.calendars.reinstall();
-        }
+    /// Shows the sample on `app` at `minute` of its first day: the same call as a tick.
+    pub fn show(&mut self, app: &App, minute: i64) {
         show(
             app,
             &sample_seen(&self.home, minute),
@@ -316,18 +302,6 @@ impl Sample {
             &mut self.calendars,
         );
     }
-}
-
-/// Shows `sample_state` at `minute` of its first day: the same call as a tick, for the bench.
-pub fn show_sample_at(
-    app: &App,
-    widest: &mut Widest,
-    weather: &mut Shown,
-    calendars: &mut Calendars,
-    minute: i64,
-) {
-    let home = sample_state();
-    show(app, &sample_seen(&home, minute), widest, weather, calendars);
 }
 
 /// The clock's slot, Top 1: its digits and its names both lie inside it.

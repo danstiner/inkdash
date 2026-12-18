@@ -1,5 +1,5 @@
 //! The calendar widget as the dashboard draws it: where its rows are, what it does with a long
-//! title, how a tentative event is marked, the time column, and an empty day's quote.
+//! title, a tentative event, the end of an event that began earlier, the time column, and an empty day's quote.
 
 use golden::{Image, eq};
 use protocol::calendar::{Calendar, DAYS_MAX, Event, Events, When};
@@ -208,9 +208,8 @@ pub fn the_longest_titles_elide_inside_the_slot() -> Result<(), String> {
     Ok(())
 }
 
-/// A tentative event has a hollow circle of 16 px before its title, or in the time column when
-/// it has no time, and its title is still in Body.
-pub fn a_tentative_event_has_a_circle_and_keeps_body() -> Result<(), String> {
+/// A tentative event is drawn as a confirmed one is: the title starts where every title does.
+pub fn a_tentative_event_looks_as_a_confirmed_one() -> Result<(), String> {
     let events = kept(vec![
         all_day("Fair"),
         tentative(all_day("Fair")),
@@ -220,38 +219,87 @@ pub fn a_tentative_event_has_a_circle_and_keeps_body() -> Result<(), String> {
     let mut board = board(MIDDLE_1);
     board.say(&home(MIDDLE_1, calendar(1, 0, events)), 0);
     let crop = board.crop();
-    let (inset, title_x) = (board.inset(), board.title_x());
-    // The rows: the label, two all-day rows, then the timed ones, with no space between them.
     let row = |k: u16| band(&board, ROW * k, ROW);
-    let part = |r: Rect, x: u16, w: u16| Rect::new(x, r.y, w, r.h);
-    let ink = |r: Rect| ink_in(&crop, r).ok_or("nothing drawn".to_string());
-    let size = |r: Rect| (r.w, r.h);
-
-    // An all-day event's circle is in the time column, at the inset; its title is where an
-    // untimed title starts, and looks as the untentative one does.
-    let mark = ink(part(row(2), 0, title_x - 8))?;
-    eq((mark.x, size(mark)), (inset, (16, 16)))?;
-    let (plain, marked) = (row(1), row(2));
-    eq(
-        crop.drawing(part(plain, title_x, 300)),
-        crop.drawing(part(marked, title_x, 300)),
-    )?;
-
-    // A timed event's circle is in the title's place, and its title follows it, 24 px on.
-    let mark = ink(part(row(4), title_x, 20))?;
-    eq((mark.x, size(mark)), (title_x, (16, 16)))?;
-    let (plain, marked) = (row(3), row(4));
-    eq(
-        crop.drawing(part(plain, title_x, 300)),
-        crop.drawing(part(marked, title_x + 24, 300)),
-    )?;
-    // The circle is hollow: its middle is paper.
-    let middle = crop.crop(Rect::new(mark.x + 6, mark.y + 6, 4, 4));
-    eq(middle.grey.iter().all(|&g| g == 255), true)
+    // The rows: the label, two all-day rows, then the timed ones. The times differ.
+    eq(crop.drawing(row(1)), crop.drawing(row(2)))?;
+    let title = |k: u16| Rect::new(board.title_x(), row(k).y, 300, ROW);
+    eq(crop.drawing(title(3)), crop.drawing(title(4)))
 }
 
-/// The time column fits the widest time a 12-hour home writes, with an en dash before it, and
-/// the titles start after it.
+/// An event that began on an earlier day has nothing in the time column and its end after the
+/// title, in the 12-hour form of the home, right after a short title.
+pub fn an_event_that_began_earlier_has_its_end_after_the_title() -> Result<(), String> {
+    let events = kept(vec![all_day("Shift"), timed(-1, 22, 0, 12 * 60, "Shift")]);
+    let mut board = board(MIDDLE_1);
+    board.say(&home(MIDDLE_1, calendar(1, 0, events)), 0);
+    let lines = board.app.global::<ui::CalendarText>().get_slots();
+    let line = lines
+        .row_data(usize::from(MIDDLE_1.0))
+        .and_then(|slot| slot.row_data(2))
+        .ok_or("no line")?;
+    eq(
+        (line.lead.as_str(), line.text.as_str(), line.suffix.as_str()),
+        ("", "Shift", " until 10:00 am"),
+    )?;
+    let crop = board.crop();
+    let (plain, later) = (band(&board, ROW, ROW), band(&board, ROW * 2, ROW));
+    let title = ink_in(&crop, plain).ok_or("no title")?;
+    let column = Rect::new(0, later.y, board.title_x() - 8, ROW);
+    eq(ink_in(&crop, column), None)?;
+    // The title is the same, and the words follow it a space on, not at the slot's edge.
+    let same = |r: Rect| Rect::new(title.x, r.y, title.w, r.h);
+    eq(crop.drawing(same(plain)), crop.drawing(same(later)))?;
+    let after = Rect::new(
+        title.right() + 1,
+        later.y,
+        board.slot.w - title.right(),
+        ROW,
+    );
+    let words = ink_in(&crop, after).ok_or("no words")?;
+    if words.x < title.right() || words.x - title.right() >= 24 {
+        return Err(format!(
+            "title ends at {}, words at {}",
+            title.right(),
+            words.x
+        ));
+    }
+    // They end where the text does: not at the slot's right edge.
+    if words.right() + 64 >= board.slot.w {
+        return Err(format!(
+            "words end at {} of {}",
+            words.right(),
+            board.slot.w
+        ));
+    }
+    Ok(())
+}
+
+/// A long title of an event that began earlier is cut short with an ellipsis and the words after
+/// it stay whole, as they are after a short title.
+pub fn a_long_title_is_cut_short_before_the_words_after_it() -> Result<(), String> {
+    const WIDE: &str = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
+    let events = kept(vec![
+        timed(-1, 21, 0, 13 * 60, WIDE),
+        timed(-1, 22, 0, 12 * 60, "Shift"),
+    ]);
+    let mut board = board(MIDDLE_1);
+    board.say(&home(MIDDLE_1, calendar(1, 0, events)), 0);
+    let crop = board.crop();
+    let (long, short) = (band(&board, ROW, ROW), band(&board, ROW * 2, ROW));
+    let (long, short) = (
+        ink_in(&crop, long).ok_or("no long row")?,
+        ink_in(&crop, short).ok_or("no short row")?,
+    );
+    let right = board.slot.w - board.inset();
+    eq(long.right() <= right, true)?;
+    // It fills the row up to the words' end.
+    eq(long.right() + 24 > right, true)?;
+    // The last 150 px of each are the words' end, drawn the same.
+    let both = |ink: Rect, k: u16| Rect::new(ink.right() - 150, ROW * k, 150, ROW);
+    eq(crop.drawing(both(long, 1)), crop.drawing(both(short, 2)))
+}
+
+/// The time column fits the widest time a 12-hour home writes, and the titles start after it.
 pub fn the_lead_column_fits_a_12_hour_time() -> Result<(), String> {
     let events = kept(vec![
         // Began yesterday at 22:00 and ends at 10:00 today.
@@ -263,9 +311,9 @@ pub fn the_lead_column_fits_a_12_hour_time() -> Result<(), String> {
     board.say(&home(MIDDLE_1, calendar(1, 0, events)), 9 * 60);
     let crop = board.crop();
     let (inset, lead, title_x) = (board.inset(), board.lead(), board.title_x());
-    for (k, text) in [(1, "\u{2013}10:00 am"), (2, "12:45 pm"), (3, "10:45 pm")] {
+    for (k, text) in [(2, "12:45 pm"), (3, "10:45 pm")] {
         let row = band(&board, ROW * k, ROW);
-        let width = board.app.body_secondary_width(text);
+        let width = board.app.body_width(text);
         if f32::from(lead) < width {
             return Err(format!("{text} is {width} px in a column of {lead}"));
         }

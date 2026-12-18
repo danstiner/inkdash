@@ -31,10 +31,12 @@
     // "The Critic as Artist" (part 1), in Intentions (1891); Project Gutenberg #887, https://www.gutenberg.org/ebooks/887; the source has "Let me say to you now that to do nothing at all ...", here from "to", capitalised, and only the sentence's leading part, up to its first comma
     ("pack_empty_day_quote_8", "To do nothing at all is the most difficult thing in the world."),
     ("pack_empty_day_quote_8_author", "Oscar Wilde"),
-    // The calendar's lists: the two labels, the title of an event with none, and the last row of
-    // a list that ran out, where `{}` is the number of events left.
+    // The calendar's lists: the two labels, the title of an event with none, the last row of
+    // a list that ran out, where `{}` is the number of events left, and what follows the title of
+    // an event that began on an earlier day, where `{}` is the time it ends.
     ("pack_calendar_today", "Today"),
     ("pack_calendar_tomorrow", "Tomorrow"),
     ("pack_calendar_no_title", "No title"),
     ("pack_calendar_more", "+{} more"),
+    ("pack_calendar_until", "until {}"),
 ]

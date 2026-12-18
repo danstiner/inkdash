@@ -126,8 +126,11 @@ pub struct Row<'a> {
     pub lead: Lead,
     /// The event's title, or the pack's no-title text for an empty one.
     pub title: &'a str,
-    /// The event is tentative. How it is marked is the drawing's.
+    /// The event is tentative. The widget does not draw it.
     pub tentative: bool,
+    /// The pack's pattern for the end of an event that began on an earlier day: each `{}` is
+    /// the time it ends.
+    pub until: &'a str,
 }
 
 /// What stands before a title.
@@ -137,8 +140,8 @@ pub enum Lead {
     None,
     /// The minute of the local day the event starts.
     Start(u16),
-    /// The minute of the local day an event that began on an earlier day ends. It is drawn
-    /// with an en dash before it.
+    /// The minute of the local day an event that began on an earlier day ends. It is written
+    /// after the title, in the pack's `until` pattern.
     Until(u16),
 }
 
@@ -383,6 +386,7 @@ impl<'a> Entry<'a> {
             lead: self.lead,
             title,
             tentative: self.tentative,
+            until: text(pack, Key::PackCalendarUntil),
         }
     }
 }
