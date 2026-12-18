@@ -485,6 +485,18 @@ fn main() {
             ),
             Case::new("dashboard_golden", dashboard::dashboard_golden),
             Case::new(
+                "the_state_names_each_slots_widget",
+                dashboard::the_state_names_each_slots_widget,
+            ),
+            Case::new(
+                "a_device_with_no_state_shows_the_fresh_layout",
+                dashboard::a_device_with_no_state_shows_the_fresh_layout,
+            ),
+            Case::new(
+                "the_same_state_twice_changes_no_row",
+                dashboard::the_same_state_twice_changes_no_row,
+            ),
+            Case::new(
                 "the_slots_take_their_widgets_in_protocol_order",
                 dashboard::the_slots_take_their_widgets_in_protocol_order,
             ),
@@ -599,6 +611,10 @@ fn main() {
             Case::new(
                 "the_mark_is_in_one_place_at_a_time",
                 offline::the_mark_is_in_one_place_at_a_time,
+            ),
+            Case::new(
+                "the_mark_is_in_the_tray_when_the_layout_draws_no_clock",
+                offline::the_mark_is_in_the_tray_when_the_layout_draws_no_clock,
             ),
             Case::new(
                 "the_tray_is_empty_unless_something_is_wrong",

@@ -6,6 +6,7 @@ pub mod fonts;
 pub mod gallery;
 pub mod icons;
 pub mod pages;
+pub mod slots;
 pub mod strings;
 pub mod weather;
 pub mod weather_widget;
@@ -85,7 +86,9 @@ pub fn app_with(pack: Option<localepack::Strings<'_>>) -> App {
     let app = App::new().expect("Slint's platform is set");
     icons::install(&app);
     strings::set(&app, pack);
-    app.set_widgets(ModelRc::new(VecModel::from(dashboard::WIDGETS.to_vec())));
+    app.set_widgets(ModelRc::new(VecModel::from(
+        slots::Layout::FRESH.widgets.to_vec(),
+    )));
     app
 }
 

@@ -157,7 +157,7 @@ pub fn the_slots_take_their_widgets_in_protocol_order() -> Result<(), String> {
     use slint::Model;
     let (_surface, app) = show(View::Dashboard);
     let given: Vec<_> = app.get_widgets().iter().collect();
-    eq(given, ui::dashboard::WIDGETS.to_vec())?;
+    eq(given, ui::slots::Layout::FRESH.widgets.to_vec())?;
     let layout = include_str!("../../layouts/overview.slint");
     let field = |key: &str| -> Vec<String> {
         layout
@@ -175,6 +175,91 @@ pub fn the_slots_take_their_widgets_in_protocol_order() -> Result<(), String> {
         .map(|n| format!("root.widgets[{n}]"))
         .collect::<Vec<_>>();
     eq(field("widget: "), indexes)
+}
+
+/// The state's slots with `widgets` placed in them, from the sample home's widgets.
+fn placed(
+    widgets: &[(protocol::SlotId, protocol::Widget<'static>)],
+) -> protocol::DashState<'static> {
+    let mut state = ui::dashboard::sample_state();
+    state.slots = widgets
+        .iter()
+        .map(|&(id, widget)| protocol::Slot { id, widget })
+        .collect::<Vec<_>>()
+        .into();
+    state
+}
+
+fn the_sample_widgets() -> (protocol::Widget<'static>, protocol::Widget<'static>) {
+    let state = ui::dashboard::sample_state();
+    let mut slots = state.slots.iter();
+    (slots.next().unwrap().widget, slots.next().unwrap().widget)
+}
+
+fn kinds_after(state: &protocol::DashState<'_>) -> Vec<ui::WidgetKind> {
+    use slint::Model;
+    let (_surface, app) = show(View::Dashboard);
+    let mut kept = crate::Kept::new(&app);
+    let seen = crate::clock::seen(state, 0);
+    crate::say(&app, &seen, &mut kept);
+    app.get_widgets().iter().collect()
+}
+
+/// Each slot draws the kind the state puts there; the slots it leaves out are empty.
+pub fn the_state_names_each_slots_widget() -> Result<(), String> {
+    use protocol::overview::{TOP_1, TOP_2};
+    use ui::WidgetKind::{Clock, None as N, Weather};
+    let (clock, weather) = the_sample_widgets();
+    let both = placed(&[(TOP_1, clock), (TOP_2, weather)]);
+    eq(
+        kinds_after(&both),
+        vec![Clock, Weather, N, N, N, N, N, N, N],
+    )?;
+    // No weather: Top 2 is empty. The clock alone is the same.
+    let clock_only = placed(&[(TOP_1, clock)]);
+    eq(
+        kinds_after(&clock_only),
+        vec![Clock, N, N, N, N, N, N, N, N],
+    )?;
+    // An unknown kind leaves its slot empty.
+    let unknown = placed(&[(TOP_1, clock), (TOP_2, protocol::Widget::Unknown)]);
+    eq(kinds_after(&unknown), vec![Clock, N, N, N, N, N, N, N, N])?;
+    // The weather in Middle 2, which cannot draw it, leaves Middle 2 empty, and Top 2 is empty
+    // because the weather is not there.
+    let misplaced = placed(&[(TOP_1, clock), (protocol::overview::MIDDLE_2, weather)]);
+    eq(kinds_after(&misplaced), vec![Clock, N, N, N, N, N, N, N, N])?;
+    // A layout other than the overview is not placed by the overview's slot numbers.
+    let mut other = placed(&[(TOP_1, clock), (TOP_2, weather)]);
+    other.layout = protocol::LayoutId(1);
+    eq(kinds_after(&other), vec![N; 9])
+}
+
+/// A device with no state shows the layout it shows today.
+pub fn a_device_with_no_state_shows_the_fresh_layout() -> Result<(), String> {
+    use slint::Model;
+    let (_surface, app) = show(View::Dashboard);
+    let given: Vec<_> = app.get_widgets().iter().collect();
+    eq(given, ui::slots::Layout::FRESH.widgets.to_vec())?;
+    let mut kept = crate::Kept::new(&app);
+    crate::say(&app, &ui::dashboard::Seen::default(), &mut kept);
+    let given: Vec<_> = app.get_widgets().iter().collect();
+    eq(given, ui::slots::Layout::FRESH.widgets.to_vec())
+}
+
+/// Showing the same state again changes no row, so nothing is redrawn.
+pub fn the_same_state_twice_changes_no_row() -> Result<(), String> {
+    let (tracking, app) = render::Surface::tracking(E1003, ui::app);
+    app.set_view(View::Dashboard);
+    app.show().unwrap();
+    tracking.settle();
+    let mut kept = crate::Kept::new(&app);
+    let state = ui::dashboard::sample_state();
+    let seen = crate::clock::seen(&state, 9 * 60 + 41);
+    crate::say(&app, &seen, &mut kept);
+    tracking.settle();
+    tracking.render_changed(&Zones::default());
+    crate::say(&app, &seen, &mut kept);
+    eq(tracking.render_changed(&Zones::default()).len(), 0)
 }
 
 pub fn dashboard_golden() -> Result<(), String> {
