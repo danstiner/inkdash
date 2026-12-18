@@ -1,3 +1,4 @@
+use addon::layout::slot_names;
 use addon::options::Options;
 
 fn config() -> String {
@@ -25,30 +26,54 @@ fn the_app_files_name_this_addon() {
     assert!(!text.contains("init:"), "the image has no init of its own");
 }
 
+/// The lines of the top-level `key:` block that are indented by `indent` spaces exactly.
+fn keys(text: &str, key: &str, indent: usize) -> Vec<String> {
+    block(text, key)
+        .iter()
+        .zip(text.lines().skip_while(|l| *l != format!("{key}:")).skip(1))
+        .filter(|(_, line)| line.len() - line.trim_start().len() == indent)
+        .map(|(line, _)| line.split(':').next().unwrap().to_string())
+        .collect()
+}
+
 #[test]
 fn the_schema_lists_what_options_reads() {
     let text = config();
-    let schema: Vec<String> = block(&text, "schema")
-        .iter()
-        .map(|l| l.split(':').next().unwrap().to_string())
-        .collect();
-    assert_eq!(schema, Options::NAMES);
+    assert_eq!(keys(&text, "schema", 2), Options::NAMES);
+    assert_eq!(keys(&text, "options", 2), Options::NAMES);
     assert_eq!(
-        block(&text, "schema"),
+        &block(&text, "schema")[..3],
         [
             "device_token: password",
             "log_level: list(debug|info|warning|error)",
             "updates: list(off|packs|all)",
-            "weather_entity: str?"
         ]
     );
     assert_eq!(
-        block(&text, "options"),
-        [
-            r#"device_token: """#,
-            "log_level: info",
-            "updates: packs",
-            r#"weather_entity: """#
-        ]
+        &block(&text, "options")[..3],
+        [r#"device_token: """#, "log_level: info", "updates: packs"]
     );
+    assert!(!text.contains("weather_entity"));
+}
+
+#[test]
+fn the_layout_has_the_slots_the_add_on_reads() {
+    let text = config();
+    let slots: Vec<String> = slot_names().map(String::from).collect();
+    assert_eq!(keys(&text, "schema", 4), slots);
+    assert_eq!(keys(&text, "options", 4), slots);
+    // Each slot's widget is the one it can draw, and it may be left out.
+    let schema = block(&text, "schema").join("\n");
+    for (slot, widget) in [
+        ("top_1", "clock"),
+        ("top_2", "weather"),
+        ("middle_1", "calendar"),
+    ] {
+        let from = schema.find(&format!("{slot}:")).unwrap();
+        assert!(
+            schema[from..].contains(&format!("widget: list({widget})?")),
+            "{slot}"
+        );
+    }
+    assert!(schema.contains("entity: str?"));
 }

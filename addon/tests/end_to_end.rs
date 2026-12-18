@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use addon::app::{self, Parts, Source};
 use addon::ha::Home;
+use addon::layout::Layout;
 use addon::server::Timing;
 use fake_ha::{Behaviour::Serve, Fake};
 use jiff::Timestamp;
@@ -83,7 +84,10 @@ async fn start_at(zone: &str, at: &str, weather_entity: Option<&str>) -> Rig {
         |fake| Source::HomeAssistant {
             url: fake.url.clone(),
             token: Secret::new("invented-supervisor"),
-            weather_entity: weather_entity.map(Into::into),
+            layout: Layout {
+                weather: weather_entity.map(Into::into),
+                ..Layout::default()
+            },
         },
         fake,
         at,
@@ -389,7 +393,10 @@ async fn start_after_a_restart(before_value: Option<&str>) -> Rig {
         |fake| Source::HomeAssistant {
             url: fake.url.clone(),
             token: Secret::new("invented-supervisor"),
-            weather_entity: Some("weather.example".into()),
+            layout: Layout {
+                weather: Some("weather.example".into()),
+                ..Layout::default()
+            },
         },
         fake,
         "2026-12-12T17:40:00Z",

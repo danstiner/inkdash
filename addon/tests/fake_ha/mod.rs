@@ -53,7 +53,8 @@ pub struct Fake {
     entities: Arc<Mutex<&'static str>>,
     entity_events: broadcast::Sender<&'static str>,
     /// The fixture answered to a calendar entity's subscription; `calendar_not_found` is an error
-    /// reply. An entity not set here is answered with `calendar_events`.
+    /// reply, and `calendar_silent` is an accepted subscription with no events. An entity not set
+    /// here is answered with `calendar_events`.
     calendars: Arc<Mutex<HashMap<String, &'static str>>>,
     calendar_events: broadcast::Sender<(String, &'static str)>,
 }
@@ -305,7 +306,10 @@ impl Conn {
                             }
                             calendar_ids.insert(entity, id);
                             send(ws, fixture("subscribe_result", id)).await;
-                            send(ws, fixture(name, id)).await;
+                            // A calendar that is accepted and says nothing.
+                            if name != "calendar_silent" {
+                                send(ws, fixture(name, id)).await;
+                            }
                             if matches!(behaviour, Behaviour::Lose) {
                                 close_at.get_or_insert(Instant::now() + LOSE_AFTER);
                             }

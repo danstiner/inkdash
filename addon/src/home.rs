@@ -4,15 +4,18 @@ use std::time::Duration;
 
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
-use protocol::ToDevice;
 use protocol::weather::{CURRENT_SHOWN_FOR_S, Forecast};
+use protocol::{SlotId, ToDevice};
 use tokio::sync::watch::{self, error::RecvError};
 use tokio::time::{Instant, sleep_until};
 
+use crate::calendar::{self, Problems, Shaped};
 use crate::ha::Home;
+use crate::ha::calendar::{Answer, Answers};
 use crate::ha::forecast::Period;
 use crate::ha::session::ANSWER_WITHIN;
 use crate::ha::states::{EntityId, States};
+use crate::layout::CalendarWidget;
 use crate::server::Encoded;
 use crate::shape::{self, ClockLabels};
 use crate::weather::{reading, without_stale_reading};
@@ -38,6 +41,9 @@ const REPORT_WAIT: Duration = Duration::from_secs(5);
 /// receives redraws the panel, so a change in the weather waits for the next check.
 const WEATHER_CHECK_EVERY: Duration = Duration::from_secs(3600);
 
+/// The least time between two states that carry a changed calendar.
+const PUSH_EVERY: Duration = Duration::from_secs(30);
+
 /// The home as a file holds it, for a run without Home Assistant: `{"time_zone": "<name>"}`.
 pub fn read(text: &str) -> Result<Home, String> {
     let json: serde_json::Value =
@@ -60,10 +66,72 @@ pub fn wait(zone: &TimeZone, now: Timestamp) -> Duration {
         .max(LEAST_WAIT)
 }
 
-fn shaped(zone: &TimeZone, now: Timestamp, weather: Option<Forecast>) -> Encoded {
+/// The state for `now`: the clock if the layout has one, the weather and each calendar widget in
+/// its slot. A widget with no calendar is left out.
+fn shaped(
+    zone: &TimeZone,
+    now: Timestamp,
+    clock: bool,
+    weather: Option<Forecast>,
+    calendars: &[Placed],
+) -> Encoded {
     let labels = ClockLabels::at(zone, now);
-    let state = shape::state(shape::context(zone, now), labels.clock(), weather);
+    let events: Vec<_> = calendars
+        .iter()
+        .map(|(_, shaped)| shaped.as_ref().map(Shaped::events))
+        .collect();
+    let widgets = calendars
+        .iter()
+        .zip(&events)
+        .filter_map(|((slot, shaped), events)| {
+            Some((*slot, shaped.as_ref()?.calendar(events.as_ref()?)))
+        })
+        .collect();
+    let state = shape::state(
+        shape::context(zone, now),
+        clock.then(|| labels.clock()),
+        weather,
+        widgets,
+    );
     Some(protocol::encode(&ToDevice::State(state)).into())
+}
+
+/// A calendar widget's slot and its calendar, none when the zone places no day.
+type Placed = (SlotId, Option<Shaped>);
+
+/// Whether two widgets give the device the same calendar.
+fn same(a: &Placed, b: &Placed) -> bool {
+    match (&a.1, &b.1) {
+        (Some(a), Some(b)) => a.same_calendar(b),
+        (a, b) => a.is_none() == b.is_none(),
+    }
+}
+
+/// What a state carries: which widgets there are and where their data comes from.
+pub struct Widgets {
+    /// Whether the clock is shown.
+    pub clock: bool,
+    pub weather: Option<WeatherSource>,
+    pub calendars: Option<CalendarSource>,
+}
+
+impl Widgets {
+    /// The clock alone.
+    pub fn clock_only() -> Self {
+        Widgets {
+            clock: true,
+            weather: None,
+            calendars: None,
+        }
+    }
+}
+
+/// The calendar widgets and the answers of the calendars they show.
+pub struct CalendarSource {
+    /// Each widget's slot and calendars.
+    pub widgets: Vec<CalendarWidget>,
+    /// The latest answer of each calendar followed.
+    pub answers: watch::Receiver<Answers>,
 }
 
 /// The weather's inputs: the entity to show, the periods of its forecast, and the entity states
@@ -75,13 +143,18 @@ pub struct WeatherSource {
 }
 
 /// Shapes a state when the time zone is first known, when it changes and when the home's
-/// day or offset changes, until a sender of `home` or of the weather is dropped. Each of those
-/// states has the weather [`weather_to_send`] gives. The first one waits for the weather to
-/// arrive, for at most `ANSWER_WITHIN`, and then for the first read of the entity's report
-/// time to end, for at most `REPORT_WAIT`: Home Assistant usually sends the entity before the
-/// read's value, and a reading dated by its last update alone may be stale. From then on the
-/// weather is checked every `WEATHER_CHECK_EVERY`, and sent when [`reason_to_send`] has a
-/// reason. A state change that gives a reading to a device that has none is sent at once.
+/// day or offset changes, until a sender of `home` or of the weather or calendars is dropped.
+/// Each of those states has the weather [`weather_to_send`] gives and the calendars the answers
+/// give.
+///
+/// The first state waits for the weather to arrive, for at most `ANSWER_WITHIN`, and then for the
+/// first read of the entity's report time to end, for at most `REPORT_WAIT`: Home Assistant
+/// usually sends the entity before the read's value, and a reading dated by its last update alone
+/// may be stale. It waits as long for every calendar to answer or be refused: a calendar that has
+/// not by then counts as failed. From then on the weather is checked every `WEATHER_CHECK_EVERY`,
+/// and sent when [`reason_to_send`] has a reason. A state change that gives a reading to a device
+/// that has none is sent at once. A calendar that differs from the one last sent is sent as a
+/// whole state, at most every `PUSH_EVERY`, once every calendar of the widgets has answered.
 ///
 /// `zone` follows the home's zone, for the heartbeats' context. While Home Assistant is away
 /// the last zone stands.
@@ -89,9 +162,14 @@ pub async fn run(
     mut home: watch::Receiver<Home>,
     zone: watch::Sender<TimeZone>,
     state: watch::Sender<Encoded>,
-    mut weather: Option<WeatherSource>,
+    widgets: Widgets,
     now: impl Fn() -> Timestamp,
 ) {
+    let Widgets {
+        clock,
+        mut weather,
+        mut calendars,
+    } = widgets;
     let mut seen: Option<String> = None;
     let mut due: Option<Instant> = None;
     let mut reshape = false;
@@ -105,6 +183,17 @@ pub async fn run(
     let mut check_weather = false;
     // A state changed while the device has none of the temperature: sent when it brings one.
     let mut recheck_weather = false;
+    // The first state also waits for the calendars.
+    let mut calendar_deadline: Option<Instant> = None;
+    let mut waiting_for_calendars = false;
+    // Each widget's calendar in the last state sent, and the problems its last shaping logged.
+    let mut sent_calendars: Vec<Placed> = Vec::new();
+    let mut last_problems: Vec<Problems> = Vec::new();
+    // When the last state was sent, whether the answers should be compared with it, and when a
+    // changed calendar may be sent.
+    let mut sent_at: Option<Instant> = None;
+    let mut check_calendars = false;
+    let mut push_at: Option<Instant> = None;
     loop {
         let name = home.borrow_and_update().time_zone.clone();
         if name != seen {
@@ -132,6 +221,8 @@ pub async fn run(
             // without it. The wait is as long as Home Assistant has to answer any request.
             let deadline = *weather_deadline.get_or_insert_with(|| Instant::now() + ANSWER_WITHIN);
             let report_by = *report_deadline.get_or_insert_with(|| Instant::now() + REPORT_WAIT);
+            let calendars_by =
+                *calendar_deadline.get_or_insert_with(|| Instant::now() + ANSWER_WITHIN);
             let (now_at, read) = (Instant::now(), report_read(weather.as_ref()));
             waiting_for_weather = due.is_none()
                 && weather.is_some()
@@ -140,9 +231,19 @@ pub async fn run(
                 } else {
                     !read && now_at < report_by
                 };
-            if !waiting_for_weather {
-                state.send_replace(shaped(&zone, at, latest));
-                sent_weather = latest;
+            waiting_for_calendars = due.is_none()
+                && now_at < calendars_by
+                && calendars.as_ref().is_some_and(|c| !c.all_answered());
+            if !waiting_for_weather && !waiting_for_calendars {
+                let shaped_calendars = match &calendars {
+                    Some(c) => c.shape(&zone, at, &mut last_problems),
+                    None => Vec::new(),
+                };
+                log_calendar_days(&zone, at, &shaped_calendars);
+                state.send_replace(shaped(&zone, at, clock, latest, &shaped_calendars));
+                (sent_weather, sent_calendars, sent_at) =
+                    (latest, shaped_calendars, Some(Instant::now()));
+                push_at = None;
                 // The deadline moves only here: a change of `home` must not defer it.
                 due = Some(Instant::now() + wait(&zone, at) + MARGIN);
                 // The hourly checks start with the first state, when there is weather to check.
@@ -164,19 +265,45 @@ pub async fn run(
             if let Some(latest) = latest
                 && let Some(reason) = reason_to_send(sent_weather.as_ref(), &latest, at)
             {
-                state.send_replace(shaped(&zone, at, Some(latest)));
-                sent_weather = Some(latest);
+                state.send_replace(shaped(&zone, at, clock, Some(latest), &sent_calendars));
+                (sent_weather, sent_at) = (Some(latest), Some(Instant::now()));
                 log::info!("weather sent: {reason}");
+            }
+        }
+        if std::mem::take(&mut check_calendars)
+            && due.is_some()
+            && let Some(source) = &calendars
+        {
+            push_at = None;
+            let (zone, at) = (zone.borrow().clone(), now());
+            if let Some(changed) = source.changed(&zone, at, &sent_calendars, &mut last_problems) {
+                let ready = sent_at.map_or_else(Instant::now, |sent| sent + PUSH_EVERY);
+                if Instant::now() >= ready {
+                    log_calendar_days(&zone, at, &changed);
+                    state.send_replace(shaped(&zone, at, clock, sent_weather, &changed));
+                    log::info!("{}", pushed(&sent_calendars, &changed));
+                    (sent_calendars, sent_at) = (changed, Some(Instant::now()));
+                } else {
+                    push_at = Some(ready);
+                }
             }
         }
         let (periods, states) = match &mut weather {
             Some(w) => (Some(&mut w.periods), Some(&mut w.states)),
             None => (None, None),
         };
-        // The first state's wait ends at the report deadline, or the weather's after it.
-        let wait_until = report_deadline
+        let answers = calendars.as_mut().map(|c| &mut c.answers);
+        // The first state's wait ends at the report deadline, or the weather's after it, or the
+        // calendars'.
+        let weather_wait = report_deadline
             .filter(|at| *at > Instant::now())
             .or(weather_deadline)
+            .filter(|_| waiting_for_weather);
+        let calendar_wait = calendar_deadline.filter(|_| waiting_for_calendars);
+        let wait_until = [weather_wait, calendar_wait]
+            .into_iter()
+            .flatten()
+            .min()
             .unwrap_or_else(Instant::now);
         tokio::select! {
             changed = home.changed() => if changed.is_err() { return },
@@ -193,11 +320,119 @@ pub async fn run(
                 recheck_weather |= due.is_some()
                     && sent_weather.is_some_and(|sent| sent.current.is_none());
             },
-            () = sleep_until(wait_until), if waiting_for_weather => reshape = true,
+            // The first state follows the calendars as they answer; after it they are compared.
+            changed = changed(answers) => if changed.is_err() {
+                return;
+            } else {
+                reshape |= waiting_for_calendars;
+                check_calendars = true;
+            },
+            () = sleep_until(push_at.unwrap_or_else(Instant::now)), if push_at.is_some() => {
+                check_calendars = true;
+            },
+            () = sleep_until(wait_until), if waiting_for_weather || waiting_for_calendars => {
+                reshape = true;
+            },
             () = sleep_until(check_weather_at.unwrap_or_else(Instant::now)),
                 if check_weather_at.is_some() => check_weather = true,
         }
     }
+}
+
+impl CalendarSource {
+    /// Whether every calendar of the widgets has answered, or been refused.
+    fn all_answered(&self) -> bool {
+        let answers = self.answers.borrow();
+        self.widgets
+            .iter()
+            .flat_map(|w| &w.calendars)
+            .all(|entity| answers.contains_key(entity))
+    }
+
+    /// Each widget's calendar from the answers now, for a state. A calendar that has not answered
+    /// counts as failed. A widget has none when the zone places no day of the window.
+    fn shape(&self, zone: &TimeZone, now: Timestamp, last: &mut Vec<Problems>) -> Vec<Placed> {
+        let answers = self.answers.borrow();
+        last.resize(self.widgets.len(), Problems::default());
+        self.widgets
+            .iter()
+            .zip(last.iter_mut())
+            .map(|(widget, last)| {
+                let held: Vec<&Answer> = widget
+                    .calendars
+                    .iter()
+                    .map(|entity| answers.get(entity).unwrap_or(&Answer::Failed))
+                    .collect();
+                (widget.slot, shape_widget(&held, zone, now, last))
+            })
+            .collect()
+    }
+
+    /// The calendars to send, if they differ from those `sent`. None while a calendar has not
+    /// answered: a connection that is lost and comes back answers one calendar after another.
+    fn changed(
+        &self,
+        zone: &TimeZone,
+        now: Timestamp,
+        sent: &[Placed],
+        last: &mut Vec<Problems>,
+    ) -> Option<Vec<Placed>> {
+        if !self.all_answered() {
+            return None;
+        }
+        let latest = self.shape(zone, now, last);
+        let unchanged =
+            latest.len() == sent.len() && latest.iter().zip(sent).all(|(new, old)| same(new, old));
+        (!unchanged).then_some(latest)
+    }
+}
+
+/// The widget's calendar over its calendars' answers: none when the zone places no day.
+fn shape_widget(
+    answers: &[&Answer],
+    zone: &TimeZone,
+    now: Timestamp,
+    last: &mut Problems,
+) -> Option<Shaped> {
+    let days = shape::calendar_days(zone, now);
+    if days == 0 {
+        return None;
+    }
+    let shaped = calendar::shape(answers, shape::context(zone, now).tz, now, days);
+    shaped.problems.log(last);
+    *last = shaped.problems;
+    Some(shaped)
+}
+
+/// Says when the zone cannot place all the days of the calendar's window, as counts.
+fn log_calendar_days(zone: &TimeZone, now: Timestamp, calendars: &[Placed]) {
+    let days = shape::calendar_days(zone, now);
+    if calendars.is_empty() || days == protocol::calendar::DAYS_MAX {
+        return;
+    }
+    if days == 0 {
+        log::error!("the offset changes twice today: no calendar is sent");
+    } else {
+        log::warn!("the offset changes twice in the calendar's window: it covers {days} days");
+    }
+}
+
+/// The info line of a pushed calendar: counts only.
+fn pushed(sent: &[Placed], now: &[Placed]) -> String {
+    let changed = now
+        .iter()
+        .zip(sent)
+        .filter(|(new, old)| !same(new, old))
+        .count();
+    let events: usize = now
+        .iter()
+        .flat_map(|(_, s)| s)
+        .map(|s| s.events.len())
+        .sum();
+    format!(
+        "calendar sent: {changed} of {} widgets changed, {events} events",
+        now.len()
+    )
 }
 
 /// The reason to send `latest` at an hourly check, or None to send nothing. `sent` is the weather
@@ -293,6 +528,14 @@ mod tests {
         s.parse().unwrap()
     }
 
+    /// The clock and the weather.
+    fn with(weather: WeatherSource) -> Widgets {
+        Widgets {
+            weather: Some(weather),
+            ..Widgets::clock_only()
+        }
+    }
+
     #[test]
     fn the_file_gives_the_zone() {
         let home = read(r#"{"time_zone": "Asia/Kolkata"}"#).unwrap();
@@ -335,9 +578,13 @@ mod tests {
         let (home_tx, home_rx) = watch::channel(known("America/New_York"));
         let (zone_tx, zone_rx) = watch::channel(TimeZone::UTC);
         let (state_tx, state_rx) = watch::channel(None);
-        let task = tokio::spawn(run(home_rx, zone_tx, state_tx, None, || {
-            at("2025-12-09T03:00:00Z")
-        }));
+        let task = tokio::spawn(run(
+            home_rx,
+            zone_tx,
+            state_tx,
+            Widgets::clock_only(),
+            || at("2025-12-09T03:00:00Z"),
+        ));
         sleep(Duration::from_secs(1)).await;
         let (state, zone) = (state_rx.borrow().clone(), zone_rx.borrow().clone());
         assert!(state.is_some());
@@ -519,7 +766,7 @@ mod tests {
             periods: periods_rx,
             states: states_rx,
         };
-        let task = tokio::spawn(run(home_rx, zone_tx, state_tx, Some(weather), move || {
+        let task = tokio::spawn(run(home_rx, zone_tx, state_tx, with(weather), move || {
             start + begun.elapsed()
         }));
         sleep(Duration::from_secs(1)).await;
@@ -559,7 +806,7 @@ mod tests {
                 periods: periods_rx,
                 states: states_rx,
             };
-            let task = tokio::spawn(run(home_rx, zone_tx, state_tx, Some(weather), || at(START)));
+            let task = tokio::spawn(run(home_rx, zone_tx, state_tx, with(weather), || at(START)));
             sleep(Duration::from_secs(1)).await;
             task.abort();
             state_rx
@@ -571,12 +818,14 @@ mod tests {
         let expected = shaped(
             &zone,
             at(START),
+            true,
             Some(shape::forecast(
                 &zone,
                 at(START),
                 &periods(),
                 entity.get(ENTITY),
             )),
+            &[],
         );
         assert!(first.is_some());
         assert_eq!(first, second);
@@ -653,10 +902,16 @@ mod tests {
         let (state_tx, mut state_rx) = watch::channel(None);
         let calls = Arc::new(AtomicUsize::new(0));
         let counted = calls.clone();
-        let task = tokio::spawn(run(home_rx, zone_tx, state_tx, None, move || {
-            counted.fetch_add(1, Ordering::Relaxed);
-            at(START)
-        }));
+        let task = tokio::spawn(run(
+            home_rx,
+            zone_tx,
+            state_tx,
+            Widgets::clock_only(),
+            move || {
+                counted.fetch_add(1, Ordering::Relaxed);
+                at(START)
+            },
+        ));
         sleep(Duration::from_secs(1)).await;
         assert!(state_rx.borrow_and_update().is_some());
         // The clock is read for the first state only: no hourly check runs without an entity.

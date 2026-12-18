@@ -2,13 +2,14 @@
 //!
 //! Every `now` must be well inside jiff's range: the `expect`s panic at its edge.
 
-use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use jiff::{Span, Timestamp};
+use protocol::calendar::{Calendar, DAYS_MAX};
 use protocol::weather::Forecast;
 use protocol::{
-    Clock, Context, DashState, Day, LayoutId, Slot, Slots, TimeZoneChange, UtcMillis, UtcSeconds,
-    Widget, overview,
+    Clock, Context, DashState, Day, LayoutId, Slot, SlotId, Slots, TimeZoneChange, UtcMillis,
+    UtcSeconds, Widget, overview,
 };
 
 use crate::ha::forecast::Period;
@@ -87,47 +88,103 @@ fn day_after(date: Date) -> Date {
     date.tomorrow().expect("a date near now has a next day")
 }
 
-/// The next offset change before `before`. Other transitions are skipped: the device is sent
-/// only offsets. The search stops at `before`, as a zone's rules can repeat for thousands of years.
-fn next_offset_change(
-    zone: &TimeZone,
-    now: Timestamp,
+/// The offset changes after `from` and before `before`, in order. Other transitions are skipped:
+/// the device is sent only offsets. The search stops at `before`, as a zone's rules can repeat
+/// for thousands of years.
+fn offset_changes<'a>(
+    zone: &'a TimeZone,
+    from: Timestamp,
     before: Timestamp,
-) -> Option<(Timestamp, i32)> {
-    let current = zone.to_offset(now);
-    zone.following(now)
-        .take_while(|t| t.timestamp() < before)
-        .find(|t| t.offset() != current)
-        .map(|t| (t.timestamp(), t.offset().seconds()))
+) -> impl Iterator<Item = (Timestamp, i32)> + 'a {
+    let mut current = zone.to_offset(from);
+    zone.following(from)
+        .take_while(move |t| t.timestamp() < before)
+        .filter_map(move |t| {
+            let changed = t.offset() != current;
+            current = t.offset();
+            changed.then(|| (t.timestamp(), t.offset().seconds()))
+        })
 }
 
-/// `now` and the home's offset. `next` is sent only if it falls before tomorrow ends: by
-/// then a new state is sent, carrying any later change.
+/// The calendar's window: the home's local days from today's, [`DAYS_MAX`] of them.
+struct Window {
+    today: Date,
+    /// The first instant of today.
+    starts: Timestamp,
+    /// The first instant after the last day.
+    ends: Timestamp,
+}
+
+impl Window {
+    fn at(zone: &TimeZone, now: Timestamp) -> Self {
+        let today = date_at(zone, now);
+        let after = today
+            .checked_add(Span::new().days(DAYS_MAX as i64))
+            .expect("a date near now has a date a few days on");
+        Window {
+            today,
+            starts: start_of(zone, today),
+            ends: start_of(zone, after),
+        }
+    }
+}
+
+/// `now` and the home's time zone, as far as the calendar's window needs it: the offset in force
+/// when today starts, and the window's first change of offset, which may be before `now`. The
+/// device takes the offset by the instant, so any instant of the window gets the one it had. A
+/// later change in the window is left to [`calendar_days`], and the next state sent at midnight
+/// carries any change past the window.
 pub fn context(zone: &TimeZone, now: Timestamp) -> Context {
-    let ends = start_of(zone, day_after(day_after(date_at(zone, now))));
-    let next = next_offset_change(zone, now, ends).map(|(at, offset_s)| TimeZoneChange {
-        at: UtcSeconds(at.as_second()),
-        offset_s,
-    });
+    let window = Window::at(zone, now);
+    let next = offset_changes(zone, window.starts, window.ends)
+        .next()
+        .map(|(at, offset_s)| TimeZoneChange {
+            at: UtcSeconds(at.as_second()),
+            offset_s,
+        });
     Context {
         now: millis(now),
         tz: protocol::TimeZone {
-            offset_s: zone.to_offset(now).seconds(),
+            offset_s: zone.to_offset(window.starts).seconds(),
             next,
         },
     }
 }
 
-/// The state to send: the overview layout, with the clock in the top row's wide slot and, when
-/// there is one, the weather in the slot beside it.
-pub fn state(context: Context, clock: Clock<'_>, weather: Option<Forecast>) -> DashState<'_> {
-    let mut slots = vec![Slot {
+/// How many days of the calendar's window the [`context`]'s zone places events in: all of them
+/// unless the window holds a second change of offset, which the zone cannot carry. Then it is the
+/// days before the one the second change falls in, and none when that is today.
+pub fn calendar_days(zone: &TimeZone, now: Timestamp) -> usize {
+    let window = Window::at(zone, now);
+    match offset_changes(zone, window.starts, window.ends).nth(1) {
+        None => DAYS_MAX,
+        Some((at, _)) => {
+            let days = (date_at(zone, at) - window.today).get_days();
+            usize::try_from(days).map_or(0, |days| days.min(DAYS_MAX))
+        }
+    }
+}
+
+/// The state to send: the overview layout, with the clock in the top row's wide slot, the weather
+/// in the slot beside it and the calendars in their slots, each where it is given.
+pub fn state<'a>(
+    context: Context,
+    clock: Option<Clock<'a>>,
+    weather: Option<Forecast>,
+    calendars: Vec<(SlotId, Calendar<'a>)>,
+) -> DashState<'a> {
+    let mut slots = Vec::new();
+    slots.extend(clock.map(|clock| Slot {
         id: overview::TOP_1,
         widget: Widget::Clock(clock),
-    }];
+    }));
     slots.extend(weather.map(|forecast| Slot {
         id: overview::TOP_2,
         widget: Widget::Weather(forecast),
+    }));
+    slots.extend(calendars.into_iter().map(|(id, calendar)| Slot {
+        id,
+        widget: Widget::Calendar(calendar),
     }));
     DashState {
         context,
@@ -152,7 +209,9 @@ pub fn forecast(
 /// When to send again: the next local midnight or offset change.
 pub fn next_change(zone: &TimeZone, now: Timestamp) -> Timestamp {
     let midnight = start_of(zone, day_after(date_at(zone, now)));
-    next_offset_change(zone, now, midnight).map_or(midnight, |(at, _)| at)
+    offset_changes(zone, now, midnight)
+        .next()
+        .map_or(midnight, |(at, _)| at)
 }
 
 #[cfg(test)]
@@ -178,7 +237,7 @@ mod tests {
         let z = zone("America/New_York");
         let now = at("2025-12-09T03:00:00Z");
         let l = ClockLabels::at(&z, now);
-        let s = state(context(&z, now), l.clock(), None);
+        let s = state(context(&z, now), Some(l.clock()), None, Vec::new());
         assert_eq!(s.context, context(&z, now));
         assert_eq!(s.layout, LayoutId::OVERVIEW);
         assert_eq!(
@@ -196,7 +255,7 @@ mod tests {
         let now = at("2025-12-09T03:00:00Z");
         let l = ClockLabels::at(&z, now);
         let f = forecast(&z, now, &[], None);
-        let s = state(context(&z, now), l.clock(), Some(f));
+        let s = state(context(&z, now), Some(l.clock()), Some(f), Vec::new());
         assert_eq!(
             s.slots.iter().collect::<Vec<_>>(),
             [
@@ -305,13 +364,13 @@ mod tests {
 
     #[test]
     fn a_change_exactly_at_the_horizon_is_not_sent() {
-        // Tomorrow, the 8th, ends at the instant of the change.
+        // The window of the 5th to the 8th ends at the instant of the change, the 9th's start.
         assert_eq!(
-            context(&rule_zone(), at("2025-03-07T12:00:00Z")).tz.next,
+            context(&rule_zone(), at("2025-03-05T12:00:00Z")).tz.next,
             None
         );
         assert!(
-            context(&rule_zone(), at("2025-03-08T12:00:00Z"))
+            context(&rule_zone(), at("2025-03-06T12:00:00Z"))
                 .tz
                 .next
                 .is_some()
@@ -348,10 +407,78 @@ mod tests {
     }
 
     #[test]
-    fn a_change_after_tomorrow_is_not_sent() {
+    fn the_horizon_is_the_end_of_the_calendars_window() {
         let z = zone("America/New_York");
-        assert_eq!(context(&z, at("2025-03-07T12:00:00Z")).tz.next, None);
-        assert!(context(&z, at("2025-03-08T12:00:00Z")).tz.next.is_some());
+        // Four local days from the 6th end at the 10th's midnight; the change is three days on.
+        let tz = context(&z, at("2025-03-06T12:00:00Z")).tz;
+        assert_eq!(tz.next.unwrap().at, secs(at("2025-03-09T07:00:00Z")));
+        // From the 5th the window ends at the 9th's midnight, before the change.
+        assert_eq!(context(&z, at("2025-03-05T12:00:00Z")).tz.next, None);
+    }
+
+    #[test]
+    fn a_change_earlier_today_is_carried_so_the_night_before_is_dated_right() {
+        let z = zone("America/New_York");
+        // 06:00 in New York, after the change at 02:00.
+        let now = at("2025-03-09T10:00:00Z");
+        let tz = context(&z, now).tz;
+        assert_eq!(tz.offset_s, -5 * 3600);
+        assert_eq!(tz.next.unwrap().at, secs(at("2025-03-09T07:00:00Z")));
+        // 23:30 on the 8th is the 8th, and 03:30 on the 9th is the 9th.
+        let eighth = protocol::Date((at("2025-03-08T12:00:00Z").as_second() / 86_400) as i32);
+        assert_eq!(tz.date_at(secs(at("2025-03-09T04:30:00Z"))), eighth);
+        assert_eq!(
+            tz.date_at(secs(at("2025-03-09T07:30:00Z"))),
+            eighth.saturating_add(1)
+        );
+        assert_eq!(calendar_days(&z, now), DAYS_MAX);
+    }
+
+    /// Forward at 00:00 on a Sunday and back at 00:00 on the Monday: two changes a day apart.
+    fn two_changes() -> TimeZone {
+        TimeZone::posix("AAA5BBB4,M3.2.0/0,M3.2.1/0").unwrap()
+    }
+
+    #[test]
+    fn a_second_change_in_the_window_ends_the_days_before_its_day() {
+        let z = two_changes();
+        // The 8th: forward on the 9th at 05:00Z, back on the 10th at 04:00Z, which is the 9th.
+        let now = at("2025-03-08T12:00:00Z");
+        let tz = context(&z, now).tz;
+        assert_eq!(tz.next.unwrap().at, secs(at("2025-03-09T05:00:00Z")));
+        assert_eq!(calendar_days(&z, now), 1);
+        // From the 6th the second change is three days on, on the 9th.
+        assert_eq!(calendar_days(&z, at("2025-03-06T12:00:00Z")), 3);
+        // From the 5th the window ends before the first change.
+        assert_eq!(calendar_days(&z, at("2025-03-05T12:00:00Z")), DAYS_MAX);
+    }
+
+    #[test]
+    fn a_second_change_today_leaves_no_days() {
+        // Forward at 01:00 and back at 23:00 on the Sunday, the 9th.
+        let z = TimeZone::posix("AAA5BBB4,M3.2.0/1,M3.2.0/23").unwrap();
+        assert_eq!(calendar_days(&z, at("2025-03-09T12:00:00Z")), 0);
+        // The day before, the second change is a day on.
+        assert_eq!(calendar_days(&z, at("2025-03-08T12:00:00Z")), 1);
+    }
+
+    #[test]
+    fn a_window_across_a_change_places_every_event_as_the_zone_does() {
+        let z = zone("America/New_York");
+        let now = at("2025-03-07T12:00:00Z");
+        let tz = context(&z, now).tz;
+        // Local midnights of the 8th to the 11th, by the zone itself and by the context.
+        for (date, day) in [("2025-03-08", 8), ("2025-03-09", 9), ("2025-03-10", 10)] {
+            let midnight = z
+                .to_timestamp(date.parse::<jiff::civil::Date>().unwrap().at(0, 0, 0, 0))
+                .unwrap();
+            let d = tz.date_at(secs(midnight));
+            assert_eq!(
+                d.days_since(tz.date_at(secs(at("2025-03-07T12:00:00Z")))),
+                day - 7
+            );
+            assert_eq!(tz.day_start(d), secs(midnight));
+        }
     }
 
     #[test]
