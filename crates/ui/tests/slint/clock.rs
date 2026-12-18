@@ -232,7 +232,7 @@ pub fn a_device_not_set_up_draws_nothing_in_top_1() -> Result<(), String> {
 }
 
 pub fn top_1_shows_the_clock_top_2_the_weather_and_the_rest_stand_in() -> Result<(), String> {
-    eq(ui::dashboard::WIDGETS[0], ui::WidgetKind::Clock)?;
+    eq(ui::slots::Layout::FRESH.widgets[0], ui::WidgetKind::Clock)?;
     let d = desk();
     // A new app says what a device that is not set up does, and no sample.
     let (said, mut kept) = (d.app.global::<ui::ClockText>(), Kept::new(&d.app));

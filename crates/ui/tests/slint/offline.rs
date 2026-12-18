@@ -213,6 +213,32 @@ pub fn the_mark_is_in_one_place_at_a_time() -> Result<(), String> {
     eq(ink(NO_CLOCK.offline(), TRAY_ICON).is_some(), true)
 }
 
+/// With the weather alone in the layout and the device offline, the mark is in the tray: no
+/// clock is drawn to carry it. With the clock in Top 1 it is under the date, as before.
+pub fn the_mark_is_in_the_tray_when_the_layout_draws_no_clock() -> Result<(), String> {
+    use protocol::{Slot, overview::TOP_2};
+    let sample = sample_state();
+    let weather = sample.slots.iter().nth(1).expect("the sample has weather");
+    let mut alone = sample_state();
+    alone.slots = vec![Slot {
+        id: TOP_2,
+        widget: weather.widget,
+    }]
+    .into();
+    let ink = |home: &DashState<'_>, r: Rect| {
+        let (surface, app) = crate::show(View::Dashboard);
+        let mut kept = Kept::new(&app);
+        say_look(&app, home, CLOCK.offline(), &mut kept);
+        crate::page(&surface).crop(r).ink()
+    };
+    eq(ink(&alone, TRAY_ICON).is_some(), true)?;
+    eq(ink(&sample, TRAY_ICON), None)?;
+    eq(
+        ink(&sample, under_the_date(&Panel::new(CLOCK))).is_some(),
+        true,
+    )
+}
+
 /// The tray is always there and normally empty, with a clock or without.
 pub fn the_tray_is_empty_unless_something_is_wrong() -> Result<(), String> {
     for look in [CLOCK, NO_CLOCK] {

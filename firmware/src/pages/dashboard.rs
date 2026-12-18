@@ -10,6 +10,7 @@ use protocol::{Date, UtcMillis, UtcSeconds};
 use render::{Cleanup, Event, Runner};
 use ui::clock::Widest;
 use ui::dashboard::{self, ClockText, Seen};
+use ui::slots::Layout;
 use ui::weather_widget::Shown;
 
 use crate::clock;
@@ -60,6 +61,8 @@ pub struct Live {
     weather: Shown,
     /// The clock's text, as it is on the panel.
     drawn: ClockText,
+    /// What each slot draws, as it is on the panel.
+    layout: Layout,
     /// Whether the mark that the add-on is out of reach is on the panel.
     offline: bool,
     /// Whether the update icon is on the panel.
@@ -82,6 +85,7 @@ impl Live {
             widest,
             weather,
             drawn: ClockText::default(),
+            layout: Layout::FRESH,
             offline: false,
             updating: false,
             due: None,
@@ -127,7 +131,9 @@ impl Live {
         };
         // `show` gives the app what this keeps.
         let weather = self.weather.update(dashboard::weather_view(&seen).as_ref());
-        if text == self.drawn && !marked && !weather {
+        let layout = Layout::of(state.as_ref());
+        let relaid = layout != self.layout;
+        if text == self.drawn && !marked && !weather && !relaid {
             if posted {
                 log::debug!("state: unchanged");
             }
@@ -139,6 +145,20 @@ impl Live {
         let midnight = today.is_some_and(|d| dashboard::cleanup_due(d, self.cleaned));
         self.cleaned = self.cleaned.max(today);
         self.drawn = text;
+        if layout.refused != self.layout.refused {
+            for (slot, kind) in layout.refused.iter().enumerate() {
+                if let Some(kind) = kind {
+                    log::warn!("slot {slot} cannot draw a {kind:?} widget: left empty");
+                }
+            }
+        }
+        if let Some(id) = layout
+            .unknown
+            .filter(|_| layout.unknown != self.layout.unknown)
+        {
+            log::warn!("layout {} is not known: every slot left empty", id.0);
+        }
+        self.layout = layout;
         if offline != self.offline {
             log::info!("offline mark {}", if offline { "on" } else { "off" });
         }
