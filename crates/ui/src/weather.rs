@@ -5,6 +5,8 @@ use std::fmt::{self, Write as _};
 use protocol::weather::{CURRENT_SHOWN_FOR_S, CURRENT_SKEW_S, Condition, Day, Forecast, Reading};
 use protocol::{Locale, TimeZone, UtcSeconds};
 
+use crate::days;
+
 /// What the widget says at `now`, or `None` when there is nothing it may show: the forecast
 /// is stale, or none of its days with anything in them is today or one of the next three.
 ///
@@ -26,7 +28,7 @@ pub fn view<'a>(
         value,
     };
     // Today's place in the forecast's days: negative when the forecast is dated ahead.
-    let shift = tz.date_at(now).days_since(forecast.date);
+    let shift = days::today_index(forecast.date, tz, now);
     // The day `ahead` days after today, if the forecast has anything for it, and its weekday.
     let day = |ahead: usize| {
         let i = usize::try_from(shift + ahead as i64).ok()?;
@@ -142,11 +144,9 @@ fn reading_shown(r: &Reading) -> (UtcSeconds, UtcSeconds) {
     )
 }
 
-/// When the forecast goes stale: the first instant of the second local day after its `date`,
-/// so it is shown on the day it was built and the day after, and stays stale once that has
-/// come. Going by the date means no past instant needs an offset the zone may no longer know.
+/// When the forecast goes stale: see [`days::stale_at`].
 fn stale_at(forecast: &Forecast, tz: &TimeZone) -> UtcSeconds {
-    tz.day_start(forecast.date.saturating_add(2))
+    days::stale_at(forecast.date, tz)
 }
 
 #[cfg(test)]

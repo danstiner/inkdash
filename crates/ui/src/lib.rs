@@ -1,5 +1,7 @@
+pub mod calendar;
 pub mod clock;
 pub mod dashboard;
+pub mod days;
 pub mod empty_day;
 pub mod fonts;
 #[cfg(feature = "gallery")]
