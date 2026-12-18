@@ -48,19 +48,27 @@ pub fn forecast(
     }
 }
 
-/// The temperature in the entity's state, in whole degrees of Home Assistant's unit, dated by
-/// its `last_updated`: Home Assistant's states carry no observation time. That moves only
-/// when the state or an attribute changes, so an entity that reports the same values for
-/// longer than `READING_STALE_AFTER_S` goes stale.
+/// The temperature in the entity's state, in whole degrees of Home Assistant's unit.
+///
+/// Its `observed` stamp is the later of the state's `last_updated` and `last_reported`: the
+/// last time Home Assistant heard from the entity's integration. Home Assistant's states carry
+/// no observation time, so it is when the integration reported, not when the weather was
+/// measured. `last_updated` moves only when the state or an attribute changes; `last_reported`
+/// moves on every report, so an integration that keeps reporting the same values keeps the
+/// reading current. Until a read has given a `last_reported`, and after a refused or failed
+/// read, the stamp is the last one read, or `last_updated` when none was.
 ///
 /// None when the entity is `unavailable` or `unknown`, or has no usable temperature.
 pub fn reading(entity: &State) -> Option<Reading> {
     if matches!(entity.state.as_str(), "unavailable" | "unknown") {
         return None;
     }
+    let heard = entity
+        .last_reported
+        .map_or(entity.last_updated, |r| r.max(entity.last_updated));
     Some(Reading {
         degrees: degrees(entity.attributes.get("temperature")?)?,
-        observed: UtcSeconds(entity.last_updated.0.div_euclid(1000)),
+        observed: UtcSeconds(heard.0.div_euclid(1000)),
     })
 }
 
@@ -73,8 +81,11 @@ pub fn without_stale_reading(mut forecast: weather::Forecast, now: Timestamp) ->
     forecast
 }
 
-/// How old a reading may be, by Home Assistant's stamp, before the add-on counts it as no
-/// reading. The device's own limit, `protocol::weather::CURRENT_SHOWN_FOR_S`, is much longer.
+/// How old a reading's `observed` stamp may be before the add-on counts it as no reading. Only
+/// the hourly check acts on it, so the temperature is left out at the first check after the last
+/// report read is over this old: up to about three hours after the integration last reported.
+/// The device's own limit,
+/// `protocol::weather::CURRENT_SHOWN_FOR_S`, is much longer.
 pub const READING_STALE_AFTER_S: i64 = 2 * 60 * 60;
 
 /// True when the entity has a `temperature` that is neither null nor usable.
@@ -372,6 +383,7 @@ mod tests {
             attributes: attributes.as_object().unwrap().clone(),
             last_changed: UtcMillis(1_000_000),
             last_updated: UtcMillis(1_797_081_234_567),
+            last_reported: None,
         }
     }
 
@@ -442,6 +454,39 @@ mod tests {
                 .degrees,
             -3
         );
+    }
+
+    #[test]
+    fn a_report_after_the_update_dates_the_reading_and_one_before_it_does_not() {
+        let mut entity = state("cloudy", json!({"temperature": 7.6}));
+        let observed = |entity: &State| reading(entity).unwrap().observed;
+        entity.last_reported = Some(UtcMillis(1_797_084_834_999));
+        assert_eq!(observed(&entity), UtcSeconds(1_797_084_834));
+        entity.last_reported = Some(UtcMillis(1_797_081_000_000));
+        assert_eq!(observed(&entity), UtcSeconds(1_797_081_234));
+        entity.last_reported = None;
+        assert_eq!(observed(&entity), UtcSeconds(1_797_081_234));
+    }
+
+    #[test]
+    fn an_integration_that_keeps_reporting_keeps_the_reading_current() {
+        let (updated, hour) = (1_797_081_234, 3600);
+        let mut entity = state("cloudy", json!({"temperature": 7}));
+        let today = "2026-11-26".parse().unwrap();
+        // Whether the forecast the add-on would send at `at` has a reading.
+        let has_reading = |entity: &State, at: i64| {
+            let f = forecast(&feed(), today, &zone(), Some(entity));
+            let now = Timestamp::from_second(at).unwrap();
+            without_stale_reading(f, now).current.is_some()
+        };
+        // Nothing changed for three hours, and nothing was reported: stale.
+        assert!(!has_reading(&entity, updated + 3 * hour));
+        // The integration reported an hour ago: current.
+        entity.last_reported = Some(UtcMillis((updated + 2 * hour) * 1000));
+        assert!(has_reading(&entity, updated + 3 * hour));
+        // No report for more than two hours: stale again.
+        assert!(has_reading(&entity, updated + 4 * hour));
+        assert!(!has_reading(&entity, updated + 4 * hour + 1));
     }
 
     #[test]

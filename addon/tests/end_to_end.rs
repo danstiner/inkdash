@@ -322,6 +322,117 @@ async fn a_changed_whole_degree_is_sent_at_the_hourly_check() {
     assert_eq!(rig.next_forecast(QUIET).await, None);
 }
 
+/// Minutes after `WEATHER_START` as an RFC 3339 time.
+fn minutes_after_start(minutes: i64) -> String {
+    let start: Timestamp = WEATHER_START.parse().unwrap();
+    (start + jiff::SignedDuration::from_mins(minutes)).to_string()
+}
+
+/// Moves the clock on by `minutes`, and lets the add-on and the fake answer in real time.
+async fn pass(minutes: u64) {
+    advance(Duration::from_secs(minutes * 60)).await;
+}
+
+#[tokio::test]
+async fn a_temperature_stays_current_while_the_integration_keeps_reporting() {
+    let rig = start_with_weather().await;
+    let first = rig.first_forecast().await;
+    assert_eq!(first.current.unwrap().degrees, 7);
+    assert_eq!(rig.next_forecast(QUIET).await, None);
+    pause();
+    // The state last changed at 14:40 and never does again. The integration reports every
+    // 31 minutes for three and a half hours: far past the two hours the state's own date allows.
+    let mut elapsed = 0;
+    for _ in 0..7 {
+        elapsed += 31;
+        rig.fake.set_reported(&minutes_after_start(elapsed - 1));
+        pass(31).await;
+        assert_eq!(rig.next_forecast(QUIET).await, None, "at {elapsed} min");
+    }
+    // The reports stop. A check sends no temperature once the last report is over two hours
+    // old, and not before.
+    let reported = elapsed - 1;
+    let sent = loop {
+        elapsed += 31;
+        pass(31).await;
+        if let Some(sent) = rig.next_forecast(QUIET).await {
+            break sent.unwrap();
+        }
+        assert!(elapsed < reported + 120 + 60, "no state at {elapsed} min");
+    };
+    assert_eq!(sent.current, None);
+    assert!(
+        elapsed - reported > 120,
+        "sent at {elapsed} min, reported at {reported}"
+    );
+    assert_eq!(sent.days, first.days);
+    // The report time came from the template, never from the states, whose cached answer
+    // would keep the first time.
+    let seen = rig.fake.seen_types();
+    assert!(seen.contains(&"render_template".into()), "{seen:?}");
+    assert!(!seen.contains(&"get_states".into()), "{seen:?}");
+}
+
+/// Starts the add-on at 17:40 UTC, with Home Assistant answering as it does: the entity
+/// first, its last update three hours old at 14:40, and the template's value after it, and
+/// after the fixture `before_value` if one is given.
+async fn start_after_a_restart(before_value: Option<&str>) -> Rig {
+    let fake = Fake::start(vec![Serve]).await;
+    fake.set_time_zone("America/New_York");
+    fake.set_entities("weather-added");
+    fake.render_templates_late(true);
+    fake.set_reported("2026-12-12T17:30:00+00:00");
+    if let Some(name) = before_value {
+        fake.send_before_template_values(name);
+    }
+    run_with(
+        |fake| Source::HomeAssistant {
+            url: fake.url.clone(),
+            token: Secret::new("invented-supervisor"),
+            weather_entity: Some("weather.example".into()),
+        },
+        fake,
+        "2026-12-12T17:40:00Z",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn the_first_state_after_a_restart_has_the_temperature() {
+    let rig = start_after_a_restart(None).await;
+    let first = rig.next_forecast(REAL_WAIT).await.unwrap().unwrap();
+    assert_eq!(
+        first.current,
+        Some(Reading {
+            degrees: 7,
+            observed: UtcSeconds(1797096600)
+        })
+    );
+    assert_eq!(rig.next_forecast(QUIET).await, None);
+}
+
+#[tokio::test]
+async fn a_warning_before_the_value_does_not_end_the_report_read() {
+    let rig = start_after_a_restart(Some("template_warning")).await;
+    let first = rig.next_forecast(REAL_WAIT).await.unwrap().unwrap();
+    assert_eq!(first.current.unwrap().degrees, 7);
+}
+
+#[tokio::test]
+async fn a_temperature_with_no_report_goes_stale_by_its_last_update() {
+    // Home Assistant gives no `last_reported`, as before 2024.3: the entity's last update, at
+    // 14:40, dates the reading, and it is gone at the first check after 16:40.
+    let rig = start_with_weather().await;
+    rig.first_forecast().await;
+    assert_eq!(rig.next_forecast(QUIET).await, None);
+    pause();
+    pass(61).await;
+    assert_eq!(rig.next_forecast(QUIET).await, None);
+    pass(62).await;
+    let sent = rig.next_forecast(REAL_WAIT).await.unwrap().unwrap();
+    assert_eq!(sent.current, None);
+}
+
 #[tokio::test]
 async fn without_a_weather_entity_nothing_is_subscribed_and_no_weather_is_sent() {
     let rig = start("America/New_York").await;
@@ -333,4 +444,5 @@ async fn without_a_weather_entity_nothing_is_subscribed_and_no_weather_is_sent()
         !seen.contains(&"weather/subscribe_forecast".into()),
         "{seen:?}"
     );
+    assert!(!seen.contains(&"get_states".into()), "{seen:?}");
 }

@@ -82,7 +82,7 @@ pub fn can_draw(slot: usize, kind: WidgetKind) -> bool {
 pub fn clock<'a>(state: &DashState<'a>) -> Option<Clock<'a>> {
     first_drawn(state, |widget| match widget {
         Widget::Clock(clock) => Some(clock),
-        Widget::Weather(_) | Widget::Unknown => None,
+        Widget::Weather(_) | Widget::Calendar(_) | Widget::Unknown => None,
     })
 }
 
@@ -90,7 +90,7 @@ pub fn clock<'a>(state: &DashState<'a>) -> Option<Clock<'a>> {
 pub fn weather(state: &DashState<'_>) -> Option<Forecast> {
     first_drawn(state, |widget| match widget {
         Widget::Weather(forecast) => Some(forecast),
-        Widget::Clock(_) | Widget::Unknown => None,
+        Widget::Clock(_) | Widget::Calendar(_) | Widget::Unknown => None,
     })
 }
 
@@ -122,7 +122,8 @@ fn kind_of(widget: &Widget<'_>) -> WidgetKind {
     match widget {
         Widget::Clock(_) => WidgetKind::Clock,
         Widget::Weather(_) => WidgetKind::Weather,
-        Widget::Unknown => WidgetKind::None,
+        // This build draws no calendar yet, so its slot is empty, as for a kind it does not know.
+        Widget::Calendar(_) | Widget::Unknown => WidgetKind::None,
     }
 }
 

@@ -5,11 +5,11 @@ use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use protocol::Secret;
+use protocol::{Secret, UtcMillis};
 use serde_json::{Value, json};
 
 use super::calendar::{self, Window};
-use super::states::EntityId;
+use super::states::{self, EntityId};
 
 /// How long a command, or the sign-in, may go unanswered.
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(30);
@@ -25,6 +25,11 @@ pub const FORECAST_RETRY_LAST: Duration = Duration::from_secs(600);
 /// stops. Integrations push about hourly at the slowest, so three hours of silence is a dead
 /// subscription; a needless resubscribe costs one message and returns the current forecast.
 pub const FORECAST_SILENT_FOR: Duration = Duration::from_secs(3 * 3600);
+/// How often the weather entity's last report is read. Home Assistant's `state_reported`
+/// event cannot be subscribed to, so the add-on asks. Integrations report about hourly, so by
+/// this stamp a reading is at most about an hour and a half old while the integration reports.
+/// Each read is a template subscription that lasts for one rendered value.
+pub const REPORTED_POLL_EVERY: Duration = Duration::from_secs(30 * 60);
 /// The wait before a refused calendar subscription is tried again; each refusal doubles it.
 pub const CALENDAR_RETRY_FIRST: Duration = Duration::from_secs(30);
 pub const CALENDAR_RETRY_LAST: Duration = Duration::from_secs(600);
@@ -53,6 +58,9 @@ pub enum Event {
     TimeZone(String),
     /// The `event` of a `subscribe_entities` message.
     Entities(Value),
+    /// A read of the time the weather entity's integration last reported is over: the time a
+    /// template rendered, or `None` when the read was refused, failed or gave no time.
+    Reported(Option<UtcMillis>),
     /// The `forecast` of a forecast event: a list, or `null` when there is none.
     Forecast(Value),
     /// Home Assistant refused the forecast subscription, with its error code. The connection
@@ -86,6 +94,8 @@ enum Kind {
     Config,
     Subscribe,
     Entities,
+    /// The template subscription that renders the weather entity's last report.
+    Template,
     Forecast,
     /// The subscription of the calendar at this index.
     Calendar(usize),
@@ -113,6 +123,11 @@ pub struct Session<'a> {
     forecast_retry_first: Duration,
     /// When the subscription counts as silent: set once it is accepted, moved by every event.
     forecast_silent_at: Option<Instant>,
+    /// When the weather entity's last report is read next, and how often.
+    reported_at: Option<Instant>,
+    reported_every: Duration,
+    /// The template subscription that has not given its value yet, and its command's id.
+    reported_id: Option<u64>,
     calendars: Calendars<'a>,
     stage: Stage,
     next_id: u64,
@@ -208,6 +223,9 @@ impl<'a> Session<'a> {
             forecast_retry: FORECAST_RETRY_FIRST,
             forecast_retry_first: FORECAST_RETRY_FIRST,
             forecast_silent_at: None,
+            reported_at: None,
+            reported_every: REPORTED_POLL_EVERY,
+            reported_id: None,
             calendars: Calendars::default(),
             stage: Stage::AwaitRequired,
             next_id: 1,
@@ -217,7 +235,8 @@ impl<'a> Session<'a> {
         }
     }
 
-    /// Also subscribes to the twice-daily forecast of a weather entity.
+    /// Also subscribes to the twice-daily forecast of a weather entity, and reads when its
+    /// integration last reported.
     pub fn with_forecast(mut self, entity: &'a str) -> Self {
         self.forecast = Some(entity);
         self
@@ -227,6 +246,12 @@ impl<'a> Session<'a> {
     pub fn with_forecast_retry(mut self, first: Duration) -> Self {
         self.forecast_retry = first;
         self.forecast_retry_first = first;
+        self
+    }
+
+    /// Sets how often the weather entity's last report is read.
+    pub fn with_reported_poll(mut self, every: Duration) -> Self {
+        self.reported_every = every;
         self
     }
 
@@ -270,6 +295,7 @@ impl<'a> Session<'a> {
             Some(self.ping_at),
             self.forecast_retry_at,
             self.forecast_silent_at,
+            self.reported_at,
             self.calendars.moves_at,
         ]
         .into_iter()
@@ -319,8 +345,65 @@ impl<'a> Session<'a> {
             }
             self.subscribe_forecast(now, &mut step);
         }
+        if self.reported_at.is_some_and(|at| now >= at) {
+            self.read_reported(now, &mut step);
+        }
         self.tick_calendars(now, &mut step);
         Ok(step)
+    }
+
+    /// Subscribes to a template that renders the weather entity's `last_reported`, and sets
+    /// the time to do it again. The first rendered value ends the subscription (see
+    /// `reported_value`); one still open from the last read is ended first.
+    ///
+    /// The template reads the entity's live state. `get_states` is no help: Home Assistant
+    /// caches a state's JSON and, when a report changes nothing, moves `last_reported` without
+    /// clearing that cache, so the answer keeps the old time. `subscribe_events` cannot give
+    /// `state_reported` (Home Assistant refuses a listener on it without a filter, and that
+    /// command sets none), and `subscribe_entities` leaves `last_reported` out.
+    fn read_reported(&mut self, now: Instant, step: &mut Step) {
+        let Some(entity) = self.forecast else { return };
+        self.reported_at = Some(now + self.reported_every);
+        self.end_reported(now, step);
+        // A JSON string is a valid template string, whatever the entity's name holds. An
+        // entity that is not there renders as nothing.
+        let entity = json!(entity);
+        let template = format!(
+            "{{{{ states[{entity}].last_reported.isoformat() if states[{entity}] else '' }}}}"
+        );
+        self.reported_id = Some(self.next_id);
+        let render = json!({ "template": template, "report_errors": true });
+        step.send
+            .push(self.command(Kind::Template, "render_template", render, now));
+    }
+
+    /// Ends the template subscription, if one is open.
+    fn end_reported(&mut self, now: Instant, step: &mut Step) {
+        if let Some(id) = self.reported_id.take() {
+            let unsubscribe = json!({ "subscription": id });
+            step.send
+                .push(self.command(Kind::Unsubscribe, "unsubscribe_events", unsubscribe, now));
+        }
+    }
+
+    /// Takes the first value the template subscription renders: an `event` with a `result`, or
+    /// with an `error` at level `ERROR` when the template failed. Either ends the read, and the
+    /// subscription. Other events, such as the warnings `report_errors` also sends, are
+    /// ignored and the subscription stays open for the value. Home Assistant renders again only
+    /// when the state changes, which this read has no use for.
+    fn reported_value(&mut self, event: &Value, now: Instant, step: &mut Step) {
+        let at = if let Some(result) = event.get("result") {
+            states::reported_in(result)
+        } else if event["level"] == "ERROR" && event.get("error").is_some() {
+            None
+        } else {
+            return;
+        };
+        self.end_reported(now, step);
+        if at.is_none() {
+            log::trace!("the template rendered no last_reported for the weather entity");
+        }
+        step.events.push(Event::Reported(at));
     }
 
     /// Sends the forecast subscription, and waits for its answer.
@@ -475,6 +558,8 @@ impl<'a> Session<'a> {
                 let subscribe = json!({ "event_type": "core_config_updated" });
                 step.send
                     .push(self.command(Kind::Subscribe, "subscribe_events", subscribe, now));
+                // Before the entities, so that the report time is held when the state arrives.
+                self.read_reported(now, &mut step);
                 if !self.wanted.is_empty() {
                     self.entities = Some(self.next_id);
                     let entities = json!({ "entity_ids": self.wanted });
@@ -500,6 +585,8 @@ impl<'a> Session<'a> {
             (Stage::SignedIn, "event") => {
                 if self.entities.is_some() && message["id"].as_u64() == self.entities {
                     step.events.push(Event::Entities(message["event"].clone()));
+                } else if self.reported_id.is_some() && message["id"].as_u64() == self.reported_id {
+                    self.reported_value(&message["event"], now, &mut step);
                 } else if self.forecast_id.is_some() && message["id"].as_u64() == self.forecast_id {
                     // `null` is a forecast Home Assistant has gone without; a missing key or
                     // anything but a list is not Home Assistant's doing.
@@ -559,6 +646,17 @@ impl<'a> Session<'a> {
                     self.forecast_retry_at = Some(now + self.forecast_retry);
                     self.forecast_retry = (self.forecast_retry * 2).min(FORECAST_RETRY_LAST);
                     step.events.push(Event::ForecastRefused(code.into()));
+                    return Ok(());
+                }
+                // The last report read stays until a newer one arrives or the connection drops;
+                // the next read is in `REPORTED_POLL_EVERY`. A refusal of an earlier read,
+                // ended since, is not this read's.
+                Kind::Template => {
+                    if self.reported_id == message["id"].as_u64() {
+                        self.reported_id = None;
+                        log::trace!("Home Assistant refused the template ({code})");
+                        step.events.push(Event::Reported(None));
+                    }
                     return Ok(());
                 }
                 // The subscription may be gone already, which is what was wanted.

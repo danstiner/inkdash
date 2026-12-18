@@ -2,6 +2,7 @@ use minicbor::decode::{self, Decoder};
 use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
+use crate::calendar::Calendar;
 use crate::locale::Locale;
 use crate::time::{TimeZone, UtcMillis, UtcSeconds};
 use crate::weather::Forecast;
@@ -36,20 +37,49 @@ pub struct Clock<'a> {
 pub enum Widget<'a> {
     Clock(Clock<'a>),
     Weather(Forecast),
+    Calendar(Calendar<'a>),
     Unknown,
 }
 
 const KIND_CLOCK: u64 = 0;
 const KIND_WEATHER: u64 = 1;
+const KIND_CALENDAR: u64 = 2;
 /// What `Unknown` is written as. No reader knows it, so it reads back as `Unknown`.
 const KIND_UNKNOWN: u64 = u16::MAX as u64;
 
 /// Whether the array of length `len` has an item left after `read` items.
-fn has_item(d: &mut Decoder<'_>, len: Option<u64>, read: u64) -> Result<bool, decode::Error> {
+pub(crate) fn has_item(
+    d: &mut Decoder<'_>,
+    len: Option<u64>,
+    read: u64,
+) -> Result<bool, decode::Error> {
     match len {
         Some(n) => Ok(read < n),
         None => Ok(d.datatype()? != minicbor::data::Type::Break),
     }
+}
+
+/// Skips the items of the array of length `len` after the first `read`, and the break that
+/// ends an array of no set length.
+pub(crate) fn skip_rest(
+    d: &mut Decoder<'_>,
+    len: Option<u64>,
+    read: u64,
+) -> Result<(), decode::Error> {
+    match len {
+        Some(n) => {
+            for _ in read..n {
+                d.skip()?;
+            }
+        }
+        None => {
+            while d.datatype()? != minicbor::data::Type::Break {
+                d.skip()?;
+            }
+            d.skip()?;
+        }
+    }
+    Ok(())
 }
 
 /// On the wire: `[kind, body]`. A kind this build does not know has its body skipped.
@@ -72,24 +102,14 @@ impl<'b, C> Decode<'b, C> for Widget<'b> {
             Widget::Clock(d.decode()?)
         } else if kind == i128::from(KIND_WEATHER) {
             Widget::Weather(d.decode()?)
+        } else if kind == i128::from(KIND_CALENDAR) {
+            Widget::Calendar(d.decode()?)
         } else {
             d.skip()?;
             Widget::Unknown
         };
         // Anything a later minor added after the body.
-        match len {
-            Some(n) => {
-                for _ in 2..n {
-                    d.skip()?;
-                }
-            }
-            None => {
-                while d.datatype()? != minicbor::data::Type::Break {
-                    d.skip()?;
-                }
-                d.skip()?;
-            }
-        }
+        skip_rest(d, len, 2)?;
         Ok(widget)
     }
 }
@@ -104,6 +124,7 @@ impl<C> Encode<C> for Widget<'_> {
         match self {
             Widget::Clock(clock) => e.u64(KIND_CLOCK)?.encode(clock)?,
             Widget::Weather(forecast) => e.u64(KIND_WEATHER)?.encode(forecast)?,
+            Widget::Calendar(calendar) => e.u64(KIND_CALENDAR)?.encode(calendar)?,
             Widget::Unknown => e.u64(KIND_UNKNOWN)?.null()?,
         };
         Ok(())

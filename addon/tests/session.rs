@@ -230,24 +230,49 @@ fn entities_are_emitted_only_for_the_subscription() {
     assert!(matches!(&mine.events[0], Event::Entities(e) if e["a"].is_object()));
 }
 
-/// A session signed in at `t0` that has been sent the forecast subscription, as id 3.
-fn with_forecast<'a>(token: &'a Secret, t0: Instant) -> Session<'a> {
+/// A session signed in at `t0` that has been sent the template subscription for the report
+/// time, as id 3, and the forecast subscription, as id 4. Neither is answered.
+fn asked<'a>(token: &'a Secret, t0: Instant) -> Session<'a> {
     let mut s = Session::new(token, &[], t0).with_forecast("weather.example");
     feed(&mut s, "auth_required", 0, t0).unwrap();
     let ok = feed(&mut s, "auth_ok", 0, t0).unwrap();
-    assert_eq!(sent(&ok)[2], (3, "weather/subscribe_forecast".to_string()));
+    assert_eq!(sent(&ok)[2], (3, "render_template".to_string()));
+    assert_eq!(sent(&ok)[3], (4, "weather/subscribe_forecast".to_string()));
     feed(&mut s, "config_result", 1, t0).unwrap();
     feed(&mut s, "subscribe_result", 2, t0).unwrap();
     s
 }
 
-/// Ticks at `at`, answering a ping if one goes out, and returns what else was sent.
+/// Answers the template subscription `id`: accepted, then the `rendered` event, whose step is
+/// returned. The unsubscribe it sends is answered too.
+fn render(s: &mut Session, rendered: &str, id: u64, at: Instant) -> Step {
+    feed(s, "subscribe_result", id, at).unwrap();
+    let step = feed(s, rendered, id, at).unwrap();
+    for (ended, kind) in sent(&step) {
+        assert_eq!(kind, "unsubscribe_events");
+        feed(s, "subscribe_result", ended, at).unwrap();
+    }
+    step
+}
+
+/// As `asked`, with the template rendering an error, as for a Home Assistant that has no
+/// `last_reported`.
+fn with_forecast<'a>(token: &'a Secret, t0: Instant) -> Session<'a> {
+    let mut s = asked(token, t0);
+    render(&mut s, "template_error", 3, t0);
+    s
+}
+
+/// Ticks at `at`, answering a ping and a template subscription if they go out, and returns what
+/// else was sent.
 fn tick_at(s: &mut Session, at: Instant) -> Vec<(u64, String)> {
     let step = s.tick(at).unwrap();
     let mut others = Vec::new();
     for (id, kind) in sent(&step) {
         if kind == "ping" {
             feed(s, "pong", id, at).unwrap();
+        } else if kind == "render_template" {
+            render(s, "template_error", id, at);
         } else {
             others.push((id, kind));
         }
@@ -273,7 +298,7 @@ fn until_subscribed(s: &mut Session, mut now: Instant) -> (Instant, u64) {
 fn a_refused_forecast_is_asked_again_after_30_s_then_60_s_up_to_10_min() {
     let (token, t0) = (Secret::new(TOKEN), Instant::now());
     let mut s = with_forecast(&token, t0);
-    let (mut now, mut id) = (t0, 3);
+    let (mut now, mut id) = (t0, 4);
     let mut waits = Vec::new();
     for _ in 0..7 {
         let refused = feed(&mut s, "forecast_not_found", id, now).unwrap();
@@ -292,7 +317,7 @@ fn a_refused_forecast_is_asked_again_after_30_s_then_60_s_up_to_10_min() {
 fn an_accepted_forecast_starts_the_waits_again() {
     let (token, t0) = (Secret::new(TOKEN), Instant::now());
     let mut s = with_forecast(&token, t0);
-    feed(&mut s, "forecast_not_found", 3, t0).unwrap();
+    feed(&mut s, "forecast_not_found", 4, t0).unwrap();
     let (now, id) = until_subscribed(&mut s, t0);
     feed(&mut s, "forecast_not_found", id, now).unwrap();
     let (now, id) = until_subscribed(&mut s, now);
@@ -314,9 +339,9 @@ fn an_accepted_forecast_starts_the_waits_again() {
 fn a_forecast_event_that_is_not_a_list_or_null_is_broken() {
     let (token, t0) = (Secret::new(TOKEN), Instant::now());
     for event in [
-        r#"{"id":3,"type":"event","event":{"type":"twice_daily"}}"#,
-        r#"{"id":3,"type":"event","event":{"type":"twice_daily","forecast":"none"}}"#,
-        r#"{"id":3,"type":"event","event":{"type":"twice_daily","forecast":{}}}"#,
+        r#"{"id":4,"type":"event","event":{"type":"twice_daily"}}"#,
+        r#"{"id":4,"type":"event","event":{"type":"twice_daily","forecast":"none"}}"#,
+        r#"{"id":4,"type":"event","event":{"type":"twice_daily","forecast":{}}}"#,
     ] {
         let mut s = with_forecast(&token, t0);
         assert!(
@@ -325,7 +350,7 @@ fn a_forecast_event_that_is_not_a_list_or_null_is_broken() {
         );
     }
     let mut s = with_forecast(&token, t0);
-    let null = r#"{"id":3,"type":"event","event":{"type":"twice_daily","forecast":null}}"#;
+    let null = r#"{"id":4,"type":"event","event":{"type":"twice_daily","forecast":null}}"#;
     assert_eq!(
         s.on_text(null, t0).unwrap().events,
         [Event::Forecast(serde_json::Value::Null)]
@@ -336,14 +361,14 @@ fn a_forecast_event_that_is_not_a_list_or_null_is_broken() {
 fn a_silent_forecast_subscription_is_made_again_after_3_h() {
     let (token, t0) = (Secret::new(TOKEN), Instant::now());
     let mut s = with_forecast(&token, t0);
-    feed(&mut s, "subscribe_result", 3, t0).unwrap();
-    feed(&mut s, "forecast_twice_daily", 3, t0).unwrap();
+    feed(&mut s, "subscribe_result", 4, t0).unwrap();
+    feed(&mut s, "forecast_twice_daily", 4, t0).unwrap();
     // An event 2 h in moves the 3 h on.
     let t1 = t0 + secs(2 * 3600);
     for at in (30..=2 * 3600).step_by(30) {
         assert!(tick_at(&mut s, t0 + secs(at)).is_empty());
     }
-    feed(&mut s, "forecast_changed", 3, t1).unwrap();
+    feed(&mut s, "forecast_changed", 4, t1).unwrap();
     for at in (2 * 3600 + 30..=5 * 3600 - 30).step_by(30) {
         assert!(tick_at(&mut s, t0 + secs(at)).is_empty());
     }
@@ -354,9 +379,179 @@ fn a_silent_forecast_subscription_is_made_again_after_3_h() {
     assert_eq!(unsubscribe, "unsubscribe_events");
     assert_eq!(subscribe, "weather/subscribe_forecast");
     // Events of the old subscription are no longer the forecast.
-    let old = feed(&mut s, "forecast_changed", 3, t0 + secs(5 * 3600)).unwrap();
+    let old = feed(&mut s, "forecast_changed", 4, t0 + secs(5 * 3600)).unwrap();
     assert!(old.events.is_empty());
     assert_ne!(*gone, *id);
     let new = feed(&mut s, "forecast_changed", *id, t0 + secs(5 * 3600)).unwrap();
     assert_eq!(new.events.len(), 1);
+}
+
+#[test]
+fn the_report_time_is_rendered_at_sign_in_before_the_entities_and_every_30_min() {
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let wanted = ["weather.example".to_string()];
+    let mut s = Session::new(&token, &wanted, t0).with_forecast("weather.example");
+    feed(&mut s, "auth_required", 0, t0).unwrap();
+    let ok = feed(&mut s, "auth_ok", 0, t0).unwrap();
+    let types: Vec<_> = sent(&ok).into_iter().map(|(_, t)| t).collect();
+    assert_eq!(
+        types,
+        [
+            "get_config",
+            "subscribe_events",
+            "render_template",
+            "subscribe_entities",
+            "weather/subscribe_forecast"
+        ]
+    );
+    // The template reads the entity's live `last_reported`, and reports its errors.
+    let command: serde_json::Value = serde_json::from_str(&ok.send[2]).unwrap();
+    assert_eq!(
+        command["template"],
+        r#"{{ states["weather.example"].last_reported.isoformat() if states["weather.example"] else '' }}"#
+    );
+    assert_eq!(command["report_errors"], true);
+    // Without a weather entity there is nothing to read.
+    let mut plain = Session::new(&token, &[], t0);
+    feed(&mut plain, "auth_required", 0, t0).unwrap();
+    let ok = feed(&mut plain, "auth_ok", 0, t0).unwrap();
+    assert!(!sent(&ok).iter().any(|(_, t)| t == "render_template"));
+
+    let mut s = with_forecast(&token, t0);
+    feed(&mut s, "subscribe_result", 4, t0).unwrap();
+    feed(&mut s, "forecast_twice_daily", 4, t0).unwrap();
+    let mut reads = Vec::new();
+    for at in (30..=2 * 3600).step_by(30) {
+        let now = t0 + secs(at);
+        let step = s.tick(now).unwrap();
+        for (id, kind) in sent(&step) {
+            match kind.as_str() {
+                "ping" => {
+                    feed(&mut s, "pong", id, now).unwrap();
+                }
+                "render_template" => {
+                    reads.push(at);
+                    render(&mut s, "template_error", id, now);
+                }
+                other => panic!("{other}"),
+            }
+        }
+    }
+    assert_eq!(reads, [1800, 3600, 5400, 7200]);
+}
+
+#[test]
+fn the_first_rendered_value_gives_the_report_time_and_ends_the_subscription() {
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let mut s = asked(&token, t0);
+    feed(&mut s, "subscribe_result", 4, t0).unwrap();
+    feed(&mut s, "subscribe_result", 3, t0).unwrap();
+    // 14:40:00.25 UTC on 2026-12-12.
+    let at = protocol::UtcMillis(1_797_086_400_250);
+    let answer = feed(&mut s, "template_reported", 3, t0).unwrap();
+    assert_eq!(answer.events, [Event::Reported(Some(at))]);
+    let unsubscribe: serde_json::Value = serde_json::from_str(&answer.send[0]).unwrap();
+    assert_eq!(unsubscribe["type"], "unsubscribe_events");
+    assert_eq!(unsubscribe["subscription"], 3);
+    feed(&mut s, "subscribe_result", sent(&answer)[0].0, t0).unwrap();
+    // A render after that, which Home Assistant does when the state changes, is ignored.
+    let later = feed(&mut s, "template_reported", 3, t0).unwrap();
+    assert!(later.events.is_empty() && later.send.is_empty());
+    // A value that is no time, and an error, end the read without a time.
+    let mut now = t0;
+    for rendered in ["template_empty", "template_error"] {
+        now += secs(1800);
+        let step = s.tick(now).unwrap();
+        let mut read = 0;
+        for (id, kind) in sent(&step) {
+            match kind.as_str() {
+                "ping" => {
+                    feed(&mut s, "pong", id, now).unwrap();
+                }
+                "render_template" => read = id,
+                other => panic!("{other}"),
+            }
+        }
+        feed(&mut s, "subscribe_result", read, now).unwrap();
+        let step = feed(&mut s, rendered, read, now).unwrap();
+        assert_eq!(step.events, [Event::Reported(None)], "{rendered}");
+        assert_eq!(sent(&step)[0].1, "unsubscribe_events");
+        feed(&mut s, "subscribe_result", sent(&step)[0].0, now).unwrap();
+    }
+}
+
+#[test]
+fn a_subscription_without_a_value_is_ended_before_the_next_read() {
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let mut s = asked(&token, t0);
+    feed(&mut s, "subscribe_result", 4, t0).unwrap();
+    feed(&mut s, "subscribe_result", 3, t0).unwrap();
+    let t1 = t0 + secs(1800);
+    let step = s.tick(t1).unwrap();
+    let sent = sent(&step);
+    let types: Vec<_> = sent.iter().map(|(_, t)| t.as_str()).collect();
+    assert_eq!(types, ["ping", "unsubscribe_events", "render_template"]);
+}
+
+#[test]
+fn a_refused_template_is_read_again_in_30_min_and_the_connection_stays() {
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let mut s = asked(&token, t0);
+    feed(&mut s, "subscribe_result", 4, t0).unwrap();
+    let refused = feed(&mut s, "error_result", 3, t0).unwrap();
+    assert_eq!(refused.events, [Event::Reported(None)]);
+    let t1 = t0 + secs(1800);
+    let step = s.tick(t1).unwrap();
+    // Nothing is open to end.
+    let reads: Vec<_> = sent(&step)
+        .into_iter()
+        .filter(|(_, t)| t == "render_template")
+        .collect();
+    assert_eq!(reads.len(), 1);
+    assert!(!sent(&step).iter().any(|(_, t)| t == "unsubscribe_events"));
+    let answer = render(&mut s, "template_reported", reads[0].0, t1);
+    assert!(answer.events.len() == 1);
+}
+
+#[test]
+fn a_warning_does_not_end_the_read_and_the_value_after_it_does() {
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let mut s = asked(&token, t0);
+    feed(&mut s, "subscribe_result", 4, t0).unwrap();
+    feed(&mut s, "subscribe_result", 3, t0).unwrap();
+    let warned = feed(&mut s, "template_warning", 3, t0).unwrap();
+    assert!(warned.events.is_empty() && warned.send.is_empty());
+    let at = protocol::UtcMillis(1_797_086_400_250);
+    let answer = feed(&mut s, "template_reported", 3, t0).unwrap();
+    assert_eq!(answer.events, [Event::Reported(Some(at))]);
+    assert_eq!(sent(&answer)[0].1, "unsubscribe_events");
+}
+
+#[test]
+fn a_late_refusal_of_an_earlier_read_leaves_the_current_one() {
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let mut s = Session::new(&token, &[], t0)
+        .with_forecast("weather.example")
+        .with_reported_poll(secs(5));
+    feed(&mut s, "auth_required", 0, t0).unwrap();
+    feed(&mut s, "auth_ok", 0, t0).unwrap();
+    feed(&mut s, "config_result", 1, t0).unwrap();
+    feed(&mut s, "subscribe_result", 2, t0).unwrap();
+    feed(&mut s, "subscribe_result", 4, t0).unwrap();
+    // The first read, id 3, has not been answered when the next read goes out and ends it.
+    let t1 = t0 + secs(5);
+    let step = s.tick(t1).unwrap();
+    let current = sent(&step)
+        .into_iter()
+        .find(|(_, t)| t == "render_template")
+        .unwrap()
+        .0;
+    assert_ne!(current, 3);
+    // Home Assistant refuses the first read after all: that is not the current read's.
+    let late = feed(&mut s, "error_result", 3, t1 + secs(1)).unwrap();
+    assert!(late.events.is_empty());
+    // The current read still takes its value.
+    feed(&mut s, "subscribe_result", current, t1 + secs(1)).unwrap();
+    let answer = feed(&mut s, "template_reported", current, t1 + secs(1)).unwrap();
+    assert!(matches!(answer.events[..], [Event::Reported(Some(_))]));
 }

@@ -1,0 +1,38 @@
+{
+  "id": 0,
+  "type": "result",
+  "success": true,
+  "result": [
+    {
+      "entity_id": "light.example_lamp",
+      "state": "on",
+      "attributes": {
+        "brightness": 200
+      },
+      "last_changed": "2026-12-12T08:00:00+00:00",
+      "last_reported": "2026-12-12T14:59:00+00:00",
+      "last_updated": "2026-12-12T08:00:00+00:00",
+      "context": {
+        "id": "01EXAMPLE",
+        "parent_id": null,
+        "user_id": null
+      }
+    },
+    {
+      "entity_id": "weather.example",
+      "state": "partlycloudy",
+      "attributes": {
+        "temperature": 7.4,
+        "humidity": 61
+      },
+      "last_changed": "2026-12-12T09:40:00+00:00",
+      "last_updated": "2026-12-12T09:40:00+00:00",
+      "context": {
+        "id": "01EXAMPLE2",
+        "parent_id": null,
+        "user_id": null
+      },
+      "last_reported": "2026-12-12T14:40:00.250000+00:00"
+    }
+  ]
+}

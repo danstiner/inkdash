@@ -260,6 +260,17 @@ fn publish(events: Vec<Event>, out: &Out, counted: &mut bool, said: &mut Said) -
                 read_config = true;
                 home.send_modify(|h| h.time_zone = Some(zone));
             }
+            Event::Reported(at) => {
+                if let Some(weather) = weather {
+                    states.send_if_modified(|s| {
+                        let news = at.is_some_and(|at| s.report(&weather.entity, at));
+                        s.end_report_read() | news
+                    });
+                    if at.is_some() {
+                        log::trace!("the weather entity's last report was read");
+                    }
+                }
+            }
             Event::Forecast(items) => {
                 if let Some(weather) = weather {
                     forecast_arrived(&items, weather, said);

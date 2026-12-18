@@ -241,8 +241,8 @@ fn write_envelope<'b, W: Write>(
 
 /// One CBOR array: `[major, minor, type, body]`.
 ///
-/// Panics on a message the wire may not carry, such as a `Chunk` of no bytes; use
-/// [`encode_into`] where that must be handled.
+/// Panics on a message the wire may not carry, such as a `Chunk` of no bytes or a `State`
+/// with a calendar out of its bounds; use [`encode_into`] where that must be handled.
 pub fn encode<'b>(message: &impl Message<'b>) -> Vec<u8> {
     let mut out = Vec::new();
     let mut e = Encoder::new(&mut out);
@@ -256,9 +256,10 @@ pub fn encode<'b>(message: &impl Message<'b>) -> Vec<u8> {
 pub enum EncodeError {
     /// The buffer is too small. Nothing in it is a message.
     TooSmall,
-    /// The message is not one the wire may carry: an `Offer` of no bytes, a `Chunk` of no bytes or of more
-    /// than [`CHUNK`](crate::CHUNK), a `Want` or `Chunk` whose index starts past `u32`, or a `Log`
-    /// that is empty, over [`LOG_MAX`](crate::LOG_MAX) or not whole records.
+    /// The message is not one the wire may carry: an `Offer` of no bytes, a `Chunk` of no bytes
+    /// or of more than [`CHUNK`](crate::CHUNK), a `Want` or `Chunk` whose index starts past
+    /// `u32`, a `Log` that is empty, over [`LOG_MAX`](crate::LOG_MAX) or not whole records, or
+    /// a `State` with a [calendar](crate::calendar::Calendar) out of its bounds.
     Invalid,
 }
 
