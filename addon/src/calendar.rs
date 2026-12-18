@@ -7,12 +7,11 @@ use icu_properties::props::GeneralCategory;
 use icu_segmenter::GraphemeClusterSegmenter;
 use jiff::Timestamp;
 use jiff::civil::Date as CivilDate;
-use jiff::tz::TimeZone;
 use protocol::calendar::{Calendar, DAYS_MAX, EVENTS_MAX, Event, TITLE_MAX, When};
-use protocol::{Date, TimeZoneChange, UtcSeconds};
+use protocol::{Date, TimeZone, UtcSeconds};
 
 use crate::ha::calendar::{Answer, RawEvent};
-use crate::shape::{date_at, next_offset_change, start_of};
+use crate::text::display;
 
 /// The most events of one day that are sent. This is the add-on's choice, not a bound of the
 /// wire: the calendar may carry up to [`EVENTS_MAX`] events over all its days.
@@ -38,6 +37,8 @@ pub struct Shaped {
     pub event_counts: [u16; DAYS_MAX],
     /// The events to send, in the wire's order.
     pub events: Vec<Owned>,
+    /// What was left out or failed.
+    pub problems: Problems,
 }
 
 impl Shaped {
@@ -57,12 +58,47 @@ impl Shaped {
     }
 }
 
+/// What one shaping left out or failed to read, as counts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Problems {
+    /// Calendars that gave no events.
+    pub failed: usize,
+    /// Events that could not be used.
+    pub unusable: usize,
+    /// Events in the window that are not sent, as a day had too many or the wire had no room.
+    pub left_out: usize,
+}
+
+impl Problems {
+    /// Logs the counts: a warning when there are some and they differ from `last`, the counts
+    /// of the widget's last rebuild, and a trace otherwise.
+    pub fn log(&self, last: &Problems) {
+        let Problems {
+            failed,
+            unusable,
+            left_out,
+        } = self;
+        if self != last && *self != Problems::default() {
+            log::warn!(
+                "calendar: {failed} calendars failed, {unusable} events unusable, {left_out} left out"
+            );
+        } else {
+            log::trace!(
+                "calendar: {failed} calendars failed, {unusable} events unusable, {left_out} left out"
+            );
+        }
+    }
+}
+
 /// An event that owns its title.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Owned {
     pub when: When,
     pub tentative: bool,
+    /// The title as sent, at most [`TITLE_MAX`] bytes.
     pub title: String,
+    /// The title before it was cut, which tells events apart.
+    full: String,
 }
 
 impl Owned {
@@ -74,44 +110,59 @@ impl Owned {
         }
     }
 
+    /// The event with its full title, which the wire would refuse if it is long.
+    fn full_event(&self) -> Event<'_> {
+        Event {
+            title: &self.full,
+            ..self.event()
+        }
+    }
+
+    /// By the wire's order, then by the full title.
     fn cmp(&self, other: &Self) -> Ordering {
-        self.event().cmp(&other.event())
+        self.event()
+            .cmp(&other.event())
+            .then_with(|| self.full.cmp(&other.full))
     }
 
     /// Whether the two are the same event, whether tentative or not.
     fn same_as(&self, other: &Self) -> bool {
-        self.when == other.when && self.title == other.title
+        self.when == other.when && self.full == other.full
     }
 }
 
 /// The calendar for the local days from the one `now` falls in, from the answers of one widget's
 /// calendars.
 ///
+/// `zone` is the house's time zone as the state's context sends it, so the days counted here are
+/// the days the device splits the events into. A clock change past the zone's horizon is the
+/// zone's concern: the context's reach says how far the counts can be right.
+///
 /// - Events not on any of the days are left out, and not counted.
-/// - An event that cannot be used, and a calendar that failed, are left out, and logged as
-///   counts.
+/// - A cancelled event is not shown or counted. An event that cannot be used, and a calendar
+///   that failed, are left out and counted in [`Shaped::problems`].
 /// - The same event in two calendars is sent once, the confirmed copy before a tentative one.
 /// - No more than [`DAY_EVENTS`] events of each day are sent, the first in the wire's order. An
 ///   event is sent if it is among the first of any day it is on.
+/// - Events differ by their full titles, and every one is counted. Two that are equal on the
+///   wire once their titles are cut are sent as one.
 ///
 /// It reads no clock and keeps nothing, so the same answers give the same calendar.
-pub fn shape(answers: &[&Answer], zone: &TimeZone, now: Timestamp) -> Shaped {
-    let today = date_at(zone, now);
-    let house = house_zone(zone, now);
-    let first = Date(epoch_day(today));
+pub fn shape(answers: &[&Answer], zone: TimeZone, now: Timestamp) -> Shaped {
+    let first = zone.date_at(UtcSeconds(now.as_second()));
     let last = first.saturating_add(DAYS_MAX as i64 - 1);
 
-    let mut failed = 0;
-    let mut unusable = 0;
+    let mut problems = Problems::default();
     let mut all = Vec::new();
     for answer in answers {
         match answer {
-            Answer::Failed => failed += 1,
+            Answer::Failed => problems.failed += 1,
             Answer::Events(raws) => {
                 for raw in raws {
-                    match owned(raw) {
-                        Some(event) => all.push(event),
-                        None => unusable += 1,
+                    match read(raw) {
+                        Read::Usable(event) => all.push(event),
+                        Read::Cancelled => {}
+                        Read::Unusable => problems.unusable += 1,
                     }
                 }
             }
@@ -120,23 +171,30 @@ pub fn shape(answers: &[&Answer], zone: &TimeZone, now: Timestamp) -> Shaped {
 
     // Only the days of the window matter.
     all.retain(|event| {
-        let (from, to) = event.event().dates(house);
+        let (from, to) = event.event().dates(zone);
         from <= last && first <= to
     });
     // Equal events but for the status are next to each other, the confirmed one first.
-    all.sort_by(Owned::cmp);
+    all.sort_by(|a, b| a.full_event().cmp(&b.full_event()));
     all.dedup_by(|later, earlier| earlier.same_as(later));
+    all.sort_by(Owned::cmp);
 
+    // An event the wire sees as the one before it is counted but not sent.
+    let repeat: Vec<bool> = (0..all.len())
+        .map(|i| i > 0 && all[i].event() == all[i - 1].event())
+        .collect();
     let mut counts = [0usize; DAYS_MAX];
     let mut sent = vec![false; all.len()];
     for (day, count) in counts.iter_mut().enumerate() {
         let date = first.saturating_add(day as i64);
+        let mut room = DAY_EVENTS;
         for (i, event) in all.iter().enumerate() {
-            if event.event().is_on(date, house) {
-                if *count < DAY_EVENTS {
-                    sent[i] = true;
-                }
+            if event.event().is_on(date, zone) {
                 *count += 1;
+                if room > 0 && !repeat[i] {
+                    sent[i] = true;
+                    room -= 1;
+                }
             }
         }
     }
@@ -147,33 +205,13 @@ pub fn shape(answers: &[&Answer], zone: &TimeZone, now: Timestamp) -> Shaped {
         .filter_map(|(event, sent)| sent.then_some(event))
         .collect();
     assert!(events.len() <= EVENTS_MAX);
+    problems.left_out = total - events.len();
 
-    if failed + unusable + (events.len() < total) as usize > 0 {
-        log::warn!(
-            "calendar: {failed} calendars failed, {unusable} events unusable, {} left out",
-            total - events.len()
-        );
-    }
     Shaped {
         date: first,
         event_counts: counts.map(|n| u16::try_from(n).unwrap_or(u16::MAX)),
         events,
-    }
-}
-
-/// The house's offset now and its next change inside the window, as the calendar's days are
-/// told by it.
-fn house_zone(zone: &TimeZone, now: Timestamp) -> protocol::TimeZone {
-    let today = date_at(zone, now);
-    let ends = today
-        .checked_add(jiff::Span::new().days(DAYS_MAX as i64))
-        .map_or(Timestamp::MAX, |date| start_of(zone, date));
-    protocol::TimeZone {
-        offset_s: zone.to_offset(now).seconds(),
-        next: next_offset_change(zone, now, ends).map(|(at, offset_s)| TimeZoneChange {
-            at: UtcSeconds(at.as_second()),
-            offset_s,
-        }),
+        problems,
     }
 }
 
@@ -182,24 +220,37 @@ fn epoch_day(date: CivilDate) -> i32 {
     (date - CivilDate::constant(1970, 1, 1)).get_days()
 }
 
-/// The event as the wire carries it, or None when it cannot be used: a time that does not
-/// read, an end before the start, a length or a date the wire has no room for, or a status
-/// that is not `confirmed` or `tentative`.
-fn owned(raw: &RawEvent) -> Option<Owned> {
+/// What an event of Home Assistant comes to.
+enum Read {
+    Usable(Owned),
+    /// The calendar says the event is off: it is not shown, and not an error.
+    Cancelled,
+    /// A time that does not read, an end before the start, a length or a date the wire has no
+    /// room for, or a status that is not `confirmed`, `tentative` or `cancelled`.
+    Unusable,
+}
+
+fn read(raw: &RawEvent) -> Read {
     let tentative = match raw.status() {
         None | Some("confirmed") => false,
         Some("tentative") => true,
-        Some(_) => return None,
+        Some("cancelled") => return Read::Cancelled,
+        Some(_) => return Read::Unusable,
     };
-    let when = if raw.all_day()? {
-        all_day(raw)?
-    } else {
-        timed(raw)?
+    let when = match raw.all_day() {
+        Some(true) => all_day(raw),
+        Some(false) => timed(raw),
+        None => None,
     };
-    Some(Owned {
+    let Some(when) = when else {
+        return Read::Unusable;
+    };
+    let full = display(trim(raw.summary().unwrap_or("")));
+    Read::Usable(Owned {
         when,
         tentative,
-        title: title(raw.summary().unwrap_or("")),
+        title: cut(&full),
+        full,
     })
 }
 
@@ -223,46 +274,69 @@ fn all_day(raw: &RawEvent) -> Option<When> {
     })
 }
 
-/// A timed event: its start in whole seconds and its length in minutes, rounded up, so it never
-/// ends early. No end is no length.
+/// A timed event: its start in whole seconds and its length in minutes, rounded up. The length
+/// is measured from the start as sent, so the event never ends before its real end. No end is no
+/// length.
 fn timed(raw: &RawEvent) -> Option<When> {
+    const SECOND: i128 = 1_000_000_000;
+    const MINUTE: i128 = 60 * SECOND;
     let start: Timestamp = raw.start()?.parse().ok()?;
+    let seconds = start.as_nanosecond().div_euclid(SECOND);
     let nanos = match raw.end() {
         None => 0,
         Some(end) => {
             let end: Timestamp = end.parse().ok()?;
-            let nanos = end.as_nanosecond() - start.as_nanosecond();
-            if nanos < 0 {
+            if end < start {
                 return None;
             }
-            nanos
+            end.as_nanosecond() - seconds * SECOND
         }
     };
-    const MINUTE: i128 = 60_000_000_000;
     Some(When::Timed {
-        start: UtcSeconds(u32::try_from(start.as_second()).ok()?.into()),
+        start: UtcSeconds(u32::try_from(seconds).ok()?.into()),
         duration_min: u32::try_from((nanos + MINUTE - 1) / MINUTE).ok()?,
     })
 }
 
-/// The title without whitespace and invisible format characters at its ends, and when it is
-/// over [`TITLE_MAX`] bytes, cut at a grapheme boundary and ended with an ellipsis.
-fn title(summary: &str) -> String {
-    let text = trim(summary);
-    if text.len() <= TITLE_MAX {
-        return text.to_string();
+/// The title as sent: when it is over [`TITLE_MAX`] bytes, cut at a grapheme boundary and ended
+/// with an ellipsis.
+fn cut(title: &str) -> String {
+    if title.len() <= TITLE_MAX {
+        return title.to_string();
     }
-    let cut = GraphemeClusterSegmenter::new()
-        .segment_str(text)
+    let at = boundaries(title)
+        .into_iter()
         .take_while(|&at| at <= CUT_MAX)
         .last()
         .unwrap_or(0);
-    format!("{}{ELLIPSIS}", trim(&text[..cut]))
+    format!("{}{ELLIPSIS}", trim(&title[..at]))
 }
 
+/// The text without the grapheme clusters at its ends that hold only whitespace and invisible
+/// format characters. A cluster with anything else, such as a flag's tag characters after its
+/// base, stays whole.
 fn trim(text: &str) -> &str {
     let format = CodePointMapData::<GeneralCategory>::new();
-    text.trim_matches(|c: char| c.is_whitespace() || format.get(c) == GeneralCategory::Format)
+    let blank = |cluster: &str| {
+        cluster
+            .chars()
+            .all(|c| c.is_whitespace() || format.get(c) == GeneralCategory::Format)
+    };
+    let at = boundaries(text);
+    let clusters = || at.windows(2).map(|w| (w[0], w[1]));
+    let start = clusters()
+        .find(|&(from, to)| !blank(&text[from..to]))
+        .map_or(text.len(), |(from, _)| from);
+    let end = clusters()
+        .rev()
+        .find(|&(from, to)| !blank(&text[from..to]))
+        .map_or(start, |(_, to)| to);
+    &text[start..end]
+}
+
+/// The byte offsets of the grapheme cluster boundaries, the first and the last included.
+fn boundaries(text: &str) -> Vec<usize> {
+    GraphemeClusterSegmenter::new().segment_str(text).collect()
 }
 
 #[cfg(test)]
@@ -270,9 +344,24 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::shape;
+
+    fn zone(name: &str, now: Timestamp) -> TimeZone {
+        shape::context(&jiff::tz::TimeZone::get(name).unwrap(), now).tz
+    }
 
     fn berlin() -> TimeZone {
-        TimeZone::get("Europe/Berlin").unwrap()
+        zone("Europe/Berlin", now())
+    }
+
+    /// A title trimmed and cut.
+    fn title(summary: &str) -> String {
+        cut(trim(summary))
+    }
+
+    /// A title as the add-on prepares it.
+    fn prepared(summary: &str) -> String {
+        cut(&display(trim(summary)))
     }
 
     fn now() -> Timestamp {
@@ -284,7 +373,7 @@ mod tests {
     }
 
     fn shaped(events: Value) -> Shaped {
-        shape(&[&answer(events)], &berlin(), now())
+        shape(&[&answer(events)], berlin(), now())
     }
 
     fn timed(start: &str, end: &str, summary: &str) -> Value {
@@ -314,7 +403,7 @@ mod tests {
         assert_eq!(s.calendar(&s.events()).days, DAYS_MAX as u8);
         assert_eq!(s.event_counts, [0; DAYS_MAX]);
         // 00:30 in Berlin is the next day there.
-        let late = shape(&[], &berlin(), "2026-12-17T23:30:00Z".parse().unwrap());
+        let late = shape(&[], berlin(), "2026-12-17T23:30:00Z".parse().unwrap());
         assert_eq!(late.date, day("2026-12-18"));
     }
 
@@ -396,7 +485,7 @@ mod tests {
                 },
                 When::Timed {
                     start: at("2026-12-17T09:00:00Z"),
-                    duration_min: 60
+                    duration_min: 61
                 },
                 When::Timed {
                     start: at("2026-12-17T11:00:00Z"),
@@ -482,7 +571,7 @@ mod tests {
     }
 
     #[test]
-    fn another_status_makes_an_event_unusable() {
+    fn an_unknown_status_makes_an_event_unusable() {
         let mut gone = timed(
             "2026-12-17T09:00:00+01:00",
             "2026-12-17T10:00:00+01:00",
@@ -491,9 +580,30 @@ mod tests {
         gone["status"] = json!("cancelled");
         let mut odd = gone.clone();
         odd["status"] = json!("mostly");
-        let s = shaped(json!([gone, odd]));
+        let s = shaped(json!([odd]));
         assert!(s.events.is_empty());
         assert_eq!(s.event_counts, [0; DAYS_MAX]);
+        assert_eq!(s.problems.unusable, 1);
+    }
+
+    #[test]
+    fn a_cancelled_event_is_not_shown_counted_or_unusable() {
+        let mut gone = timed(
+            "2026-12-17T09:00:00+01:00",
+            "2026-12-17T10:00:00+01:00",
+            "x",
+        );
+        gone["status"] = json!("cancelled");
+        let kept = timed(
+            "2026-12-17T11:00:00+01:00",
+            "2026-12-17T12:00:00+01:00",
+            "kept",
+        );
+        let s = shaped(json!([gone, kept]));
+        assert_eq!(s.events.len(), 1);
+        assert_eq!(s.events[0].title, "kept");
+        assert_eq!(s.event_counts, [1, 0, 0, 0]);
+        assert_eq!(s.problems, Problems::default());
     }
 
     #[test]
@@ -520,8 +630,8 @@ mod tests {
     #[test]
     fn the_days_of_a_clock_change_are_told_by_the_new_offset() {
         // Clocks go back in New York on 2026-11-01: that day has 25 hours.
-        let york = TimeZone::get("America/New_York").unwrap();
         let now = "2026-10-31T12:00:00Z".parse().unwrap();
+        let york = zone("America/New_York", now);
         let answers = answer(json!([
             // From 23:00 on the 31st for 25 hours: ends at 23:00 on 11-01 (EST), so day 1.
             timed(
@@ -542,17 +652,26 @@ mod tests {
                 "evening"
             ),
         ]));
-        let s = shape(&[&answers], &york, now);
+        let s = shape(&[&answers], york, now);
         assert_eq!(s.date, day("2026-10-31"));
         assert_eq!(s.event_counts, [1, 3, 0, 0]);
+        // Without the change in the zone, the day has 24 hours: the long event spills into
+        // day 2, and the evening one starts a day late.
+        let flat = TimeZone {
+            offset_s: -4 * 3600,
+            next: None,
+        };
+        let s = shape(&[&answers], flat, now);
+        assert_eq!(s.event_counts, [1, 3, 1, 0]);
         // And the same in spring: 23 hours.
         let now = "2026-03-07T12:00:00Z".parse().unwrap();
+        let york = zone("America/New_York", now);
         let answers = answer(json!([timed(
             "2026-03-07T23:00:00-05:00",
             "2026-03-08T23:00:00-04:00",
             "short"
         )]));
-        let s = shape(&[&answers], &york, now);
+        let s = shape(&[&answers], york, now);
         assert_eq!(s.event_counts, [1, 1, 0, 0]);
     }
 
@@ -592,14 +711,14 @@ mod tests {
         for order in [[&maybe, &sure], [&sure, &maybe]] {
             let a = answer(json!([order[0]]));
             let b = answer(json!([order[1]]));
-            let s = shape(&[&a, &b], &berlin(), now());
+            let s = shape(&[&a, &b], berlin(), now());
             assert_eq!(s.events.len(), 1);
             assert!(!s.events[0].tentative);
             assert_eq!(s.event_counts, [1, 0, 0, 0]);
         }
         // Two tentative copies are one tentative event.
         let a = answer(json!([maybe]));
-        let s = shape(&[&a, &a], &berlin(), now());
+        let s = shape(&[&a, &a], berlin(), now());
         assert_eq!(s.events.len(), 1);
         assert!(s.events[0].tentative);
     }
@@ -641,6 +760,92 @@ mod tests {
         assert_eq!(title(" \u{200b} "), "");
         let s = shaped(json!([{"start": "2026-12-17", "all_day": true}]));
         assert_eq!(s.events[0].title, "");
+    }
+
+    #[test]
+    fn a_title_ending_in_a_flag_keeps_it_whole() {
+        let scotland = "\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}";
+        let text = format!(" Match {scotland}\u{200b} ");
+        assert_eq!(title(&text), format!("Match {scotland}"));
+        // A cut keeps to cluster boundaries: the flag is 28 bytes and starts at byte 20.
+        let text = format!("{}{scotland}tail", "a".repeat(20));
+        assert_eq!(title(&text), format!("{}{ELLIPSIS}", "a".repeat(20)));
+        assert_eq!(title(scotland), scotland);
+    }
+
+    #[test]
+    fn titles_are_prepared_for_the_device_before_the_cut() {
+        // A bare emoji gains a selector, and the cut measures the bytes with it.
+        let heart = "\u{2764}\u{fe0f}";
+        assert_eq!(prepared("\u{2764}"), heart);
+        let text = format!("{}\u{2764}{}", "a".repeat(30), "b".repeat(10));
+        let cut = prepared(&text);
+        assert!(cut.len() <= TITLE_MAX);
+        assert!(cut.starts_with(&format!("{}{heart}", "a".repeat(30))));
+        assert_eq!(prepared("e\u{301}"), "\u{e9}");
+    }
+
+    #[test]
+    fn long_titles_with_the_same_start_are_two_events_counted_and_one_sent() {
+        let start = "a".repeat(37);
+        let mut events = Vec::new();
+        for tail in ["x tail", "y tail"] {
+            events.push(timed(
+                "2026-12-17T09:00:00+01:00",
+                "2026-12-17T10:00:00+01:00",
+                &format!("{start}{tail}"),
+            ));
+        }
+        let s = shaped(Value::Array(events.clone()));
+        assert_eq!(s.event_counts, [2, 0, 0, 0]);
+        assert_eq!(s.events.len(), 1);
+        assert_eq!(s.events[0].title, format!("{start}{ELLIPSIS}"));
+        assert_eq!(s.problems.left_out, 1);
+        // Either order gives the same calendar, and it encodes.
+        events.reverse();
+        assert_eq!(s, shaped(Value::Array(events.clone())));
+        let list = s.events();
+        minicbor::to_vec(s.calendar(&list)).unwrap();
+        // The same long title twice is one event, as before.
+        let same = [events[0].clone(), events[0].clone()];
+        let s = shaped(Value::Array(same.to_vec()));
+        assert_eq!(s.event_counts, [1, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_length_is_measured_from_the_start_as_sent() {
+        // 23:59:00.9 to 00:00:00.5 is 59.6 s, but from 23:59:00 it is 60.5 s: two minutes, so
+        // the event is still on the next day.
+        let s = shaped(json!([timed(
+            "2026-12-17T23:59:00.9+01:00",
+            "2026-12-18T00:00:00.5+01:00",
+            "a"
+        )]));
+        assert_eq!(
+            whens(&s),
+            [When::Timed {
+                start: at("2026-12-17T22:59:00Z"),
+                duration_min: 2
+            }]
+        );
+        assert_eq!(s.event_counts, [1, 1, 0, 0]);
+    }
+
+    #[test]
+    fn problems_are_counted() {
+        let good = answer(json!([
+            timed("2026-12-17T09:00:00+01:00", "2026-12-17T08:00:00+01:00", "bad"),
+            {"summary": "no start", "all_day": false},
+        ]));
+        let s = shape(&[&Answer::Failed, &good], berlin(), now());
+        assert_eq!(
+            s.problems,
+            Problems {
+                failed: 1,
+                unusable: 2,
+                left_out: 0
+            }
+        );
     }
 
     #[test]
@@ -720,9 +925,9 @@ mod tests {
             "2026-12-17T10:00:00+01:00",
             "kept"
         )]));
-        let s = shape(&[&Answer::Failed, &good], &berlin(), now());
+        let s = shape(&[&Answer::Failed, &good], berlin(), now());
         assert_eq!(s.events.len(), 1);
-        let s = shape(&[&Answer::Failed], &berlin(), now());
+        let s = shape(&[&Answer::Failed], berlin(), now());
         assert!(s.events.is_empty());
         assert_eq!(s.event_counts, [0; DAYS_MAX]);
     }
@@ -747,7 +952,7 @@ mod tests {
             }
         }
         let (a, b) = (answer(Value::Array(one)), answer(Value::Array(two)));
-        let s = shape(&[&a, &b], &berlin(), now());
+        let s = shape(&[&a, &b], berlin(), now());
         assert_eq!(s.event_counts, [25; DAYS_MAX]);
         assert_eq!(s.events.len(), EVENTS_MAX);
         assert!(s.events.iter().all(|e| e.title.len() <= TITLE_MAX));

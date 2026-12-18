@@ -72,12 +72,12 @@ fn millis(t: Timestamp) -> UtcMillis {
 }
 
 /// The home's date at `now`.
-pub(crate) fn date_at(zone: &TimeZone, now: Timestamp) -> Date {
+fn date_at(zone: &TimeZone, now: Timestamp) -> Date {
     zone.to_datetime(now).date()
 }
 
 /// The first instant of `date` that exists: a clock change can skip midnight.
-pub(crate) fn start_of(zone: &TimeZone, date: Date) -> Timestamp {
+fn start_of(zone: &TimeZone, date: Date) -> Timestamp {
     date.to_zoned_datetime(zone.clone())
         .expect("a date near now is in range")
         .timestamp()
@@ -89,7 +89,7 @@ fn day_after(date: Date) -> Date {
 
 /// The next offset change before `before`. Other transitions are skipped: the device is sent
 /// only offsets. The search stops at `before`, as a zone's rules can repeat for thousands of years.
-pub(crate) fn next_offset_change(
+fn next_offset_change(
     zone: &TimeZone,
     now: Timestamp,
     before: Timestamp,
