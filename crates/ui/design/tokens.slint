@@ -106,6 +106,26 @@ export global Grid {
     out property <length> middle-height: self.bottom-y - self.block-gap - self.middle-y;
 }
 
+// Where the calendar widget puts its parts. Its label and its rows share one inset from the
+// slot's sides, and every row is `Size.row` tall.
+export global CalendarPlace {
+    // The card's inset: how far the label and the rows are from the slot's left and right.
+    out property <length> inset: Space.xs;
+    // The space before the timed events when all-day ones come first, and before TOMORROW.
+    out property <length> group-gap: 18px;
+    // The hollow circle that marks a tentative event, and its line.
+    out property <length> mark: 16px;
+    out property <length> mark-line: Size.stroke-for(self.mark);
+    // An empty day's quote and its author take this many rows; the quote takes this many lines
+    // of Body Large and ends in an ellipsis after them.
+    out property <int> quote-rows: 5;
+    out property <int> quote-lines: 3;
+    // How many rows a slot `height` tall holds under the label, with room kept for two gaps.
+    pure public function rows(height: length) -> int {
+        return floor((height - Size.row - 2 * self.group-gap) / Size.row);
+    }
+}
+
 // Where the weather widget puts its parts in its slot, in px from the slot's left. The slot is
 // four grid columns wide, 560 px. The columns are fixed: each is as wide as the widest text
 // tests/slint/weather.rs checks, and a wider text overlaps its neighbour or runs past the slot.

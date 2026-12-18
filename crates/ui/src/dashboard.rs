@@ -3,12 +3,14 @@
 
 use std::time::Duration;
 
+use protocol::calendar::{Calendar, Event, Events, When};
 use protocol::weather::Forecast;
 use protocol::{Clock, DashState, Date, Day, TimeZone, UtcMillis, UtcSeconds, Widget};
 
 use slint::{ComponentHandle, Model};
 
 use crate::App;
+use crate::calendar_widget::Shown as Calendars;
 use crate::clock::{self, Widest};
 use crate::slots::{self, Layout};
 use crate::weather::{self, View};
@@ -68,6 +70,49 @@ pub fn clock_text(seen: &Seen, widest: &mut Widest) -> ClockText {
         date: day.map_or("", |d| d.date).to_string(),
     }
 }
+
+/// The sample home's events: two all-day ones and timed ones on its first day and the next,
+/// one of them tentative, in the order of the wire.
+static SAMPLE_EVENTS: [Event<'static>; 9] = {
+    const fn all_day(date: i32, title: &'static str) -> Event<'static> {
+        Event {
+            when: When::AllDay {
+                date: Date(date),
+                days: 1,
+            },
+            tentative: false,
+            title,
+        }
+    }
+    const fn timed(
+        date: i64,
+        hour: i64,
+        minute: i64,
+        duration_min: u32,
+        tentative: bool,
+        title: &'static str,
+    ) -> Event<'static> {
+        Event {
+            when: When::Timed {
+                start: UtcSeconds(date * 86_400 + hour * 3_600 + minute * 60),
+                duration_min,
+            },
+            tentative,
+            title,
+        }
+    }
+    [
+        all_day(0, "Garden club"),
+        all_day(1, "Ines visiting"),
+        timed(0, 8, 30, 30, false, "Standup"),
+        timed(0, 10, 15, 45, false, "Dentist"),
+        timed(0, 12, 45, 60, false, "Lunch with Marta"),
+        timed(0, 14, 30, 60, true, "Coffee with Jo"),
+        timed(0, 16, 30, 90, false, "Parent evening"),
+        timed(1, 9, 0, 60, false, "Design review"),
+        timed(1, 18, 30, 120, false, "Dinner at Marta's"),
+    ]
+};
 
 /// A made-up 12-hour home whose clock starts on a Thursday at the epoch, with a forecast from
 /// that day and a reading at 09:00: for the pages the desktop writes, the goldens and the
@@ -132,6 +177,15 @@ pub fn sample_state() -> DashState<'static> {
                 id: overview::TOP_2,
                 widget: Widget::Weather(forecast),
             },
+            Slot {
+                id: overview::MIDDLE_1,
+                widget: Widget::Calendar(Calendar {
+                    date: Date(0),
+                    days: 2,
+                    event_counts: [6, 3, 0, 0],
+                    events: Events::from(&SAMPLE_EVENTS[..]),
+                }),
+            },
         ]
         .into(),
         locale: Some(Locale {
@@ -166,9 +220,15 @@ pub fn sample_clock_text(widest: &mut Widest) -> ClockText {
     clock_text(&sample_seen(&home, 13 * 60 + 5), widest)
 }
 
-/// Sets each slot's widget, the clock's text and the weather's from what the device has seen.
-/// Slint redraws only what a slot or a text that changed holds.
-pub fn show(app: &App, seen: &Seen, widest: &mut Widest, weather: &mut Shown) {
+/// Sets each slot's widget, the clock's text, the weather's and the calendars' lines from what
+/// the device has seen. Slint redraws only what a slot, a text or a line that changed holds.
+pub fn show(
+    app: &App,
+    seen: &Seen,
+    widest: &mut Widest,
+    weather: &mut Shown,
+    calendars: &mut Calendars,
+) {
     let layout = Layout::of(seen.state);
     set_slots(app, &layout);
     let (text, shown) = (clock_text(seen, widest), app.global::<crate::ClockText>());
@@ -194,6 +254,8 @@ pub fn show(app: &App, seen: &Seen, widest: &mut Widest, weather: &mut Shown) {
     status.set_clock(has_clock);
     weather.update(weather_view(seen).as_ref());
     weather.apply(app);
+    calendars.update(seen, &layout, |t| app.body_secondary_width(t));
+    calendars.apply(app);
 }
 
 /// Sets the rows of the app's model that differ from `layout`: the model keeps its nine rows.
@@ -211,18 +273,26 @@ pub fn show_sample(app: &App) {
     let home = sample_state();
     let mut widest = Widest::new(app.measure_clock_digits());
     let mut weather = Shown::new();
+    let mut calendars = Calendars::new(app, None);
     show(
         app,
         &sample_seen(&home, 9 * 60 + 41),
         &mut widest,
         &mut weather,
+        &mut calendars,
     );
 }
 
 /// Shows `sample_state` at `minute` of its first day: the same call as a tick, for the bench.
-pub fn show_sample_at(app: &App, widest: &mut Widest, weather: &mut Shown, minute: i64) {
+pub fn show_sample_at(
+    app: &App,
+    widest: &mut Widest,
+    weather: &mut Shown,
+    calendars: &mut Calendars,
+    minute: i64,
+) {
     let home = sample_state();
-    show(app, &sample_seen(&home, minute), widest, weather);
+    show(app, &sample_seen(&home, minute), widest, weather, calendars);
 }
 
 /// The clock's slot, Top 1: its digits and its names both lie inside it.
@@ -283,6 +353,19 @@ const HOLD_BEFORE_S: i64 = MINUTE_S;
 pub fn wait_until(due: UtcSeconds, now: UtcMillis) -> Duration {
     let due_ms = due.0.saturating_mul(1000);
     Duration::from_millis(due_ms.saturating_sub(now.0).max(0) as u64)
+}
+
+/// When the dashboard next changes by itself after `seen.now`: at the end of the minute, which
+/// the clock changes on, or sooner when a calendar's lines change first. None before a state
+/// and a clock reading.
+pub fn next_change(seen: &Seen, calendars: &Calendars) -> Option<UtcSeconds> {
+    let (_, now) = state_now(seen)?;
+    let minute = now.next_minute();
+    Some(
+        calendars
+            .changes_at(seen)
+            .map_or(minute, |at| at.min(minute)),
+    )
 }
 
 /// What the weather says at `seen.now`: none before a state and a clock reading, and none when

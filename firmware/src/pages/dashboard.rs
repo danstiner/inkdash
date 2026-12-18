@@ -2,12 +2,14 @@
 //! clock. `pages/gallery.rs` has the same interface.
 //!
 //! The loop wakes for a touch, a post from the link thread (`io::Waker`), a bare wake from it
-//! (the clock was set) and the end of the minute drawn (`Live::wait`).
+//! (the clock was set) and the dashboard's next change by itself (`Live::wait`): the end of the
+//! minute drawn, or a calendar's lines changing before it.
 
 use std::time::{Duration, Instant};
 
 use protocol::{Date, UtcMillis, UtcSeconds};
 use render::{Cleanup, Event, Runner};
+use ui::calendar_widget::Shown as Calendars;
 use ui::clock::Widest;
 use ui::dashboard::{self, ClockText, Seen};
 use ui::slots::Layout;
@@ -15,6 +17,7 @@ use ui::weather_widget::Shown;
 
 use crate::clock;
 use crate::device::Device;
+use crate::fonts;
 use crate::io::Io;
 use crate::live::Update;
 
@@ -59,6 +62,8 @@ pub struct Live {
     widest: Widest,
     /// The weather widget's texts, the ones on the panel.
     weather: Shown,
+    /// The calendar widgets' lines, the ones on the panel.
+    calendars: Calendars,
     /// The clock's text, as it is on the panel.
     drawn: ClockText,
     /// What each slot draws, as it is on the panel.
@@ -67,7 +72,8 @@ pub struct Live {
     offline: bool,
     /// Whether the update icon is on the panel.
     updating: bool,
-    /// The end of the minute drawn, the one the dashboard was last drawn for. None before a
+    /// When the dashboard next changes by itself: the end of the minute drawn, the one it was
+    /// last drawn for, or the time a calendar's lines change if that is sooner. None before a
     /// state and a clock reading.
     due: Option<UtcSeconds>,
     /// The local day of the last cleanup, or of the first look.
@@ -78,12 +84,14 @@ impl Live {
     pub fn new(runner: &mut Runner<ui::App, Device>) -> Live {
         let widest = Widest::new(runner.next().measure_clock_digits());
         let weather = Shown::new();
+        let calendars = Calendars::new(runner.next(), fonts::strings());
         Live {
             held: Update::new(),
             stated: false,
             spare: Update::new(),
             widest,
             weather,
+            calendars,
             drawn: ClockText::default(),
             layout: Layout::FRESH,
             offline: false,
@@ -122,18 +130,18 @@ impl Live {
         let text = dashboard::clock_text(&seen, &mut self.widest);
         // Everything the time alone changes falls on a minute: the digits, the clock's labels
         // and the weather's days at a local midnight or a change of offset, and the weather's
-        // reading at the minute its times are rounded to. A change that fell inside a minute
-        // would show at the next one. With no state the time changes nothing, and the loop
-        // waits for a wake.
-        self.due = match (&state, now) {
-            (Some(_), Some(now)) => Some(now.seconds().next_minute()),
-            _ => None,
-        };
+        // reading at the minute its times are rounded to. A calendar's lines change at the
+        // times `next_change` takes from them. With no state the time changes nothing, and
+        // the loop waits for a wake.
+        self.due = dashboard::next_change(&seen, &self.calendars);
         // `show` gives the app what this keeps.
         let weather = self.weather.update(dashboard::weather_view(&seen).as_ref());
         let layout = Layout::of(state.as_ref());
         let relaid = layout != self.layout;
-        if text == self.drawn && !marked && !weather && !relaid {
+        let calendar = self
+            .calendars
+            .update(&seen, &layout, |t| runner.next().body_secondary_width(t));
+        if text == self.drawn && !marked && !weather && !relaid && !calendar {
             if posted {
                 log::debug!("state: unchanged");
             }
@@ -169,9 +177,9 @@ impl Live {
         self.updating = updating;
         let device = runner.controller();
         device.refresh_temperature();
-        let (widest, shown) = (&mut self.widest, &mut self.weather);
+        let (widest, shown, calendars) = (&mut self.widest, &mut self.weather, &mut self.calendars);
         let t = Instant::now();
-        runner.change(|app| dashboard::show(app, &seen, widest, shown));
+        runner.change(|app| dashboard::show(app, &seen, widest, shown, calendars));
         let ms = t.elapsed().as_millis();
         // One render serves every cause, and each says so: a state that clears the mark and a
         // tick that coincides with it show up as separate lines.
@@ -181,6 +189,8 @@ impl Live {
             log::debug!("time {}: render {ms} ms", self.drawn.time);
         } else if weather {
             log::debug!("weather: render {ms} ms");
+        } else if calendar {
+            log::debug!("calendar: render {ms} ms");
         }
         if marked {
             log::debug!("status marks: render {ms} ms");
@@ -196,9 +206,9 @@ impl Live {
         }
     }
 
-    /// How long the loop may wait with nothing to do: until the minute drawn ends, by the
-    /// clock as it is now. A minute that has ended waits no time, and with no minute drawn
-    /// the wait ends only with a wake. It is never longer than `IDLE`.
+    /// How long the loop may wait with nothing to do: until the dashboard next changes by
+    /// itself, by the clock as it is now. A change that is due waits no time, and with none
+    /// due the wait ends only with a wake. It is never longer than `IDLE`.
     pub fn wait(&self) -> Duration {
         match (self.due, clock::now()) {
             (Some(due), Some(now)) => dashboard::wait_until(due, now).min(IDLE),

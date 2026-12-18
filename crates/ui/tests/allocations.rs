@@ -1,5 +1,6 @@
 //! Building the weather view, writing its numbers into a buffer with room, and keeping them
-//! in the widget, and building the calendar's lists and their wake-up, allocate nothing.
+//! in the widget, building the calendar's lists and their wake-up, and keeping the lists in
+//! the calendar widgets, allocate nothing.
 //!
 //! The count is per thread, so a neighbouring test or the harness is not counted.
 
@@ -9,7 +10,7 @@ use std::fmt::Write;
 
 use protocol::calendar::{Calendar, DAYS_MAX, Event, Events, When};
 use protocol::weather::{Condition, Day, Forecast, Reading};
-use protocol::{Date, Locale, TimeZone, UtcSeconds};
+use protocol::{DashState, Date, Locale, TimeZone, UtcSeconds};
 use ui::calendar::{Line, changes_at};
 use ui::weather::view;
 use ui::weather_widget::Shown;
@@ -196,4 +197,100 @@ fn the_calendar_lists_and_their_wake_up_allocate_nothing() {
     }
     assert_eq!(calls(), before);
     assert!(out.contains("more"));
+}
+
+/// The sample home with `calendar` in Middle 1 and Bottom 2.
+fn state_of<'a>(
+    sample: &DashState<'static>,
+    calendar: protocol::calendar::Calendar<'a>,
+) -> DashState<'a> {
+    use protocol::{Slot, Widget, overview};
+    DashState {
+        context: sample.context,
+        layout: sample.layout,
+        slots: vec![
+            Slot {
+                id: overview::MIDDLE_1,
+                widget: Widget::Calendar(calendar),
+            },
+            Slot {
+                id: overview::BOTTOM_2,
+                widget: Widget::Calendar(calendar),
+            },
+        ]
+        .into(),
+        locale: sample.locale,
+    }
+}
+
+#[test]
+fn the_calendar_widget_keeps_every_state_without_allocating() {
+    use protocol::UtcMillis;
+    use ui::calendar_widget::{Rows, Shown as Calendars};
+    use ui::dashboard::{Seen, sample_state};
+    use ui::slots::Layout;
+
+    let sample = sample_state();
+    let day = Date(20_800);
+    let at = |date: Date, hour: i64| UtcSeconds(i64::from(date.0) * 86_400 + hour * 3600);
+    let timed = |start, minutes, tentative| Event {
+        when: When::Timed {
+            start,
+            duration_min: minutes,
+        },
+        tentative,
+        title: "A title that fills most of a row",
+    };
+    // Enough for the middle slot to end in a count, and the bottom slot's two rows too.
+    let busy: Vec<Event> = (0..20)
+        .map(|n| timed(at(day, 0) + n * 3600 / 2, 20, n % 3 == 0))
+        .collect();
+    let mut calendar = Calendar {
+        date: day,
+        days: 2,
+        event_counts: [0; DAYS_MAX],
+        events: Events::from(&busy[..]),
+    };
+    calendar.event_counts[0] = busy.len() as u16;
+    // Days with nothing: each shows one of the quotes.
+    let quiet = |date| Calendar {
+        date,
+        days: 1,
+        event_counts: [0; DAYS_MAX],
+        events: Events::from(&[][..]),
+    };
+    let mut shown = Calendars::with_rows(
+        Rows {
+            middle: 13,
+            bottom: 2,
+        },
+        None,
+    );
+    let measure = |text: &str| 10.0 * text.chars().count() as f32;
+    let mut look = |state: &DashState<'_>, now: UtcSeconds| {
+        let seen = Seen {
+            state: Some(state),
+            now: Some(UtcMillis(now.0 * 1000)),
+            offline: false,
+            updating: false,
+        };
+        shown.update(&seen, &Layout::of(Some(state)), measure)
+    };
+
+    // The time column is measured at the first look, as it is for a locale not seen before.
+    let busy_state = state_of(&sample, calendar);
+    assert!(look(&busy_state, at(day, 1)));
+
+    // Every state is made before the count, which is of showing them.
+    let quiet_states: Vec<_> = (0..8)
+        .map(|n| (Date(day.0 + n), state_of(&sample, quiet(Date(day.0 + n)))))
+        .collect();
+    let before = calls();
+    for hour in [1, 9, 12, 13, 22] {
+        look(&busy_state, at(day, hour));
+    }
+    for (date, state) in &quiet_states {
+        look(state, at(*date, 12));
+    }
+    assert_eq!(calls(), before);
 }

@@ -19,6 +19,7 @@ use protocol::{
 };
 use render::{E1003, Surface, Zones};
 use slint::ComponentHandle;
+use ui::calendar_widget::Shown as Calendars;
 use ui::clock::Widest;
 use ui::dashboard::{self, Seen};
 use ui::weather_widget::Shown;
@@ -240,6 +241,7 @@ struct Window {
     app: ui::App,
     widest: Widest,
     weather: Shown,
+    calendars: Calendars,
 }
 
 impl Window {
@@ -248,11 +250,13 @@ impl Window {
         app.set_view(ui::View::Dashboard);
         app.show().expect("the window shows");
         let widest = Widest::new(app.measure_clock_digits());
+        let calendars = Calendars::new(&app, None);
         Window {
             surface,
             app,
             widest,
             weather: Shown::new(),
+            calendars,
         }
     }
 
@@ -268,7 +272,13 @@ impl Window {
             offline,
             updating: false,
         };
-        dashboard::show(&self.app, &seen, &mut self.widest, &mut self.weather);
+        dashboard::show(
+            &self.app,
+            &seen,
+            &mut self.widest,
+            &mut self.weather,
+            &mut self.calendars,
+        );
         let cut = ui::cuts(&self.app);
         let frame = self.surface.render(&Zones {
             pictures: &[],

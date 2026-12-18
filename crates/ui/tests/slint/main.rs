@@ -1,4 +1,5 @@
 mod buttons;
+mod calendar;
 mod checkbox;
 mod clock;
 mod controls;
@@ -46,10 +47,12 @@ fn taps_of(app: &ui::App) -> Rc<RefCell<Vec<String>>> {
     taps
 }
 
-/// What the dashboard keeps between says: the clock's widest times and the weather's texts.
+/// What the dashboard keeps between says: the clock's widest times, the weather's texts and the
+/// calendars' lines.
 struct Kept {
     widest: ui::clock::Widest,
     weather: ui::weather_widget::Shown,
+    calendars: ui::calendar_widget::Shown,
 }
 
 impl Kept {
@@ -57,13 +60,20 @@ impl Kept {
         Kept {
             widest: ui::clock::Widest::new(app.measure_clock_digits()),
             weather: ui::weather_widget::Shown::new(),
+            calendars: ui::calendar_widget::Shown::new(app, None),
         }
     }
 }
 
 /// Says what `seen` has on the dashboard, as the firmware does.
 fn say(app: &ui::App, seen: &ui::dashboard::Seen, kept: &mut Kept) {
-    ui::dashboard::show(app, seen, &mut kept.widest, &mut kept.weather);
+    ui::dashboard::show(
+        app,
+        seen,
+        &mut kept.widest,
+        &mut kept.weather,
+        &mut kept.calendars,
+    );
 }
 
 /// A press: the bounds of what it changed on the page, and `within` before it and during it.
@@ -557,8 +567,8 @@ fn main() {
                 clock::top_1_shows_the_clock_top_2_the_weather_and_the_rest_stand_in,
             ),
             Case::new(
-                "a_new_day_redraws_only_the_clock_and_the_weather",
-                clock::a_new_day_redraws_only_the_clock_and_the_weather,
+                "a_new_day_redraws_only_the_clock_the_weather_and_the_calendar",
+                clock::a_new_day_redraws_only_the_clock_the_weather_and_the_calendar,
             ),
             Case::new(
                 "the_clock_s_boxes_stay_clear_of_the_other_slots",
@@ -703,6 +713,26 @@ fn main() {
             Case::new(
                 "the_same_forecast_again_sends_nothing",
                 weather::the_same_forecast_again_sends_nothing,
+            ),
+            Case::new(
+                "a_middle_and_a_bottom_slot_hold_their_rows",
+                calendar::a_middle_and_a_bottom_slot_hold_their_rows,
+            ),
+            Case::new(
+                "the_longest_titles_elide_inside_the_slot",
+                calendar::the_longest_titles_elide_inside_the_slot,
+            ),
+            Case::new(
+                "a_tentative_event_has_a_circle_and_keeps_body",
+                calendar::a_tentative_event_has_a_circle_and_keeps_body,
+            ),
+            Case::new(
+                "the_lead_column_fits_a_12_hour_time",
+                calendar::the_lead_column_fits_a_12_hour_time,
+            ),
+            Case::new(
+                "an_empty_day_draws_the_quote",
+                calendar::an_empty_day_draws_the_quote,
             ),
             Case::new(
                 "a_cut_reports_its_box_in_screen_pixels",

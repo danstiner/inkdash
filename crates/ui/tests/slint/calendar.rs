@@ -1,0 +1,330 @@
+//! The calendar widget as the dashboard draws it: where its rows are, what it does with a long
+//! title, how a tentative event is marked, the time column, and an empty day's quote.
+
+use golden::{Image, eq};
+use protocol::calendar::{Calendar, DAYS_MAX, Event, Events, When};
+use protocol::overview::{BOTTOM_1, MIDDLE_1};
+use protocol::{DashState, Date, Slot, SlotId, TimeZone, UtcSeconds, Widget};
+use render::{Rect, Surface};
+use slint::ComponentHandle;
+use ui::View;
+
+use crate::clock::seen;
+use crate::dashboard::slots;
+use crate::{Kept, ink_inside, page, say, show};
+
+/// A row's height, `Size.row`.
+const ROW: u16 = 56;
+
+/// The space `CalendarPlace.group-gap` puts before a group.
+const GAP: u16 = 18;
+
+/// `events` kept for the life of the test.
+fn kept(events: Vec<Event<'static>>) -> &'static [Event<'static>] {
+    Box::leak(events.into_boxed_slice())
+}
+
+fn timed(day: i64, hour: i64, minute: i64, minutes: u32, title: &'static str) -> Event<'static> {
+    Event {
+        when: When::Timed {
+            start: UtcSeconds(day * 86_400 + hour * 3600 + minute * 60),
+            duration_min: minutes,
+        },
+        tentative: false,
+        title,
+    }
+}
+
+fn all_day(title: &'static str) -> Event<'static> {
+    Event {
+        when: When::AllDay {
+            date: Date(0),
+            days: 1,
+        },
+        tentative: false,
+        title,
+    }
+}
+
+fn tentative(event: Event<'static>) -> Event<'static> {
+    Event {
+        tentative: true,
+        ..event
+    }
+}
+
+/// A calendar from the sample home's first day, `days` long, with the counts its events give.
+fn calendar(days: u8, first: i32, events: &'static [Event<'static>]) -> Calendar<'static> {
+    let zone = TimeZone {
+        offset_s: 0,
+        next: None,
+    };
+    let mut calendar = Calendar {
+        date: Date(first),
+        days,
+        event_counts: [0; DAYS_MAX],
+        events: Events::from(events),
+    };
+    for i in 0..usize::from(days) {
+        calendar.event_counts[i] = calendar.day_events(i, zone).count() as u16;
+    }
+    calendar
+}
+
+/// The sample home with only `calendar`, in `slot`.
+fn home(slot: SlotId, calendar: Calendar<'static>) -> DashState<'static> {
+    let mut home = ui::dashboard::sample_state();
+    home.slots = vec![Slot {
+        id: slot,
+        widget: Widget::Calendar(calendar),
+    }]
+    .into();
+    home
+}
+
+/// The dashboard with a calendar in one slot.
+struct Board {
+    surface: Surface,
+    app: ui::App,
+    kept: Kept,
+    slot: Rect,
+}
+
+fn board(slot: SlotId) -> Board {
+    let (surface, app) = show(View::Dashboard);
+    let kept = Kept::new(&app);
+    let slot = slots(&app)[usize::from(slot.0)];
+    Board {
+        surface,
+        app,
+        kept,
+        slot,
+    }
+}
+
+impl Board {
+    /// Says `home` at `minute` of its first day.
+    fn say(&mut self, home: &DashState<'_>, minute: i64) {
+        say(&self.app, &seen(home, minute), &mut self.kept);
+    }
+
+    /// The slot, as drawn.
+    fn crop(&self) -> Image {
+        page(&self.surface).crop(self.slot)
+    }
+
+    /// The inset of the label and the rows, and the time column's width.
+    fn inset(&self) -> u16 {
+        self.app.global::<ui::CalendarPlace>().get_inset().round() as u16
+    }
+
+    fn lead(&self) -> u16 {
+        self.app
+            .global::<ui::CalendarText>()
+            .get_lead_width()
+            .round() as u16
+    }
+
+    /// Where a title starts, from the slot's left: after the inset, the time column and a step.
+    fn title_x(&self) -> u16 {
+        let step = self.app.global::<ui::Space>().get_s().round() as u16;
+        self.inset() + self.lead() + step
+    }
+}
+
+/// The part of the crop from `y` for `h` px, over the width the rows have.
+fn band(board: &Board, y: u16, h: u16) -> Rect {
+    Rect::new(0, y, board.slot.w, h)
+}
+
+/// The slot's ink, up to the first y with none.
+fn ink_in(crop: &Image, r: Rect) -> Option<Rect> {
+    let ink = crop.crop(r).ink()?;
+    Some(Rect::new(r.x + ink.x, r.y + ink.y, ink.w, ink.h))
+}
+
+/// `n` timed events from 13:00 on, one an hour apart: more than any slot holds. Their titles
+/// are in the order of the wire.
+fn many(n: usize) -> &'static [Event<'static>] {
+    const TITLES: [&str; 20] = [
+        "Standup", "Dentist", "Plumber", "Parcel", "Piano", "Coffee", "Budget", "Review", "Bread",
+        "Lamp", "Fern", "Walk", "Tea", "Swim", "Call", "Chess", "Class", "Bake", "Read", "Pack",
+    ];
+    kept(
+        (0..n)
+            .map(|k| timed(0, 13 + (k / 2) as i64, 30 * (k % 2) as i64, 20, TITLES[k]))
+            .collect(),
+    )
+}
+
+/// A middle slot holds 13 rows under its label and a bottom slot 2, and a row's text is in its
+/// row.
+pub fn a_middle_and_a_bottom_slot_hold_their_rows() -> Result<(), String> {
+    let rows = ui::calendar_widget::Rows::of(&show(View::Dashboard).1);
+    eq((rows.middle, rows.bottom), (13, 2))?;
+    for (slot, held) in [(MIDDLE_1, 13), (BOTTOM_1, 2)] {
+        let mut board = board(slot);
+        board.say(&home(slot, calendar(1, 0, many(20))), 9 * 60);
+        let crop = board.crop();
+        // The label and the rows are in the slot, a row above its end, and nothing is under them.
+        let p = page(&board.surface);
+        ink_inside(&p, board.slot)?;
+        for k in 0..=held {
+            ink_in(&crop, band(&board, ROW * k, ROW)).ok_or(format!("row {k} is blank"))?;
+        }
+        let end = ROW * (held + 1);
+        eq(ink_in(&crop, band(&board, end, board.slot.h - end)), None)?;
+    }
+    Ok(())
+}
+
+/// A title of the widest letters at its longest ends in an ellipsis inside the slot, with the
+/// circle and without it, in a middle slot and a bottom slot.
+pub fn the_longest_titles_elide_inside_the_slot() -> Result<(), String> {
+    const WIDE: &str = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
+    assert_eq!(WIDE.len(), protocol::calendar::TITLE_MAX);
+    let events = kept(vec![
+        all_day(WIDE),
+        tentative(all_day(WIDE)),
+        timed(0, 10, 0, 60, WIDE),
+        tentative(timed(0, 11, 0, 60, WIDE)),
+    ]);
+    // The bottom slot has a row for the first event and one for the count of the rest.
+    for (slot, rows) in [(MIDDLE_1, 4), (BOTTOM_1, 1)] {
+        let mut board = board(slot);
+        board.say(&home(slot, calendar(1, 0, events)), 0);
+        let crop = board.crop();
+        let p = page(&board.surface);
+        ink_inside(&p, board.slot)?;
+        let right = board.slot.w - board.inset();
+        for k in 1..=rows {
+            let ink = ink_in(&crop, band(&board, ROW * k, ROW)).ok_or("a blank row")?;
+            if ink.right() > right {
+                return Err(format!("row {k} ends at {}, past {right}", ink.right()));
+            }
+            // It fills its row's width: it was cut with an ellipsis, not left short.
+            if ink.right() + 64 < right {
+                return Err(format!("row {k} ends at {}, far from {right}", ink.right()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A tentative event has a hollow circle of 16 px before its title, or in the time column when
+/// it has no time, and its title is still in Body.
+pub fn a_tentative_event_has_a_circle_and_keeps_body() -> Result<(), String> {
+    let events = kept(vec![
+        all_day("Fair"),
+        tentative(all_day("Fair")),
+        timed(0, 9, 0, 30, "Coffee"),
+        tentative(timed(0, 10, 0, 30, "Coffee")),
+    ]);
+    let mut board = board(MIDDLE_1);
+    board.say(&home(MIDDLE_1, calendar(1, 0, events)), 0);
+    let crop = board.crop();
+    let (inset, title_x) = (board.inset(), board.title_x());
+    // The rows: the label, two all-day rows, then the timed ones set apart by a gap.
+    let row = |k: u16| band(&board, ROW * k + if k >= 3 { GAP } else { 0 }, ROW);
+    let part = |r: Rect, x: u16, w: u16| Rect::new(x, r.y, w, r.h);
+    let ink = |r: Rect| ink_in(&crop, r).ok_or("nothing drawn".to_string());
+    let size = |r: Rect| (r.w, r.h);
+
+    // An all-day event's circle is in the time column, at the inset; its title is where an
+    // untimed title starts, and looks as the untentative one does.
+    let mark = ink(part(row(2), 0, title_x - 8))?;
+    eq((mark.x, size(mark)), (inset, (16, 16)))?;
+    let (plain, marked) = (row(1), row(2));
+    eq(
+        crop.drawing(part(plain, title_x, 300)),
+        crop.drawing(part(marked, title_x, 300)),
+    )?;
+
+    // A timed event's circle is in the title's place, and its title follows it, 24 px on.
+    let mark = ink(part(row(4), title_x, 20))?;
+    eq((mark.x, size(mark)), (title_x, (16, 16)))?;
+    let (plain, marked) = (row(3), row(4));
+    eq(
+        crop.drawing(part(plain, title_x, 300)),
+        crop.drawing(part(marked, title_x + 24, 300)),
+    )?;
+    // The circle is hollow: its middle is paper.
+    let middle = crop.crop(Rect::new(mark.x + 6, mark.y + 6, 4, 4));
+    eq(middle.grey.iter().all(|&g| g == 255), true)
+}
+
+/// The time column fits the widest time a 12-hour home writes, with an en dash before it, and
+/// the titles start after it.
+pub fn the_lead_column_fits_a_12_hour_time() -> Result<(), String> {
+    let events = kept(vec![
+        // Began yesterday at 22:00 and ends at 10:00 today.
+        timed(-1, 22, 0, 12 * 60, "Night shift"),
+        timed(0, 12, 45, 30, "Lunch"),
+        timed(0, 22, 45, 30, "Late call"),
+    ]);
+    let mut board = board(MIDDLE_1);
+    board.say(&home(MIDDLE_1, calendar(1, 0, events)), 9 * 60);
+    let crop = board.crop();
+    let (inset, lead, title_x) = (board.inset(), board.lead(), board.title_x());
+    for (k, text) in [(1, "\u{2013}10:00 am"), (2, "12:45 pm"), (3, "10:45 pm")] {
+        let row = band(&board, ROW * k, ROW);
+        let width = board.app.body_secondary_width(text);
+        if f32::from(lead) < width {
+            return Err(format!("{text} is {width} px in a column of {lead}"));
+        }
+        let time = ink_in(&crop, Rect::new(0, row.y, title_x - 8, ROW)).ok_or("no time")?;
+        // Not cut short: its ink is as wide as the text, give or take its side bearings.
+        if f32::from(time.w) + 6.0 < width {
+            return Err(format!("{text} is cut: ink {} of {width}", time.w));
+        }
+        if time.right() > inset + lead {
+            return Err(format!("{text} ends at {}, past the column", time.right()));
+        }
+        let title = ink_in(
+            &crop,
+            Rect::new(title_x - 8, row.y, board.slot.w - title_x, ROW),
+        );
+        let title = title.ok_or("no title")?;
+        eq(title.x >= title_x, true)?;
+    }
+    Ok(())
+}
+
+/// An empty day draws its quote, wrapped, with its author under it: each of the quotes stays
+/// inside its five rows, and a long one is cut with an ellipsis.
+pub fn an_empty_day_draws_the_quote() -> Result<(), String> {
+    /// Body Large's line pitch.
+    const PITCH: u16 = 64;
+    let mut board = board(MIDDLE_1);
+    let place = board.app.global::<ui::CalendarPlace>();
+    let (rows, lines) = (
+        place.get_quote_rows() as u16,
+        place.get_quote_lines() as u16,
+    );
+    eq((rows, lines), (5, 3))?;
+    let end = ROW * (1 + rows);
+    // The quote's lines, then the author's row.
+    let quote = band(&board, ROW, lines * PITCH);
+    let author = band(&board, quote.bottom(), end - quote.bottom());
+    let mut heights = Vec::new();
+    for date in 0..8 {
+        let home = home(MIDDLE_1, calendar(1, date, kept(Vec::new())));
+        board.say(&home, i64::from(date) * 24 * 60 + 12 * 60);
+        let crop = board.crop();
+        ink_inside(&page(&board.surface), board.slot)?;
+        // Nothing past the quote's rows, and the author is under the quote.
+        eq(ink_in(&crop, band(&board, end, board.slot.h - end)), None)?;
+        let by = ink_in(&crop, author).ok_or("no author")?;
+        eq((date, by.x >= board.inset()), (date, true))?;
+        let text = ink_in(&crop, quote).ok_or("no quote")?;
+        eq(
+            (date, text.right() <= board.slot.w - board.inset()),
+            (date, true),
+        )?;
+        heights.push(text.h);
+    }
+    // The shortest quote wraps to two lines, and the longest are cut after the quote's three.
+    let (least, most) = (heights.iter().min().unwrap(), heights.iter().max().unwrap());
+    eq((*least > PITCH, *least <= 2 * PITCH), (true, true))?;
+    eq((*most > 2 * PITCH, *most <= lines * PITCH), (true, true))
+}

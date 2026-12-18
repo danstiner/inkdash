@@ -1,0 +1,131 @@
+// The calendar: a TODAY label and its events in rows, and when there is room a TOMORROW label
+// and its rows. `ui::calendar_widget::Shown` sets `CalendarText`, a list of lines for each
+// slot, and `CalendarPlace` says where the parts are. With no lines it draws nothing.
+import { CalendarPlace, Palette, Size, Space, Type } from "../design/tokens.slint";
+import { Body, BodyLarge, BodySecondary } from "../design/type.slint";
+import { SectionLabel } from "../design/text.slint";
+
+// What a line is: a label, an event, the last line of a list that ran out of rows, or an empty
+// day's quote. `none` is a line with nothing in it, which takes no room.
+export enum CalendarKind { none, label, event, more, quote }
+
+// One line of a list. An event's `lead` is its time, empty for an all-day event; `text` is the
+// label, the title, the count of the rest, or the quote, and `author` goes with a quote. `gap`
+// puts the space of a group before the line.
+export struct CalendarLine {
+    kind: CalendarKind,
+    lead: string,
+    text: string,
+    author: string,
+    tentative: bool,
+    gap: bool,
+}
+
+export global CalendarText {
+    // The width of the time column: as wide as the widest time the locale writes.
+    in property <length> lead-width;
+    // The lines of each slot of the layout, by the slot's number.
+    in property <[[CalendarLine]]> slots;
+}
+
+// A time, a hollow circle when the event is tentative, and the title. An all-day event has no
+// time, and its circle is in the time's column.
+component EventRow inherits Rectangle {
+    in property <CalendarLine> line;
+    property <bool> timed: root.line.lead != "";
+    property <length> title-column: CalendarText.lead-width + Space.s;
+    height: Size.row;
+    BodySecondary {
+        x: 0;
+        width: CalendarText.lead-width;
+        height: parent.height;
+        text: root.line.lead;
+        vertical-alignment: center;
+    }
+    if root.line.tentative: Rectangle {
+        x: root.timed ? root.title-column : 0;
+        y: (parent.height - CalendarPlace.mark) / 2;
+        width: CalendarPlace.mark;
+        height: CalendarPlace.mark;
+        border-radius: CalendarPlace.mark / 2;
+        border-width: CalendarPlace.mark-line;
+        border-color: Palette.ink;
+    }
+    Body {
+        x: root.title-column + (root.line.tentative && root.timed ? CalendarPlace.mark + Space.xs : 0);
+        width: parent.width - self.x;
+        height: parent.height;
+        elide: true;
+        text: root.line.text;
+        vertical-alignment: center;
+    }
+}
+
+// An empty day's quote, wrapped and cut short with an ellipsis after its lines, and its author.
+component Quote inherits Rectangle {
+    in property <CalendarLine> line;
+    BodyLarge {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: CalendarPlace.quote-lines * Type.body-large.line-pitch;
+        elide: true;
+        text: root.line.text;
+    }
+    BodySecondary {
+        x: 0;
+        y: CalendarPlace.quote-lines * Type.body-large.line-pitch + Space.xs;
+        width: parent.width;
+        elide: true;
+        text: root.line.author;
+    }
+}
+
+// A line in its box, which is a row tall (a quote's rows) and has the group's space above it
+// when the line has a gap.
+component Item inherits Rectangle {
+    in property <CalendarLine> line;
+    property <length> above: root.line.gap ? CalendarPlace.group-gap : 0;
+    property <length> body: root.line.kind == CalendarKind.none ? 0 : (root.line.kind == CalendarKind.quote ? CalendarPlace.quote-rows : 1) * Size.row;
+    height: root.line.kind == CalendarKind.none ? 0 : root.above + root.body;
+    if root.line.kind == CalendarKind.label: SectionLabel {
+        x: 0;
+        y: root.above;
+        width: parent.width;
+        text: root.line.text;
+        elide: true;
+    }
+    if root.line.kind == CalendarKind.event: EventRow {
+        x: 0;
+        y: root.above;
+        width: parent.width;
+        line: root.line;
+    }
+    if root.line.kind == CalendarKind.more: BodySecondary {
+        x: 0;
+        y: root.above;
+        width: parent.width;
+        height: Size.row;
+        elide: true;
+        text: root.line.text;
+        vertical-alignment: center;
+    }
+    if root.line.kind == CalendarKind.quote: Quote {
+        x: 0;
+        y: root.above;
+        width: parent.width;
+        line: root.line;
+    }
+}
+
+export component Calendar inherits Rectangle {
+    // The slot's number: whose lines these are.
+    in property <int> slot;
+    VerticalLayout {
+        x: CalendarPlace.inset;
+        y: 0;
+        width: parent.width - 2 * CalendarPlace.inset;
+        alignment: start;
+        for line in CalendarText.slots[root.slot]: Item { line: line; }
+    }
+}
