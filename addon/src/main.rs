@@ -137,15 +137,15 @@ fn run() -> Result<(), String> {
         protocol::CURRENT
     );
     log::info!(
-        "options: device_token set ({:?}), log level {}, updates {}, layout {:?}",
+        "options: device_token set ({:?}), log level {}, updates {}, widgets {:?}",
         options.device_token,
         options.log_level,
         options.updates,
-        options.layout
+        options.widgets
     );
-    let layout = &options.layout;
-    if args.home.is_some() && (layout.weather.is_some() || !layout.calendars.is_empty()) {
-        log::warn!("the option layout needs Home Assistant; only the clock is sent");
+    let widgets = &options.widgets;
+    if args.home.is_some() && (widgets.weather.is_some() || !widgets.calendars.is_empty()) {
+        log::warn!("the option widgets need Home Assistant; only the clock is sent");
     }
     if writable(&args.data) {
         log::info!("{}: writable", args.data.display());
@@ -194,7 +194,7 @@ fn run() -> Result<(), String> {
             (Some(token), _) => Source::HomeAssistant {
                 url: args.ha_url.clone(),
                 token,
-                layout: options.layout,
+                widgets: options.widgets,
             },
             (None, fixed) => Source::Fixed(fixed.unwrap_or_default()),
         };

@@ -15,10 +15,10 @@ use crate::ha::calendar::{self as ha_calendar, Answer, Answers};
 use crate::ha::forecast::Period;
 use crate::ha::session::ANSWER_WITHIN;
 use crate::ha::states::{EntityId, States};
-use crate::layout::CalendarWidget;
 use crate::server::Encoded;
 use crate::shape::{self, ClockLabels};
 use crate::weather::{reading, without_stale_reading};
+use crate::widgets::CalendarWidget;
 
 /// A zone that falls back across midnight can have its next change at or before `now`;
 /// waiting for that instant would loop.
@@ -66,7 +66,7 @@ pub fn wait(zone: &TimeZone, now: Timestamp) -> Duration {
         .max(LEAST_WAIT)
 }
 
-/// The state for `now`: the clock if the layout has one, the weather and each calendar widget in
+/// The state for `now`: the clock if the widgets have one, the weather and each calendar widget in
 /// its slot. A widget with no calendar is left out.
 fn shaped(
     zone: &TimeZone,

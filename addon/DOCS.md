@@ -7,38 +7,47 @@ The add-on for the inkDash e-paper screen. It sends the screen the date, the wea
 - `device_token`: the secret the screen presents when it connects. At least 32 characters; the add-on won't start without it.
 - `log_level`: how much the add-on logs: `debug`, `info` (the default), `warning` or `error`.
 - `updates`: what the add-on hands the screen from the release it carries: `off` (nothing), `packs` (the default: language packs only) or `all` (packs and the app itself). Any other value stops the add-on at start.
-- `layout`: which widget fills which slot of the screen, and what it shows. See below. Without it the screen shows the clock alone.
+- `widgets`: a list of the widgets on the screen, one entry for each slot in order, and what each shows. See below. The default is the clock alone.
 
-### Layout
+### Widgets
 
-One entry per slot, naming its widget and that widget's settings:
+The screen has nine slots. Each entry of the list is the widget of the slot at its position, naming the widget and its settings; an entry `{}` leaves its slot empty:
 
 ```yaml
-layout:
-  top_1:
-    widget: clock
-  top_2:
-    widget: weather
+widgets:
+  - widget: clock
+  - widget: weather
     entity: weather.home
-  middle_1:
-    widget: calendar
+  - widget: calendar
     calendars:
       - calendar.family
       - calendar.work
-  bottom_2:
-    widget: calendar
+  - {}
+  - {}
+  - {}
+  - widget: calendar
     calendars:
       - calendar.garden
 ```
 
-- Slots: `top_1`, `top_2`, `middle_1` to `middle_3` and `bottom_1` to `bottom_4`. A slot left out stays empty, except `top_1`: the Supervisor fills a slot you leave out from the defaults, and `top_1` defaults to the clock.
-- `clock` goes in `top_1` and takes no settings.
-- `weather` goes in `top_2`. Its `entity` is a weather entity with a twice-daily forecast, such as `weather.home`.
-- `calendar` goes in any middle or bottom slot. Its `calendars` is a list of one or more calendar entities, such as `calendar.family`. Two slots may name the same calendar.
+The positions, drawn as the screen's three rows:
 
-An unknown slot or widget, a widget in a slot that cannot draw it, a calendar with no calendars and an entity ID of the wrong kind stop the add-on at start. The message names the option and the slot, never the value.
+```
+ 1 clock       2 weather
+ 3 calendar    4 calendar    5 calendar
+ 6 calendar   7 calendar   8 calendar   9 calendar
+```
 
-The `layout` option replaces `weather_entity`. The add-on won't start while `weather_entity` is set and `layout` has no weather: move the entity into `layout`, as `top_2` with `widget: weather` and `entity`, and clear `weather_entity`.
+- Position 1 takes the clock, position 2 the weather and positions 3 to 9 a calendar. The top row has two slots, the middle row three and the bottom row four. Slots past the end of the list are empty, and a list of more than nine entries stops the add-on at start.
+- `clock` takes no settings.
+- `weather` takes an `entity`: a weather entity with a twice-daily forecast, such as `weather.home`.
+- `calendar` takes `calendars`: a list of one or more calendar entities, such as `calendar.family`. Two slots may name the same calendar.
+
+Your list replaces the default whole, so a list without a `clock` in its first entry has no clock. Leave the option alone for the clock alone.
+
+A widget at a position that cannot draw it, a calendar with no calendars, an entity ID of the wrong kind and an unknown widget or setting stop the add-on at start. The message names the option, the position and its slot, never the value.
+
+The `widgets` option replaces `weather_entity`. The add-on won't start while `weather_entity` is set and `widgets` has no weather: move the entity into `widgets`, as the entry at position 2 with `widget: weather` and `entity`, and clear `weather_entity`.
 
 ## Install
 

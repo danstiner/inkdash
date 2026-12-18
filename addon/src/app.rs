@@ -9,9 +9,9 @@ use tokio::sync::watch;
 use crate::ha::calendar::Answers;
 use crate::ha::states::States;
 use crate::ha::{self, Home};
-use crate::layout::Layout;
 use crate::server::{self, Timing};
 use crate::update::Offering;
+use crate::widgets::Widgets;
 use crate::{home, shape};
 
 /// Where the home's time zone comes from.
@@ -20,7 +20,7 @@ pub enum Source {
         url: String,
         token: Secret,
         /// What fills the screen's slots.
-        layout: Layout,
+        widgets: Widgets,
     },
     /// No Home Assistant: the home stays as given, and the screen shows the clock alone.
     Fixed(Home),
@@ -61,15 +61,15 @@ where
     let (states_tx, states_rx) = watch::channel(States::default());
     let (answers_tx, answers_rx) = watch::channel(Answers::new());
     let widgets = match &source {
-        Source::HomeAssistant { layout, .. } => home::Widgets {
-            clock: layout.clock,
-            weather: layout.weather.clone().map(|entity| home::WeatherSource {
+        Source::HomeAssistant { widgets, .. } => home::Widgets {
+            clock: widgets.clock,
+            weather: widgets.weather.clone().map(|entity| home::WeatherSource {
                 entity,
                 periods: periods_rx,
                 states: states_rx,
             }),
-            calendars: (!layout.calendars.is_empty()).then(|| home::CalendarSource {
-                widgets: layout.calendars.clone(),
+            calendars: (!widgets.calendars.is_empty()).then(|| home::CalendarSource {
+                widgets: widgets.calendars.clone(),
                 answers: answers_rx,
             }),
         },
@@ -88,13 +88,17 @@ where
     let shaping = home::run(home_rx, zone_tx, state_tx, widgets, now);
     let client = async {
         match source {
-            Source::HomeAssistant { url, token, layout } => {
-                let weather = layout.weather.clone().map(|entity| ha::Weather {
+            Source::HomeAssistant {
+                url,
+                token,
+                widgets,
+            } => {
+                let weather = widgets.weather.clone().map(|entity| ha::Weather {
                     entity,
                     out: periods_tx,
                     retry_first: ha::session::FORECAST_RETRY_FIRST,
                 });
-                let followed = layout.calendar_entities();
+                let followed = widgets.calendar_entities();
                 let calendars = (!followed.is_empty()).then(|| ha::Calendars {
                     entities: followed,
                     out: answers_tx,

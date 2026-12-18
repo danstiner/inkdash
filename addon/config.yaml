@@ -13,60 +13,15 @@ options:
   device_token: ""
   log_level: info
   updates: packs
-  layout:
-    top_1:
-      widget: clock
-    top_2: {}
-    middle_1:
-      calendars: []
-    middle_2:
-      calendars: []
-    middle_3:
-      calendars: []
-    bottom_1:
-      calendars: []
-    bottom_2:
-      calendars: []
-    bottom_3:
-      calendars: []
-    bottom_4:
-      calendars: []
+  widgets:
+    - widget: clock
 schema:
   device_token: password
   log_level: list(debug|info|warning|error)
   updates: list(off|packs|all)
   weather_entity: str?
-  layout:
-    top_1:
-      widget: list(clock)?
-    top_2:
-      widget: list(weather)?
+  widgets:
+    - widget: list(clock|weather|calendar)?
       entity: str?
-    middle_1:
-      widget: list(calendar)?
       calendars:
-        - str
-    middle_2:
-      widget: list(calendar)?
-      calendars:
-        - str
-    middle_3:
-      widget: list(calendar)?
-      calendars:
-        - str
-    bottom_1:
-      widget: list(calendar)?
-      calendars:
-        - str
-    bottom_2:
-      widget: list(calendar)?
-      calendars:
-        - str
-    bottom_3:
-      widget: list(calendar)?
-      calendars:
-        - str
-    bottom_4:
-      widget: list(calendar)?
-      calendars:
-        - str
+        - str?

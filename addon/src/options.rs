@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use crate::layout::Layout;
 use crate::offer::Updates;
+use crate::widgets::Widgets;
 
 /// The shortest `device_token` the add-on accepts.
 pub const MIN_TOKEN_LEN: usize = 32;
@@ -9,7 +9,7 @@ pub const MIN_TOKEN_LEN: usize = 32;
 /// The options the add-on reads from `/data/options.json`.
 ///
 /// `NAMES` lists them; a test holds `config.yaml`'s schema to the same list. `weather_entity`
-/// is no longer read: the options refuse to start while it is set and the layout has no weather.
+/// is no longer read: the options refuse to start while it is set and the widgets have no weather.
 pub struct Options {
     pub device_token: protocol::Secret,
     /// The most detailed lines the log gets.
@@ -17,7 +17,7 @@ pub struct Options {
     /// What the add-on hands the device.
     pub updates: Updates,
     /// What fills the screen's slots.
-    pub layout: Layout,
+    pub widgets: Widgets,
 }
 
 impl Options {
@@ -26,7 +26,7 @@ impl Options {
         "log_level",
         "updates",
         "weather_entity",
-        "layout",
+        "widgets",
     ];
 
     pub fn read(path: &Path) -> Result<Self, String> {
@@ -51,11 +51,11 @@ impl Options {
                 "the option device_token is too short: it needs at least {MIN_TOKEN_LEN} characters"
             ));
         }
-        let layout = Layout::read(json.get("layout"))?;
-        if layout.weather.is_none() && is_set(json.get("weather_entity")) {
+        let widgets = Widgets::read(json.get("widgets"))?;
+        if widgets.weather.is_none() && is_set(json.get("weather_entity")) {
             return Err(
                 "the option weather_entity is no longer read: move it into the option \
-                        layout, as top_2: {widget: weather, entity: ...}"
+                widgets, as the entry at position 2: widget: weather, entity: ..."
                     .into(),
             );
         }
@@ -63,7 +63,7 @@ impl Options {
             device_token: protocol::Secret::new(token),
             log_level: log_level(&json)?,
             updates: updates(&json)?,
-            layout,
+            widgets,
         })
     }
 }
@@ -116,7 +116,7 @@ impl std::fmt::Debug for Options {
             .field("device_token", &self.device_token)
             .field("log_level", &self.log_level)
             .field("updates", &self.updates)
-            .field("layout", &self.layout)
+            .field("widgets", &self.widgets)
             .finish()
     }
 }
@@ -206,74 +206,80 @@ mod tests {
         assert!(number.is_err());
     }
 
-    /// The options with `layout` as given.
-    fn with_layout(layout: &str) -> Result<Options, String> {
+    /// The options with `widgets` as given.
+    fn with_widgets(widgets: &str) -> Result<Options, String> {
         Options::parse(&format!(
-            r#"{{"device_token":"{TOKEN}","layout":{layout}}}"#
+            r#"{{"device_token":"{TOKEN}","widgets":{widgets}}}"#
         ))
     }
 
-    const EXAMPLE: &str = r#"{
-        "top_1": {"widget": "clock"},
-        "top_2": {"widget": "weather", "entity": "weather.example"},
-        "middle_1": {"widget": "calendar", "calendars": ["calendar.one", "calendar.two"]},
-        "bottom_2": {"widget": "calendar", "calendars": ["calendar.three"]}
-    }"#;
+    const EXAMPLE: &str = r#"[
+        {"widget": "clock"},
+        {"widget": "weather", "entity": "weather.example"},
+        {"widget": "calendar", "calendars": ["calendar.one", "calendar.two"]},
+        {}, {}, {},
+        {"widget": "calendar", "calendars": ["calendar.three"]}
+    ]"#;
 
     #[test]
-    fn the_layout_example_is_read() {
-        let layout = with_layout(EXAMPLE).unwrap().layout;
-        assert!(layout.clock);
-        assert_eq!(layout.weather.as_deref(), Some("weather.example"));
-        assert_eq!(layout.calendars.len(), 2);
+    fn the_widgets_example_is_read() {
+        let widgets = with_widgets(EXAMPLE).unwrap().widgets;
+        assert!(widgets.clock);
+        assert_eq!(widgets.weather.as_deref(), Some("weather.example"));
+        assert_eq!(widgets.calendars.len(), 2);
         assert_eq!(
-            layout.calendar_entities(),
+            widgets.calendar_entities(),
             ["calendar.one", "calendar.two", "calendar.three"]
         );
     }
 
     #[test]
-    fn without_a_layout_the_clock_is_alone() {
+    fn without_widgets_the_clock_is_alone() {
         let bare = Options::parse(&format!(r#"{{"device_token":"{TOKEN}"}}"#)).unwrap();
-        assert_eq!(bare.layout, Layout::default());
-        assert!(bare.layout.clock && bare.layout.weather.is_none());
-        assert!(bare.layout.calendars.is_empty());
-        assert_eq!(with_layout("null").unwrap().layout, Layout::default());
+        assert_eq!(bare.widgets, Widgets::default());
+        assert!(bare.widgets.clock && bare.widgets.weather.is_none());
+        assert!(bare.widgets.calendars.is_empty());
+        assert_eq!(with_widgets("null").unwrap().widgets, Widgets::default());
+        // The default in config.yaml.
+        let default = with_widgets(r#"[{"widget": "clock"}]"#).unwrap();
+        assert_eq!(default.widgets, Widgets::default());
     }
 
     #[test]
-    fn each_layout_refusal_stops_the_start_without_the_value() {
+    fn each_widgets_refusal_stops_the_start_without_the_value() {
         let refused = [
-            r#"{"hidden_house": {"widget": "clock"}}"#,
-            r#"{"top_1": {"widget": "hidden_house"}}"#,
-            r#"{"middle_1": {"widget": "weather", "entity": "weather.hidden_house"}}"#,
-            r#"{"bottom_1": {"widget": "clock"}}"#,
-            r#"{"middle_1": {"widget": "calendar", "calendars": []}}"#,
-            r#"{"middle_1": {"widget": "calendar", "calendars": ["sensor.hidden_house"]}}"#,
+            r#"{"top_1": {"widget": "clock"}}"#,
+            r#"[{"widget": "hidden_house"}]"#,
+            r#"[{}, {}, {"widget": "weather", "entity": "weather.hidden_house"}]"#,
+            r#"[{"widget": "calendar", "calendars": ["calendar.hidden_house"]}]"#,
+            r#"[{}, {}, {}, {}, {}, {}, {}, {}, {"widget": "clock"}]"#,
+            r#"[{}, {}, {"widget": "calendar", "calendars": []}]"#,
+            r#"[{}, {}, {"widget": "calendar", "calendars": ["sensor.hidden_house"]}]"#,
+            r#"[{}, {}, {}, {}, {}, {}, {}, {}, {}, {}]"#,
             r#""hidden_house""#,
         ];
-        for layout in refused {
-            let message = with_layout(layout).err().unwrap();
-            assert!(message.starts_with("the option layout"), "{message}");
+        for widgets in refused {
+            let message = with_widgets(widgets).err().unwrap();
+            assert!(message.starts_with("the option widgets"), "{message}");
             assert!(!message.contains("hidden_house"), "{message}");
         }
     }
 
     #[test]
     fn a_weather_entity_without_a_weather_widget_stops_the_start() {
-        let with = |entity: &str, layout: &str| {
+        let with = |entity: &str, widgets: &str| {
             Options::parse(&format!(
-                r#"{{"device_token":"{TOKEN}","weather_entity":{entity},"layout":{layout}}}"#
+                r#"{{"device_token":"{TOKEN}","weather_entity":{entity},"widgets":{widgets}}}"#
             ))
         };
-        for layout in ["null", "{}", r#"{"top_1": {"widget": "clock"}}"#] {
-            let message = with(r#""weather.hidden_house""#, layout).err().unwrap();
+        for widgets in ["null", "[]", r#"[{"widget": "clock"}]"#] {
+            let message = with(r#""weather.hidden_house""#, widgets).err().unwrap();
             assert!(
                 message.starts_with("the option weather_entity"),
                 "{message}"
             );
             assert!(
-                message.contains("layout") && message.contains("top_2"),
+                message.contains("widgets") && message.contains("position 2"),
                 "{message}"
             );
             assert!(!message.contains("hidden_house"), "{message}");
@@ -286,8 +292,8 @@ mod tests {
     }
 
     #[test]
-    fn options_never_print_the_layout_ids() {
-        let options = with_layout(EXAMPLE).unwrap();
+    fn options_never_print_the_widgets_ids() {
+        let options = with_widgets(EXAMPLE).unwrap();
         for text in [format!("{options:?}"), format!("{options:#?}")] {
             assert!(!text.contains("weather.example"), "{text}");
             assert!(!text.contains("calendar.one"), "{text}");

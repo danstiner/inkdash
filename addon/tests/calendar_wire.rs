@@ -1,4 +1,4 @@
-//! The calendars on the wire: the layout's widgets in their slots, the first state's wait, the
+//! The calendars on the wire: the widgets in their slots, the first state's wait, the
 //! pushes and the zone's reach, with the fake Home Assistant, the add-on's tasks and a device's
 //! link client in one process.
 //!
@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 
 use addon::app::{self, Parts, Source};
-use addon::layout::{CalendarWidget, Layout};
 use addon::server::Timing;
+use addon::widgets::{CalendarWidget, Widgets};
 use fake_ha::{Behaviour::Serve, Fake};
 use jiff::Timestamp;
 use link::{Change, Link};
@@ -150,13 +150,13 @@ fn widget(slot: SlotId, calendars: &[&str]) -> CalendarWidget {
 }
 
 /// Two widgets that share the work calendar.
-fn two_widgets() -> Layout {
-    Layout {
+fn two_widgets() -> Widgets {
+    Widgets {
         calendars: vec![
             widget(overview::MIDDLE_1, &[FAMILY, WORK]),
             widget(overview::BOTTOM_2, &[WORK, GARDEN]),
         ],
-        ..Layout::default()
+        ..Widgets::default()
     }
 }
 
@@ -167,9 +167,9 @@ fn clock(start: &str) -> impl Fn() -> Timestamp + Clone + Send + Sync + 'static 
     move || start + begun.elapsed()
 }
 
-/// Runs the add-on as `main` does with `layout`, and a client that dials it.
+/// Runs the add-on as `main` does with `widgets`, and a client that dials it.
 async fn run(
-    layout: Layout,
+    widgets: Widgets,
     fake: Fake,
     now: impl Fn() -> Timestamp + Clone + Send + Sync + 'static,
 ) -> Rig {
@@ -179,7 +179,7 @@ async fn run(
     let home = Source::HomeAssistant {
         url: fake.url.clone(),
         token: Secret::new("invented-supervisor"),
-        layout,
+        widgets,
     };
     tokio::spawn(app::run(Parts {
         listener,
@@ -410,11 +410,11 @@ async fn new_york(events: &'static str, start: &str) -> Rig {
     let fake = Fake::start(vec![Serve]).await;
     fake.set_time_zone("America/New_York");
     fake.set_calendar(FAMILY, events);
-    let layout = Layout {
+    let widgets = Widgets {
         calendars: vec![widget(overview::MIDDLE_1, &[FAMILY])],
-        ..Layout::default()
+        ..Widgets::default()
     };
-    run(layout, fake, clock(start)).await
+    run(widgets, fake, clock(start)).await
 }
 
 #[tokio::test]
@@ -460,8 +460,8 @@ async fn a_change_earlier_today_is_sent_so_the_night_before_is_not_counted() {
 }
 
 #[tokio::test]
-async fn a_layout_with_no_calendar_follows_none() {
-    let rig = run(Layout::default(), berlin().await, clock(START)).await;
+async fn widgets_with_no_calendar_follows_none() {
+    let rig = run(Widgets::default(), berlin().await, clock(START)).await;
     let state = rig.first().await;
     assert!(state.clock && state.calendars.is_empty());
     assert!(rig.subscribed().is_empty());

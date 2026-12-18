@@ -9,7 +9,7 @@ use std::time::Duration;
 use addon::ha::Home;
 use addon::ha::calendar::{Answer, Answers};
 use addon::home::{CalendarSource, Widgets, run};
-use addon::layout::CalendarWidget;
+use addon::widgets::CalendarWidget;
 use jiff::Timestamp;
 use protocol::overview;
 use serde_json::json;

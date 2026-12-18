@@ -7,7 +7,6 @@ pub mod calendar;
 pub mod devicelog;
 pub mod ha;
 pub mod home;
-pub mod layout;
 pub mod locale;
 pub mod offer;
 pub mod options;
@@ -19,6 +18,7 @@ mod standalone_titlecase;
 pub mod text;
 pub mod update;
 pub mod weather;
+pub mod widgets;
 
 /// The add-on's runtime: one thread, with sockets and timers.
 pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {

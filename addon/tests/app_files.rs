@@ -1,5 +1,5 @@
-use addon::layout::slot_names;
 use addon::options::Options;
+use addon::widgets::WIDGET_NAMES;
 
 fn config() -> String {
     std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/config.yaml")).unwrap()
@@ -68,23 +68,36 @@ fn the_schema_lists_what_options_reads() {
 }
 
 #[test]
-fn the_layout_has_the_slots_the_add_on_reads() {
+fn the_widgets_schema_is_a_list_of_entries_that_may_be_empty() {
     let text = config();
-    let slots: Vec<String> = slot_names().map(String::from).collect();
-    assert_eq!(keys(&text, "schema", 4), slots);
-    assert_eq!(keys(&text, "options", 4), slots);
-    // Each slot's widget is the one it can draw, and it may be left out.
-    let schema = block(&text, "schema").join("\n");
-    for (slot, widget) in [
-        ("top_1", "clock"),
-        ("top_2", "weather"),
-        ("middle_1", "calendar"),
-    ] {
-        let from = schema.find(&format!("{slot}:")).unwrap();
-        assert!(
-            schema[from..].contains(&format!("widget: list({widget})?")),
-            "{slot}"
-        );
-    }
-    assert!(schema.contains("entity: str?"));
+    // Every key of an entry is optional, so an empty entry and each widget's entry validate: the
+    // Supervisor refuses a key that is missing unless its type ends in a question mark.
+    let widgets = format!("widget: list({})?", WIDGET_NAMES.join("|"));
+    assert_eq!(
+        block(&text, "schema")
+            .iter()
+            .skip_while(|l| *l != "widgets:")
+            .collect::<Vec<_>>(),
+        [
+            "widgets:",
+            &format!("- {widgets}"),
+            "entity: str?",
+            "calendars:",
+            "- str?",
+        ]
+    );
+    // The default is the clock alone, and a user's list replaces it whole.
+    assert_eq!(
+        block(&text, "options")
+            .iter()
+            .skip_while(|l| *l != "widgets:")
+            .collect::<Vec<_>>(),
+        ["widgets:", "- widget: clock"]
+    );
+    let default =
+        r#"{"device_token":"cccccccccccccccccccccccccccccccc","widgets":[{"widget":"clock"}]}"#;
+    assert_eq!(
+        Options::parse(default).unwrap().widgets,
+        addon::widgets::Widgets::default()
+    );
 }

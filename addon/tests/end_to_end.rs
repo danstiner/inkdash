@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use addon::app::{self, Parts, Source};
 use addon::ha::Home;
-use addon::layout::Layout;
 use addon::server::Timing;
+use addon::widgets::Widgets;
 use fake_ha::{Behaviour::Serve, Fake};
 use jiff::Timestamp;
 use link::{Change, Link};
@@ -84,9 +84,9 @@ async fn start_at(zone: &str, at: &str, weather_entity: Option<&str>) -> Rig {
         |fake| Source::HomeAssistant {
             url: fake.url.clone(),
             token: Secret::new("invented-supervisor"),
-            layout: Layout {
+            widgets: Widgets {
                 weather: weather_entity.map(Into::into),
-                ..Layout::default()
+                ..Widgets::default()
             },
         },
         fake,
@@ -393,9 +393,9 @@ async fn start_after_a_restart(before_value: Option<&str>) -> Rig {
         |fake| Source::HomeAssistant {
             url: fake.url.clone(),
             token: Secret::new("invented-supervisor"),
-            layout: Layout {
+            widgets: Widgets {
                 weather: Some("weather.example".into()),
-                ..Layout::default()
+                ..Widgets::default()
             },
         },
         fake,
