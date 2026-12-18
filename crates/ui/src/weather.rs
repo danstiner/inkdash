@@ -71,13 +71,15 @@ pub fn changes_at(forecast: &Forecast, tz: &TimeZone, now: UtcSeconds) -> Option
     if now >= stale {
         return None;
     }
-    let midnight = tz.day_start(tz.date_at(now).saturating_add(1));
+    let midnight = tz.next_day_start(now);
     let readings = forecast.current.iter().flat_map(|r| {
         let (from, until) = reading_shown(r);
         [from, until]
     });
     let next = readings.filter(|at| *at > now).min();
-    Some(next.map_or(stale, |at| at.min(stale)).min(midnight))
+    let at = next.map_or(stale, |at| at.min(stale)).min(midnight);
+    debug_assert!(at > now, "{at:?} is not after {now:?}");
+    Some(at)
 }
 
 /// The widget's words. Numbers are written whole with `°` and no unit; a missing high or low

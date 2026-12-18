@@ -397,19 +397,23 @@ pub fn wait_until(due: UtcSeconds, now: UtcMillis) -> Duration {
 /// of `layout` say of themselves. The clock changes at the next minute; each calendar slot and
 /// the weather at their own times (`Calendars::changes_at`, `weather::changes_at`). None before
 /// a state and a clock reading, and when nothing on the layout changes with time alone. It is
-/// always after `seen.now`, so a widget that names a time already past cannot keep the loop
-/// from waiting.
+/// always after `seen.now`: an instant a widget names at or before `seen.now` has already
+/// happened and is skipped.
 pub fn next_change(seen: &Seen, layout: &Layout, calendars: &Calendars) -> Option<UtcSeconds> {
     let (state, now) = state_now(seen)?;
     let clock = layout.has_clock().then(|| now.next_minute());
     let weather = slots::weather(state)
         .filter(|_| layout.has_weather())
         .and_then(|forecast| weather::changes_at(&forecast, &state.context.tz, now));
-    let earliest = [clock, weather, calendars.changes_at(seen, layout)]
-        .into_iter()
-        .flatten()
-        .min()?;
-    Some(earliest.max(now + 1))
+    earliest_after(now, [clock, weather, calendars.changes_at(seen, layout)])
+}
+
+/// The earliest of the instants after `now`; those at or before it have already happened.
+fn earliest_after(
+    now: UtcSeconds,
+    instants: impl IntoIterator<Item = Option<UtcSeconds>>,
+) -> Option<UtcSeconds> {
+    instants.into_iter().flatten().filter(|&at| at > now).min()
 }
 
 /// What the weather says at `seen.now`: none before a state and a clock reading, and none when
@@ -1080,8 +1084,23 @@ mod tests {
             }),
         };
         let now = UtcSeconds(DAY_S + HOUR_S);
+        // The local date is the 1st again, and its day ends at the 2nd's midnight by the new
+        // offset, 12:00Z.
         let wake = next(&home, now).unwrap();
-        assert!(wake > now, "{wake:?}");
+        assert_eq!(wake, UtcSeconds(DAY_S + 12 * HOUR_S));
+    }
+
+    #[test]
+    fn a_widget_instant_in_the_past_is_skipped() {
+        let now = UtcSeconds(1000);
+        let later = Some(UtcSeconds(1500));
+        assert_eq!(
+            earliest_after(now, [Some(UtcSeconds(900)), later, Some(UtcSeconds(2000))]),
+            later
+        );
+        assert_eq!(earliest_after(now, [Some(now), later]), later);
+        assert_eq!(earliest_after(now, [Some(UtcSeconds(900)), None]), None);
+        assert_eq!(earliest_after(now, [None, None]), None);
     }
 
     #[test]

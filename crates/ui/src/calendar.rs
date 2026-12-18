@@ -180,7 +180,7 @@ pub fn changes_at(
 ) -> Option<UtcSeconds> {
     let calendar = fresh(calendar, zone, now)?;
     let rows = rows.min(LINES_MAX);
-    let midnight = zone.day_start(zone.date_at(now).saturating_add(1));
+    let midnight = zone.next_day_start(now);
     let mut at = midnight.min(days::stale_at(calendar.date, zone));
     if let Some(i) = today_in(&calendar, zone, now) {
         let over_by = hour_before(zone, now);
@@ -195,6 +195,7 @@ pub fn changes_at(
             }
         }
     }
+    debug_assert!(at > now, "{at:?} is not after {now:?}");
     Some(at)
 }
 
@@ -1058,6 +1059,36 @@ mod tests {
             now = wake;
             wakes += 1;
             assert!(wakes < 40);
+        }
+    }
+
+    #[test]
+    fn a_wake_is_after_now_through_a_clock_change_day() {
+        let titles: Vec<String> = (0..40).map(|n| format!("E{n}")).collect();
+        for zone in [short_day(), long_day(), half_hour_change()] {
+            let change = zone.next.unwrap().at;
+            let first = zone.date_at(change - 86_400);
+            let midnight = zone.day_start(first);
+            // Events every 20 minutes, ending at every minute mark of an hour.
+            let events: Vec<Event> = (0..40)
+                .map(|n| {
+                    timed(
+                        midnight + n * 1200,
+                        5 + (n as u32 * 7) % 55,
+                        &titles[n as usize],
+                    )
+                })
+                .collect();
+            let c = calendar(first, 3, &events, &zone);
+            for rows in [3, 4, 6] {
+                let mut now = change - 6 * 3600;
+                while now < change + 6 * 3600 {
+                    if let Some(wake) = changes_at(Some(&c), &zone, now, rows) {
+                        assert!(wake > now, "{now} wakes at {wake}");
+                    }
+                    now = now + 60;
+                }
+            }
         }
     }
 

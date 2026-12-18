@@ -36,6 +36,29 @@ impl TimeZone {
         }
     }
 
+    /// The first instant strictly after `at` at which the local date changes. It is where a
+    /// day starts: a midnight, or a change that carries the clocks to another date, such as
+    /// one that skips a day. A date the clocks go back to starts again, and so counts again.
+    /// It stops at the end of the range.
+    pub fn next_day_start(&self, at: UtcSeconds) -> UtcSeconds {
+        let Some(change) = self.next else {
+            return next_midnight(at, i64::from(self.offset_s));
+        };
+        if at >= change.at {
+            return next_midnight(at, i64::from(change.offset_s));
+        }
+        // The first midnight by the offset before the change, if it comes before the change.
+        let before = next_midnight(at, i64::from(self.offset_s));
+        if before < change.at {
+            return before;
+        }
+        // The change itself starts a day when it moves the clocks to another date.
+        if self.date_at(change.at - 1) != self.date_at(change.at) {
+            return change.at;
+        }
+        next_midnight(change.at, i64::from(change.offset_s))
+    }
+
     /// The local minute of the day at `at`, from 0 to 1439.
     pub fn minute_of_day_at(&self, at: UtcSeconds) -> u16 {
         let local = at + self.offset_s_at(at);
@@ -52,6 +75,18 @@ impl TimeZone {
 }
 
 const DAY_S: i64 = 86_400;
+
+/// The first instant after `at` that is a local midnight by `offset_s`, which is taken to hold
+/// throughout. It stops at the end of the range.
+fn next_midnight(at: UtcSeconds, offset_s: i64) -> UtcSeconds {
+    let days = (at.0.saturating_add(offset_s)).div_euclid(DAY_S) + 1;
+    let start = UtcSeconds(days.saturating_mul(DAY_S).saturating_sub(offset_s));
+    if start > at {
+        start
+    } else {
+        UtcSeconds(i64::MAX)
+    }
+}
 
 /// A change of offset, such as the clocks going forward.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
