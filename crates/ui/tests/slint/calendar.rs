@@ -129,6 +129,16 @@ impl Board {
     }
 }
 
+/// The rows of TODAY the widget shows for `slot`.
+fn today_rows(board: &Board, slot: SlotId) -> Vec<ui::CalendarRow> {
+    let text = board.app.global::<ui::CalendarText>();
+    let day = text.get_today().row_data(usize::from(slot.0));
+    let rows = text.get_today_rows().row_data(usize::from(slot.0));
+    // The model holds blank rows after the day's own.
+    let held = day.expect("the slot's day").rows as usize;
+    rows.expect("the slot's rows").iter().take(held).collect()
+}
+
 /// The part of the crop from `y` for `h` px, over the width the rows have.
 fn band(board: &Board, y: u16, h: u16) -> Rect {
     Rect::new(0, y, board.slot.w, h)
@@ -154,12 +164,12 @@ fn many(n: usize) -> &'static [Event<'static>] {
     )
 }
 
-/// A middle slot holds 13 rows under its label and a bottom slot 2, and a row's text is in its
+/// A middle slot holds 12 rows under its label and a bottom slot 1, and a row's text is in its
 /// row.
 pub fn a_middle_and_a_bottom_slot_hold_their_rows() -> Result<(), String> {
     let rows = ui::calendar_widget::Rows::of(&show(View::Dashboard).1);
-    eq((rows.middle, rows.bottom), (13, 2))?;
-    for (slot, held) in [(MIDDLE_1, 13), (BOTTOM_1, 2)] {
+    eq((rows.middle, rows.bottom), (12, 1))?;
+    for (slot, held) in [(MIDDLE_1, 12), (BOTTOM_1, 1)] {
         let mut board = board(slot);
         board.say(&home(slot, calendar(1, 0, many(20))), 9 * 60);
         let crop = board.crop();
@@ -186,10 +196,10 @@ pub fn the_longest_titles_elide_inside_the_slot() -> Result<(), String> {
         timed(0, 10, 0, 60, WIDE),
         tentative(timed(0, 11, 0, 60, WIDE)),
     ]);
-    // The bottom slot has a row for the first event and one for the count of the rest.
-    for (slot, rows) in [(MIDDLE_1, 4), (BOTTOM_1, 1)] {
+    // The bottom slot has a row for the first event only.
+    for (slot, rows) in [(MIDDLE_1, 4u16), (BOTTOM_1, 1)] {
         let mut board = board(slot);
-        board.say(&home(slot, calendar(1, 0, events)), 0);
+        board.say(&home(slot, calendar(1, 0, &events[..usize::from(rows)])), 0);
         let crop = board.crop();
         let p = page(&board.surface);
         ink_inside(&p, board.slot)?;
@@ -232,13 +242,14 @@ pub fn an_event_that_began_earlier_has_its_end_after_the_title() -> Result<(), S
     let events = kept(vec![all_day("Shift"), timed(-1, 22, 0, 12 * 60, "Shift")]);
     let mut board = board(MIDDLE_1);
     board.say(&home(MIDDLE_1, calendar(1, 0, events)), 0);
-    let lines = board.app.global::<ui::CalendarText>().get_slots();
-    let line = lines
-        .row_data(usize::from(MIDDLE_1.0))
-        .and_then(|slot| slot.row_data(2))
-        .ok_or("no line")?;
+    let rows = today_rows(&board, MIDDLE_1);
+    let line = rows.get(1).ok_or("no row")?;
     eq(
-        (line.lead.as_str(), line.text.as_str(), line.suffix.as_str()),
+        (
+            line.lead.as_str(),
+            line.title.as_str(),
+            line.suffix.as_str(),
+        ),
         ("", "Shift", " until 10:00 am"),
     )?;
     let crop = board.crop();
@@ -297,6 +308,66 @@ pub fn a_long_title_is_cut_short_before_the_words_after_it() -> Result<(), Strin
     // The last 150 px of each are the words' end, drawn the same.
     let both = |ink: Rect, k: u16| Rect::new(ink.right() - 150, ROW * k, 150, ROW);
     eq(crop.drawing(both(long, 1)), crop.drawing(both(short, 2)))
+}
+
+/// A title that fits has no ellipsis and one that is too long has; the widget sets an ellipsis
+/// on a row only when the title is wider than its room.
+pub fn only_a_title_that_is_too_long_has_an_ellipsis() -> Result<(), String> {
+    const WIDE: &str = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
+    let events = kept(vec![
+        all_day("Fair"),
+        timed(0, 9, 0, 30, "Coffee"),
+        all_day(WIDE),
+        timed(0, 10, 0, 30, WIDE),
+    ]);
+    let mut board = board(MIDDLE_1);
+    board.say(&home(MIDDLE_1, calendar(1, 0, events)), 0);
+    let rows = today_rows(&board, MIDDLE_1);
+    eq(
+        rows.iter().map(|row| row.elide).collect::<Vec<_>>(),
+        vec![false, true, false, true],
+    )?;
+    // Every box is the room the rows leave after the time column.
+    let room = f32::from(board.slot.w - 2 * board.inset() - board.title_x() + board.inset());
+    for row in &rows {
+        eq((row.title_width - room).abs() < 1.0, true)?;
+    }
+    Ok(())
+}
+
+/// A long title before the words of an event that began earlier is cut short with an ellipsis,
+/// and the words stay whole and right after it; a short title leaves them right after itself.
+pub fn a_long_title_before_words_elides_and_the_words_follow_it() -> Result<(), String> {
+    const WIDE: &str = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
+    let events = kept(vec![
+        timed(-1, 21, 0, 13 * 60, WIDE),
+        timed(-1, 22, 0, 12 * 60, "Shift"),
+    ]);
+    let mut board = board(MIDDLE_1);
+    board.say(&home(MIDDLE_1, calendar(1, 0, events)), 0);
+    let rows = today_rows(&board, MIDDLE_1);
+    let (long, short) = (&rows[0], &rows[1]);
+    eq((long.elide, short.elide), (true, false))?;
+    let words = board.app.body_regular_width(&long.suffix);
+    let room = f32::from(board.slot.w - board.inset() - board.title_x());
+    // The long title's box is what the words leave; the short one's is its own width.
+    eq((long.title_width + words.ceil() - room).abs() < 1.0, true)?;
+    eq(short.title_width < long.title_width, true)?;
+    eq(
+        short.title_width,
+        board.app.body_regular_width("Shift").ceil(),
+    )
+}
+
+/// Nothing is drawn past a bottom slot's edge, though a long title and the words after it
+/// leave it little room.
+pub fn a_bottom_slot_draws_nothing_past_its_edge() -> Result<(), String> {
+    const WIDE: &str = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
+    let events = kept(vec![timed(-1, 21, 0, 13 * 60, WIDE)]);
+    let mut board = board(BOTTOM_1);
+    board.say(&home(BOTTOM_1, calendar(1, 0, events)), 0);
+    ink_inside(&page(&board.surface), board.slot)?;
+    Ok(())
 }
 
 /// The time column fits the widest time a 12-hour home writes, and the titles start after it.
@@ -371,19 +442,15 @@ pub fn an_empty_day_draws_the_quote() -> Result<(), String> {
         heights.push(text.h);
         // The quote is whole: a longer text changes the lines, as it would not if the quote
         // ended in an ellipsis.
-        let item = board
-            .app
-            .global::<ui::CalendarText>()
-            .get_slots()
-            .row_data(2);
-        let model = item.ok_or("no lines for the slot")?;
-        let mut line = model.row_data(1).ok_or("no quote line")?;
-        line.text = format!(
+        let days = board.app.global::<ui::CalendarText>().get_today();
+        let mut day = days.row_data(2).ok_or("no day for the slot")?;
+        eq(day.quote_shown, true)?;
+        day.quote = format!(
             "{} And on it goes, and on, and on, for another line.",
-            line.text
+            day.quote
         )
         .into();
-        model.set_row_data(1, line);
+        days.set_row_data(2, day);
         eq(
             (date, crop.crop(quote) == board.crop().crop(quote)),
             (date, false),

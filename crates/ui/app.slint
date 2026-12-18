@@ -23,6 +23,9 @@ export component App inherits Window {
     // The Body style's width of `body-probe-text`, for `App::body_width`.
     in property <string> body-probe-text;
     out property <length> body-text-width: probes.body-width;
+    // The Body Regular style's width of `body-regular-probe-text`, for `App::body_regular_width`.
+    in property <string> body-regular-probe-text;
+    out property <length> body-regular-text-width: probes.body-regular-width;
     // The Body Secondary style's width of `body-secondary-probe-text`, for `App::body_secondary_width`.
     in property <string> body-secondary-probe-text;
     out property <length> body-secondary-text-width: probes.body-secondary-width;
@@ -30,6 +33,6 @@ export component App inherits Window {
     height: Screen.height;
     background: white;
     default-font-family: Type.sans;
-    probes := Probes { display-text: root.display-probe-text; body-text: root.body-probe-text; body-secondary-text: root.body-secondary-probe-text; }
+    probes := Probes { display-text: root.display-probe-text; body-text: root.body-probe-text; body-regular-text: root.body-regular-probe-text; body-secondary-text: root.body-secondary-probe-text; }
     if view == View.dashboard: Dashboard { layout: root.layout; widgets: root.widgets; }
 }

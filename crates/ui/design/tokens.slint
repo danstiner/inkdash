@@ -111,8 +111,8 @@ export global Grid {
 export global CalendarPlace {
     // The card's inset: how far the label and the rows are from the slot's left and right.
     out property <length> inset: Space.xs;
-    // The space before TOMORROW. It is the only gap a slot has.
-    out property <length> group-gap: 18px;
+    // The space before TOMORROW, the grid's gutter. It is the only gap a slot has.
+    out property <length> group-gap: Grid.gutter;
     // An empty day's quote and its author take this many rows; the quote takes this many lines
     // of Body Large and ends in an ellipsis after them.
     out property <int> quote-rows: 5;

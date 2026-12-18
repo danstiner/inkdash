@@ -157,13 +157,23 @@ pub fn sample_state() -> DashState<'static> {
             observed: UtcSeconds(9 * 3600),
         }),
     };
+    let tz = TimeZone {
+        offset_s: 0,
+        next: None,
+    };
+    let mut calendar = Calendar {
+        date: Date(0),
+        days: 2,
+        event_counts: [0; protocol::calendar::DAYS_MAX],
+        events: Events::from(&SAMPLE_EVENTS[..]),
+    };
+    for i in 0..usize::from(calendar.days) {
+        calendar.event_counts[i] = calendar.day_events(i, tz).count() as u16;
+    }
     DashState {
         context: Context {
             now: UtcMillis(0),
-            tz: TimeZone {
-                offset_s: 0,
-                next: None,
-            },
+            tz,
         },
         layout: LayoutId::OVERVIEW,
         slots: vec![
@@ -180,12 +190,7 @@ pub fn sample_state() -> DashState<'static> {
             },
             Slot {
                 id: overview::MIDDLE_1,
-                widget: Widget::Calendar(Calendar {
-                    date: Date(0),
-                    days: 2,
-                    event_counts: [6, 3, 0, 0],
-                    events: Events::from(&SAMPLE_EVENTS[..]),
-                }),
+                widget: Widget::Calendar(calendar),
             },
         ]
         .into(),
@@ -255,7 +260,7 @@ pub fn show(
     status.set_clock(has_clock);
     weather.update(weather_view(seen).as_ref());
     weather.apply(app);
-    calendars.update(seen, &layout, |t| app.body_width(t));
+    calendars.update(seen, &layout, app);
     calendars.apply(app);
 }
 
@@ -282,12 +287,16 @@ pub struct Sample {
 }
 
 impl Sample {
-    /// A sample for `app`, which `show` then gives all of it. The calendars' time column is
-    /// measured here.
+    /// A sample for `app`, which `show` then gives all of it. The calendars' time column and
+    /// titles are measured here.
     pub fn new(app: &App) -> Self {
         let home = sample_state();
         let mut calendars = Calendars::new(app, None);
-        calendars.measure_lead(Some(&home), |t| app.body_width(t));
+        calendars.update(
+            &sample_seen(&home, SAMPLE_MINUTE),
+            &Layout::of(Some(&home)),
+            app,
+        );
         Sample {
             home,
             widest: Widest::new(app.measure_clock_digits()),
@@ -369,17 +378,11 @@ pub fn wait_until(due: UtcSeconds, now: UtcMillis) -> Duration {
 }
 
 /// When the dashboard next changes by itself after `seen.now`: at the end of the minute, which
-/// the clock changes on, or at the calendar's next change if that is before it. The calendar's
-/// changes fall on local hour boundaries, which are minute boundaries, so the time is always
-/// the end of a minute. None before a state and a clock reading.
-pub fn next_change(seen: &Seen, calendars: &Calendars) -> Option<UtcSeconds> {
+/// the clock changes on. A calendar's lines change on local hour boundaries, which are minute
+/// boundaries, so the minute's tick picks them up. None before a state and a clock reading.
+pub fn next_change(seen: &Seen) -> Option<UtcSeconds> {
     let (_, now) = state_now(seen)?;
-    let minute = now.next_minute();
-    Some(
-        calendars
-            .changes_at(seen)
-            .map_or(minute, |at| at.min(minute)),
-    )
+    Some(now.next_minute())
 }
 
 /// What the weather says at `seen.now`: none before a state and a clock reading, and none when

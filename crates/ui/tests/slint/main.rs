@@ -735,6 +735,18 @@ fn main() {
                 calendar::a_long_title_is_cut_short_before_the_words_after_it,
             ),
             Case::new(
+                "only_a_title_that_is_too_long_has_an_ellipsis",
+                calendar::only_a_title_that_is_too_long_has_an_ellipsis,
+            ),
+            Case::new(
+                "a_long_title_before_words_elides_and_the_words_follow_it",
+                calendar::a_long_title_before_words_elides_and_the_words_follow_it,
+            ),
+            Case::new(
+                "a_bottom_slot_draws_nothing_past_its_edge",
+                calendar::a_bottom_slot_draws_nothing_past_its_edge,
+            ),
+            Case::new(
                 "the_lead_column_fits_a_12_hour_time",
                 calendar::the_lead_column_fits_a_12_hour_time,
             ),

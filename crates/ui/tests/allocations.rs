@@ -182,7 +182,7 @@ fn the_calendar_lists_and_their_wake_up_allocate_nothing() {
     for rows in [6, 13] {
         for hour in [1, 12, 22] {
             let now = at(hour);
-            let v = ui::calendar::view(Some(&calendar), &zone, now, None, rows).unwrap();
+            let v = ui::calendar::view(Some(&calendar), &zone, now, None, rows, 5).unwrap();
             for line in v
                 .today
                 .lines()
@@ -263,10 +263,24 @@ fn the_calendar_widget_keeps_every_state_without_allocating() {
         Rows {
             middle: 13,
             bottom: 2,
+            middle_width: 544.0,
+            bottom_width: 388.0,
+            step: 16.0,
+            quote_rows: 5,
         },
         None,
     );
-    let measure = |text: &str| 10.0 * text.chars().count() as f32;
+    /// Ten pixels for each character, in either style.
+    struct Chars;
+    impl ui::calendar_widget::Measure for Chars {
+        fn body(&self, text: &str) -> f32 {
+            10.0 * text.chars().count() as f32
+        }
+
+        fn body_regular(&self, text: &str) -> f32 {
+            self.body(text)
+        }
+    }
     let mut look = |state: &DashState<'_>, now: UtcSeconds| {
         let seen = Seen {
             state: Some(state),
@@ -274,11 +288,11 @@ fn the_calendar_widget_keeps_every_state_without_allocating() {
             offline: false,
             updating: false,
         };
-        shown.update(&seen, &Layout::of(Some(state)), measure)
+        shown.update(&seen, &Layout::of(Some(state)), &Chars)
     };
 
-    // The first look measures the time column, as it does for a locale not seen before, and
-    // keeps every line in the room made at start. A 24-hour locale measures it again.
+    // The first look measures the time column and the titles, as it does for a locale not seen
+    // before, and keeps every text in the room made at start. A 24-hour locale measures it again.
     let busy_state = state_of(&sample, calendar);
     let mut other = state_of(&sample, calendar);
     other.locale = Some(Locale::FALLBACK);

@@ -3,7 +3,7 @@
 //!
 //! The loop wakes for a touch, a post from the link thread (`io::Waker`), a bare wake from it
 //! (the clock was set) and the dashboard's next change by itself (`Live::wait`): the end of the
-//! minute drawn, or a calendar's lines changing before it.
+//! minute drawn.
 
 use std::time::{Duration, Instant};
 
@@ -73,8 +73,7 @@ pub struct Live {
     /// Whether the update icon is on the panel.
     updating: bool,
     /// When the dashboard next changes by itself: the end of the minute drawn, the one it was
-    /// last drawn for, or the time a calendar's lines change if that is sooner. None before a
-    /// state and a clock reading.
+    /// last drawn for. None before a state and a clock reading.
     due: Option<UtcSeconds>,
     /// The local day of the last cleanup, or of the first look.
     cleaned: Option<Date>,
@@ -130,17 +129,15 @@ impl Live {
         let text = dashboard::clock_text(&seen, &mut self.widest);
         // Everything the time alone changes falls on a minute: the digits, the clock's labels
         // and the weather's days at a local midnight or a change of offset, and the weather's
-        // reading at the minute its times are rounded to. A calendar's lines change at the
-        // times `next_change` takes from them. With no state the time changes nothing, and
+        // reading at the minute its times are rounded to. A calendar's lines change on local hour
+        // boundaries, which are minutes, so the tick picks them up. With no state the time changes nothing, and
         // the loop waits for a wake.
-        self.due = dashboard::next_change(&seen, &self.calendars);
+        self.due = dashboard::next_change(&seen);
         // `show` gives the app what this keeps.
         let weather = self.weather.update(dashboard::weather_view(&seen).as_ref());
         let layout = Layout::of(state.as_ref());
         let relaid = layout != self.layout;
-        let calendar = self
-            .calendars
-            .update(&seen, &layout, |t| runner.next().body_width(t));
+        let calendar = self.calendars.update(&seen, &layout, runner.next());
         if text == self.drawn && !marked && !weather && !relaid && !calendar {
             if posted {
                 log::debug!("state: unchanged");

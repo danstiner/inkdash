@@ -16,9 +16,14 @@ pub fn views() -> &'static [(&'static str, View)] {
 }
 
 /// Shows `view` on `app`. The dashboard shows the sample home, as its golden does, so the
-/// bench and the hashes draw its widgets too. The sample is built for this call.
+/// bench and the hashes draw its widgets too. The sample is built for this call, and only for
+/// the dashboard.
 pub fn show(app: &App, view: View) {
-    show_with(app, view, &mut Sample::new(app));
+    if view == View::Dashboard {
+        show_with(app, view, &mut Sample::new(app));
+    } else {
+        app.set_view(view);
+    }
 }
 
 /// Shows `view` on `app` like `show`, with the dashboard's sample given: one built for `app`
