@@ -277,8 +277,17 @@ fn the_calendar_widget_keeps_every_state_without_allocating() {
         shown.update(&seen, &Layout::of(Some(state)), measure)
     };
 
-    // The time column is measured at the first look, as it is for a locale not seen before.
+    // The first look measures the time column, as it does for a locale not seen before, and
+    // keeps every line in the room made at start. A 24-hour locale measures it again.
     let busy_state = state_of(&sample, calendar);
+    let mut other = state_of(&sample, calendar);
+    other.locale = Some(Locale::FALLBACK);
+    let before = calls();
+    assert!(look(&busy_state, at(day, 1)));
+    assert_eq!(calls(), before);
+    let before = calls();
+    assert!(look(&other, at(day, 1)));
+    assert_eq!(calls(), before);
     assert!(look(&busy_state, at(day, 1)));
 
     // Every state is made before the count, which is of showing them.

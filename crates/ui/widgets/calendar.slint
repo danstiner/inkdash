@@ -11,7 +11,7 @@ export enum CalendarKind { none, label, event, more, quote }
 
 // One line of a list. An event's `lead` is its time, empty for an all-day event; `text` is the
 // label, the title, the count of the rest, or the quote, and `author` goes with a quote. `gap`
-// puts the space of a group before the line.
+// puts the space before TOMORROW above its label.
 export struct CalendarLine {
     kind: CalendarKind,
     lead: string,
@@ -81,8 +81,8 @@ component Quote inherits Rectangle {
     }
 }
 
-// A line in its box, which is a row tall (a quote's rows) and has the group's space above it
-// when the line has a gap.
+// A line in its box, which is a row tall (a quote's rows) and has the gap above it when the
+// line has one.
 component Item inherits Rectangle {
     in property <CalendarLine> line;
     property <length> above: root.line.gap ? CalendarPlace.group-gap : 0;

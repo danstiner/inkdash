@@ -297,12 +297,22 @@ fn sent(
         cut: &cut,
     };
     p.first(&zones);
+    let before = Image::of(p.shown());
     let updates = p.advance(|app| say(app, &seen(home, to), &mut kept), &zones);
     eq(updates.is_empty(), false)?;
     let slots = slots(p.next());
     // When the day moves, the clock's names and the calendar are one update, as wide as the
-    // names reach, which passes over Middle 2's top left and leaves it unchanged.
+    // names reach, which passes over Middle 2's top left. Middle 2 is not asked to stay clear
+    // of the update, but its pixels are the same after it.
     let others = &slots[if day_moves { 4 } else { 1 }..];
+    if day_moves {
+        let middle_2 = slots[3];
+        eq(
+            Image::of(p.shown()).crop(middle_2) == before.crop(middle_2),
+            true,
+        )
+        .map_err(|e| format!("Middle 2 changed: {e}"))?;
+    }
     let bleed = 2 * ui::INK_BLEED;
     for u in &updates {
         let grown = Rect::new(

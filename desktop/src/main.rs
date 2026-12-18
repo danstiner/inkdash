@@ -47,7 +47,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     for (name, view) in chosen {
-        let image = Image::of(&draw(*view, true));
+        let image = Image::of(&draw(*view));
         let path = Path::new(folder).join(format!("{name}.png"));
         if let Err(e) = write_png(&path, &image) {
             eprintln!("desktop: {}: {e}", path.display());
@@ -66,15 +66,11 @@ pub(crate) fn install_fonts() -> bool {
     result.is_ok()
 }
 
-/// The page as the panel will show it, drawn through the app's cuts. `sample_state` shows the
-/// sample home, as the PNGs do; the firmware shows none, and a new app says only that it is
-/// not set up.
-fn draw(view: ui::View, sample: bool) -> render::Frame {
+/// The page as the panel will show it, drawn through the app's cuts, with the sample home on
+/// the dashboard.
+fn draw(view: ui::View) -> render::Frame {
     let (surface, app) = Surface::new(E1003, ui::app);
-    if sample {
-        ui::dashboard::show_sample(&app);
-    }
-    app.set_view(view);
+    ui::gallery::show(&app, view);
     app.show().expect("the window shows");
     let cut = ui::cuts(&app);
     surface.render(&Zones {
@@ -90,7 +86,7 @@ fn hashes() -> ExitCode {
         return ExitCode::FAILURE;
     }
     for (name, view) in ui::gallery::views() {
-        println!("{name} {:08x}", draw(*view, false).hash());
+        println!("{name} {:08x}", draw(*view).hash());
     }
     ExitCode::SUCCESS
 }

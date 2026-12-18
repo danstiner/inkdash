@@ -515,7 +515,7 @@ mod tests {
         let bytes = encode(&ToDevice::State(home));
         let now = UtcMillis(home_now(&bytes) + (9 * 60 + 41) * 60_000);
         let image = Window::new().render(&bytes, false, now).unwrap();
-        assert!(image == Image::of(&crate::draw(ui::View::Dashboard, true)));
+        assert!(image == Image::of(&crate::draw(ui::View::Dashboard)));
     }
 
     /// The state's own time, the sample's origin.

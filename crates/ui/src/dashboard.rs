@@ -356,8 +356,9 @@ pub fn wait_until(due: UtcSeconds, now: UtcMillis) -> Duration {
 }
 
 /// When the dashboard next changes by itself after `seen.now`: at the end of the minute, which
-/// the clock changes on, or sooner when a calendar's lines change first. None before a state
-/// and a clock reading.
+/// the clock changes on, or at the calendar's next change if that is before it. The calendar's
+/// changes fall on local hour boundaries, which are minute boundaries, so the time is always
+/// the end of a minute. None before a state and a clock reading.
 pub fn next_change(seen: &Seen, calendars: &Calendars) -> Option<UtcSeconds> {
     let (_, now) = state_now(seen)?;
     let minute = now.next_minute();

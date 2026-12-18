@@ -111,7 +111,7 @@ export global Grid {
 export global CalendarPlace {
     // The card's inset: how far the label and the rows are from the slot's left and right.
     out property <length> inset: Space.xs;
-    // The space before the timed events when all-day ones come first, and before TOMORROW.
+    // The space before TOMORROW. It is the only gap a slot has.
     out property <length> group-gap: 18px;
     // The hollow circle that marks a tentative event, and its line.
     out property <length> mark: 16px;
@@ -120,9 +120,11 @@ export global CalendarPlace {
     // of Body Large and ends in an ellipsis after them.
     out property <int> quote-rows: 5;
     out property <int> quote-lines: 3;
-    // How many rows a slot `height` tall holds under the label, with room kept for two gaps.
+    // How many rows a slot `height` tall holds under the label, with room kept for every gap
+    // that can appear at once, which is the one before TOMORROW, so a full slot's rows never
+    // pass the slot.
     pure public function rows(height: length) -> int {
-        return floor((height - Size.row - 2 * self.group-gap) / Size.row);
+        return floor((height - Size.row - self.group-gap) / Size.row);
     }
 }
 

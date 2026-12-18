@@ -24,6 +24,10 @@ const ROOM: usize = 64;
 /// longest quote the built-in English has fits.
 const TEXT_ROOM: usize = 256;
 
+/// The most rows a slot holds: a panel keeps a line for its label and each row, and its model
+/// has `LINES_MAX` lines.
+const ROWS_MAX: usize = LINES_MAX - 1;
+
 /// What the calendar widgets show now.
 pub struct Shown {
     pack: Option<Strings<'static>>,
@@ -41,9 +45,14 @@ pub struct Shown {
 }
 
 impl Shown {
-    /// The widget for a device whose slots hold `rows`, with the texts of `pack` where it has
-    /// them. The lines of every slot that can draw a calendar are made here, at their cap.
+    /// The widget for a device whose slots hold `rows`, at most [`ROWS_MAX`] each, with the
+    /// texts of `pack` where it has them. The lines of every slot that can draw a calendar are
+    /// made here, at their cap.
     pub fn with_rows(rows: Rows, pack: Option<Strings<'static>>) -> Self {
+        let rows = Rows {
+            middle: rows.middle.min(ROWS_MAX),
+            bottom: rows.bottom.min(ROWS_MAX),
+        };
         Shown {
             pack,
             rows,
@@ -69,7 +78,7 @@ impl Shown {
     /// no calendar to show. Returns whether anything changed. `measure` gives the width, in px,
     /// of a text in Body Secondary; it is called only when the locale's way of writing times
     /// is not the one the time column was measured for. It needs no app, and allocates nothing
-    /// when the texts fit the room made at start.
+    /// when the texts fit the room made at start, the first look included.
     pub fn update(&mut self, seen: &Seen, layout: &Layout, measure: impl Fn(&str) -> f32) -> bool {
         let at = seen.state.zip(seen.now.map(|now| now.seconds()));
         let locale = seen.state.and_then(|state| state.locale.as_ref());
@@ -164,7 +173,7 @@ impl Rows {
         let rows = |height: f32| {
             usize::try_from(place.invoke_rows(height))
                 .unwrap_or(0)
-                .min(LINES_MAX)
+                .min(ROWS_MAX)
         };
         Rows {
             middle: rows(grid.get_middle_height()),
@@ -220,7 +229,7 @@ impl Panel {
         let mut at = 0;
         let mut changed = false;
         let lists = view.into_iter().flat_map(|v| {
-            // TOMORROW is set apart like a group.
+            // TOMORROW is set apart.
             [(Some(&v.today), false), (v.tomorrow.as_ref(), true)]
         });
         for (list, gap) in lists {
@@ -233,8 +242,8 @@ impl Panel {
         changed
     }
 
-    /// Keeps `list` from line `at`, which moves past it. `gap` is whether its label is set
-    /// apart.
+    /// Keeps `list` from line `at`, which moves past it. `gap` is whether the space before
+    /// TOMORROW goes above its label.
     fn keep_list(
         &mut self,
         list: &List<'_>,
@@ -258,8 +267,6 @@ impl Panel {
             },
             at,
         );
-        // An all-day event comes first, and the timed ones are set apart from it.
-        let mut after_all_day = false;
         for line in list.lines() {
             match line {
                 Line::Event(row) => {
@@ -276,19 +283,16 @@ impl Panel {
                         // Writing to a String cannot fail.
                         let _ = write_time(writer.lead, writer.locale, minute, None);
                     }
-                    let timed = minute.is_some();
                     put(
                         LineText {
                             kind: CalendarKind::Event,
                             lead: writer.lead,
                             text: row.title,
                             tentative: row.tentative,
-                            gap: after_all_day && timed,
                             ..LineText::NONE
                         },
                         at,
                     );
-                    after_all_day = !timed;
                 }
                 Line::More(more) => {
                     writer.more.clear();
@@ -467,41 +471,93 @@ fn write_key(out: &mut String, locale: Option<&Locale<'_>>) {
     }
 }
 
+/// The bytes of the buffer a time is measured in, with the en dash before it. A time that does
+/// not fit is measured cut short.
+const TIME_ROOM: usize = 128;
+
 /// The width, in px, of the widest time `locale` writes in Body Secondary, with the en dash
-/// an event that ends today has before it, up to a whole pixel.
+/// an event that ends today has before it, up to a whole pixel. Nothing is allocated.
 ///
-/// The widest minutes are found by the digits' advances; the times measured are those minutes
-/// at each hour, and the start of each period, so every label and hour is in one. Kerning
-/// between digits is left out.
+/// The widest minutes are found by the digits' advances, and the widest hour by measuring each
+/// hour with them. Then every minute of that hour is measured, so the kerning between the
+/// digits is in the width, and so is the start of each period, so every label is in one.
 fn widest_lead(locale: Option<&Locale<'_>>, measure: &impl Fn(&str) -> f32) -> f32 {
-    let digit = |d: usize| -> String {
-        match locale.and_then(|l| l.digits.as_ref()) {
-            Some(set) => set[d].to_owned(),
-            None => char::from(b'0' + d as u8).to_string(),
-        }
-    };
-    let advances: Vec<f32> = (0..10).map(|d| measure(&digit(d))).collect();
-    let widest_minutes = (0..60usize)
+    let mut advances = [0.0f32; 10];
+    for (d, advance) in advances.iter_mut().enumerate() {
+        *advance = match locale.and_then(|l| l.digits.as_ref()) {
+            Some(set) => measure(set[d]),
+            None => measure(char::from(b'0' + d as u8).encode_utf8(&mut [0; 4])),
+        };
+    }
+    let widest_minutes = (0..60u16)
         .max_by(|a, b| {
-            let width = |m: usize| advances[m / 10] + advances[m % 10];
+            let width = |m: u16| advances[usize::from(m / 10)] + advances[usize::from(m % 10)];
             width(*a).total_cmp(&width(*b))
         })
         .unwrap_or(0);
-    let widest_minutes = widest_minutes as u16;
-    let mut minutes: Vec<u16> = (0..24).map(|hour| hour * 60 + widest_minutes).collect();
-    for period in locale.into_iter().flat_map(|l| l.time.periods.iter()) {
-        minutes.push(period.from);
-        minutes.push(period.from / 60 * 60 + 59);
-    }
-    let mut text = String::new();
-    let mut widest = 0.0f32;
-    for minute in minutes {
+    let mut text = Text::new();
+    let mut width = |minute: u16| {
         text.clear();
         text.push(DASH);
+        // A time too long for the buffer is measured cut short.
         let _ = write_time(&mut text, locale, minute % (24 * 60), None);
-        widest = widest.max(measure(&text));
+        measure(text.as_str())
+    };
+    let mut widest = 0.0f32;
+    let mut widest_hour = 0;
+    for hour in 0..24 {
+        let at = width(hour * 60 + widest_minutes);
+        if at > widest {
+            widest = at;
+            widest_hour = hour;
+        }
+    }
+    for minute in 0..60 {
+        widest = widest.max(width(widest_hour * 60 + minute));
+    }
+    for period in locale.into_iter().flat_map(|l| l.time.periods.iter()) {
+        widest = widest.max(width(period.from));
+        widest = widest.max(width(period.from / 60 * 60 + 59));
     }
     widest.ceil()
+}
+
+/// A string on the stack, made to write a time into.
+struct Text {
+    bytes: [u8; TIME_ROOM],
+    len: usize,
+}
+
+impl Text {
+    fn new() -> Self {
+        Text {
+            bytes: [0; TIME_ROOM],
+            len: 0,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    fn push(&mut self, c: char) {
+        let _ = self.write_char(c);
+    }
+
+    fn as_str(&self) -> &str {
+        // Only whole characters are written, so the bytes are UTF-8.
+        std::str::from_utf8(&self.bytes[..self.len]).unwrap_or("")
+    }
+}
+
+impl std::fmt::Write for Text {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        let end = self.len + text.len();
+        let room = self.bytes.get_mut(self.len..end).ok_or(std::fmt::Error)?;
+        room.copy_from_slice(text.as_bytes());
+        self.len = end;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -569,7 +625,7 @@ mod tests {
     }
 
     #[test]
-    fn the_lines_are_the_days_labels_and_rows_with_gaps_between_groups() {
+    fn the_lines_are_the_days_labels_and_rows_with_a_gap_before_tomorrow() {
         let state = sample_state();
         let shown = shown_at(&state, 9 * 60 + 41);
         assert_eq!(
@@ -577,14 +633,14 @@ mod tests {
             [
                 "label |Today",
                 "event |Garden club",
-                "+event 8:30 am|Standup",
+                "event 8:30 am|Standup",
                 "event 10:15 am|Dentist",
                 "event 12:45 pm|Lunch with Marta",
                 "oevent 2:30 pm|Coffee with Jo",
                 "event 4:30 pm|Parent evening",
                 "+label |Tomorrow",
                 "event |Ines visiting",
-                "+event 9:00 am|Design review",
+                "event 9:00 am|Design review",
                 "event 6:30 pm|Dinner at Marta's",
             ]
         );
@@ -665,6 +721,18 @@ mod tests {
         };
         // The dash is 10, four zeros 80 and the colon 10.
         assert_eq!(widest_lead(None, &measure), 100.0);
+    }
+
+    #[test]
+    fn the_widest_time_counts_the_kerning_between_the_digits() {
+        // Every digit is 10 wide, and 4 and 7 kern to 5 wider than they are: only 09:47-like
+        // minutes are widest, and the hour 12 is the longest label at 8 characters.
+        let measure = |text: &str| {
+            10.0 * text.chars().count() as f32 + if text.contains("47") { 5.0 } else { 0.0 }
+        };
+        assert_eq!(widest_lead(None, &measure), 65.0);
+        let state = sample_state();
+        assert_eq!(widest_lead(state.locale.as_ref(), &measure), 95.0);
     }
 
     #[test]

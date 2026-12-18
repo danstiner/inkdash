@@ -14,6 +14,15 @@ pub fn views() -> &'static [(&'static str, View)] {
     ]
 }
 
+/// Shows `view` on `app`. The dashboard shows the sample home, as its golden does, so the
+/// bench and the hashes draw its widgets too.
+pub fn show(app: &App, view: View) {
+    app.set_view(view);
+    if view == View::Dashboard {
+        crate::dashboard::show_sample(app);
+    }
+}
+
 impl App {
     /// Shows View::TouchSizes with every target paper, and makes a tap on one flip it (replacing
     /// any `target-tapped` handler). A target flips on release, so release where the press was.
@@ -94,7 +103,7 @@ impl Gallery {
     }
 
     pub fn apply(&self, app: &App) {
-        app.set_view(self.view());
+        show(app, self.view());
     }
 }
 

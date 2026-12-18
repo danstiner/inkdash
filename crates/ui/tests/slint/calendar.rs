@@ -6,7 +6,7 @@ use protocol::calendar::{Calendar, DAYS_MAX, Event, Events, When};
 use protocol::overview::{BOTTOM_1, MIDDLE_1};
 use protocol::{DashState, Date, Slot, SlotId, TimeZone, UtcSeconds, Widget};
 use render::{Rect, Surface};
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 use ui::View;
 
 use crate::clock::seen;
@@ -15,9 +15,6 @@ use crate::{Kept, ink_inside, page, say, show};
 
 /// A row's height, `Size.row`.
 const ROW: u16 = 56;
-
-/// The space `CalendarPlace.group-gap` puts before a group.
-const GAP: u16 = 18;
 
 /// `events` kept for the life of the test.
 fn kept(events: Vec<Event<'static>>) -> &'static [Event<'static>] {
@@ -224,8 +221,8 @@ pub fn a_tentative_event_has_a_circle_and_keeps_body() -> Result<(), String> {
     board.say(&home(MIDDLE_1, calendar(1, 0, events)), 0);
     let crop = board.crop();
     let (inset, title_x) = (board.inset(), board.title_x());
-    // The rows: the label, two all-day rows, then the timed ones set apart by a gap.
-    let row = |k: u16| band(&board, ROW * k + if k >= 3 { GAP } else { 0 }, ROW);
+    // The rows: the label, two all-day rows, then the timed ones, with no space between them.
+    let row = |k: u16| band(&board, ROW * k, ROW);
     let part = |r: Rect, x: u16, w: u16| Rect::new(x, r.y, w, r.h);
     let ink = |r: Rect| ink_in(&crop, r).ok_or("nothing drawn".to_string());
     let size = |r: Rect| (r.w, r.h);
@@ -291,7 +288,9 @@ pub fn the_lead_column_fits_a_12_hour_time() -> Result<(), String> {
 }
 
 /// An empty day draws its quote, wrapped, with its author under it: each of the quotes stays
-/// inside its five rows, and a long one is cut with an ellipsis.
+/// inside its five rows and fits its three lines whole, with no ellipsis: text that runs on
+/// after a quote that was cut short would not change what is drawn, and after a whole one it
+/// does.
 pub fn an_empty_day_draws_the_quote() -> Result<(), String> {
     /// Body Large's line pitch.
     const PITCH: u16 = 64;
@@ -322,9 +321,28 @@ pub fn an_empty_day_draws_the_quote() -> Result<(), String> {
             (date, true),
         )?;
         heights.push(text.h);
+        // The quote is whole: a longer text changes the lines, as it would not if the quote
+        // ended in an ellipsis.
+        let item = board
+            .app
+            .global::<ui::CalendarText>()
+            .get_slots()
+            .row_data(2);
+        let model = item.ok_or("no lines for the slot")?;
+        let mut line = model.row_data(1).ok_or("no quote line")?;
+        line.text = format!(
+            "{} And on it goes, and on, and on, for another line.",
+            line.text
+        )
+        .into();
+        model.set_row_data(1, line);
+        eq(
+            (date, crop.crop(quote) == board.crop().crop(quote)),
+            (date, false),
+        )?;
     }
-    // The shortest quote wraps to two lines, and the longest are cut after the quote's three.
+    // The shortest quote is one line, and the longest fill three.
     let (least, most) = (heights.iter().min().unwrap(), heights.iter().max().unwrap());
-    eq((*least > PITCH, *least <= 2 * PITCH), (true, true))?;
+    eq((*least > 0, *least <= PITCH), (true, true))?;
     eq((*most > 2 * PITCH, *most <= lines * PITCH), (true, true))
 }

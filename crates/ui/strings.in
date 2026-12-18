@@ -20,16 +20,16 @@
     // Moral Letters to Lucilius, letter 101, tr. Richard M. Gummere (1925); https://en.wikisource.org/wiki/Moral_letters_to_Lucilius/Letter_101; the source has "Therefore, my dear Lucilius, begin at once ...", here from "begin", capitalised
     ("pack_empty_day_quote_4", "Begin at once to live, and count each separate day as a separate life."),
     ("pack_empty_day_quote_4_author", "Seneca"),
-    // The Use of Life (1894), Macmillan; Internet Archive scan, https://archive.org/details/useoflife00lubbrich
-    ("pack_empty_day_quote_5", "Rest is not idleness, and to lie sometimes on the grass under the trees on a summer's day, listening to the murmur of water, or watching the clouds float across the blue sky, is by no means waste of time."),
+    // The Use of Life (1894), Macmillan; Internet Archive scan, https://archive.org/details/useoflife00lubbrich; the sentence's leading part, up to its first comma
+    ("pack_empty_day_quote_5", "Rest is not idleness."),
     ("pack_empty_day_quote_5_author", "John Lubbock"),
     // Walden (1854), Where I Lived, and What I Lived For; Project Gutenberg #205, https://www.gutenberg.org/ebooks/205; the sentence continues after a comma
     ("pack_empty_day_quote_6", "I went to the woods because I wished to live deliberately."),
     ("pack_empty_day_quote_6_author", "Henry David Thoreau"),    // Walden (1854), Sounds; Project Gutenberg #205, https://www.gutenberg.org/ebooks/205; the sentence is whole
     ("pack_empty_day_quote_7", "I love a broad margin to my life."),
     ("pack_empty_day_quote_7_author", "Henry David Thoreau"),
-    // "The Critic as Artist" (part 1), in Intentions (1891); Project Gutenberg #887, https://www.gutenberg.org/ebooks/887; the source has "Let me say to you now that to do nothing at all ...", here from "to", capitalised
-    ("pack_empty_day_quote_8", "To do nothing at all is the most difficult thing in the world, the most difficult and the most intellectual."),
+    // "The Critic as Artist" (part 1), in Intentions (1891); Project Gutenberg #887, https://www.gutenberg.org/ebooks/887; the source has "Let me say to you now that to do nothing at all ...", here from "to", capitalised, and only the sentence's leading part, up to its first comma
+    ("pack_empty_day_quote_8", "To do nothing at all is the most difficult thing in the world."),
     ("pack_empty_day_quote_8_author", "Oscar Wilde"),
     // The calendar's lists: the two labels, the title of an event with none, and the last row of
     // a list that ran out, where `{}` is the number of events left.

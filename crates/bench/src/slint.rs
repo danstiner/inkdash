@@ -28,7 +28,7 @@ fn name(parts: &[&str]) -> String {
 
 fn show(view: View) -> App {
     let app = ui::app();
-    app.set_view(view);
+    ui::gallery::show(&app, view);
     app.show().expect("the window shows");
     app
 }
