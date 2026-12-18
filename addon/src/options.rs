@@ -8,7 +8,8 @@ pub const MIN_TOKEN_LEN: usize = 32;
 
 /// The options the add-on reads from `/data/options.json`.
 ///
-/// `NAMES` lists them; a test holds `config.yaml`'s schema to the same list.
+/// `NAMES` lists them; a test holds `config.yaml`'s schema to the same list. `weather_entity`
+/// is no longer read: the options refuse to start while it is set and the layout has no weather.
 pub struct Options {
     pub device_token: protocol::Secret,
     /// The most detailed lines the log gets.
@@ -20,7 +21,13 @@ pub struct Options {
 }
 
 impl Options {
-    pub const NAMES: &'static [&'static str] = &["device_token", "log_level", "updates", "layout"];
+    pub const NAMES: &'static [&'static str] = &[
+        "device_token",
+        "log_level",
+        "updates",
+        "weather_entity",
+        "layout",
+    ];
 
     pub fn read(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
@@ -44,12 +51,29 @@ impl Options {
                 "the option device_token is too short: it needs at least {MIN_TOKEN_LEN} characters"
             ));
         }
+        let layout = Layout::read(json.get("layout"))?;
+        if layout.weather.is_none() && is_set(json.get("weather_entity")) {
+            return Err(
+                "the option weather_entity is no longer read: move it into the option \
+                        layout, as top_2: {widget: weather, entity: ...}"
+                    .into(),
+            );
+        }
         Ok(Self {
             device_token: protocol::Secret::new(token),
             log_level: log_level(&json)?,
             updates: updates(&json)?,
-            layout: Layout::read(json.get("layout"))?,
+            layout,
         })
+    }
+}
+
+/// Whether the option holds a value: not absent, null or an empty string.
+fn is_set(value: Option<&serde_json::Value>) -> bool {
+    match value {
+        None | Some(serde_json::Value::Null) => false,
+        Some(serde_json::Value::String(text)) => !text.is_empty(),
+        Some(_) => true,
     }
 }
 
@@ -233,6 +257,32 @@ mod tests {
             assert!(message.starts_with("the option layout"), "{message}");
             assert!(!message.contains("hidden_house"), "{message}");
         }
+    }
+
+    #[test]
+    fn a_weather_entity_without_a_weather_widget_stops_the_start() {
+        let with = |entity: &str, layout: &str| {
+            Options::parse(&format!(
+                r#"{{"device_token":"{TOKEN}","weather_entity":{entity},"layout":{layout}}}"#
+            ))
+        };
+        for layout in ["null", "{}", r#"{"top_1": {"widget": "clock"}}"#] {
+            let message = with(r#""weather.hidden_house""#, layout).err().unwrap();
+            assert!(
+                message.starts_with("the option weather_entity"),
+                "{message}"
+            );
+            assert!(
+                message.contains("layout") && message.contains("top_2"),
+                "{message}"
+            );
+            assert!(!message.contains("hidden_house"), "{message}");
+        }
+        // Empty, null or absent is not set, and a weather widget is where it moved to.
+        for entity in [r#""""#, "null"] {
+            assert!(with(entity, "null").is_ok(), "{entity}");
+        }
+        assert!(with(r#""weather.hidden_house""#, EXAMPLE).is_ok());
     }
 
     #[test]

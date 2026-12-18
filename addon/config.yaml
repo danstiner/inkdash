@@ -35,6 +35,7 @@ schema:
   device_token: password
   log_level: list(debug|info|warning|error)
   updates: list(off|packs|all)
+  weather_entity: str?
   layout:
     top_1:
       widget: list(clock)?

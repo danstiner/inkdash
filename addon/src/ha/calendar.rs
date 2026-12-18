@@ -13,8 +13,45 @@ use super::states::EntityId;
 /// How many local days a subscription covers, counting today.
 pub const WINDOW_DAYS: i64 = 4;
 
-/// The latest answer of each followed calendar that has answered since the connection was made.
-pub type Answers = BTreeMap<EntityId, Answer>;
+/// The latest answer of each followed calendar that has answered since the connection was made
+/// or the window last moved, and the window they answer.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Answers {
+    window: Option<String>,
+    held: BTreeMap<EntityId, Answer>,
+}
+
+impl Answers {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The start of the window the answers are for, as [`Window::start`] writes it. None until the
+    /// subscriptions are made, and after the connection is lost.
+    pub fn window(&self) -> Option<&str> {
+        self.window.as_deref()
+    }
+
+    /// Drops every answer: the calendars are asked again for the window starting at `window`.
+    pub fn ask(&mut self, window: &str) {
+        self.held.clear();
+        self.window = Some(window.into());
+    }
+}
+
+impl std::ops::Deref for Answers {
+    type Target = BTreeMap<EntityId, Answer>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.held
+    }
+}
+
+impl std::ops::DerefMut for Answers {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.held
+    }
+}
 
 /// A calendar's latest answer.
 #[derive(Clone, Debug, PartialEq)]

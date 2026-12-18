@@ -80,6 +80,9 @@ pub enum Event {
     /// The config's zone cannot be read and no zone has been set: no calendar can be
     /// subscribed, so every followed calendar is failed.
     CalendarsWithoutZone,
+    /// Every calendar is asked again, for the window that starts at this time: the answers held
+    /// are for another window.
+    CalendarsAsked(String),
 }
 
 /// What to do after a message or a tick.
@@ -455,6 +458,8 @@ impl<'a> Session<'a> {
         let until = window.moves_at.duration_since(wall);
         let wait = Duration::try_from(until).unwrap_or(Duration::ZERO);
         self.calendars.moves_at = Some(now + wait + MIDNIGHT_MARGIN);
+        step.events
+            .push(Event::CalendarsAsked(window.start.clone()));
         for i in 0..self.calendars.lanes.len() {
             self.unsubscribe_calendar(i, now, step);
             self.send_calendar(i, &window, now, step);

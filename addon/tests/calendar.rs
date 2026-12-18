@@ -595,10 +595,16 @@ mod client {
         let fake = Fake::start(vec![Serve]).await;
         // Two seconds before midnight in Berlin.
         let mut rig = follow_from(&fake, &[FAMILY, WORK], "2026-12-17T22:59:58Z");
-        rig.answers_are(|a| a.len() == 2).await;
+        let day = rig.answers_are(|a| a.len() == 2).await;
+        assert_eq!(day.window(), Some("2026-12-17T00:00:00+01:00"));
         let first = subscriptions(&fake);
         assert_eq!(first[0]["start"], "2026-12-17T00:00:00+01:00");
         until_subscriptions(&fake, 4).await;
+        // The answers of the new day are for the new window.
+        let next = rig
+            .answers_are(|a| a.window() == Some("2026-12-18T00:00:00+01:00") && a.len() == 2)
+            .await;
+        assert_eq!(next.len(), 2);
         let got = subscriptions(&fake);
         assert_eq!(got.len(), 4);
         for m in &got[2..] {

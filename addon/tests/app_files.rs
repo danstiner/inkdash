@@ -40,7 +40,13 @@ fn keys(text: &str, key: &str, indent: usize) -> Vec<String> {
 fn the_schema_lists_what_options_reads() {
     let text = config();
     assert_eq!(keys(&text, "schema", 2), Options::NAMES);
-    assert_eq!(keys(&text, "options", 2), Options::NAMES);
+    // The old weather option has no default: it is set only by an install that had it.
+    let current: Vec<&str> = Options::NAMES
+        .iter()
+        .copied()
+        .filter(|name| *name != "weather_entity")
+        .collect();
+    assert_eq!(keys(&text, "options", 2), current);
     assert_eq!(
         &block(&text, "schema")[..3],
         [
@@ -53,7 +59,12 @@ fn the_schema_lists_what_options_reads() {
         &block(&text, "options")[..3],
         [r#"device_token: """#, "log_level: info", "updates: packs"]
     );
-    assert!(!text.contains("weather_entity"));
+    assert!(block(&text, "schema").contains(&"weather_entity: str?".to_string()));
+    assert!(
+        !block(&text, "options")
+            .iter()
+            .any(|l| l.starts_with("weather_entity"))
+    );
 }
 
 #[test]

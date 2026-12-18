@@ -44,10 +44,16 @@ pub struct Shaped {
 }
 
 impl Shaped {
-    /// Whether the two give the device the same calendar: the problems are not sent.
+    /// Whether the two give the device the same calendar: what is sent, and nothing else. The
+    /// problems are not sent, and nor is a title past its cut.
     pub fn same_calendar(&self, other: &Shaped) -> bool {
-        (self.date, self.days, self.event_counts, &self.events)
-            == (other.date, other.days, other.event_counts, &other.events)
+        (self.date, self.days, self.event_counts) == (other.date, other.days, other.event_counts)
+            && self.events.len() == other.events.len()
+            && self
+                .events
+                .iter()
+                .zip(&other.events)
+                .all(|(a, b)| a.event() == b.event())
     }
 
     /// The events as the wire takes them.
@@ -79,7 +85,7 @@ pub struct Problems {
 
 impl Problems {
     /// Logs the counts: a warning when there are some and they differ from `last`, the counts
-    /// of the widget's last rebuild, and a trace otherwise.
+    /// of the last shaping, and a trace otherwise.
     pub fn log(&self, last: &Problems) {
         let Problems {
             failed,
@@ -95,6 +101,17 @@ impl Problems {
                 "calendar: {failed} calendars failed, {unusable} events unusable, {left_out} left out"
             );
         }
+    }
+}
+
+/// How many events of the answer cannot be used, whatever the window.
+pub fn unusable(answer: &Answer) -> usize {
+    match answer {
+        Answer::Failed => 0,
+        Answer::Events(raws) => raws
+            .iter()
+            .filter(|raw| matches!(read(raw), Read::Unusable))
+            .count(),
     }
 }
 
@@ -1023,5 +1040,33 @@ mod tests {
         assert_eq!(s.events.len(), 1);
         let events = s.events();
         assert_eq!(s.calendar(&events).days, 2);
+    }
+
+    #[test]
+    fn only_what_goes_on_the_wire_tells_two_calendars_apart() {
+        let long = |tail: &str| {
+            let title = format!("{}{tail}", "a".repeat(TITLE_MAX));
+            shaped(json!([timed(
+                "2026-12-17T09:00:00+01:00",
+                "2026-12-17T10:00:00+01:00",
+                &title
+            )]))
+        };
+        // The titles differ past the cut and are the same on the wire.
+        let (one, two) = (long("x"), long("y"));
+        assert_ne!(one, two);
+        assert!(one.same_calendar(&two));
+        // A different title before the cut, a different status and a different time are sent.
+        let titled = |title: &str, status: &str, start: &str| {
+            shaped(json!([{"start": start, "end": "2026-12-17T11:00:00+01:00",
+                           "summary": title, "all_day": false, "status": status}]))
+        };
+        let base = titled("one", "confirmed", "2026-12-17T09:00:00+01:00");
+        assert!(base.same_calendar(&titled("one", "confirmed", "2026-12-17T09:00:00+01:00")));
+        assert!(!base.same_calendar(&titled("two", "confirmed", "2026-12-17T09:00:00+01:00")));
+        assert!(!base.same_calendar(&titled("one", "tentative", "2026-12-17T09:00:00+01:00")));
+        assert!(!base.same_calendar(&titled("one", "confirmed", "2026-12-17T09:30:00+01:00")));
+        // Another number of events is another calendar.
+        assert!(!base.same_calendar(&shaped(json!([]))));
     }
 }
