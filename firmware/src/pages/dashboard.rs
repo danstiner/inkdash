@@ -130,8 +130,8 @@ impl Live {
             offline,
             updating,
         };
-        let text = dashboard::clock_text(&seen, &mut self.widest);
         let layout = Layout::of(state.as_ref());
+        let text = dashboard::clock_text_on(&seen, &layout, &mut self.widest);
         // What the time alone changes is what the widgets on the layout say of themselves: the
         // clock's digits and labels on the minute, the weather's days at a local midnight or a
         // change of offset, its reading at the minute its times are rounded to, and a

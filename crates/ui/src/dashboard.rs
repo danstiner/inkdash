@@ -47,6 +47,16 @@ pub struct ClockText {
     pub date: String,
 }
 
+/// The clock's text for what is drawn: the text of `clock_text` when `layout` has a clock, and
+/// none otherwise, as no time on the panel changes with the minute then.
+pub fn clock_text_on(seen: &Seen, layout: &Layout, widest: &mut Widest) -> ClockText {
+    if layout.has_clock() {
+        clock_text(seen, widest)
+    } else {
+        ClockText::default()
+    }
+}
+
 pub fn clock_text(seen: &Seen, widest: &mut Widest) -> ClockText {
     let day = shown(seen);
     let (time, widest_hours, widest_minutes) = match state_now(seen) {
@@ -386,17 +396,20 @@ pub fn wait_until(due: UtcSeconds, now: UtcMillis) -> Duration {
 /// When the dashboard next changes by itself after `seen.now`: the earliest of what the widgets
 /// of `layout` say of themselves. The clock changes at the next minute; each calendar slot and
 /// the weather at their own times (`Calendars::changes_at`, `weather::changes_at`). None before
-/// a state and a clock reading, and when nothing on the layout changes with time alone.
+/// a state and a clock reading, and when nothing on the layout changes with time alone. It is
+/// always after `seen.now`, so a widget that names a time already past cannot keep the loop
+/// from waiting.
 pub fn next_change(seen: &Seen, layout: &Layout, calendars: &Calendars) -> Option<UtcSeconds> {
     let (state, now) = state_now(seen)?;
     let clock = layout.has_clock().then(|| now.next_minute());
     let weather = slots::weather(state)
         .filter(|_| layout.has_weather())
         .and_then(|forecast| weather::changes_at(&forecast, &state.context.tz, now));
-    [clock, weather, calendars.changes_at(seen, layout)]
+    let earliest = [clock, weather, calendars.changes_at(seen, layout)]
         .into_iter()
         .flatten()
-        .min()
+        .min()?;
+    Some(earliest.max(now + 1))
 }
 
 /// What the weather says at `seen.now`: none before a state and a clock reading, and none when
@@ -975,10 +988,8 @@ mod tests {
         };
         let read = home(vec![(overview::TOP_2, forecast(Some(reading)))], 13);
         let shown_for = protocol::weather::CURRENT_SHOWN_FOR_S;
-        assert_eq!(
-            next(&read, at(9, 30)),
-            Some(at(9, 0) + (shown_for + 1)).map(|t| t.minute_at_or_after())
-        );
+        assert_eq!(shown_for, 12 * HOUR_S);
+        assert_eq!(next(&read, at(9, 30)), Some(at(21, 1)));
         // A reading not yet shown starts the wake before it does.
         assert_eq!(next(&read, at(8, 0)), Some(at(8, 55)));
         // A forecast that is stale gives nothing.
@@ -1032,5 +1043,69 @@ mod tests {
             next(&mixed(forecast(Some(reading))), at(8, 0)),
             Some(at(8, 55))
         );
+    }
+
+    #[test]
+    fn a_clock_in_a_slot_that_cannot_draw_it_gives_no_minute() {
+        let events = [timed(at(8, 50), 30, "A")];
+        let refused = home(
+            vec![
+                (overview::MIDDLE_2, clock_widget()),
+                (overview::MIDDLE_1, calendar(&events)),
+            ],
+            13,
+        );
+        assert_eq!(
+            next(&refused, UtcSeconds(9 * HOUR_S + 30 * 60 + 17)),
+            Some(UtcSeconds(DAY_S))
+        );
+    }
+
+    #[test]
+    fn a_wake_is_after_now_even_when_a_zone_change_puts_midnight_in_the_past() {
+        // Twelve hours ahead until the 2nd of January 00:00Z, then twelve behind: the local
+        // date at 01:00Z is the 1st, whose next midnight by the old offset is already past.
+        let mut home = home(
+            vec![
+                (overview::TOP_2, forecast(None)),
+                (overview::MIDDLE_1, calendar(&[])),
+            ],
+            13,
+        );
+        home.state.context.tz = TimeZone {
+            offset_s: 12 * 3600,
+            next: Some(protocol::TimeZoneChange {
+                at: UtcSeconds(DAY_S),
+                offset_s: -12 * 3600,
+            }),
+        };
+        let now = UtcSeconds(DAY_S + HOUR_S);
+        let wake = next(&home, now).unwrap();
+        assert!(wake > now, "{wake:?}");
+    }
+
+    #[test]
+    fn the_clock_is_read_only_for_a_layout_with_one() {
+        let events = [timed(at(8, 50), 30, "A")];
+        let clock_text_at = |home: &Home, minute: i64| {
+            let seen = Seen {
+                state: Some(&home.state),
+                now: Some(UtcMillis((9 * HOUR_S + minute * 60) * 1000)),
+                ..Seen::default()
+            };
+            clock_text_on(&seen, &Layout::of(seen.state), &mut widest())
+        };
+        let calendar_only = home(vec![(overview::MIDDLE_1, calendar(&events))], 13);
+        assert_eq!(clock_text_at(&calendar_only, 30), ClockText::default());
+        assert_eq!(
+            clock_text_at(&calendar_only, 30),
+            clock_text_at(&calendar_only, 31)
+        );
+        let with_clock = home(vec![(overview::TOP_1, clock_widget())], 13);
+        assert_ne!(
+            clock_text_at(&with_clock, 30),
+            clock_text_at(&with_clock, 31)
+        );
+        assert_ne!(clock_text_at(&with_clock, 30), ClockText::default());
     }
 }
