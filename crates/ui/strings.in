@@ -38,5 +38,5 @@
     ("pack_calendar_tomorrow", "Tomorrow"),
     ("pack_calendar_no_title", "No title"),
     ("pack_calendar_more", "+{} more"),
-    ("pack_calendar_until", "until {}"),
+    ("pack_calendar_until", " until {}"),
 ]

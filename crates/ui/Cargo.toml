@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 localepack = { path = "../localepack" }
+log = "0.4.35"
 protocol = { path = "../protocol" }
 render = { path = "../render" }
 zeno = "0.3.3"

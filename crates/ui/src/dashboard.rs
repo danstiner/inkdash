@@ -288,7 +288,7 @@ pub struct Sample {
 
 impl Sample {
     /// A sample for `app`, which `show` then gives all of it. The calendars' time column is
-    /// measured here.
+    /// measured here. The sample's calendar words are the built-in English ones.
     pub fn new(app: &App) -> Self {
         let home = sample_state();
         let mut calendars = Calendars::new(app, None);

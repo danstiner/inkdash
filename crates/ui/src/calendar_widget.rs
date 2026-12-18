@@ -272,6 +272,8 @@ struct Day {
     len: usize,
     /// The day's texts, not its rows, have not been given to the model yet.
     stale: bool,
+    /// The log has said that rows were dropped.
+    overflowed: bool,
     model: Rc<VecModel<CalendarRow>>,
 }
 
@@ -285,6 +287,7 @@ impl Day {
             rows: (0..rows).map(|_| Row::new()).collect(),
             len: 0,
             stale: false,
+            overflowed: false,
             model: Rc::new(VecModel::from(Vec::with_capacity(rows))),
         }
     }
@@ -307,7 +310,11 @@ impl Day {
                             let _ = write_time(writer.lead, writer.locale, m, None);
                         }
                         Lead::Until(m) => {
-                            writer.until.push(' ');
+                            // A pattern without `{}` is a malformed pack string: it shows as it is.
+                            debug_assert!(
+                                row.until.contains("{}"),
+                                "the until pattern has no {{}}"
+                            );
                             for (i, part) in row.until.split("{}").enumerate() {
                                 if i > 0 {
                                     let _ = write_time(writer.until, writer.locale, m, None);
@@ -319,6 +326,14 @@ impl Day {
                     if let Some(kept) = self.rows.get_mut(len) {
                         changed |= kept.keep(writer.lead, row.title, writer.until);
                         len += 1;
+                    } else {
+                        debug_assert!(false, "a day was given more rows than it holds");
+                        if !self.overflowed {
+                            self.overflowed = true;
+                            log::warn!(
+                                "a calendar day was given more rows than it holds; the rest are dropped"
+                            );
+                        }
                     }
                 }
                 Line::More(count) => {
@@ -474,6 +489,8 @@ struct LeadColumn {
     key: String,
     scratch: String,
     width: f32,
+    /// `width` was measured for `key`.
+    measured: bool,
     /// The app has not been given this width yet.
     stale: bool,
 }
@@ -484,6 +501,7 @@ impl LeadColumn {
             key: String::with_capacity(ROOM * 2),
             scratch: String::with_capacity(ROOM * 2),
             width: 0.0,
+            measured: false,
             stale: false,
         }
     }
@@ -493,7 +511,7 @@ impl LeadColumn {
     fn keep(&mut self, locale: Option<&Locale<'_>>, measure: &impl Fn(&str) -> f32) -> bool {
         let mut key = std::mem::take(&mut self.scratch);
         write_key(&mut key, locale);
-        if key == self.key && self.width > 0.0 {
+        if key == self.key && self.measured {
             self.scratch = key;
             return false;
         }
@@ -502,6 +520,7 @@ impl LeadColumn {
         self.scratch = key;
         let changed = width != self.width;
         self.width = width;
+        self.measured = true;
         self.stale |= changed;
         changed
     }

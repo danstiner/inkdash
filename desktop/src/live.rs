@@ -250,6 +250,7 @@ impl Window {
         app.set_view(ui::View::Dashboard);
         app.show().expect("the window shows");
         let widest = Widest::new(app.measure_clock_digits());
+        // The calendar words are the built-in English ones.
         let calendars = Calendars::new(&app, None);
         Window {
             surface,
