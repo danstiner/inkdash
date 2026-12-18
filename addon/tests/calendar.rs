@@ -537,7 +537,7 @@ mod client {
         assert_eq!(list[0].field("uid"), Some(&Value::from("invented-1")));
         fake.push_calendar(FAMILY, "calendar_changed");
         let got = rig
-            .answers_are(|a| matches!(&a[FAMILY], Answer::Events(l) if l.len() == 1))
+            .answers_are(|a| matches!(a.get(FAMILY), Some(Answer::Events(l)) if l.len() == 1))
             .await;
         assert_eq!(events(&got, FAMILY), ["Invented dinner"]);
         // The other calendar is as it was.
@@ -553,7 +553,9 @@ mod client {
         assert_eq!(got[FAMILY], Answer::Failed);
         assert_eq!(events(&got, WORK).len(), 2);
         fake.push_calendar(FAMILY, "calendar_changed");
-        let got = rig.answers_are(|a| a[FAMILY] != Answer::Failed).await;
+        let got = rig
+            .answers_are(|a| a.get(FAMILY).is_some_and(|x| *x != Answer::Failed))
+            .await;
         assert_eq!(events(&got, FAMILY), ["Invented dinner"]);
         // The connection stayed.
         assert_eq!(fake.connects.lock().unwrap().len(), 1);
@@ -580,7 +582,9 @@ mod client {
         assert_eq!(events(&got, WORK).len(), 2);
         // The entity has come back, as after a restart of Home Assistant.
         fake.set_calendar(FAMILY, "calendar_events");
-        let got = rig.answers_are(|a| a[FAMILY] != Answer::Failed).await;
+        let got = rig
+            .answers_are(|a| a.get(FAMILY).is_some_and(|x| *x != Answer::Failed))
+            .await;
         assert_eq!(events(&got, FAMILY).len(), 2);
         let family: Vec<_> = subscriptions(&fake)
             .into_iter()
@@ -595,10 +599,16 @@ mod client {
         let fake = Fake::start(vec![Serve]).await;
         // Two seconds before midnight in Berlin.
         let mut rig = follow_from(&fake, &[FAMILY, WORK], "2026-12-17T22:59:58Z");
-        rig.answers_are(|a| a.len() == 2).await;
+        let day = rig.answers_are(|a| a.len() == 2).await;
+        assert_eq!(day.window(), Some("2026-12-17T00:00:00+01:00"));
         let first = subscriptions(&fake);
         assert_eq!(first[0]["start"], "2026-12-17T00:00:00+01:00");
         until_subscriptions(&fake, 4).await;
+        // The answers of the new day are for the new window.
+        let next = rig
+            .answers_are(|a| a.window() == Some("2026-12-18T00:00:00+01:00") && a.len() == 2)
+            .await;
+        assert_eq!(next.len(), 2);
         let got = subscriptions(&fake);
         assert_eq!(got.len(), 4);
         for m in &got[2..] {
@@ -653,7 +663,7 @@ mod client {
         );
         // The new subscriptions answer.
         fake.push_calendar(FAMILY, "calendar_changed");
-        rig.answers_are(|a| matches!(&a[FAMILY], Answer::Events(l) if l.len() == 1))
+        rig.answers_are(|a| matches!(a.get(FAMILY), Some(Answer::Events(l)) if l.len() == 1))
             .await;
     }
 

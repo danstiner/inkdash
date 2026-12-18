@@ -6,10 +6,12 @@ use protocol::Secret;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
-use crate::ha::states::{EntityId, States};
+use crate::ha::calendar::Answers;
+use crate::ha::states::States;
 use crate::ha::{self, Home};
 use crate::server::{self, Timing};
 use crate::update::Offering;
+use crate::widgets::Widgets;
 use crate::{home, shape};
 
 /// Where the home's time zone comes from.
@@ -17,11 +19,12 @@ pub enum Source {
     HomeAssistant {
         url: String,
         token: Secret,
-        /// The weather entity whose forecast the screen shows; none for no weather.
-        weather_entity: Option<EntityId>,
+        /// What fills the screen's slots.
+        widgets: Widgets,
     },
-    /// No Home Assistant: the home stays as given.
-    Fixed(Home),
+    /// No Home Assistant: the home stays as given, and the screen shows the clock if `widgets`
+    /// has one. It has no weather or calendars to show.
+    Fixed { home: Home, widgets: Widgets },
 }
 
 pub struct Parts<N> {
@@ -50,23 +53,31 @@ where
         offering,
     } = parts;
     let (home_tx, home_rx) = watch::channel(match &source {
-        Source::Fixed(home) => home.clone(),
+        Source::Fixed { home, .. } => home.clone(),
         Source::HomeAssistant { .. } => Home::default(),
     });
     let (zone_tx, zone_rx) = watch::channel(TimeZone::UTC);
     let (state_tx, state_rx) = watch::channel(None);
     let (periods_tx, periods_rx) = watch::channel(None);
     let (states_tx, states_rx) = watch::channel(States::default());
-    let weather_source = match &source {
-        Source::HomeAssistant {
-            weather_entity: Some(entity),
-            ..
-        } => Some(home::WeatherSource {
-            entity: entity.clone(),
-            periods: periods_rx,
-            states: states_rx,
-        }),
-        _ => None,
+    let (answers_tx, answers_rx) = watch::channel(Answers::new());
+    let widgets = match &source {
+        Source::HomeAssistant { widgets, .. } => home::Sources {
+            clock: widgets.clock,
+            weather: widgets.weather.clone().map(|entity| home::WeatherSource {
+                entity,
+                periods: periods_rx,
+                states: states_rx,
+            }),
+            calendars: (!widgets.calendars.is_empty()).then(|| home::CalendarSource {
+                widgets: widgets.calendars.clone(),
+                answers: answers_rx,
+            }),
+        },
+        Source::Fixed { widgets, .. } => home::Sources {
+            clock: widgets.clock,
+            ..home::Sources::clock_only()
+        },
     };
     let context_now = now.clone();
     let serving = server::serve(
@@ -77,25 +88,41 @@ where
         timing,
         offering,
     );
-    let shaping = home::run(home_rx, zone_tx, state_tx, weather_source, now);
+    let wall = now.clone();
+    let shaping = home::run(home_rx, zone_tx, state_tx, widgets, now);
     let client = async {
         match source {
             Source::HomeAssistant {
                 url,
                 token,
-                weather_entity,
+                widgets,
             } => {
-                let weather = weather_entity.map(|entity| ha::Weather {
+                let weather = widgets.weather.clone().map(|entity| ha::Weather {
                     entity,
                     out: periods_tx,
                     retry_first: ha::session::FORECAST_RETRY_FIRST,
                 });
-                let ended =
-                    ha::run(&url, token, home_tx, states_tx, Vec::new(), weather, None).await;
+                let followed = widgets.calendar_entities();
+                let calendars = (!followed.is_empty()).then(|| ha::Calendars {
+                    entities: followed,
+                    out: answers_tx,
+                    retry_first: ha::session::CALENDAR_RETRY_FIRST,
+                    wall: Box::new(wall),
+                });
+                let ended = ha::run(
+                    &url,
+                    token,
+                    home_tx,
+                    states_tx,
+                    Vec::new(),
+                    weather,
+                    calendars,
+                )
+                .await;
                 format!("the Home Assistant client ended: {ended:?}")
             }
             // The sender stays, so the fixed home stays the home.
-            Source::Fixed(_) => std::future::pending().await,
+            Source::Fixed { .. } => std::future::pending().await,
         }
     };
     tokio::select! {

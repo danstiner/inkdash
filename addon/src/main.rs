@@ -137,18 +137,17 @@ fn run() -> Result<(), String> {
         protocol::CURRENT
     );
     log::info!(
-        "options: device_token set ({:?}), log level {}, updates {}, weather entity {}",
+        "options: device_token set ({:?}), log level {}, updates {}, widgets {:?}",
         options.device_token,
         options.log_level,
         options.updates,
-        if options.weather_entity.is_some() {
-            "set"
-        } else {
-            "not set"
-        }
+        options.widgets
     );
-    if args.home.is_some() && options.weather_entity.is_some() {
-        log::warn!("the option weather_entity needs Home Assistant; no weather is sent");
+    let widgets = &options.widgets;
+    if args.home.is_some() && (widgets.weather.is_some() || !widgets.calendars.is_empty()) {
+        log::warn!(
+            "the weather and calendars of the option widgets need Home Assistant; they are left out"
+        );
     }
     if writable(&args.data) {
         log::info!("{}: writable", args.data.display());
@@ -197,9 +196,12 @@ fn run() -> Result<(), String> {
             (Some(token), _) => Source::HomeAssistant {
                 url: args.ha_url.clone(),
                 token,
-                weather_entity: options.weather_entity,
+                widgets: options.widgets,
             },
-            (None, fixed) => Source::Fixed(fixed.unwrap_or_default()),
+            (None, fixed) => Source::Fixed {
+                home: fixed.unwrap_or_default(),
+                widgets: options.widgets,
+            },
         };
         let mut running = Box::pin(app::run(Parts {
             listener,

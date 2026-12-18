@@ -94,7 +94,7 @@ pub async fn run(
         if let Some(calendars) = &calendars {
             calendars
                 .out
-                .send_if_modified(|a| !std::mem::take(a).is_empty());
+                .send_if_modified(|a| std::mem::take(a) != Answers::new());
             said.calendars_failed = None;
             said.calendar_refused.clear();
             said.calendar_odd.clear();
@@ -316,6 +316,11 @@ fn publish(events: Vec<Event>, out: &Out, counted: &mut bool, said: &mut Said) -
                         );
                     }
                     keep_answer(entity, Answer::Failed, calendars, said);
+                }
+            }
+            Event::CalendarsAsked(window) => {
+                if let Some(calendars) = calendars {
+                    calendars.out.send_modify(|held| held.ask(&window));
                 }
             }
             Event::CalendarsWithoutZone => {

@@ -1,7 +1,7 @@
 name: inkDash
 version: 0.1.0
 slug: inkdash
-description: Sends the inkDash e-paper screen the date and the weather for your home.
+description: Sends the inkDash e-paper screen the date, the weather and the calendars of your home.
 arch:
   - amd64
 startup: services
@@ -13,9 +13,15 @@ options:
   device_token: ""
   log_level: info
   updates: packs
-  weather_entity: ""
+  widgets:
+    - widget: clock
 schema:
   device_token: password
   log_level: list(debug|info|warning|error)
   updates: list(off|packs|all)
   weather_entity: str?
+  widgets:
+    - widget: list(clock|weather|calendar)?
+      entity: str?
+      calendars:
+        - str?

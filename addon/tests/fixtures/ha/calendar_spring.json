@@ -1,0 +1,7 @@
+{"id":0,"type":"event","event":{"events":[
+{"start":"2026-03-07T23:00:00-05:00","end":"2026-03-08T00:30:00-05:00","summary":"Invented late show","all_day":false},
+{"start":"2026-03-08T01:30:00-05:00","end":"2026-03-08T03:30:00-04:00","summary":"Invented across the gap","all_day":false},
+{"start":"2026-03-08T22:00:00-04:00","end":"2026-03-09T00:00:00-04:00","summary":"Invented evening","all_day":false},
+{"start":"2026-03-08","end":"2026-03-10","summary":"Invented trip","all_day":true},
+{"start":"2026-03-09T00:30:00-04:00","end":"2026-03-09T01:00:00-04:00","summary":"Invented dawn","all_day":false}
+]}}
