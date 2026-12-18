@@ -79,7 +79,7 @@ fn reading_and_writing_a_calendar_allocates_nothing() {
             title: &TITLE[..(i as usize % 40)],
         })
         .collect();
-    let sent = state(&events, [0, 1, 2, 3]);
+    let sent = state(&events, [EVENTS_MAX as u16, 0, 0, 0]);
     let bytes = encode(&ToDevice::State(sent));
     let mut buf = [0_u8; 8192];
 
@@ -108,13 +108,25 @@ fn reading_and_writing_a_calendar_allocates_nothing() {
             }
         }
     }
+    let mut on_days = 0;
+    if let Ok(Read::Message(ToDevice::State(s))) = &read {
+        for slot in s.slots.iter() {
+            if let Widget::Calendar(c) = slot.widget {
+                for i in 0..usize::from(c.days) {
+                    on_days += c.day_events(i, s.context.tz).count();
+                }
+            }
+        }
+    }
     let written = match &read {
         Ok(Read::Message(m)) => encode_into(std::hint::black_box(m), &mut buf).unwrap(),
         _ => 0,
     };
     let allocations = calls() - before;
-    assert_eq!((seen, counted), (EVENTS_MAX, 6));
+    assert_eq!((seen, counted), (EVENTS_MAX, EVENTS_MAX));
     assert_eq!(titles, (0..EVENTS_MAX).map(|i| i % 40).sum::<usize>());
+    // Every event is on the first day.
+    assert_eq!(on_days, EVENTS_MAX);
     assert_eq!(written, bytes.len());
     assert_eq!(buf[..written], bytes[..]);
     assert_eq!(allocations, 0, "a calendar must not touch the heap");

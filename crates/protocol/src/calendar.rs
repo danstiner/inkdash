@@ -7,7 +7,7 @@ use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
 use crate::state::{has_item, skip_rest};
-use crate::time::{Date, UtcSeconds};
+use crate::time::{Date, TimeZone, UtcSeconds};
 
 /// The calendar widget: the events of the house's local days from `date`, one count for each
 /// day.
@@ -30,10 +30,11 @@ pub struct Calendar<'a> {
     /// How many events each day has. A count past `days` is 0 and means nothing.
     ///
     /// The add-on may leave events of a day out of [`Calendar::events`]; a day's count says how
-    /// many that day has in all, so a reader takes a day's left-out events as its count less the
-    /// events it has for that day, at least 0. A day may hold up to [`EVENTS_MAX`] events, as an
-    /// event on several days counts on each. The wire cannot check the counts against the
-    /// events, as that needs the house's time zone.
+    /// many that day has in all. A reader that draws a day walks its events once
+    /// ([`Calendar::day_events`]) and takes what it did not draw, those left out included, as
+    /// the day's count less the events it drew, at least 0. A day may hold up to
+    /// [`EVENTS_MAX`] events, as an event on several days counts on each. The wire cannot check
+    /// the counts against the events, as that needs the house's time zone.
     ///
     /// A reader takes up to [`DAYS_MAX`] counts and skips any more, which a later minor may
     /// send.
@@ -51,6 +52,27 @@ pub const EVENTS_MAX: usize = 80;
 
 /// The longest title an event carries, in bytes. The add-on cuts a longer one at a character.
 pub const TITLE_MAX: usize = 40;
+
+impl<'a> Calendar<'a> {
+    /// The events on day `i`, which is the date `date` plus `i`, in the order of
+    /// [`Event`]. A day the calendar does not cover, from `days` on, has none. Nothing is
+    /// allocated.
+    ///
+    /// A day may yield more events than any per-day number the add-on keeps to, up to
+    /// [`EVENTS_MAX`], as an event on several days is on each. A reader that sizes a store
+    /// for one day must allow for that.
+    pub fn day_events(
+        &self,
+        i: usize,
+        zone: TimeZone,
+    ) -> impl Iterator<Item = Event<'a>> + use<'a> {
+        let covered = i < usize::from(self.days);
+        let date = self.date.saturating_add(if covered { i as i64 } else { 0 });
+        self.events
+            .iter()
+            .filter(move |event| covered && event.is_on(date, zone))
+    }
+}
 
 impl<C> Encode<C> for Calendar<'_> {
     fn encode<W: Write>(
@@ -125,7 +147,8 @@ fn decode_counts(d: &mut Decoder<'_>) -> Result<(u8, [u16; DAYS_MAX]), decode::E
 ///
 /// Encoded as `[kind, a, b, title]`. `kind` has bit 0 set for an all-day event and bit 1 for a
 /// tentative one. A timed event's `a` is its start and `b` its duration in minutes, both in 32
-/// bits; an all-day event's `a` is its date and `b` its days, both in 16.
+/// bits; an all-day event's `a` is its date and `b` its days, both in 16, and its days are at
+/// least 1.
 ///
 /// A reader takes an array of four or more items and skips those after the fourth, and reads
 /// only the two bits of `kind`, so a later minor can add a field or a flag without an older
@@ -148,8 +171,8 @@ pub enum When {
         /// The event's length in whole minutes.
         duration_min: u32,
     },
-    /// Whole local days from a date. The date is within 16 unsigned bits, which is up to the
-    /// year 2149.
+    /// Whole local days from a date, at least 1. The date is within 16 unsigned bits, which is
+    /// up to the year 2149.
     AllDay { date: Date, days: u16 },
 }
 
@@ -157,6 +180,34 @@ const ALL_DAY: u8 = 1;
 const TENTATIVE: u8 = 2;
 
 impl Event<'_> {
+    /// The first and last local date the event is on, both included.
+    ///
+    /// A timed event runs from its start for its length, end excluded, so one that ends at
+    /// midnight is not on the next day. One of no length is on the day of its start. An
+    /// all-day event is on each of its dates, which are at least one.
+    pub fn dates(&self, zone: TimeZone) -> (Date, Date) {
+        match self.when {
+            When::Timed {
+                start,
+                duration_min,
+            } => {
+                let first = zone.date_at(start);
+                if duration_min == 0 {
+                    return (first, first);
+                }
+                let end = start + i64::from(duration_min) * 60;
+                (first, zone.date_at(end - 1))
+            }
+            When::AllDay { date, days } => (date, date.saturating_add(i64::from(days) - 1)),
+        }
+    }
+
+    /// Whether the event is on `date`, by [`Event::dates`].
+    pub fn is_on(&self, date: Date, zone: TimeZone) -> bool {
+        let (first, last) = self.dates(zone);
+        first <= date && date <= last
+    }
+
     fn check(&self) -> Result<(), &'static str> {
         if self.title.len() > TITLE_MAX {
             return Err("event title too long");
@@ -168,6 +219,7 @@ impl Event<'_> {
             When::AllDay { date, .. } if u16::try_from(date.0).is_err() => {
                 Err("event date does not fit 16 bits")
             }
+            When::AllDay { days: 0, .. } => Err("all-day event of no days"),
             _ => Ok(()),
         }
     }
