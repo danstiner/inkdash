@@ -6,8 +6,7 @@ import { CalendarPlace, Space, Size, Type } from "../design/tokens.slint";
 import { Body, BodyLarge, BodyRegular, BodySecondary } from "../design/type.slint";
 import { SectionLabel } from "../design/text.slint";
 
-// One day's texts, and how many of its rows hold an event: the model of rows holds blank ones
-// after them. A part that is not `shown` takes no room: the day itself, its "+N more" line
+// One day's texts, and how many rows it has. A part that is not `shown` takes no room: the day itself, its "+N more" line
 // and its quote. An empty day's quote and its author take the place of the rows.
 export struct CalendarDay {
     shown: bool,
@@ -22,13 +21,10 @@ export struct CalendarDay {
 
 // One event's row. `lead` is its time, empty for an all-day event or one that began on an earlier
 // day; `suffix` follows the title, and only an event that began on an earlier day has one.
-// `title-width` is the title's box, and `elide` says the title is wider than it.
 export struct CalendarRow {
     lead: string,
     title: string,
     suffix: string,
-    title-width: length,
-    elide: bool,
 }
 
 export global CalendarText {
@@ -42,8 +38,9 @@ export global CalendarText {
 }
 
 // A time and the title, and after the title the words of an event that began on an earlier
-// day. `ui::calendar_widget` measures the title and gives it a box and an ellipsis only where
-// it needs one, so the words stay whole and follow a short title closely.
+// day. The title is cut short with an ellipsis when it does not leave room for the words, which
+// are always whole and are cut at the row's end. A row without words gives its title all the
+// room.
 component EventRow inherits Rectangle {
     in property <CalendarRow> event;
     property <length> title-column: CalendarText.lead-width + Space.s;
@@ -55,18 +52,17 @@ component EventRow inherits Rectangle {
         text: root.event.lead;
         vertical-alignment: center;
     }
-    BodyRegular {
+    title := BodyRegular {
         x: root.title-column;
-        width: root.event.title-width;
+        width: root.event.suffix == "" ? max(0, parent.width - self.x) : max(0, min(Size.up(self.preferred-width), parent.width - self.x - suffix.width));
         height: parent.height;
-        elide: root.event.elide;
+        elide: true;
         text: root.event.title;
         vertical-alignment: center;
     }
-    if root.event.suffix != "": BodyRegular {
-        x: root.title-column + root.event.title-width;
-        // The words are cut at the row's end when they do not fit; they never draw past it.
-        width: max(0, parent.width - self.x);
+    suffix := BodyRegular {
+        x: title.x + title.width;
+        width: root.event.suffix == "" ? 0 : min(Size.up(self.preferred-width), max(0, parent.width - root.title-column));
         height: parent.height;
         text: root.event.suffix;
         vertical-alignment: center;

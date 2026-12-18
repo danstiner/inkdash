@@ -137,7 +137,9 @@ impl Live {
         let weather = self.weather.update(dashboard::weather_view(&seen).as_ref());
         let layout = Layout::of(state.as_ref());
         let relaid = layout != self.layout;
-        let calendar = self.calendars.update(&seen, &layout, runner.next());
+        let calendar = self
+            .calendars
+            .update(&seen, &layout, &|text| runner.next().body_width(text));
         if text == self.drawn && !marked && !weather && !relaid && !calendar {
             if posted {
                 log::debug!("state: unchanged");

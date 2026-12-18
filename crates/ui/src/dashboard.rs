@@ -260,7 +260,7 @@ pub fn show(
     status.set_clock(has_clock);
     weather.update(weather_view(seen).as_ref());
     weather.apply(app);
-    calendars.update(seen, &layout, app);
+    calendars.update(seen, &layout, &|text| app.body_width(text));
     calendars.apply(app);
 }
 
@@ -287,15 +287,15 @@ pub struct Sample {
 }
 
 impl Sample {
-    /// A sample for `app`, which `show` then gives all of it. The calendars' time column and
-    /// titles are measured here.
+    /// A sample for `app`, which `show` then gives all of it. The calendars' time column is
+    /// measured here.
     pub fn new(app: &App) -> Self {
         let home = sample_state();
         let mut calendars = Calendars::new(app, None);
         calendars.update(
             &sample_seen(&home, SAMPLE_MINUTE),
             &Layout::of(Some(&home)),
-            app,
+            &|text| app.body_width(text),
         );
         Sample {
             home,

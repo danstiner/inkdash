@@ -14,7 +14,7 @@ use crate::App;
 use crate::calendar::{self, LINES_MAX, Lead, Line, List, View};
 use crate::dashboard::Seen;
 use crate::slots::{self, Layout, SLOTS};
-use crate::{CalendarDay, CalendarPlace, CalendarRow, CalendarText, Grid, Space};
+use crate::{CalendarDay, CalendarPlace, CalendarRow, CalendarText, Grid};
 
 /// The bytes made at start for a time, a count, a title's and an author's text. A longer text
 /// grows a buffer once.
@@ -27,24 +27,6 @@ const TEXT_ROOM: usize = 256;
 /// The most rows a slot holds: a panel keeps a label and a row for each line, and its model
 /// has `LINES_MAX` lines.
 const ROWS_MAX: usize = LINES_MAX - 1;
-
-/// The widths, in px, of texts in the two styles the widget measures.
-pub trait Measure {
-    /// The width of `text` in Body, the style of the time column.
-    fn body(&self, text: &str) -> f32;
-    /// The width of `text` in Body Regular, the style of titles and of the words after them.
-    fn body_regular(&self, text: &str) -> f32;
-}
-
-impl Measure for App {
-    fn body(&self, text: &str) -> f32 {
-        self.body_width(text)
-    }
-
-    fn body_regular(&self, text: &str) -> f32 {
-        self.body_regular_width(text)
-    }
-}
 
 /// What the calendar widgets show now.
 pub struct Shown {
@@ -110,7 +92,7 @@ impl Shown {
         let panels: [Option<Panel>; SLOTS] = std::array::from_fn(|slot| {
             let held = rows.of_slot(slot);
             (held > 0 && slots::can_draw(slot, crate::WidgetKind::Calendar))
-                .then(|| Panel::new(held, rows.width_of_slot(slot)))
+                .then(|| Panel::new(held))
         });
         Shown {
             pack,
@@ -132,12 +114,11 @@ impl Shown {
     }
 
     /// Keeps the texts each calendar slot of `layout` shows at `seen.now`, none for a slot with
-    /// no calendar to show. Returns whether anything changed. `measure` gives widths: Body for
-    /// the time column, which is measured only when the locale's way of writing times is not the
-    /// one it was measured for, and Body Regular for a title and the words after it, which are
-    /// measured only when they differ from the ones kept. It needs no app, and allocates
+    /// no calendar to show. Returns whether anything changed. `measure` gives the width of a
+    /// text in Body, the style of the time column, which is measured only when the locale's way
+    /// of writing times is not the one it was measured for. It needs no app, and allocates
     /// nothing when the texts fit the room made at start, the first look included.
-    pub fn update(&mut self, seen: &Seen, layout: &Layout, measure: &impl Measure) -> bool {
+    pub fn update(&mut self, seen: &Seen, layout: &Layout, measure: &impl Fn(&str) -> f32) -> bool {
         let at = seen.state.zip(seen.now.map(|now| now.seconds()));
         let locale = seen.state.and_then(|state| state.locale.as_ref());
         let mut changed = false;
@@ -163,7 +144,6 @@ impl Shown {
                 lead: &mut self.lead_text,
                 until: &mut self.until_text,
                 more: &mut self.more_text,
-                measure,
             };
             changed |= panel.keep(view.as_ref(), &mut writer);
         }
@@ -188,44 +168,30 @@ impl Shown {
         if !self.dirty {
             return;
         }
-        // A new time column moves every title's room.
-        let lead = self.lead.stale.then_some(self.lead.width);
-        if let Some(width) = lead {
-            text.set_lead_width(width);
+        if self.lead.stale {
+            text.set_lead_width(self.lead.width);
             self.lead.stale = false;
         }
-        let step = self.rows.step;
         for (slot, panel) in self.panels.iter_mut().enumerate() {
             let Some(panel) = panel else { continue };
-            let room = panel.width - self.lead.width - step;
-            panel
-                .today
-                .apply(slot, &self.days.today, room, lead.is_some());
-            panel
-                .tomorrow
-                .apply(slot, &self.days.tomorrow, room, lead.is_some());
+            panel.today.apply(slot, &self.days.today);
+            panel.tomorrow.apply(slot, &self.days.tomorrow);
         }
         self.dirty = false;
     }
 }
 
-/// How many rows each kind of slot holds, from its height, and the widths of the rows.
+/// How many rows each kind of slot holds, from its height.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rows {
     pub middle: usize,
     pub bottom: usize,
-    /// The width, in px, of the rows of a middle slot and of a bottom slot: the slot less the
-    /// inset on each side.
-    pub middle_width: f32,
-    pub bottom_width: f32,
-    /// The space, in px, between the time column and a title.
-    pub step: f32,
     /// How many rows an empty day's quote and its author take.
     pub quote_rows: usize,
 }
 
 impl Rows {
-    /// The rows and widths of the app's middle and bottom slots, from its tokens.
+    /// The rows of the app's middle and bottom slots, from its tokens.
     pub fn of(app: &App) -> Rows {
         let (grid, place) = (app.global::<Grid>(), app.global::<CalendarPlace>());
         let rows = |height: f32| {
@@ -233,13 +199,9 @@ impl Rows {
                 .unwrap_or(0)
                 .min(ROWS_MAX)
         };
-        let inset = place.get_inset();
         Rows {
             middle: rows(grid.get_middle_height()),
             bottom: rows(grid.get_bottom_height()),
-            middle_width: grid.invoke_span(4) - 2.0 * inset,
-            bottom_width: grid.invoke_span(3) - 2.0 * inset,
-            step: app.global::<Space>().get_s(),
             quote_rows: usize::try_from(place.get_quote_rows()).unwrap_or(0),
         }
     }
@@ -254,17 +216,6 @@ impl Rows {
             0
         }
     }
-
-    /// The width of the rows of `slot`; none for a slot that draws no calendar.
-    fn width_of_slot(&self, slot: usize) -> f32 {
-        if is_middle(slot) {
-            self.middle_width
-        } else if is_bottom(slot) {
-            self.bottom_width
-        } else {
-            0.0
-        }
-    }
 }
 
 fn is_middle(slot: usize) -> bool {
@@ -275,50 +226,40 @@ fn is_bottom(slot: usize) -> bool {
     (usize::from(BOTTOM_1.0)..=usize::from(BOTTOM_4.0)).contains(&slot)
 }
 
-/// The text a row's time, the words after its title and a count are written in, and what
-/// measures a title and those words.
-struct Writer<'a, 'l, M> {
+/// The text a row's time, the words after its title and a count are written in.
+struct Writer<'a, 'l> {
     locale: Option<&'a Locale<'l>>,
     lead: &'a mut String,
     until: &'a mut String,
     more: &'a mut String,
-    measure: &'a M,
 }
 
 /// The texts of one slot: its two days, made at start for the rows the slot holds.
 struct Panel {
     today: Day,
     tomorrow: Day,
-    /// The width of the slot's rows, in px.
-    width: f32,
 }
 
 impl Panel {
-    /// A panel for a slot of `rows` rows with `width` px to a row. TOMORROW has two rows fewer
+    /// A panel for a slot of `rows` rows. TOMORROW has two rows fewer
     /// than TODAY at most: TODAY keeps a row, and TOMORROW's label takes one.
-    fn new(rows: usize, width: f32) -> Self {
+    fn new(rows: usize) -> Self {
         Panel {
             today: Day::new(rows),
             tomorrow: Day::new(rows.saturating_sub(2)),
-            width,
         }
     }
 
     /// Keeps the days of `view`. Returns whether anything changed.
-    fn keep<M: Measure>(
-        &mut self,
-        view: Option<&View<'_>>,
-        writer: &mut Writer<'_, '_, M>,
-    ) -> bool {
+    fn keep(&mut self, view: Option<&View<'_>>, writer: &mut Writer<'_, '_>) -> bool {
         let today = view.map(|v| &v.today);
         let tomorrow = view.and_then(|v| v.tomorrow.as_ref());
         self.today.keep(today, writer) | self.tomorrow.keep(tomorrow, writer)
     }
 }
 
-/// One day's texts and rows. Its rows are a model made at start with a row for each the day can
-/// hold, blank after the ones the day has: a model that gains and loses rows makes Slint redraw
-/// far more than the rows.
+/// One day's texts and rows. Its rows are a model made at start with room for each row the day
+/// can hold, as long as the rows the day has.
 struct Day {
     shown: bool,
     label: String,
@@ -329,8 +270,6 @@ struct Day {
     rows: Vec<Row>,
     /// How many of `rows` the day has.
     len: usize,
-    /// How many rows at the start of the model hold a row of the day; the rest are blank.
-    given: usize,
     /// The day's texts, not its rows, have not been given to the model yet.
     stale: bool,
     model: Rc<VecModel<CalendarRow>>,
@@ -346,17 +285,12 @@ impl Day {
             rows: (0..rows).map(|_| Row::new()).collect(),
             len: 0,
             stale: false,
-            model: Rc::new(VecModel::from(vec![CalendarRow::default(); rows])),
-            given: 0,
+            model: Rc::new(VecModel::from(Vec::with_capacity(rows))),
         }
     }
 
     /// Keeps `list`, or nothing for a day with none. Returns whether anything changed.
-    fn keep<M: Measure>(
-        &mut self,
-        list: Option<&List<'_>>,
-        writer: &mut Writer<'_, '_, M>,
-    ) -> bool {
+    fn keep(&mut self, list: Option<&List<'_>>, writer: &mut Writer<'_, '_>) -> bool {
         let mut changed = false;
         let mut len = 0;
         let mut has_more = false;
@@ -383,7 +317,7 @@ impl Day {
                         }
                     }
                     if let Some(kept) = self.rows.get_mut(len) {
-                        changed |= kept.keep(writer.lead, row.title, writer.until, writer.measure);
+                        changed |= kept.keep(writer.lead, row.title, writer.until);
                         len += 1;
                     }
                 }
@@ -419,24 +353,25 @@ impl Day {
     }
 
     /// Gives the models what was kept since the last time: the day's row of `days` and its
-    /// rows. `room` is what a title has, in px; every row is given again when `relaid`, the time
-    /// column having moved the room.
-    fn apply(&mut self, slot: usize, days: &VecModel<CalendarDay>, room: f32, relaid: bool) {
+    /// rows, which are updated where they stay, pushed where they are new and removed where the
+    /// day has fewer.
+    fn apply(&mut self, slot: usize, days: &VecModel<CalendarDay>) {
         if self.stale {
             days.set_row_data(slot, self.slint());
             self.stale = false;
         }
-        for (at, row) in self.rows.iter_mut().enumerate() {
-            if at < self.len {
-                if row.stale || relaid || at >= self.given {
-                    self.model.set_row_data(at, row.slint(room));
-                    row.stale = false;
-                }
-            } else if at < self.given {
-                self.model.set_row_data(at, CalendarRow::default());
+        let given = self.model.row_count();
+        for (at, row) in self.rows.iter_mut().enumerate().take(self.len) {
+            if at >= given {
+                self.model.push(row.slint());
+            } else if row.stale {
+                self.model.set_row_data(at, row.slint());
             }
+            row.stale = false;
         }
-        self.given = self.len;
+        for at in (self.len..given).rev() {
+            self.model.remove(at);
+        }
     }
 
     fn slint(&self) -> CalendarDay {
@@ -488,14 +423,11 @@ impl Maybe {
     }
 }
 
-/// An event's row kept, with the widths of its title and the words after it, which are
-/// measured when the texts change and not again.
+/// An event's row kept.
 struct Row {
     lead: String,
     title: String,
     suffix: String,
-    title_width: f32,
-    suffix_width: f32,
     /// The model has not been given this row yet.
     stale: bool,
 }
@@ -506,62 +438,32 @@ impl Row {
             lead: String::with_capacity(ROOM),
             title: String::with_capacity(TEXT_ROOM),
             suffix: String::with_capacity(ROOM),
-            title_width: 0.0,
-            suffix_width: 0.0,
             stale: false,
         }
     }
 
-    /// Keeps the row if it differs from the row kept, measuring the texts that changed. Returns
-    /// whether it did.
-    fn keep(&mut self, lead: &str, title: &str, suffix: &str, measure: &impl Measure) -> bool {
+    /// Keeps the row if it differs from the row kept. Returns whether it did.
+    fn keep(&mut self, lead: &str, title: &str, suffix: &str) -> bool {
         let mut changed = false;
-        if self.lead != lead {
-            set(&mut self.lead, lead);
-            changed = true;
-        }
-        if self.title != title {
-            set(&mut self.title, title);
-            self.title_width = measure.body_regular(title);
-            changed = true;
-        }
-        if self.suffix != suffix {
-            set(&mut self.suffix, suffix);
-            self.suffix_width = if suffix.is_empty() {
-                0.0
-            } else {
-                measure.body_regular(suffix)
-            };
-            changed = true;
+        for (kept, new) in [
+            (&mut self.lead, lead),
+            (&mut self.title, title),
+            (&mut self.suffix, suffix),
+        ] {
+            if kept != new {
+                set(kept, new);
+                changed = true;
+            }
         }
         self.stale |= changed;
         changed
     }
 
-    /// The row for a title with `room` px to its right edge. A title is cut short with an
-    /// ellipsis only when it is wider than the room, which for a row with words after it is
-    /// what the words leave. The box of a title that has words after it is as wide as the title,
-    /// or as the room when that is less, so the words follow it closely and whole. A box is a
-    /// whole number of pixels.
-    fn slint(&self, room: f32) -> CalendarRow {
-        let suffix = self.suffix_width.ceil();
-        let title_room = if self.suffix.is_empty() {
-            room
-        } else {
-            room - suffix
-        }
-        .max(0.0);
-        let title_width = if self.suffix.is_empty() {
-            title_room
-        } else {
-            self.title_width.ceil().min(title_room)
-        };
+    fn slint(&self) -> CalendarRow {
         CalendarRow {
             lead: self.lead.as_str().into(),
             title: self.title.as_str().into(),
             suffix: self.suffix.as_str().into(),
-            title_width,
-            elide: self.title_width > title_room,
         }
     }
 }
@@ -588,14 +490,14 @@ impl LeadColumn {
 
     /// Measures the column again if `locale` writes times differently from the one measured
     /// last. Returns whether the width changed.
-    fn keep(&mut self, locale: Option<&Locale<'_>>, measure: &impl Measure) -> bool {
+    fn keep(&mut self, locale: Option<&Locale<'_>>, measure: &impl Fn(&str) -> f32) -> bool {
         let mut key = std::mem::take(&mut self.scratch);
         write_key(&mut key, locale);
         if key == self.key && self.width > 0.0 {
             self.scratch = key;
             return false;
         }
-        let width = widest_lead(locale, &|text| measure.body(text));
+        let width = widest_lead(locale, measure);
         std::mem::swap(&mut self.key, &mut key);
         self.scratch = key;
         let changed = width != self.width;
@@ -753,9 +655,6 @@ mod tests {
     const ROWS: Rows = Rows {
         middle: 13,
         bottom: 2,
-        middle_width: 544.0,
-        bottom_width: 388.0,
-        step: 16.0,
         quote_rows: 5,
     };
 
@@ -766,25 +665,11 @@ mod tests {
 
     /// Measures by characters and counts the measures.
     #[derive(Default)]
-    struct Chars {
-        body: Cell<usize>,
-        regular: Cell<usize>,
-    }
+    struct Chars(Cell<usize>);
 
     impl Chars {
-        fn count(&self) -> usize {
-            self.body.get() + self.regular.get()
-        }
-    }
-
-    impl Measure for Chars {
-        fn body(&self, text: &str) -> f32 {
-            self.body.set(self.body.get() + 1);
-            by_chars(text)
-        }
-
-        fn body_regular(&self, text: &str) -> f32 {
-            self.regular.set(self.regular.get() + 1);
+        fn measure(&self, text: &str) -> f32 {
+            self.0.set(self.0.get() + 1);
             by_chars(text)
         }
     }
@@ -824,57 +709,8 @@ mod tests {
     fn shown_at(state: &DashState<'_>, minutes: i64) -> Shown {
         let mut shown = Shown::with_rows(ROWS, None);
         let layout = Layout::of(Some(state));
-        assert!(shown.update(&seen_at(state, minutes), &layout, &Chars::default()));
+        assert!(shown.update(&seen_at(state, minutes), &layout, &|text| by_chars(text)));
         shown
-    }
-
-    /// A row of `title` and `suffix` kept with `by_chars` widths.
-    fn row_of(title: &str, suffix: &str) -> Row {
-        let mut row = Row::new();
-        row.keep("", title, suffix, &Chars::default());
-        row
-    }
-
-    #[test]
-    fn a_title_that_fits_has_no_ellipsis_and_one_too_long_has() {
-        // Ten characters are 100 px.
-        let fits = row_of("0123456789", "").slint(100.0);
-        assert!(!fits.elide);
-        assert_eq!(fits.title_width, 100.0);
-        let long = row_of("0123456789a", "").slint(100.0);
-        assert!(long.elide);
-        assert_eq!(long.title_width, 100.0);
-    }
-
-    #[test]
-    fn a_title_before_words_has_its_own_width_and_gives_way_to_them() {
-        // " until 1pm" is 100 px.
-        let words = " until 1pm";
-        let short = row_of("Shift", words).slint(300.0);
-        assert!(!short.elide);
-        assert_eq!(short.title_width, 50.0);
-        let exact = row_of("0123456789012345", words).slint(260.0);
-        assert!(!exact.elide);
-        assert_eq!(exact.title_width, 160.0);
-        // Only 160 px are left for the title.
-        let long = row_of("01234567890123456", words).slint(260.0);
-        assert!(long.elide);
-        assert_eq!(long.title_width, 160.0);
-        // The words are at the end of the box, so they start where the title's box ends.
-        assert_eq!(long.suffix, words);
-    }
-
-    #[test]
-    fn a_row_keeps_its_widths_until_its_texts_change() {
-        let measure = Chars::default();
-        let mut row = Row::new();
-        assert!(row.keep("", "Shift", " until 1pm", &measure));
-        assert_eq!(measure.regular.get(), 2);
-        assert!(!row.keep("", "Shift", " until 1pm", &measure));
-        assert!(row.keep("9:00", "Shift", " until 1pm", &measure));
-        assert_eq!(measure.regular.get(), 2);
-        assert!(row.keep("9:00", "Shift", "", &measure));
-        assert_eq!(measure.regular.get(), 2);
     }
 
     #[test]
@@ -946,33 +782,34 @@ mod tests {
     #[test]
     fn the_same_state_again_changes_nothing_and_measures_nothing() {
         let state = sample_state();
-        let measure = Chars::default();
+        let chars = Chars::default();
+        let measure = |text: &str| chars.measure(text);
         let mut shown = Shown::with_rows(ROWS, None);
         let layout = Layout::of(Some(&state));
         let seen = seen_at(&state, 9 * 60 + 41);
         assert!(shown.update(&seen, &layout, &measure));
-        let first = (measure.body.get(), measure.regular.get());
-        assert!(first.0 > 0 && first.1 > 0);
+        let first = chars.0.get();
+        assert!(first > 0);
         assert!(!shown.update(&seen_at(&state, 9 * 60 + 42), &layout, &measure));
-        assert_eq!((measure.body.get(), measure.regular.get()), first);
         // Showing it again for a page turn measures nothing either.
         assert!(!shown.update(&seen, &layout, &measure));
-        assert_eq!(measure.count(), first.0 + first.1);
+        assert_eq!(chars.0.get(), first);
     }
 
     #[test]
     fn the_time_column_is_measured_again_for_a_locale_that_writes_times_otherwise() {
         let mut state = sample_state();
-        let measure = Chars::default();
+        let chars = Chars::default();
+        let measure = |text: &str| chars.measure(text);
         let mut shown = Shown::with_rows(ROWS, None);
         let layout = Layout::of(Some(&state));
         shown.update(&seen_at(&state, 9 * 60 + 41), &layout, &measure);
-        let (first, width) = (measure.body.get(), shown.lead.width);
+        let (first, width) = (chars.0.get(), shown.lead.width);
         // A 24-hour home writes shorter times.
         state.locale = Some(protocol::Locale::FALLBACK);
         let layout = Layout::of(Some(&state));
         assert!(shown.update(&seen_at(&state, 9 * 60 + 41), &layout, &measure));
-        assert!(measure.body.get() > first);
+        assert!(chars.0.get() > first);
         assert!(shown.lead.width < width);
     }
 
@@ -1043,7 +880,11 @@ mod tests {
         assert!(!lines(&shown, 2).is_empty());
         state.slots = Vec::new().into();
         let layout = Layout::of(Some(&state));
-        assert!(shown.update(&seen_at(&state, 9 * 60 + 41), &layout, &Chars::default()));
+        assert!(
+            shown.update(&seen_at(&state, 9 * 60 + 41), &layout, &|text| by_chars(
+                text
+            ))
+        );
         assert!(lines(&shown, 2).is_empty());
     }
 }

@@ -5,7 +5,7 @@ use golden::{Image, eq};
 use protocol::calendar::{Calendar, DAYS_MAX, Event, Events, When};
 use protocol::overview::{BOTTOM_1, MIDDLE_1};
 use protocol::{DashState, Date, Slot, SlotId, TimeZone, UtcSeconds, Widget};
-use render::{Rect, Surface};
+use render::{E1003, Rect, Surface};
 use slint::{ComponentHandle, Model};
 use ui::View;
 
@@ -310,55 +310,6 @@ pub fn a_long_title_is_cut_short_before_the_words_after_it() -> Result<(), Strin
     eq(crop.drawing(both(long, 1)), crop.drawing(both(short, 2)))
 }
 
-/// A title that fits has no ellipsis and one that is too long has; the widget sets an ellipsis
-/// on a row only when the title is wider than its room.
-pub fn only_a_title_that_is_too_long_has_an_ellipsis() -> Result<(), String> {
-    const WIDE: &str = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
-    let events = kept(vec![
-        all_day("Fair"),
-        timed(0, 9, 0, 30, "Coffee"),
-        all_day(WIDE),
-        timed(0, 10, 0, 30, WIDE),
-    ]);
-    let mut board = board(MIDDLE_1);
-    board.say(&home(MIDDLE_1, calendar(1, 0, events)), 0);
-    let rows = today_rows(&board, MIDDLE_1);
-    eq(
-        rows.iter().map(|row| row.elide).collect::<Vec<_>>(),
-        vec![false, true, false, true],
-    )?;
-    // Every box is the room the rows leave after the time column.
-    let room = f32::from(board.slot.w - 2 * board.inset() - board.title_x() + board.inset());
-    for row in &rows {
-        eq((row.title_width - room).abs() < 1.0, true)?;
-    }
-    Ok(())
-}
-
-/// A long title before the words of an event that began earlier is cut short with an ellipsis,
-/// and the words stay whole and right after it; a short title leaves them right after itself.
-pub fn a_long_title_before_words_elides_and_the_words_follow_it() -> Result<(), String> {
-    const WIDE: &str = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
-    let events = kept(vec![
-        timed(-1, 21, 0, 13 * 60, WIDE),
-        timed(-1, 22, 0, 12 * 60, "Shift"),
-    ]);
-    let mut board = board(MIDDLE_1);
-    board.say(&home(MIDDLE_1, calendar(1, 0, events)), 0);
-    let rows = today_rows(&board, MIDDLE_1);
-    let (long, short) = (&rows[0], &rows[1]);
-    eq((long.elide, short.elide), (true, false))?;
-    let words = board.app.body_regular_width(&long.suffix);
-    let room = f32::from(board.slot.w - board.inset() - board.title_x());
-    // The long title's box is what the words leave; the short one's is its own width.
-    eq((long.title_width + words.ceil() - room).abs() < 1.0, true)?;
-    eq(short.title_width < long.title_width, true)?;
-    eq(
-        short.title_width,
-        board.app.body_regular_width("Shift").ceil(),
-    )
-}
-
 /// Nothing is drawn past a bottom slot's edge, though a long title and the words after it
 /// leave it little room.
 pub fn a_bottom_slot_draws_nothing_past_its_edge() -> Result<(), String> {
@@ -460,4 +411,37 @@ pub fn an_empty_day_draws_the_quote() -> Result<(), String> {
     let (least, most) = (heights.iter().min().unwrap(), heights.iter().max().unwrap());
     eq((*least > 0, *least <= PITCH), (true, true))?;
     eq((*most > 2 * PITCH, *most <= lines * PITCH), (true, true))
+}
+
+/// A day that goes from 3 rows to 5 and back updates only the calendar's slot, with TOMORROW
+/// under it or not.
+pub fn a_day_that_gains_and_loses_rows_updates_only_the_slot() -> Result<(), String> {
+    let slot = MIDDLE_1;
+    for days in [1, 2] {
+        let (surface, app) = Surface::tracking(E1003, || {
+            let app = ui::app();
+            app.set_view(View::Dashboard);
+            app.show().unwrap();
+            app
+        });
+        let mut kept = Kept::new(&app);
+        let place = slots(&app)[usize::from(slot.0)];
+        let mut say_rows = |n: usize| {
+            let home = home(slot, calendar(days, 0, many(n)));
+            say(&app, &seen(&home, 9 * 60), &mut kept);
+        };
+        say_rows(3);
+        surface.settle();
+        eq(surface.changed_areas(), vec![])?;
+        for n in [5, 3, 5] {
+            say_rows(n);
+            let areas = surface.changed_areas();
+            eq(areas.is_empty(), false)?;
+            for area in areas {
+                eq((days, area, place.holds(area)), (days, area, true))?;
+            }
+            surface.settle();
+        }
+    }
+    Ok(())
 }

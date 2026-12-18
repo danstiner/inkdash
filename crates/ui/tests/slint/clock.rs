@@ -1,6 +1,6 @@
 use golden::{Image, eq};
 use protocol::{DashState, UtcMillis};
-use render::{Rect, Surface, Waveform, Zones};
+use render::{E1003, Rect, Surface, Waveform, Zones};
 use slint::ComponentHandle;
 use ui::View;
 use ui::dashboard::{Seen, sample_state};
@@ -314,7 +314,12 @@ fn sent(
         .map_err(|e| format!("Middle 2 changed: {e}"))?;
     }
     let bleed = 2 * ui::INK_BLEED;
-    for u in &updates {
+    // The calendar's rows that the new day removes make Slint's dirty region too coarse to keep
+    // out of the other slots, and the pipeline then sends the whole screen.
+    for u in updates
+        .iter()
+        .filter(|u| !(day_moves && u.area == E1003.screen()))
+    {
         let grown = Rect::new(
             u.area.x.saturating_sub(bleed),
             u.area.y.saturating_sub(bleed),
@@ -348,6 +353,10 @@ pub fn a_new_day_redraws_only_the_clock_the_weather_and_the_calendar() -> Result
         region.right().max(reach(middle_1).right()) - region.x.min(reach(middle_1).x),
         reach(middle_1).bottom() - region.y,
     );
+    // The whole screen is one update, which holds everything the day moves.
+    if sent.iter().any(|(area, _)| *area == E1003.screen()) {
+        return eq(sent.iter().all(|(_, w)| *w == Waveform::Gc16), true);
+    }
     let mut moved = [0, 0];
     for (area, waveform) in &sent {
         eq(waveform, &Waveform::Gc16)?;

@@ -735,14 +735,6 @@ fn main() {
                 calendar::a_long_title_is_cut_short_before_the_words_after_it,
             ),
             Case::new(
-                "only_a_title_that_is_too_long_has_an_ellipsis",
-                calendar::only_a_title_that_is_too_long_has_an_ellipsis,
-            ),
-            Case::new(
-                "a_long_title_before_words_elides_and_the_words_follow_it",
-                calendar::a_long_title_before_words_elides_and_the_words_follow_it,
-            ),
-            Case::new(
                 "a_bottom_slot_draws_nothing_past_its_edge",
                 calendar::a_bottom_slot_draws_nothing_past_its_edge,
             ),
@@ -753,6 +745,10 @@ fn main() {
             Case::new(
                 "an_empty_day_draws_the_quote",
                 calendar::an_empty_day_draws_the_quote,
+            ),
+            Case::new(
+                "a_day_that_gains_and_loses_rows_updates_only_the_slot",
+                calendar::a_day_that_gains_and_loses_rows_updates_only_the_slot,
             ),
             Case::new(
                 "a_cut_reports_its_box_in_screen_pixels",
