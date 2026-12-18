@@ -1,6 +1,7 @@
 //! What the dashboard says of what the device has seen. The caller fills a `Seen` from its
 //! link to the add-on; nothing here reads a clock.
 
+use std::cell::RefCell;
 use std::time::Duration;
 
 use protocol::calendar::{Calendar, Event, Events, When};
@@ -268,19 +269,53 @@ fn set_slots(app: &App, layout: &Layout) {
     }
 }
 
-/// Shows `sample_state` at 09:41.
+/// Shows `sample_state` at 09:41. What is measured and built for it is kept for the next call
+/// on this thread, so a later call, on this app or a new one, measures and allocates nothing
+/// more.
 pub fn show_sample(app: &App) {
-    let home = sample_state();
-    let mut widest = Widest::new(app.measure_clock_digits());
-    let mut weather = Shown::new();
-    let mut calendars = Calendars::new(app, None);
-    show(
-        app,
-        &sample_seen(&home, 9 * 60 + 41),
-        &mut widest,
-        &mut weather,
-        &mut calendars,
-    );
+    thread_local! {
+        static SAMPLE: RefCell<Option<Sample>> = const { RefCell::new(None) };
+    }
+    SAMPLE.with_borrow_mut(|sample| {
+        sample
+            .get_or_insert_with(|| Sample::new(app))
+            .show(app, 9 * 60 + 41)
+    });
+}
+
+/// `sample_state` with what the widgets keep of it.
+struct Sample {
+    home: DashState<'static>,
+    widest: Widest,
+    weather: Shown,
+    calendars: Calendars,
+}
+
+impl Sample {
+    fn new(app: &App) -> Self {
+        Sample {
+            home: sample_state(),
+            widest: Widest::new(app.measure_clock_digits()),
+            weather: Shown::new(),
+            calendars: Calendars::new(app, None),
+        }
+    }
+
+    /// Shows the sample at `minute` of its first day. An app that was not given the sample
+    /// before is given all of it.
+    fn show(&mut self, app: &App, minute: i64) {
+        if app.global::<crate::CalendarText>().get_slots().row_count() == 0 {
+            self.weather.reinstall();
+            self.calendars.reinstall();
+        }
+        show(
+            app,
+            &sample_seen(&self.home, minute),
+            &mut self.widest,
+            &mut self.weather,
+            &mut self.calendars,
+        );
+    }
 }
 
 /// Shows `sample_state` at `minute` of its first day: the same call as a tick, for the bench.

@@ -67,6 +67,22 @@ impl Shown {
         changed
     }
 
+    /// Makes the next `apply` give a new app everything kept, not only what changed since the
+    /// last one.
+    pub fn reinstall(&mut self) {
+        self.today_icon.stale = true;
+        for text in [&mut self.figure, &mut self.high, &mut self.low] {
+            text.stale = true;
+        }
+        for row in &mut self.rows {
+            row.icon.stale = true;
+            for text in [&mut row.weekday, &mut row.high, &mut row.low] {
+                text.stale = true;
+            }
+        }
+        self.dirty = true;
+    }
+
     /// Gives the app the texts `update` kept since the last time. It does nothing when
     /// nothing changed.
     pub fn apply(&mut self, app: &App) {

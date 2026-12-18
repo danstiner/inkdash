@@ -132,6 +132,14 @@ impl Shown {
             .min()
     }
 
+    /// Makes the next `apply` give a new app everything kept, not only what changed since the
+    /// last one. The lines are in models shared with the app, so they follow.
+    pub fn reinstall(&mut self) {
+        self.installed = false;
+        self.lead.stale = true;
+        self.dirty = true;
+    }
+
     /// Gives the app the lines `update` kept since the last time. It does nothing when nothing
     /// changed.
     pub fn apply(&mut self, app: &App) {
@@ -475,51 +483,91 @@ fn write_key(out: &mut String, locale: Option<&Locale<'_>>) {
 /// not fit is measured cut short.
 const TIME_ROOM: usize = 128;
 
+/// How many of the widest minutes, and of the widest hours, are measured whole.
+const CANDIDATES: usize = 3;
+
+/// What is added to the widest time measured, in px, for the kerning of the times that are not
+/// measured. Whole, so that a width that is a whole number of pixels stays one.
+const KERNING_MARGIN: f32 = 2.0;
+
+/// How far above a whole number a width may be and still round down to it: the two platforms
+/// that measure it differ by less than this.
+const ROUNDING_TOLERANCE: f32 = 0.01;
+
 /// The width, in px, of the widest time `locale` writes in Body Secondary, with the en dash
 /// an event that ends today has before it, up to a whole pixel. Nothing is allocated.
 ///
-/// The widest minutes are found by the digits' advances, and the widest hour by measuring each
-/// hour with them. Then every minute of that hour is measured, so the kerning between the
-/// digits is in the width, and so is the start of each period, so every label is in one.
+/// The digits' advances pick the widest minutes and the widest hours. Those few times are
+/// measured whole, so the kerning between their characters is in the width, and so is the
+/// start of each period, so every label is in one. The rest of the times, which differ from
+/// these only by kerning, are covered by a margin.
 fn widest_lead(locale: Option<&Locale<'_>>, measure: &impl Fn(&str) -> f32) -> f32 {
-    let mut advances = [0.0f32; 10];
-    for (d, advance) in advances.iter_mut().enumerate() {
-        *advance = match locale.and_then(|l| l.digits.as_ref()) {
-            Some(set) => measure(set[d]),
-            None => measure(char::from(b'0' + d as u8).encode_utf8(&mut [0; 4])),
-        };
-    }
-    let widest_minutes = (0..60u16)
-        .max_by(|a, b| {
-            let width = |m: u16| advances[usize::from(m / 10)] + advances[usize::from(m % 10)];
-            width(*a).total_cmp(&width(*b))
-        })
-        .unwrap_or(0);
-    let mut text = Text::new();
-    let mut width = |minute: u16| {
-        text.clear();
-        text.push(DASH);
-        // A time too long for the buffer is measured cut short.
-        let _ = write_time(&mut text, locale, minute % (24 * 60), None);
-        measure(text.as_str())
+    let digits: [&str; 10] =
+        std::array::from_fn(|d| match locale.and_then(|l| l.digits.as_ref()) {
+            Some(set) => set[d],
+            None => ASCII_DIGITS[d],
+        });
+    let advances: [f32; 10] = std::array::from_fn(|d| measure(digits[d]));
+    // The advances of the digits a text holds.
+    let digits_width = |text: &str| -> f32 {
+        (0..10)
+            .map(|d| advances[d] * text.matches(digits[d]).count() as f32)
+            .sum()
     };
+    let mut text = Text::new();
+    let minutes = widest_by(60, |m| digits_width(lead_text(&mut text, locale, m)));
+    let hours = widest_by(24, |h| {
+        digits_width(lead_text(&mut text, locale, h * 60 + minutes[0]))
+    });
     let mut widest = 0.0f32;
-    let mut widest_hour = 0;
-    for hour in 0..24 {
-        let at = width(hour * 60 + widest_minutes);
-        if at > widest {
-            widest = at;
-            widest_hour = hour;
-        }
+    for hour in hours {
+        widest = widest.max(measure(lead_text(
+            &mut text,
+            locale,
+            hour * 60 + minutes[0],
+        )));
     }
-    for minute in 0..60 {
-        widest = widest.max(width(widest_hour * 60 + minute));
+    for minute in minutes {
+        widest = widest.max(measure(lead_text(
+            &mut text,
+            locale,
+            hours[0] * 60 + minute,
+        )));
     }
     for period in locale.into_iter().flat_map(|l| l.time.periods.iter()) {
-        widest = widest.max(width(period.from));
-        widest = widest.max(width(period.from / 60 * 60 + 59));
+        widest = widest.max(measure(lead_text(&mut text, locale, period.from)));
+        widest = widest.max(measure(lead_text(
+            &mut text,
+            locale,
+            period.from / 60 * 60 + 59,
+        )));
     }
-    widest.ceil()
+    (widest + KERNING_MARGIN - ROUNDING_TOLERANCE).ceil()
+}
+
+/// Writes into `text` the time at `minute` of the day, with the en dash before it, and gives it
+/// back. A time too long for the buffer is cut short.
+fn lead_text<'t>(text: &'t mut Text, locale: Option<&Locale<'_>>, minute: u16) -> &'t str {
+    text.clear();
+    text.push(DASH);
+    let _ = write_time(text, locale, minute % (24 * 60), None);
+    text.as_str()
+}
+
+const ASCII_DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+
+/// The `CANDIDATES` values below `count` with the greatest `score`, the greatest first; of
+/// equal scores the later is first. Nothing is allocated.
+fn widest_by(count: u16, mut score: impl FnMut(u16) -> f32) -> [u16; CANDIDATES] {
+    let mut best = [(f32::NEG_INFINITY, 0u16); CANDIDATES];
+    for value in 0..count {
+        let entry = (score(value), value);
+        if let Some(at) = best.iter().position(|(s, _)| entry.0 >= *s) {
+            best[at..].rotate_right(1);
+            best[at] = entry;
+        }
+    }
+    best.map(|(_, value)| value)
 }
 
 /// A string on the stack, made to write a time into.
@@ -706,9 +754,9 @@ mod tests {
         let locale = state.locale.as_ref();
         // "12:45 pm" and "10:45 pm" are the longest the 12-hour home writes: eight characters
         // and the dash before one.
-        assert_eq!(widest_lead(locale, &by_chars), 90.0);
+        assert_eq!(widest_lead(locale, &by_chars), 90.0 + KERNING_MARGIN);
         // The 24-hour fallback writes five.
-        assert_eq!(widest_lead(None, &by_chars), 60.0);
+        assert_eq!(widest_lead(None, &by_chars), 60.0 + KERNING_MARGIN);
     }
 
     #[test]
@@ -720,19 +768,45 @@ mod tests {
                 .sum::<f32>()
         };
         // The dash is 10, four zeros 80 and the colon 10.
-        assert_eq!(widest_lead(None, &measure), 100.0);
+        assert_eq!(widest_lead(None, &measure), 100.0 + KERNING_MARGIN);
     }
 
     #[test]
-    fn the_widest_time_counts_the_kerning_between_the_digits() {
-        // Every digit is 10 wide, and 4 and 7 kern to 5 wider than they are: only 09:47-like
-        // minutes are widest, and the hour 12 is the longest label at 8 characters.
+    fn no_time_is_wider_than_the_column_whatever_the_kerning_between_its_digits() {
+        // Every digit is 10 wide, and 4 and 7 kern to 2 wider than they are: the digits' advances
+        // do not find 09:47-like minutes, and the margin covers them.
         let measure = |text: &str| {
-            10.0 * text.chars().count() as f32 + if text.contains("47") { 5.0 } else { 0.0 }
+            10.0 * text.chars().count() as f32 + if text.contains("47") { 2.0 } else { 0.0 }
         };
-        assert_eq!(widest_lead(None, &measure), 65.0);
         let state = sample_state();
-        assert_eq!(widest_lead(state.locale.as_ref(), &measure), 95.0);
+        for locale in [None, state.locale.as_ref()] {
+            let column = widest_lead(locale, &measure);
+            let mut text = Text::new();
+            let widest = (0..24 * 60)
+                .map(|minute| measure(lead_text(&mut text, locale, minute)))
+                .fold(0.0, f32::max);
+            assert!(column >= widest && column < widest + 1.0 + KERNING_MARGIN);
+        }
+    }
+
+    #[test]
+    fn a_width_that_is_a_whole_number_of_pixels_rounds_the_same_either_side_of_it() {
+        let wide = |extra: f32| move |text: &str| 10.0 * text.chars().count() as f32 + extra;
+        let whole = widest_lead(None, &wide(0.0));
+        assert_eq!(widest_lead(None, &wide(0.001)), whole);
+        assert_eq!(widest_lead(None, &wide(-0.001)), whole);
+    }
+
+    #[test]
+    fn the_column_is_measured_by_a_few_texts() {
+        let measured = Cell::new(0);
+        let measure = |text: &str| {
+            measured.set(measured.get() + 1);
+            by_chars(text)
+        };
+        let state = sample_state();
+        widest_lead(state.locale.as_ref(), &measure);
+        assert!(measured.get() < 30, "{} measures", measured.get());
     }
 
     #[test]
