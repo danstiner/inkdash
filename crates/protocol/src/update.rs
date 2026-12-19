@@ -266,8 +266,10 @@ pub struct Report {
     #[n(4)]
     pub using: Using,
     /// The battery, as far as the device knows it. Reports from firmware that does not read
-    /// the battery have no such item and decode as `None`.
+    /// the battery have no such item and decode as `None`; so does an item this build cannot
+    /// read, such as a state it does not know.
     #[n(5)]
+    #[cbor(decode_with = "decode_battery")]
     pub battery: Option<Battery>,
 }
 
@@ -307,17 +309,36 @@ impl<C> Encode<C> for Battery {
     }
 }
 
-impl<'b, C> Decode<'b, C> for Battery {
-    fn decode(d: &mut decode::Decoder<'b>, ctx: &mut C) -> Result<Self, decode::Error> {
-        Ok(match BatteryWire::decode(d, ctx)? {
-            BatteryWire::Charging => Battery::Charging,
+impl Battery {
+    fn from_wire(wire: BatteryWire) -> Option<Battery> {
+        match wire {
+            BatteryWire::Charging => Some(Battery::Charging),
             BatteryWire::Discharging(percent) if percent <= PERCENT_MAX => {
-                Battery::Discharging { percent }
+                Some(Battery::Discharging { percent })
             }
-            BatteryWire::Discharging(_) => {
-                return Err(decode::Error::message("a battery over 100 percent"));
-            }
-        })
+            BatteryWire::Discharging(_) => None,
+        }
+    }
+}
+
+/// Reads the report's battery item. One that a later build wrote, which this build cannot read
+/// (a state it does not know, or a percent over 100), is skipped and reads as `None`, so the
+/// rest of the report still reads.
+fn decode_battery<C>(d: &mut Decoder<'_>, ctx: &mut C) -> Result<Option<Battery>, decode::Error> {
+    let read = d.probe().decode_with::<C, BatteryWire>(ctx);
+    match read {
+        Ok(wire) => {
+            d.skip()?;
+            Ok(Battery::from_wire(wire))
+        }
+        Err(_) if d.datatype()? == minicbor::data::Type::Null => {
+            d.null()?;
+            Ok(None)
+        }
+        Err(_) => {
+            d.skip()?;
+            Ok(None)
+        }
     }
 }
 

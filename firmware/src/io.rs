@@ -36,6 +36,8 @@ struct Shared {
     celsius: Mutex<Option<(f32, Instant)>>,
     /// The latest battery reading, none before the first.
     battery: Mutex<Option<Battery>>,
+    /// Whether the battery holds updates back, from the I/O thread's `HoldWatch`.
+    low_battery: AtomicBool,
     asked: AtomicBool,
     /// Wakes the thread when the UI asks, so it sleeps until the edge or its next deadline.
     wake: Notification,
@@ -89,6 +91,12 @@ impl Waker {
         self.shared.latest_battery()
     }
 
+    /// Whether the battery holds updates back: discharging and low, with hysteresis. False
+    /// before the first reading.
+    pub fn low_battery(&self) -> bool {
+        self.shared.low_battery.load(Ordering::Acquire)
+    }
+
     /// Says whether the add-on is out of reach, and wakes the UI loop if that changed.
     pub fn set_offline(&self, offline: bool) {
         if self.shared.offline.swap(offline, Ordering::AcqRel) != offline {
@@ -122,6 +130,7 @@ pub fn pair() -> (Io, Worker) {
     let shared = Arc::new(Shared {
         celsius: Mutex::new(None),
         battery: Mutex::new(None),
+        low_battery: AtomicBool::new(false),
         asked: AtomicBool::new(false),
         wake: Notification::new(),
         reports: Queue::new(QUEUE),
@@ -287,7 +296,11 @@ impl Worker {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner()) = Some(reading);
                 // The add-on holds offers by the last report, so it hears when the hold flips.
-                if hold.flipped(Some(reading)) {
+                let flipped = hold.flipped(Some(reading));
+                self.shared
+                    .low_battery
+                    .store(hold.held(), Ordering::Release);
+                if flipped {
                     crate::ota::facts_changed();
                 }
                 battery_due = epoch.elapsed() + gauge::EVERY;

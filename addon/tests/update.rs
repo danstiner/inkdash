@@ -12,9 +12,9 @@ use addon::server::{Timing, serve, token_matches};
 use addon::update::Offering;
 use link::{Begin, Facts, Fault, Heard, Lost, Pace, Peer, Pulled, Target};
 use protocol::{
-    AppSlot, CHUNK, CURRENT, Context, FromDevice, Held, Hello, Id, Kind, Offer, Outcome, Read,
-    Reason, Report, Secret, SlotState, TimeZone, ToDevice, Using, UtcMillis, UtcSeconds, Verdict,
-    Want, Why, decode, encode,
+    AppSlot, Battery, CHUNK, CURRENT, Context, FromDevice, Held, Hello, Id, Kind, Offer, Outcome,
+    Read, Reason, Report, Secret, SlotState, TimeZone, ToDevice, Using, UtcMillis, UtcSeconds,
+    Verdict, Want, Why, decode, encode,
 };
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -530,6 +530,55 @@ async fn a_device_that_waits_pulls_the_standing_offer_later() {
     .await
     .unwrap();
     assert!(got == want, "the app pulled after waiting differs");
+}
+
+#[tokio::test]
+async fn a_low_battery_holds_the_offer_until_a_report_says_it_is_charged() {
+    let rig = rig("low-battery", Updates::All).await;
+    let app = Id::new([1; 16]);
+    let low = Report {
+        battery: Some(Battery::Discharging { percent: 20 }),
+        ..report(app)
+    };
+    let mut device = rig.device("a1b2c3", low).await;
+    let (device, held, offered) = tokio::task::spawn_blocking(move || {
+        let held = device.offer();
+        // The device is plugged in and reports again, as it does when its hold flips.
+        device.say(&FromDevice::Report(Report {
+            battery: Some(Battery::Charging),
+            ..report(app)
+        }));
+        let offered = device.offer();
+        (device, held, offered)
+    })
+    .await
+    .unwrap();
+    assert_eq!(held, None);
+    assert!(offered.is_some(), "no offer after the battery charged");
+    drop(device);
+
+    // A hold that flips while the link is down reaches the add-on in the report sent on
+    // connect.
+    let low = Report {
+        battery: Some(Battery::Discharging { percent: 20 }),
+        ..report(app)
+    };
+    let mut device = rig.device("d4e5f6", low).await;
+    tokio::task::spawn_blocking(move || {
+        assert_eq!(device.offer(), None);
+        device.close();
+    })
+    .await
+    .unwrap();
+    let charged = Report {
+        battery: Some(Battery::Charging),
+        ..report(app)
+    };
+    let mut device = rig.device("d4e5f6", charged).await;
+    let offered = tokio::task::spawn_blocking(move || device.offer())
+        .await
+        .unwrap();
+    assert!(offered.is_some(), "no offer on the report sent on connect");
 }
 
 #[tokio::test]

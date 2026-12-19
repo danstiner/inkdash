@@ -145,6 +145,11 @@ pub fn percent(millivolts: u16) -> u8 {
 /// through.
 pub const UPDATE_MIN_PERCENT: u8 = 30;
 
+/// The charge, in percent, at which a device that is holding updates back for a low battery
+/// takes them again while still unplugged. It sits above [`UPDATE_MIN_PERCENT`] so that a reading
+/// that sags under load does not flip the hold.
+pub const UPDATE_RESUME_PERCENT: u8 = 35;
+
 /// Whether a battery that is discharging at `percent` is too low for an update.
 pub fn too_low_to_update(percent: u8) -> bool {
     percent < UPDATE_MIN_PERCENT

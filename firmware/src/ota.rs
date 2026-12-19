@@ -431,8 +431,9 @@ impl link::Updates for Updates {
         // A slot that cannot be read counts as pending: nothing is written without knowing
         // what a rollback would return to.
         let pending = running().map_or(true, |r| r.state() == Reported::Pending);
-        // A battery that is low and unplugged holds an offer back, as it does in the add-on.
-        let low_battery = link::low_battery(self.waker.battery());
+        // A battery that is low and unplugged holds an offer back, as it does in the add-on, but
+        // lets go only at the resume mark.
+        let low_battery = self.waker.low_battery();
         Facts {
             pending,
             low_battery,

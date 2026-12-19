@@ -846,22 +846,53 @@ fn a_battery_with_more_items_than_this_build_knows_still_reads() {
     assert_eq!(read.battery, Some(Battery::Discharging { percent: 72 }));
 }
 
+/// A report whose battery item is written by `battery`, then an item of a later build.
+fn report_with_battery(battery: impl FnOnce(&mut Encoder<&mut Vec<u8>>)) -> Vec<u8> {
+    envelope(0, |e| {
+        e.array(7).unwrap();
+        e.encode(AppSlot::Ota1).unwrap();
+        e.encode(SlotState::Pending).unwrap();
+        e.encode(id(1)).unwrap();
+        e.encode(report().locale).unwrap();
+        e.encode(report().using).unwrap();
+        battery(e);
+        e.str("later").unwrap();
+    })
+}
+
+fn battery_read(bytes: &[u8]) -> Option<Battery> {
+    let Ok(Read::Message(FromDevice::Report(read))) = from_device(bytes) else {
+        panic!("a report with a battery this build cannot read does not read");
+    };
+    assert_eq!(read.slot, AppSlot::Ota1);
+    assert_eq!(read.state, SlotState::Pending);
+    assert_eq!(read.locale, report().locale);
+    assert_eq!(read.using, report().using);
+    read.battery
+}
+
 #[test]
-fn a_battery_over_100_percent_does_not_decode() {
-    let report = |percent: u8| {
-        envelope(0, |e| {
-            e.array(6).unwrap();
-            e.encode(AppSlot::Ota1).unwrap();
-            e.encode(SlotState::Pending).unwrap();
-            e.encode(id(1)).unwrap();
-            e.encode(report().locale).unwrap();
-            e.encode(report().using).unwrap();
+fn a_battery_over_100_percent_reads_as_none() {
+    let at = |percent: u8| {
+        report_with_battery(|e| {
             e.array(2).unwrap().u8(1).unwrap();
             e.array(1).unwrap().u8(percent).unwrap();
         })
     };
-    assert!(from_device(&report(100)).is_ok());
-    assert!(from_device(&report(101)).is_err());
+    assert_eq!(
+        battery_read(&at(100)),
+        Some(Battery::Discharging { percent: 100 })
+    );
+    assert_eq!(battery_read(&at(101)), None);
+}
+
+#[test]
+fn a_battery_state_this_build_does_not_know_reads_as_none() {
+    let bytes = report_with_battery(|e| {
+        e.array(2).unwrap().u8(2).unwrap();
+        e.array(1).unwrap().u8(50).unwrap();
+    });
+    assert_eq!(battery_read(&bytes), None);
 }
 
 #[test]

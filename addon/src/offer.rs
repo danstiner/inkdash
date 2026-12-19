@@ -160,6 +160,14 @@ pub fn pick<'r>(release: &'r Release, language: &str) -> Option<&'r Image> {
 
 /// What to offer a device that last reported `report`. A battery that is discharging under
 /// [`battery::UPDATE_MIN_PERCENT`] holds back what would be offered.
+///
+/// The add-on keeps no memory of the hold: the decision is a function of the report. The device
+/// holds with hysteresis and reports each flip, so the add-on hears when the device falls under
+/// the lower mark. A device held at 32 % reports 32 %, which the add-on does not hold; the offer
+/// stands, and the device's own guard waits until [`battery::UPDATE_RESUME_PERCENT`].
+///
+/// A device in an update boot is not held: it accepted its offer in a normal boot, its guard is
+/// off there, and it takes no battery readings, so its report carries none.
 pub fn decide<'r>(
     report: Option<&Report>,
     release: &'r Release,
@@ -168,10 +176,12 @@ pub fn decide<'r>(
     history: &History,
 ) -> Decision<'r> {
     let decision = next(report, release, language, updates, history);
-    let low = matches!(
-        report.and_then(|r| r.battery),
-        Some(Battery::Discharging { percent }) if battery::too_low_to_update(percent)
-    );
+    let updating = report.is_some_and(|r| r.using == Using::BuiltIn(protocol::Why::Updating));
+    let low = !updating
+        && matches!(
+            report.and_then(|r| r.battery),
+            Some(Battery::Discharging { percent }) if battery::too_low_to_update(percent)
+        );
     match decision {
         Decision::Offer(_) if low => Decision::Nothing(Why::LowBattery),
         decision => decision,
@@ -632,7 +642,7 @@ mod tests {
                     r.using = Using::BuiltIn(protocol::Why::Updating);
                     r.battery = discharging(29);
                 }),
-                ..row("an update boot waits too", Nothing(Why::LowBattery))
+                ..row("an update boot is not held for the battery", Pack(EN))
             },
         ];
         for row in rows {

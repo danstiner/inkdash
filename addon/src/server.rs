@@ -131,14 +131,15 @@ fn stamped(state: &[u8], context: Context) -> Vec<u8> {
 }
 
 /// The line logged for a device's report: its builds and its locale pack, nothing of the house.
-/// The report's text is fixed words, hex, a tag the decoder checked, and the battery as a state or a percent. The device name and
-/// firmware come from request headers, which cannot hold a line break.
+/// The report's text is fixed words, hex, a tag the decoder checked, and the battery as a state
+/// or a percent, left off when the report has none. The device name and firmware come from
+/// request headers, which cannot hold a line break.
 fn describe(hello: &Hello, report: &Report) -> String {
     let battery = report
         .battery
-        .map_or_else(|| "battery unknown".to_owned(), |b| b.to_string());
+        .map_or_else(String::new, |b| format!(", {b}"));
     format!(
-        "device {}: firmware {}, {report}, {battery}",
+        "device {}: firmware {}, {report}{battery}",
         hello.device, hello.firmware
     )
 }
@@ -496,7 +497,7 @@ mod tests {
         assert_eq!(
             describe(&hello(), &report()),
             "device inkdash-a1b2c3: firmware 0.4.0, app abababababababab on ota_1, confirmed; \
-             locale en format 1 cdcdcdcdcdcdcdcd, in use, battery unknown"
+             locale en format 1 cdcdcdcdcdcdcdcd, in use"
         );
         let charging = Report {
             battery: Some(Battery::Charging),
@@ -521,7 +522,7 @@ mod tests {
             describe(&hello(), &report),
             "device inkdash-a1b2c3: firmware 0.4.0, app abababababababab on ota_1, \
              no rollback state; locale built-in (bad font), partition holds en format 1 \
-             cdcdcdcdcdcdcdcd, battery unknown"
+             cdcdcdcdcdcdcdcd"
         );
         let empty = Report {
             locale: Held::Empty,
@@ -530,15 +531,14 @@ mod tests {
         };
         assert!(
             describe(&hello(), &empty)
-                .ends_with("locale built-in (no pack), partition holds nothing, battery unknown")
+                .ends_with("locale built-in (no pack), partition holds nothing")
         );
         let damaged = Report {
             locale: Held::Invalid(Invalid::Hash),
             ..empty
         };
         assert!(
-            describe(&hello(), &damaged)
-                .ends_with("partition holds a pack that does not hash, battery unknown")
+            describe(&hello(), &damaged).ends_with("partition holds a pack that does not hash")
         );
     }
 
