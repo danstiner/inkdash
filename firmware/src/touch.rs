@@ -4,7 +4,7 @@ use std::future::{Future, poll_fn};
 use std::pin::pin;
 #[cfg(feature = "taps")]
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::task::Poll;
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::hal::gpio::{AnyInputPin, Input, InterruptType, Pin, PinDriver, Pull};
@@ -87,15 +87,44 @@ impl Touch {
                 if let Poll::Ready(r) = wait.as_mut().poll(cx) {
                     return Poll::Ready(r);
                 }
-                if wake.poll_wait(cx).is_ready() {
-                    return Poll::Ready(Ok(()));
-                }
-                limit.as_mut().poll(cx)
+                poll_wake_or_limit(cx, wake, limit.as_mut())
             })
             .await?;
             read(gt, i2c, stats)
         })
     }
+}
+
+/// The wait for a board without a touch controller: a timeout or a `wake`, with no bus read.
+pub struct Pause {
+    timer: EspAsyncTimer,
+}
+
+impl Pause {
+    pub fn new() -> Result<Self, EspError> {
+        Ok(Pause {
+            timer: EspTaskTimerService::new()?.timer_async()?,
+        })
+    }
+
+    /// Waits up to `timeout`, or until a `wake`.
+    pub fn wait(&mut self, timeout: Duration, wake: &Notification) {
+        let mut limit = pin!(self.timer.after(timeout));
+        let _ = block_on(poll_fn(|cx| poll_wake_or_limit(cx, wake, limit.as_mut())));
+    }
+}
+
+/// Ready when the `wake` fires or the timeout `limit` ends, whichever is first. Both waits end
+/// through this one poll.
+fn poll_wake_or_limit(
+    cx: &mut Context<'_>,
+    wake: &Notification,
+    limit: std::pin::Pin<&mut impl Future<Output = Result<(), EspError>>>,
+) -> Poll<Result<(), EspError>> {
+    if wake.poll_wait(cx).is_ready() {
+        return Poll::Ready(Ok(()));
+    }
+    limit.poll(cx)
 }
 
 /// For the taps run: the longest time from a wake to the end of its read.
