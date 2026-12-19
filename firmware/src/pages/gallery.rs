@@ -267,6 +267,12 @@ impl Live {
         self.demo = Demo::Off;
     }
 
+    /// Whether the controller can be drawn to. A page turn while the demo has the controller
+    /// off is ignored: the page would be drawn to an unpowered chip.
+    pub fn draws(&self) -> bool {
+        !matches!(self.demo, Demo::Asleep(_))
+    }
+
     /// How long the loop may wait with nothing to do.
     pub fn wait(&self) -> Duration {
         match self.demo {

@@ -19,7 +19,9 @@ use esp_idf_svc::hal::units::{FromValueType, Hertz};
 #[cfg(feature = "clock")]
 use esp_idf_svc::sys::spi_bus_remove_device;
 use esp_idf_svc::sys::{
-    esp, spi_bus_add_device, spi_device_handle_t, spi_device_interface_config_t,
+    esp, gpio_num_t, gpio_pull_mode_t, gpio_pull_mode_t_GPIO_FLOATING,
+    gpio_pull_mode_t_GPIO_PULLUP_ONLY, gpio_set_pull_mode, spi_bus_add_device, spi_device_handle_t,
+    spi_device_interface_config_t,
 };
 
 /// The clock of every transfer but a load's pixels: reads are corrupt at 20 MHz.
@@ -242,6 +244,36 @@ impl Power {
         rails.controller.set_low()?;
         Ok(())
     }
+}
+
+/// The ready line's GPIO number, as `split` takes it.
+const READY_PIN: gpio_num_t = 13;
+
+/// Sets the controller's pins to a state that drives nothing into it, for while its rails are
+/// off: chip select and reset low, the ready line an input with no pull. A pin held high, or
+/// pulled up, would feed the unpowered controller through its protection diodes. The SPI
+/// clock and data lines idle low and stay with the SPI driver. This is not measured: it needs
+/// the current meter.
+pub fn park(panel: &mut Panel) -> anyhow::Result<()> {
+    let (cs, _, reset) = panel.pins();
+    cs.set_low()?;
+    reset.set_low()?;
+    ready_pull(gpio_pull_mode_t_GPIO_FLOATING)
+}
+
+/// Puts the controller's pins back as the start has them, before its rails come on: the ready
+/// line pulled up. Chip select and reset stay low until `init` deselects and resets.
+pub fn unpark() -> anyhow::Result<()> {
+    ready_pull(gpio_pull_mode_t_GPIO_PULLUP_ONLY)
+}
+
+/// Sets the ready line's pull. `PinDriver` keeps its own `set_pull` private, so this goes to
+/// the IDF; the driver holds no state of the pull.
+fn ready_pull(mode: gpio_pull_mode_t) -> anyhow::Result<()> {
+    // SAFETY: the call changes the pull of one GPIO number that is valid on this chip; the
+    // pin's driver keeps it as an input.
+    esp!(unsafe { gpio_set_pull_mode(READY_PIN, mode) })?;
+    Ok(())
 }
 
 /// Takes the pins apart: the rails stay with the caller, who cycles them; the UI thread builds

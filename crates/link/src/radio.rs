@@ -2,6 +2,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 /// Whether the radio is wanted, with a wait that ends when that changes or when the caller says
 /// the network has dropped (`nudge`). The Wi-Fi thread blocks in it with no timeout, so a request
@@ -67,6 +68,27 @@ impl Radio {
         }
     }
 
+    /// Sleeps for `duration` unless the radio stops being wanted first, and says whether it is
+    /// still wanted at the end. A request off ends the sleep at once.
+    pub fn sleep_while_wanted(&self, duration: Duration) -> bool {
+        let deadline = Instant::now() + duration;
+        let mut guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if !self.wanted() {
+                return false;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return true;
+            }
+            guard = self
+                .changed
+                .wait_timeout(guard, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
     /// Blocks until the radio is wanted.
     pub fn wait_until_wanted(&self) {
         let mut guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
@@ -127,6 +149,36 @@ mod tests {
         let radio = Radio::new();
         radio.set(false);
         assert_eq!(radio.wait_while_up(|| false), Woke::Off);
+    }
+
+    #[test]
+    fn a_request_off_ends_a_sleep_early() {
+        let radio = Arc::new(Radio::new());
+        let (tx, rx) = channel();
+        let r = radio.clone();
+        let t = std::thread::spawn(move || {
+            tx.send(r.sleep_while_wanted(Duration::from_secs(60)))
+                .unwrap()
+        });
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+        radio.set(false);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(false));
+        t.join().unwrap();
+    }
+
+    #[test]
+    fn a_sleep_with_the_radio_wanted_runs_its_length() {
+        let radio = Radio::new();
+        let began = Instant::now();
+        assert!(radio.sleep_while_wanted(Duration::from_millis(100)));
+        assert!(began.elapsed() >= Duration::from_millis(100));
+    }
+
+    #[test]
+    fn a_sleep_with_the_radio_off_returns_at_once() {
+        let radio = Radio::new();
+        radio.set(false);
+        assert!(!radio.sleep_while_wanted(Duration::from_secs(60)));
     }
 
     #[test]

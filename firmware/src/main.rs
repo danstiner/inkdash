@@ -469,7 +469,7 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
             }
             looks.settled(&runner);
         }
-        if let Some(event) = step.event {
+        if let Some(event) = step.event.filter(|_| live.draws()) {
             pages::event(page, event);
             let from = page.name();
             if page.turn(event) {

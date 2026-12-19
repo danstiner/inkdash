@@ -290,6 +290,11 @@ impl Live {
         }
     }
 
+    /// Whether a page turn may be drawn. The dashboard has no other page.
+    pub fn draws(&self) -> bool {
+        true
+    }
+
     /// How long the loop may wait with nothing to do: until the dashboard next changes by
     /// itself, by the clock as it is now, and while the empty-battery screen shows, until a wake. A change that is due waits no time, and with none
     /// due the wait ends only with a wake. It is never longer than `IDLE`.
