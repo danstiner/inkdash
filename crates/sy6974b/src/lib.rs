@@ -9,41 +9,14 @@ use core::fmt;
 
 use embedded_hal::i2c::I2c;
 
-/// The charger's I²C address.
-const ADDRESS: u8 = 0x6B;
-/// System status: the charge state in bits 4:3, input power good in bit 2.
-const STATUS: u8 = 0x08;
-/// The part number in bits 6:3.
-const PART: u8 = 0x0B;
-/// What the part number reads on a SY6974B.
-pub const PART_NUMBER: u8 = 0x8;
-
 /// What the charger says about itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Status {
+    /// The CHRG_STAT field, bits 4:3 of the status register.
     pub charge: Charge,
-    /// Whether the input supply is good, which is to say, whether something is plugged in.
+    /// The charger's input-power-good flag: the supply's voltage is in the charger's valid input
+    /// range. A weak or over-voltage supply reads as not good.
     pub power_good: bool,
-}
-
-/// The charger's CHRG_STAT field.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Charge {
-    NotCharging,
-    PreCharge,
-    FastCharge,
-    Done,
-}
-
-impl fmt::Display for Charge {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Charge::NotCharging => "not charging",
-            Charge::PreCharge => "charging (pre-charge)",
-            Charge::FastCharge => "charging (fast)",
-            Charge::Done => "charge done",
-        })
-    }
 }
 
 impl Status {
@@ -61,15 +34,50 @@ impl Status {
     }
 }
 
+/// The charger's CHRG_STAT field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Charge {
+    /// CHRG_STAT 0b00.
+    NotCharging,
+    /// CHRG_STAT 0b01.
+    PreCharge,
+    /// CHRG_STAT 0b10.
+    FastCharge,
+    /// CHRG_STAT 0b11.
+    Done,
+}
+
+impl fmt::Display for Charge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Charge::NotCharging => "not charging",
+            Charge::PreCharge => "charging (pre-charge)",
+            Charge::FastCharge => "charging (fast)",
+            Charge::Done => "charge done",
+        })
+    }
+}
+
+/// System status: the charge state in bits 4:3, input power good in bit 2.
+const STATUS: u8 = 0x08;
+
 /// Reads the charger's status. Reads only: the charger keeps its power-on settings.
 pub fn read_status<B: I2c>(bus: &mut B) -> Result<Status, B::Error> {
     Ok(Status::decode(read(bus, STATUS)?))
 }
 
+/// The part number in bits 6:3.
+const PART: u8 = 0x0B;
+/// What the part number reads on a SY6974B.
+pub const PART_NUMBER: u8 = 0x8;
+
 /// Reads the charger's part number, which is `PART_NUMBER` on the part the board has.
 pub fn read_part<B: I2c>(bus: &mut B) -> Result<u8, B::Error> {
     Ok((read(bus, PART)? >> 3) & 0b1111)
 }
+
+/// The charger's I²C address.
+const ADDRESS: u8 = 0x6B;
 
 fn read<B: I2c>(bus: &mut B, register: u8) -> Result<u8, B::Error> {
     let mut value = [0];
@@ -140,17 +148,16 @@ mod tests {
 
     impl I2c for Fake {
         fn transaction(&mut self, address: u8, ops: &mut [Operation<'_>]) -> Result<(), ErrorKind> {
-            assert_eq!(address, 0x6B);
+            assert_eq!(address, ADDRESS);
             if self.fail {
                 return Err(ErrorKind::Other);
             }
-            let mut at = 0;
-            for op in ops {
-                match op {
-                    Operation::Write(bytes) => at = bytes[0] as usize,
-                    Operation::Read(into) => into[0] = self.registers[at],
-                }
-            }
+            let [Operation::Write(register), Operation::Read(into)] = ops else {
+                panic!("expected one write then one read");
+            };
+            assert_eq!(register.len(), 1);
+            assert_eq!(into.len(), 1);
+            into[0] = self.registers[register[0] as usize];
             Ok(())
         }
     }
