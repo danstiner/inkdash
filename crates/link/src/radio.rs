@@ -1,4 +1,5 @@
-//! The request to turn the radio off or on, and the wait the Wi-Fi thread makes on it.
+//! The request to turn the radio off or on, the state the Wi-Fi thread keeps beside it, and the
+//! waits the Wi-Fi and link threads make on them.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
@@ -7,10 +8,29 @@ use std::time::{Duration, Instant};
 /// Whether the radio is wanted, with a wait that ends when that changes or when the caller says
 /// the network has dropped (`nudge`). The Wi-Fi thread blocks in it with no timeout, so a request
 /// wakes it at once and nothing wakes it otherwise.
+///
+/// It also holds what the Wi-Fi thread is doing. The thread counts as running from the moment it
+/// leaves `start_when_wanted` until its guard is dropped, and as joined while the station has
+/// the network. The link thread waits for joined (`wait_until_joined`) instead of trying
+/// a connection that cannot work.
 pub struct Radio {
     wanted: AtomicBool,
+    running: AtomicBool,
+    joined: AtomicBool,
     lock: Mutex<()>,
     changed: Condvar,
+}
+
+/// The Wi-Fi thread's hold on the radio: it is running until this is dropped, which also ends
+/// joined.
+pub struct Running<'a>(&'a Radio);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.joined.store(false, Ordering::Release);
+        self.0.running.store(false, Ordering::Release);
+        self.0.nudge();
+    }
 }
 
 /// Why `Radio::wait_while_up` returned.
@@ -27,6 +47,8 @@ impl Radio {
     pub const fn new() -> Radio {
         Radio {
             wanted: AtomicBool::new(true),
+            running: AtomicBool::new(false),
+            joined: AtomicBool::new(false),
             lock: Mutex::new(()),
             changed: Condvar::new(),
         }
@@ -37,9 +59,26 @@ impl Radio {
         self.wanted.load(Ordering::Acquire)
     }
 
-    /// Asks for the radio off (`false`) or on (`true`) and wakes a waiter.
+    /// Whether the radio is off for good: not wanted, and the Wi-Fi thread neither running nor
+    /// starting. Once a caller has asked for it off, true means it stays off until asked on.
+    pub fn is_off(&self) -> bool {
+        !self.wanted() && !self.running.load(Ordering::Acquire)
+    }
+
+    /// Asks for the radio off (`false`) or on (`true`) and wakes a waiter. The store is made
+    /// under the lock that `start_when_wanted` checks and marks running under, so a start is
+    /// either already marked running when this returns or sees the request.
     pub fn set(&self, wanted: bool) {
-        self.wanted.store(wanted, Ordering::Release);
+        {
+            let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+            self.wanted.store(wanted, Ordering::Release);
+        }
+        self.changed.notify_all();
+    }
+
+    /// Says whether the station has the network, and wakes the waiters. Only while running.
+    pub fn set_joined(&self, joined: bool) {
+        self.joined.store(joined, Ordering::Release);
         self.nudge();
     }
 
@@ -89,10 +128,25 @@ impl Radio {
         }
     }
 
-    /// Blocks until the radio is wanted.
-    pub fn wait_until_wanted(&self) {
+    /// Blocks until the radio is wanted, then marks it running before it lets go of the lock, so
+    /// `is_off` is false from the moment the wait ends.
+    pub fn start_when_wanted(&self) -> Running<'_> {
         let mut guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
         while !self.wanted() {
+            guard = self
+                .changed
+                .wait(guard)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        self.running.store(true, Ordering::Release);
+        Running(self)
+    }
+
+    /// Blocks until the radio is wanted and the station has the network. A link that waits here
+    /// instead of failing a connect leaves the failures to the join that is under way.
+    pub fn wait_until_joined(&self) {
+        let mut guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        while !(self.wanted() && self.joined.load(Ordering::Acquire)) {
             guard = self
                 .changed
                 .wait(guard)
@@ -188,7 +242,7 @@ mod tests {
         let (tx, rx) = channel();
         let r = radio.clone();
         let t = std::thread::spawn(move || {
-            r.wait_until_wanted();
+            let _running = r.start_when_wanted();
             tx.send(()).unwrap();
         });
         assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
@@ -202,7 +256,88 @@ mod tests {
         let radio = Radio::new();
         radio.set(false);
         radio.set(true);
-        radio.wait_until_wanted();
+        let _running = radio.start_when_wanted();
         assert!(radio.wanted());
+    }
+
+    #[test]
+    fn the_radio_is_not_off_from_the_end_of_the_wait_until_the_guard_drops() {
+        let radio = Radio::new();
+        radio.set(false);
+        assert!(radio.is_off());
+        radio.set(true);
+        let running = radio.start_when_wanted();
+        // Asked off during the start: not off yet.
+        radio.set(false);
+        assert!(!radio.is_off());
+        drop(running);
+        assert!(radio.is_off());
+    }
+
+    #[test]
+    fn a_radio_still_wanted_is_never_off() {
+        let radio = Radio::new();
+        assert!(!radio.is_off());
+    }
+
+    #[test]
+    fn a_request_off_before_the_start_keeps_the_start_waiting() {
+        let radio = Arc::new(Radio::new());
+        radio.set(false);
+        let r = radio.clone();
+        let t = std::thread::spawn(move || {
+            let _running = r.start_when_wanted();
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(radio.is_off());
+        radio.set(true);
+        t.join().unwrap();
+    }
+
+    #[test]
+    fn the_link_waits_for_the_join_and_for_the_radio() {
+        let radio = Arc::new(Radio::new());
+        let _running = radio.start_when_wanted();
+        let (tx, rx) = channel();
+        let r = radio.clone();
+        let t = std::thread::spawn(move || {
+            r.wait_until_joined();
+            tx.send(()).unwrap();
+        });
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+        radio.set_joined(true);
+        assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok());
+        t.join().unwrap();
+        // Joined but not wanted: it waits again.
+        radio.set(false);
+        let r = radio.clone();
+        let (tx, rx) = channel();
+        let t = std::thread::spawn(move || {
+            r.wait_until_joined();
+            tx.send(()).unwrap();
+        });
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+        radio.set(true);
+        assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok());
+        t.join().unwrap();
+    }
+
+    #[test]
+    fn dropping_the_guard_ends_joined() {
+        let radio = Arc::new(Radio::new());
+        let running = radio.start_when_wanted();
+        radio.set_joined(true);
+        drop(running);
+        let (tx, rx) = channel();
+        let r = radio.clone();
+        let t = std::thread::spawn(move || {
+            r.wait_until_joined();
+            tx.send(()).unwrap();
+        });
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+        let _again = radio.start_when_wanted();
+        radio.set_joined(true);
+        assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok());
+        t.join().unwrap();
     }
 }
