@@ -29,6 +29,65 @@ pub struct Battery {
     pub status: Option<Status>,
 }
 
+impl Battery {
+    /// What the screen shows of the reading, or none when the voltage is unknown. The level is
+    /// the percent of the voltage as it is: while the charger runs the voltage reads high, and so
+    /// does the level.
+    pub fn mark(&self) -> Option<Mark> {
+        let charging = matches!(
+            self.status,
+            Some(Status {
+                charge: Charge::PreCharge | Charge::FastCharge,
+                ..
+            })
+        );
+        self.millivolts.map(|mv| Mark {
+            segments: segments(percent(mv)),
+            charging,
+        })
+    }
+}
+
+/// What the battery mark draws: lit segments of four, and whether a bolt says it is charging.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mark {
+    /// 0 to 4, one per 20 percent above the first 20.
+    pub segments: u8,
+    /// The charger is pre-charging or fast charging. Done and not charging show no bolt.
+    pub charging: bool,
+}
+
+impl Mark {
+    /// The mark, or none, in one byte for a thread to hand on in an atomic: 0 is none, and
+    /// otherwise 1 plus the segments, plus 5 when charging.
+    pub fn pack(mark: Option<Mark>) -> u8 {
+        mark.map_or(0, |m| {
+            1 + m.segments.min(4) + if m.charging { 5 } else { 0 }
+        })
+    }
+
+    /// The mark `pack` made `byte` of.
+    pub fn unpack(byte: u8) -> Option<Mark> {
+        let n = byte.checked_sub(1).filter(|&n| n < 10)?;
+        Some(Mark {
+            segments: n % 5,
+            charging: n >= 5,
+        })
+    }
+}
+
+/// The segments lit at `percent`: 4 above 80, 3 above 60, 2 above 40, 1 above 20, and none at 20
+/// and below.
+pub fn segments(percent: u8) -> u8 {
+    match percent {
+        0..=20 => 0,
+        21..=40 => 1,
+        41..=60 => 2,
+        61..=80 => 3,
+        _ => 4,
+    }
+}
+
 /// What the charger says about itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Status {
@@ -302,5 +361,76 @@ mod tests {
             assert!(p >= last, "{mv} mV");
             last = p;
         }
+    }
+
+    #[test]
+    fn segments_step_at_every_fifth_of_the_charge() {
+        let at = |p| segments(p);
+        assert_eq!(
+            [0, 20, 21, 40, 41, 60, 61, 80, 81, 100].map(at),
+            [0, 0, 1, 1, 2, 2, 3, 3, 4, 4]
+        );
+    }
+
+    #[test]
+    fn a_mark_packs_into_a_byte_and_back() {
+        assert_eq!(Mark::pack(None), 0);
+        assert_eq!(Mark::unpack(0), None);
+        for segments in 0..=4 {
+            for charging in [false, true] {
+                let mark = Some(Mark { segments, charging });
+                assert_eq!(Mark::unpack(Mark::pack(mark)), mark);
+            }
+        }
+        // Every mark has its own byte.
+        let bytes: std::vec::Vec<u8> = (0..=4)
+            .flat_map(|segments| {
+                [false, true].map(|charging| Mark::pack(Some(Mark { segments, charging })))
+            })
+            .collect();
+        assert_eq!(
+            bytes
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            10
+        );
+        assert_eq!(Mark::unpack(11), None);
+    }
+
+    fn reading(millivolts: Option<u16>, charge: Option<Charge>) -> Battery {
+        Battery {
+            millivolts,
+            status: charge.map(|charge| Status {
+                charge,
+                power_good: true,
+            }),
+        }
+    }
+
+    #[test]
+    fn the_mark_is_hidden_when_the_voltage_is_unknown() {
+        assert_eq!(reading(None, Some(Charge::FastCharge)).mark(), None);
+        assert_eq!(reading(None, None).mark(), None);
+    }
+
+    #[test]
+    fn the_mark_takes_the_level_from_the_voltage() {
+        // 3850 mV is 70 percent on Seeed's curve.
+        let mark = reading(Some(3850), None).mark().unwrap();
+        assert_eq!(mark.segments, 3);
+        assert_eq!(reading(Some(3300), None).mark().unwrap().segments, 0);
+        assert_eq!(reading(Some(4200), None).mark().unwrap().segments, 4);
+    }
+
+    #[test]
+    fn the_bolt_shows_only_while_charging() {
+        let bolt = |charge| reading(Some(3850), charge).mark().unwrap().charging;
+        assert!(bolt(Some(Charge::PreCharge)));
+        assert!(bolt(Some(Charge::FastCharge)));
+        assert!(!bolt(Some(Charge::Done)));
+        assert!(!bolt(Some(Charge::NotCharging)));
+        // A charger that could not be read says nothing of charging.
+        assert!(!bolt(None));
     }
 }

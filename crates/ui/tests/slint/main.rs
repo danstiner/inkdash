@@ -1,3 +1,4 @@
+mod battery;
 mod buttons;
 mod calendar;
 mod checkbox;
@@ -645,6 +646,42 @@ fn main() {
             Case::new(
                 "dashboard_offline_updating_golden",
                 offline::dashboard_offline_updating_golden,
+            ),
+            Case::new(
+                "the_body_lights_its_segments_from_the_left",
+                battery::the_body_lights_its_segments_from_the_left,
+            ),
+            Case::new(
+                "the_mark_is_light_grey_with_a_two_pixel_outline",
+                battery::the_mark_is_light_grey_with_a_two_pixel_outline,
+            ),
+            Case::new(
+                "the_mark_is_hidden_when_the_battery_is_unknown",
+                battery::the_mark_is_hidden_when_the_battery_is_unknown,
+            ),
+            Case::new(
+                "the_bolt_shows_only_while_charging",
+                battery::the_bolt_shows_only_while_charging,
+            ),
+            Case::new(
+                "the_properties_are_not_set_again_when_nothing_visible_changed",
+                battery::the_properties_are_not_set_again_when_nothing_visible_changed,
+            ),
+            Case::new(
+                "the_battery_does_not_move_when_the_other_marks_come_and_go",
+                battery::the_battery_does_not_move_when_the_other_marks_come_and_go,
+            ),
+            Case::new(
+                "each_change_is_one_update_in_its_own_place",
+                battery::each_change_is_one_update_in_its_own_place,
+            ),
+            Case::new(
+                "dashboard_battery_golden",
+                battery::dashboard_battery_golden,
+            ),
+            Case::new(
+                "dashboard_battery_charging_golden",
+                battery::dashboard_battery_charging_golden,
             ),
             Case::new(
                 "every_temperature_and_weekday_fits_its_column",

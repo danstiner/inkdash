@@ -7,6 +7,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+battery = { path = "../battery" }
 localepack = { path = "../localepack" }
 log = "0.4.35"
 protocol = { path = "../protocol" }

@@ -109,8 +109,10 @@ fn under_the_date(panel: &Panel) -> Rect {
 
 /// The bottom margin, which a tray at the screen's middle is the only occupant of.
 const MARGIN_STRIP: Rect = Rect::new(0, 1372, 1872, 32);
-/// The tray's 24-px icon in the middle of the margin.
-const TRAY_ICON: Rect = Rect::new(924, 1376, 24, 24);
+/// The tray's places in the margin: the offline mark's and the update icon's, 24 px each, to the
+/// right of the battery.
+const TRAY_ICON: Rect = Rect::new(972, 1376, 24, 24);
+const UPDATE_PLACE: Rect = Rect::new(1004, 1376, 24, 24);
 
 pub fn the_mark_under_the_date_comes_and_goes_as_one_small_update() -> Result<(), String> {
     let mut panel = Panel::new(CLOCK);
@@ -186,11 +188,10 @@ pub fn without_a_clock_the_mark_is_an_icon_in_the_margin_s_tray() -> Result<(), 
     let on = panel.to(NO_CLOCK.offline());
     eq(on.len(), 1)?;
     eq(on[0].1, Waveform::Gc16)?;
-    // Centred on the screen, which is the gutter between Bottom 2 and Bottom 3, and inside
-    // the bottom margin.
+    // In its own place, inside the bottom margin.
     let area = on[0].0;
     eq(MARGIN_STRIP.holds(area), true)?;
-    eq(area.x + area.w / 2, 936)?;
+    eq(TRAY_ICON.holds(area), true)?;
     eq(area.w <= 40 && area.h <= 32, true)?;
     let off = panel.to(NO_CLOCK);
     eq(off.len(), 1)?;
@@ -284,44 +285,28 @@ pub fn dashboard_offline_golden() -> Result<(), String> {
     golden_of(CLOCK.offline(), "dashboard-offline")
 }
 
-/// The tray's two 24-px icons side by side, centred on the screen: the offline mark, then the
-/// update's.
-const TRAY_PAIR: Rect = Rect::new(904, 1376, 64, 24);
-
 /// The update icon is the tray's, with a clock or without, and comes and goes as one small
-/// update. Beside the offline mark, it is the tray's second icon.
+/// update in its own place, whether or not the offline mark is up.
 pub fn the_update_icon_is_in_the_tray_as_one_small_update() -> Result<(), String> {
-    for look in [CLOCK, NO_CLOCK] {
+    for look in [CLOCK, NO_CLOCK, NO_CLOCK.offline()] {
         let mut panel = Panel::new(look);
         let on = panel.to(look.updating());
         eq(on.len(), 1)?;
         eq(on[0].1, Waveform::Gc16)?;
-        eq(MARGIN_STRIP.holds(on[0].0), true)?;
-        eq(on[0].0.w <= 40 && on[0].0.h <= 32, true)?;
-        // Alone, the icon is centred on the screen like the offline mark.
-        eq(on[0].0.x + on[0].0.w / 2, 936)?;
+        eq(UPDATE_PLACE.holds(on[0].0), true)?;
         let off = panel.to(look);
         eq(off.len(), 1)?;
         eq(off[0].0, on[0].0)?;
     }
-    // Without a clock the offline mark is already in the tray, and the icon joins it.
+    // Beside the offline mark it leaves the mark alone, and so does ending.
     let mut panel = Panel::new(NO_CLOCK.offline());
-    let both = panel.to(NO_CLOCK.offline().updating());
-    eq(both.len(), 1)?;
-    eq(TRAY_PAIR.holds(both[0].0), true)?;
-    eq(both[0].0.w > 24, true)?;
-    // Updating ends while offline stays: the tray shrinks back to the cloud alone, centred.
-    let back = panel.to(NO_CLOCK.offline());
-    eq(back.len(), 1)?;
-    eq(TRAY_PAIR.holds(back[0].0), true)?;
+    let mark = Image::of(panel.p.shown()).crop(TRAY_ICON);
+    panel.to(NO_CLOCK.offline().updating());
+    eq(&Image::of(panel.p.shown()).crop(TRAY_ICON), &mark)?;
+    panel.to(NO_CLOCK.offline());
+    eq(&Image::of(panel.p.shown()).crop(TRAY_ICON), &mark)?;
     // What the panel itself shows, so a download icon left over would be ink beside the cloud.
-    let tray = Image::of(panel.p.shown())
-        .crop(TRAY_PAIR)
-        .ink()
-        .ok_or("nothing is drawn")?;
-    let icon = Rect::new(TRAY_PAIR.x + tray.x, TRAY_PAIR.y + tray.y, tray.w, tray.h);
-    eq(TRAY_ICON.holds(icon), true)?;
-    eq(icon.x + icon.w / 2, 936)
+    eq(Image::of(panel.p.shown()).crop(UPDATE_PLACE).ink(), None)
 }
 
 /// The update boot draws the update icon alone, with no dashboard: its box is the tray's icon

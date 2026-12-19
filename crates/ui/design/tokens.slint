@@ -13,6 +13,8 @@ export global Palette {
     out property <color> secondary: #000;
     out property <color> rule: #000;
     out property <color> fill: #fff;
+    // The battery mark's light grey: approved for that mark and nothing else.
+    out property <color> battery: #aaa;
 }
 
 export global Space {
@@ -39,6 +41,11 @@ export global Size {
     out property <length> condition: 48px; // a weather icon's width in the gallery: a 24 x 28 view box at 2 px a unit, Size.icon tall
     out property <length> mark: 32px;     // the icon before a status word
     out property <length> status: 24px;   // an icon in the status tray
+    out property <length> battery-body: 38px; // the battery mark: its 34 x 18 body and the 4 px nub
+    out property <length> battery-tall: 18px;
+    out property <length> battery-line: self.stroke-for(34px); // its outline: 2 px
+    out property <length> tray-gap: 18px;     // from the battery's nub to the tray's next icon, so each lands on the 4-px columns
+    out property <length> bolt-box: 12px;     // the charging bolt's place, as tall as the body
     out property <length> box: 36px;      // a checkbox's square, as tall as body text
     // An icon's line: a fourteenth of its size, to a whole pixel, at least 2 px.
     pure public function stroke-for(size: length) -> length {

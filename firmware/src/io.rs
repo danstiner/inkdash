@@ -2,11 +2,11 @@
 //! controller on its interrupt, and the temperature sensor and the battery on schedules, and hands
 //! them to the UI thread, which never touches the bus.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use battery::Battery;
+use battery::{Battery, Mark};
 use embedded_hal::i2c::I2c;
 use esp_idf_svc::hal::cpu;
 use esp_idf_svc::hal::gpio::AnyInputPin;
@@ -36,6 +36,9 @@ struct Shared {
     celsius: Mutex<Option<(f32, Instant)>>,
     /// The latest battery reading, none before the first.
     battery: Mutex<Option<Battery>>,
+    /// What the battery mark shows of the latest reading (`Mark::pack`). The I/O thread wakes the
+    /// UI loop only when this changes, not at each reading.
+    mark: AtomicU8,
     asked: AtomicBool,
     /// Wakes the thread when the UI asks, so it sleeps until the edge or its next deadline.
     wake: Notification,
@@ -111,6 +114,7 @@ pub fn pair() -> (Io, Worker) {
     let shared = Arc::new(Shared {
         celsius: Mutex::new(None),
         battery: Mutex::new(None),
+        mark: AtomicU8::new(Mark::pack(None)),
         asked: AtomicBool::new(false),
         wake: Notification::new(),
         reports: Queue::new(QUEUE),
@@ -181,6 +185,12 @@ impl Io {
             .battery
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What the battery mark shows: none until the first reading, and while the voltage is
+    /// unknown.
+    pub fn mark(&self) -> Option<Mark> {
+        Mark::unpack(self.shared.mark.load(Ordering::Acquire))
     }
 
     /// Asks for a reading now, which the thread takes at once unless the sensor has just failed.
@@ -278,8 +288,18 @@ impl Worker {
                     .battery
                     .lock()
                     .unwrap_or_else(|e| e.into_inner()) = Some(reading);
+                self.show_battery(&reading);
                 battery_due = epoch.elapsed() + gauge::EVERY;
             }
+        }
+    }
+
+    /// Hands the UI the mark of `reading`, and wakes its loop only when the mark changed: the
+    /// segments or the bolt, not each reading of the voltage.
+    fn show_battery(&self, reading: &Battery) {
+        let packed = Mark::pack(reading.mark());
+        if self.shared.mark.swap(packed, Ordering::AcqRel) != packed {
+            self.shared.reports.wake();
         }
     }
 

@@ -1,6 +1,6 @@
 // What the device says of itself, quietly: a mark under the clock's date, or without a clock an
 // icon in the bottom margin's tray. `ui::dashboard::show` sets `Status`.
-import { Size, Space, Type } from "../design/tokens.slint";
+import { Palette, Size, Space, Type } from "../design/tokens.slint";
 import { BodySecondary } from "../design/type.slint";
 import { Icon } from "../design/icons.slint";
 import { Strings } from "strings.slint";
@@ -12,11 +12,11 @@ export global Status {
     in property <bool> clock;
     // An update is being fetched or installed.
     in property <bool> updating;
-    // The icons in the tray, left to right: the offline mark, when it is not under the clock's
-    // date, then the update's.
-    out property <[string]> tray: self.offline && !self.clock
-        ? (self.updating ? ["cloud-off", "download"] : ["cloud-off"])
-        : (self.updating ? ["download"] : []);
+    // The battery mark's lit segments, 0 to 4, or -1 when the battery is unknown and the mark is
+    // hidden. The level is the voltage's, which reads high while charging.
+    in property <int> battery: -1;
+    // The charger is charging, which the mark says with a bolt.
+    in property <bool> charging;
 }
 
 // The icon and the word after it, in the style of the clock's date. The caller gives x and the
@@ -41,18 +41,46 @@ export component OfflineMark inherits Rectangle {
     }
 }
 
-// A row of small icons: the bottom margin's tray, which is always there and normally empty. The
-// layout places it. Later statuses add icons to `Status.tray`.
+// The bottom margin's tray. Every icon has its own place, and a place with no icon is empty, so
+// nothing moves when another comes or goes and a change redraws only its own icon's area. The
+// places, left to right: the charging bolt, the battery's body, the offline mark (when it is not
+// under the clock's date), the update's icon. The layout puts the body on the middle of the
+// screen by `body-x`.
 export component StatusTray inherits Rectangle {
-    // Icon names, left to right.
-    in property <[string]> marks;
+    // The body's x in the tray, after the bolt's place and a gap.
+    out property <length> body-x: Size.bolt-box + Space.xs;
+    property <length> marks-x: self.body-x + Size.battery-body + Size.tray-gap;
     property <length> pitch: Size.status + Space.xs;
-    width: max(0, marks.length * self.pitch - Space.xs);
+    width: self.marks-x + 2 * self.pitch - Space.xs;
     height: Size.status;
-    for name[i] in root.marks: Icon {
-        x: i * root.pitch;
+    property <length> battery-y: (Size.status - Size.battery-tall) / 2;
+    if Status.battery >= 0: Icon {
+        x: root.body-x;
+        y: root.battery-y;
+        name: "battery-" + Status.battery;
+        size: Size.battery-body;
+        tall: Size.battery-tall;
+        stroke: Size.battery-line;
+        ink: Palette.battery;
+    }
+    if Status.battery >= 0 && Status.charging: Icon {
+        x: 0;
+        y: root.battery-y;
+        name: "bolt";
+        size: Size.bolt-box;
+        tall: Size.battery-tall;
+        ink: Palette.battery;
+    }
+    if Status.offline && !Status.clock: Icon {
+        x: root.marks-x;
         y: 0;
-        name: name;
+        name: "cloud-off";
+        size: Size.status;
+    }
+    if Status.updating: Icon {
+        x: root.marks-x + root.pitch;
+        y: 0;
+        name: "download";
         size: Size.status;
     }
 }
