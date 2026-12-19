@@ -223,7 +223,7 @@ fn find_touch(i2c: &mut I2cDriver<'static>) -> Option<gt911::Gt911> {
                 FreeRtos::delay_ms(20);
             }
             Err(e) => {
-                log::error!("touch: {e:?}; running without touch");
+                log::debug!("touch: {e:?}; giving up");
                 return None;
             }
         }

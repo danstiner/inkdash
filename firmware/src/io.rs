@@ -221,7 +221,8 @@ impl Io {
 impl Worker {
     /// Runs on the main task, which ESP-IDF pins to core 0 (`CONFIG_ESP_MAIN_TASK_AFFINITY`):
     /// the touch interrupt is installed from here, so its handler runs there. Without a touch
-    /// controller the thread still runs the sensor and battery schedules.
+    /// controller the thread still runs the sensor and battery schedules. If the controller is
+    /// found but fails to start, touch stays off until a restart: there is no retry.
     pub fn run(
         mut self,
         mut i2c: I2cDriver<'static>,
@@ -234,20 +235,16 @@ impl Worker {
         // SAFETY: a null handle names the calling task.
         let priority = unsafe { sys::uxTaskPriorityGet(std::ptr::null_mut()) };
         log::info!("io thread on core {:?}, priority {priority}", cpu::core());
-        let mut touch = touch.and_then(|(gt, pin)| match Touch::new(&mut i2c, pin, gt) {
-            Ok(touch) => Some(touch),
-            Err(e) => {
-                log::error!("touch: {e:?}; running without touch");
-                None
+        let mut waiter = match touch {
+            None => {
+                log::info!("touch: no controller found; the I/O thread runs without touch");
+                Waiter::pause()
             }
-        });
-        let mut pause = match touch {
-            Some(_) => None,
-            None => match Pause::new() {
-                Ok(pause) => Some(pause),
+            Some((gt, pin)) => match Touch::new(&mut i2c, pin, gt) {
+                Ok(touch) => Waiter::Touch(touch),
                 Err(e) => {
-                    log::error!("io thread timer: {e:?}");
-                    crate::idle();
+                    log::error!("touch: {e:?}; the I/O thread runs without touch");
+                    Waiter::pause()
                 }
             },
         };
@@ -267,8 +264,8 @@ impl Worker {
                 .deadline()
                 .min(battery_due)
                 .saturating_sub(epoch.elapsed());
-            match (&mut touch, &mut pause) {
-                (Some(touch), _) => {
+            match &mut waiter {
+                Waiter::Touch(touch) => {
                     match touch.next(&mut i2c, wait, &shared.wake, &shared.stats) {
                         Ok(report) => {
                             if let Some(n) = failing.recovered() {
@@ -289,8 +286,7 @@ impl Worker {
                         }
                     }
                 }
-                (None, Some(pause)) => pause.wait(wait, &shared.wake),
-                (None, None) => unreachable!("a pause is made when there is no touch"),
+                Waiter::Pause(pause) => pause.wait(wait, &shared.wake),
             }
             let (next, sensor_turn) = self.step(sht, &mut i2c, epoch);
             sht = next;
@@ -389,6 +385,26 @@ impl Worker {
             }
         }
         (next, sensor_turn)
+    }
+}
+
+/// How the I/O thread waits for its next deadline: on the touch interrupt, or on a timer alone
+/// when the board has no touch controller or it failed to start.
+enum Waiter {
+    Touch(Touch),
+    Pause(Pause),
+}
+
+impl Waiter {
+    /// The timer-only wait; with no timer the thread cannot keep its schedule, so it idles.
+    fn pause() -> Self {
+        match Pause::new() {
+            Ok(pause) => Waiter::Pause(pause),
+            Err(e) => {
+                log::error!("io thread timer: {e:?}");
+                crate::idle();
+            }
+        }
     }
 }
 
