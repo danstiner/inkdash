@@ -52,8 +52,8 @@ fn all_writes_every_view_as_its_golden_shows_it() {
         }
     }
     for file in expected {
-        // A view with no golden (the empty-battery screen) is only checked to be written.
-        if !goldens.join(&file).exists() {
+        // The empty-battery screen has no golden yet: it is only checked to be written.
+        if file == "battery-empty.png" && !goldens.join(&file).exists() {
             continue;
         }
         let written = read_png(&out.join(&file)).unwrap();

@@ -328,7 +328,7 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, up_now: &AtomicBool, ready: &Sender
             }
             Ok(None) => {
                 // Turned off during the join, and the radio is stopped.
-                ota::connected();
+                ota::not_trying();
                 continue;
             }
             Err(e) => {
@@ -382,7 +382,7 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, up_now: &AtomicBool, ready: &Sender
         if off {
             // The link is not trying while the radio is off, so none of it counts against the
             // add-on's being out of reach.
-            ota::connected();
+            ota::not_trying();
         } else {
             RADIO.sleep_while_wanted(link::backoff(1));
         }
@@ -402,9 +402,9 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
     let pending = RefCell::new(UiAction::Nothing);
     let mut failing = Streak::new(NOTE_EVERY);
     let connect = |s: &Settings| -> io::Result<_> {
-        if !RADIO.wanted() {
-            return Err(io::ErrorKind::NotConnected.into());
-        }
+        // While the radio is off the link waits here, so the time counts as no failure and the
+        // link's backoff does not grow; it tries at once when the radio returns.
+        RADIO.wait_until_wanted();
         if !up_now.load(Ordering::Acquire) {
             crate::ota::attempt_failed();
             return Err(io::ErrorKind::NotConnected.into());

@@ -120,9 +120,31 @@ impl<'a> Device<'a> {
         Ok(t.elapsed())
     }
 
+    /// After a failed power-up, tries again once the backoff has passed. Says whether the
+    /// controller is up and initialised now, which is false while it waits to try again.
+    pub fn retry_power_up(&mut self) -> bool {
+        match self.supply {
+            Supply::Up => true,
+            Supply::Off => false,
+            Supply::Failed(retry) if retry.ready(Instant::now()) => match self.power_up() {
+                Ok(took) => {
+                    log::info!("battery empty: controller on, {} ms", took.as_millis());
+                    true
+                }
+                Err(e) => {
+                    log::error!("battery empty: controller on: {e:?}");
+                    false
+                }
+            },
+            Supply::Failed(_) => false,
+        }
+    }
+
     fn try_power_up(&mut self) -> anyhow::Result<()> {
-        board::unpark()?;
+        // Chip select and reset stay low until `init`. The ready line's pull-up waits for the
+        // rails, so that it does not feed the controller while it is unpowered.
         self.board.power.cycle()?;
+        board::unpark()?;
         let info = self.board.panel.init(1400, self.declared)?;
         self.running = None;
         self.sent = None;

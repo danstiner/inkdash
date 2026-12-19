@@ -123,7 +123,8 @@ impl Live {
     /// The empty-battery screen comes first. Entering it draws the whole screen once, and
     /// leaving draws the whole dashboard once from what has been posted since. While it shows
     /// the only draw is its time, if the zone was not known at the entry; a post is kept and
-    /// nothing else is drawn.
+    /// nothing else is drawn. If the controller would not come back, the redraw stays pending
+    /// and is tried again as the controller's power-up backoff allows.
     pub fn poll(&mut self, runner: &mut Runner<ui::App, Device>, io: &Io) {
         let now = clock::now();
         let posted = io.take_update(&mut self.spare);
@@ -177,6 +178,10 @@ impl Live {
                 return;
             }
             Turn::Same => {}
+        }
+        // A redraw after leaving that failed is tried again once the controller can be.
+        if restoring.is_none() && self.hold.restoring() && runner.controller().retry_power_up() {
+            restore(&mut self.hold, runner);
         }
         let marked =
             offline != self.offline || updating != self.updating || battery != self.battery;
@@ -256,10 +261,7 @@ impl Live {
             // as after a failed step.
             Some((_, true)) => {
                 draw(runner.next());
-                log::info!("battery empty: {}", Step::Redraw.name());
-                if let Err(e) = runner.refresh() {
-                    log::error!("battery empty: redraw: {e:?}");
-                }
+                restore(&mut self.hold, runner);
             }
             Some((_, false)) => runner.redraw(draw),
             None => runner.change(draw),
@@ -306,6 +308,9 @@ impl Live {
         if self.hold.showing() {
             return IDLE;
         }
+        if self.hold.restoring() {
+            return RESTORE_LOOK;
+        }
         match (self.due, clock::now()) {
             (Some(due), Some(now)) => dashboard::wait_until(due, now).min(IDLE),
             _ => IDLE,
@@ -313,8 +318,22 @@ impl Live {
     }
 }
 
+/// Sends the whole screen as it is on the app, after the controller came back. Until it has
+/// gone out the redraw stays pending (`Hold::restoring`) and `Live::wait` has the loop try again.
+fn restore(hold: &mut Hold, runner: &mut Runner<ui::App, Device>) {
+    log::info!("battery empty: {}", Step::Redraw.name());
+    match runner.refresh() {
+        Ok(()) => hold.restored(),
+        Err(e) => log::error!("battery empty: redraw: {e:?}"),
+    }
+}
+
 /// How often the loop looks for the empty-battery screen's refresh to have finished.
 const SETTLE_LOOK: Duration = Duration::from_millis(100);
+
+/// How often the loop looks for the controller to be back, while the redraw after the empty
+/// screen has not gone out: a failed power-up waits up to a minute to be tried again.
+const RESTORE_LOOK: Duration = Duration::from_secs(1);
 
 /// A wait that ends only with a wake. An hour, for `pthread_cond_timedwait` counts the wait
 /// in milliseconds of a 32-bit `long` (24 days at most) and a larger one wraps and returns at once.

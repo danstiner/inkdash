@@ -15,6 +15,10 @@ use crate::{App, EmptyBattery, View};
 #[derive(Debug, Default)]
 pub struct Hold {
     shown: Option<Shown>,
+    /// The screen was left with the controller off, and the whole-screen redraw has not yet
+    /// succeeded (`Hold::restored`): it is tried again until it does, so that a failed power-up
+    /// does not leave the screen on the panel.
+    restoring: bool,
 }
 
 /// What the screen holds while it shows.
@@ -92,6 +96,16 @@ impl Hold {
         self.shown.is_some()
     }
 
+    /// Whether the redraw after leaving the screen, with the controller off, is still to succeed.
+    pub fn restoring(&self) -> bool {
+        self.restoring
+    }
+
+    /// The redraw after leaving the screen has been sent to the panel.
+    pub fn restored(&mut self) {
+        self.restoring = false;
+    }
+
     /// Whether the screen shows and the controller and the radio are not yet off, so that the
     /// refresh is being waited for.
     pub fn settling(&self) -> bool {
@@ -143,11 +157,14 @@ impl Hold {
             };
             shown.write_since(seen, pack);
             self.shown = Some(shown);
+            // Drawing the screen sends the whole of it, which is what a pending redraw would.
+            self.restoring = false;
             return Turn::Enter;
         };
         if !empty {
             let (back, down) = (shown.back, shown.down);
             self.shown = None;
+            self.restoring = down;
             return Turn::Leave { back, down };
         }
         // With the controller off nothing can be drawn: the time stays as it was.
@@ -303,6 +320,32 @@ mod tests {
         );
         assert!(!hold.showing());
         assert_eq!(hold.since(), None);
+    }
+
+    #[test]
+    fn a_redraw_after_leaving_with_the_controller_off_is_pending_until_it_succeeds() {
+        let (mut hold, t) = (Hold::new(), Instant::now());
+        let home = dashboard::sample_state();
+        let seen = seen(Some(&home), Some(NIGHT));
+        hold.look(true, View::Dashboard, &seen, None, t);
+        // Left before the controller went off: the redraw is the ordinary one.
+        hold.look(false, View::BatteryEmpty, &seen, None, after(t, 1));
+        assert!(!hold.restoring());
+        hold.look(true, View::Dashboard, &seen, None, after(t, 2));
+        assert!(hold.settled(true));
+        hold.look(false, View::BatteryEmpty, &seen, None, after(t, 3));
+        assert!(hold.restoring());
+        // Still pending on every look until the redraw is sent.
+        hold.look(false, View::Dashboard, &seen, None, after(t, 4));
+        assert!(hold.restoring());
+        hold.restored();
+        assert!(!hold.restoring());
+        // Entering again, with a redraw pending, draws the whole screen: nothing stays pending.
+        hold.look(true, View::Dashboard, &seen, None, after(t, 5));
+        assert!(hold.settled(true));
+        hold.look(false, View::BatteryEmpty, &seen, None, after(t, 6));
+        hold.look(true, View::Dashboard, &seen, None, after(t, 7));
+        assert!(!hold.restoring());
     }
 
     #[test]

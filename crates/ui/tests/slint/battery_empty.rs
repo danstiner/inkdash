@@ -1,5 +1,5 @@
 use golden::{Image, eq};
-use render::{Rect, Zones};
+use render::Rect;
 use ui::View;
 
 use crate::{page, show, taps_of};
@@ -168,7 +168,6 @@ pub fn the_gallery_has_the_screen_with_a_sample_time() -> Result<(), String> {
             .any(|(n, v)| *n == "battery-empty" && *v == View::BatteryEmpty),
         true,
     )?;
-    let _ = Zones::default();
     Ok(())
 }
 

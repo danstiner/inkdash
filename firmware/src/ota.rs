@@ -237,6 +237,12 @@ pub fn connected() {
     FAILING_SINCE.store(0, Ordering::Release);
 }
 
+/// The radio is off by request, so nothing is trying to reach the add-on: the time spent so does
+/// not count as the add-on being out of reach.
+pub fn not_trying() {
+    FAILING_SINCE.store(0, Ordering::Release);
+}
+
 /// An attempt to reach the add-on failed (a Wi-Fi join, a connect or a lost link). Starts the
 /// clock if it is not running; time without attempts never counts.
 pub fn attempt_failed() {

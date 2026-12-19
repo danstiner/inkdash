@@ -120,7 +120,7 @@ pub fn turned(page: Page) {
     if page == Page::PowerDemo {
         log::info!(
             "power-demo: the empty-battery screen, then the radio and the controller off for \
-             {} s, then the sample dashboard; turn the page to leave early",
+             {} s, then the sample dashboard",
             DEMO_ASLEEP.as_secs()
         );
         DEMO_ARMED.store(true, Ordering::Release);
@@ -207,10 +207,6 @@ impl Live {
         #[cfg(feature = "power-demo")]
         self.script(runner);
         if DEMO_ARMED.swap(false, Ordering::AcqRel) {
-            // Turning to the page while the controller is off would turn it back on first.
-            if matches!(self.demo, Demo::Asleep(_)) {
-                self.wake(runner);
-            }
             self.demo = Demo::Drawing;
         }
         match self.demo {
