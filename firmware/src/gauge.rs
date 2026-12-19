@@ -27,7 +27,8 @@ const DIVIDER: u32 = 2;
 /// Reads the battery and says what changed. A part that fails is unknown in the reading, and
 /// its failure is logged once until it recovers.
 pub struct Monitor {
-    meter: Meter,
+    /// None if the meter could not be set up, which `open` logged.
+    meter: Option<Meter>,
     adc_errors: Streak,
     charger_errors: Streak,
     /// The voltage last read, which a check of the charger alone logs beside the status.
@@ -37,7 +38,7 @@ pub struct Monitor {
 }
 
 impl Monitor {
-    pub fn new(meter: Meter) -> Self {
+    pub fn new(meter: Option<Meter>) -> Self {
         Monitor {
             meter,
             adc_errors: Streak::new(NOTE_EVERY),
@@ -61,18 +62,19 @@ impl Monitor {
 
     /// Takes a reading: the voltage and the charger's status.
     pub fn read<B: I2c>(&mut self, i2c: &mut B) -> Battery {
-        let millivolts = match self.meter.millivolts() {
-            Ok(Some(mv)) => {
+        let millivolts = match self.meter.as_mut().map(Meter::millivolts) {
+            None => None,
+            Some(Ok(Some(mv))) => {
                 if let Some(n) = self.adc_errors.recovered() {
                     log::info!("battery: voltage reading again after {n} errors");
                 }
                 Some(mv)
             }
-            Ok(None) => {
+            Some(Ok(None)) => {
                 self.adc_failed(&"voltage out of range");
                 None
             }
-            Err(e) => {
+            Some(Err(e)) => {
                 self.adc_failed(&e);
                 None
             }
@@ -182,7 +184,11 @@ impl Meter {
 
     /// The battery's voltage in millivolts. `None` when the ADC gives nothing usable.
     fn millivolts(&mut self) -> Result<Option<u16>, EspError> {
-        self.switch.set_high()?;
+        if let Err(e) = self.switch.set_high() {
+            // The switch may be half on: try to leave it off.
+            let _ = self.switch.set_low();
+            return Err(e);
+        }
         std::thread::sleep(SETTLE);
         let readings = self.readings();
         // Off again whatever the readings did. A failure to switch off is reported first: the

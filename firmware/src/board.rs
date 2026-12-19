@@ -172,12 +172,14 @@ pub struct I2cParts {
 pub struct I2cSide {
     pub i2c: I2cDriver<'static>,
     pub touch_int: AnyInputPin<'static>,
-    pub meter: Meter,
+    /// None if the voltage's meter could not be set up; the battery's voltage is then unknown.
+    pub meter: Option<Meter>,
 }
 
 impl I2cParts {
     /// Opens the I2C bus and the battery's meter; on the main task, so the bus's interrupt is on
-    /// core 0.
+    /// core 0. A meter that fails to set up is logged once and left out: the dashboard still
+    /// starts.
     pub fn open(self) -> anyhow::Result<I2cSide> {
         let i2c = I2cDriver::new(
             self.i2c,
@@ -185,10 +187,17 @@ impl I2cParts {
             self.scl,
             &I2cConfig::new().baudrate(400.kHz().into()),
         )?;
+        let meter = match Meter::new(self.adc, self.battery_pin, self.battery_switch) {
+            Ok(meter) => Some(meter),
+            Err(e) => {
+                log::error!("battery: voltage meter: {e:?}; the voltage stays unknown");
+                None
+            }
+        };
         Ok(I2cSide {
             i2c,
             touch_int: self.touch_int.degrade_input(),
-            meter: Meter::new(self.adc, self.battery_pin, self.battery_switch)?,
+            meter,
         })
     }
 }
