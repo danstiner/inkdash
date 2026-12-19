@@ -2,8 +2,11 @@
 //! controller on its interrupt and the temperature sensor on a schedule, and hands both to the
 //! UI thread, which never touches the bus.
 
+use std::future::{Future, poll_fn};
+use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use embedded_hal::i2c::I2c;
@@ -11,14 +14,16 @@ use esp_idf_svc::hal::cpu;
 use esp_idf_svc::hal::gpio::AnyInputPin;
 use esp_idf_svc::hal::i2c::I2cDriver;
 use esp_idf_svc::hal::task::asynch::Notification;
-use esp_idf_svc::sys;
+use esp_idf_svc::hal::task::block_on;
+use esp_idf_svc::sys::{self, EspError};
+use esp_idf_svc::timer::{EspAsyncTimer, EspTaskTimerService};
 use gt911::Gt911;
 use link::{NOTE_EVERY, Note, Streak};
 use render::{Mailbox, Queue};
 use sht4x::schedule::{Schedule, Step};
 
 use crate::live::Update;
-use crate::touch::{Pause, Stamped, Stats, Touch};
+use crate::touch::{Stamped, Stats, Touch};
 
 /// Above Wi-Fi's 23: a late touch is felt, and Wi-Fi tolerates a few milliseconds. The task
 /// sleeps on the touch interrupt and runs a few short I2C transfers per wake.
@@ -192,7 +197,7 @@ impl Worker {
     pub fn run(
         mut self,
         mut i2c: I2cDriver<'static>,
-        touch: Option<(Gt911, AnyInputPin<'static>)>,
+        found: Option<(Gt911, AnyInputPin<'static>)>,
     ) -> ! {
         // SAFETY: a null handle names the calling task, and the priority is below
         // configMAX_PRIORITIES (asserted above).
@@ -200,29 +205,26 @@ impl Worker {
         // SAFETY: a null handle names the calling task.
         let priority = unsafe { sys::uxTaskPriorityGet(std::ptr::null_mut()) };
         log::info!("io thread on core {:?}, priority {priority}", cpu::core());
-        let mut waiter = match touch {
-            None => {
-                log::info!("touch: no controller found; the I/O thread runs without touch");
-                Waiter::pause()
+        // One timer serves every wait of this thread; without it the thread cannot keep its
+        // schedule, so it idles.
+        let mut timer = match EspTaskTimerService::new().and_then(|service| service.timer_async()) {
+            Ok(timer) => timer,
+            Err(e) => {
+                log::error!("io thread timer: {e:?}");
+                crate::idle();
             }
-            Some((gt, pin)) => match Touch::new(&mut i2c, pin, gt) {
-                Ok(touch) => Waiter::Touch(touch),
-                Err(e) => {
-                    log::error!("touch: {e:?}; the I/O thread runs without touch");
-                    Waiter::pause()
-                }
-            },
         };
+        let mut touch = start_touch(&mut i2c, found);
         let shared = self.shared.clone();
         // The first reading is taken now, so the UI has one before the first minute is out.
         let epoch = Instant::now();
         let mut sht = Schedule::new(Duration::ZERO);
         let mut failing = Streak::new(NOTE_EVERY);
         loop {
-            let wait = sht.deadline().saturating_sub(epoch.elapsed());
-            match &mut waiter {
-                Waiter::Touch(touch) => {
-                    match touch.next(&mut i2c, wait, &shared.wake, &shared.stats) {
+            let due = sht.deadline().saturating_sub(epoch.elapsed());
+            match &mut touch {
+                Some(touch) => {
+                    match touch.next(&mut i2c, &mut timer, due, &shared.wake, &shared.stats) {
                         Ok(report) => {
                             if let Some(n) = failing.recovered() {
                                 log::info!("touch working again after {n} errors");
@@ -242,7 +244,7 @@ impl Worker {
                         }
                     }
                 }
-                Waiter::Pause(pause) => pause.wait(wait, &shared.wake),
+                None => wait(&mut timer, due, &shared.wake),
             }
             sht = self.step(sht, &mut i2c, epoch);
         }
@@ -291,24 +293,43 @@ impl Worker {
     }
 }
 
-/// How the I/O thread waits for its next deadline: on the touch interrupt, or on a timer alone
-/// when the board has no touch controller or it failed to start.
-enum Waiter {
-    Touch(Touch),
-    Pause(Pause),
-}
-
-impl Waiter {
-    /// The timer-only wait; with no timer the thread cannot keep its schedule, so it idles.
-    fn pause() -> Self {
-        match Pause::new() {
-            Ok(pause) => Waiter::Pause(pause),
-            Err(e) => {
-                log::error!("io thread timer: {e:?}");
-                crate::idle();
-            }
+/// Starts the touch controller, if one was found. A controller that fails to start is logged
+/// and left off: touch then stays off until a restart.
+fn start_touch(
+    i2c: &mut I2cDriver<'static>,
+    found: Option<(Gt911, AnyInputPin<'static>)>,
+) -> Option<Touch> {
+    let Some((gt, pin)) = found else {
+        log::info!("touch: no controller found; the I/O thread runs without touch");
+        return None;
+    };
+    match Touch::new(i2c, pin, gt) {
+        Ok(touch) => Some(touch),
+        Err(e) => {
+            log::error!("touch: {e:?}; the I/O thread runs without touch");
+            None
         }
     }
+}
+
+/// Waits up to `timeout` or until another thread's `wake`: the I/O thread's wait when it has no
+/// touch interrupt to wait on.
+fn wait(timer: &mut EspAsyncTimer, timeout: Duration, wake: &Notification) {
+    let mut limit = pin!(timer.after(timeout));
+    let _ = block_on(poll_fn(|cx| poll_wake_or_limit(cx, wake, limit.as_mut())));
+}
+
+/// Ready when the `wake` fires or the timeout `limit` ends, whichever is first. Every wait of the
+/// I/O thread ends through this one poll.
+pub(crate) fn poll_wake_or_limit(
+    cx: &mut Context<'_>,
+    wake: &Notification,
+    limit: Pin<&mut impl Future<Output = Result<(), EspError>>>,
+) -> Poll<Result<(), EspError>> {
+    if wake.poll_wait(cx).is_ready() {
+        return Poll::Ready(Ok(()));
+    }
+    limit.poll(cx)
 }
 
 /// Logs the most of the main task's stack used so far.
