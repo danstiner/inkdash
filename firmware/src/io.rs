@@ -1,11 +1,12 @@
 //! The I/O thread: the main task, pinned to core 0, owns the I2C bus. It reads the touch
-//! controller on its interrupt and the temperature sensor on a schedule, and hands both to the
-//! UI thread, which never touches the bus.
+//! controller on its interrupt, and the temperature sensor and the battery on schedules, and hands
+//! them to the UI thread, which never touches the bus.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use battery::Battery;
 use embedded_hal::i2c::I2c;
 use esp_idf_svc::hal::cpu;
 use esp_idf_svc::hal::gpio::AnyInputPin;
@@ -17,6 +18,7 @@ use link::{NOTE_EVERY, Note, Streak};
 use render::{Mailbox, Queue};
 use sht4x::schedule::{Schedule, Step};
 
+use crate::gauge::{self, Monitor};
 use crate::live::Update;
 use crate::touch::{Pause, Stamped, Stats, Touch};
 
@@ -32,6 +34,8 @@ const ERROR_EVERY: Duration = Duration::from_secs(1);
 struct Shared {
     /// The latest reading and when it was taken.
     celsius: Mutex<Option<(f32, Instant)>>,
+    /// The latest battery reading, none before the first.
+    battery: Mutex<Option<Battery>>,
     asked: AtomicBool,
     /// Wakes the thread when the UI asks, so it sleeps until the edge or its next deadline.
     wake: Notification,
@@ -106,6 +110,7 @@ pub struct Worker {
 pub fn pair() -> (Io, Worker) {
     let shared = Arc::new(Shared {
         celsius: Mutex::new(None),
+        battery: Mutex::new(None),
         asked: AtomicBool::new(false),
         wake: Notification::new(),
         reports: Queue::new(QUEUE),
@@ -168,6 +173,16 @@ impl Io {
             .unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The latest battery reading: none before the first, and unknown parts inside it.
+    #[expect(dead_code, reason = "no screen reads the battery yet")]
+    pub fn battery(&self) -> Option<Battery> {
+        *self
+            .shared
+            .battery
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Asks for a reading now, which the thread takes at once unless the sensor has just failed.
     pub fn ask(&self) {
         self.shared.asked.store(true, Ordering::Relaxed);
@@ -187,12 +202,13 @@ impl Io {
 impl Worker {
     /// Runs on the main task, which ESP-IDF pins to core 0 (`CONFIG_ESP_MAIN_TASK_AFFINITY`):
     /// the touch interrupt is installed from here, so its handler runs there. Without a touch
-    /// controller the thread still runs the sensor schedule. If the controller is found but
-    /// fails to start, touch stays off until a restart: there is no retry.
+    /// controller the thread still runs the sensor and battery schedules. If the controller is
+    /// found but fails to start, touch stays off until a restart: there is no retry.
     pub fn run(
         mut self,
         mut i2c: I2cDriver<'static>,
         touch: Option<(Gt911, AnyInputPin<'static>)>,
+        mut battery: Monitor,
     ) -> ! {
         // SAFETY: a null handle names the calling task, and the priority is below
         // configMAX_PRIORITIES (asserted above).
@@ -218,8 +234,14 @@ impl Worker {
         let epoch = Instant::now();
         let mut sht = Schedule::new(Duration::ZERO);
         let mut failing = Streak::new(NOTE_EVERY);
+        // The battery is read now too, after a check that the charger is the part we expect.
+        battery.check_charger(&mut i2c);
+        let mut battery_due = Duration::ZERO;
         loop {
-            let wait = sht.deadline().saturating_sub(epoch.elapsed());
+            let wait = sht
+                .deadline()
+                .min(battery_due)
+                .saturating_sub(epoch.elapsed());
             match &mut waiter {
                 Waiter::Touch(touch) => {
                     match touch.next(&mut i2c, wait, &shared.wake, &shared.stats) {
@@ -244,8 +266,34 @@ impl Worker {
                 }
                 Waiter::Pause(pause) => pause.wait(wait, &shared.wake),
             }
-            sht = self.step(sht, &mut i2c, epoch);
+            let (next, sensor_turn) = self.step(sht, &mut i2c, epoch);
+            sht = next;
+            let now = epoch.elapsed();
+            if now >= battery_due {
+                let reading = battery.read(&mut i2c);
+                self.keep(reading);
+                battery_due = now + gauge::EVERY;
+            } else if sensor_turn {
+                // The charger's status rides the start of the sensor's cycle, once a cycle.
+                let last = (*shared.battery.lock().unwrap_or_else(|e| e.into_inner())).unwrap_or(
+                    Battery {
+                        percent: None,
+                        charger: None,
+                    },
+                );
+                let reading = battery.check(&mut i2c, last);
+                self.keep(reading);
+            }
         }
+    }
+
+    /// Keeps `reading` as the latest battery reading.
+    fn keep(&self, reading: Battery) {
+        *self
+            .shared
+            .battery
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(reading);
     }
 
     fn send(&mut self, report: Stamped) {
@@ -257,10 +305,15 @@ impl Worker {
         }
     }
 
-    /// Moves the sensor's reading on when its time has come: at most one transaction.
-    fn step<B: I2c>(&mut self, sht: Schedule, i2c: &mut B, epoch: Instant) -> Schedule {
+    /// Moves the sensor's reading on when its time has come: at most one transaction. Also says
+    /// whether this step began a new cycle: the schedule was idle and the step started a
+    /// reading or failed to. A failed finish of a started reading does not count. Cycles are
+    /// a minute apart, failures included.
+    fn step<B: I2c>(&mut self, sht: Schedule, i2c: &mut B, epoch: Instant) -> (Schedule, bool) {
         let asked = self.shared.asked.swap(false, Ordering::Relaxed);
         let (next, did) = sht.step(i2c, epoch.elapsed(), asked);
+        let sensor_turn =
+            matches!(sht, Schedule::Idle(_)) && matches!(did, Step::Started | Step::Failed(_));
         match did {
             Step::Waiting | Step::Started => {}
             Step::Reading(c) => {
@@ -287,7 +340,7 @@ impl Worker {
                 }
             }
         }
-        next
+        (next, sensor_turn)
     }
 }
 

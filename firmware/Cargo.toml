@@ -17,6 +17,8 @@ render = { path = "../crates/render" }
 it8951 = { path = "../crates/it8951" }
 gt911 = { path = "../crates/gt911" }
 sht4x = { path = "../crates/sht4x" }
+battery = { path = "../crates/battery" }
+sy6974b = { path = "../crates/sy6974b" }
 embedded-hal = "1.0.0"
 logstore = { path = "../crates/logstore" }
 link = { path = "../crates/link" }

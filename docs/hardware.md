@@ -23,10 +23,13 @@
 | 21, 11 | Outputs: low for 300 ms at start, then held high |
 | 19, 20 | I²C SDA, SCL |
 | 2 | GT911 INT |
+| 1 | Battery voltage, ADC1 channel 0: half the battery's voltage |
+| 40 | Battery divider load switch, high to enable |
 
 - IT8951 reads are corrupt at 20 MHz and fine at 10 MHz (measured). A load's pixels read back right at every clock the divider gives up to 40 MHz (measured, 22 C); the firmware sends them at 26.7 MHz, one step below, and does everything else at 10 MHz.
 - A whole screen at 4 bits a pixel takes about 1.05 s to send at 10 MHz and 0.4 s at 26.7 MHz (measured).
-- I²C carries the GT911 and the SHT40.
+- I²C carries the GT911, the SHT40, the PCF8563 clock (0x51) and the SY6974B battery charger (0x6B).
+- The firmware reads the battery's voltage once an hour, and once right after it starts: it switches the divider on, waits 10 ms, averages four ADC readings at 12 dB with curve-fitting calibration, switches it off and doubles the result. It reads the charger's status register (0x08: charge state in bits 4:3, power good in bit 2) with each voltage reading, and again once a minute on the I/O thread's turn for the temperature sensor, keeping the voltage last read; it never writes to the charger. The voltage reads high while the charger runs. The charger's driver is `crates/sy6974b`, the rules for the battery are in `crates/battery`, and the pin, the divider and the glue between them are `firmware/src/gauge.rs`.
 - An ESP32 reset does not reset the IT8951 (measured), so GPIO 21 and 11 go low at start.
 
 ## Panel controller (IT8951)
